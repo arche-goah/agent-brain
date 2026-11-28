@@ -29,6 +29,15 @@ echo 'python3 old-name.py'      > "$R/scripts/old-reader-test.py"
 echo 'cat "hooks/my file.json"' > "$R/scripts/test-space.cjs"
 echo 'grep x README.md notes.MD' > "$R/scripts/test-docs.sh"
 echo 'echo nothing'             > "$R/scripts/test-self.sh"
+mkdir -p "$R/helpers"
+echo 'x' > "$R/helpers/stop-echo.cjs"
+echo 'x' > "$R/scripts/git_sandbox.py"
+printf '#!/usr/bin/env bash\n# covers: stop-dispatcher stop-echo\nnode helpers/stop-dispatcher.cjs\n' > "$R/scripts/test-stop-dispatcher.sh"
+printf '# covers: stop-echo-not (a longer word is no match)\n' > "$R/scripts/test-near-word.sh"
+printf 'import os, git_sandbox as gs\n' > "$R/scripts/importer-test.py"
+printf 'from git_sandbox import sandbox\n' > "$R/scripts/test-from-import.py"
+printf 'import git_sandboxes\n' > "$R/scripts/test-other-module.py"
+printf "K=\"\$(\$PY -c 'import sys; import git_sandbox as g; print(1)')\"\n" > "$R/scripts/test-inline-import.sh"
 g add -A; g commit -qm base
 
 # $1 name, $2 expected selection (space-separated, sorted)
@@ -52,6 +61,12 @@ echo 'echo changed' > "$R/scripts/test-self.sh"; g commit -qam c6
 check changed-fixture-runs-itself 'scripts/test-self.sh'
 g rm -q scripts/test-self.sh; g commit -qm c7
 check deleted-fixture-not-run ''
+# Windows re-review 2026-11-28: a reader DECLARED in a `# covers:` line, or a Python fixture that IMPORTS the module,
+# names no base name - the stem match of the old merge lint had them
+echo y > "$R/helpers/stop-echo.cjs"; g commit -qam c8
+check covers-line-pulls-reader 'scripts/test-stop-dispatcher.sh'
+echo y > "$R/scripts/git_sandbox.py"; g commit -qam c9
+check python-import-pulls-reader 'scripts/importer-test.py scripts/test-from-import.py scripts/test-inline-import.sh'
 
 if [ "$fail" -eq 0 ]; then echo "reader-fixtures fixtures: ALL passed"; exit 0; fi
 echo "reader-fixtures fixtures: FAILED"; exit 1

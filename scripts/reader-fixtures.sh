@@ -9,13 +9,24 @@
 #   - The match is the base name as a fixed string, not the stem: measured 2026-11-28 over the tree, the stem matched 765
 #     more (file, fixture) pairs than the base name, led by plain words (`helpers` 125, `checks` 114, `config` 72,
 #     `hooks` 41); the base name found the 15 pairs a stem under 4 characters had to skip (`ci.yml`).
+#   - Two readers name no base name and are found by the stem as a whole word (Windows re-review 2026-11-28: the merge
+#     lint lost 7 declared pairs, `git_sandbox.py` went from 14 fixtures to 1): a fixture whose `covers:` line lists the
+#     stem (the line pre-commit's covers_check and brain-selftest.sh read), and, for a `.py` file, a fixture that imports
+#     the module (`import <stem>`, `from <stem> import`).
 #   - Docs (.md/.txt, any case) pull no readers: they name everything; their readers are the lint steps.
 # Limits, named: a reader that builds the file name at run time, and a TRANSITIVE reader (a fixture naming gate.cjs, which
 # requires the changed lib.cjs - `stop-echo.cjs` is required by 19 helpers and named by no fixture) are not found; a base
 # name several files share (hooks.json, settings.json) over-selects.
 reader_fixtures() {
   local dir="$1"; shift
-  local fx='^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$' a b f base
+  local fx='^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$' a b f base stem covers
+  # fixture<TAB>token for the first `covers:` line of each fixture (`#`, `//` or `"""` before it; a "(...)" note ends it)
+  covers="$(cd "$dir" && awk 'FNR == 1 { seen = 0 }
+    !seen && match($0, /^[[:space:]]*(#|\/\/|""")?[[:space:]]*covers:/) {
+      s = substr($0, RLENGTH + 1); sub(/\(.*/, "", s); n = split(s, t, /[[:space:],]+/)
+      for (i = 1; i <= n; i++) if (t[i] != "") print FILENAME "\t" t[i]
+      seen = 1 }' scripts/test-*.sh scripts/test-*.py scripts/test-*.cjs \
+    scripts/*-test.sh scripts/*-test.py scripts/*-test.cjs 2>/dev/null)"
   git -C "$dir" -c core.quotepath=off diff --name-status -M "$@" | while IFS=$'\t' read -r _ a b; do
     for f in "$a" "$b"; do
       [ -n "$f" ] || continue
@@ -27,6 +38,14 @@ reader_fixtures() {
       case "$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')" in *.md|*.txt) continue ;; esac
       (cd "$dir" && grep -alF -- "$base" scripts/test-*.sh scripts/test-*.py scripts/test-*.cjs \
         scripts/*-test.sh scripts/*-test.py scripts/*-test.cjs 2>/dev/null)
+      stem="${base%.*}"
+      [ -n "$covers" ] && printf '%s\n' "$covers" | awk -F'\t' -v s="$stem" '$2 == s { print $1 }'
+      case "$base" in
+        *.py) printf '%s' "$stem" | grep -aqE '^[A-Za-z_][A-Za-z0-9_]*$' || continue
+          # also an inline `python3 -c '...; import <stem>'` in a shell fixture
+          (cd "$dir" && grep -alE "(^|[;'\"[:space:]])(import[[:space:]]+([A-Za-z0-9_.]+[[:space:]]*(as[[:space:]]+[A-Za-z0-9_]+[[:space:]]*)?,[[:space:]]*)*${stem}([[:space:],;'\"]|$)|from[[:space:]]+${stem}[[:space:]]+import)" \
+            scripts/test-*.sh scripts/test-*.py scripts/test-*.cjs scripts/*-test.sh scripts/*-test.py scripts/*-test.cjs 2>/dev/null) ;;
+      esac
     done
   done | sort -u
 }
