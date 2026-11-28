@@ -104,7 +104,7 @@ Wording before the context diet of 2026-10-20, verbatim. The rule file now carri
 meanwhile; the lint stamped the SHA, not the tree it read. A first form matched the process list
 against the path and never fired on Windows (no `ps` for node, four spellings of one path). The
 mark file in the checkout's git dir needs neither. The clause under #13 was added after a Windows
-content review noted that no rule named the hold.
+content review noted that no rule named the hold, and narrowed after the next one to what the carriers do (only the two lints mark; only git calls are held - not rm, mv, an Edit or Write call or a redirect).
 
 ### File Rules
 

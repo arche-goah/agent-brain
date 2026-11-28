@@ -358,7 +358,9 @@ process.stdin.on('end', () => {
     let busyGd = treeMoving ? gd : null;
     const wpos = call.args.filter((a) => !a.startsWith('-'));
     if (call.sub === 'worktree' && wpos[0] === 'remove' && wpos[1]) {
-      const target = path.resolve(top, fromShellPath(wpos[1]));
+      // git resolves a relative target against the folder it runs in (`-C`, a `cd`, the shell's cwd), not the repo top
+      // (Windows review of #692, 2026-11-28: `worktree remove --force ../wt` from a subfolder passed)
+      const target = path.resolve(call.repo, fromShellPath(wpos[1]));
       busyGd = fs.existsSync(target) ? gitDir(target) : null;
     }
     if (busyGd && !marker) {

@@ -191,6 +191,10 @@ if [ -n "$BUSY_SH" ]; then
     probe "checkout -f under the run"                   "$ONE" "git -C $PRIV_N checkout -f"                    block
     probe "switch -c n --discard-changes under the run" "$ONE" "git -C $PRIV_N switch -c side --discard-changes" block
     probe "worktree remove of the marked worktree from the main checkout" "$ONE" "git -C $REPO_N worktree remove --force $PRIV_N" block
+    # Windows review of #692, 2026-11-28: a relative target resolves against the folder git runs in, not the repo top
+    mkdir -p "$REPO/sub"
+    probe "worktree remove of the marked worktree by a path relative to a subfolder (-C)" "$ONE" "git -C $REPO_N/sub worktree remove --force ../../${PRIV#"$TMP"/}" block
+    probe "the same from a subfolder the shell stands in" "$ONE" "git worktree remove --force ../../${PRIV#"$TMP"/}" block sess-A "$REPO_N/sub"
     # Windows review of #692, round one (reader gap, taken into the train 2026-11-28): the shell cd-ed into the marked
     # checkout in an earlier command, the call has no -C; the project dir is elsewhere
     probe "a bare switch where the shell stands in the marked checkout" "$ONE" "git switch fixture-lookalike" block sess-A "$PRIV_N"
@@ -202,7 +206,9 @@ if [ -n "$BUSY_SH" ]; then
     touch -t 202601010000 "$BUSY_TREE_FILE"
     probe "a mark older than two hours counts no more"  "$ONE" "git -C $PRIV_N switch fixture-lookalike"       allow
     touch "$BUSY_TREE_FILE"
-  )
+    # bad() sets fail in THIS subshell only - hand it out (Windows review of #692, 2026-11-28: six FAIL lines, exit 0)
+    exit "$fail"
+  ) || fail=1
   marks=$(ls "$(git -C "$PRIV" rev-parse --absolute-git-dir)/agent-busy" 2>/dev/null | wc -l | tr -d ' ')
   [ "$marks" = 0 ] && ok "the mark is gone when the run exits" || bad "a mark is left after the run: $marks"
   probe "after the run: the switch passes"              "$ONE" "git -C $PRIV_N switch fixture-lookalike"       allow
