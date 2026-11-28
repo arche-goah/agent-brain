@@ -67,7 +67,7 @@ rm "$PS/dddd444.fast.ok"
 export CORE_PUSH_REMOTE_URL="https://github.com/example-org/core-shared.git"
 pprobe "a push to a repo whose name starts like the core's is not gated" "git -C /tmp/wt push origin main" allow
 export CORE_PUSH_REMOTE_URL=""
-pprobe "an unknown remote is not gated" "git -C /tmp/wt push nowhere x" allow
+pprobe "an unknown remote is not gated" "git -C $PSN push nowhere x" allow
 unset CORE_PUSH_REMOTE_URL
 # The pushed branch, not HEAD (2026-11-02: a clone standing on main pushed another branch on main's stamp).
 W="$T/wt"; git init -q -b main "$W"; WN="$(native "$W")"
@@ -81,5 +81,23 @@ rprobe "a named branch other than HEAD, only HEAD stamped" "git -C $WN push -u o
 rprobe "the same push of HEAD itself" "git -C $WN push -u origin HEAD:refs/heads/main" allow
 : > "$PS/$FEAT.fast.ok"
 rprobe "the named branch stamped" "git -C $WN push -u origin feat/x" allow
+# A relative -C path (2026-11-28: `cd <scratch> && git clone … ab-mine && … git -C ab-mine push origin <branch>` went out
+# unlinted - the gate read `ab-mine` against the hook's cwd and found no remote). No CORE_PUSH_REMOTE_URL: real remotes.
+R="$T/rel"; git init -q -b main "$R"; git -C "$R" remote add origin "https://github.com/example-org/core.git"
+git -C "$R" -c user.email=t@t -c user.name=t commit -q --allow-empty -m rel-core; RH=$(git -C "$R" rev-parse HEAD)
+O2="$T/relother"; git init -q -b main "$O2"; git -C "$O2" remote add origin "https://github.com/example-org/other.git"
+git -C "$O2" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+cprobe() { verdict "$1" "$(hook "$2" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+cprobe "the incident: clone and push of a relative path in one command" "cd $TN && git clone -q https://github.com/example-org/core.git newclone && git -C newclone push -q origin fix/x" block
+cprobe "a relative path after cd to a core clone, no stamp" "cd $TN && git -C rel push -q origin HEAD" block
+cprobe "a relative path after cd to another repo" "cd $TN && git -C relother push -q origin HEAD" allow
+: > "$PS/$RH.fast.ok"
+cprobe "a relative path after cd to a core clone, stamped" "cd $TN && git -C rel push -q origin HEAD" allow
+cprobe "a relative path read against the project dir" "git -C rel push -q origin HEAD" allow
+rm "$PS/$RH.fast.ok"
+cprobe "a relative path read against the project dir, no stamp" "git -C rel push -q origin HEAD" block
+cprobe "a push without -C after cd to a core clone, no stamp" "cd $TN/rel && git push -q origin HEAD" block
+cprobe "a push without -C after cd to another repo" "cd $TN/relother && git push -q origin HEAD" allow
+cprobe "a git word in a message is no push" "echo 'git push later' > notes.md" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail
