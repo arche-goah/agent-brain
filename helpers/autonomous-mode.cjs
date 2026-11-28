@@ -66,6 +66,8 @@ const BUILTIN_ASK = [
   '\\bput (the |your )?(open )?(decisions|questions) to me\\b',
 ];
 const BUILTIN_YES = ['^\\s*yes\\b'];
+// a chosen part that names the other mode (review of #654, 2026-11-28): staying interactive, being asked
+const MODE_ALT = /\b(interactive|interaktiv|ask|frag)/i;
 // An order that pre-authorizes a LATER question ("once you are ready for X, switch to interactive and ask me the X
 // question"): it opens a DEFERRED window that outlives the turns the operator did not open (operator 2026-11-23, after
 // the gate refused exactly that question: "I told you word for word to switch to interactive as soon as you want to
@@ -193,7 +195,11 @@ function modeAnswer(w, answer, labels, multi) {
   const ls = (labels || []).map((l) => l.trim()).filter(Boolean);
   const parts = multi ? a.split(', ').map((p) => p.trim()) : [a.trim()];
   const chosen = ls.length && parts.every((p) => ls.includes(p)) ? parts : [];
-  if (w.yes.test(a) || chosen.some((c) => w.on.test(c.split(/\s+/)[0] || ''))) return true;
+  const onHead = (c) => w.on.test(c.split(/\s+/)[0] || '');
+  // A multi-select answer that picks the mode option AND its alternative ("Autonomous, Stay interactive") contradicts
+  // itself, and a disagreement never resolves towards autonomous (review of #654, Windows instance 2026-11-28).
+  if (multi && chosen.some(onHead) && chosen.some((c) => !onHead(c) && MODE_ALT.test(c))) return null;
+  if (w.yes.test(a) || chosen.some(onHead)) return true;
   return null;
 }
 
