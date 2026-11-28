@@ -343,6 +343,19 @@ expect "a public commit, then a private push, blocks (control)"  block "$T" "git
 got=$(node -e 'const g=require(process.argv[1]); process.stdout.write(g.targetRepos(process.argv[2], process.argv[3], true).join(","))' \
   "$(native "$GATE")" "Set-Location '$(native "$T/pub space")'; git commit -m 'x'" "$(native "$T/privclone")")
 [ "$got" = "o/pub" ] && ok "PowerShell Set-Location before a commit names its repo" || bad "PowerShell Set-Location: got '$got'"
+# Windows re-review of #679 (2026-11-28): the author check only for calls that create an object - a merge without a
+# commit, a notes read and a tag read/delete in a public clone with a named author wrote no author and were held
+expect "merge --ff-only in a named-author public clone passes"   allow "$T" "git -C $NT/namedclone merge --ff-only origin/main"
+expect "merge --abort in a named-author public clone passes"     allow "$T" "git -C $NT/namedclone merge --abort"
+expect "notes list in a named-author public clone passes"        allow "$T" "git -C $NT/namedclone notes list"
+expect "notes --ref=x show in a named-author public clone passes" allow "$T" "git -C $NT/namedclone notes --ref=x show HEAD"
+expect "tag -l in a named-author public clone passes"            allow "$T/namedclone" 'git tag -l "v*"'
+expect "tag -d / --verify in a named-author public clone pass"   allow "$T" "git -C $NT/namedclone tag -d v1; git -C $NT/namedclone tag --verify v2"
+expect "a bare git tag (a list) in a named-author clone passes"  allow "$T/namedclone" 'git tag'
+expect "merge --no-ff (a merge commit) still blocks the author"  block "$T" "git -C $NT/namedclone merge --no-ff x"
+expect "merge --continue (a merge commit) still blocks"          block "$T" "git -C $NT/namedclone merge --continue"
+expect "notes add still blocks the author"                       block "$T" "git -C $NT/namedclone notes add -m \"clean\""
+expect "tag -a still blocks the author"                          block "$T/namedclone" 'git tag -a v1 -m "clean"'
 # the unreadable-line search has a cap: 20000 publishing words in one unreadable line stay fast (8.5 s before)
 WORDS="$(printf 'open push tag notes commit %.0s' $(seq 1 4000))"
 LONG2="$(printf 'cat <<< y\ngit log --grep "%s' "$WORDS")"

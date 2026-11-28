@@ -234,6 +234,22 @@ function allCalls(cmd, cwd, ps) {
   return gitCalls(cmd, cwd || process.cwd(), ps) || String(cmd).split('\n').flatMap((l) => lineCalls(l, cwd || process.cwd(), ps));
 }
 const textCalls = (cmd, cwd, ps) => allCalls(cmd, cwd, ps).filter((c) => GIT_TEXT_CALLS.includes(c.sub));
+// Does the call write an object that carries the author? (Windows re-review of #679, 2026-11-28: with merge and notes
+// text calls in every mode, `merge --ff-only`, `merge --abort` and `notes list` in a public clone with a named author
+// were held, and `tag -l` already was.) Not: a merge that makes no commit (--ff-only, --abort, --quit), a notes read
+// (list, show, get-ref; a bare `git notes` lists), a tag read or delete (-l/--list, -d/--delete, -v/--verify, a bare
+// `git tag`). `merge --continue` concludes a merge commit and stays.
+function createsObject(c) {
+  const a = c.args || [];
+  const has = (...f) => a.some((w) => f.includes(w) || f.some((x) => x.startsWith('--') && w.startsWith(x + '=')));
+  if (c.sub === 'merge') return !has('--ff-only', '--abort', '--quit');
+  if (c.sub === 'notes') {
+    const verb = a.find((w) => !w.startsWith('-'));
+    return !!verb && !['list', 'show', 'get-ref'].includes(verb);
+  }
+  if (c.sub === 'tag') return a.length > 0 && !has('-l', '--list', '-d', '--delete', '-v', '--verify');
+  return true;
+}
 // A text goes where the call that carries it runs; a push in the same command sends commits made before, which were
 // judged when they were made (review of #679, probe 17: `git -C <private> commit -m "<name>"; git -C <public> push`
 // was held - the private message judged against the public push). So the push's folder counts only when no call
@@ -398,8 +414,10 @@ function gate(input, script) {
     readFiles(referencedFiles(cmd));
   }
   const a = commandParts(cmd).filter((p) => AUTHOR_RX.test(p.judge)).map((p) => AUTHOR_RX.exec(p.raw)).find(Boolean);
-  const tc = textCalls(cmd, cwd, ps);
-  if (a || tc.length) {
+  // the author is judged for the calls that write it; the AUTHOR_RX match only where the reader saw no text call at all
+  const tcAll = textCalls(cmd, cwd, ps);
+  const tc = tcAll.filter(createsObject);
+  if (tc.length || (a && !tcAll.length)) {
     const dir = (tc[0] && tc[0].dir) || (a && a[3] ? resolveFrom(cwd, unquote(a[3])) : cwd);
     try {
       const ident = execFileSync('git', ['-C', dir, 'var', 'GIT_AUTHOR_IDENT'],
