@@ -100,7 +100,8 @@ out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$ou
 fresh p; ( run p upd="x -> y" STUB_HOLD="$T/p.go" > "$T/p.1" ) & ( run p upd="x -> y" STUB_HOLD="$T/p.go" > "$T/p.2" ) & wait
 touch "$T/p.go"; wait_rc "$T/p"
 n=$(cat "$T/p.1" "$T/p.2" | grep -ac "started automatically")
-[ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1; }
+[ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1
+  for f in "$T/p.1" "$T/p.2" "$T/p/.claude-state/brain-update-auto.log"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
 wait_rc "$T/p"
 fresh o; held "BRAIN_UPDATE_AUTO_OFF holds it" o "BRAIN_UPDATE_AUTO_OFF*" BRAIN_UPDATE_AUTO_OFF=1
 
