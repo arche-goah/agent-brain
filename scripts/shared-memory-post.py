@@ -298,7 +298,10 @@ HEAD_SHA = re.compile(r"\bat (?:head )?`?([0-9a-f]{7,40})\b")
 # ... post again once gh reads it" forever). Measured with gh 2026-11-28: a compare of an unknown ref or sha says
 # "Not Found (HTTP 404)", `pr view` of an unknown number "Could not resolve to a PullRequest".
 MISSING = "missing"
-_NOT_THERE = re.compile(r"HTTP 404|Could not resolve to a", re.I)
+# Only a PullRequest that does not resolve is a missing head; "Could not resolve to a Repository" is a repo the token
+# cannot read (content review of #662, round two: it was named "no such head - check the name", which no corrected
+# name can pass). A compare 404 is the same for an unknown head and an unreadable repo: _missing_or_unread decides.
+_NOT_THERE = re.compile(r"HTTP 404|Could not resolve to a PullRequest", re.I)
 
 
 def _gh_json(args):
@@ -312,6 +315,11 @@ def _gh_json(args):
         return json.loads(r.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
+
+
+def _missing_or_unread(repo: str):
+    """A 404 means no such head only when the repo itself reads (one cheap call); else the head stays unread."""
+    return MISSING if isinstance(_gh_json(["api", f"repos/{repo}", "--jq", "{n: .full_name}"]), dict) else None
 
 
 def is_release_pr(repo: str, n: str):
@@ -341,9 +349,9 @@ def is_release_branch(repo: str, branch: str):
             got = [is_release_pr(repo, str(p.get("number"))) for p in prs]
             return True if True in got else (None if None in got else False)
         # read, nothing found, after a 404: no such head; a failed list (or a failed compare) stays unread
-        return MISSING if d == MISSING and isinstance(prs, list) else None
+        return _missing_or_unread(repo) if d == MISSING and isinstance(prs, list) else None
     if d == MISSING:
-        return MISSING
+        return _missing_or_unread(repo)
     if not isinstance(d, dict):
         return None
     return RELEASE_FILE in (d.get("f") or [])

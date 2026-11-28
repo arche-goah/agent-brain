@@ -244,13 +244,19 @@ def main() -> int:
         ghb = Path(tempfile.mkdtemp())
         stub = ghb / "gh-stub.py"
         stub.write_text(
-            "import json, sys\n"
+            "import json, os, sys\n"
             "if sys.argv[1:3] == ['pr', 'list'] and 'train/listfail' in sys.argv:\n"
             "    print('could not connect', file=sys.stderr); sys.exit(1)\n"
             "if sys.argv[1:3] == ['pr', 'list']:\n"
             "    print(json.dumps([{'number': 8}] if 'train/release-2-1-7-merged' in sys.argv else [])); sys.exit(0)\n"
             "n = sys.argv[3]\n"
             "repo = sys.argv[5] if len(sys.argv) > 5 else ''\n"
+            "if sys.argv[1] == 'api' and '/compare/' not in sys.argv[2]:\n"
+            "    if os.environ.get('GH_STUB_NOREPO'):\n"
+            "        print('gh: Not Found (HTTP 404)', file=sys.stderr); sys.exit(1)\n"
+            "    print(json.dumps({'n': sys.argv[2][6:]})); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['pr', 'view'] and n == '77':\n"
+            "    print(\"GraphQL: Could not resolve to a Repository with the name 'o/core'.\", file=sys.stderr); sys.exit(1)\n"
             "if sys.argv[1] == 'api' and any(w in sys.argv[2] for w in ('merged', 'typo', 'deadbee', 'listfail')) \\\n"
             "        or sys.argv[1] == 'api' and sys.argv[2].endswith('.'):\n"
             "    print('gh: Not Found (HTTP 404)', file=sys.stderr); sys.exit(1)\n"
@@ -414,9 +420,17 @@ def main() -> int:
                      2, "no such head o/core#99999", "a PR number gh cannot resolve is named as no such head"),
                     ("Branch list failed", "Please run every fixture suite on Windows at train/listfail.",
                      2, "could not read o/core train/listfail", "control: a 404 with a FAILED PR list stays unread"),
+                    # content review of #662, round two: a repo the token cannot read is unread, never "no such head"
+                    ("Unreadable repo PR", "Please run the fixtures on Windows at the head of #77.",
+                     2, "could not read o/core#77", "a PR in a repo gh cannot resolve stays unread, not no such head"),
+                    ("Unreadable repo commit", "Please run the full lint on Windows at deadbee.",
+                     2, "could not read o/core deadbee", "a commit 404 in a repo that does not read stays unread"),
                 ):
+                    if title == "Unreadable repo commit":
+                        os.environ["GH_STUB_NOREPO"] = "1"
                     r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", title, "--body", body,
                              me="alex-mac", brain=cip)
+                    os.environ.pop("GH_STUB_NOREPO", None)
                     check(f"hand check: {label}", r.returncode == want and text in r.stdout, r.stdout + r.stderr)
             finally:
                 shutil.rmtree(cip, True)
