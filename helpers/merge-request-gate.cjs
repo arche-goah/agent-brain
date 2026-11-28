@@ -248,6 +248,11 @@ function ciNotGreen(pr, t, cmd) {
  * Override, said in the call: `# FINDING-CLOSED: <where>`.
  */
 const FINDING_RX = /^\s*(?:[-*>]\s*)*(?:\*\*)?(?:finding|FAIL)\b/im;
+// An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
+// now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, heavy-metal#130: the gate
+// held the merge on its own answer line). An own comment that opens with "Answer to" / "Reply to" neither opens nor
+// closes a finding.
+const ANSWER_RX = /^\s*(?:\*\*)?(?:answer|reply) to\b/i;
 function findingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
@@ -255,6 +260,7 @@ function findingOpen(pr, key, t, cmd) {
   for (const c of pr.comments || []) {
     const b = String(c.body || '');
     if (!mine.test(b)) continue;
+    if (ANSWER_RX.test(b.replace(/<!--[\s\S]*?-->/g, ''))) continue;
     if (FINDING_RX.test(b)) open = b;
     else if (OK_RX.test(b)) open = null;
   }
