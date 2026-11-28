@@ -260,7 +260,9 @@ function findingOpen(pr, key, t, cmd) {
   for (const c of pr.comments || []) {
     const b = String(c.body || '');
     if (!mine.test(b)) continue;
-    if (ANSWER_RX.test(b.replace(/<!--[\s\S]*?-->/g, ''))) continue;
+    // the first line that is not a lone HTML comment (the instance key usually stands on its own line)
+    const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^<!--.*-->$/.test(l)) || '';
+    if (ANSWER_RX.test(first)) continue;
     if (FINDING_RX.test(b)) open = b;
     else if (OK_RX.test(b)) open = null;
   }
