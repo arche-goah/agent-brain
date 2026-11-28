@@ -248,9 +248,34 @@ then an explicit release follows.
      changes go to suite repos next to the brain; a suite patch left uncommitted passes a
      close that only looked at the brain's tree (coherence-scan 2026-09-18). For each
      `FAIL neighbour repo` / `FAIL shared-memory` line from step 2: commit and push under
-     that repo's own rules, or name it in the close report with a reason (another
-     session's work counts as a reason — say so). A repo this session wrote to that
-     `config/ecosystem.json` does not list is checked by hand (`git status`) and named.
+     that repo's own rules, or name it in the close report with a reason. The goal the
+     report answers for every such repo: **no work of this session lives on one disk
+     only** (measured 2026-11-28 on one instance: a lab repo's work of three days stood
+     only in the working copy after a close that named "files of other sessions" as its
+     reason; the same repo held a second such deferral from 17 days earlier).
+     - **Another session's work** is a reason only when that session may be alive. It counts
+       as gone only on one of two records: the peer's own close in the session log, or no
+       other session on the machine at all - `bash core/scripts/parallel-sessions.sh` run on
+       the BRAIN's path giving exit 0 (sessions start in the brain folder and write a
+       neighbour repo by absolute path, so the neighbour repo's own exit 0 does not see them;
+       review of 2026-11-28). Its leftovers are then this brain's, committed by path like the
+       own. Everything else - a repo-exact exit 0 for the neighbour repo alone, exit 1, exit 2 -
+       means "peer status not measurable": treat the peer as alive, commit none of its paths,
+       and name them in the report as such. Files of several sessions mixed in one tree are no
+       reason by themselves: commit by path (working rule #12).
+     - **This session's own work that stays uncommitted** on the repo's main line (a repo
+       that takes only PRs, a PR not ready) goes to a backup branch without touching the
+       shared working copy - no switch, no stash, no reset (working rule #12): a worktree
+       under the scratchpad (`git worktree add <scratch>/wip <base>`), this session's paths
+       carried over with their deletions and renames (`git -C <repo> diff <base> -- <own paths>
+       | git -C <scratch>/wip apply`, plus own new files copied), committed there and pushed as
+       `wip/<date>-<topic>`, then `git -C <repo> worktree remove <scratch>/wip` - a scratchpad
+       a reboot clears would leave the shared repo a dangling worktree entry. The push follows the
+       instance's push rule: where that rule gates it, the close asks the same question
+       as above and names the branch it would push. Secrets, `.env` and paths the instance
+       keeps local never go into it.
+     A repo this session wrote to that `config/ecosystem.json` does not list is checked by
+     hand (`git status`) and named.
      **A closing session starts no watch it cannot see through.** A push here is a commit
      reaching its remote; it does not open new duties. Where a push would expect a reaction
      — a new PR whose CI has to be read, a shared-memory request awaiting an answer — the
