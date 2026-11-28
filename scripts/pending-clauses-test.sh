@@ -76,6 +76,11 @@ printf '{"own_date_readers": ["sub/waits.json", "nope.json"]}\n' > "$TMP/brain/.
 out=$("$PY" "$HERE/pending-clauses.py" --repo "$TMP/brain" --core "$TMP/core" --today 2026-10-31 2>&1)
 grep -q "sub/waits.json:1" <<<"$out" && bad "a path entry leaves exactly that file to its reader" || ok "a path entry leaves exactly that file to its reader"
 grep -q "nope.json" <<<"$out" && ok "a name that matches no file is warned" || bad "a name that matches no file is warned (got: $out)"
+out=$("$PY" "$HERE/pending-clauses.py" --repo "$TMP/brain" --core "$TMP/core" --today 2026-10-31 2>/dev/null)
+grep -q "nope.json" <<<"$out" && ok "the no-file warning reaches stdout (brain-update drops stderr)" || bad "the no-file warning reaches stdout (got: $out)"
+printf '{"own_date_readers": "waits.json"}\n' > "$TMP/brain/.claude/rules/pending-clauses.json"
+out=$("$PY" "$HERE/pending-clauses.py" --repo "$TMP/brain" --core "$TMP/core" --today 2026-10-31 2>/dev/null); rc=$?
+[ "$rc" -eq 0 ] && grep -q "own_date_readers is not a list" <<<"$out" && ok "a string for own_date_readers is warned on stdout" || bad "a string for own_date_readers is warned on stdout (rc=$rc: $out)"
 printf '{"own_date_readers": null, "patterns": 7, "date_words": "x"}\n' > "$TMP/brain/.claude/rules/pending-clauses.json"
 out=$("$PY" "$HERE/pending-clauses.py" --repo "$TMP/brain" --core "$TMP/core" --today 2026-10-31 2>&1); rc=$?
 [ "$rc" -eq 0 ] && grep -q "EXPIRED CLAUDE.md:2" <<<"$out" && ok "null or wrong types: exit 0 and the report still stands" || bad "null or wrong types (rc=$rc: $out)"

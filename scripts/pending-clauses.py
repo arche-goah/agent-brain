@@ -140,9 +140,13 @@ def main():
     files = rule_files(repo)
     under = {f: f.relative_to(rules).as_posix() for f in files if f.is_relative_to(rules)}
     left_to_reader = lambda f: f.name in OWN_DATE_READER or under.get(f) in own   # noqa: E731
+    # both warnings on stdout: brain-update.sh drops stderr, so a warning there never reached its one caller (review of
+    # #700, Windows instance 2026-11-28)
+    raw = instance_data(repo).get("own_date_readers")
+    if raw is not None and not isinstance(raw, list):
+        print(f"pending-clauses: own_date_readers is not a list ({type(raw).__name__}) - nothing left out")
     for n in sorted(own - set(under.values())):
-        print(f"pending-clauses: own_date_readers names {n!r}, no such file under .claude/rules - nothing left out",
-              file=sys.stderr)
+        print(f"pending-clauses: own_date_readers names {n!r}, no such file under .claude/rules - nothing left out")
     cache, stale, unread, expired, left = {}, [], [], [], []
     for f in files:
         try:
