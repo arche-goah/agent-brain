@@ -581,6 +581,13 @@ function promptModes(transcriptPath, cwd) {
     else if (confirming && on && !running) { confirm = { direction: 'autonomous', text: own, at }; on = false; }
     else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }
     else if (confirming && (on || off)) confirm = null; // the operator named the mode in force: nothing left to confirm
+    // "Continue autonomously, unless there are questions that need me - then bring them" asks for the questions AND
+    // orders the run: the asking reading wins above, and outside a run it opened nothing - no window, no pending
+    // question -, so nothing held the work and the questions never came (macOS instance 2026-11-28, mid-turn
+    // message; the classifier read asks_open, the words an on-word; operator: "you stay interactive but ask
+    // nothing"). The on-word in an asking prompt opens the mode-confirm question: the collected questions come
+    // with it, the answer decides. Only words open it - a question costs one dialog, it switches nothing.
+    else if (confirming && asks && !running && !w.off.test(own) && ordersOn(w.on, own)) confirm = { direction: 'autonomous', text: own, at };
     if (on) { state = ordered = true; lastOn = at; }
     // "What is open for me?" brings the questions (operator 2026-11-03, translated: "why did you just switch to
     // interactive? no questions came. either the questions, or stay autonomous"): the asking prompt opens a `window` -

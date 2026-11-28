@@ -221,6 +221,31 @@ f="$T/q1.jsonl"; { cat "$T/i1.jsonl"; asst "x"; user "noch mal interaktiv bitte"
 dmode "a quote in the question: its answer still decides" "$f" interactive
 dpend "a quote in the question: the wait ends" "$f" none
 
+# An asking prompt that also orders the run, outside a run (macOS instance 2026-11-28, typed mid-turn, the operator's
+# language translated): the classifier read asks_open and no mode change, so neither a window nor a pending question
+# came, and the work ran on without the questions. The on-word opens the mode-confirm question; the answer decides.
+AQ="$T/aq"; mkdir -p "$AQ/.claude/rules" "$AQ/.claude-state"
+printf '%s\n' '{"mode_confirm": true}' > "$AQ/.claude/rules/autonomous-patterns.json"
+tuser() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}\n' "$1" "$(js "$2")"; }
+tqueued() { printf '{"type":"attachment","timestamp":"%s","attachment":{"type":"queued_command","prompt":%s,"origin":{"kind":"human"}}}\n' "$1" "$(js "$2")"; }
+arec() { printf '{"at":"%s","session":"%s","mode":"hook","model":{"asks_open":true,"mode_change":false,"mode_on":false,"mode_off":false,"correction":false}}\n' "$1" "$2"; }
+apend() { local got; got="$(node -e 'const p=require(process.argv[1]).confirmPending(process.argv[2],process.argv[3]);process.stdout.write(p?p.direction:"none")' "$(native "$M")" "$(native "$2")" "$(native "$AQ")")"
+  [ "$got" = "$3" ] && ok "$1: pending $3" || bad "$1: expected pending $3, got $got"; }
+AQT='continue autonomously, unless there are questions that need me - then bring them'
+f="$T/aq1.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tqueued 2026-11-28T14:29:09Z "$AQT"; } > "$f"
+arec 2026-11-28T14:29:12Z aq1 > "$AQ/.claude-state/intent-classifier.jsonl"
+apend "incident 2026-11-28: an asking prompt with an on-word, typed mid-turn, opens the question" "$f" autonomous
+f="$T/aq2.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tuser 2026-11-28T14:29:09Z "$AQT"; } > "$f"
+arec 2026-11-28T14:29:12Z aq2 > "$AQ/.claude-state/intent-classifier.jsonl"
+apend "the same as a prompt of its own" "$f" autonomous
+f="$T/aq3.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tqueued 2026-11-28T14:29:09Z "are there questions that need me? then bring them"; } > "$f"
+arec 2026-11-28T14:29:12Z aq3 > "$AQ/.claude-state/intent-classifier.jsonl"
+apend "control: an asking prompt without an on-word opens nothing" "$f" none
+f="$T/aq4.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tqueued 2026-11-28T14:29:09Z "$AQT"; confirm a4 mode-confirm "This prompt's work" "This prompt's work" "Stay interactive"; } > "$f"
+arec 2026-11-28T14:29:12Z aq4 > "$AQ/.claude-state/intent-classifier.jsonl"
+apend "the answer ends the wait" "$f" none
+[ "$(node "$M" "$(native "$f")" "$(native "$AQ")")" = autonomous ] && ok "the answer naming a scope switches it on" || bad "the answer did not switch"
+
 # The instance switch `mode_confirm` (operator 2026-11-25: "provide both options"): missing or false = the direct
 # switch of before - a brain that sets nothing sees no change. The close words and the ask window hold in both settings.
 OFF="$T/off"; mkdir -p "$OFF/.claude/rules"
