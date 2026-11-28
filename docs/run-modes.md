@@ -74,7 +74,9 @@ mode word waiting then), and a question asked before 2026-11-26 in the old order
 order - the update re-reads no earlier answer. The question carries the header
 `mode-confirm` and a short explanation from this page (no extra rights; questions collected or asked at once). Until it
 is answered the mode stays as it is, and the autonomous gate holds every call but reads and the question itself
-(`helpers/mode-confirm.cjs`). A rejected question switches nothing; a word naming the mode already in force asks nothing. The mode question at the
+(`helpers/mode-confirm.cjs`). One exception: a prompt that asks for the open points AND carries an on-word, outside a
+run, opens the question by its words alone (a remark about the mode reads the same), so it holds no call - only the turn
+end, once, until the question is asked. A rejected question switches nothing; a word naming the mode already in force asks nothing. The mode question at the
 end of a question dialog ("continue autonomously?") takes the same form: a mode question without the header is held.
 **Closing the session is no mode switch** (operator 2026-11-25: "closing always closes"): a close word ("close the
 session", "we're done for today"; the operator's language: `close_patterns`) ends the autonomous mode at once, with no

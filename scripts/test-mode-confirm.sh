@@ -238,6 +238,19 @@ apend "incident 2026-11-28: an asking prompt with an on-word, typed mid-turn, op
 f="$T/aq2.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tuser 2026-11-28T14:29:09Z "$AQT"; } > "$f"
 arec 2026-11-28T14:29:12Z aq2 > "$AQ/.claude-state/intent-classifier.jsonl"
 apend "the same as a prompt of its own" "$f" autonomous
+# Windows review of #672 (2026-11-28): the branch is decided by words alone, so a remark ABOUT the mode that asks for
+# the open points opens it too. It therefore holds no call - only the turn end, once: the question still comes, a
+# misread costs one dialog, never a held turn.
+ahook() { printf '{"tool_name":"%s","transcript_path":%s,"session_id":"%s","cwd":%s,"tool_input":{}}' "$1" "$(js "$(native "$2")")" "$3" "$(js "$(native "$AQ")")"; }
+apre() { CLAUDE_PROJECT_DIR="$(native "$AQ")" node -e 'let r="";process.stdin.on("data",c=>r+=c).on("end",()=>{const x=require(process.argv[1]).pre(JSON.parse(r));process.stdout.write(x?"held":"pass")})' "$(native "$C")"; }
+ast() { printf '{"transcript_path":%s,"session_id":"%s","cwd":%s}' "$(js "$(native "$1")")" "$2" "$(js "$(native "$AQ")")" | CLAUDE_PROJECT_DIR="$(native "$AQ")" node "$C" stop; }
+[ "$(ahook Edit "$f" aq2 | apre)" = pass ] && ok "asking prompt with an on-word: an edit is not held (turn end only)" || bad "asking prompt with an on-word: the edit was held"
+[ -n "$(ast "$f" aq2)" ] && ok "asking prompt with an on-word: the turn end is held for the question" || bad "asking prompt with an on-word: the turn end passed"
+[ -z "$(ast "$f" aq2)" ] && ok "asking prompt with an on-word: the turn end is held once" || bad "asking prompt with an on-word: held twice"
+f="$T/aq5.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tuser 2026-11-28T14:29:09Z "you worked autonomously although I never ordered that. what is open for me?"; } > "$f"
+arec 2026-11-28T14:29:12Z aq5 > "$AQ/.claude-state/intent-classifier.jsonl"
+apend "a remark about the mode that asks for the open points opens the question too (words alone)" "$f" autonomous
+[ "$(ahook Bash "$f" aq5 | apre)" = pass ] && ok "the remark about the mode holds no call" || bad "the remark about the mode held a call"
 f="$T/aq3.jsonl"; { tuser 2026-11-28T14:00:00Z "fix the parser"; asst "x"; tqueued 2026-11-28T14:29:09Z "are there questions that need me? then bring them"; } > "$f"
 arec 2026-11-28T14:29:12Z aq3 > "$AQ/.claude-state/intent-classifier.jsonl"
 apend "control: an asking prompt without an on-word opens nothing" "$f" none

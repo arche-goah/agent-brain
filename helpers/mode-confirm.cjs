@@ -17,6 +17,7 @@
  *         every call but a read and the question tool is held, with the question to ask and its explanation. A
  *         mode-confirm question needs at least two options; the mode the operator's words name comes first (towards
  *         interactive the interactive option first, towards autonomous the scope options first, "stay interactive" last).
+ *         A `soft` question (an asking prompt that also carries an on-word, read by the words alone) holds no call.
  *   stop  Stop check (stop-dispatcher row MODE-CONFIRM): a turn end with the question not asked is held once per mode word.
  * Cost: the transcript is re-read only when the bytes appended since the last call hold an operator prompt or a
  * question-tool result (state .claude-state/mode-confirm.json, per session) - the reader takes about 1.2 s on a
@@ -148,7 +149,9 @@ function pre(input, r) {
     return null;
   }
   const p = pending(input, rt);
-  if (!p) return null;
+  // a `soft` question (an asking prompt with an on-word, read by words alone - autonomous-mode.cjs) holds no call:
+  // only the turn end asks for it (stop below), so a remark about the mode costs one dialog, not a held turn
+  if (!p || p.soft) return null;
   return `MODE-CONFIRM: the operator's words "${String(p.text || '').replace(/\s+/g, ' ').slice(0, 80)}" read as a switch to `
     + `${p.direction.toUpperCase()} - a mode word never switches by itself, only the answer to the mode-confirm question does `
     + '(operator order 2026-11-25). Not issued. First ' + ask(p) + '. The question text carries this short explanation, in '
