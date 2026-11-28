@@ -13,7 +13,8 @@
  *
  * WHAT: on a Bash `git ... commit` that names a watched file, every id the file ADDS against HEAD must
  * appear in THIS session's transcript (the session wrote or read it). An id the transcript never saw
- * is another session's entry: deny, naming it. Escape `# FOREIGN-ENTRY-OK: <why>` in the command.
+ * is another session's entry: deny, naming it. A line added INSIDE an entry that stood at HEAD counts as this
+ * session's only if its text (or every word of five or more letters in it) is in the transcript. Escape `# FOREIGN-ENTRY-OK: <why>` in the command.
  * Data: <project>/.claude/rules/foreign-entry.json (template: templates/rules-instance/foreign-entry.json)
  *   files          watched paths, repo-relative, forward slashes
  *   id_pattern     regex, first group = the id (default `^id:\s*(\S+)`)
@@ -77,6 +78,44 @@ function addedIds(cwd, file, rx) {
   return out;
 }
 
+/** Lines the diff adds INSIDE an entry that already stood at HEAD (2026-11-28, measured on the macOS instance: one
+ *  session added a "repeat ..." line under an old register id with the Edit tool, another session's close commit
+ *  carried it along - only added id lines were checked, and the old id sits in both transcripts). Returns
+ *  [{ id, text }] for every non-blank added line whose nearest id above, in the working file, was not added itself. */
+function linesInOldEntries(cwd, file, rx) {
+  let diff = '', body = '';
+  try {
+    diff = execFileSync('git', ['-C', cwd, 'diff', '-U0', 'HEAD', '--', ':/' + file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    body = fs.readFileSync(path.join(top, file), 'utf8');
+  } catch (e) { return []; }
+  const added = new Set();
+  for (const m of diff.matchAll(/^@@ -\d+,0 \+(\d+)(?:,(\d+))? @@/gm)) {
+    const start = Number(m[1]), n = m[2] === undefined ? 1 : Number(m[2]);
+    for (let i = start; i < start + n; i++) added.add(i);
+  }
+  const lines = body.split('\n');
+  const out = [];
+  let id = null, idAdded = false;
+  lines.forEach((line, i) => {
+    const m = rx.exec(line);
+    if (m) { id = m[1]; idAdded = added.has(i + 1); return; }
+    // a heading opens the next entry: the lines between it and its id belong to no old entry
+    if (/^#{1,6}\s/.test(line)) { id = null; return; }
+    if (!added.has(i + 1) || !line.trim() || id === null || idAdded) return;
+    out.push({ id, text: line.trim() });
+  });
+  return out;
+}
+
+/** This session wrote or read the line: its text, its JSON-escaped text, or every distinctive word of it is in the
+ *  transcript (a line built by a script from its arguments carries their words). No distinctive word: not judged. */
+function seen(transcript, text) {
+  if (transcript.includes(text) || transcript.includes(JSON.stringify(text).slice(1, -1))) return true;
+  const words = text.match(/[\p{L}\p{N}][\p{L}\p{N}_-]{4,}/gu) || [];
+  return words.every((w) => transcript.includes(w));
+}
+
 function main(raw) {
   let input;
   try { input = JSON.parse(raw); } catch (e) { return ''; }
@@ -98,6 +137,11 @@ function main(raw) {
     if (patterns[file]) { try { rx = new RegExp(patterns[file]); } catch (e) { rx = idRx; } }
     for (const id of addedIds(cwd, file, rx)) {
       if (!transcript.includes(id)) foreign.push(`${file}: ${id}`);
+    }
+    // file_patterns files carry their id on every line; the line check is for entry files with an id header only
+    if (patterns[file]) continue;
+    for (const l of linesInOldEntries(cwd, file, rx)) {
+      if (!seen(transcript, l.text)) foreign.push(`${file}: a line added inside ${l.id} ("${l.text.slice(0, 60)}")`);
     }
   }
   if (!foreign.length) return '';
