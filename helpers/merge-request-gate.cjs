@@ -249,10 +249,12 @@ function ciNotGreen(pr, t, cmd) {
  */
 const FINDING_RX = /^\s*(?:[-*>]\s*)*(?:\*\*)?(?:finding|FAIL)\b/im;
 // An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
-// now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, heavy-metal#130: the gate
-// held the merge on its own answer line). An own comment that opens with "Answer to" / "Reply to" neither opens nor
-// closes a finding.
+// now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, a private project repo: the
+// gate held the merge on its own answer line). An own comment that opens with "Answer to" / "Reply to" closes no
+// finding, and opens one only when it raises a new one: the review's finding form or a "Verdict: not OK" (a reviewer's
+// reply to the author's answer is where a finding is reopened).
 const ANSWER_RX = /^\s*(?:\*\*)?(?:answer|reply) to\b/i;
+const ANSWER_RAISES_RX = /\*\*finding \(builder|\bverdict:\s*not ok\b/i;
 function findingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
@@ -263,14 +265,14 @@ function findingOpen(pr, key, t, cmd) {
     // the first line that is not the instance-key line (the key usually stands on a line of its own); plain string
     // tests, no HTML-matching regex (CodeQL js/bad-tag-filter, js/incomplete-multi-character-sanitization)
     const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
-    if (ANSWER_RX.test(first)) continue;
+    if (ANSWER_RX.test(first)) { if (ANSWER_RAISES_RX.test(b)) open = b; continue; }
     if (FINDING_RX.test(b)) open = b;
     else if (OK_RX.test(b)) open = null;
   }
   if (!open) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - an own finding is still open:\n` +
-    '  > ' + (open.split(/\r?\n/).find((l) => FINDING_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    '  > ' + (open.split(/\r?\n/).find((l) => FINDING_RX.test(l) || ANSWER_RAISES_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
     'Close it with a later comment of this instance that says OK at the head, or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: 2026-10-26, the merge table says open own findings hold the merge; nothing read it.');

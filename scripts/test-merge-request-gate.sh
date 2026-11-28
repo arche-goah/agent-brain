@@ -190,7 +190,11 @@ probe "own finding, later own OK" "$M" allow
 rpr '[]' '["Finding: x <!-- instance-key: 0123456789 -->"]'
 probe "another instance's finding (not this gate's)" "$M" allow
 rpr '[]' "[\"<!-- instance-key: $KEY -->\\nAnswer to the Windows re-review of 2026-11-28 (at 7ac84db). Head now fc2718d.\\n\\n- **Finding 3 (break in the PR body)** - the body now names the OSC change.\"]"
-probe "the author's own answer listing the findings (heavy-metal#130, 2026-11-28)" "$M" allow
+probe "the author's own answer listing the findings (a private project repo, 2026-11-28)" "$M" allow
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\n**Finding (builder: PR author)**: finding 2 is not fixed.\\n\\nVerdict: not OK as is\"]"
+probe "  ... a reply that raises a new finding in the finding form (control)" "$M" block
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\nThe second point still stands.\\n\\nVerdict: not OK - the fix misses the CRLF case\"]"
+probe "  ... a reply that says Verdict: not OK (control)" "$M" block
 rpr '[]' "[\"<!-- instance-key: $KEY -->\\nNote on the re-review.\\n\\n- **Finding 3 (break in the PR body)** - still open.\"]"
 probe "  ... the same line in a comment that is no answer (control)" "$M" block
 rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"<!-- instance-key: $KEY -->\\nAnswer to the review: - **Finding 1** - fixed in abc1234.\"]"
