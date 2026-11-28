@@ -39,6 +39,25 @@ scan() {
 out=$(scan "$ROOT/helpers")
 [ -z "$out" ] && ok "no core helper reads a shell command from Bash alone" || bad "Bash-only sites:
 $out"
+# The same class at the matcher level (Windows re-review of #691, 2026-11-27: the junk-cleaner PostToolUse matcher
+# read `Bash` alone, and the helpers scan cannot see hooks.json): a matcher that fires on Bash fires on PowerShell.
+mscan() {
+  node -e '
+    const h = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hooks || {};
+    for (const [ev, list] of Object.entries(h)) for (const e of list || []) {
+      if (typeof e.matcher !== "string") continue;
+      const rx = new RegExp(`^(?:${e.matcher})$`);
+      if (rx.test("Bash") && !rx.test("PowerShell")) console.log(`${ev}: matcher "${e.matcher}"`);
+    }' "$(native "$1")"
+}
+out=$(mscan "$ROOT/hooks/hooks.json")
+[ -z "$out" ] && ok "every hooks.json matcher that fires on Bash fires on PowerShell" || bad "Bash-only matchers:
+$out"
+printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[]},{"matcher":"Bash|PowerShell","hooks":[]},{"matcher":".*","hooks":[]}]}}\n' > "$T/m.json"
+out=$(mscan "$T/m.json")
+case "$out" in *'"Bash"'*) ok "a Bash-only matcher is found";; *) bad "Bash-only matcher not found: $out";; esac
+case "$out" in *PowerShell*|*'.*'*) bad "a matcher that covers PowerShell was flagged: $out";; *) ok "Bash|PowerShell and .* pass";; esac
+
 node -e 'const s=require(process.argv[1]); process.exit(s.isShell("Bash") && s.isShell("PowerShell") && !s.isShell("Agent") ? 0 : 1)' \
   "$(native "$ROOT/helpers/shell-tools.cjs")" && ok "isShell: Bash and PowerShell yes, Agent no" || bad "isShell answers wrong"
 
