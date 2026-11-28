@@ -252,9 +252,10 @@ const FINDING_RX = /^\s*(?:[-*>]\s*)*(?:\*\*)?(?:finding|FAIL)\b/im;
 // now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, a private project repo: the
 // gate held the merge on its own answer line). An own comment that opens with "Answer to" / "Reply to" closes no
 // finding, and opens one only when it raises a new one: the review's finding form or a "Verdict: not OK" (a reviewer's
-// reply to the author's answer is where a finding is reopened).
+// reply to the author's answer is where a finding is reopened). Both only at the start of a line, the way a review
+// writes them: an answer that QUOTES the form in prose or backticks raises nothing.
 const ANSWER_RX = /^\s*(?:\*\*)?(?:answer|reply) to\b/i;
-const ANSWER_RAISES_RX = /\*\*finding \(builder|\bverdict:\s*not ok\b/i;
+const ANSWER_RAISES_RX = /^\s*(?:[-*>]\s*)*(?:\*\*finding \(builder|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)/im;
 function findingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
