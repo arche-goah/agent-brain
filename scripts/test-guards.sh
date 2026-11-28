@@ -473,6 +473,10 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: a wait script's path assigned, then read" Bash command 'W=/tmp/x/scripts/wait-link.sh; wc -l $W' allow
   tr_probe "mechanism-guard/core rule: the lint mirror's path assigned, then read" Bash command 'L=/tmp/x/scripts/ci-lint-local.sh; head -5 $L' allow
   tr_probe "mechanism-guard/core rule: the push lint's path assigned, then read" Bash command 'L=/tmp/x/scripts/core-push-lint.sh; sed -n 1,20p $L' allow
+  # ... but an assignment the same line then RUNS through the variable is a run (Windows review 2026-11-28: held on main)
+  tr_probe "mechanism-guard/core rule: a watch script's path assigned, then run as bash \$S, still blocks" Bash command 'S=/p/ci-watch.sh; bash $S pr o/r 5' block
+  tr_probe "mechanism-guard/core rule: a wait script's path assigned, then run as \"\${W}\", still blocks" Bash command 'W=/p/scripts/wait-link.sh; "${W}" sw1' block
+  tr_probe "mechanism-guard/core rule: the push lint's path assigned, then run as bash \"\$L\", still blocks" Bash command 'L=/p/scripts/core-push-lint.sh; bash "$L" --fast' block
   tr_probe "mechanism-guard/core rule: an env prefix before bash x-watch.sh still blocks" Bash command "VAR=x bash core/scripts/collab-watch.sh" block
   tr_probe "mechanism-guard/core rule: CI_WATCH_SHA before bash ci-watch.sh pr still blocks" Bash command "CI_WATCH_SHA=abc1234 bash core/scripts/ci-watch.sh pr o/r 5" block
   tr_probe "mechanism-guard/core rule: an env prefix before the lint mirror still blocks" Bash command "X=1 bash scripts/ci-lint-local.sh lint" block
@@ -553,6 +557,7 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   # 2026-11-28: the '&' / '>/dev/null' rule had no env-prefix group - `X=1 bash x-watch.sh > /dev/null` passed it
   tr_probe "mechanism-guard/core rule: env prefix, waiting script with output thrown away" Monitor command "X=1 bash core/scripts/shared-memory-watch.sh watch 300 > /dev/null" block
   tr_probe "mechanism-guard/core rule: a watch script's path assigned, a read thrown away (control)" Monitor command 'S=/tmp/x/scripts/collab-watch.sh; grep -q x $S > /dev/null' allow
+  tr_probe "mechanism-guard/core rule: a watch script's path assigned, run with output thrown away" Monitor command 'S=/p/scripts/collab-watch.sh; bash $S > /dev/null' block
   tr_probe "mechanism-guard/core rule: CI status cut by tail" Bash command "gh pr checks 5 -R o/r | tail -3" block
   tr_probe "mechanism-guard/core rule: run list cut by head" Bash command "gh run list -R o/r --workflow CI | head -2" block
   tr_probe "mechanism-guard/core rule: heredoc fed to python" Bash command 'python3 - <<EOF\nprint(1)\nEOF' block
