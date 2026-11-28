@@ -176,6 +176,12 @@ run_hook "22 claim before a question-tool answer, one root searched" "$T/c22.jso
   tool Bash "{\"command\":\"cd $NS && rg -n 'send rate' .\"}"
   echo "$ASK"; echo "$ANS"; say "$CLAIM"; } > "$T/c23.jsonl"
 run_hook "23 searches before the answer back a claim after it" "$T/c23.jsonl" allow "$P"
+# Windows review of #676 (2026-11-28), probe F4: answers are no turns for the cooldown either - two answers after the own
+# echo did end it while the window still reached the claim already held.
+ANS2='{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"qa2","content":"The user answered: b"}]}}'
+ASK2='{"message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","id":"qa2","input":{}}]}}'
+{ echo "$U"; echo "$NARROW"; say "$CLAIM"; echo "$ECHO"; echo "$ASK"; echo "$ANS"; echo "$ASK2"; echo "$ANS2"; say 'Done.'; } > "$T/c24.jsonl"
+run_hook "24 two answers after the own echo keep the cooldown" "$T/c24.jsonl" allow "$P"
 
 echo
 [ "$fail" -eq 0 ] && echo "absence-gate fixtures: ALL passed" || echo "FAILURE"

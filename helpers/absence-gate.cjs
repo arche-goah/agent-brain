@@ -336,7 +336,8 @@ function analyze(transcriptPath, cwd, unreadableRx) {
   let turnsSinceGate = Infinity;
   if (lastGate >= 0) {
     turnsSinceGate = 0;
-    for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary) turnsSinceGate++;
+    // an answer is no turn (turnWindows): it does not end the cooldown (Windows review of #676, probe F4)
+    for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary && !events[i].byAnswer) turnsSinceGate++;
   }
   return { texts, searched, unreadable, delegated, quiet: turnsSinceGate < COOLDOWN_TURNS };
 }

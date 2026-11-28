@@ -30,7 +30,7 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows } = require('./turn-kind.cjs');
+const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
 const { declare } = require('./stop-echo.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
@@ -80,7 +80,7 @@ function turnEvents(transcriptPath) {
     if (isTurnEnd(d)) { events.push({ turnEnd: true }); continue; }
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
-    if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true }); continue; }
+    if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
       if (HOOK_ECHO.test(msg.content)) continue;
       if (!isNotification(msg.content) && !isAgentOrigin(d)) events.push({ boundary: true });
@@ -106,7 +106,9 @@ function turnEvents(transcriptPath) {
   // tail = from the newest operator word, as the other gates fall back (Windows review 2026-11-26, probe P6)
   const { words, start } = turnWindows(events);
   const from = start < 0 ? words : start;
-  return events.filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write'));
+  // an offer the answer declined ("if you say yes, I will ..." + "no") or a promise "until you answer" is settled by
+  // the answer and not judged again (turn-kind.cjs settleByAnswer, Windows review of #676 probe F2)
+  return settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write'));
 }
 
 function loadInstance(cwd) {

@@ -124,6 +124,16 @@ expect "no turn start in the tail: the window falls back to the newest operator 
 # last record is one is an ended turn - nothing in it is judged. Fixed here so a change of that contract shows.
 turn "$tmp/z.jsonl" "x" "$promise"; tend >> "$tmp/z.jsonl"
 expect "contract: a turn end as the last record means the turn is over (the gate passes)" pass "$(run "$tmp/z.jsonl")"
+# Windows review of #676 (2026-11-28), probe F2: an offer ("if you say yes, from now on I will ...") the answer declined
+# leaves nothing to carry; the same offer answered yes still needs its mechanism (turn-kind.cjs settleByAnswer).
+resv() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(node -e 'console.log(JSON.stringify(process.argv[1]))' "$2")"; }
+offer="$(txt 'If you say yes, from now on I will run the lint before every push.')"
+turn "$tmp/f2.jsonl" "x" "$offer" "$(ask q6 AskUserQuestion)"; resv q6 'User has answered your questions: "Lint before every push?"="No, not needed". You can now continue.' >> "$tmp/f2.jsonl"; asst "$(txt 'Understood, nothing changes.')" >> "$tmp/f2.jsonl"
+expect "an offer the answer declined leaves nothing to carry (F2)" pass "$(run "$tmp/f2.jsonl")"
+turn "$tmp/f2y.jsonl" "x" "$offer" "$(ask q7 AskUserQuestion)"; resv q7 'User has answered your questions: "Lint before every push?"="Yes". You can now continue.' >> "$tmp/f2y.jsonl"; asst "$(txt 'Understood.')" >> "$tmp/f2y.jsonl"
+expect "control: the same offer answered yes still needs its mechanism (F2)" block "$(run "$tmp/f2y.jsonl")"
+turn "$tmp/f2p.jsonl" "x" "$(txt 'From now on I will run the lint before every push.')" "$(ask q8 AskUserQuestion)"; resv q8 'User has answered your questions: "Anything else?"="No". You can now continue.' >> "$tmp/f2p.jsonl"; asst "$(txt 'Done.')" >> "$tmp/f2p.jsonl"
+expect "control: a plain promise is not settled by an unrelated no (F2)" block "$(run "$tmp/f2p.jsonl")"
 
 # 2026-11-06 (macOS instance, held three times): the sentence names the mechanism file written this turn, but prose and
 # code share no word (another language) - the file name carries it; a write to another mechanism file does not.
