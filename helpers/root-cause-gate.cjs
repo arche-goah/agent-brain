@@ -787,11 +787,20 @@ function noCarrierAgreed(texts, rxNone, turns) {
  * .claude/rules) or says `Carrier: none - <why>`. Free: every mechanism write itself, documentation (.md) - ledgers
  * and the carrier register are written in the same turn.
  */
+/** A file in the temp area (a session's scratchpad, a probe clone): neither instance nor mechanism of any brain
+ *  (2026-11-28, macOS instance: CLASS-FIRST held a throwaway reader script in the scratchpad as an "instance file"). */
+function inTempArea(p) {
+  const n = path.resolve(p).split(path.sep).join('/').toLowerCase();
+  const roots = [require('os').tmpdir(), '/tmp', '/private/tmp'].map((r) => path.resolve(r).split(path.sep).join('/').toLowerCase());
+  return roots.some((r) => n.startsWith(r + '/'));
+}
+
 function preGate(input) {
   const tool = input.tool_name || '';
   if (!/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) || !input.transcript_path) return;
   const target = String((input.tool_input || {}).file_path || (input.tool_input || {}).notebook_path || '');
   if (!target || isMechanismWrite(target) || /\.(md|markdown|txt)$/i.test(target)) return;
+  if (path.isAbsolute(target) && inTempArea(target)) return;
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   let turns;
   try { turns = readTurns(input.transcript_path, true); } catch (e) { return; }
