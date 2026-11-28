@@ -91,7 +91,11 @@
     by hand is a finding against this rule: the command joins the `foreground_only` rules
     of `mechanism-rules.json` (core or suite) with its measured duration. Not detached: a
     command whose result the very next step needs and that ends within seconds, and the
-    operator's own hand steps (a dialog, an interactive login).
+    operator's own hand steps (a dialog, an interactive login). **The push and merge lints
+    mark the checkout they read busy** (incident 2026-11-23, `core/scripts/busy-tree.sh`):
+    while the mark stands, no git call rewrites that tree
+    (`core/helpers/shared-working-copy-guard.cjs` holds them) — other work goes into its own
+    worktree.
 
 History: core/docs/rule-history.md, "Working Rules".
 
