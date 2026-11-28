@@ -116,14 +116,23 @@ for c in ghexe-ready:PowerShell:'gh.exe pr ready 12' \
          release-upload:Bash:'gh release upload v1 a.zip -R o/r' \
          issue-delete:Bash:'gh issue delete 7 -R o/r --yes' \
          update-branch:Bash:'gh pr update-branch 12 -R o/r' \
-         repo-edit:Bash:'gh repo edit o/r --description x'; do
+         repo-edit:Bash:'gh repo edit o/r --description x' \
+         gql-mutation:Bash:'gh api graphql -f query=mutation{addComment}' \
+         gql-file:Bash:'gh api graphql -F query=@q.graphql' \
+         get-then-post:Bash:'gh api repos/o/r/issues -X GET -X POST -f title=x' \
+         workflow-run:Bash:'gh workflow run ci.yml -R o/r' \
+         secret-set:Bash:'gh secret set TOKEN -R o/r' \
+         label-create:Bash:'gh label create bug -R o/r'; do
   n="${c%%:*}"; rest="${c#*:}"; tool="${rest%%:*}"; cmd="${rest#*:}"
   mk "$T/$n.jsonl" '"after the mac answers, update the PR text"' 0 ''
   run_case "$n" block "$tool" "{\"command\":\"$cmd\"}"
 done
 # reads stay free through the parser too: a GET by default, an explicit GET, a quoted gh call that is data
 for c in api-get:'gh api repos/o/r/pulls/681' api-get-x:'gh api repos/o/r/pulls --method GET' \
-         release-list:'gh release list -R o/r' echo-data:'echo \"gh pr edit 681 is the next step\"'; do
+         release-list:'gh release list -R o/r' echo-data:'echo \"gh pr edit 681 is the next step\"' \
+         gql-read:'gh api graphql -f query=\"{ viewer { login } }\"' \
+         get-fields:'gh api --method GET search/issues -f q=repo:o/r' \
+         x-get-fields:'gh api -X GET repos/o/r/pulls -f per_page=100' run-rerun:'gh run rerun 5 -R o/r'; do
   n="${c%%:*}"; cmd="${c#*:}"
   mk "$T/$n.jsonl" '"after the mac answers, update the PR text"' 0 ''
   run_case "$n" allow Bash "{\"command\":\"$cmd\"}"
