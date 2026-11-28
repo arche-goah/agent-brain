@@ -187,7 +187,12 @@ function judge(input) {
   if (wasOn && closeOpenEnds(root, { sessionId: input.session_id, since, calls: cmds }) === null) {
     const on = words(root).on;
     const last = calls.length ? calls[calls.length - 1] : [];
-    if (!last.length || !on.test(last[last.length - 1])) missing.push('the last question "continue autonomously?"');
+    // Asked once since this prompt and the run is not on again (checked above): the operator chose interactive, and a
+    // later decision round owes no second mode question (2026-11-28, macOS instance: "weiter interaktiv" confirmed,
+    // one decision asked after it, the check demanded the mode question again; the operator: "when I say continue
+    // interactively, why do you question it several times?").
+    const asked = calls.some((c) => c.length && on.test(c[c.length - 1]));
+    if (!asked && (!last.length || !on.test(last[last.length - 1]))) missing.push('the last question "continue autonomously?"');
   }
   if (!missing.length) return null;
   const why = now.asks ? 'the operator asked what is open' : 'the autonomous run has ended';
