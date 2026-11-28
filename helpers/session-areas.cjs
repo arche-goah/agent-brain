@@ -431,7 +431,10 @@ function cli(argv, now) {
       // A claim on a file is compared against written files, a claim on a folder against areas. A path that does
       // not exist yet counts as a file when it has an extension.
       let file; try { file = fs.statSync(p).isFile(); } catch (e) { file = path.extname(p) !== ''; }
-      rec.claims = rec.claims.filter((c) => c.path !== p).concat({ path: p, file, note: opt('--note') || '', at: new Date(now).toISOString() });
+      // A re-claim of the same path keeps the first claim's time: only writes older than the claim are dropped by
+      // claimMeets(), and a fresh time would hide a peer's write made into the earlier claim. Release resets it.
+      const prev = rec.claims.find((c) => c.path === p);
+      rec.claims = rec.claims.filter((c) => c.path !== p).concat({ path: p, file, note: opt('--note') || '', at: (prev && prev.at) || new Date(now).toISOString() });
     } else {
       rec.claims = pos[0] ? rec.claims.filter((c) => c.path !== norm(path.resolve(pos[0]))) : [];
     }

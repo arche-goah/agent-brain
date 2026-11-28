@@ -202,6 +202,13 @@ sed -e '/if (!Number.isNaN(claimed) \&\& !Number.isNaN(wrote) \&\& wrote < claim
 grep -q 'wrote < claimed' "$T/mut/helpers/session-areas-time.cjs" && bad "control: the time mutation did not apply" || ok "control: the mutation removed the time rule"
 out=$(V4 node "$(native "$T/mut/helpers/session-areas-time.cjs")" show --session v-2); has "control: without the time rule the claimant is told of the stale write" "$out" "written by brain-v1"
 out=$(ed4 v-1 "$B4/work/b.md"); has "a write after the claim still meets it" "$out" "claimed by brain-v2 (rework)"
+# Review 2026-11-28: a re-claim of the same path (a new note) reset the claim time and hid the write made into the
+# earlier claim. The re-claim keeps the first time; a release followed by a new claim starts a new one.
+V4 node "$G" claim "$B4/work" --note "rework two" --session v-2 >/dev/null
+out=$(V4 node "$G" show --session v-2); has "a re-claim keeps the write into the earlier claim" "$out" "claimed by brain-v2 (rework two), written by brain-v1"
+V4 node "$G" release "$B4/work" --session v-2 >/dev/null
+V4 node "$G" claim "$B4/work" --note "fresh" --session v-2 >/dev/null
+out=$(V4 node "$G" show --session v-2); lacks "release then claim starts a new time: the older write no longer meets it" "$out" "written by brain-v1"
 
 SESSION_AREAS_ALIVE="102" node "$G" show --session s-b >/dev/null
 [ ! -f "$T/brain/.claude-state/session-areas/s-a.json" ] && ok "a dead peer's record is deleted" || bad "dead record kept"
