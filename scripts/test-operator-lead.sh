@@ -102,7 +102,7 @@ RAWB="PreToolUse:Bash hook error: [node \"x/content-review-gate.cjs\"]: $(printf
 [ "$(gl "$RAWB" "$T/w")" = "content-review-gate" ] && ok "(1) gate-label: the guard form behind a [node] tag and the sentence" || bad "(1) guard form: '$(gl "$RAWB" "$T/w")'"
 ghl() { "$PY" -c 'import importlib.util,sys
 s=importlib.util.spec_from_file_location("gh",sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
-m.SENTENCES=m.operator_sentences(sys.argv[3]);print(m.label_of(sys.argv[2]))' "$GH" "$1" "$(native "$2")"; }
+m.SENTENCES=m.operator_sentences(sys.argv[3]);m.MARKERS=m.operator_markers(sys.argv[3]);print(m.label_of(sys.argv[2]))' "$GH" "$1" "$(native "$2")"; }
 [ "$(ghl "$RAW" "$T/w")" = "MECHANISM CHECK" ] && ok "(1) gate-health: the label behind the sentence" || bad "(1) gate-health with sentence: '$(ghl "$RAW" "$T/w")'"
 [ "$(ghl "$RAW" "$T/none")" = "a hook" ] && ok "(1) control: gate-health without the brain's sentences" || bad "(1) gate-health control: '$(ghl "$RAW" "$T/none")'"
 [ "$(ghl "$RAW" "$T/bom")" = "MECHANISM CHECK" ] && ok "(1)+(4) gate-health reads the BOM file too" || bad "(1) gate-health BOM: '$(ghl "$RAW" "$T/bom")'"
@@ -123,6 +123,13 @@ NOL="PreToolUse:Bash hook error: $(printf '%s\nno label here\nnor here' "$S1")"
 [ "$(ghl "$NOL" "$T/ed")" = "a hook" ] && ok "(5) control: gate-health, no label in any line" || bad "(5) gate-health control no label: '$(ghl "$NOL" "$T/ed")'"
 DEEP="PreToolUse:Bash hook error: $(printf 'a\nb\nc\nd\nMECHANISM CHECK (agent-brain): x')"
 [ "$(gl "$DEEP" "$T/ed")" = "a hook" ] && ok "(5) control: a label below three leading lines is not taken" || bad "(5) control deep: '$(gl "$DEEP" "$T/ed")'"
+# (6) a label the structural pass finds counts only as a marker of the table or in the guard form (Windows review of
+# #683, 2026-11-28): a foreign multi-line refusal with a capitalised "WORD:" line read that word as its gate
+for F in "$(printf 'Some third-party hook says no.\nNOTE: retry later')" "$(printf 'policy refused this command\nERROR CODE 7: denied')"; do
+  FR="PreToolUse:Bash hook error: $F"
+  [ "$(gl "$FR" "$T/ed")" = "a hook" ] && ok "(6) gate-label: a foreign refusal gets no fake label" || bad "(6) gate-label fake label: '$(gl "$FR" "$T/ed")'"
+  [ "$(ghl "$FR" "$T/ed")" = "a hook" ] && ok "(6) gate-health: a foreign refusal gets no fake label" || bad "(6) gate-health fake label: '$(ghl "$FR" "$T/ed")'"
+done
 
 echo
 [ "$fail" -eq 0 ] && echo "operator-lead fixtures: ALL passed" || echo "FAILURE"

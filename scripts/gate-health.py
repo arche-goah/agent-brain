@@ -37,7 +37,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:\[node "[^
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8
-CACHE_V = "5"
+CACHE_V = "6"
 
 
 def data():
@@ -51,17 +51,28 @@ def transcript_dir(root: str) -> Path:
 
 
 SENTENCES: list = []   # the brain's operator sentences (operator-lines.json), set by main()
+MARKERS: list = []     # the table's markers - the labels a sentence can stand in front of - set by main()
 
 
-def operator_sentences(root: str) -> list:
-    """The values of the brain's .claude/rules/operator-lines.json, BOM stripped - the rule of
+def _operator_lines(root: str) -> dict:
+    """The `lines` of the brain's .claude/rules/operator-lines.json, BOM stripped - the rule of
     helpers/operator-lines.cjs, the one reader in node."""
     try:
         raw = (Path(root) / ".claude" / "rules" / "operator-lines.json").read_text(encoding="utf-8").lstrip("\ufeff")
         d = json.loads(raw).get("lines") or {}
-        return [s for s in d.values() if isinstance(s, str) and s]
+        return d if isinstance(d, dict) else {}
     except (OSError, ValueError, AttributeError):
-        return []
+        return {}
+
+
+def operator_sentences(root: str) -> list:
+    """The table's sentences."""
+    return [s for s in _operator_lines(root).values() if isinstance(s, str) and s]
+
+
+def operator_markers(root: str) -> list:
+    """The table's markers (its keys)."""
+    return [k for k in _operator_lines(root) if isinstance(k, str) and k]
 
 
 LEAD_PRE = re.compile(r'^(\s*(?:(?:PreToolUse|PostToolUse|Stop):\S*\s*hook error:\s*)?(?:\[[^\]]*\]:\s*)?)')
@@ -86,11 +97,14 @@ def strip_lead(t: str, sentences=None) -> str:
     return pre + rest
 
 
-def strip_lead_structural(t: str, sentences=None) -> str:
+def strip_lead_structural(t: str, sentences=None, markers=None) -> str:
     """In a brain that writes sentences, up to three leading lines without a label are dropped when a line after them
     carries one - the rule of helpers/gate-label.cjs (Windows re-review of #683, 2026-11-27: a hold written with a
-    sentence the operator has since edited or translated read 'a hook' again). Without sentences: unchanged."""
+    sentence the operator has since edited or translated read 'a hook' again). Without sentences: unchanged. The label
+    found counts only in the guard form or as a marker of the table (Windows review of #683, 2026-11-28: a foreign
+    multi-line refusal read 'NOTE')."""
     ss = SENTENCES if sentences is None else sentences
+    ks = MARKERS if markers is None else markers
     m = LABEL.search(t)
     if not ss or (m and (m.group(2) or m.group(3))):
         return t
@@ -100,7 +114,7 @@ def strip_lead_structural(t: str, sentences=None) -> str:
     for i in range(1, min(len(ls), 4)):
         c = pre + "\n".join(ls[i:])
         mc = LABEL.search(c)
-        if mc and (mc.group(2) or mc.group(3)):
+        if mc and (mc.group(2) or (mc.group(3) and mc.group(3).strip() in ks)):
             return c
     return t
 
@@ -263,10 +277,11 @@ def main(argv):
         mraw, mdata, gmap = "", {}, {}
     way = way_on(root, mdata)
     mraw += way.pattern if way else ""   # the instance's way-on words take part in the cache key too
-    global SENTENCES
+    global SENTENCES, MARKERS
     SENTENCES = operator_sentences(root)   # the operator's sentence in front of a hold is no label (#683)
+    MARKERS = operator_markers(root)
     version = CACHE_V + hashlib.sha1((HERE.parent / "gate-malfunction.json").read_bytes() + mraw.encode()
-                                     + "\n".join(SENTENCES).encode()).hexdigest()[:12]
+                                     + "\n".join(SENTENCES + MARKERS).encode()).hexdigest()[:12]
     cpath = Path(root) / ".claude-state" / "gate-health-cache.json"
     cache = {}
     if "--no-cache" not in argv:

@@ -43,10 +43,19 @@ function gateLabel(rawText, root) {
   // Structurally too (Windows re-review of #683, 2026-11-27): a hold written with a sentence the operator has since
   // edited or translated no longer matches the table, and read "a hook" again. In a brain that writes sentences, up
   // to three leading lines without a label are dropped when a line after them carries one - the table's history
-  // does not matter. A brain without sentences reads as before (no line is taken off).
-  if (!(m && (m[1] || m[2])) && Object.keys(lines(root)).length) {
+  // does not matter. A brain without sentences reads as before (no line is taken off). A label found this way counts
+  // only when a sentence can stand in front of it (Windows review of #683, 2026-11-28: a foreign multi-line refusal
+  // "…\nNOTE: retry later" read "NOTE"): the guard form `BLOCKED (<gate>`, or a marker of the table - a sentence is
+  // written only where a marker names the hold.
+  const known = Object.keys(lines(root));
+  if (!(m && (m[1] || m[2])) && known.length) {
     const ls = t.split(/\r?\n/);
-    for (let i = 1; i < Math.min(ls.length, 4) && !(m && (m[1] || m[2])); i++) m = LABEL.exec(ls.slice(i).join('\n'));
+    let s = null;
+    for (let i = 1; i < Math.min(ls.length, 4) && !s; i++) {
+      const c = LABEL.exec(ls.slice(i).join('\n'));
+      if (c && (c[1] || (c[2] && known.includes(c[2].trim())))) s = c;
+    }
+    if (s) m = s;
   }
   const own = m && (m[1] || m[2]);
   if (own && own.trim()) return own.trim();
