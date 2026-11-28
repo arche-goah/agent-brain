@@ -134,14 +134,24 @@ function prRisk(pr) {
  * first match held an OK review on a quoted `> Verdict: changes needed` and passed a not OK under a fenced template).
  * `Verdict - not OK` (a dash for the colon) counts as a verdict line too. */
 function verdictLine(text) {
-  let fence = null, last = null;
+  const isVerdict = (raw) => /^\s*(?:(?:[-*]|\d+[.)])\s*)*(?:\*\*)?verdict(?:\*\*)?\s*(?::|\s[-–—])/i.test(raw);
+  let fence = null, last = null, inFence = null;
   for (const raw of String(text || '').split(/\r?\n/)) {
-    const f = /^\s*(`{3,}|~{3,})/.exec(raw);
-    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; continue; }
-    if (fence) continue;
-    if (/^\s*(?:[-*]\s*)*(?:\*\*)?verdict(?:\*\*)?\s*(?::|\s[-–—])/i.test(raw)) last = raw.trim();
+    if (fence) {
+      // CommonMark: a fence closes on the same character, at least as long, with only blanks after it
+      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) { fence = null; inFence = null; continue; }
+      if (isVerdict(raw)) inFence = raw.trim();
+      continue;
+    }
+    // CommonMark: a backtick fence's info string holds no backtick, so a line opening with ```x``` is an inline span
+    const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
+    if (o) { fence = o[1] || o[2]; continue; }
+    if (isVerdict(raw)) last = raw.trim();
   }
-  return last;
+  // a fence left open to the end is likelier a typo than a template: its verdict line counts, so the error holds
+  // (Windows review of #697, round four: an unclosed fence hid the final not OK and the merge passed)
+  return fence && inFence ? inFence : last;
 }
 /** A verdict that holds the merge: `not ok(ay)` / `not-ok`, `changes needed|requested|required`, `request(ed) changes`,
  * `blocked` - right after `Verdict:`, non-letters (marks, an emoji) allowed in between. */

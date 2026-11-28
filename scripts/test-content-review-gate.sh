@@ -304,6 +304,28 @@ pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-ok-b.md")@$d1,$(native "$T/v-no-c.m
 probe "a newer not OK under key C is not undercut by an older OK under key B (c)" "$M" block
 pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-no-c.md")@$d1,$(native "$T/v-ok-b.md")@$d2"
 probe "control: an OK under key B after C's not OK lifts it (c)" "$M" allow
+# Round four (2026-11-28, Windows instance): a line starting with an inline ```...``` span opened a fence that never
+# closed, an unclosed fence or a `~~~` closed by ``` hid the final not OK, and `1. Verdict:` was not read.
+vtail '```git status``` was clean' "not OK as is - x" v-inline.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-inline.md")@$d1"
+probe "a line starting with an inline triple-backtick span does not hide a final not OK (d)" "$M" block
+vtail '```
+git status' "not OK as is - the fence was never closed" v-open.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-open.md")@$d1"
+probe "an unclosed fence does not hide a final not OK (d)" "$M" block
+vtail '~~~
+x
+```' "not OK as is - tilde fence closed by backticks" v-mix.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-mix.md")@$d1"
+probe "a tilde fence closed by backticks stays open and does not hide a final not OK (d)" "$M" block
+vtail '~~~
+Verdict: not OK as is
+~~~' "OK - template above" v-tilde-ok.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-tilde-ok.md")@$d1"
+probe "control: a closed tilde fence with a not OK template above a final OK passes (d)" "$M" allow
+printf '%s\n1. Verdict: not OK as is - x\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/v-num.md"
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-num.md")@$d1"
+probe "a numbered list item '1. Verdict: not OK' holds (d)" "$M" block
 # Gaps (2026-11-15): a review without it counts only when it was posted before GAPS_FROM
 printf '%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-nogaps.md"
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-nogaps.md")@2026-11-15T10:00:00Z"
