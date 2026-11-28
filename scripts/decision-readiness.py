@@ -118,13 +118,15 @@ def main():
         old = [r for r in tpl.get("retired") or [] if isinstance(r, dict) and r.get("id") in have]
         for r in old:
             word = kept.get(r["id"], "")
-            if word and re.search(r"\b20\d\d-\d\d-\d\d\b", word):
+            # ISO, or the day-first form an operator writes by hand (Windows re-review of #695, 2026-11-28: a word
+            # dated `27.11.2026` was told it had no date)
+            if word and re.search(r"\b20\d\d-\d\d-\d\d\b|\b\d{1,2}\.\d{1,2}\.20\d\d\b", word):
                 continue
-            why = (f"its `operator_word` has no date ({word!r})" if word else
+            why = (f"its `operator_word` has no date in the form YYYY-MM-DD or DD.MM.YYYY ({word!r})" if word else
                    "the AI asks the operator about it although the core no longer does")
             lines.append(f".claude/rules/operator-only.json still names {r['id']}, which the core took out of the list "
                          f"({r.get('since', '?')}: {r.get('why', 'no reason given')}) — {why}; delete the entry, or "
-                         "keep it with `\"operator_word\": \"<the operator's words> (<date>)\"` on that matter")
+                         "keep it with `\"operator_word\": \"<the operator's words> (<YYYY-MM-DD>)\"` on that matter")
 
     asked, star = [], False
     for name in ("settings.json", "settings.local.json"):

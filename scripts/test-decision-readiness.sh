@@ -74,6 +74,12 @@ hasnt "a retired id kept with the operator's dated word is silent" "still names 
 "$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); d["matters"][-1]["operator_word"]="keep asking me"; json.dump(d,open(sys.argv[1],"w"))' "$OO"
 out="$(run)"
 has "an operator_word without a date does not silence it" "has no date" "$out"
+has "the message spells the date form" "(<YYYY-MM-DD>)" "$out"
+# a date in the operator's own day-first form counts as a date too (Windows re-review of #695, 2026-11-28)
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); d["matters"][-1]["operator_word"]="frag mich weiter (27.11.2026)"; json.dump(d,open(sys.argv[1],"w"))' "$OO"
+out="$(run)"
+hasnt "an operator_word dated DD.MM.YYYY is silent" "still names core-new" "$out"
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); d["matters"][-1]["operator_word"]="keep asking me"; json.dump(d,open(sys.argv[1],"w"))' "$OO"
 # 5d — a copy with a UTF-8 BOM (Windows PowerShell 5.1 Out-File -Encoding utf8) is read, not "broken or empty"
 "$PY" -c 'import sys; p=sys.argv[1]; b=open(p,"rb").read(); open(p,"wb").write(b"\xef\xbb\xbf"+b)' "$OO"
 out="$(run)"
