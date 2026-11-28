@@ -244,19 +244,24 @@ then an explicit release follows.
      only** (measured 2026-11-28 on one instance: a lab repo's work of three days stood
      only in the working copy after a close that named "files of other sessions" as its
      reason; the same repo held a second such deferral from 17 days earlier).
-     - **Another session's work** is a reason only when that session may be alive. Ask
-       `bash core/scripts/parallel-sessions.sh <that repo's path>`: exit 0 (at most this
-       session sits in that repo), or the peer's own close in the session log, shows it
-       gone - its leftovers are then this brain's, committed by path like the own. Exit 1
-       without repo-exact lines (the Windows form counts machine-wide only) or exit 2 means
-       "peer status not measurable": treat the peer as alive, commit none of its paths, and
-       name them in the report as such. Files of several sessions mixed in one tree are no reason
-       by themselves: commit by path (working rule #12).
+     - **Another session's work** is a reason only when that session may be alive. It counts
+       as gone only on one of two records: the peer's own close in the session log, or no
+       other session on the machine at all - `bash core/scripts/parallel-sessions.sh` run on
+       the BRAIN's path giving exit 0 (sessions start in the brain folder and write a
+       neighbour repo by absolute path, so the neighbour repo's own exit 0 does not see them;
+       review of 2026-11-28). Its leftovers are then this brain's, committed by path like the
+       own. Everything else - a repo-exact exit 0 for the neighbour repo alone, exit 1, exit 2 -
+       means "peer status not measurable": treat the peer as alive, commit none of its paths,
+       and name them in the report as such. Files of several sessions mixed in one tree are no
+       reason by themselves: commit by path (working rule #12).
      - **This session's own work that stays uncommitted** on the repo's main line (a repo
        that takes only PRs, a PR not ready) goes to a backup branch without touching the
        shared working copy - no switch, no stash, no reset (working rule #12): a worktree
        under the scratchpad (`git worktree add <scratch>/wip <base>`), this session's paths
-       copied in, committed there and pushed as `wip/<date>-<topic>`. The push follows the
+       carried over with their deletions and renames (`git -C <repo> diff <base> -- <own paths>
+       | git -C <scratch>/wip apply`, plus own new files copied), committed there and pushed as
+       `wip/<date>-<topic>`, then `git -C <repo> worktree remove <scratch>/wip` - a scratchpad
+       a reboot clears would leave the shared repo a dangling worktree entry. The push follows the
        instance's push rule: where that rule gates it, the close asks the same question
        as above and names the branch it would push. Secrets, `.env` and paths the instance
        keeps local never go into it.
