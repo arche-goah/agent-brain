@@ -95,6 +95,48 @@ mk "$T/push-via-C.jsonl" '"after the mac answers, push it"' 0 ''
 run_case push-via-C block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
 mk "$T/merge-delegated.jsonl" '"clear it with Alex first, and merge once he answers"' 0 ''
 run_case merge-delegated block Bash '{"command":"gh pr merge 12 -R o/r --merge"}'
+# 2026-11-26 (macOS, fallback run): a push was held while `gh pr edit … --body-file` in the same message went through -
+# editing a PR's public text, marking it ready, closing it and a release are as external as a comment
+mk "$T/pr-edit.jsonl" '"after the mac answers, update the PR text"' 0 ''
+run_case pr-edit block Bash '{"command":"gh pr edit 681 -R o/r --body-file b.md"}'
+mk "$T/pr-ready.jsonl" '"once the CI is green, mark it ready"' 0 ''
+run_case pr-ready block Bash '{"command":"gh pr ready 12 -R o/r"}'
+mk "$T/release.jsonl" '"after the review, cut the release"' 0 ''
+run_case release block Bash '{"command":"gh release create v1.2.3 -R o/r --notes-file n.md"}'
+mk "$T/pr-view.jsonl" '"after the mac answers, update the PR text"' 0 ''
+run_case pr-view allow Bash '{"command":"gh pr view 681 -R o/r --json body"}'
+# 2026-11-28, review of #686 (Windows): the forms the regex missed, now read through the shared gh parser
+for c in ghexe-ready:PowerShell:'gh.exe pr ready 12' \
+         ghpath-edit:PowerShell:'& \"C:\\Program Files\\GitHub CLI\\gh.exe\" pr edit 681 --body-file b.md' \
+         bash-c-edit:Bash:"bash -c 'gh pr edit 681 --body x'" \
+         repo-first:Bash:'gh -R o/r pr edit 681 --body x' \
+         api-field:Bash:'gh api repos/o/r/pulls/681 -f body=x' \
+         api-patch:Bash:'gh api repos/o/r/pulls/681 --method PATCH --input b.json' \
+         api-method-eq:Bash:'gh api repos/o/r/issues/1 --method=DELETE' \
+         release-upload:Bash:'gh release upload v1 a.zip -R o/r' \
+         issue-delete:Bash:'gh issue delete 7 -R o/r --yes' \
+         update-branch:Bash:'gh pr update-branch 12 -R o/r' \
+         repo-edit:Bash:'gh repo edit o/r --description x' \
+         gql-mutation:Bash:'gh api graphql -f query=mutation{addComment}' \
+         gql-file:Bash:'gh api graphql -F query=@q.graphql' \
+         get-then-post:Bash:'gh api repos/o/r/issues -X GET -X POST -f title=x' \
+         workflow-run:Bash:'gh workflow run ci.yml -R o/r' \
+         secret-set:Bash:'gh secret set TOKEN -R o/r' \
+         label-create:Bash:'gh label create bug -R o/r'; do
+  n="${c%%:*}"; rest="${c#*:}"; tool="${rest%%:*}"; cmd="${rest#*:}"
+  mk "$T/$n.jsonl" '"after the mac answers, update the PR text"' 0 ''
+  run_case "$n" block "$tool" "{\"command\":\"$cmd\"}"
+done
+# reads stay free through the parser too: a GET by default, an explicit GET, a quoted gh call that is data
+for c in api-get:'gh api repos/o/r/pulls/681' api-get-x:'gh api repos/o/r/pulls --method GET' \
+         release-list:'gh release list -R o/r' echo-data:'echo \"gh pr edit 681 is the next step\"' \
+         gql-read:'gh api graphql -f query=\"{ viewer { login } }\"' \
+         get-fields:'gh api --method GET search/issues -f q=repo:o/r' \
+         x-get-fields:'gh api -X GET repos/o/r/pulls -f per_page=100' run-rerun:'gh run rerun 5 -R o/r'; do
+  n="${c%%:*}"; cmd="${c#*:}"
+  mk "$T/$n.jsonl" '"after the mac answers, update the PR text"' 0 ''
+  run_case "$n" allow Bash "{\"command\":\"$cmd\"}"
+done
 mk "$T/decides-ps.jsonl" '"Alex decides this one; then publish the comment"' 0 ''
 run_case decides-ps block PowerShell '{"command":"gh pr comment 12 -R o/r --body-file n.md"}'
 mk "$T/claude-p.jsonl" '"wait for the CI, then run the headless check"' 0 ''
