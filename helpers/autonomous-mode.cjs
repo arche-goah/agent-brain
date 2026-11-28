@@ -68,6 +68,19 @@ const BUILTIN_ASK = [
 const BUILTIN_YES = ['^\\s*yes\\b'];
 // a chosen part that names the other mode (review of #654, 2026-11-28): staying interactive, being asked
 const MODE_ALT = /\b(interactive|interaktiv|ask|frag)/i;
+// A session close word is NO mode switch: it ends the autonomous mode at once, without the mode-confirm question, in
+// every brain (operator 2026-11-25, question tool, translated: "closing the session is a point of its own that behaves
+// differently. what I said concerns recognising a mode switch between autonomous and interactive. closing always
+// closes" - agreeing with the decision of another brain's operator on #672: "a close word ends the autonomous mode at
+// once, with no mode question"). English built in (the session-close skill's triggers); other languages
+// `close_patterns` in autonomous-patterns.json. A sentence that is a question ("can I end the session?") closes too:
+// the skill fires on it, and ending the mode is the safe direction.
+const BUILTIN_CLOSE = [
+  '\\b(close|end) the session\\b',
+  "\\bwe'?re done for today\\b",
+  '\\bwrap it up\\b',
+  "\\bi'?m shutting (everything )?down\\b",
+];
 // An order that pre-authorizes a LATER question ("once you are ready for X, switch to interactive and ask me the X
 // question"): it opens a DEFERRED window that outlives the turns the operator did not open (operator 2026-11-23, after
 // the gate refused exactly that question: "I told you word for word to switch to interactive as soon as you want to
@@ -76,6 +89,24 @@ const MODE_ALT = /\b(interactive|interaktiv|ask|frag)/i;
 const BUILTIN_DEFER = [
   '\\b(?:once|when|as soon as)\\b[^.?!]{0,100}\\b(?:ask me|put (?:the |your )?[\\w -]{0,30}question(?:s)? to me|switch (?:back )?to interactive)\\b',
 ];
+// The mode-confirm question (operator order 2026-11-25, translated: a recognised mode word never switches by itself; it
+// opens a question, and only the answer switches). A mode word - from the word lists or from the intent classifier - no
+// longer moves the latch: it leaves a PENDING confirmation, and the latch moves only when the operator answers a
+// question-tool question whose header is exactly this word (the chip, at most 12 characters, the same in every
+// language). Measured cause (macOS instance, .claude-state/intent-classifier.jsonl 2026-11-25T12:46:20Z): the classifier
+// set mode_on on "ask his AI now anyway to pull everything to 2.1.7 on its own" (translated) - the sentence was about
+// another party's AI - and the run switched. Replay over the 5562 classifier records of that brain: 47 switched to
+// autonomous against the word lists, several of them complaints or questions ABOUT the mode.
+// The answer: the option the operator's words name comes FIRST (operator 2026-11-26, translated: "continue
+// interactively, and that should be the first choice when I say so"). Towards interactive the FIRST option is the
+// interactive one ("continue interactively"); towards autonomous - and with no mode word waiting - the LAST one is
+// ("stay interactive"); any other listed option is autonomous (its label names what the run takes on); a free-text answer is
+// read by the words (an off-word = interactive, an order or a yes = autonomous), anything else stays interactive - a
+// false "autonomous" is the dangerous direction. A mode-confirm question rejected or interrupted switches nothing.
+// MODE_READING=words gives the reading BEFORE the confirmation (the old latch): scripts/pattern-cases.py tests how the
+// WORDS are read, and every instance's case data was written against that reading.
+const CONFIRM_HEADER = 'mode-confirm';
+const wordsOnly = () => String(process.env.MODE_READING || '').toLowerCase() === 'words';
 // A leading no to the mode question (an instance adds its language: `no_patterns` in autonomous-patterns.json).
 const BUILTIN_NO = ['^\\s*no\\b'];
 const HOOK_ECHO = /^\s*Stop hook feedback:/;
@@ -121,9 +152,14 @@ function words(cwd) {
     off: rx(BUILTIN_OFF, ap.off_patterns),
     ask: rx(BUILTIN_ASK, oi.ask_patterns),
     yes: rx(BUILTIN_YES, ap.yes_patterns),
+    close: rx(BUILTIN_CLOSE, ap.close_patterns),
     defer: rx(BUILTIN_DEFER, ap.defer_ask_patterns),
     no: rx(BUILTIN_NO, ap.no_patterns),
     initial: initialState(dir, ap, oi).granted,
+    // `mode_confirm: true` turns the mode-confirm question on; missing or false keeps the direct switch (a mode word
+    // switches at once), so a brain that sets nothing sees no change (operator 2026-11-25: "provide both options").
+    // The close words and the ask window hold in both settings.
+    confirm: ap.mode_confirm === true,
   };
 }
 
@@ -168,6 +204,46 @@ function ordersOn(on, text) {
  */
 function asksMode(on, question) {
   return (question.match(/[^.!?\n]+[.!?]*/g) || []).some((s) => /\?\s*$/.test(s) && on.test(s));
+}
+
+/** Is this question-tool question a mode-confirm question? By its header alone - language-independent. */
+function isConfirm(q) { return Boolean(q) && String(q.header || '').trim().toLowerCase() === CONFIRM_HEADER; }
+
+/** Index of the interactive option: first when the waiting mode word asks for interactive, else last. */
+function interactiveAt(n, direction) { return direction === 'interactive' ? 0 : n - 1; }
+
+/** Do these option labels stand misordered for interactive slot `i`? The one rule both sides use: mode-confirm.cjs `pre`
+ *  holds such a question at ask time, `confirmChoice` reads one already on disk by the other slot (below). Not
+ *  language-complete: it catches the likely slip - an on-word in the interactive slot, an off-word or "interactive" in any
+ *  other. */
+const INTER = /interakti|interacti/i;
+function misordered(w, labels, i) {
+  const ls = (labels || []).map((l) => String(l || ''));
+  return w.on.test(ls[i] || '') && !INTER.test(ls[i] || '') || ls.some((l, k) => k !== i && (w.off.test(l) || INTER.test(l)));
+}
+
+/** The answer to a mode-confirm question: true = autonomous, false = interactive (CONFIRM_HEADER above).
+ *  `direction` is the mode word's that was waiting when the question was ASKED ('interactive' | 'autonomous' | none) -
+ *  the same one `pre` checked the order against (Windows review of #672, round two: taken at answer time, an off-word in
+ *  an earlier answer of the same call moved the slot). It says where the interactive option stands. A question whose
+ *  labels are misordered for that slot but in order for the other one was asked under the other order - before the
+ *  2026-11-26 update, since `pre` holds it now - and is read by the slot it was asked with: a run kept by "Stay
+ *  autonomous" under the old order is not re-read as interactive after the update (round two, second finding). */
+function confirmChoice(w, labels, answer, direction) {
+  const a = String(answer || '').trim();
+  const ls = (labels || []).map((l) => String(l || '').trim());
+  let i = interactiveAt(ls.length, direction);
+  const alt = i === 0 ? ls.length - 1 : 0;
+  if (ls.length >= 2 && misordered(w, ls, i) && !misordered(w, ls, alt)) i = alt;
+  if (ls.length >= 2) {
+    if (a === ls[i]) return false;
+    if (ls.some((l, k) => k !== i && l === a)) return !(w.off.test(a) || INTER.test(a));   // a label that names interactive never switches on
+  }
+  // Free text: the interactive option's label, or an off-word, anywhere in it = interactive; only an order switches on -
+  // a yes-word alone does not (Windows review of #672: "yes, stay interactive" read autonomous by its yes).
+  const inter = ls.length ? ls[i].toLowerCase() : '';
+  if (w.off.test(a) || (inter && a.toLowerCase().includes(inter))) return false;
+  return ordersOn(w.on, a);
 }
 
 /**
@@ -217,7 +293,11 @@ function promptText(msg) {
  * operator's autonomous run, and the next call that an ask rule turns into a dialog stopped on the
  * operator. A replay over one brain's transcripts found 11 such results (Read and Bash) in 5 sessions.
  */
-function answers(msg, askIds) {
+// `qsById` (call id -> the question texts it asked): the pair is found by the question as asked, not by a quote
+// pattern - the harness does not escape a `"` inside the question, and PAIR then read nothing (measured 2026-11-25,
+// macOS instance: a mode-confirm question quoting the operator's `"was soll das?"` was answered "continue
+// interactively", read as REJECTED, and the run stayed autonomous; decision-register.cjs reads it this way already).
+function answers(msg, askIds, qsById) {
   const c = msg && msg.content;
   if (!Array.isArray(c)) return [];
   const out = [];
@@ -227,7 +307,17 @@ function answers(msg, askIds) {
     const s = typeof b.content === 'string' ? b.content
       : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : '';
     if (!ANSWERED.test(s)) continue;
-    for (const m of s.matchAll(PAIR)) out.push([m[1], m[2]]);
+    const known = [];
+    for (const q of (qsById && qsById.get(b.tool_use_id)) || []) {
+      const k = `"${q}"="`;
+      const i = s.indexOf(k);
+      if (i < 0) continue;
+      const rest = s.slice(i + k.length);
+      const end = /"(?=, "|\.(?:\s|$)|\s*$)/.exec(rest);
+      known.push([q, end ? rest.slice(0, end.index) : rest]);
+    }
+    if (known.length) out.push(...known);
+    else for (const m of s.matchAll(PAIR)) out.push([m[1], m[2]]);
   }
   return out;
 }
@@ -307,6 +397,7 @@ function promptModes(transcriptPath, cwd) {
   const out = [];
   let state = w.initial;
   const askIds = new Set();
+  const qsById = new Map(); // call id -> its question texts (answers() finds a pair by them)
   // question text -> its option labels, from the AskUserQuestion input (modeAnswer counts only a chosen option)
   const labelsOf = new Map();
   const known = intents(transcriptPath, cwd);
@@ -314,6 +405,14 @@ function promptModes(transcriptPath, cwd) {
   let pending = null;
   // all = a new operator prompt; a turn the operator did not open closes only a same-turn window, never a DEFERRED one
   const closeWindow = (all) => { if (pending && (all || !pending.deferred)) { pending.window = false; pending = null; } };
+  // A mode word waiting for its mode-confirm answer: {direction: 'autonomous'|'interactive', text, at}.
+  const confirming = w.confirm && !wordsOnly();
+  let confirm = null;
+  const confirmIds = new Set();
+  // "<tool_use id>\n<question text>" -> {labels, direction} of the mode-confirm questions asked; `direction` is the mode
+  // word waiting at ASK time, the one `pre` checked the order against (an answer in the same call cannot move it)
+  const confirmQs = new Map();
+  let lastOn = null;           // when the run in force was ordered or confirmed (a close stamp after it ends it)
   // The classifier also reads every question-tool ANSWER (records with mode "answer", prompt "Question: <q> …").
   // Until 2026-11-24 the answers were decided by the word lists alone. Measured on a macOS instance in one
   // session: an answer about how the AI may open pull requests on its own carried an on-word and switched the run
@@ -327,12 +426,19 @@ function promptModes(transcriptPath, cwd) {
         for (const b of Array.isArray(c) ? c : []) {
           if (!b || b.type !== 'tool_use' || b.name !== 'AskUserQuestion') continue;
           askIds.add(b.id);
+          qsById.set(b.id, ((b.input && b.input.questions) || []).map((q) => String((q && q.question) || '')));
           for (const qq of (b.input && Array.isArray(b.input.questions)) ? b.input.questions : []) {
             if (qq && typeof qq.question === 'string') {
               const ls = (Array.isArray(qq.options) ? qq.options : []).map((o) => (o && typeof o.label === 'string' ? o.label : '')).filter(Boolean);
               ls.multi = qq.multiSelect === true;   // a multi-select answer joins its labels with ", "
               labelsOf.set(qq.question, ls);
             }
+          }
+          for (const q of (b.input && b.input.questions) || []) {
+            if (!isConfirm(q)) continue;
+            confirmIds.add(b.id);
+            confirmQs.set(`${b.id}\n${String(q.question || '')}`, {
+              labels: (q.options || []).map((o) => (o && o.label) || ''), direction: confirm ? confirm.direction : null });
           }
         }
       } catch (e) { /* not a record */ }
@@ -352,34 +458,80 @@ function promptModes(transcriptPath, cwd) {
     if (!queued && (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d)
         || !d.message || d.message.role !== 'user')) continue;
     if (!queued) {
-      for (const [q, a] of answers(d.message, askIds)) {
-        // A question answered in the asking prompt's turn: the questions came, the run is interactive from here
-        // (the mode question below may switch it on again).
-        if (pending) { pending.autonomous = false; pending = null; state = false; }
+      // A mode-confirm question that came back without an answer (rejected, interrupted) ends the wait, switches nothing.
+      const c = Array.isArray(d.message.content) ? d.message.content : [];
+      if (c.some((b) => b && b.type === 'tool_result' && confirmIds.has(b.tool_use_id) && answers({ content: [b] }, null, qsById).length === 0)) confirm = null;
+      // pairs with their call id: a mode-confirm answer is matched by the call that asked it, never by its text alone
+      // (a later question with the same text is another question)
+      const pairs = c.filter((b) => b && b.type === 'tool_result')
+        .flatMap((b) => answers({ content: [b] }, askIds, qsById).map(([q, a]) => [q, a, b.tool_use_id]));
+      for (const [q, a, id] of pairs) {
+        const key = `${id}\n${q}`;
+        if (confirmQs.has(key)) {
+          // The mode-confirm answer: the one place a mode word's switch takes effect.
+          if (pending) { pending.window = false; pending = null; }
+          const asked = confirmQs.get(key);
+          state = confirmChoice(w, asked.labels, a, asked.direction);
+          if (state) lastOn = Date.parse(d.timestamp) || null;
+          confirm = null;
+          out.push({ text: a, autonomous: state, queued: false, asks: false, answer: true, ordered: state, confirmed: true,
+            at: Date.parse(d.timestamp) || null });
+          continue;
+        }
+        // A question answered in the asking prompt's turn leaves the mode AND the window standing: all the collected
+        // questions and the other dialogs come in it, and only then the mode question decides (operator 2026-11-25,
+        // question tool: "not after the first answered question, the logic is different ... when I ask for
+        // interactive questions, all questions come + other interactive dialogs if any, AFTER THAT comes the final
+        // question 'continue autonomously'"). This replaces the core's implementation of the ask window of 2026-11-23
+        // (changelog feat-ask-window), under which the first answered question ended the run - an AI's reading, not the
+        // operator's word: on 2026-11-03 the operator said only that the mode changes when they ask for the questions,
+        // and "either the questions come, or stay autonomous".
         // A yes/no to the mode question decides by yes; an answer to any other question is read
         // like a prompt, since the operator may order the run inside it (2026-10-30, macOS instance:
         // "yes, work through them autonomously" to "shall I handle them?" set nothing). The mode
         // question is read from its question sentence (asksMode), not from any on-word in the text.
-        // A matched classifier record of the answer DECIDES, as for a prompt; the words are the fallback.
-        const ia = intentFor(knownAnswers, d.timestamp, `Question: ${q}`);
-        const byModel = Boolean(ia && typeof ia.mode_on === 'boolean');
-        const wants = byModel && ia.mode_change !== false;
+        // A matched classifier record of the answer DECIDES, as for a prompt; the words are the fallback (#654).
         // The model alone never switches ON (operator decision 2026-11-17 on the proving instance: on a disagreement
         // between classifier and words, never toward autonomous): for an answer it can end the mode, and it can veto an
         // on-word the words would take for an order; switching on needs the words too.
+        const ia = intentFor(knownAnswers, d.timestamp, `Question: ${q}`);
+        const byModel = Boolean(ia && typeof ia.mode_on === 'boolean');
+        const wants = byModel && ia.mode_change !== false;
         const labels = labelsOf.get(q) || [];
         const wordsOn = asksMode(w.on, q) ? modeAnswer(w, a, labels, labels.multi) === true : ordersOn(w.on, a);
-        if (wants && ia.mode_off) state = false;
-        else if (wants && ia.mode_on && wordsOn) state = true;
-        else if (byModel && ia.mode_on && !wordsOn) continue;   // model on, words not: no switch
-        // null (the answer names neither mode nor yes/no) stays on the safe side: interactive. A matched record that
-        // does not read mode_on vetoes the words' on (review of #654, Windows instance 2026-11-27: "Autonomous
-        // (Recommended)" with a record mode_on:false read autonomous - a disagreement resolved towards autonomous).
-        else if (asksMode(w.on, q)) state = wordsOn && !(byModel && !ia.mode_on);
-        else if (byModel) continue;          // the model read no mode order in an answer to another question
-        else if (w.off.test(a)) state = false;
-        else if (ordersOn(w.on, a)) state = true;
-        else continue;
+        if (asksMode(w.on, q)) {
+          // The mode question itself ("continue autonomously?") is a question: its answer switches (#672).
+          if (pending) { pending.window = false; pending = null; } // the dialog's last question: the window ends here
+          if (wants && ia.mode_off) state = false;
+          else if (wants && ia.mode_on && wordsOn) state = true;
+          else if (byModel && ia.mode_on && !wordsOn) continue;   // model on, words not: no switch
+          // an answer that NAMES the mode - a chosen option, never free text - is that mode (#654); null (it names
+          // neither) stays on the safe side: interactive. A matched record that does not read mode_on vetoes the
+          // words' on (review of #654, Windows instance 2026-11-27: "Autonomous (Recommended)" with a record
+          // mode_on:false read autonomous - a disagreement resolved towards autonomous).
+          else state = wordsOn && !(byModel && !ia.mode_on);
+        } else {
+          // A mode word in the answer to ANY OTHER question is a mode word like one in a prompt: with mode_confirm on
+          // it waits for the mode-confirm answer (#672). The model reads it first; without a record the words decide.
+          let aOff;
+          let aOn;
+          if (byModel) {
+            if (!wants || (ia.mode_on && !wordsOn)) continue;   // no mode order in it, or model on and words not
+            aOff = Boolean(ia.mode_off);
+            aOn = !aOff && Boolean(ia.mode_on);
+          } else {
+            aOff = w.off.test(a);
+            aOn = !aOff && ordersOn(w.on, a);
+          }
+          if (aOff) {
+            if (confirming && state) { confirm = { direction: 'interactive', text: a, at: Date.parse(d.timestamp) || null }; continue; }
+            state = false;
+          } else if (aOn) {
+            if (confirming && !state) { confirm = { direction: 'autonomous', text: a, at: Date.parse(d.timestamp) || null }; continue; }
+            state = true;
+          } else continue;
+        }
+        if (state) lastOn = Date.parse(d.timestamp) || null;
         out.push({ text: a, autonomous: state, queued: false, asks: false, answer: true, ordered: state, by: byModel ? 'model' : 'words',
           at: Date.parse(d.timestamp) || null });
       }
@@ -407,28 +559,51 @@ function promptModes(transcriptPath, cwd) {
     let asks;
     let off;
     let ordered = false; // this prompt itself ordered the run (the close stamp is compared against the newest order)
+    let on;
     // The classifier decides FIRST whether the message intends a mode change at all (`mode_change`), and only then
     // which (operator 2026-11-24, translated: "the classifier must recognise whether there is an intention to switch
     // the mode at all, and if so which. We are talking about the modes themselves and you keep switching, although
     // that is not my intention"). Measured that morning on a macOS instance: five operator messages ABOUT the mode
     // (a question since when, a report that it had been wrong, the analysis of the misread) flipped it four times
     // in ten minutes, and the agent read the last value back as "it never changed". A record without the field
-    // (an older classifier) is read as before.
+    // (an older classifier) is read as before (#654). A mode word that does intend a change then waits for the
+    // mode-confirm answer below (#672).
     const intends = !(intent && intent.mode_change === false);
     if (intent && typeof intent.asks_open === 'boolean') {
       asks = intent.asks_open && !(intent.mode_on && intends);
       off = intent.mode_off && intends;
-      if (!off && !asks && intent.mode_on && intends) state = ordered = true;
+      on = !off && !asks && intent.mode_on && intends;
     } else {
       asks = w.ask.test(own);
       off = w.off.test(own);
-      if (!off && !asks && ordersOn(w.on, own)) state = ordered = true;
+      on = !off && !asks && ordersOn(w.on, own);
     }
-    // "What is open for me?" leaves the run when the questions COME (operator 2026-11-03, translated: "why did you
-    // just switch to interactive? no questions came. either the questions, or stay autonomous"). That rule is the
-    // OUTCOME of the turn, not a condition before it: the asking prompt opens a `window` - in its turn the question
-    // tool and the dialogs pass (autonomous-gate.cjs) -, a question answered there ends the run (above), and a turn
-    // that asks nothing leaves it autonomous. Until 2026-11-23 the run ended only when a derived count of open
+    // A mode word that would CHANGE the mode waits for the mode-confirm answer; one that names the mode already in force
+    // changes nothing and asks nothing (an order after this session's close counts as a change).
+    const at = Date.parse(d.timestamp) || null;
+    const running = state && !closedAfter(transcriptPath, cwd, lastOn);
+    // a session close word ends the mode at once and asks nothing (BUILTIN_CLOSE above)
+    if (w.close.test(own)) { on = false; off = true; asks = false; confirm = null; }
+    else if (confirming && on && !running) { confirm = { direction: 'autonomous', text: own, at }; on = false; }
+    else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }
+    else if (confirming && (on || off)) confirm = null; // the operator named the mode in force: nothing left to confirm
+    // "Continue autonomously, unless there are questions that need me - then bring them" asks for the questions AND
+    // orders the run: the asking reading wins above, and outside a run it opened nothing - no window, no pending
+    // question -, so nothing held the work and the questions never came (macOS instance 2026-11-28, mid-turn
+    // message; the classifier read asks_open, the words an on-word; operator: "you stay interactive but ask
+    // nothing"). The on-word in an asking prompt opens the mode-confirm question: the collected questions come
+    // with it, the answer decides. Only words open it - a question costs one dialog, it switches nothing. The words
+    // alone also read a remark ABOUT the mode that asks for the open points (Windows review of #672: "you worked
+    // autonomously although I never ordered that. what is open for me?"), so this question is `soft`: mode-confirm.cjs
+    // holds no call for it, only the turn end, once - a misread costs one dialog, never a held turn.
+    else if (confirming && asks && !running && !w.off.test(own) && ordersOn(w.on, own)) confirm = { direction: 'autonomous', text: own, at, soft: true };
+    if (on) { state = ordered = true; lastOn = at; }
+    // "What is open for me?" brings the questions (operator 2026-11-03, translated: "why did you just switch to
+    // interactive? no questions came. either the questions, or stay autonomous"): the asking prompt opens a `window` -
+    // in its turn the question tool and the dialogs pass (autonomous-gate.cjs) -, ALL questions and dialogs come in it
+    // and the mode stays as it is, and the closing mode-confirm question decides (operator 2026-11-25, above); a turn
+    // that asks nothing leaves it autonomous. (Until 2026-11-25 the core's implementation of 2026-11-23 ended the run
+    // at the first answered question.) Until 2026-11-23 the run ended only when a derived count of open
     // operator decisions was above 0; the count read what the agent itself had filed, and three incidents on the
     // macOS instance (2026-11-05, -18, -23) each failed on one more form it did not read - the question tool was
     // refused on the operator's own request. Replay over that instance's history: 14 such prompts refused, in 6 the
@@ -438,17 +613,20 @@ function promptModes(transcriptPath, cwd) {
     if (off) state = false;
     else if (asks && state) window = true;
     // An order that pre-authorizes a later question opens the window now and keeps it open across the turns that
-    // follow (timers, peers, background tasks) until a question is answered or the operator writes again.
+    // follow (timers, peers, background tasks) until the closing mode question is answered or the operator writes again.
     const deferred = !off && state && deferAsk(w.defer, own);
     if (pending && pending.deferred && (off || asks || ordered || deferred)) closeWindow(true);
     if (deferred) window = true;
     const row = { text, autonomous: state, queued: Boolean(queued), asks, answer: false, by: intent ? 'model' : 'words',
-      ordered, window, deferred, at: Date.parse(d.timestamp) || null };
+      ordered, window, deferred, confirm: confirm && confirm.at === at && confirm.text === own ? confirm.direction : null,
+      at: Date.parse(d.timestamp) || null };
     out.push(row);
     if (window) pending = row;
   }
   // a deferred window still open at the end, though later prompts came (they add to the work, they do not re-order it)
   out.deferredOpen = Boolean(pending && pending.deferred && pending.window);
+  // a mode word still waiting for its mode-confirm answer at the end of the transcript
+  out.confirmPending = confirm;
   return out;
 }
 
@@ -517,6 +695,9 @@ function closedAfter(transcriptPath, cwd, since) {
   return at != null && (since == null || at >= since);
 }
 
+/** The mode word still waiting for its mode-confirm answer: {direction, text, at}, or null. */
+function confirmPending(transcriptPath, cwd) { return promptModes(transcriptPath, cwd).confirmPending || null; }
+
 /**
  * The switches of a session: every entry at which the mode changed, with what changed it. The reader's last value
  * alone says nothing about when and why (2026-11-24: asked "since when, and did I order that?", the agent answered
@@ -543,7 +724,8 @@ function switches(transcriptPath, cwd) {
   return out;
 }
 
-module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason };
+module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason,
+  confirmPending, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER };
 
 if (require.main === module) {
   // The bare call prints ONE word: other scripts and the fixtures compare it. `--why` adds the last switch, `--trace`

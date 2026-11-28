@@ -192,7 +192,7 @@ function judge(input) {
     // one decision asked after it, the check demanded the mode question again; the operator: "when I say continue
     // interactively, why do you question it several times?").
     const asked = calls.some((c) => c.length && on.test(c[c.length - 1]));
-    if (!asked && (!last.length || !on.test(last[last.length - 1]))) missing.push('the last question "continue autonomously?"');
+    if (!asked && (!last.length || !on.test(last[last.length - 1]))) missing.push('the last question "continue autonomously?" (as the mode-confirm question: header mode-confirm, interactive option last, with the short explanation)');
   }
   if (!missing.length) return null;
   const why = now.asks ? 'the operator asked what is open' : 'the autonomous run has ended';
