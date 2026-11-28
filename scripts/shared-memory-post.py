@@ -216,8 +216,12 @@ def one_machine_unproven(one_machine, evidence, repo):
     if kind == "path" and exists:
         return ""
     if exists:
-        return (f"--one-machine-evidence \"{e}\" names a file, but in a form the lint's check 9b refuses (a space in "
-                "the path) - give it relative to the shared memory, or a path without spaces")
+        # Name the characters the lint does not take (Windows review of #694, 2026-11-28: the message blamed a space
+        # for a path that had none).
+        bad = sorted(set(re.sub(rf"^(?:[A-Za-z]:[\\/])?|[{_lint.EVIDENCE_PATH_CHARS}]", "", p)))
+        what = ", ".join("a space" if c == " " else f'"{c}"' for c in bad) or "its form"
+        return (f"--one-machine-evidence \"{e}\" names a file, but in a form the lint's check 9b refuses (it does "
+                f"not take {what}) - give it relative to the shared memory, or a path without those characters")
     return (f"--one-machine-evidence \"{e}\" is no evidence a reader can open: give a URL, an existing file "
             "path[:line], or the operator's quoted words with their date")
 

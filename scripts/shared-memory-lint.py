@@ -635,7 +635,10 @@ HOLLOW_ONE_MACHINE = re.compile(
 # The post checks the file exists on top; the lint cannot (it does not know the writer's working directory).
 # Windows review of #694 (2026-11-26): the two had their own path rules, and an absolute Windows path or a path with
 # a space was accepted at the post and refused here. A path with a space is refused at the post now, with the reason.
-EVIDENCE_PATH = re.compile(r"(?:[A-Za-z]:[\\/])?[\w./\\-]+\.\w+(?::\d+)?$")
+# `~` (2026-11-28): a Windows 8.3 short path (`C:\Users\ABCDEF~1\...`, the form %TEMP% takes under a profile name
+# with a space) is a path. EVIDENCE_PATH_CHARS is the character class, so the post can name a character it refuses.
+EVIDENCE_PATH_CHARS = r"\w./\\~-"
+EVIDENCE_PATH = re.compile(rf"(?:[A-Za-z]:[\\/])?[{EVIDENCE_PATH_CHARS}]+\.\w+(?::\d+)?$")
 
 
 def evidence_kind(ev: str) -> str:

@@ -257,6 +257,25 @@ def main() -> int:
               all(sml.evidence_kind(e) == "path" for e in
                   ("C:\\Tools\\proof-é.md", "C:/Tools/proof.md:3", "core/evidence-note.md")),
               str([sml.evidence_kind(e) for e in ("C:\\Tools\\proof-é.md", "C:/Tools/proof.md:3")]))
+        # Windows review of #694 (2026-11-28): a Windows 8.3 short path (`C:\Users\ABCDEF~1\...`, the form %TEMP%
+        # takes under a profile name with a space) is path evidence; a refused path names ITS character, not "a space".
+        check("an 8.3 short path with ~ is path evidence for both",
+              sml.evidence_kind("C:\\Users\\ABCDEF~1\\AppData\\ev.md") == "path",
+              sml.evidence_kind("C:\\Users\\ABCDEF~1\\AppData\\ev.md"))
+        (repo / "core" / "EVIDEN~1.md").write_text("x\n", encoding="utf-8")
+        (repo / "core" / "evidence(1).md").write_text("x\n", encoding="utf-8")
+        r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "One machine file short",
+                 "--body", "Please counter-check on Windows: only this box has the device.",
+                 "--one-machine", "the USB device sits at this box", "--one-machine-evidence", "core/EVIDEN~1.md",
+                 me="alex-mac")
+        check("an existing file given by its 8.3 short path is written", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "One machine file paren",
+                 "--body", "Please counter-check on Windows: only this box has the device.",
+                 "--one-machine", "the USB device sits at this box", "--one-machine-evidence", "core/evidence(1).md",
+                 me="alex-mac")
+        out = r.stdout + r.stderr
+        check("a refused existing path names the character the lint does not take, not a space",
+              r.returncode != 0 and '"("' in out and "space" not in out, out)
         # A raw CR (a pasted Windows line) never reaches the file: dropped at the ends, refused inside, and the
         # quoting escapes control characters that the lint's reader resolves.
         r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "One machine trailing cr",
