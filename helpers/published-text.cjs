@@ -328,6 +328,10 @@ function scriptBodies(cmd, ps, cwd) {
     let text;
     try { text = fs.readFileSync(p, 'utf8'); } catch (e) { out.push({ file, text: null, why: e.code || 'cannot be read' }); continue; }
     if (direct && !/^#!\s*\S*?(?:\/env\s+)?(?:ba|z|da|k)?sh\b/.test(text)) continue;
+    // A gate fixture feeds post commands to a gate as test strings and posts nothing (2026-11-28: test-guards.sh and
+    // test-public-text-guard.sh refused by instance-key-gate on both instances, three times in one day). A fixture by
+    // the core's convention: named test-*.sh / test_*.py / *-test.py AND declaring `covers:` in its first lines.
+    if (/^(?:test-.+\.sh|test_.+\.py|.+-test\.py)$/.test(path.basename(p)) && /^\W*covers:/m.test(text.split('\n').slice(0, 6).join('\n'))) continue;
     out.push(psFile ? { file, text, why: '', ps: true } : { file, text, why: '' });
   }
   return out;
