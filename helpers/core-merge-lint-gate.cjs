@@ -70,14 +70,29 @@ function pushUrl(dir, args) {
   try { return git(['-C', dir, 'remote', 'get-url', '--push', remote]); } catch (e) { return ''; }
 }
 
-const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/;
+// -C is optional: `cd <dir> && git push` pushes from <dir> (2026-11-28, same replay as below).
+const PUSH_RX = /(?:^|[\n;&|(]\s*)git(?:\s+-C\s+("[^"]+"|'[^']+'|\S+))?\s+push\b([^\n;&|]*)/;
 
-/** The worktree of a core push, or null. */
-function pushTarget(cmd, repo) {
+const unquote = (s) => s.replace(/^["']|["']$/g, '');
+const isAbs = (p) => path.isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p);
+
+/** The worktree of a core push, null for no core push, or { unresolved } when the worktree does not exist yet.
+ *  A relative -C path is read against the last `cd <abs>` before the push in the same command, else the project dir
+ *  (2026-11-28: `cd <scratch> && git clone … ab-mine && … git -C ab-mine push origin <branch>` - the gate read `ab-mine`
+ *  against the hook's cwd, found no remote and let three unlinted commits with a personal author through). */
+function pushTarget(cmd, repo, root) {
   const m = PUSH_RX.exec(cmd);
   if (!m) return null;
-  const dir = m[1].replace(/^["']|["']$/g, '');
-  return slug(pushUrl(dir, m[2])) === repo ? dir : null;
+  let dir = m[1] ? unquote(m[1]) : '.';
+  if (!isAbs(dir)) {
+    const cds = [...cmd.slice(0, m.index + m[0].indexOf('git')).matchAll(/(?:^|[\n;&|(])\s*cd\s+("[^"]+"|'[^']+'|\S+)/g)];
+    const cd = cds.length ? unquote(cds[cds.length - 1][1]) : '';
+    dir = path.resolve(cd && isAbs(cd) ? cd : (root || process.cwd()), dir);
+  }
+  const url = pushUrl(dir, m[2]);
+  // A worktree the same command creates (a clone, then a push) cannot be read now: its remote may be the core.
+  if (!url && !fs.existsSync(dir)) return { unresolved: dir };
+  return slug(url) === repo ? dir : null;
 }
 
 /** The commit a push sends: the source of its first refspec, else HEAD. */
@@ -90,8 +105,12 @@ function headOf(dir, args) {
 }
 
 function judgePush(cmd, repo, root) {
-  const dir = pushTarget(cmd, repo);
+  const dir = pushTarget(cmd, repo, root);
   if (!dir) return null;
+  if (dir.unresolved) {
+    return `CORE-PUSH-LINT: the push names a worktree that does not exist yet (${dir.unresolved}), so its remote and ` +
+      'commit cannot be read. Create the clone in one call, run core-push-lint.sh --fast on it, then push in its own call.';
+  }
   let head;
   try { head = headOf(dir, PUSH_RX.exec(cmd)[2]); } catch (e) { return null; }
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
@@ -123,7 +142,7 @@ function judge(input) {
   // merge or a push through the PowerShell tool on Windows pass unseen.
   if (!input || (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell')) return null;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (!/\bgh\s+pr\s+merge\b|\bgit\s+-C\b[^\n]*\bpush\b/.test(cmd)) return null;
+  if (!/\bgh\s+pr\s+merge\b|\bgit\b[^\n]*\bpush\b/.test(cmd)) return null;
   const repo = coreRepo();
   if (!repo) return null;
   const root = projectDir(input);
