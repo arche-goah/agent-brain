@@ -130,6 +130,53 @@ echo_case label-echo '"Stop hook feedback:\nPROMISE — promise bound to a condi
 echo_case legacy-token-echo '"Stop hook feedback:\nPROMISE — x   [PROMISE-GATE]"' allow
 echo_case foreign-label-echo '"Stop hook feedback:\nPREMISE — x carries an action"' block
 
+# --- a question-tool answer arrives inside the turn (turn-kind.cjs turnWindows, Windows review 2026-11-26): no Stop
+# ran at the question, so a promise before it is judged at the turn's own stop; a turn end still closes it.
+answer_case() { # $1 name, $2 record between answer and reply (json line or -), $3 block|allow
+  local tr="$T/answer-$1.jsonl" out
+  { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'
+    printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"I will not commit or push anything while you are asleep."},{"type":"tool_use","id":"qa1","name":"AskUserQuestion","input":{}}]}}'
+    printf '%s\n' '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"qa1","content":"The user answered: ok"}]}}'
+    [ "$2" = "-" ] || printf '%s\n' "$2"
+    printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}'; } > "$tr"
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
+  if [ "$3" = block ]; then
+    case "$out" in *PROMISE-GATE*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
+  fi
+}
+answer_case promise-before-answer - block
+answer_case promise-of-an-ended-turn '{"type":"system","subtype":"turn_duration","durationMs":1}' allow
+
+# --- Windows review of #676 (2026-11-28): F1 a promise bounded by the answer itself is over once the answer is in;
+# F4 answers are no turns for the cooldown (they no longer start the claim window either).
+seq_case() { # $1 name, $2 block|allow, $3.. transcript lines
+  local name="$1" want="$2" tr="$T/seq-$1.jsonl" out; shift 2
+  printf '%s\n' "$@" > "$tr"
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s","stop_check":{"label":"PROMISE","marker":"PROMISE-GATE"}}' \
+    "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
+  if [ "$want" = block ]; then
+    case "$out" in *PROMISE*) ok "$name blocks";; *) bad "$name did not block: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$name allows" || bad "$name blocked wrongly: '$out'"
+  fi
+}
+Q='{"message":{"role":"user","content":"frage"}}'
+ask() { printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s},{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{}}]}}' "$1" "$2"; }
+ans() { printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}' "$1" "$2"; }
+say() { printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}' "$1"; }
+seq_case F1-bounded-by-the-answer allow "$Q" "$(ask '"I will hold off on the merge until you answer."' f1)" \
+  "$(ans f1 '"User has answered your questions: \"Merge now?\"=\"Merge it\". You can now continue."')" "$(say '"Merged."')"
+seq_case F1-control-bounded-by-someone-else block "$Q" "$(ask '"I will hold off on the merge until the colleague answers."' f1c)" \
+  "$(ans f1c '"User has answered your questions: \"Merge now?\"=\"Merge it\". You can now continue."')" "$(say '"Merged."')"
+seq_case F1-control-no-answer-yet block "$Q" "$(say '"I will hold off on the merge until you answer."')"
+seq_case F4-two-answers-after-a-hold allow "$Q" "$TRIG" '{"message":{"role":"user","content":"Stop hook feedback:\nPROMISE — promise bound to a condition"}}' \
+  "$(ask '"Which one?"' f4a)" "$(ans f4a '"User has answered your questions: \"A?\"=\"a\"."')" \
+  "$(ask '"And this?"' f4b)" "$(ans f4b '"User has answered your questions: \"B?\"=\"b\"."')" "$(say '"Done."')"
+seq_case F4-control-two-prompts-after-a-hold block "$Q" "$TRIG" '{"message":{"role":"user","content":"Stop hook feedback:\nPROMISE — promise bound to a condition"}}' \
+  '{"message":{"role":"user","content":"next"}}' '{"message":{"role":"user","content":"and again"}}' "$TRIG"
+
 echo
 [ "$fail" -eq 0 ] && echo "promise-gate fixtures: ALL passed" || echo "FAILURE"
 exit "$fail"

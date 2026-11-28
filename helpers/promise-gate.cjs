@@ -66,7 +66,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
 // count down this gate's cooldown (2026-10-07; one definition: turn-kind.cjs).
-const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers } = require('./turn-kind.cjs');
+const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
 
 // stdin is read to its END, never on a timer -- same reason as the premise gate: a
 // timer can fire before the first `data` event, the payload is then empty and the gate
@@ -170,9 +170,10 @@ function analyze(transcriptPath) {
     if (!line.trim()) continue;
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
+    if (isTurnEnd(d)) { events.push({ turnEnd: true }); continue; }
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
-    if (questionAnswered(d)) { events.push({ boundary: true }); continue; }
+    if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
       if (HOOK_ECHO.test(msg.content)) {
         if (OWN_ECHO.test(msg.content)) events.push({ gate: true });
@@ -188,12 +189,14 @@ function analyze(transcriptPath) {
     }
   }
 
-  let last = events.length;
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].boundary) { last = i; break; }
-  }
+  // the promises of the turn from its start - no Stop runs between a question and its answer (turnWindows); no turn
+  // start in the tail = from the newest operator word, no boundary at all = nothing, as before
+  // a promise the answer settled ("until you answer", an offer the answer declined) is not judged again after it
+  const win = turnWindows(events);
+  const last = win.start < 0 ? (win.words < 0 ? events.length : win.words) : win.start;
+  const settled = settleByAnswer(events);
   const texts = [];
-  for (let i = last; i < events.length; i++) if (events[i].text) texts.push(events[i].text);
+  for (let i = last; i < settled.length; i++) if (settled[i].text) texts.push(settled[i].text);
 
   let lastGate = -1;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -202,7 +205,9 @@ function analyze(transcriptPath) {
   let turnsSinceGate = Infinity;
   if (lastGate >= 0) {
     turnsSinceGate = 0;
-    for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary) turnsSinceGate++;
+    // turns are operator prompts: an answer arrives inside the turn and no longer starts the claim window, so it may
+    // not end the cooldown either (Windows review of #676, probe F4: two answers after a hold re-held the same sentence)
+    for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary && !events[i].byAnswer) turnsSinceGate++;
   }
   return { texts, quiet: turnsSinceGate < COOLDOWN_TURNS };
 }
