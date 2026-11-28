@@ -189,6 +189,18 @@ rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"Fixed at head, OK <!-- 
 probe "own finding, later own OK" "$M" allow
 rpr '[]' '["Finding: x <!-- instance-key: 0123456789 -->"]'
 probe "another instance's finding (not this gate's)" "$M" allow
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nAnswer to the Windows re-review of 2026-11-28 (at 7ac84db). Head now fc2718d.\\n\\n- **Finding 3 (break in the PR body)** - the body now names the OSC change.\"]"
+probe "the author's own answer listing the findings (a private project repo, 2026-11-28)" "$M" allow
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\n**Finding (builder: PR author)**: finding 2 is not fixed.\\n\\nVerdict: not OK as is\"]"
+probe "  ... a reply that raises a new finding in the finding form (control)" "$M" block
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\nThe second point still stands.\\n\\nVerdict: not OK - the fix misses the CRLF case\"]"
+probe "  ... a reply that says Verdict: not OK (control)" "$M" block
+rpr '[]' "[\"Answer to the review at abc1234.\\n\\n- **Finding 1:** fixed - a reply opens one when it carries the form (\`**Finding (builder: ...)**\`) or a \`Verdict: not OK\`.\\n\\n<!-- instance-key: $KEY -->\"]"
+probe "  ... an answer that only quotes the finding form in backticks" "$M" allow
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nNote on the re-review.\\n\\n- **Finding 3 (break in the PR body)** - still open.\"]"
+probe "  ... the same line in a comment that is no answer (control)" "$M" block
+rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"<!-- instance-key: $KEY -->\\nAnswer to the review: - **Finding 1** - fixed in abc1234.\"]"
+probe "  ... an answer does not close an own finding raised before it" "$M" block
 rpr '[]' "[\"Windows OK; leak-scan 0 findings, the old pattern fails both cases <!-- instance-key: $KEY -->\"]"
 probe "an OK that mentions findings and fails in prose (control)" "$M" allow
 
