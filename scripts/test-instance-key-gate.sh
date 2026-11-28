@@ -109,6 +109,14 @@ probe "a gh post continued onto the next line (control)" "bash $(native "$SC/con
 probe "a continued gh post in a script with a heredoc (control)" "bash $(native "$SC/cont-heredoc.sh")" block
 probe "a continued gh post in the command itself (control)" "$G \\
   pr comment 5 -R o/r --body fixed" block
+# A gate fixture posts nothing, its post strings are test data (2026-11-28: test-guards.sh refused on both instances).
+# The fixture convention is name AND `covers:` header; either one alone is no fixture.
+printf '%s\n' '#!/usr/bin/env bash' '# covers: some-gate' "$G pr comment \"\$1\" -R o/r --body \"fixed\"" > "$SC/test-some-gate.sh"
+printf '%s\n' '#!/usr/bin/env bash' "$G pr comment \"\$1\" -R o/r --body \"fixed\"" > "$SC/test-no-header.sh"
+printf '%s\n' '#!/usr/bin/env bash' '# covers: some-gate' "$G pr comment \"\$1\" -R o/r --body \"fixed\"" > "$SC/post-review.sh"
+probe "a gate fixture (test-*.sh with covers:) is no post" "bash $(native "$SC/test-some-gate.sh") 5" allow
+probe "a test-*.sh without a covers: header is read" "bash $(native "$SC/test-no-header.sh") 5" block
+probe "a covers: header on a script not named as a fixture is read" "bash $(native "$SC/post-review.sh") 5" block
 
 # The block message names the exact line to add (an agent must not have to guess the key).
 out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr comment 5 --body hi"}}' \
