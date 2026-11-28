@@ -267,10 +267,13 @@ function rotate(file) {
 /**
  * The one place that names a recorder's log: `.claude-state/<marker>.jsonl`, or null when the marker is no plain
  * file name. A marker like `..\..\escaped` would otherwise write two folders above `.claude-state` (Windows review of
- * #693, 2026-11-26: measured on main for a hit, and on every clean run once empty runs leave their file). Markers in
- * use are upper-case ids with dashes; anything with a separator or a leading dot records nothing.
+ * #693, 2026-11-26: measured on main for a hit, and on every clean run once empty runs leave their file). Only what
+ * can leave the folder is refused - a path separator or a leading dot (which also covers `..`); a letter of any
+ * language, a digit, a space, `.`, `_` and `-` stay allowed (Windows review 2026-11-28: an ASCII-only rule silently
+ * stopped a marker with an umlaut or a space from recording, which such markers did before). A refused marker is named in
+ * run(), never silent.
  */
-const MARKER_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MARKER_FILE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u;
 function recordFile(check) {
   const marker = String((check && check.marker) || '');
   if (!MARKER_FILE.test(marker)) return null;
@@ -348,6 +351,11 @@ function run(check, base) {
       if (check.fromTemplate && !fs.existsSync(path.join(ROOT, 'core'))) return resolve(null);
       return resolve({ check, message: `STOP-CHECK ${check.label || check.marker}: wired in stop-checks.json, `
         + `but its file is missing (${check.cmd}) — this check does not run. Fix the row or restore the file.` });
+    }
+    // A recorder whose marker names no plain file has nowhere to write: say so, like a missing file.
+    if (check.mode === 'record' && !MARKER_FILE.test(String(check.marker || ''))) {
+      return resolve({ check, message: `STOP-CHECK ${check.label || check.marker}: marker "${check.marker || ''}" is no plain `
+        + 'file name (allowed: letters, digits, space, . _ -, no leading dot) - this recorder records nothing. Rename the marker in stop-checks.json.' });
     }
     const child = execFile('node', [cmd, ...(check.args || [])], { timeout: 10000 },
       (err, stdout) => {

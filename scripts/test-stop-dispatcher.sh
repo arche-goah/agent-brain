@@ -248,6 +248,20 @@ feed3
 if [ -z "$(find "$CFG3" "$(dirname "$CFG3")" -maxdepth 2 -name 'escaped.jsonl' 2>/dev/null)" ]; then
   ok "a marker with a path in it writes no log outside .claude-state"
 else bad "a marker with a path in it wrote outside .claude-state"; rm -f "$(dirname "$CFG3")/escaped.jsonl"; fi
+# ... and says so (Windows review 2026-11-28: the refusal was silent); a marker with a non-ASCII letter or a space
+# is a plain file name and keeps recording, as it did before the marker rule.
+EOUT="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$(native "$CFG3")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG3")" node "$D" 2>/dev/null)"
+case "$EOUT" in *'ESC'*'is no plain file name'*) ok "a refused marker is named, not silent";;
+  *) bad "a refused marker passed silently: '$EOUT'";; esac
+for M in "NAÏVE-CHECK" "OPEN POINTS"; do
+  printf '{"checks":[{"label":"WIDE","marker":"%s","cmd":"%s","mode":"record"}]}' \
+    "$M" "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
+  ML="$CFG3/.claude-state/$(printf '%s' "$M" | node -e 'process.stdin.on("data",d=>process.stdout.write(String(d).toLowerCase()))').jsonl"
+  rm -f "$ML"; feed3
+  if grep -q '"probe":"hit"' "$ML" 2>/dev/null; then ok "marker '$M' records its hit"
+  else bad "marker '$M' recorded nothing"; fi
+done
 cp "$T/stop-checks.keep" "$CFG3/.claude/rules/stop-checks.json"
 
 # --- a gate without --record in a recorder slot: its block is recorded, never shown ---
