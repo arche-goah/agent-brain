@@ -334,9 +334,11 @@ else:
     mkdir "$BU_LOCK" 2>/dev/null || bu_hold="an automatic run started earlier is still going (lock $BU_LOCK)"
   fi
   if [[ -z "$bu_hold" ]]; then
+    # The rc file is the "run ended" signal, so it is written LAST, after the lock is gone (train 711, Windows CI
+    # 2026-11-28: the fixture saw the rc file while the lock still stood - "the lock outlived the run").
     ( bash "$HERE/../scripts/brain-update.sh" < /dev/null > "$BU_LOG" 2>&1; bu_rc=$?
-      printf '%s\n%s\n' "$bu_rc" "$(date '+%F %T')" > "$BU_RC"
-      printf '%s\n%s\n' "$bu_rc" "$(date +%s)" > "$BU_LAST"; rmdir "$BU_LOCK" ) >/dev/null 2>&1 &
+      printf '%s\n%s\n' "$bu_rc" "$(date +%s)" > "$BU_LAST"; rmdir "$BU_LOCK"
+      printf '%s\n%s\n' "$bu_rc" "$(date '+%F %T')" > "$BU_RC.tmp" && mv -f "$BU_RC.tmp" "$BU_RC" ) >/dev/null 2>&1 &
     echo "core update started automatically: $upd — runs in the background (log $BU_LOG); plugin changes load at the next start of Claude Code, which reports how the run ended"
   else
     echo "!! update available: $upd — automatic update held: $bu_hold; ask the operator, then ONE command updates everything: bash core/scripts/brain-update.sh (restart Claude Code afterwards if it says so)"
