@@ -167,6 +167,8 @@ function check(root, only) {
     // Shell syntax = operators, variables, `~`, the globs `*` `?` `[`, a word-leading `!` (negation; without a shell
     // it becomes argv[0]) and brace expansion with a comma (`a{1,2}`; the `{core}` placeholders carry no comma).
     // Windows re-review of #696, 2026-11-27: `!`, `?`, `[` and `a{1,2}` passed although shlex cannot run them.
+    // Known limit (named in the fragment): characters, not quoting - `grep -c '[0-9]'`, `--url 'h?q=1'`, a quoted `;`
+    // or JSON argument are flagged although shlex runs them; the way out is `sh -c`, not yet measuring on Windows.
     const SHELL_SYNTAX = /[|&;<>$~*?[`]|(?:^|\s)!|\{[^}\s]*,[^}]*\}/;
     for (const m of raw.matchAll(SYMPTOM)) {
       const c = m[1].trim();
