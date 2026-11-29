@@ -1332,3 +1332,25 @@ marketplace read exemption, commit with a variable path list, stash; decision-re
 public-text-guard.cjs 1 — commit message check; review-claim-gate.cjs 1 — diff/show read;
 templates/rules-instance/start-report-patterns.json 1). All read the quoted form in the same commit;
 `test-guards.sh` carries the three space-path probes, the pattern starts with no baseline.
+
+## OS-25 — a hold text tells the agent to run `python3 …`, and on Windows that command is missing or the Store stub
+
+shape: B
+
+invariant: A hold or block text a gate shows (a `.cjs` helper's message, an `instead` of
+`mechanism-rules.json`) that names a Python command in the form `python3 <scripts path>.py` also
+names the Windows form on the same line, as ``(or `python`)`` - the form `open-items-gate.cjs` has
+carried since its bootup texts. A default Windows install has no `python3` (or only the Store alias,
+OS-17), so an agent that follows the text word for word runs nothing there and reads the error as
+the gate's answer. Only the TEXT is meant: how a gate itself starts Python is OS-17's probe.
+pattern:   python3 (core/)?scripts/[A-Za-z0-9_.-]+\.py(?!.*\(or \\?\x60python\\?\x60\))
+paths:     --include=*.cjs --include=*.json helpers mechanism-rules.json
+known:
+instances: 9
+repeat:    no
+status:    closed
+note:      Measured 2026-11-29 on origin/main: 9 hold texts in 5 files named bare `python3` -
+open-items-gate.cjs 3 (beside its 2 texts that already carried the Windows form),
+release-freeze-gate.cjs 1, check-request-gate.cjs 1, mechanism-guard.cjs 1 (purchase register),
+mechanism-rules.json 3 (product-sources tabs 2, gate without a pipe 1). All carry the form in the
+same commit; the pattern starts with no baseline, so a new bare text is drift in CI.

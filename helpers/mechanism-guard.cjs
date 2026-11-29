@@ -227,7 +227,7 @@ function registerRules(project) {
   const target = (m) => m[1] || m[2] || m[3] || m[4];
   const base = {
     was: 'a separate shopping list next to the purchase register (a new list file, a dated copy, a CSV per shop or project)',
-    instead: `One row per purchase in the register \`${reg}\` (header and checks: \`python3 core/scripts/product-sources.py register check\`; `
+    instead: `One row per purchase in the register \`${reg}\` (header and checks: \`python3 core/scripts/product-sources.py register check\` (or \`python\`); `
       + 'due rows: `register due`). A list for one order session is a filter of the register, not a file.',
     source: 'agent-brain (purchase register)', needsOperatorWord: false, foregroundOnly: false, monitorOnly: false, prRepos: null,
   };

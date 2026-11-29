@@ -137,17 +137,17 @@
     {
       "pattern": "(?:^|[\\n;&|(])\\s*(?:\\S*/)?open\\s+(?:-\\S+\\s+)*(?:-a\\s+(?:\"[^\"]+\"|'[^']+'|\\S+)\\s+)?[\"']?https?://[^\\s\"']*(?:search|suche|/s\\?|[?&](?:q|k|exps|query|search|searchterm)=)",
       "was": "a shop SEARCH page opened as a tab for the operator (measured 2026-11-11 on the macOS instance: 81 order tabs, most of them search pages, because the order list carried article numbers). A search result is no order position.",
-      "instead": "Order tabs only through `python3 core/scripts/product-sources.py open <order-list.csv>` - every line a product page with an availability read under 24 h. When no product page is found, say which shop does not carry it and name the link, never open it."
+      "instead": "Order tabs only through `python3 core/scripts/product-sources.py open <order-list.csv>` (or `python`) - every line a product page with an availability read under 24 h. When no product page is found, say which shop does not carry it and name the link, never open it."
     },
     {
       "pattern": "(?:^|[\\n;&|(])\\s*osascript\\b(?![^\\n]*product-sources)[^\\n]*(?:make\\s+new\\s+(?:tab|document)|open\\s+location|set\\s+URL|\\.applescript\\b|\\.scpt\\b)",
       "was": "browser tabs opened by an AppleScript of its own, past the order-list check (same incident: the tabs were opened from a URL file via osascript, which the open-command rule did not see).",
-      "instead": "`python3 core/scripts/product-sources.py open <order-list.csv>` opens the tabs after the check. Reading the browser (`osascript -e 'tell application \"Safari\" to get URL of ...'`) stays free."
+      "instead": "`python3 core/scripts/product-sources.py open <order-list.csv>` (or `python`) opens the tabs after the check. Reading the browser (`osascript -e 'tell application \"Safari\" to get URL of ...'`) stays free."
     },
     {
       "pattern": "(?:^|[\\n;&|]\\s*|(?<![\\w.)\\]])\\(\\s*)(?:(?:bash|sh|python3|python|node)\\s+(?:-(?![ce]\\b)\\S+\\s+)*)?(?:\"[^\"\\n()]*|'[^'\\n()]*|[^\\s;&|()]*)(handover-gate|effect-check|leak-scan|suite-check|skill-lint|dep-lint|memory-lint|ecosystem-sync|workflow-parse-check|parallel-sessions|brain-scan\\.sh)(?:[^|;&\\n]|\\d?>&\\d?)*\\|&?\\s*(tail|head|grep|tee|cut|sed|awk)\\b",
       "was": "a core gate or check run through a pipe (`leak-scan.py | tail`) - the pipeline's exit code is the LAST command's, so a red gate reads green. Measured 2026-08-04 on the Windows instance: a red gate slipped through into a commit and a push; ported 2026-11-07 from that instance's rule data (in use since 2026-08-04, command position anchored 2026-08-08 so reading a script with `git show ... | sed` passes)",
-      "instead": "Run the gate without a pipe and read its exit code on its own (`python3 core/scripts/leak-scan.py; echo \"exit=$?\"`), or write the output to a file first and filter that."
+      "instead": "Run the gate without a pipe and read its exit code on its own (`python3 core/scripts/leak-scan.py; echo \"exit=$?\"` (or `python`)), or write the output to a file first and filter that."
     },
     {
       "pattern": "^(?![\\s\\S]*marketplace\\s+update[\\s\\S]*claude\\s+plugin\\s+update)(?:[\\s\\S]*[;&|]\\s*)?claude\\s+plugin\\s+update\\b",
