@@ -99,5 +99,20 @@ cprobe "a relative path read against the project dir, no stamp" "git -C rel push
 cprobe "a push without -C after cd to a core clone, no stamp" "cd $TN/rel && git push -q origin HEAD" block
 cprobe "a push without -C after cd to another repo" "cd $TN/relother && git push -q origin HEAD" allow
 cprobe "a git word in a message is no push" "echo 'git push later' > notes.md" allow
+# Windows train review 2026-11-29: a path the reader cannot resolve held pushes to every repo. Shell spellings go through
+# the shared reader (git-target.cjs); an unreadable worktree holds only when the same command creates it.
+msys() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '%s' "$1"; fi; }
+TU="$(msys "$T")"
+# The project dir is a folder without these repos, so only a `cd`/Set-Location that was read reaches them.
+xprobe() { verdict "$1" "$(hook "$2" | CLAUDE_PROJECT_DIR="$PSN" CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+xprobe "a Git Bash path cd to a core clone, no stamp" "cd $TU && git -C rel push -q origin HEAD" block
+xprobe "a Git Bash path cd to another repo" "cd $TU && git -C relother push -q origin HEAD" allow
+cprobe "a cd the reader cannot resolve, push to a missing worktree" "cd /no-such-mount/x && git -C relother push -q origin HEAD" allow
+cprobe "a relative cd to a core clone, no stamp" "cd rel && git push -q origin HEAD" block
+cprobe "a worktree added and pushed in one command" "git -C rel worktree add ../newwt && git -C newwt push -q origin HEAD" block
+psprobe() { verdict "$1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:"PowerShell",tool_input:{command:process.argv[1]}}))' "$2" | CLAUDE_PROJECT_DIR="$PSN" CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+psprobe "PowerShell Set-Location to a core clone, no stamp" "Set-Location '$TN'; git -C rel push -q origin HEAD" block
+psprobe "PowerShell Set-Location to another repo" "Set-Location '$TN'; git -C relother push -q origin HEAD" allow
+psprobe "PowerShell Set-Location -Path to a core clone, no stamp" "Set-Location -Path '$TN/rel'; git push -q origin HEAD" block
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail
