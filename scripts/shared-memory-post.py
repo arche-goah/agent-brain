@@ -130,9 +130,11 @@ PR_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)\b")
 
 
 def check_sentences(text):
-    """The sentences of `text` that carry a check word."""
+    """The sentences of `text` that carry a check word; an entry id in them is a name, not an OS asked
+    (2026-11-29: an id like `note-windows-train-...` read as Windows)."""
     words = check_words()
-    return [s for s in SENTENCE.split(text) if s and any(w.search(s) for w in words)]
+    return [s for s in SENTENCE.split(_parties.ENTRY_IDS.sub(" ", text))
+            if s and any(w.search(s) for w in words)]
 
 
 def asked_os(sentences):
@@ -143,21 +145,33 @@ def asked_os(sentences):
     return [o for o, rx in OS_NAMES.items() if any(re.search(rx, c, re.I) for c in clauses)]
 
 
-def asked_prs(sentences, default):
+def asked_prs(sentences, default, area="", text=""):
     """(repo, number) pairs the check sentences name: owner/repo#n, a PR URL, or a bare #n bound to the one repo
-    the sentence names, else to `default`."""
+    the sentence names, else to the one repo the whole `text` names, else to `default` - the default only in the
+    areas whose PRs are the default repo's (core, ops, or the area named like it)."""
+    # Measured 2026-11-29 on the macOS instance: a Windows check of "heavy-metal PR #134" (area heavy-metal, the PR
+    # URL in the body) was read as agent-brain#134 - the bare number took the core default, not the post's area/text.
+    whole = {r for r, _ in PR_URL.findall(text)} | {r for r, _ in PR_REF.findall(text) if r}
+    owner = default.split("/", 1)[0] if "/" in (default or "") else ""
+    if area and default and area not in HANDOVER_AREAS and area.lower() != default.rsplit("/", 1)[-1].lower():
+        default = ""
     out = []
     for s in sentences:
         urls = PR_URL.findall(s)
         refs = PR_REF.findall(s)
         named = {r for r, _ in urls} | {r for r, _ in refs if r}
-        bind = next(iter(named)) if len(named) == 1 else default
+        bind = next(iter(named)) if len(named) == 1 else next(iter(whole)) if not named and len(whole) == 1 \
+            else default
         # `<repo> #n` - the repo's short name, a space, the number - binds to THAT repo when the name is one of
-        # the repos in play (a named slug, or the default). Measured 2026-11-06 on the macOS instance: "agent-brain
+        # the repos in play (a named slug, the text's repos, the default, or the post's area under the default's
+        # owner). Measured 2026-11-06 on the macOS instance: "agent-brain
         # #407" next to a chataigne-suite PR URL was read as chataigne-suite#407 and the request refused.
-        short = {slug.rsplit("/", 1)[-1].lower(): slug for slug in named | ({default} if default else set())}
-        # also `<repo>#n` without the space (2026-11-24 replay: "agent-brain#420" was read as no PR at all)
-        for m in re.finditer(r"(?<![\w/.-])([\w.-]+)\s*#(\d+)\b", s):
+        # "heavy-metal PR #134" and "heavy-metal#134" are that form too (2026-11-29); also `<repo>#n` without the
+        # space (2026-11-24 replay: "agent-brain#420" was read as no PR at all).
+        short = {slug.rsplit("/", 1)[-1].lower(): slug for slug in named | whole | ({default} if default else set())}
+        if area and owner:
+            short.setdefault(area.lower(), f"{owner}/{area}")
+        for m in re.finditer(r"(?<![\w/.-])([\w.-]+?)(?:\s+(?:PR|pull request))?\s*#(\d+)\b", s, re.I):
             if m.group(1).lower() in short:
                 out.append((short[m.group(1).lower()], m.group(2)))
                 refs = [(r, n) for r, n in refs if r or n != m.group(2)]
@@ -377,7 +391,7 @@ def is_release_branch(repo: str, branch: str):
     return RELEASE_FILE in (d.get("f") or [])
 
 
-def os_check_not_needed(text: str, extra=()) -> str:
+def os_check_not_needed(text: str, extra=(), area: str = "") -> str:
     """The refusal text when `text` asks an OS hand check, in a repo whose merge takes the CI as OS proof, of a head
     that does not carry the release commit.
     Measured 2026-11-06 on the macOS instance: three per-PR Windows checks went out for core PRs a merge train covers
@@ -392,8 +406,13 @@ def os_check_not_needed(text: str, extra=()) -> str:
     if not repos or not asked or not asked_os(asked):
         return ""
     default = pr_repo_default()
-    heads = [(f"{repo}#{n}", is_release_pr(repo, n)) for repo, n in asked_prs(asked, default) if repo.lower() in repos]
-    if default and default.lower() in repos and not heads:
+    prs = asked_prs(asked, default, area, text)
+    heads = [(f"{repo}#{n}", is_release_pr(repo, n)) for repo, n in prs if repo.lower() in repos]
+    # a PR named in another repo, or a post in another area, is no reason to read the default repo's heads from the
+    # text (the same area rule as asked_prs)
+    other_area = bool(area and default and area not in HANDOVER_AREAS
+                      and area.lower() != default.rsplit("/", 1)[-1].lower())
+    if default and default.lower() in repos and not prs and not other_area:
         # no PR named: the head is a branch or a commit, read from the whole text (the branch often stands only in a
         # step line, the commit in the title)
         refs = list(dict.fromkeys(BRANCH_REF.findall(text) + HEAD_SHA.findall("\n".join([text, *extra]))))
@@ -454,13 +473,13 @@ def release_only_asked(text: str, title: str) -> str:
             "proofs, ask for THAT PR, or say why this head needs a check: --hand-check-ok <reason>.")
 
 
-def os_check_not_ready(text: str) -> str:
+def os_check_not_ready(text: str, area: str = "") -> str:
     """The refusal text when `text` asks an OS check of a PR whose CI at the head is not green."""
     asked = check_sentences(text)
     if not asked or not asked_os(asked):
         return ""
     bad = []
-    for repo, n in asked_prs(asked, pr_repo_default()):
+    for repo, n in asked_prs(asked, pr_repo_default(), area, text):
         st = ci_state(repo, n)
         if st != "green":
             bad.append(f"{repo}#{n} ({st})")
@@ -565,14 +584,14 @@ def main() -> int:
         # (2026-11-20 replay: "Windows-Pruefung agent-brain #320 am Kopf ..." and 23 more single-PR titles had no check word).
         # A content review is no hand check (content review of #622, 2026-11-20): its title is not a check sentence.
         title_rule = any(t.startswith("os:") for t in to) and not re.search(r"\bcontent[- ]review\b", a.title, re.I)
-        needless = os_check_not_needed(a.title + "\n" + body, [a.title] if title_rule else [])
+        needless = os_check_not_needed(a.title + "\n" + body, [a.title] if title_rule else [], a.area)
         if needless:
             return refuse(needless)
         inherited = release_only_asked(body, a.title)
         if inherited:
             return refuse(inherited)
     if a.kind == "request" and not a.ci_not_green_ok:
-        early = os_check_not_ready(a.title + "\n" + body)
+        early = os_check_not_ready(a.title + "\n" + body, a.area)
         if early:
             return refuse(early)
     # A request about core or AI mechanics never goes to a party that handed those questions to the

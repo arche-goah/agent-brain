@@ -856,7 +856,9 @@ def lint(repo: Path, baseline_path: Path | None = None, area_min: int = AREA_MIN
             # 9. audience categories (see AUDIENCE_SINCE)
             if parties and not legacy and str(meta.get("date", "")) >= AUDIENCE_SINCE:
                 audience_findings(f, rel, str(meta.get("audience") or ""),
-                                  f"{p.stem}\n{fm.get('description') or ''}", parties, known,
+                                  # the entry's own stem is its title, read as words: a NAMED entry id is a
+                                  # mention and taken out by the reader (2026-11-29)
+                                  f"{p.stem.replace('-', ' ')}\n{fm.get('description') or ''}", parties, known,
                                   escape=text)
                 handover_findings(f, rel, str(meta.get("von") or ""), str(meta.get("audience") or ""),
                                   text, parties)
