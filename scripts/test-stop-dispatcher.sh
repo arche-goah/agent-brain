@@ -369,6 +369,15 @@ grep -q 'Run the own-items measurement now' "$CFG5/.claude-state/stop-detail.txt
   && ok "the detail file holds the full text" || bad "detail file lacks the full text"
 case "$OUT10" in *'"reason":"\n'*|*'"reason":"·'*) ok "an empty header prints no header line";; *'STOP-CHECKS'*) bad "empty header still printed";; *) bad "unexpected shape: $OUT10";; esac
 case "$OUT10" in *'"reason":"\n'*) bad "an empty header left an empty first line: $OUT10";; *) ok "no empty first line";; esac
+# re-issue line (2026-11-29): every block ends saying the whole closing message comes again; a brain words it, "" = off
+case "$OUT10" in *'Re-issue the whole closing message'*) ok "a block ends with the default re-issue line";; *) bad "no re-issue line: $OUT10";; esac
+printf '{"header":"","reissue":"","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+  "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+OUT10B="$(feed5)"
+case "$OUT10B" in *'Re-issue'*) bad "reissue \"\" did not turn the line off: $OUT10B";; *'own items not measured'*) ok "reissue \"\" turns the line off";; *) bad "unexpected shape: $OUT10B";; esac
+printf '{"header":"","reissue":"Ganze Nachricht neu.","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+  "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+case "$(feed5)" in *'Ganze Nachricht neu.'*) ok "a brain words the re-issue line";; *) bad "own re-issue wording not used";; esac
 
 # --- loop brake (2026-10-31): the third block in a row of one check lets the turn end -------------
 # Measured: 27 runs of >= 3 consecutive blocks of one check, the longest 33. A check that judges text

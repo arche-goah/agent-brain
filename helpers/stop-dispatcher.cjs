@@ -21,6 +21,7 @@
  * Config shape (array under "checks", first match wins, order = display order):
  *   {
  *     "header": "STOP-CHECKS ({n})",        // optional, only used for 2+ findings
+ *     "reissue": "Re-issue the whole ...",  // optional, closing line of every block; "" = off
  *     "checks": [{
  *       "label":   "CLASS",                 // what the operator reads
  *       "marker":  "CLASS-GATE",            // the check's id: log name, legacy echo token
@@ -96,6 +97,11 @@ process.stdin.on('data', (c) => { data += c; });
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
+// A block makes the model write a NEW last message. Where the operator sees only the last message (a focus view),
+// a short correction then replaces the whole report (macOS instance 2026-11-29: twice "correction to my last
+// message: ..." stood alone, the operator: "your closing messages often seem not conclusive, as if something were
+// missing"). Every block therefore says how to re-issue. A brain words it in its language (`reissue`), "" turns it off.
+const DEFAULT_REISSUE = 'Re-issue the whole closing message with the fix, never a correction alone - the operator may see only the last message.';
 const TAIL_BYTES = 4 * 1024 * 1024;
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
@@ -208,6 +214,7 @@ function loadConfig() {
   const checks = Array.isArray(cfg.checks) ? cfg.checks : [];
   return {
     header: typeof cfg.header === 'string' ? cfg.header : DEFAULT_HEADER,
+    reissue: typeof cfg.reissue === 'string' ? cfg.reissue : DEFAULT_REISSUE,
     checks: checks.concat(requiredFromTemplate(checks, cfg.disabled)),
   };
 }
@@ -420,7 +427,7 @@ process.stdin.on('end', async () => {
   const reason = (results.length === 1
     ? `${lines[0].r.check.label} — ${lines[0].text}${tag(lines[0].r)}`
     : header + lines.map((l) => `· ${l.r.check.label.padEnd(width)} ${l.text}${tag(l.r)}`).join('\n'))
-    + detail;
+    + detail + (cfg.reissue.trim() ? `\n${cfg.reissue.trim()}` : '');
 
   console.log(JSON.stringify(notes.length
     ? { decision: 'block', reason, systemMessage: notes.join('\n') }
