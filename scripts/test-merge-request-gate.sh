@@ -209,6 +209,35 @@ probe "the author's own answer quoting the finding" "$M" allow
 hpr abc1234def0 '["**Finding (builder: the author side) — x**, no head named <!-- instance-key: 0123456789 -->"]'
 probe "a finding that names no head is not judged" "$M" allow
 
+# The target, read the way gh reads it (weak-checks run 2026-11-29, finding 18/20): every form below was "no repo and
+# number in the command, nothing checked" (rc 0) or "PR unreadable, nothing checked" - the unanswered request merged.
+git init -q "$T/clone" && git -C "$T/clone" remote add origin https://github.com/o/r.git && git -C "$T/clone" checkout -q -b feat/x
+mkdir -p "$T/noorigin" && git init -q "$T/noorigin"
+printf '%s\n' 'const a = process.argv.slice(2);' \
+  'if (process.env.GH_FAIL) { process.stderr.write("HTTP 502"); process.exit(1); }' \
+  'if (a.includes("number")) { process.stdout.write(a.includes("feat/none") ? "" : JSON.stringify({ number: 67 })); process.exit(0); }' \
+  'process.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"));' > "$T/gh2.js"
+cprobe() { # $1 label, $2 command, $3 block|allow, $4 cwd, [$5 GH_FAIL]
+  local out rc
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$4")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
+        | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" GH_FAIL="${5-}" \
+          MERGE_REQUEST_GATE_GH="$(native "$T/gh2.js")" MERGE_REQUEST_GATE_OS=darwin node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
+  else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc): ${out:0:160}"; fi
+}
+pr $'Please counter-check on macOS.' '[]'
+cprobe "target: number, no -R, in the repo's folder" "gh pr merge 67 --squash" block "$T/clone"
+cprobe "target: a flag before the number" "gh pr merge --squash 67 -R o/r" block "$T"
+cprobe "target: -R and a flag before the number" "gh pr merge -R o/r --squash 67" block "$T"
+cprobe "target: a branch name" "gh pr merge feat/x -R o/r --squash" block "$T"
+cprobe "target: no selector, the folder's branch" "gh pr merge --squash" block "$T/clone"
+cprobe "target: gh fails - held, not 'nothing checked'" "$M" block "$T" 1
+cprobe "target: a folder without origin and no -R - held" "gh pr merge 67 --squash" block "$T/noorigin"
+cprobe "target: a branch without a PR - held" "gh pr merge feat/none -R o/r" block "$T"
+pr $'Tested on macOS and Windows, all green.' '[]'
+cprobe "target control: number in the repo's folder, nothing open" "gh pr merge 67 --squash" allow "$T/clone"
+cprobe "target control: branch name, nothing open" "gh pr merge feat/x -R o/r --squash" allow "$T"
+
 echo
 [ "$fail" -eq 0 ] && echo "test-merge-request-gate: all checks passed" || echo "test-merge-request-gate: FAILURES"
 exit "$fail"

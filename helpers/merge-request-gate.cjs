@@ -28,8 +28,9 @@
  * finding left open in the thread (`# FINDING-CLOSED: <where>` overrides). Both read merge-table
  * conditions that stood in prose only (2026-10-26); see ciNotGreen / findingOpen below.
  *
- * Unreadable PR (no repo or number in the command, gh fails) = allow, said on stderr — the
- * merge itself fails on the same cause. No instance key = allow, said on stderr.
+ * The PR is read through helpers/pr-repo.cjs prTargetsOf (number, URL or branch; -R or the folder's origin). A PR
+ * that cannot be named or read = BLOCK (since 2026-11-29: "the merge fails on the same cause" did not hold for a gh
+ * timeout, and an unread target let `gh pr merge 5 --squash` through unchecked). No instance key = allow, on stderr.
  * MERGE_REQUEST_GATE_GH / MERGE_REQUEST_GATE_OS / MERGE_REQUEST_GATE_DEPS are fixture seams
  * only. Exit 2 = block.
  * INPUT IS READ TO ITS END, never on a timer (see file-guard.cjs for the measured reason).
@@ -47,20 +48,21 @@ function merges(cmd, ps) {
   return hit === null ? MERGE_RX.test(cmd) : hit.length > 0;
 }
 
-function target(cmd) {
-  const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(cmd);
-  if (url) return { repo: url[1], nr: url[2] };
-  const repo = /(?:-R|--repo)[=\s]+["']?([\w.-]+\/[\w.-]+)/.exec(cmd);
-  const nr = /\bgh\s+pr\s+merge\s+(?:(?:-R|--repo)[=\s]+\S+\s+)?["']?(\d+)\b/.exec(cmd);
-  return repo && nr ? { repo: repo[1], nr: nr[1] } : null;
+function ghRun(args) {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
+    { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+// The merge's PR(s) through the one target reader (helpers/pr-repo.cjs prTargetsOf; weak-checks run 2026-11-29,
+// finding 18: `gh pr merge 5 --squash` in the repo's folder, a flag before the number, a branch name - all were
+// "no repo and number in the command, nothing checked"). [{ repo, nr, why }]; nr null = unresolved, the caller holds.
+function targets(cmd, cwd, ps) {
+  return require('./pr-repo.cjs').prTargetsOf(cmd, cwd, ps, 'merge', ghRun);
 }
 
 function readPr(t) {
-  const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles'];
-  const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
-    { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
-  return JSON.parse(out);
+  return JSON.parse(ghRun(['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles']));
 }
 
 // The OS verdict of a line is read by the ONE reader of OS reviews, shared with release-preflight check 8
@@ -173,10 +175,30 @@ function gate(input) {
   if (/#\s*REQUEST-ANSWERED:\s*\S/.test(cmd)) return 0;
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
-  const t = target(cmd);
-  if (!t) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
+  const ps = input.tool_name === 'PowerShell';
+  const all = targets(cmd, input.cwd || process.cwd(), ps);
+  const lost = all.find((t) => !t.nr);
+  // An unnamed or unreadable PR is HELD (weak-checks run 2026-11-29, findings 18 and 20): rc 0 with a stderr line let
+  // the merge go on unchecked, and the harness shows no stderr at rc 0.
+  if (lost || !all.length) {
+    console.error(`BLOCKED (merge-request-gate): the merge's PR cannot be named: ${lost ? lost.why : 'no gh pr merge call read'}.\n` +
+      'Its requests, OS checks, CI and findings cannot be read, so the merge is held. Name it as `gh pr merge <number> -R <owner/repo>`.');
+    return 2;
+  }
+  for (const t of all) {
+    const rc = gateOne(t, cmd, key);
+    if (rc) return rc;
+  }
+  return 0;
+}
+
+function gateOne(t, cmd, key) {
   let pr;
-  try { pr = readPr(t); } catch (e) { console.error('merge-request-gate: PR unreadable, nothing checked'); return 0; }
+  try { pr = readPr(t); } catch (e) {
+    console.error(`BLOCKED (merge-request-gate): ${t.repo}#${t.nr} could not be read (gh: ${String((e && e.message) || e).split('\n')[0].slice(0, 120)}),\n` +
+      'so its requests, OS checks, CI and findings were not checked - the merge is held. Retry once gh answers.');
+    return 2;
+  }
   const blocked = requestOpen(pr, key, t) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
     || headFindingOpen(pr, key, t, cmd);
   if (blocked) return blocked;
@@ -311,4 +333,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, saysOk, ciNotGreen, findingOpen, FINDING_FORM_RX };
+module.exports = { gate, targets, saysOk, ciNotGreen, findingOpen, FINDING_FORM_RX };
