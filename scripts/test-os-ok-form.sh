@@ -99,6 +99,15 @@ review "a NOT OK after a version and 'hand run' is no OK" "$MARK
 Windows 11 hand run: NOT OK, the hook crashes. abc1234" Windows abc1234 1
 review "a CI note on the line below the key marker is no hand review" "$MARK
 Windows job green from CI at abc1234" Windows abc1234 1
+review "a nested comment line before the CI note does not hide it (CodeQL on #721)" "$MARK
+<!-- <!-- x --> -->
+Windows job green from CI at abc1234" Windows abc1234 1
+review "an unclosed comment before the CI note does not hide it" "$MARK
+<!-- note
+Windows job green from CI at abc1234" Windows abc1234 1
+review "control: a hand OK after a nested comment line stays an OK" "$MARK
+<!-- <!-- x --> -->
+Windows OK at head abc1234, by hand" Windows abc1234 0
 review "control: a version and 'hand run' with an OK stays an OK" "$MARK
 Windows 11 hand run: OK at abc1234" Windows abc1234 0
 review "control: a hand OK below the key marker stays an OK" "$MARK

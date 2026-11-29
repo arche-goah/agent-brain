@@ -194,6 +194,21 @@ function formSays(text, os, shas) {
   return f.verdict === 'ok' && (!at.length || at.some((s) => f.head.startsWith(s)));
 }
 
+/** The parts of one line outside its HTML comments: an open `<!--` without its end hides the rest of the line. */
+function outsideComments(line) {
+  let out = '';
+  let i = 0;
+  const s = String(line);
+  for (;;) {
+    const open = s.indexOf('<!--', i);
+    if (open < 0) return out + s.slice(i);
+    out += s.slice(i, open) + ' ';
+    const close = s.indexOf('-->', open + 4);
+    if (close < 0) return out;
+    i = close + 3;
+  }
+}
+
 /** Is `text` a hand review for `os`? Returns the instance key, or null. */
 function handReview(text, os, opts = {}) {
   const t = String(text || '');
@@ -205,7 +220,10 @@ function handReview(text, os, opts = {}) {
   // The first line of what the reviewer WROTE: the key marker and form comments are no line of text (weak-checks run
   // 2026-11-29: a CI note on the line below `<!-- instance-key -->` - "Windows job green from CI at …" - was read as a
   // hand review, because the CI check saw only the marker line).
-  const first = t.replace(/<!--[\s\S]*?-->/g, '').trim().split(/\r?\n/)[0] || '';
+  // A line counts when a letter or digit stands OUTSIDE its comments, read the way HTML reads them (a comment ends at the
+  // first `-->`, one forward scan, no text rewritten - CodeQL on #721: a strip by replace can leave a `<!--` behind,
+  // and a nested `<!-- <!-- x --> -->` line would have been taken as the first line of text).
+  const first = t.split(/\r?\n/).find((l) => /[\p{L}\p{N}]/u.test(outsideComments(l))) || '';
   if (CI_NOTE.test(first) && !hasStatement(first)) return null;
   // An explicit no for this OS ("No Windows OK yet: 1 finding", "Windows FAIL") is the verdict of the whole text: the
   // pass words of its evidence ("Windows, measured: … 17/17 passed") must not turn a finding into an OK (measured
