@@ -62,6 +62,7 @@ const HOOK_ECHO = /^Stop hook feedback:/;
 let OWN_ECHO = /DIAGNOSE-GATE/;
 const COOLDOWN_TURNS = 3;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 
 // State failures: a symptom that raises a cause question.
 const BUILTIN_FAILURE = [
@@ -105,7 +106,7 @@ function loadPatterns(cwd) {
 
 function readTail(file) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(file, size, TAIL_BYTES);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);

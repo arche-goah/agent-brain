@@ -93,6 +93,7 @@ const HOOK_ECHO = /^Stop hook feedback:/;
 let OWN_ECHO = /ABSENCE-GATE/;
 const COOLDOWN_TURNS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const WIN = process.platform === 'win32';
 
 // The claim FORM: a statement about the whole record, not about one place. "not in
@@ -248,7 +249,7 @@ function stripQuoted(text) {
 
 function readTail(file) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(file, size, TAIL_BYTES);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);

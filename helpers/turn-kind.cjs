@@ -204,4 +204,55 @@ function isHeadlessTranscript(file) {
   } catch (e) { return false; }
 }
 
-module.exports = { isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, FRAMES, LOCAL };
+/**
+ * Where a gate's read of the transcript tail has to START so that it holds the running turn's opener - the last
+ * prompt the operator typed - and never less than `minBytes` from the end.
+ *
+ * WHY (weak-checks audit 2026-11-29, measured on copies): the Stop gates and conditional-order-gate read a fixed
+ * 4 MB tail ("a turn fits in this by orders of magnitude"). One tool result of 5 MB in the turn (a log, screenshots)
+ * pushed the operator's "then run the coherence scan" out of the window; conditional-order-gate found no operator
+ * message in the turn and let the Workflow through. The fixed window stays the floor (every gate keeps what it read
+ * before, cooldowns and earlier replies included); it grows backwards, doubling, until the opener is inside, up to
+ * `maxBytes` (default 256 MB; `TURN_WINDOW_MAX_BYTES`). Returns the byte offset; `turnStart.capped` says whether
+ * the cap was hit without finding the opener. A drop-in for `Math.max(0, size - TAIL_BYTES)`.
+ */
+const OPENER_HINT = /"role":\s*"user"|queued_command/;
+function hasOpener(text) {
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!l || !OPENER_HINT.test(l)) continue;
+    let d;
+    try { d = JSON.parse(l); } catch (e) { continue; }
+    const t = operatorPrompt(d);
+    if (t !== null && !isNotification(t) && !isSkillExpansion(d)) return true;
+  }
+  return false;
+}
+function turnStart(file, size, minBytes) {
+  const fs = require('fs');
+  const envMax = Number(process.env.TURN_WINDOW_MAX_BYTES);
+  const maxBytes = Number.isFinite(envMax) && envMax > 0 ? envMax : 256 * 1024 * 1024;
+  let len = Math.min(size, minBytes);
+  turnStart.capped = false;
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    for (;;) {
+      const start = size - len;
+      if (start <= 0) return 0;
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, start);
+      const text = buf.toString('utf8');
+      if (hasOpener(text.slice(text.indexOf('\n') + 1))) return start;
+      if (len >= maxBytes) { turnStart.capped = true; return start; }
+      len = Math.min(size, maxBytes, len * 2);
+    }
+  } catch (e) {
+    return Math.max(0, size - minBytes);
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (e) { /* closed */ } }
+  }
+}
+
+module.exports = { turnStart, isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, FRAMES, LOCAL };

@@ -27,6 +27,7 @@
  * through: acting on a description in a later turn while the file says otherwise.
  */
 const fs = require('fs');
+const { turnStart } = require('./turn-kind.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-kind.cjs');
 
@@ -52,7 +53,7 @@ function textOf(content) {
 
 function readTail(p) {
   const st = fs.statSync(p);
-  const n = Math.min(st.size, 4 * 1024 * 1024);
+  const n = st.size - turnStart(p, st.size, 4 * 1024 * 1024);   // at least 4 MB, and the turn's opener (turn-kind.cjs)
   const fd = fs.openSync(p, 'r');
   const buf = Buffer.alloc(n);
   fs.readSync(fd, buf, 0, n, st.size - n);

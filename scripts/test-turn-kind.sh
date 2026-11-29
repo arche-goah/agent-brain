@@ -126,4 +126,17 @@ BL='{"type":"api-request-blob","message":{"role":"user","content":"blob"}}'
 [ "$(op "[$QH,$UR,$UB]")" = "typed|said|block" ] && ok "typed, said and text-block prompts are the operator's" || bad "operatorPrompt missed a form: $(op "[$QH,$UR,$UB]")"
 [ "$(op "[$QP,$TR,$ME,$BL]")" = "-|-|-|-" ] && ok "peer queue, tool result, meta and blob are no prompt" || bad "operatorPrompt took a non-prompt: $(op "[$QP,$TR,$ME,$BL]")"
 
+# --- turnStart: the tail reaches back to the turn's opener (weak-checks audit 2026-11-29) ------------------------------
+ts() { TURN_WINDOW_MAX_BYTES="${2:-}" node -e 'const fs=require("fs");const {turnStart}=require(process.argv[1]);const f=process.argv[2];const s=turnStart(f,fs.statSync(f).size,1024*1024);process.stdout.write(s+" "+turnStart.capped)' "$(native "$D/turn-kind.cjs")" "$(native "$1")"; }
+W="$T/window.jsonl"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"then run the scan"}}' > "$W"
+[ "$(ts "$W")" = "0 false" ] && ok "turnStart: a file under the floor is read from its start" || bad "small file: $(ts "$W")"
+node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1], JSON.stringify({type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t",content:"x".repeat(3*1024*1024)}]}})+"\n")' "$(native "$W")"
+[ "$(ts "$W")" = "0 false" ] && ok "turnStart: a 3 MB result after the prompt - the window grows back to the prompt" || bad "big result: $(ts "$W")"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"a later prompt"}}' >> "$W"
+set -- $(ts "$W"); [ "$1" -gt 0 ] && [ "$2" = false ] && ok "turnStart: a prompt inside the floor keeps the floor (no growth)" || bad "floor not kept: $*"
+printf '%s\n' "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":$(js "$NOTE")}}" > "$W"
+node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1], JSON.stringify({type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t",content:"x".repeat(3*1024*1024)}]}})+"\n")' "$(native "$W")"
+set -- $(ts "$W" 2097152); [ "$1" -gt 0 ] && [ "$2" = true ] && ok "turnStart: no prompt up to the cap - capped, a notification is no opener" || bad "cap: $*"
+
 [ "$fail" = 0 ] && echo "turn-kind: all cases pass" || { echo "turn-kind: FAILURES"; exit 1; }

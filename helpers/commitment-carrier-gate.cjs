@@ -35,6 +35,7 @@ const { declare } = require('./stop-echo.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const BUILTIN = [/\bfrom now on\b/i, /\bgoing forward\b/i, /\bin future,? i(?:'ll| will)\b/i,
   /\bi(?:'ll| will) always\b/i, /\bfrom here on\b/i, /\bhenceforth\b/i];
 const FIRST = [/\b(i|we)\b/i, /\bi'(ll|m)\b/i];
@@ -47,7 +48,7 @@ function allow() { hookExit(0); }
 
 function readTail(file) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(file, size, TAIL_BYTES);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);

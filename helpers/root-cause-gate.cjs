@@ -62,6 +62,7 @@ const { repeatIn, namesEarlier, entries: registerEntries } = require('./refusal-
 let OWN_ECHO = /ROOT-CAUSE-GATE/;
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 // `tools/` is a mechanism folder too (2026-11-03, macOS instance: a 3D-print repo keeps its build kit and print gates there).
 const MECHANISM_PATH = /(^|[\\/])(helpers|scripts|hooks|rules|skills|workflows|tools)[\\/]|[\\/]\.claude[\\/]rules[\\/]|[\\/]\.claude[\\/]settings/;
 const CARRIER_TURNS = 5;
@@ -345,7 +346,7 @@ function readTurns(tp, tail) {
   let text;
   if (tail) {
     const size = fs.statSync(tp).size;
-    const start = Math.max(0, size - TAIL_BYTES);
+    const start = turnStart(tp, size, TAIL_BYTES);
     const fd = fs.openSync(tp, 'r');
     const buf = Buffer.alloc(size - start);
     try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }

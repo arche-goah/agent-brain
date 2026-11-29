@@ -63,6 +63,7 @@ const { ownEcho, declare } = require('./stop-echo.cjs');
 let OWN_ECHO = /PREMISE-GATE/;
 const COOLDOWN_TURNS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 
 // (a) rule-shaped sentences. The FORM matters, not the word: a rule is a claim in
 // the generalised present, anchored by a modal or copula or by explicit
@@ -127,7 +128,7 @@ function stripQuoted(text) {
 /** Assistant texts + action tool uses of the running turn, plus cooldown state. */
 function analyze(transcriptPath) {
   const size = fs.statSync(transcriptPath).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(transcriptPath, size, TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
   let lines;
   try {

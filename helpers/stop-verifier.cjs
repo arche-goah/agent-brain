@@ -50,11 +50,12 @@ function allow() { hookExit(0); }
 // end the turn window, or the window would be empty after the first block.
 const HOOK_ECHO = /^Stop hook feedback:/;
 
-const TAIL_BYTES = 4 * 1024 * 1024; // a turn fits in this by orders of magnitude
+const TAIL_BYTES = 4 * 1024 * 1024; // the floor; the read reaches back to the turn's opener (turn-kind.cjs turnStart)
+const { turnStart } = require('./turn-kind.cjs');
 
 function readTail(file) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(file, size, TAIL_BYTES);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);

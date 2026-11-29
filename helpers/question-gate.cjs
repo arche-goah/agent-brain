@@ -91,6 +91,7 @@ const { ownEcho, declare } = require('./stop-echo.cjs');
 let OWN_ECHO = /QUESTION-GATE/;
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const STATUSES = new Set(['open', 'answered', 'dropped', 'deferred', 'unanswered']);
 const BUILTIN = [
   '\\bshall I\\b', '\\bshould I\\b', '\\bdo you want\\b', '\\bwant me to\\b',
@@ -154,7 +155,7 @@ function promptText(msg) {
 /** Shown replies in order, each tagged with how many operator prompts came after it. */
 function scan(tp) {
   const size = fs.statSync(tp).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(tp, size, TAIL_BYTES);
   const fd = fs.openSync(tp, 'r');
   const buf = Buffer.alloc(size - start);
   try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }

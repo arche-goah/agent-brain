@@ -35,10 +35,11 @@ const HOOK_ECHO = /^Stop hook feedback:/;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const PROSE = /\.(md|markdown|mdx|txt|rst)$/i;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 
 function readTail(p) {
   const size = fs.statSync(p).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(p, size, TAIL_BYTES);
   const fd = fs.openSync(p, 'r');
   try {
     const buf = Buffer.alloc(size - start);

@@ -29,6 +29,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 16 * 1024 * 1024;   // a derived claim can sit hours back: measured 2026-11-17, a 10.9 MB session, the source 6 MB before the end
+const { turnStart } = require('./turn-kind.cjs');
 const MIN_SHARED = 2;
 const MAX_EARLIER = 400;   // newest marked sentences with an anchor that a repeat is held against
 const BUDGET_MS = 3000;    // the stop hook limit is far above; past this the gate allows
@@ -80,7 +81,7 @@ function tokens(s) {
 
 function readLines(file) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(file, size, TAIL_BYTES);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);

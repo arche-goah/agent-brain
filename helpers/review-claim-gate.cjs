@@ -22,6 +22,7 @@
  * Exit 0 = allow, 2 = block. Fails open on unreadable input or transcript.
  */
 const fs = require('fs');
+const { turnStart } = require('./turn-kind.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { invocations, publishedText } = require('./published-text.cjs');
@@ -59,7 +60,7 @@ function postedText(cmd, ps, cwd) {
 
 function readTail(p) {
   const st = fs.statSync(p);
-  const n = Math.min(st.size, 8 * 1024 * 1024);
+  const n = st.size - turnStart(p, st.size, 8 * 1024 * 1024);   // at least 8 MB, and the turn's opener (turn-kind.cjs)
   const fd = fs.openSync(p, 'r');
   const buf = Buffer.alloc(n);
   fs.readSync(fd, buf, 0, n, st.size - n);

@@ -56,6 +56,7 @@ function allow() { hookExit(0); }
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const AGENT_THRESHOLD = 3;   // the call that trips the gate: this many Agent calls in one turn
 const EXTERNAL = /(?:^|[\s;&|(`])(?:claude\s+-p\b|gh\s+pr\s+(?:create|comment|review|merge)\b|gh\s+issue\s+(?:create|comment)\b|gh\s+api\b[^\n|;&]*\s-X\s)/i;
 const MET = /CONDITION-MET:\s*(\S[^\n]{19,})/;
@@ -131,7 +132,7 @@ function answerText(msg) {
 /** Last operator message, the assistant texts since it, and the Agent calls since it. */
 function analyze(transcriptPath) {
   const size = fs.statSync(transcriptPath).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(transcriptPath, size, TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
   let lines;
   try {
