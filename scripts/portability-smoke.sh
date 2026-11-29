@@ -146,11 +146,13 @@ esac
 # 4b) stale armed watchdog at session start (2026-10-12): a crashed run leaves the state file
 #     armed; the bootup names it ONCE (via `status --brief`) with the disarm command. State
 #     lines: name, max-silence-min, last-beat, start, deadline (0 = open), core-done.
+#     The beat is 5400 s old when written; the bootup computes its minute later, under a full lint more than 60 s
+#     later on Windows (train review 2026-11-29: "91 min ago"), so 90-92 count.
 _wds="$T/.claude-state/loop-watchdog.state"; mkdir -p "$T/.claude-state"; _now=$(date +%s)
 printf '%s\n' smoke-stale 30 "$(( _now - 5400 ))" "$(( _now - 7200 ))" 0 0 > "$_wds"
 out="$(CLAUDE_PROJECT_DIR="$T" bash "$CORE/helpers/session-bootup.sh" 2>&1)" || true
 case "$out" in
-  *"!! loop-watchdog still armed: 'smoke-stale', last beat 90 min ago (limit 30 min), no deadline"*"loop-watchdog.sh disarm"*) ok "bootup names a stale armed watchdog with the disarm command";;
+  *"!! loop-watchdog still armed: 'smoke-stale', last beat "9[0-2]" min ago (limit 30 min), no deadline"*"loop-watchdog.sh disarm"*) ok "bootup names a stale armed watchdog with the disarm command";;
   *) bad "bootup stale-watchdog line missing: $(printf '%s' "$out" | grep -a 'loop-watchdog' | tail -1)";;
 esac
 # Deadline passed + core reported done + fresh beat: the script's second alarm class.
