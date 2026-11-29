@@ -80,9 +80,11 @@
  * (content review 2026-11-10: recorder-report.py had rebuilt the required-from-template
  * merge on its own); a reader asks this instead (recorder-report.py does).
  *
- * Fails open by design: a broken dispatcher silently disables every check at once, so
- * its fixture run (`scripts/test-stop-dispatcher.sh`) is the only proof they still
- * fire and belongs in the recurring audit, not in someone's memory.
+ * LOUD ON FAILURE (weak-checks audit 2026-11-29). A block check that crashes, times out or prints no JSON blocks
+ * once with that reason (a recorder records it); a stop-checks.json or template that cannot be parsed, and any rules
+ * file a gate could not read (helpers/read-rules.cjs), are one RULES line - never an empty list with rc 0. A broken
+ * dispatcher itself still disables every check at once, so its fixture run (`scripts/test-stop-dispatcher.sh`)
+ * stays the proof they fire.
  */
 const { execFile } = require('child_process');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
@@ -100,6 +102,9 @@ const TAIL_BYTES = 4 * 1024 * 1024;
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
 const { isNotification, queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
+const { readJson, stillUnreadable } = require('./read-rules.cjs');
+// How long one check may take. 10 s in a turn; a fixture shortens it to prove the timeout is loud.
+const CHECK_TIMEOUT_MS = Number(process.env.STOP_CHECK_TIMEOUT_MS) > 0 ? Number(process.env.STOP_CHECK_TIMEOUT_MS) : 10000;
 
 function recordText(msg) {
   if (typeof msg.content === 'string') return msg.content;
@@ -192,30 +197,64 @@ function recordLoop(r, n) {
 // marker. A brain switches one off only by name with a reason: `"disabled": {"<MARKER>": "<why>"}`.
 const TEMPLATE = path.join(__dirname, '..', 'templates', 'rules-instance', 'stop-checks.json');
 
-function requiredFromTemplate(instanceChecks, disabled) {
-  let tpl;
-  try { tpl = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8')); } catch (e) { return []; }
+//
+// A REQUIRED CHECK IS NOT DOWNGRADED BY A ROW (weak-checks audit 2026-11-29, measured with `--list` on the macOS
+// instance: AUTONOMOUS-IDLE, HAND-STEP-GATE and PEER-SESSION-GATE - required, block - ran as recorders because the
+// instance file carried a row with the same marker and `"mode": "record"`; the way through `disabled` with a reason
+// was bypassed without a word). An instance row for a required marker keeps its cmd and wording, but its mode and
+// args come from the template. A brain that wants a required check as a recorder says so by name with a reason:
+// `"downgraded": {"<MARKER>": "<why>"}` - the same shape as `disabled`; `--list` marks both kinds. A row that makes
+// a required recorder BLOCK stands: stricter is the instance's choice.
+const hasReason = (map, marker) => !!(map && typeof map[marker] === 'string' && map[marker].trim());
+
+function loadTemplate() {
+  const r = readJson(TEMPLATE);
+  return { checks: (r.value && Array.isArray(r.value.checks)) ? r.value.checks : [],
+    error: r.error ? { file: path.resolve(TEMPLATE), error: r.reason } : null };
+}
+
+function requiredFromTemplate(instanceChecks, disabled, tplChecks) {
   const have = new Set(instanceChecks.map((c) => c.marker));
-  return (Array.isArray(tpl.checks) ? tpl.checks : [])
-    .filter((c) => c.required === true && c.marker && !have.has(c.marker)
-      && !(disabled && typeof disabled[c.marker] === 'string' && disabled[c.marker].trim()))
+  return tplChecks
+    .filter((c) => c.required === true && c.marker && !have.has(c.marker) && !hasReason(disabled, c.marker))
     .map((c) => ({ ...c, fromTemplate: true }));
 }
 
+function enforceRequired(instanceChecks, cfg, tplChecks) {
+  const req = new Map(tplChecks.filter((c) => c.required === true && c.marker).map((c) => [c.marker, c]));
+  return instanceChecks.map((c) => {
+    const t = c && req.get(c.marker);
+    if (!t || hasReason(cfg.downgraded, c.marker) || hasReason(cfg.disabled, c.marker)) return c;
+    // Only a DOWNGRADE is overridden: a required block check run as a recorder. A row that makes a required
+    // recorder block is the instance's stricter choice and stands.
+    // `--record` in the args turns a gate into a recorder by itself (time-gate, promise-gate): the same downgrade.
+    const recArg = (a) => Array.isArray(a) && a.includes('--record');
+    const blocks = (x) => (x.mode || 'block') !== 'record' && !recArg(x.args);
+    if (!blocks(t) || blocks(c)) return c;
+    return { ...c, mode: t.mode || 'block', args: t.args, modeFromTemplate: true, instanceMode: c.mode || 'block' };
+  });
+}
+
 function loadConfig() {
-  let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch (e) { cfg = {}; }
-  const checks = Array.isArray(cfg.checks) ? cfg.checks : [];
+  const r = readJson(CONFIG);
+  const cfg = (r.value && typeof r.value === 'object' && !Array.isArray(r.value)) ? r.value : {};
+  const tpl = loadTemplate();
+  const checks = enforceRequired(Array.isArray(cfg.checks) ? cfg.checks : [], cfg, tpl.checks);
   return {
     header: typeof cfg.header === 'string' ? cfg.header : DEFAULT_HEADER,
-    checks: checks.concat(requiredFromTemplate(checks, cfg.disabled)),
+    checks: checks.filter(Boolean).concat(requiredFromTemplate(checks.filter(Boolean), cfg.disabled, tpl.checks)),
+    // Unreadable config or template: said at the turn end, never read as an empty list (weak-checks audit 2026-11-29:
+    // one comma too many dropped every instance check with rc 0).
+    errors: [r.error ? { file: path.resolve(CONFIG), error: r.reason } : null, tpl.error].filter(Boolean),
   };
 }
 
 // `--list`: the effective list for a reader, then out — stdin is never read (header, `--list`).
 const LIST = process.argv.includes('--list');
 if (LIST) {
-  const text = JSON.stringify({ config: CONFIG.split(path.sep).join('/'), checks: loadConfig().checks }) + '\n';
+  const lc = loadConfig();
+  const text = JSON.stringify({ config: CONFIG.split(path.sep).join('/'), checks: lc.checks,
+    ...(lc.errors.length ? { errors: lc.errors } : {}) }) + '\n';
   process.stdout.write(text, () => hookExit(0));
 }
 
@@ -296,6 +335,12 @@ function insideAllowed(file) {
   return allowedRoots().some((r) => { const root = norm(r); return f === root || f.startsWith(root + path.sep); });
 }
 
+// The line of a crash's stderr that says what broke (Node ends with its version line, the error sits above it).
+function errLine(stderr) {
+  const lines = String(stderr || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => /^\w*(Error|Exception)\b|^Error:/.test(l)) || lines[0] || '';
+}
+
 function run(check, base) {
   // Each check learns its own label and marker, so it can find its echo without a token
   // in the operator's line (helpers/stop-echo.cjs).
@@ -316,11 +361,28 @@ function run(check, base) {
       return resolve({ check, message: `STOP-CHECK ${check.label || check.marker}: wired in stop-checks.json, `
         + `but its file is missing (${check.cmd}) — this check does not run. Fix the row or restore the file.` });
     }
-    const child = execFile('node', [cmd, ...(check.args || [])], { timeout: 10000 },
-      (err, stdout) => {
+    const child = execFile('node', [cmd, ...(check.args || [])], { timeout: CHECK_TIMEOUT_MS },
+      (err, stdout, stderr) => {
         let parsed = {};
-        try { parsed = JSON.parse(String(stdout || '').trim() || '{}'); }
-        catch (e) { /* a check that prints nothing has nothing to say */ }
+        let unreadable = false;
+        const out = String(stdout || '').trim();
+        try { parsed = JSON.parse(out || '{}'); }
+        catch (e) { unreadable = true; /* printed something that is no hook answer */ }
+        // A check that crashed, timed out or answered no JSON judged NOTHING - that is no "nothing to say"
+        // (weak-checks audit 2026-11-29, measured: a throwing block check and one over the 10 s limit both
+        // left rc 0 and no word). Every core gate ends with exit 0, so a non-zero exit is a failure.
+        const failed = err || unreadable;
+        if (failed) {
+          const why = err && (err.killed || err.signal) ? `timed out or was killed after ${CHECK_TIMEOUT_MS} ms`
+            : err ? `crashed (exit ${err.code}${errLine(stderr) ? `: ${short(errLine(stderr), 90)}` : ''})`
+            : `answered no JSON (${short(out, 80)})`;
+          if (check.mode === 'record') {
+            record(check, [{ crashed: true, why }], payload);
+            return resolve(null);
+          }
+          return resolve({ check, reason: `the check ${why} - it judged nothing this turn. Fix the check `
+            + `(${check.cmd}); until then this line stands in for it.`, crashed: true });
+        }
         if (check.mode === 'record') {
           if (Array.isArray(parsed.record) && parsed.record.length) {
             record(check, parsed.record, payload);
@@ -350,14 +412,24 @@ process.stdin.on('end', async () => {
   const cfg = loadConfig();
   // The re-issue pass runs only the checks that opted in (header, RE-ISSUE PASS).
   const reissue = !!input.stop_hook_active;
+  // Rules files that cannot be read: this file, the template, and every file a gate recorded through
+  // helpers/read-rules.cjs (its gate ran on built-ins or held). Blocks once per turn, a note on the re-issue.
+  const RULES = { label: 'RULES', marker: 'RULES-UNREADABLE', maxLength: 400 };
+  let broken = [];
+  try { broken = stillUnreadable(); } catch (e) { broken = []; }
+  const shown = (f) => { const rel = path.relative(ROOT, f); return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : f).split(path.sep).join('/'); };
+  const unreadable = [...new Map([...cfg.errors, ...broken].map((b) => [shown(b.file), `${shown(b.file)} ${b.error}`])).values()];
+  const rulesFinding = unreadable.length ? { check: RULES, reason: `Unreadable, so the checks that read it run without it: `
+    + `${unreadable.join('; ')}.` } : null;
   const eligible = cfg.checks.filter((c) => !reissue || c.onReissue === 'run');
-  if (eligible.length === 0) hookExit(0);
+  if (eligible.length === 0 && !rulesFinding) hookExit(0);
 
   const kind = input.transcript_path ? turnKind(input.transcript_path) : 'unknown';
   const payload = { ...input, turn_kind: kind };
   const due = eligible.filter((c) => !(kind === 'notification' && c.onNotification === 'skip'));
   const answered = (await Promise.all(due.map((c) => run(c, payload))))
     .filter(Boolean);
+  if (rulesFinding) answered.push(reissue ? { check: RULES, message: rulesFinding.reason } : rulesFinding);
   // A let-through never comes back as hook feedback, so no cooldown reads it: the label
   // names the check, no token needed.
   let notes = answered.filter((r) => r.message).map((r) => `${r.check.label} — ${r.message}`);

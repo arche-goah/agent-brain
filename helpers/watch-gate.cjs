@@ -87,6 +87,7 @@
  * block — its fixture (`scripts/test-watch-gate.sh`) is the proof it still fires.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -153,7 +154,7 @@ const CI_NO_CI = /CI-WATCH NO-CI: ([\w.-]+\/[\w.-]+)/g;
 
 function loadPatterns(root) {
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'watch-gate.json'), 'utf8')); } catch (e) { /* built-ins only */ }
+  try { cfg = parseJsonFile(path.join(root, '.claude', 'rules', 'watch-gate.json')); } catch (e) { /* built-ins only */ }
   const merge = (builtins, extra) => {
     const out = [...builtins];
     if (Array.isArray(extra)) for (const p of extra) { try { new RegExp(p); out.push(p); } catch (e) { /* skip */ } }
@@ -373,8 +374,8 @@ function smChannels(root) {
   const out = [{ label: '', repo: process.env.SHARED_MEMORY_REPO || path.join(require('os').homedir(), 'Projects', 'brain-shared-memory') }];
   let cfg;
   try {
-    cfg = JSON.parse(fs.readFileSync(process.env.SHARED_MEMORY_CHANNELS_CONFIG
-      || path.join(root, '.claude', 'rules', 'shared-memory-channels.json'), 'utf8'));
+    cfg = parseJsonFile(process.env.SHARED_MEMORY_CHANNELS_CONFIG
+      || path.join(root, '.claude', 'rules', 'shared-memory-channels.json'));
   } catch (e) { return out; }
   for (const c of Array.isArray(cfg && cfg.channels) ? cfg.channels : []) {
     if (c && typeof c.label === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(c.label) && typeof c.repo === 'string' && !/<[^>]*>/.test(c.repo)) {
@@ -710,7 +711,7 @@ function watchGap(root, text) {
   if (!m) return null;
   const key = m[1].replace(/[.,;)`]+$/, '');   // a closing backtick of an inline-code line is no part of the key
   try {
-    const lm = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'local-machinery.json'), 'utf8'));
+    const lm = parseJsonFile(path.join(root, '.claude', 'rules', 'local-machinery.json'));
     return ['instance', 'external', 'alpha'].some((k) => {
       const e = lm[k] && typeof lm[k] === 'object' && Object.prototype.hasOwnProperty.call(lm[k], key) ? lm[k][key] : null;
       return e && typeof e === 'object' && typeof e.watch_gap === 'string' && e.watch_gap.trim();

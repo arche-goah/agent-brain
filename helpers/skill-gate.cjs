@@ -52,6 +52,7 @@
  * The settings matcher must cover every declared tool; the template wires `.*`.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const os = require('os');
 const path = require('path');
@@ -63,7 +64,7 @@ const LOG = path.join(ROOT, '.claude-state', 'skill-gate.log');
 function log(line) {
   try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${line}\n`); } catch (_) {}
 }
-function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; } }
+function readJson(p) { try { return parseJsonFile(p); } catch (_) { return null; } }
 function rx(s) { try { return s ? new RegExp(String(s), 'i') : null; } catch (_) { log(`BAD-REGEX ${s}`); return null; } }
 function same(a, b) {
   const r = (p) => path.resolve(String(p));

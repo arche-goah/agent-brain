@@ -25,6 +25,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { replyText } = require('./close-loss-gate.cjs');
@@ -73,7 +74,7 @@ function judge(input) {
   if (!input || !input.transcript_path || input.stop_hook_active) return null;
   const root = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   let inst = {};
-  try { inst = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'peer-session.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  try { inst = parseJsonFile(path.join(root, '.claude', 'rules', 'peer-session.json')); } catch (e) { /* built-ins */ }
   const p = patterns(root, inst);
   const hits = claims(replyText(input.transcript_path), p);
   if (!hits.length) return null;

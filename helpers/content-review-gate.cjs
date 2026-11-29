@@ -48,6 +48,7 @@
  * the branch's files). Exit 2 = block. INPUT IS READ TO ITS END, never on a timer (see file-guard.cjs).
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { invocations, publishedText, nativePath } = require('./published-text.cjs');
@@ -62,7 +63,7 @@ const DOC = 'docs/content-review.md';
 const RISKS = ['low', 'medium', 'high'];
 
 function config() {
-  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pr-risk.json'), 'utf8')); }
+  try { return parseJsonFile(path.join(__dirname, '..', 'pr-risk.json')); }
   catch (e) { return { tiers: ['haiku', 'sonnet', 'opus', 'fable'], floors: [], minimum: {} }; }
 }
 const CFG = config();

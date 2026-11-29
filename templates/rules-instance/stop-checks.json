@@ -1,5 +1,5 @@
 {
-  "_comment": "Read by core helpers/stop-dispatcher.cjs: which Stop checks run, and how each finding reads in ONE line. Each template is a plain sentence for the human who reads the feedback too — no ids, commands or arrows; the agent finds details in the hook's own header. An extract that does not match passes the full text through (nothing is swallowed). Labels and templates are instance language: translate them, keep marker and cmd. mode record = never blocks, writes .claude-state/<marker>.jsonl. onReissue run = the check also judges the re-issue pass (stoppen-gate: a decision re-issued as prose instead of through the question tool).",
+  "_comment": "Read by core helpers/stop-dispatcher.cjs: which Stop checks run, and how each finding reads in ONE line. Each template is a plain sentence for the human who reads the feedback too — no ids, commands or arrows; the agent finds details in the hook's own header. An extract that does not match passes the full text through (nothing is swallowed). Labels and templates are instance language: translate them, keep marker and cmd. mode record = never blocks, writes .claude-state/<marker>.jsonl. required true = runs in every brain; an instance row with its marker keeps cmd and wording but takes mode and args from here - a brain switches it off or to a recorder only by name with a reason (\"disabled\" / \"downgraded\": {\"<MARKER>\": \"<why>\"}). onReissue run = the check also judges the re-issue pass (stoppen-gate: a decision re-issued as prose instead of through the question tool).",
   "header": "STOP CHECKS ({n})",
   "checks": [
     {
@@ -26,6 +26,8 @@
       "marker": "STOPPEN-GATE",
       "cmd": "core/helpers/stoppen-gate.cjs",
       "mode": "block",
+      "required": true,
+      "_required": "Carrier of a HARD core rule (working-rules ASK OR ACT, intelligence 'Presenting to the Operator'); a row may not run it as a recorder - only disabled/downgraded by name with a reason (weak-checks audit 2026-11-29).",
       "extract": "Closing question in this reply:\\s*([^\\n]+)",
       "template": "Closing question \"{1}\" - if only the operator can decide it, ask it through the question tool",
       "maxLength": 120,
@@ -36,6 +38,8 @@
       "marker": "OPEN-ITEMS-GATE",
       "cmd": "core/helpers/open-items-gate.cjs",
       "mode": "block",
+      "required": true,
+      "_required": "Carrier of a core reporting duty (intelligence 'Session Start', open items); a row may not run it as a recorder - only disabled/downgraded by name with a reason (weak-checks audit 2026-11-29).",
       "_note": "The gate has several branches (first reply, close report, 'is anything open?', a wait without record, a failed bootup); the line names which one fired and what is missing. A fixed sentence read 'missing from the first reply' at a session close (measured 2026-10-28).",
       "extract": "^(.{10,160}?)(?: —|\\.)[\\s\\S]*Missing: ([^\\n]*)",
       "template": "{1} — missing: {2}",

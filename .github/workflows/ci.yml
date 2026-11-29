@@ -121,6 +121,10 @@ jobs:
       # transcript read and the harness blocked the call ("timed out; blocking").
       - name: transcript-reading hooks end without process.exit
         run: python3 scripts/hook-exit-lint.py
+      # A helper reads its JSON rules through helpers/read-rules.cjs (BOM-safe, a parse error is said, never read as
+      # "no rules"); the own readers left are on a shrink-only list (weak-checks audit 2026-11-29).
+      - name: helpers read JSON through the one reader
+        run: python3 scripts/json-reader-lint.py
       # Every .claude/rules/<name>.json the core reads has a template a new brain gets, or a
       # declared reason why none is needed (templates/instance-files-optional.json; its
       # `unclassified` list may only shrink).

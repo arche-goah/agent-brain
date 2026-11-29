@@ -80,6 +80,7 @@
  * Fixture: scripts/test-question-gate.sh.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const crypto = require('crypto');
@@ -100,7 +101,7 @@ const BUILTIN = [
 
 function root(cwd) { return process.env.CLAUDE_PROJECT_DIR || cwd || process.cwd(); }
 function statePath(r) { return path.join(r, '.claude-state', 'open-questions.json'); }
-function load(r) { try { return JSON.parse(fs.readFileSync(statePath(r), 'utf8')); } catch (e) { return {}; } }
+function load(r) { try { return parseJsonFile(statePath(r)); } catch (e) { return {}; } }
 function save(r, s) {
   fs.mkdirSync(path.dirname(statePath(r)), { recursive: true });
   fs.writeFileSync(statePath(r), JSON.stringify(s, null, 2) + '\n');
@@ -109,7 +110,7 @@ function save(r, s) {
 function questionRegex(r) {
   const list = [...BUILTIN];
   try {
-    const extra = JSON.parse(fs.readFileSync(path.join(r, '.claude', 'rules', 'open-questions.json'), 'utf8'));
+    const extra = parseJsonFile(path.join(r, '.claude', 'rules', 'open-questions.json'));
     for (const s of extra.question_patterns || []) { try { new RegExp(s); list.push(s); } catch (e) { /* skip */ } }
   } catch (e) { /* no instance file — English only */ }
   return new RegExp(list.join('|'), 'iu');
@@ -362,7 +363,7 @@ function modeAlone(input, q) {
   // keyed by the question text alone, a hold that was released stayed `held`, and the next round passed unheld)
   const key = require('crypto').createHash('sha1').update(`${round}\n${String(q.question || '')}`).digest('hex');
   const sp = path.join(root(input.cwd), '.claude-state', 'question-gate-mode.json');
-  let st = {}; try { st = JSON.parse(fs.readFileSync(sp, 'utf8')); } catch (e) { /* first */ }
+  let st = {}; try { st = parseJsonFile(sp); } catch (e) { /* first */ }
   try { fs.mkdirSync(path.dirname(sp), { recursive: true }); fs.writeFileSync(sp, JSON.stringify(st.held === key ? { passed: key } : { held: key })); } catch (e) { /* ignore */ }
   return st.held !== key;
 }

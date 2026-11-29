@@ -26,6 +26,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const os = require('os');
 const path = require('path');
@@ -43,7 +44,7 @@ function root(input) { return process.env.CLAUDE_PROJECT_DIR || (input && input.
 function loadData(dir) {
   const file = process.env.HAND_STEP_DATA || path.join(dir, '.claude', 'rules', 'hand-steps.json');
   let d;
-  try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; }
+  try { d = parseJsonFile(file); } catch (e) { return null; }
   const s = d.self_run || {}, n = d.not_at_hand || {};
   return {
     commands: rx(s.commands), globs: Array.isArray(s.device_globs) ? s.device_globs : [], procedure: s.procedure || '',

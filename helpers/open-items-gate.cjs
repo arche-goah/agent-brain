@@ -54,6 +54,7 @@
  * on "Missing:". Fails open on unreadable input: a crashed gate must not stop a session.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isSkillExpansion, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, isTurnEnd } = require('./turn-kind.cjs');
@@ -100,7 +101,7 @@ function ageMatcher(cwd) {
 function patterns(cwd, key) {
   const list = [...BUILTIN[key]];
   try {
-    const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'open-items.json'), 'utf8'));
+    const extra = parseJsonFile(path.join(cwd, '.claude', 'rules', 'open-items.json'));
     for (const s of extra[`${key}_patterns`] || []) {
       try { new RegExp(s); list.push(s); } catch (e) { /* skip a broken regex */ }
     }
@@ -368,7 +369,7 @@ function fold(s) {
 function genericWords(cwd) {
   const set = new Set(GENERIC);
   try {
-    const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'open-items.json'), 'utf8'));
+    const extra = parseJsonFile(path.join(cwd, '.claude', 'rules', 'open-items.json'));
     for (const w of extra.generic_words || []) set.add(String(w).toLowerCase());
   } catch (e) { /* built-ins only */ }
   return set;
@@ -422,8 +423,8 @@ function relabelled(t, cwd, sessionId) {
   if (!blk) return null;
   let waits = {};
   let seen = {};
-  try { waits = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'open-items.json'), 'utf8')).waiting || {}; } catch (e) { /* none */ }
-  try { seen = JSON.parse(fs.readFileSync(path.join(cwd, '.claude-state', 'open-items-seen.json'), 'utf8')).items || {}; } catch (e) { /* none */ }
+  try { waits = parseJsonFile(path.join(cwd, '.claude', 'rules', 'open-items.json')).waiting || {}; } catch (e) { /* none */ }
+  try { seen = parseJsonFile(path.join(cwd, '.claude-state', 'open-items-seen.json')).items || {}; } catch (e) { /* none */ }
   const keys = (it) => [it.id, it.key, it.base].filter(Boolean);
   const recorded = (it) => keys(it).some((k) => waits[k] || (seen[k] && seen[k].wait));
   // A later open-items.py run that no longer lists the item: closed meanwhile (a merged PR).
@@ -523,7 +524,7 @@ function judge(input) {
 
   // An item printed `?` is classified once the agent's class file holds it.
   let store = {};
-  try { store = JSON.parse(fs.readFileSync(path.join(cwd, '.claude-state', 'open-items-class.json'), 'utf8')); } catch (e) { /* none yet */ }
+  try { store = parseJsonFile(path.join(cwd, '.claude-state', 'open-items-class.json')); } catch (e) { /* none yet */ }
   for (const it of blk.items) {
     if (it.cls !== '?') continue;
     const own = (it.id && store[it.id]) || store[it.key] || (it.base && store[it.base]);

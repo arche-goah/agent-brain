@@ -63,7 +63,7 @@ probe "closed scope" "git checkout -b feat/new" allow
 rm -f "$T/brain/.claude-state/release-scope.json"
 probe "no scope file" "git checkout -b feat/new" allow
 printf 'not json' > "$T/brain/.claude-state/release-scope.json"
-probe "unreadable scope file fails open" "git checkout -b feat/new" allow
+probe "unreadable scope file holds a branch start (weak-checks audit 2026-11-29)" "git checkout -b feat/new" block
 
 [ "$fail" -eq 0 ] && echo "test-release-freeze-gate: all $n green" || echo "test-release-freeze-gate: FAILED"
 exit "$fail"

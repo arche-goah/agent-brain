@@ -31,6 +31,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -119,7 +120,7 @@ function judge(input) {
   if (!input.transcript_path) return null;
   const text = replyText(input.transcript_path);
   let inst = {};
-  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  try { inst = parseJsonFile(path.join(cwd, '.claude', 'rules', 'close-loss.json')); } catch (e) { /* built-ins */ }
   if (!rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
   const home = os.homedir();

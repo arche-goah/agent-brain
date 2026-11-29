@@ -59,6 +59,7 @@
  * `own_open_patterns`, `own_open_negation_patterns`; fixture scripts/test-own-open-gate.sh.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
@@ -185,7 +186,7 @@ function loadPatterns(cwd, key = 'patterns', builtins = BUILTIN_PATTERNS) {
   const patterns = [...builtins];
   try {
     const p = path.join(cwd, '.claude', 'rules', 'stop-patterns.json');
-    const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const extra = parseJsonFile(p);
     if (Array.isArray(extra[key])) {
       for (const s of extra[key]) {
         try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }

@@ -295,12 +295,13 @@ if [ -f "$ROOT/helpers/commitment-carrier-gate.cjs" ] && [ -f "$ROOT/templates/r
   { printf '%s\n' '{"type":"user","message":{"role":"user","content":"why did you not restart it?"}}'
     printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"From now on I keep the watcher running while the desk runs."}]}}'; } > "$TR"
   feedreq() { printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$TR")" "$(native "$P")" | CLAUDE_PROJECT_DIR="$P" node "$D"; }
-  case "$(feedreq)" in *'"decision":"block"'*) ok "a required template check runs although the instance file does not list it";;
+  # Matched on the check's own line: other required checks (open items without a bootup) block here too.
+  case "$(feedreq)" in *'"decision":"block"'*'EMPTY PROMISE'*) ok "a required template check runs although the instance file does not list it";;
     *) bad "required template check did not run: $(feedreq)";; esac
   printf '%s\n' '{"checks":[],"disabled":{"COMMITMENT-CARRIER-GATE":"test brain, operator 2026-10-26"}}' > "$P/.claude/rules/stop-checks.json"
-  [ -z "$(feedreq)" ] && ok "disabled by name with a reason: the required check stays off" || bad "disabled check still ran: $(feedreq)"
+  case "$(feedreq)" in *'EMPTY PROMISE'*) bad "disabled check still ran: $(feedreq)";; *) ok "disabled by name with a reason: the required check stays off";; esac
   printf '%s\n' '{"checks":[],"disabled":{"COMMITMENT-CARRIER-GATE":""}}' > "$P/.claude/rules/stop-checks.json"
-  case "$(feedreq)" in *'"decision":"block"'*) ok "disabled WITHOUT a reason does not switch it off";;
+  case "$(feedreq)" in *'"decision":"block"'*'EMPTY PROMISE'*) ok "disabled WITHOUT a reason does not switch it off";;
     *) bad "an empty reason switched the required check off";; esac
   # `--list` (2026-11-14): the effective list for a reader - instance checks plus the template's
   # required ones, a disabled one left out - printed without reading stdin (stdin is closed here).
@@ -406,6 +407,65 @@ printf '{"checks":[{"label":"CLIMB","marker":"CLIMB-PROBE","cmd":"scripts/../../
 case "$(feed7)" in *'kind='*) bad "a .. path climbed out and ran";; *'outside the allowed folders'*) ok "a .. path cannot climb out";; *) bad "climb case: $(feed7)";; esac
 printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/probe.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
+
+# --- loud on failure (weak-checks audit 2026-11-29) ---------------------------------------------------------------
+# Measured before: a stop-checks.json with one comma too many, a block check that throws and one over the time limit
+# all ended rc 0 with no output - the same silence as "nothing found".
+CFG8="$T/cfg8"; mkdir -p "$CFG8/.claude/rules"
+feed8() { printf '{"transcript_path":"%s","stop_hook_active":%s,"cwd":"%s"}' "$(native "$TR2")" "${1:-false}" "$(native "$CFG8")" \
+  | STOP_CHECK_TIMEOUT_MS=700 CLAUDE_PROJECT_DIR="$(native "$CFG8")" node "$D" 2>/dev/null; }
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"},]}' "$(inprobe "$CFG8" "$PROBE")" > "$CFG8/.claude/rules/stop-checks.json"
+OUT13="$(feed8)"
+case "$OUT13" in *'"decision":"block"'*'RULES'*'stop-checks.json'*'not valid JSON'*) ok "a stop-checks.json with a syntax error blocks once, naming the file";;
+  *) bad "broken stop-checks.json was silent: ${OUT13:-<no output>}";; esac
+case "$(feed8 true)" in *'"decision"'*) bad "the re-issue pass blocks again on the broken config";; *'systemMessage'*'not valid JSON'*) ok "on the re-issue pass the broken config is a note, not a second block";;
+  *) bad "re-issue pass silent on the broken config";; esac
+printf '\357\273\277{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG8" "$PROBE")" > "$CFG8/.claude/rules/stop-checks.json"
+case "$(feed8)" in *'"decision":"block"'*'kind='*) ok "a stop-checks.json with a UTF-8 BOM runs its checks";; *) bad "BOM config dropped its checks: $(feed8)";; esac
+printf '%s\n' "throw new Error('probe broke')" > "$T/throw.cjs"
+printf '%s\n' "setTimeout(() => console.log(JSON.stringify({decision:'block',reason:'late'})), 3000)" > "$T/slow.cjs"
+printf '%s\n' "console.log('not json at all')" > "$T/text.cjs"
+printf '{"checks":[{"label":"THROWS","marker":"THROW-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG8" "$T/throw.cjs")" > "$CFG8/.claude/rules/stop-checks.json"
+OUT14="$(feed8)"
+case "$OUT14" in *'"decision":"block"'*'THROWS'*'crashed'*'probe broke'*) ok "a block check that throws blocks with the reason";; *) bad "a crashing block check was silent: ${OUT14:-<no output>}";; esac
+case "$(feed8 true)" in '') ok "the crash blocks once: the re-issue pass does not run it again";; *) bad "crash blocked the re-issue pass: $(feed8 true)";; esac
+printf '{"checks":[{"label":"SLOW","marker":"SLOW-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG8" "$T/slow.cjs")" > "$CFG8/.claude/rules/stop-checks.json"
+OUT15="$(feed8)"
+case "$OUT15" in *'"decision":"block"'*'SLOW'*'timed out'*) ok "a block check over the time limit blocks with the reason";; *) bad "a timed-out block check was silent: ${OUT15:-<no output>}";; esac
+printf '{"checks":[{"label":"TEXT","marker":"TEXT-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG8" "$T/text.cjs")" > "$CFG8/.claude/rules/stop-checks.json"
+case "$(feed8)" in *'"decision":"block"'*'TEXT'*'no JSON'*) ok "a block check that prints no JSON blocks with the reason";; *) bad "non-JSON answer was silent: $(feed8)";; esac
+printf '{"checks":[{"label":"THROWS","marker":"THROW-REC","cmd":"%s","mode":"record"}]}' "$(inprobe "$CFG8" "$T/throw.cjs")" > "$CFG8/.claude/rules/stop-checks.json"
+case "$(feed8)" in '') ok "a crashing recorder never blocks";; *) bad "a recorder blocked: $(feed8)";; esac
+grep -q '"crashed":true' "$CFG8/.claude-state/throw-rec.jsonl" 2>/dev/null && ok "the recorder's crash is recorded" || bad "recorder crash not recorded"
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG8" "$PROBE")" > "$CFG8/.claude/rules/stop-checks.json"
+case "$(feed8)" in *'"decision":"block"'*'kind='*) ok "control: a healthy block check still blocks with its own reason";; *) bad "control lost: $(feed8)";; esac
+# Any rules file a gate could not read (helpers/read-rules.cjs records it) is named at the turn end until it reads.
+printf '{"x": 1,}\n' > "$CFG8/broken-rules.json"
+mkdir -p "$CFG8/.claude-state"
+printf '{"file":"%s","error":"not valid JSON"}\n' "$(native "$CFG8/broken-rules.json")" > "$CFG8/.claude-state/rules-unreadable.jsonl"
+printf '{"checks":[]}' > "$CFG8/.claude/rules/stop-checks.json"
+case "$(feed8)" in *'"decision":"block"'*'RULES'*'broken-rules.json'*) ok "a rules file a gate could not read is named at the turn end";; *) bad "recorded unreadable rules file not named: $(feed8)";; esac
+printf '{"x": 1}\n' > "$CFG8/broken-rules.json"
+case "$(feed8)" in '') ok "once the file reads again the line is gone";; *) bad "repaired file still named: $(feed8)";; esac
+
+# A required template check is not downgraded by an instance row (measured 2026-11-29 on the macOS instance:
+# AUTONOMOUS-IDLE, HAND-STEP-GATE, PEER-SESSION-GATE ran as recorders through a row with "mode": "record").
+if [ -f "$ROOT/helpers/commitment-carrier-gate.cjs" ] && [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
+  P="$T/req-brain"
+  printf '%s\n' '{"checks":[{"label":"CARRIER","marker":"COMMITMENT-CARRIER-GATE","cmd":"core/helpers/commitment-carrier-gate.cjs","mode":"record"}]}' > "$P/.claude/rules/stop-checks.json"
+  TR="$T/req.jsonl"
+  case "$(feedreq)" in *'CARRIER'*) ok "an instance row with mode record does not downgrade a required block check";;
+    *) bad "required check downgraded to a recorder by a row: $(feedreq)";; esac
+  case "$(lst)" in *'"modeFromTemplate":true'*'"instanceMode":"record"'*) ok "--list marks the enforced mode and what the row asked for";; *) bad "--list hides the enforcement: $(lst)";; esac
+  printf '%s\n' '{"checks":[{"label":"CARRIER","marker":"COMMITMENT-CARRIER-GATE","cmd":"core/helpers/commitment-carrier-gate.cjs","mode":"block","args":["--record"]}]}' > "$P/.claude/rules/stop-checks.json"
+  case "$(feedreq)" in *'CARRIER'*) ok "a --record argument is the same downgrade and is overridden too";; *) bad "--record arg downgraded the required check: $(feedreq)";; esac
+  printf '%s\n' '{"checks":[{"label":"CARRIER","marker":"COMMITMENT-CARRIER-GATE","cmd":"core/helpers/commitment-carrier-gate.cjs","mode":"record"}],"downgraded":{"COMMITMENT-CARRIER-GATE":"test brain, measured noisy"}}' > "$P/.claude/rules/stop-checks.json"
+  case "$(feedreq)" in *'CARRIER'*) bad "downgraded by name with a reason still blocks: $(feedreq)";; *) ok "downgraded by name with a reason: the row's record mode stands";; esac
+  printf '%s\n' '{"checks":[{"label":"CARRIER","marker":"COMMITMENT-CARRIER-GATE","cmd":"core/helpers/commitment-carrier-gate.cjs","mode":"record"}],"downgraded":{"COMMITMENT-CARRIER-GATE":" "}}' > "$P/.claude/rules/stop-checks.json"
+  case "$(feedreq)" in *'CARRIER'*) ok "downgraded WITHOUT a reason does not downgrade";; *) bad "an empty reason downgraded the required check";; esac
+else
+  skip "required checks not downgraded by a row"
+fi
 
 echo
 [ "$fail" -eq 0 ] && echo "stop-dispatcher fixtures: ALL passed" || echo "FAILURE"

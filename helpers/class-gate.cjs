@@ -46,6 +46,7 @@
  * indistinguishable from one that agrees.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
@@ -78,7 +79,7 @@ const LEVEL_WORDS = ['symptom', 'reader', 'writer', 'producer', 'design', 'base 
 function levelRx(root) {
   let extra = [];
   try {
-    extra = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'class-gate.json'), 'utf8')).level_patterns || [];
+    extra = parseJsonFile(path.join(root, '.claude', 'rules', 'class-gate.json')).level_patterns || [];
   } catch (e) { /* no instance data: built-ins only */ }
   const src = LEVEL_WORDS.map((w) => `\\b${w}\\b`).concat(extra.map(String)).join('|');
   return new RegExp(src, 'i');

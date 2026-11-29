@@ -27,6 +27,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isSkillExpansion, isPeerMessage, isTranscriptRecord, queuedHumanPrompt, isTurnEnd } =
@@ -38,7 +39,7 @@ const ROOT = process.env.CLAUDE_PROJECT_DIR || path.join(__dirname, '..', '..');
 
 function patterns() {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'rules', 'start-report-patterns.json'), 'utf8'));
+    const d = parseJsonFile(path.join(ROOT, '.claude', 'rules', 'start-report-patterns.json'));
     return { order: d.order_patterns.map((p) => new RegExp(p, 'i')), effect: d.effect_patterns.map((p) => new RegExp(p, 'i')) };
   } catch (e) { return null; }
 }
