@@ -15,7 +15,10 @@ PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # OS-17
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 g() { git -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
 mkdir -p "$T/stubcore/helpers" "$T/stubcore/scripts"
-printf '%s\n' '#!/usr/bin/env bash' 'touch .claude-state/stub-ran' 'sleep "${STUB_SLEEP:-0}"' 'i=0; while [ -n "${STUB_HOLD:-}" ] && [ ! -e "$STUB_HOLD" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done' \
+# Each stub run leaves one trace line (pid, start and end time, whether the hold file was there at start, how long it
+# waited, whether the lock stood at its end) - the simultaneous-start case prints it when it fails.
+printf '%s\n' '#!/usr/bin/env bash' 'touch .claude-state/stub-ran' 't0=${EPOCHREALTIME:-$(date +%s)}; h0=$([ -e "${STUB_HOLD:-/-}" ] && echo y || echo n)' 'sleep "${STUB_SLEEP:-0}"' 'i=0; while [ -n "${STUB_HOLD:-}" ] && [ ! -e "$STUB_HOLD" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done' \
+  'echo "stub pid $$ start $t0 end ${EPOCHREALTIME:-$(date +%s)} hold=${STUB_HOLD:-unset} there-at-start=$h0 waited=${i}x0.1s lock-at-end=$([ -d .claude-state/brain-update-auto.lock ] && echo yes || echo no)" >> .claude-state/stub-trace' \
   'if [ "${STUB_RC:-0}" = 0 ]; then echo "WARN stub warning"; echo "DONE — already up to date."; else echo "FAIL stub failure"; fi' \
   'exit "${STUB_RC:-0}"' > "$T/stubcore/scripts/brain-update.sh"
 printf '%s\n' 'machine_key() { echo testbox; }' > "$T/stubcore/scripts/machine-key.sh"
@@ -97,11 +100,19 @@ out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$ou
 # The stub holds its run until both starts have returned (STUB_HOLD), so the first run still holds the lock when the
 # second start checks it, on any runner speed (a real update runs for minutes; a 3 s sleep was still too short on the
 # Ubuntu runner of train 711, 2026-11-28: "two simultaneous starts gave 2 runs").
-fresh p; ( run p upd="x -> y" STUB_HOLD="$T/p.go" > "$T/p.1" ) & ( run p upd="x -> y" STUB_HOLD="$T/p.go" > "$T/p.2" ) & wait
+# Ubuntu CI of #670, 2026-11-29: both starts printed "started" again inside 0.3 s - the stub did not hold or the lock was
+# not seen; cause unknown (230 runs of this case on macOS, 6 in parallel, never failed). The failure output names it:
+# each start's begin and end time and pid, the lock as it stood before the release, and the stubs' own trace lines.
+now() { if [ -n "${EPOCHREALTIME:-}" ]; then printf "%s" "$EPOCHREALTIME"; else "$PY" -c "import time; print(\"%.3f\" % time.time(), end=\"\")"; fi; }
+fresh p; ( echo "begin $(now) pid ${BASHPID:-?}"; run p upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.1" &
+( echo "begin $(now) pid ${BASHPID:-?}"; run p upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.2" & wait
+p_lock=$(ls -ld "$T/p/.claude-state/brain-update-auto.lock" 2>&1); p_hold=$([ -e "$T/p.go" ] && echo "already there" || echo absent)
 touch "$T/p.go"; wait_rc "$T/p"
 n=$(cat "$T/p.1" "$T/p.2" | grep -ac "started automatically")
 [ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1
-  for f in "$T/p.1" "$T/p.2" "$T/p/.claude-state/brain-update-auto.log"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
+  echo "  release at $(now); before it: hold file $p_hold, lock: $p_lock"
+  sleep 1   # the second stub's trace line
+  for f in "$T/p.1" "$T/p.2" "$T/p/.claude-state/brain-update-auto.log" "$T/p/.claude-state/stub-trace"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
 wait_rc "$T/p"
 fresh o; held "BRAIN_UPDATE_AUTO_OFF holds it" o "BRAIN_UPDATE_AUTO_OFF*" BRAIN_UPDATE_AUTO_OFF=1
 
