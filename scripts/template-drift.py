@@ -53,6 +53,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import template_deviation  # noqa: E402 - the one reader of permissions._template_deviations
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -66,11 +67,13 @@ SHOWN = 5
 TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 
 
+UNREADABLE = []  # one line per present file that cannot be read; main() prints them
+
+
 def load(path):
-    try:
-        return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    """None for a missing file, as before; a present file that cannot be read is None too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json was read as "no instance file", so no drift was named)."""
+    return json_file.load(path, None, UNREADABLE)
 
 
 def py_name():
@@ -302,6 +305,8 @@ def main():
         uline, _, _ = user_drift(user, args.user_template, org)
         if uline:
             print(uline)
+    for n in dict.fromkeys(UNREADABLE):
+        print(f"!! settings: unreadable: {n}")
     return 0
 
 

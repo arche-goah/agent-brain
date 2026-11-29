@@ -17,10 +17,12 @@ What it checks comes from each file's own first header sentence; a file without 
 a finding about the file, not about the catalog.
 """
 import argparse
-import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 LEVELS = [
     ("tool", "Every tool call", "PreToolUse / PostToolUse hook", "blocks the call (exit 2, reason on stderr) or a note"),
@@ -64,7 +66,7 @@ def first_sentence(path):
 
 
 def rows_hooks(root):
-    data = json.load(open(os.path.join(root, "hooks", "hooks.json"), encoding="utf-8"))
+    data = json_file.load(os.path.join(root, "hooks", "hooks.json"), {})  # a broken file raises, never "no hooks"
     out = {"tool": [], "prompt": [], "start": [], "end": [], "turn": [], "other": []}
     lvl = {"PreToolUse": "tool", "PostToolUse": "tool", "UserPromptSubmit": "prompt", "SessionStart": "start",
            "SessionEnd": "end", "PreCompact": "end", "Notification": "other", "Stop": "turn"}
@@ -86,7 +88,7 @@ def rows_hooks(root):
 
 def rows_stop(root):
     p = os.path.join(root, "templates", "rules-instance", "stop-checks.json")
-    data = json.load(open(p, encoding="utf-8"))
+    data = json_file.load(p, {})  # a broken template raises, never "no stop checks"
     out = []
     for c in data.get("checks", []):
         cmd = str(c.get("cmd", "")).replace("core/", "", 1)
