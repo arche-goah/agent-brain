@@ -3,7 +3,7 @@
  "counts": {
   "test-absence-gate.sh": 21,
   "test-change-level.sh": 26,
-  "test-check-idiom-lint.sh": 13,
+  "test-check-idiom-lint.sh": 18,
   "test-conditional-order-gate.sh": 82,
   "test-derived-carry-gate.sh": 11,
   "test-fixture-counts.sh": 15,

@@ -17,7 +17,12 @@ The sites that existed when the lint arrived stand in scripts/check-idiom-baseli
 file with more unmarked sites than main's baseline is red: no NEW site without a marker. The baseline only shrinks;
 `--write` rewrites it from the tree (a raise shows in the diff and is compared with main's file anyway).
 
-  check-idiom-lint.py [--root DIR] [--main-ref REF] [--write] [--list]
+`--changed REF` judges only the files the tree changes against its merge base with REF (commits, uncommitted edits
+and untracked files): a file the branch under test does not touch keeps main's state and is main's business. Found
+2026-11-29 by overlay runs on other PRs: a baseline written after a rewrite reported every file the rewrite touched
+as "above baseline" on every branch that does not carry it. CI passes it on a PR and in the merge queue.
+
+  check-idiom-lint.py [--root DIR] [--main-ref REF] [--changed REF] [--write] [--list]
 Exit 0 = no new site, 1 = a new unmarked site, 2 = usage / unreadable input.
 """
 import argparse
@@ -92,15 +97,41 @@ def scan(root):
     return hits
 
 
+def git(root, *args):
+    return subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def changed_files(root, ref):
+    """Files the tree changes against its merge base with REF, or None when that cannot be read."""
+    mb = git(root, "merge-base", ref, "HEAD")
+    if mb.returncode != 0:
+        return None
+    diff = git(root, "diff", "--name-only", "--no-renames", mb.stdout.strip())
+    new = git(root, "ls-files", "--others", "--exclude-standard")
+    if diff.returncode != 0 or new.returncode != 0:
+        return None
+    return {x for x in (diff.stdout + new.stdout).splitlines() if x}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=root_dir())
     ap.add_argument("--main-ref", default="origin/main")
+    ap.add_argument("--changed", metavar="REF")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
     hits = scan(root)
+    changed = None
+    if a.changed and not a.write:
+        changed = changed_files(root, a.changed)
+        if changed is None:
+            print(f"check-idiom-lint: --changed {a.changed}: no merge base with HEAD - nothing judged", file=sys.stderr)
+            return 2
+        hits = {r: {f: v for f, v in fs.items() if f in changed} for r, fs in hits.items()}
+        hits = {r: fs for r, fs in hits.items() if fs}
     counts = {r: {f: len(v) for f, v in sorted(fs.items())} for r, fs in sorted(hits.items())}
     if a.write:
         with open(os.path.join(root, BASELINE), "w", encoding="utf-8", newline="\n") as fh:
@@ -141,6 +172,8 @@ def main(argv=None):
                            f"{','.join(map(str, lns))}")
     for rule, fs in base.items():
         for f, n in fs.items():
+            if changed is not None and f not in changed:
+                continue
             if len(hits.get(rule, {}).get(f, [])) < n:
                 shrunk += 1
     for b in bad:
@@ -149,7 +182,8 @@ def main(argv=None):
         print("  -> fix the idiom (scripts/fixture-lib.sh: need_subject, assert_block; a check that cannot run says so "
               "and is red), or mark the line `CHECK-OK: <why this one is right>` - docs/check-design.md")
     total = sum(len(v) for fs in hits.values() for v in fs.values())
-    print(f"check-idiom-lint: {total} unmarked site(s) in check code, {len(bad)} file(s) above main's baseline"
+    scope = f" (only the {len(changed)} file(s) changed against {a.changed})" if changed is not None else ""
+    print(f"check-idiom-lint: {total} unmarked site(s) in check code{scope}, {len(bad)} file(s) above main's baseline"
           + (f"; {shrunk} baseline entr(ies) can shrink (--write)" if shrunk else ""))
     return 1 if bad else 0
 

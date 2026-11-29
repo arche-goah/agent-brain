@@ -58,4 +58,27 @@ printf '%s\n' 'case "$out" in *'"'"'"permissionDecision":"deny"'"'"'*X-GATE*) ok
 out=$(lint); rc=$?
 [ "$rc" = 0 ] && ok "controls: text outside check code, and a block read from the decision next to the name" || bad "controls rc=$rc: $out"
 
+# --changed (finding on PR 722, 2026-11-29): main's baseline already assumes a rewrite this tree does not carry, so an
+# untouched file is "above baseline" on every other branch. With --changed only the files the tree changes count.
+R2="$T/repo2"; mkdir -p "$R2/scripts"
+printf '%s\n' '{"baseline":{}}' > "$R2/scripts/check-idiom-baseline.json"
+printf '%s\n' 'grep -q x file || true' > "$R2/scripts/old-lint.sh"
+printf '%s\n' 'grep -q x file' > "$R2/scripts/mine-lint.sh"
+git -C "$R2" init -q && git -C "$R2" add -A && git -C "$R2" commit -q -m main && git -C "$R2" branch -q -f main HEAD
+lint2() { "$PY" "$CL" --root "$(nat "$R2")" --main-ref main "$@" 2>&1; }
+printf '%s\n' 'grep -q x file' 'grep -q y file' > "$R2/scripts/mine-lint.sh"
+out=$(lint2); rc=$?
+case "$rc:$out" in "1:"*"FAIL or-true  scripts/old-lint.sh"*) ok "control: without --changed the untouched old site is red";; *) bad "no --changed rc=$rc: $out";; esac
+out=$(lint2 --changed main); rc=$?
+case "$rc:$out" in "0:"*"0 file(s) above"*) ok "--changed: an untouched file with an old site reports 0";; *) bad "--changed untouched rc=$rc: $out";; esac
+printf '%s\n' 'grep -q x file' 'grep -q y file || true' > "$R2/scripts/mine-lint.sh"
+out=$(lint2 --changed main); rc=$?
+case "$rc:$out" in *"old-lint.sh"*) bad "--changed reported the untouched file: $out";;
+  "1:"*"FAIL or-true  scripts/mine-lint.sh"*) ok "--changed: a new site in a changed file is still red";; *) bad "--changed new site rc=$rc: $out";; esac
+printf '%s\n' 'grep -q z file || true' > "$R2/scripts/new-lint.sh"
+out=$(lint2 --changed main); rc=$?
+case "$rc:$out" in "1:"*"FAIL or-true  scripts/new-lint.sh"*) ok "--changed: an untracked new file counts as changed";; *) bad "--changed untracked rc=$rc: $out";; esac
+out=$(lint2 --changed no-such-ref); rc=$?
+[ "$rc" = 2 ] && ok "--changed with an unreadable ref is a usage error, never a pass" || bad "--changed bad ref rc=$rc: $out"
+
 fixture_end

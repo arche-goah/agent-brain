@@ -189,9 +189,18 @@ jobs:
         run: python3 scripts/invariant-check.py docs/os-traps.md
       # Check code carries no NEW site of the four idioms that make a check green without checking - exit 0 on a
       # missing subject, a catch that allows, `|| true`, a block read from the gate name (weak-checks run 2026-11-29,
-      # docs/check-design.md). Compared with the base branch baseline, which only shrinks.
+      # docs/check-design.md). Compared with the base branch baseline, which only shrinks. Only the files the event
+      # changes are judged (--changed): an untouched file is the base's state, and a baseline written after a rewrite
+      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref: all files.
       - name: check idioms (no new green-without-checking site)
-        run: python3 scripts/check-idiom-lint.py --main-ref "${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/main' }}"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            python3 scripts/check-idiom-lint.py --main-ref origin/main
+          else
+            python3 scripts/check-idiom-lint.py --main-ref "$BASE" --changed "$BASE"
+          fi
 
   # The floor, not the ceiling: every other job pins 3.12, but stock macOS python3 is
   # 3.9, and a 3.10-only call crashed there while every 3.12 run stayed green
