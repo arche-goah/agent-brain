@@ -76,6 +76,7 @@ let OWN_ECHO = /TIME-GATE|TIME-CLOCK/;
 const { ownEcho, declare } = require('./stop-echo.cjs');
 const COOLDOWN_TURNS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 
 // Built-in patterns: English, past-relative only. Word boundaries throughout.
 const BUILTIN_PATTERNS = [
@@ -221,7 +222,7 @@ function stripQuoted(text) {
 /** Assistant texts of the running turn + cooldown state, one transcript pass. */
 function analyze(transcriptPath) {
   const size = fs.statSync(transcriptPath).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(transcriptPath, size, TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
   let lines;
   try {

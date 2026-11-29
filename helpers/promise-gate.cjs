@@ -85,6 +85,7 @@ const { ownEcho, declare } = require('./stop-echo.cjs');
 let OWN_ECHO = /PROMISE-GATE/;
 const COOLDOWN_TURNS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 
 // (a) first person, forward-looking, about one's own conduct. Restricted to the
 // abstaining forms on purpose: "I will build X" cannot lapse into a rule violation,
@@ -152,7 +153,7 @@ function sentences(text) {
 /** Assistant texts of the running turn, plus cooldown state. */
 function analyze(transcriptPath) {
   const size = fs.statSync(transcriptPath).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(transcriptPath, size, TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
   let lines;
   try {

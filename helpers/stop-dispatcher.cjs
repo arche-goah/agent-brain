@@ -97,6 +97,7 @@ const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
 const { isNotification, queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
@@ -112,7 +113,7 @@ function recordText(msg) {
 function turnKind(transcriptPath) {
   try {
     const size = fs.statSync(transcriptPath).size;
-    const start = Math.max(0, size - TAIL_BYTES);
+    const start = turnStart(transcriptPath, size, TAIL_BYTES);
     const fd = fs.openSync(transcriptPath, 'r');
     const buf = Buffer.alloc(size - start);
     try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
@@ -151,7 +152,7 @@ function priorStreaks(transcriptPath, checks) {
   const streak = new Map();
   try {
     const size = fs.statSync(transcriptPath).size;
-    const start = Math.max(0, size - TAIL_BYTES);
+    const start = turnStart(transcriptPath, size, TAIL_BYTES);
     const fd = fs.openSync(transcriptPath, 'r');
     const buf = Buffer.alloc(size - start);
     try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }

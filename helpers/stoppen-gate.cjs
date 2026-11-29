@@ -77,6 +77,7 @@ const { ownEcho, declare } = require('./stop-echo.cjs');
 let OWN_ECHO = /STOPPEN-GATE/;
 const COOLDOWN_TURNS = 3;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const TAIL_CHARS = 400; // only the closing stretch of the final text counts
 // The interactive question tool, and the one line that says it is missing here.
 const QUESTION_TOOL = 'AskUserQuestion';
@@ -242,7 +243,7 @@ function stripQuoted(text) {
 /** Last assistant text of the running turn + cooldown state. */
 function analyze(transcriptPath) {
   const size = fs.statSync(transcriptPath).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(transcriptPath, size, TAIL_BYTES);
   const fd = fs.openSync(transcriptPath, 'r');
   let lines;
   try {

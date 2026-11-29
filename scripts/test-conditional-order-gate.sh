@@ -287,6 +287,15 @@ run_case cls-cond allow Workflow '{"name":"x"}' "$CIC"
 printf '{"at":"2026-10-30T19:00:04.000Z","session":"other","mode":"hook","model":{"condition":true}}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-cond allow Workflow '{"name":"x"}' "$CIC"
 
+# weak-checks audit 2026-11-29, measured: a tool result of 5 MB in the turn pushed the operator's message out of the
+# fixed 4 MB tail - "no operator message in the turn" - and the Workflow went through. The window reaches back to
+# the turn's opener now (turn-kind.cjs turnStart). Control: the same turn without the big result.
+mk "$T/big-ctl.jsonl" '"erst die tests, dann den workflow starten"' 0 ''
+run_case big-ctl block Workflow '{"name":"x"}'
+mk "$T/big.jsonl" '"erst die tests, dann den workflow starten"' 0 ''
+node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1], JSON.stringify({message:{role:"user",content:[{type:"tool_result",tool_use_id:"t1",content:"x".repeat(5*1024*1024)}]}})+"\n")' "$(native "$T/big.jsonl")"
+run_case big block Workflow '{"name":"x"}'
+
 echo
 [ "$fail" -eq 0 ] && echo "conditional-order-gate fixtures: ALL passed" || echo "FAILURE"
 exit "$fail"

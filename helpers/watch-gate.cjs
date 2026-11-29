@@ -98,6 +98,7 @@ const { ownEcho, declare } = require('./stop-echo.cjs');
 let OWN_ECHO = /WATCH-GATE/;
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const CLOSED = new Set(['answered', 'done', 'decided', 'info', 'closed']);
 const PR_WATCH = /\b(watch-pr|ci-watch|collab-watch)\.sh\b/;
 // A reload the HUMAN has to do (operator order 2026-08-06, sharpened 2026-10-11): the reply names the slash command or says
@@ -236,7 +237,7 @@ process.stdin.on('end', () => {
 
 function readTail(p) {
   const size = fs.statSync(p).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(p, size, TAIL_BYTES);
   const fd = fs.openSync(p, 'r');
   try {
     const buf = Buffer.alloc(size - start);

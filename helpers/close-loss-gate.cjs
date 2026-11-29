@@ -39,6 +39,7 @@ const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-ki
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
+const { turnStart } = require('./turn-kind.cjs');
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
 // "no hand step" names none (2026-10-28: a negated hand word blocked a clean close)
@@ -72,7 +73,7 @@ function handNamed(text, patterns, negations) {
 
 function readTail(file) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = turnStart(file, size, TAIL_BYTES);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);
