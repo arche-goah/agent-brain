@@ -403,13 +403,19 @@ WATCH="${CI_WATCH_SCRIPT:-$HERE/ci-watch.sh}"
 
 fails=0
 check() { # label scenario expected_rc mode target timeout
-  local label="$1" scen="$2" want="$3" mode="$4" target="$5" to="${6:-5}"
+  # A case that expects a verdict (GREEN 0, RED 1) gets 30 s by default: the deadline only cuts such a case short
+  # (Windows train review 2026-11-29: "pr unparseable once, then green" ended rc=2 in the full lint under load and
+  # passed alone - its two polls did not fit the old 5 s). A case that expects the deadline names its own timeout.
+  local label="$1" scen="$2" want="$3" mode="$4" target="$5" to="${6:-}"
+  [[ -z "$to" ]] && { [[ "$want" == 0 || "$want" == 1 ]] && to=30 || to=5; }
   rm -f "$TMP/state-$scen" "$TMP/state-$scen".*   # each case starts from a fresh stub state
+  local t0=$SECONDS
   CI_WATCH_STUB="$scen" CI_WATCH_STATE="$TMP/state-$scen" \
     bash "$WATCH" "$mode" owner/repo "$target" "$to" >"$TMP/out" 2>&1
   local got=$?
   if [[ "$got" == "$want" ]]; then echo "  OK   $label (rc=$got)"
-  else echo "  FAIL $label: rc=$got wanted $want"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); fi
+  else echo "  FAIL $label: rc=$got wanted $want (after $((SECONDS - t0)) s of a ${to} s deadline)"
+    sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); fi
 }
 
 echo "=== ci-watch fixtures ==="
