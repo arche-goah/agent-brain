@@ -231,6 +231,10 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# The override is a comment with a reason, never text the merge publishes (weak-checks run 2026-11-29, finding 17).
+probe "override with a one-character reason holds" "$M # CONTENT-REVIEW-OK: x" block
+probe "override inside the merge's --body holds" "gh pr merge 5 -R o/r --merge --body \"squash # CONTENT-REVIEW-OK: later on\"" block
+probe "override without the comment sign holds" "$M CONTENT-REVIEW-OK: data PR, no second reviewer" block
 # Gaps (2026-11-15): a review without it counts only when it was posted before GAPS_FROM
 printf '%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-nogaps.md"
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-nogaps.md")@2026-11-15T10:00:00Z"

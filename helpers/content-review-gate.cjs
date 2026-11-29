@@ -50,14 +50,22 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
-const { invocations, publishedText, nativePath } = require('./published-text.cjs');
+const { invocations, publishedText, nativePath, withoutPublished } = require('./published-text.cjs');
 
 const LABELS = ['Fit', 'Design', 'Cost', 'Gaps'];
 const GAPS_FROM = '2026-11-16';   // a review posted before this day counts without `Gaps:` (see GAPS above)
 const MIN_ANSWER = 25;
 const EMPTY_RX = /^(?:n\/?a|none|ok(?:ay)?|fine|lgtm|looks good|-+|—|yes|no)\.?$/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]{6,})\s*-->/i;
-const ESCAPE = /#\s*CONTENT-REVIEW-OK:\s*\S/;
+// The override: a shell comment with a reason of at least three words, read OUTSIDE the published text (weak-checks run
+// 2026-11-29, finding 17: `# CONTENT-REVIEW-OK: x` opened the gate with one character, and so did the marker standing
+// inside the `--body "… # CONTENT-REVIEW-OK: later"` of the merge itself).
+const ESCAPE = /(?:^|[\s;&|])#\s*CONTENT-REVIEW-OK:[ \t]*(\S+(?:[ \t]+\S+){2,})/;
+function escaped(cmd, ps) {
+  let bare = cmd;
+  try { bare = withoutPublished(cmd, ps) || cmd; } catch (e) { /* the raw command */ }
+  return ESCAPE.test(bare);
+}
 const DOC = 'docs/content-review.md';
 const RISKS = ['low', 'medium', 'high'];
 
@@ -485,7 +493,7 @@ function checkMergeOne(t) {
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
+  if (escaped(cmd, input.tool_name === 'PowerShell') || !/\b(?:gh|git)\b/.test(cmd)) return 0;
   const ps = input.tool_name === 'PowerShell';
   const cwd = input.cwd || process.cwd();
   const model = lazyModel(input);
