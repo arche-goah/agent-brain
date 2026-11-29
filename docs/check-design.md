@@ -1,0 +1,61 @@
+# Check design — the contract every check meets
+
+A check is anything that gives a verdict someone relies on: a gate or hook (lets through or holds), a lint, check or
+audit script (green or red), a fixture suite or a self-test (passed or not), a CI step, a stamp, a watcher that reports
+"green". The contract below holds for every one of them, whatever its topic.
+
+Why it exists (weak-checks run 2026-11-29; the operator: "make sure checks are built robustly from now on, generic and
+independent of topic, area, kind of check"): across the whole core the checks were mostly well thought out and thin in
+the same three places — green on an error or a missing input, reading a form (a name, a word, a marker) instead of the
+decision or the result, and tests that do not notice when the checked thing is broken. Mutation by hand: of 204 broken
+gates, 35 stayed green; nine suites were green with their gate deleted.
+
+## The question every check answers first
+
+**Which input or state makes it green although what it protects is wrong?** If such an example is cheap, the check is
+weak. A check ships only together with the case that shows it red.
+
+## Design rules (W1-W10)
+
+| Rule | Build it so | Not so |
+|---|---|---|
+| W1 content, not existence | the check reads what the file, field or marker SAYS and compares it with what must be true | `test -f`, `grep -q <word>` as the verdict |
+| W2 result, not form | it measures the outcome it protects: the gate blocks, the command ran and succeeded, the value is right | "the field is set", "the heading is there" |
+| W3 a case that must fail | the fixture has a case that goes red when the protected thing is missing or broken - for every pattern, marker and threshold, the near miss that must still be held (`#` instead of `# MECHANISM-OK:`, a short answer instead of an empty one) | only cases that pass |
+| W4 no self-report | it reads the thing itself, never the label, stamp or report the checked party writes about itself; a marker or a quote is checked against its source | "the PR says reviewed", a marker opens the gate on its own |
+| W5 loud on error | a crash, a timeout, a missing or unreadable input is RED or a named "could not check" - never green. In the core repo a missing subject is a defect | `catch {}` then allow, `\|\| true` on the deciding command, `exit 0` when the subject is missing |
+| W6 triggered | something runs it: a hook entry, a CI step, a caller; a `--selftest` has a runner | a self-test nobody calls |
+| W7 fresh | a cache, snapshot or stamp carries its proof of freshness (time, head SHA, counter) and is refused without it | a stamp from an old head |
+| W8 tight pattern | the pattern matches the decision, not a substring; it is tried against bait (a quote, a code block, a comment, upper/lower case) and against the spellings it must catch (CRLF, BOM, a Windows path) | a gate's name in the output read as its block |
+| W9 the result, not the run | the verdict reads the RESULT of what ran (its decision, its count, its closing line), never only its exit code or that it started | `grep PASS log`, the exit code of a process that loads the subject |
+| W10 the whole, not a sample | every element that counts is checked; a window or a `head` is said as such | the first match, the first 20000 characters |
+
+## Three mechanical guarantees (CI)
+
+1. **Mutation probe** (`scripts/mutation-probe.py`, CI job `mutation-probe`): for every subject a fixture covers
+   (`# covers:` header, else the suite's name), the subject is replaced by an always-allow stub and then deleted; the
+   covering suite must go red both times. A survivor is a suite that does not test its subject. Fast mode for one
+   subject: `python3 scripts/mutation-probe.py --gate <name>`. A survivor that is right for a stated reason stands in
+   `scripts/mutation-probe.json` with that reason; one without a reason counts as not declared.
+2. **Idiom lint** (`scripts/check-idiom-lint.py`, CI lint job): in check code, four idioms need `CHECK-OK: <reason>` on
+   the line or the line above - `exit 0` on a missing subject, a catch/except that allows or returns empty, `|| true`,
+   a block asserted by the gate's name. The sites that existed when the lint arrived are its baseline
+   (`scripts/check-idiom-baseline.json`), which only shrinks.
+3. **Counts against main** (`scripts/fixture-counts.py`, the fixture step of CI): every suite prints
+   `RESULT <pass>/<total>`; a suite main counts that prints no line, or fewer cases than main counts, is red, and a new
+   suite without the line is red. A deliberate drop is said under `lowered` with its reason. The same step finds every
+   `--selftest` entry point and runs it.
+
+## How to build a shell fixture
+
+```bash
+. "$(dirname "$0")/fixture-lib.sh"        # ok/bad, need_subject, assert_block/allow/silent, fixture_adopt, fixture_end
+need_subject G helpers/my-gate.cjs         # FAIL in the core repo when missing, a named skip only in an instance copy
+out=$(printf '%s' "$payload" | node "$G" 2>&1); rc=$?
+assert_block "the incident" "$out" "$rc"   # exit 2, "decision":"block" or "permissionDecision":"deny"|"ask"
+assert_silent "the control" "$out2" "$rc2"
+fixture_end                                # RESULT <pass>/<total>; zero cases is red
+```
+
+A pattern table (ids, rules) is driven by a loop over the table the gate itself exports, so a new entry without a
+case is red (`scripts/test-guards.sh`, secret-guard). Each case asserts that its own entry decided, not an earlier one.
