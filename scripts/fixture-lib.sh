@@ -42,7 +42,7 @@ fixture_find() {
 # fixture_missing case relpath : one case whose subject is absent - FAIL in the core repo, a named skip elsewhere.
 fixture_missing() {
   if fixture_core_layout; then
-    bad "$1: subject $2 is missing - in the core repo that is a defect (renamed or moved?), not another layout"
+    bad "$1: $2 is missing - in the core repo that is a defect (renamed or moved?), not another layout"
   else
     echo "  --  SKIP $1: $2 is not in this layout (an instance copy of the suite)"
   fi
