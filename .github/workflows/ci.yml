@@ -158,6 +158,20 @@ jobs:
       # — measured: six mentions in rules/*.md, three with the prefix, three without.
       # Every scripts/ or helpers/ mention in rules/*.md carries `core/`; a path that
       # legitimately points elsewhere (.claude/skills/<x>/scripts/) has its own prefix.
+      # A fixture suite whose probe calls got glued onto one line stops running the second probe
+      # without a word: the shell reads it as more arguments of the first call (measured 2026-11-29,
+      # Windows train review: a removed line in scripts/test-guards.sh left `… allow  tr_probe "…"`,
+      # and the probe "CI status cut by tail" no longer ran). A line that calls the same function
+      # again after two spaces, or a `*probe` function again with no separator, is that join.
+      - name: fixture suites hold one probe call per line
+        run: |
+          hits=$( { grep -rnE '^[[:space:]]*([A-Za-z_][A-Za-z_0-9]*)[[:space:]]+["'"'"'].*[^[:space:];&|({][[:space:]]{2,}\1[[:space:]]+["'"'"']' --include='test-*.sh' . ;
+                    grep -rnE '^[[:space:]]*([A-Za-z_]*probe)[[:space:]].*[^[:space:];&|({][[:space:]]+\1[[:space:]]+["'"'"']' --include='test-*.sh' . ; } | sort -u || true)
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "Two probe calls on one line: the second runs as arguments of the first. Split the line."
+            exit 1
+          fi
       - name: rules name core paths with the core/ prefix
         run: |
           hits=$(grep -nE '(^|[^/])(scripts|helpers)/' rules/*.md || true)
