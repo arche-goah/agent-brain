@@ -371,13 +371,20 @@ case "$OUT10" in *'"reason":"\n'*|*'"reason":"·'*) ok "an empty header prints n
 case "$OUT10" in *'"reason":"\n'*) bad "an empty header left an empty first line: $OUT10";; *) ok "no empty first line";; esac
 # re-issue line (2026-11-29): every block ends saying the whole closing message comes again; a brain words it, "" = off
 case "$OUT10" in *'Re-issue the whole closing message'*) ok "a block ends with the default re-issue line";; *) bad "no re-issue line: $OUT10";; esac
-printf '{"header":"","reissue":"","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
-  "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
-OUT10B="$(feed5)"
-case "$OUT10B" in *'Re-issue'*) bad "reissue \"\" did not turn the line off: $OUT10B";; *'own items not measured'*) ok "reissue \"\" turns the line off";; *) bad "unexpected shape: $OUT10B";; esac
-printf '{"header":"","reissue":"Ganze Nachricht neu.","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+case "$OUT10" in *'\n— Re-issue the whole'*) ok "the re-issue line carries the fixed lead";; *) bad "no fixed lead before the re-issue line: $OUT10";; esac
+for off in '""' '"  "' false null 0; do
+  printf '{"header":"","reissueLine":%s,"checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+    "$off" "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+  OUT10B="$(feed5)"
+  case "$OUT10B" in *'Re-issue'*) bad "reissueLine $off did not turn the line off: $OUT10B";; *'own items not measured'*) ok "reissueLine $off turns the line off";; *) bad "unexpected shape: $OUT10B";; esac
+done
+printf '{"header":"","reissueLine":"Ganze Nachricht neu.","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
   "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
 case "$(feed5)" in *'Ganze Nachricht neu.'*) ok "a brain words the re-issue line";; *) bad "own re-issue wording not used";; esac
+# A UTF-8 BOM (PowerShell 5.1 Out-File) made the whole config unreadable: nothing blocked, silently.
+printf '\xef\xbb\xbf{"header":"","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+  "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+case "$(feed5)" in *'"decision":"block"'*) ok "a stop-checks.json with a BOM is read";; *) bad "a BOM drops the config";; esac
 
 # --- loop brake (2026-10-31): the third block in a row of one check lets the turn end -------------
 # Measured: 27 runs of >= 3 consecutive blocks of one check, the longest 33. A check that judges text
@@ -400,6 +407,25 @@ case "$(feed6 "$L3")" in *'"decision":"block"'*) ok "an operator prompt resets t
 L4="$T/loop4.jsonl"; { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'; said a; fb; said b
   printf '%s\n' '{"message":{"role":"user","content":"Stop hook feedback:\nOTHER — x   [OTHER-PROBE]"}}'; said c; fb; said d; } > "$L4"
 case "$(feed6 "$L4")" in *'"decision":"block"'*) ok "a feedback without the check breaks its streak";; *) bad "streak not broken by another check's feedback";; esac
+# The REAL echo (2026-11-29): the feedback record the harness writes back carries the re-issue line too.
+realfb() { # $1 dispatcher output -> the feedback record built from its reason
+  printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",(c)=>{s+=c;}).on("end",()=>{const r=JSON.parse(s).reason;process.stdout.write(JSON.stringify({message:{role:"user",content:"Stop hook feedback:\n"+r}})+"\n");})'
+}
+R0="$T/loopr0.jsonl"; { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'; said a; } > "$R0"
+FIRST6="$(feed6 "$R0")"
+case "$FIRST6" in *'Re-issue the whole closing message'*) ok "the loop fixture's block carries the re-issue line";; *) bad "no re-issue line in the loop fixture: $FIRST6";; esac
+R1="$T/loopr1.jsonl"; { cat "$R0"; realfb "$FIRST6"; said b; } > "$R1"
+case "$(feed6 "$R1")" in *'"decision":"block"'*) ok "with the real two-line echo a second block still blocks";; *) bad "real echo: braked too early";; esac
+R2="$T/loopr2.jsonl"; { cat "$R1"; realfb "$FIRST6"; said c; } > "$R2"
+case "$(feed6 "$R2")" in *'"decision"'*) bad "real echo: the third block still blocks";;
+  *'PLAIN'*'loop brake'*) ok "with the real two-line echo the third block ends the turn";; *) bad "real echo: loop brake silent";; esac
+# A re-issue wording that starts with another check's label is not read as that check's echo.
+printf '{"reissueLine":"OTHER message again","checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+FIRST6B="$(feed6 "$R0")"
+printf '{"reissueLine":"OTHER message again","checks":[{"label":"OTHER","marker":"OTHER-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+R3="$T/loopr3.jsonl"; { cat "$R0"; realfb "$FIRST6B"; said b; realfb "$FIRST6B"; said c; } > "$R3"
+case "$(feed6 "$R3")" in *'"decision":"block"'*) ok "a re-issue line starting with a label does not count as that check's echo";;
+  *) bad "a re-issue line starting with OTHER braked OTHER: $(feed6 "$R3")";; esac
 
 # --- path check (2026-11-16): a row naming a script outside the allowed folders does not run ---
 # Whoever can write stop-checks.json could otherwise run any file at every turn end.

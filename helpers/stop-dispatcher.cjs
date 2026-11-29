@@ -21,7 +21,8 @@
  * Config shape (array under "checks", first match wins, order = display order):
  *   {
  *     "header": "STOP-CHECKS ({n})",        // optional, only used for 2+ findings
- *     "reissue": "Re-issue the whole ...",  // optional, closing line of every block; "" = off
+ *     "reissueLine": "Re-issue the whole ...", // optional, closing line of every block;
+ *                                          //   "", false, null or 0 = off (see RE-ISSUE LINE)
  *     "checks": [{
  *       "label":   "CLASS",                 // what the operator reads
  *       "marker":  "CLASS-GATE",            // the check's id: log name, legacy echo token
@@ -54,9 +55,22 @@
  *    to catch (helpers/stop-echo.cjs; operator 2026-10-10: no codes in the lines).
  *  - NOTHING IS SWALLOWED. A block whose `extract` does not match is passed through in
  *    full. A compressor that silently drops a finding is worse than the noise it saves.
- *  - NO FRAME AROUND A SINGLE FINDING. The harness already prints "Ran 1 stop hook"
- *    above; a header, a counter and a closing instruction around one line of content
- *    are three lines of overhead.
+ *  - NO HEADER AROUND A SINGLE FINDING. The harness already prints "Ran 1 stop hook"
+ *    above; a header and a counter around one line of content are overhead. The one
+ *    line that does follow a single finding too is the re-issue line (2026-11-29, below):
+ *    it is not frame but the instruction that keeps the report whole.
+ *
+ * RE-ISSUE LINE (2026-11-29). A block makes the model write a NEW last message. In a view that
+ * shows only the last message (a focus view), a short correction then replaces the whole held
+ * report, and the operator sees only the correction. So every block, a single finding included,
+ * ends with one line: re-issue the whole closing message, never a correction alone. A brain words
+ * it in its language with `"reissueLine"` (not to be confused with a check's `onReissue`, which
+ * decides whether that check runs on the re-issue pass); "", whitespace, false, null or 0 turn it
+ * off - a brain without a focus view may, because the cost is real: the report is written again on
+ * every block, up to three times in one turn with the loop brake and the onReissue checks. The
+ * dispatcher puts a fixed "— " in front of the line, so a wording that starts with a check's label
+ * is never read back as that check's echo (loop brake, label cooldowns: both match a label at the
+ * start of a line). The wording must not contain a check's bracketed marker ("[CLASS-GATE]").
  *
  * A check in mode "record" never blocks: it appends what it found to
  * `.claude-state/<marker>.jsonl` (gitignored — a measurement series is not
@@ -97,11 +111,9 @@ process.stdin.on('data', (c) => { data += c; });
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
-// A block makes the model write a NEW last message. Where the operator sees only the last message (a focus view),
-// a short correction then replaces the whole report (macOS instance 2026-11-29: twice "correction to my last
-// message: ..." stood alone, the operator: "your closing messages often seem not conclusive, as if something were
-// missing"). Every block therefore says how to re-issue. A brain words it in its language (`reissue`), "" turns it off.
-const DEFAULT_REISSUE = 'Re-issue the whole closing message with the fix, never a correction alone - the operator may see only the last message.';
+// RE-ISSUE LINE (header). Measured on the macOS instance 2026-11-29: twice "correction to my last message: ..."
+// stood alone, the operator: "your closing messages often seem not conclusive, as if something were missing".
+const DEFAULT_REISSUE ='Re-issue the whole closing message with the fix, never a correction alone - the operator may see only the last message.';
 const TAIL_BYTES = 4 * 1024 * 1024;
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
@@ -208,13 +220,21 @@ function requiredFromTemplate(instanceChecks, disabled) {
     .map((c) => ({ ...c, fromTemplate: true }));
 }
 
+/** The closing line: absent (or true) = the default, a string = the brain's wording, anything else = off. */
+function reissueLine(cfg) {
+  const v = cfg.reissueLine;
+  if (v === undefined || v === true) return DEFAULT_REISSUE;
+  return typeof v === 'string' ? v.trim() : '';
+}
+
 function loadConfig() {
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch (e) { cfg = {}; }
+  // A BOM (PowerShell 5.1 `Out-File -Encoding utf8` writes one) made JSON.parse fail and dropped every check.
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { cfg = {}; }
   const checks = Array.isArray(cfg.checks) ? cfg.checks : [];
   return {
     header: typeof cfg.header === 'string' ? cfg.header : DEFAULT_HEADER,
-    reissue: typeof cfg.reissue === 'string' ? cfg.reissue : DEFAULT_REISSUE,
+    reissueLine: reissueLine(cfg),
     checks: checks.concat(requiredFromTemplate(checks, cfg.disabled)),
   };
 }
@@ -427,7 +447,7 @@ process.stdin.on('end', async () => {
   const reason = (results.length === 1
     ? `${lines[0].r.check.label} — ${lines[0].text}${tag(lines[0].r)}`
     : header + lines.map((l) => `· ${l.r.check.label.padEnd(width)} ${l.text}${tag(l.r)}`).join('\n'))
-    + detail + (cfg.reissue.trim() ? `\n${cfg.reissue.trim()}` : '');
+    + detail + (cfg.reissueLine ? `\n— ${cfg.reissueLine}` : '');
 
   console.log(JSON.stringify(notes.length
     ? { decision: 'block', reason, systemMessage: notes.join('\n') }
