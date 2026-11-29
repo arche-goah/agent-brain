@@ -307,15 +307,22 @@ QUESTION_ASK = re.compile(r"\b(?:please|bitte|(?:could|can|would|will) you|k(?:\
 ASK_ON_WINDOWS = re.compile(r"(?=.*(?:\bplease\b|\bbitte\b|\bask:|\bwanted\b|\bneeded\b))"
                             r"(?=.*\b(?:on|auf|unter)\s+windows\b)", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+WINDOWS_LEAD_IN = re.compile(r"^[^\n]*\bwin(?:dows)?\b[^\n:]*:\s*(?:\*\*)?\s*$", re.I | re.M)
+ASK_OS_OK = re.compile(r"\b(?:post|give|send)\b[^.\n]{0,40}\bwin(?:dows)?\s+(?:hand[- ])?ok\b", re.I)
 
 
-def windows_check_asked(text: str) -> bool:
+def windows_check_asked(text: str, request: bool = False, ok_line: bool = True) -> bool:
     """True when `text` asks for a check on Windows: one sentence names Windows and a check word (outside its report
-    clauses), or the title (first line) or an address line (`AN ...` / `TO ...`) names Windows and a sentence asks."""
+    clauses), or the title (first line) or an address line (`AN ...` / `TO ...`) names Windows and a sentence asks.
+    A request or reply (`request=True`) asks for work: there Windows and a check word anywhere in its non-question,
+    non-report text count, as before - a list under "What only Windows can answer:" or "Also from Windows:" asks a
+    Windows run without both in one sentence (replay 2026-11-29: 10 such requests to os:windows), and with `ok_line`
+    "post the Windows OK" asks for the OK. Ids, URLs and plain questions are out in every mode."""
     plain = NAMES.sub(" ", text or "")
     lines = plain.split("\n")
     head = " ".join([lines[0]] + [ln for ln in lines[1:] if re.match(r"\s*(?:\*\*)?(?:AN|TO)\b", ln)])
     head_win = bool(WINDOWS_WORD.search(" ".join(non_report_clauses(head, CHECK_WORD.search))))
+    kept = []
     for s in SENTENCE.split(plain):
         if s.rstrip().endswith("?") and not QUESTION_ASK.search(s):
             continue
@@ -324,7 +331,13 @@ def windows_check_asked(text: str) -> bool:
         c = " ".join(non_report_clauses(s, CHECK_WORD.search))
         if CHECK_WORD.search(c) and (head_win or WINDOWS_WORD.search(c)):
             return True
-    return False
+        kept.append(c)
+    rest = " ".join(kept)
+    # "post the structured Windows OK" asks for the OK: its "OK" is the thing asked, no report (608, 2026-11-18)
+    # a lead-in line naming Windows ("**What only Windows can answer:**", "Also from Windows:") opens a list of asks,
+    # questions included (632/633, 2026-11-23: its asks were plain questions under that line)
+    return request and (bool(WINDOWS_WORD.search(rest) and CHECK_WORD.search(rest))
+                        or bool(WINDOWS_LEAD_IN.search(plain)) or (ok_line and bool(ASK_OS_OK.search(plain))))
 
 # A clause that reports a state already reached and carries no check word is a report: an OS named in it is
 # not asked (2026-11-06 on the macOS instance: "Windows check at head, please, ... (macOS OK is posted on both,
@@ -345,7 +358,8 @@ ONE_MACHINE = re.compile(r"\bone[- ]machine:|\bnur diese maschine\b", re.I)
 # leaves one Windows device needs `one-machine:` like a direct address; one that leaves two or more is no finding.
 
 
-def windows_check_to_one_device(text: str, audience: str, parties: dict) -> str | None:
+def windows_check_to_one_device(text: str, audience: str, parties: dict, request: bool = False,
+                                ok_line: bool = True) -> str | None:
     """The single Windows device a Windows check is sent to, when it should go to
     `os:windows` instead; None when the message is fine (or is no Windows check).
     Device ids are taken out of the text first: a LOG heading carries its addressees, and an id
@@ -357,7 +371,7 @@ def windows_check_to_one_device(text: str, audience: str, parties: dict) -> str 
         plain = re.sub(r"(?<![\w-])" + re.escape(dev) + r"(?![\w-])", " ", plain, flags=re.I)
     if ONE_MACHINE.search(plain):
         return None
-    if not parties or not windows_check_asked(plain):
+    if not parties or not windows_check_asked(plain, request, ok_line):
         return None
     aud = tokens(audience)
     if any(is_category(t) for t in aud):
