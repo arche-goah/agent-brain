@@ -469,7 +469,7 @@ function relabelled(t, cwd, sessionId) {
     const state = (it) => keys(it).map((k) => `${k}: waiting-map ${waits[k] ? 'yes' : 'no'}, seen-file ${
       seen[k] ? (seen[k].wait ? 'wait' : 'listed, no wait') : 'not listed'}`).join('; ');
     const read = `read: seen-file ${seenPath} (${Object.keys(seen).length} items), waiting map ${waitsPath} (${Object.keys(waits).length})`;
-    return `This reply puts ${bad.map((it) => it.ref).join(', ')} with someone else, but the session start lists it as ours and no wait is on record. Say it as ours (do it, or ask), or record the wait as data first: a \`waiting-until: <date>: <why>\` line in the PR body, the \`waiting\` map in .claude/rules/open-items.json, or (with a \`waiting-until:\` line or a ledger exit to the other side in place) a run of \`python3 core/scripts/open-items.py --hook-input '{"session_id": "<this session>"}'\` — a hand run without the session id records nothing. (${read}; ${bad.map((it) => `${it.ref} -> ${state(it)}`).join(' | ')}) Missing: wait record for ${bad.map((it) => it.ref).join(', ')} (say it as ours, or first a \`waiting-until:\` line in the PR body / the \`waiting\` map)`;
+    return `This reply puts ${bad.map((it) => it.ref).join(', ')} with someone else, but the session start lists it as ours and no wait is on record. Say it as ours (do it, or ask), or record the wait as data first: a \`waiting-until: <date>: <why>\` line in the PR body, the \`waiting\` map in .claude/rules/open-items.json, or (with a \`waiting-until:\` line or a ledger exit to the other side in place) a run of \`python3 core/scripts/open-items.py --hook-input '{"session_id": "<this session>"}'\` (or \`python\`) — a hand run without the session id records nothing. (${read}; ${bad.map((it) => `${it.ref} -> ${state(it)}`).join(' | ')}) Missing: wait record for ${bad.map((it) => it.ref).join(', ')} (say it as ours, or first a \`waiting-until:\` line in the PR body / the \`waiting\` map)`;
   }
   // The close report, the answer to "is anything still open?", and every "nothing open" name
   // what is still ours — the operator shuts down on that answer (measured 2026-10-25: asked
@@ -518,7 +518,7 @@ function judge(input) {
   }
   const blk = parseBlock(t.boot.text);
   if (!blk) {
-    return 'The session-start output carries no "open for us:" block (older core, or the block failed) — the open points are unknown. Run `python3 core/scripts/open-items.py --owner <org>` and report them. Missing: open-items block';
+    return 'The session-start output carries no "open for us:" block (older core, or the block failed) — the open points are unknown. Run `python3 core/scripts/open-items.py --owner <org>` (or `python`) and report them. Missing: open-items block';
   }
 
   // An item printed `?` is classified once the agent's class file holds it.
@@ -531,7 +531,7 @@ function judge(input) {
   }
   const unclassified = blk.items.filter((it) => it.cls === '?');
   if (unclassified.length) {
-    return `Classify every open item once — can the agent answer/handle it (ai), or does it need the operator (human)? Run \`python3 core/scripts/open-items.py --classify '<id>=ai|human:<why>'\`, then report. Missing: class for ${unclassified.map((it) => it.ref).join(', ')}`;
+    return `Classify every open item once — can the agent answer/handle it (ai), or does it need the operator (human)? Run \`python3 core/scripts/open-items.py --classify '<id>=ai|human:<why>'\` (or \`python\`), then report. Missing: class for ${unclassified.map((it) => it.ref).join(', ')}`;
   }
 
   const text = t.reply;

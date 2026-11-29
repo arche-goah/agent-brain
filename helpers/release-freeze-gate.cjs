@@ -94,7 +94,7 @@ function gate(input) {
     'While a release is being collected, new work on its repo starts only inside its scope (operator 2026-11-06).\n' +
     (marker ? 'The SCOPE-OK marker carries no quotation of the operator with its date - a paraphrase is not the word.\n' : '') +
     'Two ways out:\n' +
-    `  python3 core/scripts/release-scope.py add ${held[0].branch}      (it belongs to this release)\n` +
+    `  python3 core/scripts/release-scope.py add ${held[0].branch} (or \`python\`)   (it belongs to this release)\n` +
     '  # SCOPE-OK: "<the operator\'s words>" <YYYY-MM-DD>              (the operator said to start it now)');
   return 2;
 }
