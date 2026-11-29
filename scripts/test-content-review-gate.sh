@@ -420,6 +420,37 @@ train_pr "$H1" "$a2" "$T/th-h1-self.md"
 PCWD="$G" probe "train head: a review by the member's own author does not cover it" "$TH" block
 train_pr "$H1" "$a2" "$T/th-h1-small.md"
 PCWD="$G" probe "train head: a review below the member's model minimum does not cover it" "$TH" block
+# Windows train review at d06e26e (B3): across keys the newer side wins, as for a single PR - a positive review at the
+# head by B, then "changes requested" at the same head by C, held; the reverse order lifts it
+C="cccccccccc"
+rv th-h1-notok-c.md "the train head ${H1:0:7}" "changes requested - a case is missing" "$C"
+train_pr "$H1" "$a2" "$T/th-h1-short.md@2026-11-29T10:00:00Z,$T/th-h1-notok-c.md@2026-11-29T11:00:00Z"
+PCWD="$G" probe "train head (B3): positive by B at 10:00, then changes requested by C at 11:00, both at the head" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-notok-c.md@2026-11-29T10:00:00Z,$T/th-h1-short.md@2026-11-29T11:00:00Z"
+PCWD="$G" probe "control (B3): changes requested by C at 10:00, then positive by B at 11:00, lifts it" "$TH" allow
+# which sha a review signs: the Verdict line's first, else the head line's first, else the prose outside fences and
+# outside lines that say "not read" (Windows train review at d06e26e: a sha anywhere counted as reviewed at)
+printf 'Reviewed at %s; the train moved to %s since, which I have not read.\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "${H1:0:7}" "$GOOD" "${a1:0:7}" "$B" > "$T/th-moved.md"
+train_pr "$H1" "$a2" "$T/th-moved.md"
+PCWD="$G" probe "train head (sha read): 'reviewed at a1, moved to <head>, not read', Verdict OK at a1" "$TH" block
+printf 'Content review.\nThe train moved since; I have not read %s.\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$B" > "$T/th-unread.md"
+train_pr "$H1" "$a2" "$T/th-unread.md"
+PCWD="$G" probe "train head (sha read): the head sha only in a 'not read' sentence" "$TH" block
+printf 'Content review.\n```\ngit log --oneline %s\n```\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$B" > "$T/th-fence.md"
+train_pr "$H1" "$a2" "$T/th-fence.md"
+PCWD="$G" probe "train head (sha read): the head sha only inside a code fence" "$TH" block
+printf 'Train head reviewed: %s (branch train/th). It follows %s, reviewed earlier.\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$H1" "${a1:0:7}" "$GOOD" "$B" > "$T/th-headline.md"
+train_pr "$H1" "$a2" "$T/th-headline.md"
+PCWD="$G" probe "control (sha read): the head line names the train head first, an older sha after it" "$TH" allow
+printf 'Content review.\n```\ngit log --oneline %s\n```\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "$GOOD" "${H1:0:7}" "$B" > "$T/th-verdict.md"
+train_pr "$H1" "$a2" "$T/th-verdict.md"
+PCWD="$G" probe "control (sha read): the Verdict line names the train head, an older sha in a fence" "$TH" allow
+# the keyless-member limit (named in docs/content-review.md): a member body without an instance key has no known
+# author, so a train-head review by its real author counts - the same limit reviewed() has for a single PR
+mpr 7 "$a2" "$T/th-m7-a1.md"
+sed -i.bak 's/ <!-- instance-key: [0-9a-f]* -->//' "$T/pr-7.json"
+train_pr "$H1" "$a2" "$T/th-h1-self.md"
+PCWD="$G" probe "limit (named): a keyless member is covered by a train-head review of its unknown author" "$TH" allow
 mpr 7 "$a2" ""
 train_pr "$H1" "$a2" "$T/th-h1.md"
 PCWD="$G" probe "train head (gap: never reviewed): a member with an empty thread is held despite the train-head review" "$TH" block

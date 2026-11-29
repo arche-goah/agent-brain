@@ -82,8 +82,19 @@ re-review in its own thread, when that review:
   member's risk allows;
 - names the CURRENT train head sha, 7 to 40 hex — resolved among the commits of the train branch; a prefix that
   matches more than one of them is not read;
-- ends with a `Verdict:` line that is not negative (the reading above);
+- ends with a `Verdict:` line that is not negative (the reading above), and no review at the same head by another
+  key is NEWER and negative — across keys the newer side wins, as for a single PR; a positive one posted after the
+  negative one lifts it;
 - and the member's head is an ancestor of that train head (`git merge-base --is-ancestor`).
+
+Which sha a review signs, for a member's own head and for the train head alike: the first sha on its `Verdict:`
+line; else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>", "Content review at
+<sha>"); else every sha in its prose — never one inside a fenced code block or a `>` quote, nor one on a line that
+says it was not read ("moved to <sha> since, which I have not read"). Write the sha you read on the head line or the
+`Verdict:` line.
+
+Limit: a member whose body carries no instance key has no known author, so a train-head review by its real author
+counts for it — the same limit the single-PR reading has. Every PR body the core's tools write carries the key.
 
 The gate reads the train branch in the clone the merge is called from, so merge from a clone that has fetched it. A
 sha, never a clock: a rebased or cherry-picked fix keeps an old author date, and machine clocks differ. A train
