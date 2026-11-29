@@ -28,8 +28,9 @@ const { execFileSync } = require('child_process');
 const { invocations } = require('./published-text.cjs');
 const { gitStarts, value } = require('./branch-start.cjs');
 
-const QUOTE_RE = /"[^"\n]{3,}"|„[^“”"\n]{3,}[“”"]|“[^”\n]{3,}”/;   // as mechanism-guard reads the operator's word
-const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/;
+// The operator's word behind SCOPE-OK: the ONE check mechanism-guard uses too (weak-checks run 2026-11-29, finding 21:
+// `# SCOPE-OK: "go ahead and start" <date>` passed on its form alone, the words were never read against the operator's).
+const { operatorWordMissing } = require('./operator-word.cjs');
 
 function git(dir, args) {
   try {
@@ -87,12 +88,13 @@ function gate(input) {
   });
   if (!held.length) return 0;
   const marker = /#\s*SCOPE-OK:([^\n]*)/.exec(cmd);
-  if (marker && QUOTE_RE.test(marker[1]) && DATE_RE.test(marker[1])) return 0;
+  const missing = marker ? operatorWordMissing(marker[1], root, input.transcript_path) : null;
+  if (missing && !missing.length) return 0;
   const names = held.map((s) => s.branch).join(', ');
   console.error(`BLOCKED (release-freeze-gate): release scope ${scope.version} of ${want} is open ` +
     `(.claude-state/release-scope.json), and ${names} is not in it.\n` +
     'While a release is being collected, new work on its repo starts only inside its scope (operator 2026-11-06).\n' +
-    (marker ? 'The SCOPE-OK marker carries no quotation of the operator with its date - a paraphrase is not the word.\n' : '') +
+    (missing ? `The SCOPE-OK marker does not show the operator's word - missing: ${missing.join('; ')}.\n` : '') +
     'Two ways out:\n' +
     `  python3 core/scripts/release-scope.py add ${held[0].branch}      (it belongs to this release)\n` +
     '  # SCOPE-OK: "<the operator\'s words>" <YYYY-MM-DD>              (the operator said to start it now)');
@@ -106,7 +108,7 @@ if (require.main === module) {
   process.stdin.on('end', () => {
     let rc = 0;
     try { rc = gate(JSON.parse(data)); } catch (e) { rc = 0; /* unparsable input: nothing to check */ }
-    process.exit(rc);
+    require('./hook-exit.cjs').exit(rc);   // not process.exit: it hung at Node shutdown after a transcript read (2026-11-23)
   });
   process.stdin.resume();
 }

@@ -28,7 +28,7 @@ scope() { # $1 status, $2 JSON list of items, [$3 operator_word JSON string; def
 
 probe() { # $1 label, $2 command, $3 block|allow, [$4 cwd]
   local out rc
-  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"${4:-$CORE}\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"${4:-$CORE}\",\"transcript_path\":\"${TRANSCRIPT:-}\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | CLAUDE_PROJECT_DIR="$(native "$T/brain")" node "$(native "$GATE")" 2>&1); rc=$?
   if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}"
   else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
@@ -48,8 +48,20 @@ probe "a new branch in another repo" "git -C $SUITE checkout -b feat/new" allow 
 probe "gh pr create for another repo" "gh pr create --repo o/some-suite --head feat/new -t x -b y" allow
 probe "plain checkout of an existing branch is no new work" "git checkout main" allow
 probe "a commit message naming the command is no command" "git commit -m 'git checkout -b feat/new'" allow
+# SCOPE-OK is read against the operator's words (helpers/operator-word.cjs; weak-checks run 2026-11-29, finding 21: the
+# form alone - quotes and a date - opened it, whatever the quote said).
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"start it now, the beta can wait"}}' > "$T/t.jsonl"
+export TRANSCRIPT="$(native "$T/t.jsonl")"
 probe "marker with the operator's quoted word and date" "git checkout -b feat/new # SCOPE-OK: \"start it now\" 2026-11-06" allow
+probe "marker quoting words the operator never said" "git checkout -b feat/new # SCOPE-OK: \"go ahead and start\" 2026-11-29" block
+probe "an invented quote beside a said one" "git checkout -b feat/new # SCOPE-OK: \"start it now\" \"merge all of it\" 2026-11-29" block
+probe "a one-word quote is no word" "git checkout -b feat/new # SCOPE-OK: \"now\" 2026-11-29" block
 probe "marker without a quotation" "git checkout -b feat/new # SCOPE-OK: the operator agreed" block
+TRANSCRIPT=""
+probe "no transcript: the form alone no longer opens it" "git checkout -b feat/new # SCOPE-OK: \"start it now\" 2026-11-06" block
+printf 'decision 2026-11-06: "start it now" (question tool)\n' > "$T/brain/decision.md"
+probe "no transcript: a pointer to the record carrying the quote opens it" "git checkout -b feat/new # SCOPE-OK: \"start it now\" decision.md:1" allow
+probe "no transcript: a pointer to a record without the quote holds" "git checkout -b feat/new # SCOPE-OK: \"go ahead and start\" decision.md:1" block
 git -C "$T/core" tag v2.1.4
 probe "open scope whose tag v2.1.4 already stands reads as closed" "git checkout -b feat/new" allow
 git -C "$T/core" tag -d v2.1.4 >/dev/null

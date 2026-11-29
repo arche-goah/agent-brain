@@ -38,7 +38,11 @@ const DEFAULTS = [
     'a macOS call or tool that posts mouse or keyboard events'],
   ['applescript-keys', `${j('System ', 'Events')}[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
     'AppleScript that types or clicks through System Events'],
-  ['x11-wayland-tools', `\\b(?:${j('xdo', 'tool')}|${j('ydo', 'tool')}|${j('wty', 'pe')})\\b`,
+  // Hammerspoon (`hs -c '…'`, a .lua config): its event-tap and mouse modules post keys and move the pointer
+  // (weak-checks run 2026-11-29, finding 24: no pattern named them).
+  ['hammerspoon-events', `\\bhs\\.(?:${j('event', 'tap')}|${j('mo', 'use')})\\b`,
+    'a Hammerspoon module that posts key or mouse events'],
+  ['x11-wayland-tools',`\\b(?:${j('xdo', 'tool')}|${j('ydo', 'tool')}|${j('wty', 'pe')})\\b`,
     'a Linux tool that injects key or mouse events'],
   // The foreground-window switch is the operator's own rule word next to mouse and keys; the NirSoft
   // command-line tool sends keys and moves the pointer (both carried by the Windows alpha, 2026-10-26).
@@ -53,7 +57,7 @@ const OWN_FILES = /(?:^|[\\/])(?:no-input-control\.cjs|test-no-input-control\.sh
 const SCRIPT_EXT = /\.(?:py|js|cjs|mjs|sh|ps1|ahk|applescript|scpt|vbs|bat|cmd)$/i;
 const DOC_EXT = /\.(?:md|mdx|markdown|txt|rst)$/i;
 // A path in front (C:/Python312/python.exe, /usr/bin/python3) and an .exe ending are the same runner.
-const RUNNER = /(?:^|[\s;&|(`"'\/\\])(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\.|iex|invoke-expression)(?:\.exe)?(?=[\s;&|)`"']|$)/i;
+const RUNNER = /(?:^|[\s;&|(`"'\/\\])(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|lua|hs|source|\.|iex|invoke-expression)(?:\.exe)?(?=[\s;&|)`"']|$)/i;
 
 function loadInstance(projectDir) {
   const fp = projectDir && path.join(projectDir, '.claude', 'rules', 'no-input-control.json');
@@ -105,10 +109,28 @@ function texts(toolName, ti, cwd) {
     const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
     const runs = RUNNER.test(bare);
     const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/));
+    // The file a runner is handed, or a path run directly, is read WHATEVER its name (weak-checks run 2026-11-29,
+    // finding 24: `python3 tool` and `./tool` without an extension passed with the same content that held as
+    // `python3 tool.py`; so did code written to notes.txt and copied to `tool`). Binary files are skipped (a NUL in
+    // the first 8 KB): a compiled program's string table names APIs it may never call here.
+    const seen = new Set();
+    const readScript = (tok) => {
+      if (!tok || seen.has(tok) || OWN_FILES.test(tok)) return;
+      seen.add(tok);
+      const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok.replace(/^~(?=[\\/])/, require('os').homedir()));
+      try {
+        const st = fs.statSync(fp);
+        if (!st.isFile() || st.size >= 2_000_000) return;
+        const buf = fs.readFileSync(fp);
+        if (buf.subarray(0, 8192).includes(0)) return;
+        out.push(buf.toString('utf8'));
+      } catch (e) { /* not a file */ }
+    };
     for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
-      if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
-      const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
-      try { if (fs.statSync(fp).size < 2_000_000) out.push(fs.readFileSync(fp, 'utf8')); } catch (e) { /* not a file */ }
+      if (SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) readScript(tok);
+    }
+    for (const tok of docToks) {
+      if (runs || /^(?:\.{1,2}[\\/]|~[\\/])/.test(tok)) readScript(tok);
     }
   }
   return out;

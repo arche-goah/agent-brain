@@ -270,7 +270,13 @@ process.stdin.on('end', () => {
   if (!/\bgit\b/.test(cmd)) process.exit(0);
   const project = process.env.CLAUDE_PROJECT_DIR || data.cwd || '.';
   const sid = String(data.session_id || '');
-  const marker = /MECHANISM-OK:/.test(cmd);
+  // The marker is a shell comment with a reason, outside any published text (weak-checks run 2026-11-29: the suite stayed
+  // green when the marker test was loosened to "any `#`", and `/MECHANISM-OK:/` anywhere also opened on the word inside a
+  // commit message). A plain `# note` or a bare `MECHANISM-OK` is no marker.
+  const ps = data.tool_name === 'PowerShell';
+  let bare = cmd;
+  try { bare = require('./published-text.cjs').withoutPublished(cmd, ps) || cmd; } catch (_) { /* the raw command */ }
+  const marker = /(?:^|[\s;&|])#\s*MECHANISM-OK:\s*\S/.test(bare);
   let calls;
   try { calls = gitCalls(cmd, project); } catch (_) { process.exit(0); }
   if (!calls.length) process.exit(0);
