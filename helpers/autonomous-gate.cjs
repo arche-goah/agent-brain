@@ -216,6 +216,16 @@ function defaultModeNotice(input, root) {
     'or to stay at the machine; file it in the operator-question ledger as well. Then repeat this call - it passes.';
 }
 
+/** true once for a "dialog now" grant whose rule is this call's; the pass is recorded so the next call is held again. */
+function dialogNowPass(transcriptPath, root, rule) {
+  let g = null;
+  try { g = require('./autonomous-mode.cjs').dialogGrant(transcriptPath, root); } catch (e) { return false; }
+  if (!g || g.rule !== rule) return false;
+  const mark = path.join(root, '.claude-state', `autonomous-dialog-now-${String(g.id).replace(/[^\w-]/g, '')}`);
+  try { fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, `${rule}\n`, { flag: 'wx' }); return true; }
+  catch (e) { return false; }
+}
+
 function judge(input) {
   const tool = input.tool_name || '';
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
@@ -243,6 +253,16 @@ function judge(input) {
   const win = own ? false : askWindow(input.transcript_path || '', root);
   if (win === 'turn' || (win === 'deferred' && isQuestion)) return null;
   if (own && wayOut(tool, input.tool_input || {}, root, input.transcript_path || '')) return null;
+  // The operator answered the mode-confirm question "autonomous, only this dialog now" after this very call was held
+  // (autonomous-mode.cjs BUILTIN_DIALOG_NOW, 2026-11-29): the call under the same rule goes to the harness dialog ONCE,
+  // in that turn. One pass per answer, kept in .claude-state/; an unwritable marker passes nothing (holding is the safe side).
+  // The operator's newest prompt asks about one item ("what about the 0.2 GB?") and this question-tool call is about that
+  // item (a shared number or long word, autonomous-mode.cjs answersOwnQuestion, 2026-11-29): it passes - the question
+  // tool only, in that turn; dialogs stay held.
+  if (isQuestion) {
+    try { if (require('./autonomous-mode.cjs').answersOwnQuestion(input.transcript_path || '', root, input.tool_input)) return null; } catch (e) { /* hold */ }
+  }
+  if (!own && (rule || held) && dialogNowPass(input.transcript_path || '', root, rule || held)) return null;
   if (own) {
     return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +

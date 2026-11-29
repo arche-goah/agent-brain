@@ -222,4 +222,64 @@ printf '%s\n' '{"q1": {"q": "Release now?", "status": "unanswered"}}' > "$B2/.cl
 dp=$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({transcript_path:a[1],cwd:a[2]}))' "$(native "$T/duty.jsonl")" "$(native "$B2")" | CLAUDE_PROJECT_DIR="$(native "$B2")" node "$(native "$_D/../helpers/decision-presentation-gate.cjs")" 2>&1)
 case "$dp" in *'"decision":"block"'*'through the question tool'*) ok "asked, a decision filed as open, the turn asked nothing: held at the turn end (the count as a duty)";; *) bad "duty not held: '${dp:0:200}'";; esac
 
+# 2026-11-29, "autonomous, only this dialog now" (macOS instance): the operator ordered a step ("wire the lock", a settings
+# edit behind an ask rule), the gate held it, the agent asked the mode-confirm question, the operator chose (translated)
+# "Autonomous, only the dialog now (Recommended)" - and the gate held the same edit again. That answer lets the ONE call held
+# before the question through, once, in that turn. The incident's brain: mode_confirm on; its language is instance data (Spanish here).
+B4="$T/brain4"; mkdir -p "$B4/.claude/rules"
+printf '%s\n' '{"permissions":{"ask":["Edit(.claude/settings.json)","Bash(gh pr close*)"]}}' > "$B4/.claude/settings.json"
+printf '%s\n' '{"mode_confirm": true, "dialog_now_patterns": ["\\bsolo (?:el |este )?di[aá]logo\\b"]}' > "$B4/.claude/rules/autonomous-patterns.json"
+mc() { # <id> <answer> <opt1> <opt2>: a mode-confirm question and its answered result
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":"Mode?","header":"mode-confirm","multiSelect":false,"options":[{"label":%s,"description":"x"},{"label":%s,"description":"y"}]}]}}]}}\n' "$1" "$(js "$3")" "$(js "$4")"
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "Your questions have been answered: \"Mode?\"=\"$2\". You can now continue with these answers in mind.")"; }
+refused() { # the gate's hold of the settings edit, as the harness writes it
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"e%s","name":"Edit","input":{"file_path":".claude/settings.json"}}]}}\n' "$1"
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","is_error":true,"tool_use_id":"e%s","content":%s}]}}\n' "$1" "$(js 'PreToolUse:Edit hook error: AUTONOMOUS-GATE: the operator ordered this run autonomous, and this is a call that the permission rule `Edit(.claude/settings.json)` (ask) turns into a dialog - it would stop the run on the operator. Still autonomous because the operator'"'"'s newest prompt was not read as asking what is open, nor as an off-word (the word lists (no classifier record for this prompt)). Not issued.')"; }
+run4() { { user "work through the open points autonomously"; mc "c0$1" "The open points (Recommended)" "The open points (Recommended)" "Stay interactive"; tend; user "wire the lock. how much space do all the screenshots take?"; }; }
+p4() { # $1 label, $2 tool, $3 tool_input JSON, $4 transcript, $5 block|allow
+  local out
+  out=$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:a[1],tool_input:JSON.parse(a[2]),transcript_path:a[3],cwd:a[4]}))' "$2" "$3" "$(native "$4")" "$(native "$B4")" \
+    | CLAUDE_PROJECT_DIR="$(native "$B4")" CLAUDE_CONFIG_DIR="$(native "$T/userdir")" node "$(native "$G")" 2>&1)
+  case "$out" in
+    *'"permissionDecision":"deny"'*) [ "$5" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}";;
+    *) [ "$5" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";;
+  esac
+}
+SE='{"file_path":".claude/settings.json"}'
+DN="Autónomo, solo el diálogo ahora (Recommended)"
+N1="$T/now1.jsonl"; { run4 1; refused 1; mc c1 "$DN" "$DN" "Seguir interactivo"; queued "the whole folder is 21 GB, that is massive"; } > "$N1"
+p4 "precondition: the run is still autonomous after the answer" AskUserQuestion '{"questions":[{"question":"Release now?"}]}' "$N1" block
+p4 "the incident: 'autonomous, only the dialog now' lets the held settings edit through" Edit "$SE" "$N1" allow
+p4 "... once: the next call under the same rule is held again" Edit "$SE" "$N1" block
+N2="$T/now2.jsonl"; { run4 2; refused 2; } > "$N2"
+p4 "control: held, no answer yet - still held" Edit "$SE" "$N2" block
+N3="$T/now3.jsonl"; { run4 3; refused 3; mc c3 "Autónomo, seguir (Recommended)" "Autónomo, seguir (Recommended)" "Seguir interactivo"; } > "$N3"
+p4 "control: a plain 'stay autonomous' answer lets nothing through" Edit "$SE" "$N3" block
+N4="$T/now4.jsonl"; { run4 4; refused 4; mc c4 "$DN" "$DN" "Seguir interactivo"; } > "$N4"
+p4 "control: the grant is for the held rule only - another ask rule stays held" Bash '{"command":"gh pr close 7"}' "$N4" block
+N5="$T/now5.jsonl"; { run4 5; refused 5; mc c5 "$DN" "$DN" "Seguir interactivo"; tend; user "thanks, now the screenshots"; } > "$N5"
+p4 "control: a new operator prompt ends the grant's turn" Edit "$SE" "$N5" block
+N6="$T/now6.jsonl"; { run4 6; mc c6 "$DN" "$DN" "Seguir interactivo"; } > "$N6"
+p4 "control: 'dialog now' with nothing held before the question passes nothing" Edit "$SE" "$N6" block
+N7="$T/now7.jsonl"; { run4 7; printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r7","content":%s}]}}\n' "$(js 'PreToolUse:Edit hook error: AUTONOMOUS-GATE: ... permission rule `Edit(.claude/settings.json)` (ask) ...')"; mc c7 "$DN" "$DN" "Seguir interactivo"; } > "$N7"
+p4 "control: a tool result quoting the hold text that is no hook error binds nothing" Edit "$SE" "$N7" block
+N8="$T/now8.jsonl"; { run4 8; refused 8; mc c8 "Autonomous, only this dialog now" "Autonomous, only this dialog now" "Stay interactive"; } > "$N8"
+p4 "the English built-in words open the same grant" Edit "$SE" "$N8" allow
+# 2026-11-29, a direct question about one named open item (macOS instance): the agent had reported "open for you: the
+# remaining 0,2 GB of the cleanup run", the operator asked (translated) "what about the 0.2 gb?", and the gate held the
+# question tool that put exactly that decision ("the newest prompt was not read as asking what is open"). The question
+# tool passes for the item the operator's question names, in that turn; dialogs stay held.
+OPEN="Open for you: one small decision, collected for the next round - the remaining 0,2 GB of the cleanup run."
+GBQ='{"questions":[{"question":"Remainder of the cleanup run, together 0,2 GB: which part should be deleted?","header":"0,2 GB","options":[{"label":"Both"},{"label":"Neither"}]}]}'
+I1="$T/item1.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "what about the 0.2 gb?"; } > "$I1"
+p2 "the incident: a question about the named item - its question tool passes" AskUserQuestion "$GBQ" "$I1" allow
+p2 "... the question tool only: a dialog edit in that turn stays held" Edit '{"file_path":".claude/settings.json"}' "$I1" block
+p2 "control: a question about the item, but the call asks something else" AskUserQuestion '{"questions":[{"question":"Release the train now?","header":"Train"}]}' "$I1" block
+I2="$T/item2.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "delete the 0.2 gb now"; } > "$I2"
+p2 "control: an order naming the item, no question - the question tool stays held" AskUserQuestion "$GBQ" "$I2" block
+I3="$T/item3.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "what about the train CI?"; } > "$I3"
+p2 "control: a question about another item passes nothing" AskUserQuestion "$GBQ" "$I3" block
+I4="$T/item4.jsonl"; { cat "$I1"; asst "x"; tend; tick "# Autonomous loop check  You're being invoked on a timer"; } > "$I4"
+p2 "control: a later timer turn is outside the question's turn" AskUserQuestion "$GBQ" "$I4" block
+
 [ "$fail" = 0 ] && echo "autonomous-gate: all cases pass" || { echo "autonomous-gate: FAILURES"; exit 1; }
