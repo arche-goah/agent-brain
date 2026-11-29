@@ -18,6 +18,11 @@
 # the train PR; the OS checks by hand (macOS, Windows) are asked once, for the train head, which holds
 # every contained head byte for byte plus their combination.
 #
+# FIXES AND THE REVIEW (2026-11-29, design agreed with the Windows instance in shared memory): once a train is built, a
+# finding is fixed on the MEMBER's branch, the train is rebuilt with this script, and ONE content review is asked for at
+# the new train head, naming its sha - never a re-review per member. content-review-gate CHECK 4 counts a member that
+# moved after its own review only through that review (docs/content-review.md, "Merge trains").
+#
 # SAME HEAD (--same-head, exactly one PR; measured 2026-11-06 on the macOS instance): a single finished PR (a release
 # PR) needed the OS CI that runs only on train/* branches. The head was pushed to a train branch by hand and the PR text
 # written by hand - without the "## Merge train" manifest, release-preflight check 8 read it as a single PR. With

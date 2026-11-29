@@ -70,6 +70,30 @@ counting OK holds, an OK posted after it lifts it. A review with no `Verdict:` l
 
 An answer may be short; it may not be empty. "Nothing found" is an answer when it names where you looked.
 
+## Merge trains — one review at the train head
+
+A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and each member
+still needs its own content review by another instance — a member never reviewed at any head is held. A member counts
+at its own head when one of its counting reviews names its head sha. A member that moved after its review (a fix
+pushed after the review, also for a non-blocking finding) is covered by ONE review on the train PR instead of a
+re-review in its own thread, when that review:
+
+- is a content review (the four lines and `Model:`) by an instance other than the member's author, on a model the
+  member's risk allows;
+- names the CURRENT train head sha, 7 to 40 hex — resolved among the commits of the train branch; a prefix that
+  matches more than one of them is not read;
+- ends with a `Verdict:` line that is not negative (the reading above);
+- and the member's head is an ancestor of that train head (`git merge-base --is-ancestor`).
+
+The gate reads the train branch in the clone the merge is called from, so merge from a clone that has fetched it. A
+sha, never a clock: a rebased or cherry-picked fix keeps an old author date, and machine clocks differ. A train
+rebuilt after the review has a new head, so the review no longer counts and the deny names the moved members.
+
+The procedure that follows from it: once a train is built, findings are fixed on the MEMBER branches, the train is
+rebuilt, and one review is asked for at the new train head — never one per member. A single PR outside a train is
+read as before. Design agreed between the macOS and the Windows instance in shared memory
+(`core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29`).
+
 ## Risk — and the model that may build and review it
 
 Operator order 2026-11-10: a PR is judged by reach, complexity and risk, and that sets the intelligence

@@ -21,10 +21,10 @@ printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.js
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
 transcript() { printf '{"type":"assistant","message":{"model":"%s"}}\n' "$1" > "$T/t.jsonl"; }
-pr() { node -e 'const fs=require("fs"); const rd=(l)=>(l||"").split(",").filter(Boolean).map((e)=>{ const [f, d] = e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }); process.stdout.write(JSON.stringify({body: process.argv[1], files: process.argv[2].split(",").filter(Boolean).map((p) => ({path: p})), comments: rd(process.argv[3]), reviews: rd(process.argv[4]), ...(process.argv[5] ? {changedFiles: Number(process.argv[5])} : {})}))' "$@" > "$T/pr.json"; }
+pr() { node -e 'const fs=require("fs"); const rd=(l)=>(l||"").split(",").filter(Boolean).map((e)=>{ const [f, d] = e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }); process.stdout.write(JSON.stringify({body: process.argv[1], files: process.argv[2].split(",").filter(Boolean).map((p) => ({path: p})), comments: rd(process.argv[3]), reviews: rd(process.argv[4]), ...(process.argv[5] ? {changedFiles: Number(process.argv[5])} : {}), ...(process.argv[6] ? {headRefOid: process.argv[6]} : {})}))' "$@" > "$T/pr.json"; }
 probe() { # $1 label, $2 command, $3 block|allow, [$4 staged/branch files, newline list]
   local out rc
-  out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "${PCWD:-$T/core}")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="${4-}" \
           node "$(native "$GATE")" 2>&1); rc=$?
   if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}"
@@ -260,7 +260,8 @@ probe "merge on a review with no Verdict line (counts as before)" "$M" allow
 pr "## Merge train tv
 - #7 fix/a abc1234
 - #8 fix/b def5678" "" ""
-printf '{"body":"Risk: high - gate","files":[{"path":"helpers/x-gate.cjs"}],"comments":[{"body":%s}],"reviews":[]}' \
+# the member's head is the sha its OK review names (reviewed at its own head; the train-head rule is its own section)
+printf '{"body":"Risk: high - gate","headRefOid":"ce21a59000000000000000000000000000000000","files":[{"path":"helpers/x-gate.cjs"}],"comments":[{"body":%s}],"reviews":[]}' \
   "$(node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1],"utf8")))' "$T/v-ok.md")" > "$T/pr-7.json"
 printf '{"body":"Risk: high - gate","files":[{"path":"helpers/x-gate.cjs"}],"comments":[{"body":%s}],"reviews":[]}' \
   "$(node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1],"utf8")))' "$T/v-notok.md")" > "$T/pr-8.json"
@@ -345,7 +346,9 @@ pr "## Merge train t1
 - #8 fix/b def5678" "" ""
 probe "train PR whose members lack a content review" "$M" block
 # merge train 2.1.6: a note line "- #N: …" or a left-out line is no member; only #7, which has its review, is one
-printf '%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/c-7.md"
+# the member review names its head (MH): reviewed at its own head, no train-head review needed (TRAIN HEAD below)
+MH=abc1234000000000000000000000000000000000
+printf 'Content review at abc1234.\n%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/c-7.md"
 pr "## Merge train t2
 - #7 fix/a abc1234
 
@@ -354,7 +357,7 @@ Left out:
 
 Train-level fixes:
 - #8: a note about #8, which is no member
-- #8 fix/b def5678 was merged by hand later (prose after the sha: no member line)" "" "$T/c-7.md"
+- #8 fix/b def5678 was merged by hand later (prose after the sha: no member line)" "" "$T/c-7.md" "" "" "$MH"
 printf '{"body":"Risk: high - gate","files":[{"path":"helpers/x-gate.cjs"}],"comments":[],"reviews":[]}' > "$T/pr-8.json"
 cp "$T/pr-8.json" "$T/pr-9.json"
 probe "note and left-out lines of a train are no members" "$M" allow
@@ -365,6 +368,80 @@ pr "## Merge train t3
 probe "a train whose body names no member in the writer's form is held" "$M" block
 pr "## Merge train t4" "" ""
 probe "an empty train body is held" "$M" block
+
+# TRAIN HEAD (2026-11-29; design agreed with the Windows instance, shared memory
+# core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29): a member that moved after its own review
+# counts when ONE content review on the train PR names the current train head sha. A real git train: #7 reviewed at a1,
+# fixed to a2; #8 reviewed at its head b1; train = main + a2 + b1 (H1); a late fix a3 on #7 rebuilds it (H2).
+G="$T/tr"; git init -q "$G"
+gc() { git -C "$G" -c user.name=t -c user.email=t@t "$@"; }
+gc commit -q --allow-empty -m base; base=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b m7; gc commit -q --allow-empty -m a1; a1=$(git -C "$G" rev-parse HEAD)
+gc commit -q --allow-empty -m a2; a2=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b m8 "$base"; gc commit -q --allow-empty -m b1; b1=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b train "$base"; gc merge -q --no-ff -m "train: #7" "$a2"; gc merge -q --no-ff -m "train: #8" "$b1"
+H1=$(git -C "$G" rev-parse HEAD)
+gc checkout -q m7; gc commit -q --allow-empty -m a3; a3=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train; gc merge -q --no-ff -m "train: #7 late fix" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
+# a member PR: $1 nr, $2 head, $3 comma list of review files (key B unless the file says otherwise)
+mpr() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: "Risk: high - gate <!-- instance-key: '"$A"' -->", headRefOid: process.argv[1], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[2]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$2" "${3-}" > "$T/pr-$1.json"; }
+# a review: $1 file, $2 the sha text, $3 verdict, [$4 key, default B], [$5 model, default opus]
+rv() { printf 'Content review at %s.\n%s\nVerdict: %s\nModel: %s <!-- instance-key: %s -->\n' "$2" "$GOOD" "$3" "${5:-claude-opus-5-5}" "${4:-$B}" > "$T/$1"; }
+rv th-m7-a1.md "${a1:0:7}" "OK"
+rv th-m8-b1.md "${b1:0:7}" "OK"
+rv th-h1.md "the train head $H1" "OK at the train head"
+rv th-h1-short.md "the train head ${H1:0:7}" "OK"
+rv th-h1-six.md "the train head ${H1:0:6}" "OK"
+rv th-h1-notok.md "the train head ${H1:0:7}" "changes requested - the late fix drops a case"
+rv th-h1-self.md "the train head ${H1:0:7}" "OK" "$A"
+rv th-h1-small.md "the train head ${H1:0:7}" "OK" "$B" claude-sonnet-5-5
+rv th-h2.md "the train head ${H2:0:7}" "OK"
+rv th-m7-a2.md "${a2:0:7}" "OK"
+train_pr() { # $1 train head, $2 member line sha for #7, $3 comma list of train-PR review files
+  pr "## Merge train train/th
+- #7 m7 $2
+- #8 m8 $b1" "" "$3" "" "" "$1"; }
+TH="gh pr merge 5 -R o/r --merge"
+mpr 7 "$a2" "$T/th-m7-a1.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
+train_pr "$H1" "$a2" ""
+PCWD="$G" probe "train head: #7 moved after its review, no review at the train head" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"#7: head ${a2:0:7} moved"*) case "$out" in *"#8:"*) bad "  ... names #8, which was reviewed at its head: ${out:0:300}";; *) ok "  ... the deny names the moved member #7 only";; esac;; *) bad "  ... deny text: ${out:0:300}";; esac
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "train head: one review naming the full train head sha covers the moved member" "$TH" allow
+train_pr "$H1" "$a2" "$T/th-h1-short.md"
+PCWD="$G" probe "train head: a 7-hex train head sha counts" "$TH" allow
+train_pr "$H1" "$a2" "$T/th-h1-six.md"
+PCWD="$G" probe "train head (gap: short sha): a 6-hex prefix is not read" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-notok.md"
+PCWD="$G" probe "train head (gap: verdict): a review at the train head that says changes requested" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-self.md"
+PCWD="$G" probe "train head: a review by the member's own author does not cover it" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-small.md"
+PCWD="$G" probe "train head: a review below the member's model minimum does not cover it" "$TH" block
+mpr 7 "$a2" ""
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "train head (gap: never reviewed): a member with an empty thread is held despite the train-head review" "$TH" block
+mpr 7 "$a3" "$T/th-m7-a1.md"
+train_pr "$H2" "$a3" "$T/th-h1.md"
+PCWD="$G" probe "train head (gap: rebuilt): the train moved to H2 after the review named H1" "$TH" block
+train_pr "$H2" "$a3" "$T/th-h2.md"
+PCWD="$G" probe "control: a new review at the rebuilt head H2 covers it" "$TH" allow
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "train head: a member head (a3) that is not in the train head H1 is held" "$TH" block
+mpr 7 "$a2" "$T/th-m7-a1.md"
+PCWD="$T/core" probe "train head: a clone that cannot read the train head holds the moved member" "$TH" block
+mpr 7 "$a2" "$T/th-m7-a2.md"
+train_pr "$H1" "$a2" ""
+PCWD="$G" probe "control: a member whose review names its own head needs no train-head review" "$TH" allow
+mpr 7 "$a2" "$T/th-m7-a1.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/th-m7-a1.md" "" "" "$a2"
+PCWD="$G" probe "control: a single PR outside a train whose review names an older sha merges as before" "$TH" allow
+rm -f "$T/pr-7.json" "$T/pr-8.json"
+# gap: ambiguous prefix - two train commits share the token; read in the resolver (a real 7-hex collision needs ~16k commits)
+amb=$(node -e 'const g=require(process.argv[1]); const c=["abc1234aaaa","abc1234bbbb","fff0000"]; process.stdout.write([JSON.stringify(g.resolveSha("abc1234",c)), g.resolveSha("abc1234a",c).sha, JSON.stringify(g.resolveSha("1234567",c))].join(" "))' "$(native "$GATE")")
+[ "$amb" = '{"ambiguous":2} abc1234aaaa {}' ] && ok "train head (gap: ambiguous prefix): refused, a longer prefix resolves, no match is none" || bad "resolver: $amb"
 
 # 2026-11-23, macOS instance (Node 25.9): after reading a large transcript, `process.exit()` hung in Node's platform
 # shutdown (DisposePlatform -> uv_thread_join) - 21 of 40 runs on a real 7 MB transcript, 2 of 20 on a synthetic one -
@@ -378,7 +455,7 @@ case "$main" in *"process.exitCode"*) ok "the gate's exit code is still set";; *
 # answer takes 1 s each: read in parallel, the merge is judged within the budget (sequential would need 40 s).
 body="## Merge train big"; for n in $(seq 100 139); do body="$body
 - #$n fix/m$n abc1234"; done
-pr "$body" "" "$T/c-7.md"
+pr "$body" "" "$T/c-7.md" "" "" "$MH"
 for n in $(seq 100 139); do cp "$T/pr.json" "$T/pr-$n.json"; done
 pr "$body" "" ""
 t0=$(date +%s)
@@ -389,7 +466,7 @@ for n in $(seq 100 139); do rm -f "$T/pr-$n.json"; done
 # Windows review of #590 (2026-11-18): over the budget only the slow member is unread, the answered ones count
 body="## Merge train slow"; for n in $(seq 200 209); do body="$body
 - #$n fix/s$n abc1234"; done
-pr "$body" "" "$T/c-7.md"
+pr "$body" "" "$T/c-7.md" "" "" "$MH"
 for n in $(seq 200 209); do cp "$T/pr.json" "$T/pr-$n.json"; done
 pr "$body" "" ""
 out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$M")}}" \
