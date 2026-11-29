@@ -219,10 +219,12 @@ function defaultModeNotice(input, root) {
 /** true once for a "dialog now" grant whose rule is this call's; the pass is recorded so the next call is held again. */
 function dialogNowPass(transcriptPath, root, rule) {
   let g = null;
+  // CHECK-OK: fail-closed - false means no grant, so the caller holds the call
   try { g = require('./autonomous-mode.cjs').dialogGrant(transcriptPath, root); } catch (e) { return false; }
   if (!g || g.rule !== rule) return false;
   const mark = path.join(root, '.claude-state', `autonomous-dialog-now-${String(g.id).replace(/[^\w-]/g, '')}`);
   try { fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, `${rule}\n`, { flag: 'wx' }); return true; }
+  // CHECK-OK: fail-closed - an unwritable or already used marker passes nothing, the call stays held
   catch (e) { return false; }
 }
 
@@ -260,6 +262,7 @@ function judge(input) {
   // item (a shared number or long word, autonomous-mode.cjs answersOwnQuestion, 2026-11-29): it passes - the question
   // tool only, in that turn; dialogs stay held.
   if (isQuestion) {
+    // CHECK-OK: fail-closed - a crash skips the pass and the hold below runs
     try { if (require('./autonomous-mode.cjs').answersOwnQuestion(input.transcript_path || '', root, input.tool_input)) return null; } catch (e) { /* hold */ }
   }
   if (!own && (rule || held) && dialogNowPass(input.transcript_path || '', root, rule || held)) return null;
