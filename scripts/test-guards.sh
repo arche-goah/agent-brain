@@ -388,7 +388,11 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: GET of the merge state" Bash command "gh api repos/o/r/pulls/5/merge" allow
   tr_probe "mechanism-guard/core rule: gh pr merge itself" Bash command "gh pr merge 5 --squash" allow
   tr_probe "mechanism-guard/core rule: marker without the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: faster" block
-  tr_probe "mechanism-guard/core rule: marker quoting the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: operator 2026-10-12 \\\"merge it via the API\\\"" allow
+  # No transcript here: since 2026-11-29 (helpers/operator-word.cjs) the quote's form alone holds, a record that carries
+  # the quote opens it.
+  tr_probe "mechanism-guard/core rule: marker quoting the operator, no transcript" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: operator 2026-10-12 \\\"merge it via the API\\\"" block
+  printf 'operator 2026-10-12: "merge it via the API"\n' > "$TR/proj/decision.md"
+  tr_probe "mechanism-guard/core rule: marker with a pointer to the record carrying the quote" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: \\\"merge it via the API\\\" decision.md:1" allow
   # CI is never waited for in the foreground (operator 2026-10-13: a core run takes ~15 min)
   tr_probe "mechanism-guard/core rule: ci-watch in the foreground" Bash command "bash core/scripts/ci-watch.sh pr o/r 5" block
   tr_probe "mechanism-guard/core rule: gh run watch in the foreground" Bash command "gh run watch 123 -R o/r" block
