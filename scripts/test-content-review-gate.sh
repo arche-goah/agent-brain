@@ -172,6 +172,10 @@ transcript claude-opus-5-5
 probe "approve with the full block on opus" "gh pr review 5 -R o/r --approve --body-file $N/rev-opus.md" allow
 probe "approve on tests only" "gh pr review 5 -R o/r --approve --body-file $N/rev-thin.md" block
 probe "approve with empty answers" "gh pr review 5 -R o/r --approve --body-file $N/rev-empty.md" block
+# short is not enough either (weak-checks run 2026-11-29: MIN_ANSWER 25 -> 1 left the suite green, the only short case
+# was `ok`, which EMPTY_RX catches on its own): every answer present, none of them "ok", each under 25 characters
+printf 'Fit: fits the plan.\nDesign: one place.\nCost: none here.\nGaps: fed a typo.\nModel: claude-opus-5-5\n' > "$T/rev-short.md"
+probe "approve with short answers that are not empty words" "gh pr review 5 -R o/r --approve --body-file $N/rev-short.md" block
 probe "a plain comment needs no block" "gh pr comment 5 -R o/r --body-file $N/rev-thin.md" allow
 transcript claude-sonnet-5-5
 probe "Model line claims opus, session is sonnet" "gh pr comment 5 -R o/r --body-file $N/rev-opus.md" block

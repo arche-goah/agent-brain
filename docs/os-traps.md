@@ -335,6 +335,7 @@ known:     scripts/test-diagnose-gate.sh=1
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-ecosystem-sync.sh=1
 known:     scripts/test-effect-check-e3.sh=1
+known:     scripts/test-fixture-lib.sh=1
 known:     scripts/test-fixture-own-home.sh=1
 known:     scripts/test-effect-check-e5.sh=1
 known:     scripts/test-foreign-entry-gate.sh=1
@@ -626,6 +627,8 @@ node or python as data.
 2026-11-11, test-decision-register.sh and test-topic-sources.sh baselined after the same review: the brain
 dir (`CLAUDE_PROJECT_DIR`), the model stub (`DECISION_REGISTER_BIN`) and the backfill transcript dir cross
 into node only through `native()`; the register and the source files are read back by bash (`grep`).
+2026-11-29, test-fixture-lib.sh baselined after the same review: the temp dir reaches only bash - each child suite is a
+bash script in it, and the library it sources hands paths to nothing native. No native process opens a temp path.
 
 ## OS-5 — grep swallows a report line by calling the stream binary
 

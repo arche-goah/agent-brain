@@ -12,16 +12,14 @@ native() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 if [ $# -ge 1 ]; then GATE="$1"; else
-  GATE=$(resolve helpers/public-text-guard.cjs) || { echo "  --  public-text-guard not in this layout"; exit 0; }
+  need_subject GATE helpers/public-text-guard.cjs
 fi
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 NT=$(native "$T")
 fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 STUB="$T/always-allow.cjs"
 printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));" > "$STUB"
@@ -297,5 +295,4 @@ expect "a .ps1 run by its path blocks"                      block "$T" "$NT/scri
 expect "the same .ps1 without the name passes"              allow "$T" "pwsh -File $NT/scripts/clean.ps1"
 expect "pwsh -Command with inline text names no file"       allow "$T" "pwsh -Command Get-Date $NT/scripts/named.ps1"
 
-[ "$fail" -eq 0 ] && echo "public-text-guard: all checks passed" || echo "public-text-guard: FAILURE"
-exit "$fail"
+fixture_end

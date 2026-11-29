@@ -17,15 +17,10 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-# Two layouts: inside a brain the helper is core/helpers/time-gate.cjs, inside the core repo helpers/.
-G=""
-for cand in "$ROOT/helpers/time-gate.cjs" "$ROOT/core/helpers/time-gate.cjs"; do
-  [ -f "$cand" ] && { G="$cand"; break; }
-done
-[ -n "$G" ] || { echo "  FAIL time-gate.cjs not found"; exit 1; }
+# ok/bad, the subject and the decision come from the shared fixture library (a block is the decision field, never
+# the gate's marker in the text).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/time-gate.cjs
 
 # The fixture brings its OWN language data: it must not measure whichever brain surrounds it,
 # and a second language here proves the contract that a language is DATA.
@@ -44,12 +39,14 @@ run_case() {
   local tr="$T/$name.jsonl"
   printf '%s\n' '{"message":{"role":"user","content":"question"}}' > "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$text" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$cwd")" \
-        | node "$G" "$@" 2>&1)"
+        | node "$G" "$@" 2>&1)"; rc=$?
   case "$want" in
-    block|record) case "$out" in *"$needle"*) ok "$name ($want)";; *) bad "$name did not $want: '${out:0:160}'";; esac ;;
-    *) [ -z "$out" ] && ok "$name allows" || bad "$name fired wrongly: '${out:0:160}'" ;;
+    block) assert_block "$name" "$out" "$rc"
+           case "$out" in *"$needle"*) ok "$name names $needle";; *) bad "$name does not name $needle: '${out:0:160}'";; esac ;;
+    record) case "$out" in *"$needle"*) ok "$name ($want)";; *) bad "$name did not $want: '${out:0:160}'";; esac ;;
+    *) assert_silent "$name" "$out" "$rc" ;;
   esac
 }
 
@@ -88,14 +85,10 @@ run_clock() { # $1 name, $2 text, $3 now (ISO local), $4 block|allow, $5 cwd
   local tr="$T/$1.jsonl"
   printf '%s\n' '{"message":{"role":"user","content":"question"}}' > "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$5")" \
-        | TIME_GATE_NOW="$3" node "$G" --clock 2>&1)"
-  if [ "$4" = "block" ]; then
-    case "$out" in *"TIME-CLOCK"*) ok "$1 blocks";; *) bad "$1 did not block: '${out:0:160}'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '${out:0:160}'"
-  fi
+        | TIME_GATE_NOW="$3" node "$G" --clock 2>&1)"; rc=$?
+  if [ "$4" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 run_clock clock-past-en '"This afternoon the run failed on the first turn."' 2026-10-16T09:00:00 block "$EN"
 run_clock clock-past-en-reached '"This afternoon the run failed on the first turn."' 2026-10-16T15:10:00 allow "$EN"
@@ -120,14 +113,10 @@ run_after_block() { # $1 name, $2 echo line or "", $3 block|allow
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":"This afternoon the run was green."}]}}\n' >> "$tr"
   [ -n "$2" ] && printf '{"message":{"role":"user","content":"%s"}}\n' "$2" >> "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":"Correction: the run was green at 09:10."}]}}\n' >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s","stop_check":{"label":"CLOCK","marker":"TIME-CLOCK"}}' \
-        "$(native "$tr")" "$(native "$EN")" | TIME_GATE_NOW=2026-10-16T09:30:00 node "$G" --clock 2>&1)"
-  if [ "$3" = "block" ]; then
-    case "$out" in *"TIME-CLOCK"*) ok "$1 blocks";; *) bad "$1 did not block: '${out:0:160}'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '${out:0:160}'"
-  fi
+        "$(native "$tr")" "$(native "$EN")" | TIME_GATE_NOW=2026-10-16T09:30:00 node "$G" --clock 2>&1)"; rc=$?
+  if [ "$3" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 run_after_block clock-correction-after-own-block 'Stop hook feedback:\nCLOCK — the clock says 09:30' allow
 run_after_block clock-legacy-token-echo 'Stop hook feedback: TIME-CLOCK — the clock says 09:30' allow
@@ -141,5 +130,4 @@ out="$(printf '{"transcript_path":"%s","stop_hook_active":true,"cwd":"%s"}' "$(n
 [ -z "$out" ] && ok "re-issue pass silent" || bad "re-issue pass fired: '$out'"
 
 echo
-[ "$fail" -eq 0 ] && echo "time-gate fixtures: ALL passed" || echo "time-gate fixtures: FAILURE"
-exit "$fail"
+fixture_end

@@ -12,12 +12,11 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 # In the core the helpers live one level up in helpers/; an instance that still carries
 # its own copy under scripts/hooks/ keeps working, because the fallback is checked.
-_D="$(cd "$(dirname "$0")" && pwd)"
-G="$_D/../helpers/stoppen-gate.cjs"
-[ -f "$G" ] || G="$_D/hooks/stoppen-gate.cjs"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad, the subject and the decision come from the shared fixture library: a block is `"decision": "block"`, never
+# the gate marker (measured 2026-11-29: with the decision removed, 33 of 44 block cases that read the marker stayed OK).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/stoppen-gate.cjs
 
 # OS-3: the transcript and cwd below go into a JSON field that NODE opens. A Git-Bash
 # `/tmp/...` path does not resolve for a native process, so the hook would read an empty
@@ -31,14 +30,10 @@ run_case() { # $1 name, $2 assistant text (JSON string), $3 expect: block|allow,
   local tr="$T/$1.jsonl"
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' \
-          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"
-  if [ "$3" = "block" ]; then
-    case "$out" in *"STOPPEN-GATE"*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 # A cwd with NO instance pattern file: these cases must be carried by the built-ins
@@ -81,14 +76,10 @@ run_case_turn() { # $1 name, $2 final text (JSON string), $3 expect, $4 cwd, $5 
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   printf '%s\n' "$5" >> "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' \
-          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"
-  if [ "$3" = "block" ]; then
-    case "$out" in *"STOPPEN-GATE"*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 # German via the instance file
@@ -200,11 +191,11 @@ run_gate() { # $1 name, $2 final text (JSON), $3 block|allow|loud, $4 cwd, $5 re
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   [ -n "$5" ] && printf '%s\n' "$5" >> "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":%s,"cwd":"%s"%s}' \
-          "$(native "$tr")" "$6" "$(native "$4")" "${XP:-}" | node "$G" 2>&1)"
+          "$(native "$tr")" "$6" "$(native "$4")" "${XP:-}" | node "$G" 2>&1)"; rc=$?
   case "$3" in
-    block) case "$out" in *'"decision":"block"'*STOPPEN-GATE*) ;; *) bad "$1 did not block: '$out'"; return;; esac ;;
+    block) [ "$(fixture_decision "$out" "$rc")" = block ] || { bad "$1 did not block: '$out'"; return; } ;;
     loud)  case "$out" in *'"decision"'*|'') bad "$1 not a loud let-through: '$out'"; return;; *systemMessage*) ;; *) bad "$1 no systemMessage: '$out'"; return;; esac ;;
     allow) [ -z "$out" ] || { bad "$1 blocked wrongly: '$out'"; return; } ;;
   esac
@@ -289,5 +280,4 @@ $ECHO_FOREIGN" true
 XP=''
 
 echo
-[ "$fail" -eq 0 ] && echo "stoppen-gate fixtures (incl. language-as-data): ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

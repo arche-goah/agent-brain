@@ -9,13 +9,10 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
-CL=""
-for c in "$ROOT/core/helpers/change-level.cjs" "$ROOT/helpers/change-level.cjs"; do [ -f "$c" ] && CL="$c"; done
-[ -n "$CL" ] || { echo "  --  change-level.cjs not in this layout"; exit 0; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+need_subject CL helpers/change-level.cjs
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 STUB="$T/stub.cjs"; printf '%s\n' 'process.exit(0)' > "$STUB"
 
 repo() { # $1 dir: a fresh repo layout with an empty changelog.d and a CHANGELOG
@@ -82,5 +79,4 @@ case "$out" in *"no open debt"*) ok "debts: none says so";; *) bad "no debts: $o
 # fixture tests the checker against planted cases, and one unrelated fragment without the field
 # turned every portability job red as well (measured 2026-10-19 on this PR, three jobs per run).
 
-[ "$fail" -eq 0 ] && echo "change-level: all checks passed" || echo "change-level: FAILURE"
-exit "$fail"
+fixture_end

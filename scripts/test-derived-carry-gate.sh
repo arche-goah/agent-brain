@@ -8,11 +8,10 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-G="$ROOT/helpers/derived-carry-gate.cjs"
-[ -f "$G" ] || G="$ROOT/core/helpers/derived-carry-gate.cjs"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad, the subject and the decision come from the shared fixture library.
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/derived-carry-gate.cjs
 
 # The instance's own marker is DATA (the engine keeps English built-ins); "by my reckoning" stands in for it.
 mkdir -p "$T/.claude/rules"
@@ -23,10 +22,9 @@ user() { printf '{"message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
 asst() { printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(js "$1")"; }
 tool() { printf '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"%s","input":%s}]}}\n' "$1" "$2"; }
 check() {  # name file block|allow
-  local out
-  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$2")" "$(native "$T")" | node "$G" 2>&1)"
-  if [ "$3" = block ]; then case "$out" in *DERIVED-CARRY*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"; fi
+  local out rc
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$2")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = block ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 E="By my reckoning the node runs on PoE at router ether7, only because it runs and sits nowhere else."
@@ -69,5 +67,4 @@ t1=$(date +%s)
 [ $((t1 - t0)) -le 5 ] && ok "3000 marked sentences end within 5 s ($((t1 - t0)) s)" || bad "too slow: $((t1 - t0)) s"
 
 echo
-[ "$fail" -eq 0 ] && echo "derived-carry-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

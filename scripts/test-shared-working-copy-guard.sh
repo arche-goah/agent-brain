@@ -12,16 +12,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-resolve() {
-  for cand in "core/$1" "$1"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-HELPER=$(resolve helpers/shared-working-copy-guard.cjs) || { echo "  --  helper not in this layout"; exit 0; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+need_subject HELPER helpers/shared-working-copy-guard.cjs
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -108,6 +100,11 @@ probe "push --force-with-lease"      "$TWO" "git -C $REPO_N push --force-with-le
 probe "push plain"                   "$TWO" "git -C $REPO_N push origin main"                       allow
 probe "status / log / diff"          "$TWO" "git -C $REPO_N status --short; git -C $REPO_N log -1"    allow
 probe "marker opens"                 "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK: fixture"   allow
+# the other direction of the marker (weak-checks run 2026-11-29: with the marker loosened to "any #", every case above
+# stayed green): a plain shell comment, or the word without its colon, opens nothing
+probe "a plain comment is no marker"  "$TWO" "git -C $REPO_N commit -m x  # tidy up"                  block
+probe "marker word without colon"     "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK fixture"    block
+probe "marker in lower case"          "$TWO" "git -C $REPO_N commit -m x  # mechanism-ok: fixture"   block
 probe "mention in grep, not a call"  "$TWO" "grep -n 'git commit --amend' README.md"             allow
 probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"                            allow
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow
@@ -165,4 +162,4 @@ echo "fail-open:"
 probe "not a git repo"               "$TWO" "git -C $TMP_N/nowhere commit -m x"                     allow
 probe "broken json"                  "$TWO" ""                                                     allow
 
-exit $fail
+fixture_end

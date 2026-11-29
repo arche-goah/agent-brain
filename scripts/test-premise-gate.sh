@@ -30,21 +30,10 @@ printf '%s' '"\\b\\w+t\\s+(immer|nie|niemals)\\s+(von|selbst|mit|ohne|auf|aus)\\
 printf '%s' '"\\b\\w+t\\s+(grundsätzlich|grundsaetzlich|ausnahmslos)\\b",' >> "$T/.claude/rules/premise-patterns.json"
 printf '%s' '"\\bjedes\\s+Mal\\b"],' >> "$T/.claude/rules/premise-patterns.json"
 printf '%s' '"instruction_patterns":["^\\s*\\d+\\. \\*\\*"]}' >> "$T/.claude/rules/premise-patterns.json"
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-# Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
-# the core repo itself under helpers. A fixture that only knows one of them silently
-# tests nothing in the other — so resolution is explicit, and a missing subject is
-# SKIPPED loudly rather than passing quietly.
-resolve() {
-  for cand in "core/$1" "$1"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-skip() { echo "  --  $1 (not in this layout)"; }
-G="$ROOT/$(cd "$ROOT" && resolve helpers/premise-gate.cjs || resolve scripts/hooks/premise-gate.cjs)"
+# ok/bad, the subject and the decision come from the shared fixture library (a missing gate is a FAIL in the core
+# repo; a block is the decision field, never the gate name in the text).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/premise-gate.cjs
 
 
 # $1 name, $2 assistant text (json string), $3 tool_use name or "-", $4 block|allow
@@ -56,13 +45,9 @@ run_case() {
   else
     printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s},{"type":"tool_use","name":"%s","input":{}}]}}\n' "$2" "$3" >> "$tr"
   fi
-  local out
-  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
-  if [ "$4" = "block" ]; then
-    case "$out" in *PREMISE-GATE*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+  local out rc
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
+  if [ "$4" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 # --- the real incident (2026-08-20): a rule sentence carrying a decision menu ---
@@ -103,16 +88,17 @@ run_case narration-de-immer '"Bisher wurde immer der Einzelfall gefixt, nicht di
 # cooldown must still hold, and a line of ANOTHER check must not count as its own.
 TRIG='{"message":{"role":"assistant","content":[{"type":"text","text":"In a conflict the one who lets go last always wins."},{"type":"tool_use","name":"AskUserQuestion","input":{}}]}}'
 echo_case() { # $1 name, $2 echo text (json string), $3 block|allow
-  local tr="$T/echo-$1.jsonl" out
+  local tr="$T/echo-$1.jsonl" out rc
   { printf '%s\n' '{"message":{"role":"user","content":"frage"}}' "$TRIG"
     printf '{"message":{"role":"user","content":%s}}\n' "$2"
     printf '%s\n' '{"message":{"role":"user","content":"next"}}' "$TRIG"; } > "$tr"
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s","stop_check":{"label":"PREMISE","marker":"PREMISE-GATE"}}' \
-    "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
+    "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
   if [ "$3" = block ]; then
-    case "$out" in *'"echo":"label"'*) ok "$1 blocks and declares the label echo";; *) bad "$1: '$out'";; esac
+    assert_block "$1" "$out" "$rc"
+    case "$out" in *'"echo":"label"'*) ok "$1 declares the label echo";; *) bad "$1 declares no label echo: '$out'";; esac
   else
-    [ -z "$out" ] && ok "$1 allows (cooldown)" || bad "$1 blocked inside its cooldown: '$out'"
+    assert_silent "$1 (cooldown)" "$out" "$rc"
   fi
 }
 echo_case label-echo '"Stop hook feedback:\nPREMISE — always wins carries an action"' allow
@@ -121,5 +107,4 @@ echo_case legacy-token-echo '"Stop hook feedback:\nPREMISE — x   [PREMISE-GATE
 echo_case foreign-label-echo '"Stop hook feedback:\nCLASS — premise.cjs changed"' block
 
 echo
-[ "$fail" -eq 0 ] && echo "premise-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

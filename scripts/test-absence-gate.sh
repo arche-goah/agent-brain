@@ -39,10 +39,9 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
-G=$(resolve helpers/absence-gate.cjs) || { echo "  --  absence-gate not in this layout"; exit 0; }
+need_subject G helpers/absence-gate.cjs
 
 # A brain with three registered roots: one relative to the project, two absolute.
 P="$T/brain"; S="$T/suite"; M="$T/shared"
@@ -166,5 +165,4 @@ run_hook "20 control: readable search, empty output, same claim" "$T/c20.jsonl" 
 run_hook "21 control: unreadable result, no absence claim" "$T/c21.jsonl" allow "$P"
 
 echo
-[ "$fail" -eq 0 ] && echo "absence-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

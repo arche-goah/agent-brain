@@ -13,8 +13,7 @@ cd "$ROOT" || exit 1
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 
 # Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
 # the core repo itself under helpers. A fixture that only knows one of them silently
@@ -111,7 +110,7 @@ if [ -n "$FI" ]; then
   case "$out" in *'instructions="never"'*) ok "framing-intake frames it as data";;
                   *) bad "framing-intake missing the data framing";; esac
 else
-  skip "framing-intake"
+  skip "framing-intake"   # CHECK-OK: an instance-only hook (scripts/hooks/), never shipped by the core
 fi
 
 # --- memory-sync: import/export round-trip without touching the real memory --
@@ -299,5 +298,4 @@ msq
   || bad "export pruned against an empty live dir"
 
 echo
-[ "$fail" -eq 0 ] && echo "session-helper fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end
