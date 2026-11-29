@@ -53,9 +53,11 @@ const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
 
+// The writing gh subcommands come from the ONE list in published-text.cjs (weak-checks run 2026-11-29, finding 15:
+// `gh gist create --public`, `gh repo edit --description` and `gh label create` were no write here).
+const { GH_WRITES } = require('./published-text.cjs');
 const WRITE_RX = [
-  /(^|[;&|(]\s*|\s)gh\s+(pr|issue)\s+(create|comment|edit|review|close|reopen|merge)\b/,
-  /(^|[;&|(]\s*|\s)gh\s+release\s+(create|edit)\b/,
+  ...Object.entries(GH_WRITES).map(([sub, verbs]) => new RegExp(`(^|[;&|(]\\s*|\\s)gh(?:\\.exe)?\\s+${sub}\\s+(${verbs.join('|')})\\b`)),
   /(^|[;&|(]\s*|\s)git\s+(-C\s+(?:"[^"]*"|'[^']*'|\S+)\s+)?(commit|tag)\b[^;&|]*\s(-[a-zA-Z]*m|--message|-F|--file)\b/,
 ];
 // Any commit or tag carries an AUTHOR identity (git config user.name / user.email), message or
@@ -180,6 +182,21 @@ function targetRepos(cmd, cwd) {
   // `-R "$1"` (a script's argument, a variable): the repo is chosen at run time - unknown, not the cwd's
   if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(cmd)) slugs.add('?');
   for (const m of cmd.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
+  // Targets that are no `-R` (weak-checks run 2026-11-29, finding 15): a gist belongs to no repo and can be public (its
+  // visibility is unknown here, so public); `gh repo edit <owner/repo>` names its repo as a word; a new repo is
+  // public unless the command says --private/--internal.
+  for (const w of shellSegments(cmd) || []) {
+    const g = w.findIndex((x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh');
+    if (g < 0) continue;
+    const sub = w[g + 1];
+    const verb = w[g + 2];
+    if (sub === 'gist' && GH_WRITES.gist.includes(verb)) slugs.add('?');
+    if (sub === 'repo' && GH_WRITES.repo.includes(verb)) {
+      const pos = w.slice(g + 3).filter((x) => !x.startsWith('-'));
+      if (['create', 'new'].includes(verb)) { if (!w.some((x) => /^--(private|internal)$/.test(x))) slugs.add('?'); }
+      else if (pos[0] && /^[\w.-]+\/[\w.-]+$/.test(pos[0])) slugs.add(pos[0]);
+    }
+  }
   if (!slugs.size) {
     // the shared reader of the git target; measured 2026-11-23: the regex took `-C reader` inside a quoted commit
     // message for `git -C <repo>` and blocked the commit as "visibility unknown"
@@ -313,12 +330,14 @@ function gate(input, script) {
     return 0;
   }
   // `s?`: the German genitive (a file slug `reply-<name>s-...`) is the name too (2026-11-02).
-  const rx = new RegExp('\\b(' + names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')s?\\b', 'gi');
+  // Word edges by Unicode letters and digits, text and list in NFC (weak-checks run 2026-11-29, finding 16: `\b` is
+  // ASCII-only, so a name ending in a non-ASCII letter - "josé", composed or decomposed - was never found).
+  const rx = new RegExp('(?<![\\p{L}\\p{N}\\p{M}_])(' + names.map((n) => n.normalize('NFC').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')s?(?![\\p{L}\\p{N}\\p{M}_])', 'giu');
   const found = new Map(); // word -> where
   const published = []; // the texts that reach GitHub, for the leak-scan patterns below
   const scan = (text, where, isText = true) => {
     if (isText) published.push(String(text));
-    for (const m of String(text).matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
+    for (const m of String(text).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
   };
   const pub = publishedText(cmd, ps);
   const unreadable = []; // what the guard could not read: a shell variable, a file node cannot open

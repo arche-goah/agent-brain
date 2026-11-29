@@ -95,9 +95,39 @@ function shellSegments(cmd, ps) {
   return segs.filter((s) => s.length);
 }
 
-const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m']);
+const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);
 const GH_FIELD = new Set(['-f', '--raw-field', '--field']);
 const GH_FILE = new Set(['--body-file', '--notes-file', '--input', '--file']);
+
+// The ONE list of gh subcommands that put text on GitHub (weak-checks run 2026-11-29, finding 15: public-text-guard
+// and conditional-order-gate each kept their own list, neither knew `gist`, the first not `repo edit` or `label`, and a
+// name went public through `gh gist create --public`, `gh repo edit --description`, `gh label create`). Read by every
+// gate that asks "does this command publish?"; `gh api` with a field or a writing method is judged by the caller.
+const GH_WRITES = {
+  pr: ['create', 'comment', 'edit', 'review', 'close', 'reopen', 'merge'],
+  issue: ['create', 'comment', 'edit', 'close', 'reopen', 'transfer'],
+  release: ['create', 'edit', 'upload'],
+  gist: ['create', 'new', 'edit'],
+  repo: ['create', 'new', 'edit', 'fork', 'rename'],
+  label: ['create', 'edit', 'clone'],
+  workflow: ['run'],
+};
+// `-d` is the description only here (in `gh pr create` it is --draft, a flag without a value).
+const GH_DESC_D = new Set(['gist', 'label', 'repo']);
+// The positional words a subcommand publishes: a gist's files, a label's or a new repo's name.
+const GH_POS_FILES = { gist: ['create', 'new', 'edit'] };
+const GH_POS_TEXT = { label: ['create', 'edit'], repo: ['create', 'new', 'rename'] };
+// Flags of those subcommands that take a value, so the value is not read as a positional word.
+const GH_VALUE_FLAGS = new Set(['-R', '--repo', '-c', '--color', '--visibility', '--template', '-h', '--homepage',
+  '-s', '--source', '-r', '--remote', '--team', '-l', '--license', '-g', '--gitignore', '--add-topic', '--remove-topic', '--default-branch']);
+function ghWrites(words) {
+  const w = words || [];
+  const g = w.findIndex((x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh');
+  if (g < 0) return null;
+  const sub = w[g + 1];
+  const verb = w[g + 2];
+  return GH_WRITES[sub] && GH_WRITES[sub].includes(verb) ? { sub, verb, at: g } : null;
+}
 
 // The quote and runner patterns ranTexts needs (the same as public-text-guard.cjs, which reads them from here).
 const QUOTED_RX = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
@@ -173,6 +203,11 @@ function publishedText(cmd, ps, inner = false) {
     const git = w.indexOf('git');
     if (gh >= 0 && (git < 0 || gh < git)) {
       const api = w[gh + 1] === 'api';
+      const sub = w[gh + 1];
+      const verb = w[gh + 2];
+      const posFiles = (GH_POS_FILES[sub] || []).includes(verb);
+      const posText = (GH_POS_TEXT[sub] || []).includes(verb);
+      let positional = 0;
       for (let i = gh + 1; i < w.length; i++) {
         const a = w[i];
         const eq = a.startsWith('--') ? a.indexOf('=') : -1;
@@ -182,7 +217,14 @@ function publishedText(cmd, ps, inner = false) {
         const next = () => (inline !== null ? inline : w[at = ++i]);
         let v;
         if (api && i === gh + 2 && !a.startsWith('-')) texts.push(a); // the endpoint names public paths
-        else if (GH_TEXT.has(flag)) { if ((v = next()) !== undefined) value(v, sp[at]); }
+        else if ((posFiles || posText) && GH_VALUE_FLAGS.has(flag) && inline === null) i++; // its value is no positional
+        else if (i > gh + 2 && !a.startsWith('-') && (posFiles || posText)) {
+          positional++;
+          // a gist's files are published as they are (`gh gist edit <id> <file>`: the id is no file); a label's or a new
+          // repo's name is public text
+          if (posFiles && !(verb === 'edit' && positional === 1) && a !== '-') files.push(a);
+          else if (posText && positional === 1) value(a, sp[i]);
+        } else if (GH_TEXT.has(flag) || (flag === '-d' && GH_DESC_D.has(sub))) { if ((v = next()) !== undefined) value(v, sp[at]); }
         else if (GH_FIELD.has(flag)) { if ((v = next()) !== undefined) field(v, sp[at]); }
         else if (flag === '-F') {
           if ((v = next()) === undefined) continue;
@@ -342,4 +384,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies };
+module.exports = { shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
