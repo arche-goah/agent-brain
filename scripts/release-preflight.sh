@@ -123,7 +123,7 @@ unrel="$(awk '/^## Unreleased/{u=1;next} /^## /{u=0} u && NF' "$ROOT/CHANGELOG.m
 if [ "$left" = "0" ] && [ "$unrel" = "0" ]; then
   ok "no CHANGELOG fragment left behind (changelog.d/ empty, ## Unreleased empty)"
 else
-  bad "$left fragment(s) in changelog.d/ and $unrel line(s) under ## Unreleased not in a version section — run: python3 scripts/changelog-assemble.py $VER"
+  bad "$left fragment(s) in changelog.d/ and $unrel line(s) under ## Unreleased not in a version section — run: python3 scripts/changelog-assemble.py $VER (or \`python\`)"
 fi
 
 fi # 1-2b: not in strand mode (the release commit does not exist yet)

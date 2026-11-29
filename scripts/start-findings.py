@@ -213,8 +213,8 @@ def brief(st, loud_after, current=None):
     n = len(items)
     head = (f"!! session-start findings: {n} — {len(oper)} need the operator, {len(loud)} back on {loud_after}+ days"
             f" unhandled; the rest are tracked in .claude-state/start-findings.json (say \"{n} session-start findings\";"
-            f" all of them: python3 core/scripts/start-findings.py list; mark one: python3 core/scripts/start-findings.py"
-            f" handled <id> --how \"...\")")
+            f" all of them: python3 core/scripts/start-findings.py list (or `python`);"
+            f" mark one: python3 core/scripts/start-findings.py handled <id> --how \"...\" (or `python`))")
     out = [head]
     shown = set()
     for e in shown_op + loud:
@@ -226,7 +226,7 @@ def brief(st, loud_after, current=None):
                if e in loud else "")
         out.append(f"!! [finding|{tags}] {e['id']} {rep}{e['text']}")
     if len(oper) > BRIEF_MAX:
-        out.append(f"!! [finding|operator] {len(oper) - BRIEF_MAX} more need the operator: python3 core/scripts/start-findings.py list --owner operator")
+        out.append(f"!! [finding|operator] {len(oper) - BRIEF_MAX} more need the operator: python3 core/scripts/start-findings.py list --owner operator (or `python`)")
     return out
 
 

@@ -1353,16 +1353,19 @@ templates/rules-instance/start-report-patterns.json 1). All read the quoted form
 
 shape: B
 
-invariant: A hold or block text a gate shows (a `.cjs` helper's message, an `instead` of
-`mechanism-rules.json`) that names a Python command in the form `python3 <scripts path>.py` also
-names the Windows form on the same line, as ``(or `python`)`` - the form `open-items-gate.cjs` has
-carried since its bootup texts. A default Windows install has no `python3` (or only the Store alias,
+invariant: A hold or block text a gate or a hook-run script shows (a helper's message, any field of
+`mechanism-rules.json` but the incident text `was`, a line a script prints at the session start or
+in a release check) that names a Python command - `python3 <path>.py`, `python3 -c`, `python3 -m`,
+`python3 "$X"` - names the Windows form after EACH such `python3`, as ``(or `python`)``, before the
+next `python3` and before the clause ends at a `;` - the form `open-items-gate.cjs` has carried
+since its bootup texts. A default Windows install has no `python3` (or only the Store alias,
 OS-17), so an agent that follows the text word for word runs nothing there and reads the error as
-the gate's answer. Only the TEXT is meant: how a gate itself starts Python is OS-17's probe.
-pattern:   python3 (core/)?scripts/[A-Za-z0-9_.-]+\.py(?!.*\(or \\?\x60python\\?\x60\))
-paths:     --include=*.cjs --include=*.json helpers mechanism-rules.json
+the gate's answer. Only the TEXT is meant: how a gate itself starts Python is OS-17's probe; a
+code comment (a line opening with `*`, `//` or `#`) is no text an agent is shown.
+pattern:   ^(?!\s*(?:\*|//|#|"was"\s*:)).*?\bpython3 (?:"?[^\s"'\x60]+\.py\b|-[cm]\b|"\$)(?:(?!python3\b|\(or \\?\x60python\\?\x60\))[^;])*(?:;|$|(?=python3\b))
+paths:     --include=*.cjs --include=*.json --include=*.sh helpers mechanism-rules.json scripts/start-findings.py scripts/release-preflight.sh scripts/dep-install.py
 known:
-instances: 9
+instances: 15
 repeat:    no
 status:    closed
 note:      Measured 2026-11-29 on origin/main: 9 hold texts in 5 files named bare `python3` -
@@ -1370,3 +1373,18 @@ open-items-gate.cjs 3 (beside its 2 texts that already carried the Windows form)
 release-freeze-gate.cjs 1, check-request-gate.cjs 1, mechanism-guard.cjs 1 (purchase register),
 mechanism-rules.json 3 (product-sources tabs 2, gate without a pipe 1). All carry the form in the
 same commit; the pattern starts with no baseline, so a new bare text is drift in CI.
+Widened 2026-11-29 on the Windows instance's train review at d06e26e: the first pattern read only
+`python3 (core/)?scripts/<x>.py` in `helpers/*.cjs` and `mechanism-rules.json`, and its lookahead
+`(?!.*\(or …)` let one ``(or `python`)`` anywhere later on a line cover every `python3` before it.
+The wider pattern found 6 more lines, all carrying the form in the same commit: in
+`mechanism-rules.json` the heredoc rule's `instead` (`python3 <scratchpad>/x.py` and `python3 -c`)
+and the gate-without-a-pipe `instead` (its ``(or `python`)`` stood after a `;`), `start-findings.py`
+2 (session-start lines), `release-preflight.sh` 1, `dep-install.py` 1. Negative control on the tree
+before the fix: the old pattern finds 0 of the 2 `mechanism-rules.json` lines inside its own paths
+(the new one 2), and over 14 probe lines (`<scratchpad>/x.py`, `-c`, `-m`, `"$X"`, a later form
+covering an earlier `python3`, a form after a `;`; controls: each `python3` with its form, escaped
+backticks, three comment styles, a `was` field, `execFileSync('python3', …)`) it finds 0 of the 6
+bare lines and flags a comment; the new one finds the 6 and none of the 8 controls. Not covered,
+named: usage lines in script docstrings and `--help` texts, skill texts (`skills/*/SKILL.md`), and
+templates - instructions to a reader who picks the interpreter from OS-17, not a gate's word; a new
+hook-run script that prints a command joins `paths` by hand.
