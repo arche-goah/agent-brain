@@ -21,7 +21,7 @@ printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.js
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
 transcript() { printf '{"type":"assistant","message":{"model":"%s"}}\n' "$1" > "$T/t.jsonl"; }
-pr() { node -e 'const fs=require("fs"); const rd=(l)=>(l||"").split(",").filter(Boolean).map((e)=>{ const [f, d] = e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }); process.stdout.write(JSON.stringify({body: process.argv[1], files: process.argv[2].split(",").filter(Boolean).map((p) => ({path: p})), comments: rd(process.argv[3]), reviews: rd(process.argv[4]), ...(process.argv[5] ? {changedFiles: Number(process.argv[5])} : {}), ...(process.argv[6] ? {headRefOid: process.argv[6]} : {})}))' "$@" > "$T/pr.json"; }
+pr() { node -e 'const fs=require("fs"); const rd=(l)=>(l||"").split(",").filter(Boolean).map((e)=>{ const [f, d] = e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }); process.stdout.write(JSON.stringify({body: process.argv[1], files: process.argv[2].split(",").filter(Boolean).map((p) => ({path: p})), comments: rd(process.argv[3]), reviews: rd(process.argv[4]), ...(process.argv[5] ? {changedFiles: Number(process.argv[5])} : {}), ...(process.argv[6] ? {headRefOid: process.argv[6]} : {})}))' "$@" > "$T/pr.json" || bad "fixture input: the PR JSON was not written (an unreadable review file) - the next probe reads an empty PR"; }
 probe() { # $1 label, $2 command, $3 block|allow, [$4 staged/branch files, newline list]
   local out rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "${PCWD:-$T/core}")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
@@ -424,9 +424,11 @@ PCWD="$G" probe "train head: a review below the member's model minimum does not 
 # head by B, then "changes requested" at the same head by C, held; the reverse order lifts it
 C="cccccccccc"
 rv th-h1-notok-c.md "the train head ${H1:0:7}" "changes requested - a case is missing" "$C"
-train_pr "$H1" "$a2" "$T/th-h1-short.md@2026-11-29T10:00:00Z,$T/th-h1-notok-c.md@2026-11-29T11:00:00Z"
+# native paths: Git Bash converts a lone /tmp path argument for node, not one joined with `@<date>,` (train CI c4e2e53:
+# node read D:\tmp\..., the PR JSON stayed empty and both cases passed or failed on nothing)
+train_pr "$H1" "$a2" "$N/th-h1-short.md@2026-11-29T10:00:00Z,$N/th-h1-notok-c.md@2026-11-29T11:00:00Z"
 PCWD="$G" probe "train head (B3): positive by B at 10:00, then changes requested by C at 11:00, both at the head" "$TH" block
-train_pr "$H1" "$a2" "$T/th-h1-notok-c.md@2026-11-29T10:00:00Z,$T/th-h1-short.md@2026-11-29T11:00:00Z"
+train_pr "$H1" "$a2" "$N/th-h1-notok-c.md@2026-11-29T10:00:00Z,$N/th-h1-short.md@2026-11-29T11:00:00Z"
 PCWD="$G" probe "control (B3): changes requested by C at 10:00, then positive by B at 11:00, lifts it" "$TH" allow
 # which sha a review signs: the Verdict line's first, else the head line's first, else the prose outside fences and
 # outside lines that say "not read" (Windows train review at d06e26e: a sha anywhere counted as reviewed at)
