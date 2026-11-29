@@ -258,8 +258,11 @@ sed -i.bak 's/status: open/status: answered/' "$SHM/core/request-x.md" && rm -f 
 RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "the same entry answered passes" 0 $?
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/no-such-shared" bash "$S" v2.0.0 2>&1)"; rc=$?
-case "$OUT" in *"NOT run"*) said=0;; *) said=1;; esac
-check "no shared-memory clone: said, not red" 0 $(( rc + said ))
+# weak-checks audit 2026-11-29: this case used to pass with rc 0 and the summary "all green" - a check that did not
+# run is no green. Now: exit 3, the summary counts it, and nothing says "all green".
+case "$OUT" in *"NOT RUN no shared-memory clone"*"1 NOT run — not green"*) said=0;; *) said=1;; esac
+case "$OUT" in *"all green"*) said=1;; esac
+check "no shared-memory clone: counted as NOT run, exit 3, never all green" 3 $(( rc + said * 10 ))
 rm -f "$SHM/core/request-x.md"
 # 15b. the topic comes from the origin URL, not the folder name (2026-11-02: a worktree named
 #      `train-212` skipped check 7): folder `repo-XXXX`, origin `.../agent-brain.git`, no RELEASE_TOPIC

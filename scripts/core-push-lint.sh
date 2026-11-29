@@ -80,7 +80,9 @@ if [ "$FAST" -eq 1 ]; then
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
   # in CI in a fixture (its copy list missed a new import).
-  out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck portability 2>&1)"; rc=$?
+  # The CI fixture-suites step reads matrix.os and cannot run here; skipped by name (not counted as NOT CHECKED): the
+  # portability smoke step of the same job runs the suites through its own loop.
+  out="$(cd "$DIR" && bash scripts/ci-lint-local.sh --skip "fixture suites (discovered" leaks lint shellcheck portability 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   stamp="$STAMPS/$head.ok"
 fi
