@@ -327,6 +327,17 @@ def main() -> int:
             ("request", "train 9 follow-up",
              "Could you run the Windows check at head abc1234?",
              2, "NEGATIVE: a question in request form ('could you') asking a Windows check is still refused"),
+            # replay 2026-11-29: requests whose Windows and check word stand in different sentences (632/633, 608)
+            ("request", "Content review: #632 and #633",
+             "Hooks end without process.exit.\n**What only Windows can answer:**\n1. Do the 37 fixtures pass with "
+             "your Node?\n2. The hang count of the content-review gate on a large transcript, if you can measure it.",
+             2, "NEGATIVE: a request listing its Windows questions under a lead-in line is still refused"),
+            ("request", "Review core 608",
+             "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
+             2, "NEGATIVE: a request asking to post the Windows OK is still refused"),
+            ("reply", "608 reviewed",
+             "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
+             2, "NEGATIVE: the same demand inside a reply is still refused (the 2026-10-28 class)"),
         ):
             extra = ("--answers", req.stem) if kind == "reply" else ()
             r = post(repo, kind, "--area", "core", "--to", "alex-win", "--title", title, "--body", body, *extra,
