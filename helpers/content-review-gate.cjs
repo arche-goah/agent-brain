@@ -215,8 +215,41 @@ function reviewed(pr) {
  * a second reader of GitHub state.
  */
 const HEX_RX = /\b[0-9a-f]{7,40}\b/gi;
-/** Does `text` name `sha` (a 7-40 hex prefix of it, as a word)? */
-const namesSha = (text, sha) => !!sha && (String(text || '').match(HEX_RX) || []).some((x) => sha.startsWith(x.toLowerCase()));
+/** A line that says which head the review read: "Train head reviewed: <sha>", "Reviewed at <sha>", "Content review at". */
+const HEAD_LINE_RX = /\b(?:head\s+(?:reviewed|read|checked)|reviewed\s+(?:at|head)|review\s+(?:at|of))\b/i;
+/** A line that names a sha the reviewer says it did NOT read ("moved to <sha> since, which I have not read"). */
+const UNREAD_RX = /\bnot\s+(?:yet\s+)?(?:read|reviewed|checked|looked\s+at)\b|\bunread\b/i;
+/** The review's lines outside fenced code blocks and `>` quotes (the prose the reviewer signs). */
+function proseLines(text) {
+  const out = [];
+  let fence = null;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (fence) {
+      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
+    if (o) { fence = o[1] || o[2]; continue; }
+    if (!/^\s*>/.test(raw)) out.push(raw);
+  }
+  return out;
+}
+/** The sha(s) a review signs (lowercase hex tokens), read in this order (Windows train review at d06e26e, 2026-11-29:
+ * a sha anywhere - in a fence, in "moved to <sha> since, not read" - counted as "reviewed at"): (1) the first sha on the
+ * `Verdict:` line; (2) else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>"); (3) else
+ * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. */
+function signedShas(text) {
+  const first = (line) => ((String(line || '').match(HEX_RX) || [])[0] || '').toLowerCase();
+  const v = first(verdictLine(text));
+  if (v) return [v];
+  const lines = proseLines(text);
+  const heads = lines.filter((l) => HEAD_LINE_RX.test(l)).map(first).filter(Boolean);
+  if (heads.length) return [...new Set(heads)];
+  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (l.match(HEX_RX) || []).map((x) => x.toLowerCase())))];
+}
+/** Does `text` sign `sha` (a 7-40 hex prefix of it, as a word, read by signedShas())? */
+const namesSha = (text, sha) => !!sha && signedShas(text).some((x) => sha.startsWith(x));
 /** A hex token resolved among the train branch's commits: { sha } for one match, { ambiguous: n } for more, {} for none. */
 function resolveSha(token, commits) {
   const t = String(token).toLowerCase();
@@ -232,15 +265,15 @@ function trainCommits(dir, head) {
 }
 /** The train PR's latest content review per key: whether it names the train head, its verdict, ambiguous tokens. */
 function trainReviews(train, head, commits) {
-  return Object.entries(latestByKey(train)).map(([key, { t }]) => {
+  return Object.entries(latestByKey(train)).map(([key, { t, pos }]) => {
     const amb = [];
     let atHead = false;
-    for (const x of new Set((t.match(HEX_RX) || []).map((s) => s.toLowerCase()))) {
+    for (const x of signedShas(t)) {
       const r = resolveSha(x, commits);
       if (r.sha === head) atHead = true;
       else if (r.ambiguous) amb.push(`${x} (${r.ambiguous} commits)`);
     }
-    return { key, t, line: verdictLine(t), head: atHead, amb };
+    return { key, t, pos, line: verdictLine(t), head: atHead, amb };
   });
 }
 /** Why the train head does not cover member `p`, '' when it does. ctx = { head, dir, commits, reviews }. */
@@ -252,9 +285,12 @@ function uncovered(p, ctx) {
   if (!ctx.commits.includes(mHead)) return `its head ${mHead.slice(0, 7)} is not in the train head ${ctx.head.slice(0, 7)} - rebuild the train`;
   const author = ((KEY_RX.exec(String(p.body || '')) || [])[1] || '').toLowerCase();
   const least = need(RISKS[prRisk(p)], 'review');
+  // the newer side wins across keys, as reviewed() reads a single PR (Windows train review at d06e26e, B3: a positive
+  // review at the head by key B passed although key C said "changes requested" at the same head an hour later)
   const at = ctx.reviews.filter((r) => r.key !== author && r.head);
-  if (at.some((r) => !negative(r.line) && tier(modelLine(r.t)) >= least)) return '';
-  const neg = at.find((r) => negative(r.line));
+  const lastOk = Math.max(-1, ...at.filter((r) => !negative(r.line) && tier(modelLine(r.t)) >= least).map((r) => r.pos));
+  const neg = at.filter((r) => negative(r.line) && r.pos > lastOk).sort((a, b) => b.pos - a.pos)[0];
+  if (lastOk >= 0 && !neg) return '';
   if (neg) return `head ${mHead.slice(0, 7)} moved after its review; the review at the train head by ${neg.key} says "${neg.line}"`;
   if (at.length) return `head ${mHead.slice(0, 7)} moved after its review; the review at the train head runs below ${CFG.tiers[least]}`;
   return `head ${mHead.slice(0, 7)} moved after its review; no content review by another instance names the train head ${ctx.head.slice(0, 7)}`;
