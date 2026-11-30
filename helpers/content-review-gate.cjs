@@ -391,6 +391,7 @@ function checkReviewPost(cmd, ps, cwd, getModel) {
     'every side, so the coherence scan and the full audit do not have to find it later.');
   const t = target(cmd, 'review', cwd, ps);
   let pr = null;
+  // CHECK-OK: an unreadable PR is said on stderr; a review or comment is no merge - checkMergeOne holds the merge
   if (t) { try { pr = readPr(t.repo, t.nr); } catch (e) { /* below */ } }
   if (!pr) { console.error('content-review-gate: PR unreadable, review model not checked against its risk'); return 0; }
   const risk = RISKS[prRisk(pr)];
@@ -424,6 +425,7 @@ function checkReviewComment(cmd, text, cwd, ps) {
   if (!reviewer) return 0;
   const t = target(cmd, 'comment', cwd, ps) || target(cmd, 'review', cwd, ps);
   let pr = null;
+  // CHECK-OK: an unreadable PR is said on stderr; a review or comment is no merge - checkMergeOne holds the merge
   if (t) { try { pr = readPr(t.repo, t.nr); } catch (e) { /* below */ } }
   if (!pr) { console.error('content-review-gate: PR unreadable, review form not checked'); return 0; }
   // A merge train's OS check is the one hand check at its head; the content reviews belong to its members (CHECK 4
@@ -459,6 +461,7 @@ function checkMerge(cmd, ps, cwd) {
 
 function checkMergeOne(t) {
   let pr;
+  // CHECK-OK: the catch holds (block), it never lets the merge pass
   try { pr = readPr(t.repo, t.nr); } catch (e) {
     return block(`${t.repo}#${t.nr} could not be read (gh: ${String((e && e.message) || e).split('\n')[0].slice(0, 120)}), so its content ` +
       'review was not checked - the merge is held. Retry once gh answers, or add `# CONTENT-REVIEW-OK: <why>`.');
