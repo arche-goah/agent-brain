@@ -231,6 +231,10 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# The override is a comment with a reason, never text the merge publishes (weak-checks run 2026-11-29, finding 17).
+probe "override with a one-character reason holds" "$M # CONTENT-REVIEW-OK: x" block
+probe "override inside the merge's --body holds" "gh pr merge 5 -R o/r --merge --body \"squash # CONTENT-REVIEW-OK: later on\"" block
+probe "override without the comment sign holds" "$M CONTENT-REVIEW-OK: data PR, no second reviewer" block
 # Gaps (2026-11-15): a review without it counts only when it was posted before GAPS_FROM
 printf '%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-nogaps.md"
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-nogaps.md")@2026-11-15T10:00:00Z"
@@ -301,5 +305,31 @@ out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"tra
   | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" GH_SLOW_NR=205 CONTENT_REVIEW_GATE_BUDGET_MS=3000 node "$(native "$GATE")" 2>&1)
 case "$out" in *"#205 (unreadable)"*) case "$out" in *"#200 (unreadable)"*) bad "budget overrun lost the answered members: ${out:0:200}";; *) ok "budget overrun names only the slow member";; esac;; *) bad "budget overrun did not name the slow member: ${out:0:200}";; esac
 for n in $(seq 200 209); do rm -f "$T/pr-$n.json"; done
+
+# The merge's target, read the way gh reads it (weak-checks run 2026-11-29, findings 18/20): each form below was "no
+# repo and number in the command, nothing checked" (rc 0), a failing gh was "PR unreadable, nothing checked".
+git init -q "$T/clone" && git -C "$T/clone" remote add origin https://github.com/o/r.git && git -C "$T/clone" checkout -q -b feat/x
+printf '%s\n' 'const a = process.argv.slice(2);' \
+  'if (process.env.GH_FAIL) { process.stderr.write("HTTP 502"); process.exit(1); }' \
+  'if (a.includes("number")) { process.stdout.write(JSON.stringify({ number: 5 })); process.exit(0); }' \
+  'process.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"));' > "$T/gh2.js"
+cprobe() { # $1 label, $2 command, $3 block|allow, $4 cwd, [$5 GH_FAIL]
+  local out rc
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$4")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
+        | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh2.js")" GH_FAIL="${5-}" node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}"
+  else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc): ${out:0:200}"; fi
+}
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
+cprobe "target: number, no -R, in the repo's folder" "gh pr merge 5 --squash" block "$T/clone"
+cprobe "target: a flag before the number" "gh pr merge --squash 5 -R o/r" block "$T/core"
+cprobe "target: -R, a flag, then the number" "gh pr merge -R o/r --squash 5" block "$T/core"
+cprobe "target: a branch name" "gh pr merge feat/x -R o/r" block "$T/core"
+cprobe "target: no selector, the folder's branch" "gh pr merge --squash" block "$T/clone"
+cprobe "target: a folder without origin, no -R - held" "gh pr merge 5 --squash" block "$T/core"
+cprobe "target: gh fails - held" "gh pr merge 5 -R o/r --squash" block "$T/core" 1
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "" "$T/c-other.md"
+cprobe "target control: number in the repo's folder, reviewed" "gh pr merge 5 --squash" allow "$T/clone"
+cprobe "target control: branch name, reviewed" "gh pr merge feat/x -R o/r --squash" allow "$T/core"
 
 [ "$fail" -eq 0 ] && echo "content-review-gate fixtures: ALL passed" || { echo "content-review-gate fixtures: FAILURES"; exit 1; }

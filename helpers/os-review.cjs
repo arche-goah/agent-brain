@@ -46,7 +46,10 @@
 const NAME_RX = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blinux\b/i };
 const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b/i;
 // whole words: a hyphen or a word character on either side makes a compound, not a verdict
-const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
+// `not` alone too (weak-checks run 2026-11-29, from the instance's pin-review-report fix: "Windows 11 hand run: NOT OK,
+// the hook crashes." was read as a Windows OK - the pass-word branch found "OK" and no listed fail word). Cancelling an
+// OK is the safe direction: a lost OK is restated, a false one merges.
+const NOT_RX = /(?<![\w-])(not|unchecked|wanted|open|fail(?:s|ed)?|red|missing|pending|crash(?:es|ed)?)(?![\w-])/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/i;
 const CI_NOTE = /from ci|windows-latest|macos-latest|portability \(|ci job|windows job|ci at|checks? none failing|\bci (?:is |was )?green\b/i;
 // a dash (not a hyphen) or a bracket starts the evidence; "OK - the fixture is red" stays one clause
@@ -61,13 +64,17 @@ const CONDITION_AFTER = /^[\s*_]*(?:once|when|if|after|as soon as|until|stays|is
 const NEVER = /(?!)/;
 function osRx(os) { return Object.prototype.hasOwnProperty.call(NAME_RX, os) ? NAME_RX[os] : NEVER; }
 
+// After the OS name: an optional version ("11", "15.2", "24H2") and an optional kind of check ("hand run", "check").
+// The same grammar for the OK and the NO (weak-checks run 2026-11-29: "Windows 11 hand run: NOT OK" matched neither).
+const VERSION = '(?:\\s+[\\dA-Za-z]*\\d[\\dA-Za-z.]*)?';
+const KIND = '(?:hand\\s+)?(?:check|review|test|run)s?';
 /** The OS name at the start of `rest`, then (optionally a version, "check"/"review") the verdict. */
 function statementAt(rest, os) { return statementLength(rest, os) >= 0; }
 
 /** Length of the statement at the start of `rest` (OS name up to the verdict word), or -1. */
 function statementLength(rest, os) {
   const name = osRx(os).source.replace(/^\\b/, '');
-  const m = new RegExp(`^(?:${name})(?:\\s+\\d+)?[\\s*:_,-]*(?:(?:hand\\s+)?(?:check|review|test)s?[\\s*:_-]*)?(?:ok|pass(?:es|ed)?|green)\\b`, 'i').exec(rest);
+  const m = new RegExp(`^(?:${name})${VERSION}[\\s*:_,-]*(?:${KIND}[\\s*:_-]*)?(?:ok|pass(?:es|ed)?|green)\\b`, 'i').exec(rest);
   return m ? m[0].length : -1;
 }
 
@@ -111,7 +118,7 @@ function saysNo(text, os) {
   const name = osRx(os).source.replace(/^\\b/, '');
   const clean = String(text).replace(/`[^`]*`/g, '``');
   return new RegExp(`\\b(?:no|not)\\s+[*_]*(?:${name})[*_]*\\s+(?:hand\\s+)?(?:ok|pass)\\b`, 'i').test(clean)
-    || new RegExp(`\\b(?:${name})(?:\\s+(?:hand\\s+)?(?:check|review|test)s?)?[\\s*:_-]*(?:fail(?:ed|s)?|not ok)\\b`, 'i').test(clean);
+    || new RegExp(`\\b(?:${name})${VERSION}(?:\\s+${KIND})?[\\s*:_-]*(?:fail(?:ed|s)?|not\\s+ok|not\\s+pass(?:ed)?)\\b`, 'i').test(clean);
 }
 
 /** Does this line say OK for `os`? */
@@ -187,6 +194,21 @@ function formSays(text, os, shas) {
   return f.verdict === 'ok' && (!at.length || at.some((s) => f.head.startsWith(s)));
 }
 
+/** The parts of one line outside its HTML comments: an open `<!--` without its end hides the rest of the line. */
+function outsideComments(line) {
+  let out = '';
+  let i = 0;
+  const s = String(line);
+  for (;;) {
+    const open = s.indexOf('<!--', i);
+    if (open < 0) return out + s.slice(i);
+    out += s.slice(i, open) + ' ';
+    const close = s.indexOf('-->', open + 4);
+    if (close < 0) return out;
+    i = close + 3;
+  }
+}
+
 /** Is `text` a hand review for `os`? Returns the instance key, or null. */
 function handReview(text, os, opts = {}) {
   const t = String(text || '');
@@ -195,7 +217,13 @@ function handReview(text, os, opts = {}) {
   const form = formSays(t, os, opts.head ? [opts.head] : []);
   if (form !== null) return form ? key[1].toLowerCase() : null;
   if (opts.head && !t.includes(String(opts.head).slice(0, 7))) return null;
-  const first = t.trim().split(/\r?\n/)[0] || '';
+  // The first line of what the reviewer WROTE: the key marker and form comments are no line of text (weak-checks run
+  // 2026-11-29: a CI note on the line below `<!-- instance-key -->` - "Windows job green from CI at …" - was read as a
+  // hand review, because the CI check saw only the marker line).
+  // A line counts when a letter or digit stands OUTSIDE its comments, read the way HTML reads them (a comment ends at the
+  // first `-->`, one forward scan, no text rewritten - CodeQL on #721: a strip by replace can leave a `<!--` behind,
+  // and a nested `<!-- <!-- x --> -->` line would have been taken as the first line of text).
+  const first = t.split(/\r?\n/).find((l) => /[\p{L}\p{N}]/u.test(outsideComments(l))) || '';
   if (CI_NOTE.test(first) && !hasStatement(first)) return null;
   // An explicit no for this OS ("No Windows OK yet: 1 finding", "Windows FAIL") is the verdict of the whole text: the
   // pass words of its evidence ("Windows, measured: … 17/17 passed") must not turn a finding into an OK (measured

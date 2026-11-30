@@ -87,4 +87,78 @@ function prTargets(cmd, cwd, ps) {
   return out;
 }
 
-module.exports = { prTargets, prCalls, slug };
+/**
+ * The PR every `gh pr <verb>` invocation of the command acts on: [{ repo, nr, why }] - `repo` 'owner/repo' (lowercase),
+ * `nr` a number string, or nr null with `why` when the target cannot be resolved. The caller HOLDS an unresolved
+ * target; it never reads "no target" as "nothing to check".
+ *
+ * WHY (weak-checks run 2026-11-29, core gates finding 18): content-review-gate and merge-request-gate each read the
+ * target with their own regex, only as `gh pr merge <nr> [-R x]` with the number right after the verb - so
+ * `gh pr merge 5 --squash` in the repo's folder (no -R), `gh pr merge --squash 5 -R o/r`, `gh pr merge -R o/r --squash 5`
+ * and `gh pr merge feat/x -R o/r` passed both with "no repo and number in the command, nothing checked".
+ *
+ * Read the way gh reads it: the selector is the first word after the verb that is no flag and no flag's value - a
+ * number, a PR URL (which also names the repo) or a branch; none = the branch checked out where the call runs. The repo
+ * is `-R/--repo` (OWNER/REPO or HOST/OWNER/REPO), else the origin of the directory the call runs in (prCalls). A
+ * branch is turned into its number through `gh pr view <branch> -R <repo> --json number` (`ghRun(args)` -> stdout, the
+ * caller's seam); without `ghRun`, or when that read fails, the target is unresolved.
+ */
+// gh pr flags that take a value (merge, view, comment, review, edit, close, ready, checkout): the value is no selector.
+const PR_VALUE_FLAGS = new Set(['-R', '--repo', '-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email',
+  '--match-head-commit', '-q', '--jq', '--json', '-T', '--template', '--add-label', '--remove-label', '--add-reviewer',
+  '--remove-reviewer', '--add-assignee', '--remove-assignee', '--add-project', '--remove-project', '-B', '--base',
+  '--milestone']);
+// Not here on purpose: `-m` (merge: --merge), `-c` (review: --comment), `-d` (merge: --delete-branch) take no value.
+function prSelectors(cmd, ps, verb) {
+  const segs = shellSegments(String(cmd || ''), ps);
+  if (!segs) return null;
+  const out = [];
+  for (const w of segs) {
+    const g = w.findIndex((x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh');
+    if (g < 0 || w[g + 1] !== 'pr' || w[g + 2] !== verb) continue;
+    let sel = null;
+    let repo = '';
+    for (let j = g + 3; j < w.length; j++) {
+      const t = w[j];
+      const r = flagValue(w, j, ['--repo', '-R']);
+      if (r !== null) repo = r;
+      if (t.startsWith('-')) { if (PR_VALUE_FLAGS.has(t)) j++; continue; }
+      if (sel === null) sel = t;
+    }
+    out.push({ sel, repo });
+  }
+  return out;
+}
+
+function prTargetsOf(cmd, cwd, ps, verb, ghRun) {
+  const calls = prCalls(cmd, cwd, ps, [verb]);
+  const sels = prSelectors(cmd, ps, verb);
+  if (calls === null || sels === null) return [{ repo: '', nr: null, why: 'the command cannot be read to its end (a heredoc or an open quote)' }];
+  const out = [];
+  calls.forEach((c, i) => {
+    const { sel, repo: flag } = sels[i] || { sel: null, repo: '' };
+    const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(sel || '');
+    if (url) { out.push({ repo: url[1].toLowerCase(), nr: url[2], why: '' }); return; }
+    let repo = flag ? flag.split('/').slice(-2).join('/').toLowerCase() : originOf(c.dir);
+    if (flag && !/^[\w.-]+\/[\w.-]+$/.test(repo)) repo = '';
+    if (!repo) { out.push({ repo: '', nr: null, why: flag ? `the repo "${flag}" is no OWNER/REPO` : `the folder ${c.dir} has no origin remote` }); return; }
+    if (sel && /^#?\d+$/.test(sel)) { out.push({ repo, nr: sel.replace(/^#/, ''), why: '' }); return; }
+    // a branch, or no selector at all: the PR of that branch (gh's own rule: no selector = the current branch)
+    let branch = sel;
+    if (!branch) {
+      try {
+        branch = execFileSync('git', ['-C', c.dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim();
+      } catch (_) { branch = ''; }
+      if (!branch || branch === 'HEAD') { out.push({ repo, nr: null, why: `no PR named and no branch checked out in ${c.dir}` }); return; }
+    }
+    if (typeof ghRun !== 'function') { out.push({ repo, nr: null, why: `the PR of branch "${branch}" was not looked up` }); return; }
+    try {
+      const n = String(JSON.parse(ghRun(['pr', 'view', branch, '-R', repo, '--json', 'number'])).number || '');
+      if (/^\d+$/.test(n)) { out.push({ repo, nr: n, why: '' }); return; }
+    } catch (_) { /* below */ }
+    out.push({ repo, nr: null, why: `no PR found for branch "${branch}" in ${repo}` });
+  });
+  return out;
+}
+
+module.exports = { prTargets, prCalls, prTargetsOf, slug };

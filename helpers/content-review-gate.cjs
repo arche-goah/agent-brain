@@ -50,14 +50,22 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
-const { invocations, publishedText, nativePath } = require('./published-text.cjs');
+const { invocations, publishedText, nativePath, withoutPublished } = require('./published-text.cjs');
 
 const LABELS = ['Fit', 'Design', 'Cost', 'Gaps'];
 const GAPS_FROM = '2026-11-16';   // a review posted before this day counts without `Gaps:` (see GAPS above)
 const MIN_ANSWER = 25;
 const EMPTY_RX = /^(?:n\/?a|none|ok(?:ay)?|fine|lgtm|looks good|-+|—|yes|no)\.?$/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]{6,})\s*-->/i;
-const ESCAPE = /#\s*CONTENT-REVIEW-OK:\s*\S/;
+// The override: a shell comment with a reason of at least three words, read OUTSIDE the published text (weak-checks run
+// 2026-11-29, finding 17: `# CONTENT-REVIEW-OK: x` opened the gate with one character, and so did the marker standing
+// inside the `--body "… # CONTENT-REVIEW-OK: later"` of the merge itself).
+const ESCAPE = /(?:^|[\s;&|])#\s*CONTENT-REVIEW-OK:[ \t]*(\S+(?:[ \t]+\S+){2,})/;
+function escaped(cmd, ps) {
+  let bare = cmd;
+  try { bare = withoutPublished(cmd, ps) || cmd; } catch (e) { /* the raw command */ }
+  return ESCAPE.test(bare);
+}
 const DOC = 'docs/content-review.md';
 const RISKS = ['low', 'medium', 'high'];
 
@@ -235,12 +243,14 @@ function repoArg(cmd) {
 /** A remote URL's OWNER/REPO, case-folded: https, ssh:// and scp-like `git@host:owner/repo.git` alike. */
 const remoteSlug = (url) => ((/[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url) || [])[1] || '').toLowerCase();
 
-function target(cmd, verb) {
-  const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(cmd);
-  if (url) return { repo: url[1], nr: url[2] };
-  const repo = repoArg(cmd);
-  const nr = new RegExp(`\\bgh\\s+pr\\s+${verb}\\s+(?:(?:-R|--repo)[=\\s]+\\S+\\s+)?["']?(\\d+)\\b`).exec(cmd);
-  return repo && nr ? { repo, nr: nr[1] } : null;
+// The PR(s) a `gh pr <verb>` acts on, through the one target reader (helpers/pr-repo.cjs prTargetsOf): number, URL or
+// branch anywhere after the verb, the repo from -R or the folder the call runs in (weak-checks run 2026-11-29, finding
+// 18: only `gh pr merge <nr> -R x` was read, every other form was "nothing checked"). [{ repo, nr, why }].
+function targets(cmd, verb, cwd, ps) {
+  return require('./pr-repo.cjs').prTargetsOf(cmd, cwd, ps, verb, gh);
+}
+function target(cmd, verb, cwd, ps) {
+  return targets(cmd, verb, cwd, ps).find((t) => t.nr) || null;
 }
 
 function postedText(cmd, ps, cwd) {
@@ -372,15 +382,16 @@ function checkReviewPost(cmd, ps, cwd, getModel) {
   }
   const approves = hits === null ? /\bgh\s+pr\s+review\b[^\n]*\s(?:--approve|-a)\b/.test(cmd)
     : hits.some((w) => w[2] === 'review' && (w.includes('--approve') || w.includes('-a')));
-  if (!approves) return checkReviewComment(cmd, text);
+  if (!approves) return checkReviewComment(cmd, text, cwd, ps);
   const gone = missing(text);
   if (!claimed) gone.push('Model');
   if (gone.length) return block(`an approval needs a content review, not only a function or OS check - missing: ${gone.join(', ')}.\n` +
     `Each a real answer (at least ${MIN_ANSWER} characters):\n${QUESTIONS}\n` +
     'Why: operator order 2026-11-10 - review how a change is built and how it fits the whole, in small portions on ' +
     'every side, so the coherence scan and the full audit do not have to find it later.');
-  const t = target(cmd, 'review');
+  const t = target(cmd, 'review', cwd, ps);
   let pr = null;
+  // CHECK-OK: an unreadable PR is said on stderr; a review or comment is no merge - checkMergeOne holds the merge
   if (t) { try { pr = readPr(t.repo, t.nr); } catch (e) { /* below */ } }
   if (!pr) { console.error('content-review-gate: PR unreadable, review model not checked against its risk'); return 0; }
   const risk = RISKS[prRisk(pr)];
@@ -396,7 +407,7 @@ function checkReviewPost(cmd, ps, cwd, getModel) {
  * fit, design and cost in one heading line ("fit: yes, design: partly, cost: low"); `missing()` read Fit and Design
  * as absent, and nothing said so until the train merge would block - 30 of 33 PRs of that train had no counted review.
  */
-function checkReviewComment(cmd, text) {
+function checkReviewComment(cmd, text, cwd, ps) {
   // CHECK 3c - a review that counts findings writes each in the form the merge gate reads (Windows review of #591,
   // 2026-11-18: four first-round reviews that day said "One finding, measured" / "One finding, read from the code" and
   // would not have held a merge - none carried `**Finding (builder ...)`).
@@ -412,8 +423,9 @@ function checkReviewComment(cmd, text) {
   const { handReview } = require('./os-review.cjs');
   const reviewer = ['macOS', 'Windows', 'Linux'].map((os) => handReview(text, os)).find(Boolean);
   if (!reviewer) return 0;
-  const t = target(cmd, 'comment') || target(cmd, 'review');
+  const t = target(cmd, 'comment', cwd, ps) || target(cmd, 'review', cwd, ps);
   let pr = null;
+  // CHECK-OK: an unreadable PR is said on stderr; a review or comment is no merge - checkMergeOne holds the merge
   if (t) { try { pr = readPr(t.repo, t.nr); } catch (e) { /* below */ } }
   if (!pr) { console.error('content-review-gate: PR unreadable, review form not checked'); return 0; }
   // A merge train's OS check is the one hand check at its head; the content reviews belong to its members (CHECK 4
@@ -429,13 +441,31 @@ function checkReviewComment(cmd, text) {
     + QUESTIONS + '\nWhy: 2026-11-12 - a review in another form was posted, counted nowhere, and found only at the train merge.');
 }
 
-function checkMerge(cmd, ps) {
+// A merge whose PR cannot be named or read is HELD, never let through as "nothing checked" (weak-checks run 2026-11-29,
+// findings 18 and 20: an unread target or a failing gh call gave rc 0 with a stderr line the harness does not show).
+function checkMerge(cmd, ps, cwd) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
   if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
-  const t = target(cmd, 'merge');
-  if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
+  const all = targets(cmd, 'merge', cwd, ps);
+  const lost = all.find((t) => !t.nr);
+  if (lost || !all.length) {
+    return block(`the merge's PR cannot be named: ${lost ? lost.why : 'no gh pr merge call read'}. A merge whose content review cannot be ` +
+      'read is held. Name the PR as `gh pr merge <number> -R <owner/repo>`, or add `# CONTENT-REVIEW-OK: <why>`.');
+  }
+  for (const t of all) {
+    const rc = checkMergeOne(t);
+    if (rc) return rc;
+  }
+  return 0;
+}
+
+function checkMergeOne(t) {
   let pr;
-  try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }
+  // CHECK-OK: the catch holds (block), it never lets the merge pass
+  try { pr = readPr(t.repo, t.nr); } catch (e) {
+    return block(`${t.repo}#${t.nr} could not be read (gh: ${String((e && e.message) || e).split('\n')[0].slice(0, 120)}), so its content ` +
+      'review was not checked - the merge is held. Retry once gh answers, or add `# CONTENT-REVIEW-OK: <why>`.');
+  }
   const train = /^\s*##\s*Merge train\b/.test(String(pr.body || ''));
   // members are manifest lines (`- #N <branch> <sha>`), never a note line "- #N: …" or a left-out "- #N (conflicts …)" (merge
   // train 2.1.6: release-preflight read train #510's notes as members; this reader had the same loose form)
@@ -466,12 +496,12 @@ function checkMerge(cmd, ps) {
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
+  if (escaped(cmd, input.tool_name === 'PowerShell') || !/\b(?:gh|git)\b/.test(cmd)) return 0;
   const ps = input.tool_name === 'PowerShell';
   const cwd = input.cwd || process.cwd();
   const model = lazyModel(input);
   return checkCommit(cmd, ps, cwd, model) || checkCreate(cmd, ps, cwd, model)
-    || checkReviewPost(cmd, ps, cwd, model) || checkMerge(cmd, ps);
+    || checkReviewPost(cmd, ps, cwd, model) || checkMerge(cmd, ps, cwd);
 }
 
 if (require.main === module) {

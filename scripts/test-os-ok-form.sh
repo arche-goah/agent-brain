@@ -93,5 +93,26 @@ SHARED_MEMORY_SELF=mac POST_OS_OK_HEAD=7b760f1 POST_OS_OK_LIVE_HEAD=421aef9bbeb4
 [ "$rc" -eq 2 ] && [ ! -e "$T/details.os-ok.md" ] && ok "poster: a head that is not the PR's is refused" || bad "poster: wrong head rc=$rc"
 grep -anE '^[^#]*\bgh\s+pr\s+comment\b' "$ROOT/scripts/post-os-ok.sh" | grep -av printf >/dev/null \
   && bad "poster: the script itself still posts" || ok "poster: the script never posts (no gh pr comment call)"
+# Prose verdicts read from their form (weak-checks run 2026-11-29, from the instance's pin-review-report fix): both
+# texts below were a Windows hand review.
+review "a NOT OK after a version and 'hand run' is no OK" "$MARK
+Windows 11 hand run: NOT OK, the hook crashes. abc1234" Windows abc1234 1
+review "a CI note on the line below the key marker is no hand review" "$MARK
+Windows job green from CI at abc1234" Windows abc1234 1
+review "a nested comment line before the CI note does not hide it (CodeQL on #721)" "$MARK
+<!-- <!-- x --> -->
+Windows job green from CI at abc1234" Windows abc1234 1
+review "an unclosed comment before the CI note does not hide it" "$MARK
+<!-- note
+Windows job green from CI at abc1234" Windows abc1234 1
+review "control: a hand OK after a nested comment line stays an OK" "$MARK
+<!-- <!-- x --> -->
+Windows OK at head abc1234, by hand" Windows abc1234 0
+review "control: a version and 'hand run' with an OK stays an OK" "$MARK
+Windows 11 hand run: OK at abc1234" Windows abc1234 0
+review "control: a hand OK below the key marker stays an OK" "$MARK
+Windows OK at head abc1234, by hand" Windows abc1234 0
+review "control: 'not' in another system's clause does not cancel this OK" "$MARK
+Windows OK at abc1234; macOS not checked" Windows abc1234 0
 [ $fail -eq 0 ] && echo "os-ok-form: all passed" || echo "os-ok-form: FAILED"
 exit $fail
