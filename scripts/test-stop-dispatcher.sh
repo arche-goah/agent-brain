@@ -278,6 +278,37 @@ grep -q '"would_block":true' "$CFG3/.claude-state/blk-probe.jsonl" 2>/dev/null \
   && ok "a block in a record slot lands in the log as would_block" \
   || bad "a block in a record slot was dropped — the recorder records nothing"
 
+# --- a BLOCKING check leaves the same trace (audit of the checks 2026-11-30): before, only record rows wrote a
+# log, and for a blocking check the transcript was the one proof that it ran or held a turn ---
+BLOG="$CFG3/.claude-state/blk-live.jsonl"
+blockcfg() { printf '{"checks":[{"label":"LIVE","marker":"%s","cmd":"%s"}]}' "$1" "$(inprobe "$CFG3" "$BLK")" > "$CFG3/.claude/rules/stop-checks.json"; }
+blockrun() { printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$(native "$CFG3")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG3")" node "$D" 2>/dev/null; }
+blockcfg BLK-LIVE; rm -f "$BLOG"
+BOUT="$(blockrun)"
+case "$BOUT" in *'"decision":"block"'*'probe premise'*) ok "control: a blocking check still blocks";; *) bad "the blocking check did not block: '$BOUT'";; esac
+if grep -q '"blocked":true' "$BLOG" 2>/dev/null && grep -q '"reason":"probe premise"' "$BLOG" && grep -q '"check":"BLK-LIVE"' "$BLOG"; then
+  ok "a block of a blocking check lands in its log as blocked, with the reason"
+else bad "a blocking check blocked and wrote no log row: $(cat "$BLOG" 2>&1)"; fi
+grep -q '"would_block"' "$BLOG" 2>/dev/null && bad "a real block was logged as would_block" || ok "a real block is not logged as would_block"
+printf '%s\n' "console.log(JSON.stringify({}))" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+rm -f "$BLOG"; BOUT="$(blockrun)"
+if [ -z "$BOUT" ] && [ -f "$BLOG" ] && [ ! -s "$BLOG" ]; then ok "a blocking check that ran clean leaves an empty file (it ran)"
+else bad "a clean blocking run left no trace, or blocked: '$BOUT'"; fi
+printf '%s\n' "console.log('not json at all')" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+rm -f "$BLOG"; blockrun >/dev/null
+[ ! -f "$BLOG" ] && ok "a blocking check with unparseable output leaves no clean-run trace" || bad "unparseable output of a blocking check left the clean-run file"
+printf '%s\n' "process.exit(3)" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+rm -f "$BLOG"; blockrun >/dev/null
+[ ! -f "$BLOG" ] && ok "a blocking check that crashed leaves no clean-run trace" || bad "a crashed blocking check left the clean-run file"
+printf '%s\n' "console.log(JSON.stringify({decision:'block',reason:'probe premise'}))" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+blockcfg "../../escaped"
+BOUT="$(blockrun)"
+case "$BOUT" in *'"decision":"block"'*'probe premise'*) ok "a blocking check whose marker is no file name still blocks (the log is the lesser thing)";;
+  *) bad "a marker that is no file name stopped a blocking check: '$BOUT'";; esac
+[ -z "$(find "$CFG3" "$(dirname "$CFG3")" -maxdepth 2 -name 'escaped.jsonl' 2>/dev/null)" ] \
+  && ok "... and writes no log outside .claude-state" || { bad "a blocking check's marker wrote outside .claude-state"; rm -f "$(dirname "$CFG3")/escaped.jsonl"; }
+
 # --- re-issue pass: only a check that opts in runs (onReissue), a loud let-through is forwarded ---
 # stoppen-gate since 2026-10-15: an operator decision re-issued as closing prose instead of
 # through the question tool must not pass by repetition — so the re-issue has to reach it.

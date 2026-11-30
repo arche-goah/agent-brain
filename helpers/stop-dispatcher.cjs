@@ -379,9 +379,14 @@ function run(check, base) {
         }
         const message = typeof parsed.systemMessage === 'string' && parsed.systemMessage.trim()
           ? parsed.systemMessage.trim() : null;
+        // A blocking check leaves the same trace as a recorder (audit of the checks 2026-11-30): its block as a
+        // row `blocked: true`, a clean run as the file's mtime. Before, only `record` rows wrote anything, and for
+        // every blocking check the session transcript was the one proof that it ever ran or held a turn.
         if (parsed.decision === 'block' && parsed.reason) {
+          record(check, [{ blocked: true, reason: short(parsed.reason, 300) }], payload);
           return resolve({ check, reason: parsed.reason, message, byLabel: parsed.echo === 'label' });
         }
+        if (!err && readable && parsed.decision !== 'block') ranEmpty(check); // cleanRun: see ranEmpty()
         resolve(message ? { check, message } : null);
       });
     child.stdin.end(payload);
