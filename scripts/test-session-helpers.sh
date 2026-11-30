@@ -36,7 +36,7 @@ echo "session helpers:"
 mkdir -p "$T/w"
 touch "$T/w/.DS_Store" "$T/w/real.py"
 printf '{"tool_name":"Write","tool_input":{"file_path":"%s/w/real.py"},"cwd":"%s"}' "$T" "$ROOT" \
-  | CLAUDE_PROJECT_DIR="$T" node "$(resolve helpers/junk-cleaner.cjs)" >/dev/null 2>&1
+  | CLAUDE_PROJECT_DIR="$T" node "$(resolve helpers/junk-cleaner.cjs)" >/dev/null 2>&1; jrc1=$?
 [ -f "$T/w/real.py" ] && ok "junk-cleaner keeps real files" || bad "junk-cleaner deleted real work"
 # The contract this PR establishes: BOTH junk classes are removed from the project
 # root — code-fragment filenames (size-capped) and OS/toolchain debris by exact name,
@@ -45,7 +45,10 @@ printf '{"tool_name":"Write","tool_input":{"file_path":"%s/w/real.py"},"cwd":"%s
 touch "$T/flex" "$T/.DS_Store" "$T/.env"
 mkdir -p "$T/__pycache__" && touch "$T/__pycache__/x.pyc"
 printf '{"tool_name":"Write","tool_input":{"file_path":"%s/w/real.py"},"cwd":"%s"}' "$T" "$T" \
-  | CLAUDE_PROJECT_DIR="$T" node "$(resolve helpers/junk-cleaner.cjs)" >/dev/null 2>&1
+  | CLAUDE_PROJECT_DIR="$T" node "$(resolve helpers/junk-cleaner.cjs)" >/dev/null 2>&1; jrc2=$?
+# a hook that cleans up never fails the tool call (mutation probe 2026-12-01: with the exit inverted the suite
+# stayed green - it read the files and never what the hook returned)
+[ "$jrc1:$jrc2" = "0:0" ] && ok "junk-cleaner exits 0 on both runs" || bad "junk-cleaner exited $jrc1 / $jrc2"
 [ -f "$T/flex" ] && bad "junk-cleaner left a code-fragment file" \
   || ok "junk-cleaner removes code-fragment names"
 [ -f "$T/.DS_Store" ] && bad "junk-cleaner left .DS_Store — the rule promises otherwise" \
@@ -63,6 +66,12 @@ out=$(printf '{"hook_event_name":"Notification","message":"fixture","cwd":"%s"}'
 rc=$?
 [ "$rc" -eq 0 ] && ok "notify exits clean" || bad "notify exited $rc"
 [ -z "$out" ] && ok "notify keeps stdout free" || bad "notify wrote to stdout: $out"
+# ... and it does something: an empty stub is also clean and silent (mutation probe 2026-11-29, the declared
+# survivor). NOTIFY_WIN_CMD is the helper's fixture seam - a command run in place of the sound.
+printf '{"hook_event_name":"Notification","message":"fixture","cwd":"%s"}' "$ROOT" \
+  | NOTIFY_PROOF="$T/notify.proof" NOTIFY_WIN_CMD="require('fs').writeFileSync(process.env.NOTIFY_PROOF, 'ran')" \
+    CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/notify.cjs)" >/dev/null 2>&1
+[ "$(cat "$T/notify.proof" 2>/dev/null)" = "ran" ] && ok "notify runs its notifier to the end" || bad "notify ran nothing"
 
 # --- statusline: prints one line, and it is not empty ------------------------
 out=$(printf '{"session_id":"fix","cwd":"%s","model":{"display_name":"test"}}' "$ROOT" \

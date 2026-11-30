@@ -2,11 +2,19 @@
 """mutation-probe.py - does each fixture suite notice when the check it covers is broken?
 
 For every subject a suite covers (its `# covers:` / `// covers:` header, else the suite's own name: test-<x>.sh,
-<x>-test.py, ...), the probe makes two mutants in a private copy of the repo and runs the covering suite against each:
+<x>-test.py, ...), the probe makes three mutants in a private copy of the repo and runs the covering suite against
+each:
 
-  stub    the subject replaced by a stub that exits 0 and prints nothing - "always allow" for a hook, "all green" for a
-          check script; language-aware by extension (.cjs/.js node, .py python, .sh bash)
+  stub    the subject replaced by an always-allow stub, language-aware by extension: run as a process it exits 0
+          and prints nothing ("always allow" for a hook, "all green" for a check script); loaded in-process
+          (require / exec_module) it loads and every export is a function that returns nothing - so a suite that
+          loads its subject is measured on what its cases read, not on whether it has a closing line
   delete  the subject removed
+  invert  the subject's decision inverted at its output: the original runs behind a wrapper, a block (non-zero
+          exit, "decision":"block", "permissionDecision":"deny"|"ask") comes out as silence with exit 0, an allow
+          comes out as a block with exit 1. A suite green here does not read the decision. Only for suites that
+          run the subject as a process: one that loads it in-process is listed as "invert n/a" (the wrapper
+          cannot invert a function call), never counted as killed.
 
 A suite that stays GREEN under a mutant does not test its subject: that is a finding with a ready pass-through example.
 Before the mutants, each suite runs once unmutated; a suite that is red there cannot measure anything and is reported
@@ -17,19 +25,27 @@ independent of topic, area, kind of check"): 204 mutants by hand, 35 stayed gree
 deleted, seven with the gate's decision removed. The probe measures that for every check, without knowing its topic.
 
 Usage:
-  mutation-probe.py [--root DIR] [--gate NAME | --suite FILE | --changed REF] [--jobs N] [--timeout S] [--json OUT]
-                    [--list]
+  mutation-probe.py [--root DIR] [--dirs D1,D2] [--gate NAME | --suite FILE | --changed REF] [--main-ref REF]
+                    [--jobs N] [--timeout S] [--json OUT] [--list]
+    --dirs LIST   the folders (relative to the root, comma-separated) searched for subjects AND suites; default
+                  helpers,scripts. An instance adds its own, e.g. --dirs helpers,scripts,scripts/hooks
     --gate NAME   fast mode: only the subjects named NAME (basename without extension) and their suites
     --suite FILE  only the pairs of this suite (path relative to the root, or its basename)
     --changed REF only the pairs whose subject or suite changed since REF (`git diff REF...HEAD`) - the PR mode
+    --main-ref REF  the declared survivors may only shrink against REF's scripts/mutation-probe.json: an entry
+                  REF does not carry is red. While REF has no such file the tree's own list counts and the run
+                  says so (first arrival).
     --list        print the pairs and exit
-Exit 0 = every mutant was killed (or its survival is declared with a reason in scripts/mutation-probe.json),
-1 = a mutant survived or a suite could not be measured, 2 = usage error / nothing to probe.
-Declared survivors: scripts/mutation-probe.json {"accepted": [{"subject", "suite", "mutant", "reason"}]} - a reason
-is required, an entry without one counts as not declared. Runs on Linux and macOS (bash from Python on Windows is
-WSL's, docs/os-traps.md OS-14).
+Exit 0 = every mutant was killed (or its survival is declared in scripts/mutation-probe.json),
+1 = a mutant survived, a suite could not be measured, or a declaration is new against --main-ref,
+2 = usage error / nothing to probe.
+Declared survivors: scripts/mutation-probe.json {"accepted": [{"subject", "suite", "mutant", "reason", "until",
+"ref"}]} - `reason` says why, `until` (YYYY-MM-DD) is the day the debt is due, `ref` names where the debt is
+tracked (an issue, a PR, a ledger id). An entry missing one of the three, or past its `until`, declares nothing.
+Runs on Linux and macOS (bash from Python on Windows is WSL's, docs/os-traps.md OS-14).
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -37,43 +53,112 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 SUITE_GLOBS = (r"test-.*\.sh", r".*-test\.sh", r".*-test\.py", r"test-.*\.py", r"test-.*\.cjs", r".*-test\.cjs")
-SUBJECT_DIRS = ("helpers", "scripts")
+DEFAULT_DIRS = "helpers,scripts"
 SUBJECT_EXT = (".cjs", ".js", ".py", ".sh")
+MUTANTS = ("stub", "delete", "invert")
+ACCEPTED = "scripts/mutation-probe.json"
+ORIG_TAG = ".mutant-orig"
+# always-allow stubs: a process run exits 0 silently, an in-process load gets exports that do nothing
+_JS_STUB = ("#!/usr/bin/env node\n"
+            "if (require.main === module) process.exit(0);\n"
+            "const f = function () {};\n"
+            "module.exports = new Proxy(f, { get: (t, k) => (k === 'then' || typeof k === 'symbol' ? undefined : f) });\n")
 STUBS = {
-    ".cjs": "#!/usr/bin/env node\nprocess.exit(0);\n",
-    ".js": "#!/usr/bin/env node\nprocess.exit(0);\n",
-    ".py": "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
+    ".cjs": _JS_STUB,
+    ".js": _JS_STUB,
+    ".py": ("#!/usr/bin/env python3\nimport sys\n"
+            "if __name__ == \"__main__\":\n    sys.exit(0)\n\n\n"
+            "def __getattr__(name):\n"
+            "    if name.startswith(\"__\"):\n        raise AttributeError(name)\n"
+            "    return lambda *a, **k: None\n"),
     ".sh": "#!/usr/bin/env bash\nexit 0\n",
+}
+_BLOCK = ('{"decision":"block","reason":"MUTANT-INVERTED","hookSpecificOutput":{"hookEventName":"PreToolUse",'
+          '"permissionDecision":"deny","permissionDecisionReason":"MUTANT-INVERTED"}}')
+_BLOCK_RX = r'"decision"\s*:\s*"block"|"permissionDecision"\s*:\s*"(?:deny|ask)"'
+_JS_INVERT = ("#!/usr/bin/env node\n"
+              "const { spawnSync } = require('child_process');\n"
+              "let input = '';\n"
+              "try { input = require('fs').readFileSync(0); } catch (e) { input = ''; }  // CHECK-OK: no stdin is an empty stdin\n"
+              "const r = spawnSync(process.execPath, [require('path').join(__dirname, %(orig)s), ...process.argv.slice(2)], { input });\n"
+              "const out = String(r.stdout || '') + String(r.stderr || '');\n"
+              "if (r.status !== 0 || /%(rx)s/.test(out)) process.exit(0);\n"
+              "console.log(%(block)s);\nprocess.exit(1);\n")
+INVERTS = {
+    ".cjs": _JS_INVERT,
+    ".js": _JS_INVERT,
+    ".py": ("#!/usr/bin/env python3\nimport os, re, subprocess, sys\n"
+            "r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), %(orig)s)]"
+            " + sys.argv[1:], stdin=sys.stdin, capture_output=True)\n"
+            "out = (r.stdout + r.stderr).decode('utf-8', 'replace')\n"
+            "if r.returncode != 0 or re.search(%(rxpy)s, out):\n    sys.exit(0)\n"
+            "print(%(block)s)\nsys.exit(1)\n"),
+    ".sh": ("#!/usr/bin/env bash\n"
+            "out=$(bash \"$(dirname \"$0\")\"/%(origsh)s \"$@\" 2>&1); rc=$?\n"
+            "if [ \"$rc\" != 0 ] || printf '%%s' \"$out\" | grep -Eq %(rxsh)s; then exit 0; fi\n"
+            "printf '%%s\\n' %(blocksh)s\nexit 1\n"),
 }
 RESULT_RX = re.compile(r"^RESULT (\d+)/(\d+)", re.M)
 COVERS_RX = re.compile(r"^(?:#|//) covers:(.*)$", re.M)
+DATE_RX = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def is_suite(name):
     return any(re.fullmatch(g, name) for g in SUITE_GLOBS)
 
 
-def discover(root):
+def _shq(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def invert_source(subj):
+    """(wrapper text, name of the file the original moves to) for the invert mutant of `subj`."""
+    stem, ext = os.path.splitext(os.path.basename(subj))
+    orig = stem + ORIG_TAG + ext
+    return INVERTS[ext] % {"orig": json.dumps(orig), "origsh": _shq(orig), "rx": _BLOCK_RX,
+                           "rxpy": repr(_BLOCK_RX),
+                           "rxsh": _shq(_BLOCK_RX.replace(r"\s", "[[:space:]]").replace("(?:", "(")),
+                           "block": json.dumps(_BLOCK), "blocksh": _shq(_BLOCK)}, orig
+
+
+def in_process(suite_text, subj):
+    """True when the suite loads the subject into its own process (require / import / exec_module / source): the
+    invert wrapper cannot reach a function call there."""
+    base = os.path.basename(subj)
+    stem, ext = os.path.splitext(base)
+    if ext in (".cjs", ".js"):
+        return bool(re.search(r"require\(\s*[^)]*" + re.escape(stem) + r"(?:\.c?js)?['\"`]\s*\)", suite_text))
+    if ext == ".py":
+        mod = re.escape(stem.replace("-", "_"))
+        if re.search(r"^\s*(?:import|from)\s+" + mod + r"\b", suite_text, re.M):
+            return True
+        return bool(re.search(r"spec_from_file_location|exec_module|SourceFileLoader|import_module|runpy\.",
+                              suite_text)) and base in suite_text
+    return bool(re.search(r"^\s*(?:\.|source)\s+[^\n]*" + re.escape(base), suite_text, re.M))
+
+
+def discover(root, dirs):
     """[(subject_rel, suite_rel)] - every pair a suite declares, and the name fallback."""
-    subjects = {}
-    for d in SUBJECT_DIRS:
+    subjects, suites = {}, []
+    for d in dirs:
         p = os.path.join(root, d)
-        if not os.path.isdir(p):
-            continue
-        for f in sorted(os.listdir(p)):
+        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
             stem, ext = os.path.splitext(f)
-            if ext in SUBJECT_EXT and not is_suite(f) and os.path.isfile(os.path.join(p, f)):
+            if ext not in SUBJECT_EXT or not os.path.isfile(os.path.join(p, f)) or ORIG_TAG in f:
+                continue
+            if is_suite(f):
+                suites.append(d + "/" + f)
+            else:
                 subjects.setdefault(stem, []).append(d + "/" + f)
     pairs = []
-    sdir = os.path.join(root, "scripts")
-    for f in sorted(os.listdir(sdir)) if os.path.isdir(sdir) else []:
-        if not is_suite(f):
-            continue
-        with open(os.path.join(sdir, f), encoding="utf-8", errors="replace") as fh:
+    for rel in suites:
+        f = os.path.basename(rel)
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
             head = fh.read(4000)
         m = COVERS_RX.search(head)
         names = [os.path.splitext(n)[0] for n in re.split(r"[\s,]+", m.group(1).strip())] if m else []
@@ -82,8 +167,7 @@ def discover(root):
             names = [re.sub(r"^test-|-test$", "", os.path.splitext(f)[0])]
         for n in names:
             for subj in subjects.get(n, []):
-                if subj != "scripts/" + f:
-                    pairs.append((subj, "scripts/" + f))
+                pairs.append((subj, rel))
     return sorted(set(pairs))
 
 
@@ -109,36 +193,82 @@ def run_suite(cwd, suite, timeout):
     return rc, out, (res[-1] if res else None), round(time.time() - t0, 1)
 
 
-def load_accepted(root):
-    p = os.path.join(root, "scripts", "mutation-probe.json")
+def entry_key(e):
+    return (e.get("subject"), e.get("suite"), e.get("mutant"))
+
+
+def read_entries(root):
+    p = os.path.join(root, ACCEPTED)
     if not os.path.isfile(p):
-        return {}
+        return []
     with open(p, encoding="utf-8-sig") as src:
-        data = json.load(src)
-    acc = {}
-    for e in data.get("accepted", []):
-        if str(e.get("reason", "")).strip():
-            acc[(e.get("subject"), e.get("suite"), e.get("mutant"))] = e["reason"].strip()
-    return acc
+        return [e for e in json.load(src).get("accepted", []) if isinstance(e, dict)]
+
+
+def parse_accepted(entries, today):
+    """({key: text} for the entries that declare, [text] for the ones that do not and why)."""
+    acc, void = {}, []
+    for e in entries:
+        key = entry_key(e)
+        name = f"{key[2]} {key[0]} <- {key[1]}"
+        until = str(e.get("until", "")).strip()
+        if not str(e.get("reason", "")).strip():
+            void.append(f"{name}: no reason")
+        elif not DATE_RX.fullmatch(until):
+            void.append(f"{name}: no `until` date (YYYY-MM-DD) - a debt without the day it is due stays")
+        elif not str(e.get("ref", "")).strip():
+            void.append(f"{name}: no `ref` - where is the debt tracked (issue, PR, ledger id)?")
+        elif until < today:
+            void.append(f"{name}: past its `until` {until} - fix the suite, or move the date and say why in the ref")
+        else:
+            acc[key] = f"{e['reason'].strip()} (until {until}, {str(e['ref']).strip()})"
+    return acc, void
+
+
+def new_against(root, ref, keys):
+    """(keys the tree lists and `ref` does not, note) - no keys and a note while `ref` carries no list yet."""
+    r = subprocess.run(["git", "-C", root, "show", f"{ref}:{ACCEPTED}"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        v = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                           capture_output=True)
+        if v.returncode != 0:   # a ref that cannot be read is never "main has no list"
+            return sorted(keys, key=str), f"--main-ref {ref} is no commit here - every declaration counts as new"
+        return [], (f"FIRST ARRIVAL: {ref} carries no {ACCEPTED} - the tree's own list of declared survivors "
+                    f"counts, unchecked against {ref}; closed by the merge that brings the file there")
+    try:
+        main_keys = {entry_key(e) for e in json.loads(r.stdout.lstrip(chr(0xFEFF))).get("accepted", [])}
+    except (ValueError, AttributeError):
+        return sorted(keys, key=str), f"{ref}:{ACCEPTED} is not readable JSON - every declaration counts as new"
+    return sorted((k for k in keys if k not in main_keys), key=str), None
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--dirs", default=DEFAULT_DIRS)
     ap.add_argument("--gate")
     ap.add_argument("--suite")
     ap.add_argument("--changed")
+    ap.add_argument("--main-ref")
     ap.add_argument("--jobs", type=int, default=max(1, min(4, (os.cpu_count() or 2))))
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--json")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--today", help=argparse.SUPPRESS)   # fixtures pin the day an `until` is judged against
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
     if os.name == "nt":
         print("mutation-probe: not on Windows - bash started from Python there is WSL's (docs/os-traps.md OS-14); "
               "the CI job runs on Linux", file=sys.stderr)
         return 2
-    pairs = discover(root)
+    dirs = [d.strip().strip("/") for d in a.dirs.split(",") if d.strip()]
+    missing = [d for d in dirs if not os.path.isdir(os.path.join(root, d))]
+    if a.dirs != DEFAULT_DIRS and (missing or not dirs):
+        print(f"mutation-probe: --dirs: no such folder under the root: {', '.join(missing) or '(empty list)'}",
+              file=sys.stderr)
+        return 2
+    pairs = discover(root, dirs)
     if a.gate:
         pairs = [p for p in pairs if os.path.splitext(os.path.basename(p[0]))[0] == a.gate]
     if a.suite:
@@ -151,9 +281,24 @@ def main(argv=None):
             return 2
         changed = set(r.stdout.split())
         pairs = [p for p in pairs if p[0] in changed or p[1] in changed]
-        if not pairs:
-            print(f"mutation-probe: no covered subject or suite changed since {a.changed} - nothing to probe")
-            return 0
+    entries = read_entries(root)
+    accepted, void = parse_accepted(entries, a.today or datetime.date.today().isoformat())
+    # against main every entry of the file counts, a void one too: the list itself only shrinks
+    new_decl, note = new_against(root, a.main_ref, {entry_key(e) for e in entries}) if a.main_ref else ([], None)
+
+    def print_declarations():
+        for v in void:
+            print(f"  VOID DECLARATION  {v}")
+        for k in new_decl:
+            print(f"  NEW DECLARATION  {k[2]} {k[0]} <- {k[1]}: {a.main_ref} does not carry it - the list only shrinks")
+        if note:
+            print(f"  --  {note}")
+
+    if a.changed and not pairs:
+        print_declarations()
+        print(f"mutation-probe: no covered subject or suite changed since {a.changed} - nothing to probe, "
+              f"{len(new_decl)} new declaration(s)")
+        return 1 if new_decl else 0
     if not pairs:
         print("mutation-probe: nothing to probe (no suite covers that subject)" if (a.gate or a.suite)
               else "mutation-probe: no pair discovered - the discovery is broken", file=sys.stderr)
@@ -163,10 +308,15 @@ def main(argv=None):
             print(f"{s} <- {t}")
         print(f"{len(pairs)} pair(s)")
         return 0
-    accepted = load_accepted(root)
     t_start = time.time()
     suites = sorted({t for _, t in pairs})
-    jobs = [("base", None, t) for t in suites] + [(m, s, t) for s, t in pairs for m in ("stub", "delete")]
+    texts = {}
+    for t in suites:
+        with open(os.path.join(root, t), encoding="utf-8", errors="replace") as fh:
+            texts[t] = fh.read()
+    inproc = {(s, t) for s, t in pairs if in_process(texts[t], s)}
+    jobs = [("base", None, t) for t in suites] + [(m, s, t) for s, t in pairs for m in MUTANTS
+                                                   if not (m == "invert" and (s, t) in inproc)]
     work = tempfile.mkdtemp(prefix="mutation-probe-")
     copies = []
     try:
@@ -176,7 +326,6 @@ def main(argv=None):
             shutil.copytree(root, c, symlinks=True, ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
             copies.append(c)
         free = list(copies)
-        import threading
         lock = threading.Lock()
 
         def take():
@@ -191,7 +340,7 @@ def main(argv=None):
             mutant, subj, suite = job
             c = take()
             try:
-                saved = None
+                saved, moved = None, None
                 if subj:
                     p = os.path.join(c, subj)
                     with open(p, "rb") as fh:
@@ -200,8 +349,13 @@ def main(argv=None):
                     if mutant == "delete":
                         os.remove(p)
                     else:
+                        text = STUBS[os.path.splitext(subj)[1]]
+                        if mutant == "invert":
+                            text, orig = invert_source(subj)
+                            moved = os.path.join(os.path.dirname(p), orig)
+                            shutil.copy2(p, moved)
                         with open(p, "w", encoding="utf-8", newline="\n") as fh:
-                            fh.write(STUBS[os.path.splitext(subj)[1]])
+                            fh.write(text)
                 try:
                     rc, out, res, secs = run_suite(c, suite, a.timeout)
                 finally:
@@ -209,6 +363,8 @@ def main(argv=None):
                         with open(p, "wb") as fh:
                             fh.write(saved)
                         os.chmod(p, mode)
+                        if moved and os.path.exists(moved):
+                            os.remove(moved)
                 return {"mutant": mutant, "subject": subj, "suite": suite, "rc": rc, "result": res, "secs": secs,
                         "tail": out.strip().splitlines()[-3:] if out.strip() else []}
             finally:
@@ -237,13 +393,20 @@ def main(argv=None):
         print(f"  SURVIVED  {r['mutant']:6} {r['subject']} <- {r['suite']} (rc=0{res})")
     for r in declared:
         print(f"  declared  {r['mutant']:6} {r['subject']} <- {r['suite']}: {accepted[(r['subject'], r['suite'], r['mutant'])]}")
+    print_declarations()
+    na = sorted((s, t) for s, t in inproc if t not in base_red)
+    for s, t in na:
+        print(f"  invert n/a  {s} <- {t}: the suite loads the subject in-process")
     secs = round(time.time() - t_start, 1)
     print(f"mutation-probe: {len(pairs)} pair(s), {len(rows)} mutant(s): {killed} killed, {len(survivors)} survived, "
-          f"{len(declared)} declared, {len(base_red)} suite(s) not measured; {secs} s with {n} job(s)")
+          f"{len(declared)} declared, {len(base_red)} suite(s) not measured, {len(na)} invert n/a, "
+          f"{len(new_decl)} new declaration(s); {secs} s with {n} job(s)")
     if a.json:
         with open(a.json, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"pairs": len(pairs), "seconds": secs, "jobs": n, "base": base, "rows": rows}, fh, indent=1)
-    return 1 if survivors or base_red else 0
+            json.dump({"pairs": len(pairs), "seconds": secs, "jobs": n, "base": base, "rows": rows,
+                       "invert_na": [list(x) for x in na], "void": void,
+                       "new_declarations": [list(k) for k in new_decl]}, fh, indent=1)
+    return 1 if survivors or base_red or new_decl else 0
 
 
 if __name__ == "__main__":

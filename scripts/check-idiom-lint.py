@@ -10,8 +10,16 @@ forbidden in check code unless the line (or the line right above it) carries `CH
   catch-allows           a catch / except that directly allows, passes or returns empty in a gate or a check -
                          a crash reads as "nothing found"
   or-true                `|| true` on a command in a check script - its failure can no longer reach the verdict
-  block-by-name          a fixture that asserts a block by grepping the gate's NAME (`*PREMISE-GATE*) ok "… blocks"`)
-                         - the name stands in hints and in an `allow` too; scripts/fixture-lib.sh `assert_block`
+  block-by-name          a fixture that asserts a block by grepping the gate's NAME (`*PREMISE-GATE*) ok "… blocks"`,
+                         `grep -q PREMISE-GATE <<<"$out" && ok "… blocks"`) - the name stands in hints and in an
+                         `allow` too; scripts/fixture-lib.sh `assert_block`
+
+Check code is chosen by ROLE, not by name, for catch-allows: the files named like a check (gate, guard, check, lint,
+audit, stop-) are the seed; added are the files a wiring file starts (the hook table, the CI workflows, the local
+lint, the session start, the stop checks) and every file those load into their own process (`require('./x')`,
+`import x`, a loader call naming `x.py`). A judge or a rules reader that a gate imports decides with the gate - found
+2026-11-30: the same `catch (e) { return true; }` was reported in a file named *gate* and passed in the merge gates'
+judge, the one rules reader and the ledger check, whose names match no glob.
 
 The sites that existed when the lint arrived stand in scripts/check-idiom-baseline.json (rule -> file -> count). A
 file with more unmarked sites than main's baseline is red: no NEW site without a marker. The baseline only shrinks;
@@ -36,6 +44,7 @@ import sys
 BASELINE = "scripts/check-idiom-baseline.json"
 SELF = ("scripts/check-idiom-lint.py", "scripts/test-check-idiom-lint.sh")   # they carry the idioms as data
 MARKER = re.compile(r"CHECK-OK:\s*\S.{2,}")
+_NAME = r"[A-Z][A-Z0-9]*-[A-Z0-9-]+"   # a gate's name as it stands in its output: PREMISE-GATE, CLASS-FIRST
 RULES = {
     "missing-subject-exit0": {
         "globs": ["scripts/test-*.sh", "scripts/*.sh", "helpers/*.sh"],
@@ -43,6 +52,7 @@ RULES = {
                          r".*\|\|\s*\{[^}\n]*\bexit 0\b", re.M),
     },
     "catch-allows": {
+        "by_role": True,   # the globs are the seed; role_files() adds what is wired and what those load
         "globs": ["helpers/*gate*.cjs", "helpers/*guard*.cjs", "helpers/*check*.cjs", "helpers/stop-*.cjs",
                   "scripts/*check*.py", "scripts/*lint*.py", "scripts/*gate*.py", "scripts/*audit*.py"],
         "rx": re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:/\*[^*]*\*/\s*|//[^\n]*\n\s*)*"
@@ -56,10 +66,18 @@ RULES = {
     },
     "block-by-name": {
         "globs": ["scripts/test-*.sh"],
-        "rx": re.compile(r"^(?![^\n]*(?:deny|decision))[^\n]*\*[\"']?\[?[A-Z][A-Z0-9]*-[A-Z0-9-]+\]?[\"']?\*\)\s*ok\s+"
-                         r"\"[^\"]*\bblock", re.M),
+        # two spellings of "the name is in the output -> ok ... block": a case arm, and a test in front of `&& ok`
+        "rx": re.compile(r"^(?![^\n]*(?:deny|decision))[^\n]*(?:\*[\"']?\[?" + _NAME + r"\]?[\"']?\*\)\s*"
+                         r"|(?:grep|==|=~)[^\n]*" + _NAME + r"[^\n]*&&\s*)ok\s+\"[^\"]*\bblock", re.M),
     },
 }
+# check code by role (rule catch-allows): the files a wiring file starts, and what check code loads in-process
+WIRING = ("hooks/hooks.json", ".github/workflows/*.yml", "scripts/ci-lint-local.sh", "helpers/session-bootup.sh",
+          "templates/rules-instance/stop-checks.json")
+CODE_DIRS = ("helpers", "scripts")
+CODE_EXT = (".cjs", ".js", ".py")
+JS_REQUIRE = re.compile(r"require\(\s*['\"](\.{1,2}/[^'\"]+)['\"]\s*\)")
+PY_LOADER = re.compile(r"spec_from_file_location|SourceFileLoader|import_module|exec_module")
 
 
 def root_dir():
@@ -77,15 +95,87 @@ def files_for(root, globs):
     return sorted(out)
 
 
+def read(root, rel):
+    with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def code_files(root):
+    out = []
+    for d in CODE_DIRS:
+        p = os.path.join(root, d)
+        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
+            if f.endswith(CODE_EXT) and os.path.isfile(os.path.join(p, f)):
+                out.append(d + "/" + f)
+    return out
+
+
+def imports(rel, text, by_base):
+    """The code files `rel` loads into its own process: require('./x'), import x, a loader call naming x.py."""
+    out = set()
+    d = os.path.dirname(rel)
+    if rel.endswith(".py"):
+        loader = bool(PY_LOADER.search(text))
+        for base, target in by_base.items():
+            if not base.endswith(".py") or target == rel:
+                continue
+            stem = base[:-3]
+            if stem.isidentifier() and re.search(r"^\s*(?:import|from)\s+" + re.escape(stem) + r"\b", text, re.M):
+                out.add(target)
+            elif loader and re.search(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-])", text):
+                out.add(target)
+    else:
+        for m in JS_REQUIRE.finditer(text):
+            want = os.path.normpath(os.path.join(d, m.group(1))).replace(os.sep, "/")
+            for cand in (want, want + ".cjs", want + ".js"):
+                if cand in by_base.values():
+                    out.add(cand)
+    return out
+
+
+def role_files(root, named):
+    """Check code by ROLE: the files named like a check, the ones a wiring file starts (hook table, CI workflow,
+    local lint, session start), and everything those load into their own process - a judge or a reader a gate
+    imports decides with the gate, whatever its name."""
+    files = code_files(root)
+    by_base = {os.path.basename(f): f for f in files}
+    texts = {}
+    wiring = ""
+    for g in WIRING:
+        d, pat = os.path.split(g)
+        p = os.path.join(root, d)
+        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
+            if fnmatch.fnmatch(f, pat) and os.path.isfile(os.path.join(p, f)):
+                wiring += read(root, (d + "/" if d else "") + f) + "\n"
+    role = set(named)
+    for base, f in by_base.items():
+        if re.search(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-])", wiring):
+            role.add(f)
+    todo = sorted(role)
+    while todo:
+        f = todo.pop()
+        if f not in by_base.values():
+            continue
+        if f not in texts:
+            texts[f] = read(root, f)
+        for g in imports(f, texts[f], by_base):
+            if g not in role:
+                role.add(g)
+                todo.append(g)
+    return sorted(f for f in role if f in by_base.values())
+
+
 def scan(root):
     """{rule: {file: [line numbers of unmarked sites]}}"""
     hits = {}
     for rule, spec in RULES.items():
-        for rel in files_for(root, spec["globs"]):
+        rels = files_for(root, spec["globs"])
+        if spec.get("by_role"):
+            rels = role_files(root, rels)
+        for rel in rels:
             if rel in SELF:
                 continue
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
+            text = read(root, rel)
             lines = text.split("\n")
             for m in spec["rx"].finditer(text):
                 ln = text.count("\n", 0, m.start())
@@ -156,13 +246,18 @@ def main(argv=None):
             print(f"check-idiom-lint: {a.main_ref}:{BASELINE} is not JSON", file=sys.stderr)
             return 2
     else:
+        if git(root, "rev-parse", "--verify", "--quiet", a.main_ref + "^{commit}").returncode != 0:
+            print(f"check-idiom-lint: --main-ref {a.main_ref} is no commit here - nothing judged (a ref that cannot "
+                  f"be read is never 'main has no baseline')", file=sys.stderr)
+            return 2
         p = os.path.join(root, BASELINE)
         if not os.path.isfile(p):
             print(f"check-idiom-lint: no baseline ({BASELINE}) on {a.main_ref} or in the tree", file=sys.stderr)
             return 2
         with open(p, encoding="utf-8-sig") as src:
             base = json.load(src).get("baseline", {})
-        print(f"  --  {a.main_ref}:{BASELINE} not readable - compared with the tree's own baseline")
+        print(f"  --  FIRST ARRIVAL: {a.main_ref} carries no {BASELINE} - compared with the tree's own baseline, so "
+              f"the branch under test sets its own counts; closed by the merge that brings the file there")
     bad, shrunk = [], 0
     for rule, fs in sorted(hits.items()):
         for f, lns in sorted(fs.items()):

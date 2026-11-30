@@ -33,10 +33,16 @@ weak. A check ships only together with the case that shows it red.
 ## Three mechanical guarantees (CI)
 
 1. **Mutation probe** (`scripts/mutation-probe.py`, CI job `mutation-probe`): for every subject a fixture covers
-   (`# covers:` header, else the suite's name), the subject is replaced by an always-allow stub and then deleted; the
-   covering suite must go red both times. A survivor is a suite that does not test its subject. Fast mode for one
-   subject: `python3 scripts/mutation-probe.py --gate <name>`. A survivor that is right for a stated reason stands in
-   `scripts/mutation-probe.json` with that reason; one without a reason counts as not declared.
+   (`# covers:` header, else the suite's name), the subject is replaced by an always-allow stub, deleted, and run with
+   its decision inverted at the output (a block comes out as silence, an allow as a block); the covering suite must go
+   red each time. A survivor is a suite that does not test its subject. The stub also loads in-process (every export
+   a function that returns nothing), so a suite that `require`s or imports its subject is measured on what its cases
+   read; the inverted mutant needs the subject run as a process and is listed as "invert n/a" otherwise. Fast mode
+   for one subject: `python3 scripts/mutation-probe.py --gate <name>`; an instance probes its own folders with
+   `--dirs helpers,scripts,<folder>`. A survivor that is accepted for now stands in `scripts/mutation-probe.json`
+   with `reason`, `until` (the day the debt is due) and `ref` (where it is tracked); an entry missing one of the
+   three, or past its day, declares nothing, and CI holds an entry main does not carry (`--main-ref`): the list only
+   shrinks.
 2. **Idiom lint** (`scripts/check-idiom-lint.py`, CI lint job): in check code, four idioms need `CHECK-OK: <reason>` on
    the line or the line above - `exit 0` on a missing subject, a catch/except that allows or returns empty, `|| true`,
    a block asserted by the gate's name. The sites that existed when the lint arrived are its baseline

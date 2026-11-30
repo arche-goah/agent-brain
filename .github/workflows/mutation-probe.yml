@@ -1,6 +1,6 @@
 # Does each fixture suite notice when the check it covers is broken? scripts/mutation-probe.py replaces every covered
-# subject by an always-allow stub and then deletes it; the covering suite must go red both times (docs/check-design.md,
-# weak-checks run 2026-11-29). No secrets, no network beyond checkout.
+# subject by an always-allow stub, deletes it and inverts its decision; the covering suite must go red each time
+# (docs/check-design.md, weak-checks run 2026-11-29). The declared survivors only shrink against the base (--main-ref). No secrets, no network beyond checkout.
 #
 # Two modes, because a full run is too long for every PR (measured 2026-11-29 on the macOS instance under load: 216
 # pairs, 432 mutants, 1134 s with 4 jobs - about 19 minutes):
@@ -38,7 +38,7 @@ jobs:
           FULL: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'train/') }}
         run: |
           if [ "$FULL" = "true" ] || [ -z "$BASE" ]; then
-            python3 scripts/mutation-probe.py --jobs 4 --json "$RUNNER_TEMP/mutation-probe.json"
+            python3 scripts/mutation-probe.py --jobs 4 --main-ref origin/main --json "$RUNNER_TEMP/mutation-probe.json"
           else
-            python3 scripts/mutation-probe.py --jobs 4 --changed "$BASE" --json "$RUNNER_TEMP/mutation-probe.json"
+            python3 scripts/mutation-probe.py --jobs 4 --changed "$BASE" --main-ref "$BASE" --json "$RUNNER_TEMP/mutation-probe.json"
           fi

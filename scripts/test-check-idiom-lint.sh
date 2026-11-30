@@ -29,6 +29,43 @@ one "an empty catch" helpers/x-gate.cjs "try { run(); } catch {}" catch-allows
 one "an except that passes" scripts/x-check.py $'try:\n    run()\nexcept Exception:\n    pass' catch-allows
 one "|| true in a check script" scripts/x-lint.sh 'grep -q x file || true' or-true
 one "a block read from the gate name" scripts/test-x.sh 'case "$out" in *X-GATE*) ok "$1 blocks";; esac' block-by-name
+one "a block read from the gate name by grep && ok" scripts/test-x.sh 'grep -q X-GATE <<<"$out" && ok "x blocks (second spelling)"' block-by-name
+one "a block read from the gate name by [[ == ]] && ok" scripts/test-x.sh '[[ "$out" == *X-GATE* ]] && ok "x blocks"' block-by-name
+
+# check code by ROLE (audit 2026-11-30): the same catch in a file whose name matches no glob is check code when a
+# gate loads it or a wiring file starts it - and only then
+CATCH='function decide(p) { try { return judge(p); } catch (e) { return true; } }'
+printf '%s\n' "$CATCH" > "$R/helpers/x-judge.cjs"
+out=$(lint); rc=$?
+[ "$rc" = 0 ] && ok "control: a file no check loads and nothing wires is not check code" || bad "unloaded judge rc=$rc: $out"
+printf '%s\n' "const j = require('./x-judge.cjs');" 'process.stdout.write(j.decide(1) ? "" : "{}");' > "$R/helpers/y-gate.cjs"
+out=$(lint); rc=$?
+case "$rc:$out" in "1:"*"FAIL catch-allows  helpers/x-judge.cjs"*) ok "a judge a gate requires is check code - its catch that allows is a new site";; *) bad "required judge rc=$rc: $out";; esac
+printf '%s\n' "const j = require('./x-judge');" 'process.stdout.write(j.decide(1) ? "" : "{}");' > "$R/helpers/y-gate.cjs"
+out=$(lint); rc=$?
+case "$rc:$out" in "1:"*"FAIL catch-allows  helpers/x-judge.cjs"*) ok "the same with require('./x-judge') without the extension";; *) bad "required judge, no ext rc=$rc: $out";; esac
+printf '%s\n' "const r = require('./x-reader.cjs');" "$CATCH" > "$R/helpers/x-judge.cjs"
+printf '%s\n' 'exports.read = (p) => { try { return load(p); } catch (e) { return {}; } };' > "$R/helpers/x-reader.cjs"
+printf '%s\n' "$CATCH  // CHECK-OK: fixture, the judge itself is marked" > "$R/helpers/x-judge.cjs.tmp"
+printf '%s\n' "const r = require('./x-reader.cjs');" "$(cat "$R/helpers/x-judge.cjs.tmp")" > "$R/helpers/x-judge.cjs"; rm -f "$R/helpers/x-judge.cjs.tmp"
+out=$(lint); rc=$?
+case "$rc:$out" in "1:"*"FAIL catch-allows  helpers/x-reader.cjs"*) ok "the role is transitive: a reader the judge requires is check code too";; *) bad "transitive reader rc=$rc: $out";; esac
+rm -f "$R/helpers/y-gate.cjs" "$R/helpers/x-judge.cjs"
+mkdir -p "$R/hooks"
+printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node ${CLAUDE_PLUGIN_ROOT}/helpers/x-reader.cjs"}]}]}}' > "$R/hooks/hooks.json"
+out=$(lint); rc=$?
+case "$rc:$out" in "1:"*"FAIL catch-allows  helpers/x-reader.cjs"*) ok "a file the hook table starts is check code, whatever its name";; *) bad "wired file rc=$rc: $out";; esac
+printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node ${CLAUDE_PLUGIN_ROOT}/helpers/my-x-reader.cjs"}]}]}}' > "$R/hooks/hooks.json"
+out=$(lint); rc=$?
+[ "$rc" = 0 ] && ok "control: a longer name that only ends like the file wires nothing" || bad "name tail rc=$rc: $out"
+rm -rf "$R/hooks" "$R/helpers/x-reader.cjs"
+printf '%s\n' 'import json' 'def load(p):' '    try:' '        return json.load(open(p))' '    except Exception:' '        return {}' > "$R/scripts/w-rec.py"
+out=$(lint); rc=$?
+[ "$rc" = 0 ] && ok "control: a python file no check loads is not check code" || bad "unloaded py rc=$rc: $out"
+printf '%s\n' 'import importlib.util, os' 'spec = importlib.util.spec_from_file_location("w", os.path.dirname(__file__) + "/w-rec.py")' > "$R/scripts/q-check.py"
+out=$(lint); rc=$?
+case "$rc:$out" in "1:"*"FAIL catch-allows  scripts/w-rec.py"*) ok "a python file a check loads by path is check code";; *) bad "loaded py rc=$rc: $out";; esac
+rm -f "$R/scripts/w-rec.py" "$R/scripts/q-check.py"
 
 printf '%s\n' 'grep -q x file || true  # CHECK-OK: the count below reads the file again' > "$R/scripts/x-lint.sh"
 out=$(lint); rc=$?
@@ -80,5 +117,16 @@ out=$(lint2 --changed main); rc=$?
 case "$rc:$out" in "1:"*"FAIL or-true  scripts/new-lint.sh"*) ok "--changed: an untracked new file counts as changed";; *) bad "--changed untracked rc=$rc: $out";; esac
 out=$(lint2 --changed no-such-ref); rc=$?
 [ "$rc" = 2 ] && ok "--changed with an unreadable ref is a usage error, never a pass" || bad "--changed bad ref rc=$rc: $out"
+
+# the baseline's source is said: a main without the file is a named first arrival, a ref that cannot be read is no
+# "main has no baseline" (the tree would set its own counts unnoticed)
+out=$("$PY" "$CL" --root "$(nat "$R2")" --main-ref no-such-ref 2>&1); rc=$?
+case "$rc:$out" in "2:"*"is no commit here"*) ok "an unreadable --main-ref is a usage error, never the tree's own baseline";; *) bad "bad main-ref rc=$rc: $out";; esac
+R4="$T/repo4"; mkdir -p "$R4/scripts"
+printf '%s\n' 'grep -q x file' > "$R4/scripts/a-lint.sh"
+git -C "$R4" init -q && git -C "$R4" add -A && git -C "$R4" commit -q -m main && git -C "$R4" branch -q -f main HEAD
+printf '%s\n' '{"baseline":{}}' > "$R4/scripts/check-idiom-baseline.json"
+out=$("$PY" "$CL" --root "$(nat "$R4")" --main-ref main 2>&1); rc=$?
+case "$rc:$out" in "0:"*"FIRST ARRIVAL: main carries no scripts/check-idiom-baseline.json"*"sets its own counts"*) ok "a main without the baseline is named as first arrival";; *) bad "first arrival rc=$rc: $out";; esac
 
 fixture_end
