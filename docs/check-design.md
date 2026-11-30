@@ -17,6 +17,8 @@ weak. A check ships only together with the case that shows it red.
 
 ## Design rules (W1-W10)
 
+The same ten classes as questions to an EXISTING check, and the form a finding takes: `docs/check-weakness-classes.md`.
+
 | Rule | Build it so | Not so |
 |---|---|---|
 | W1 content, not existence | the check reads what the file, field or marker SAYS and compares it with what must be true | `test -f`, `grep -q <word>` as the verdict |
