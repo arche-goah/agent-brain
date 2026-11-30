@@ -48,28 +48,49 @@ def is_json(call, name):
     return isinstance(f, ast.Attribute) and f.attr == name and isinstance(f.value, ast.Name) and f.value.id == "json"
 
 
+def writes(call):
+    """True for an open call whose mode writes (w, a, x or +): no reader, whatever its encoding."""
+    mode = next((k.value for k in call.keywords if k.arg == "mode"), None)
+    if mode is None and isinstance(call.func, ast.Name) and call.func.id == "open" and len(call.args) >= 2:
+        mode = call.args[1]
+    return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax+")
+
+
 def sites(src, name="<src>"):
-    """Line numbers of every own JSON reader in `src`."""
-    tree = ast.parse(src, name)
-    handles = set()  # names bound by `with open(..., encoding="utf-8") as <name>`
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.With, ast.AsyncWith)):
-            for it in n.items:
-                if plain_utf8(it.context_expr) and isinstance(it.optional_vars, ast.Name):
-                    handles.add(it.optional_vars.id)
+    """Line numbers of every own JSON reader in `src`.
+
+    A handle is bound by ITS `with` block: `json.load(fh)` counts when the innermost `with ... as fh` around the call
+    opens plain utf-8 for reading. Found 2026-11-30 on the train head: a utf-8 WRITE handle named `fh` in its
+    own `with` block anywhere in a file turned a later `json.load(fh)` of a utf-8-sig handle of the same
+    name into a finding - the names were collected per file."""
     out = []
-    for n in ast.walk(tree):
-        if not (isinstance(n, ast.Call) and n.args):
-            continue
-        a = n.args[0]
-        if is_json(n, "load") and (plain_utf8(a) or (isinstance(a, ast.Name) and a.id in handles)):
-            out.append(n.lineno)
-        elif is_json(n, "loads"):
-            if plain_utf8(a):
-                out.append(n.lineno)
-            elif (isinstance(a, ast.Call) and isinstance(a.func, ast.Attribute) and a.func.attr == "read"
-                  and plain_utf8(a.func.value)):
-                out.append(n.lineno)
+
+    def walk(node, bound):
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            inner = dict(bound)
+            for it in node.items:
+                walk(it.context_expr, bound)
+                if isinstance(it.optional_vars, ast.Name):
+                    c = it.context_expr
+                    inner[it.optional_vars.id] = plain_utf8(c) and not writes(c)
+            for child in node.body:
+                walk(child, inner)
+            return
+        if isinstance(node, ast.Call) and node.args:
+            a = node.args[0]
+            if is_json(node, "load") and ((plain_utf8(a) and not writes(a))
+                                           or (isinstance(a, ast.Name) and bound.get(a.id))):
+                out.append(node.lineno)
+            elif is_json(node, "loads"):
+                if plain_utf8(a):
+                    out.append(node.lineno)
+                elif (isinstance(a, ast.Call) and isinstance(a.func, ast.Attribute) and a.func.attr == "read"
+                      and plain_utf8(a.func.value)):
+                    out.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            walk(child, bound)
+
+    walk(ast.parse(src, name), {})
     return sorted(out)
 
 

@@ -175,6 +175,22 @@ rc, out = lint({"x.py": SIG}, {"x.py": 3})
 check("lint: a file under its count must lower the list (exit 1)", rc == 1 and "lower it to 0" in out, out)
 rc, out = lint({"x.py": SIG, "x-test.py": OWN}, {})
 check("lint: utf-8-sig and fixture files are not counted (exit 0)", rc == 0, out)
+# a handle belongs to ITS with block (train head 2026-11-30): a write handle of the same name is no reader
+COLLIDE = ('import json\nwith open("out.json", "w", encoding="utf-8") as fh:\n    json.dump({}, fh)\n'
+           'with open("in.json", encoding="utf-8-sig") as fh:\n    a = json.load(fh)\n')
+rc, out = lint({"x.py": COLLIDE}, {})
+check("lint: a utf-8 WRITE handle does not turn a utf-8-sig reader of the same name into a finding (exit 0)",
+      rc == 0 and "0 own reader(s)" in out, out)
+TWO = ('import json\nwith open("a.json", encoding="utf-8") as fh:\n    a = json.load(fh)\n'
+       'with open("b.json", encoding="utf-8-sig") as fh:\n    b = json.load(fh)\n')
+rc, out = lint({"x.py": TWO}, {})
+check("lint control: of two readers named alike, the plain utf-8 one alone counts (1 site)",
+      rc == 1 and "x.py: 1 own JSON reader" in out, out)
+NEST = ('import json\nwith open("b.json", encoding="utf-8-sig") as fh:\n    with open("a.json", encoding="utf-8") as fh:\n'
+        '        a = json.load(fh)\n    b = json.load(fh)\n')
+rc, out = lint({"x.py": NEST}, {})
+check("lint: the innermost with binds the name - the nested plain reader counts, the outer utf-8-sig one does not",
+      rc == 1 and "x.py: 1 own JSON reader" in out, out)
 rc, out = subprocess.run([sys.executable, str(HERE / "py-json-reader-lint.py")], capture_output=True, text=True,
                          encoding="utf-8").returncode, ""
 check("lint: the core's own tree is at its list", rc == 0)
