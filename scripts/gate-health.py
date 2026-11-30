@@ -217,6 +217,11 @@ def main(argv):
             cache = {}
     since = time.time() - days * 86400
     malf, rates, carry, fresh = {}, {}, {}, {}
+    # A missing or empty transcript folder read as "all quiet" (rc 0, no line) - the same silence as a healthy run
+    # (audit-audit 2026-11-30, F12). Said once, so the start shows the check did not look.
+    if not folder.is_dir() or not any(folder.glob("*.jsonl")):
+        print(f"gate-health: no transcripts in {folder} - NOT checked")
+        return 0
     for f in sorted(folder.glob("*.jsonl")):
         try:
             st = f.stat()

@@ -166,14 +166,21 @@ def update(st, found, session, op_rx, day=None):
     seen = set()
     for _, _, line, sub in found:
         k = fid(line)
+        txt = re.sub(r"^!!\s*", "", line.strip())
         if k in seen:
+            # Two lines that differ only in a count or a one-word tail share an id (key_text). Both are kept: the
+            # second one's text goes along, never dropped (a red fixture vanished from the first reply this way -
+            # two `selftest: red fixture: <name>` lines became one finding, the second name gone).
+            if txt != fs[k]["text"] and txt not in fs[k]["also"]:
+                fs[k]["also"].append(txt)
             continue
         seen.add(k)
         e = fs.get(k)
         fresh = e is None
         if fresh:
             e = fs[k] = {"id": k, "first_seen": t, "sessions_seen": 0}
-        e["text"] = re.sub(r"^!!\s*", "", line.strip())
+        e["text"] = txt
+        e["also"] = []
         e["detail"] = [s.strip() for s in sub]
         e["owner"] = "operator" if op_rx.search(line) else "ai"
         if fresh or new_session:
@@ -197,6 +204,11 @@ def update(st, found, session, op_rx, day=None):
 
 def open_items(st):
     return [e for e in st.get("findings", {}).values() if not e.get("closed_at")]
+
+
+def shown_text(e):
+    also = e.get("also") or []
+    return e.get("text", "") + (f" | also: {' | '.join(also)}" if also else "")
 
 
 def brief(st, loud_after, current=None):
@@ -224,7 +236,7 @@ def brief(st, loud_after, current=None):
         tags = "+".join(t for t, on in (("operator", e in shown_op), ("loud", e in loud)) if on)
         rep = (f"seen on {e.get('days_seen', 0)} days ({e.get('sessions_seen', 0)} sessions), not handled: "
                if e in loud else "")
-        out.append(f"!! [finding|{tags}] {e['id']} {rep}{e['text']}")
+        out.append(f"!! [finding|{tags}] {e['id']} {rep}{shown_text(e)}")
     if len(oper) > BRIEF_MAX:
         out.append(f"!! [finding|operator] {len(oper) - BRIEF_MAX} more need the operator: python3 core/scripts/start-findings.py list --owner operator")
     return out
@@ -274,7 +286,7 @@ def cmd_list(a, root):
             flags.append(f"back {e['reopened']}x after handled")
         if e.get("closed_at"):
             flags.append(f"closed {e['closed_at'][:10]}")
-        print(f"{e['id']} [{' · '.join(flags)}] {e.get('text', '')}")
+        print(f"{e['id']} [{' · '.join(flags)}] {shown_text(e)}")
         for s in e.get("detail") or []:
             print(f"    {s}")
     if not items:

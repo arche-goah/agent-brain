@@ -163,5 +163,12 @@ with tempfile.TemporaryDirectory() as td:
     _, b2 = run(root, ["--brief"])
     ok(b1 == b2 and "session-start findings: 1" in b1, "--brief prints the brief view of the state")
 
+with tempfile.TemporaryDirectory() as td:
+    # two findings that share an id (they differ only in a one-word tail or a number) both stay visible
+    root = Path(td)
+    record(root, "x1", body("!! selftest: red fixture: test-secret-guard.sh\n!! selftest: red fixture: test-network-drive-gate.sh"))
+    _, lst = run(root, ["list"])
+    ok("test-secret-guard.sh" in lst and "test-network-drive-gate.sh" in lst, "a second finding with the same id is kept, not dropped")
+
 print("start-findings: all cases pass" if not fails else f"start-findings: {fails} FAILURES")
 sys.exit(1 if fails else 0)

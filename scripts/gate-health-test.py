@@ -53,7 +53,17 @@ with tempfile.TemporaryDirectory() as d:
     empty.mkdir()
     out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(empty), "--no-cache"],
                          capture_output=True, text=True, encoding="utf-8").stdout
-    ok(out == "", "all quiet: silent", out)
+    # an empty or missing folder is no "all quiet": it says it did not look (audit-audit 2026-11-30, F12)
+    ok("NOT checked" in out, "no transcripts: said, not silent", out)
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d / "missing"), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("NOT checked" in out, "a missing folder: said, not silent", out)
+    quiet = d / "quiet"
+    quiet.mkdir()
+    (quiet / "q.jsonl").write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n", encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(quiet), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok(out == "", "all quiet (a transcript without a malfunction): silent", out)
 
 # --- marker rate per gate (operator 2026-11-23: "a gate that errs is a finding"): >= 20 refusals, > 50 % by marker
 def use(i, cmd):
