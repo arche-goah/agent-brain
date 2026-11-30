@@ -1,0 +1,25 @@
+{
+  "_comment": "Helpers that still read JSON with their own JSON.parse(fs.readFileSync(...)) - read by scripts/json-reader-lint.py. Shrink-only: a file leaves when it moves to helpers/read-rules.cjs. State 2026-11-29: the PreToolUse gates that deny and the Stop gates of the template's block checks were moved; left are state and cache files a helper writes itself, core-shipped data files, recorders, status and library helpers - each moves when it is touched.",
+  "allowed": {
+    "absence-gate.cjs": 1,
+    "autonomous-mode.cjs": 1,
+    "basics-hint.cjs": 1,
+    "check-request-gate.cjs": 1,
+    "decision-register.cjs": 3,
+    "done-claim.cjs": 1,
+    "file-guard.cjs": 1,
+    "freshness-gate.cjs": 2,
+    "gate-label.cjs": 1,
+    "intent-classifier.cjs": 1,
+    "ledger-fields.cjs": 1,
+    "live-watchdog.cjs": 1,
+    "long-runs.cjs": 1,
+    "memory-sync.cjs": 2,
+    "mode-owed.cjs": 1,
+    "recall-gate.cjs": 1,
+    "session-areas.cjs": 2,
+    "session-scope.cjs": 3,
+    "statusline.cjs": 2,
+    "topic-sources.cjs": 2
+  }
+}

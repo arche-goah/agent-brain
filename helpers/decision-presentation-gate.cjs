@@ -44,6 +44,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { promptModes, words } = require('./autonomous-mode.cjs');
@@ -55,7 +56,7 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 // Decision circles that need the operator (open-items.py CIRCLE_WORDS: B, E, F = human).
 const OPERATOR_CIRCLES = new Set(['B', 'E', 'F']);
 
-function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; } }
+function readJson(p) { try { return parseJsonFile(p); } catch (e) { return null; } }
 
 /** An open question to the operator inside an entry: a `question:` field line, or an instance pattern. */
 function questionRx(cfg) {

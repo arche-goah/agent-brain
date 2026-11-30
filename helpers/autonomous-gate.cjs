@@ -27,6 +27,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const os = require('os');
@@ -115,7 +116,8 @@ function wayOut(tool, input, root, transcriptPath) {
 }
 
 function readJson(p) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return null; }
+  // CHECK-OK: parseJsonFile records a broken file (read-rules stillUnreadable names it at the next turn); absent = no ask rules
+  try { return parseJsonFile(p); } catch (e) { return null; }
 }
 
 function askRules(root) {

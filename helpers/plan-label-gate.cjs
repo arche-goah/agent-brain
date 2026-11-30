@@ -16,6 +16,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -29,7 +30,7 @@ const MAX_LINES = 12;
 
 function config(root = ROOT) {
   let d = {};
-  try { d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'plan-labels.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  try { d = parseJsonFile(path.join(root, '.claude', 'rules', 'plan-labels.json')); } catch (e) { /* built-ins */ }
   const labels = LABELS.concat(Array.isArray(d.labels) ? d.labels : []);
   return {
     enabled: d.enabled !== false,

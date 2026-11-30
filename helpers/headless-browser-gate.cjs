@@ -15,6 +15,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 
 const SERVERS = {
@@ -41,7 +42,7 @@ if (require.main === module) {
     let reason = null;
     try {
       const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-      reason = judge(JSON.parse(raw), JSON.parse(fs.readFileSync(path.join(root, '.mcp.json'), 'utf8')));
+      reason = judge(JSON.parse(raw), parseJsonFile(path.join(root, '.mcp.json')));
     } catch (e) { reason = null; }
     if (reason) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: {

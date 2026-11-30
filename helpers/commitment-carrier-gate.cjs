@@ -28,6 +28,7 @@
  * would let exactly the case it exists for through: the second empty promise of the same hour.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers } = require('./turn-kind.cjs');
@@ -108,7 +109,7 @@ function turnEvents(transcriptPath) {
 
 function loadInstance(cwd) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'commitments.json'), 'utf8'));
+    return parseJsonFile(path.join(cwd, '.claude', 'rules', 'commitments.json'));
   } catch (e) { return {}; }
 }
 

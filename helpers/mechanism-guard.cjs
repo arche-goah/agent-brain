@@ -22,7 +22,10 @@
  * (Bash without run_in_background); the same command detached is the defined path.
  * `monitor_only: true` = the rule fires only for a Monitor command — a stream whose buffering decides
  * whether its events arrive at all (a background Bash reports once at its end; buffering is moot there).
- * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
+ * If the file is missing, the guard has no instance rules. If a rules file is THERE but cannot be read (bad
+ * JSON, a byte order mark used to count as bad, an unreadable file) the guard HOLDS every command and every write
+ * except a write to that file itself, naming the file and the parse error (weak-checks audit 2026-11-29: a BOM or
+ * a trailing comma switched every instance rule off without a word - DENY became PASS). helpers/read-rules.cjs.
  * Every newly discovered shortcut gets added there as a rule — the system learns.
  *
  * OPERATOR'S WORD (added 2026-10-12): a rule whose documented path is "agree it with the
@@ -122,8 +125,18 @@ function literalPipes(cmd) {
   return out;
 }
 
+// Discovery files (.mcp.json, settings, installed_plugins.json) are read BOM-safe; a broken one is recorded for the
+// turn end (helpers/read-rules.cjs) but holds nothing here. A RULES file that is there and unreadable holds (RULE_ERRORS).
+const { readJson: readRulesJson } = require('./read-rules.cjs');
 function readJson(p) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; }
+  const r = readRulesJson(p);
+  return r.error ? null : r.value;
+}
+const RULE_ERRORS = [];
+function readRules(p) {
+  const r = readRulesJson(p);
+  if (r.error) RULE_ERRORS.push({ file: path.resolve(p), error: r.error });
+  return r.error ? null : r.value;
 }
 
 function compile(list, source) {
@@ -200,7 +213,7 @@ function toolRuleFiles(project) {
 // `list_patterns` is refused - by Write/Edit, and by a shell redirect, tee, touch or the target of cp/mv. The
 // register itself and an existing file pass; the words are instance data.
 function registerRules(project) {
-  const data = readJson(`${project}/.claude/rules/purchase-register.json`) || {};
+  const data = readRules(`${project}/.claude/rules/purchase-register.json`) || {};
   const reg = String(data.register || '').replace(/\\/g, '/').replace(/^\.\//, '');
   const pats = (Array.isArray(data.list_patterns) ? data.list_patterns : []).filter((s) => typeof s === 'string' && s);
   if (!reg || !pats.length) return [];
@@ -239,12 +252,12 @@ function registerRules(project) {
 
 function loadRules() {
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
-  const rules = compile(readJson(`${project}/.claude/rules/mechanism-rules.json`), 'this instance');
+  const rules = compile(readRules(`${project}/.claude/rules/mechanism-rules.json`), 'this instance');
   try { rules.push(...registerRules(project)); } catch (_) {}
   let files = [];
   try { files = toolRuleFiles(project); } catch (_) { files = []; }
   for (const f of files) {
-    const data = readJson(f);
+    const data = readRules(f);
     if (data && Array.isArray(data.rules)) rules.push(...compile(data.rules, data.tool || path.dirname(f)));
   }
   return rules;
@@ -374,6 +387,23 @@ process.stdin.on('end', () => {
   const marker = /MECHANISM-OK:([\s\S]*)$/.exec(cmd);
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
   const rules = loadRules();
+  // A rules file that is there but unreadable: hold, never pass silently (header). Writing that file is the way out.
+  if (RULE_ERRORS.length) {
+    const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    const target = filePath ? fold(path.resolve(path.isAbsolute(filePath) ? filePath : path.join(project, filePath))) : '';
+    if (!(target && RULE_ERRORS.some((e) => fold(e.file) === target))) {
+      console.log(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'MECHANISM CHECK (agent-brain): a rules file of this guard cannot be read, so the guard '
+            + 'cannot judge this call and holds it:\n' + RULE_ERRORS.map((e) => `  - ${e.error}`).join('\n')
+            + '\nFix that file first (Write or Edit on exactly that file passes), then repeat the call.',
+        },
+      }));
+      hookExit(0);
+    }
+  }
   if (marker && !rules.some((r) => r.needsOperatorWord)) hookExit(0);
 
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the

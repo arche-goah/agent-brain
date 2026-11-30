@@ -24,6 +24,7 @@
  * a turn at most once (`stop_hook_active` lets the re-issue through).
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { declare } = require('./stop-echo.cjs');
@@ -34,7 +35,7 @@ const CORE = ['README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes
 function allowed(root) {
   let own = [];
   try {
-    own = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'root-files.json'), 'utf8')).allowed || [];
+    own = parseJsonFile(path.join(root, '.claude', 'rules', 'root-files.json')).allowed || [];
   } catch (e) { /* no instance list */ }
   return new Set([...CORE, ...own]);
 }

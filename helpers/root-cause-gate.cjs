@@ -50,6 +50,7 @@
  * Fixture: scripts/test-root-cause-gate.sh.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isAgentOrigin, isSkillExpansion, isTranscriptRecord, operatorWords, queuedHumanPrompt } = require('./turn-kind.cjs');
@@ -144,7 +145,7 @@ function repoCarriers(p) {
     if (fs.existsSync(path.join(dir, '.git'))) {
       let res = null;
       try {
-        const d = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'rules', 'carrier-paths.json'), 'utf8'));
+        const d = parseJsonFile(path.join(dir, '.claude', 'rules', 'carrier-paths.json'));
         const globs = Array.isArray(d.carrier_paths) ? d.carrier_paths.filter((g) => typeof g === 'string' && g) : [];
         const rx = globs.map((g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&')
           .replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '(?:.*/)?') + '$'));
@@ -174,7 +175,7 @@ function isMechanismWrite(p) {
 const DEFAULT_REGISTER = 'docs/maintenance/carrier-register.md';
 function registerPath(cwd) {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8'));
+    const d = parseJsonFile(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'));
     if (typeof d.carrier_register === 'string' && d.carrier_register) return d.carrier_register;
   } catch (e) { /* default */ }
   return DEFAULT_REGISTER;
@@ -308,7 +309,7 @@ function loadPatterns(cwd, key, builtins, flags) {
   const patterns = [...builtins];
   try {
     const p = path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json');
-    const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const extra = parseJsonFile(p);
     if (Array.isArray(extra[key])) {
       for (const s of extra[key]) { try { new RegExp(s, 'u'); patterns.push(s); } catch (e) { /* skip broken regex */ } }
     }
@@ -497,7 +498,7 @@ let MALF = null;
 function malfData() {
   if (MALF) return MALF;
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'gate-malfunction.json'), 'utf8'));
+    const d = parseJsonFile(path.join(__dirname, '..', 'gate-malfunction.json'));
     MALF = { refusal: new RegExp(d.refusal), malf: new RegExp((d.malfunction || []).join('|')), gate: new RegExp(d.gate) };
   } catch (e) { MALF = { refusal: /(?!)/, malf: /(?!)/, gate: /(?!)/ }; }
   return MALF;
@@ -544,7 +545,7 @@ const WINDOW = 8;
 let MARKER_DATA = null;
 function markerData() {
   if (MARKER_DATA) return MARKER_DATA;
-  try { MARKER_DATA = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'gate-markers.json'), 'utf8')); } catch (e) { MARKER_DATA = {}; }
+  try { MARKER_DATA = parseJsonFile(path.join(__dirname, '..', 'gate-markers.json')); } catch (e) { MARKER_DATA = {}; }
   return MARKER_DATA;
 }
 const WAY_ON_BUILTIN = (markerData().way_on || []).filter((x) => { try { new RegExp(x); return true; } catch (e) { return false; } });
@@ -679,7 +680,7 @@ function classification(group, cwd, ctx, signal) {
  *  a REPEAT - the earlier entry's fix did not hold, or is not in force. null when the register has no earlier entry. */
 function registerRepeat(group, cwd) {
   let aliases = null;
-  try { aliases = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8')).refusal_aliases || null; } catch (e) { aliases = null; }
+  try { aliases = parseJsonFile(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json')).refusal_aliases || null; } catch (e) { aliases = null; }
   let reg = '';
   try { reg = fs.readFileSync(path.join(cwd, registerPath(cwd)), 'utf8'); } catch (e) { return null; }
   const refusals = [];
@@ -721,7 +722,7 @@ function recordRepeat(cwd, input, rep) {
 function refusedAsk(group, cwd, transcriptPath) {
   let map = BUILTIN_REFUSED_INTENT;
   try {
-    const inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8')).refused_intent;
+    const inst = parseJsonFile(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json')).refused_intent;
     if (inst && typeof inst === 'object') map = Object.assign({}, map, inst);
   } catch (e) { /* built-ins */ }
   let known = null; let am = null;

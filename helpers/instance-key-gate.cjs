@@ -32,6 +32,7 @@
  * INPUT IS READ TO ITS END, never on a timer (see file-guard.cjs for the measured reason).
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -60,7 +61,7 @@ function selfId(root) {
   if (!raw) {
     for (const name of ['settings.local.json', 'settings.json']) {
       try {
-        const env = (JSON.parse(fs.readFileSync(path.join(root, '.claude', name), 'utf8')).env) || {};
+        const env = (parseJsonFile(path.join(root, '.claude', name)).env) || {};
         if (env.SHARED_MEMORY_SELF) { raw = String(env.SHARED_MEMORY_SELF); break; }
       } catch (e) { /* not there */ }
     }

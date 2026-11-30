@@ -21,12 +21,13 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 const { sessions, talkedTo, talkedWith, claimCmd } = require('./session-areas.cjs');
 
 const COOLDOWN_MIN = 30;
 
-function readJson(p, d) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return d; } }
+function readJson(p, d) { try { return parseJsonFile(p); } catch (e) { return d; } }
 
 function log(root, rec) {
   try {

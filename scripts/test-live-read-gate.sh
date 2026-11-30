@@ -169,9 +169,9 @@ AGENT_ID=zzz999 check "17c another sub-agent's read" deny "$T/s17.jsonl" mcp__ne
 # 17d. without an agent id the session's own (empty) transcript decides
 check "17d session call, read only in a sub-agent" deny "$T/s17.jsonl" mcp__nettool__health '{}'
 
-# 10. broken instance file → fail-open, logged
+# 10. broken instance file → HOLDS, logged (weak-checks audit 2026-11-29: the fail-open read a broken file as "no live system")
 printf '{"domains": [' > "$T/.claude/rules/live-read.json"
-check "10a broken instance file (fail-open)" allow "$T/t1.jsonl" mcp__nettool__health '{}'
+check "10a broken instance file holds every gated call" deny "$T/t1.jsonl" mcp__nettool__health '{}'
 grep -q BAD-CONFIG "$T/.claude-state/live-read-gate.log" 2>/dev/null \
   && ok "10b broken file is logged" || bad "10b expected a BAD-CONFIG log line"
 # 10c. no instance file at all → silent no-op: allowed, nothing written

@@ -23,6 +23,7 @@
  * The hook's own files (this helper, its fixture, the instance data file) are never checked as targets.
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 
 const j = (...p) => p.join('');
@@ -59,7 +60,7 @@ function loadInstance(projectDir) {
   const fp = projectDir && path.join(projectDir, '.claude', 'rules', 'no-input-control.json');
   if (!fp || !fs.existsSync(fp)) return { patterns: [], allow: {} };
   try {
-    const d = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const d = parseJsonFile(fp);
     const allow = {};
     for (const [id, why] of Object.entries(d.allow || {})) if (String(why || '').trim()) allow[id] = String(why);
     const patterns = [];

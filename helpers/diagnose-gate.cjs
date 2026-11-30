@@ -44,6 +44,7 @@
  */
 
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
@@ -89,7 +90,7 @@ const SOURCEY = /\.(py|cjs|js|ts|sh|ps1|json|md)\b|def \w+\(|function \w+\(|=>|^
 
 function loadPatterns(cwd) {
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'diagnose-patterns.json'), 'utf8')); }
+  try { cfg = parseJsonFile(path.join(cwd, '.claude', 'rules', 'diagnose-patterns.json')); }
   catch (e) { /* built-ins only */ }
   const list = (builtins, extra) => {
     const out = [...builtins];

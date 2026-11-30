@@ -57,6 +57,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
@@ -200,7 +201,7 @@ const CONTINUE_BUILTIN = ['^(?:please\\s+|ok,?\\s+|yes,?\\s+)?(?:continue|go on|
 function continuation(root) {
   const list = [...CONTINUE_BUILTIN];
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
+    const d = parseJsonFile(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'));
     for (const x of (d && d.continue_patterns) || []) { try { new RegExp(x); list.push(x); } catch (e) { /* skip */ } }
   } catch (e) { /* no data: English only */ }
   return new RegExp(list.join('|'), 'i');
@@ -217,7 +218,7 @@ function superseded(msgs, quotes, id, cont) {
 }
 function releasedOpen(root, tp) {
   let cfg;
-  try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'ledgers.json'), 'utf8')); } catch (e) { return []; }
+  try { cfg = parseJsonFile(path.join(root, '.claude', 'rules', 'ledgers.json')); } catch (e) { return []; }
   const out = []; let said = null; let cont = null;
   for (const rel of (cfg && cfg.ledgers) || []) {
     let text;
@@ -253,7 +254,7 @@ const HAND_STEP_LINE = /^[ \t>*_`-]*HAND STEP:\s*\S/m;
  *  named BLOCKED the turn ended four times in a row while the start report tracked 27 findings for the AI. */
 function ownStartFindings(root) {
   let st;
-  try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return []; }
+  try { st = parseJsonFile(path.join(root, '.claude-state', 'start-findings.json')); } catch (e) { return []; }
   return Object.values((st && st.findings) || {})
     .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at)
     .sort((a, b) => (Number(b.sessions_seen) || 0) - (Number(a.sessions_seen) || 0));
@@ -265,7 +266,7 @@ const HANDLED_CALL = /start-findings\.py\s+handled\b/;
  *  for the session the start report recorded, and its words must stand in what the operator said. */
 function startReleased(root, tp) {
   let st;
-  try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return false; }
+  try { st = parseJsonFile(path.join(root, '.claude-state', 'start-findings.json')); } catch (e) { return false; }
   const r = st && st.released;
   if (!r || !r.words || (st.last_session && r.session && r.session !== st.last_session)) return false;
   return squash(operatorSaid(tp)).includes(squash(r.words));
@@ -299,7 +300,7 @@ function measurers(root) {
   // dropped every item (and its open exit).
   const out = [/open-items\.py\b[^\n|;&]*$/];
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
+    const d = parseJsonFile(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'));
     for (const s of (d && d.own_items_commands) || []) { try { out.push(new RegExp(s)); } catch (e) { /* skip */ } }
   } catch (e) { /* no data: the core's command only */ }
   return out;
@@ -310,7 +311,7 @@ function measurers(root) {
 function exemptWords(root) {
   const list = ['\\boperator\\b', '\\border\\b', '\\bmerged\\b', '\\bis built\\b', '\\balready built\\b'];
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
+    const d = parseJsonFile(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'));
     for (const x of (d && d.blocked_exempt_patterns) || []) { try { new RegExp(x); list.push(x); } catch (e) { /* skip */ } }
   } catch (e) { /* no data: English only */ }
   return new RegExp(list.join('|'), 'i');

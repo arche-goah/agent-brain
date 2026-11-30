@@ -40,6 +40,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isSkillExpansion, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
@@ -84,7 +85,7 @@ function buildRegex(cwd) {
   const patterns = [...BUILTIN_CONDITION];
   try {
     const p = path.join(cwd, '.claude', 'rules', 'condition-patterns.json');
-    const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const extra = parseJsonFile(p);
     if (Array.isArray(extra.condition_patterns)) {
       for (const s of extra.condition_patterns) {
         try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }

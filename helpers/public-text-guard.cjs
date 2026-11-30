@@ -49,6 +49,7 @@
  *   (read by scripts/hook-coverage.py: no file or an empty watch list = reported)
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
@@ -74,7 +75,7 @@ function brainRoot(input) {
 function partiesList() {
   const repo = process.env.SHARED_MEMORY_REPO || path.join(os.homedir(), 'Projects', 'brain-shared-memory');
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(repo, 'parties.json'), 'utf8'));
+    const d = parseJsonFile(path.join(repo, 'parties.json'));
     const out = [];
     for (const [person, p] of Object.entries(d.people || {})) {
       out.push(person);
@@ -88,7 +89,7 @@ function partiesList() {
 
 function watchList(root) {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'leak-names.json'), 'utf8'));
+    const d = parseJsonFile(path.join(root, '.claude', 'rules', 'leak-names.json'));
     return ['names', 'instances'].flatMap((k) => d[k] || []).map((n) => String(n).trim().toLowerCase()).filter(Boolean);
   } catch (e) {
     return null;
@@ -195,7 +196,7 @@ function visibility(slug, root) {
   if (slug === '?') return 'unknown';
   const cacheFile = path.join(root, '.claude-state', 'repo-visibility.json');
   let cache = {};
-  try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch (e) { /* first run */ }
+  try { cache = parseJsonFile(cacheFile); } catch (e) { /* first run */ }
   const hit = cache[slug];
   if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
   let v = 'unknown';

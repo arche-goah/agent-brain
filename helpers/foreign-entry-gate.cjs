@@ -24,13 +24,14 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 function cfg(project) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(project, '.claude', 'rules', 'foreign-entry.json'), 'utf8'));
+    return parseJsonFile(path.join(project, '.claude', 'rules', 'foreign-entry.json'));
   } catch (e) { return null; }
 }
 

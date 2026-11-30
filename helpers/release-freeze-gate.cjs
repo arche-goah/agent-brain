@@ -18,15 +18,16 @@
  * hook's cwd) or the `--repo` of gh; it must equal the scope's `repo`. A scope whose tag `v<version>` already stands
  * in that directory counts as closed (the release shipped; closing it by hand was a forgotten step). No scope is the
  * NORMAL state: until a pin is due the train collects everything (operator 2026-11-12). Fails open: no scope, a
- * closed scope, a scope without the operator's word (`operator_word`, written by `open --operator-word`), an
- * unreadable state file, a command it cannot read to the end, or a target repo it cannot name.
+ * closed scope, a scope without the operator's word (`operator_word`, written by `open --operator-word`), a command it
+ * cannot read to the end, or a target repo it cannot name. A state file that is there but unreadable HOLDS a branch
+ * start (helpers/read-rules.cjs; a byte order mark is no error).
  * Exit 2 = block. Input is read to its end.
  */
-const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { invocations } = require('./published-text.cjs');
 const { gitStarts, value } = require('./branch-start.cjs');
+const { readJson } = require('./read-rules.cjs');
 
 const QUOTE_RE = /"[^"\n]{3,}"|„[^“”"\n]{3,}[“”"]|“[^”\n]{3,}”/;   // as mechanism-guard reads the operator's word
 const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/;
@@ -67,8 +68,19 @@ function gate(input) {
   if (!/\b(git|gh)\b/.test(cmd)) return 0;
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
   const file = path.join(root, '.claude-state', 'release-scope.json');
-  let scope = null;
-  try { scope = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return 0; }
+  const read = readJson(file);
+  if (read.missing) return 0;
+  // A scope file that is there but unreadable may be an open release: hold a branch start until it reads again
+  // (weak-checks audit 2026-11-29: a BOM in the file turned rc 2 into rc 0).
+  if (read.error) {
+    const found = starts(cmd, input.tool_name === 'PowerShell', input.cwd || process.cwd());
+    if (!found || !found.length) return 0;
+    console.error(`BLOCKED (release-freeze-gate): the release scope cannot be read, so it cannot tell whether `
+      + `${found.map((s) => s.branch).join(', ')} may start now:\n  ${read.error}\n`
+      + 'Repair it (python3 core/scripts/release-scope.py show / close), then repeat the command.');
+    return 2;
+  }
+  const scope = read.value;
   if (!scope || scope.status !== 'open') return 0;
   // No scope before a pin is due (operator 2026-11-12): a scope opens only with the operator's word naming the release
   // (release-scope.py open --operator-word). One without it was opened while the train was still collecting - it holds

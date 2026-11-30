@@ -53,6 +53,7 @@
  * 2026-11-07), ported as running instance machinery (Working Rule #11).
  */
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
@@ -109,7 +110,7 @@ function buildRegex(builtins, extraKey, cwd) {
   const patterns = [...builtins];
   try {
     const p = path.join(cwd, '.claude', 'rules', 'time-patterns.json');
-    const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const extra = parseJsonFile(p);
     if (Array.isArray(extra[extraKey])) {
       for (const s of extra[extraKey]) {
         try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }
@@ -144,7 +145,7 @@ function loadDayparts(cwd) {
   const lists = { past_markers: [...BUILTIN_PAST], future_markers: [...BUILTIN_FUTURE], other_day: [...BUILTIN_OTHER_DAY] };
   try {
     const p = path.join(cwd, '.claude', 'rules', 'time-patterns.json');
-    const extra = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const extra = parseJsonFile(p);
     for (const d of extra.dayparts || []) {
       try { new RegExp(d.pattern); if (Number.isFinite(d.start)) parts.push(d); } catch (e) { /* skip */ }
     }
@@ -177,7 +178,7 @@ function clockContradictions(clean, cwd, now) {
 
 function localTimeOnly(cwd) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'time-patterns.json'), 'utf8'))
+    return parseJsonFile(path.join(cwd, '.claude', 'rules', 'time-patterns.json'))
       .local_time_only === true;
   } catch (e) { return false; }
 }

@@ -22,6 +22,7 @@
  */
 'use strict';
 const fs = require('fs');
+const { parseJsonFile } = require('./read-rules.cjs');
 const path = require('path');
 const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-kind.cjs');
 const { ownEcho, declare } = require('./stop-echo.cjs');
@@ -45,7 +46,7 @@ const STOP = new Set(('that this with from have were they them then than there t
 function markers(cwd) {
   const list = [...BUILTIN_MARKERS];
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'derived-patterns.json'), 'utf8'));
+    const d = parseJsonFile(path.join(cwd, '.claude', 'rules', 'derived-patterns.json'));
     if (Array.isArray(d.derived_markers)) for (const m of d.derived_markers) if (typeof m === 'string' && m.trim()) list.push(m);
     if (Array.isArray(d.stop_words)) for (const w of d.stop_words) if (typeof w === 'string') STOP.add(w.toLowerCase());
   } catch (e) { /* English only */ }

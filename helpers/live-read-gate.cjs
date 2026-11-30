@@ -44,8 +44,10 @@
  *     command], "required": [ { "path": "<project-relative | absolute | ~/...>",
  *     "label" } ] } ] }
  * Template: templates/rules-instance/live-read.json (ships with no domains).
- * No file → silent no-op. Broken file → no-op, logged to .claude-state/live-read-gate.log
- * (fail-open: a read-only hook must never take the session hostage over its own config).
+ * No file → silent no-op. A file that is there but cannot be read (bad JSON, unreadable) → every call the gate is
+ * wired for is HELD with the file and the error, until it reads again (weak-checks audit 2026-11-29: the old
+ * fail-open turned a BOM or a trailing comma into "no live system", DENY → PASS). Editing the file is not gated.
+ * A UTF-8 byte order mark is no error (helpers/read-rules.cjs).
  * INERT-WITHOUT: .claude/rules/live-read.json domains
  *   (read by scripts/hook-coverage.py: wired with no file or no domains = reported, unless the
  *   file says why in `"inert_ok": "<reason>"` — e.g. a brain with no live systems)
@@ -60,6 +62,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const os = require('os');
 const path = require('path');
+const { readJson } = require('./read-rules.cjs');
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const LOG = path.join(ROOT, '.claude-state', 'live-read-gate.log');
@@ -87,12 +90,14 @@ function rx(list) {
     .filter(Boolean);
 }
 
+// A config that is there but unreadable: its path and error (main holds every gated call then, see header).
+let CONFIG_ERROR = null;
 function loadDomains() {
   const p = path.join(ROOT, '.claude', 'rules', 'live-read.json');
-  let text;
-  try { text = fs.readFileSync(p, 'utf8'); } catch (_) { return []; } // no file: inert, silent
-  let raw;
-  try { raw = JSON.parse(text); } catch (e) { log(`BAD-CONFIG ${p}: ${e.message}`); return []; }
+  const r = readJson(p);
+  if (r.missing) return []; // no file: inert, silent
+  if (r.error) { CONFIG_ERROR = r.error; log(`BAD-CONFIG ${r.error}`); return []; }
+  const raw = r.value || {};
   return (Array.isArray(raw.domains) ? raw.domains : [])
     .filter((d) => d && d.name && Array.isArray(d.required) && d.required.length)
     .map((d) => ({
@@ -220,7 +225,13 @@ process.stdin.on('end', () => {
   const tool = String(hook.tool_name || '');
   const cmd = (tool === 'Bash' || tool === 'PowerShell') ? String((hook.tool_input || {}).command || '') : '';
 
-  const hits = loadDomains().filter((d) =>
+  const domains = loadDomains();
+  if (CONFIG_ERROR) {
+    deny(`LIVE-READ-GATE: the gate's instance data cannot be read, so it cannot tell whether "${tool}" touches a live `
+      + `system - it holds every call it is wired for until the file reads again:\n  ${CONFIG_ERROR}\n`
+      + 'Fix .claude/rules/live-read.json with Edit or Write (not gated), then repeat the call.');
+  }
+  const hits = domains.filter((d) =>
     d.tools.some((r) => r.test(tool)) || (cmd && d.bash.some((r) => r.test(cmd))));
   if (!hits.length) hookExit(0);
   if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {
