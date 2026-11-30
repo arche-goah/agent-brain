@@ -116,6 +116,7 @@ function wayOut(tool, input, root, transcriptPath) {
 }
 
 function readJson(p) {
+  // CHECK-OK: parseJsonFile records a broken file (read-rules stillUnreadable names it at the next turn); absent = no ask rules
   try { return parseJsonFile(p); } catch (e) { return null; }
 }
 
