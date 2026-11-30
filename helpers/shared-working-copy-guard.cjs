@@ -275,6 +275,7 @@ process.stdin.on('end', () => {
   // commit message). A plain `# note` or a bare `MECHANISM-OK` is no marker.
   const ps = data.tool_name === 'PowerShell';
   let bare = cmd;
+  // CHECK-OK: on failure the raw command is read, which keeps every marker-looking word in - stricter, never looser
   try { bare = require('./published-text.cjs').withoutPublished(cmd, ps) || cmd; } catch (_) { /* the raw command */ }
   const marker = /(?:^|[\s;&|])#\s*MECHANISM-OK:\s*\S/.test(bare);
   let calls;
