@@ -47,6 +47,13 @@ if [ -n "$hits" ]; then
 else
   ok "no bulk relay() in brain-scan.js (every limit below 10000 chars)"
 fi
+# A finding filed in the ledger carries its check, and for a behaviour delivery a proof, not a word probe (audit of
+# the checks 2026-11-30: the scan filed entries without a check). The prompt text is the delivery here, so it is read.
+task3="$(grep -E '^TASK 3 ' "$WF" || true)"
+case "$task3" in *'check: <a shell command that is RED while the work is missing'*'check: none'*) ok "TASK 3 demands a check line (or check: none with a reason) for every entry it files";;
+  *) bad "TASK 3 files a ledger entry without demanding its check";; esac
+case "$task3" in *'PROOF OF DELIVERY'*'never a word or file probe alone'*'form-ok: <why>'*) ok "TASK 3 demands a proof of delivery for behaviour, form-ok where the text is the delivery";;
+  *) bad "TASK 3 does not rule out a word probe as proof of delivery";; esac
 # The unguarded shape the relay() helper exists to replace: a whole result array
 # interpolated into a prompt. It has no limit at all, so it is worse than a bulk relay.
 hits="$(grep -En '\$\{JSON\.stringify\((scans|scanResults|allFindings|summary)' "$WF" || true)"
