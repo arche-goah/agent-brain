@@ -160,8 +160,8 @@ def main(argv=None):
         if not os.path.isfile(p):
             print(f"check-idiom-lint: no baseline ({BASELINE}) on {a.main_ref} or in the tree", file=sys.stderr)
             return 2
-        with open(p, encoding="utf-8") as fh:
-            base = json.load(fh).get("baseline", {})
+        with open(p, encoding="utf-8-sig") as src:
+            base = json.load(src).get("baseline", {})
         print(f"  --  {a.main_ref}:{BASELINE} not readable - compared with the tree's own baseline")
     bad, shrunk = [], 0
     for rule, fs in sorted(hits.items()):

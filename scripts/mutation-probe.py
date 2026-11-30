@@ -113,8 +113,8 @@ def load_accepted(root):
     p = os.path.join(root, "scripts", "mutation-probe.json")
     if not os.path.isfile(p):
         return {}
-    with open(p, encoding="utf-8") as fh:
-        data = json.load(fh)
+    with open(p, encoding="utf-8-sig") as src:
+        data = json.load(src)
     acc = {}
     for e in data.get("accepted", []):
         if str(e.get("reason", "")).strip():
