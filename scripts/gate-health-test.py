@@ -58,6 +58,15 @@ with tempfile.TemporaryDirectory() as d:
     out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d / "missing"), "--no-cache"],
                          capture_output=True, text=True, encoding="utf-8").stdout
     ok("NOT checked" in out, "a missing folder: said, not silent", out)
+    # review of #729: a *.jsonl that is a folder, or a transcript older than the window, is nothing read
+    odd = d / "odd"
+    (odd / "x.jsonl").mkdir(parents=True)
+    old = odd / "old.jsonl"
+    old.write_text("{}\n", encoding="utf-8")
+    os.utime(old, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(odd), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("NOT checked" in out, "only a folder named *.jsonl and a transcript older than the window: said, not silent", out)
     quiet = d / "quiet"
     quiet.mkdir()
     (quiet / "q.jsonl").write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n", encoding="utf-8")

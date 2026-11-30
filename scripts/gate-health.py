@@ -217,11 +217,9 @@ def main(argv):
             cache = {}
     since = time.time() - days * 86400
     malf, rates, carry, fresh = {}, {}, {}, {}
-    # A missing or empty transcript folder read as "all quiet" (rc 0, no line) - the same silence as a healthy run
-    # (audit-audit 2026-11-30, F12). Said once, so the start shows the check did not look.
-    if not folder.is_dir() or not any(folder.glob("*.jsonl")):
-        print(f"gate-health: no transcripts in {folder} - NOT checked")
-        return 0
+    # A folder without a transcript READ in the window gave "all quiet" (rc 0, no line) - the same silence as a healthy
+    # run (audit-audit 2026-11-30, F12; review of #729: count what was read, not what is named *.jsonl). Said once.
+    read_n = 0
     for f in sorted(folder.glob("*.jsonl")):
         try:
             st = f.stat()
@@ -239,6 +237,7 @@ def main(argv):
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
+        read_n += 1
         for nm, (n, what) in got["malf"].items():
             e = malf.setdefault(nm, {"n": 0, "sessions": set(), "what": what})
             e["n"] += n
@@ -256,6 +255,9 @@ def main(argv):
                 fh.write(json.dumps(fresh))
         except OSError:
             pass   # the cache is a speed-up, never a reason to fail
+    if not read_n:
+        print(f"gate-health: no transcript of the last {days:g} days read in {folder} - NOT checked")
+        return 0
     for nm, e in sorted(malf.items(), key=lambda kv: -kv[1]["n"]):
         if "--all" in argv or len(e["sessions"]) >= least:
             print(f"gate-health: {nm} {e['what']} {e['n']}x in {len(e['sessions'])} session(s) (last {days:g} days) - "

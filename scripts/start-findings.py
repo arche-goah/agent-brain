@@ -173,6 +173,8 @@ def update(st, found, session, op_rx, day=None):
             # two `selftest: red fixture: <name>` lines became one finding, the second name gone).
             if txt != fs[k]["text"] and txt not in fs[k]["also"]:
                 fs[k]["also"].append(txt)
+            if op_rx.search(line):
+                fs[k]["owner"] = "operator"   # any line of the id that is the operator's makes the finding theirs
             continue
         seen.add(k)
         e = fs.get(k)
