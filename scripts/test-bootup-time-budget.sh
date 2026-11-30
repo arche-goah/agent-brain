@@ -42,4 +42,17 @@ check "limit read from the brain's settings"    "$out" line "of its 0 s limit"
 printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash core/helpers/session-bootup.sh","timeout":100000}]}]}}' > "$TMP/.claude/settings.json"
 out="$(run)"
 check "settings limit far above: no line"       "$out" no-line
+# the trend (audit-audit 2026-11-30): a start more than twice the median of the last starts says so, below the limit
+rm -f "$TMP/.claude/settings.json"
+mkdir -p "$TMP/.claude-state"
+for i in 1 2 3 4 5 6; do echo "2026-11-0${i}T10:00:00 0"; done > "$TMP/.claude-state/bootup-times.log"
+t0=$(date +%s); out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TREND_MIN_S=0 run)"; took=$(( $(date +%s) - t0 ))
+if (( took >= 1 )); then
+  [[ "$out" == *"twice its median of 0 s"* ]] && echo "ok   trend: a start slower than twice the median says so" || { echo "FAIL trend line missing"; fail=1; }
+else echo "ok   trend: skipped, the start took under 1 s here (no measurable doubling)"; fi
+for i in 1 2 3 4 5 6; do echo "2026-11-0${i}T10:00:00 100000"; done > "$TMP/.claude-state/bootup-times.log"
+out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TREND_MIN_S=0 run)"
+[[ "$out" != *"twice its median"* ]] && echo "ok   trend: a start faster than the median is silent" || { echo "FAIL trend line on a fast start"; fail=1; }
+n=$(wc -l < "$TMP/.claude-state/bootup-times.log" | tr -d ' ')
+[ "$n" = 7 ] && echo "ok   every start writes its duration" || { echo "FAIL duration log has $n lines, want 7"; fail=1; }
 [ "$fail" = 0 ] && echo "bootup-time-budget: all cases pass" || { echo "bootup-time-budget: FAILURES"; exit 1; }
