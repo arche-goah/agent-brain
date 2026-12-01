@@ -98,6 +98,13 @@ git -C "$T/ssh" add helpers/x-gate.cjs
 git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m gate
 create_in "create -R from an SSH origin of the same repo is scored by the branch (gate file, declared low)" "$T/ssh" "gh pr create -R o/r --body-file $N/body-low.md" block
 create_in "create -R HOST/OWNER/REPO from the same repo is scored by the branch" "$T/ssh" "gh pr create -R github.com/o/r --body-file $N/body-low.md" block
+# 2026-12-01 (#733 on #722): a stacked PR is scored by what IT changes against its --base, not by its parent's files
+git -C "$T/ssh" update-ref refs/remotes/origin/parent HEAD
+mkdir -p "$T/ssh/docs"; printf 'y\n' > "$T/ssh/docs/page.md"
+git -C "$T/ssh" add docs/page.md
+git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m doc
+create_in "a stacked PR (--base parent) that only adds a doc is not scored by the parent's gate file" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" allow
+create_in "  ... the same PR against main still carries the gate file (control)" "$T/ssh" "gh pr create -R o/r --base main --body-file $N/body-low.md" block
 create_in "create -R a foreign repo with --head: the compare view sets the floor" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "helpers/x-gate.cjs"
 create_in "create -R a foreign repo with --head, docs only in the compare view (control)" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
 # 2026-11-12 (#524, #525): `env -C <clone> gh pr create` was scored by the HOOK cwd's branch (the brain's working copy),

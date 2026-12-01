@@ -256,10 +256,15 @@ function postedText(cmd, ps, cwd) {
   return text;
 }
 
-function branchFiles(cwd) {
+function branchFiles(cwd, prBase) {
   const seam = process.env.CONTENT_REVIEW_GATE_FILES;
   if (seam !== undefined) return seam.split('\n').filter(Boolean);
   const git = (args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A stacked PR (`--base <its parent's branch>`) is scored by what IT changes against that base, not by its parent's
+  // files against main (2026-12-01: #733 on #722 got the floor of ci.yml, which only #722 changes).
+  if (prBase) {
+    try { return git(['diff', '--name-only', `origin/${prBase}...HEAD`]).split('\n').filter(Boolean); } catch (e) { /* base not fetched: the default below */ }
+  }
   // the remote's default branch, not a fixed `main` (review of #478)
   let base = 'origin/main';
   try { base = git(['rev-parse', '--abbrev-ref', 'origin/HEAD']).trim() || base; } catch (e) { /* no origin/HEAD set: main */ }
@@ -271,14 +276,15 @@ function branchFiles(cwd) {
  * by a brain script and forced to "medium"): the files come from the repo's compare view of `--head` instead, and
  * without `--head` they are unreadable (not checked, said on stderr). */
 function createFiles(cmd, cwd) {
-  if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd);
+  const prBase = (/--base[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1] || '';
+  if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd, prBase);
   const repo = repoArg(cmd);
-  if (!repo) return branchFiles(cwd);
+  if (!repo) return branchFiles(cwd, prBase);
   let origin = '';
   try { origin = execFileSync('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch (e) { /* no checkout here */ }
   // the normalised OWNER/REPO, not a '/'-suffix: an SSH origin (git@github.com:owner/repo) has a ':' there
-  if (remoteSlug(origin) === repo.toLowerCase()) return branchFiles(cwd);
+  if (remoteSlug(origin) === repo.toLowerCase()) return branchFiles(cwd, prBase);
   const head = (/--head[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1];
   const base = (/--base[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1] || 'main';
   if (!head) { console.error(`content-review-gate: ${repo} is not this checkout and no --head given - risk floor not checked`); return null; }
