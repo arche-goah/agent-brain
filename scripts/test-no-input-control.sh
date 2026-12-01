@@ -91,6 +91,12 @@ expect "control: a harmless file run by its path" allow "$(call Bash "{\"command
 expect "control: Hammerspoon shows an alert" allow "$(call Bash "{\"command\":$(js "hs -c 'hs.alert.show(\"x\")'")}")"
 printf 'x\000 %s\n' "$(w Send Input)" > "$T/prog"
 expect "control: a binary named by path is not read as a script" allow "$(call Bash "{\"command\":$(js "./prog --version")}")"
+# --- a runner reads the files of its own segment only (2026-12-01: `python3 fix.py && git add ledger.md` read the
+# ledger, whose text quotes an old input incident, and held the commit)
+printf 'Incident: %s.click(10, 10) was found in a tool\n' "$(w py auto gui)" > "$T/ledger.md"
+expect "a ledger named in another segment than the runner is not read" allow "$(call Bash "{\"command\":$(js "python3 build && git add ledger.md")}")"
+expect "  ... the same ledger handed to the runner is read (control)" deny "$(call Bash "{\"command\":$(js "python3 ledger.md")}")"
+expect "  ... and in the runner's own segment after another command (control)" deny "$(call Bash "{\"command\":$(js "git status && node ledger.md")}")"
 
 # --- instance data: a declared allow with a reason lifts one pattern; an empty reason does not
 mkdir -p "$T/brain/.claude/rules"

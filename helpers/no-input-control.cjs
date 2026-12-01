@@ -107,7 +107,14 @@ function texts(toolName, ti, cwd) {
     // were refused because the ledger's own content describes the OS input path. Script files keep the
     // full reading (quoted or not).
     const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
-    const runs = RUNNER.test(bare);
+    // A runner reads the files of ITS OWN shell segment: `python3 fix.py && git add ledger.md` runs fix.py, never
+    // ledger.md (2026-12-01: a commit of a ledger whose text quotes an old input incident was held twice, because a
+    // runner anywhere in the command made every token a script).
+    const runToks = new Set();
+    for (const seg of bare.split(/&&|\|\||[;\n]/)) {   // a pipe stays one segment: `cat x.md | python3 -` runs x.md
+      if (RUNNER.test(seg)) for (const t of seg.split(/[\s()<>"'`]+/)) runToks.add(t);
+    }
+    const runs = runToks.size > 0;
     const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/));
     // The file a runner is handed, or a path run directly, is read WHATEVER its name (weak-checks run 2026-11-29,
     // finding 24: `python3 tool` and `./tool` without an extension passed with the same content that held as
@@ -127,10 +134,10 @@ function texts(toolName, ti, cwd) {
       } catch (e) { /* not a file */ }
     };
     for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
-      if (SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) readScript(tok);
+      if (SCRIPT_EXT.test(tok) || (runToks.has(tok) && DOC_EXT.test(tok))) readScript(tok);
     }
     for (const tok of docToks) {
-      if (runs || /^(?:\.{1,2}[\\/]|~[\\/])/.test(tok)) readScript(tok);
+      if (runToks.has(tok) || /^(?:\.{1,2}[\\/]|~[\\/])/.test(tok)) readScript(tok);
     }
   }
   return out;
