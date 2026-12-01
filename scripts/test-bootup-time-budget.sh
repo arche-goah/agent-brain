@@ -45,14 +45,31 @@ check "settings limit far above: no line"       "$out" no-line
 # the trend (audit-audit 2026-11-30): a start more than twice the median of the last starts says so, below the limit
 rm -f "$TMP/.claude/settings.json"
 mkdir -p "$TMP/.claude-state"
-for i in 1 2 3 4 5 6; do echo "2026-11-0${i}T10:00:00 0"; done > "$TMP/.claude-state/bootup-times.log"
-t0=$(date +%s); out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TREND_MIN_S=0 run)"; took=$(( $(date +%s) - t0 ))
-if (( took >= 1 )); then
-  [[ "$out" == *"twice its median of 0 s"* ]] && echo "ok   trend: a start slower than twice the median says so" || { echo "FAIL trend line missing"; fail=1; }
-else echo "ok   trend: skipped, the start took under 1 s here (no measurable doubling)"; fi
-for i in 1 2 3 4 5 6; do echo "2026-11-0${i}T10:00:00 100000"; done > "$TMP/.claude-state/bootup-times.log"
-out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TREND_MIN_S=0 run)"
-[[ "$out" != *"twice its median"* ]] && echo "ok   trend: a start faster than the median is silent" || { echo "FAIL trend line on a fast start"; fail=1; }
-n=$(wc -l < "$TMP/.claude-state/bootup-times.log" | tr -d ' ')
+L="$TMP/.claude-state/bootup-times.log"
+seed() { : > "$L"; for v in "$@"; do echo "2026-11-01T10:00:00 $v" >> "$L"; done; }
+trend() { # name, expect line|silent, took, [min]
+  local out; out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S="$3" BOOTUP_TREND_MIN_S="${4:-15}" run)"
+  local got=silent; [[ "$out" == *"more than twice its baseline"* ]] && got=line
+  [ "$got" = "$2" ] && echo "ok   trend: $1" || { echo "FAIL trend: $1 (want $2, got $got)"; fail=1; }
+}
+seed 10 10 10 10 10 10
+trend "21 s against a baseline of 10 s says so"           line   21
+trend "20 s is not MORE than twice 10 s"                   silent 20
+trend "below 15 s a doubling is noise"                     silent 14 15
+seed 10 10 10 10
+trend "fewer than five starts: no baseline yet"            silent 50
+# a gradual ramp: 20 oldest at 10 s, then 180 rising to 79 s - the baseline stays where it began
+seed $(for i in $(seq 1 20); do echo 10; done) $(for i in $(seq 1 180); do echo $(( 10 + i * 69 / 180 )); done)
+trend "a slow ramp 10 -> 79 s is measured against its start" line 31
+seed 10 10 10 abc 10 10 10
+out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=40 run)"
+[[ "$out" == *"=== END BOOTUP ==="* && "$out" == *"more than twice its baseline"* ]] && echo "ok   trend: a broken line in the log is skipped, the report survives" || { echo "FAIL trend: broken log line killed the report"; fail=1; }
+seed 10 10 10 10 10 10
+BOOTUP_TIMEOUT_S=100000 run >/dev/null
+n=$(wc -l < "$L" | tr -d ' ')
 [ "$n" = 7 ] && echo "ok   every start writes its duration" || { echo "FAIL duration log has $n lines, want 7"; fail=1; }
+seed $(seq 1 401)
+BOOTUP_TIMEOUT_S=100000 run >/dev/null
+n=$(wc -l < "$L" | tr -d ' ')
+[ "$n" = 200 ] && echo "ok   the log is trimmed to 200 past 400" || { echo "FAIL trim: $n lines, want 200"; fail=1; }
 [ "$fail" = 0 ] && echo "bootup-time-budget: all cases pass" || { echo "bootup-time-budget: FAILURES"; exit 1; }
