@@ -72,7 +72,7 @@ trend "11 s against median 5 says so (max would not)"       line   11 0
 seed $(for i in $(seq 1 20); do echo 10; done) $(for i in $(seq 1 180); do echo $(( 10 + i * 69 / 180 )); done)
 trend "a slow ramp 10 -> 79 s is measured against its start" line 31
 # broken lines in the log: without the numeric filter the median is the word "abc" and set -u ends the hook
-seed abc abc abc 100 100 100 100 100
+seed abc abc abc abc abc 100 100 100
 out="$(rm -f "$W"; BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=150 run)"
 [[ "$out" == *"=== END BOOTUP ==="* && "$out" != *"more than twice"* ]] && echo "ok   trend: broken log lines are skipped, the report survives" || { echo "FAIL trend: broken log lines"; fail=1; }
 # once a day: the second slow start of the same day stays silent
@@ -81,10 +81,18 @@ rm -f "$W"
 BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=30 run >/dev/null
 out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=30 run)"
 [[ "$out" != *"more than twice"* ]] && echo "ok   trend: said once a day" || { echo "FAIL trend: repeated on the same day"; fail=1; }
+echo "2000-01-01" > "$W"
+out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=30 run)"
+[[ "$out" == *"more than twice"* ]] && echo "ok   trend: a stamp of an earlier day lets it speak again" || { echo "FAIL trend: silent on a new day"; fail=1; }
 # the override reaches the trend only: the limit line and the log keep the real duration
 seed 10 10 10 10 10 10
-out="$(BOOTUP_TIMEOUT_S=0 BOOTUP_TOOK_S=0 run)"
-[[ "$out" == *"of its 0 s limit"* ]] && echo "ok   the fixture override leaves the limit warning alone" || { echo "FAIL override silenced the limit line"; fail=1; }
+BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=77 run >/dev/null
+[ "$(tail -1 "$L" | awk '{print $2}')" != 77 ] && echo "ok   the fixture override does not reach the log" || { echo "FAIL the override was logged as the duration"; fail=1; }
+out="$(BOOTUP_TIMEOUT_S=1 BOOTUP_TOOK_S=0 run)"
+took_real=$(tail -1 "$L" | awk '{print $2}')
+if (( took_real >= 1 )); then
+  [[ "$out" == *"of its 1 s limit"* ]] && echo "ok   the fixture override leaves the limit warning alone" || { echo "FAIL override silenced the limit line"; fail=1; }
+else echo "ok   limit-vs-override: skipped, this start took under 1 s"; fi
 seed 10 10 10 10 10 10
 BOOTUP_TIMEOUT_S=100000 run >/dev/null
 n=$(wc -l < "$L" | tr -d ' ')
