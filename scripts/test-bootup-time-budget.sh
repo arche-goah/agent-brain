@@ -50,7 +50,9 @@ W="$TMP/.claude-state/bootup-trend-warned"
 seed() { : > "$L"; rm -f "$W"; for v in "$@"; do echo "2026-11-01T10:00:00 $v" >> "$L"; done; }
 trend() { # name, expect line|silent, took, [min] - each call a fresh day (the warned stamp removed)
   rm -f "$W"
-  local out; out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S="$3" BOOTUP_TREND_MIN_S="${4:-15}" run)"
+  local out
+  if [ -n "${4:-}" ]; then out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S="$3" BOOTUP_TREND_MIN_S="$4" run)"
+  else out="$(unset BOOTUP_TREND_MIN_S; BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S="$3" run)"; fi   # no 4th: the default floor
   local got=silent; [[ "$out" == *"more than twice its baseline"* ]] && got=line
   [ "$got" = "$2" ] && echo "ok   trend: $1" || { echo "FAIL trend: $1 (want $2, got $got)"; fail=1; }
   LAST="$out"
@@ -92,11 +94,13 @@ out="$(BOOTUP_TIMEOUT_S=1 BOOTUP_TOOK_S=0 run)"
 took_real=$(tail -1 "$L" | awk '{print $2}')
 if (( took_real >= 1 )); then
   [[ "$out" == *"of its 1 s limit"* ]] && echo "ok   the fixture override leaves the limit warning alone" || { echo "FAIL override silenced the limit line"; fail=1; }
-else echo "ok   limit-vs-override: skipped, this start took under 1 s"; fi
+else echo "SKIP limit-vs-override: this start took under 1 s"; fi
 seed 10 10 10 10 10 10
 BOOTUP_TIMEOUT_S=100000 run >/dev/null
 n=$(wc -l < "$L" | tr -d ' ')
 [ "$n" = 7 ] && echo "ok   every start writes its duration" || { echo "FAIL duration log has $n lines, want 7"; fail=1; }
+last=$(tail -1 "$L")
+[[ "$last" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\ [0-9]+$ ]] && (( ${last##* } < 600 )) && echo "ok   the logged line is <time> <real seconds>" || { echo "FAIL logged line: $last"; fail=1; }
 seed $(seq 1 401)
 BOOTUP_TIMEOUT_S=100000 run >/dev/null
 n=$(wc -l < "$L" | tr -d ' ')
