@@ -20,7 +20,9 @@
  * when a check needs it; `<synthetic>` or an unknown family = not measured.
  *
  * CHECK 1 — `gh pr create`: the body carries a `Risk:` line at or above the floor of the branch's files
- *   (`git diff --name-only origin/main...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
+ *   (`git diff --name-only origin/<base>...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
+ *   hook's cwd; <base> = the create invocation's own `--base`/`-B`, else the default branch, and the default
+ *   branch again - said on stderr - when that base gives no readable or no changed files;
  *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`), and the session's model is at
  *   least `minimum.<risk>.build`.
  * GAPS (operator order 2026-11-15, the macOS instance): a review also says what it tried in order to BREAK the
