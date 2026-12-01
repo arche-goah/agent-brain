@@ -263,7 +263,12 @@ function branchFiles(cwd, prBase) {
   // A stacked PR (`--base <its parent's branch>`) is scored by what IT changes against that base, not by its parent's
   // files against main (2026-12-01: #733 on #722 got the floor of ci.yml, which only #722 changes).
   if (prBase) {
-    try { return git(['diff', '--name-only', `origin/${prBase}...HEAD`]).split('\n').filter(Boolean); } catch (e) { /* base not fetched: the default below */ }
+    // An unreadable base, or an empty diff against it (the base IS the head's own branch), falls back to the default
+    // branch - said, never a silent "no files" (review of #735).
+    let got = null;
+    try { got = git(['diff', '--name-only', `origin/${prBase}...HEAD`]).split('\n').filter(Boolean); } catch (e) { got = null; }
+    if (got && got.length) return got;
+    console.error(`content-review-gate: --base ${prBase} gives ${got ? 'no changed files' : 'no readable diff'} - scored against the default branch`);
   }
   // the remote's default branch, not a fixed `main` (review of #478)
   let base = 'origin/main';
@@ -276,7 +281,10 @@ function branchFiles(cwd, prBase) {
  * by a brain script and forced to "medium"): the files come from the repo's compare view of `--head` instead, and
  * without `--head` they are unreadable (not checked, said on stderr). */
 function createFiles(cmd, cwd) {
-  const prBase = (/--base[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1] || '';
+  // the --base/-B flag of the parsed `gh pr create` invocation, never a `--base` word elsewhere in the text (a title,
+  // a body, an earlier `gh pr list`; review of #735)
+  let prBase = '';
+  try { prBase = ((require('./pr-repo.cjs').prCalls(cmd, cwd, false, ['create']) || [])[0] || {}).baseFlag || ''; } catch (e) { prBase = ''; }
   if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd, prBase);
   const repo = repoArg(cmd);
   if (!repo) return branchFiles(cwd, prBase);

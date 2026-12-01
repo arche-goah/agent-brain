@@ -105,6 +105,19 @@ git -C "$T/ssh" add docs/page.md
 git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m doc
 create_in "a stacked PR (--base parent) that only adds a doc is not scored by the parent's gate file" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" allow
 create_in "  ... the same PR against main still carries the gate file (control)" "$T/ssh" "gh pr create -R o/r --base main --body-file $N/body-low.md" block
+# review of #735: the base is the parsed invocation's flag, never a `--base` word elsewhere in the text
+create_in "  ... -B parent (short flag) is read too" "$T/ssh" "gh pr create -R o/r -B parent --body-file $N/body-low.md" allow
+create_in "  ... a title that mentions --base parent does not set the base" "$T/ssh" "gh pr create -R o/r --title \"stacked on --base parent\" --base main --body-file $N/body-low.md" block
+create_in "  ... the last --base wins (parent then main)" "$T/ssh" "gh pr create -R o/r --base parent --base main --body-file $N/body-low.md" block
+create_in "  ... a --base of an earlier gh pr list is not the create's" "$T/ssh" "gh pr list --base parent && gh pr create -R o/r --body-file $N/body-low.md" block
+create_in "  ... an unfetched base falls back to the default branch, said" "$T/ssh" "gh pr create -R o/r --base nowhere --body-file $N/body-low.md" block
+git -C "$T/ssh" update-ref refs/remotes/origin/main2 HEAD
+create_in "  ... the base the head itself is on (empty diff) falls back too" "$T/ssh" "gh pr create -R o/r --base main2 --body-file $N/body-low.md" block
+# the child touches a gate file itself: held against its own base
+mkdir -p "$T/ssh/helpers"; printf 'z\n' > "$T/ssh/helpers/y-gate.cjs"
+git -C "$T/ssh" add helpers/y-gate.cjs
+git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m gate2
+create_in "a stacked PR that touches a gate file itself is held against its own base" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" block
 create_in "create -R a foreign repo with --head: the compare view sets the floor" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "helpers/x-gate.cjs"
 create_in "create -R a foreign repo with --head, docs only in the compare view (control)" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
 # 2026-11-12 (#524, #525): `env -C <clone> gh pr create` was scored by the HOOK cwd's branch (the brain's working copy),
