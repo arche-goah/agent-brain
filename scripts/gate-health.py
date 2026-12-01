@@ -19,7 +19,8 @@ size and mtime, voided when either data file changes), so only new or growing tr
 
 Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-refusals 20] [--dir <transcript folder>]
                       [--markers <gate-markers.json>] [--all] [--rates] [--no-cache]
-  prints one line per finding, nothing when all is quiet; --all lists every malfunctioning gate; --rates prints the table
+  prints one line per finding, nothing when all is quiet, one `NOT checked` line when no transcript of the window
+  could be read; --all lists every malfunctioning gate; --rates prints the table
   gate | refusals | by own marker | rate | rule path | calls carrying its marker. Exit 0 always (a report, not a gate).
 """
 from __future__ import annotations

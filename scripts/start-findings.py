@@ -12,9 +12,11 @@ State: <brain>/.claude-state/start-findings.json (instance state, never committe
   id             8 hex of the line with dates, shas and numbers normalised — the same finding keeps its id when
                  a count or an age in it changes; a line ending in a list (`…: a, b`) is keyed by its head
   text, detail   the latest line (without `!!`) and its indented sub-lines
+  also           the other lines of this start that share the id (they differ only in a count or a one-word tail);
+                 shown after the text, never dropped
   first_seen, last_seen, sessions_seen (one per distinct session id that saw it, information),
   days_seen, last_day (one per distinct local date that saw it)
-  owner          "ai", or "operator" when the line matches an operator pattern (built-ins below, plus the
+  owner          "ai", or "operator" when any of its lines matches an operator pattern (built-ins below, plus the
                  instance's `operator_patterns` in .claude/rules/start-findings.json)
   handled_at, handled_by, handled_how, handled_session   set by `handled`; cleared (and `reopened` counted) when
                  the finding is back at a later session start — a fix that did not hold is not a fix
