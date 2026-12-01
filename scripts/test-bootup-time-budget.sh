@@ -46,24 +46,45 @@ check "settings limit far above: no line"       "$out" no-line
 rm -f "$TMP/.claude/settings.json"
 mkdir -p "$TMP/.claude-state"
 L="$TMP/.claude-state/bootup-times.log"
-seed() { : > "$L"; for v in "$@"; do echo "2026-11-01T10:00:00 $v" >> "$L"; done; }
-trend() { # name, expect line|silent, took, [min]
+W="$TMP/.claude-state/bootup-trend-warned"
+seed() { : > "$L"; rm -f "$W"; for v in "$@"; do echo "2026-11-01T10:00:00 $v" >> "$L"; done; }
+trend() { # name, expect line|silent, took, [min] - each call a fresh day (the warned stamp removed)
+  rm -f "$W"
   local out; out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S="$3" BOOTUP_TREND_MIN_S="${4:-15}" run)"
   local got=silent; [[ "$out" == *"more than twice its baseline"* ]] && got=line
   [ "$got" = "$2" ] && echo "ok   trend: $1" || { echo "FAIL trend: $1 (want $2, got $got)"; fail=1; }
+  LAST="$out"
 }
 seed 10 10 10 10 10 10
-trend "21 s against a baseline of 10 s says so"           line   21
-trend "20 s is not MORE than twice 10 s"                   silent 20
-trend "below 15 s a doubling is noise"                     silent 14 15
+trend "21 s against a baseline of 10 s says so"            line   21
+[[ "$LAST" == *"slowest: "* ]] && echo "ok   trend: the line names the slowest parts" || { echo "FAIL trend: no slowest parts"; fail=1; }
+trend "20 s is not MORE than twice 10 s"                    silent 20
+seed 5 5 5 5 5 5
+trend "14 s against 5 s stays silent under the 15 s floor"  silent 14
+trend "  ... the same with the floor at 0 says so (control)" line 14 0
 seed 10 10 10 10
-trend "fewer than five starts: no baseline yet"            silent 50
+trend "fewer than five starts: no baseline yet"             silent 50
+# the MEDIAN, not the max or min: 1 5 5 50 50 -> median 5, min 1, max 50
+seed 1 5 5 50 50
+trend "9 s against median 5 is silent (min would fire)"     silent 9 0
+trend "11 s against median 5 says so (max would not)"       line   11 0
 # a gradual ramp: 20 oldest at 10 s, then 180 rising to 79 s - the baseline stays where it began
 seed $(for i in $(seq 1 20); do echo 10; done) $(for i in $(seq 1 180); do echo $(( 10 + i * 69 / 180 )); done)
 trend "a slow ramp 10 -> 79 s is measured against its start" line 31
-seed 10 10 10 abc 10 10 10
-out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=40 run)"
-[[ "$out" == *"=== END BOOTUP ==="* && "$out" == *"more than twice its baseline"* ]] && echo "ok   trend: a broken line in the log is skipped, the report survives" || { echo "FAIL trend: broken log line killed the report"; fail=1; }
+# broken lines in the log: without the numeric filter the median is the word "abc" and set -u ends the hook
+seed abc abc abc 100 100 100 100 100
+out="$(rm -f "$W"; BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=150 run)"
+[[ "$out" == *"=== END BOOTUP ==="* && "$out" != *"more than twice"* ]] && echo "ok   trend: broken log lines are skipped, the report survives" || { echo "FAIL trend: broken log lines"; fail=1; }
+# once a day: the second slow start of the same day stays silent
+seed 10 10 10 10 10 10
+rm -f "$W"
+BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=30 run >/dev/null
+out="$(BOOTUP_TIMEOUT_S=100000 BOOTUP_TOOK_S=30 run)"
+[[ "$out" != *"more than twice"* ]] && echo "ok   trend: said once a day" || { echo "FAIL trend: repeated on the same day"; fail=1; }
+# the override reaches the trend only: the limit line and the log keep the real duration
+seed 10 10 10 10 10 10
+out="$(BOOTUP_TIMEOUT_S=0 BOOTUP_TOOK_S=0 run)"
+[[ "$out" == *"of its 0 s limit"* ]] && echo "ok   the fixture override leaves the limit warning alone" || { echo "FAIL override silenced the limit line"; fail=1; }
 seed 10 10 10 10 10 10
 BOOTUP_TIMEOUT_S=100000 run >/dev/null
 n=$(wc -l < "$L" | tr -d ' ')
