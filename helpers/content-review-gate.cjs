@@ -282,7 +282,7 @@ function branchFiles(cwd, prBase) {
  * without `--head` they are unreadable (not checked, said on stderr). */
 function createFiles(cmd, cwd) {
   // the --base/-B flag of the parsed `gh pr create` invocation, never a `--base` word elsewhere in the text (a title,
-  // a body, an earlier `gh pr list`; review of #735)
+  // a body, an earlier listing of PRs; review of #735)
   let prBase = '';
   try { prBase = ((require('./pr-repo.cjs').prCalls(cmd, cwd, false, ['create']) || [])[0] || {}).baseFlag || ''; } catch (e) { prBase = ''; }
   if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd, prBase);
