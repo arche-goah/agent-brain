@@ -351,16 +351,25 @@ def run_check(cmd, root, timeout, shell):
 _PR_LIST = {}   # pin path -> {number: [shas]} read once per run, or None when the list could not be read
 
 
+_DEADLINE = []   # the running reconcile's monotonic deadline, set in _reconcile
+
+
 def pr_list(pin, timeout):
     """Head and merge commit of the pin repo's PRs, read with ONE call per run (the newest 1000, any state).
 
     Before, every PR an entry names was one `gh pr view` of about a second: measured 2026-11-30, 58 lookups in
     one brain's ledgers, out of the budget of the checks."""
     if pin not in _PR_LIST:
+        # bounded by what is left of the run's budget (Windows review of #734, 2026-12-02: the list took 12.7 s and
+        # could run ~10 s past budget_s); no time left = unreadable this run, never a wait past the budget
+        left = (_DEADLINE[0] - time.monotonic()) if _DEADLINE else None
+        cap = max(timeout * 3, 15) if left is None else min(max(timeout * 3, 15), left)
+        if cap < 1:
+            return None
         try:
             r = subprocess.run(["gh", "pr", "list", "--state", "all", "--limit", "1000", "--json",
                                 "number,headRefOid,mergeCommit"], cwd=pin, capture_output=True, text=True,
-                               encoding="utf-8", timeout=max(timeout * 3, 15))
+                               encoding="utf-8", timeout=cap)
             rows = json.loads(r.stdout) if r.returncode == 0 else None
         except (OSError, subprocess.SubprocessError, ValueError):
             rows = None   # CHECK-OK: None = "list unreadable", pr_commits() then asks per PR as before
@@ -624,6 +633,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     pin_since = pin_date(pin, timeout) if pin else ""
     baseline = seen is not None and not seen
     deadline = time.monotonic() + budget
+    _DEADLINE[:] = [deadline]
     local, network, pins = [], [], []
     for rel in ledgers:
         path = pathlib.Path(root) / rel

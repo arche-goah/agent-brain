@@ -286,6 +286,12 @@ def main():
     spec = importlib.util.spec_from_file_location("lr", SCRIPT)
     lr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lr)
+    # Windows review of #734 (2026-12-02): the one PR list is bounded by what is left of the run's budget
+    lr._DEADLINE[:] = [time.monotonic() - 1]
+    t0 = time.monotonic()
+    res = lr.pr_list(tempfile.gettempdir(), 5)
+    ok(res is None and time.monotonic() - t0 < 1, "pr_list with no budget left reads nothing and waits for nothing", str(res))
+    lr._DEADLINE[:] = []
     for cmd in ["find . -name x -delete", "find . -name x -exec rm {} ;", "find . -exec rm {} +",
                 "test -f a & rm -f b", "diff <(rm -f b) a", "git diff --output=out.txt",
                 "git log --output out.txt", "git grep -Ovi x", "test -f a; rm -f b",
