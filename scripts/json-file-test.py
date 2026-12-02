@@ -191,6 +191,10 @@ NEST = ('import json\nwith open("b.json", encoding="utf-8-sig") as fh:\n    with
 rc, out = lint({"x.py": NEST}, {})
 check("lint: the innermost with binds the name - the nested plain reader counts, the outer utf-8-sig one does not",
       rc == 1 and "x.py: 1 own JSON reader" in out, out)
+RPLUS = 'import json\nwith open("a.json", "r+", encoding="utf-8") as fh:\n    a = json.load(fh)\n'
+rc, out = lint({"x.py": RPLUS}, {})
+check("lint: an r+ handle reads - its plain utf-8 json.load is a finding (Windows review of #726, 2026-12-02)",
+      rc == 1 and "x.py: 1 own JSON reader" in out, out)
 rc, out = subprocess.run([sys.executable, str(HERE / "py-json-reader-lint.py")], capture_output=True, text=True,
                          encoding="utf-8").returncode, ""
 check("lint: the core's own tree is at its list", rc == 0)

@@ -49,11 +49,12 @@ def is_json(call, name):
 
 
 def writes(call):
-    """True for an open call whose mode writes (w, a, x or +): no reader, whatever its encoding."""
+    """True for an open call whose mode only writes (w, a or x without +): no reader, whatever its encoding. A `+`
+    mode reads too (`r+`, `w+`): its json.load is a reader (Windows review of #726, 2026-12-02)."""
     mode = next((k.value for k in call.keywords if k.arg == "mode"), None)
     if mode is None and isinstance(call.func, ast.Name) and call.func.id == "open" and len(call.args) >= 2:
         mode = call.args[1]
-    return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax+")
+    return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax") and "+" not in mode.value
 
 
 def sites(src, name="<src>"):
