@@ -95,6 +95,21 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
 | `SESSIONS: changed` | own-account work may now come from that session; a PR of a parallel session is handled by its author session |
 | `WATCHER-DIED` / `WATCH-ERROR` | the watch is blind for that channel — say so, fix or re-arm |
 
+## Read everything, then triage, then work — the inbox
+
+A notification shows a burst's head only; the watch's log holds every line. The order (operator, 2026-12-02,
+after 23 reviews lay unread for hours behind a cut notification) is binding and carried by `helpers/inbox.cjs`
+and its Stop check `INBOX`:
+
+1. **Read every item in full:** `node core/helpers/inbox.cjs read --all` prints each comment, PR, push, red run and
+   shared-memory entry the watch logged, whole, and records the read. An own post (this instance's key) is done.
+2. **Triage each:** `triage <id> P1|P2|P3 "<action>"` — P1 blocks a merge, a train or another party now; P2 is
+   owed work for the next train; P3 is a follow-up — or `triage <id> none "<why>"`. The action names who builds
+   (the finding's `builder:`; for "the macOS instance" / "the PR author" that is THIS session unless the ledger
+   names another live one).
+3. **Work the list by priority:** `list`, then `done <id> "<how>"` per item.
+The turn does not end while an item is unread or untriaged.
+
 ## Autonomous handling — the DEFAULT once armed
 
 Arming IS the order. Observation mode ("only report", "do not merge") is the explicit
