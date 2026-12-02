@@ -61,6 +61,11 @@ never writing outside the own scratch folder.
 W7 and the rest of W4 have no general carrier: a stamp or a marker is checked where it is read (the gate that reads
 it names the head or the source it must match).
 
+Each carrier is itself a check and has its own known gaps (Windows review of this document, 2026-12-02): the FORM-ONLY
+reader missed `git show <rev>:<path>`, `git rev-parse --verify <rev>:<path>` and `gh pr view --json title` (fixed in
+#731); a declared survivor in `mutation-probe.json` accepted any date shape and a due day moved later than main's (fixed
+in #722). A carrier named here is a floor, not a proof: the mutation probe reads each of them like any other check.
+
 ## When to use it
 
 - Before a check is trusted for a decision (a merge, a tick in a ledger, "green"): ask the one question of it.

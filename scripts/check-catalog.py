@@ -176,6 +176,9 @@ def rows_selftests(root):
 
 CODE = re.compile(r"^[A-Za-z0-9_.-]+\.(?:py|sh|cjs|js)$")
 SUITE = re.compile(r"^(test-.+\.(sh|cjs|py)|.+-test\.(py|sh|cjs))$")
+# Sources that only NAME a script (prose, registers, conventions): no caller. Skills stay callers - a skill's steps
+# are what the agent runs.
+DOC_ONLY = re.compile(r"^(?:docs/|rules/|templates/.+\.md$|(?:CONVENTIONS|AGENTS|CONTRIBUTING|ONBOARDING)\.md$)")
 
 
 def rows_called(root, listed):
@@ -228,8 +231,13 @@ def rows_called(root, listed):
             pat += r"|^\s*(?:import|from)\s+" + re.escape(stem) + r"\b"
         rx = re.compile(pat, re.M)
         callers = sorted(c for c, t in texts.items() if c != rel and rx.search(t))
-        if callers:
-            trig = "named by " + ", ".join(callers[:3]) + (f" (+{len(callers) - 3} more)" if len(callers) > 3 else "")
+        # A doc, a rule text or a register only NAMES a script; nothing runs it from there (Windows review of #733,
+        # 2026-12-02: invariant-index.py read "named by docs/os-traps.md" - its line in a lint allow-list).
+        runners = [c for c in callers if not DOC_ONLY.match(c)]
+        if runners:
+            trig = "named by " + ", ".join(runners[:3]) + (f" (+{len(runners) - 3} more)" if len(runners) > 3 else "")
+        elif callers:
+            trig = "only mentioned in " + ", ".join(callers[:3]) + " - nothing runs it"
         else:
             trig = "nothing in the core names it"
         out.append((rel, trig, first_sentence(os.path.join(root, rel))))
