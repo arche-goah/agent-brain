@@ -661,6 +661,16 @@ def main():
         ok("run-open-own" not in fo and "merge-open-own" not in fo,
            "FORM-ONLY control: a check with a run in it, and the merge, are proofs", out)
         ok("form-ticked" not in fo, "FORM-ONLY names open entries only - ticked ones are the report's", out)
+        # Windows review of #731 (2026-12-02): three more word-or-file probes passed as proof of delivery
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lr", SCRIPT)
+        lr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lr)
+        for cmd in ("git show HEAD:docs/x.md | grep -q word", "git rev-parse --verify HEAD:docs/x.md",
+                    "gh pr view 5 --json title | grep -q word", "gh pr view 5 --json title,body | grep -q x"):
+            ok(lr.form_only(cmd), f"form_only: `{cmd}` is a word-or-file probe")
+        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
+            ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
         rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")
         res = json.loads(out)
         ok(res == {"form-open-own": "form-only", "run-open-own": "pass", "form-ok-declared": "pass"},
