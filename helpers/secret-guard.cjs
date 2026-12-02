@@ -221,6 +221,18 @@ function wordCandidates(word) {
   return [w, ...w.split(/[=,:<>]/)].map(s => s.replace(/^[0-9&]+/, '')).filter(Boolean);
 }
 
+// A key PATH handed over as an identity argument is named, not read (heavy-metal bench, 2026-12-02: `scp -i <key>`
+// and a deploy script's `--key <key>` were refused). Long forms for any command; `-i` and `-o IdentityFile=` only
+// for the ssh family - `base64 -i <file>` reads its input. A script given the path may still read it: the long
+// form trusts the flag's name, which a script chooses.
+const SSH_FAMILY = new Set(['ssh', 'scp', 'sftp', 'rsync', 'ssh-copy-id']);
+const IDENTITY_LONG = /^--(?:key|key-file|identity|identity-file|ssh-key)$/;
+function isIdentityArg(verb, prev, word) {
+  if (IDENTITY_LONG.test(prev) || /^--(?:key|key-file|identity|identity-file|ssh-key)=/.test(word)) return true;
+  if (!SSH_FAMILY.has(verb)) return false;
+  return prev === '-i' || /^-oIdentityFile=/i.test(word) || (prev === '-o' && /^IdentityFile=/i.test(word));
+}
+
 let PT = null;
 function pt() {
   if (PT === null) { try { PT = require('./published-text.cjs'); } catch (e) { PT = false; } }
@@ -267,6 +279,7 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
     }
     const interp = INTERP.test(verb);
     for (let k = i; k < w.length; k++) {
+      if (k > i && isIdentityArg(verb, w[k - 1], w[k])) continue;
       for (const c of wordCandidates(w[k])) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
       if (interp || /[\s(]/.test(w[k])) {
         for (const m of String(w[k]).matchAll(QUOTED)) {
