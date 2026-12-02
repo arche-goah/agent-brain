@@ -446,6 +446,8 @@ def main() -> int:
                      "a branch that carries the release commit may be asked"),
                     ("Release with members", "Please run the fixtures on Windows at the head of #8 (members #1, #7).", [], 0,
                      "a release head named with its members passes"),
+                    ("Release plus single PR", "Please run the fixtures on Windows at the head of #8 and #1.", [], 2,
+                     "a release head next to an unrelated single PR is refused for the single PR (review of #662, 2026-12-02)"),
                     ("Train head by commit", "Please run the full lint on Windows at 72c6663 (train 2026-11-23-strand).", [], 2,
                      "a train head named only by its commit is refused when it carries no release commit"),
                     ("Release head by commit", "Please run the full lint on Windows at f46f083 (release 2.1.3).", [], 0,

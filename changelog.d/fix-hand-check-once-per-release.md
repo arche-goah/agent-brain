@@ -15,3 +15,7 @@
   such head only when the repo itself reads (`gh api repos/<repo>`), and "Could not resolve to a Repository" stays
   unread, so a repo the token cannot see is never told to fix the name. `<repo>#n` without a space binds to that repo (it was read as no PR). Replay over 87 Windows requests
   since 2026-11-06: main refuses 15, this 35; the 20 new holds are train heads and single-PR re-checks, no release head.
+  Windows review 2026-12-02: a release head named next to others cleared every head ("#664 and #725" let #725 through,
+  main refused it); now it clears only itself and the PRs the text names as its members ("members #1, #7"), each other
+  head is judged. Fixture case "release plus single PR" fails on 221f36a3. Debt: a date written as 7-40 digits after
+  "at" is still read as a commit (review point 2).
