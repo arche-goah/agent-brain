@@ -126,6 +126,13 @@ done
 printf -- '---\nname: f\nmetadata:\n  von: dev-a\n---\nbody without numbers\n' > "$SM/core/request-core-590-thing-2026-09-14.md"
 out="$(printf '%s' "$(noask 590 2026-09-15T05:00:00Z)" | SHARED_MEMORY_SELF=dev-a "$PY" "$BALL" --now "$NOW")"
 [ -z "$out" ] && ok "the file name core-590 names the PR" || bad "file-name request: got: $out"
+# design review 2026-12-03: a mention in an own NOTE or reply is no review request
+printf -- '---\nname: n\nmetadata:\n  von: dev-a\n---\nstate of the strand: #592 and #593 are open\n' > "$SM/core/note-strand-2026-09-14.md"
+printf -- '---\nname: y\nmetadata:\n  von: dev-a\n---\nanswered, see #594\n' > "$SM/core/reply-x-2026-09-14.md"
+for n in 592 594; do
+  out="$(printf '%s' "$(noask $n 2026-09-15T05:00:00Z)" | SHARED_MEMORY_SELF=dev-a "$PY" "$BALL" --now "$NOW")"
+  case "$out" in *"agent-brain#$n yours - no review asked"*) ok "an own note or reply naming #$n is no review request" ;; *) bad "note/reply silenced $n: ${out:-<silence>}" ;; esac
+done
 rm -rf "$SM/grandma3"
 rm -rf "$SM/.git" "$SM/core"
 
