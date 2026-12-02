@@ -346,6 +346,37 @@ def run_check(cmd, root, timeout, shell):
     return "pass" if r.returncode == 0 else "fail"
 
 
+_PR_LIST = {}   # pin path -> {number: [shas]} read once per run, or None when the list could not be read
+
+
+_DEADLINE = []   # the running reconcile's monotonic deadline, set in _reconcile
+
+
+def pr_list(pin, timeout):
+    """Head and merge commit of the pin repo's PRs, read with ONE call per run (the newest 1000, any state).
+
+    Before, every PR an entry names was one `gh pr view` of about a second: measured 2026-11-30, 58 lookups in
+    one brain's ledgers, out of the budget of the checks."""
+    if pin not in _PR_LIST:
+        # bounded by what is left of the run's budget (Windows review of #734, 2026-12-02: the list took 12.7 s and
+        # could run ~10 s past budget_s); no time left = unreadable this run, never a wait past the budget
+        left = (_DEADLINE[0] - time.monotonic()) if _DEADLINE else None
+        cap = max(timeout * 3, 15) if left is None else min(max(timeout * 3, 15), left)
+        if cap < 1:
+            return None
+        try:
+            r = subprocess.run(["gh", "pr", "list", "--state", "all", "--limit", "1000", "--json",
+                                "number,headRefOid,mergeCommit"], cwd=pin, capture_output=True, text=True,
+                               encoding="utf-8", timeout=cap)
+            rows = json.loads(r.stdout) if r.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            rows = None   # CHECK-OK: None = "list unreadable", pr_commits() then asks per PR as before
+        _PR_LIST[pin] = None if not isinstance(rows, list) else {
+            str(d.get("number")): [s for s in (d.get("headRefOid"), (d.get("mergeCommit") or {}).get("oid")) if s]
+            for d in rows if isinstance(d, dict)}
+    return _PR_LIST[pin]
+
+
 def pr_commits(pin, n, timeout):
     """Head and merge commit of PR n of the pin repo, or None when unreadable.
     A PR in a merge train is closed, not merged: its head is in the pin, not a merge commit.
@@ -356,6 +387,10 @@ def pr_commits(pin, n, timeout):
             return json.loads(pathlib.Path(fake).read_text(encoding="utf-8")).get(str(n))
         except (OSError, ValueError):
             return None
+    listed = pr_list(pin, timeout)
+    if listed is not None and str(n) in listed:
+        return listed[str(n)] or None
+    # not in the list (older than its 1000, or the list could not be read): ask for this one PR
     try:
         r = subprocess.run(["gh", "pr", "view", str(n), "--json", "headRefOid,mergeCommit"], cwd=pin,
                            capture_output=True, text=True, encoding="utf-8", timeout=timeout)
@@ -547,10 +582,28 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
         main.close()
 
 
+NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
+NET_JOBS = 8   # network checks of one run that wait at the same time
+
+
+def is_network(cmd):
+    """A check that asks GitHub (`gh ...` in any part): its time is the network's, not the check's."""
+    return bool(NETWORK_PART.search(cmd))
+
+
 def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin):
+    """Local checks first, then the ones that ask the network, several at a time.
+
+    Measured 2026-11-30 on a macOS instance (audit of the checks): 237 local checks ran in 3.2 s together, while
+    60 `gh` checks and 58 pin lookups (about 1.2 s each, one after the other, the first ledger carrying 45 of
+    them) used up the 30 s budget - 105 checks were "not reached", most of them local ones standing behind.
+    A local check never waits for the network now; the network checks run NET_JOBS at a time, and the pin
+    lookups read the PR list once (pr_commits). The budget and "not reached is never done" hold as before."""
     pin_since = pin_date(pin, timeout) if pin else ""
     baseline = seen is not None and not seen
     deadline = time.monotonic() + budget
+    _DEADLINE[:] = [deadline]
+    local, network, pins = [], [], []
     for rel in ledgers:
         path = pathlib.Path(root) / rel
         try:
@@ -578,8 +631,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                 kinds = EXIT_KIND.findall(e["text"])
                 if not e["done"] and kinds and kinds[-1] in OWN_WORK:
                     out["own_unchecked"].append(label(e, rel))
-                if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
-                    out["pin_met"].append(label(e, rel))
+                pins.append((e, rel, text))
                 continue
             if not permitted(chk, allowed):
                 out["refused"].append(label(e, rel))
@@ -587,43 +639,63 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             if not e["done"] and form_proof(e, chk):
                 out["form_only"].append(label(e, rel))   # refused as proof of delivery, not run
                 continue
-            # A check starts only while its full timeout still fits the budget, so a check that
-            # runs always gets its whole timeout — a slow one is "timeout", never cut short.
-            if deadline - time.monotonic() < timeout:
-                out["not_run"].append(label(e, rel))
-                continue
-            res = run_check(chk, root, timeout, shell)
-            # Red on the pin, but the check reads the pin: is the change merged on core main (2026-11-12)?
-            on_main = False
-            if res == "fail" and main.reads_pin(chk) and deadline - time.monotonic() >= timeout:
-                alt = main.rewrite(chk)
-                on_main = bool(alt) and permitted(alt, allowed) and run_check(alt, root, timeout, shell) == "pass"
-            # Negative control (operator 2026-10-28): a check that is green the first time it is
-            # seen on an open entry never showed it can be red — measured that day, two checks
-            # grepped a word that stood in the file before the work, one waited for a format the
-            # work never writes. Such an entry is UNPROVEN, not done, until its check is changed.
-            key = f"{label(e, rel)}\x1f{chk}"
-            first = None
-            # A brain's first run records "baseline": checks written before this rule are not judged.
-            if seen is not None and res in ("pass", "fail"):
-                first = seen.setdefault(key, "baseline" if baseline else res)
-            if res in ("timeout", "error"):
-                out["broken"].append(f"{label(e, rel)} ({res})")
-            elif res == "pass" and not e["done"] and first == "pass":
-                out["unproven"].append(label(e, rel))
-                out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
-            elif (res == "pass" or on_main) and not e["done"] and PARKED_EXIT.search(e["text"]):
-                pass   # parked: neither DONE-OPEN nor MERGED-MAIN (both feed the "tick it" rows; review of #671)
-            elif res == "pass" and not e["done"]:
-                out["done_open"].append(label(e, rel))
-                out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
-            elif on_main and not e["done"]:
-                # done in the core; open-items.py lists it with the DONE-OPEN rows ("check green - tick it")
-                out["merged_main"].append(label(e, rel))
-                out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
-                                                           "where": "core main, not pinned"})
-            elif res == "fail" and e["done"] and not on_main:
-                out["regressed"].append(label(e, rel))
+            (network if is_network(chk) else local).append((e, rel, chk))
+
+    def judge(e, rel, chk, res):
+        # Red on the pin, but the check reads the pin: is the change merged on core main (2026-11-12)?
+        on_main = False
+        if res == "fail" and main.reads_pin(chk) and deadline - time.monotonic() >= timeout:
+            alt = main.rewrite(chk)
+            on_main = bool(alt) and permitted(alt, allowed) and run_check(alt, root, timeout, shell) == "pass"
+        # Negative control (operator 2026-10-28): a check that is green the first time it is
+        # seen on an open entry never showed it can be red — measured that day, two checks
+        # grepped a word that stood in the file before the work, one waited for a format the
+        # work never writes. Such an entry is UNPROVEN, not done, until its check is changed.
+        key = f"{label(e, rel)}\x1f{chk}"
+        first = None
+        # A brain's first run records "baseline": checks written before this rule are not judged.
+        if seen is not None and res in ("pass", "fail"):
+            first = seen.setdefault(key, "baseline" if baseline else res)
+        if res in ("timeout", "error"):
+            out["broken"].append(f"{label(e, rel)} ({res})")
+        elif res == "pass" and not e["done"] and first == "pass":
+            out["unproven"].append(label(e, rel))
+            out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
+        elif (res == "pass" or on_main) and not e["done"] and PARKED_EXIT.search(e["text"]):
+            pass   # parked: neither DONE-OPEN nor MERGED-MAIN (both feed the "tick it" rows; review of #671)
+        elif res == "pass" and not e["done"]:
+            out["done_open"].append(label(e, rel))
+            out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
+        elif on_main and not e["done"]:
+            # done in the core; open-items.py lists it with the DONE-OPEN rows ("check green - tick it")
+            out["merged_main"].append(label(e, rel))
+            out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
+                                                       "where": "core main, not pinned"})
+        elif res == "fail" and e["done"] and not on_main:
+            out["regressed"].append(label(e, rel))
+
+    for e, rel, chk in local:
+        # A check starts only while its full timeout still fits the budget, so a check that
+        # runs always gets its whole timeout — a slow one is "timeout", never cut short.
+        if deadline - time.monotonic() < timeout:
+            out["not_run"].append(label(e, rel))
+            continue
+        judge(e, rel, chk, run_check(chk, root, timeout, shell))
+    # The network checks: NET_JOBS at a time, each batch only while a full timeout still fits. The verdicts
+    # are judged here, one after the other - judge() writes `seen` and may build the core-main worktree.
+    from concurrent.futures import ThreadPoolExecutor
+    for i in range(0, len(network), NET_JOBS):
+        batch = network[i:i + NET_JOBS]
+        if deadline - time.monotonic() < timeout:
+            out["not_run"].extend(label(e, rel) for e, rel, _ in batch)
+            continue
+        with ThreadPoolExecutor(len(batch)) as ex:
+            results = list(ex.map(lambda j: run_check(j[2], root, timeout, shell), batch))
+        for (e, rel, chk), res in zip(batch, results):
+            judge(e, rel, chk, res)
+    for e, rel, text in pins:
+        if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
+            out["pin_met"].append(label(e, rel))
     return out
 
 

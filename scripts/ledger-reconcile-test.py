@@ -286,6 +286,12 @@ def main():
     spec = importlib.util.spec_from_file_location("lr", SCRIPT)
     lr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lr)
+    # Windows review of #734 (2026-12-02): the one PR list is bounded by what is left of the run's budget
+    lr._DEADLINE[:] = [time.monotonic() - 1]
+    t0 = time.monotonic()
+    res = lr.pr_list(tempfile.gettempdir(), 5)
+    ok(res is None and time.monotonic() - t0 < 1, "pr_list with no budget left reads nothing and waits for nothing", str(res))
+    lr._DEADLINE[:] = []
     for cmd in ["find . -name x -delete", "find . -name x -exec rm {} ;", "find . -exec rm {} +",
                 "test -f a & rm -f b", "diff <(rm -f b) a", "git diff --output=out.txt",
                 "git log --output out.txt", "git grep -Ovi x", "test -f a; rm -f b",
@@ -687,6 +693,87 @@ def main():
         os.remove(R / ".claude" / "rules" / "ledgers.json")
         rc, out = run(root, "--form-report")
         ok(rc == 2 and "NOT counted" in out, "--form-report without registered ledgers is 'not counted', never 0", out)
+
+    # The network never costs a local check its run (audit of the checks 2026-11-30: 60 `gh` checks and 58 pin
+    # lookups, one after the other, used up the budget and 105 checks - most of them local - were "not reached").
+    # A fake `gh` that takes a second: six network checks stand BEFORE one local check, the budget fits three in a row.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "marker-present").write_text("", encoding="utf-8")
+        (R / "docs").mkdir()
+        (R / "bin").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        with open(R / "bin" / "gh", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write('#!/bin/sh\necho "$*" >> "$GH_LOG"\ncase "$1 $2" in\n  "pr list") cat "$GH_LIST";;\n'
+                     '  "pr view") sleep 1; echo \'{"state":"MERGED"}\';;\nesac\n')
+        os.chmod(R / "bin" / "gh", 0o755)
+        net = "".join(f"- [ ] **merged {i}** (2026-11-30)\n  id: net-{i}\n  check: gh pr view {i} --json state | grep -q MERGED\n\n"
+                      for i in range(1, 7))
+        (R / "docs" / "orders.md").write_text(
+            net + "- [ ] **local** (2026-11-30)\n  id: local-behind\n  check: test -f marker-present\n", encoding="utf-8")
+        with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 2, "budget_s": 5,
+                       "allowed": ["test", "grep", "gh pr view"]}, fh)
+        env = dict(os.environ, PATH=str(R / "bin") + os.pathsep + os.environ.get("PATH", ""), GH_LOG=str(R / "gh.log"))
+        r = subprocess.run([sys.executable, SCRIPT, "--root", root, "--brief"], env=env,
+                           capture_output=True, text=True, encoding="utf-8")
+        out = r.stdout + r.stderr
+        do = next((l for l in out.splitlines() if "done but still open" in l), "")
+        ok("local-behind" in do, "a local check behind six network checks is reached - local checks run first", out)
+        ok("not reached" not in out, "the six network checks run several at a time and all fit the budget", out)
+        ok("7 entr" in do, "all seven verdicts are judged (six network, one local)", out)
+        calls = (R / "gh.log").read_text(encoding="utf-8").splitlines() if (R / "gh.log").exists() else []
+        ok(len(calls) == 6, "each network check ran once", "\n".join(calls))
+
+    # The pin lookups read the PR list ONCE per run instead of one `gh pr view` per PR. POSIX only: the lookup starts
+    # `gh` from Python, and a shell script is no program Windows can start that way (the list call itself is the same
+    # on every OS; the Windows job runs every other case of this suite).
+    if os.name == "nt":
+        print("  --   pin lookups through one PR list: not run on Windows (the fake gh is a shell script)")
+    else:
+        with tempfile.TemporaryDirectory() as root:
+            R = pathlib.Path(root)
+            P = R / "core"
+            P.mkdir()
+            g = ["git", "-C", str(P), "-c", "user.email=t@t", "-c", "user.name=t"]
+            subprocess.run(g[:3] + ["init", "-q", "-b", "main"], check=True)
+            (P / "a").write_text("a", encoding="utf-8")
+            subprocess.run(g[:3] + ["add", "a"], check=True)
+            subprocess.run(g + ["commit", "-qm", "in pin"], check=True)
+            inside = subprocess.run(g[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            (R / "docs").mkdir()
+            (R / "bin").mkdir()
+            (R / ".claude" / "rules").mkdir(parents=True)
+            with open(R / "bin" / "gh", "w", encoding="utf-8", newline="\n") as fh:
+                fh.write('#!/bin/sh\necho "$*" >> "$GH_LOG"\ncase "$1 $2" in\n  "pr list") cat "$GH_LIST";;\n'
+                         '  "pr view") echo \'{"headRefOid":"' + "0" * 40 + '","mergeCommit":null}\';;\nesac\n')
+            os.chmod(R / "bin" / "gh", 0o755)
+            with open(R / "list.json", "w", encoding="utf-8", newline="\n") as fh:
+                json.dump([{"number": 1, "headRefOid": inside, "mergeCommit": None},
+                           {"number": 2, "headRefOid": "1" * 40, "mergeCommit": None},
+                           {"number": 3, "headRefOid": "2" * 40, "mergeCommit": {"oid": inside}}], fh)
+            with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
+                json.dump({"ledgers": ["docs/l.md"], "allowed": ["test"]}, fh)
+            (R / "docs" / "l.md").write_text(
+                "- [ ] **one** (2026-11-02)\n  id: list-met-head\n  check: none — waits for the pin that carries #1\n\n"
+                "- [ ] **three** (2026-11-02)\n  id: list-met-merge\n  check: none — waits for the pin that carries #3\n\n"
+                "- [ ] **two** (2026-11-02)\n  id: list-one-outside\n  check: none — after the Pin with agent-brain#1 and #2\n\n"
+                "- [ ] **nine** (2026-11-02)\n  id: list-not-listed\n  check: none — the pin with #9\n", encoding="utf-8")
+            env = dict(os.environ, PATH=str(R / "bin") + os.pathsep + os.environ.get("PATH", ""),
+                       GH_LOG=str(R / "gh.log"), GH_LIST=str(R / "list.json"))
+            env.pop("LEDGER_RECONCILE_PR_SHAS", None)
+            r = subprocess.run([sys.executable, SCRIPT, "--root", root, "--brief"], env=env,
+                               capture_output=True, text=True, encoding="utf-8")
+            out = r.stdout + r.stderr
+            pm = next((l for l in out.splitlines() if "waiting for a pin" in l), "")
+            ok("list-met-head" in pm and "list-met-merge" in pm,
+               "pin lookups: a PR's head or merge commit from the ONE list call counts", out)
+            ok("list-one-outside" not in pm and "list-not-listed" not in pm,
+               "pin lookups control: a PR outside the pin, and one the list does not carry, keep the entry silent", out)
+            calls = (R / "gh.log").read_text(encoding="utf-8").splitlines() if (R / "gh.log").exists() else []
+            ok(sum(c.startswith("pr list") for c in calls) == 1, "pin lookups: the PR list is read once per run", "\n".join(calls))
+            ok([c for c in calls if c.startswith("pr view")] == ["pr view 9 --json headRefOid,mergeCommit"],
+               "pin lookups: only the PR the list does not carry is asked for by itself", "\n".join(calls))
 
     print()
     if fails:
