@@ -719,7 +719,10 @@ def derive(table, cfg, now):
             else:
                 c, why = None, "exit other-side, but no open request to the other side names this entry"
         due = "derived_ledger_todo" if (l.get("origin") == "derived" and (l.get("class") or "todo") == "todo"
-                                        and ex not in ("parked", "operator-decision", "other-side")) else None
+                                        and ex not in ("parked", "operator-decision", "other-side")
+                                        # an exit that waits for an event, not a time (`later-at-system`, `later`): its due
+                                        # is that event, which C5 re-measures (first real run: 75 false past-due rows)
+                                        and not ex.startswith("later")) else None
         out.append({"id": l["id"], "kind": "ledger", "ref": l.get("path"), "title": l.get("title"), "judged": True,
                     "state": ex or "open", "actor": actor, "carrier": c, "carrier_missing": why,
                     "last_event": l.get("exit_date") or l.get("created"),
