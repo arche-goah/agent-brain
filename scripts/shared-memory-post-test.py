@@ -77,6 +77,12 @@ def files(repo: Path) -> set[str]:
 
 
 def main() -> int:
+    # Windows review of #727 (2026-12-02): a handover area's name never binds as a repo of its own.
+    smp = import_module("shared-memory-post")
+    got = smp.asked_prs(["Windows check of core #5 at its head."], "o/agent-brain", "core", "Windows check of core #5.")
+    check("'core #5' in the core area binds to the default repo, not <owner>/core", got == [("o/agent-brain", "5")], str(got))
+    got = smp.asked_prs(["Windows check of heavy-metal #5."], "o/agent-brain", "heavy-metal", "Windows check of heavy-metal #5.")
+    check("control: a project area still binds to its own repo", got == [("o/heavy-metal", "5")], str(got))
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
@@ -321,6 +327,9 @@ def main() -> int:
              "Is a full mutation run cheap enough for every train? Anything on Windows (path, shell) that would make "
              "the probe report false greens? Same form as last time, as a reply here.",
              0, "a design question naming Windows only inside a question is no Windows check"),
+            ("request", "Two questions for the Windows box",
+             "Does bash scripts/test-x.sh pass at head abc1234? Does a path with a space survive?",
+             2, "plain questions with a check word under a title naming Windows ask the run (review of #727, 2026-12-02)"),
             ("request", "Windows check at the new head",
              f"Re {wid}: please run the fixture at the new head abc1234.",
              2, "NEGATIVE: a real Windows check request to one device is still refused (id named next to it)"),
@@ -565,6 +574,8 @@ def main() -> int:
                      "CI at the head is not green", "NEGATIVE: that repo's red CI is still refused"),
                     ("core", "Windows check for PR #1 at head abc1234", "Please run it on Windows.", 2,
                      "o/core#1 carries no release commit", "NEGATIVE: a bare number in the core area is still the default repo's PR"),
+                    ("core", "Windows check of core #1 at head abc1234", "Please run it on Windows.", 2,
+                     "o/core#1 carries no release commit", "NEGATIVE: 'core #n' in the core area is the default repo's PR, no <owner>/core (review of #727)"),
                 ):
                     r = post(repo, "request", "--area", area, "--to", "os:windows", "--title", title, "--body", body,
                              me="alex-mac", brain=cip)

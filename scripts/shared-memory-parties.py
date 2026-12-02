@@ -326,6 +326,12 @@ def windows_check_asked(text: str, request: bool = False, ok_line: bool = True) 
     kept = []
     for s in SENTENCE.split(plain):
         if s.rstrip().endswith("?") and not QUESTION_ASK.search(s):
+            # a plain question is no ask - unless a request's title or address names Windows: then its questions with
+            # a check word ask the Windows run (Windows review of #727, 2026-12-02: "Two questions for the Windows
+            # box" / "Does bash scripts/test-x.sh pass at head ...?" went unheld). A question that names Windows only
+            # inside itself stays a design question.
+            if request and head_win and CHECK_WORD.search(" ".join(non_report_clauses(s, CHECK_WORD.search))):
+                return True
             continue
         if ASK_ON_WINDOWS.search(s):
             return True
