@@ -37,7 +37,9 @@ Usage:
                   says so (first arrival).
     --list        print the pairs and exit
 Exit 0 = every mutant was killed (or its survival is declared in scripts/mutation-probe.json),
-1 = a mutant survived, a suite could not be measured, or a declaration is new against --main-ref,
+1 = a mutant survived, a suite could not be measured, a mutant timed out, or a declaration is new against --main-ref
+(an `until` moved later than main's counts as new). A kill is "by a case" when the mutant's RESULT shows fewer passes
+than the base run's, else "by exit code only" (red, said apart, not failing the run),
 2 = usage error / nothing to probe.
 Declared survivors: scripts/mutation-probe.json {"accepted": [{"subject", "suite", "mutant", "reason", "until",
 "ref"}]} - `reason` says why, `until` (YYYY-MM-DD) is the day the debt is due, `ref` names where the debt is
@@ -106,6 +108,7 @@ INVERTS = {
 RESULT_RX = re.compile(r"^RESULT (\d+)/(\d+)", re.M)
 COVERS_RX = re.compile(r"^(?:#|//) covers:(.*)$", re.M)
 DATE_RX = re.compile(r"\d{4}-\d{2}-\d{2}")
+UNTIL_HORIZON_DAYS = 183   # a declared survivor is due within half a year; later is no due day
 
 
 def is_suite(name):
@@ -208,21 +211,36 @@ def read_entries(root):
 def parse_accepted(entries, today):
     """({key: text} for the entries that declare, [text] for the ones that do not and why)."""
     acc, void = {}, []
+    horizon = (datetime.date.fromisoformat(today) + datetime.timedelta(days=UNTIL_HORIZON_DAYS)).isoformat()
     for e in entries:
         key = entry_key(e)
         name = f"{key[2]} {key[0]} <- {key[1]}"
         until = str(e.get("until", "")).strip()
-        if not str(e.get("reason", "")).strip():
-            void.append(f"{name}: no reason")
-        elif not DATE_RX.fullmatch(until):
-            void.append(f"{name}: no `until` date (YYYY-MM-DD) - a debt without the day it is due stays")
+        reason = e.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            void.append(f"{name}: no reason (a text)")
+        elif not is_date(until):
+            void.append(f"{name}: no `until` date (YYYY-MM-DD, a real day) - a debt without the day it is due stays")
         elif not str(e.get("ref", "")).strip():
             void.append(f"{name}: no `ref` - where is the debt tracked (issue, PR, ledger id)?")
         elif until < today:
             void.append(f"{name}: past its `until` {until} - fix the suite, or move the date and say why in the ref")
+        elif until > horizon:
+            void.append(f"{name}: `until` {until} lies more than {UNTIL_HORIZON_DAYS} days ahead - a debt with no "
+                        f"real due day")
         else:
-            acc[key] = f"{e['reason'].strip()} (until {until}, {str(e['ref']).strip()})"
+            acc[key] = f"{reason.strip()} (until {until}, {str(e['ref']).strip()})"
     return acc, void
+
+
+def is_date(s):
+    if not DATE_RX.fullmatch(s):
+        return False
+    try:
+        datetime.date.fromisoformat(s)
+        return True
+    except ValueError:   # CHECK-OK: "no date" voids the declaration, so the survivor stays red
+        return False
 
 
 def new_against(root, ref, keys):
@@ -237,10 +255,12 @@ def new_against(root, ref, keys):
         return [], (f"FIRST ARRIVAL: {ref} carries no {ACCEPTED} - the tree's own list of declared survivors "
                     f"counts, unchecked against {ref}; closed by the merge that brings the file there")
     try:
-        main_keys = {entry_key(e) for e in json.loads(r.stdout.lstrip(chr(0xFEFF))).get("accepted", [])}
+        main_until = {entry_key(e): str(e.get("until", "")).strip()
+                      for e in json.loads(r.stdout.lstrip(chr(0xFEFF))).get("accepted", []) if isinstance(e, dict)}
     except (ValueError, AttributeError):
         return sorted(keys, key=str), f"{ref}:{ACCEPTED} is not readable JSON - every declaration counts as new"
-    return sorted((k for k in keys if k not in main_keys), key=str), None
+    # "only shrinks" holds for the due day too: an entry main carries whose `until` moved later counts as new
+    return sorted((k for k, u in keys.items() if k not in main_until or u > main_until[k]), key=str), None
 
 
 def main(argv=None):
@@ -284,7 +304,8 @@ def main(argv=None):
     entries = read_entries(root)
     accepted, void = parse_accepted(entries, a.today or datetime.date.today().isoformat())
     # against main every entry of the file counts, a void one too: the list itself only shrinks
-    new_decl, note = new_against(root, a.main_ref, {entry_key(e) for e in entries}) if a.main_ref else ([], None)
+    new_decl, note = (new_against(root, a.main_ref, {entry_key(e): str(e.get("until", "")).strip() for e in entries})
+                      if a.main_ref else ([], None))
 
     def print_declarations():
         for v in void:
@@ -378,19 +399,32 @@ def main(argv=None):
             rows = list(ex.map(one, [j for j in jobs if j[0] != "base" and j[2] not in base_red]))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    survivors, declared, killed = [], [], 0
+    # A mutant counts as killed by a CASE only when its RESULT shows fewer passes than the base run's; a red run
+    # without that (a crash, a harness step that needs the file) is killed by exit code only - said apart; a
+    # timeout measured nothing (Windows review of #722, 2026-12-02: the exit code alone was the probe's own W9).
+    base_res = {b["suite"]: b["result"] for b in base}
+    survivors, declared, killed, by_exit, timed_out = [], [], 0, [], []
     for r in rows:
         if r["rc"] == 0:
             key = (r["subject"], r["suite"], r["mutant"])
             (declared if key in accepted else survivors).append(r)
+        elif r["rc"] == "timeout":
+            timed_out.append(r)
         else:
             killed += 1
+            b = base_res.get(r["suite"])
+            if not (b and r["result"] and int(r["result"][0]) < int(b[0])):
+                by_exit.append(r)
     for b in base:
         if b["suite"] in base_red:
             print(f"  NOT MEASURED  {b['suite']}: red without a mutant (rc={b['rc']}) - {' | '.join(b['tail'])[:200]}")
     for r in survivors:
         res = f", RESULT {r['result'][0]}/{r['result'][1]}" if r["result"] else ""
         print(f"  SURVIVED  {r['mutant']:6} {r['subject']} <- {r['suite']} (rc=0{res})")
+    for r in timed_out:
+        print(f"  TIMEOUT   {r['mutant']:6} {r['subject']} <- {r['suite']}: not measured")
+    for r in by_exit:
+        print(f"  by exit   {r['mutant']:6} {r['subject']} <- {r['suite']}: red, but no RESULT shows a case failing")
     for r in declared:
         print(f"  declared  {r['mutant']:6} {r['subject']} <- {r['suite']}: {accepted[(r['subject'], r['suite'], r['mutant'])]}")
     print_declarations()
@@ -398,15 +432,16 @@ def main(argv=None):
     for s, t in na:
         print(f"  invert n/a  {s} <- {t}: the suite loads the subject in-process")
     secs = round(time.time() - t_start, 1)
-    print(f"mutation-probe: {len(pairs)} pair(s), {len(rows)} mutant(s): {killed} killed, {len(survivors)} survived, "
+    print(f"mutation-probe: {len(pairs)} pair(s), {len(rows)} mutant(s): {killed} killed ({killed - len(by_exit)} by a case, "
+          f"{len(by_exit)} by exit code only), {len(survivors)} survived, {len(timed_out)} timed out, "
           f"{len(declared)} declared, {len(base_red)} suite(s) not measured, {len(na)} invert n/a, "
           f"{len(new_decl)} new declaration(s); {secs} s with {n} job(s)")
     if a.json:
         with open(a.json, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"pairs": len(pairs), "seconds": secs, "jobs": n, "base": base, "rows": rows,
+            json.dump({"pairs": len(pairs), "seconds": secs, "jobs": n, "base": base, "rows": rows, "by_exit": [[r["subject"], r["suite"], r["mutant"]] for r in by_exit],
                        "invert_na": [list(x) for x in na], "void": void,
                        "new_declarations": [list(k) for k in new_decl]}, fh, indent=1)
-    return 1 if survivors or base_red or new_decl else 0
+    return 1 if survivors or base_red or new_decl or timed_out else 0
 
 
 if __name__ == "__main__":

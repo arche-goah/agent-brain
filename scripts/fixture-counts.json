@@ -12,7 +12,7 @@
   "test-hook-coverage.sh": 29,
   "test-live-read-gate.sh": 31,
   "test-live-watchdog.sh": 35,
-  "test-mutation-probe.sh": 29,
+  "test-mutation-probe.sh": {"Linux": 37, "macOS": 37, "Windows": 0},
   "test-order-list-reader.sh": 4,
   "test-premise-gate.sh": 19,
   "test-promise-gate.sh": 18,
