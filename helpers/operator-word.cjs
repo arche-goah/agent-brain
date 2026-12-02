@@ -86,15 +86,51 @@ function pointerCarries(justification, project, qs) {
   return false;
 }
 
+/**
+ * Option labels the operator picked in the question tool of this transcript, with the question they answer.
+ * A pick is short by nature ("Jetzt", "Ja") and carries its meaning only with its question (2026-12-02, macOS instance:
+ * the operator picked "Jetzt" for exactly the full app run a needs_operator_word rule held; MIN_WORDS refused the quote,
+ * and the pointer to the decision record needs a quote of the same length - the interactive path could not be passed).
+ */
+function optionPicks(transcript) {
+  let raw = '';
+  try { raw = transcript ? fs.readFileSync(transcript, 'utf8') : ''; } catch (_) { return []; }
+  const out = [];
+  for (const line of raw.split('\n')) {
+    let d = null;
+    try { d = JSON.parse(line); } catch (_) { continue; }
+    const r = d && d.toolUseResult;
+    if (!r || !Array.isArray(r.questions) || !r.answers || typeof r.answers !== 'object') continue;
+    for (const q of r.questions) {
+      const a = r.answers[q.question];
+      const labels = (q.options || []).map((o) => norm(o.label || ''));
+      if (typeof a === 'string' && labels.includes(norm(a))) out.push({ q: norm(q.question), a: norm(a) });
+    }
+  }
+  return out;
+}
+
 /** What the justification is missing to show the operator's word; [] = shown. */
 function operatorWordMissing(justification, project, transcript) {
   const all = quotes(justification);
-  const short = all.filter((q) => !longEnough(q));
-  const good = all.filter(longEnough);
+  let short = all.filter((q) => !longEnough(q));
+  let good = all.filter(longEnough);
+  // A short quote counts when it is an option the operator picked AND another quote names that pick's question - the
+  // question quote is the AI's text, so it only ties the pick to its question and is not checked as the operator's word.
+  if (short.length) {
+    const picks = optionPicks(transcript);
+    const tied = (s) => picks.find((p) => p.a === norm(s) && good.some((g) => p.q.includes(norm(g))));
+    const used = short.map(tied).filter(Boolean);
+    if (used.length === short.length) {
+      good = good.filter((g) => !used.some((p) => p.q.includes(norm(g))));
+      short = [];
+      if (!good.length) return DATE_RE.test(justification) ? [] : ['the date it was said (YYYY-MM-DD)'];
+    }
+  }
   if (!short.length && pointerCarries(justification, project, good)) return [];
   const missing = [];
   if (!all.length) missing.push('a quotation of the operator in "…" or „…"');
-  if (short.length) missing.push(`quotes of at least ${MIN_WORDS} words and ${MIN_CHARS} characters - too short: ${short.map((q) => `"${q}"`).join(', ')}`);
+  if (short.length) missing.push(`quotes of at least ${MIN_WORDS} words and ${MIN_CHARS} characters - too short: ${short.map((q) => `"${q}"`).join(', ')} (an option picked in the question tool counts with a quote of its question beside it)`);
   if (all.length && !short.length) {
     const said = operatorSaid(transcript);
     if (said === null) {
