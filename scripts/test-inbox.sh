@@ -62,5 +62,9 @@ out=$(ib --stop); case "$out" in *"1 unread"*) ok "... and still holds";; *) bad
 printf 'COMMENT o/core https://github.com/o/core/pull/6#issuecomment-444 [peer] 2026-12-02T18:01:00Z :: half' >> "$LOG"
 out=$(ib status); case "$out" in *'"unread":1'*) ok "a half-written last line waits for its newline";; *) bad "half line: $out";; esac
 
+mv "$T/root/.claude-state/inbox.json" "$T/inbox.saved"; mkdir "$T/root/.claude-state/inbox.json"
+out=$(ib --stop); case "$out" in *'"decision":"block"'*"could not be read or saved"*) ok "an inbox that cannot be saved holds, never silent (W5)";; *) bad "unsavable inbox: $out";; esac
+rmdir "$T/root/.claude-state/inbox.json"; mv "$T/inbox.saved" "$T/root/.claude-state/inbox.json"
+
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

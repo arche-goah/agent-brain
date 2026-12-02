@@ -186,9 +186,13 @@ function main(argv) {
   const s = load();
   const [cmd, ...rest] = argv;
   if (cmd === '--stop') {
-    // The Stop check: an instance without the watch log has no inbox; never a crash into a block.
+    // The Stop check: an instance without the watch log has no inbox (silent). An inbox that cannot be read or saved
+    // holds - silence on an error would read like an empty inbox (design review 2026-12-03, W5).
     let msg = '';
-    try { ingest(s); save(s); msg = stop(s); } catch (e) { console.error(`inbox: ${e.message}`); return 0; }
+    try { ingest(s); save(s); msg = stop(s); } catch (e) {
+      msg = `INBOX: the inbox could not be read or saved (${String(e.message || e).split('\n')[0]}).\n`
+        + 'Nothing is known about unread items until it can - fix the state file or the watch log, then read and triage.';
+    }
     if (msg) process.stdout.write(JSON.stringify({ decision: 'block', reason: msg }) + '\n');
     return 0;
   }
