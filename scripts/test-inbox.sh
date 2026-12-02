@@ -21,6 +21,7 @@ if (/issues\/comments\/111/.test(a)) console.log(JSON.stringify({ user: { login:
 else if (/issues\/comments\/222/.test(a)) console.log(JSON.stringify({ user: { login: 'me' }, created_at: 'x', html_url: 'u', body: '<!-- instance-key: ' + process.env.KEYX + ' -->\nAnswer to the review.' }));
 else if (/pr view 5/.test(a)) console.log(JSON.stringify({ number: 5, title: 'fix(x): y', body: 'the body' }));
 else if (/issues\/comments\/666/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', body: '**Finding (builder: the author, non-blocking) - a nit**' }));
+else if (/pulls\/5\/reviews\/777/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, submitted_at: 'x', state: 'CHANGES_REQUESTED', html_url: 'u', body: '' }));
 else if (/pulls\/comments\/555/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', path: 'helpers/x.cjs', line: 12, body: 'inline: this regex misses CRLF' }));
 else { console.error('gh stub: no such object'); process.exit(1); }
 STUB
@@ -71,6 +72,8 @@ printf '\nCOMMENT o/core https://github.com/o/core/pull/5#discussion_r555 [peer]
 out=$(ib read rc:555); case "$out" in *"helpers/x.cjs:12"*"misses CRLF"*) ok "an inline review comment is an item, read in full with its file and line (design review 2026-12-03)";; *) bad "inline review comment: $out";; esac
 printf 'COMMENT o/core https://github.com/o/core/pull/5#issuecomment-666 [peer] 2026-12-02T18:03:00Z :: nit\n' >> "$LOG"
 ib read c:666 >/dev/null; out=$(ib list); case "$out" in *"c:666 (reads as P2)"*) ok "must NOT raise: a non-blocking finding reads as P2, not P1";; *) bad "non-blocking suggestion: $out";; esac
+printf 'REVIEW o/core https://github.com/o/core/pull/5#pullrequestreview-777 [peer] 2026-12-02T18:04:00Z :: CHANGES_REQUESTED\n' >> "$LOG"
+ib read rv:777 >/dev/null; out=$(ib list); case "$out" in *"rv:777 (reads as P1)"*) ok "a review object with changes requested and no comment is an item and reads as P1";; *) bad "review object: $out";; esac
 mv "$T/root/.claude-state/inbox.json" "$T/inbox.saved"; mkdir "$T/root/.claude-state/inbox.json"
 out=$(ib --stop); case "$out" in *'"decision":"block"'*"could not be read or saved"*) ok "an inbox that cannot be saved holds, never silent (W5)";; *) bad "unsavable inbox: $out";; esac
 rmdir "$T/root/.claude-state/inbox.json"; mv "$T/inbox.saved" "$T/root/.claude-state/inbox.json"

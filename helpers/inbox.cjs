@@ -72,6 +72,8 @@ function itemsOf(line) {
   if ((m = /^COMMENT (\S+) (\S+#issuecomment-(\d+))/.exec(line))) out.push({ id: `c:${m[3]}`, kind: 'comment', repo: m[1], url: m[2] });
   // an inline review comment (design review 2026-12-03: the watch emits them, the inbox took none in)
   else if ((m = /^COMMENT (\S+) (\S+#discussion_r(\d+))/.exec(line))) out.push({ id: `rc:${m[3]}`, kind: 'review-comment', repo: m[1], url: m[2] });
+  // a review object without an inline comment (approve, changes requested), from the watch's REVIEW kind
+  else if ((m = /^REVIEW (\S+) (\S+\/pull\/(\d+)#pullrequestreview-(\d+))/.exec(line))) out.push({ id: `rv:${m[4]}`, kind: 'review', repo: m[1], url: m[2], n: m[3] });
   else if ((m = /^(?:PR|MERGED|READY) (\S+) #(\d+)/.exec(line))) out.push({ id: `pr:${m[1]}#${m[2]}`, kind: 'pr', repo: m[1], n: m[2] });
   else if ((m = /^PUSH (\S+) #(\d+):.*new head ([0-9a-f]{7,40})/.exec(line))) out.push({ id: `push:${m[1]}#${m[2]}@${m[3]}`, kind: 'push', repo: m[1], n: m[2] });
   else if ((m = /^CI-RED (\S+) .*?(https:\/\/\S+\/runs\/\d+)/.exec(line))) out.push({ id: `ci:${m[2]}`, kind: 'ci', repo: m[1], url: m[2] });
@@ -112,6 +114,10 @@ function fullText(it) {
     const where = d.path ? `\n(on ${d.path}${d.line ? `:${d.line}` : ''})` : '';
     return `${d.user && d.user.login} ${d.created_at} ${d.html_url}${where}\n\n${d.body || ''}`;
   }
+  if (it.kind === 'review') {
+    const d = JSON.parse(gh(['api', `repos/${it.repo}/pulls/${it.n}/reviews/${it.id.slice(3)}`]));
+    return `${d.user && d.user.login} ${d.submitted_at} ${d.state} ${d.html_url}\n\n${d.body || ''}`;
+  }
   if (it.kind === 'pr' || it.kind === 'push') {
     const fields = it.kind === 'pr' ? 'number,title,state,author,headRefOid,body,files' : 'number,title,headRefOid,commits';
     return gh(['pr', 'view', it.n, '-R', it.repo, '--json', fields]);
@@ -144,7 +150,7 @@ function read(s, ids) {
     it.read = { at: new Date().toISOString(), chars: text.length, sha: crypto.createHash('sha256').update(text).digest('hex').slice(0, 12) };
     it.suggest = suggestPrio(it, text);
     const mine = key && new RegExp(`instance-key:\\s*${key}\\b`, 'i').test(text);
-    if (mine && (it.kind === 'comment' || it.kind === 'review-comment')) Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
+    if (mine && ['comment', 'review-comment', 'review'].includes(it.kind)) Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
     else if (it.status === 'unread') it.status = 'read';
   }
   return rc;
@@ -154,10 +160,10 @@ function read(s, ids) {
 // or an open request = P1; any other comment or a red run = P2; a PR, push or merge = P3. The agent may raise a
 // priority freely; lowering below the suggestion needs `--lower "<why>"`, so a P1 is never dropped by habit.
 // anywhere in the text, not only at a line start: a suggestion errs toward a higher priority, never a lower one
-const BLOCKING = /\*\*finding(?:\s+\d+)?\s*\(builder(?![^)\n]*non-blocking)|verdict:?\**\s*(?:not ok|findings|changes requested)/i;
+const BLOCKING = /\bCHANGES_REQUESTED\b|\*\*finding(?:\s+\d+)?\s*\(builder(?![^)\n]*non-blocking)|verdict:?\**\s*(?:not ok|findings|changes requested)/i;
 function suggestPrio(it, text) {
   if (BLOCKING.test(text) || (it.kind === 'sm' && /^\s*status:\s*open\b/m.test(text) && /\/request-/.test('/' + it.path))) return 'P1';
-  if (it.kind === 'comment' || it.kind === 'review-comment' || it.kind === 'ci' || it.kind === 'sm') return 'P2';
+  if (['comment', 'review-comment', 'review', 'ci', 'sm'].includes(it.kind)) return 'P2';
   return 'P3';
 }
 
