@@ -195,6 +195,8 @@ rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\n
 probe "  ... a reply that raises a new finding in the finding form (control)" "$M" block
 rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\nThe second point still stands.\\n\\nVerdict: not OK - the fix misses the CRLF case\"]"
 probe "  ... a reply that says Verdict: not OK (control)" "$M" block
+rpr '[]' "[\"<!-- instance-key: $KEY -->\\nReply to the answer at abc1234.\\n\\n**Finding 1 (builder: PR author)**: still not fixed.\"]"
+probe "  ... a reply that reopens a finding in the NUMBERED form (Windows review, 2026-12-02)" "$M" block
 rpr '[]' "[\"Answer to the review at abc1234.\\n\\n- **Finding 1:** fixed - a reply opens one when it carries the form (\`**Finding (builder: ...)**\`) or a \`Verdict: not OK\`.\\n\\n<!-- instance-key: $KEY -->\"]"
 probe "  ... an answer that only quotes the finding form in backticks" "$M" allow
 rpr '[]' "[\"<!-- instance-key: $KEY -->\\nNote on the re-review.\\n\\n- **Finding 3 (break in the PR body)** - still open.\"]"
