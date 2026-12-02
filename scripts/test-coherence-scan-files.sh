@@ -44,6 +44,12 @@ if [ -n "$hits" ]; then
 else
   ok "no bulk relay() in coherence-scan.js (every limit below 10000 chars)"
 fi
+# Every entry the register stage files carries its check, and for a behaviour delivery a proof, not a word probe
+# (audit of the checks 2026-11-30). The prompt text is the delivery here, so it is read.
+reg="$(grep -E 'Write the coherence register to' "$WF" || true)"
+case "$reg" in *'check: <a shell command that is RED while the work is missing'*'PROOF OF DELIVERY'*'never a word or file probe alone'*'form-ok: <why>'*)
+    ok "the register stage demands a check per entry, and a proof of delivery for behaviour";;
+  *) bad "the register stage files entries without a check, or lets a word probe prove a delivery";; esac
 for stage in merge verify register; do
   if grep -Eq "assertFiles\(.*'${stage}: " "$WF"; then
     ok "consumer stage '${stage}' is gated by assertFiles()"
