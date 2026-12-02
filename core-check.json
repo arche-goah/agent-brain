@@ -1,0 +1,16 @@
+{
+  "_comment": "Read by scripts/core-check.py (design: docs/core-check-design.md). Due classes are the operator's taste (design section 6, D4) and change HERE, never in the script. Hours per class; a row of a kind with no class is listed as 'no due class', never as in due.",
+  "core_repo_name": "agent-brain",
+  "review_required_repos": ["agent-brain"],
+  "topic_repos": {"core": "agent-brain"},
+  "device_idle_days": 7,
+  "page_size": 25,
+  "retries": 3,
+  "due_hours": {
+    "review_request": 48,
+    "blocking_finding": 24,
+    "incoming_request": 24,
+    "derived_ledger_todo": 336
+  },
+  "_due_hours_not_built": "red check on main (4 h) and train with all-but-one condition met (24 h) belong to rows stage 1 does not collect (main check runs, C5 train state)."
+}
