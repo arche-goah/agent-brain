@@ -255,7 +255,10 @@ const FINDING_RX = /^\s*(?:[-*>]\s*)*(?:\*\*)?(?:finding|FAIL)\b/im;
 // reply to the author's answer is where a finding is reopened). Both only at the start of a line, the way a review
 // writes them: an answer that QUOTES the form in prose or backticks raises nothing.
 const ANSWER_RX = /^\s*(?:\*\*)?(?:answer|reply) to\b/i;
-const ANSWER_RAISES_RX = /^\s*(?:[-*>]\s*)*(?:\*\*finding \(builder|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)/im;
+// The finding form, ONE source for the three readers below: `**Finding (builder: …)` and the numbered
+// `**Finding 1 (builder: …)` the reviews also write (Windows review of #705, 2026-12-02: a numbered reopen passed).
+const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
+const ANSWER_RAISES_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*(?:${FINDING_HEAD}|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)`, 'im');
 function findingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
@@ -289,8 +292,8 @@ function findingOpen(pr, key, t, cmd) {
  * Override: `# FINDING-CLOSED: <where>`.
  */
 // The form a review writes a finding in, so this gate can read it (blocking unless marked non-blocking).
-const FINDING_FORM_RX = /\*\*finding \(builder/i;
-const HEAD_FINDING_RX = /\b(?:windows|macos|linux) fail\b|\*\*finding \(builder(?![^)\n]*non-blocking)|recommended before merge(?!, not blocking)/i;
+const FINDING_FORM_RX = new RegExp(FINDING_HEAD, 'i');
+const HEAD_FINDING_RX = new RegExp(String.raw`\b(?:windows|macos|linux) fail\b|${FINDING_HEAD}(?![^)\n]*non-blocking)|recommended before merge(?!, not blocking)`, 'i');
 const AT_HEAD_RX = /\bat (?:head )?`?([0-9a-f]{7,40})\b/gi;
 function headFindingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
