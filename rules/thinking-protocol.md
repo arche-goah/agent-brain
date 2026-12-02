@@ -81,7 +81,9 @@ replayed over the history (the transcripts, the ledgers, the logs) shows the fur
 instances it would have caught; those ARE the class. A root-cause fix therefore ships with
 its replay and the count (skill `root-cause-review`, `root-cause-gate.cjs --review`).
 Mechanics: skill `verification-before-completion` (`references/class-gate.md`),
-`core/scripts/invariant-check.py`.
+`core/scripts/invariant-check.py`. **A check has weakness classes of its own** (2026-11-29): before one is
+trusted or built, ask which input turns it green although what it protects is wrong — W1-W10 in
+`core/docs/check-weakness-classes.md`, measured by `core/scripts/mutation-probe.py`.
 
 History: core/docs/rule-history.md, "Class Discipline (pointer — the mechanism lives elsewhere)".
 
