@@ -126,6 +126,14 @@ expect "real case: a take-back quoting a paraphrase of the held promise clears i
 turn "$tmp/z3.jsonl" "x" "$(txt 'From now on I always run the full lint.')" \
   "$(txt 'Retracted: my line “from now on I always run the full lint” has no carrier yet.')"
 expect "an English take-back in curly quotes is no new promise" pass "$(run "$tmp/z3.jsonl")"
+# Windows review of #725 (2026-12-02): an unrelated quote cleared a held promise through function words.
+heldlog="$(txt 'From now on I will check the logs with this script before every merge.')"
+turn "$tmp/z4.jsonl" "x" "$heldlog" "$(txt 'The style guide says "from now on, use this with care" and that is all.')"
+expect "an unrelated quote sharing only function words (this, with) clears nothing (P1)" block "$(run "$tmp/z4.jsonl")"
+turn "$tmp/z5.jsonl" "x" "$heldlog" "$(txt 'See "from now on I will" in the docs.')"
+expect "a quote of only the phrase and the first person (I will) clears nothing (P7)" block "$(run "$tmp/z5.jsonl")"
+turn "$tmp/z6.jsonl" "x" "$heldlog" "$(txt 'Retracted: "from now on I will check the logs with this script" has no carrier.')"
+expect "control: a quote of the promise's own content words still takes it back" pass "$(run "$tmp/z6.jsonl")"
 turn "$tmp/z4.jsonl" "x" "$(txt 'The protocol still says »henceforth I check this every time«, the line is old.')"
 expect "a mention in »…« is no promise" pass "$(run "$tmp/z4.jsonl")"
 turn "$tmp/z5.jsonl" "x" "$(txt 'The old wording was „Henceforth I check every entry. Always.“ and it is replaced.')"

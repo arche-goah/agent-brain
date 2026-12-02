@@ -64,12 +64,18 @@ const fold = (s) => s.toLowerCase().replace(/\u00e4/g, 'ae').replace(/\u00f6/g, 
 function words(text, stop) {
   return new Set((fold(text).match(/[a-z]{5,}/g) || []).filter((w) => !stop.has(w)));
 }
-const citeWords = (q) => new Set(fold(q).match(/[a-z]{4,}/g) || []);
+// Function and first-person words never cite (Windows review of #725, 2026-12-02: "use this with care" and "I will"
+// cleared a held promise through "this", "with", "will"). Content words of four letters and more stay: a take-back
+// quotes a paraphrase ("file things there") whose only shared word may be short.
+const CITE_STOP = new Set(['this', 'that', 'with', 'will', 'shall', 'have', 'from', 'they', 'them', 'your', 'what',
+  'when', 'then', 'than', 'been', 'were', 'also', 'only', 'some', 'into', 'does', 'here', 'more', 'must', 'just',
+  'like', 'each', 'very', 'such', 'over', 'ours', 'mine', 'myself', 'well', 'want', 'make', 'used', 'uses']);
+const citeWords = (q, stop) => new Set((fold(q).match(/[a-z]{4,}/g) || []).filter((w) => !CITE_STOP.has(w) && !(stop && stop.has(w))));
 /** True when the quoted words `q` (promise phrase removed) cite the held sentence `held`: half of the quote's own
  *  words, at most two, stand in it. A quote that is only the promise phrase cites nothing - it fits every promise. */
-function cited(q, held) {
+function cited(q, held, stop) {
   if (!q.size) return false;
-  const h = citeWords(held);
+  const h = citeWords(held, stop);
   return [...q].filter((w) => h.has(w)).length >= Math.min(2, Math.ceil(q.size / 2));
 }
 
@@ -144,8 +150,8 @@ function looseCommitments(events, inst) {
     // span that carries a promise phrase and, beyond it, shares its own words with the held sentence (`cited`); it
     // clears that promise only, in any language.
     const unphrased = (q) => patterns.reduce((s, p) => s.replace(new RegExp(p.source, 'giu'), ' '), q);
-    const cites = quotedSpans(e.text).filter((q) => patterns.some((p) => p.test(q))).map((q) => citeWords(unphrased(q)));
-    if (cites.length) out = out.filter((h) => !cites.some((q) => cited(q, h)));
+    const cites = quotedSpans(e.text).filter((q) => patterns.some((p) => p.test(q))).map((q) => citeWords(unphrased(q), stop));
+    if (cites.length) out = out.filter((h) => !cites.some((q) => cited(q, h, stop)));
     // Quotes are stripped BEFORE the split, so a quoted span with a full stop inside stays one quote.
     for (const sent of stripQuoted(e.text).replace(/'[^'\n]{3,}'/g, ' ').split(/(?<=[.!?])\s+|\n+/)) {
       // The take-back is the sentence, not the whole text: it clears what came before it, and a promise written
