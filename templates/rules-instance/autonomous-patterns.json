@@ -30,7 +30,12 @@
     "interactively?'). Example: \"\\\\b(beende die session|session abschliessen|mach schluss)\\\\b\".",
     "mode_confirm (optional, default false): true = a mode word never switches by itself, only the answer to a",
     "question-tool question with header 'mode-confirm' does (core/docs/run-modes.md, 'Switching'); false or missing =",
-    "the direct switch, a mode word switches at once. Close words and the ask window hold in both settings."
+    "the direct switch, a mode word switches at once. Close words and the ask window hold in both settings.",
+    "dialog_now_patterns (optional): words of a mode-confirm option that stays autonomous but lets the ONE call the",
+    "autonomous gate held in this turn go to its dialog (\"dialog now\", \"only this dialog\" are built in), e.g.",
+    "\"\\\\bnur (?:den |diesen )?dialog\\\\b\".",
+    "item_stopwords (optional): common words of six letters and more in the operator's language that name no item",
+    "when the operator's question is matched with a question-tool call (English ones are built in)."
   ],
   "mode_confirm": false,
   "initial_mode": "interactive",

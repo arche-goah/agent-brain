@@ -104,6 +104,20 @@ const BUILTIN_DEFER = [
 // MODE_READING=words gives the reading BEFORE the confirmation (the old latch): scripts/pattern-cases.py tests how the
 // WORDS are read, and every instance's case data was written against that reading.
 const CONFIRM_HEADER = 'mode-confirm';
+// "Autonomous, only this dialog now": a mode-confirm option that keeps the run autonomous AND lets through the ONE call the
+// autonomous gate has just held for the operator (operator 2026-11-29, macOS instance: the operator ordered the step - wiring
+// a lock into settings.json -, the gate held the edit behind its ask rule, the agent asked the mode-confirm question, the
+// operator chose (translated) "Autonomous, only the dialog now (Recommended)" - and the gate held the same edit again: the
+// answer read autonomous and nothing else counted). The chosen option is the operator's word for exactly that call; the
+// grant is bound to the rule of the refusal before the question, ends with the turn, and passes one call
+// (autonomous-gate.cjs). English built in; other languages `dialog_now_patterns` in autonomous-patterns.json.
+const BUILTIN_DIALOG_NOW = [
+  '\\bdialog(?:ue)? now\\b',
+  '\\b(?:only|just) (?:this|the|one) dialog(?:ue)?\\b',
+];
+// The refusal a grant is bound to: the autonomous gate's own hold text, in a tool result that is a hook error (a Read of
+// a file quoting that text is no refusal).
+const HELD_RULE = /^PreToolUse:\S+ hook error: AUTONOMOUS-GATE:[\s\S]*?(?:permission rule `([^`]+)` \(ask\)|hook or permission data \(`([^`]+)`\))/;
 const wordsOnly = () => String(process.env.MODE_READING || '').toLowerCase() === 'words';
 // A leading no to the mode question (an instance adds its language: `no_patterns` in autonomous-patterns.json).
 const BUILTIN_NO = ['^\\s*no\\b'];
@@ -153,6 +167,7 @@ function words(cwd) {
     close: rx(BUILTIN_CLOSE, ap.close_patterns),
     defer: rx(BUILTIN_DEFER, ap.defer_ask_patterns),
     no: rx(BUILTIN_NO, ap.no_patterns),
+    dialogNow: rx(BUILTIN_DIALOG_NOW, ap.dialog_now_patterns),
     initial: initialState(dir, ap, oi).granted,
     // `mode_confirm: true` turns the mode-confirm question on; missing or false keeps the direct switch (a mode word
     // switches at once), so a brain that sets nothing sees no change (operator 2026-11-25: "provide both options").
@@ -407,6 +422,14 @@ function promptModes(transcriptPath, cwd) {
   // word waiting at ASK time, the one `pre` checked the order against (an answer in the same call cannot move it)
   const confirmQs = new Map();
   let lastOn = null;           // when the run in force was ordered or confirmed (a close stamp after it ends it)
+  // The rule of the autonomous gate's last refusal in this turn, and the grant a "dialog now" answer made of it:
+  // {id: the question call, rule}. Both end with the turn (a new prompt, a timer, a notification).
+  let lastHeld = null;
+  let dialogNow = null;
+  // The operator's newest prompt when it is a question and its turn still runs ("what about the 0.2 GB?"): a question-tool
+  // call about the item it names may come in that turn (autonomous-gate.cjs). Ends like the grant.
+  let lastQuestion = null;
+  const endTurn = () => { lastHeld = null; dialogNow = null; lastQuestion = null; };
   // The classifier also reads every question-tool ANSWER (records with mode "answer", prompt "Question: <q> …").
   // Until 2026-11-24 the answers were decided by the word lists alone. Measured on a macOS instance in one
   // session: an answer about how the AI may open pull requests on its own carried an on-word and switched the run
@@ -448,12 +471,18 @@ function promptModes(transcriptPath, cwd) {
     // switched the mode back on after the operator had said "interactive" (measured 2026-10-27).
     // A turn the operator did not open (a timer, a peer's message) ends the asking prompt's window: the operator who
     // asked 20 minutes ago is not thereby present now (operator 2026-11-03, quoted in autonomous-gate.cjs).
-    if (!queued && isAgentOrigin(d)) closeWindow(false);
+    if (!queued && isAgentOrigin(d)) { closeWindow(false); endTurn(); }
     if (!queued && (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d)
         || !d.message || d.message.role !== 'user')) continue;
     if (!queued) {
       // A mode-confirm question that came back without an answer (rejected, interrupted) ends the wait, switches nothing.
       const c = Array.isArray(d.message.content) ? d.message.content : [];
+      for (const b of c) {
+        if (!b || b.type !== 'tool_result' || b.is_error !== true) continue;
+        const s = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : '';
+        const h = HELD_RULE.exec(s);
+        if (h) lastHeld = h[1] || h[2];
+      }
       if (c.some((b) => b && b.type === 'tool_result' && confirmIds.has(b.tool_use_id) && answers({ content: [b] }, null, qsById).length === 0)) confirm = null;
       // pairs with their call id: a mode-confirm answer is matched by the call that asked it, never by its text alone
       // (a later question with the same text is another question)
@@ -467,6 +496,8 @@ function promptModes(transcriptPath, cwd) {
           const asked = confirmQs.get(key);
           state = confirmChoice(w, asked.labels, a, asked.direction);
           if (state) lastOn = Date.parse(d.timestamp) || null;
+          // autonomous AND "this dialog now": the one call held before the question may go to the harness dialog
+          dialogNow = state && lastHeld && w.dialogNow.test(a) ? { id, rule: lastHeld } : null;
           confirm = null;
           out.push({ text: a, autonomous: state, queued: false, asks: false, answer: true, ordered: state, confirmed: true,
             at: Date.parse(d.timestamp) || null });
@@ -531,7 +562,7 @@ function promptModes(transcriptPath, cwd) {
       }
     }
     const t = queued || promptText(d.message);
-    if (t && /<task-notification>/.test(t) && isNotification(t)) closeWindow(false); // a background task's turn, not the operator's
+    if (t && /<task-notification>/.test(t) && isNotification(t)) { closeWindow(false); endTurn(); } // a background task's turn, not the operator's
     if (!t || HOOK_ECHO.test(t) || isNotification(t)) continue;
     const text = t.replace(FRAMES, ' ').replace(LOCAL, ' ');
     if (!text.trim()) continue;
@@ -539,9 +570,11 @@ function promptModes(transcriptPath, cwd) {
     // (below) - the operator adding to the work ("and also ...") leaves the pre-authorized question standing
     // (measured on the incident: three such prompts followed the order and closed the window before the question came)
     closeWindow(false);
+    if (!queued) endTurn(); // a typed prompt opens a new turn; a message typed mid-turn does not
     // The words are matched without pasted blocks; `text` keeps them, so a reader that finds this
     // prompt again in the transcript by its text (decision-presentation-gate) still finds it.
     const own = operatorWords(text);
+    lastQuestion = /\?\s*$/.test(own.trim()) ? own : null;
     const intent = intentFor(known, d.timestamp, t);
     // A matched classifier record DECIDES; the word lists are the fallback when there is none (operator order
     // 2026-10-28, "this detection must be semantic, not word logic"; sharpened 2026-11-01 when the words were
@@ -621,6 +654,8 @@ function promptModes(transcriptPath, cwd) {
   out.deferredOpen = Boolean(pending && pending.deferred && pending.window);
   // a mode word still waiting for its mode-confirm answer at the end of the transcript
   out.confirmPending = confirm;
+  out.dialogNow = dialogNow;
+  out.lastQuestion = lastQuestion;
   return out;
 }
 
@@ -692,6 +727,44 @@ function closedAfter(transcriptPath, cwd, since) {
 /** The mode word still waiting for its mode-confirm answer: {direction, text, at}, or null. */
 function confirmPending(transcriptPath, cwd) { return promptModes(transcriptPath, cwd).confirmPending || null; }
 
+/** The grant of a "dialog now" mode-confirm answer in this turn: {id, rule}, or null. */
+function dialogGrant(transcriptPath, cwd) { return promptModes(transcriptPath, cwd).dialogNow || null; }
+
+/**
+ * Does the question-tool call answer the operator's own question of this turn? Measured 2026-11-29 on the macOS instance:
+ * the agent had reported "open for you: the remaining 0,2 GB of the cleanup run", the operator asked (translated) "what
+ * about the 0.2 gb?", the agent put exactly that decision into the question tool - and the gate held it, since the prompt
+ * named no open list ("anything open?"), only the item. The operator who asks about an item in a question is here for its
+ * question. Read by a shared token, the language aside: a number (decimal comma = point) or a word of six letters or more,
+ * in the prompt AND in the call's question, header or options. A prompt that is no question, or a later turn, passes nothing.
+ */
+// Common words of six letters and more name no item (Windows review of #728, 2026-12-02: "should", "really" and
+// "release" linked an operator question to an unrelated question-tool call). English built in; an instance adds its
+// language as `item_stopwords` in autonomous-patterns.json. A number counts only with the word after it ("0.2 gb").
+const ITEM_STOP = ['should', 'really', 'please', 'because', 'before', 'release', 'actually', 'without', 'whether',
+  'anything', 'something', 'nothing', 'needed', 'thanks', 'through', 'another', 'already', 'always'];
+function itemTokens(s, stop) {
+  const t = (String(s || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2').match(/[\p{L}\p{N}][\p{L}\p{N}.]*/gu) || [])
+    .map((x) => x.replace(/\.+$/, ''));
+  const out = new Set();
+  t.forEach((w, i) => {
+    if (/\d/.test(w)) { if (t[i + 1] && !/\d/.test(t[i + 1])) out.add(`${w} ${t[i + 1]}`); }
+    else if (w.length >= 6 && !stop.has(w)) out.add(w);
+  });
+  return out;
+}
+function answersOwnQuestion(transcriptPath, cwd, toolInput) {
+  const q = promptModes(transcriptPath, cwd).lastQuestion;
+  if (!q) return false;
+  const call = ((toolInput && toolInput.questions) || []).map((x) => [x && x.question, x && x.header,
+    ...(((x && x.options) || []).map((o) => o && o.label))].join(' ')).join(' ');
+  const ap = readJson(path.join(cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'rules',
+    'autonomous-patterns.json')) || {};
+  const stop = new Set(ITEM_STOP.concat((ap.item_stopwords || []).map((w) => String(w).toLowerCase())));
+  const have = itemTokens(call, stop);
+  return [...itemTokens(q, stop)].some((t) => have.has(t));
+}
+
 /**
  * The switches of a session: every entry at which the mode changed, with what changed it. The reader's last value
  * alone says nothing about when and why (2026-11-24: asked "since when, and did I order that?", the agent answered
@@ -719,7 +792,7 @@ function switches(transcriptPath, cwd) {
 }
 
 module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason,
-  confirmPending, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER };
+  confirmPending, dialogGrant, answersOwnQuestion, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER };
 
 if (require.main === module) {
   // The bare call prints ONE word: other scripts and the fixtures compare it. `--why` adds the last switch, `--trace`
