@@ -168,7 +168,9 @@ def asked_prs(sentences, default, area="", text=""):
         # #407" next to a chataigne-suite PR URL was read as chataigne-suite#407 and the request refused.
         # "heavy-metal PR #134" and "heavy-metal#134" are that form too (2026-11-29).
         short = {slug.rsplit("/", 1)[-1].lower(): slug for slug in named | whole | ({default} if default else set())}
-        if area and owner:
+        # not for the handover areas: their PRs belong to the default repo (Windows review of #727, 2026-12-02:
+        # "core #5" in area core bound to the non-existent <owner>/core and passed a single-PR hand check)
+        if area and owner and area.lower() not in HANDOVER_AREAS:
             short.setdefault(area.lower(), f"{owner}/{area}")
         for m in re.finditer(r"(?<![\w/.-])([\w.-]+?)(?:\s+(?:PR|pull request))?\s*#(\d+)\b", s, re.I):
             if m.group(1).lower() in short:
