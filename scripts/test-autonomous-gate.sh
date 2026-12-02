@@ -281,5 +281,12 @@ I3="$T/item3.jsonl"; { user "work through the open points autonomously"; asst "$
 p2 "control: a question about another item passes nothing" AskUserQuestion "$GBQ" "$I3" block
 I4="$T/item4.jsonl"; { cat "$I1"; asst "x"; tend; tick "# Autonomous loop check  You're being invoked on a timer"; } > "$I4"
 p2 "control: a later timer turn is outside the question's turn" AskUserQuestion "$GBQ" "$I4" block
+# Windows review of #728 (2026-12-02): common words and a bare number linked unrelated questions (g1-g3).
+G1="$T/g1.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "should we wait for the release?"; } > "$G1"
+p2 "g1: a shared common word (should) links nothing" AskUserQuestion '{"questions":[{"question":"Which branch should I delete first?","header":"Branches"}]}' "$G1" block
+G2="$T/g2.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "is that really needed?"; } > "$G2"
+p2 "g2: a shared common word (really) links nothing" AskUserQuestion '{"questions":[{"question":"Do you really want the train merged today?","header":"Train"}]}' "$G2" block
+G3="$T/g3.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "what about the 0.2 gb?"; } > "$G3"
+p2 "g3: a bare shared number (0.2 now vs 0.2 gb) links nothing" AskUserQuestion '{"questions":[{"question":"Tag the plugin as 0.2 now?","header":"Tag"}]}' "$G3" block
 
 [ "$fail" = 0 ] && echo "autonomous-gate: all cases pass" || { echo "autonomous-gate: FAILURES"; exit 1; }

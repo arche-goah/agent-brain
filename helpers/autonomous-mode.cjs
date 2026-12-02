@@ -738,17 +738,31 @@ function dialogGrant(transcriptPath, cwd) { return promptModes(transcriptPath, c
  * question. Read by a shared token, the language aside: a number (decimal comma = point) or a word of six letters or more,
  * in the prompt AND in the call's question, header or options. A prompt that is no question, or a later turn, passes nothing.
  */
-function itemTokens(s) {
-  return new Set((String(s || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2').match(/[\p{L}\p{N}][\p{L}\p{N}.]*/gu) || [])
-    .map((t) => t.replace(/\.+$/, '')).filter((t) => /\d/.test(t) || t.length >= 6));
+// Common words of six letters and more name no item (Windows review of #728, 2026-12-02: "should", "really" and
+// "release" linked an operator question to an unrelated question-tool call). English built in; an instance adds its
+// language as `item_stopwords` in autonomous-patterns.json. A number counts only with the word after it ("0.2 gb").
+const ITEM_STOP = ['should', 'really', 'please', 'because', 'before', 'release', 'actually', 'without', 'whether',
+  'anything', 'something', 'nothing', 'needed', 'thanks', 'through', 'another', 'already', 'always'];
+function itemTokens(s, stop) {
+  const t = (String(s || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2').match(/[\p{L}\p{N}][\p{L}\p{N}.]*/gu) || [])
+    .map((x) => x.replace(/\.+$/, ''));
+  const out = new Set();
+  t.forEach((w, i) => {
+    if (/\d/.test(w)) { if (t[i + 1] && !/\d/.test(t[i + 1])) out.add(`${w} ${t[i + 1]}`); }
+    else if (w.length >= 6 && !stop.has(w)) out.add(w);
+  });
+  return out;
 }
 function answersOwnQuestion(transcriptPath, cwd, toolInput) {
   const q = promptModes(transcriptPath, cwd).lastQuestion;
   if (!q) return false;
   const call = ((toolInput && toolInput.questions) || []).map((x) => [x && x.question, x && x.header,
     ...(((x && x.options) || []).map((o) => o && o.label))].join(' ')).join(' ');
-  const have = itemTokens(call);
-  return [...itemTokens(q)].some((t) => have.has(t));
+  const ap = readJson(path.join(cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'rules',
+    'autonomous-patterns.json')) || {};
+  const stop = new Set(ITEM_STOP.concat((ap.item_stopwords || []).map((w) => String(w).toLowerCase())));
+  const have = itemTokens(call, stop);
+  return [...itemTokens(q, stop)].some((t) => have.has(t));
 }
 
 /**
