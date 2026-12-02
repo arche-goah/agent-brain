@@ -20,6 +20,7 @@ const a = process.argv.slice(2).join(' ');
 if (/issues\/comments\/111/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', body: 'Review. **Finding (builder: the author) - x misses y**' }));
 else if (/issues\/comments\/222/.test(a)) console.log(JSON.stringify({ user: { login: 'me' }, created_at: 'x', html_url: 'u', body: '<!-- instance-key: ' + process.env.KEYX + ' -->\nAnswer to the review.' }));
 else if (/pr view 5/.test(a)) console.log(JSON.stringify({ number: 5, title: 'fix(x): y', body: 'the body' }));
+else if (/pulls\/comments\/555/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', path: 'helpers/x.cjs', line: 12, body: 'inline: this regex misses CRLF' }));
 else { console.error('gh stub: no such object'); process.exit(1); }
 STUB
 printf '#!/bin/sh\nexec node "%s" "$@"\n' "$T/bin/gh-stub.js" > "$T/bin/gh"; chmod +x "$T/bin/gh"
@@ -62,6 +63,8 @@ out=$(ib --stop); case "$out" in *"1 unread"*) ok "... and still holds";; *) bad
 printf 'COMMENT o/core https://github.com/o/core/pull/6#issuecomment-444 [peer] 2026-12-02T18:01:00Z :: half' >> "$LOG"
 out=$(ib status); case "$out" in *'"unread":1'*) ok "a half-written last line waits for its newline";; *) bad "half line: $out";; esac
 
+printf '\nCOMMENT o/core https://github.com/o/core/pull/5#discussion_r555 [peer] 2026-12-02T18:02:00Z :: inline\n' >> "$LOG"
+out=$(ib read rc:555); case "$out" in *"helpers/x.cjs:12"*"misses CRLF"*) ok "an inline review comment is an item, read in full with its file and line (design review 2026-12-03)";; *) bad "inline review comment: $out";; esac
 mv "$T/root/.claude-state/inbox.json" "$T/inbox.saved"; mkdir "$T/root/.claude-state/inbox.json"
 out=$(ib --stop); case "$out" in *'"decision":"block"'*"could not be read or saved"*) ok "an inbox that cannot be saved holds, never silent (W5)";; *) bad "unsavable inbox: $out";; esac
 rmdir "$T/root/.claude-state/inbox.json"; mv "$T/inbox.saved" "$T/root/.claude-state/inbox.json"

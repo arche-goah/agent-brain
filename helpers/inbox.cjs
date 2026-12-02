@@ -70,7 +70,9 @@ function itemsOf(line) {
   const out = [];
   let m;
   if ((m = /^COMMENT (\S+) (\S+#issuecomment-(\d+))/.exec(line))) out.push({ id: `c:${m[3]}`, kind: 'comment', repo: m[1], url: m[2] });
-  else if ((m = /^(?:PR|MERGED) (\S+) #(\d+)/.exec(line))) out.push({ id: `pr:${m[1]}#${m[2]}`, kind: 'pr', repo: m[1], n: m[2] });
+  // an inline review comment (design review 2026-12-03: the watch emits them, the inbox took none in)
+  else if ((m = /^COMMENT (\S+) (\S+#discussion_r(\d+))/.exec(line))) out.push({ id: `rc:${m[3]}`, kind: 'review-comment', repo: m[1], url: m[2] });
+  else if ((m = /^(?:PR|MERGED|READY) (\S+) #(\d+)/.exec(line))) out.push({ id: `pr:${m[1]}#${m[2]}`, kind: 'pr', repo: m[1], n: m[2] });
   else if ((m = /^PUSH (\S+) #(\d+):.*new head ([0-9a-f]{7,40})/.exec(line))) out.push({ id: `push:${m[1]}#${m[2]}@${m[3]}`, kind: 'push', repo: m[1], n: m[2] });
   else if ((m = /^CI-RED (\S+) .*?(https:\/\/\S+\/runs\/\d+)/.exec(line))) out.push({ id: `ci:${m[2]}`, kind: 'ci', repo: m[1], url: m[2] });
   else if ((m = /^FOUND: .*? — (.+)$/.exec(line))) {
@@ -104,9 +106,11 @@ function gh(args) {
 }
 
 function fullText(it) {
-  if (it.kind === 'comment') {
-    const d = JSON.parse(gh(['api', `repos/${it.repo}/issues/comments/${it.id.slice(2)}`]));
-    return `${d.user && d.user.login} ${d.created_at} ${d.html_url}\n\n${d.body || ''}`;
+  if (it.kind === 'comment' || it.kind === 'review-comment') {
+    const ep = it.kind === 'comment' ? `issues/comments/${it.id.slice(2)}` : `pulls/comments/${it.id.slice(3)}`;
+    const d = JSON.parse(gh(['api', `repos/${it.repo}/${ep}`]));
+    const where = d.path ? `\n(on ${d.path}${d.line ? `:${d.line}` : ''})` : '';
+    return `${d.user && d.user.login} ${d.created_at} ${d.html_url}${where}\n\n${d.body || ''}`;
   }
   if (it.kind === 'pr' || it.kind === 'push') {
     const fields = it.kind === 'pr' ? 'number,title,state,author,headRefOid,body,files' : 'number,title,headRefOid,commits';
@@ -139,7 +143,7 @@ function read(s, ids) {
     console.log(`=== ${id} (${it.kind}) - ${it.line.slice(0, 160)}\n${text}\n=== end of ${id}`);
     it.read = { at: new Date().toISOString(), chars: text.length, sha: crypto.createHash('sha256').update(text).digest('hex').slice(0, 12) };
     const mine = key && new RegExp(`instance-key:\\s*${key}\\b`, 'i').test(text);
-    if (mine && it.kind === 'comment') Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
+    if (mine && (it.kind === 'comment' || it.kind === 'review-comment')) Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
     else if (it.status === 'unread') it.status = 'read';
   }
   return rc;
