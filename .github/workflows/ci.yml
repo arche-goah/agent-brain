@@ -187,6 +187,20 @@ jobs:
       # here catches a NEW SITE of a known trap even where the trap itself is invisible.
       - name: OS-trap register (no new site of a known platform trap)
         run: python3 scripts/invariant-check.py docs/os-traps.md
+      # Check code carries no NEW site of the four idioms that make a check green without checking - exit 0 on a
+      # missing subject, a catch that allows, `|| true`, a block read from the gate name (weak-checks run 2026-11-29,
+      # docs/check-design.md). Compared with the base branch baseline, which only shrinks. Only the files the event
+      # changes are judged (--changed): an untouched file is the base's state, and a baseline written after a rewrite
+      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref: all files.
+      - name: check idioms (no new green-without-checking site)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            python3 scripts/check-idiom-lint.py --main-ref origin/main
+          else
+            python3 scripts/check-idiom-lint.py --main-ref "$BASE" --changed "$BASE"
+          fi
 
   # The floor, not the ceiling: every other job pins 3.12, but stock macOS python3 is
   # 3.9, and a 3.10-only call crashed there while every 3.12 run stayed green
@@ -311,25 +325,39 @@ jobs:
       # changed parts on the real machine. fail-fast is off, so one OS failing still shows the others.
       - name: fixture suites (discovered — both directions each, every OS)
         shell: bash
+        # Every suite runs even after one is red (before: `set -e` stopped at the first, a second defect showed only in
+        # the next run), its output goes to a log, and the logs are held against the RESULT counts of the base branch:
+        # a suite that ends before its cases, or runs fewer than main counts, is red although it exits 0
+        # (scripts/fixture-counts.py, weak-checks run 2026-11-29). Every `--selftest` entry point runs too.
+        env:
+          COUNTS_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/main' }}
         run: |
-          set -e
           shopt -s nullglob
           PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub
-          n=0
-          for s in scripts/test-*.sh scripts/*-test.sh; do
-            echo "::group::$s"; bash "$s"; echo "::endgroup::"; n=$((n+1))
-          done
-          for s in scripts/*-test.py scripts/test-*.py; do
-            # cp1252 on every OS, as the smoke loop did: a print cp1252 cannot encode crashed on windows-latest only (2026-10-28)
-            echo "::group::$s"; PYTHONIOENCODING=cp1252 "$PY" "$s"; echo "::endgroup::"; n=$((n+1))
-          done
+          LOG="$RUNNER_TEMP/fixture-logs"; SELF="$RUNNER_TEMP/selftest-logs"; mkdir -p "$LOG" "$SELF"
+          n=0; red=""
+          one() { # $1 log dir, $2 name, then the command
+            local dir="$1" name="$2" rc; shift 2
+            echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1; rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
+            n=$((n+1)); [ "$rc" = 0 ] || { red="$red $name"; echo "::error::$name exited $rc"; }
+          }
+          for s in scripts/test-*.sh scripts/*-test.sh; do one "$LOG" "$(basename "$s")" bash "$s"; done
+          # cp1252 on every OS, as the smoke loop did: a print cp1252 cannot encode crashed on windows-latest only (2026-10-28)
+          for s in scripts/*-test.py scripts/test-*.py; do one "$LOG" "$(basename "$s")" env PYTHONIOENCODING=cp1252 "$PY" "$s"; done
           # Node fixtures too (2026-11-02, audit-audit: the self-test and this step found no .cjs fixture; the only
           # one ran because a shell wrapper calls it - the next one would have run nowhere).
-          for s in scripts/test-*.cjs scripts/*-test.cjs; do
-            echo "::group::$s"; node "$s"; echo "::endgroup::"; n=$((n+1))
-          done
+          for s in scripts/test-*.cjs scripts/*-test.cjs; do one "$LOG" "$(basename "$s")" node "$s"; done
           [ "$n" -gt 0 ] || { echo "no fixture suite discovered — the glob is broken"; exit 1; }
           echo "$n fixture suite(s) run on ${{ matrix.os }}"
+          for f in $("$PY" scripts/fixture-counts.py --selftests); do
+            case "$f" in
+              *.cjs) one "$SELF" "selftest-$(basename "$f")" node "$f" --selftest ;;
+              *.py)  one "$SELF" "selftest-$(basename "$f")" "$PY" "$f" --selftest ;;
+              *.sh)  one "$SELF" "selftest-$(basename "$f")" bash "$f" --selftest ;;
+            esac
+          done
+          "$PY" scripts/fixture-counts.py --logs "$LOG" --os "${{ runner.os }}" --main-ref "$COUNTS_BASE" || red="$red fixture-counts"
+          [ -z "$red" ] || { echo "red:$red"; exit 1; }
 
   contract:
     runs-on: ubuntu-latest
