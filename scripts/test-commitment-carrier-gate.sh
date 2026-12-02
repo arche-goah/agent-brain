@@ -112,5 +112,41 @@ turn "$tmp/n2.jsonl" "x" "$(txt 'Henceforth I build quorvlast into the open-item
   "$(wr "$tmp/core/helpers/unrelated-thing-gate.cjs" '// seen-file, per key: waiting-map yes|no')"
 expect "negative control: another mechanism file does not carry it" block "$(run "$tmp/n2.jsonl")"
 
+# 2026-11-29 (macOS instance, held twice; translated, the instance phrasing stands in as "henceforth"): a take-back
+# that QUOTED the old promise in a form no retract pattern knew ("Retracted: … „…“ … that does not hold"). The quote
+# was stripped, but the original sentence stood. A later text that quotes a held promise takes it up; quotes are read
+# by the one stripper (helpers/quoted-text.cjs).
+held="$(txt 'The brief holds for every agent I start henceforth.')"
+turn "$tmp/z1.jsonl" "x" "$held" \
+  "$(txt 'Retracted: I had written the brief holds „for every agent I start henceforth“. No mechanism carries that, it does not hold.')"
+expect "real case: a take-back quoting the held promise clears it" pass "$(run "$tmp/z1.jsonl")"
+turn "$tmp/z2.jsonl" "x" "$(txt 'Tell me the place, then I file the project there henceforth.')" \
+  "$(txt 'My sentence just now, that I would „henceforth file things there“, does not stand. Where should the project live?')"
+expect "real case: a take-back quoting a paraphrase of the held promise clears it" pass "$(run "$tmp/z2.jsonl")"
+turn "$tmp/z3.jsonl" "x" "$(txt 'From now on I always run the full lint.')" \
+  "$(txt 'Retracted: my line “from now on I always run the full lint” has no carrier yet.')"
+expect "an English take-back in curly quotes is no new promise" pass "$(run "$tmp/z3.jsonl")"
+# Windows review of #725 (2026-12-02): an unrelated quote cleared a held promise through function words.
+heldlog="$(txt 'From now on I will check the logs with this script before every merge.')"
+turn "$tmp/z4.jsonl" "x" "$heldlog" "$(txt 'The style guide says "from now on, use this with care" and that is all.')"
+expect "an unrelated quote sharing only function words (this, with) clears nothing (P1)" block "$(run "$tmp/z4.jsonl")"
+turn "$tmp/z5.jsonl" "x" "$heldlog" "$(txt 'See "from now on I will" in the docs.')"
+expect "a quote of only the phrase and the first person (I will) clears nothing (P7)" block "$(run "$tmp/z5.jsonl")"
+turn "$tmp/z6.jsonl" "x" "$heldlog" "$(txt 'Retracted: "from now on I will check the logs with this script" has no carrier.')"
+expect "control: a quote of the promise's own content words still takes it back" pass "$(run "$tmp/z6.jsonl")"
+turn "$tmp/z4.jsonl" "x" "$(txt 'The protocol still says »henceforth I check this every time«, the line is old.')"
+expect "a mention in »…« is no promise" pass "$(run "$tmp/z4.jsonl")"
+turn "$tmp/z5.jsonl" "x" "$(txt 'The old wording was „Henceforth I check every entry. Always.“ and it is replaced.')"
+expect "a quote with a full stop inside stays one quote" pass "$(run "$tmp/z5.jsonl")"
+turn "$tmp/z6.jsonl" "x" "$(txt 'Henceforth I read every ledger entry in full.')"
+expect "negative control: a new unquoted promise without a carrier blocks" block "$(run "$tmp/z6.jsonl")"
+turn "$tmp/z7.jsonl" "x" "$held" "$(txt 'The guide says „henceforth always green“, that is another rule.')"
+expect "negative control: a quote of ANOTHER promise phrase does not clear the held one" block "$(run "$tmp/z7.jsonl")"
+turn "$tmp/z8.jsonl" "x" "$held" \
+  "$(txt 'I had written „for every agent I start henceforth“. Henceforth I check every brief by hand instead.')"
+expect "negative control: a new bare promise next to the quote still blocks" block "$(run "$tmp/z8.jsonl")"
+turn "$tmp/z9.jsonl" "x" "$(txt 'I take that back. From now on I never open a window on the operator machine.')"
+expect "negative control: a promise AFTER a take-back sentence in the same text still blocks" block "$(run "$tmp/z9.jsonl")"
+
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail
