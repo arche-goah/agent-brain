@@ -378,8 +378,12 @@ def os_check_not_needed(text: str, extra=()) -> str:
         # step line, the commit in the title)
         refs = list(dict.fromkeys(BRANCH_REF.findall(text) + HEAD_SHA.findall("\n".join([text, *extra]))))
         heads += [(f"{default} {b}", is_release_branch(default, b)) for b in refs]
+    # a release head named next to others clears only itself and the PRs the text names as its members; any other
+    # head is judged (Windows review of #662, 2026-12-02: "#664 and #725" let the single PR #725 through)
     if any(rel is True for _, rel in heads):
-        return ""
+        members = {m for clause in re.findall(r"\bmembers?\b[^.\n)]*", "\n".join(asked), re.I)
+                   for m in re.findall(r"#(\d+)", clause)}
+        heads = [(h, rel) for h, rel in heads if rel is not True and h.rsplit("#", 1)[-1] not in members]
     not_release = [h for h, rel in heads if rel is False]
     unread = [h for h, rel in heads if rel is None]
     missing = [h for h, rel in heads if rel == MISSING]
