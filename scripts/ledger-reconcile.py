@@ -271,7 +271,15 @@ def form_only(cmd):
         if len(words) > 3 and words[0] == "git" and words[1] == "-C":
             words = ["git"] + words[3:]
         if words[0] == "git":
-            if len(words) < 2 or words[1] not in FORM_GIT:
+            # `git show <rev>:<path>` prints a file and `git rev-parse --verify <rev>:<path>` asks if it exists: a word
+            # or a file, asked of git (Windows review of #731, 2026-12-02: both passed as proof of delivery)
+            blob = any(":" in w and not w.startswith("-") for w in words[2:])
+            if len(words) < 2 or not (words[1] in FORM_GIT or (words[1] in ("show", "rev-parse") and blob)):
+                return False
+        elif words[0] == "gh":
+            # `gh pr view N --json title|body|comments` reads text the PR's author wrote, never a merge or a check
+            fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
+            if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
                 return False
         elif words[0] not in FORM_HEADS:
             return False
