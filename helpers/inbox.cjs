@@ -142,6 +142,7 @@ function read(s, ids) {
     }
     console.log(`=== ${id} (${it.kind}) - ${it.line.slice(0, 160)}\n${text}\n=== end of ${id}`);
     it.read = { at: new Date().toISOString(), chars: text.length, sha: crypto.createHash('sha256').update(text).digest('hex').slice(0, 12) };
+    it.suggest = suggestPrio(it, text);
     const mine = key && new RegExp(`instance-key:\\s*${key}\\b`, 'i').test(text);
     if (mine && (it.kind === 'comment' || it.kind === 'review-comment')) Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
     else if (it.status === 'unread') it.status = 'read';
@@ -149,13 +150,29 @@ function read(s, ids) {
   return rc;
 }
 
-function triage(s, id, prio, action) {
+// The suggested priority, from the full text (design review 2026-12-03, P4): a blocking finding, a negative verdict
+// or an open request = P1; any other comment or a red run = P2; a PR, push or merge = P3. The agent may raise a
+// priority freely; lowering below the suggestion needs `--lower "<why>"`, so a P1 is never dropped by habit.
+// anywhere in the text, not only at a line start: a suggestion errs toward a higher priority, never a lower one
+const BLOCKING = /\*\*finding(?:\s+\d+)?\s*\(builder(?![^)\n]*non-blocking)|verdict:?\**\s*(?:not ok|findings|changes requested)/i;
+function suggestPrio(it, text) {
+  if (BLOCKING.test(text) || (it.kind === 'sm' && /^\s*status:\s*open\b/m.test(text) && /\/request-/.test('/' + it.path))) return 'P1';
+  if (it.kind === 'comment' || it.kind === 'review-comment' || it.kind === 'ci' || it.kind === 'sm') return 'P2';
+  return 'P3';
+}
+
+function triage(s, id, prio, action, lower) {
   const it = s.items[id];
   if (!it) return `no such item ${id}`;
   if (!it.read) return `${id} is not read yet - read it in full first: node inbox.cjs read ${id}`;
   if (!(prio === 'none' || PRIOS.includes(prio))) return `priority is P1, P2, P3 or none, not "${prio}"`;
+  const rank = (p) => (p === 'none' ? 9 : Number(p.slice(1)));
+  if (prio !== 'none' && it.suggest && rank(prio) > rank(it.suggest) && String(lower || '').trim().split(/\s+/).length < 3) {
+    return `${id} reads as ${it.suggest} (${it.suggest === 'P1' ? 'a blocking finding, a negative verdict or an open request' : 'a comment, a red run or a shared-memory entry'}); `
+      + `lowering it to ${prio} needs --lower "<why, a sentence>"`;
+  }
   if (String(action || '').trim().split(/\s+/).length < 3) return 'the action (or, for none, the reason) needs a sentence of at least three words';
-  it.triage = { prio, action: action.trim(), at: new Date().toISOString() };
+  it.triage = { prio, action: action.trim(), at: new Date().toISOString(), ...(lower ? { lowered: lower.trim() } : {}) };
   it.status = prio === 'none' ? 'done' : 'open';
   return '';
 }
@@ -171,7 +188,7 @@ function list(s) {
     .sort((a, b) => a[1].triage.prio.localeCompare(b[1].triage.prio) || a[1].seen.localeCompare(b[1].seen));
   for (const [id, it] of open) console.log(`${it.triage.prio}  ${id}  ${it.triage.action}`);
   const pend = Object.entries(s.items).filter(([, it]) => it.status === 'unread' || it.status === 'read');
-  for (const [id, it] of pend) console.log(`${it.status === 'unread' ? 'UNREAD ' : 'UNTRIAGED'}  ${id}  ${it.line.slice(0, 120)}`);
+  for (const [id, it] of pend) console.log(`${it.status === "unread" ? "UNREAD " : "UNTRIAGED"}  ${id}${it.suggest ? ` (reads as ${it.suggest})` : ""}  ${it.line.slice(0, 120)}`);
   if (!open.length && !pend.length) console.log('inbox: nothing open');
 }
 
@@ -208,7 +225,10 @@ function main(argv) {
     if (!ids.length) console.log('inbox: nothing unread');
     rc = read(s, ids);
   } else if (cmd === 'triage') {
-    const err = triage(s, rest[0], rest[1], rest.slice(2).join(' '));
+    const li = rest.indexOf('--lower');
+    const lower = li >= 0 ? rest.slice(li + 1).join(' ') : '';
+    const words = li >= 0 ? rest.slice(2, li) : rest.slice(2);
+    const err = triage(s, rest[0], rest[1], words.join(' '), lower);
     if (err) { console.error(`inbox: ${err}`); rc = 2; }
   } else if (cmd === 'done') {
     const it = s.items[rest[0]];

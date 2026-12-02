@@ -20,6 +20,7 @@ const a = process.argv.slice(2).join(' ');
 if (/issues\/comments\/111/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', body: 'Review. **Finding (builder: the author) - x misses y**' }));
 else if (/issues\/comments\/222/.test(a)) console.log(JSON.stringify({ user: { login: 'me' }, created_at: 'x', html_url: 'u', body: '<!-- instance-key: ' + process.env.KEYX + ' -->\nAnswer to the review.' }));
 else if (/pr view 5/.test(a)) console.log(JSON.stringify({ number: 5, title: 'fix(x): y', body: 'the body' }));
+else if (/issues\/comments\/666/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', body: '**Finding (builder: the author, non-blocking) - a nit**' }));
 else if (/pulls\/comments\/555/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', path: 'helpers/x.cjs', line: 12, body: 'inline: this regex misses CRLF' }));
 else { console.error('gh stub: no such object'); process.exit(1); }
 STUB
@@ -48,6 +49,9 @@ case "$out" in *"c:222"*) bad "the own comment (instance key) is still listed: $
 out=$(ib --stop); case "$out" in *"3 collaboration item(s)"*"0 unread, 3 read but not triaged"*) ok "read but untriaged still holds";; *) bad "stop untriaged: $out";; esac
 out=$(ib triage c:111 P5 "fix the finding now"); case "$out" in *"P1, P2, P3 or none"*) ok "an unknown priority is refused";; *) bad "prio P5: $out";; esac
 out=$(ib triage c:111 P1 "fix"); case "$out" in *"three words"*) ok "an action of one word is refused";; *) bad "short action: $out";; esac
+out=$(ib list); case "$out" in *"c:111 (reads as P1)"*"pr:o/core#5 (reads as P3)"*) ok "the list shows the suggested priority from the full text (a blocking finding = P1, a PR = P3)";; *) bad "suggestion: $out";; esac
+out=$(ib triage c:111 P3 "look at it some day"); case "$out" in *"reads as P1"*"--lower"*) ok "lowering a blocking finding below its suggestion is refused without a reason";; *) bad "silent lowering: $out";; esac
+out=$(ib triage c:111 P3 "look at it some day" --lower "the finding is about a deleted file"); [ -z "$out" ] && ok "control: lowering with a stated reason passes" || bad "lower with reason: $out"
 ib triage c:111 P1 "fix the finding in a follow-up commit" >/dev/null
 ib triage pr:o/core#5 none "own PR, its review comes as a comment" >/dev/null
 ib triage sm:core/request-x.md P2 "review PR 9 at its head" >/dev/null
@@ -65,6 +69,8 @@ out=$(ib status); case "$out" in *'"unread":1'*) ok "a half-written last line wa
 
 printf '\nCOMMENT o/core https://github.com/o/core/pull/5#discussion_r555 [peer] 2026-12-02T18:02:00Z :: inline\n' >> "$LOG"
 out=$(ib read rc:555); case "$out" in *"helpers/x.cjs:12"*"misses CRLF"*) ok "an inline review comment is an item, read in full with its file and line (design review 2026-12-03)";; *) bad "inline review comment: $out";; esac
+printf 'COMMENT o/core https://github.com/o/core/pull/5#issuecomment-666 [peer] 2026-12-02T18:03:00Z :: nit\n' >> "$LOG"
+ib read c:666 >/dev/null; out=$(ib list); case "$out" in *"c:666 (reads as P2)"*) ok "must NOT raise: a non-blocking finding reads as P2, not P1";; *) bad "non-blocking suggestion: $out";; esac
 mv "$T/root/.claude-state/inbox.json" "$T/inbox.saved"; mkdir "$T/root/.claude-state/inbox.json"
 out=$(ib --stop); case "$out" in *'"decision":"block"'*"could not be read or saved"*) ok "an inbox that cannot be saved holds, never silent (W5)";; *) bad "unsavable inbox: $out";; esac
 rmdir "$T/root/.claude-state/inbox.json"; mv "$T/inbox.saved" "$T/root/.claude-state/inbox.json"
