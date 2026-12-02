@@ -280,7 +280,8 @@ grep -q '"would_block":true' "$CFG3/.claude-state/blk-probe.jsonl" 2>/dev/null \
 
 # --- a BLOCKING check leaves the same trace (audit of the checks 2026-11-30): before, only record rows wrote a
 # log, and for a blocking check the transcript was the one proof that it ran or held a turn ---
-BLOG="$CFG3/.claude-state/blk-live.jsonl"
+BLOG="$CFG3/.claude-state/blk-live.runs.jsonl"   # a blocking check traces to <marker>.runs.jsonl (review of #730)
+OWNLOG="$CFG3/.claude-state/blk-live.jsonl"       # the name a blocking gate may own for its own log
 blockcfg() { printf '{"checks":[{"label":"LIVE","marker":"%s","cmd":"%s"}]}' "$1" "$(inprobe "$CFG3" "$BLK")" > "$CFG3/.claude/rules/stop-checks.json"; }
 blockrun() { printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$(native "$CFG3")" \
   | CLAUDE_PROJECT_DIR="$(native "$CFG3")" node "$D" 2>/dev/null; }
@@ -291,6 +292,7 @@ if grep -q '"blocked":true' "$BLOG" 2>/dev/null && grep -q '"reason":"probe prem
   ok "a block of a blocking check lands in its log as blocked, with the reason"
 else bad "a blocking check blocked and wrote no log row: $(cat "$BLOG" 2>&1)"; fi
 grep -q '"would_block"' "$BLOG" 2>/dev/null && bad "a real block was logged as would_block" || ok "a real block is not logged as would_block"
+[ ! -e "$OWNLOG" ] && ok "the gate's own log name stays untouched: one block, one row (Windows review of #730)" || bad "the dispatcher wrote into <marker>.jsonl, the name a gate owns: $(cat "$OWNLOG")"
 printf '%s\n' "console.log(JSON.stringify({}))" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
 rm -f "$BLOG"; BOUT="$(blockrun)"
 if [ -z "$BOUT" ] && [ -f "$BLOG" ] && [ ! -s "$BLOG" ]; then ok "a blocking check that ran clean leaves an empty file (it ran)"
