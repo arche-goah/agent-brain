@@ -44,7 +44,7 @@ than the base run's, else "by exit code only" (red, said apart, not failing the 
 Declared survivors: scripts/mutation-probe.json {"accepted": [{"subject", "suite", "mutant", "reason", "until",
 "ref"}]} - `reason` says why, `until` (YYYY-MM-DD) is the day the debt is due, `ref` names where the debt is
 tracked (an issue, a PR, a ledger id). An entry missing one of the three, or past its `until`, declares nothing.
-Runs on Linux and macOS (bash from Python on Windows is WSL's, docs/os-traps.md OS-14).
+Runs on Linux, macOS, and on Windows when the bash it starts is Git Bash (WSL bash is refused, docs/os-traps.md OS-14).
 """
 import argparse
 import datetime
@@ -174,6 +174,20 @@ def discover(root, dirs):
     return sorted(set(pairs))
 
 
+def git_bash():
+    """True when the bash this process starts is Git Bash (MINGW/MSYS). Measured by the Windows instance 2026-12-02: on
+    a machine without WSL, `shutil.which("bash")` is Git Bash and the probe ran three gates correctly; OS-14's WSL
+    bash is the case to refuse, not Windows as such."""
+    b = shutil.which("bash")
+    if not b:
+        return False
+    try:
+        out = subprocess.run([b, "-c", "uname -s"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False   # CHECK-OK: no answer = not proven Git Bash, the probe refuses
+    return bool(re.match(r"(MINGW|MSYS)", out.strip()))
+
+
 def runner(suite):
     ext = os.path.splitext(suite)[1]
     if ext == ".sh":
@@ -278,9 +292,9 @@ def main(argv=None):
     ap.add_argument("--today", help=argparse.SUPPRESS)   # fixtures pin the day an `until` is judged against
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
-    if os.name == "nt":
-        print("mutation-probe: not on Windows - bash started from Python there is WSL's (docs/os-traps.md OS-14); "
-              "the CI job runs on Linux", file=sys.stderr)
+    if os.name == "nt" and not git_bash():
+        print("mutation-probe: the bash Python starts here is not Git Bash (WSL's or none, docs/os-traps.md OS-14) - "
+              "the probe refuses; the CI job runs on Linux", file=sys.stderr)
         return 2
     dirs = [d.strip().strip("/") for d in a.dirs.split(",") if d.strip()]
     missing = [d for d in dirs if not os.path.isdir(os.path.join(root, d))]
