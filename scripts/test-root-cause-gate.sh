@@ -242,9 +242,9 @@ check "failure class named by the operator, reply says fixed" "$T/t3.jsonl" bloc
 # --- must allow: a cause named, in any text of the turn — with its mechanism and its register entry
 # (2026-10-28: a cause named is half the step; the same turn writes the carrier and the register)
 REG="docs/maintenance/carrier-register.md"
-{ user "go"; asst "ok"; user "that is already active! something went wrong"; asst "Cause: the register record is a snapshot of 2026-10-16, nothing re-measured the topic (question-gate.cjs list, line 296). Class: every deferred record."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/t4.jsonl"
+{ user "go"; asst "ok"; user "that is already active! something went wrong"; asst "Cause: the register record is a snapshot of 2026-10-16, nothing re-measured the topic (question-gate.cjs list, line 296); I asked from the record without reading the topic. Class: every deferred record."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/t4.jsonl"
 check "correction answered with a cause line, a mechanism and the register" "$T/t4.jsonl" allow "$CWD"
-{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Reading the record."; tres; asst "The cause was a stale record (asked 2026-10-16, never re-measured)."; write "scripts/recheck.py"; write "$CWD/$REG"; } > "$T/t5.jsonl"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Reading the record."; tres; asst "The cause was a stale record (asked 2026-10-16, never re-measured) - I took it as current without reading the topic."; write "scripts/recheck.py"; write "$CWD/$REG"; } > "$T/t5.jsonl"
 check "the cause named in a later text of the same turn" "$T/t5.jsonl" allow "$CWD"
 { user "go"; asst "ok"; user "something went wrong, leave it, nothing to build there"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
 Carrier: none — the cause is unknown, operator-ok: \"leave it, nothing to build there\""; write "$CWD/$REG"; } > "$T/t6.jsonl"
@@ -485,12 +485,30 @@ check "edit adds the replay line to an entry without invariant" "$T/t37.jsonl" b
 
 # --- other languages only as instance data (the German lines here are DATA an instance carries)
 DE="$T/cwd-de"; mkdir -p "$DE/.claude/rules"
-printf '%s\n' '{"correction_patterns": ["\\bschief ?gelaufen\\b", "\\bist doch schon\\b"], "cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"]}' > "$DE/.claude/rules/root-cause-patterns.json"
+printf '%s\n' '{"correction_patterns": ["\\bschief ?gelaufen\\b", "\\bist doch schon\\b"], "cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "own_cause_patterns": ["\\b(ich|habe ich)\\b[^\\n]{0,60}\\b(ohne|statt)\\b"]}' > "$DE/.claude/rules/root-cause-patterns.json"
 { user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Frage im Register geschlossen."; } > "$T/t14.jsonl"
 check "German correction without instance data" "$T/t14.jsonl" allow "$CWD"
 check "German correction with instance data, no cause" "$T/t14.jsonl" block "$DE"
-{ user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., das Thema war seitdem ungelesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
+{ user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., ich habe ihn gefragt, ohne das Thema zu lesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
 check "German correction with a German cause line" "$T/t15.jsonl" allow "$DE"
+# --- 2026-12-02 (macOS instance, 85 transcripts / 21 days: 5 of 5): a correction about the agent's conduct answered with a
+# technical cause only - the line says why a check did not stop the agent, never why the agent did it
+{ user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders, so every edit there asks."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc1.jsonl"
+check "a correction answered with a technical cause only (the 2026-12-02 case)" "$T/oc1.jsonl" block "$CWD"
+{ user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders.
+I took the commit error as an obstacle and worked around it without reading it."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc2.jsonl"
+check "the same with the agent's own conduct after the cause line" "$T/oc2.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Cause unknown - the record of that day is gone."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc3.jsonl"
+check "a correction answered with cause unknown owes no conduct" "$T/oc3.jsonl" allow "$CWD"
+{ WHEN="$NOW" user "go"; asst "Cause: the generator took the pad positions from the photo."; run "node scripts/replay.cjs" "2 cases in 40 transcripts"; sh "python3 /x/fix.py scripts/gen.py"; sh "cat /x/e.md >> $REG"; } > "$T/oc4.jsonl"
+check "a cause without a correction owes no conduct (negative control)" "$T/oc4.jsonl" allow "$SHW"
+# --- 2026-12-02: an access error whose text names the cause, worked around without saying it
+{ user "commit the stock list"; bashq s1; okres s1 true "fatal: pathspec 'docs/business/lager/bestand.csv' is beyond a symbolic link"; asst "Committed in the business repo instead."; } > "$T/sl1.jsonl"
+check "a commit through a symlinked folder done elsewhere, unclassified" "$T/sl1.jsonl" block "$CWD"
+{ user "start the probe"; bashq s2; okres s2 true "OSError: [Errno 48] Address already in use"; asst "Bound to 9001 instead."; } > "$T/sl2.jsonl"
+check "a port that would not bind moved silently" "$T/sl2.jsonl" block "$CWD"
+{ user "commit the stock list"; bashq s3; okres s3 true "fatal: pathspec 'x' did not match any file(s) known to git"; asst "Wrong file name, fixed."; } > "$T/sl3.jsonl"
+check "a plain pathspec typo is no access signal (negative control)" "$T/sl3.jsonl" allow "$CWD"
 
 # --- the review: counts over a directory of transcripts, carrier = a mechanism file written
 # within five turns

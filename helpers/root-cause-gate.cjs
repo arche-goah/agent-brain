@@ -120,6 +120,19 @@ const BUILTIN_CAUSE = [
   '\\bcause unknown\\b',
   '\\bcaused by\\b',
 ];
+// A correction is two findings - the thing, and the agent's own conduct that produced it or let it pass (operator
+// 2026-12-02, translated: "why did you work superficially in the first place, why was it not caught, why did you not
+// research the cause even after the superficiality was known, but in the end 'only' handled the thing again?").
+// Measured that day on the macOS instance over 85 transcripts (21 days): 5 correction turns about the agent's conduct
+// passed this gate with a cause line that named only a technical cause - in all five the line said why a CHECK did not
+// stop the agent, never why the agent did it. So in a correction turn one cause line (or the two lines after it) speaks
+// in the first person with a fault word, or says the cause is unknown. Other languages: `own_cause_patterns`.
+const BUILTIN_OWN_CAUSE = [
+  "\\b(i|we)( had| have| did)? (assumed|skipped|missed|overlooked|guessed|ignored|worked around|bypassed|did not|didn't|never|only)\\b",
+  "\\b(i|we) [a-z]+ [^\\n]{0,60}\\b(instead of|without|not|only|never)\\b",
+  '\\b(my|our) (own )?(assumption|shortcut|reading|choice|guess|step)\\b',
+  '\\bcause unknown\\b',
+];
 
 // A cause named is half the step: the same turn writes the mechanism that keeps it from coming back, or
 // says why none can (operator 2026-10-28, translated: "how do you get to anchor it mechanically by
@@ -532,7 +545,10 @@ function malfunctionIn(group) {
  *   marker-pass a refusal, then the same intent passing by a `# MARKER` - holds until classified with its backing
  * A gate malfunction is the fourth signal; it opens the cause path above (malfunctionIn).
  */
-const OWN_FAIL = /Traceback \(most recent call last\)|: command not found\b|is not recognized as (?:an internal or external command|the name of a cmdlet)|\bExit code 127\b|JSONDecodeError|Unexpected token [^\n]{0,40} in JSON|is not valid JSON|Unexpected end of JSON input/;
+// Access and environment errors joined 2026-12-02 (macOS instance, 85 transcripts / 21 days): their text names the cause,
+// and the turn reached the same effect another way without saying it - a commit through a symlinked folder done in the
+// other repo instead (1 of 1), a port that would not bind silently moved to another address (2 of 4).
+const OWN_FAIL = /Traceback \(most recent call last\)|: command not found\b|is not recognized as (?:an internal or external command|the name of a cmdlet)|\bExit code 127\b|JSONDecodeError|Unexpected token [^\n]{0,40} in JSON|is not valid JSON|Unexpected end of JSON input|is beyond a symbolic link|Address already in use|EADDRINUSE|Can't assign requested address|EADDRNOTAVAIL/;
 // A marker the gate asks for: `# WORD-OK: …` or `# WORD-WORD: …` (CONDITION-NONE, PRS-READ, OVERLAP-OK), in the call.
 const MARKER = /#\s*[A-Z][A-Z]+(?:-[A-Z]+)*(?:-OK\b|:)/;
 const BUILTIN_ANOMALY = ['^[ \\t>*_-]*(anomaly|signal)\\b[^\\n]{0,80}:[^\\n]*\\b(intended|false positive|own mistake)\\b'];
@@ -759,6 +775,14 @@ function causeIn(texts, rx) {
   return texts.some((t) => rx.test(stripQuoted(t)));
 }
 
+/** A cause line (or the two lines after it) that speaks about the agent's own conduct - BUILTIN_OWN_CAUSE above. */
+function ownCauseIn(texts, causeRx, ownRx) {
+  return texts.some((t) => {
+    const lines = stripQuoted(t).split('\n');
+    return lines.some((l, i) => causeRx.test(l) && ownRx.test(lines.slice(i, i + 3).join(' ')));
+  });
+}
+
 // "Carrier: none" is an escape the agent can always write, so on its own it releases nothing (operator decision
 // 2026-11-02 on the macOS instance, translated: "a cause does not only belong in the register, the fix at the root
 // is built and secured mechanically ... that in itself should be secured mechanically" - measured the same day: 41
@@ -862,8 +886,15 @@ function gate(input) {
       || noCarrierAgreed(texts, loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu'), turns);
     const registered = writesTo(writes, reg);
     const gaps = registered ? entryGaps(writeTexts, reg, loadPatterns(cwd, 'invariant_forbidden', ['(?!)'], 'iu'), cwd, input.transcript_path) : [];
-    if (mech && registered && !gaps.length) return;
-    const missing = [!mech && 'no mechanism written', !registered && `no entry in ${reg}`, ...gaps].filter(Boolean).join(', ');
+    // A correction turn owes the agent's own conduct in the cause (BUILTIN_OWN_CAUSE); asked once, with the rest.
+    const corrected = !fired && firstCorrection(group, cwd, input.transcript_path,
+      loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
+    const own = !corrected || ownCauseIn(texts, causeRx, loadPatterns(cwd, 'own_cause_patterns', BUILTIN_OWN_CAUSE, 'imu'));
+    if (mech && registered && !gaps.length && own) return;
+    const missing = [!own && 'the cause names no own conduct (a correction is two findings: the thing, and what YOU read, '
+      + 'skipped or assumed that produced it - a cause line in the first person with the fault, e.g. "Cause: I took the '
+      + 'error as an obstacle and worked around it without reading it", or "cause unknown")',
+    !mech && 'no mechanism written', !registered && `no entry in ${reg}`, ...gaps].filter(Boolean).join(', ');
     process.stdout.write(JSON.stringify(declare({
       decision: 'block',
       reason: `ROOT-CAUSE-GATE: this turn names a cause - ${missing}${fired ? ' (the cause came after the first block; naming it does not release the carrier)' : ''}. Fixing the instance (a re-post, a manual merge, a `
