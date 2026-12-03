@@ -314,6 +314,12 @@ expect "a real git -C commit to a public repo in a script blocks (control)"     
 printf '%s\n' '#!/usr/bin/env bash' 'git -C ../namedclone fetch -q' 'if git commit -q -m "chore: update"; then git push -q; fi' > "$T/namedpriv/scripts/fetch.sh"
 expect "a read in a public clone, then a private commit, passes"                  allow "$T/namedpriv" "bash scripts/fetch.sh"
 expect "the same as one command passes"                                            allow "$T/namedpriv" 'git -C ../namedclone fetch -q; git commit -q -m "chore: update"'
+# A public repo named inside another command's TEXT is no target (2026-12-01 and 2026-12-03, macOS instance: a sed
+# payload wrote a ledger check line `gh pr list -R <public repo>`, and the private commit in the same command was judged
+# as a post there - its author "a name for a public repo"). -R and repos/ are read from gh calls only.
+expect "a -R <public repo> inside a sed payload, then a private commit, passes"   allow "$T/namedpriv" "sed -i '' 's/x/check: gh pr list -R o\/pub --state merged/' notes.md; git commit -q -m \"ledger\" -- notes.md"
+expect "a repos/<public repo> inside an echo, then a private commit, passes"      allow "$T/namedpriv" 'echo "see repos/o/pub/pulls" >> notes.md; git commit -q -m ledger -- notes.md'
+expect "a real gh call to the public repo in the same command still counts (control)" block "$T/namedpriv" 'git commit -q -m ledger -- notes.md; gh pr comment 5 -R o/pub --body "thanks zorbalina"'
 # A script the shell reader cannot read whole is read line by line, not judged by the cwd: a named commit into a public
 # clone from a private folder passed before.
 printf '%s\n' '#!/usr/bin/env bash' 'while read -r l; do echo "$l"; done <<< "$x"' 'git -C ../namedclone commit -q -m "chore: update"' > "$T/namedpriv/scripts/hs.sh"
