@@ -300,7 +300,10 @@ then an explicit release follows.
      changed after step 2 — export and commit it with the close), working tree clean or
      the remainder justified.
 5. **Close report to the operator:** 3-5 lines — what was persisted, what stays open
-   (with its location), then explicitly: "Persisted — you can shut down." What stays open
+   (with its location), then explicitly: "Persisted — you can shut down." The release, or
+   "Not yet, because X.", stands ALONE as the first or the last line of the report, never inside
+   a sentence in the middle (operator correction 2026-12-03; Stop check CLOSE-POSITION,
+   `helpers/close-release-position-gate.cjs`). What stays open
    names every item the session start listed as ours and still open, said as OURS; one is
    someone else's move only once that is on record as data (`waiting` map, `waiting-until:`,
    a fresh `open-items.py` run) — never in prose alone (`helpers/open-items-gate.cjs`). Only after
