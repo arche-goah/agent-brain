@@ -1388,3 +1388,25 @@ bare lines and flags a comment; the new one finds the 6 and none of the 8 contro
 named: usage lines in script docstrings and `--help` texts, skill texts (`skills/*/SKILL.md`), and
 templates - instructions to a reader who picks the interpreter from OS-17, not a gate's word; a new
 hook-run script that prints a command joins `paths` by hand.
+
+## OS-26 — a lock is taken with the `mkdir` tool, and uutils coreutils says "created" for a directory that already exists
+
+shape: A
+
+invariant: A lock that rests on "the directory did not exist" is taken by the mkdir SYSTEM CALL (Python
+`os.mkdir`, which fails on EEXIST), never by the `mkdir` tool. On ubuntu-26.04 `mkdir` is uutils
+coreutils (0.10.0): it checks `exists()`, then calls create_dir and treats EEXIST of a directory as
+done - even without `-p` (`src/uu/mkdir/src/mkdir.rs`), so two processes that race both get "the
+lock". GNU and BSD `mkdir` fail with EEXIST; the trap opens only where the tool is replaced.
+pattern:   (?:until|if|!|\|\||&&|^)\s*mkdir\s+"?\$\{?[A-Z_]*LOCK\b
+paths:     --include=*.sh helpers scripts
+known:
+instances: 3
+repeat:    no
+status:    closed
+note:      Measured 2026-12-03 in CI (ubuntu-26.04 20261122): the session start's simultaneous-start case
+failed on every Ubuntu run of the day; a bash -x trace of both blocks showed both `mkdir` calls of the
+lock returning 0, 25 us apart, and the runner's `mkdir --version` said "uutils coreutils 0.10.0". Three
+sites: helpers/session-bootup.sh (the automatic core update), scripts/cached-verdict.sh (claim_lock),
+scripts/core-push-lint.sh (one run per machine). All three now take the lock with `os.mkdir`; the
+fixture of the first holds with a `mkdir` on the PATH that always succeeds.

@@ -331,7 +331,11 @@ else:
     mkdir -p .claude-state
     # A lock older than an hour is a run that died (a reboot mid-run); it is taken over.
     [[ -d "$BU_LOCK" && -n "$(find "$BU_LOCK" -maxdepth 0 -mmin +60 2>/dev/null)" ]] && rmdir "$BU_LOCK" 2>/dev/null
-    mkdir "$BU_LOCK" 2>/dev/null || bu_hold="an automatic run started earlier is still going (lock $BU_LOCK)"
+    # The lock is taken by mkdir(2) itself, never by the `mkdir` tool: uutils coreutils (`mkdir` on ubuntu-26.04, 0.10.0)
+    # returns success for an existing directory even without -p (it checks exists() first, then treats EEXIST of a
+    # directory as done - src/uu/mkdir/src/mkdir.rs), so two starts at the same instant both got the lock (measured
+    # 2026-12-03 in CI: both `mkdir` calls of this line returned 0, 25 us apart). Python's os.mkdir fails on EEXIST.
+    "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$BU_LOCK" 2>/dev/null || bu_hold="an automatic run started earlier is still going (lock $BU_LOCK)"
   fi
   if [[ -z "$bu_hold" ]]; then
     # The rc file is the "run ended" signal, so it is written LAST, after the lock is gone (train 711, Windows CI

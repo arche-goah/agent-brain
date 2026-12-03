@@ -61,6 +61,7 @@ mkdir -p "$STATE_DIR" 2>/dev/null || true
 OUT="$STATE_DIR/verdict-$NAME.out"
 META="$STATE_DIR/verdict-$NAME.meta"
 LOCK="$STATE_DIR/verdict-$NAME.lock"
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17); the lock needs os.mkdir (OS-26)
 
 now() { date +%s; }
 
@@ -144,7 +145,7 @@ release_lock() {
   return 0
 }
 claim_lock() {
-  mkdir "$LOCK" 2>/dev/null || return 1
+  "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null || return 1   # not the mkdir tool (OS-26)
   echo "$TOKEN" > "$LOCK/token"
   echo "$$" > "$LOCK/pid"
 }

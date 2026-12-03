@@ -100,6 +100,10 @@ fresh m2; mkdir -p "$T/m2/config/machines"; printf '# testbox\r\n- Core update: 
 held "a Core update: off line (CRLF, any case) holds it" m2 "switched off on this machine*"
 
 fresh l; mkdir -p "$T/l/.claude-state/brain-update-auto.lock"; held "a run still going (the lock) holds a second one" l "*still going*"
+# 2026-12-03: `mkdir` of uutils coreutils (ubuntu-26.04) returns 0 for an existing directory, so the lock must not rest
+# on the mkdir TOOL. A mkdir on the PATH that always succeeds stands in for it: the standing lock still holds.
+mkdir -p "$T/fakebin"; printf "%s\n" "#!/bin/sh" "exit 0" > "$T/fakebin/mkdir"; chmod +x "$T/fakebin/mkdir"
+fresh l3; mkdir -p "$T/l3/.claude-state/brain-update-auto.lock"; held "the lock holds even where the mkdir tool reports success for an existing directory" l3 "*still going*" PATH="$T/fakebin:$PATH"
 fresh l2; mkdir -p "$T/l2/.claude-state/brain-update-auto.lock"; touch -t 200001010000 "$T/l2/.claude-state/brain-update-auto.lock"
 out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$out" "core update started automatically:*"; wait_rc "$T/l2"
 # The stub holds its run until both starts have returned (STUB_HOLD), so the first run still holds the lock when the
@@ -113,7 +117,7 @@ fresh p; ( echo "begin $(now) pid ${BASHPID:-?}"; run p --xtrace "$T/p.x1" upd="
 ( echo "begin $(now) pid ${BASHPID:-?}"; run p --xtrace "$T/p.x2" upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.2" & wait
 p_lock=$(ls -ld "$T/p/.claude-state/brain-update-auto.lock" 2>&1); p_hold=$([ -e "$T/p.go" ] && echo "already there" || echo absent)
 touch "$T/p.go"; wait_rc "$T/p"
-[ -s "$T/p.x1" ] && grep -q "mkdir .claude-state/brain-update-auto.lock" "$T/p.x1" && echo "ok   the simultaneous-start case records its own trace" || { echo "FAIL the simultaneous-start trace is empty"; fail=1; }
+[ -s "$T/p.x1" ] && grep -q "brain-update-auto.lock" "$T/p.x1" && echo "ok   the simultaneous-start case records its own trace" || { echo "FAIL the simultaneous-start trace is empty"; fail=1; }
 n=$(cat "$T/p.1" "$T/p.2" | grep -ac "started automatically")
 [ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1
   echo "  release at $(now); before it: hold file $p_hold, lock: $p_lock"
