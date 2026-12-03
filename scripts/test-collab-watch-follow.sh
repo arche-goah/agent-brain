@@ -58,6 +58,9 @@ grep -q "following its events" "$T/out3" && bad "followed a dead holder" || ok "
 echo "4. the holder logs what it reports"
 echo "NOTE: fixture line" > /dev/null
 wait_for "$T/state/events.log" "NOTE: collaboration watch armed" 50 && ok "the holder's own lines land in events.log" || bad "events.log lacks the holder's arm line"
+# watch design P2 (2026-12-03): the holder writes a heartbeat with its pid and the time
+wait_for "$T/state/heartbeat.json" '"at": "' 50 && ok "the holder writes a heartbeat with its time (a dead watch is readable as a stale beat)" \
+  || bad "no heartbeat: $(ls "$T/state")"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 sleep 0.5
 [[ -f "$T/state/collab-watch.pid" ]] && bad "the holder left its pid file on exit" || ok "the holder removes its pid file on exit"

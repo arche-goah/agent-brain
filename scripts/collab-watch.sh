@@ -230,5 +230,16 @@ fi
 # The watch lives and dies with the session that armed it. A plain `wait` never returns
 # (supervisors restart forever), so an orphaned tree would keep polling and keep the locks.
 PARENT=$PPID
-while kill -0 "$PARENT" 2>/dev/null; do sleep 5 & wait $!; done
+# A heartbeat names the live holder and its time, every minute (watch design P2, 2026-12-03: a 5 h gap without any
+# watch was readable only from transcripts, and a pid file can outlive its process). A reader (the weekly core check,
+# the session start) takes a heartbeat older than two minutes as "no watch", whatever the pid file says.
+beat=0
+while kill -0 "$PARENT" 2>/dev/null; do
+  if (( beat % 12 == 0 )); then
+    printf '{"pid": %s, "at": "%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE/heartbeat.json.tmp" \
+      && mv -f "$STATE/heartbeat.json.tmp" "$STATE/heartbeat.json"
+  fi
+  beat=$((beat + 1))
+  sleep 5 & wait $!
+done
 exit 0
