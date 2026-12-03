@@ -447,6 +447,17 @@ PCWD="$G" probe "control (sha read): the head line names the train head first, a
 printf 'Content review.\n```\ngit log --oneline %s\n```\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "$GOOD" "${H1:0:7}" "$B" > "$T/th-verdict.md"
 train_pr "$H1" "$a2" "$T/th-verdict.md"
 PCWD="$G" probe "control (sha read): the Verdict line names the train head, an older sha in a fence" "$TH" allow
+# Windows review of #713 (2026-12-02): a range <old>..<head> signed its OLD end (P1, P2); a head sha in a four-space
+# indented code block counted as signed (P3)
+printf 'Train head reviewed: %s\n%s\nVerdict: OK for the delta %s..%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "${a1:0:7}" "${H1:0:7}" "$B" > "$T/th-range-v.md"
+train_pr "$H1" "$a2" "$T/th-range-v.md"
+PCWD="$G" probe "train head (range): 'Verdict: OK for the delta <old>..<head>' signs the head (P1)" "$TH" allow
+printf 'Delta review of %s...%s.\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "${H1:0:7}" "$GOOD" "$B" > "$T/th-range-h.md"
+train_pr "$H1" "$a2" "$T/th-range-h.md"
+PCWD="$G" probe "train head (range): a head line 'Delta review of <old>...<head>' signs the head (P2)" "$TH" allow
+printf 'Content review.\n\n    git log --oneline %s\n\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$B" > "$T/th-indent.md"
+train_pr "$H1" "$a2" "$T/th-indent.md"
+PCWD="$G" probe "train head (sha read): the head sha only in an indented code block (P3)" "$TH" block
 # the keyless-member limit (named in docs/content-review.md): a member body without an instance key has no known
 # author, so a train-head review by its real author counts - the same limit reviewed() has for a single PR
 mpr 7 "$a2" "$T/th-m7-a1.md"

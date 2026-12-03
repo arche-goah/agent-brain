@@ -593,6 +593,10 @@ pre "a ledger or register (.md) passes" "$T/p1.jsonl" "docs/maintenance/carrier-
 TMPN="$(node -e 'process.stdout.write(require("os").tmpdir())')"
 pre "a throwaway script in the temp area passes" "$T/p1.jsonl" "$TMPN/session-x/scratchpad/count-lines.py" allow
 pre "control: the same script name in the project still holds" "$T/p1.jsonl" "scratchpad/count-lines.py" deny
+# Windows review of #710: a project worktree under the scratchpad is real work, not a throwaway - only a path outside a
+# git work tree is exempt
+git init -q "$T/wt" && mkdir -p "$T/wt/models"
+pre "a project worktree in the temp area still holds" "$T/p1.jsonl" "$(native "$T")/wt/models/card_holder.py" deny
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; write "tools/print_gates.py"; } > "$T/p2.jsonl"
 pre "a carrier already written this turn frees the instance edit" "$T/p2.jsonl" "models/card-holder/card_holder.py" allow
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; asst "Carrier: none - a one-off typo in a label, no tool produced it"; } > "$T/p3.jsonl"
