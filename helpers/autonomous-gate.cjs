@@ -249,7 +249,7 @@ function judge(input) {
   if (own) {
     return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
-      `Write the change as .claude-state/pending-edit-<file name>.diff and name that path in the question: ${LEDGER_HOW} It is made in the conversation.`;
+      `Write the change into a pending-edits file in the instance's maintenance docs (never under .claude-state/, which the settings template denies to Edit) and name that path in the question: ${LEDGER_HOW} It is made in the conversation.`;
   }
   const what = isQuestion ? 'a question through the question tool'
     : rule ? `a call that the permission rule \`${rule}\` (ask) turns into a dialog`
@@ -260,7 +260,7 @@ function judge(input) {
   try { why = require('./autonomous-mode.cjs').modeReason(input.transcript_path || '', root); } catch (e) { why = ''; }
   return `AUTONOMOUS-GATE: the operator ordered this run autonomous, and this is ${what} - it would stop the run on the operator. ` +
     (why ? `Still autonomous because ${why}. ` : '') +
-    `Not issued. ${LEDGER_HOW} An edit goes as .claude-state/pending-edit-<file name>.diff, its path named in the question. Go on with ` +
+    `Not issued. ${LEDGER_HOW} An edit goes into a pending-edits file in the instance's maintenance docs (never under .claude-state/, denied to Edit), its path named in the question. Go on with ` +
     'everything safely doable. The mode ends when the operator asks what is open or says an off-word.';
 }
 
