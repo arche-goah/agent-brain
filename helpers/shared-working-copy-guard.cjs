@@ -191,6 +191,9 @@ const COMMIT_VALUE_OPTS = new Set(['-m', '-F', '--file', '--message', '--author'
   '--reuse-message', '--reedit-message', '--fixup', '--squash', '--cleanup', '--template', '-t', '--trailer']);
 
 function commitHasPathspec(args) {
+  // `--pathspec-from-file` limits the commit to the named paths as much as paths on the line do (2026-12-03,
+  // macOS instance: a commit of a long path list passed as a file was held as "without a pathspec").
+  if (hasOpt(args, '--pathspec-from-file')) return true;
   let i = 0;
   while (i < args.length) {
     const a = args[i];
