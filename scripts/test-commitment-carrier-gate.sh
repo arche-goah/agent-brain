@@ -144,5 +144,26 @@ turn "$tmp/n2.jsonl" "x" "$(txt 'Henceforth I build quorvlast into the open-item
   "$(wr "$tmp/core/helpers/unrelated-thing-gate.cjs" '// seen-file, per key: waiting-map yes|no')"
 expect "negative control: another mechanism file does not carry it" block "$(run "$tmp/n2.jsonl")"
 
+
+# 2026-12-03 (Windows instance, three stops in a row): a mechanism written through the SHELL counted as no write; a project
+# folder in the operator's language was no mechanism path; the block named no retraction sentence the gate accepts.
+sh_() { node -e 'console.log(JSON.stringify([{type:"tool_use",name:"Bash",input:{command:process.argv[1]}}]))' "$1"; }
+turn "$tmp/s1.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(sh_ "printf '%s' '// refuse any command that would open a window on the operator machine' > $tmp/core/helpers/no-window-gate2.cjs")"
+expect "promise carried by a gate written through a shell redirection passes" pass "$(run "$tmp/s1.jsonl")"
+turn "$tmp/s2.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(sh_ "cat $tmp/core/helpers/no-window-gate.cjs")"
+expect "a shell READ of a mechanism file carries nothing (control)" block "$(run "$tmp/s2.jsonl")"
+turn "$tmp/s3.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(wr "$tmp/projekt/skripte/window-guard.py" '# refuse any command that would open a window on the operator machine')"
+expect "a project folder outside MECH is no mechanism without instance data (control)" block "$(run "$tmp/s3.jsonl")"
+mkdir -p "$tmp/.claude/rules"; cp "$tmp/.claude/rules/commitments.json" "$tmp/cj.bak" 2>/dev/null || true
+printf '{"mechanism_paths": ["/skripte/[^/]+\\\\.py$"]}\n' > "$tmp/.claude/rules/commitments.json"
+expect "... with commitments.json mechanism_paths it carries the promise" pass "$(run "$tmp/s3.jsonl")"
+if [ -f "$tmp/cj.bak" ]; then mv "$tmp/cj.bak" "$tmp/.claude/rules/commitments.json"; else rm -f "$tmp/.claude/rules/commitments.json"; fi
+out="$(run "$tmp/s2.jsonl")"
+case "$out" in *'I take that back - it is not guaranteed.'*) echo "  OK  the block names an accepted retraction sentence";; *) echo "  FAIL the block names no accepted retraction sentence"; fail=1;; esac
+turn "$tmp/s4.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" "$(txt 'I take that back - it is not guaranteed.')"
+expect "the sentence the block names is read as a retraction" pass "$(run "$tmp/s4.jsonl")"
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail
