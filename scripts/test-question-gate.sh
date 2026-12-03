@@ -395,5 +395,15 @@ R="$T/midturn"; fresh "$R"; TP="$R/t.jsonl"
   asst "Weiter mit dem naechsten Punkt."; } > "$TP"
 check "a question written between tool calls" "$TP" allow "$R" >/dev/null
 case "$(cli "$R" list)" in *'Shall I merge the PR now?'*) ok "a question in an earlier text block of the turn is recorded";; *) bad "a mid-turn question was not recorded";; esac
+
+# Second review 2026-12-03: an `add` record must hold a later turn of its session and be deferrable by the operator's words.
+R="$T/addheld"; fresh "$R"; mkdir -p "$T/cfgq/projects/p"; SIDQ="aaaaaaaa-1111-2222-3333-444444444444"; TQ="$T/cfgq/projects/p/$SIDQ.jsonl"
+user "work through the list" > "$TQ"
+CLAUDE_CONFIG_DIR="$(native "$T/cfgq")" CLAUDE_CODE_SESSION_ID="$SIDQ" cli "$R" add "Release now?" --about "tag 2.1.8" >/dev/null
+sleep 1
+{ printf '{"timestamp":"%s","message":{"role":"user","content":"later, not now"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"; asst "ok"; } >> "$TQ"
+SID="$SIDQ" check "an added question of this session holds after the operator's next prompt" "$TQ" block "$R"
+idq="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) Release now?.*/\1/p')"
+case "$(cli "$R" resolve "$idq=deferred:later, not now")" in *'-> deferred'*) ok "an added question can be deferred with the operator's words";; *) bad "an added question could not be deferred";; esac
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
 exit "$fail"

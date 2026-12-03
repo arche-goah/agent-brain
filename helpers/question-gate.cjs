@@ -218,6 +218,13 @@ function gate(input) {
       if (rep.prompt < operator && state[id].status === 'open' && !pending.includes(id)) pending.push(id);
     }
   }
+  // A question recorded by `add` in this session before the operator's latest prompt holds like a reply question
+  // (second review 2026-12-03: an `add` record was listed at the next start but held nothing in the session).
+  const sinceMs = Date.parse(since || '');
+  for (const [id, v] of Object.entries(state)) {
+    if (v.via === 'add' && v.status === 'open' && v.session && v.session === input.session_id
+      && !Number.isNaN(sinceMs) && Date.parse(v.asked || '') < sinceMs && !pending.includes(id)) pending.push(id);
+  }
   if (changed) { try { save(r, state); } catch (e) { /* state is best effort */ } }
   if (!pending.length || fired) return;
   // The close turn (close-stamp.cjs): a question its session-log entry lists as an open end —
@@ -241,14 +248,27 @@ function gate(input) {
  * The operator's prompts AFTER the reply that asked `q`, read from the record's transcript.
  * Returns null when the transcript cannot be read or the question is not found in it.
  */
-function operatorAfter(tp, q, rx) {
+/** The transcript of a session by its id: <config>/projects/<any>/<id>.jsonl; '' when none is found. */
+function transcriptOf(session) {
+  if (!/^[\w-]{8,}$/.test(session || '')) return '';
+  const base = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude'), 'projects');
+  let dirs = [];
+  try { dirs = fs.readdirSync(base); } catch (e) { return ''; }
+  for (const d of dirs) { const p = path.join(base, d, `${session}.jsonl`); if (fs.existsSync(p)) return p; }
+  return '';
+}
+
+function operatorAfter(tp, q, rx, after) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
   const want = qid(q);
+  // A question recorded by `add` is not a reply sentence: it counts from the time it was recorded (`after`).
+  const since = after ? Date.parse(after) : NaN;
   let seen = false; const out = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    if (!seen && !Number.isNaN(since) && Date.parse(d.timestamp || '') >= since) seen = true;
     const msg = d.message; if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       if (!seen) {
@@ -517,13 +537,15 @@ function cli(args) {
   // ledger only by the regex of a reply sentence, and a bare "Release now?" or a question in a code span was lost).
   if (args[0] === 'add') {
     const q = String(args[1] || '').replace(/\s+/g, ' ').trim();
-    const ai = args.indexOf('--about');
-    const about = ai > 0 ? String(args[ai + 1] || '').trim() : '';
+    const ai = args.indexOf('--about', 2);
+    const about = ai > 1 ? String(args[ai + 1] || '').trim() : '';
     if (!q || q.startsWith('--')) { console.log('usage: question-gate.cjs add "<the question>" [--about "<context>"]'); return 2; }
     const id = qid(q);
     if (!state[id]) {
+      // the asking session's transcript, so `deferred` can check the operator's words after it (second review 2026-12-03)
+      const session = process.env.CLAUDE_CODE_SESSION_ID || '';
       state[id] = { q: q.slice(0, 240), about: about.slice(0, 400), asked: new Date().toISOString(),
-        session: process.env.CLAUDE_CODE_SESSION_ID || '', status: 'open', transcript: '', via: 'add' };
+        session, status: 'open', transcript: transcriptOf(session), via: 'add' };
       save(r, state);
     }
     console.log(`${id} ${state[id].status}: ${state[id].q}`);
@@ -542,7 +564,7 @@ function cli(args) {
         }
         // The words must be the OPERATOR's, after the question — checkable, so checked (#269 gap 4).
         // Text the operator pasted is not their words (turn-kind.cjs operatorWords, 2026-10-28).
-        const after = state[m[1]].transcript ? operatorAfter(state[m[1]].transcript, state[m[1]].q, rx) : undefined;
+        const after = state[m[1]].transcript ? operatorAfter(state[m[1]].transcript, state[m[1]].q, rx, state[m[1]].via === 'add' ? state[m[1]].asked : undefined) : undefined;
         if (after === undefined || after === null) {
           console.log(`${m[1]}: deferred cannot be checked — the asking transcript is not readable; `
             + "file it 'unanswered' and ask again, or quote the operator from a prompt of THIS session via adopt");
@@ -584,7 +606,7 @@ function cli(args) {
     const id = args[1] || '';
     const v = state[id];
     if (!v) { console.log(`unknown id: ${id}`); return 1; }
-    const after = v.transcript ? operatorAfter(v.transcript, v.q, rx) : null;
+    const after = v.transcript ? operatorAfter(v.transcript, v.q, rx, v.via === 'add' ? v.asked : undefined) : null;
     console.log(`${id} [${v.status}] ${v.q}`);
     if (v.about) console.log(`  about: ${v.about}`);
     if (after === null) {
