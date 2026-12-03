@@ -855,7 +855,18 @@ function noCarrierAgreed(texts, rxNone, turns) {
 function inTempArea(p) {
   const n = path.resolve(p).split(path.sep).join('/').toLowerCase();
   const roots = [require('os').tmpdir(), '/tmp', '/private/tmp'].map((r) => path.resolve(r).split(path.sep).join('/').toLowerCase());
-  return roots.some((r) => n.startsWith(r + '/'));
+  return roots.some((r) => n.startsWith(r + '/')) && !inWorkTree(p);
+}
+/** Is `p` (or its nearest existing folder) inside a git work tree? A project worktree under the scratchpad (where core
+ *  working rule #12 sends branch work) or a project under a drive's `\tmp` is real work, not a throwaway (Windows review
+ *  of #710). Unreadable = not a work tree. */
+function inWorkTree(p) {
+  let d = path.dirname(path.resolve(p));
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  try {
+    return require('child_process').execFileSync('git', ['-C', d, 'rev-parse', '--is-inside-work-tree'],
+      { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
+  } catch (e) { return false; } // CHECK-OK: git unreadable keeps the temp-area rule as it stood before this check (documented above)
 }
 
 function preGate(input) {

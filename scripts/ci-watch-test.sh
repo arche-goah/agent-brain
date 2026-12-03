@@ -449,6 +449,9 @@ check "pr 'no checks reported' waits, then timeout(2)" pr_nochecks 2 pr 12 2
 check "pr 'no checks' then green"       pr_nochecks_flip 0 pr 12
 check "pr pending then green"           pr_flip    0 pr 12
 check "gh hard error = unknown"         gh_broken  2 pr 12
+# rc 2 alone also passes on a deadline UNKNOWN under load (Windows review of #715): the output must name the reason
+grep -q "gh pr checks failed (rc=1): .*HTTP 500 boom" "$TMP/out" && echo "  OK   the hard-error verdict names the failed gh call" \
+  || { echo "  FAIL the hard-error verdict does not name the failed gh call"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
 check "one network timeout, then green = GREEN" net_flip 0 pr 12 30
 check "network down on every poll = unknown(2)" net_dead 2 pr 12 30
 check "pr unparseable once, then green" pr_garbage_flip 0 pr 12
@@ -502,6 +505,12 @@ check "ref: ref keeps moving = unknown(2) naming the moves" ref_moves_forever 2 
 grep -q "moved 6 times" "$TMP/out" && echo "  OK   endless moves end as UNKNOWN naming the count" \
   || { echo "  FAIL endless moves not named"; fails=$((fails+1)); }
 check "gh hard error in ref mode"       gh_broken  2 ref v9.9.9
+# Measured 2026-12-03: in ref mode the stub fails already at the commits call that resolves the ref, which reads as
+# "not resolvable yet" and ends on the DEADLINE - the runs-call hard-error path is not reached. The case asserts that
+# real path (a named debt in the changelog), so it no longer passes as if it proved a hard-error verdict.
+grep -q "not resolvable on owner/repo yet" "$TMP/out" && grep -q "timeout after 5s" "$TMP/out" \
+  && echo "  OK   ref mode: a gh hard error on the ref ends on the deadline, naming the unresolvable ref (named debt)" \
+  || { echo "  FAIL ref mode: the gh hard error no longer ends as the named deadline UNKNOWN - read the output, update the case"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
 check "pr: repo without workflows = NO-CI(3) at once" pr_noci          3 pr 12 30
 grep -q "not green" "$TMP/out" && echo "  OK   no-CI verdict says not green" \
   || { echo "  FAIL no-CI verdict does not say not green"; fails=$((fails+1)); }

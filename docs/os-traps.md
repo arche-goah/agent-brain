@@ -1397,7 +1397,7 @@ since its bootup texts. A default Windows install has no `python3` (or only the 
 OS-17), so an agent that follows the text word for word runs nothing there and reads the error as
 the gate's answer. Only the TEXT is meant: how a gate itself starts Python is OS-17's probe; a
 code comment (a line opening with `*`, `//` or `#`) is no text an agent is shown.
-pattern:   ^(?!\s*(?:\*|//|#|"was"\s*:)).*?\bpython3 (?:"?[^\s"'\x60]+\.py\b|-[cm]\b|"\$)(?:(?!python3\b|\(or \\?\x60python\\?\x60\))[^;])*(?:;|$|(?=python3\b))
+pattern:   ^(?!\s*(?:\*|//|#|"was"\s*:|"_[\w-]*"\s*:)).*?\bpython3 (?:-[XW] \S+ |-[A-Za-z]+ )*(?:\\?["']?[^\s"'\x60]+\.py\b|-[cm]\b|"\$|- <)(?:(?!python3\b|\(or \\?\x60python\\?\x60\))[^;])*(?:;|$|(?=python3\b))
 paths:     --include=*.cjs --include=*.json --include=*.sh helpers mechanism-rules.json scripts/start-findings.py scripts/release-preflight.sh scripts/dep-install.py
 known:
 instances: 15
@@ -1423,6 +1423,12 @@ bare lines and flags a comment; the new one finds the 6 and none of the 8 contro
 named: usage lines in script docstrings and `--help` texts, skill texts (`skills/*/SKILL.md`), and
 templates - instructions to a reader who picks the interpreter from OS-17, not a gate's word; a new
 hook-run script that prints a command joins `paths` by hand.
+Widened 2026-12-03 on the Windows instance's review of #714: the pattern did not read
+`python3 -u x.py`, `python3 -X utf8 x.py`, `python3 'x.py'` or `python3 - < x.py`. It now reads
+options before the script (`-X`/`-W` with their argument, any other single-dash flag), a
+single-quoted path, and the stdin form. 0 hits on the tree (none of these forms is there); over 12
+probe lines the old pattern finds 2 of the 6 bare forms, the new one 6, and neither flags the 6
+controls (each form with ``(or `python`)``, a comment, `execFileSync('python3', …)`).
 
 ## OS-26 — a lock is taken with the `mkdir` tool, and uutils coreutils says "created" for a directory that already exists
 
