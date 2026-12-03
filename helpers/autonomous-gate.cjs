@@ -202,6 +202,14 @@ function hitRule(rules, tool, input, root) {
 // everything, interactive asks directly"). Rebuilding the allow list here would be the error-prone
 // half (globs, MCP names, three settings layers); instead the gate says it ONCE per session, on the
 // first call of the run: switch to auto, or dialogs will come. Marker: .claude-state/, per session.
+// WHERE a collected question goes, said in every refusal (2026-12-03, macOS instance: the refusal named only "the
+// operator-question ledger"; the agent reported "there is no own ledger for questions" and wrote one question as an
+// imperative without "?", which the ledger never saw). The ledger is the one question-gate keeps: it records every
+// question SENTENCE of a reply the operator sees - a sentence ending in "?" that matches its question patterns.
+const LEDGER_HOW = 'Collect it as ONE question sentence in the prose report, ending in "?", with your recommendation next to ' +
+  'it - helpers/question-gate.cjs records it in .claude-state/open-questions.json (list: node core/helpers/question-gate.cjs ' +
+  'list); a sentence without "?" is not recorded.';
+
 function defaultModeNotice(input, root) {
   if (input.permission_mode !== 'default') return null;
   if (!autonomousMode(input.transcript_path || '', root)) return null;
@@ -213,7 +221,7 @@ function defaultModeNotice(input, root) {
   return 'AUTONOMOUS-GATE: the run is autonomous, but this session runs in permission mode `default` - every call that ' +
     'no allow rule covers opens a harness dialog that stops the run until someone clicks it, before any hook can collect it. ' +
     'Not issued, once per session: tell the operator NOW, as a hand step, to switch the session to auto mode (Shift+Tab) ' +
-    'or to stay at the machine; file it in the operator-question ledger as well. Then repeat this call - it passes.';
+    `or to stay at the machine. ${LEDGER_HOW} Then repeat this call - it passes.`;
 }
 
 function judge(input) {
@@ -246,7 +254,7 @@ function judge(input) {
   if (own) {
     return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
-      'File the change with its reason in the operator-question ledger (a patch file beside it); it is made in the conversation.';
+      `Write the change as a patch file under .claude-state/ and ask for it: ${LEDGER_HOW} It is made in the conversation.`;
   }
   const what = isQuestion ? 'a question through the question tool'
     : rule ? `a call that the permission rule \`${rule}\` (ask) turns into a dialog`
@@ -257,9 +265,8 @@ function judge(input) {
   try { why = require('./autonomous-mode.cjs').modeReason(input.transcript_path || '', root); } catch (e) { why = ''; }
   return `AUTONOMOUS-GATE: the operator ordered this run autonomous, and this is ${what} - it would stop the run on the operator. ` +
     (why ? `Still autonomous because ${why}. ` : '') +
-    'Not issued. File it with a recommendation in the instance\'s operator-question ledger (the open questions file the ' +
-    'session start lists; an edit as a patch file beside it), name it in the next prose report, and go on with everything ' +
-    'safely doable. The mode ends when the operator asks what is open or says an off-word.';
+    `Not issued. ${LEDGER_HOW} An edit goes as a patch file under .claude-state/, asked for the same way. Go on with ` +
+    'everything safely doable. The mode ends when the operator asks what is open or says an off-word.';
 }
 
 if (require.main === module) {
