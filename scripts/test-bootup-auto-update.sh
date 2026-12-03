@@ -117,6 +117,7 @@ touch "$T/p.go"; wait_rc "$T/p"
 n=$(cat "$T/p.1" "$T/p.2" | grep -ac "started automatically")
 [ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1
   echo "  release at $(now); before it: hold file $p_hold, lock: $p_lock"
+  echo "  mkdir in use: $(command -v mkdir) - $(mkdir --version 2>&1 | sed -n 1p)"   # 2026-12-03: both mkdir calls of the lock returned 0 on ubuntu-26.04
   sleep 1   # the second stub's trace line
   for f in "$T/p.1" "$T/p.2" "$T/p.x1" "$T/p.x2" "$T/p/.claude-state/brain-update-auto.log" "$T/p/.claude-state/stub-trace"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
 wait_rc "$T/p"
