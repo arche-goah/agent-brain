@@ -1,8 +1,14 @@
 # Weekly core check + collaboration watch — design
 
-Build state: stage 1 is built — `scripts/core-check.py` (`collect`, `judge`, `--fixture`) with C0, C1, C2 and C4,
-fixture `scripts/core-check-test.py`, data `core-check.json`. C3 and C5-C8, the result file (section 4), the start
-line (section 5) and the watch proposals (section 7) are not built. The text below is the design as decided on.
+Build state: stages 1 and 2 are built — `scripts/core-check.py` (`collect`, `judge`, `result`, `due`, `--fixture`)
+with C0-C8, fixture `scripts/core-check-test.py`, data `core-check.json`. Built in a nearer form than written below
+(reason in `changelog.d/feat-core-check.md`): C3's session owner (no registry of session names exists, so an exit
+line owned by one session counts as gone unless it names a party-level fallback; English patterns only), C5 (PR
+merge conditions through `helpers/os-review.cjs` plus ledger-reconcile's checkbox result; CHANGELOG/pin vs tag and
+register "fixed" not built), C6 (only the session-start PR line is replayed; open-items and the inbox are not),
+C7 (a record-mode duty is carried only by a named reader that exists - the `reader:` field of P1; the watch-gap
+part needs the heartbeat of P2 and is not built). Not built: the skill, the wiring of `due` into the session start
+(operator's decision), the watch proposals (section 7). The text below is the design as decided on.
 
 Status: design for the operator's decision, 2026-12-03. Read-only research at the time of writing.
 Yardstick: the weakness classes W1-W10 (the weakness rubric of the macOS instance's 2026-11-29 audit;
@@ -294,7 +300,9 @@ Second (non-tonight) cases per check are listed in §2 under each check.
    out of the record-only experiment now (it carried the 245 unread records), keep the rest of the experiment to
    2026-12-08.
 4. **D4 — Due classes and escalation (C4).** Proposed 24 h findings/requests, 48 h review requests, stage 3 to the
-   owner's operator after 2 runs. Your taste; recommendation as proposed.
+   owner's operator after 2 runs. Your taste; recommendation as proposed. Two more classes stand as data,
+   marked proposed (`due_hours_proposed` in `core-check.json`): a red check at an open PR head 24 h, an own
+   ledger row of operator origin 7 d. Rows past them are listed, never red, until they move into `due_hours`.
 5. **D5 — Result place.** shared memory `core/core-check/` (recommended, both parties read it) vs private ledgers only.
 
 ---

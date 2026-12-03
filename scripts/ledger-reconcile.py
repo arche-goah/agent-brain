@@ -615,12 +615,14 @@ def main():
         # The DONE-OPEN entries machine-readably, with the run's time (audit-audit 2026-11-02, package D: entries
         # whose work shipped in a new pin stayed listed as open own work for up to 17 sessions, because the brief
         # above is prose only). open-items.py reads this file and lists such an entry as "check green - tick it",
-        # never as open work, while the result is fresher than the ledger file.
+        # never as open work, while the result is fresher than the ledger file. `regressed` (ticked, check
+        # red) too: the weekly core check (scripts/core-check.py, C5) re-measures both directions from here.
         res_path = seen_path.with_name("ledger-reconcile.json")
         tmp = res_path.with_name(f"{res_path.name}.{os.getpid()}")
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"at": time.time(), "done_open": r.get("done_open_at", []),
-                       "unproven": r.get("unproven_at", [])}, f, ensure_ascii=False, sort_keys=True)
+                       "unproven": r.get("unproven_at", []), "regressed": list(r.get("regressed", []))},
+                      f, ensure_ascii=False, sort_keys=True)
         os.replace(tmp, res_path)
     r.pop("done_open_at", None)
     r.pop("unproven_at", None)

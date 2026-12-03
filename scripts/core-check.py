@@ -10,9 +10,10 @@ mode with no reader of its record. The operator: "a weekly core check ... dense 
 holey test that lets everything through", "generic, not superficial and not overfitted to the current
 case". So the population is every open item of every kind, in every watched repo, for both parties.
 
-STAGE 1 builds C0 (run integrity), C1 (concrete next actor), C2 (an answer reaches the asker's state) and
-C4 (due and escalation). C3, C5-C8 are not built; the judge says so in every result, so a stage-1 GREEN
-is never read as the whole design's green.
+Built: C0 (run integrity), C1 (concrete next actor), C2 (an answer reaches the asker's state), C3 (an
+obligation survives its owner), C4 (due and escalation), C5 (asserted states re-measured), C6 (readers saw
+what was delivered), C7 (every duty has a live carrier), C8 (both parties ran, readings agree). Parts not
+built are listed in NOT_BUILT and named in every result, so a GREEN is never read as more than it covers.
 
 Two steps, both on the same table:
   collect  reads the sources and writes RAW rows (facts: PR events with their verdict, open requests,
@@ -28,8 +29,12 @@ RED/AMBER, 2 INCOMPLETE, 3 usage.
 Usage:
   core-check.py collect [--root <brain>] [--out <file>] [--core-repo <owner/name>] [--no-fetch]
   core-check.py judge   [--root <brain>] [--table <file>] [--now <ISO>] [--json <result file>]
+  core-check.py result  <path> [--root <brain>] [--table <file>] [--now <ISO>]
+                        writes the run's result file (design section 4) to <path>, nowhere else
+  core-check.py due     <shared-memory clone> [--now <ISO>]
+                        the session-start line (design section 5); never silent, exit 0
   core-check.py --fixture <table.json>      judge a given table offline (no network, no brain)
-Stdlib only.
+Stdlib only (node runs the one OS-review reader and the stop dispatcher's list at collect time).
 """
 from __future__ import annotations
 
@@ -50,7 +55,9 @@ from instance_key import key_for, key_in, self_id  # noqa: E402
 
 DATA = HERE.parent / "core-check.json"
 REQUIRED_SOURCES = ("github:repos", "github:search", "shared-memory", "ledgers")
-NOT_BUILT = ("C3", "C5", "C6", "C7", "C8")
+NOT_BUILT = ("C6 open-items and inbox replay (only the session-start PR line is replayed)",
+             "C7 watch gap (needs the watch heartbeat, design section 7 P2)",
+             "C5 CHANGELOG/pin vs tag and register 'fixed' vs its check")
 RANK = {"GREEN": 0, "AMBER": 1, "INCOMPLETE": 2, "RED": 3}
 
 
@@ -151,12 +158,12 @@ def gh_json(args, run=gh_runner, retries=3, sleep=time.sleep):
 AUTHOR = "author { login }"
 EVENT_COMMENT = f"{AUTHOR} createdAt body url"
 EVENT_REVIEW = f"{AUTHOR} state submittedAt body url"
-PR_FIELDS = f"""id number title url isDraft createdAt body repository {{ nameWithOwner name }} {AUTHOR}
+PR_FIELDS = f"""id number title url isDraft createdAt body mergeStateStatus repository {{ nameWithOwner name }} {AUTHOR}
   commits(last: 1) {{ nodes {{ commit {{ oid committedDate statusCheckRollup {{ state }} }} }} }}
   comments(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {EVENT_COMMENT} }} }}
   reviews(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {EVENT_REVIEW} }} }}
   reviewRequests(first: 20) {{ nodes {{ requestedReviewer {{ ... on User {{ login }} }} }} }}"""
-SEARCH = ("query($q: String!, $first: Int!, $after: String) { search(query: $q, type: ISSUE, first: $first, "
+SEARCH = ("query($q: String!, $first: Int!, $after: String) { viewer { login } search(query: $q, type: ISSUE, first: $first, "
           "after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { "
           + PR_FIELDS + " } } } }")
 CONN_PAGE = ("query($id: ID!, $after: String) { node(id: $id) { ... on PullRequest { %s(first: 100, after: $after) "
@@ -202,6 +209,7 @@ def pr_row(pr, run, retries, sleep, problems):
         nodes, err = full_connection(pr, conn, fields, run, retries, sleep)
         if err:
             problems.append(f"{name} {err}")
+        pr[conn] = {**(pr.get(conn) or {}), "nodes": nodes}   # the whole thread, for the reader replay (C6)
         for n in nodes:
             if not n:
                 continue
@@ -217,14 +225,18 @@ def pr_row(pr, run, retries, sleep, problems):
             "author": {"login": ((pr.get("author") or {}).get("login") or "").lower(), "key": key_in(pr.get("body"))},
             "head": {"oid": commit.get("oid"), "at": commit.get("committedDate"),
                      "checks": (commit.get("statusCheckRollup") or {}).get("state")},
+            "merge_state": pr.get("mergeStateStatus"),
             "review_requests": sorted({((n or {}).get("requestedReviewer") or {}).get("login", "").lower()
                                        for n in ((pr.get("reviewRequests") or {}).get("nodes") or [])} - {""}),
             "events": sorted(events, key=lambda e: e["at"] or "")}
 
 
-def collect_github(repos, run=gh_runner, page_size=25, retries=3, sleep=time.sleep):
+def collect_github(repos, run=gh_runner, page_size=25, retries=3, sleep=time.sleep, extra=None):
     """(rows, sources). Repos are `owner/name`. Every repo is probed first: a search silently leaves out a
-    repo the token cannot read, so an unreadable repo would otherwise look like 'no open PRs' (W5)."""
+    repo the token cannot read, so an unreadable repo would otherwise look like 'no open PRs' (W5).
+    `extra` (a dict) receives the raw PR nodes with their whole threads and the viewer login: the reader
+    replay (C6) and the OS-review read (C5) work on them."""
+    extra = {} if extra is None else extra
     sources, rows = [], []
     owners = []
     for i, r in enumerate(repos):
@@ -255,6 +267,7 @@ def collect_github(repos, run=gh_runner, page_size=25, retries=3, sleep=time.sle
             search_err = f"page after {len(nodes)}: {err or 'no search in answer'}"
             break
         expected = search.get("issueCount") if expected is None else expected
+        extra.setdefault("viewer", ((data.get("data") or {}).get("viewer") or {}).get("login"))
         page = search.get("nodes") or []
         info = search.get("pageInfo") or {}
         if not page and info.get("hasNextPage"):
@@ -267,6 +280,8 @@ def collect_github(repos, run=gh_runner, page_size=25, retries=3, sleep=time.sle
     for pr in nodes:
         if pr and pr.get("number") is not None:
             rows.append(pr_row(pr, run, retries, sleep, problems))
+            extra.setdefault("nodes", []).append(pr)
+    extra["issue_count"] = expected
     read = len(rows)
     ok = search_err is None and expected is not None and read == expected and not problems
     error = "; ".join(x for x in [search_err] + problems if x) or (None if ok else f"read {read} of {expected}")
@@ -302,6 +317,58 @@ def collect_named_prs(refs, run=gh_runner, retries=3, sleep=time.sleep):
     src = {"name": "github:named-prs", "ok": not problems, "read": len(rows) + len(missing), "expected": len(refs),
            "error": "; ".join(problems) or None, "missing": missing}
     return rows, src
+
+
+# ---------------------------------------------------------------------------------------------------------
+# collect — OS hand reviews (C5), read by THE one reader helpers/os-review.cjs (merge gate, release
+# preflight, merge_ready.py use it): a second Python reader would let two readers disagree on one thread,
+# the defect os-review.cjs was written for (2026-11-06). One node process for the whole run.
+# ---------------------------------------------------------------------------------------------------------
+OS_REVIEW = HERE.parent / "helpers" / "os-review.cjs"
+OS_REVIEW_JS = (
+    "const r = require(process.argv[1]); const oses = JSON.parse(process.argv[2]); let d = '';"
+    "process.stdin.setEncoding('utf8'); process.stdin.on('data', (c) => { d += c; });"
+    "process.stdin.on('end', () => { const out = {};"
+    " for (const p of JSON.parse(d)) { const o = {};"
+    "  for (const os of oses) { const head = [], any = [];"
+    "   for (const t of p.texts) { const k = r.handReview(t, os); if (!k) continue; any.push(k);"
+    "    if (p.head && r.handReview(t, os, { head: p.head.slice(0, 7) })) head.push(k); }"
+    "   o[os] = { head: [...new Set(head)], any: [...new Set(any)] }; }"
+    "  out[p.ref] = o; }"
+    " process.stdout.write(JSON.stringify(out)); });")
+
+
+def collect_os_reviews(pr_nodes, oses, reader=OS_REVIEW):
+    """({ref: {os: {head: [keys], any: [keys]}}}, source). `head` = instance keys whose hand review says
+    OK at the PR's current head, `any` = at any head. A reader that cannot run is a failed source (C5
+    then says INCOMPLETE), never 'no OK anywhere'."""
+    items = []
+    for pr in pr_nodes:
+        repo = (pr.get("repository") or {}).get("nameWithOwner", "?")
+        commit = (((pr.get("commits") or {}).get("nodes") or [{}])[-1] or {}).get("commit") or {}
+        texts = [pr.get("body") or ""] + [(n or {}).get("body") or "" for c in ("comments", "reviews")
+                                          for n in ((pr.get(c) or {}).get("nodes") or [])]
+        items.append({"ref": f"{repo}#{pr.get('number')}", "head": commit.get("oid") or "",
+                      "texts": [t for t in texts if t]})
+    src = {"name": "os-review", "ok": False, "read": 0, "expected": len(items), "error": None}
+    if not items:
+        src.update(ok=True)
+        return {}, src
+    try:
+        p = subprocess.run(["node", "-e", OS_REVIEW_JS, str(reader), json.dumps(list(oses))],
+                           input=json.dumps(items), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=120)
+        out = json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        p, out = None, None
+        src["error"] = f"os-review reader did not run: {type(e).__name__}"
+    if not isinstance(out, dict):
+        src["error"] = src["error"] or f"os-review reader failed: {((p.stderr if p else '') or '').strip()[-160:]}"
+        return {}, src
+    src.update(ok=len(out) == len(items), read=len(out))
+    if not src["ok"]:
+        src["error"] = f"read {len(out)} of {len(items)}"
+    return out, src
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -360,9 +427,11 @@ def pr_refs(text, topic, repos_by_name, topic_repos):
     return sorted(out)
 
 
-def collect_shared(repo, fetch, repos_by_name, topic_repos, run_git=git):
+def collect_shared(repo, fetch, repos_by_name, topic_repos, run_git=git, extra=None, result_folder="core/core-check"):
     """(request rows, parties, devices, source). Requests = status open, not settled by an
-    `answers:`/`closes:` (file or LOG), and either a `next:` or a request- name (the OPEN.md population)."""
+    `answers:`/`closes:` (file or LOG), and either a `next:` or a request- name (the OPEN.md population).
+    `extra` (a dict) receives `results`: every core-check result file under `result_folder` (C8)."""
+    extra = {} if extra is None else extra
     smi = import_module("shared-memory-index")
     src = {"name": "shared-memory", "ok": False, "read": 0, "expected": None, "error": None, "fresh": False}
     if not (Path(repo) / ".git").exists():
@@ -400,6 +469,8 @@ def collect_shared(repo, fetch, repos_by_name, topic_repos, run_git=git):
             added[line] = stamp   # oldest last: the first add wins below by overwrite order
     root = Path(repo)
     entries, logs = [], []
+    extra["results"] = [dict(parse_result(t), path=rel) for rel, t in sorted(texts.items())
+                        if rel.startswith(result_folder.rstrip("/") + "/") and rel.endswith(".md")]
     for rel, text in texts.items():
         p = Path(rel)
         if p.name == smi.LOG_NAME:
@@ -438,6 +509,7 @@ def collect_shared(repo, fetch, repos_by_name, topic_repos, run_git=git):
                     answers.append({"device": m.group(2), "date": m.group(1), "path": rel})
         rows.append({"kind": "request", "id": f"request:{e['path']}", "path": e["path"], "topic": e["topic"],
                      "title": (e["desc"] or e["name"])[:120], "von": e["von"], "next": e["next"],
+                     "audience": e.get("audience") or "",
                      "date": e["date"], "created": added.get(e["path"]) or e["date"],
                      "prs": pr_refs(e["text"], e["topic"], repos_by_name, topic_repos), "log_answers": answers})
     src["ok"] = src["fresh"] and src["read"] == src["expected"]
@@ -466,16 +538,138 @@ def collect_ledgers(root, repos_by_name, topic_repos):
         if it.get("exit") in ("drop", "done-already") or it.get("tick"):
             continue
         body = it.get("body") or ""
-        exits = oi.ANY_EXIT.findall(body)
+        # (kind, date, the rest of the exit line): the rest names who carries it (C3)
+        exits = [(m.group(1), m.group(2), body[m.end():].split("\n", 1)[0].strip())
+                 for m in oi.ANY_EXIT.finditer(body)]
         last = oi.newest_exit(exits)
         rows.append({"kind": "ledger", "id": it["id"], "path": it.get("scope"), "title": it.get("text"),
                      "created": it.get("date"), "origin": it.get("who"), "class": it.get("lclass"),
                      "exit": last[0] if last else "", "exit_date": last[1] if last else None,
+                     "exit_text": last[2][:300] if last else "",
                      "prs": pr_refs(body, "", repos_by_name, topic_repos),
                      "requests": sorted(set(re.findall(r"\b(request-[\w.-]+?)(?:\.md)?\b", body)))})
     read = expected - len(unread)
     return rows, {"name": "ledgers", "ok": not unread, "read": read, "expected": expected,
                   "error": "; ".join(unread) or None}
+
+
+def collect_reconcile(root):
+    """The checkbox re-measured: ledger-reconcile's last machine result (`.claude-state/ledger-reconcile.json`,
+    written by the run the session start starts). Its age travels with it; the judge decides freshness."""
+    data = load_json(Path(root) / ".claude-state" / "ledger-reconcile.json")
+    if not isinstance(data, dict) or not isinstance(data.get("at"), (int, float)):
+        return None
+    return {"at": iso(datetime.fromtimestamp(data["at"], timezone.utc)),
+            "done_open": [d.get("id") if isinstance(d, dict) else d for d in data.get("done_open") or []],
+            "regressed": list(data["regressed"]) if isinstance(data.get("regressed"), list) else None}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# collect — duty carriers (C7): the stop checks this brain runs, the mode the core ships for each, and how
+# many records a record-mode check wrote in the window. The list is asked of the dispatcher (--list), the
+# one place that merges the instance file with the template's required checks (recorder-report.py does
+# the same).
+# ---------------------------------------------------------------------------------------------------------
+def record_counts(path, since):
+    """(records in the window, sessions). A missing log is 0 records; a log that exists and cannot be read
+    is (None, 0) - unknown, which the judge reports, never 0 (W5). A line that does not parse still is a
+    record (counted, no session): dropping it could turn a written duty into 'no records'."""
+    n, sessions = 0, set()
+    for f in (path, path.with_name(path.name.replace(".jsonl", ".1.jsonl"))):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        n += 1
+                        continue
+                    at = ts(e.get("at")) if isinstance(e, dict) else None
+                    if at is None or at >= since:
+                        n += 1
+                        sessions.add(e.get("session") if isinstance(e, dict) else None)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None, 0
+    return n, len(sessions - {None})
+
+
+def collect_carriers(root, now, window_days=7):
+    root = Path(root)
+    src = {"name": "stop-checks", "ok": False, "read": 0, "expected": None, "error": None}
+    disp = next((p for p in (root / "core" / "helpers" / "stop-dispatcher.cjs",
+                             HERE.parent / "helpers" / "stop-dispatcher.cjs") if p.is_file()), None)
+    if disp is None:
+        src["error"] = "stop-dispatcher.cjs not found"
+        return None, src
+    template = load_json(disp.parent.parent / "templates" / "rules-instance" / "stop-checks.json")
+    try:
+        p = subprocess.run(["node", str(disp), "--list"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=30, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, CLAUDE_PROJECT_DIR=str(root)))
+        listed = json.loads(p.stdout).get("checks") if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
+        listed = None
+        src["error"] = f"dispatcher --list did not run: {type(e).__name__}"
+    if not isinstance(listed, list) or not isinstance(template, dict):
+        src["error"] = src["error"] or ("dispatcher --list gave no check list" if not isinstance(listed, list)
+                                        else "core template stop-checks.json not readable")
+        return None, src
+    tmodes = {c.get("marker"): c.get("mode", "block") for c in template.get("checks") or [] if isinstance(c, dict)}
+    since = now - timedelta(days=window_days)
+    checks = []
+    for c in listed:
+        if not isinstance(c, dict) or not c.get("marker"):
+            continue
+        n, s = record_counts(root / ".claude-state" / f"{c['marker'].lower()}.jsonl", since)
+        reader = c.get("reader")
+        checks.append({"marker": c["marker"], "label": c.get("label") or c["marker"], "mode": c.get("mode", "block"),
+                       "template_mode": tmodes.get(c["marker"]), "reader": reader,
+                       "reader_exists": bool(reader) and (root / reader).is_file(),
+                       "records": n, "sessions": s})
+    watch = load_json(root / ".claude" / "rules" / "collab-watch.json", {}) or {}
+    src.update(ok=True, read=len(checks), expected=len(listed))
+    return {"window_days": window_days, "checks": checks,
+            "standing_watch": watch.get("standing_watch") if isinstance(watch, dict) else None}, src
+
+
+# ---------------------------------------------------------------------------------------------------------
+# collect — reader replay (C6): the session-start PR line (scripts/pr-ball.py) run on THIS run's PR nodes,
+# plus its full move list (its own moves()), plus injected errors. What a session was shown is compared
+# with what was there.
+# ---------------------------------------------------------------------------------------------------------
+READER_PROBES = (("empty input", ""), ("not JSON", "{not json"),
+                 ("GraphQL error answer", json.dumps({"data": None, "errors": [{"message": "HTTP 502"}]})))
+
+
+def collect_readers(nodes, viewer, issue_count, now, script=HERE / "pr-ball.py"):
+    src = {"name": "readers", "ok": False, "read": 0, "expected": 1, "error": None}
+    if not script.is_file():
+        src["error"] = f"{script.name} not found"
+        return None, src
+    data = {"data": {"viewer": {"login": viewer}, "search": {"issueCount": issue_count, "nodes": nodes}}}
+
+    def run_reader(stdin):
+        p = subprocess.run([sys.executable, str(script), "--now", iso(now)], input=stdin, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=300)
+        return {"rc": p.returncode, "stdout": p.stdout.strip()[-2000:]}
+    try:
+        line = run_reader(json.dumps(data))
+        probes = [{"probe": name, **run_reader(text)} for name, text in READER_PROBES]
+        pb = import_module("pr-ball")
+        sa = import_module("shared_answers")
+        found = pb.moves(data, now, import_module("instance_key").self_key(), sa.own_shared_shas(),
+                         sa.own_named_numbers())
+    except (OSError, subprocess.SubprocessError, ImportError) as e:
+        src["error"] = f"pr-ball replay failed: {type(e).__name__}: {e}"[:200]
+        return None, src
+    all_named = [t.split(" ", 1)[0] for _, t in found]
+    src.update(ok=bool(viewer), read=1, error=None if viewer else "no viewer login in the search answer")
+    return [{"name": "pr-ball", "output": line["stdout"], "rc": line["rc"], "probes": probes,
+             "found": len(found), "all_named": all_named}], src
 
 
 def collect(args):
@@ -497,11 +691,26 @@ def collect(args):
     if not core:
         sources.append({"name": "core-repo", "ok": False, "read": 0, "expected": 1,
                         "error": "no owner for the core repo (config/ecosystem.json or --core-repo)"})
-    pr_rows, gh_sources = collect_github(repos, page_size=int(cfg.get("page_size") or 25), retries=retries)
+    gh_extra = {}
+    pr_rows, gh_sources = collect_github(repos, page_size=int(cfg.get("page_size") or 25), retries=retries,
+                                         extra=gh_extra)
     sources += gh_sources
+    os_ok, os_src = collect_os_reviews(gh_extra.get("nodes") or [], cfg.get("required_os") or ["macOS", "Windows"])
+    sources.append(os_src)
+    if os_src["ok"]:
+        for r in pr_rows:
+            r["os_ok"] = os_ok.get(r["id"][3:], {})
+    readers, rd_src = collect_readers(gh_extra.get("nodes") or [], gh_extra.get("viewer"),
+                                      gh_extra.get("issue_count"), now)
+    sources.append(rd_src)
+    carriers, cr_src = collect_carriers(root, now)
+    sources.append(cr_src)
     sm_repo = os.path.expanduser((watch.get("shared_memory") or {}).get("repo") or "")
+    sm_extra = {}
     if sm_repo:
-        req_rows, parties, devices, sm_src = collect_shared(sm_repo, not args.no_fetch, repos_by_name, topic_repos)
+        req_rows, parties, devices, sm_src = collect_shared(sm_repo, not args.no_fetch, repos_by_name, topic_repos,
+                                                            extra=sm_extra,
+                                                            result_folder=cfg.get("result_folder") or "core/core-check")
     else:
         req_rows, parties, devices = [], {}, {}
         sm_src = {"name": "shared-memory", "ok": False, "read": 0, "expected": None,
@@ -516,7 +725,9 @@ def collect(args):
         pr_rows += more
         sources.append(src)
     table = {"schema": 1, "run": {"collected_at": iso(now), "self": me, "repos": repos, "sources": sources},
-             "parties": parties, "devices": devices, "rows": pr_rows + req_rows + led_rows}
+             "parties": parties, "devices": devices, "rows": pr_rows + req_rows + led_rows,
+             "results": sm_extra.get("results"), "readers": readers, "carriers": carriers,
+             "reconcile": collect_reconcile(root)}
     out = Path(args.out or root / ".claude-state" / "core-check" / "obligations.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
@@ -630,7 +841,7 @@ def derive(table, cfg, now):
         last_by = (w.inst(last["login"], last.get("key")) if last and (not head_at or ts(last["at"]) > head_at)
                    else (ap, w.key_device.get(author.get("key"))))
         common = {**base, "last_event": iso(max([head_at] + [ts(e["at"]) for e in events if e]) if head_at else None),
-                  "last_event_by": {"party": last_by[0], "device": last_by[1]}}
+                  "last_event_by": {"party": last_by[0], "device": last_by[1]}, "author_party": ap}
         if r.get("draft"):
             out.append({**common, "state": "draft", "judged": False})
             continue
@@ -651,6 +862,7 @@ def derive(table, cfg, now):
             c, why = carrier_for(ap, ref)
             out.append({"id": f"finding:{ref}:{e.get('url') or e['at']}", "kind": "finding", "ref": ref,
                         "url": e.get("url"), "title": f"blocking finding on {ref}", "state": "finding-open",
+                        "author_party": ap,
                         "judged": True, "actor": ap, "carrier": c, "carrier_missing": why,
                         "last_event": e["at"], "last_event_by": {"party": w.party_of_login(e["login"]),
                                                                   "device": w.key_device.get(e.get("key"))},
@@ -661,7 +873,7 @@ def derive(table, cfg, now):
         if (head.get("checks") or "").upper() in ("FAILURE", "ERROR"):
             c, why = carrier_for(ap, ref)
             out.append({**common, "state": "red-check", "judged": True, "actor": ap, "carrier": c,
-                        "carrier_missing": why, "due_class": None, "since": iso(head_at)})
+                        "carrier_missing": why, "due_class": "red_check", "since": iso(head_at)})
             continue
         repo_name = (r.get("repo") or "").split("/")[-1].lower()
         ok_at_head = any(e.get("verdict") == "ok" and other_instance(w, e, author)
@@ -685,7 +897,7 @@ def derive(table, cfg, now):
                         "carrier_missing": why, "due_class": "review_request", "since": iso(since)})
             continue
         out.append({**common, "state": "merge-pending" if ok_at_head else "author-merge", "judged": False,
-                    "not_judged_by": "C5 (not built)", "actor": ap})
+                    "judged_by": "C5", "actor": ap})
 
     for q in requests:
         devs = w.resolve(q.get("next"))
@@ -718,11 +930,12 @@ def derive(table, cfg, now):
                 c = {"type": "request", "ref": named[0]}
             else:
                 c, why = None, "exit other-side, but no open request to the other side names this entry"
-        due = "derived_ledger_todo" if (l.get("origin") == "derived" and (l.get("class") or "todo") == "todo"
-                                        and ex not in ("parked", "operator-decision", "other-side")
-                                        # an exit that waits for an event, not a time (`later-at-system`, `later`): its due
-                                        # is that event, which C5 re-measures (first real run: 75 false past-due rows)
-                                        and not ex.startswith("later")) else None
+        timed = ((l.get("class") or "todo") == "todo" and ex not in ("parked", "operator-decision", "other-side")
+                 # an exit that waits for an event, not a time (`later-at-system`, `later`): its due
+                 # is that event, which C5 re-measures (first real run: 75 false past-due rows)
+                 and not ex.startswith("later"))
+        # own_ledger_row: a PROPOSED class (core-check.json due_hours_proposed) - measured, never red until decided
+        due = ("derived_ledger_todo" if l.get("origin") == "derived" else "own_ledger_row") if timed else None
         out.append({"id": l["id"], "kind": "ledger", "ref": l.get("path"), "title": l.get("title"), "judged": True,
                     "state": ex or "open", "actor": actor, "carrier": c, "carrier_missing": why,
                     "last_event": l.get("exit_date") or l.get("created"),
@@ -802,29 +1015,270 @@ def check_c2(table, world, now):
 
 def check_c4(derived, world, cfg, now):
     due = cfg.get("due_hours") or {}
-    flagged, theirs, no_class = [], [], []
+    proposed_due = {k: v for k, v in (cfg.get("due_hours_proposed") or {}).items() if k not in due}
+    flagged, theirs, no_class, proposed = [], [], [], []
     for r in derived:
         if not r.get("judged") or r.get("state") in ("parked", "replied"):
             continue
         cls = r.get("due_class")
-        if not cls or cls not in due:
+        if not cls or (cls not in due and cls not in proposed_due):
             no_class.append(r["id"])
             continue
+        hours = due.get(cls) or proposed_due[cls]
         h = age_h(r.get("since"), now)
         if h is None:
-            flagged.append({**r, "stage": None, "reason": "no date - cannot be in due"})
+            (proposed if cls in proposed_due else flagged).append({**r, "stage": None, "reason": "no date - cannot be in due"})
             continue
-        ratio = h / float(due[cls])
+        ratio = h / float(hours)
         stage = 3 if ratio >= 4 else 2 if ratio >= 2 else 1 if ratio >= 1 else 0
         if stage == 0:
             continue
-        row = {**r, "stage": stage, "age_h": h, "due_h": due[cls]}
+        row = {**r, "stage": stage, "age_h": h, "due_h": hours}
         by = (r.get("last_event_by") or {}).get("party")
-        if by and by == r.get("actor") and by != world.self_party:
+        if cls in proposed_due:
+            proposed.append(row)   # past a due class the operator has not decided: measured, never red
+        elif by and by == r.get("actor") and by != world.self_party:
             theirs.append(row)   # their move after their own last event: reported to them, not ours
         else:
             flagged.append(row)
-    return flagged, theirs, no_class
+    return flagged, theirs, no_class, proposed
+
+
+CLOSED_EXITS = ("done", "done-already", "drop")
+
+
+def check_c3(table, world, cfg):
+    """Obligations survive their owner. A request is carried while one addressee is live, or while its
+    `audience` names the party (`person:<p>`) and that party has a live device (a session of any of its
+    devices reads it). A ledger entry is carried when its current exit names no single session as owner,
+    or names one together with a party-level fallback (a device, a person, 'the <os> instance')."""
+    red, amber = [], []
+    rows = table.get("rows") or []
+    for q in (r for r in rows if r.get("kind") == "request"):
+        devs = world.resolve(q.get("next"))
+        if not devs:
+            continue   # nobody named at all: C1's row, not an owner that went away
+        idle = [d for d in devs if not world.live(d)]
+        if not idle:
+            continue
+        audience = {t[7:] for t in re.split(r"[,\s]+", (q.get("audience") or "").lower()) if t.startswith("person:")}
+        named_parties = {world.person(d) for d in devs}
+        fallback = [p for p in named_parties & audience
+                    if any(world.live(d) for d, v in world.devices.items() if v.get("person") == p)]
+        if fallback:
+            continue
+        row = {"id": q["id"], "kind": "request", "ref": q.get("path"), "idle": idle,
+               "actor": " / ".join(sorted(p for p in named_parties if p)) or None}
+        if len(idle) == len(devs):
+            red.append({**row, "reason": f"every addressee idle > {world.idle.days} d ({', '.join(idle)}) and no "
+                                         "person: audience of a live party - re-address it"})
+        else:
+            amber.append({**row, "reason": f"part of next: idle > {world.idle.days} d: {', '.join(idle)}"})
+    session_rx = [re.compile(p, re.I) for p in cfg.get("session_owner_patterns") or []]
+    fallback_rx = [re.compile(p, re.I) for p in cfg.get("party_fallback_patterns") or []]
+    words = [re.compile(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])", re.I)
+             for w in list(world.devices) + sorted({v.get("person") for v in world.devices.values() if v.get("person")})]
+    for l in (r for r in rows if r.get("kind") == "ledger"):
+        text = l.get("exit_text") or ""
+        if (l.get("exit") or "") in CLOSED_EXITS or not text:
+            continue
+        hit = next((m.group(0) for rx in session_rx for m in [rx.search(text)] if m), None)
+        if not hit or any(rx.search(text) for rx in fallback_rx + words):
+            continue
+        red.append({"id": l["id"], "kind": "ledger", "ref": l.get("path"), "actor": world.self_party,
+                    "reason": f"owner is one session ('{hit}'), no party fallback - rewrite the owner to the party"})
+    return red, amber
+
+
+def check_c5(table, derived, world, cfg, now):
+    """Asserted states re-measured. Per open PR: the merge conditions (CI green at the head, an OS hand
+    review OK AT THE HEAD per required OS - read by helpers/os-review.cjs at collect time -, merge state
+    CLEAN, then the merge itself), each with the party that owns it. RED when exactly one condition is
+    missing and the viewer's party owns it ('met except own step'), and when the viewer's party gave an OK
+    that names an older head ('stale OK'). Per ledger: ledger-reconcile's re-measured checkbox."""
+    oses = cfg.get("required_os") or ["macOS", "Windows"]
+    any_merge = {r.lower() for r in cfg.get("merge_any_party_repos") or []}
+    me = world.self_party
+    red, theirs, unjudged = [], [], []
+    by_id = {r["id"]: r for r in derived}
+    for r in (x for x in table.get("rows") or [] if x.get("kind") == "pr" and x.get("open", True)):
+        d = by_id.get(r["id"]) or {}
+        if d.get("state") in ("draft", "waiting-until"):
+            continue
+        checks = (r.get("head") or {}).get("checks")
+        if (checks or "").upper() in ("FAILURE", "ERROR"):
+            continue   # not met: C1/C4 carry the red check, nothing here is 'met except'
+        os_ok = r.get("os_ok")
+        if not isinstance(os_ok, dict):
+            unjudged.append(f"{r['id']}: OS reviews not read")
+            continue
+        head7 = ((r.get("head") or {}).get("oid") or "")[:7]
+        ap = world.party_of_login((r.get("author") or {}).get("login"))
+        base = {"id": r["id"], "kind": "pr", "ref": r["id"][3:], "url": r.get("url"), "head": head7}
+        missing, stale = [], {}
+        if (checks or "").upper() != "SUCCESS":
+            missing.append((f"CI at the head ({checks or 'no check rollup'})", set()))
+        for os_name in oses:
+            o = os_ok.get(os_name) or {}
+            if o.get("head"):
+                continue
+            givers = {world.person(world.key_device.get(k)) for k in o.get("any") or []} - {None}
+            if givers:
+                stale[os_name] = givers
+            owners = givers or {v.get("person") for d2, v in world.devices.items()
+                                if (v.get("os") or "").lower() == os_name.lower() and world.live(d2)}
+            missing.append((f"{os_name} hand check at {head7}", owners))
+        if not missing and (r.get("merge_state") or "").upper() != "CLEAN":
+            missing.append((f"merge state {r.get('merge_state') or 'unknown'}", {ap}))
+        if not missing:
+            owners = {ap} | ({me} if (r.get("repo") or "").split("/")[-1].lower() in any_merge else set())
+            missing.append(("the merge", owners))
+        covered = set()
+        if len(missing) == 1 and missing[0][1]:
+            step, owners = missing[0]
+            row = {**base, "actor": " / ".join(sorted(p for p in owners if p)), "step": step,
+                   "reason": f"met except one step: {step}"}
+            (red if me in owners else theirs).append(row)
+            covered = {o for o in stale if step.startswith(o)}
+        for os_name, givers in stale.items():
+            if os_name in covered:
+                continue
+            row = {**base, "actor": " / ".join(sorted(givers)),
+                   "reason": f"stale OK: the {os_name} OK names an older head, not {head7}"}
+            (red if me in givers else theirs).append(row)
+    rec = table.get("reconcile")
+    max_age = float(cfg.get("reconcile_max_age_hours") or 26)
+    run_at = ts((table.get("run") or {}).get("collected_at")) or now
+    if not isinstance(rec, dict) or not ts(rec.get("at")):
+        unjudged.append("ledger checkboxes: no ledger-reconcile result")
+    elif (run_at - ts(rec["at"])).total_seconds() / 3600 > max_age:
+        unjudged.append(f"ledger checkboxes: ledger-reconcile result of {rec['at']}, older than {max_age:g} h")
+    else:
+        for i in rec.get("done_open") or []:
+            red.append({"id": f"ledger:{i}", "kind": "ledger", "actor": me, "reason": "open in the ledger, its check passes"})
+        if rec.get("regressed") is None:
+            unjudged.append("ledger checkboxes: the reconcile result carries no 'regressed' list (older writer)")
+        for i in rec.get("regressed") or []:
+            red.append({"id": f"ledger:{i}", "kind": "ledger", "actor": me, "reason": "ticked in the ledger, its check fails"})
+    return red, theirs, unjudged
+
+
+# the PR line, with or without a count in brackets before the colon ("PR waiting on you (6 of 33): ...")
+PRB_LINE = re.compile(r"PR waiting on you(?:\s*\([^)]*\))?:\s*(.*)$", re.M)
+CUT_COUNT = re.compile(r"\b\d+\s+of\s+\d+\b")
+
+
+def check_c6(table, derived, world):
+    """Readers saw what was delivered: the reader's printed line against its own full list (a cut must say
+    'k of n'), against the rows this run assigns to the viewer, and its answer to injected errors."""
+    readers = table.get("readers")
+    if not isinstance(readers, list) or not readers:
+        return [], ["readers not replayed in this run"]   # an empty replay judged nothing (W5)
+    me = world.self_party
+    due = set()
+    for d in derived:
+        if d.get("kind") not in ("pr", "finding") or not d.get("judged"):
+            continue
+        ours = d.get("actor") == me or (d.get("state") == "review-missing" and not d.get("carrier")
+                                         and d.get("author_party") == me)
+        if ours:
+            due.add(d["ref"].split("/", 1)[-1])   # the reader names `<repo>#<n>`
+    red = []
+    for rd in readers:
+        name = rd.get("name")
+        for p in rd.get("probes") or []:
+            if not (p.get("stdout") or "").strip():
+                red.append({"id": f"reader:{name}", "kind": "reader", "actor": "core",
+                            "reason": f"silent on an injected error ({p.get('probe')}): exit {p.get('rc')}, no line"})
+        out = rd.get("output") or ""
+        m = PRB_LINE.search(out)
+        named = [t.strip().split(" ", 1)[0] for t in m.group(1).split(" | ")] if m else []
+        found = int(rd.get("found") or 0)
+        if found > len(named) and not (m and CUT_COUNT.search(m.group(0))):
+            red.append({"id": f"reader:{name}", "kind": "reader", "actor": "core",
+                        "reason": f"names {len(named)} of its own {found} moves and prints no count"})
+        missed = sorted(due - set(rd.get("all_named") or []))
+        if missed:
+            red.append({"id": f"reader:{name}", "kind": "reader", "actor": "core",
+                        "reason": f"misses {len(missed)} of {len(due)} rows due to the viewer: {', '.join(missed)}"})
+    return red, []
+
+
+def check_c7(table, world):
+    """Every duty has a live carrier: a check the core ships as `block` but this brain runs as `record` is a
+    duty whose only carrier is a log - with records in the window it needs a named reader that exists.
+    A template recorder is read by recorder-report.py (brain-scan) and is no finding. And a brain that
+    declared its standing watch off while open requests name its device has no carrier for answering."""
+    car = table.get("carriers")
+    if not isinstance(car, dict) or not car.get("checks"):
+        return [], ["duty carriers not read in this run (no stop check listed)"]
+    red, unjudged = [], []
+    for c in car.get("checks") or []:
+        if c.get("mode") != "record" or c.get("template_mode") != "block":
+            continue
+        if c.get("records") is None:
+            unjudged.append(f"{c.get('label')}: record log not readable")
+            continue
+        if not c["records"]:
+            continue
+        if c.get("reader") and c.get("reader_exists"):
+            continue
+        why = f"reader {c['reader']} not found" if c.get("reader") else "no reader named"
+        red.append({"id": f"carrier:{c['marker']}", "kind": "carrier", "actor": world.self_party,
+                    "reason": f"record-mode duty unread: {c.get('label')} ships as block, runs as record, "
+                              f"{c['records']} record(s) in {car.get('window_days')} d from {c.get('sessions')} "
+                              f"session(s), {why}"})
+    sw = car.get("standing_watch")
+    if isinstance(sw, str) and sw.strip().lower().startswith("off"):
+        mine = [q["path"] for q in table.get("rows") or []
+                if q.get("kind") == "request" and world.self_device in world.resolve(q.get("next"))]
+        if mine:
+            red.append({"id": "carrier:standing-watch", "kind": "carrier", "actor": world.self_party,
+                        "reason": f"standing watch declared off ({sw.strip()[:80]}) while {len(mine)} open "
+                                  f"request(s) name this device: {', '.join(mine)}"})
+    return red, unjudged
+
+
+def check_c8(table, derived, world, cfg, now, c0):
+    """Both parties ran the check, and their readings agree. A result counts when it is complete (C0 GREEN)
+    and carries per-source counts, and is younger than result_max_age_days. This run counts for its own
+    party when its C0 is GREEN. A row this run assigns to another party must appear in that party's newest
+    complete result, unless it began or changed after that result was collected."""
+    results = table.get("results")
+    if not isinstance(results, list):
+        return [], ["result files not read in this run"]
+    max_age = timedelta(days=float(cfg.get("result_max_age_days") or 8))
+    parties = sorted({v.get("person") for v in world.devices.values() if v.get("person")})
+    red = []
+    newest = {}
+    for res in results:
+        p = world.person(res.get("von"))
+        at = ts(res.get("collected_at"))
+        if p and at and res.get("complete") and (p not in newest or at > ts(newest[p]["collected_at"])):
+            newest[p] = res
+    for p in parties:
+        if p == world.self_party and c0 == "GREEN":
+            continue
+        res = newest.get(p)
+        if res is None or now - ts(res["collected_at"]) > max_age:
+            last = f"newest complete run {res['collected_at']}" if res else "no complete run on record"
+            red.append({"id": f"party:{p}", "kind": "party", "actor": p,
+                        "reason": f"no complete core check within {max_age.days} d ({last})"})
+    for p, res in newest.items():
+        if p == world.self_party:
+            continue
+        at = ts(res["collected_at"])
+        seen = set(res.get("row_ids") or [])
+        for d in derived:
+            if d.get("actor") != p or not d.get("judged") or d.get("kind") not in RESULT_KINDS:
+                continue
+            began, changed = ts(d.get("since")), ts(d.get("last_event"))
+            if (began and began > at) or (changed and changed > at) or d["id"] in seen:
+                continue
+            red.append({"id": d["id"], "kind": d.get("kind"), "actor": p,
+                        "reason": f"reading differs: this run assigns it to {p}, their run of {res['collected_at']} "
+                                  "does not list it (a reader defect on one side)"})
+    return red, []
 
 
 def judge(table, cfg, now):
@@ -832,23 +1286,45 @@ def judge(table, cfg, now):
     derived, world = derive(table, cfg, now)
     c1 = check_c1(derived, now)
     c2_red, c2_amber, c2_unjudged = check_c2(table, world, now)
-    c4, c4_theirs, c4_none = check_c4(derived, world, cfg, now)
+    c3_red, c3_amber = check_c3(table, world, cfg)
+    c4, c4_theirs, c4_none, c4_proposed = check_c4(derived, world, cfg, now)
+    c5_red, c5_theirs, c5_unjudged = check_c5(table, derived, world, cfg, now)
+    c6_red, c6_unjudged = check_c6(table, derived, world)
+    c7_red, c7_unjudged = check_c7(table, world)
+    c8_red, c8_unjudged = check_c8(table, derived, world, cfg, now, c0)
 
-    def verdict(red, amber=()):
+    def verdict(red, amber=(), unjudged=()):
         v = "RED" if red else "AMBER" if amber else "GREEN"
-        return "INCOMPLETE" if v == "GREEN" and c0 != "GREEN" else v
+        # a part the check could not read is never green (W5)
+        return "INCOMPLETE" if v == "GREEN" and (c0 != "GREEN" or unjudged) else v
 
     checks = {"C0": {"verdict": c0, "problems": c0_bad},
               "C1": {"verdict": verdict(c1), "rows": c1},
               "C2": {"verdict": verdict(c2_red, c2_amber), "rows": c2_red, "partly": c2_amber, "unjudged": c2_unjudged},
-              "C4": {"verdict": verdict(c4), "rows": c4, "other_party": c4_theirs, "no_due_class": c4_none}}
+              "C3": {"verdict": verdict(c3_red, c3_amber), "rows": c3_red, "partly": c3_amber},
+              "C4": {"verdict": verdict(c4), "rows": c4, "other_party": c4_theirs, "no_due_class": c4_none,
+                     "past_proposed_due": c4_proposed},
+              "C5": {"verdict": verdict(c5_red, (), c5_unjudged), "rows": c5_red, "other_party": c5_theirs,
+                     "unjudged": c5_unjudged},
+              "C6": {"verdict": verdict(c6_red, (), c6_unjudged), "rows": c6_red, "unjudged": c6_unjudged},
+              "C7": {"verdict": verdict(c7_red, (), c7_unjudged), "rows": c7_red, "unjudged": c7_unjudged},
+              "C8": {"verdict": verdict(c8_red, (), c8_unjudged), "rows": c8_red, "unjudged": c8_unjudged}}
     worst = max((c["verdict"] for c in checks.values()), key=RANK.get)
     unjudged = {}
     for r in derived:
         if not r.get("judged"):
             unjudged[r["state"]] = unjudged.get(r["state"], 0) + 1
-    return {"judged_at": iso(now), "collected_at": (table.get("run") or {}).get("collected_at"), "verdict": worst,
-            "checks": checks, "not_built": list(NOT_BUILT), "rows": derived, "not_judged_by_state": unjudged}
+    run = table.get("run") or {}
+    return {"judged_at": iso(now), "collected_at": run.get("collected_at"), "self": run.get("self"),
+            "self_party": world.self_party, "verdict": worst, "checks": checks, "not_built": list(NOT_BUILT),
+            "sources": run.get("sources") or [], "parties": sorted({v.get("person") for v in world.devices.values()
+                                                                   if v.get("person")}),
+            "rows": derived, "not_judged_by_state": unjudged}
+
+
+LABELS = (("C1", "concrete next actor"), ("C2", "answer reaches the asker"), ("C3", "obligation survives its owner"),
+          ("C4", "due and escalation"), ("C5", "asserted states re-measured"), ("C6", "readers saw what was delivered"),
+          ("C7", "every duty has a live carrier"), ("C8", "both parties ran, readings agree"))
 
 
 def render(res):
@@ -856,7 +1332,7 @@ def render(res):
     c = res["checks"]
     out.append(f"C0 run integrity: {c['C0']['verdict']}")
     out += [f"  - {p}" for p in c["C0"]["problems"]]
-    for name, label in (("C1", "concrete next actor"), ("C2", "answer reaches the asker"), ("C4", "due and escalation")):
+    for name, label in LABELS:
         rows = c[name]["rows"]
         out.append(f"{name} {label}: {c[name]['verdict']} - {len(rows)} finding(s)")
         for r in rows:   # every row, no cut (W10)
@@ -864,19 +1340,191 @@ def render(res):
             stage = f", stage {r['stage']}" if "stage" in r else ""
             actor = f", actor {r.get('actor') or 'none'}" if "actor" in r else ""
             out.append(f"  - {r['id']} ({r.get('kind')}{actor}{age}{stage}): {r.get('reason') or r.get('state')}")
-    for r in c["C2"]["partly"]:
-        out.append(f"  ~ {r['id']}: {r['reason']}")
-    if c["C2"]["unjudged"]:
-        out.append(f"C2 unjudged (named PR not read): {len(c['C2']['unjudged'])}")
-    if c["C4"]["other_party"]:
-        out.append(f"C4 past due on the other party's own move (for their run): {len(c['C4']['other_party'])}")
-        out += [f"  . {r['id']} ({r.get('actor')}, stage {r['stage']})" for r in c["C4"]["other_party"]]
+        for r in c[name].get("partly") or []:
+            out.append(f"  ~ {r['id']}: {r['reason']}")
+        for u in c[name].get("unjudged") or []:
+            out.append(f"  ? not judged: {u}")
+        if c[name].get("other_party"):
+            out.append(f"  for the other party's run: {len(c[name]['other_party'])}")
+            out += [f"  . {r['id']} ({r.get('actor')}{', stage ' + str(r['stage']) if 'stage' in r else ''}): "
+                    f"{r.get('reason') or r.get('state')}" for r in c[name]["other_party"]]
+    if c["C4"]["past_proposed_due"]:
+        out.append(f"C4 past a PROPOSED due class (not decided, not counted): {len(c['C4']['past_proposed_due'])}")
+        out += [f"  . {r['id']} ({r.get('due_class')}, {int(r['age_h']) if r.get('age_h') is not None else '?'} h, "
+                f"stage {r.get('stage')})" for r in c["C4"]["past_proposed_due"]]
     if c["C4"]["no_due_class"]:
         out.append(f"C4 rows without a due class (data gap, not in due): {len(c['C4']['no_due_class'])}")
     if res["not_judged_by_state"]:
-        out.append("not judged in stage 1: " + ", ".join(f"{k} {v}" for k, v in sorted(res["not_judged_by_state"].items())))
-    out.append("not built: " + " ".join(res["not_built"]) + " - a GREEN here covers C0-C2 and C4 only")
+        out.append("not judged by C1/C4 (C5 reads merge states): "
+                   + ", ".join(f"{k} {v}" for k, v in sorted(res["not_judged_by_state"].items())))
+    out.append("not built: " + "; ".join(res["not_built"]))
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# result — the run's fact file for the shared memory (design section 4). Written to the path the caller
+# gives, nowhere else. Ledger rows stay private: only their count leaves the brain.
+# ---------------------------------------------------------------------------------------------------------
+RESULT_KINDS = ("pr", "finding", "request")
+CELL_SPLIT = re.compile(r"(?<!\\)\|")
+
+
+def cell(v):
+    return str("" if v is None else v).replace("|", "\\|").replace("\n", " ")
+
+
+def result_text(res, name):
+    date = (res.get("collected_at") or res["judged_at"])[:10]
+    c = res["checks"]
+    srcs = "; ".join(f"{s.get('name')} {s.get('read')}/{s.get('expected')} {'ok' if s.get('ok') else 'FAILED'}"
+                     for s in res["sources"])
+    audience = ", ".join(f"person:{p}" for p in res["parties"]) or "all"
+    lines = ["---", f"name: {name}",
+             f"description: \"Weekly core check of {res.get('self') or 'an unnamed instance'}, collected "
+             f"{res.get('collected_at')}: verdict {res['verdict']}, run integrity {c['C0']['verdict']}\"",
+             "metadata:", "  type: project", f"  von: {res.get('self') or ''}", f"  audience: {audience}",
+             "  topic: core", f"  date: {date}", "  status: answered", f"  collected_at: {res.get('collected_at')}",
+             f"  judged_at: {res['judged_at']}", f"  verdict: {res['verdict']}", f"  c0: {c['C0']['verdict']}",
+             f"  sources: \"{srcs}\"", "---", "",
+             f"# Core check {date} - {res.get('self')}", "",
+             "A report, never a request: rows for another party reach it as one request file, own rows as "
+             "ledger entries of the running brain (design `docs/core-check-design.md` section 4).", "",
+             "## Sources (read of expected)", "", "| source | read | expected | ok | error |", "|---|---|---|---|---|"]
+    lines += [f"| {cell(s.get('name'))} | {cell(s.get('read'))} | {cell(s.get('expected'))} | "
+              f"{'yes' if s.get('ok') else 'no'} | {cell(s.get('error'))} |" for s in res["sources"]]
+    lines += ["", "## Verdict per check", "", "| check | verdict | findings |", "|---|---|---|",
+              f"| C0 run integrity | {c['C0']['verdict']} | {len(c['C0']['problems'])} |"]
+    lines += [f"| {n} {label} | {c[n]['verdict']} | {len(c[n]['rows'])} |" for n, label in LABELS]
+    lines += ["", "## Findings", ""]
+    private = 0
+    for n, label in [("C0", "run integrity")] + list(LABELS):
+        items = c[n].get("problems") if n == "C0" else c[n]["rows"] + (c[n].get("partly") or [])
+        for r in items or []:
+            if isinstance(r, str):
+                lines.append(f"- {n}: {r}")
+            elif r.get("kind") == "ledger":
+                private += 1
+            else:
+                lines.append(f"- {n} {r['id']} (actor {r.get('actor') or 'none'}"
+                             f"{', stage ' + str(r['stage']) if r.get('stage') is not None else ''}): "
+                             f"{r.get('reason') or r.get('state')}")
+        for u in c[n].get("unjudged") or []:
+            lines.append(f"- {n} not judged: {u}")
+    if private:
+        lines.append(f"- ledger findings of the running brain: {private} (private, ids not posted)")
+    rows = [r for r in res["rows"] if r.get("judged") and r.get("kind") in RESULT_KINDS]
+    ledger_n = sum(1 for r in res["rows"] if r.get("kind") == "ledger")
+    lines += ["", f"## Rows ({len(rows)} judged; {ledger_n} ledger rows counted, not listed)", "",
+              "| id | kind | actor | carrier | since | last event | state |", "|---|---|---|---|---|---|---|"]
+    lines += [f"| {cell(r['id'])} | {cell(r.get('kind'))} | {cell(r.get('actor'))} | "
+              f"{cell((r.get('carrier') or {}).get('ref') or 'none')} | {cell(r.get('since'))} | "
+              f"{cell(r.get('last_event'))} | {cell(r.get('state'))} |" for r in rows]
+    lines += ["", "## Not built", ""] + [f"- {x}" for x in res["not_built"]] + [""]
+    return "\n".join(lines)
+
+
+def front_matter(text):
+    fields = {}
+    if not text.startswith("---"):
+        return fields
+    for line in text.split("\n---", 1)[0].splitlines()[1:]:
+        m = re.match(r"^\s*([\w-]+):\s*(.*?)\s*$", line)
+        if m and m.group(2):
+            fields[m.group(1)] = m.group(2).strip('"')
+    return fields
+
+
+SOURCE_ITEM = re.compile(r"^(\S+) (\S+)/(\S+) (ok|FAILED)$")
+
+
+def parse_result(text):
+    """A result file read back: who, when, verdicts, sources, row ids. `complete` only when its C0 is GREEN
+    AND it carries per-source counts that all read whole - a result without counts is refused (W4)."""
+    f = front_matter(text or "")
+    sources = []
+    for item in (f.get("sources") or "").split("; "):
+        m = SOURCE_ITEM.match(item.strip())
+        if m:
+            sources.append({"name": m.group(1), "read": m.group(2), "expected": m.group(3), "ok": m.group(4) == "ok"})
+    whole = bool(sources) and all(s["ok"] and s["read"] == s["expected"] for s in sources)
+    row_ids, in_rows = [], False
+    for line in (text or "").splitlines():
+        if line.startswith("## "):
+            in_rows = line.startswith("## Rows")
+            continue
+        if in_rows and line.startswith("| ") and not line.startswith("| id |"):
+            first = CELL_SPLIT.split(line)[1].strip().replace("\\|", "|")
+            if first and not set(first) <= {"-"}:
+                row_ids.append(first)
+    return {"von": f.get("von"), "collected_at": f.get("collected_at"), "date": f.get("date"),
+            "verdict": f.get("verdict"), "c0": f.get("c0"), "sources": sources,
+            "failed_sources": [s["name"] for s in sources if not (s["ok"] and s["read"] == s["expected"])],
+            "complete": f.get("c0") == "GREEN" and whole, "row_ids": row_ids}
+
+
+def do_result(path, table_path, now_arg):
+    table = load_json(table_path)
+    if not isinstance(table, dict):
+        print(f"core-check: table not readable: {table_path} - no result written")
+        return 2
+    now = ts(now_arg) if now_arg else ts((table.get("run") or {}).get("collected_at")) or datetime.now(timezone.utc)
+    cfg = {**(load_json(DATA, {}) or {}), **(table.get("config") or {})}
+    res = judge(table, cfg, now)
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(result_text(res, out.stem))
+    print(f"core-check result: verdict {res['verdict']} -> {out}")
+    return {"GREEN": 0, "AMBER": 1, "RED": 1, "INCOMPLETE": 2}[res["verdict"]]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# due — the session-start line (design section 5): from the party's newest result in the shared memory
+# (the artifact, not a local stamp). Always one line; exit 0 (a start line never blocks a start).
+# ---------------------------------------------------------------------------------------------------------
+def due_line(shared, now, me, cfg):
+    root = Path(shared)
+    parties = load_json(root / "parties.json")
+    if not me:
+        return "core check NOT checked: no instance id (SHARED_MEMORY_SELF unset) - own results cannot be told apart"
+    if not isinstance(parties, dict) or not isinstance(parties.get("people"), dict):
+        return f"core check NOT checked: shared memory not readable at {root} (no parties.json)"
+    party = next((p for p, v in parties["people"].items() if me in ((v or {}).get("devices") or {})), None)
+    if party is None:
+        return f"core check NOT checked: {me} is no device of any party in parties.json"
+    own_devices = set((parties["people"][party] or {}).get("devices") or {})
+    folder = root / (cfg.get("result_folder") or "core/core-check")
+    results, refused = [], 0
+    if folder.exists():
+        try:
+            files = sorted(folder.glob("*.md"))
+        except OSError as e:
+            return f"core check NOT checked: {folder} not readable ({type(e).__name__})"
+        for p in files:
+            try:
+                r = parse_result(p.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as e:
+                return f"core check NOT checked: {p.name} not readable ({type(e).__name__})"
+            if r.get("von") not in own_devices:
+                continue
+            if not ts(r.get("collected_at")) or not r["sources"]:
+                refused += 1   # no run time or no per-source counts: not a result (W4)
+                continue
+            results.append(r)
+    note = f"; {refused} own result file(s) refused: no run time or per-source counts" if refused else ""
+    if not results:
+        return f"core check due (no complete run on record){note}"
+    newest = max(results, key=lambda r: ts(r["collected_at"]))
+    if not newest["complete"]:
+        why = ", ".join(newest["failed_sources"]) or f"run integrity {newest.get('c0') or 'unknown'}"
+        return f"core check last run INCOMPLETE: {why} (run of {newest['collected_at']}){note}"
+    days = int((now - ts(newest["collected_at"])).total_seconds() // 86400)
+    due_d, over_d = int(cfg.get("due_days") or 7), int(cfg.get("overdue_days") or 10)
+    if days >= over_d:
+        return f"core check OVERDUE (last complete run {days} d ago, due after {due_d} d){note}"
+    if days >= due_d:
+        return f"core check due (last complete run {days} d ago){note}"
+    return f"core check not due (last complete run {days} d ago, due in {due_d - days} d){note}"
 
 
 def do_judge(table_path, now_arg, json_out):
@@ -898,7 +1546,7 @@ def do_judge(table_path, now_arg, json_out):
 def main(argv=None):
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")   # OS-23: never the console code page
-    ap = argparse.ArgumentParser(description="weekly core check (stage 1: C0 C1 C2 C4)")
+    ap = argparse.ArgumentParser(description="weekly core check (C0-C8)")
     ap.add_argument("--fixture", help="judge this table offline")
     sub = ap.add_subparsers(dest="cmd")
     default_root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
@@ -912,13 +1560,28 @@ def main(argv=None):
     j.add_argument("--table")
     j.add_argument("--now")
     j.add_argument("--json")
+    r = sub.add_parser("result")
+    r.add_argument("path")
+    r.add_argument("--root", default=default_root)
+    r.add_argument("--table")
+    r.add_argument("--now")
+    d = sub.add_parser("due")
+    d.add_argument("shared")
+    d.add_argument("--now")
     a = ap.parse_args(argv)
     if a.fixture:
         return do_judge(a.fixture, None, None)
     if a.cmd == "collect":
         return collect(a)
+    table_default = lambda: Path(a.root) / ".claude-state" / "core-check" / "obligations.json"  # noqa: E731
     if a.cmd == "judge":
-        return do_judge(a.table or Path(a.root) / ".claude-state" / "core-check" / "obligations.json", a.now, a.json)
+        return do_judge(a.table or table_default(), a.now, a.json)
+    if a.cmd == "result":
+        return do_result(a.path, a.table or table_default(), a.now)
+    if a.cmd == "due":
+        now = ts(a.now) if a.now else datetime.now(timezone.utc)
+        print(due_line(os.path.expanduser(a.shared), now, self_id(), load_json(DATA, {}) or {}))
+        return 0
     ap.print_help()
     return 3
 

@@ -43,11 +43,20 @@ def at(hours_ago):
 
 
 SOURCES_OK = [{"name": n, "ok": True, "read": 1, "expected": 1, "error": None}
-              for n in ("github:repos", "github:search", "shared-memory", "ledgers")]
+              for n in ("github:repos", "github:search", "shared-memory", "ledgers", "os-review", "readers",
+                        "stop-checks")]
 K_AMAC, K_AWIN, K_BWIN = key_for("alpha-mac"), key_for("alpha-win"), key_for("beta-win")
+K_BOLD = key_for("beta-old")
+READER_OK = {"name": "pr-ball", "output": "", "rc": 0, "found": 0, "all_named": [],
+             "probes": [{"probe": "empty input", "stdout": "PR moves NOT checked: no JSON", "rc": 0}]}
+CARRIERS_OK = {"window_days": 7, "standing_watch": None,
+               "checks": [{"marker": "WATCH-GATE", "label": "WATCH", "mode": "block", "template_mode": "block",
+                           "reader": None, "reader_exists": False, "records": 0, "sessions": 0}]}
+BETA_RESULT = {"von": "beta-win", "collected_at": cc.iso(NOW - timedelta(hours=30)), "complete": True,
+               "row_ids": [], "sources": [{"name": "github:search", "read": "1", "expected": "1", "ok": True}]}
 
 
-def table(rows, sources=None, self_dev="alpha-mac"):
+def table(rows, sources=None, self_dev="alpha-mac", results=None, readers=None, carriers=None, reconcile=None):
     return {"schema": 1, "run": {"collected_at": cc.iso(NOW), "self": self_dev,
                                  "sources": SOURCES_OK if sources is None else sources},
             "parties": {"alpha": {"github": "alpha-gh"}, "beta": {"github": "beta-gh"}},
@@ -55,14 +64,19 @@ def table(rows, sources=None, self_dev="alpha-mac"):
                         "alpha-win": {"person": "alpha", "os": "windows", "last_seen": "2026-06-09"},
                         "beta-win": {"person": "beta", "os": "windows", "last_seen": "2026-06-09"},
                         "beta-old": {"person": "beta", "os": "windows", "last_seen": "2026-05-01"}},
-            "rows": rows}
+            "rows": rows, "results": [BETA_RESULT] if results is None else results,
+            "readers": [READER_OK] if readers is None else readers,
+            "carriers": CARRIERS_OK if carriers is None else carriers,
+            "reconcile": {"at": cc.iso(NOW - timedelta(hours=2)), "done_open": [], "regressed": []}
+            if reconcile is None else reconcile}
 
 
 def pr(repo, n, author="alpha-gh", key=K_AMAC, head_h=10, checks="SUCCESS", events=(), draft=False,
-       wait=None, requests=(), is_open=True):
+       wait=None, requests=(), is_open=True, os_ok=None, merge_state="BLOCKED"):
     return {"kind": "pr", "id": f"pr:{repo}#{n}", "repo": repo, "number": n, "url": f"u/{n}", "title": "t",
             "open": is_open, "created": at(head_h + 1), "draft": draft, "waiting_until": wait,
             "author": {"login": author, "key": key}, "head": {"oid": "a" * 40, "at": at(head_h), "checks": checks},
+            "merge_state": merge_state, "os_ok": {} if os_ok is None else os_ok,
             "review_requests": list(requests), "events": list(events)}
 
 
@@ -71,10 +85,10 @@ def ev(login, key, hours_ago, verdict=None, typ="comment", url=None):
             "url": url or f"c/{login}/{hours_ago}"}
 
 
-def req(path, prs, nxt, von="alpha-mac", created_h=20, log_answers=()):
+def req(path, prs, nxt, von="alpha-mac", created_h=20, log_answers=(), audience=""):
     return {"kind": "request", "id": f"request:{path}", "path": path, "topic": "core", "title": "t", "von": von,
             "next": list(nxt), "date": at(created_h)[:10], "created": at(created_h), "prs": list(prs),
-            "log_answers": list(log_answers)}
+            "log_answers": list(log_answers), "audience": audience}
 
 
 def run(rows, **kw):
@@ -246,8 +260,19 @@ led = lambda i, days, origin="derived": {"kind": "ledger", "id": f"ledger:{i}", 
                                          "class": "todo", "exit": "ai-does-it", "exit_date": None, "prs": [], "requests": []}
 res = run([led("a", 20), led("b", 60), led("c", 60, origin="operator")])
 st = {x["id"]: x["stage"] for x in res["checks"]["C4"]["rows"]}
-check(st == {"ledger:a": 1, "ledger:b": 3}, "second case: derived ledger todos 20 d -> stage 1, 60 d -> stage 3; an operator one has no class")
-check("ledger:c" in res["checks"]["C4"]["no_due_class"], "a row without a due class is listed as such, never as in due")
+check(st == {"ledger:a": 1, "ledger:b": 3}, "second case: derived ledger todos 20 d -> stage 1, 60 d -> stage 3; an operator one is not red")
+prop = {x["id"]: x for x in res["checks"]["C4"]["past_proposed_due"]}
+check("ledger:c" in prop and prop["ledger:c"]["due_class"] == "own_ledger_row" and prop["ledger:c"]["stage"] == 3,
+      "an operator ledger todo 60 d is measured against the PROPOSED 7 d class: listed, stage 3, never red")
+res = run([led("d", 3, origin="operator")])
+check(not res["checks"]["C4"]["past_proposed_due"], "must NOT flag: an operator ledger todo 3 d is inside the proposed 7 d")
+res = run([pr(CORE, 33, checks="FAILURE", head_h=30)])
+prop = [x for x in res["checks"]["C4"]["past_proposed_due"] if x["due_class"] == "red_check"]
+check(len(prop) == 1 and not res["checks"]["C4"]["rows"], "a red check 30 h at an open head: past the proposed 24 h, listed, not red")
+cfg_no = dict(CFG, due_hours_proposed={})
+res = cc.judge(table([pr(CORE, 34, checks="FAILURE", head_h=30)]), cfg_no, NOW)
+check(any(i == "pr:o/agent-brain#34" for i in res["checks"]["C4"]["no_due_class"]),
+      "without the proposed class a red check has no due class and is listed as such, never as in due")
 waiting = dict(led("w", 60), exit="later-at-system")
 res = run([waiting])
 check(not res["checks"]["C4"]["rows"], "must NOT flag: an entry waiting for an event (later-at-system) is not past a time due")
@@ -265,6 +290,267 @@ check(not res["checks"]["C4"]["rows"] and len(res["checks"]["C4"]["other_party"]
       "must NOT flag: the other party's own move after its own last event - listed for them, not as ours")
 res = run([req("core/request-m.md", [], ["beta-win"], created_h=10)])
 check(not res["checks"]["C4"]["rows"], "must NOT flag: a request inside its due")
+
+# --------------------------------------------------------------------------------- C3 obligations survive their owner
+print("C3 obligations survive their owner")
+
+
+def c3(res):
+    return {r["id"] for r in res["checks"]["C3"]["rows"]}, {r["id"] for r in res["checks"]["C3"]["partly"]}
+
+
+def ledx(i, exit_kind, text):
+    return {"kind": "ledger", "id": f"ledger:{i}", "path": "docs/x.md", "title": "t", "created": "2026-06-08",
+            "origin": "derived", "class": "todo", "exit": exit_kind, "exit_date": "2026-06-08",
+            "exit_text": text, "prs": [], "requests": []}
+
+
+res = run([req("core/request-n.md", [], ["beta-old"], created_h=5)])
+check(c3(res)[0] == {"request:core/request-n.md"} and res["checks"]["C3"]["verdict"] == "RED",
+      "a request whose every addressee is idle > 7 d, no person: audience: RED")
+res = run([ledx("s1", "ai-does-it", "- session 2f or its successor fixes the findings")])
+check(c3(res)[0] == {"ledger:s1"}, "second case: a ledger exit owned by one session ('session 2f or its successor'): RED")
+res = run([ledx("s2", "other-side", "- this session checks it afterwards")])
+check(c3(res)[0] == {"ledger:s2"}, "a ledger exit owned by 'this session': RED")
+res = run([req("core/request-o.md", [], ["beta-win", "beta-old"], created_h=5)])
+check(c3(res) == (set(), {"request:core/request-o.md"}) and res["checks"]["C3"]["verdict"] == "AMBER",
+      "part of next: idle, no person: audience: AMBER")
+res = run([req("core/request-p.md", [], ["beta-win", "beta-old"], created_h=5, audience="person:beta")])
+check(c3(res) == (set(), set()), "must NOT flag: one addressee live and audience person:<p> of that party")
+res = run([req("core/request-q.md", [], ["beta-old"], created_h=5, audience="person:beta, alpha-mac")])
+check(c3(res) == (set(), set()), "must NOT flag: the only addressee idle, but person:beta has a live device")
+for label, row in (("'the next session' is party-level", ledx("n1", "ai-does-it", "- the next session builds it")),
+                   ("a session owner with a device fallback", ledx("n2", "ai-does-it", "- session 2f, else alpha-mac")),
+                   ("a session owner with 'the macOS instance'", ledx("n3", "ai-does-it", "- session 2f, then the macOS instance")),
+                   ("a closed entry", ledx("n4", "done", "- session 2f did it")),
+                   ("'session 2026-11-23' is a date, not a session", ledx("n5", "ai-does-it", "- planned in the session 2026-11-23"))):
+    res = run([row])
+    check(not c3(res)[0], f"must NOT flag: {label}")
+
+# --------------------------------------------------------------------------------- C5 asserted states re-measured
+print("C5 asserted states re-measured")
+
+
+def c5(res):
+    return res["checks"]["C5"]
+
+
+res = run([pr(CORE, 70, os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "macOS": {"head": [], "any": [K_AMAC]}})])
+r = c5(res)["rows"]
+check(len(r) == 1 and r[0]["reason"].startswith("met except one step: macOS hand check") and r[0]["actor"] == "alpha",
+      "train shape: CI green, Windows OK at head, own macOS OK at an older head: RED 'met except own step' (one row)")
+res = run([pr(SUITE, 71, merge_state="CLEAN", os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]},
+                                                      "macOS": {"head": [K_AMAC], "any": [K_AMAC]}})])
+r = c5(res)["rows"]
+check(len(r) == 1 and "the merge" in r[0]["reason"], "second case: own suite PR, both OKs at head, CLEAN: RED, the merge is ours")
+res = run([pr(CORE, 72, author="beta-gh", key=K_BWIN, merge_state="CLEAN",
+              os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "macOS": {"head": [K_AMAC], "any": [K_AMAC]}})])
+check(len(c5(res)["rows"]) == 1, "the other party's core PR with both OKs at head and CLEAN: whoever comes first merges - ours too")
+res = run([pr(CORE, 73, os_ok={"Windows": {"head": [], "any": [K_AWIN]}, "macOS": {"head": [], "any": []}})])
+r = c5(res)["rows"]
+check(len(r) == 1 and r[0]["reason"].startswith("stale OK: the Windows OK"), "an own OK naming an older head, two steps open: RED 'stale OK'")
+res = run([pr(CORE, 74, os_ok={"macOS": {"head": [K_AMAC], "any": [K_AMAC]}, "Windows": {"head": [], "any": [K_BWIN]}})])
+check(not c5(res)["rows"] and len(c5(res)["other_party"]) == 1 and c5(res)["other_party"][0]["actor"] == "beta",
+      "must NOT flag: the other party's Windows OK names an older head - their move, listed for them")
+res = run([pr(CORE, 75, checks="FAILURE", merge_state="CLEAN",
+              os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "macOS": {"head": [K_AMAC], "any": [K_AMAC]}})])
+check(not c5(res)["rows"] and not c5(res)["other_party"], "must NOT flag: a PR with failing required checks is not 'met'")
+res = run([pr(CORE, 76, checks="PENDING", os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]},
+                                                "macOS": {"head": [K_AMAC], "any": [K_AMAC]}})])
+check(not c5(res)["rows"], "must NOT flag: CI still running - the missing step has no party")
+nos = pr(CORE, 77)
+nos["os_ok"] = None
+res = run([nos])
+check(c5(res)["verdict"] == "INCOMPLETE" and c5(res)["unjudged"], "OS reviews not read: C5 INCOMPLETE, never green")
+res = run([], reconcile={"at": cc.iso(NOW - timedelta(hours=1)), "done_open": ["ent-a"], "regressed": ["ent-b"]})
+check({x["reason"] for x in c5(res)["rows"]} == {"open in the ledger, its check passes", "ticked in the ledger, its check fails"},
+      "ledger: an open entry whose check passes and a ticked one whose check fails are both RED")
+res = run([], reconcile={"at": cc.iso(NOW - timedelta(hours=50)), "done_open": ["ent-a"], "regressed": []})
+check(c5(res)["verdict"] == "INCOMPLETE" and not c5(res)["rows"], "a ledger-reconcile result older than 26 h is not read as a measurement: INCOMPLETE")
+res = run([], reconcile={"at": cc.iso(NOW - timedelta(hours=1)), "done_open": [], "regressed": None})
+check(c5(res)["verdict"] == "INCOMPLETE", "a reconcile result without its 'regressed' list (older writer): INCOMPLETE")
+res = run([])
+check(c5(res)["verdict"] == "GREEN", "must NOT flag: a fresh reconcile result with nothing to tick and no PR")
+
+# --------------------------------------------------------------------------------- C6 readers saw what was delivered
+print("C6 readers saw what was delivered")
+cut = dict(READER_OK, found=33, all_named=[f"agent-brain#{i}" for i in range(33)],
+           output="PR waiting on you: " + " | ".join(f"agent-brain#{i} yours - reply, 102 h" for i in range(6)))
+res = run([], readers=[cut])
+check(any("names 6 of its own 33" in x["reason"] for x in res["checks"]["C6"]["rows"]),
+      "the PR line names 6 of its own 33 moves and prints no count: RED")
+silent = dict(READER_OK, probes=[{"probe": "empty input", "stdout": "", "rc": 0}])
+res = run([], readers=[silent])
+check(any("silent on an injected error" in x["reason"] for x in res["checks"]["C6"]["rows"]),
+      "second case: a reader that prints nothing on an injected error: RED")
+res = run([pr(CORE, 60)], readers=[READER_OK])
+check(any("misses 1 of 1" in x["reason"] and "agent-brain#60" in x["reason"] for x in res["checks"]["C6"]["rows"]),
+      "an own PR with no review asked, not in the reader's list: RED 'misses'")
+counted = dict(READER_OK, found=12, all_named=["agent-brain#60"],
+               output="PR waiting on you (6 of 12): " + " | ".join(f"agent-brain#{60 + i} x, 3 h" for i in range(6)))
+res = run([pr(CORE, 60)], readers=[counted])
+check(not res["checks"]["C6"]["rows"] and res["checks"]["C6"]["verdict"] == "GREEN",
+      "must NOT flag: a capped reader that prints '6 of 12' and lists every row due to the viewer")
+res = run([], readers=[])
+check(res["checks"]["C6"]["verdict"] == "INCOMPLETE", "no reader replayed: INCOMPLETE, never green")
+
+# --------------------------------------------------------------------------------- C7 every duty has a live carrier
+print("C7 every duty has a live carrier")
+
+
+def carriers(*checks, standing=None):
+    return {"window_days": 7, "standing_watch": standing, "checks": [dict(CARRIERS_OK["checks"][0], **c) for c in checks]}
+
+
+res = run([], carriers=carriers({"mode": "record", "records": 245, "sessions": 6}))
+r = res["checks"]["C7"]["rows"]
+check(len(r) == 1 and "record-mode duty unread" in r[0]["reason"] and "245" in r[0]["reason"],
+      "a block check switched to record with 245 records and no reader: RED")
+res = run([req("core/request-r.md", [], ["alpha-mac"], von="beta-win")], carriers=carriers({}, standing="off: travelling"))
+check(any(x["id"] == "carrier:standing-watch" for x in res["checks"]["C7"]["rows"]),
+      "second case: standing watch declared off while an open request names this device: RED")
+res = run([], carriers=carriers({"mode": "record", "records": 3, "reader": "scripts/x.py", "reader_exists": False}))
+check(len(res["checks"]["C7"]["rows"]) == 1, "a named reader that does not exist carries nothing: RED")
+for label, c in (("a record-mode check with 0 records", {"mode": "record", "records": 0}),
+                 ("a check the core itself ships as record (recorder-report reads it)",
+                  {"mode": "record", "template_mode": "record", "records": 40}),
+                 ("a record-mode check whose named reader exists", {"mode": "record", "records": 9,
+                                                                   "reader": "scripts/x.py", "reader_exists": True})):
+    res = run([], carriers=carriers(c))
+    check(not res["checks"]["C7"]["rows"], f"must NOT flag: {label}")
+res = run([], carriers=carriers({}, standing="off: travelling"))
+check(not res["checks"]["C7"]["rows"], "must NOT flag: standing watch off with no open request naming this device")
+res = run([], carriers={"window_days": 7, "checks": [], "standing_watch": None})
+check(res["checks"]["C7"]["verdict"] == "INCOMPLETE", "no stop check listed: INCOMPLETE, never green")
+res = run([], carriers=carriers({"mode": "record", "records": None}))
+check(res["checks"]["C7"]["verdict"] == "INCOMPLETE", "a record log that exists and cannot be read: INCOMPLETE, never 0 records")
+tc = Path(tempfile.mkdtemp(prefix="core-check-rec-"))
+try:
+    log = tc / "watch-gate.jsonl"
+    log.write_text(json.dumps({"at": at(5), "session": "s1"}) + "\n" + json.dumps({"at": at(24 * 9), "session": "s0"})
+                   + "\n{broken\n", encoding="utf-8")
+    (tc / "watch-gate.1.jsonl").write_text(json.dumps({"at": at(30), "session": "s2"}) + "\n", encoding="utf-8")
+    check(cc.record_counts(log, NOW - timedelta(days=7)) == (3, 2),
+          "record count: both generations, the window applied, a broken line still counted as a record")
+    check(cc.record_counts(tc / "none.jsonl", NOW - timedelta(days=7)) == (0, 0), "a missing record log is 0 records")
+finally:
+    shutil.rmtree(tc, ignore_errors=True)
+
+# --------------------------------------------------------------------------------- C8 both parties ran, readings agree
+print("C8 both parties ran, readings agree")
+res = run([], results=[])
+r = res["checks"]["C8"]["rows"]
+check([x["id"] for x in r] == ["party:beta"], "no result of the other party: RED 'no run' (this run counts for its own party)")
+res = run([], results=[dict(BETA_RESULT, collected_at=cc.iso(NOW - timedelta(days=10)))])
+check([x["id"] for x in res["checks"]["C8"]["rows"]] == ["party:beta"], "the other party's newest complete run is 10 d old: RED")
+res = run([], results=[dict(BETA_RESULT, complete=False)])
+check([x["id"] for x in res["checks"]["C8"]["rows"]] == ["party:beta"], "an incomplete result counts as no run")
+res = run([req("core/request-s.md", [], ["beta-win"], created_h=40)])
+check([x["id"] for x in res["checks"]["C8"]["rows"]] == ["request:core/request-s.md"],
+      "second case: a row this run assigns to beta, older than beta's run, missing from it: RED 'reading differs'")
+res = run([req("core/request-s.md", [], ["beta-win"], created_h=20)])
+check(not res["checks"]["C8"]["rows"], "must NOT flag: the row began after the other party's run")
+res = run([req("core/request-s.md", [], ["beta-win"], created_h=40)],
+          results=[dict(BETA_RESULT, row_ids=["request:core/request-s.md"])])
+check(not res["checks"]["C8"]["rows"], "must NOT flag: the other party's run lists the row")
+res = run([], self_dev="alpha-mac", sources=SOURCES_OK[:3], results=[BETA_RESULT])
+check(any(x["id"] == "party:alpha" for x in res["checks"]["C8"]["rows"]),
+      "this run is incomplete and the own party has no complete result: own party RED too")
+
+# --------------------------------------------------------------------------------- result file (design section 4)
+print("result file")
+tr = Path(tempfile.mkdtemp(prefix="core-check-result-"))
+try:
+    t = table([pr(CORE, 80), req("core/request-t.md", [], ["beta-win"], created_h=5),
+               ledx("private-slug-xyz", "ai-does-it", "- session 2f fixes it")])
+    tf_path = tr / "obligations.json"
+    tf_path.write_text(json.dumps(t), encoding="utf-8")
+    outdir = tr / "out"
+    rc = cc.do_result(str(outdir / "2026-06-10-alpha-mac.md"), str(tf_path), None)
+    files = sorted(p.name for p in outdir.iterdir())
+    check(files == ["2026-06-10-alpha-mac.md"], "result writes exactly the one file at the given path")
+    text = (outdir / files[0]).read_text(encoding="utf-8")
+    parsed = cc.parse_result(text)
+    check(parsed["von"] == "alpha-mac" and parsed["complete"] and parsed["c0"] == "GREEN" and rc == 1,
+          "the result reads back: author, complete (C0 GREEN with per-source counts), the run's exit code")
+    check({"pr:o/agent-brain#80", "request:core/request-t.md"} <= set(parsed["row_ids"]),
+          "the row table carries the judged PR and request rows (C8 compares them)")
+    check("private-slug-xyz" not in text and "ledger findings of the running brain: 1" in text,
+          "ledger rows leave the brain only as a count, never with their id")
+    check("status: answered" in text and "audience: person:alpha, person:beta" in text,
+          "front matter: a report (status answered) for every party")
+    bad = cc.parse_result(text.replace("  sources:", "  ignored:"))
+    check(not bad["complete"], "a result without per-source counts is refused as complete")
+    inc = cc.parse_result(text.replace("ledgers 1/1 ok", "ledgers 0/1 FAILED"))
+    check(not inc["complete"] and inc["failed_sources"] == ["ledgers"], "a failed source makes the result incomplete, named")
+finally:
+    shutil.rmtree(tr, ignore_errors=True)
+
+# --------------------------------------------------------------------------------- due line (design section 5)
+print("due line")
+td = Path(tempfile.mkdtemp(prefix="core-check-due-"))
+try:
+    parties_json = {"people": {"alpha": {"devices": {"alpha-mac": {}, "alpha-win": {}}}, "beta": {"devices": {"beta-win": {}}}}}
+    (td / "parties.json").write_text(json.dumps(parties_json), encoding="utf-8")
+    dcfg = cc.load_json(cc.DATA, {})
+    folder = td / "core" / "core-check"
+
+    def write_result(name, von, days, sources="github:search 4/4 ok; ledgers 2/2 ok", c0="GREEN"):
+        folder.mkdir(parents=True, exist_ok=True)
+        when = cc.iso(NOW - timedelta(days=days))
+        (folder / name).write_text(f"---\nname: {name[:-3]}\nmetadata:\n  von: {von}\n  collected_at: {when}\n"
+                                   f"  c0: {c0}\n  sources: \"{sources}\"\n---\n\nbody\n", encoding="utf-8")
+
+    line = cc.due_line(td, NOW, "alpha-mac", dcfg)
+    check(line.startswith("core check due (no complete run on record)"), "no result file: DUE, never silent")
+    write_result("b.md", "beta-win", 1)
+    check(cc.due_line(td, NOW, "alpha-mac", dcfg).startswith("core check due (no complete run"),
+          "only the other party's result: still DUE for this party")
+    write_result("a1.md", "alpha-win", 8)
+    check(cc.due_line(td, NOW, "alpha-mac", dcfg) == "core check due (last complete run 8 d ago)",
+          "the party's last complete run 8 d ago (from its other device): due")
+    write_result("a1.md", "alpha-win", 12)
+    check(cc.due_line(td, NOW, "alpha-mac", dcfg).startswith("core check OVERDUE (last complete run 12 d ago"), "12 d: OVERDUE")
+    write_result("a2.md", "alpha-mac", 3)
+    check(cc.due_line(td, NOW, "alpha-mac", dcfg).startswith("core check not due (last complete run 3 d ago"),
+          "must NOT say due: a complete run 3 d ago (and the line still speaks)")
+    write_result("a3.md", "alpha-mac", 1, sources="github:search 2/4 FAILED; ledgers 2/2 ok", c0="INCOMPLETE")
+    check(cc.due_line(td, NOW, "alpha-mac", dcfg).startswith("core check last run INCOMPLETE: github:search"),
+          "the newest own run is incomplete: INCOMPLETE with its source")
+    (folder / "a3.md").unlink()
+    write_result("a4.md", "alpha-mac", 0, sources="")
+    line = cc.due_line(td, NOW, "alpha-mac", dcfg)
+    check(line.startswith("core check not due (last complete run 3 d ago") and "1 own result file(s) refused" in line,
+          "a result without per-source counts is refused and said, never counted")
+    check(cc.due_line(td / "nowhere", NOW, "alpha-mac", dcfg).startswith("core check NOT checked: shared memory not readable"),
+          "shared memory unreadable: NOT checked, with why")
+    check(cc.due_line(td, NOW, "", dcfg).startswith("core check NOT checked: no instance id"), "no instance id: NOT checked")
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "due", str(td / "nowhere")],
+                       capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, SHARED_MEMORY_SELF="alpha-mac"))
+    check(p.returncode == 0 and p.stdout.strip().startswith("core check NOT checked"), "CLI due: one line, exit 0")
+finally:
+    shutil.rmtree(td, ignore_errors=True)
+
+# --------------------------------------------------------------------------------- collect: OS reviews through the one reader, reader replay
+print("collect: OS reviews and reader replay")
+mk = lambda k: f"<!-- instance-key: {k} -->"  # noqa: E731
+nodes_os = [dict(node(90), commits={"nodes": [{"commit": {"oid": "a" * 40, "committedDate": at(5)}}]},
+                 comments={"nodes": [{"body": f"macOS OK at head aaaaaaa {mk(K_AMAC)}"},
+                                     {"body": f"Windows OK at head bbbbbbb {mk(K_BWIN)}"},
+                                     {"body": f"Windows OK at head aaaaaaa, no key marker"}]})]
+got, src = cc.collect_os_reviews(nodes_os, ["macOS", "Windows"])
+check(src["ok"] and got.get(f"{CORE}#90", {}).get("macOS", {}).get("head") == [K_AMAC],
+      "os-review: a keyed macOS OK naming the head counts at the head")
+check(got.get(f"{CORE}#90", {}).get("Windows") == {"head": [], "any": [K_BWIN]},
+      "os-review: a Windows OK naming another head counts only as 'any'; an OK without key marker not at all")
+got, src = cc.collect_os_reviews(nodes_os, ["macOS"], reader=ROOT / "helpers" / "no-such-reader.cjs")
+check(not src["ok"] and not got, "os-review: a reader that cannot run is a failed source, never 'no OK'")
+os.environ["SHARED_MEMORY_REPO"] = str(Path(tempfile.gettempdir()) / "core-check-no-shared-memory")
+own = [dict(node(100 + i), createdAt=at(30)) for i in range(8)]
+readers_out, src = cc.collect_readers(own, "alpha-gh", 8, NOW)
+check(src["ok"] and readers_out and readers_out[0]["found"] == 8 and len(readers_out[0]["all_named"]) == 8,
+      "reader replay: the PR line's own full list is read (8 moves), not only what it printed")
+check(len(readers_out[0]["probes"]) == 3, "reader replay: three injected errors are run")
 
 # --------------------------------------------------------------------------------- shared memory read (C0 source, C2 rows)
 print("shared memory read")
@@ -317,12 +603,14 @@ tf = Path(tempfile.mkdtemp(prefix="core-check-cli-"))
 try:
     for name, t, want in (("green", table([pr(CORE, 50, events=[ev("alpha-gh", K_AWIN, 1, "ok")])]), 0),
                           ("red", table([pr(CORE, 51)]), 1),
-                          ("incomplete", table([], sources=SOURCES_OK[:2]), 2)):
+                          ("incomplete", table([], sources=SOURCES_OK[:2],
+                                               results=[BETA_RESULT, dict(BETA_RESULT, von="alpha-mac")]), 2)):
         f = tf / f"{name}.json"
         f.write_text(json.dumps(t), encoding="utf-8")
         p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "--fixture", str(f)],
                            capture_output=True, text=True, encoding="utf-8")
-        check(p.returncode == want and "not built: C3" in p.stdout, f"--fixture {name}: exit {want}, names what is not built")
+        check(p.returncode == want and "not built: C6 open-items" in p.stdout,
+              f"--fixture {name}: exit {want}, names what is not built")
     f = tf / "broken.json"
     f.write_text("{not json", encoding="utf-8")
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "--fixture", str(f)],
