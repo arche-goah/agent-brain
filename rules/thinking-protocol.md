@@ -10,7 +10,7 @@ misunderstanding (operator decision 2026-10-05): stop, mirror the current functi
 presumed expectation in one sentence, get the yes, then continue. In an autonomous run (no
 question, no blocking turn end — `intelligence.md`, run modes) the same remark is mirrored in
 prose, the artifact is parked (not touched or re-released until the yes), the question goes to
-the instance's question ledger, and the run goes on with other items (operator decision
+the question ledger (`.claude-state/open-questions.json`, written by `core/helpers/question-gate.cjs add`), and the run goes on with other items (operator decision
 2026-11-03).
 **A mishap, a surprise or an operator correction opens the root-cause inquiry by itself**
 (operator order 2026-10-26: "find the cause and fix it generically at the root … always, up to

@@ -179,7 +179,9 @@ function scan(tp) {
     const msg = d.message; if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
-        if (b.type === 'text' && b.text) last = b.text;
+        // every text block of the turn, not only the last (outside review 2026-12-03: a question written between tool
+        // calls of a long autonomous turn was never recorded - only the final block was kept)
+        if (b.type === 'text' && b.text) last = last === null ? b.text : `${last}\n${b.text}`;
         if (b.type === 'tool_use') calls.push({ cmd: String((b.input || {}).command || '') });
       }
       continue;
@@ -511,6 +513,22 @@ function cli(args) {
   const r = root();
   const state = load(r);
   const rx = questionRegex(r);
+  // Record a question directly (2026-12-03, outside review of the autonomous refusal: a collected question reached the
+  // ledger only by the regex of a reply sentence, and a bare "Release now?" or a question in a code span was lost).
+  if (args[0] === 'add') {
+    const q = String(args[1] || '').replace(/\s+/g, ' ').trim();
+    const ai = args.indexOf('--about');
+    const about = ai > 0 ? String(args[ai + 1] || '').trim() : '';
+    if (!q || q.startsWith('--')) { console.log('usage: question-gate.cjs add "<the question>" [--about "<context>"]'); return 2; }
+    const id = qid(q);
+    if (!state[id]) {
+      state[id] = { q: q.slice(0, 240), about: about.slice(0, 400), asked: new Date().toISOString(),
+        session: process.env.CLAUDE_CODE_SESSION_ID || '', status: 'open', transcript: '', via: 'add' };
+      save(r, state);
+    }
+    console.log(`${id} ${state[id].status}: ${state[id].q}`);
+    return 0;
+  }
   if (args[0] === 'resolve') {
     let bad = 0;
     for (const a of args.slice(1)) {
@@ -607,7 +625,7 @@ function cli(args) {
     }
     return 0;
   }
-  console.log('usage: question-gate.cjs resolve <id>=answered|dropped|unanswered|deferred:<operator words> ... | recheck <id>=<measurement> | adopt <id> | list');
+  console.log('usage: question-gate.cjs add "<question>" [--about "<context>"] | resolve <id>=answered|dropped|unanswered|deferred:<operator words> ... | recheck <id>=<measurement> | adopt <id> | list');
   return 2;
 }
 

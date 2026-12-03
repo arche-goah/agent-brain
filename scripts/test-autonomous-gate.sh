@@ -59,7 +59,7 @@ probe "question tool, not autonomous" AskUserQuestion '{"questions":[]}' "$INTER
 out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"AskUserQuestion",tool_input:{questions:[]},transcript_path:process.argv[1],cwd:process.argv[2]}))' "$(native "$AUTO")" "$(native "$B")" \
       | CLAUDE_PROJECT_DIR="$(native "$B")" CLAUDE_CONFIG_DIR="$(native "$T/userdir")" node "$(native "$G")" 2>&1)
 case "$out" in *'.claude-state/open-questions.json'*) ok "the refusal names the question ledger file";; *) bad "the refusal does not name the question ledger file: ${out:0:200}";; esac
-case "$out" in *'ending in'*) ok "the refusal names the question form (a sentence ending in ?)";; *) bad "the refusal does not name the question form";; esac
+case "$out" in *'question-gate.cjs add'*) ok "the refusal names the direct record (question-gate add)";; *) bad "the refusal does not name question-gate add";; esac
 # 2026-11-06 (Windows instance): after "questions for me now" every operator item got answered and done, the
 # "asks" latch re-read "open for operator = 0" and the run counted as autonomous again - the mandatory closing mode
 # question (question-gate: alone, last) was refused. A call that asks ONLY the mode question is the run's end, no stop.
