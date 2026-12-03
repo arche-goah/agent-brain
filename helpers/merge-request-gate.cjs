@@ -248,6 +248,17 @@ function ciNotGreen(pr, t, cmd) {
  * Override, said in the call: `# FINDING-CLOSED: <where>`.
  */
 const FINDING_RX = /^\s*(?:[-*>]\s*)*(?:\*\*)?(?:finding|FAIL)\b/im;
+// An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
+// now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, a private project repo: the
+// gate held the merge on its own answer line). An own comment that opens with "Answer to" / "Reply to" closes no
+// finding, and opens one only when it raises a new one: the review's finding form or a "Verdict: not OK" (a reviewer's
+// reply to the author's answer is where a finding is reopened). Both only at the start of a line, the way a review
+// writes them: an answer that QUOTES the form in prose or backticks raises nothing.
+const ANSWER_RX = /^\s*(?:\*\*)?(?:answer|reply) to\b/i;
+// The finding form, ONE source for the three readers below: `**Finding (builder: …)` and the numbered
+// `**Finding 1 (builder: …)` the reviews also write (Windows review of #705, 2026-12-02: a numbered reopen passed).
+const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
+const ANSWER_RAISES_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*(?:${FINDING_HEAD}|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)`, 'im');
 function findingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
@@ -255,13 +266,17 @@ function findingOpen(pr, key, t, cmd) {
   for (const c of pr.comments || []) {
     const b = String(c.body || '');
     if (!mine.test(b)) continue;
+    // the first line that is not the instance-key line (the key usually stands on a line of its own); plain string
+    // tests, no HTML-matching regex (CodeQL js/bad-tag-filter, js/incomplete-multi-character-sanitization)
+    const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
+    if (ANSWER_RX.test(first)) { if (ANSWER_RAISES_RX.test(b)) open = b; continue; }
     if (FINDING_RX.test(b)) open = b;
     else if (OK_RX.test(b)) open = null;
   }
   if (!open) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - an own finding is still open:\n` +
-    '  > ' + (open.split(/\r?\n/).find((l) => FINDING_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    '  > ' + (open.split(/\r?\n/).find((l) => FINDING_RX.test(l) || ANSWER_RAISES_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
     'Close it with a later comment of this instance that says OK at the head, or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: 2026-10-26, the merge table says open own findings hold the merge; nothing read it.');
@@ -277,8 +292,8 @@ function findingOpen(pr, key, t, cmd) {
  * Override: `# FINDING-CLOSED: <where>`.
  */
 // The form a review writes a finding in, so this gate can read it (blocking unless marked non-blocking).
-const FINDING_FORM_RX = /\*\*finding \(builder/i;
-const HEAD_FINDING_RX = /\b(?:windows|macos|linux) fail\b|\*\*finding \(builder(?![^)\n]*non-blocking)|recommended before merge(?!, not blocking)/i;
+const FINDING_FORM_RX = new RegExp(FINDING_HEAD, 'i');
+const HEAD_FINDING_RX = new RegExp(String.raw`\b(?:windows|macos|linux) fail\b|${FINDING_HEAD}(?![^)\n]*non-blocking)|recommended before merge(?!, not blocking)`, 'i');
 const AT_HEAD_RX = /\bat (?:head )?`?([0-9a-f]{7,40})\b/gi;
 function headFindingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;

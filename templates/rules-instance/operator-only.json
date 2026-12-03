@@ -22,12 +22,15 @@
     { "id": "risk", "label": "risk the operator carries" },
     { "id": "external", "label": "external effect: making something public, first publication, deployment, a push outside the organisation's repos, social accounts" },
     { "id": "release", "label": "release and stable pin of the core" },
-    { "id": "core-new", "label": "new functionality in the core (agreed first; follow-up fixes are free)" },
     { "id": "live", "label": "intervening in a running show or a live system outside its agreed frame" },
     { "id": "ownership", "label": "who is responsible for what" },
     { "id": "taste", "label": "taste: how an artefact looks or sounds" },
     { "id": "hands", "label": "hand steps at a device, the operator's body" },
     { "id": "people", "label": "relationships with people (collaborators, clients, venues)" },
     { "id": "deferred", "label": "topics the operator deferred in their own words" }
+  ],
+  "_comment_retired": "Read from the CORE template only - in a brain's own copy this block is inert and says nothing about that brain. Ids the core took out of the list: a copy that still carries one is named by scripts/decision-readiness.py at every session start, until the entry is deleted or carries \"operator_word\": \"<the operator's words> (<YYYY-MM-DD>)\" (a DD.MM.YYYY date counts too).",
+  "retired": [
+    { "id": "core-new", "since": "2026-11-25", "why": "new core functionality is a normal PR, the review decides (rules/working-rules.md #11)" }
   ]
 }

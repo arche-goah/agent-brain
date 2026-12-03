@@ -1,5 +1,5 @@
 {
-  "_comment": "Read by core helpers/stop-dispatcher.cjs: which Stop checks run, and how each finding reads in ONE line. Each template is a plain sentence for the human who reads the feedback too — no ids, commands or arrows; the agent finds details in the hook's own header. An extract that does not match passes the full text through (nothing is swallowed). Labels and templates are instance language: translate them, keep marker and cmd. mode record = never blocks, writes .claude-state/<marker>.jsonl. onReissue run = the check also judges the re-issue pass (stoppen-gate: a decision re-issued as prose instead of through the question tool).",
+  "_comment": "Read by core helpers/stop-dispatcher.cjs: which Stop checks run, and how each finding reads in ONE line. Each template is a plain sentence for the human who reads the feedback too — no ids, commands or arrows; the agent finds details in the hook's own header. An extract that does not match passes the full text through (nothing is swallowed). Labels and templates are instance language: translate them, keep marker and cmd. mode record = never blocks, writes .claude-state/<marker>.jsonl. onReissue run = the check also judges the re-issue pass (stoppen-gate: a decision re-issued as prose instead of through the question tool). reissueLine (optional, top level, beside header) = the closing line of every block, asking for the whole closing message again instead of a correction alone; absent = the English default, translate it like the labels, \"\" or false = off (a brain without a focus view may, the report is then not written again on every block). Not the same as onReissue.",
   "header": "STOP CHECKS ({n})",
   "checks": [
     {
@@ -258,10 +258,31 @@
       "template": "The mode question is owed: ask the remaining questions at once, then the mode question last",
       "maxLength": 120,
       "_note": "Carrier of 'the mode question comes last' (2026-11-23: an operator asked what was open in an autonomous run; three question rounds and about 40 work calls, no mode question): a turn end with the mode question owed after an answered round in a dialog the operator opened is held once per round. Its work-call half runs inside autonomous-gate.cjs."
+    },
+    {
+      "label": "MODE CONFIRM",
+      "marker": "MODE-CONFIRM",
+      "cmd": "core/helpers/mode-confirm.cjs",
+      "args": ["stop"],
+      "mode": "block",
+      "onReissue": "run",
+      "required": true,
+      "template": "A mode word waits for its mode-confirm question: ask it, with the short explanation of the modes",
+      "maxLength": 120,
+      "_note": "Carrier of 'a mode word never switches by itself, only the answer does' (operator order 2026-11-25): a turn end with a mode word unanswered is held once per mode word. The switch itself is safe by construction (autonomous-mode.cjs moves the latch only on the mode-confirm answer); its work-call half runs inside autonomous-gate.cjs."
     }
   ],
   "_optional_checks_comment": "Opt-in per instance, decided with the operator: move an entry into \"checks\" to switch it on. The dispatcher reads only \"checks\".",
   "_optional_checks": [
+    {
+      "label": "LANGUAGE",
+      "marker": "REPLY-LANGUAGE-GATE",
+      "cmd": "core/helpers/reply-language-gate.cjs",
+      "mode": "block",
+      "extract": "the reply is English \\(([^)]+)\\)",
+      "template": "Reply in English ({1}) - write it again in the declared language",
+      "maxLength": 140
+    },
     {
       "label": "NOT VERIFIED",
       "marker": "VERIFICATION-GATE",

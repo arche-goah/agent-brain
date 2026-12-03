@@ -22,6 +22,12 @@ LEDGER = """# Orders
   check: test -f marker-absent
   id: really-open
 
+- [ ] **parked by the operator, check green** — operator (2026-11-20)
+  check: test -f marker-present
+  exit: parked 2026-11-23 (operator: as it is for now)
+  was-exit: ai-does-it 2026-11-20
+  id: parked-green
+
 - [x] **ticked, but broke again** — derived (2026-10-10)
   check: test -f marker-absent
   id: ticked-regressed
@@ -119,6 +125,7 @@ def main():
         done_line = next((l for l in out.splitlines() if "done but still open" in l), "")
         ok("done-but-open" in done_line, "open entry whose check passes = DONE-OPEN", out)
         ok("really-open" not in out, "open entry whose check fails is not reported", out)
+        ok("parked-green" not in done_line, "an entry the operator parked is not DONE-OPEN while its check passes", out)
         ok("docs/orders.md:" in done_line, "an entry without an id is named by file:line", out)
         reg = next((l for l in out.splitlines() if "whose check fails" in l), "")
         ok("ticked-regressed" in reg and "ticked-holds" not in reg, "ticked entry whose check fails = REGRESSED, the holding one not", out)
@@ -546,6 +553,15 @@ def main():
         rc, out = run(root, "--brief")
         ok("merged in core main" not in out and "on-main" in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "after the pin moved: DONE-OPEN, no longer MERGED-MAIN", out)
+
+    # OS-18: the Windows launch of the --cached background run is windowless (CREATE_NO_WINDOW), never
+    # console-less (the detach flag) - there every gh/git child opened a terminal window (2026-11-25).
+    # The detach flag is built from two parts so this fixture is no site of the OS-18 search itself.
+    src = pathlib.Path(SCRIPT).read_text(encoding="utf-8")
+    launch = next((l for l in src.splitlines() if 'kw["creationflags"] =' in l and "0x00000200" in l), "")
+    detach = "0x0000000" + "8"
+    ok("0x08000000" in launch and detach not in launch,
+       "background run on Windows starts with CREATE_NO_WINDOW, not the detach flag", launch)
 
     print()
     if fails:

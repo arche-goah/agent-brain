@@ -222,10 +222,10 @@ check "correction answered without a cause" "$T/t1.jsonl" block "$CWD"
 # 2026-11-18: the agent's own text finds the mishap - same inquiry, no operator word needed
 { user "go on"; asst "Measured: my earlier claim was wrong - two of the four were built on 2026-10-31. Next the questions."; } > "$T/s1.jsonl"
 check "own text finds a mishap, no cause line" "$T/s1.jsonl" block "$CWD"
-{ user "go on"; asst "It turned out two of the four were built.
+{ user "go on"; asst "My earlier count was wrong - two of the four were built.
 Cause: the correction stood in a research note, not in the entry (git log f3e152ed)."; write "core/helpers/ledger-reconcile.py"; write "$CWD/docs/maintenance/carrier-register.md"; } > "$T/s2.jsonl"
 check "own text finds a mishap, names the cause, writes carrier and register" "$T/s2.jsonl" allow "$CWD"
-{ user "go on"; asst "It turned out two of the four were built.
+{ user "go on"; asst "My earlier count was wrong - two of the four were built.
 Cause: the correction stood in a research note."; } > "$T/s5.jsonl"
 check "own text finds a mishap, names the cause, no carrier" "$T/s5.jsonl" block "$CWD"
 { user "go on"; asst "PR #600 is merged, CI green."; } > "$T/s3.jsonl"
@@ -589,6 +589,10 @@ pre() { # $1 name, $2 transcript, $3 target file, $4 deny|allow
 pre "correction turn, first edit to the model (the 2026-11-03 case)" "$T/p1.jsonl" "models/card-holder/card_holder.py" deny
 pre "the carrier itself (tools/) passes" "$T/p1.jsonl" "tools/print_gates.py" allow
 pre "a ledger or register (.md) passes" "$T/p1.jsonl" "docs/maintenance/carrier-register.md" allow
+# A throwaway script in the temp area is no instance file (2026-11-28: a scratchpad reader script was held).
+TMPN="$(node -e 'process.stdout.write(require("os").tmpdir())')"
+pre "a throwaway script in the temp area passes" "$T/p1.jsonl" "$TMPN/session-x/scratchpad/count-lines.py" allow
+pre "control: the same script name in the project still holds" "$T/p1.jsonl" "scratchpad/count-lines.py" deny
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; write "tools/print_gates.py"; } > "$T/p2.jsonl"
 pre "a carrier already written this turn frees the instance edit" "$T/p2.jsonl" "models/card-holder/card_holder.py" allow
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; asst "Carrier: none - a one-off typo in a label, no tool produced it"; } > "$T/p3.jsonl"

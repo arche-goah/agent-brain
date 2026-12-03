@@ -96,6 +96,9 @@ const BUILTIN = [
   '\\bshall I\\b', '\\bshould I\\b', '\\bdo you want\\b', '\\bwant me to\\b',
   '\\bwould you like\\b', '\\b(ok|okay) (to|if I)\\b', '\\bgo ahead\\b', '\\bnow or later\\b',
   '\\bor (rather|later|not)\\b', '\\bwhich (one|option|do you)\\b',
+  // The question shape, one source with stoppen-gate.cjs ("Could you live with the old head?"
+  // was held at the turn end but never recorded here - Windows content review 2026-11-26).
+  ...require('./question-shape.cjs').YOU_QUESTION,
 ];
 
 function root(cwd) { return process.env.CLAUDE_PROJECT_DIR || cwd || process.cwd(); }
@@ -340,7 +343,12 @@ function siblingQuestionSets(tp, toolUseId) {
  *  distinct question (state .claude-state/question-gate-mode.json). Fails open on any read error. */
 function modeAlone(input, q) {
   let on = null; let asksMode = null;
-  try { const am = require('./autonomous-mode.cjs'); on = am.words(root(input.cwd)).on; asksMode = am.asksMode; } catch (e) { return false; }
+  try {
+    const am = require('./autonomous-mode.cjs');
+    // the mode-confirm question answers a mode word the operator just said - it never waits behind earlier answers
+    if (am.isConfirm(q)) return false;
+    on = am.words(root(input.cwd)).on; asksMode = am.asksMode;
+  } catch (e) { return false; }
   if (!on || !asksMode || !asksMode(on, String(q.question || ''))) return false;
   let lines;
   try { lines = fs.readFileSync(input.transcript_path, 'utf8').split('\n'); } catch (e) { return false; }

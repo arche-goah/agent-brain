@@ -216,8 +216,85 @@ def main() -> int:
                  "--one-machine-evidence", "https://example.org/devices/usb-box", me="alex-mac")
         one = repo / "core" / f"request-one-machine-check-{STATE}.md"
         check("a check for exactly one machine passes with --one-machine, and the reason is written",
-              r.returncode == 0 and one.is_file() and "one-machine: the USB device" in one.read_text(encoding="utf-8"),
+              r.returncode == 0 and one.is_file() and 'one-machine: "the USB device' in one.read_text(encoding="utf-8"),
               r.stdout + r.stderr)
+        # 2026-11-25: the post tool took a dated quote the lint then called "without evidence" - the value went out
+        # unquoted and the lint's reader cut a quote off. What the post accepts, the lint accepts.
+        for n, ev in [("colon", 'Alex 2026-11-25: "keep the desk on this box"'),
+                      ("lead", '"keep the desk on this box" (Alex, 2026-11-25)')]:
+            r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", f"One machine quote {n}",
+                     "--body", "Please counter-check on Windows: only this box has the device.",
+                     "--one-machine", "the USB device sits at this box", "--one-machine-evidence", ev, me="alex-mac")
+            p = repo / "core" / f"request-one-machine-quote-{n}-{STATE}.md"
+            meta = (sml.frontmatter(p.read_text(encoding="utf-8")) or {}).get("metadata", {}) if p.is_file() else {}
+            f = {"audience": []}
+            sml.one_machine_findings(f, p.name, str(meta.get("one-machine")), str(meta.get("one-machine-evidence") or ""))
+            check(f"a dated quote the post accepts ({n} form) passes the lint, read back unchanged",
+                  r.returncode == 0 and not f["audience"] and meta.get("one-machine-evidence") == ev,
+                  f"{r.stdout}{r.stderr} meta={meta} findings={f['audience']}")
+        # Windows review of #694 (2026-11-26): ONE definition of the evidence forms. A file the post accepts the
+        # lint accepts; an existing file whose path the lint cannot take (a space) is refused at the post, saying why.
+        (repo / "core" / "evidence-note.md").write_text("x\n", encoding="utf-8")
+        (repo / "core" / "evidence note.md").write_text("x\n", encoding="utf-8")
+        for n, ev, want in [("plain path", "core/evidence-note.md:3", 0), ("path with a space", "core/evidence note.md", 1)]:
+            r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", f"One machine file {n}",
+                     "--body", "Please counter-check on Windows: only this box has the device.",
+                     "--one-machine", "the USB device sits at this box", "--one-machine-evidence", ev, me="alex-mac")
+            slug = n.replace(" ", "-")
+            p = repo / "core" / f"request-one-machine-file-{slug}-{STATE}.md"
+            meta = (sml.frontmatter(p.read_text(encoding="utf-8")) or {}).get("metadata", {}) if p.is_file() else {}
+            f = {"audience": []}
+            sml.one_machine_findings(f, n, "the USB device sits at this box", ev)
+            if want == 0:
+                check("an existing file path the post accepts passes the lint, read back unchanged",
+                      r.returncode == 0 and not f["audience"] and meta.get("one-machine-evidence") == ev,
+                      f"{r.stdout}{r.stderr} findings={f['audience']}")
+            else:
+                check("an existing file whose path the lint refuses is refused at the post, naming the space",
+                      r.returncode != 0 and "space" in (r.stdout + r.stderr) and f["audience"] and not p.exists(),
+                      f"{r.stdout}{r.stderr} findings={f['audience']}")
+        check("Windows path forms are path evidence for both (drive with backslash or slash, :line)",
+              all(sml.evidence_kind(e) == "path" for e in
+                  ("C:\\Tools\\proof-é.md", "C:/Tools/proof.md:3", "core/evidence-note.md")),
+              str([sml.evidence_kind(e) for e in ("C:\\Tools\\proof-é.md", "C:/Tools/proof.md:3")]))
+        # Windows review of #694 (2026-11-28): a Windows 8.3 short path (`C:\Users\ABCDEF~1\...`, the form %TEMP%
+        # takes under a profile name with a space) is path evidence; a refused path names ITS character, not "a space".
+        check("an 8.3 short path with ~ is path evidence for both",
+              sml.evidence_kind("C:\\Users\\ABCDEF~1\\AppData\\ev.md") == "path",
+              sml.evidence_kind("C:\\Users\\ABCDEF~1\\AppData\\ev.md"))
+        (repo / "core" / "EVIDEN~1.md").write_text("x\n", encoding="utf-8")
+        (repo / "core" / "evidence(1).md").write_text("x\n", encoding="utf-8")
+        r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "One machine file short",
+                 "--body", "Please counter-check on Windows: only this box has the device.",
+                 "--one-machine", "the USB device sits at this box", "--one-machine-evidence", "core/EVIDEN~1.md",
+                 me="alex-mac")
+        check("an existing file given by its 8.3 short path is written", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "One machine file paren",
+                 "--body", "Please counter-check on Windows: only this box has the device.",
+                 "--one-machine", "the USB device sits at this box", "--one-machine-evidence", "core/evidence(1).md",
+                 me="alex-mac")
+        out = r.stdout + r.stderr
+        check("a refused existing path names the character the lint does not take, not a space",
+              r.returncode != 0 and '"("' in out and "space" not in out, out)
+        # A raw CR (a pasted Windows line) never reaches the file: dropped at the ends, refused inside, and the
+        # quoting escapes control characters that the lint's reader resolves.
+        r = post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "One machine trailing cr",
+                 "--body", "Please counter-check on Windows: only this box has the device.",
+                 "--one-machine", "the USB device sits at this box",
+                 "--one-machine-evidence", 'Alex 2026-11-25: "keep the desk on this box"\r', me="alex-mac")
+        p = repo / "core" / f"request-one-machine-trailing-cr-{STATE}.md"
+        raw = p.read_bytes() if p.is_file() else b""
+        meta = (sml.frontmatter(raw.decode("utf-8")) or {}).get("metadata", {}) if raw else {}
+        check("a trailing CR is dropped: no raw CR in the file, the value reads back whole",
+              r.returncode == 0 and b"\r" not in raw
+              and meta.get("one-machine-evidence") == 'Alex 2026-11-25: "keep the desk on this box"',
+              f"{r.stdout}{r.stderr} meta={meta}")
+        r = post(repo, "note", "--area", "core", "--to", "alex-win", "--title", "two\rlines", "--body", "x",
+                 me="alex-mac")
+        check("a line break inside a one-line field is refused", r.returncode != 0 and "one line" in r.stdout + r.stderr,
+              r.stdout + r.stderr)
+        check("the lint's reader resolves the escapes the post writes (\\r \\n \\t, and \\\\n stays a backslash-n)",
+              sml.unquote('"a\\rb\\nc\\td\\\\n\\"e"') == 'a\rb\nc\td\\n"e', repr(sml.unquote('"a\\rb\\nc\\td\\\\n\\"e"')))
         check("the LOG line carries the one-machine reason too (the lint reads it there)",
               f"core/request-one-machine-check-{STATE}.md · one-machine: the USB device sits at this box"
               in (repo / "core" / "LOG.md").read_text(encoding="utf-8"))
@@ -244,15 +321,38 @@ def main() -> int:
         ghb = Path(tempfile.mkdtemp())
         stub = ghb / "gh-stub.py"
         stub.write_text(
-            "import json, sys\n"
+            "import json, os, sys\n"
+            "if sys.argv[1:3] == ['pr', 'list'] and 'train/listfail' in sys.argv:\n"
+            "    print('could not connect', file=sys.stderr); sys.exit(1)\n"
+            "if sys.argv[1:3] == ['pr', 'list']:\n"
+            "    print(json.dumps([{'number': 8}] if 'train/release-2-1-7-merged' in sys.argv else [])); sys.exit(0)\n"
             "n = sys.argv[3]\n"
             "repo = sys.argv[5] if len(sys.argv) > 5 else ''\n"
+            "if sys.argv[1] == 'api' and '/compare/' not in sys.argv[2]:\n"
+            "    if os.environ.get('GH_STUB_NOREPO'):\n"
+            "        print('gh: Not Found (HTTP 404)', file=sys.stderr); sys.exit(1)\n"
+            "    print(json.dumps({'n': sys.argv[2][6:]})); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['pr', 'view'] and n == '77':\n"
+            "    print(\"GraphQL: Could not resolve to a Repository with the name 'o/core'.\", file=sys.stderr); sys.exit(1)\n"
+            "if sys.argv[1] == 'api' and any(w in sys.argv[2] for w in ('merged', 'typo', 'deadbee', 'listfail')) \\\n"
+            "        or sys.argv[1] == 'api' and sys.argv[2].endswith('.'):\n"
+            "    print('gh: Not Found (HTTP 404)', file=sys.stderr); sys.exit(1)\n"
+            "if sys.argv[1:3] == ['pr', 'view'] and n == '99999':\n"
+            "    print('GraphQL: Could not resolve to a PullRequest with the number of 99999.', file=sys.stderr); sys.exit(1)\n"
+            "if 'files' in sys.argv and n == '9':\n"
+            "    print('could not connect', file=sys.stderr); sys.exit(1)\n"
+            "if sys.argv[1] == 'api':\n"
+            "    rel = 'release-2-1-7' in sys.argv[2] or 'f46f083' in sys.argv[2]\n"
+            "    print(json.dumps({'s': 'ahead', 'f': ['CHANGELOG.md', '.claude-plugin/plugin.json'] if rel else ['helpers/x.cjs']})); sys.exit(0)\n"
+            "if 'files' in sys.argv:\n"
+            "    print(json.dumps({'files': [{'path': '.claude-plugin/plugin.json'}] if n == '8' else [{'path': 'helpers/x.cjs'}]})); sys.exit(0)\n"
             "if 'headRefName' in sys.argv:\n"
-            "    print(json.dumps({'headRefName': 'train/2026-11-06-1432' if n == '7' else 'feat/x'})); sys.exit(0)\n"
+            "    print(json.dumps({'headRefName': 'train/2026-11-06-1432' if n in ('7', '8') else 'feat/x'})); sys.exit(0)\n"
             "if repo == 'o/other':\n"
             "    print(json.dumps({'statusCheckRollup': [{'name': 'lint', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]})); sys.exit(0)\n"
             "rows = {'1': [{'name': 'lint', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}],\n"
             "        '7': [{'name': 'lint', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}],\n"
+            "        '8': [{'name': 'lint', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}],\n"
             "        '2': [{'name': 'python-floor', 'status': 'COMPLETED', 'conclusion': 'FAILURE'},\n"
             "              {'name': 'lint', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}],\n"
             "        '3': [{'name': 'lint', 'status': 'IN_PROGRESS', 'conclusion': ''}]}\n"
@@ -280,7 +380,7 @@ def main() -> int:
                      "--body", "Please run on Windows: #2 fixes the red CI for all others.",
                      "--ci-not-green-ok", "#2 is the ci-unblock fix", me="alex-mac", brain=cib)
             check("--ci-not-green-ok lets it go and writes the reason",
-                  r.returncode == 0 and "ci-not-green-ok: #2 is the ci-unblock fix" in
+                  r.returncode == 0 and 'ci-not-green-ok: "#2 is the ci-unblock fix' in
                   (repo / "core" / f"request-please-check-pr-2-on-windows-now-{STATE}.md").read_text(encoding="utf-8"),
                   r.stdout + r.stderr)
             r = post(repo, "note", "--area", "core", "--to", "alex-win", "--title", "PR #2 is red",
@@ -335,8 +435,25 @@ def main() -> int:
                 for title, body, extra, want, label in (
                     ("Single PR hand check", "Please run the fixtures on Windows at the head of #1.", [], 2,
                      "a hand check of a single PR in a CI-proof repo is refused"),
-                    ("Train head hand check", "Please run the fixtures on Windows at the head of #7.", [], 0,
-                     "the merge train's PR may be asked"),
+                    # 2026-11-24: four hand checks for ONE release, one per train head - the unit is the release
+                    ("Train head hand check", "Please run the fixtures on Windows at the head of #7.", [], 2,
+                     "a merge train's PR without the release commit is refused (the merge rides the CI)"),
+                    ("Release head hand check", "Please run the fixtures on Windows at the head of #8.", [], 0,
+                     "the PR that carries the release commit may be asked"),
+                    ("Train branch only", "Please run every fixture suite on Windows at train/2026-11-23-strand.", [], 2,
+                     "a train branch named without a PR is refused when it carries no release commit"),
+                    ("Release branch only", "Please run every fixture suite on Windows at train/release-2-1-7-b.", [], 0,
+                     "a branch that carries the release commit may be asked"),
+                    ("Release with members", "Please run the fixtures on Windows at the head of #8 (members #1, #7).", [], 0,
+                     "a release head named with its members passes"),
+                    ("Release plus single PR", "Please run the fixtures on Windows at the head of #8 and #1.", [], 2,
+                     "a release head next to an unrelated single PR is refused for the single PR (review of #662, 2026-12-02)"),
+                    ("Train head by commit", "Please run the full lint on Windows at 72c6663 (train 2026-11-23-strand).", [], 2,
+                     "a train head named only by its commit is refused when it carries no release commit"),
+                    ("Release head by commit", "Please run the full lint on Windows at f46f083 (release 2.1.3).", [], 0,
+                     "a release head named by its commit passes"),
+                    ("Short repo name", "Please run on Windows at the head of core#7.", [], 2,
+                     "'<repo>#n' without a space binds to that repo (a train head without the release commit)"),
                     ("Single PR with a reason", "Please run the fixtures on Windows at the head of #1.",
                      ["--hand-check-ok", "touches the Windows hook path only a machine shows"], 0,
                      "a stated reason lets a single-PR hand check go"),
@@ -361,6 +478,39 @@ def main() -> int:
                     r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", title, "--body", body,
                              *extra, me="alex-mac", brain=cip)
                     check(f"hand check: {label}", r.returncode == want, r.stdout + r.stderr)
+                # content review of #662 (2026-11-25): the sentence's full stop, a merged (deleted) release branch, and
+                # an unreadable lookup that was refused as if measured
+                for title, body, want, text, label in (
+                    ("Release branch at sentence end", "Please run every fixture suite on Windows at train/release-2-1-7-c.",
+                     0, "", "a release branch at the end of a sentence is read without the full stop"),
+                    ("Merged release branch", "Please run every fixture suite on Windows at train/release-2-1-7-merged.",
+                     0, "", "a merged (deleted) release branch is judged through its PR"),
+                    ("Unreadable release PR", "Please run the fixtures on Windows at the head of #9.",
+                     2, "could not read o/core#9", "an unreadable head is refused as unread, not as 'no release commit'"),
+                    ("Train head wording", "Please run the fixtures on Windows at the head of #7.",
+                     2, "o/core#7 carries no release commit", "control: a read train head keeps the measured wording"),
+                    # content review of #662 (2026-11-28): a head that does not exist got "could not read ... post
+                    # again" forever - gh answered, and found nothing
+                    ("Misspelled release branch", "Please run every fixture suite on Windows at train/release-2-1-7-typo.",
+                     2, "no such head o/core train/release-2-1-7-typo", "a misspelled branch is named as no such head"),
+                    ("Unknown commit", "Please run the full lint on Windows at deadbee.",
+                     2, "no such head o/core deadbee", "an unknown commit is named as no such head"),
+                    ("Unknown PR", "Please run the fixtures on Windows at the head of #99999.",
+                     2, "no such head o/core#99999", "a PR number gh cannot resolve is named as no such head"),
+                    ("Branch list failed", "Please run every fixture suite on Windows at train/listfail.",
+                     2, "could not read o/core train/listfail", "control: a 404 with a FAILED PR list stays unread"),
+                    # content review of #662, round two: a repo the token cannot read is unread, never "no such head"
+                    ("Unreadable repo PR", "Please run the fixtures on Windows at the head of #77.",
+                     2, "could not read o/core#77", "a PR in a repo gh cannot resolve stays unread, not no such head"),
+                    ("Unreadable repo commit", "Please run the full lint on Windows at deadbee.",
+                     2, "could not read o/core deadbee", "a commit 404 in a repo that does not read stays unread"),
+                ):
+                    if title == "Unreadable repo commit":
+                        os.environ["GH_STUB_NOREPO"] = "1"
+                    r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", title, "--body", body,
+                             me="alex-mac", brain=cip)
+                    os.environ.pop("GH_STUB_NOREPO", None)
+                    check(f"hand check: {label}", r.returncode == want and text in r.stdout, r.stdout + r.stderr)
             finally:
                 shutil.rmtree(cip, True)
         finally:
@@ -467,6 +617,56 @@ def main() -> int:
                  "--title", "Verify suite t5 on Windows", *body, me="kim-mac")
         check("--except with an unknown token is refused", r.returncode != 0 and "does not know" in r.stdout + r.stderr,
               r.stdout + r.stderr)
+    # 2026-11-27 (macOS instance): the one-machine reason "Windows workstation is down for now" passed the form checks and a
+    # review any device of the collaborator could answer went to one of them. From ONE_MACHINE_TARGET_SINCE the reason
+    # names its own target when another device (same person or same OS) could take the request - one reader with the lint.
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], capture_output=True)
+        (repo / "core").mkdir()
+        (repo / "core" / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        (repo / "INDEX.md").write_text("# Index\n", encoding="utf-8")
+        (repo / "parties.json").write_text(json.dumps({"people": {
+            "kim": {"github": "k", "devices": {"kim-mac": {"os": "macos"}}},
+            "max": {"github": "m", "devices": {"max-win": {"os": "windows"}, "max-pc": {"os": "windows"}}},
+            "solo": {"github": "o", "devices": {"solo-box": {"os": "linux"}}}}}), encoding="utf-8")
+        since = import_module("shared-memory-parties").ONE_MACHINE_TARGET_SINCE
+        ev = ("--one-machine-evidence", "https://example.org/x")
+
+        def one(title: str, to: str, reason: str, date: str = since) -> tuple:
+            r = post(repo, "request", "--area", "core", "--to", to, "--title", title,
+                     "--body", "Read the draft and answer in the thread.", "--one-machine", reason, *ev,
+                     me="kim-mac", date=date)
+            from_slug = title.lower().replace(" ", "-")
+            return r, repo / "core" / f"request-{from_slug}-{date}.md"
+
+        before = files(repo)
+        r, f = one("Review t1", "max-pc", "Windows workstation is down for now")
+        check("refused: the measured case, a reason about another machine being down, points to person:/os: and --except",
+              r.returncode == 2 and "person:max" in r.stdout and "--except" in r.stdout and not f.is_file(),
+              r.stdout + r.stderr)
+        r, f = one("Review t2", "max-pc", "max-win lacks the USB dongle")
+        check("refused: a reason that names a sibling device instead of its target",
+              r.returncode == 2 and "different device" in r.stdout and not f.is_file(), r.stdout + r.stderr)
+        check("the refusals wrote nothing", files(repo) == before)
+        r, f = one("Review t3", "max-pc", "max-pc is the only machine with the USB dongle attached")
+        check("a reason naming its target with a property of its own passes", r.returncode == 0 and f.is_file(),
+              r.stdout + r.stderr)
+        # review of #699 (Windows instance 2026-11-28): a reason that names its target passes, unavailability words or not
+        r, f = one("Review t3b", "max-pc", "the desk is not available on any other machine than max-pc")
+        check("a reason naming its target passes although it speaks of unavailability", r.returncode == 0 and f.is_file(),
+              r.stdout + r.stderr)
+        r, f = one("Review t3c", "max-pc", "max-pc holds the offline cache of the show")
+        check("'offline' in a reason that names its target is no refusal", r.returncode == 0 and f.is_file(),
+              r.stdout + r.stderr)
+        r, f = one("Review t4", "solo-box", "the USB dongle sits at this box")
+        check("a device no other device could stand in for passes as before", r.returncode == 0 and f.is_file(),
+              r.stdout + r.stderr)
+        r, f = one("Review t5", "max-pc", "Windows workstation is down for now", date="2026-11-27")
+        check("a request dated before the cut-off is judged as before", r.returncode == 0 and f.is_file(),
+              r.stdout + r.stderr)
+        found = [i for i in sml.lint(repo)["findings"]["audience"] if i["issue"].startswith("one-machine reason")]
+        check("the lint finds nothing in what the tool wrote (one reader)", not found, json.dumps(found))
     # 2026-11-08 (macOS instance): the PR's GitHub repo given as --repo was refused as "not an area" - now named for what it is
     r = post(Path("o/some-suite"), "request", "--area", "core", "--to", "os:windows", "--title", "x", "--body", "y")
     check("--repo owner/repo (a GitHub repo, no folder) is refused and named as such",

@@ -224,7 +224,7 @@ const replayOk = (line) => NONE_WITH_RECHECK.test(line) || (hasCount(line) && !s
 // PowerShell is the primary shell on Windows (Windows review of #641, 2026-11-24: a replay run there was held as
 // "written, not measured"); Write-Output / Write-Host only print, like echo.
 const PRINT_ONLY = /^\s*(?:echo|printf|cat\s*<<|true\b|:|write-output|write-host)(?:\s|$)/i;
-const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+const { SHELL_TOOLS } = require('./shell-tools.cjs');
 function sessionRuns(transcriptPath) {
   const cmds = new Map();
   const outs = [];
@@ -584,7 +584,7 @@ function anomalies(group, cwd) {
       const refusal = m.refusal.test(r.text.trim());
       if (!refusal) {
         const f = OWN_FAIL.exec(r.text);
-        if (f && c.name === 'Bash') out.push({ kind: 'own-fail', block: true, at, what: `${f[0]} in: ${String(c.input.command || '').slice(0, 80)}` });
+        if (f && SHELL_TOOLS.has(c.name)) out.push({ kind: 'own-fail', block: true, at, what: `${f[0]} in: ${String(c.input.command || '').slice(0, 80)}` });
         continue;
       }
       if (m.malf.test(r.text)) continue;   // malfunctions go the cause path
@@ -787,11 +787,20 @@ function noCarrierAgreed(texts, rxNone, turns) {
  * .claude/rules) or says `Carrier: none - <why>`. Free: every mechanism write itself, documentation (.md) - ledgers
  * and the carrier register are written in the same turn.
  */
+/** A file in the temp area (a session's scratchpad, a probe clone): neither instance nor mechanism of any brain
+ *  (2026-11-28, macOS instance: CLASS-FIRST held a throwaway reader script in the scratchpad as an "instance file"). */
+function inTempArea(p) {
+  const n = path.resolve(p).split(path.sep).join('/').toLowerCase();
+  const roots = [require('os').tmpdir(), '/tmp', '/private/tmp'].map((r) => path.resolve(r).split(path.sep).join('/').toLowerCase());
+  return roots.some((r) => n.startsWith(r + '/'));
+}
+
 function preGate(input) {
   const tool = input.tool_name || '';
   if (!/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) || !input.transcript_path) return;
   const target = String((input.tool_input || {}).file_path || (input.tool_input || {}).notebook_path || '');
   if (!target || isMechanismWrite(target) || /\.(md|markdown|txt)$/i.test(target)) return;
+  if (path.isAbsolute(target) && inTempArea(target)) return;
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   let turns;
   try { turns = readTurns(input.transcript_path, true); } catch (e) { return; }

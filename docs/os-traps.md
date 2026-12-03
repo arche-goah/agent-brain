@@ -101,7 +101,7 @@ known:     scripts/check-catalog.py=16
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
-known:     scripts/hook-coverage.py=27
+known:     scripts/hook-coverage.py=28
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
 known:     scripts/lesson-carriers.py=5
@@ -303,10 +303,12 @@ known:     scripts/test-autonomous-gate.sh=1
 known:     scripts/test-autonomous-idle-gate.sh=1
 known:     scripts/test-autonomous-mode.sh=1
 known:     scripts/test-autonomy-diagnose-run.sh=1
+known:     scripts/test-mode-confirm.sh=1
 known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
 known:     scripts/test-bootup-deadlines.sh=1
+known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
@@ -367,6 +369,7 @@ known:     scripts/test-onboarding-leak-check.sh=1
 known:     scripts/test-open-items-gate.sh=1
 known:     scripts/test-open-items-wake.sh=1
 known:     scripts/test-open-items.sh=1
+known:     scripts/test-operator-lead.sh=1
 known:     scripts/test-order-list-reader.sh=1
 known:     scripts/test-os-ok-form.sh=1
 known:     scripts/test-own-open-gate.sh=1
@@ -389,6 +392,7 @@ known:     scripts/test-public-text-guard.sh=1
 known:     scripts/test-python-probe.sh=1
 known:     scripts/test-question-gate.sh=1
 known:     scripts/test-reader-break-check.sh=1
+known:     scripts/test-reader-fixtures.sh=1
 known:     scripts/test-recall-gate.sh=1
 known:     scripts/test-release-freeze-gate.sh=1
 known:     scripts/test-repo-activity-watch.sh=1
@@ -410,6 +414,7 @@ known:     scripts/test-setup-shell-start.sh=1
 known:     scripts/test-shared-memory-channels.sh=1
 known:     scripts/test-shared-memory-check.sh=1
 known:     scripts/test-shared-working-copy-guard.sh=1
+known:     scripts/test-shell-tools.sh=1
 known:     scripts/test-skill-gate.sh=1
 known:     scripts/test-start-report-gate.sh=1
 known:     scripts/test-stop-checks.sh=1
@@ -730,6 +735,8 @@ was not). Four must-block cases passed silently on Windows. `native()`/`cygpath 
 a fake path that must stay POSIX; `export MSYS2_ENV_CONV_EXCL=<VAR>` exempts that one variable
 and is inert on macOS/Linux. The `mktemp -d` pattern cannot see this spelling; a search for
 `[A-Z_]="/` assignments over core scripts, helpers and one instance brain found no other site.
+2026-11-28, test-reader-fixtures.sh baselined after the same review: its temp repo path reaches only git, as an
+ARGUMENT (`git -C`, which Git Bash converts), and the shell function under test - no native process reads it as data.
 
 ## OS-4 — a fixture suite exists but no OS gate runs it
 
@@ -1155,22 +1162,30 @@ site, and with the two old hooks put back it names exactly those two.
 
 shape: B
 
-invariant: A Python program that runs DETACHED on Windows (`DETACHED_PROCESS`, no console of its
-own) passes `creationflags=CREATE_NO_WINDOW` (0x08000000) to every console child it starts (`bash`,
-`git`, `python`). Without it each child gets a NEW console; with Windows Terminal as the default
+invariant: A Python program started to run on its own in the background on Windows is started with
+`creationflags=CREATE_NO_WINDOW` (0x08000000), not `DETACHED_PROCESS`: it then owns a console with
+no window, and every console child it starts (`bash`, `git`, `gh`, `python`) inherits that console.
+Flagging the children one by one does not hold - the next child added without the flag opens a
+window (2026-11-25, below). Without a console each child gets a NEW one; with Windows Terminal as the default
 terminal every console becomes a tab, and the run is slow on top. On macOS and Linux a detached
 process has no such step, so the same code is quiet there.
 pattern:   DETACHED_PROCESS|0x0+8\b
 paths:     --include=*.py scripts helpers skills
 known:     scripts/ledger-reconcile.py=1
-instances: 1
-repeat:    no
+instances: 2
+repeat:    yes
 status:    closed
 note:      Measured 2026-10-19 on the Windows instance: the `--cached` run of `ledger-reconcile.py`
 (PR #41, heads before 9831ce0) started one `bash` per check without the flag; 136 tabs opened in one
 Windows Terminal window (21:12:58-21:18:36 local time, pairs about every 3 s). 4 checks took 12.3 s
 with default flags, 0.11 s with CREATE_NO_WINDOW. Fixed in #41 (`run_check`). The search lists the
 detached launch, not the children: a new detached site is read for the children it starts.
+The repeat, 2026-11-25 on a Windows instance: the same run's `gh pr view` and `git` calls carried no
+flag, and every session start opened 3 Windows Terminal windows that took the focus (window watcher:
+EnumWindows for CASCADIA_HOSTING_WINDOW_CLASS every 50 ms; `ledger-reconcile.py --cached` alone,
+spawned hidden: 3 windows; the same with the launch on CREATE_NO_WINDOW: 0, the run still wrote its
+stamp). Fixed at the launch, so a child added later inherits the windowless console; the one remaining
+match of the pattern is the comment that names the old flag.
 
 ## OS-19 — a hook reads a file the command hands over by its Git Bash path, which node on Windows cannot open
 
@@ -1255,6 +1270,7 @@ is invisible on every other platform and in a CI that runs ubuntu only. An array
 was read.
 pattern:   ^[^#]*[^+#]"\$\{[A-Za-z_][A-Za-z0-9_]*\[@\]\}"
 paths:     --include=*.sh scripts helpers
+known:     scripts/brain-update.sh=1
 known:     scripts/ci-lint-local.sh=1
 known:     scripts/lint-placeholders.sh=3
 known:     scripts/merge-train.sh=1
@@ -1332,3 +1348,43 @@ marketplace read exemption, commit with a variable path list, stash; decision-re
 public-text-guard.cjs 1 — commit message check; review-claim-gate.cjs 1 — diff/show read;
 templates/rules-instance/start-report-patterns.json 1). All read the quoted form in the same commit;
 `test-guards.sh` carries the three space-path probes, the pattern starts with no baseline.
+
+## OS-25 — a hold text tells the agent to run `python3 …`, and on Windows that command is missing or the Store stub
+
+shape: B
+
+invariant: A hold or block text a gate or a hook-run script shows (a helper's message, any field of
+`mechanism-rules.json` but the incident text `was`, a line a script prints at the session start or
+in a release check) that names a Python command - `python3 <path>.py`, `python3 -c`, `python3 -m`,
+`python3 "$X"` - names the Windows form after EACH such `python3`, as ``(or `python`)``, before the
+next `python3` and before the clause ends at a `;` - the form `open-items-gate.cjs` has carried
+since its bootup texts. A default Windows install has no `python3` (or only the Store alias,
+OS-17), so an agent that follows the text word for word runs nothing there and reads the error as
+the gate's answer. Only the TEXT is meant: how a gate itself starts Python is OS-17's probe; a
+code comment (a line opening with `*`, `//` or `#`) is no text an agent is shown.
+pattern:   ^(?!\s*(?:\*|//|#|"was"\s*:)).*?\bpython3 (?:"?[^\s"'\x60]+\.py\b|-[cm]\b|"\$)(?:(?!python3\b|\(or \\?\x60python\\?\x60\))[^;])*(?:;|$|(?=python3\b))
+paths:     --include=*.cjs --include=*.json --include=*.sh helpers mechanism-rules.json scripts/start-findings.py scripts/release-preflight.sh scripts/dep-install.py
+known:
+instances: 15
+repeat:    no
+status:    closed
+note:      Measured 2026-11-29 on origin/main: 9 hold texts in 5 files named bare `python3` -
+open-items-gate.cjs 3 (beside its 2 texts that already carried the Windows form),
+release-freeze-gate.cjs 1, check-request-gate.cjs 1, mechanism-guard.cjs 1 (purchase register),
+mechanism-rules.json 3 (product-sources tabs 2, gate without a pipe 1). All carry the form in the
+same commit; the pattern starts with no baseline, so a new bare text is drift in CI.
+Widened 2026-11-29 on the Windows instance's train review at d06e26e: the first pattern read only
+`python3 (core/)?scripts/<x>.py` in `helpers/*.cjs` and `mechanism-rules.json`, and its lookahead
+`(?!.*\(or …)` let one ``(or `python`)`` anywhere later on a line cover every `python3` before it.
+The wider pattern found 6 more lines, all carrying the form in the same commit: in
+`mechanism-rules.json` the heredoc rule's `instead` (`python3 <scratchpad>/x.py` and `python3 -c`)
+and the gate-without-a-pipe `instead` (its ``(or `python`)`` stood after a `;`), `start-findings.py`
+2 (session-start lines), `release-preflight.sh` 1, `dep-install.py` 1. Negative control on the tree
+before the fix: the old pattern finds 0 of the 2 `mechanism-rules.json` lines inside its own paths
+(the new one 2), and over 14 probe lines (`<scratchpad>/x.py`, `-c`, `-m`, `"$X"`, a later form
+covering an earlier `python3`, a form after a `;`; controls: each `python3` with its form, escaped
+backticks, three comment styles, a `was` field, `execFileSync('python3', …)`) it finds 0 of the 6
+bare lines and flags a comment; the new one finds the 6 and none of the 8 controls. Not covered,
+named: usage lines in script docstrings and `--help` texts, skill texts (`skills/*/SKILL.md`), and
+templates - instructions to a reader who picks the interpreter from OS-17, not a gate's word; a new
+hook-run script that prints a command joins `paths` by hand.

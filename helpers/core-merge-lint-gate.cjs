@@ -26,6 +26,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { gitCalls } = require('./git-target.cjs');
 
 function git(args, timeout = 5000) {
   return execFileSync('git', args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -70,14 +71,38 @@ function pushUrl(dir, args) {
   try { return git(['-C', dir, 'remote', 'get-url', '--push', remote]); } catch (e) { return ''; }
 }
 
+// Fallback reader for a command the shell-word reader cannot read (a heredoc): an absolute `git -C <dir> push` only.
 const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/;
 
-/** The worktree of a core push, or null. */
-function pushTarget(cmd, repo) {
-  const m = PUSH_RX.exec(cmd);
-  if (!m) return null;
-  const dir = m[1].replace(/^["']|["']$/g, '');
-  return slug(pushUrl(dir, m[2])) === repo ? dir : null;
+/** { dir, args } of a core push, null for no core push, or { unresolved } for a worktree the same command creates.
+ *  Where the push runs comes from the one shared reader (git-target.cjs): `cd`/`pushd`, PowerShell Set-Location and
+ *  kin, every `-C` relative to the last, the Git Bash drive and MSYS forms made native (2026-11-28: `cd <scratch> &&
+ *  git clone … ab-mine && … git -C ab-mine push origin <branch>` - the gate read `ab-mine` against the hook's cwd, found
+ *  no remote and let three unlinted commits with a personal author through). A worktree that does not exist is held
+ *  only when an earlier call of the same command creates it (clone, worktree add); any other unreadable path passes as
+ *  before, so a spelling the reader does not know is no hold on pushes to every repo (Windows train review
+ *  2026-11-29: `cd /tmp/...` in Git Bash and PowerShell Set-Location were held). */
+function pushTarget(cmd, repo, root, ps) {
+  const calls = gitCalls(cmd, root || process.cwd(), ps);
+  if (!calls) {
+    const m = PUSH_RX.exec(cmd);
+    if (!m) return null;
+    const dir = m[1].replace(/^["']|["']$/g, '');
+    return slug(pushUrl(dir, m[2])) === repo ? { dir, args: m[2] } : null;
+  }
+  for (let i = 0; i < calls.length; i++) {
+    if (calls[i].sub !== 'push') continue;
+    const { dir } = calls[i];
+    const args = calls[i].args.join(' ');
+    const url = pushUrl(dir, args);
+    if (!url && !fs.existsSync(dir)) {
+      const made = calls.slice(0, i).some((c) => c.sub === 'clone' || (c.sub === 'worktree' && c.args[0] === 'add'));
+      if (made) return { unresolved: dir };
+      continue;
+    }
+    if (slug(url) === repo) return { dir, args };
+  }
+  return null;
 }
 
 /** The commit a push sends: the source of its first refspec, else HEAD. */
@@ -89,11 +114,16 @@ function headOf(dir, args) {
   return git(['-C', dir, 'rev-parse', '--verify', '-q', rev]).trim();
 }
 
-function judgePush(cmd, repo, root) {
-  const dir = pushTarget(cmd, repo);
-  if (!dir) return null;
+function judgePush(cmd, repo, root, ps) {
+  const t = pushTarget(cmd, repo, root, ps);
+  if (!t) return null;
+  if (t.unresolved) {
+    return `CORE-PUSH-LINT: the push names a worktree the same command creates (${t.unresolved}), so its remote and ` +
+      'commit cannot be read. Create the clone in one call, run core-push-lint.sh --fast on it, then push in its own call.';
+  }
+  const { dir } = t;
   let head;
-  try { head = headOf(dir, PUSH_RX.exec(cmd)[2]); } catch (e) { return null; }
+  try { head = headOf(dir, t.args); } catch (e) { return null; }
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
@@ -123,11 +153,11 @@ function judge(input) {
   // merge or a push through the PowerShell tool on Windows pass unseen.
   if (!input || (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell')) return null;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (!/\bgh\s+pr\s+merge\b|\bgit\s+-C\b[^\n]*\bpush\b/.test(cmd)) return null;
+  if (!/\bgh\s+pr\s+merge\b|\bgit\b[^\n]*\bpush\b/.test(cmd)) return null;
   const repo = coreRepo();
   if (!repo) return null;
   const root = projectDir(input);
-  const push = judgePush(cmd, repo, root);
+  const push = judgePush(cmd, repo, root, input.tool_name === 'PowerShell');
   if (push) return push;
   const pr = target(cmd, repo);
   if (!pr) return null;

@@ -23,6 +23,7 @@
 const FRAMES = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder\b[^>]*>|<task-notification>[\s\S]*?<\/task-notification>/g;
 const LOCAL = /<local-command-caveat>[\s\S]*?<\/local-command-caveat>|<local-command-std(?:out|err)>[\s\S]*?<\/local-command-std(?:out|err)>|<command-(?:name|message|args)>[\s\S]*?<\/command-(?:name|message|args)>/g;
 const LOCAL_MARK = /<local-command-(?:caveat|stdout|stderr)>|<command-name>/;
+const BANG_MARK = /<bash-std(?:out|err)>/;
 
 // A Stop hook's block comes back as a user record "Stop hook feedback:\n…" with isMeta and no
 // sourceToolUseID - the shape of a message the operator types mid-turn (measured 2026-11-02, Windows
@@ -35,6 +36,10 @@ function isNotification(text) {
   if (typeof text !== 'string') return false;
   if (STOP_FEEDBACK.test(text.replace(FRAMES, ''))) return true;
   if (/<task-notification>/.test(text) && !text.replace(FRAMES, '').trim()) return true;
+  // The output of the operator's `!` command as a record of its own (the Windows form: input and output are two user
+  // records, measured 2026-11-26 on the Windows instance, 15 of 15 pairs): machine text, no turn of its own - the
+  // turn is the typed command's (BANG_OUTPUT below).
+  if (BANG_MARK.test(text) && !text.replace(FRAMES, '').replace(BANG_OUTPUT, '').trim()) return true;
   return LOCAL_MARK.test(text) && !text.replace(FRAMES, '').replace(LOCAL, '').trim();
 }
 
@@ -148,8 +153,18 @@ const PASTED = /<pasted_content\b[^>]*?\bid="([^"]*)"[^>]*>[\s\S]*?<\/pasted_con
 // "only then ask" read as the operator's condition and held two pushes.
 const HOOK_PASTE = /^[ \t]*(?:Error:\s*)?(?:(?:PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SessionEnd|Stop|SubagentStop)(?::[^\s:]+)?\s+hook\s+(?:error|feedback)\b|Stop hook feedback:)[\s\S]*?(?=\n[ \t]*\n|(?![\s\S]))/gm;
 
+// The output of the operator's `!` command (the harness wraps it as <bash-stdout>/<bash-stderr>) is the machine's text;
+// the typed command (<bash-input>) is the operator's and stays, without its tags. Measured 2026-11-25 on the macOS
+// instance: a prompt of only `!bash core/scripts/brain-update.sh` held a push - the script's line "OK ledger reconcile
+// after the pin move" read as the operator's condition. On Windows input and output are two user records (measured
+// 2026-11-26 on the Windows instance, 15 of 15 pairs): an output-only record is no turn (isNotification above), so
+// the typed command stays the turn's operator word in both forms. scripts/decision-review.py reads the same tags and
+// counts the typed command as no prompt to the AI - a deliberate difference, named there.
+const BANG_OUTPUT = /<bash-(stdout|stderr)>[\s\S]*?<\/bash-\1>/g;
+const BANG_INPUT = /<\/?bash-input>/g;
+
 function operatorWords(text) {
-  return String(text || '').replace(PASTED, '\n').replace(HOOK_PASTE, '\n');
+  return String(text || '').replace(PASTED, '\n').replace(HOOK_PASTE, '\n').replace(BANG_OUTPUT, '\n').replace(BANG_INPUT, ' ');
 }
 
 /** A tracker for one pass over a transcript: returns true for the record that carries the operator's answer
@@ -171,11 +186,84 @@ function questionAnswers() {
 }
 
 /**
+ * The two windows of a Stop gate over one pass of events (2026-11-25). Events carry `boundary: true` for an operator
+ * prompt, `boundary: true, byAnswer: true` for a question-tool answer, `turnEnd: true` for `isTurnEnd`.
+ *   start  - index of the start of the TURN (the newest prompt or turn end, never an answer): the CLAIMS of the reply
+ *            (a promise, an absence claim, a premise) and the WORK that carries them (writes, reads, calls) both count
+ *            from here - a question-tool answer arrives inside the turn.
+ *   words  - index of the newest operator word or turn end: the fallback when the tail holds no turn start at all
+ *            (every gate falls back to it the same way); premise-gate alone still reads its claims from here (its
+ *            reason stands there: a premise put in a question is decided once answered).
+ * -1 = none. WHY (measured 2026-11-25 on the macOS instance): commitment-carrier-gate cut the window at a question-tool
+ * answer, so a rule written and committed before the question counted as "no mechanism this turn" and the stop was
+ * blocked twice; the same single cut ran in absence-, premise-, class-gate and stop-verifier (since 712e9c4,
+ * 2026-10-30, where the answer boundary fixed a window that reached back hours - the turn end now bounds that).
+ * Claims count from `start` too, not from the answer: a question does NOT end the turn, no Stop hook runs between a
+ * question and its answer (measured 2026-11-26 on the Windows instance: 590 answered questions in 150 transcripts,
+ * 0 with a Stop run or a turn end in between), so a claim cut off at the answer was judged by no stop at all.
+ */
+function turnWindows(events) {
+  let words = -1;
+  let start = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i] || {};
+    if (words < 0 && (e.boundary || e.turnEnd)) words = i;
+    if (e.turnEnd || (e.boundary && !e.byAnswer)) { start = i; break; }
+  }
+  return { words, start };
+}
+
+/** The text of a question-tool answer (`"question"="answer"` pairs where the harness writes them, else the whole
+ * result), for settleByAnswer. Empty when `d` holds none. */
+function answerText(d) {
+  const m = d && d.message;
+  if (!m || !Array.isArray(m.content)) return '';
+  const raw = m.content.filter((b) => b && b.type === 'tool_result')
+    .map((b) => (typeof b.content === 'string' ? b.content
+      : (Array.isArray(b.content) ? b.content.map((c) => (c && c.text) || '').join(' ') : ''))).join('\n');
+  const pairs = [...raw.matchAll(/"[^"]*"\s*=\s*"([^"]*)"/g)].map((x) => x[1]);
+  return pairs.length ? pairs.join('\n') : raw.replace(/^\s*the user (?:has )?answered(?: your questions)?:\s*/i, '');
+}
+
+// A claim the answer itself settles (Windows review of #676, 2026-11-28, probes F1/F2): claims count from the turn
+// start (turnWindows), so a sentence written BEFORE an answer is judged after it. Two forms are decided by the answer,
+// not by the sentence alone: BOUND - "until you answer/decide" - is over once the answer is in; OFFER - "if you say
+// yes, I will ..." - stands only if the answer agrees. English only (core default; a declining answer in another
+// language keeps the offer, the safe side).
+const ANSWER_BOUND = /\b(?:until|till|before)\s+(?:you\s+(?:answer|decide|reply|respond|confirm|choose|say|tell\s+me)|(?:i\s+(?:have|get|hear)\s+)?your\s+(?:answer|decision|reply|word|go|ok(?:ay)?))\b/i;
+const ANSWER_OFFER = /\b(?:if|once|when|should)\s+you\s+(?:say\s+(?:yes|so|ok(?:ay)?)|agree|confirm|approve|accept|want(?:\s+(?:it|that|this))?|ok(?:ay)?)\b/i;
+const DECLINE = /^\s*(?:no|nope|not\b|don'?t|do\s+not|never|skip|leave\s+it|no\s+need|nothing)\b/i;
+
+/** Events with the claims an answer settled taken out of the texts written before it (BOUND always, OFFER when every
+ * part of the nearest following answer declines). Indices stay as they are - the windows of turnWindows still apply.
+ * Text events are `{text}` or `{kind:'text', text}`; an answer event carries `answer` (answerText). */
+function settleByAnswer(events) {
+  let next = null; // the nearest answer after the current index
+  const out = events.slice();
+  for (let i = out.length - 1; i >= 0; i--) {
+    const e = out[i] || {};
+    if (e.turnEnd || (e.boundary && !e.byAnswer)) next = null;
+    if (e.byAnswer) { next = String(e.answer || ''); continue; }
+    if (next === null || !e.text || (e.kind && e.kind !== 'text')) continue;
+    const parts = next.split(/\n+/).filter((s) => s.trim());
+    const declined = parts.length > 0 && parts.every((s) => DECLINE.test(s));
+    const kept = e.text.split(/(?<=[.!?])\s+|\n+/)
+      .filter((s) => !ANSWER_BOUND.test(s) && !(declined && ANSWER_OFFER.test(s)));
+    out[i] = Object.assign({}, e, { text: kept.join(' ') });
+  }
+  return out;
+}
+
+/**
  * True for the record the harness writes once a turn has really ended - after every Stop hook let it
  * through (`system/turn_duration`). A blocked stop writes none, so a re-issued reply stays in its turn.
  * WHY (measured 2026-11-02 on the macOS instance): every later operator word arrived mid-turn
  * (queued_command) or as a question-tool answer, neither of which counts as a prompt; a first-turn gate
  * kept judging the whole session as its first reply.
+ * HARNESS CONTRACT the Stop gates depend on (turnWindows): the record is written AFTER the Stop hooks of the turn
+ * ran, never before them. Measured 2026-11-26 on the Windows instance: 3358 of 3380 records follow a
+ * `stop_hook_summary` directly. A harness that wrote it before the hooks would make every gate see an ended turn
+ * and pass without a sound; a fixture in `scripts/test-commitment-carrier-gate.sh` names that case.
  */
 function isTurnEnd(d) {
   return Boolean(d && d.type === 'system' && d.subtype === 'turn_duration');
@@ -204,4 +292,4 @@ function isHeadlessTranscript(file) {
   } catch (e) { return false; }
 }
 
-module.exports = { isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, FRAMES, LOCAL };
+module.exports = { isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, turnWindows, answerText, settleByAnswer, FRAMES, LOCAL };

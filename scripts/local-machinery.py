@@ -1023,6 +1023,8 @@ def alpha_kinds(decl):
 
 
 RECORD_DAYS = 7
+OS_METADATA = {".DS_Store", "desktop.ini", "Thumbs.db"}
+WEB_NO_SCHEME = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|app)/\S*$", re.I)
 
 
 def alpha_records(decl, repo, home, today):
@@ -1037,8 +1039,12 @@ def alpha_records(decl, repo, home, today):
     first run (measured the same evening: a `touch` by the declaring session was refused by the
     permission layer, so a record that waits for a hand may never appear), empty counts as armed -
     and must have been written within `record_days` (per alpha, else the file's
-    top-level value, else 7): a record nobody wrote for a week measures nothing or the thing it
-    waits for does not happen, and either is the question the review asks."""
+    top-level value, else 7): a record nobody wrote for a week means the instrument stopped running.
+    What this check can see is the file's mtime and nothing else: a stop-dispatcher recorder touches
+    its log on every clean run, hit or not (core #693), so an idle recorder stays fresh and "the
+    thing it waits for does not happen" is no longer visible here - that question belongs to the
+    counts in `recorder-report.py` (entries and would-block per window), not to this freshness
+    check. An instrument that writes only on a hit still goes stale while idle."""
     out = []
     try:
         now = datetime.date.fromisoformat(today)
@@ -1058,13 +1064,36 @@ def alpha_records(decl, repo, home, today):
         except (TypeError, ValueError):
             days = RECORD_DAYS
         for r in recs:
+            # A URL without its scheme (github.com/...) is a place, not a path (Windows review of #650, 2026-11-24)
             if re.match(r"https?://\S+$", r) or CORE_PR.fullmatch(r):
                 continue
-            # OS-1: the joined path only opens the file; the finding prints `r`, the declared text
-            p = os.path.join(home, r[2:]) if r.startswith("~/") else r
+            # OS-1: the joined path only opens the file; the finding prints `r`, the declared text.
+            # `~\` and a Git Bash drive path (`/c/<dir>/...`) were read as missing on Windows (same review).
+            p = os.path.join(home, r[2:]) if r[:2] in ("~/", "~\\") else r
+            m = re.match(r"^/([a-zA-Z])/(.*)$", p)
+            if m and os.name == "nt":
+                p = f"{m.group(1).upper()}:/{m.group(2)}"
             p = p if os.path.isabs(p) else os.path.join(repo, p)
+            if os.path.isdir(p):
+                # A folder of runs: its freshest file is the record's last write, not the folder's own mtime
+                # (that moves only when an entry is added or removed - same review). Two levels deep (a folder of
+                # per-run folders), OS metadata files are no write (Windows review of #688, 2026-11-26).
+                times = []
+                for top, dirs, files in os.walk(p):
+                    if top[len(p):].count(os.sep) >= 2:
+                        dirs[:] = []
+                    times += [(pathlib.Path(top) / f).stat().st_mtime for f in files if f not in OS_METADATA]
+                if not times:
+                    continue   # an empty folder counts as armed, like an empty file
+                age = (now - datetime.date.fromtimestamp(max(times))).days
+                if age > days:
+                    out.append(f"{key} (record {r} not written for {age} d)")
+                continue
             if not os.path.isfile(p):
-                out.append(f"{key} (record {r} does not exist)")
+                # A URL written without its scheme (github.com/...) is a place, not a path - checked only after the
+                # path test, so a relative path that happens to look like a domain is still read as a path.
+                if not WEB_NO_SCHEME.match(r):
+                    out.append(f"{key} (record {r} does not exist)")
                 continue
             age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
             if age > days:

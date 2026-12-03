@@ -21,6 +21,8 @@
  * Config shape (array under "checks", first match wins, order = display order):
  *   {
  *     "header": "STOP-CHECKS ({n})",        // optional, only used for 2+ findings
+ *     "reissueLine": "Re-issue the whole ...", // optional, closing line of every block;
+ *                                          //   "", false, null or 0 = off (see RE-ISSUE LINE)
  *     "checks": [{
  *       "label":   "CLASS",                 // what the operator reads
  *       "marker":  "CLASS-GATE",            // the check's id: log name, legacy echo token
@@ -53,9 +55,22 @@
  *    to catch (helpers/stop-echo.cjs; operator 2026-10-10: no codes in the lines).
  *  - NOTHING IS SWALLOWED. A block whose `extract` does not match is passed through in
  *    full. A compressor that silently drops a finding is worse than the noise it saves.
- *  - NO FRAME AROUND A SINGLE FINDING. The harness already prints "Ran 1 stop hook"
- *    above; a header, a counter and a closing instruction around one line of content
- *    are three lines of overhead.
+ *  - NO HEADER AROUND A SINGLE FINDING. The harness already prints "Ran 1 stop hook"
+ *    above; a header and a counter around one line of content are overhead. The one
+ *    line that does follow a single finding too is the re-issue line (2026-11-29, below):
+ *    it is not frame but the instruction that keeps the report whole.
+ *
+ * RE-ISSUE LINE (2026-11-29). A block makes the model write a NEW last message. In a view that
+ * shows only the last message (a focus view), a short correction then replaces the whole held
+ * report, and the operator sees only the correction. So every block, a single finding included,
+ * ends with one line: re-issue the whole closing message, never a correction alone. A brain words
+ * it in its language with `"reissueLine"` (not to be confused with a check's `onReissue`, which
+ * decides whether that check runs on the re-issue pass); "", whitespace, false, null or 0 turn it
+ * off - a brain without a focus view may, because the cost is real: the report is written again on
+ * every block, up to three times in one turn with the loop brake and the onReissue checks. The
+ * dispatcher puts a fixed "— " in front of the line, so a wording that starts with a check's label
+ * is never read back as that check's echo (loop brake, label cooldowns: both match a label at the
+ * start of a line). The wording must not contain a check's bracketed marker ("[CLASS-GATE]").
  *
  * A check in mode "record" never blocks: it appends what it found to
  * `.claude-state/<marker>.jsonl` (gitignored — a measurement series is not
@@ -96,6 +111,9 @@ process.stdin.on('data', (c) => { data += c; });
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
+// RE-ISSUE LINE (header). Measured on the macOS instance 2026-11-29: twice "correction to my last message: ..."
+// stood alone, the operator: "your closing messages often seem not conclusive, as if something were missing".
+const DEFAULT_REISSUE ='Re-issue the whole closing message with the fix, never a correction alone - the operator may see only the last message.';
 const TAIL_BYTES = 4 * 1024 * 1024;
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
@@ -202,12 +220,21 @@ function requiredFromTemplate(instanceChecks, disabled) {
     .map((c) => ({ ...c, fromTemplate: true }));
 }
 
+/** The closing line: absent (or true) = the default, a string = the brain's wording, anything else = off. */
+function reissueLine(cfg) {
+  const v = cfg.reissueLine;
+  if (v === undefined || v === true) return DEFAULT_REISSUE;
+  return typeof v === 'string' ? v.trim() : '';
+}
+
 function loadConfig() {
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch (e) { cfg = {}; }
+  // A BOM (PowerShell 5.1 `Out-File -Encoding utf8` writes one) made JSON.parse fail and dropped every check.
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { cfg = {}; }
   const checks = Array.isArray(cfg.checks) ? cfg.checks : [];
   return {
     header: typeof cfg.header === 'string' ? cfg.header : DEFAULT_HEADER,
+    reissueLine: reissueLine(cfg),
     checks: checks.concat(requiredFromTemplate(checks, cfg.disabled)),
   };
 }
@@ -264,19 +291,55 @@ function rotate(file) {
  * conclusions belong in the invariant register, not in the raw log. It is bounded by
  * `rotate()` above — the newest generation plus one older stay on disk.
  */
+/**
+ * The one place that names a recorder's log: `.claude-state/<marker>.jsonl`, or null when the marker is no plain
+ * file name. A marker like `..\..\escaped` would otherwise write two folders above `.claude-state` (Windows review of
+ * #693, 2026-11-26: measured on main for a hit, and on every clean run once empty runs leave their file). Only what
+ * can leave the folder is refused - a path separator or a leading dot (which also covers `..`); a letter of any
+ * language, a digit, a space, `.`, `_` and `-` stay allowed (Windows review 2026-11-28: an ASCII-only rule silently
+ * stopped a marker with an umlaut or a space from recording, which such markers did before). A refused marker is named in
+ * run(), never silent.
+ */
+const MARKER_FILE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u;
+function recordFile(check) {
+  const marker = String((check && check.marker) || '');
+  if (!MARKER_FILE.test(marker)) return null;
+  const dir = path.join(ROOT, '.claude-state');
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${marker.toLowerCase()}.jsonl`);
+}
+
 function record(check, items, payload) {
   try {
     const input = JSON.parse(payload);
-    const dir = path.join(ROOT, '.claude-state');
-    fs.mkdirSync(dir, { recursive: true });
+    const file = recordFile(check);
+    if (!file) return;
     const session = path.basename(input.transcript_path || 'unknown', '.jsonl');
     const stamp = new Date().toISOString();
-    const file = path.join(dir, `${check.marker.toLowerCase()}.jsonl`);
     const lines = items.map((it) => JSON.stringify({
       at: stamp, session, check: check.marker, ...it,
     })).join('\n');
     rotate(file);
     fs.appendFileSync(file, `${lines}\n`);
+  } catch (e) { /* recording must never break a turn */ }
+}
+
+/**
+ * A recording check that ran and found nothing still leaves its trace: the record file exists and its mtime is the
+ * last run, with no line added. Before, a recorder with 0 hits had no file at all, and "never ran" looked the same
+ * (measured 2026-11-26 on a macOS instance: two record-mode gates ran for 6 and 15 days, no .jsonl existed, and the
+ * alpha review could not tell an idle instrument from a dead one).
+ * Only a CLEAN run counts (`cleanRun` in run()): no error, and the output was empty or JSON without a malformed
+ * block. Output that cannot be parsed, or `{"decision":"block"}` with no reason, leaves nothing - such a recorder
+ * goes stale and the review asks about it, instead of reading as idle and healthy (Windows review of #693).
+ */
+function ranEmpty(check) {
+  try {
+    const file = recordFile(check);
+    if (!file) return;
+    fs.closeSync(fs.openSync(file, 'a'));
+    const now = new Date();
+    fs.utimesSync(file, now, now);
   } catch (e) { /* recording must never break a turn */ }
 }
 
@@ -316,11 +379,18 @@ function run(check, base) {
       return resolve({ check, message: `STOP-CHECK ${check.label || check.marker}: wired in stop-checks.json, `
         + `but its file is missing (${check.cmd}) — this check does not run. Fix the row or restore the file.` });
     }
+    // A recorder whose marker names no plain file has nowhere to write: say so, like a missing file.
+    if (check.mode === 'record' && !MARKER_FILE.test(String(check.marker || ''))) {
+      return resolve({ check, message: `STOP-CHECK ${check.label || check.marker}: marker "${check.marker || ''}" is no plain `
+        + 'file name (allowed: letters, digits, space, . _ -, no leading dot) - this recorder records nothing. Rename the marker in stop-checks.json.' });
+    }
     const child = execFile('node', [cmd, ...(check.args || [])], { timeout: 10000 },
       (err, stdout) => {
         let parsed = {};
+        let readable = true;
         try { parsed = JSON.parse(String(stdout || '').trim() || '{}'); }
-        catch (e) { /* a check that prints nothing has nothing to say */ }
+        catch (e) { readable = false; /* a check that prints nothing has nothing to say */ }
+        if (!parsed || typeof parsed !== 'object') { parsed = {}; readable = false; }
         if (check.mode === 'record') {
           if (Array.isArray(parsed.record) && parsed.record.length) {
             record(check, parsed.record, payload);
@@ -329,6 +399,8 @@ function run(check, base) {
             // it recorded nothing, ever: measured 2026-10-23, premise-gate ran as a recorder
             // in the template and no premise-gate.jsonl existed on any brain checked.
             record(check, [{ would_block: true, reason: short(parsed.reason, 300) }], payload);
+          } else if (!err && readable && parsed.decision !== 'block') {
+            ranEmpty(check); // cleanRun: see ranEmpty()
           }
           return resolve(null); // a recorder never blocks, by construction
         }
@@ -420,7 +492,7 @@ process.stdin.on('end', async () => {
   const reason = (results.length === 1
     ? `${lines[0].r.check.label} — ${lines[0].text}${tag(lines[0].r)}`
     : header + lines.map((l) => `· ${l.r.check.label.padEnd(width)} ${l.text}${tag(l.r)}`).join('\n'))
-    + detail;
+    + detail + (cfg.reissueLine ? `\n— ${cfg.reissueLine}` : '');
 
   console.log(JSON.stringify(notes.length
     ? { decision: 'block', reason, systemMessage: notes.join('\n') }

@@ -212,6 +212,57 @@ if grep -q big-old-row "$CFG3/.claude-state/rec-probe.1.jsonl" 2>/dev/null \
 else
   bad "a log above the limit was not rotated"
 fi
+# A recorder that ran and found nothing leaves its file, empty, with a fresh mtime (2026-11-26: two record-mode
+# gates ran for days with no file at all - "idle" and "dead" looked the same)
+printf '%s\n' "console.log(JSON.stringify({}))" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
+rm -f "$RLOG" "$CFG3/.claude-state/rec-probe.1.jsonl"
+feed3
+if [ -f "$RLOG" ] && [ ! -s "$RLOG" ]; then ok "a recorder with nothing to record leaves an empty file (it ran)"
+else bad "a recorder with nothing to record left no file"; fi
+printf '{"probe":"kept"}\n' > "$RLOG"; touch -t 202001010000 "$RLOG"
+feed3
+if grep -q kept "$RLOG" && [ "$(find "$RLOG" -newermt 2021-01-01 2>/dev/null)" ]; then ok "an empty run keeps the rows and moves the mtime"
+else bad "an empty run lost rows or left the mtime"; fi
+# Only a CLEAN run leaves the trace (Windows review of #693): output that is no JSON, or a block without a
+# reason, is no clean run - the file stays absent and the recorder reads as stale, not as idle and healthy.
+printf '%s\n' "console.log('not json at all')" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
+rm -f "$RLOG"; feed3
+if [ ! -f "$RLOG" ]; then ok "unparseable output is no clean run (no file)"
+else bad "unparseable output left the empty-run file"; fi
+printf '%s\n' "console.log(JSON.stringify({decision:'block'}))" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
+rm -f "$RLOG"; feed3
+if [ ! -f "$RLOG" ]; then ok "a block without a reason is no clean run (no file)"
+else bad "a block without a reason left the empty-run file"; fi
+printf '%s\n' "" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
+rm -f "$RLOG"; feed3
+if [ -f "$RLOG" ] && [ ! -s "$RLOG" ]; then ok "a recorder that prints nothing ran clean (empty file)"
+else bad "a recorder that prints nothing left no file"; fi
+# A marker that is no plain file name records nothing - neither a hit nor an empty run climbs out of .claude-state
+printf '%s\n' "console.log(JSON.stringify({}))" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
+cp "$CFG3/.claude/rules/stop-checks.json" "$T/stop-checks.keep"
+printf '{"checks":[{"label":"ESC","marker":"../../escaped","cmd":"%s","mode":"record"}]}' \
+  "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
+feed3
+printf '%s\n' "console.log(JSON.stringify({record:[{probe:'hit'}]}))" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
+feed3
+if [ -z "$(find "$CFG3" "$(dirname "$CFG3")" -maxdepth 2 -name 'escaped.jsonl' 2>/dev/null)" ]; then
+  ok "a marker with a path in it writes no log outside .claude-state"
+else bad "a marker with a path in it wrote outside .claude-state"; rm -f "$(dirname "$CFG3")/escaped.jsonl"; fi
+# ... and says so (Windows review 2026-11-28: the refusal was silent); a marker with a non-ASCII letter or a space
+# is a plain file name and keeps recording, as it did before the marker rule.
+EOUT="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$(native "$CFG3")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG3")" node "$D" 2>/dev/null)"
+case "$EOUT" in *'ESC'*'is no plain file name'*) ok "a refused marker is named, not silent";;
+  *) bad "a refused marker passed silently: '$EOUT'";; esac
+for M in "NAÏVE-CHECK" "OPEN POINTS"; do
+  printf '{"checks":[{"label":"WIDE","marker":"%s","cmd":"%s","mode":"record"}]}' \
+    "$M" "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
+  ML="$CFG3/.claude-state/$(printf '%s' "$M" | node -e 'process.stdin.on("data",d=>process.stdout.write(String(d).toLowerCase()))').jsonl"
+  rm -f "$ML"; feed3
+  if grep -q '"probe":"hit"' "$ML" 2>/dev/null; then ok "marker '$M' records its hit"
+  else bad "marker '$M' recorded nothing"; fi
+done
+cp "$T/stop-checks.keep" "$CFG3/.claude/rules/stop-checks.json"
 
 # --- a gate without --record in a recorder slot: its block is recorded, never shown ---
 # premise-gate has no record mode; until 2026-10-23 its block was dropped in a record slot
@@ -369,6 +420,22 @@ grep -q 'Run the own-items measurement now' "$CFG5/.claude-state/stop-detail.txt
   && ok "the detail file holds the full text" || bad "detail file lacks the full text"
 case "$OUT10" in *'"reason":"\n'*|*'"reason":"·'*) ok "an empty header prints no header line";; *'STOP-CHECKS'*) bad "empty header still printed";; *) bad "unexpected shape: $OUT10";; esac
 case "$OUT10" in *'"reason":"\n'*) bad "an empty header left an empty first line: $OUT10";; *) ok "no empty first line";; esac
+# re-issue line (2026-11-29): every block ends saying the whole closing message comes again; a brain words it, "" = off
+case "$OUT10" in *'Re-issue the whole closing message'*) ok "a block ends with the default re-issue line";; *) bad "no re-issue line: $OUT10";; esac
+case "$OUT10" in *'\n— Re-issue the whole'*) ok "the re-issue line carries the fixed lead";; *) bad "no fixed lead before the re-issue line: $OUT10";; esac
+for off in '""' '"  "' false null 0; do
+  printf '{"header":"","reissueLine":%s,"checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+    "$off" "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+  OUT10B="$(feed5)"
+  case "$OUT10B" in *'Re-issue'*) bad "reissueLine $off did not turn the line off: $OUT10B";; *'own items not measured'*) ok "reissueLine $off turns the line off";; *) bad "unexpected shape: $OUT10B";; esac
+done
+printf '{"header":"","reissueLine":"Ganze Nachricht neu.","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+  "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+case "$(feed5)" in *'Ganze Nachricht neu.'*) ok "a brain words the re-issue line";; *) bad "own re-issue wording not used";; esac
+# A UTF-8 BOM (PowerShell 5.1 Out-File) made the whole config unreadable: nothing blocked, silently.
+printf '\xef\xbb\xbf{"header":"","checks":[{"label":"SECOND","marker":"SECOND-PROBE","cmd":"%s","mode":"block","short":"own items not measured"}]}' \
+  "$(inprobe "$CFG5" "$LONG")" > "$CFG5/.claude/rules/stop-checks.json"
+case "$(feed5)" in *'"decision":"block"'*) ok "a stop-checks.json with a BOM is read";; *) bad "a BOM drops the config";; esac
 
 # --- loop brake (2026-10-31): the third block in a row of one check lets the turn end -------------
 # Measured: 27 runs of >= 3 consecutive blocks of one check, the longest 33. A check that judges text
@@ -391,6 +458,25 @@ case "$(feed6 "$L3")" in *'"decision":"block"'*) ok "an operator prompt resets t
 L4="$T/loop4.jsonl"; { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'; said a; fb; said b
   printf '%s\n' '{"message":{"role":"user","content":"Stop hook feedback:\nOTHER — x   [OTHER-PROBE]"}}'; said c; fb; said d; } > "$L4"
 case "$(feed6 "$L4")" in *'"decision":"block"'*) ok "a feedback without the check breaks its streak";; *) bad "streak not broken by another check's feedback";; esac
+# The REAL echo (2026-11-29): the feedback record the harness writes back carries the re-issue line too.
+realfb() { # $1 dispatcher output -> the feedback record built from its reason
+  printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",(c)=>{s+=c;}).on("end",()=>{const r=JSON.parse(s).reason;process.stdout.write(JSON.stringify({message:{role:"user",content:"Stop hook feedback:\n"+r}})+"\n");})'
+}
+R0="$T/loopr0.jsonl"; { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'; said a; } > "$R0"
+FIRST6="$(feed6 "$R0")"
+case "$FIRST6" in *'Re-issue the whole closing message'*) ok "the loop fixture's block carries the re-issue line";; *) bad "no re-issue line in the loop fixture: $FIRST6";; esac
+R1="$T/loopr1.jsonl"; { cat "$R0"; realfb "$FIRST6"; said b; } > "$R1"
+case "$(feed6 "$R1")" in *'"decision":"block"'*) ok "with the real two-line echo a second block still blocks";; *) bad "real echo: braked too early";; esac
+R2="$T/loopr2.jsonl"; { cat "$R1"; realfb "$FIRST6"; said c; } > "$R2"
+case "$(feed6 "$R2")" in *'"decision"'*) bad "real echo: the third block still blocks";;
+  *'PLAIN'*'loop brake'*) ok "with the real two-line echo the third block ends the turn";; *) bad "real echo: loop brake silent";; esac
+# A re-issue wording that starts with another check's label is not read as that check's echo.
+printf '{"reissueLine":"OTHER message again","checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+FIRST6B="$(feed6 "$R0")"
+printf '{"reissueLine":"OTHER message again","checks":[{"label":"OTHER","marker":"OTHER-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+R3="$T/loopr3.jsonl"; { cat "$R0"; realfb "$FIRST6B"; said b; realfb "$FIRST6B"; said c; } > "$R3"
+case "$(feed6 "$R3")" in *'"decision":"block"'*) ok "a re-issue line starting with a label does not count as that check's echo";;
+  *) bad "a re-issue line starting with OTHER braked OTHER: $(feed6 "$R3")";; esac
 
 # --- path check (2026-11-16): a row naming a script outside the allowed folders does not run ---
 # Whoever can write stop-checks.json could otherwise run any file at every turn end.

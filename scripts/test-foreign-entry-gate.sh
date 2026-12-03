@@ -37,6 +37,10 @@ out="$(run "$OWN" "$C")"
 case "$out" in *"FOREIGN-ENTRY"*"their-entry"*) ok "a foreign id blocks and is named";; *) bad "foreign id not blocked: '$out'";; esac
 case "$out" in *"my-entry"*) bad "own id named as foreign";; *) ok "the own id is not named";; esac
 
+# PowerShell is a shell too (2026-11-24): the same commit through the PowerShell tool is held.
+out="$(printf '{"tool_name":"PowerShell","tool_input":{"command":"%s"},"transcript_path":"%s","cwd":"%s"}' "$C" "$(native "$OWN")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$G")"
+case "$out" in *"FOREIGN-ENTRY"*"their-entry"*) ok "the same commit through PowerShell blocks";; *) bad "PowerShell commit passed: '$out'";; esac
+
 out="$(run "$ALL" "$C")"
 [ -z "$out" ] && ok "every added id seen in the transcript passes" || bad "seen ids blocked: '$out'"
 
@@ -45,6 +49,29 @@ out="$(run "$OWN" "$C # FOREIGN-ENTRY-OK: owner asked")"
 
 out="$(run "$OWN" "git commit -F msg -- docs/other.md")"
 [ -z "$out" ] && ok "a commit not naming the watched file passes" || bad "unrelated commit blocked: '$out'"
+
+# a line added INSIDE an entry that stood at HEAD (2026-11-28: one session added a "repeat ..." line under an old id
+# with the Edit tool; another session's close commit carried it, since only added id lines were checked)
+R3="$T/repo3"
+mkdir -p "$R3/docs/maintenance" "$R3/.claude/rules"
+cp "$R/.claude/rules/foreign-entry.json" "$R3/.claude/rules/"
+git -C "$R3" init -q; git -C "$R3" config user.name t; git -C "$R3" config user.email t@t
+printf '# register\n\n## old\nid: old-entry\neffect: held once\n\n## later\nid: later-entry\n' > "$R3/docs/maintenance/carrier-register.md"
+git -C "$R3" add -A; git -C "$R3" commit -q -m init
+printf '# register\n\n## old\nid: old-entry\neffect: held once\nrepeat 2026-11-28: Windows review reopened the finding\n\n## later\nid: later-entry\n\n## fresh\nid: fresh-entry\nwhy: something entirely different\n' > "$R3/docs/maintenance/carrier-register.md"
+C3='git commit -F msg -- docs/maintenance/carrier-register.md'
+WROTE="$T/wrote.jsonl"; PEER="$T/peer.jsonl"; BUILT="$T/built.jsonl"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","input":{"old_string":"effect: held once","new_string":"effect: held once\nrepeat 2026-11-28: Windows review reopened the finding"}},{"type":"text","text":"fresh-entry"}]}}' > "$WROTE"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"read old-entry and later-entry, wrote fresh-entry"}]}}' > "$PEER"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"register repeat old-entry --date 2026-11-28 --note Windows review reopened the finding; fresh-entry"}}]}}' > "$BUILT"
+r3() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"transcript_path":"%s","cwd":"%s"}' "$2" "$(native "$1")" "$(native "$R3")" | CLAUDE_PROJECT_DIR="$(native "$R3")" node "$G"; }
+out="$(r3 "$PEER" "$C3")"
+case "$out" in *"inside old-entry"*) ok "a line another session added inside an old entry blocks and is named";; *) bad "foreign line inside an old entry passed: '$out'";; esac
+case "$out" in *"fresh-entry"*|*"something entirely"*) bad "the own new entry's lines named as foreign";; *) ok "the lines of an own new entry are not checked line by line";; esac
+out="$(r3 "$WROTE" "$C3")"
+[ -z "$out" ] && ok "the line this session wrote with the Edit tool passes" || bad "own Edit line blocked: '$out'"
+out="$(r3 "$BUILT" "$C3")"
+[ -z "$out" ] && ok "a line a script built from this session's arguments passes" || bad "script-built own line blocked: '$out'"
 
 # session log: a line naming another session's id is foreign (2026-11-05: a close commit carried the main session's lines)
 printf '# log\n' > "$R/docs/maintenance/session-log.md"

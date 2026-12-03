@@ -87,6 +87,16 @@ Wording before the context diet of 2026-10-20, verbatim. The rule file now carri
     is the agreed channel ASK OR ACT step 1 names. Making a repo public, a first
     publication, a push outside the organisation's repos and a deployment stay gated.
     Carriers on every push: leak-scan, the English-only ratchet, the instance's name guard.
+    **Superseded 2026-11-25** (operator corrections 2026-11-24 and 2026-11-25): new
+    functionality waits for no word either. The operator, translated: "a new core function
+    does not need my word, he can simply open a PR - we review it critically and on content
+    anyway, and that review should raise objections if something is not built cleanly; the
+    AIs may still discuss safety, complexity and reversibility with each other." Incident:
+    another brain's AI asked first whether a stop check may go into the core, and this side
+    answered "needs the operator's word (rule #11)" - the 2026-11-24 correction ("an alpha
+    that worked goes out as a normal PR, the others review it before the beta") had been
+    filed with instance reach only, so the core text kept telling every brain to ask first.
+    The operator-only class `core-new` leaves the instance template with it.
 12. **Two sessions, one working copy: commit by path, never rewrite, never touch the other's
     operation** (operator direction 2026-10-13). A checkout
     has one index and one HEAD; git cannot tell sessions apart. While a second session runs on
@@ -98,6 +108,13 @@ Wording before the context diet of 2026-10-20, verbatim. The rule file now carri
     carrier is `core/helpers/shared-working-copy-guard.cjs`; a deviation needs the marker and is
     finished in the same turn, so the other session never meets a half-done state.
 ```
+
+#13, busy mark (2026-11-23, rule clause 2026-11-28): measured on the macOS instance, a detached
+`core-push-lint.sh` ran in a core clone and the agent switched that clone to another branch
+meanwhile; the lint stamped the SHA, not the tree it read. A first form matched the process list
+against the path and never fired on Windows (no `ps` for node, four spellings of one path). The
+mark file in the checkout's git dir needs neither. The clause under #13 was added after a Windows
+content review noted that no rule named the hold, and narrowed after the next one to what the carriers do (only the two lints mark; only git calls are held - not rm, mv, an Edit or Write call or a redirect).
 
 ### File Rules
 

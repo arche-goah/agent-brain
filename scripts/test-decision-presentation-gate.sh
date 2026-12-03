@@ -5,6 +5,8 @@
 # me?", the reply listed four operator decisions in prose without a question mark.
 # Usage: bash scripts/test-decision-presentation-gate.sh   (exit 0 = pass)
 set -u
+# The mode is set by its words here (the latch before the mode-confirm answer); the confirmation: test-mode-confirm.sh.
+export MODE_READING=words
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 _D="$(cd "$(dirname "$0")" && pwd)"
@@ -101,6 +103,12 @@ f="$T/2u.jsonl"; { user "work through everything autonomously"; user "anything o
 check "after yes to continue: back in the run" "$f" "$B" allow
 f="$T/2v.jsonl"; { user "work through everything autonomously"; user "anything open for me?"; askc; answer '"Remove the worktrees?"="Yes", "Continue autonomously?"="No, interactive"'; asst "ok, interactive"; } > "$f"
 check "after no to continue: the questions were asked this turn" "$f" "$B" allow
+# Mode confirmed interactive, then one more decision round (2026-11-28: the check asked for the mode question again).
+modeq() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[{"question":"Continue autonomously?"}]}}]}}\n'; }
+f="$T/2w.jsonl"; { user "work through everything autonomously"; user "anything open for me?"; modeq; answer '"Continue autonomously?"="No, interactive"'; ask; answer '"Remove the worktrees?"="Yes"'; asst "done"; } > "$f"
+check "mode answered interactive, a later decision round owes no second mode question" "$f" "$B" allow
+f="$T/2x.jsonl"; { user "work through everything autonomously"; user "anything open for me?"; ask; answer '"Remove the worktrees?"="Yes"'; asst "done"; } > "$f"
+check "control: the decision round without any mode question still owes it" "$f" "$B" block
 f="$T/3.jsonl"; { user "work through everything autonomously"; asst "on it"; user "normal mode again - how did it go?"; asst "All done. Remove the worktrees? I recommend yes."; } > "$f"
 check "first turn after an autonomous run (the off word), prose" "$f" "$B" block
 f="$T/4.jsonl"; { user "work through everything autonomously"; asst "filed the question in the ledger"; } > "$f"

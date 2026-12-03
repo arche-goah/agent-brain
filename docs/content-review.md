@@ -62,7 +62,48 @@ hand — six newly passed what main had held. The fixtures had been added in one
 A review posted before 2026-11-16 counts without the `Gaps:` line (`GAPS_FROM` in the gate), so open PRs keep
 the reviews they have.
 
+The merge also reads the review's conclusion: its LAST `Verdict:` line outside code fences (CommonMark rules; a fence
+left open to the end is read anyway) and `>` quotes (so end the review with it; a quoted earlier verdict or a probe input listed above it is not read). A verdict that
+opens with not OK, changes needed / requested / required, request(ed) changes or blocked holds the merge. Per
+instance key the latest review counts; across keys the newer side wins — a negative verdict newer than every
+counting OK holds, an OK posted after it lifts it. A review with no `Verdict:` line counts as before.
+
 An answer may be short; it may not be empty. "Nothing found" is an answer when it names where you looked.
+
+## Merge trains — one review at the train head
+
+A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and each member
+still needs its own content review by another instance — a member never reviewed at any head is held. A member counts
+at its own head when one of its counting reviews names its head sha. A member that moved after its review (a fix
+pushed after the review, also for a non-blocking finding) is covered by ONE review on the train PR instead of a
+re-review in its own thread, when that review:
+
+- is a content review (the four lines and `Model:`) by an instance other than the member's author, on a model the
+  member's risk allows;
+- names the CURRENT train head sha, 7 to 40 hex — resolved among the commits of the train branch; a prefix that
+  matches more than one of them is not read;
+- ends with a `Verdict:` line that is not negative (the reading above), and no review at the same head by another
+  key is NEWER and negative — across keys the newer side wins, as for a single PR; a positive one posted after the
+  negative one lifts it;
+- and the member's head is an ancestor of that train head (`git merge-base --is-ancestor`).
+
+Which sha a review signs, for a member's own head and for the train head alike: the first sha on its `Verdict:`
+line; else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>", "Content review at
+<sha>"); else every sha in its prose — never one inside a fenced code block or a `>` quote, nor one on a line that
+says it was not read ("moved to <sha> since, which I have not read"). Write the sha you read on the head line or the
+`Verdict:` line.
+
+Limit: a member whose body carries no instance key has no known author, so a train-head review by its real author
+counts for it — the same limit the single-PR reading has. Every PR body the core's tools write carries the key.
+
+The gate reads the train branch in the clone the merge is called from, so merge from a clone that has fetched it. A
+sha, never a clock: a rebased or cherry-picked fix keeps an old author date, and machine clocks differ. A train
+rebuilt after the review has a new head, so the review no longer counts and the deny names the moved members.
+
+The procedure that follows from it: once a train is built, findings are fixed on the MEMBER branches, the train is
+rebuilt, and one review is asked for at the new train head — never one per member. A single PR outside a train is
+read as before. Design agreed between the macOS and the Windows instance in shared memory
+(`core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29`).
 
 ## Risk — and the model that may build and review it
 

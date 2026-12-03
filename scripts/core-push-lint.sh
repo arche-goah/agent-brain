@@ -58,11 +58,19 @@ until mkdir "$LOCK" 2>/dev/null; do
   if [ -f "$want" ]; then echo "core-push-lint: GREEN ${head:0:7} — stamped by the run ahead"; exit 0; fi
 done
 echo $$ > "$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
+# The tree is busy while the lint reads it: the guard holds a branch switch or reset there meanwhile (2026-11-23).
+. "$HERE/busy-tree.sh"
+trap 'rm -rf "$LOCK"; busy_tree_clear' EXIT
+busy_tree_mark "$DIR" "core-push-lint ${head:0:7}"
 # The stamp names the commit read at the start, the lint reads the files at run time (2026-11-03, measured: a run queued
 # 20 min while two commits landed in its worktree — it would have stamped the old sha for the new files).
 moved() { [ "$(git -C "$DIR" rev-parse HEAD)" != "$head" ] || [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; }
 if moved; then echo "core-push-lint: HEAD of $DIR moved while queued (was ${head:0:7}) — run again for the new commit"; exit 2; fi
+# The fixtures a fast run owes: every changed fixture, and every fixture that names a changed file - its readers.
+# Measured 2026-11-26 on the macOS instance: a change to hooks/hooks.json ran no fixture (none of the 8 suites that read
+# it was in the diff); the stamp said GREEN and CI python-floor went red in check-catalog-test. The rule lives in ONE
+# place, shared with core-merge-lint.sh (scripts/reader-fixtures.sh).
+. "$HERE/reader-fixtures.sh"
 if [ "$FAST" -eq 1 ]; then
   out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
@@ -74,7 +82,7 @@ if [ "$FAST" -eq 1 ]; then
     case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
     [ $? -eq 0 ] || { rc=1; out="$out
   FAIL touched fixture $f"; }
-  done < <(git -C "$DIR" diff --name-only --diff-filter=d "${base:-HEAD~1}" HEAD | grep -aE '^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$')
+  done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
   summary="$summary; $n touched fixture(s)"
   stamp="$STAMPS/$head.fast.ok"
 else

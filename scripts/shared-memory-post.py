@@ -156,7 +156,8 @@ def asked_prs(sentences, default):
         # the repos in play (a named slug, or the default). Measured 2026-11-06 on the macOS instance: "agent-brain
         # #407" next to a chataigne-suite PR URL was read as chataigne-suite#407 and the request refused.
         short = {slug.rsplit("/", 1)[-1].lower(): slug for slug in named | ({default} if default else set())}
-        for m in re.finditer(r"(?<![\w/.-])([\w.-]+)\s+#(\d+)\b", s):
+        # also `<repo>#n` without the space (2026-11-24 replay: "agent-brain#420" was read as no PR at all)
+        for m in re.finditer(r"(?<![\w/.-])([\w.-]+)\s*#(\d+)\b", s):
             if m.group(1).lower() in short:
                 out.append((short[m.group(1).lower()], m.group(2)))
                 refs = [(r, n) for r, n in refs if r or n != m.group(2)]
@@ -204,13 +205,24 @@ def one_machine_unproven(one_machine, evidence, repo):
     if not e:
         return ("--one-machine needs --one-machine-evidence: a URL, a file path[:line] that exists, or the operator's "
                 "quoted words with their date - a reason without evidence does not address one machine")
-    if re.match(r"https?://\S+$", e):
+    # One definition of the forms: the lint's `evidence_kind` (Windows review of #694, 2026-11-26: the post took
+    # paths the lint's check 9b then refused). The post adds what only the writer can check: the file exists.
+    kind = _lint.evidence_kind(e)
+    if kind in ("url", "quote"):
         return ""
     p = re.sub(r":\d+$", "", e)
-    if (Path(repo) / p).is_file() or Path(p).is_file():
+    if os.name == "nt" and re.match(r"/[A-Za-z]/", p):
+        p = f"{p[1]}:{p[2:]}"   # the Git Bash form /c/... of a Windows path
+    exists = (Path(repo) / p).is_file() or Path(p).is_file()
+    if kind == "path" and exists:
         return ""
-    if re.search(r"[\"„“'«].{3,}[\"“”'»]", e) and re.search(r"\b20\d\d-\d\d-\d\d\b", e):
-        return ""
+    if exists:
+        # Name the characters the lint does not take (Windows review of #694, 2026-11-28: the message blamed a space
+        # for a path that had none).
+        bad = sorted(set(re.sub(rf"^(?:[A-Za-z]:[\\/])?|[{_lint.EVIDENCE_PATH_CHARS}]", "", p)))
+        what = ", ".join("a space" if c == " " else f'"{c}"' for c in bad) or "its form"
+        return (f"--one-machine-evidence \"{e}\" names a file, but in a form the lint's check 9b refuses (it does "
+                f"not take {what}) - give it relative to the shared memory, or a path without those characters")
     return (f"--one-machine-evidence \"{e}\" is no evidence a reader can open: give a URL, an existing file "
             "path[:line], or the operator's quoted words with their date")
 
@@ -293,34 +305,125 @@ def ci_proof_repos() -> set:
         return set()
 
 
-def is_train(repo: str, n: str) -> bool:
-    """True when the PR's head branch is a merge train (train/...); False when not or unreadable."""
+RELEASE_FILE = ".claude-plugin/plugin.json"
+# the name ends on [\w-]: a full stop that ends the sentence is no part of it (content review of #662: "at
+# train/release-2-1-7-c." was read with the dot, the compare call 404ed and the release head was refused)
+BRANCH_REF = re.compile(r"(?<![\w/.-])((?:train|release)/[\w./-]*[\w-])")
+# a head named by its commit ("train 2026-11-23-strand at 72c6663"): replay 2026-11-24 - today's three train-head
+# requests named the head only so, and the branch only in a step line that is no check sentence
+HEAD_SHA = re.compile(r"\bat (?:head )?`?([0-9a-f]{7,40})\b")
+
+
+# gh answered, and the head is not there (content review of #662, 2026-11-28: a misspelled head got "could not read
+# ... post again once gh reads it" forever). Measured with gh 2026-11-28: a compare of an unknown ref or sha says
+# "Not Found (HTTP 404)", `pr view` of an unknown number "Could not resolve to a PullRequest".
+MISSING = "missing"
+# Only a PullRequest that does not resolve is a missing head; "Could not resolve to a Repository" is a repo the token
+# cannot read (content review of #662, round two: it was named "no such head - check the name", which no corrected
+# name can pass). A compare 404 is the same for an unknown head and an unreadable repo: _missing_or_unread decides.
+_NOT_THERE = re.compile(r"HTTP 404|Could not resolve to a PullRequest", re.I)
+
+
+def _gh_json(args):
+    """The parsed answer; MISSING when gh read the repo and the object is not there; None when the call failed."""
     import json
     gh = os.environ.get("SHARED_MEMORY_POST_GH", "gh")
     try:
-        r = subprocess.run([gh, "pr", "view", n, "-R", repo, "--json", "headRefName"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-        return r.returncode == 0 and str(json.loads(r.stdout).get("headRefName") or "").startswith("train/")
+        r = subprocess.run([gh, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        if r.returncode != 0:
+            return MISSING if _NOT_THERE.search(r.stderr or "") else None
+        return json.loads(r.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return False
+        return None
+
+
+def _missing_or_unread(repo: str):
+    """A 404 means no such head only when the repo itself reads (one cheap call); else the head stays unread."""
+    return MISSING if isinstance(_gh_json(["api", f"repos/{repo}", "--jq", "{n: .full_name}"]), dict) else None
+
+
+def is_release_pr(repo: str, n: str):
+    """True when the PR carries the release commit: it changes the plugin manifest (the version); False when not;
+    MISSING when there is no such PR; None when gh could not read it (an unread head is neither - the refusal says so)."""
+    d = _gh_json(["pr", "view", n, "-R", repo, "--json", "files"])
+    if d == MISSING:
+        return MISSING
+    if not isinstance(d, dict):
+        return None
+    return any(f.get("path") == RELEASE_FILE for f in d.get("files") or [])
+
+
+def is_release_branch(repo: str, branch: str):
+    """True when the branch or commit changes the plugin manifest against main (it carries the release commit); False
+    when not; MISSING when no such branch, commit or PR exists; None when gh could not read it."""
+    d = _gh_json(["api", f"repos/{repo}/compare/main...{branch}", "--jq", "{s: .status, f: [.files[].filename]}"])
+    if isinstance(d, dict) and d.get("s") in ("behind", "identical"):
+        # already in main (a check asked before its merge, read again later): the head's own commit decides
+        d = _gh_json(["api", f"repos/{repo}/compare/{branch}~1...{branch}", "--jq", "{s: .status, f: [.files[].filename]}"])
+        if d == MISSING:
+            d = None  # the head exists (the first compare read it): its parent unread is a failed read, not a typo
+    if d in (None, MISSING) and "/" in branch:
+        # a merged train branch is deleted and the compare 404s (content review of #662, 2026-11-25): its PR decides
+        prs = _gh_json(["pr", "list", "-R", repo, "--head", branch, "--state", "all", "--json", "number"])
+        if isinstance(prs, list) and prs:
+            got = [is_release_pr(repo, str(p.get("number"))) for p in prs]
+            return True if True in got else (None if None in got else False)
+        # read, nothing found, after a 404: no such head; a failed list (or a failed compare) stays unread
+        return _missing_or_unread(repo) if d == MISSING and isinstance(prs, list) else None
+    if d == MISSING:
+        return _missing_or_unread(repo)
+    if not isinstance(d, dict):
+        return None
+    return RELEASE_FILE in (d.get("f") or [])
 
 
 def os_check_not_needed(text: str, extra=()) -> str:
-    """The refusal text when `text` asks an OS hand check of a single PR in a repo whose merge takes the CI as OS proof.
-    Measured 2026-11-06 on the macOS instance: three per-PR Windows checks went out for core PRs that a merge train
-    covers by its CI; the operator's rule (one check per OS at the train head, nothing twice) lived in prose only."""
+    """The refusal text when `text` asks an OS hand check, in a repo whose merge takes the CI as OS proof, of a head
+    that does not carry the release commit.
+    Measured 2026-11-06 on the macOS instance: three per-PR Windows checks went out for core PRs a merge train covers
+    by its CI. Measured 2026-11-24: the exemption "a train head may be asked" let FOUR hand checks through for ONE
+    release (train heads f547c3e, 72c6663, 60ea9e9, then the release head) - every late member or fix makes a new
+    train head; 28 Windows check requests for trains or releases since 2026-11-06 for about four releases. The
+    operator's rules (2026-11-04: a merge counts the green Windows CI job; the hand check is for the tag/pin;
+    2026-11-06: once per OS, nothing twice) name the RELEASE as the unit - one hand check per OS, at the head that
+    carries the release commit; that check is the pin review too."""
     repos = ci_proof_repos()
     asked = check_sentences(text) + list(extra)
     if not repos or not asked or not asked_os(asked):
         return ""
-    single = [f"{repo}#{n}" for repo, n in asked_prs(asked, pr_repo_default())
-              if repo.lower() in repos and not is_train(repo, n)]
-    if not single:
+    default = pr_repo_default()
+    heads = [(f"{repo}#{n}", is_release_pr(repo, n)) for repo, n in asked_prs(asked, default) if repo.lower() in repos]
+    if default and default.lower() in repos and not heads:
+        # no PR named: the head is a branch or a commit, read from the whole text (the branch often stands only in a
+        # step line, the commit in the title)
+        refs = list(dict.fromkeys(BRANCH_REF.findall(text) + HEAD_SHA.findall("\n".join([text, *extra]))))
+        heads += [(f"{default} {b}", is_release_branch(default, b)) for b in refs]
+    # a release head named next to others clears only itself and the PRs the text names as its members; any other
+    # head is judged (Windows review of #662, 2026-12-02: "#664 and #725" let the single PR #725 through)
+    if any(rel is True for _, rel in heads):
+        members = {m for clause in re.findall(r"\bmembers?\b[^.\n)]*", "\n".join(asked), re.I)
+                   for m in re.findall(r"#(\d+)", clause)}
+        heads = [(h, rel) for h, rel in heads if rel is not True and h.rsplit("#", 1)[-1] not in members]
+    not_release = [h for h, rel in heads if rel is False]
+    unread = [h for h, rel in heads if rel is None]
+    missing = [h for h, rel in heads if rel == MISSING]
+    if not not_release and not unread and not missing:
         return ""
-    return ("an OS hand check is asked for single PR(s) " + ", ".join(single) + " - in this repo a green CI job is the OS "
-            "proof for a merge, and a hand check happens at most once per OS at a merge train's head (build the train, ask "
-            "for its PR), or say why this single PR needs a hand check: --hand-check-ok <reason>. A content review: "
-            "leave the OS out of the sentence that asks (\"Content review of #N: Fit, Design, Cost, Gaps\").")
+    found = []
+    if not_release:
+        found.append(", ".join(not_release) + f" carries no release commit ({RELEASE_FILE} unchanged)")
+    if missing:
+        # content review of #662 (2026-11-28): gh answered and found nothing - posting again cannot change that
+        found.append("no such head " + ", ".join(missing) + " (gh read the repo and found no such branch, commit or "
+                     "PR) - check the name")
+    if unread:
+        # content review of #662: an unreadable lookup was refused as "no head carries the release commit" - unmeasured
+        found.append("could not read " + ", ".join(unread) + " (the gh lookup failed, so whether it carries the release "
+                     "commit is not measured; post again once gh reads it)")
+    return ("an OS hand check is asked: " + "; ".join(found) + ". In this repo a merge rides the green OS jobs of the "
+            "CI; the hand check comes once per OS per release, at the head that carries the release commit, and counts as the pin review too. Ask "
+            "there, or say why this head needs a hand check now: --hand-check-ok <reason>. A content review: leave the "
+            "OS out of the sentence that asks (\"Content review of #N: Fit, Design, Cost, Gaps\").")
 
 
 def os_check_not_ready(text: str) -> str:
@@ -364,6 +467,14 @@ def main() -> int:
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
+    # One-line fields land in the LOG heading and in frontmatter: a line break inside one splits both. A break
+    # at the ends (a pasted Windows line, a here-string) is dropped; one inside is refused (Windows review of #694,
+    # 2026-11-26: a trailing CR went out raw and the lint read the value cut at it).
+    for name in ("title", "one_machine", "one_machine_evidence", "ci_not_green_ok", "hand_check_ok"):
+        v = getattr(a, name).strip("\r\n")
+        if re.search(r"[\x00-\x08\x0a-\x1f\x7f]", v):
+            return refuse(f"--{name.replace('_', '-')} holds a line break or control character - it is one line")
+        setattr(a, name, v)
 
     me = [t for t in os.environ.get("SHARED_MEMORY_SELF", "").replace(",", " ").split() if t]
     if not me:
@@ -469,7 +580,13 @@ def main() -> int:
                 if one:
                     return refuse(f"left out down to one machine ({one}), and this asks for a Windows check - a "
                                   "check only that machine can do: --one-machine <reason>")
-    stem = f"{a.kind}-{slug(a.title)}-{a.date}"
+    # The reason speaks about its own target (one reader with the lint's check 9b; the address as written, after
+    # any --except narrowing, is what the lint reads in `audience:`).
+    if a.kind == "request" and a.one_machine and a.date >= _parties.ONE_MACHINE_TARGET_SINCE:
+        hollow = _parties.one_machine_target_finding(a.one_machine, ", ".join(to), parties)
+        if hollow:
+            return refuse(f"{hollow[0]}: {hollow[1]}")
+    stem =f"{a.kind}-{slug(a.title)}-{a.date}"
     path = area_dir / f"{stem}.md"
     if path.exists():
         return refuse(f"{path.relative_to(a.repo).as_posix()} exists - change the title")
@@ -486,7 +603,14 @@ def main() -> int:
         return refuse(f"the LOG line is {over} B over the entry cap of {_lint._rotate.ENTRY_CAP} B - shorten "
                       "--title (the file name follows it) or --one-machine; the substance belongs in the body")
 
-    q = '"' + a.title.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # Free text goes out as a double-quoted YAML scalar (2026-11-25: an unquoted `Alex 2026-11-25: "..."` was read back
+    # by the lint without its closing quote and failed check 9b; the lint's frontmatter reader resolves this form).
+    # Control characters are escaped too (Windows review of #694: a lone trailing CR from a pasted Windows line went
+    # out raw and the lint's splitlines() cut the value there); the lint's `unquote` resolves \n \r \t.
+    def yq(s):
+        return '"' + (s.replace("\\", "\\\\").replace('"', '\\"')
+                      .replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")) + '"'
+    q = yq(a.title)
     # The writer's system and core version, written by the producer at write time (operator order
     # 2026-10-28; first asked 2026-10-18 and built then only as a commit trailer): activity per core
     # version is read from the entries (`device-status.py entries`). Same source as that trailer.
@@ -502,12 +626,12 @@ def main() -> int:
     if dropped:
         meta.append(f"  except: {', '.join(dropped)}")
     if a.one_machine:
-        meta.append(f"  one-machine: {a.one_machine}")
-        meta.append(f"  one-machine-evidence: {a.one_machine_evidence}")
+        meta.append(f"  one-machine: {yq(a.one_machine)}")
+        meta.append(f"  one-machine-evidence: {yq(a.one_machine_evidence)}")
     if a.ci_not_green_ok:
-        meta.append(f"  ci-not-green-ok: {a.ci_not_green_ok}")
+        meta.append(f"  ci-not-green-ok: {yq(a.ci_not_green_ok)}")
     if a.hand_check_ok:
-        meta.append(f"  hand-check-ok: {a.hand_check_ok}")
+        meta.append(f"  hand-check-ok: {yq(a.hand_check_ok)}")
     text = "---\n" + f"name: {stem}\ndescription: {q}\nmetadata:\n" + "\n".join(meta) + "\n---\n\n" + body.strip() + "\n"
     log = area_dir / "LOG.md"
     old = log.read_text(encoding="utf-8")

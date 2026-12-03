@@ -44,6 +44,12 @@ PEER_MSG=$'<system-reminder id="51bdc4546a34c2b3">\nAnother Claude session sent 
             <command-message>mcp</command-message>
             <command-args></command-args>')" = true ] && ok "local command name record = not a prompt" || bad "command record read as prompt"
 [ "$(probe '<local-command-stdout>Reconnected to grandma3.</local-command-stdout>')" = true ] && ok "local-command stdout = not a prompt" || bad "local stdout read as prompt"
+# The Windows form of a `!` command: input and output are two user records (Windows review 2026-11-26, 15 of 15 pairs).
+# The output record is machine text and opens no turn; the input record is the operator's and does.
+[ "$(probe $'<bash-stdout>OK   ledger reconcile after the pin move\nDONE</bash-stdout><bash-stderr></bash-stderr>')" = true ] && ok "a record of only bang output = not a prompt" || bad "bang output record read as prompt"
+[ "$(probe '<bash-stderr>warn: then retry</bash-stderr>')" = true ] && ok "a record of only bang stderr = not a prompt" || bad "bang stderr record read as prompt"
+[ "$(probe '<bash-input>git push</bash-input>')" = false ] && ok "a record of the typed bang command stays a prompt" || bad "bang input record read as notification"
+[ "$(probe '<bash-stdout>x</bash-stdout> and then push it')" = false ] && ok "bang output + words typed after it = operator" || bad "words after a bang output ignored"
 [ "$(probe '<command-name>/mcp</command-name> and please also check the PR')" = false ] && ok "command frames + operator words = operator" || bad "operator words after a command ignored"
 [ "$(probe 'Base directory for this skill: x. Do the review.')" = false ] && ok "a skill text record stays a prompt" || bad "skill text read as notification"
 
@@ -59,6 +65,12 @@ P1=$'<pasted_content id="81eb">\nInvestors first react too slowly, then like a h
 case "$(raw "do it once${P1}now")" in *'once\nnow'*) ok "a removed block leaves a line break, the words around it do not fuse";; *) bad "fused: $(raw "do it once${P1}now")";; esac
 TWO=$'<pasted_content id="a1f0">\nplan one, then sell\n</pasted_content id="a1f0">\nafter the mac answers, push it\n<pasted_content id="b2e1">\nplan two, then buy\n</pasted_content id="b2e1">'
 [ "$(words "$TWO")" = "after the mac answers, push it" ] && ok "two pasted blocks: the text between them stays, both blocks go" || bad "two blocks: '$(words "$TWO")'"
+# The output of an operator's `!` command is the machine's text, not the operator's words (measured 2026-11-25 on the
+# macOS instance: the prompt was only `<bash-input>bash core/scripts/brain-update.sh</bash-input>` plus its stdout, and
+# the condition gate read the script line "OK ledger reconcile after the pin move" as the operator's condition).
+BANG=$'<bash-input>bash core/scripts/brain-update.sh</bash-input><bash-stdout>OK   ledger reconcile after the pin move: 0 open entries\nDONE</bash-stdout><bash-stderr>warn: then retry</bash-stderr>'
+[ "$(words "$BANG")" = "bash core/scripts/brain-update.sh" ] && ok "a bang command's stdout and stderr are no operator words, the typed command stays" || bad "bang: '$(words "$BANG")'"
+[ "$(words "$BANG"$'\nafter that, push')" = "bash core/scripts/brain-update.sh after that, push" ] && ok "words typed after a bang output stay (control)" || bad "bang after: '$(words "$BANG"$'\nafter that, push')'"
 [ "$(words $'<pasted_content source="clipboard" id="a1f0" lines="2">\nthen\n</pasted_content id="a1f0">tail')" = "tail" ] && ok "other tag attributes are tolerated" || bad "attributes not tolerated"
 [ "$(words $'<pasted_content id="a1f0">\nx </pasted_content id="ffff"> then y\n</pasted_content id="a1f0">z')" = "z" ] && ok "a closing tag with another id inside the block does not end it" || bad "inner foreign closer ended the block"
 [ "$(words $'<pasted_content id="a1f0">\nwait for the CI\n</pasted_content id="ffff">')" = '<pasted_content id="a1f0"> wait for the CI </pasted_content id="ffff">' ] && ok "a closer with another id closes nothing (text kept)" || bad "mismatched ids stripped"
@@ -125,5 +137,12 @@ ME='{"type":"user","isMeta":true,"message":{"role":"user","content":"meta"}}'
 BL='{"type":"api-request-blob","message":{"role":"user","content":"blob"}}'
 [ "$(op "[$QH,$UR,$UB]")" = "typed|said|block" ] && ok "typed, said and text-block prompts are the operator's" || bad "operatorPrompt missed a form: $(op "[$QH,$UR,$UB]")"
 [ "$(op "[$QP,$TR,$ME,$BL]")" = "-|-|-|-" ] && ok "peer queue, tool result, meta and blob are no prompt" || bad "operatorPrompt took a non-prompt: $(op "[$QP,$TR,$ME,$BL]")"
+
+# --- turnWindows(): claims and work from the start of the turn, the newest operator word only as fallback (2026-11-25/28)
+tw() { node -e 'const { turnWindows } = require(process.argv[1]); const w = turnWindows(JSON.parse(process.argv[2])); console.log(w.words + "," + w.start);' "$D/turn-kind.cjs" "$1"; }
+[ "$(tw '[{"boundary":true},{"w":1},{"boundary":true,"byAnswer":true},{"t":1}]')" = "2,0" ] && ok "turnWindows: an answer is no turn start (words = the answer, start = the prompt)" || bad "turnWindows answer: $(tw '[{"boundary":true},{"w":1},{"boundary":true,"byAnswer":true},{"t":1}]')"
+[ "$(tw '[{"boundary":true},{"w":1},{"turnEnd":true},{"t":1}]')" = "2,2" ] && ok "turnWindows: a turn end starts a new turn for both" || bad "turnWindows turn end: $(tw '[{"boundary":true},{"w":1},{"turnEnd":true},{"t":1}]')"
+[ "$(tw '[{"w":1},{"boundary":true,"byAnswer":true}]')" = "1,-1" ] && ok "turnWindows: only an answer in sight - no turn start (the gate keeps its default)" || bad "turnWindows only answer: $(tw '[{"w":1},{"boundary":true,"byAnswer":true}]')"
+[ "$(tw '[{"w":1}]')" = "-1,-1" ] && ok "turnWindows: no boundary at all" || bad "turnWindows none: $(tw '[{"w":1}]')"
 
 [ "$fail" = 0 ] && echo "turn-kind: all cases pass" || { echo "turn-kind: FAILURES"; exit 1; }

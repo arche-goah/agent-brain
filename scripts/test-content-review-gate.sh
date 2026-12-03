@@ -21,10 +21,10 @@ printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.js
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
 transcript() { printf '{"type":"assistant","message":{"model":"%s"}}\n' "$1" > "$T/t.jsonl"; }
-pr() { node -e 'const fs=require("fs"); const rd=(l)=>(l||"").split(",").filter(Boolean).map((e)=>{ const [f, d] = e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }); process.stdout.write(JSON.stringify({body: process.argv[1], files: process.argv[2].split(",").filter(Boolean).map((p) => ({path: p})), comments: rd(process.argv[3]), reviews: rd(process.argv[4]), ...(process.argv[5] ? {changedFiles: Number(process.argv[5])} : {})}))' "$@" > "$T/pr.json"; }
+pr() { node -e 'const fs=require("fs"); const rd=(l)=>(l||"").split(",").filter(Boolean).map((e)=>{ const [f, d] = e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }); process.stdout.write(JSON.stringify({body: process.argv[1], files: process.argv[2].split(",").filter(Boolean).map((p) => ({path: p})), comments: rd(process.argv[3]), reviews: rd(process.argv[4]), ...(process.argv[5] ? {changedFiles: Number(process.argv[5])} : {}), ...(process.argv[6] ? {headRefOid: process.argv[6]} : {})}))' "$@" > "$T/pr.json" || bad "fixture input: the PR JSON was not written (an unreadable review file) - the next probe reads an empty PR"; }
 probe() { # $1 label, $2 command, $3 block|allow, [$4 staged/branch files, newline list]
   local out rc
-  out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "${PCWD:-$T/core}")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="${4-}" \
           node "$(native "$GATE")" 2>&1); rc=$?
   if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}"
@@ -231,6 +231,102 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# VERDICT (2026-11-27, macOS instance): #654 "Verdict: not OK as is" and #662 "Verdict: changes needed (small)" at their
+# heads would have passed - the verdict was never read. The latest content review per key decides.
+vrev() { printf '%s\nVerdict: %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$1" "$B" > "$T/$2"; }
+vrev "not OK as is - the reader keeps a second copy" v-notok.md
+vrev "changes needed (small) - one fixture missing" v-changes.md
+vrev "OK at ce21a59." v-ok.md
+vrev "OK with findings - one non-blocking note" v-okfind.md
+printf '%s\n**Verdict:** **Not OK** - blocked on the reader\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/v-bold.md"
+d1=2026-11-20T10:00:00Z; d2=2026-11-21T10:00:00Z
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/v-notok.md")@$d1"
+probe "merge on a review whose verdict is not OK" "$M" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$M\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"o/r#5"*"$B"*"Verdict: not OK as is"*"CONTENT-REVIEW-OK"*) ok "  ... the deny names PR, key, verdict line and what lifts it";; *) bad "  ... deny text: ${out:0:300}";; esac
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "" "$(native "$T/v-changes.md")@$d1"
+probe "merge on a review whose verdict is changes needed (as a review)" "$M" block
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/v-bold.md")@$d1"
+probe "merge on a bold **Verdict:** **Not OK**" "$M" block
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/v-notok.md")@$d1" "$(native "$T/v-ok.md")@$d2"
+probe "a later OK by the same key supersedes its not OK" "$M" allow
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/v-notok.md")@$d2" "$(native "$T/v-ok.md")@$d1"
+probe "a later not OK by the same key supersedes its OK (the other direction)" "$M" block
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/v-okfind.md")@$d1"
+probe "merge on OK with findings" "$M" allow
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-other.md")@$d1"
+probe "merge on a review with no Verdict line (counts as before)" "$M" allow
+pr "## Merge train tv
+- #7 fix/a abc1234
+- #8 fix/b def5678" "" ""
+# the member's head is the sha its OK review names (reviewed at its own head; the train-head rule is its own section)
+printf '{"body":"Risk: high - gate","headRefOid":"ce21a59000000000000000000000000000000000","files":[{"path":"helpers/x-gate.cjs"}],"comments":[{"body":%s}],"reviews":[]}' \
+  "$(node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1],"utf8")))' "$T/v-ok.md")" > "$T/pr-7.json"
+printf '{"body":"Risk: high - gate","files":[{"path":"helpers/x-gate.cjs"}],"comments":[{"body":%s}],"reviews":[]}' \
+  "$(node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1],"utf8")))' "$T/v-notok.md")" > "$T/pr-8.json"
+probe "a train member whose review says not OK holds the train" "$M" block
+cp "$T/pr-7.json" "$T/pr-8.json"
+probe "control: the same train with both members OK" "$M" allow
+rm -f "$T/pr-7.json" "$T/pr-8.json"
+# Round three (2026-11-28, Windows instance): (a) the FIRST verdict-looking line won, quotes and fences included;
+# (b) `changes requested` / `not okay` / `not-OK` passed; (c) a newer not OK under one key was overridden by an older
+# OK under another. $1 = text before the final verdict, $2 = final verdict, $3 = file, $4 = key (default B).
+vtail() { printf '%s\n%s\nVerdict: %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$1" "$2" "${4:-$B}" > "$T/$3"; }
+H='Risk: high - gate <!-- instance-key: '"$A"' -->'
+vtail "> Verdict: changes needed (small) - quoted from round two" "OK at 093711e." v-quote.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-quote.md")@$d1"
+probe "a quoted earlier verdict above a final OK does not hold (a)" "$M" allow
+vtail "- Verdict: not OK as is -> held (a probe input)" "OK - all probes behave" v-bullet.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-bullet.md")@$d1"
+probe "a probe bullet above a final OK does not hold (a)" "$M" allow
+vtail '```
+Verdict: OK | OK with findings | not OK as is
+```' "not OK as is - the reader keeps a second copy" v-fence.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-fence.md")@$d1"
+probe "a fenced form template above a final not OK holds (a)" "$M" block
+vtail "" "changes needed - one fixture missing" v-cr0.md
+printf '%s\nVerdict: OK at 093711e.\n' "$(cat "$T/v-cr0.md")" > "$T/v-last-ok.md"
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-last-ok.md")@$d1"
+probe "control: an unquoted not OK then a final OK in one review passes (last line decides)" "$M" allow
+for v in "changes requested - two findings" "changes required - one fixture" "not okay - reader is wrong" \
+  "not-OK - reader is wrong" "$(printf '\360\237\232\253') not OK as is" "Changes Requested"; do
+  vtail "" "$v" v-neg.md
+  pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-neg.md")@$d1"
+  probe "verdict '$v' holds (b)" "$M" block
+done
+printf '%s\nVerdict - not OK as is\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/v-dash.md"
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-dash.md")@$d1"
+probe "verdict with a dash for the colon holds (b)" "$M" block
+C="cccccccccc"
+vtail "" "OK at 093711e." v-ok-b.md "$B"
+vtail "" "not OK as is - newer finding" v-no-c.md "$C"
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-ok-b.md")@$d1,$(native "$T/v-no-c.md")@$d2"
+probe "a newer not OK under key C is not undercut by an older OK under key B (c)" "$M" block
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-no-c.md")@$d1,$(native "$T/v-ok-b.md")@$d2"
+probe "control: an OK under key B after C's not OK lifts it (c)" "$M" allow
+# Round four (2026-11-28, Windows instance): a line starting with an inline ```...``` span opened a fence that never
+# closed, an unclosed fence or a `~~~` closed by ``` hid the final not OK, and `1. Verdict:` was not read.
+vtail '```git status``` was clean' "not OK as is - x" v-inline.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-inline.md")@$d1"
+probe "a line starting with an inline triple-backtick span does not hide a final not OK (d)" "$M" block
+vtail '```
+git status' "not OK as is - the fence was never closed" v-open.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-open.md")@$d1"
+probe "an unclosed fence does not hide a final not OK (d)" "$M" block
+vtail '~~~
+x
+```' "not OK as is - tilde fence closed by backticks" v-mix.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-mix.md")@$d1"
+probe "a tilde fence closed by backticks stays open and does not hide a final not OK (d)" "$M" block
+vtail '~~~
+Verdict: not OK as is
+~~~' "OK - template above" v-tilde-ok.md
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-tilde-ok.md")@$d1"
+probe "control: a closed tilde fence with a not OK template above a final OK passes (d)" "$M" allow
+printf '%s\n1. Verdict: not OK as is - x\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/v-num.md"
+pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-num.md")@$d1"
+probe "a numbered list item '1. Verdict: not OK' holds (d)" "$M" block
 # Gaps (2026-11-15): a review without it counts only when it was posted before GAPS_FROM
 printf '%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-nogaps.md"
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-nogaps.md")@2026-11-15T10:00:00Z"
@@ -250,7 +346,9 @@ pr "## Merge train t1
 - #8 fix/b def5678" "" ""
 probe "train PR whose members lack a content review" "$M" block
 # merge train 2.1.6: a note line "- #N: …" or a left-out line is no member; only #7, which has its review, is one
-printf '%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/c-7.md"
+# the member review names its head (MH): reviewed at its own head, no train-head review needed (TRAIN HEAD below)
+MH=abc1234000000000000000000000000000000000
+printf 'Content review at abc1234.\n%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$B" > "$T/c-7.md"
 pr "## Merge train t2
 - #7 fix/a abc1234
 
@@ -259,7 +357,7 @@ Left out:
 
 Train-level fixes:
 - #8: a note about #8, which is no member
-- #8 fix/b def5678 was merged by hand later (prose after the sha: no member line)" "" "$T/c-7.md"
+- #8 fix/b def5678 was merged by hand later (prose after the sha: no member line)" "" "$T/c-7.md" "" "" "$MH"
 printf '{"body":"Risk: high - gate","files":[{"path":"helpers/x-gate.cjs"}],"comments":[],"reviews":[]}' > "$T/pr-8.json"
 cp "$T/pr-8.json" "$T/pr-9.json"
 probe "note and left-out lines of a train are no members" "$M" allow
@@ -270,6 +368,113 @@ pr "## Merge train t3
 probe "a train whose body names no member in the writer's form is held" "$M" block
 pr "## Merge train t4" "" ""
 probe "an empty train body is held" "$M" block
+
+# TRAIN HEAD (2026-11-29; design agreed with the Windows instance, shared memory
+# core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29): a member that moved after its own review
+# counts when ONE content review on the train PR names the current train head sha. A real git train: #7 reviewed at a1,
+# fixed to a2; #8 reviewed at its head b1; train = main + a2 + b1 (H1); a late fix a3 on #7 rebuilds it (H2).
+G="$T/tr"; git init -q "$G"
+gc() { git -C "$G" -c user.name=t -c user.email=t@t "$@"; }
+gc commit -q --allow-empty -m base; base=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b m7; gc commit -q --allow-empty -m a1; a1=$(git -C "$G" rev-parse HEAD)
+gc commit -q --allow-empty -m a2; a2=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b m8 "$base"; gc commit -q --allow-empty -m b1; b1=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b train "$base"; gc merge -q --no-ff -m "train: #7" "$a2"; gc merge -q --no-ff -m "train: #8" "$b1"
+H1=$(git -C "$G" rev-parse HEAD)
+gc checkout -q m7; gc commit -q --allow-empty -m a3; a3=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train; gc merge -q --no-ff -m "train: #7 late fix" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
+# a member PR: $1 nr, $2 head, $3 comma list of review files (key B unless the file says otherwise)
+mpr() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: "Risk: high - gate <!-- instance-key: '"$A"' -->", headRefOid: process.argv[1], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[2]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$2" "${3-}" > "$T/pr-$1.json"; }
+# a review: $1 file, $2 the sha text, $3 verdict, [$4 key, default B], [$5 model, default opus]
+rv() { printf 'Content review at %s.\n%s\nVerdict: %s\nModel: %s <!-- instance-key: %s -->\n' "$2" "$GOOD" "$3" "${5:-claude-opus-5-5}" "${4:-$B}" > "$T/$1"; }
+rv th-m7-a1.md "${a1:0:7}" "OK"
+rv th-m8-b1.md "${b1:0:7}" "OK"
+rv th-h1.md "the train head $H1" "OK at the train head"
+rv th-h1-short.md "the train head ${H1:0:7}" "OK"
+rv th-h1-six.md "the train head ${H1:0:6}" "OK"
+rv th-h1-notok.md "the train head ${H1:0:7}" "changes requested - the late fix drops a case"
+rv th-h1-self.md "the train head ${H1:0:7}" "OK" "$A"
+rv th-h1-small.md "the train head ${H1:0:7}" "OK" "$B" claude-sonnet-5-5
+rv th-h2.md "the train head ${H2:0:7}" "OK"
+rv th-m7-a2.md "${a2:0:7}" "OK"
+train_pr() { # $1 train head, $2 member line sha for #7, $3 comma list of train-PR review files
+  pr "## Merge train train/th
+- #7 m7 $2
+- #8 m8 $b1" "" "$3" "" "" "$1"; }
+TH="gh pr merge 5 -R o/r --merge"
+mpr 7 "$a2" "$T/th-m7-a1.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
+train_pr "$H1" "$a2" ""
+PCWD="$G" probe "train head: #7 moved after its review, no review at the train head" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"#7: head ${a2:0:7} moved"*) case "$out" in *"#8:"*) bad "  ... names #8, which was reviewed at its head: ${out:0:300}";; *) ok "  ... the deny names the moved member #7 only";; esac;; *) bad "  ... deny text: ${out:0:300}";; esac
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "train head: one review naming the full train head sha covers the moved member" "$TH" allow
+train_pr "$H1" "$a2" "$T/th-h1-short.md"
+PCWD="$G" probe "train head: a 7-hex train head sha counts" "$TH" allow
+train_pr "$H1" "$a2" "$T/th-h1-six.md"
+PCWD="$G" probe "train head (gap: short sha): a 6-hex prefix is not read" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-notok.md"
+PCWD="$G" probe "train head (gap: verdict): a review at the train head that says changes requested" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-self.md"
+PCWD="$G" probe "train head: a review by the member's own author does not cover it" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-small.md"
+PCWD="$G" probe "train head: a review below the member's model minimum does not cover it" "$TH" block
+# Windows train review at d06e26e (B3): across keys the newer side wins, as for a single PR - a positive review at the
+# head by B, then "changes requested" at the same head by C, held; the reverse order lifts it
+C="cccccccccc"
+rv th-h1-notok-c.md "the train head ${H1:0:7}" "changes requested - a case is missing" "$C"
+# native paths: Git Bash converts a lone /tmp path argument for node, not one joined with `@<date>,` (train CI c4e2e53:
+# node read D:\tmp\..., the PR JSON stayed empty and both cases passed or failed on nothing)
+train_pr "$H1" "$a2" "$N/th-h1-short.md@2026-11-29T10:00:00Z,$N/th-h1-notok-c.md@2026-11-29T11:00:00Z"
+PCWD="$G" probe "train head (B3): positive by B at 10:00, then changes requested by C at 11:00, both at the head" "$TH" block
+train_pr "$H1" "$a2" "$N/th-h1-notok-c.md@2026-11-29T10:00:00Z,$N/th-h1-short.md@2026-11-29T11:00:00Z"
+PCWD="$G" probe "control (B3): changes requested by C at 10:00, then positive by B at 11:00, lifts it" "$TH" allow
+# which sha a review signs: the Verdict line's first, else the head line's first, else the prose outside fences and
+# outside lines that say "not read" (Windows train review at d06e26e: a sha anywhere counted as reviewed at)
+printf 'Reviewed at %s; the train moved to %s since, which I have not read.\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "${H1:0:7}" "$GOOD" "${a1:0:7}" "$B" > "$T/th-moved.md"
+train_pr "$H1" "$a2" "$T/th-moved.md"
+PCWD="$G" probe "train head (sha read): 'reviewed at a1, moved to <head>, not read', Verdict OK at a1" "$TH" block
+printf 'Content review.\nThe train moved since; I have not read %s.\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$B" > "$T/th-unread.md"
+train_pr "$H1" "$a2" "$T/th-unread.md"
+PCWD="$G" probe "train head (sha read): the head sha only in a 'not read' sentence" "$TH" block
+printf 'Content review.\n```\ngit log --oneline %s\n```\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$B" > "$T/th-fence.md"
+train_pr "$H1" "$a2" "$T/th-fence.md"
+PCWD="$G" probe "train head (sha read): the head sha only inside a code fence" "$TH" block
+printf 'Train head reviewed: %s (branch train/th). It follows %s, reviewed earlier.\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$H1" "${a1:0:7}" "$GOOD" "$B" > "$T/th-headline.md"
+train_pr "$H1" "$a2" "$T/th-headline.md"
+PCWD="$G" probe "control (sha read): the head line names the train head first, an older sha after it" "$TH" allow
+printf 'Content review.\n```\ngit log --oneline %s\n```\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "$GOOD" "${H1:0:7}" "$B" > "$T/th-verdict.md"
+train_pr "$H1" "$a2" "$T/th-verdict.md"
+PCWD="$G" probe "control (sha read): the Verdict line names the train head, an older sha in a fence" "$TH" allow
+# the keyless-member limit (named in docs/content-review.md): a member body without an instance key has no known
+# author, so a train-head review by its real author counts - the same limit reviewed() has for a single PR
+mpr 7 "$a2" "$T/th-m7-a1.md"
+sed -i.bak 's/ <!-- instance-key: [0-9a-f]* -->//' "$T/pr-7.json"
+train_pr "$H1" "$a2" "$T/th-h1-self.md"
+PCWD="$G" probe "limit (named): a keyless member is covered by a train-head review of its unknown author" "$TH" allow
+mpr 7 "$a2" ""
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "train head (gap: never reviewed): a member with an empty thread is held despite the train-head review" "$TH" block
+mpr 7 "$a3" "$T/th-m7-a1.md"
+train_pr "$H2" "$a3" "$T/th-h1.md"
+PCWD="$G" probe "train head (gap: rebuilt): the train moved to H2 after the review named H1" "$TH" block
+train_pr "$H2" "$a3" "$T/th-h2.md"
+PCWD="$G" probe "control: a new review at the rebuilt head H2 covers it" "$TH" allow
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "train head: a member head (a3) that is not in the train head H1 is held" "$TH" block
+mpr 7 "$a2" "$T/th-m7-a1.md"
+PCWD="$T/core" probe "train head: a clone that cannot read the train head holds the moved member" "$TH" block
+mpr 7 "$a2" "$T/th-m7-a2.md"
+train_pr "$H1" "$a2" ""
+PCWD="$G" probe "control: a member whose review names its own head needs no train-head review" "$TH" allow
+mpr 7 "$a2" "$T/th-m7-a1.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/th-m7-a1.md" "" "" "$a2"
+PCWD="$G" probe "control: a single PR outside a train whose review names an older sha merges as before" "$TH" allow
+rm -f "$T/pr-7.json" "$T/pr-8.json"
+# gap: ambiguous prefix - two train commits share the token; read in the resolver (a real 7-hex collision needs ~16k commits)
+amb=$(node -e 'const g=require(process.argv[1]); const c=["abc1234aaaa","abc1234bbbb","fff0000"]; process.stdout.write([JSON.stringify(g.resolveSha("abc1234",c)), g.resolveSha("abc1234a",c).sha, JSON.stringify(g.resolveSha("1234567",c))].join(" "))' "$(native "$GATE")")
+[ "$amb" = '{"ambiguous":2} abc1234aaaa {}' ] && ok "train head (gap: ambiguous prefix): refused, a longer prefix resolves, no match is none" || bad "resolver: $amb"
 
 # 2026-11-23, macOS instance (Node 25.9): after reading a large transcript, `process.exit()` hung in Node's platform
 # shutdown (DisposePlatform -> uv_thread_join) - 21 of 40 runs on a real 7 MB transcript, 2 of 20 on a synthetic one -
@@ -283,7 +488,7 @@ case "$main" in *"process.exitCode"*) ok "the gate's exit code is still set";; *
 # answer takes 1 s each: read in parallel, the merge is judged within the budget (sequential would need 40 s).
 body="## Merge train big"; for n in $(seq 100 139); do body="$body
 - #$n fix/m$n abc1234"; done
-pr "$body" "" "$T/c-7.md"
+pr "$body" "" "$T/c-7.md" "" "" "$MH"
 for n in $(seq 100 139); do cp "$T/pr.json" "$T/pr-$n.json"; done
 pr "$body" "" ""
 t0=$(date +%s)
@@ -294,7 +499,7 @@ for n in $(seq 100 139); do rm -f "$T/pr-$n.json"; done
 # Windows review of #590 (2026-11-18): over the budget only the slow member is unread, the answered ones count
 body="## Merge train slow"; for n in $(seq 200 209); do body="$body
 - #$n fix/s$n abc1234"; done
-pr "$body" "" "$T/c-7.md"
+pr "$body" "" "$T/c-7.md" "" "" "$MH"
 for n in $(seq 200 209); do cp "$T/pr.json" "$T/pr-$n.json"; done
 pr "$body" "" ""
 out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$M")}}" \

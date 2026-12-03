@@ -19,7 +19,8 @@ of it** (operator order 2026-10-12); the paragraphs below define each slot:
    line with the next concrete step.
 4. **Open points for this instance** — "n I can handle — shall I?" (ONE question, only here — the one
    closing question `stoppen-gate.cjs` lets stand) and "m need you"; details below.
-5. **Due decisions** — a due brain-scan or deep check, a deferred point said once, a pending update:
+5. **Due decisions** — a due brain-scan or deep check, a deferred point said once, a core update the
+   start HELD (it runs by itself otherwise — operator decision 2026-11-25, `CONVENTIONS.md` sync beat):
    each a direct question with its price, through the question tool ("Presenting to the Operator").
 
 Whatever came back clean stays silent; empty slots are left out. A later reply repeats none of slots
@@ -153,7 +154,12 @@ History: core/docs/rule-history.md, "Knowledge Carriers (lesson → invariant �
 
 Nothing here is built on one's own authority (`working-rules.md` Order Fidelity #5). **EXCEPTION
 tool-first:** in the tool suites, building execution tools for tasks the agent would execute itself is
-ORDERED; content, structures, UI artifacts and features stay propose-not-build.
+ORDERED; content, structures, UI artifacts and features stay propose-not-build. **In the core, the
+open PR IS the proposal** (operator corrections 2026-11-24/25, `working-rules.md` #11): a new core
+skill, gate, script or rule is built on a branch and opened as a normal PR, and the content review
+decides; "propose" above and in Knowledge Carriers #3 and the skill-first step 3 means that PR for
+the core, never a question before it, and the OK a derived item needs (Order Fidelity #2) is that
+review. Order Fidelity #5 guards operating surfaces, not a PR branch.
 
 ## Presenting to the Operator
 
@@ -204,7 +210,9 @@ History: core/docs/rule-history.md, "Presenting to the Operator".
 
 **Before EVERY agent spawn (Agent tool or workflow stage), evaluate the model class: does THIS task
 need the session model, or is the small one enough?** (operator decision 2026-08-13 — inheriting
-counts as a choice.) Read/search/collect/copy → small model; judge/verify/synthesize/write → session
+counts as a choice.) The choice is written into the spawn (2026-11-23): one prompt line
+`Model: <class|inherit> — <why this class for this task>`, the same class the call sets; carrier
+`core/helpers/agent-model-gate.cjs`, record `.claude-state/agent-spawns.jsonl`. Read/search/collect/copy → small model; judge/verify/synthesize/write → session
 model, hard verify stages → higher effort; audit workflows per stage via `args.models`. No model
 version names in docs. Multi-agent costs ~15x chat tokens — only for broad independent work, as
 separate phase workflows; resumable scripts and salvage after a limit-kill: `core/docs/multi-agent-relay.md`.
