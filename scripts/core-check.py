@@ -226,9 +226,14 @@ def pr_row(pr, run, retries, sleep, problems):
             "head": {"oid": commit.get("oid"), "at": commit.get("committedDate"),
                      "checks": (commit.get("statusCheckRollup") or {}).get("state")},
             "merge_state": pr.get("mergeStateStatus"),
+            # a merge train names its members as `- #N <branch> <sha>` lines; their OS checks happen at the train head
+            "train_members": sorted({int(m) for m in TRAIN_MEMBER.findall(pr.get("body") or "")}),
             "review_requests": sorted({((n or {}).get("requestedReviewer") or {}).get("login", "").lower()
                                        for n in ((pr.get("reviewRequests") or {}).get("nodes") or [])} - {""}),
             "events": sorted(events, key=lambda e: e["at"] or "")}
+
+
+TRAIN_MEMBER = re.compile(r"^- #(\d+) \S+ [0-9a-f]{7,40}\s*$", re.M)
 
 
 def collect_github(repos, run=gh_runner, page_size=25, retries=3, sleep=time.sleep, extra=None):
@@ -1101,9 +1106,17 @@ def check_c5(table, derived, world, cfg, now):
     me = world.self_party
     red, theirs, unjudged = [], [], []
     by_id = {r["id"]: r for r in derived}
-    for r in (x for x in table.get("rows") or [] if x.get("kind") == "pr" and x.get("open", True)):
+    prs = [x for x in table.get("rows") or [] if x.get("kind") == "pr" and x.get("open", True)]
+    # a member of an open merge train is checked at the train head (one hand check per OS counts for every member):
+    # its own OS conditions are the train's, never a 'missing' of the member (first real run: train members read
+    # as 'met except own step: macOS hand check')
+    in_train = {f"{t.get('repo')}#{n}": t["id"] for t in prs for n in t.get("train_members") or []}
+    for r in prs:
         d = by_id.get(r["id"]) or {}
         if d.get("state") in ("draft", "waiting-until"):
+            continue
+        if r["id"][3:] in in_train:
+            unjudged.append(f"{r['id']}: a member of {in_train[r['id'][3:]]} - judged at the train head")
             continue
         checks = (r.get("head") or {}).get("checks")
         if (checks or "").upper() in ("FAILURE", "ERROR"):

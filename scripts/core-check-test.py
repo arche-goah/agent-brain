@@ -339,6 +339,15 @@ res = run([pr(CORE, 70, os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "
 r = c5(res)["rows"]
 check(len(r) == 1 and r[0]["reason"].startswith("met except one step: macOS hand check") and r[0]["actor"] == "alpha",
       "train shape: CI green, Windows OK at head, own macOS OK at an older head: RED 'met except own step' (one row)")
+member = pr(CORE, 72, os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "macOS": {"head": [], "any": [K_AMAC]}})
+train = dict(pr(CORE, 79, os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "macOS": {"head": [], "any": [K_AMAC]}}),
+             train_members=[72])
+res = run([member, train])
+ids = [x["id"] for x in c5(res)["rows"]]
+check(f"pr:{CORE}#72" not in ids and f"pr:{CORE}#79" in ids,
+      "a merge-train member is judged at the train head, never as its own 'met except' (first real run: false rows)")
+res = run([pr(CORE, 73, os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]}, "macOS": {"head": [], "any": [K_AMAC]}}), train])
+check(f"pr:{CORE}#73" in [x["id"] for x in c5(res)["rows"]], "control: a PR the train does not name is still judged on its own")
 res = run([pr(SUITE, 71, merge_state="CLEAN", os_ok={"Windows": {"head": [K_BWIN], "any": [K_BWIN]},
                                                       "macOS": {"head": [K_AMAC], "any": [K_AMAC]}})])
 r = c5(res)["rows"]
