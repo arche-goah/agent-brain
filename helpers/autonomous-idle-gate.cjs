@@ -284,11 +284,23 @@ const HAND_STEP_LINE = /^[ \t>*_`-]*HAND STEP:\s*\S/m;
 function ownStartFindings(root) {
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return []; }
+  // A waiting finding (start-findings.py wait: on another party or a date) is not workable now and counts no more
+  // (2026-12-05, operator: "a task that cannot be done right now must not block again and again"); measured the same
+  // day, one helper session re-issued the same 10-14 BLOCKED lines at almost every turn end. Its own date ends the wait.
+  const today = new Date().toISOString().slice(0, 10);
+  const waits = (e) => e.waiting && !(e.waiting.until && e.waiting.until < today);
   return Object.values((st && st.findings) || {})
-    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at)
+    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at && !waits(e))
     .sort((a, b) => (Number(b.sessions_seen) || 0) - (Number(a.sessions_seen) || 0));
 }
-const HANDLED_CALL = /start-findings\.py\s+handled\b/;
+// The ids a turn's own commands handled or set waiting: only those leave the count (2026-12-05: one handled call
+// used to clear the whole check, whatever the number of findings still open).
+const HANDLED_IDS = /start-findings\.py\s+(?:handled|wait)\s+([0-9a-f]{8})\b/g;
+function idsHandledIn(cmds) {
+  const out = new Set();
+  for (const c of cmds) for (const m of String(c).matchAll(HANDLED_IDS)) out.add(m[1]);
+  return out;
+}
 /** Interactive mode counts own start findings only once the operator released them in this session (operator
  *  2026-11-18, question tool: "Nur autonom oder freigegeben (Recommended)"; the Windows review of this PR measured a plain
  *  answer to an info question held while one finding was open). The release is `start-findings.py release --words`,
@@ -452,8 +464,9 @@ function judge(input, now) {
   // counts only when each is handled in the turn or named in a BLOCKED line - the same test as the end lines below.
   if (HAND_STEP_LINE.test(t.text)) {
     const named = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
-    const left = own.filter((e) => !named.some((l) => l.includes(e.id)));
-    if (!left.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
+    const done = idsHandledIn(t.cmds);
+    const left = own.filter((e) => !done.has(e.id) && !named.some((l) => l.includes(e.id)));
+    if (!left.length) return null;
     return `IDLE: this turn ends on a HAND STEP while ${left.length} own start finding(s) are open - a hand step closes the `
       + `turn once the independent work is done. Work on one now - next: ${left[0].id} ${String(left[0].text || '').slice(0, 120)} `
       + '- and close it with `scripts/start-findings.py handled <id> --how "..."`, or name each in a line `BLOCKED: <id> — <why>`. '
@@ -506,8 +519,9 @@ function judge(input, now) {
         + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>`. '
         + 'Missing: continuation on released work';
     }
-    if (!own.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
-    const open = own.filter((e) => !blockedLines.some((l) => l.includes(e.id)));
+    if (!own.length) return null;
+    const done = idsHandledIn(t.cmds);
+    const open = own.filter((e) => !done.has(e.id) && !blockedLines.some((l) => l.includes(e.id)));
     if (!open.length) return null;
     return `IDLE: the end line is measured, but the session start tracks ${own.length} finding(s) for the AI that nobody `
       + `else holds. Work on one now - next: ${open[0].id} ${String(open[0].text || '').slice(0, 120)} - and close it with `
