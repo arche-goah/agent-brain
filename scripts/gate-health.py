@@ -256,8 +256,52 @@ def opt(argv, k, d):
     return argv[argv.index(k) + 1] if k in argv and argv.index(k) + 1 < len(argv) else d
 
 
+def unread_records(root, template, now=None, days=7):
+    """3. UNREAD RECORDS - a Stop check the core ships as `block` that this brain runs as `record`, with records in the
+    last `days` and no `reader:` naming who reads them. Its duty then has no carrier: it sees every case and holds
+    none (weekly core check design P1, 2026-12-03: the watch gate recorded 'no standing watch' 245 times in one day,
+    1117 times in all, while no watch ran for 5 hours; the idle gate 611 times). One line per such check."""
+    now = now or time.time()
+    if not (Path(root) / ".claude" / "rules" / "stop-checks.json").is_file():
+        return []   # no instance stop checks: the template runs as shipped, nothing switched to record
+    try:
+        tpl = json.loads(Path(template).read_text(encoding="utf-8-sig"))
+        inst = json.loads((Path(root) / ".claude" / "rules" / "stop-checks.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        return [f"gate-health: stop-checks unreadable ({e}) - unread records NOT checked"]
+    shipped = {c.get("marker"): c.get("mode", "block") for c in tpl.get("checks") or [] if isinstance(c, dict)}
+    out = []
+    for c in inst.get("checks") or []:
+        if not isinstance(c, dict) or c.get("mode") != "record" or shipped.get(c.get("marker")) != "block":
+            continue
+        if str(c.get("reader") or "").strip():
+            continue
+        log = Path(root) / ".claude-state" / f"{str(c.get('marker', '')).lower()}.jsonl"
+        n = 0
+        try:
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    try:
+                        at = json.loads(line).get("at", "")
+                    except ValueError:
+                        continue
+                    t = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if len(at) >= 19 else 0
+                    n += t and now - t <= days * 86400
+        except OSError:
+            continue   # no records yet: nothing it failed to hold
+        if n:
+            out.append(f"gate-health: {c.get('marker')} holds no turn here - the core ships it as block, this brain runs it "
+                       f"as record: {n} records in {days} days and no `reader:` - a duty with no carrier; switch it back "
+                       f"or name who reads it")
+    return out
+
+
 def main(argv):
     root = opt(argv, "--root", os.environ.get("CLAUDE_PROJECT_DIR", "."))
+    if "--dir" not in argv or "--root" in argv:
+        tpl = HERE.parent / "templates" / "rules-instance" / "stop-checks.json"
+        for line in unread_records(root, opt(argv, "--template", str(tpl))):
+            print(line)
     days = float(opt(argv, "--days", "14"))
     least = int(opt(argv, "--min-sessions", "2"))
     least_n = int(opt(argv, "--min-refusals", "20"))

@@ -172,5 +172,33 @@ with tempfile.TemporaryDirectory() as d:
         fh.write(use(9999, "cat zz") + res(9999, True, QUIET))
     ok("QUIET-GATE | 26 |" in run2("--rates", "--root", str(root)), "a grown transcript is read again, not served from the cache")
 
+# 3. unread records (core check design P1, 2026-12-03): a block-shipped check run as record, records, no reader
+import importlib.util as _u
+_s = _u.spec_from_file_location("gh", str(HERE / "gate-health.py"))
+gh = _u.module_from_spec(_s)
+_s.loader.exec_module(gh)
+with tempfile.TemporaryDirectory() as t2:
+    r2 = Path(t2)
+    (r2 / ".claude" / "rules").mkdir(parents=True)
+    (r2 / ".claude-state").mkdir()
+    tpl = r2 / "tpl.json"
+    tpl.write_text(json.dumps({"checks": [{"marker": "WATCH-GATE", "mode": "block"}, {"marker": "NOTE-GATE", "mode": "record"},
+                                         {"marker": "READ-GATE", "mode": "block"}]}), encoding="utf-8")
+    (r2 / ".claude" / "rules" / "stop-checks.json").write_text(json.dumps({"checks": [
+        {"marker": "WATCH-GATE", "mode": "record"}, {"marker": "NOTE-GATE", "mode": "record"},
+        {"marker": "READ-GATE", "mode": "record", "reader": "scripts/read-gate-report.py"}]}), encoding="utf-8")
+    now = time.time()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 3600))
+    for m in ("watch-gate", "note-gate", "read-gate"):
+        (r2 / ".claude-state" / f"{m}.jsonl").write_text(json.dumps({"at": stamp}) + "\n", encoding="utf-8")
+    lines = gh.unread_records(r2, tpl, now=now)
+    ok(any("WATCH-GATE holds no turn here" in l and "1 records" in l for l in lines),
+       "a check the core ships as block, run here as record with records and no reader, is named", "\n".join(lines))
+    ok(not any("NOTE-GATE" in l for l in lines), "control: a check the core ships as record is not named", "\n".join(lines))
+    ok(not any("READ-GATE" in l for l in lines), "control: a record check with a named reader is not named", "\n".join(lines))
+    (r2 / ".claude-state" / "watch-gate.jsonl").write_text(
+        json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 30 * 86400))}) + "\n", encoding="utf-8")
+    ok(not gh.unread_records(r2, tpl, now=now), "control: records older than the window are no finding")
+
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)
