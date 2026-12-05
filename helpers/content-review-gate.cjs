@@ -20,7 +20,9 @@
  * when a check needs it; `<synthetic>` or an unknown family = not measured.
  *
  * CHECK 1 — `gh pr create`: the body carries a `Risk:` line at or above the floor of the branch's files
- *   (`git diff --name-only origin/main...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
+ *   (`git diff --name-only origin/<base>...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
+ *   hook's cwd; <base> = the create invocation's own `--base`/`-B`, else the default branch, and the default
+ *   branch again - said on stderr - when that base gives no readable or no changed files;
  *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`), and the session's model is at
  *   least `minimum.<risk>.build`.
  * GAPS (operator order 2026-11-15, the macOS instance): a review also says what it tried in order to BREAK the
@@ -416,10 +418,20 @@ function postedText(cmd, ps, cwd) {
   return text;
 }
 
-function branchFiles(cwd) {
+function branchFiles(cwd, prBase) {
   const seam = process.env.CONTENT_REVIEW_GATE_FILES;
   if (seam !== undefined) return seam.split('\n').filter(Boolean);
   const git = (args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A stacked PR (`--base <its parent's branch>`) is scored by what IT changes against that base, not by its parent's
+  // files against main (2026-12-01: #733 on #722 got the floor of ci.yml, which only #722 changes).
+  if (prBase) {
+    // An unreadable base, or an empty diff against it (the base IS the head's own branch), falls back to the default
+    // branch - said, never a silent "no files" (review of #735).
+    let got = null;
+    try { got = git(['diff', '--name-only', `origin/${prBase}...HEAD`]).split('\n').filter(Boolean); } catch (e) { got = null; }
+    if (got && got.length) return got;
+    console.error(`content-review-gate: --base ${prBase} gives ${got ? 'no changed files' : 'no readable diff'} - scored against the default branch`);
+  }
   // the remote's default branch, not a fixed `main` (review of #478)
   let base = 'origin/main';
   try { base = git(['rev-parse', '--abbrev-ref', 'origin/HEAD']).trim() || base; } catch (e) { /* no origin/HEAD set: main */ }
@@ -431,14 +443,18 @@ function branchFiles(cwd) {
  * by a brain script and forced to "medium"): the files come from the repo's compare view of `--head` instead, and
  * without `--head` they are unreadable (not checked, said on stderr). */
 function createFiles(cmd, cwd) {
-  if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd);
+  // the --base/-B flag of the parsed `gh pr create` invocation, never a `--base` word elsewhere in the text (a title,
+  // a body, an earlier listing of PRs; review of #735)
+  let prBase = '';
+  try { prBase = ((require('./pr-repo.cjs').prCalls(cmd, cwd, false, ['create']) || [])[0] || {}).baseFlag || ''; } catch (e) { prBase = ''; }
+  if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd, prBase);
   const repo = repoArg(cmd);
-  if (!repo) return branchFiles(cwd);
+  if (!repo) return branchFiles(cwd, prBase);
   let origin = '';
   try { origin = execFileSync('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch (e) { /* no checkout here */ }
   // the normalised OWNER/REPO, not a '/'-suffix: an SSH origin (git@github.com:owner/repo) has a ':' there
-  if (remoteSlug(origin) === repo.toLowerCase()) return branchFiles(cwd);
+  if (remoteSlug(origin) === repo.toLowerCase()) return branchFiles(cwd, prBase);
   const head = (/--head[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1];
   const base = (/--base[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1] || 'main';
   if (!head) { console.error(`content-review-gate: ${repo} is not this checkout and no --head given - risk floor not checked`); return null; }
