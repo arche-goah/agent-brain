@@ -49,11 +49,16 @@ at the tag and says so.
    When a release PR (`chore: release` / a `release/*` branch) is already open, comment
    THERE instead of opening a second one. The loser of a race closes its duplicate with
    a comment naming the tag, the pin and the time — never with a force push.
-2. **Version bump, CHANGELOG header, release commit** on a branch with a PR (a protected
-   main refuses direct edits); `scripts/release-preflight.sh vX.Y.Z` green; then the tag.
-3. **Marketplace pin — part of the release, never an optional follow-up** (why:
-   Evidence, 2026-08-14): a PR in the marketplace repo that moves the plugin's `ref` to
-   the new tag, by that repo's own merge rules.
+2. **Version bump, CHANGELOG header and the beta pin in ONE release commit, as the last
+   member of the train, before its one review round** (why: Evidence, 2026-12-05): where
+   the marketplace lives in the same repo, the release commit also moves the beta channel's
+   `ref` to the new tag. The train head then carries everything that ships; its one
+   Windows + macOS review and its CI cover it; `scripts/release-preflight.sh vX.Y.Z` green
+   (check 1b: the pin names the tag); after the OK come only the merge and the tag, in one
+   step - no second PR, no second review round, no second question to the operator.
+3. **Marketplace pin in a SEPARATE repo — part of the release, never an optional
+   follow-up** (why: Evidence, 2026-08-14): only where the marketplace is another repo, a PR
+   there moves the plugin's `ref` to the new tag, by that repo's own merge rules.
 4. **Mechanical proof, not a word:** run `scripts/pin-check.sh` of the marketplace repo
    AFTER every tag; it reports per plugin whether the pin equals the newest tag. The
    release is done when the check is green for the plugin, not when the tag is pushed.
@@ -61,6 +66,14 @@ at the tag and says so.
    update) and measure its effect check green.
 
 ## Evidence
+
+- 2026-12-05: from the train head's Windows + macOS review to the merged pin took 1.9 h (2.1.4)
+  and 1.5 h (2.1.5), with the pin inside the release commit, then 3.1 h, 18.9 h and more than
+  54 h (2.1.6 to 2.1.8), with the pin and the release commit as PRs after the train, each with
+  its own CI round, its own hand checks and its own operator question. The operator, translated: "why
+  were pin and release planned as rounds of their own, with another extra review?" Step 3 had been
+  written when the marketplace was its own repo and was never folded into step 2 after the
+  marketplace moved into the core; every release repaired single holds and kept the extra rounds.
 
 - 2026-08-10: two brains saw the same merges and each opened a release PR for the same
   version (#44 vs #45 of the core's earlier history); the race guard in step 1 exists
