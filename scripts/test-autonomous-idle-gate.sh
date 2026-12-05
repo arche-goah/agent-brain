@@ -200,6 +200,16 @@ check "a HAND STEP after handling a start finding in the turn ends it" "$f" allo
 f="$T/i8j.jsonl"; { user "go ahead with the plan"; asst "BLOCKED: f1a2b3c4 — waits on the operator's router read-out
 HAND STEP: read the router log"; } > "$f"
 check "a HAND STEP with every own finding named BLOCKED ends it" "$f" allow "$R"
+# 2026-12-05: one handled call ended the whole check, whatever else was open; now only the ids it names leave
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+check "one finding handled in the turn, a second own finding open: still held (the loophole)" "$T/i8c.jsonl" block "$R"
+f="$T/i8w.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; bash_cmd 'python3 core/scripts/start-findings.py handled f1a2b3c4 --how "unwired"'; bash_cmd 'python3 core/scripts/start-findings.py wait f5a6b7c8 --on operator --why "his router read-out"'; asst "BLOCKED: pkg-a — the peer's merge"; } > "$f"
+check "each own finding handled or set waiting in the turn: ends" "$f" allow "$R"
+# 2026-12-05: a waiting finding (start-findings.py wait) is not workable now - it does not hold, its date ends the wait
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"main-session","why":"its entries","until":"2999-01-01"}}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+check "a waiting own finding does not hold (it was re-issued as BLOCKED at every turn end)" "$T/i8b.jsonl" allow "$R"
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"operator","why":"x","until":"2000-01-01"}}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+check "a wait whose date passed counts again" "$T/i8b.jsonl" block "$R"
 printf '%s\n' '{"findings":{"f9e8d7c6":{"id":"f9e8d7c6","owner":"operator","text":"settings line"}}}' > "$R/.claude-state/start-findings.json"
 check "interactive: released BLOCKED, only operator findings open" "$T/i8b.jsonl" allow "$R"
 rm -f "$R/.claude-state/start-findings.json"

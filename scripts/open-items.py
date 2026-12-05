@@ -961,7 +961,20 @@ def ledgers(root):
 PR_MENTION = re.compile(r"(?<![\w/#])(?:[\w.-]+/)?([\w.-]+)?#(\d+)\b")
 
 
-def carried_by_pr(ledger_items, pr_items):
+FULL_PR = re.compile(r"(?<![\w/.-])([\w.-]+/[\w.-]+)#(\d+)\b")
+
+
+def _pr_state(repo, n):
+    """OPEN / MERGED / CLOSED of one PR read directly, "" when it cannot be read (never counted as open).
+    OPEN_ITEMS_PR_STATE_FIXTURE (a JSON file {"owner/repo#N": "OPEN"}) answers for fixtures."""
+    fx = os.environ.get("OPEN_ITEMS_PR_STATE_FIXTURE")
+    if fx:
+        return str(load_json(fx, {}).get(f"{repo}#{n}", ""))
+    rc, out = run(["gh", "pr", "view", str(n), "-R", repo, "--json", "state", "--jq", ".state"])
+    return out.strip() if rc == 0 else ""
+
+
+def carried_by_pr(ledger_items, pr_items, pr_state=None):
     """An entry whose exit is `in-pr` waits on the open PR its exit line names. Measured
     2026-10-28 on the macOS instance: four entries whose whole remaining work was an open core PR
     printed as the agent's open work with "nothing done yet", next to the same PR in the list.
@@ -996,6 +1009,14 @@ def carried_by_pr(ledger_items, pr_items):
         elif it["exit"] == "in-pr" and not named:
             # Measured 2026-11-03: "in-pr" with no PR reference read as "no open PR any more".
             it["pr_note"] = "its in-pr exit names no PR at all — add the PR reference (owner/repo#N)"
+        elif it["exit"] == "in-pr":
+            # Measured 2026-12-05 on the macOS instance: three entries in-pr agent-brain#758 read as "names no open PR
+            # any more" right after the PR was opened - the search list (cached, indexed with a lag) did not hold it
+            # yet. A named PR missing from the list is read directly before it is called closed.
+            live = sorted(f"{o}#{n}" for o, n in FULL_PR.findall(block) if (pr_state or _pr_state)(o, n) == "OPEN")
+            if live:
+                it["waiting_on"] = ("the open PR " + ", ".join(live),
+                                    "the PR carries this entry; it is listed again once the PR closes")
         elif it["exit"] == "ai-does-it" and hits:
             # Measured 2026-11-03: seven entries carried by open PRs printed as the agent's open work
             # because the exit was never moved when the PR opened. The writer decides; the reader says it.
