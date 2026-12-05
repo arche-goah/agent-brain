@@ -16,15 +16,11 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-resolve() {
-  for cand in "core/$1" "$1"; do [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }; done
-  return 1
-}
-G="$ROOT/$(cd "$ROOT" && resolve helpers/conditional-order-gate.cjs)" || {
-  echo "  -- conditional-order-gate.cjs not in this layout"; exit 1; }
+# ok/bad, the subject and the decision come from the shared fixture library: a block is
+# `"permissionDecision": "deny"`, never the gate name (measured 2026-11-29: the gate answering `allow` with its full
+# reason text passed all block cases that read the name).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/conditional-order-gate.cjs
 
 # The fixture brings its OWN language data: the engine keeps English built-ins only, and
 # the incident was German ("dann"). Same contract as test-promise-gate.sh.
@@ -58,14 +54,15 @@ mk() {
 # $1 name, $2 block|allow, $3 tool name, $4 tool_input json, $5 cwd; transcript is $T/$1.jsonl
 run_case() {
   local name="$1" want="$2" tool="$3" ti="$4" cwd="${5:-$T}"
-  local out
+  local out rc
   # JSON built by node from argv (escaping; a printf-built input broke on a double quote, 2026-11-02)
   out="$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:a[1],tool_input:JSON.parse(a[2]),transcript_path:a[3],cwd:a[4]}))' \
-    "$tool" "$ti" "$(native "$T/$name.jsonl")" "$(native "$cwd")" | node "$G" 2>&1)"
+    "$tool" "$ti" "$(native "$T/$name.jsonl")" "$(native "$cwd")" | node "$G" 2>&1)"; rc=$?
   if [ "$want" = block ]; then
-    case "$out" in *CONDITIONAL-ORDER-GATE*) ok "$name blocks";; *) bad "$name did not block: '$out'";; esac
+    assert_block "$name" "$out" "$rc"
+    case "$out" in *CONDITIONAL-ORDER-GATE*) ok "$name names the gate";; *) bad "$name names no gate: '$out'";; esac
   else
-    [ -z "$out" ] && ok "$name allows" || bad "$name blocked wrongly: '$out'"
+    assert_silent "$name" "$out" "$rc"
   fi
 }
 
@@ -392,5 +389,4 @@ printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-long","mode":"hook","mod
 run_case cls-long allow Workflow '{"name":"x"}' "$CIC"
 
 echo
-[ "$fail" -eq 0 ] && echo "conditional-order-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

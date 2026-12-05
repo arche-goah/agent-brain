@@ -13,17 +13,6 @@ native() {
 }
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
-# Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
-# the core repo itself under helpers. A fixture that only knows one of them silently
-# tests nothing in the other — so resolution is explicit, and a missing subject is
-# SKIPPED loudly rather than passing quietly.
-resolve() {
-  for cand in "core/$1" "$1"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-skip() { echo "  --  $1 (not in this layout)"; }
 # The dispatcher runs only scripts under the project's core/helpers/, scripts/ or .claude/ (or its own
 # core). A probe written to a temp folder would be refused, so each config gets its own copy.
 inprobe() { # $1 project root, $2 probe file -> native path of the copy
@@ -33,11 +22,18 @@ inprobe() { # $1 project root, $2 probe file -> native path of the copy
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-D=$(cd "$ROOT" && resolve helpers/stop-dispatcher.cjs || resolve scripts/hooks/stop-dispatcher.cjs)
-D="$ROOT/$D"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad and every subject come from the shared fixture library: in the core repo a missing subject is a FAIL, never a
+# skipped section (measured 2026-11-29: the time recorder was looked up under scripts/hooks/ only, so its two cases
+# were skipped in the core on every run), and a block is the decision field, never the header text.
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject D helpers/stop-dispatcher.cjs
+need_subject CG helpers/class-gate.cjs
+need_subject PG helpers/premise-gate.cjs
+need_subject TG helpers/time-gate.cjs
+need_subject SG helpers/stoppen-gate.cjs
+need_subject CCG helpers/commitment-carrier-gate.cjs
+need_subject TPL templates/rules-instance/stop-checks.json
 
 
 
@@ -47,20 +43,17 @@ bad() { echo "  FAIL $1"; fail=1; }
 # the dispatcher at that.
 CFG="$(mktemp -d)"
 mkdir -p "$CFG/.claude/rules"
-CG=$(cd "$ROOT" && resolve helpers/class-gate.cjs)
-PG=$(cd "$ROOT" && resolve helpers/premise-gate.cjs || resolve scripts/hooks/premise-gate.cjs)
-TG=$(cd "$ROOT" && resolve scripts/hooks/time-gate.cjs || true)
 {
   printf '{"header":"STOP-CHECKS ({n})","checks":['
-  printf '{"label":"CLASS","marker":"CLASS-GATE","cmd":"%s","mode":"block",' "$(native "$ROOT/$CG")"
+  printf '{"label":"CLASS","marker":"CLASS-GATE","cmd":"%s","mode":"block",' "$(native "$CG")"
   # ' *' instead of a backslash class: same match, no escape to survive two layers of
   # quoting. The heredoc that used to build this JSON was the only thing in the suite
   # that needed an interpreter, and the only thing that failed on Windows.
   printf '"extract":"Touched this turn: *(.+)","template":"{1} -> class?","basename":true}'
-  printf ',{"label":"PREMISE","marker":"PREMISE-GATE","cmd":"%s","mode":"block",' "$(native "$ROOT/$PG")"
+  printf ',{"label":"PREMISE","marker":"PREMISE-GATE","cmd":"%s","mode":"block",' "$(native "$PG")"
   printf '"extract":"Rule-shaped wording: *(.+)","template":"{1} carries an action"}'
   if [ -n "$TG" ]; then
-    printf ',{"label":"TIME","marker":"TIME-GATE","cmd":"%s","mode":"record","args":["--record"]}' "$(native "$ROOT/$TG")"
+    printf ',{"label":"TIME","marker":"TIME-GATE","cmd":"%s","mode":"record","args":["--record"]}' "$(native "$TG")"
   fi
   printf ']}'
 } > "$CFG/.claude/rules/stop-checks.json"
@@ -78,6 +71,7 @@ printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$TR"
 printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"That has been open since yesterday. In a conflict the one who lets go last always wins."},{"type":"tool_use","name":"Write","id":"w1","input":{"file_path":"scripts/hooks/probe-fixture.cjs","content":"x"}}]}}' >> "$TR"
 OUT="$(feed "$TR")"
 
+assert_block "three findings" "$OUT" 0
 case "$OUT" in *'STOP-CHECKS'*) ok "emits one combined block";; *) bad "no combined block: $OUT";; esac
 n=$(printf '%s' "$OUT" | grep -o '·' | wc -l | tr -d ' ')
 [ "$n" -ge 2 ] && ok "collects $n findings in one message" || bad "only $n findings"
@@ -89,8 +83,6 @@ if [ -n "$TG" ]; then
   LOG="$CFG/.claude-state/time-gate.jsonl"
   grep -q '"phrase"' "$LOG" 2>/dev/null && ok "recording check wrote to its log" \
     || bad "recorder registered but nothing landed in $LOG"
-else
-  skip "recording check (no recorder in this layout)"
 fi
 # Operator 2026-10-10: no codes in the lines. A gate that finds its echo by its label
 # (premise-gate) declares it and its line goes out without a token; a gate that does not
@@ -304,7 +296,6 @@ case "$OUT7" in *'"decision"'*) bad "a let-through turned into a block: $OUT7";;
   *) bad "systemMessage swallowed: $OUT7";; esac
 # End to end with the real stoppen-gate and the template's entry: the prose decision question
 # re-issued after the gate's own block blocks again, in full; without onReissue it passes.
-SG=$(cd "$ROOT" && resolve helpers/stoppen-gate.cjs || true)
 if [ -n "$SG" ]; then
   TQ="$T/reissue.jsonl"
   { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'
@@ -313,7 +304,7 @@ if [ -n "$SG" ]; then
     printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"The fix is ready. Should I proceed with the merge?"}]}}'; } > "$TQ"
   sgcfg() { # $1 extra key ("" or ,"onReissue":"run")
     printf '{"checks":[{"label":"CLOSING QUESTION","marker":"STOPPEN-GATE","cmd":"%s","mode":"block","extract":"Closing question in this reply: *(.+)","template":"Closing question {1}"%s}]}' \
-      "$(native "$ROOT/$SG")" "$1" > "$CFG4/.claude/rules/stop-checks.json"
+      "$(native "$SG")" "$1" > "$CFG4/.claude/rules/stop-checks.json"
   }
   sgcfg ',"onReissue":"run"'
   OUT8="$(feed4 "$TQ" true)"
@@ -333,13 +324,11 @@ if [ -n "$SG" ]; then
   sgcfg ''
   OUT9="$(feed4 "$TQ" true)"
   [ -z "$OUT9" ] && ok "without onReissue the re-issue passes as before" || bad "re-issue judged without opt-in: $OUT9"
-else
-  skip "stoppen-gate end to end"
 fi
 
 # A template check marked required runs in a brain whose instance file lacks it (2026-10-26:
 # a check added to the template later otherwise ships and runs nowhere).
-if [ -f "$ROOT/helpers/commitment-carrier-gate.cjs" ] && [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
+if [ -n "$CCG" ] && [ -n "$TPL" ]; then
   P="$T/req-brain"; mkdir -p "$P/.claude/rules"; ln -s "$ROOT" "$P/core"
   printf '%s\n' '{"checks":[]}' > "$P/.claude/rules/stop-checks.json"
   TR="$T/req.jsonl"
@@ -372,13 +361,11 @@ sys.exit(0 if tests[sys.argv[2]] else 1)' "$1" "$2"; }
   printf '%s\n' '{"checks":[],"disabled":{"COMMITMENT-CARRIER-GATE":"test brain"}}' > "$P/.claude/rules/stop-checks.json"
   L="$(lst)"
   has "$L" absent && ok "--list leaves out a required check disabled with a reason" || bad "--list still names the disabled check: ${L:0:200}"
-else
-  skip "required template checks"
 fi
 
 # The template's open-items line names the branch that fired (2026-10-28: a fixed sentence read
 # "missing from the first reply" for the close-report branch). A stand-in gate prints that reason.
-if [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
+if [ -n "$TPL" ]; then
   P="$T/oi-brain"; mkdir -p "$P/.claude/rules"
   printf '%s\n' "console.log(JSON.stringify({decision:'block',reason:'The close report leaves out what the session start lists as ours and is still open — the operator shuts down on this answer. Missing: core#7'}))" > "$T/oi-gate.cjs"
   node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8")).checks.find(x=>x.marker==="OPEN-ITEMS-GATE");c.cmd=process.argv[2];fs.writeFileSync(process.argv[3],JSON.stringify({checks:[c]}))' \
@@ -397,8 +384,6 @@ if [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
   case "$ID" in *"missing: own-items measurement"*) ok "idle line names the missing branch in one short line";;
     *) bad "idle line: $ID";; esac
   case "$ID" in *"not measured in this turn"*) bad "idle line still carries the full text: $ID";; *) ok "idle line without the gate's full text";; esac
-else
-  skip "open-items template line"
 fi
 
 # --- one short line per finding, the cut text in a detail file (2026-10-31) -----------------
@@ -494,5 +479,4 @@ printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/prob
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
 
 echo
-[ "$fail" -eq 0 ] && echo "stop-dispatcher fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end
