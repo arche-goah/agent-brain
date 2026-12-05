@@ -314,6 +314,7 @@ known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
 known:     scripts/test-brain-check-brief.sh=1
 known:     scripts/test-brain-scan-files.sh=1
+known:     scripts/test-branch-leak-scan.sh=1
 known:     scripts/test-caveman-armed.sh=1
 known:     scripts/test-change-level.sh=1
 known:     scripts/test-check-request-gate.sh=1
