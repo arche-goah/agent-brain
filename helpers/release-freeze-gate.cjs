@@ -56,7 +56,7 @@ function starts(cmd, ps, cwd) {
       repo = value(w, j, ['--repo', '-R']) || repo;
     }
     head = head.replace(/^[^:]+:/, '') || git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
-    if (head) out.push({ branch: head, dir: cwd, repo: repo ? repoName(repo) : '' });
+    if (head) out.push({ branch: head, dir: cwd, repo: repo ? repoName(repo) : '', full: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : '' });
   }
   return out;
 }
@@ -81,9 +81,18 @@ function gate(input) {
   // A scope whose version tag already stands is a release that has shipped: read it as closed (measured 2026-11-08 on
   // the macOS instance: scope 2.1.4 stayed `open` after tag v2.1.4 and held every new core branch for a day).
   const tagged = (dir) => !!scope.version && !!git(dir, ['rev-parse', '-q', '--verify', `refs/tags/v${scope.version}`]);
+  // The tag counts where it stands: on the remote too. Measured 2026-12-05 on the macOS instance: tag v2.1.8 stood on
+  // the core remote, the brain's core checkout had not fetched it, and the gate held a new PR (gh pr create runs in the
+  // brain's directory) - the operator: "build our system so that no pointless extra sentences from me are needed"
+  // (translated). Asked only when the local look would hold; a remote that cannot be read keeps the hold.
+  const remoteTagged = (s) => {
+    if (!scope.version) return false;
+    const url = s.full ? `https://github.com/${s.full}.git` : git(s.dir, ['config', '--get', 'remote.origin.url']);
+    return !!url && !!git(s.dir, ['ls-remote', '--tags', url, `refs/tags/v${scope.version}`]);
+  };
   const held = found.filter((s) => {
     const repo = s.repo || repoName(git(s.dir, ['config', '--get', 'remote.origin.url']));
-    return repo === want && !listed.has(s.branch) && !tagged(s.dir);
+    return repo === want && !listed.has(s.branch) && !tagged(s.dir) && !remoteTagged(s);
   });
   if (!held.length) return 0;
   const marker = /#\s*SCOPE-OK:([^\n]*)/.exec(cmd);
