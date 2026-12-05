@@ -593,6 +593,9 @@ INTENT_CLASSIFIER_LOG="$(native "$T/ic5.jsonl")" check "the record naming this q
 { user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa6.jsonl"
 printf '%s\n' '{"at":"2026-10-26T10:05:02.000Z","mode":"answer","session":"qa6","model":{"correction":false},"prompt":"Question: Release now?"}' > "$T/ic6.jsonl"
 INTENT_CLASSIFIER_LOG="$(native "$T/ic6.jsonl")" check "  ... and its no beats a word hit (the model decides, operator 2026-11-18)" "$T/qa6.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "Yes, release now (Recommended)"; asst "Released."; } > "$T/qa7.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:05:01.000Z","mode":"answer","session":"qa7","model":{"correction":true},"prompt":"Question: Something else?"}' > "$T/ic7.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic7.jsonl")" check "picking the recommended option is no correction, even next to a sibling's correction record" "$T/qa7.jsonl" allow "$CWD"
 
 # --- --pre (PreToolUse): in a correction turn the class comes before the instance (operator 2026-11-03: "or once again
 # only the instance fixed afterwards instead of the class?"). The day's case: the first edit went to the model script.

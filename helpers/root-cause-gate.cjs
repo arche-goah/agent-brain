@@ -494,6 +494,9 @@ function firstCorrection(group, cwd, transcriptPath, rx, causeRx) {
     // the question-tool answers inside this segment: the classifier's `answer` record decides like a prompt's, else
     // the words; the cause counts from the texts written after the answer
     for (const a of seg.answers || []) {
+      // picking the recommended option is agreement, never a correction (replay 2026-12-05: 4 of 5 false alarms in a
+      // sample of 20 were such picks, read through a sibling question's record)
+      if (/\(recommended\)\s*$/i.test(a.text.trim())) continue;
       let ah = correctionIn(a.text, rx);
       if (!knownAns) knownAns = intents(transcriptPath, cwd, 'answer');
       const t = Date.parse(a.when || '');
