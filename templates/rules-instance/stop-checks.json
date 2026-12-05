@@ -123,6 +123,7 @@
     {
       "label": "MODE LOG",
       "marker": "MODE-LOG",
+      "keep_history": true,
       "cmd": "core/helpers/mode-log.cjs",
       "mode": "record",
       "counts_blocks": false,
