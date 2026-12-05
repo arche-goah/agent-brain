@@ -228,6 +228,7 @@ known:     scripts/autonomy-diagnose.py=1
 known:     scripts/brain-scan-prep.py=4
 known:     scripts/changelog-assemble.py=1
 known:     scripts/ci-lint-local-parse.py=1
+known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
