@@ -181,10 +181,14 @@ function slugFromRemote(dir) {
 
 function targetRepos(cmd, cwd, ps) {
   const slugs = new Set();
-  for (const m of cmd.matchAll(/(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
+  // `-R` and `repos/<owner>/<repo>` are read only from the gh calls of the command (2026-12-01 and 2026-12-03, macOS
+  // instance: a sed payload that wrote a ledger line naming `-R <public repo>` made the private brain's commit in the
+  // same command a post to that repo, and the brain's author "a name for a public repo"). Other commands' text is data.
+  const gh = commandParts(cmd).filter((p) => /(?:^|[\s/\\])gh(?:\.exe)?\s/.test(p.judge)).map((p) => p.raw).join('\n');
+  for (const m of gh.matchAll(/(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
   // `-R "$1"` (a script's argument, a variable): the repo is chosen at run time - unknown, not the cwd's
-  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(cmd)) slugs.add('?');
-  for (const m of cmd.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
+  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(gh)) slugs.add('?');
+  for (const m of gh.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
   if (!slugs.size) {
     // the shared reader of the git target; measured 2026-11-23: the regex took `-C reader` inside a quoted commit
     // message for `git -C <repo>` and blocked the commit as "visibility unknown".
