@@ -108,7 +108,12 @@ function missing(text, labels = LABELS) {
     if (!m) continue;
     const label = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     const answer = m[2].replace(/\*\*/g, '').trim();
-    if (answer.length >= MIN_ANSWER && !EMPTY_RX.test(answer)) got[label] = true;
+    if (EMPTY_RX.test(answer)) continue;
+    // A no WITH its reason is an answer, however short: "None at run time." for Cost (2026-12-05, macOS instance: 15 of
+    // 422 reviews failed the length alone, 5 of them this form - #573, #574, #601, #635, #660). A bare "None." stays
+    // empty (EMPTY_RX); the no needs at least two more words.
+    const reasonedNo = /^(?:none|no|nothing|zero|0)\b[\s,:;-]*(?:\S+\s+){1,}\S+/i.test(answer);
+    if (answer.length >= MIN_ANSWER || reasonedNo) got[label] = true;
   }
   return labels.filter((l) => !got[l]);
 }
