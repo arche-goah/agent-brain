@@ -94,6 +94,9 @@ rec_tr() { # $1 name, $2 extra record line (json) before the reply, $3 reply tex
 rec_tr rec-copied '{"message":{"role":"user","content":"session start: brain-scan 27 days old"}}' '"The brain-scan is 27 days old, so it is due."' '"would_block":false'
 rec_tr rec-time-read '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sysctl -n kern.boottime"}}]}}' '"The Mac was restarted 5 days ago."' '"would_block":false'
 run_case rec-planned '"I will open the train PR this evening."' record '"would_block":false' "$EN" --record
+# v3: a daypart the clock has reached is consistent with the clock (the --clock check catches the impossible one)
+TIME_GATE_NOW=2026-10-16T22:00:00 rec_tr rec-daypart-reached '{"message":{"role":"user","content":"ok"}}' '"My checks of this evening only tested the form."' '"would_block":false'
+TIME_GATE_NOW=2026-10-16T10:00:00 rec_tr rec-daypart-not-reached '{"message":{"role":"user","content":"ok"}}' '"My checks of this evening only tested the form."' '"would_block":true'
 run_case rec-control '"The pin moved 3 days ago."' record '"would_block":true' "$EN" --record
 
 echo "clock (--clock):"

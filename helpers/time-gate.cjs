@@ -357,7 +357,13 @@ process.stdin.on('end', () => {
     if (seen.quiet && !RECORD) return allow();
     const clean = stripQuoted(seen.texts.join('\n'));
     const anchored = ANCHOR.test(clean);
-    const future = loadDayparts(cwd).future;
+    const { future, parts } = loadDayparts(cwd);
+    // v3 (2026-12-05 fresh-eyes sample of the 82 holds left: 9 of 10 false, 1 of them a daypart said while that daypart
+    // was running): a daypart word whose daypart the clock has reached is consistent with the clock - the clock check
+    // (--clock) is what catches the impossible one; held here it adds only noise.
+    const nowR = process.env.TIME_GATE_NOW ? new Date(process.env.TIME_GATE_NOW) : new Date();
+    const hourR = nowR.getHours() + nowR.getMinutes() / 60;
+    const clockOk = (phrase) => parts.some((d) => hourR >= d.start && new RegExp(d.pattern, 'iu').test(phrase));
     if (RECORD) {
       // Record EVERY relative reference, anchored or not — the anchor is what the
       // blocking mode used to skip, and skipping it here would hide exactly the
@@ -375,7 +381,8 @@ process.stdin.on('end', () => {
             family,
             verified: verifiedBySource(m[0], seen.sources) || seen.timeRead,
             planned: family === 'relative' && future.test(sentenceAround(clean, m.index, m.index + m[0].length)),
-            would_block: !(verifiedBySource(m[0], seen.sources) || seen.timeRead)
+            clock_ok: family === 'relative' && clockOk(m[0]),
+            would_block: !(verifiedBySource(m[0], seen.sources) || seen.timeRead || (family === 'relative' && clockOk(m[0])))
               && (family === 'duration'
                 || (!anchored && !future.test(sentenceAround(clean, m.index, m.index + m[0].length)))),
           });
