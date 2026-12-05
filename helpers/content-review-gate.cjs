@@ -562,7 +562,11 @@ function checkReviewComment(cmd, text) {
   // would not have held a merge - none carried `**Finding (builder ...)`).
   const { FINDING_FORM_RX } = require('./merge-request-gate.cjs');
   const isReview = /\bcontent review\b/i.test(text) || /^\s*Fit:/m.test(text);
-  const counts = /\b(?:one|two|three|four|five|\d+)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(text);
+  // A count of zero ("0 finding(s)" quoted from a tool) and a finding the same sentence calls fixed, closed or resolved
+  // are no open finding (Windows instance, 2026-12-02: two clean OK reviews and one heavy-metal comment held).
+  const counts = String(text).split(/(?<=[.!?;])\s+|\n+/).some((s) =>
+    /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s)
+    && !/\b(?:fixed|closed|resolved)\b/i.test(s));
   if (isReview && counts && !FINDING_FORM_RX.test(text)) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '

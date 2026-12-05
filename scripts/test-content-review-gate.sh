@@ -194,6 +194,12 @@ printf 'Content review at abc1234. One finding.\n**Finding (builder: the author 
 probe "the same with the structured finding line" "gh pr comment 5 -R o/r --body-file $N/rev-form-finding.md" allow
 printf 'Content review at abc1234. No finding.\n' > "$N/rev-no-finding.md"
 probe "a review with no finding" "gh pr comment 5 -R o/r --body-file $N/rev-no-finding.md" allow
+printf 'Content review at abc1234. Lint: 0 finding(s).\nFit: x\n' > "$N/rev-zero-count.md"
+probe "a quoted zero count is no finding (Windows instance, 2026-12-02)" "gh pr comment 5 -R o/r --body-file $N/rev-zero-count.md" allow
+printf 'Content review at abc1234. One finding of the earlier round (B2) is fixed.\nFit: x\n' > "$N/rev-earlier-fixed.md"
+probe "an earlier finding the sentence calls fixed is no open one" "gh pr comment 5 -R o/r --body-file $N/rev-earlier-fixed.md" allow
+printf 'Content review at abc1234. One finding of the earlier round is fixed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-fixed-and-open.md"
+probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -R o/r --body-file $N/rev-fixed-and-open.md" block
 printf 'Finding answered in abc1234: fixed, new case.\n' > "$N/rev-answer.md"
 probe "the author's answer to a finding is no review" "gh pr comment 5 -R o/r --body-file $N/rev-answer.md" allow
 
