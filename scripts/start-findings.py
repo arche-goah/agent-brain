@@ -114,12 +114,57 @@ def state_path(root):
 
 
 def save(root, st):
+    # The temp name is per process: two sessions saving at once shared one fixed ".tmp" name, and the first
+    # os.replace pulled the file from under the second (FileNotFoundError, its change lost; measured 2026-12-05).
     p = state_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:  # OS-2 / OS-13: pinned, 3.9-safe
         f.write(json.dumps(st, indent=1, ensure_ascii=False) + "\n")
     os.replace(tmp, p)
+
+
+class locked:
+    """Read-change-write of the state under one lock file, so two sessions marking findings at once do not lose
+    one of the two changes. O_EXCL works on every OS (no fcntl on Windows); a lock older than STALE seconds is
+    a crashed holder's and is taken over; after WAIT seconds the change goes ahead unlocked rather than block a
+    start (the per-process temp name above still keeps the file whole)."""
+
+    WAIT, STALE = 5.0, 30.0
+
+    def __init__(self, root):
+        self.p = state_path(root).with_name("start-findings.lock")
+        self.held = False
+
+    def __enter__(self):
+        import time
+        self.p.parent.mkdir(parents=True, exist_ok=True)
+        end = time.time() + self.WAIT
+        while True:
+            try:
+                os.close(os.open(self.p, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                self.held = True
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.p.stat().st_mtime > self.STALE:
+                        self.p.unlink()
+                        continue
+                except OSError:
+                    continue
+                if time.time() > end:
+                    return self
+                time.sleep(0.05)
+            except OSError:
+                return self
+
+    def __exit__(self, *exc):
+        if self.held:
+            try:
+                self.p.unlink()
+            except OSError:
+                pass
+        return False
 
 
 def now():
@@ -235,13 +280,14 @@ def cmd_record(a, root):
     op_rx, loud_after = config(root)
     lines, found = parse(body)
     session = session_of(a.hook_input)
-    st = load(state_path(root))
-    current = update(st, found, session, op_rx)
-    if session:
-        try:
-            save(root, st)
-        except Exception:
-            pass  # an unwritable state must not cost the start its lines
+    with locked(root):
+        st = load(state_path(root))
+        current = update(st, found, session, op_rx)
+        if session:
+            try:
+                save(root, st)
+            except Exception:
+                pass  # an unwritable state must not cost the start its lines
     # A hand run (no session id) is a person at the terminal who wants every line, as brain-check gives it.
     if a.full or os.environ.get("BOOTUP_FULL_FINDINGS") == "1" or not found or not session:
         sys.stdout.write(body)
@@ -283,13 +329,14 @@ def cmd_list(a, root):
 
 
 def cmd_handled(a, root):
-    st = load(state_path(root))
-    e = st.get("findings", {}).get(a.id)
-    if not e:
-        print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
-        return 1
-    e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""))
-    save(root, st)
+    with locked(root):
+        st = load(state_path(root))
+        e = st.get("findings", {}).get(a.id)
+        if not e:
+            print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
+            return 1
+        e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""))
+        save(root, st)
     print(f"{a.id} handled: {a.how}")
     return 0
 
@@ -299,13 +346,14 @@ def cmd_release(a, root):
     ends are then held for them like for released ledger work (autonomous-idle-gate). The gate checks the words in
     the operator's messages, so a release nobody said does not count. Operator 2026-11-18: own start findings hold a
     turn end "only autonomous or released"."""
-    st = load(state_path(root))
     words = (a.words or "").strip()
     if len(words) < 4:
         print("release needs the operator's words (--words '<as said>')", file=sys.stderr)
         return 1
-    st["released"] = {"words": words, "at": now(), "session": st.get("last_session", "")}
-    save(root, st)
+    with locked(root):
+        st = load(state_path(root))
+        st["released"] = {"words": words, "at": now(), "session": st.get("last_session", "")}
+        save(root, st)
     print(f"start findings released for this session: \"{words}\"")
     return 0
 
