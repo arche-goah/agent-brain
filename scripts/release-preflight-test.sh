@@ -507,6 +507,25 @@ case "$OUT" in *"strand mode needs RELEASE_STRAND_PRS"*) said=0;; *) said=1;; es
 check "strand mode without its member list is red" 1 $(( rc * (1 - said) ))
 cp "$TMP/strand-manifest.bak" "$R/.claude-plugin/plugin.json"
 
+# 1b (2026-12-05). the beta pin rides in the release commit: a marketplace whose brain-core-next ref names the tag
+# passes, one still on the previous tag is red (a pin PR after the tag would be a second review round)
+mkpin() { # mkpin <ref> -> a repo at 2.0.0 whose marketplace pins brain-core-next to <ref>
+  local d; d="$(mkrepo 2.0.0)"
+  printf '{"plugins":[{"name":"brain-core","source":{"ref":"v1.0.0"}},{"name":"brain-core-next","source":{"ref":"%s"}}]}\n' "$1" > "$d/.claude-plugin/marketplace.json"
+  git -C "$d" -c user.email=t@t -c user.name=t add -A
+  git -C "$d" -c user.email=t@t -c user.name=t commit --quiet -m pin
+  git -C "$d" push --quiet origin main
+  echo "$d"
+}
+R="$(mkpin v2.0.0)"
+OUT="$(RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"
+case "$OUT" in *"pin in the release commit names v2.0.0"*) said=0;; *) said=1;; esac
+check "the beta pin in the release commit names the tag: green" 0 $said
+R="$(mkpin v1.9.9)"
+OUT="$(RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"; rc=$?
+case "$OUT" in *"FAIL the brain-core-next pin says 'v1.9.9', not v2.0.0"*) said=0;; *) said=1;; esac
+check "the beta pin still on the previous tag: red" 1 $(( rc * (1 - said) ))
+
 echo
 echo "$pass/$((pass+fail)) passed"
 [ "$fail" -eq 0 ]
