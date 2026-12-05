@@ -522,6 +522,11 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin edit by script" Bash command "python3 bump.py m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by cp" Bash command "cp /tmp/x m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read by cat (control)" Bash command "cat m/.claude-plugin/marketplace.json" allow
+  # 2026-12-05 (macOS instance, held twice that day): the path inside a quoted prose argument is text, not a target
+  tr_probe "mechanism-guard/core rule: path named in a quoted prose argument of a script" Bash command "python3 rec.py new --incident \"a git log -- .claude-plugin/marketplace.json was held; then more\" --way agent" allow
+  tr_probe "mechanism-guard/core rule: path named in a PR body" Bash command "gh pr create --title x --body \"the pin in .claude-plugin/marketplace.json moved\"" allow
+  tr_probe "mechanism-guard/core rule: pin edit by script, path quoted as one argument" Bash command "python3 bump.py \"m/.claude-plugin/marketplace.json\"" block
+  tr_probe "mechanism-guard/core rule: pin edit by script after quoted prose" Bash command "python3 bump.py --note \"x y\" m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read by sed -n (control)" Bash command "sed -n 1,40p m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: pin read by awk (control)" Bash command "awk '/name/' m/.claude-plugin/marketplace.json" allow
   # Windows review of #533 (2026-11-17): GNU awk edits in place - awk is a reader only without `-i inplace`
