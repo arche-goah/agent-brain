@@ -46,6 +46,18 @@ def main(argv):
         return 2
     refs = [r for r in git(a.clone, 'for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin').stdout.split()
             if r not in (a.base, 'origin/HEAD', 'origin')]
+    # one git log over every branch first: a text that names nobody of the list needs no per-branch leak-scan (94 branches
+    # took 6.7 s per branch run, the session-start budget is 5 s - measured 2026-12-05)
+    try:
+        wl = json.loads(env['LEAK_NAMES_JSON'])
+        words = [str(w).casefold() for k in ('names', 'instances') for w in (wl.get(k) or []) if str(w).strip()]
+    except ValueError:
+        words = []
+    if words:
+        blob = git(a.clone, 'log', '--remotes=origin', '--not', a.base, '--format=%an%n%ae%n%cn%n%ce%n%B').stdout.casefold()
+        if not any(w in blob for w in words):
+            print(f'branch-leak-scan: {len(refs)} branch(es) read, 0 with a watched name')
+            return 0
     hits = []
     for ref in refs:
         r = subprocess.run([sys.executable, str(HERE / 'leak-scan.py'), '--root', str(a.clone), '--no-tree',
