@@ -33,7 +33,8 @@
  *       "template":"{1} -> class? register?",       // {1}.. = capture groups
  *       "basename": true,                   // optional: paths in {1} to basenames
  *       "onNotification": "skip",           // optional: sit out notification turns
- *       "onReissue": "run"                  // optional: also run on the re-issue pass
+ *       "onReissue": "run",                 // optional: also run on the re-issue pass
+ *       "scope": {"tools": "mcp__x.*", "paths": ["dir"]}  // optional: only where the session used them (check-scope.cjs)
  *     }]
  *   }
  *
@@ -427,7 +428,11 @@ process.stdin.on('end', async () => {
 
   const kind = input.transcript_path ? turnKind(input.transcript_path) : 'unknown';
   const payload = { ...input, turn_kind: kind };
-  const due = eligible.filter((c) => !(kind === 'notification' && c.onNotification === 'skip'));
+  // A domain check declares `scope` (check-scope.cjs): it runs only where the session used its tools or wrote in its
+  // paths; no scope, an unreadable one or no transcript = it runs (2026-12-05, operator: gates only where needed).
+  const { inScope } = require('./check-scope.cjs');
+  const due = eligible.filter((c) => !(kind === 'notification' && c.onNotification === 'skip'))
+    .filter((c) => inScope(c.scope, input.transcript_path, ROOT));
   const answered = (await Promise.all(due.map((c) => run(c, payload))))
     .filter(Boolean);
   // A let-through never comes back as hook feedback, so no cooldown reads it: the label

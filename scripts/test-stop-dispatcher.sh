@@ -493,6 +493,34 @@ case "$(feed7)" in *'kind='*) bad "a .. path climbed out and ran";; *'outside th
 printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/probe.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
 
+# --- scope (2026-12-05, operator: gates only where they are needed) - both directions ------------
+# A probe that always blocks, declared with a scope: it runs only where the session used its tools or wrote in its
+# paths; no scope, an unreadable scope or no evidence-reading possible = it runs.
+CFG8="$T/cfg8"; mkdir -p "$CFG8/.claude/rules" "$CFG8/werk"
+SPROBE="$T/scope-probe.cjs"
+printf '%s\n' "console.log(JSON.stringify({decision:'block',reason:'scope probe fired'}))" > "$SPROBE"
+SP="$(inprobe "$CFG8" "$SPROBE")"
+scfg() { printf '{"checks":[{"label":"SCOPED","marker":"SCOPED-PROBE","cmd":"%s","mode":"block","scope":%s}]}' "$SP" "$1" > "$CFG8/.claude/rules/stop-checks.json"; }
+feed8() { printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$1")" "$(native "$CFG8")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG8")" node "$D" 2>/dev/null; }
+TRN="$T/no-td.jsonl"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"talking about TouchDesigner only"},{"type":"tool_use","name":"Read","id":"r1","input":{"file_path":"notes.md"}}]}}' > "$TRN"
+TRY="$T/td.jsonl"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__touchdesigner__execute_python_script","id":"t1","input":{"script":"x"}}]}}' > "$TRY"
+TRP="$T/werk.jsonl"
+printf '{"cwd":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"%s/werk/a.md"}}]}}\n' "$(native "$CFG8")" "$(native "$CFG8")" > "$TRP"
+scfg '{"tools":"mcp__touchdesigner.*"}'
+[ -z "$(feed8 "$TRN")" ] && ok "scope: no tool of the domain, only words about it - the check sits out" || bad "scope: fired without evidence"
+case "$(feed8 "$TRY")" in *'scope probe fired'*) ok "scope: a tool of the domain was used - the check runs";; *) bad "scope: evidence ignored";; esac
+scfg '{"paths":["werk"]}'
+case "$(feed8 "$TRP")" in *'scope probe fired'*) ok "scope: a write into the domain path - the check runs";; *) bad "scope: path write ignored";; esac
+[ -z "$(feed8 "$TRN")" ] && ok "scope: no write into the domain path - the check sits out" || bad "scope: path scope fired without a write"
+scfg '{"tools":"(unclosed"}'
+case "$(feed8 "$TRN")" in *'scope probe fired'*) ok "scope: an unreadable scope runs the check (in doubt it runs)";; *) bad "scope: a broken scope switched the check off";; esac
+scfg '"not an object"'
+case "$(feed8 "$TRN")" in *'scope probe fired'*) ok "scope: a scope of the wrong type runs the check";; *) bad "scope: wrong type switched it off";; esac
+rm -rf "$CFG8"
+
 echo
 [ "$fail" -eq 0 ] && echo "stop-dispatcher fixtures: ALL passed" || echo "FAILURE"
 exit "$fail"
