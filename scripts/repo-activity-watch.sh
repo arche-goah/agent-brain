@@ -23,8 +23,17 @@
 #   REPO_ACTIVITY_STATE_DIR cursor + lock directory (default $CLAUDE_PROJECT_DIR/.claude-state)
 #   REPO_ACTIVITY_TAG       separates several watches of this script (own cursor, own lock)
 #   COLLAB_WATCH_CLONE_ROOT where local clones live (default $HOME/Projects, CONVENTIONS §13)
+#   WATCH_PAGE_SIZE         items per page / list (default 50; GitHub's REST maximum is 100)
+#   WATCH_MAX_PAGES         comment pages read per round before the rest waits for the next (default 5)
 #
 # The cursor is a FILE: whatever happens while nothing runs is reported at the next start.
+# One cursor per (repo, kind) since 2026-12-03 (design P3, derived from the code, not observed
+# live): the group cursor was shared by every kind and every call ran `2>/dev/null` in a pipe,
+# so a failed comments call next to a succeeded runs call moved the cursor past comments nobody
+# had read, and a full comments page next to a newer run skipped the rest of the page. Now a
+# kind's cursor moves only when ITS call succeeded, a failed call is said once per outage, and a
+# full page moves the cursor only as far as it delivered. The group cursor stays as the seed of a
+# (repo, kind) seen for the first time — an upgrade replays nothing and loses nothing.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY=python3
@@ -37,12 +46,16 @@ ONLY="${GH_ONLY_LOGINS:--}"
 STATE_DIR="${REPO_ACTIVITY_STATE_DIR:-$(resolve_project_dir "$HERE")/.claude-state}"
 TAG="${REPO_ACTIVITY_TAG:+-$REPO_ACTIVITY_TAG}"
 CURSOR="$STATE_DIR/repo-activity${TAG}-cursor.txt"
+KDIR="$STATE_DIR/repo-activity${TAG}-cursors"   # <owner>__<name>.<kind>.txt, and .down while its call fails
+ERRF="$STATE_DIR/repo-activity${TAG}-gh.err"
 LOCK="$STATE_DIR/repo-activity${TAG}.pid"
+PAGE="${WATCH_PAGE_SIZE:-50}"
+MAX_PAGES="${WATCH_MAX_PAGES:-5}"
 # Heads of the open PRs, so a new commit on an already open PR is reported (PUSH lines, 2026-11-01).
 export REPO_ACTIVITY_HEADS="$STATE_DIR/repo-activity${TAG}-heads.json"
 CLONE_ROOT="${COLLAB_WATCH_CLONE_ROOT:-$HOME/Projects}"
 MODE="${1:-60}"
-mkdir -p "$STATE_DIR"
+mkdir -p "$STATE_DIR" "$KDIR"
 
 lock_owner_alive() {
   [[ -f "$LOCK" ]] || return 1
@@ -101,19 +114,23 @@ if [[ ! -s "$CURSOR" ]]; then
       || date -u -v-1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
       || date -u +%Y-%m-%dT%H:%M:%SZ)
   echo "$seed" > "$CURSOR"
-  echo "NOTE: no cursor — starting from $seed (earlier activity is NOT reported)"
+  if ls "$KDIR"/*.txt >/dev/null 2>&1; then
+    echo "NOTE: no group cursor — the per-kind cursors stand; a repo or kind seen for the first time starts from $seed"
+  else
+    echo "NOTE: no cursor — starting from $seed (earlier activity is NOT reported)"
+  fi
 fi
 
-# Lines from the filter: "CURSOR <ts>" moves NEWEST, "<branch>\t<text>" gets the local-branch
-# mark, anything else is printed as is. Runs in THIS shell (fed by process substitution),
-# so NEWEST survives the loop.
+# Lines from the filter: "CURSOR <ts>" moves KN (the cursor of the kind in hand), "<branch>\t<text>"
+# gets the local-branch mark, anything else is printed as is. Runs in THIS shell (fed by a
+# here-string), so KN survives the loop.
 emit() {
   local clone="$1" line br text
   while IFS= read -r line; do
     line="${line%$'\r'}"
     case "$line" in
       "") ;;
-      "CURSOR "*) [[ "${line#CURSOR }" > "$NEWEST" ]] && NEWEST="${line#CURSOR }" ;;
+      "CURSOR "*) [[ "${line#CURSOR }" > "$KN" ]] && KN="${line#CURSOR }" ;;
       *$'\t'*)
         br="${line%%$'\t'*}"; text="${line#*$'\t'}"
         # The account login cannot tell this session, a parallel session on this machine
@@ -131,9 +148,89 @@ emit() {
   done
 }
 
+# The cursor file of one (repo, kind); a pair seen for the first time is seeded from the group cursor.
+kfile() { printf '%s/%s.%s.txt' "$KDIR" "${1/\//__}" "$2"; }
+since_of() {
+  local f; f=$(kfile "$1" "$2")
+  [[ -s "$f" ]] || printf '%s\n' "$SINCE" > "$f"
+  tr -d '\r\n' < "$f"
+}
+
+# call <repo> <kind> <since> <command...>: one gh call, its answer in GH_OUT. A failed call is said
+# ONCE per outage of that (repo, kind) — the .down file carries it across rounds and re-arms — and a
+# NOTE says when it reads again. The caller then leaves that kind's cursor where it was.
+call() {
+  local full="$1" kind="$2" since="$3" down rc msg; shift 3
+  down="$KDIR/${full/\//__}.$kind.down"
+  GH_OUT=$("$@" 2>"$ERRF"); rc=$?
+  if [[ $rc -eq 0 ]]; then
+    if [[ -f "$down" ]]; then
+      rm -f "$down"
+      echo "NOTE: $full $kind readable again — its events since $since follow"
+    fi
+    return 0
+  fi
+  if [[ ! -f "$down" ]]; then
+    msg=$(head -c 400 "$ERRF" | tr '\r\n\t' '   ' | cut -c1-160)
+    [[ -n "${msg// /}" ]] || msg="gh exited $rc"
+    echo "WATCH-ERROR $full $kind: $msg — its cursor stays at $since (said once until it reads again)"
+    : > "$down"
+  fi
+  return 1
+}
+
+# feed <clone> <repo> <kind> <mode> <since> [VAR=value...]: GH_OUT through the filter; moves only
+# this kind's cursor, and the group cursor (the seed of new pairs) to the newest of all.
+feed() {
+  local clone="$1" full="$2" kind="$3" mode="$4" since="$5" res; shift 5
+  res=$(printf '%s' "$GH_OUT" | env "$@" "$PY" "$HERE/repo-activity-filter.py" "$mode" "$full" "$since" "$SELF" "$ONLY")
+  KN="$since"
+  emit "$clone" <<<"$res"
+  if [[ "$KN" != "$since" ]]; then
+    printf '%s\n' "$KN" > "$(kfile "$full" "$kind")"
+    [[ "$KN" > "$NEWEST" ]] && NEWEST="$KN"
+  fi
+  return 0
+}
+
+# Comments in ascending creation order (asked for explicitly; GitHub's `since` filters on the LAST
+# UPDATE, so an edited old comment comes back too and the filter drops it). Paged within the round up
+# to WATCH_MAX_PAGES; a last page still full hands the rest to the next round (REPO_ACTIVITY_MORE).
+# A failure on any page leaves the cursor untouched: the whole range is read again next round.
+poll_comments() {  # <clone> <repo> <kind> <endpoint>
+  local clone="$1" full="$2" kind="$3" ep="$4" since p=1 all="" n more=0
+  since=$(since_of "$full" "$kind")
+  while :; do
+    call "$full" "$kind" "$since" gh api "repos/$full/$ep?since=$since&sort=created&direction=asc&per_page=$PAGE&page=$p" || return 0
+    all="$all$GH_OUT"$'\n'
+    n=$(printf '%s' "$GH_OUT" | "$PY" -c 'import json, sys
+try:
+    print(len(json.load(sys.stdin)))
+except Exception:
+    print(0)')
+    [[ "${n:-0}" -ge "$PAGE" ]] || break
+    if [[ "$p" -ge "$MAX_PAGES" ]]; then more=1; break; fi
+    p=$((p + 1))
+  done
+  GH_OUT="$all"
+  feed "$clone" "$full" "$kind" comments "$since" REPO_ACTIVITY_MORE="$more"
+}
+
+# Review OBJECTS (an approval or "changes requested" without an inline comment reaches no comment
+# endpoint). ONE GraphQL query per repo and round: the PAGE most recently updated pull requests of
+# any state (a review on a merged PR counts as much as a comment there), each with its last 30
+# reviews. Cost ~1 GraphQL point a round (1 + PAGE connections / 100), against one REST call per
+# open PR for `pulls/{n}/reviews`. A cut answer is said by the filter (REPO_ACTIVITY_LIMIT).
+REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: $n, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes { number updatedAt
+        reviews(last: 30) { totalCount nodes { url state submittedAt body author { login } } } } } } }'
+
 # Budget guard. Every machine of the operator polls under ONE account, and the API allows
 # 5000 calls an hour per account (REST and GraphQL each). One round costs about three REST
-# calls and two GraphQL calls per repo; 3 instances x 14 repos x 60 s would be ~7800 an hour.
+# calls and three GraphQL calls per repo (open, merged, reviews; more REST only when comments
+# fill a page); 3 instances x 14 repos x 60 s would be ~7800 an hour.
 # So a short interval is safe only with a guard: below WATCH_RATE_FLOOR_PCT of either budget
 # this watch sleeps WATCH_RATE_STRETCH times its interval until the budget recovers — said
 # once when it slows, once when it is back. An unreadable answer stretches nothing.
@@ -165,23 +262,28 @@ while true; do
     gh_down=0
     for full in "${REPOS[@]}"; do
       clone="$CLONE_ROOT/${full#*/}"
-      for kind in issues/comments pulls/comments; do
-        emit "$clone" < <(gh api "repos/$full/$kind?since=$SINCE&per_page=50" 2>/dev/null \
-          | "$PY" "$HERE/repo-activity-filter.py" comments "$full" "$SINCE" "$SELF" "$ONLY")
-      done
-      emit "$clone" < <(gh pr list --repo "$full" --state open --limit 1000 \
-          --json number,title,author,createdAt,headRefName,headRefOid,isDraft 2>/dev/null \
-        | "$PY" "$HERE/repo-activity-filter.py" open "$full" "$SINCE" "$SELF" "$ONLY")
-      emit "$clone" < <(gh pr list --repo "$full" --state merged --limit 50 \
-          --json number,title,mergedBy,mergedAt,headRefName 2>/dev/null \
-        | "$PY" "$HERE/repo-activity-filter.py" merged "$full" "$SINCE" "$SELF" "$ONLY")
+      poll_comments "$clone" "$full" issue-comments issues/comments
+      poll_comments "$clone" "$full" review-comments pulls/comments
+      s=$(since_of "$full" open)
+      call "$full" open "$s" gh pr list --repo "$full" --state open --limit 1000 \
+          --json number,title,author,createdAt,headRefName,headRefOid,isDraft \
+        && feed "$clone" "$full" open open "$s"
+      s=$(since_of "$full" merged)
+      call "$full" merged "$s" gh pr list --repo "$full" --state merged --limit "$PAGE" \
+          --json number,title,mergedBy,mergedAt,headRefName \
+        && feed "$clone" "$full" merged merged "$s" REPO_ACTIVITY_LIMIT="$PAGE"
       # Red CI runs — the standing net under the per-PR ci-watch. Measured 2026-10-13: five
       # pushes to PR branches in one session, four with a ci-watch armed, one without; that
       # run went red (runner never acquired) and the operator found it, because nothing
       # here looked at CI at all. A merge is a push to main, and main had no watcher either.
-      emit "$clone" < <(gh run list --repo "$full" --limit 50 \
-          --json workflowName,event,headBranch,status,conclusion,createdAt,updatedAt,url 2>/dev/null \
-        | "$PY" "$HERE/repo-activity-filter.py" runs "$full" "$SINCE" "$SELF" "$ONLY")
+      s=$(since_of "$full" runs)
+      call "$full" runs "$s" gh run list --repo "$full" --limit "$PAGE" \
+          --json workflowName,event,headBranch,status,conclusion,createdAt,updatedAt,url \
+        && feed "$clone" "$full" runs runs "$s" REPO_ACTIVITY_LIMIT="$PAGE"
+      s=$(since_of "$full" reviews)
+      call "$full" reviews "$s" gh api graphql -f query="$REVIEW_QUERY" \
+          -f owner="${full%%/*}" -f name="${full#*/}" -F n="$PAGE" \
+        && feed "$clone" "$full" reviews reviews "$s" REPO_ACTIVITY_LIMIT="$PAGE"
     done
     [[ "$NEWEST" != "$SINCE" ]] && echo "$NEWEST" > "$CURSOR"
     pct=$(budget_pct "$RL")
