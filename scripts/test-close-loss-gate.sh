@@ -38,6 +38,11 @@ turn "$T/1n.jsonl" "Everything persisted, no hand step is open - you can shut do
 expect "a negated hand step names none" allow "$(run "$T/1n.jsonl" "$C")"
 turn "$T/1h.jsonl" "Persisted - you can shut down. One hand step: plug the router back in."
 expect "an affirmative hand step still blocks (control)" block "$(run "$T/1h.jsonl" "$C")"
+# 2026-11-24 (macOS instance, held twice): the negation stands earlier in the clause, not in the two words before
+turn "$T/1c.jsonl" "Nothing waits for a hand step of yours - you can shut down."
+expect "a negation earlier in the clause names no hand step" allow "$(run "$T/1c.jsonl" "$C")"
+turn "$T/1d.jsonl" "No reboot was needed, one hand step remains: plug the router back in - you can shut down."
+expect "a negation in an earlier clause does not cover the hand step (control)" block "$(run "$T/1d.jsonl" "$C")"
 
 turn "$T/2.jsonl" "Persisted - you can shut down.
 - notes written
