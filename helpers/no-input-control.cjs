@@ -104,7 +104,18 @@ function texts(toolName, ti, cwd) {
     // full reading (quoted or not).
     const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
     const runs = RUNNER.test(bare);
-    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/));
+    // A doc file that stands AFTER a script file in the same simple command is that script's argument, not code run
+    // by the interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
+    // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
+    const argOfScript = new Set();
+    for (const seg of bare.split(/[;&|\n]+/)) {
+      let afterScript = false;
+      for (const tok of seg.split(/[\s()<>"'`]+/)) {
+        if (afterScript && DOC_EXT.test(tok)) argOfScript.add(tok);
+        if (SCRIPT_EXT.test(tok)) afterScript = true;
+      }
+    }
+    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/).filter((t) => !argOfScript.has(t)));
     for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
       if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
       const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
