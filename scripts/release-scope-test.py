@@ -176,5 +176,26 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a new version opens after close - only with the word", scope("open", "2.1.5").returncode == 3
           and scope("open", "2.1.5", *WORD).returncode == 0)
 
+    # After the cut: origin/main carries the 2.1.5 release commit, so open items ride a later train.
+    r = gate("--version", "2.1.5")
+    check("negative control: before the release commit is on main, open items are red", r.returncode == 1
+          and "OPEN PR agent-brain#7" in r.stdout, r.stdout)
+    (clone / ".claude-plugin").mkdir(exist_ok=True)
+    (clone / ".claude-plugin" / "plugin.json").write_text('{"name": "x", "version": "2.1.4"}\n', encoding="utf-8")
+    git(clone, "add", ".claude-plugin/plugin.json")
+    git(clone, "commit", "-q", "-m", "release 2.1.4")
+    git(clone, "push", "-q", "origin", "HEAD:main")
+    r = gate("--version", "2.1.5")
+    check("negative control: another version on main does not count", r.returncode == 1, r.stdout)
+    (clone / ".claude-plugin" / "plugin.json").write_text('{"name": "x", "version": "2.1.5"}\n', encoding="utf-8")
+    git(clone, "commit", "-q", "-am", "release 2.1.5")
+    git(clone, "push", "-q", "origin", "HEAD:main")
+    r = gate("--version", "2.1.5")
+    check("release commit on main: open items ride a later train, green without an exclusion",
+          r.returncode == 0 and "ride a later train" in r.stdout and "agent-brain#7" in r.stdout, r.stdout)
+    r = gate("--version", "2.1.6")
+    check("a wrong version stays red after the cut", r.returncode == 1 and "the scope is for 2.1.5" in r.stdout,
+          r.stdout)
+
 print(f"\n{total - fails}/{total} passed")
 sys.exit(1 if fails else 0)

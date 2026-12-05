@@ -163,6 +163,20 @@ def unshipped_branches(clone):
     return found
 
 
+def released_on_main(clone, version):
+    """True when origin/main already carries the release commit of `version` (its plugin.json says so): the release's
+    content is then fixed - it is origin/main - and nothing still open can be in it any more."""
+    if not version:
+        return False
+    rc, out = run(["git", "-C", str(clone), "show", "refs/remotes/origin/main:.claude-plugin/plugin.json"])
+    if rc != 0:
+        return False
+    try:
+        return json.loads(out).get("version") == version
+    except ValueError:
+        return False
+
+
 def ledger_items(root):
     """(items, unread) from open-items.py's ledger reader - one parser, not a third (items None: no registry)."""
     spec = importlib.util.spec_from_file_location("open_items", HERE / "open-items.py")
@@ -224,6 +238,19 @@ def check(root, clone, version):
             if not {it.get("ref"), it.get("id")} & covered:
                 findings.append(("ledger", it.get("ref"), f"exit {it['exit']}: {it.get('text', '')[:70]}"))
 
+    # After the cut (the operator 2026-12-05, translated: "build our system so that no pointless extra sentences from me
+    # are needed for a train to run that we approved several times and that was checked on Windows"): once origin/main carries this version's release commit, the release IS origin/main. An open PR, a branch
+    # off main or an open ledger entry cannot be in it - it rides a later train - so it is named, never a finding that
+    # waits for an exclusion word. Measured 2026-12-05 on the macOS instance, release 2.1.8: the train was reviewed on
+    # both systems and merged, yet 7 PRs opened after the merge and 15 old local branches held the tag until each was
+    # excluded on the operator's quoted word.
+    if released_on_main(clone, scope.get("version")):
+        later = [f for f in findings if f[0] in ("PR", "branch", "ledger")]
+        findings = [f for f in findings if f[0] not in ("PR", "branch", "ledger")]
+        if later:
+            notes.append(f"{len(later)} open item(s) of this instance ride a later train - origin/main already carries "
+                         f"the {scope.get('version')} release commit, so its content is fixed: "
+                         + ", ".join(i for _, i, _ in later[:12]) + (" ..." if len(later) > 12 else ""))
     for n in notes:
         print(f"     {n}")
     if not findings:
