@@ -65,6 +65,14 @@ printf 'Agreed in reply-zorbaneks-wort-2026.md\n' > "$TMP/gen.txt"
 OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/gen.txt" 2>&1); rc=$?
 [[ $rc -eq 1 ]] && pass "the German genitive of a name is found" || fail "genitive missed: $OUT"
 
+# An instance name inside an encoded blob is no leak; one that starts a German compound still is.
+printf 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAQUELLHOFxyzAAAABJRU5ErkJggg==\n' > "$TMP/b64.txt"
+OUT=$(run LEAK_NAMES_JSON='{"instances":["quellhof"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/b64.txt" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "an instance name inside base64 data is not a leak" || fail "base64 blob flagged (rc=$rc): $OUT"
+printf 'Notes from the Quellhofparty last week.\n' > "$TMP/compound.txt"
+OUT=$(run LEAK_NAMES_JSON='{"instances":["quellhof"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/compound.txt" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && pass "an instance name that starts a compound is found" || fail "compound missed (rc=$rc): $OUT"
+
 # A login that contains the name is the public account, not the name (noreply address, author
 # field); the bare name in the same text still counts.
 printf 'Author: Zorbanek-lights <2+Zorbanek-lights@users.noreply.github.com>\n' > "$TMP/acct.txt"
