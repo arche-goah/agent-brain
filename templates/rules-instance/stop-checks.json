@@ -72,6 +72,7 @@
     {
       "label": "PREMISE",
       "marker": "PREMISE-GATE",
+      "subagent": true,
       "cmd": "core/helpers/premise-gate.cjs",
       "mode": "record"
     },
@@ -112,6 +113,7 @@
     {
       "label": "DIAGNOSE",
       "marker": "DIAGNOSE-GATE",
+      "subagent": true,
       "cmd": "core/helpers/diagnose-gate.cjs",
       "mode": "record",
       "required": true,
@@ -149,6 +151,7 @@
     {
       "label": "ABSENCE",
       "marker": "ABSENCE-GATE",
+      "subagent": true,
       "cmd": "core/helpers/absence-gate.cjs",
       "mode": "record",
       "args": [
@@ -158,6 +161,7 @@
     {
       "label": "UNREAD",
       "marker": "DELIVERED-READ",
+      "subagent": true,
       "cmd": "core/helpers/delivered-read-gate.cjs",
       "mode": "block"
     },
