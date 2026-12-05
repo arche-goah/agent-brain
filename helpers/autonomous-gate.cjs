@@ -231,7 +231,14 @@ function judge(input) {
   const isQuestion = tool === 'AskUserQuestion';
   if (isQuestion && onlyModeQuestion(input.tool_input, root)) return null;
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
-  const held = isQuestion || rule ? null : hitRule(CLASSIFIER_HELD, tool, input.tool_input || {}, root);
+  // The held data is the project's own live hook and permission data. A file outside the project root (a scratch worktree
+  // of the core on a branch, measured 2026-12-05 on a macOS instance: `Edit(**/hooks/hooks.json)` held an edit of a PR
+  // branch's hooks/hooks.json under the session scratchpad) is not what the classifier guards for the operator.
+  const ti0 = input.tool_input || {};
+  const target = ti0.file_path || ti0.notebook_path;
+  const outside = target && path.isAbsolute(String(target))
+    && norm(path.relative(root, String(target))).startsWith('../');
+  const held = isQuestion || rule || outside ? null : hitRule(CLASSIFIER_HELD, tool, ti0, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
   if (!isQuestion && !rule && !held && !own) return null;
   if (!autonomousMode(input.transcript_path || '', root)) return null;

@@ -87,6 +87,9 @@ probe "stop-checks.json, no ask rule, autonomous" Edit '{"file_path":".claude/ru
 probe "plugin hooks.json, autonomous" Write '{"file_path":"hooks/hooks.json"}' "$AUTO" block
 probe "stop-checks.json outside the mode" Edit '{"file_path":".claude/rules/stop-checks.json"}' "$INTER" allow
 probe "local-machinery.json is not held (control)" Edit '{"file_path":".claude/rules/local-machinery.json"}' "$AUTO" allow
+# 2026-12-05: a core branch's hooks/hooks.json in a scratch worktree outside the project is no live hook data
+probe "hooks.json of a branch worktree outside the project root" Edit '{"file_path":"/tmp/scratch/wt-x/hooks/hooks.json"}' "$AUTO" allow
+probe "the project's own hooks/hooks.json stays held (control)" Edit "{\"file_path\":\"$(native "$B")/hooks/hooks.json\"}" "$AUTO" block
 # No dialog in an autonomous run (operator 2026-11-03, replaces the 2026-11-02 exception): a message from the
 # operator in the turn ("hooks yes", typed or queued) does not mean the operator is there - the call stays held.
 tend() { printf '%s\n' '{"type":"system","subtype":"turn_duration","durationMs":1000}'; }
