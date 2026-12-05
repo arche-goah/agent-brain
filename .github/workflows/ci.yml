@@ -136,6 +136,10 @@ jobs:
       # allow ratchet) — never by editing the pattern.
       - name: content guard (malicious-content classes)
         run: python3 scripts/content-guard.py
+      # A core Python script reads a brain's JSON through scripts/json_file.py (BOM-safe, a broken file is named,
+      # never read as "no file"); the own readers left are on a shrink-only list (weak-checks audit 2026-11-29).
+      - name: Python scripts read JSON through the one reader
+        run: python3 scripts/py-json-reader-lint.py
       # Class guard (2026-08-14): a bare `python3` in COMMAND position is a Windows
       # landmine — the python.org installer ships only `python`, the Store ships a
       # `python3` STUB that resolves in PATH but does not run. A shell script that
