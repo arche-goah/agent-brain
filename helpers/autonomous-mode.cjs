@@ -391,6 +391,7 @@ function intentFor(list, ts, text) {
 // prompt under 160 characters, whose stored text is then complete (two prompts sharing their first 160 characters were
 // one prompt to it).
 const KEPT = 160;
+const INTENT_LEAD_MS = 10 * 1000;
 function intentExact(list, ts, text) {
   const t = Date.parse(ts || '');
   const fold = (x) => String(x || '').replace(/\s+/g, ' ').trim();
@@ -398,7 +399,7 @@ function intentExact(list, ts, text) {
   const want = whole.slice(0, KEPT);
   if (Number.isNaN(t) || !want) return null;
   const same = (r) => r.prompt !== null && r.model && fold(r.prompt).slice(0, KEPT) === want;
-  const hit = list.find((r) => r.at >= t && r.at - t <= INTENT_WINDOW_MS && same(r))
+  const hit = list.find((r) => r.at >= t - INTENT_LEAD_MS && r.at - t <= INTENT_WINDOW_MS && same(r))
     || (whole.length < KEPT ? list.filter((r) => r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop() : null);
   return hit ? hit.model : null;
 }

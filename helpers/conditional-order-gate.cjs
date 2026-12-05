@@ -226,6 +226,7 @@ function analyze(transcriptPath) {
       if (isSkillExpansion(d) || isAgentOrigin(d)) continue;
       const t = promptText(msg);
       if (t === null || HOOK_ECHO.test(t) || isNotification(t)) continue;
+      if (/^A session-scoped Stop hook is now active with condition:/.test(t)) { operator = ''; operatorAt = d.timestamp || ''; texts = []; agents = 0; continue; }
       operator = t; operatorAt = d.timestamp || ''; texts = []; agents = 0;   // a new turn starts here
       continue;
     }
@@ -234,6 +235,10 @@ function analyze(transcriptPath) {
         if (!b) continue;
         if (b.type === 'text' && b.text) texts.push(b.text);
         if (b.type === 'tool_use' && b.name === 'Agent') agents++;
+        if (b.type === 'tool_use' && b.input) {
+          const inner = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(inner) : []);
+          for (const s of inner(b.input)) if (/CONDITION-(?:MET|NONE):/.test(s)) texts.push(s);
+        }
       }
     }
   }
