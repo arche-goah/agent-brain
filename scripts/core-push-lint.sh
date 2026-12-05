@@ -48,7 +48,7 @@ if [ -f "$NAMES" ] && git -C "$DIR" rev-parse --verify -q origin/main >/dev/null
 fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
 waited=0
-until mkdir "$LOCK" 2>/dev/null; do
+until "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; do   # not the mkdir tool (OS-26)
   # A lock whose owner died is taken over (its pid file names a process that is gone).
   owner="$(cat "$LOCK/pid" 2>/dev/null)"
   if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi

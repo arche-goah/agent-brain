@@ -28,9 +28,14 @@ fresh() { # $1 name -> a brain whose core/ is a clean checkout detached on a rel
   rm -rf "$T/$1"; mkdir -p "$T/$1/.claude/rules"; g init "$T/$1/core"; g -C "$T/$1/core" commit --allow-empty -m one
   g -C "$T/$1/core" tag v1.0.0; g -C "$T/$1/core" checkout --detach v1.0.0
 }
-run() { # $1 brain, then env assignments; prints the block's output
+run() { # $1 brain, [--xtrace <file>], then env assignments; prints the block's output
   local b="$1"; shift
-  (cd "$T/$b" && env "$@" PY="$PY" HERE="$T/stubcore/helpers" bash -c "core_alpha=\"\${core_alpha:-}\"; ahead_note=\"\${ahead_note:-}\"; upd=\"\${upd:-}\"; $BLOCK")
+  local xt=""; if [ "${1:-}" = --xtrace ]; then xt="$2"; shift 2; fi
+  if [ -n "$xt" ]; then   # the block's own trace (bash -x, stamped) for the simultaneous-start case
+    (cd "$T/$b" && env "$@" PY="$PY" HERE="$T/stubcore/helpers" PS4='+ ${EPOCHREALTIME:-} ' bash -x -c "core_alpha=\"\${core_alpha:-}\"; ahead_note=\"\${ahead_note:-}\"; upd=\"\${upd:-}\"; $BLOCK" 2>"$xt")
+  else
+    (cd "$T/$b" && env "$@" PY="$PY" HERE="$T/stubcore/helpers" bash -c "core_alpha=\"\${core_alpha:-}\"; ahead_note=\"\${ahead_note:-}\"; upd=\"\${upd:-}\"; $BLOCK")
+  fi
 }
 check() { # name, output, pattern (case glob)
   case "$2" in $3) echo "ok   $1" ;; *) echo "FAIL $1: $2"; fail=1 ;; esac
@@ -95,6 +100,10 @@ fresh m2; mkdir -p "$T/m2/config/machines"; printf '# testbox\r\n- Core update: 
 held "a Core update: off line (CRLF, any case) holds it" m2 "switched off on this machine*"
 
 fresh l; mkdir -p "$T/l/.claude-state/brain-update-auto.lock"; held "a run still going (the lock) holds a second one" l "*still going*"
+# 2026-12-03: `mkdir` of uutils coreutils (ubuntu-26.04) returns 0 for an existing directory, so the lock must not rest
+# on the mkdir TOOL. A mkdir on the PATH that always succeeds stands in for it: the standing lock still holds.
+mkdir -p "$T/fakebin"; printf "%s\n" "#!/bin/sh" "exit 0" > "$T/fakebin/mkdir"; chmod +x "$T/fakebin/mkdir"
+fresh l3; mkdir -p "$T/l3/.claude-state/brain-update-auto.lock"; held "the lock holds even where the mkdir tool reports success for an existing directory" l3 "*still going*" PATH="$T/fakebin:$PATH"
 fresh l2; mkdir -p "$T/l2/.claude-state/brain-update-auto.lock"; touch -t 200001010000 "$T/l2/.claude-state/brain-update-auto.lock"
 out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$out" "core update started automatically:*"; wait_rc "$T/l2"
 # The stub holds its run until both starts have returned (STUB_HOLD), so the first run still holds the lock when the
@@ -104,15 +113,17 @@ out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$ou
 # not seen; cause unknown (230 runs of this case on macOS, 6 in parallel, never failed). The failure output names it:
 # each start's begin and end time and pid, the lock as it stood before the release, and the stubs' own trace lines.
 now() { if [ -n "${EPOCHREALTIME:-}" ]; then printf "%s" "$EPOCHREALTIME"; else "$PY" -c "import time; print(\"%.3f\" % time.time(), end=\"\")"; fi; }
-fresh p; ( echo "begin $(now) pid ${BASHPID:-?}"; run p upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.1" &
-( echo "begin $(now) pid ${BASHPID:-?}"; run p upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.2" & wait
+fresh p; ( echo "begin $(now) pid ${BASHPID:-?}"; run p --xtrace "$T/p.x1" upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.1" &
+( echo "begin $(now) pid ${BASHPID:-?}"; run p --xtrace "$T/p.x2" upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.2" & wait
 p_lock=$(ls -ld "$T/p/.claude-state/brain-update-auto.lock" 2>&1); p_hold=$([ -e "$T/p.go" ] && echo "already there" || echo absent)
 touch "$T/p.go"; wait_rc "$T/p"
+[ -s "$T/p.x1" ] && grep -q "brain-update-auto.lock" "$T/p.x1" && echo "ok   the simultaneous-start case records its own trace" || { echo "FAIL the simultaneous-start trace is empty"; fail=1; }
 n=$(cat "$T/p.1" "$T/p.2" | grep -ac "started automatically")
 [ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1
   echo "  release at $(now); before it: hold file $p_hold, lock: $p_lock"
+  echo "  mkdir in use: $(command -v mkdir) - $(mkdir --version 2>&1 | sed -n 1p)"   # 2026-12-03: both mkdir calls of the lock returned 0 on ubuntu-26.04
   sleep 1   # the second stub's trace line
-  for f in "$T/p.1" "$T/p.2" "$T/p/.claude-state/brain-update-auto.log" "$T/p/.claude-state/stub-trace"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
+  for f in "$T/p.1" "$T/p.2" "$T/p.x1" "$T/p.x2" "$T/p/.claude-state/brain-update-auto.log" "$T/p/.claude-state/stub-trace"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
 wait_rc "$T/p"
 fresh o; held "BRAIN_UPDATE_AUTO_OFF holds it" o "BRAIN_UPDATE_AUTO_OFF*" BRAIN_UPDATE_AUTO_OFF=1
 
