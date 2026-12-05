@@ -19,5 +19,12 @@ eq "a helper changes next to the release: not release-only" "$C"'diff --git a/he
 eq "a file renamed into changelog.d: not release-only" 'diff --git a/helpers/x.cjs b/changelog.d/x.md\n' false
 eq "an empty diff: not release-only" '' false
 eq "a file named like the changelog elsewhere: not release-only" 'diff --git a/docs/CHANGELOG.md b/docs/CHANGELOG.md\n+x\n' false
+# Pin PRs (measured 2026-12-05, #666): the marketplace moves one "ref" line, a fragment goes with it.
+M='diff --git a/.claude-plugin/marketplace.json b/.claude-plugin/marketplace.json\n--- a/.claude-plugin/marketplace.json\n+++ b/.claude-plugin/marketplace.json\n@@ -21,7 +21,7 @@\n       "source": {\n'
+N='diff --git a/changelog.d/chore-beta-pin.md b/changelog.d/chore-beta-pin.md\nnew file mode 100644\n--- /dev/null\n+++ b/changelog.d/chore-beta-pin.md\n@@ -0,0 +1 @@\n+- **pin**\n'
+eq "a pin PR - one ref line and a fragment (#666): release-only" "$M"'-        "ref": "v2.1.6"\n+        "ref": "v2.1.7"\n'"$N" true
+eq "a pin PR that also changes the source url: not release-only" "$M"'-        "ref": "v2.1.6"\n+        "ref": "v2.1.7"\n-        "url": "https://a.example/x.git",\n+        "url": "https://b.example/x.git",\n' false
+eq "a ref line in plugin.json is no version line: not release-only" "$H"'-  "ref": "v1",\n+  "ref": "v2",\n' false
+eq "a version line in marketplace.json is no ref line: not release-only" "$M"'-  "version": "1",\n+  "version": "2",\n' false
 echo
 [ "$fail" -eq 0 ] && echo "release-only: all cases pass" || { echo "release-only: FAILURE"; exit 1; }

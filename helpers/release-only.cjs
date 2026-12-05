@@ -9,8 +9,13 @@
  * planned a full lint and a second request to the Windows instance - one more round for identical code. A release-only
  * change inherits every check of the head it sits on; every behaviour PR still needs its own.
  *
- * Release-only: every changed file is CHANGELOG.md, a file under changelog.d/, or .claude-plugin/plugin.json with only
- * its "version" line changed. Nothing else, no empty diff.
+ * Release-only: every changed file is CHANGELOG.md, a file under changelog.d/, .claude-plugin/plugin.json with only
+ * its "version" line changed, or .claude-plugin/marketplace.json with only "ref" lines changed (a pin PR). Nothing
+ * else, no empty diff. The pin case was measured 2026-12-05: #666 moved the beta pin v2.1.6 -> v2.1.7 (one "ref" line
+ * plus a fragment) and still asked both OS hand checks; the operator the same day, translated: when only some
+ * irrelevant text differs and the essential part, the reason for the OS and multi-device checks, stays identical, it
+ * must not block. A ref names code that was checked as its own release; which ref a channel takes is no behaviour of
+ * this repo.
  *
  *   node helpers/release-only.cjs --pr <n> [--repo owner/repo]   the PR's diff (gh pr diff)
  *   node helpers/release-only.cjs <git-dir> <base> <head>         a local range
@@ -20,8 +25,11 @@
 const { spawnSync } = require('child_process');
 
 const TEXT_FILE = /^(CHANGELOG\.md|changelog\.d\/.+)$/;
-const MANIFEST = '.claude-plugin/plugin.json';
-const VERSION_LINE = /^\s*"version"\s*:\s*"[^"]*"\s*,?\s*$/;
+// The JSON files and the one line each may change.
+const ONLY_LINE = {
+  '.claude-plugin/plugin.json': /^\s*"version"\s*:\s*"[^"]*"\s*,?\s*$/,
+  '.claude-plugin/marketplace.json': /^\s*"ref"\s*:\s*"[^"]*"\s*,?\s*$/,
+};
 
 /** Judge a unified diff: { ok: true|false, why }. */
 function judgeDiff(diff) {
@@ -34,12 +42,12 @@ function judgeDiff(diff) {
       if (h[1] !== h[2]) return { ok: false, why: `renamed: ${h[1]} -> ${h[2]}` };
       file = h[2];
       files.add(file);
-      if (file !== MANIFEST && !TEXT_FILE.test(file)) return { ok: false, why: `changes ${file}` };
+      if (!ONLY_LINE[file] && !TEXT_FILE.test(file)) return { ok: false, why: `changes ${file}` };
       continue;
     }
-    if (file !== MANIFEST || line.startsWith('+++') || line.startsWith('---')) continue;
-    if ((line.startsWith('+') || line.startsWith('-')) && !VERSION_LINE.test(line.slice(1))) {
-      return { ok: false, why: `${MANIFEST} changes more than its version line: ${line.slice(0, 80)}` };
+    if (!ONLY_LINE[file] || line.startsWith('+++') || line.startsWith('---')) continue;
+    if ((line.startsWith('+') || line.startsWith('-')) && !ONLY_LINE[file].test(line.slice(1))) {
+      return { ok: false, why: `${file} changes more than its allowed line: ${line.slice(0, 80)}` };
     }
   }
   if (!files.size) return { ok: false, why: 'no file in the diff' };
