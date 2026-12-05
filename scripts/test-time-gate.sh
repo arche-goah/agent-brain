@@ -82,6 +82,19 @@ run_case rec-unanchored '"That was the case yesterday."' record '"would_block":t
 run_case rec-anchored '"That was the case yesterday, see 2026-08-19."' record '"would_block":false' "$EN" --record
 run_case rec-duration '"This will take about 5 minutes to finish."' record '"family":"duration"' "$EN" --record
 run_case rec-nothing '"All done."' record '"record":[]' "$EN" --record
+# v2 (2026-12-05 replay, 0 of 8 sampled would-blocks were false): a word copied from this session's hook output, a word
+# after a command that read a time, and a planned daypart are no unverified claim.
+rec_tr() { # $1 name, $2 extra record line (json) before the reply, $3 reply text (json string), $4 needle
+  local tr="$T/$1.jsonl"
+  { printf '%s\n' '{"message":{"role":"user","content":"question"}}'; printf '%s\n' "$2"
+    printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$3"; } > "$tr"
+  local out; out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$EN")" | node "$G" --record 2>&1)"
+  case "$out" in *"$4"*) ok "$1";; *) bad "$1: '${out:0:200}'";; esac
+}
+rec_tr rec-copied '{"message":{"role":"user","content":"session start: brain-scan 27 days old"}}' '"The brain-scan is 27 days old, so it is due."' '"would_block":false'
+rec_tr rec-time-read '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sysctl -n kern.boottime"}}]}}' '"The Mac was restarted 5 days ago."' '"would_block":false'
+run_case rec-planned '"I will open the train PR this evening."' record '"would_block":false' "$EN" --record
+run_case rec-control '"The pin moved 3 days ago."' record '"would_block":true' "$EN" --record
 
 echo "clock (--clock):"
 run_clock() { # $1 name, $2 text, $3 now (ISO local), $4 block|allow, $5 cwd
