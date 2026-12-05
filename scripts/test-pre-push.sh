@@ -111,5 +111,18 @@ else
   fail "negative control: the push failed without the hook too"
 fi
 
+# --- 2026-12-05: no watched name into a public repo, whatever made the commit -----------------------------------------
+printf '{"names":["zorbanek"],"instances":["zorba-rig"]}\n' > "$B/.claude/rules/leak-names.json"
+P="$TMP/pubwork"; repo pubrepo "$P"; c "$P" base
+printf '{"main_ok": ["o/pubrepo"], "public": ["o/pubrepo"]}\n' > "$LIST"
+try "a public repo: a clean commit passes" ok "$P" main
+git -C "$P" checkout -qb feat/leak; echo x > "$P/g"; git -C "$P" add g
+git -C "$P" -c user.name=Zorbanek -c user.email=z@example.invalid commit -qm leak
+try "a public repo: a commit authored by a watched name is blocked" blocked "$P" feat/leak
+grep -q 'watched name' "$TMP/err" && pass "  ... and the block says so" || fail "  ... block not named: $(tr '\n' ' ' < "$TMP/err")"
+PUSH_GUARD_OK="fixture" try "  ... and no marker opens it" blocked "$P" feat/leak
+printf '{"main_ok": ["o/pubrepo"]}\n' > "$LIST"
+try "the same commit to a repo not listed public passes (private repos are no leak)" ok "$P" feat/leak
+
 [ $FAIL -eq 0 ] && echo "test-pre-push: all passed" || echo "test-pre-push: FAILED"
 exit $FAIL
