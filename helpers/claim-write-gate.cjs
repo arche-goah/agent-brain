@@ -24,6 +24,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 const { sessions } = require('./session-areas.cjs');
 const { writeTargets } = require('./shell-segments.cjs');
+const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
 const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
 const inside = (a, b) => a === b || a.startsWith(b + '/');
@@ -47,7 +48,7 @@ process.stdin.on('end', () => {
     // A shell write is a write too (2026-12-05, macOS instance: a `python3 -c` write went into a ledger another session
     // had claimed; this gate saw only Write/Edit). The targets come from the command's structure (shell-segments
     // writeTargets): redirections, tee, cp/mv destinations, sed -i, inline code that writes - never a quoted pattern.
-    const targets = input.tool_name === 'Bash'
+    const targets = isShell(input.tool_name)
       ? writeTargets(String(ti.command || ''), input.cwd || root)
       : [ti.file_path || ti.notebook_path].filter(Boolean);
     if (!targets.length) hookExit(0);
