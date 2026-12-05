@@ -51,6 +51,13 @@ at the tag and says so.
    a comment naming the tag, the pin and the time — never with a force push.
 2. **Version bump, CHANGELOG header, release commit** on a branch with a PR (a protected
    main refuses direct edits); `scripts/release-preflight.sh vX.Y.Z` green; then the tag.
+   **The release commit inherits the checks** (why: Evidence, 2026-12-03): measure
+   `node helpers/release-only.cjs <clone> <reviewed head> <release head>` first. Exit 0
+   (changelog text and the version line only) = no new content review, no OS hand check,
+   `core-push-lint.sh --fast`, no request to another machine; the merge gate, preflight
+   check 8 and `shared-memory-post.py` read the same helper. Only a PR that check 8 names as
+   missing its proofs is asked for, by name. When the release is decided before the train's
+   one review round, put the release commit into the train first: one round, one head.
 3. **Marketplace pin — part of the release, never an optional follow-up** (why:
    Evidence, 2026-08-14): a PR in the marketplace repo that moves the plugin's `ref` to
    the new tag, by that repo's own merge rules.
@@ -77,5 +84,10 @@ at the tag and says so.
   freeze gate held new core branches — the train was closed days before its release. The
   operator: "As long as no pin is acutely due, the train is collected." Since then `open`
   takes the operator's word naming the release, and a scope without it holds nothing.
+- 2026-12-03: release 2.1.8 sat on train #711, content-reviewed and hand-checked at af975e7d;
+  the release head changed only CHANGELOG.md, changelog.d/ and the version line. The chain
+  still planned a full lint and a second review and Windows check of it - a round between two
+  machines for identical code, stopped only by the operator's question. Since then the
+  release-only helper decides, before any request goes out.
 - 2026-11-02: this skill lived in an instance-only plugin (as a local deviation from the
   one-system rule); the operator moved it into the core ("these should be core skills").

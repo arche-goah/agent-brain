@@ -426,6 +426,34 @@ def os_check_not_needed(text: str, extra=()) -> str:
             "OS out of the sentence that asks (\"Content review of #N: Fit, Design, Cost, Gaps\").")
 
 
+RELEASE_ONLY_JS = Path(__file__).resolve().parents[1] / "helpers" / "release-only.cjs"
+
+
+def release_only_asked(text: str, title: str) -> str:
+    """The refusal text when a request asks any check (content review or OS hand check) of a PR that is a release
+    commit only - changelog text and the version line (helpers/release-only.cjs, the one reader). Measured 2026-12-03 on
+    the macOS instance: release 2.1.8 (#744/#745) differed from the reviewed and hand-checked train head only in
+    CHANGELOG.md, changelog.d/ and the version line, and a request for one more content review and Windows check of it
+    was written - one more round between two machines for identical code. Such a head inherits the checks of the head
+    below it; release-preflight check 8 names any PR whose proofs are really missing, and those are asked by name."""
+    prs = asked_prs(check_sentences(text) + [title], pr_repo_default())
+    hit = []
+    for repo, n in dict.fromkeys(prs):
+        try:
+            env = dict(os.environ, RELEASE_ONLY_GH=os.environ.get("SHARED_MEMORY_POST_GH", "gh"))
+            r = subprocess.run(["node", str(RELEASE_ONLY_JS), "--pr", n, "--repo", repo], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired):
+            continue  # unread is never release-only: the request goes on to the other checks
+        if r.returncode == 0:
+            hit.append(f"{repo}#{n}")
+    if not hit:
+        return ""
+    return (", ".join(hit) + " changes only changelog text and the version line: it inherits the content reviews and OS "
+            "checks of the head it sits on - nothing to ask. If release-preflight.sh check 8 names a PR without its "
+            "proofs, ask for THAT PR, or say why this head needs a check: --hand-check-ok <reason>.")
+
+
 def os_check_not_ready(text: str) -> str:
     """The refusal text when `text` asks an OS check of a PR whose CI at the head is not green."""
     asked = check_sentences(text)
@@ -540,6 +568,9 @@ def main() -> int:
         needless = os_check_not_needed(a.title + "\n" + body, [a.title] if title_rule else [])
         if needless:
             return refuse(needless)
+        inherited = release_only_asked(body, a.title)
+        if inherited:
+            return refuse(inherited)
     if a.kind == "request" and not a.ci_not_green_ok:
         early = os_check_not_ready(a.title + "\n" + body)
         if early:
