@@ -470,6 +470,15 @@ case "$(feed6 "$R1")" in *'"decision":"block"'*) ok "with the real two-line echo
 R2="$T/loopr2.jsonl"; { cat "$R1"; realfb "$FIRST6"; said c; } > "$R2"
 case "$(feed6 "$R2")" in *'"decision"'*) bad "real echo: the third block still blocks";;
   *'PLAIN'*'loop brake'*) ok "with the real two-line echo the third block ends the turn";; *) bad "real echo: loop brake silent";; esac
+# A check's own loopLimit (2026-12-04): with loopLimit 4 the third block in a row still blocks, the fifth brakes; a value
+# below the default is ignored.
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block","loopLimit":4}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+case "$(feed6 "$L2")" in *'"decision":"block"'*) ok "loopLimit 4: the third block in a row still blocks";; *) bad "loopLimit 4 braked at the third block";; esac
+L5="$T/loop5.jsonl"; { cat "$L2"; fb; said d; fb; said e; } > "$L5"
+case "$(feed6 "$L5")" in *'"decision"'*) bad "loopLimit 4: the fifth block still blocks";; *'loop brake'*) ok "loopLimit 4: the fifth block brakes";; *) bad "loopLimit 4: fifth block silent";; esac
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block","loopLimit":1}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+case "$(feed6 "$L1")" in *'"decision":"block"'*) ok "loopLimit below the default is ignored (the second block still blocks)";; *) bad "loopLimit 1 lowered the brake";; esac
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
 # A re-issue wording that starts with another check's label is not read as that check's echo.
 printf '{"reissueLine":"OTHER message again","checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
 FIRST6B="$(feed6 "$R0")"

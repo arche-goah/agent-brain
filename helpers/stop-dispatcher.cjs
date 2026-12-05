@@ -437,7 +437,11 @@ process.stdin.on('end', async () => {
   // Loop brake: a check that blocked the last LOOP_LIMIT Stop passes in a row lets the turn end now.
   if (results.length && input.transcript_path) {
     const streaks = priorStreaks(input.transcript_path, results.map((r) => r.check));
-    const braked = results.filter((r) => (streaks.get(r.check.marker) || 0) >= LOOP_LIMIT);
+    // A check may name its own limit (`loopLimit`, an integer >= 2): a check whose way out is to work on, not to
+    // rephrase (the idle gate), loses its teeth at the third block - measured 2026-12-04 on the macOS instance: 95
+    // loop brakes of AUTONOMOUS-IDLE in .claude-state/stop-loops.jsonl, each an idle turn end the gate had seen.
+    const limitOf = (c) => (Number.isInteger(c.loopLimit) && c.loopLimit >= LOOP_LIMIT ? c.loopLimit : LOOP_LIMIT);
+    const braked = results.filter((r) => (streaks.get(r.check.marker) || 0) >= limitOf(r.check));
     for (const r of braked) {
       const n = streaks.get(r.check.marker);
       recordLoop(r, n);
