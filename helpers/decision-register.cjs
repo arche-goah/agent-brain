@@ -65,6 +65,11 @@ function config() {
     state: path.join(ROOT, '.claude-state', 'decision-register-denied.json'),
     recurring: [...RECURRING, ...(d.recurring_patterns || [])].map((p) => { try { return new RegExp(p, 'iu'); } catch (e) { return null; } }).filter(Boolean),
     deferral: [...DEFERRAL, ...(d.deferral_patterns || [])].map((p) => { try { return new RegExp(p, 'giu'); } catch (e) { return null; } }).filter(Boolean),
+    // A question asked anew in every session by design is never matched against an earlier answer: its header names it
+    // (measured 2026-12-03 on the macOS instance, session ebcdf2ca: the session-mode question went through the register's
+    // model judgement and reached the operator after 2 min 18 s; an earlier session's mode answer is no answer for this
+    // one). `mode-confirm` is built in - the core's own run-mode question; instances add theirs as `exempt_headers`.
+    exempt: new Set(['mode-confirm', ...(d.exempt_headers || [])].map((h) => String(h).trim().toLowerCase())),
   };
 }
 
@@ -256,6 +261,7 @@ function post(input, cfg) {
 function pre(input, cfg) {
   if (process.env.DECISION_REGISTER_CHILD) return null;
   const qs = (((input.tool_input || {}).questions) || []).filter((q) => q && q.question)
+    .filter((q) => !cfg.exempt.has(String(q.header || '').trim().toLowerCase()))
     .map((q) => q.question + optText((q.options || []).map((o) => o.label).filter(Boolean)));
   const all = load(cfg.register);
   const entries = all.filter((e) => e.session !== input.session_id || e.date < new Date().toISOString().slice(0, 10));

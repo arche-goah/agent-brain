@@ -78,6 +78,17 @@ printf '{"register":"reg.jsonl","recurring_patterns":["\\\\bcarry on alone\\\\b"
 out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' pre s-new5 'Tools for the field nodes: carry on alone?')"
 case "$out" in *'"deny"'*) bad "instance recurring pattern ignored";; *) ok "instance recurring pattern passes";; esac
 printf '{"register":"reg.jsonl"}' > "$P/.claude/rules/decision-register.json"
+# 10d. a question asked anew every session by design is exempt by its header (macOS 2026-12-03: the session-mode
+#      question went through the model judgement and reached the operator after 2 min 18 s)
+hpre() { printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"%s","tool_input":{"questions":[{"question":"%s","header":"%s"}]}}' "$1" "$2" "$3" | run; }
+out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' hpre s-new6 "$NEWQ" 'mode-confirm')"
+case "$out" in *'"deny"'*|*additionalContext*) bad "mode-confirm header was judged: $out";; *) ok "mode-confirm header is exempt";; esac
+printf '{"register":"reg.jsonl","exempt_headers":["Session mode"]}' > "$P/.claude/rules/decision-register.json"
+out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' hpre s-new7 "$NEWQ" 'Session mode')"
+case "$out" in *'"deny"'*|*additionalContext*) bad "instance exempt header was judged: $out";; *) ok "instance exempt_headers pass";; esac
+out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' hpre s-new8 "$NEWQ" 'Tools')"
+case "$out" in *'"permissionDecision":"deny"'*) ok "negative control: another header is still judged";; *) bad "another header passed: $out";; esac
+printf '{"register":"reg.jsonl"}' > "$P/.claude/rules/decision-register.json"
 # 10d. the model names an object that does not stand in both questions -> no deny
 out="$(STUB_OUT='{"same":[{"n":1,"object":"budget"}]}' pre s-new6 "$NEWQ")"
 case "$out" in *'"deny"'*) bad "unanchored object denied";; *) ok "unanchored object passes";; esac
