@@ -572,6 +572,27 @@ check "a mid-turn correction followed by another message, answered without a cau
 { user "work through the list"; asst "on it"; qcmd "that is already active! something went wrong"; asst "On it."; qcmd "and note the log path for later"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
 Carrier: none — the cause is unknown, nothing to build until it is measured, operator-ok: \"that is already active! something went wrong\""; write "$CWD/$REG"; } > "$T/q5.jsonl"
 check "the cause named after the later message answers the earlier correction" "$T/q5.jsonl" allow "$CWD"
+# --- a correction given as a question-tool answer (2026-12-05, macOS instance: of 22 reproach-shaped answers since
+# 2026-11-04 none was judged - the gate read typed prompts and mid-turn messages only)
+ans() { printf '{"type":"user","timestamp":"2026-10-26T10:05:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "User has answered your questions: \"Release now?\"=\"$2\". You can now continue.")"; }
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa1.jsonl"
+check "a correction given as a question-tool answer, answered without a cause" "$T/qa1.jsonl" block "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
+Carrier: none — the cause is unknown, nothing to build until it is measured, operator-ok: \"why did you wait with it? something went wrong\""; write "$CWD/$REG"; } > "$T/qa2.jsonl"
+check "  ... answered with a cause line after the answer" "$T/qa2.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "Yes, release now (Recommended)"; asst "Released."; } > "$T/qa3.jsonl"
+check "negative control: a plain choice in the question tool is no correction" "$T/qa3.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; refuse a1 "held"; asst "Released."; } > "$T/qa4.jsonl"
+check "negative control: a refused question (error result) carries no operator words" "$T/qa4.jsonl" allow "$CWD"
+# the classifier's answer record of THIS question decides, not the nearest other one (measured 2026-12-05: two answers a
+# minute apart, the first record was the other question's)
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "hmm, the other way"; asst "Released."; } > "$T/qa5.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:04:59.000Z","mode":"answer","session":"qa5","model":{"correction":false},"prompt":"Question: Something else entirely?"}' \
+  '{"at":"2026-10-26T10:05:30.000Z","mode":"answer","session":"qa5","model":{"correction":true},"prompt":"Question: Release now?"}' > "$T/ic5.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic5.jsonl")" check "the record naming this question reads it as a correction (no word hit)" "$T/qa5.jsonl" block "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa6.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:05:02.000Z","mode":"answer","session":"qa6","model":{"correction":false},"prompt":"Question: Release now?"}' > "$T/ic6.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic6.jsonl")" check "  ... and its no beats a word hit (the model decides, operator 2026-11-18)" "$T/qa6.jsonl" allow "$CWD"
 
 # --- --pre (PreToolUse): in a correction turn the class comes before the instance (operator 2026-11-03: "or once again
 # only the instance fixed afterwards instead of the class?"). The day's case: the first edit went to the model script.

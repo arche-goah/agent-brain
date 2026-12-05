@@ -52,7 +52,8 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { isNotification, isAgentOrigin, isSkillExpansion, isTranscriptRecord, operatorWords, queuedHumanPrompt } = require('./turn-kind.cjs');
+const { isNotification, isAgentOrigin, isSkillExpansion, isTranscriptRecord, operatorWords, queuedHumanPrompt,
+  questionAnswers, answerText } = require('./turn-kind.cjs');
 const { gateLabel } = require('./gate-label.cjs');
 const { ownEcho, declare } = require('./stop-echo.cjs');
 const { intents, intentFor } = require('./autonomous-mode.cjs');
@@ -357,9 +358,20 @@ function readTurns(tp, tail) {
   const turns = [];
   let cur = null;
   let fired = false;
+  const isAnswer = questionAnswers();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    // An answer through the question tool is operator words too (2026-12-05, macOS instance: of 22 reproach-shaped
+    // answers since 2026-11-04 - "why did you wait with it? you could have done it any time!!!" - none was judged; the
+    // gate read typed prompts and mid-turn messages only). Kept with the segment it lands in, answer parts only.
+    if (cur && isAnswer(d)) {
+      const a = answerText(d);
+      // the questions it answers: the classifier's `answer` record carries "Question: <q>", that is how it is found
+      const raw = JSON.stringify((d.message && d.message.content) || '');
+      const qs = [...raw.matchAll(/\\"([^"\\]{8,}?)\\"\s*=\s*\\"/g)].map((m) => m[1]);
+      if (a.trim()) (cur.answers = cur.answers || []).push({ text: a, qs, when: d.timestamp || '', at: cur.texts.length });
+    }
     // A message the operator types while the agent works lands as a queued_command attachment, not a user
     // record; it opens its own segment (measured on the macOS instance 2026-10-29: in one long turn every
     // correction arrived this way and none was judged; the instance copy carried this until the pin removed it).
@@ -469,6 +481,7 @@ function shellWrites(shell, cwd, since) {
 // disagreements the model was right in 30, the words in 7 - every word hit there was a false alarm).
 function firstCorrection(group, cwd, transcriptPath, rx, causeRx) {
   let known = null;
+  let knownAns = null;
   for (let i = 0; i < group.length; i += 1) {
     const seg = group[i];
     let hit = correctionIn(seg.prompt, rx);
@@ -477,9 +490,30 @@ function firstCorrection(group, cwd, transcriptPath, rx, causeRx) {
     if (intent && typeof intent.correction === 'boolean') {
       hit = intent.correction ? hit || sentenceAt(stripQuoted(seg.prompt), 0) : null;
     }
-    if (!hit) continue;
-    if (causeRx && causeIn(group.slice(i).flatMap((t) => t.texts), causeRx)) continue;
-    return hit;
+    if (hit && !(causeRx && causeIn(group.slice(i).flatMap((t) => t.texts), causeRx))) return hit;
+    // the question-tool answers inside this segment: the classifier's `answer` record decides like a prompt's, else
+    // the words; the cause counts from the texts written after the answer
+    for (const a of seg.answers || []) {
+      let ah = correctionIn(a.text, rx);
+      if (!knownAns) knownAns = intents(transcriptPath, cwd, 'answer');
+      const t = Date.parse(a.when || '');
+      // the record of THIS answer: the one whose prompt names one of its questions (within 10 min), else the nearest in
+      // time within 2 min - several questions answered within a minute each get their own record (measured 2026-12-05:
+      // the first record after the time was another question's, and a real correction read as none)
+      const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const byQ = Number.isNaN(t) ? [] : knownAns.filter((r) => Math.abs(r.at - t) <= 600000 && r.prompt
+        && (a.qs || []).some((q) => fold(r.prompt).includes(fold(q).slice(0, 40))));
+      const near = Number.isNaN(t) ? [] : knownAns.filter((r) => Math.abs(r.at - t) <= 120000);
+      const pick = (l) => l.sort((x, y) => Math.abs(x.at - t) - Math.abs(y.at - t))[0] || null;
+      const rec = pick(byQ) || pick(near);
+      if (rec && rec.model && typeof rec.model.correction === 'boolean') {
+        ah = rec.model.correction ? ah || sentenceAt(stripQuoted(a.text), 0) : null;
+      }
+      if (!ah) continue;
+      const after = seg.texts.slice(a.at).concat(group.slice(i + 1).flatMap((x) => x.texts));
+      if (causeRx && causeIn(after, causeRx)) continue;
+      return ah;
+    }
   }
   return null;
 }
@@ -767,7 +801,9 @@ function causeIn(texts, rx) {
 // operator's own messages of the transcript - an invented quote releases nothing.
 const OK_QUOTE = /operator-ok:\s*["„“]([^"„“”\n]{4,})["“”]/iu;
 function noCarrierAgreed(texts, rxNone, turns) {
-  const said = turns.map((t) => operatorWords(t.prompt || '')).join('\n').toLowerCase();
+  // the operator's words include their question-tool answers (2026-12-05: an answer is where an agreement is given)
+  const said = turns.map((t) => [operatorWords(t.prompt || ''), ...(t.answers || []).map((a) => a.text)].join('\n'))
+    .join('\n').toLowerCase();
   return texts.some((t) => t.split('\n').some((line) => {
     if (!rxNone.test(stripQuoted(line))) return false;
     const q = OK_QUOTE.exec(line);
