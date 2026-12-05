@@ -423,7 +423,7 @@ function branchFiles(cwd) {
   // the remote's default branch, not a fixed `main` (review of #478)
   let base = 'origin/main';
   try { base = git(['rev-parse', '--abbrev-ref', 'origin/HEAD']).trim() || base; } catch (e) { /* no origin/HEAD set: main */ }
-  try { return git(['diff', '--name-only', `${base}...HEAD`]).split('\n').filter(Boolean); } catch (e) { return null; }
+  try { return git(['diff', '--name-only', '--no-renames', `${base}...HEAD`]).split('\n').filter(Boolean); } catch (e) { return null; }
 }
 
 /** The PR's files for `gh pr create`. With `-R <repo>` naming another repo than the checkout the call runs in, the
@@ -480,7 +480,7 @@ function checkCommit(cmd, ps, cwd, getModel) {
   if (!fs.existsSync(path.join(root, 'pr-risk.json'))) return 0;
   let files = process.env.CONTENT_REVIEW_GATE_FILES;
   if (files === undefined) {
-    try { files = execFileSync('git', ['-C', root, 'diff', '--cached', '--name-only'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+    try { files = execFileSync('git', ['-C', root, 'diff', '--cached', '--name-only', '--no-renames'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch (e) { return 0; }
   }
   const fl = floor(String(files).split('\n').filter(Boolean));
