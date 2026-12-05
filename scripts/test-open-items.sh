@@ -663,14 +663,21 @@ printf '%s\n' '' '- [ ] Carried by bare number' '  id: carried' '  exit: in-pr 2
   '- [ ] In-pr ref on the next line' '  id: inpr-cont' '  exit: in-pr 2026-10-28 — skill text as the' '  follow-up core#31' '' \
   '- [ ] Exit names a merged PR' '  id: merged-named' '  exit: ai-does-it 2026-10-28 — built in core#77, next train' '' \
   '- [ ] Exit names an open and a closed PR' '  id: mixed-named' '  exit: ai-does-it 2026-10-28 — core#31 carries part, core#78 merged' '' \
-  '- [ ] Never sorted' '  id: unsorted' '  check: none — needs a hand at the bench' >> "$G/docs/x/open.md"
+  '- [ ] Never sorted' '  id: unsorted' '  check: none — needs a hand at the bench' '' \
+  '- [ ] In-pr newer than the list' '  id: inpr-fresh' '  exit: in-pr 2026-12-05 me/core#40' '' \
+  '- [ ] In-pr merged, not in the list' '  id: inpr-merged' '  exit: in-pr 2026-12-05 me/core#41' >> "$G/docs/x/open.md"
 git -C "$G" add -A
 git -C "$G" -c user.email=t@t -c user.name=t commit -qm carried
 printf '{"data":{"viewer":{"login":"me"},"search":{"issueCount":5,"nodes":[%s,%s,%s,%s,%s]}}}\n' \
   "$(pr core 31 me 2026-10-28 '' 2026-10-28T11:00:00Z '[]' '[]')" "$(pr core 32 me 2026-10-28 '' 2026-10-28T11:00:00Z '[]' '[]')" \
   "$(pr core 33 me 2026-10-28 '' 2026-10-28T11:00:00Z '[]' '[]')" "$(pr suite-x 33 me 2026-10-28 '' 2026-10-28T11:00:00Z '[]' '[]')" \
   "$(pr core 34 me 2026-10-28 '' 2026-10-28T11:00:00Z '[]' '[]' | sed 's#"isDraft"#"headRefName":"fix/thing","isDraft"#')" > "$T/prs-carried.json"
-out=$(OPEN_ITEMS_PR_FIXTURE="$(native "$T/prs-carried.json")" OPEN_ITEMS_WAIT_COLLAPSE=50 run "" "$G")
+printf '%s\n' '{"me/core#40":"OPEN","me/core#41":"MERGED"}' > "$T/pr-states.json"
+out=$(OPEN_ITEMS_PR_FIXTURE="$(native "$T/prs-carried.json")" OPEN_ITEMS_PR_STATE_FIXTURE="$(native "$T/pr-states.json")" OPEN_ITEMS_WAIT_COLLAPSE=50 run "" "$G")
+# 2026-12-05 (macOS instance): in-pr agent-brain#758 read as "names no open PR any more" right after the PR opened -
+# the search list did not hold it yet. A named PR missing from the list is read directly.
+has "waiting on the open PR me/core#40" "$(line ' inpr-fresh ' "$out")" && ok "an in-pr PR missing from the search list but open waits on it" || bad "inpr-fresh: $(line ' inpr-fresh ' "$out")"
+has "names no open PR any more" "$(line ' inpr-merged ' "$out")" && ok "an in-pr PR missing from the list and merged hands the entry back (control)" || bad "inpr-merged: $(line ' inpr-merged ' "$out")"
 has "waiting on the open PR core#31" "$(line ' carried ' "$out")" && ok "entry naming an open PR waits on it" || bad "carried: $(line ' carried ' "$out")"
 has "waiting on the open PR core#32" "$(line ' carried-ref ' "$out")" && ok "repo#N names the PR" || bad "carried-ref: $(line ' carried-ref ' "$out")"
 has "waiting on the open PR core#32" "$(line ' carried-own ' "$out")" && ok "owner/repo#N names the PR" || bad "carried-own: $(line ' carried-own ' "$out")"

@@ -122,15 +122,20 @@ with tempfile.TemporaryDirectory() as td:
     out = record(root, "s1b", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
     ok(e["sessions_seen"] == 2 and e["days_seen"] == 1, "a second session on the same day counts a session, not a day")
-    ok(not e.get("handled_at") and e.get("reopened") == 1, "handled but back at a later start: reopened, handled cleared")
+    # 2026-12-05: the same measured content at a later start is no new finding - the mark stays (it was reopened at
+    # every start of any session before, measured: 36e8a9eb six times in one day)
+    ok(e.get("handled_at") and not e.get("reopened"), "handled, back unchanged at a later start: stays handled")
+    out = record(root, "s1c", body(AI1 + "\n    a new item in it", OP1))
+    e = state(root)["findings"][k_ai]
+    ok(not e.get("handled_at") and e.get("reopened") == 1, "handled, back with changed content: reopened, handled cleared")
 
     out = record(root, "s2", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
-    ok(e["sessions_seen"] == 3 and e["days_seen"] == 2, "a new day counts a day")
+    ok(e["sessions_seen"] == 4 and e["days_seen"] == 2, "a new day counts a day")
     ok("[finding|loud]" not in out, "two days are below the loud mark (data: 3 days)")
 
     out = record(root, "s3", body(AI1, OP1, PROOF))
-    ok(f"[finding|loud] {k_ai} seen on 3 days (4 sessions), not handled:" in out, "loud after N (data: 3) days")
+    ok(f"[finding|loud] {k_ai} seen on 3 days (5 sessions), not handled:" in out, "loud after N (data: 3) days")
     ok(f"[finding|operator+loud] {k_op}" in out, "an operator item that is loud carries both tags")
     ok(PROOF in out, "the proof line session-audit reads stays verbatim")
     ok("!! session-start findings: 3 " in out, "the proof line is counted too")
@@ -141,7 +146,7 @@ with tempfile.TemporaryDirectory() as td:
     ok(k_ai not in out, "a closed finding is not in the brief")
     record(root, "s5", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
-    ok(not e.get("closed_at") and e["sessions_seen"] == 5 and e["days_seen"] == 4, "a closed finding that returns is reopened and counts on")
+    ok(not e.get("closed_at") and e["sessions_seen"] == 6 and e["days_seen"] == 4, "a closed finding that returns is reopened and counts on")
 
     out = record(root, "s6", body(AI1, OP1), env={"BOOTUP_FULL_FINDINGS": "1"})
     ok(AI1 in out and "session-start findings:" not in out, "BOOTUP_FULL_FINDINGS=1 keeps every line")
@@ -162,6 +167,30 @@ with tempfile.TemporaryDirectory() as td:
     _, b1 = run(root, ["brief"])
     _, b2 = run(root, ["--brief"])
     ok(b1 == b2 and "session-start findings: 1" in b1, "--brief prints the brief view of the state")
+
+with tempfile.TemporaryDirectory() as td:
+    # waiting (2026-12-05): a finding that waits on another party leaves the open count, has its own list, and is open
+    # again when its date passes or its measured content changes
+    root = Path(td)
+    record(root, "s1", body(AI1, OP1))
+    k_ai = sf.fid(AI1)
+    rc, _ = run(root, ["wait", k_ai, "--on", "main-session", "--why", "its ledger entries", "--until", "2026-11-03"])
+    e = state(root)["findings"][k_ai]
+    ok(rc == 0 and sf.state_of(e, "2026-11-01") == "waiting", "wait: the finding waits")
+    _, wl = run(root, ["waiting"], env={"START_FINDINGS_TODAY": "2026-11-01"})
+    ok("waiting on main-session:" in wl and k_ai in wl, "waiting: its own list, grouped by whom it waits on")
+    out = record(root, "s2", body(AI1, OP1))
+    e = state(root)["findings"][k_ai]
+    ok(sf.state_of(e, "2026-11-02") == "waiting" and "1 waiting" in out, "a later start with the same content keeps the wait")
+    record(root, "s4", body(AI1, OP1))
+    e = state(root)["findings"][k_ai]
+    ok(not e.get("waiting") and e.get("wait_ended", {}).get("why") == "its date passed", "the wait ends when its date passed")
+    run(root, ["wait", k_ai, "--on", "operator", "--why", "his hand step"])
+    record(root, "s5", body(AI1 + "\n    a new item", OP1))
+    e = state(root)["findings"][k_ai]
+    ok(not e.get("waiting") and e.get("wait_ended", {}).get("why") == "the measured content changed", "the wait ends when the content changes")
+    rc, _ = run(root, ["wait", k_ai, "--on", "x", "--why", "y", "--until", "soon"])
+    ok(rc == 2, "--until takes a date only")
 
 print("start-findings: all cases pass" if not fails else f"start-findings: {fails} FAILURES")
 sys.exit(1 if fails else 0)
