@@ -422,8 +422,16 @@ process.stdin.on('end', async () => {
   const cfg = loadConfig();
   // The re-issue pass runs only the checks that opted in (header, RE-ISSUE PASS).
   const reissue = !!input.stop_hook_active;
-  const eligible = cfg.checks.filter((c) => !reissue || c.onReissue === 'run');
+  // SUBAGENT STOP (2026-12-05, replay on the macOS instance: 346 agent spawns since 2026-10-01 ended with no Stop check at
+  // all; a helper's agent read on around a refusal and reported "measured" numbers no check looked at). On SubagentStop
+  // only the rows marked `"subagent": true` run, against the AGENT's transcript, and as recorders unless the row says
+  // `"subagent_mode": "block"` - a new reader on 857 agent transcripts earns its block by a replay first.
+  const sub = input.hook_event_name === 'SubagentStop';
+  const eligible = cfg.checks
+    .filter((c) => (sub ? c.subagent === true : true) && (!reissue || c.onReissue === 'run'))
+    .map((c) => (sub ? { ...c, mode: c.subagent_mode === 'block' ? c.mode : 'record' } : c));
   if (eligible.length === 0) hookExit(0);
+  if (sub && input.agent_transcript_path) input = { ...input, transcript_path: input.agent_transcript_path, subagent: true };
 
   const kind = input.transcript_path ? turnKind(input.transcript_path) : 'unknown';
   const payload = { ...input, turn_kind: kind };
