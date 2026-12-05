@@ -73,6 +73,12 @@ run_case incident-en '"In a conflict the one who lets go last always wins."' Ask
 run_case rule-plus-write '"Der Fader sendet grundsaetzlich absolut, darum baue ich das so."' Write block
 run_case rule-plus-instruction '"Ein Motorfader haelt nie von selbst.\n\n1. **Pult 201** hochziehen."' - block
 
+# --- v4 (2026-12-05): a description of what was built, a report "the rule is fixed", and a hedged universal before an
+# instruction (the two missed cases: "that is almost always the cable: 1. **...**")
+run_case built-description '"The gate now ends with 0 every time, so I write the fixture."' Write allow
+run_case rule-report '"The rule is fixed and the diff is clean."' Write allow
+run_case hedged-universal '"That is almost always the cable.\n\n1. **Swap** the cable."' - block
+
 # --- the record carries the sentence, early enough for the dispatcher's 300-character record (2026-11-18) ---
 tr="$T/sentence.jsonl"
 printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
@@ -146,7 +152,9 @@ tr="$T/answer-write-before.jsonl"
   printf '%s\n' '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"qa2","content":"The user answered: go"}]}}'
   printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"In a conflict the one who lets go last always wins."}]}}'; } > "$tr"
 out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
-case "$out" in *PREMISE-GATE*) ok "premise after the answer, files written before it: blocks";; *) bad "premise after answer with earlier write did not block: '$out'";; esac
+# v4 (2026-12-05 replay of 115 single holds: a rule word anywhere plus any write anywhere was 0 of 7 sampled real):
+# files written BEFORE the sentence do not rest on it - the sentence came after the work.
+case "$out" in "") ok "premise after the answer, files written only before it: allows";; *) bad "earlier write still carries a later sentence: '$out'";; esac
 
 echo
 [ "$fail" -eq 0 ] && echo "premise-gate fixtures: ALL passed" || echo "FAILURE"
