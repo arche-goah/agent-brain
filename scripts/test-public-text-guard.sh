@@ -28,7 +28,7 @@ printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exi
 
 # --- layout: a brain with a watch list, a fake gh, a public and a private clone ---
 B="$T/brain"; mkdir -p "$B/.claude/rules" "$T/bin"
-printf '{"names": ["zorbalina"], "instances": ["zorba-rig"]}\n' > "$B/.claude/rules/leak-names.json"
+printf '{"names": ["zorbalina", "jozb\\u00e9"], "instances": ["zorba-rig"]}\n' > "$B/.claude/rules/leak-names.json"
 cat > "$T/bin/fake-gh.cjs" <<'EOF'
 const a = process.argv.slice(2).join(' ');
 if (a.includes('repos/o/pub')) console.log('public');
@@ -361,6 +361,24 @@ WORDS="$(printf 'open push tag notes commit %.0s' $(seq 1 4000))"
 LONG2="$(printf 'cat <<< y\ngit log --grep "%s' "$WORDS")"
 t0=$SECONDS; rc=$(run "$GATE" "$T/namedpriv" "$LONG2"); dt=$((SECONDS - t0))
 [ "$dt" -le 3 ] && ok "an unreadable line with 20000 publishing words is read in ${dt}s (rc=$rc)" || bad "the 20000-word line took ${dt}s"
+
+# Every gh subcommand that publishes, from the one list in published-text.cjs (weak-checks run 2026-11-29, finding 15:
+# each of these passed with a watch-listed name).
+printf 'Notes from zorbalina.\n' > "$T/gist-named.md"
+expect "gh gist create --public with a named file blocks"   block "$T/privclone" "gh gist create --public $NT/gist-named.md"
+expect "gh gist create with a named description blocks"     block "$T/privclone" "gh gist create -d \"for zorbalina\" $NT/clean.md"
+expect "gh repo edit --description with a name blocks"      block "$T" 'gh repo edit o/pub --description "kept by zorbalina"'
+expect "gh label create named, to a public repo, blocks"    block "$T" 'gh label create -R o/pub zorbalina --color ff0000'
+expect "gh repo create with a named description blocks"     block "$T" 'gh repo create o/new --public --description "zorbalina tools"'
+expect "gh gist create with a clean file passes (control)"  allow "$T/privclone" "gh gist create --public $NT/clean.md"
+expect "gh repo edit of a private repo passes (control)"    allow "$T" 'gh repo edit o/priv --description "kept by zorbalina"'
+expect "gh label create, clean, passes (control)"           allow "$T" 'gh label create -R o/pub triage --color ff0000'
+expect "gh pr create -d (draft) keeps reading the title"    block "$T" 'gh pr create -R o/pub -d --title "for zorbalina" --body x'
+# Names with a non-ASCII last letter, composed (NFC) and decomposed (NFD) (finding 16).
+NFC="$(printf 'thanks jozb\303\251.')"; NFD="$(printf 'thanks jozbe\314\201.')"
+expect "a non-ASCII name (NFC) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFC\""
+expect "a non-ASCII name (NFD) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFD\""
+expect "a longer word around it is no hit (control)"        allow "$T" "gh pr comment 1 -R o/pub --body \"$(printf 'jozb\303\251x')\""
 
 [ "$fail" -eq 0 ] && echo "public-text-guard: all checks passed" || echo "public-text-guard: FAILURE"
 exit "$fail"
