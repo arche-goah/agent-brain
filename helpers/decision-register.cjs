@@ -387,7 +387,8 @@ function cli(argv) {
     const min = Number(arg('--min') || cfg.minScore);   // the register gate's own threshold: measured 5 hits on the 2026-12-05 review, the incident among them
     // only what PROPOSES something: a review report also quotes the incidents themselves, and those match the very
     // protocol entries they came from (measured on the 2026-12-05 report: 64 hits at 0.3 without the filter)
-    const marker = new RegExp(arg('--marker') || ['\\b(propos|suggest|recommend)', ...cfg.proposalMarkers].join('|'), 'iu');
+    // no regex from the command line (CodeQL, 2026-12-05): English built in, the instance's words as data
+    const marker = new RegExp(['\\b(propos|suggest|recommend)', ...cfg.proposalMarkers].join('|'), 'iu');
     let hits = 0;
     for (const p of proposals(report).filter((x) => marker.test(x))) {
       const cs = candidates(p, entries, min, 2);   // two: the prefilter often ranks the deciding answer second
