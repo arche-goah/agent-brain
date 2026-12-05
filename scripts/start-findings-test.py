@@ -177,7 +177,7 @@ with tempfile.TemporaryDirectory() as td:
     ok(len(ids) == 8 and rcs == [0] * 8 and len(marked) == 8, "parallel handled runs: all end 0, every mark kept")
     ok(not (root / ".claude-state" / "start-findings.lock").exists(), "the lock is gone after the runs")
     lock = root / ".claude-state" / "start-findings.lock"
-    lock.write_text("")
+    lock.write_text("", encoding="utf-8")
     os.utime(lock, (0, 0))
     rc, _ = run(root, ["handled", ids[0], "--how", "after a crashed holder"])
     ok(rc == 0 and not lock.exists(), "a stale lock (crashed holder) is taken over")
