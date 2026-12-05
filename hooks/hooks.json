@@ -20,7 +20,12 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/root-cause-gate.cjs\" --pre",
             "timeout": 10
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/claim-write-gate.cjs\"",
