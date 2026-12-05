@@ -65,6 +65,18 @@ const BUILTIN_ASK = [
   '\\bdo you need (anything|something)\\b',
   '\\bput (the |your )?(open )?(decisions|questions) to me\\b',
 ];
+// PRESENCE: the operator says they are at the machine and wants the questions and dialogs NOW - no mode switch, no
+// mode question (operator 2026-12-05, translated: "that should be no extra question and no mode switch either: when I say
+// 'questions to me now', 'ask me', 'what do you need', and so on, then you may ask me too"). Measured the same day on the
+// macOS instance: "I am here, let us enter it now" was read by the classifier as neither asks_open nor an off-word, and
+// every confirmation dialog of that turn was held. The operator's own presence words outrank the model's reading.
+const BUILTIN_PRESENT = [
+  "\\bi(?:'m| am) (here|back|at the (desk|machine))\\b",
+  '\\b(questions|dialogs?) (for|to) me( now)?\\b',
+  '\\b(questions|dialogs?) now\\b',
+  '\\bask me( now)?\\b',
+  '\\bwhat do you need( from me)?\\b',
+];
 const BUILTIN_YES = ['^\\s*yes\\b'];
 // A session close word is NO mode switch: it ends the autonomous mode at once, without the mode-confirm question, in
 // every brain (operator 2026-11-25, question tool, translated: "closing the session is a point of its own that behaves
@@ -163,6 +175,7 @@ function words(cwd) {
     on: rx(BUILTIN_ON, ap.on_patterns),
     off: rx(BUILTIN_OFF, ap.off_patterns),
     ask: rx(BUILTIN_ASK, oi.ask_patterns),
+    present: rx(BUILTIN_PRESENT, ap.present_patterns),
     yes: rx(BUILTIN_YES, ap.yes_patterns),
     close: rx(BUILTIN_CLOSE, ap.close_patterns),
     defer: rx(BUILTIN_DEFER, ap.defer_ask_patterns),
@@ -605,6 +618,8 @@ function promptModes(transcriptPath, cwd) {
       off = w.off.test(own);
       on = !off && !asks && ordersOn(w.on, own);
     }
+    // Presence words open the asking window and switch nothing - no mode question (BUILTIN_PRESENT).
+    if (w.present && w.present.test(own)) { asks = true; off = false; on = false; }
     // A mode word that would CHANGE the mode waits for the mode-confirm answer; one that names the mode already in force
     // changes nothing and asks nothing (an order after this session's close counts as a change).
     const at = Date.parse(d.timestamp) || null;

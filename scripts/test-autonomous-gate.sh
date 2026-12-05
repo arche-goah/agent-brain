@@ -169,6 +169,12 @@ p2 "asked what is open: a dialog edit (ask rule) passes in that turn" Edit '{"fi
 p2 "asked what is open: a dialog command (ask rule) passes in that turn" Bash '{"command":"gh pr close 7"}' "$ASK2" allow
 p2 "asked what is open: an edit the classifier holds passes in that turn" Edit '{"file_path":".claude/rules/stop-checks.json"}' "$ASK2" allow
 p2 "asked mid-turn (a queued message): the question tool passes" AskUserQuestion "$QQ" "$MIDASK" allow
+# 2026-12-05 (operator: presence words open the dialogs, no mode switch, no mode question): "I am here, let us enter it now"
+PRES="$T/pres.jsonl"; { user "work through the open points autonomously"; user "I am here, let us enter it now"; } > "$PRES"
+PRES2="$T/pres2.jsonl"; { user "work through the open points autonomously"; queued "questions to me now"; } > "$PRES2"
+p2 "presence words open the window: the dialog edit passes" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
+p2 "presence words mid-turn open the window: the question tool passes" AskUserQuestion "$QQ" "$PRES2" allow
+case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$PRES")" "$(native "$B2")")" in autonomous) ok "presence switches no mode (still autonomous)";; *) bad "presence words switched the mode";; esac
 p2 "mid-run, the operator asked nothing: the question tool stays refused (control)" AskUserQuestion "$QQ" "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog edit stays refused (control)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog command stays refused (control)" Bash '{"command":"gh pr close 7"}' "$RUN2" block

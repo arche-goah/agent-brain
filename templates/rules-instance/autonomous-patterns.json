@@ -43,6 +43,8 @@
   "off_patterns": [],
   "yes_patterns": [],
   "close_patterns": [],
+  "present_patterns": [],
+  "_present_patterns": "The operator says they are at the machine and wants the questions and dialogs now: the asking window opens, nothing switches, no mode question. English built in (helpers/autonomous-mode.cjs BUILTIN_PRESENT); other languages here.",
   "_cases": [
     {"steps": ["work through the list autonomously"], "expect": "autonomous"},
     {"steps": ["work through the list autonomously", "anything open for me?",
