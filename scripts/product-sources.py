@@ -153,8 +153,12 @@ def check_register(path, max_age_h, window_days, rules, now=None):
     with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         rows, header = list(reader), reader.fieldnames or []
-    if header != REGISTER_COLUMNS:
-        return rows, [f"header is {','.join(header)!r}, must be {','.join(REGISTER_COLUMNS)!r}"]
+    # The fixed columns first, in this order; an instance may add its own columns after them (2026-12-05, a macOS
+    # instance: the operator decided a `shops_checked` column for the cross-shop read, and the exact-header rule refused it).
+    extra = header[len(REGISTER_COLUMNS):]
+    if header[:len(REGISTER_COLUMNS)] != REGISTER_COLUMNS or set(extra) & set(REGISTER_COLUMNS) or len(set(extra)) < len(extra):
+        return rows, [f"header is {','.join(header)!r}, must start with {','.join(REGISTER_COLUMNS)!r} "
+                      "(an instance's own columns may follow)"]
     bad, seen = [], set()
     for i, r in enumerate(rows, 2):
         rid = (r.get("id") or "").strip()
