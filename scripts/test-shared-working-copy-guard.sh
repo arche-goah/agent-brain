@@ -108,6 +108,11 @@ probe "push --force-with-lease"      "$TWO" "git -C $REPO_N push --force-with-le
 probe "push plain"                   "$TWO" "git -C $REPO_N push origin main"                       allow
 probe "status / log / diff"          "$TWO" "git -C $REPO_N status --short; git -C $REPO_N log -1"    allow
 probe "marker opens"                 "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK: fixture"   allow
+# Near-markers hold (weak-checks run 2026-11-29: the suite stayed green with the marker loosened to "any #").
+probe "a plain shell comment is no marker" "$TWO" "git -C $REPO_N commit -m x  # tidy"              block
+probe "the word without its colon is no marker" "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK fixture" block
+probe "a marker without a reason is no marker" "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK:"  block
+probe "the marker inside the commit message is no marker" "$TWO" "git -C $REPO_N commit -m \"x # MECHANISM-OK: fixture\"" block
 probe "mention in grep, not a call"  "$TWO" "grep -n 'git commit --amend' README.md"             allow
 probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"                            allow
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow

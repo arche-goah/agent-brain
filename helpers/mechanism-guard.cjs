@@ -32,13 +32,13 @@
  * (path[:line]) that exists. Incident (2026-09-12): two merges in a shared repo carried the
  * marker with a verbatim operator quote that stands in no transcript of that day — a real
  * but unspecific order had been smoothed into a crisp permission while writing the marker.
- * The guard cannot read the transcript, but it can refuse the shape that lets a paraphrase
- * pass as a quote: no quote, no date, no file = nothing anyone can check afterwards. Rules
- * without the flag keep the old behaviour; a brain that never sets it changes nothing.
+ * Since 2026-11-29 the check is helpers/operator-word.cjs: EVERY quote (at least 3 words) stands in the operator's
+ * messages of the transcript, or a `path:line` pointer leads to a record whose line carries the quote; without a
+ * transcript only the pointer counts. Rules without the flag keep the old behaviour.
  */
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
-const { withoutPublished, answerHalves } = require('./published-text.cjs');
+const { withoutPublished } = require('./published-text.cjs');
 
 // A heredoc body is literal text ONLY when its consumer cannot execute it. Scanning the
 // raw command without stripping produces a false positive on any heredoc that merely
@@ -251,100 +251,9 @@ function loadRules() {
   return rules;
 }
 
-// The operator's word behind the marker, in the three shapes the guard can check without a
-// transcript. Quote shapes are the ones question-gate.cjs accepts for a deferred question;
-// three characters minimum so an empty pair ("") does not count as a quotation.
-const QUOTE_RE = /"[^"\n]{3,}"|„[^“”"\n]{3,}[“”"]|“[^”\n]{3,}”/;
-const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/;
-
-// A pointer is a path-like token (contains a slash) after the marker, optionally with
-// `:line` or `#anchor`; it counts only if the file exists — relative paths resolve against
-// the project. Only record files count (.md/.txt/.json/.jsonl/.yaml): a script or a binary
-// records no decision. A `:line` beyond the file's end is a pointer into nothing.
-const RECORD_FILE_RE = /\.(md|txt|json|jsonl|ya?ml)$/i;
-function pointerExists(text, project) {
-  const tokens = text.match(/(?:~|[A-Za-z]:)?[\w.~-]*[\\/][\w.\\/~-]*(?::\d+)?/g) || [];
-  for (const raw of tokens) {
-    const t = raw.replace(/[),.;:]+$/, '');
-    const m = /^(.*?)(?::(\d+))?$/.exec(t);
-    let p = m[1].replace(/#.*$/, '');
-    if (!RECORD_FILE_RE.test(p)) continue;
-    if (p.startsWith('~')) p = path.join(os.homedir(), p.slice(1));
-    if (!path.isAbsolute(p)) p = path.join(project, p);
-    let st = null;
-    try { st = fs.statSync(p); } catch (_) { continue; }
-    if (!st.isFile()) continue;
-    if (m[2]) {
-      let lines = 0;
-      try { lines = fs.readFileSync(p, 'utf8').split('\n').length; } catch (_) { continue; }
-      if (Number(m[2]) > lines) continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-// What the marker's justification is missing for a rule that needs the operator's word;
-// an empty list means it carries one.
-// Everything the operator said in this transcript: typed prompts (also typed ahead mid-turn) and answers through the
-// question tool, pasted blocks removed (turn-kind.cjs). null = no transcript to read - the form check alone decides.
-function operatorSaid(transcript) {
-  let raw = '';
-  try { raw = transcript ? fs.readFileSync(transcript, 'utf8') : ''; } catch (_) { return null; }
-  if (!raw) return null;
-  const { operatorPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
-  const answered = questionAnswers();
-  const out = [];
-  for (const line of raw.split('\n')) {
-    let d = null;
-    try { d = JSON.parse(line); } catch (_) { continue; }
-    const p = operatorPrompt(d);
-    if (p) out.push(operatorWords(p));
-    if (answered(d)) {
-      for (const b of d.message.content) {
-        // Only the answer halves: the question half is the AI's own text (Windows review 2026-11-12).
-        if (b && b.type === 'tool_result') {
-          out.push(answerHalves(typeof b.content === 'string' ? b.content
-            : (Array.isArray(b.content) ? b.content : []).map((x) => (x && x.text) || '').join('\n')));
-        }
-      }
-    }
-  }
-  return out.join('\n');
-}
-
-const norm = (s) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-const QUOTES_G = /"([^"\n]{3,})"|„([^“”"\n]{3,})[“”"]|“([^”\n]{3,})”/g;
-
-// The quotation has the right FORM - is it also the operator's WORD? Measured 2026-11-06 on the macOS instance: the
-// guard checked quotes plus a date only, while root-cause-gate and autonomous-idle-gate already checked the quote
-// against the operator's messages; the operator released the same check here on 2026-11-08 (question tool). One
-// quoted passage found in what the operator said is enough; without a readable transcript the form check stands.
-function quoteNotSaid(justification, transcript) {
-  const said = operatorSaid(transcript);
-  if (said === null) return false;
-  const hay = norm(said);
-  for (const m of justification.matchAll(QUOTES_G)) {
-    if (hay.includes(norm(m[1] || m[2] || m[3] || ''))) return false;
-  }
-  return true;
-}
-
-function operatorWordMissing(justification, project, transcript) {
-  const quote = QUOTE_RE.test(justification);
-  const date = DATE_RE.test(justification);
-  if (quote && date && !pointerExists(justification, project) && quoteNotSaid(justification, transcript)) {
-    return ['a quotation that stands in the operator\'s own messages of this session (typed or answered) - the quoted '
-      + 'words were not found there; for an older word point at the file that records it (path[:line])'];
-  }
-  if (quote && date) return [];
-  if (pointerExists(justification, project)) return [];
-  const missing = [];
-  if (!quote) missing.push('a quotation of the operator in "…" or „…"');
-  if (!date) missing.push('the date it was said (YYYY-MM-DD)');
-  missing.push('or instead a pointer to a decision file that exists (path[:line])');
-  return missing;
-}
+// The operator's word behind the marker: ONE check for every gate that opens on it (helpers/operator-word.cjs; weak-checks
+// run 2026-11-29: one common word quoted beside an invented one passed, and so did a pointer to any existing file).
+const { operatorWordMissing } = require('./operator-word.cjs');
 
 let input = '';
 process.stdin.on('data', (d) => (input += d));

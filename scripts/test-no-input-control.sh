@@ -78,6 +78,26 @@ expect "negative control: the same doc handed to the interpreter still runs" den
 printf '@echo off\necho build done\n' > "$T/drive2.bat"
 expect "a batch file without input calls" allow "$(call Bash "{\"command\":$(js "cmd /c $(native "$T/drive2.bat")")}")"
 
+# --- the file a runner runs is read whatever its name (weak-checks run 2026-11-29, finding 24): `python3 tool` and
+# `./tool` passed with the content that held as `python3 tool.py`; Hammerspoon matched no pattern
+printf 'import %s; %s.click(10, 10)\n' "$(w py auto gui)" "$(w py auto gui)" > "$T/tool"
+expect "an interpreter runs a file without an extension" deny "$(call Bash "{\"command\":$(js "python3 tool")}")"
+expect "a file without an extension run by its path" deny "$(call Bash "{\"command\":$(js "./tool")}")"
+HSE="$(w hs.event tap)"
+expect "Hammerspoon posts a key" deny "$(call Bash "{\"command\":$(js "hs -c '$HSE.keyStroke({}, \"a\")'")}")"
+printf 'print("build done")\n' > "$T/build"
+expect "control: an interpreter runs a harmless file without an extension" allow "$(call Bash "{\"command\":$(js "python3 build")}")"
+expect "control: a harmless file run by its path" allow "$(call Bash "{\"command\":$(js "./build")}")"
+expect "control: Hammerspoon shows an alert" allow "$(call Bash "{\"command\":$(js "hs -c 'hs.alert.show(\"x\")'")}")"
+printf 'x\000 %s\n' "$(w Send Input)" > "$T/prog"
+expect "control: a binary named by path is not read as a script" allow "$(call Bash "{\"command\":$(js "./prog --version")}")"
+# --- a runner reads the files of its own segment only (2026-12-01: `python3 fix.py && git add ledger.md` read the
+# ledger, whose text quotes an old input incident, and held the commit)
+printf 'Incident: %s.click(10, 10) was found in a tool\n' "$(w py auto gui)" > "$T/ledger.md"
+expect "a ledger named in another segment than the runner is not read" allow "$(call Bash "{\"command\":$(js "python3 build && git add ledger.md")}")"
+expect "  ... the same ledger handed to the runner is read (control)" deny "$(call Bash "{\"command\":$(js "python3 ledger.md")}")"
+expect "  ... and in the runner's own segment after another command (control)" deny "$(call Bash "{\"command\":$(js "git status && node ledger.md")}")"
+
 # --- instance data: a declared allow with a reason lifts one pattern; an empty reason does not
 mkdir -p "$T/brain/.claude/rules"
 printf '{"allow":{"py-gui-automation":"kiosk test rig, operator 2026-10-26"}}\n' > "$T/brain/.claude/rules/no-input-control.json"

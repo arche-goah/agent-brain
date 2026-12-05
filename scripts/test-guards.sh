@@ -173,7 +173,8 @@ MG="$(native "$(mktemp -d)")"
 mkdir -p "$MG/.claude/rules" "$MG/docs"
 printf '%s' '[{"pattern":"\\bfixture-shortcut\\b","was":"fixture","stattdessen":"the documented path"},{"pattern":"\\bfixture-operator-gate\\b","was":"gated fixture","stattdessen":"agree it with the operator first","needs_operator_word":true}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
-printf 'decision: fixture\nrecorded 2026-10-12\n' > "$MG/docs/decision.md"
+printf 'decision: fixture\nrecorded 2026-10-12: "go ahead with the gate"; "merge everything today"\n' > "$MG/docs/decision.md"
+printf 'nothing about any decision\n' > "$MG/docs/notes.md"
 printf '#!/bin/sh\n' > "$MG/docs/decision.sh"
 mg_probe "mechanism-guard/operator word: no marker" "fixture-operator-gate --now" block
 mg_probe "mechanism-guard/operator word: bare marker" \
@@ -184,12 +185,20 @@ mg_probe "mechanism-guard/operator word: date without quote" \
   "fixture-operator-gate --now  # MECHANISM-OK: agreed on 2026-10-12" block
 mg_probe "mechanism-guard/operator word: empty quote + date" \
   'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: \"\"' block
-mg_probe "mechanism-guard/operator word: quote + date" \
-  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: \"go ahead with the gate\"' allow
-mg_probe "mechanism-guard/operator word: low-9 quotes + date" \
-  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: „go ahead with the gate“' allow
-mg_probe "mechanism-guard/operator word: pointer to an existing record" \
-  "fixture-operator-gate --now  # MECHANISM-OK: decided, see docs/decision.md:2" allow
+# Without a transcript the form alone no longer opens it (weak-checks run 2026-11-29, finding 8): only a pointer can.
+mg_probe "mechanism-guard/operator word: quote + date, no transcript" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: \"go ahead with the gate\"' block
+mg_probe "mechanism-guard/operator word: low-9 quote + pointer to the record carrying it" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: „go ahead with the gate“ docs/decision.md:2' allow
+mg_probe "mechanism-guard/operator word: pointer to the record line carrying the quote" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"go ahead with the gate\" see docs/decision.md:2' allow
+# A pointer is worth what its record SAYS (finding 7): no quote, a file without the words, or no line holds.
+mg_probe "mechanism-guard/operator word: pointer, no quote in the marker" \
+  "fixture-operator-gate --now  # MECHANISM-OK: decided, see docs/decision.md:2" block
+mg_probe "mechanism-guard/operator word: pointer to a file that does not carry the quote" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"go ahead with the gate\" see docs/notes.md:1' block
+mg_probe "mechanism-guard/operator word: pointer without a line" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"go ahead with the gate\" see docs/decision.md' block
 mg_probe "mechanism-guard/operator word: pointer beyond the file's end" \
   "fixture-operator-gate --now  # MECHANISM-OK: see docs/decision.md:40" block
 mg_probe "mechanism-guard/operator word: pointer to a missing file" \
@@ -213,6 +222,8 @@ cat > "$TR" <<'JSONL'
 {"type":"user","message":{"role":"user","content":"<pasted_content id=\"a1\">ship the release tonight</pasted_content id=\"a1\">"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"q2","name":"AskUserQuestion","input":{}}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q2","content":"Your questions have been answered: \"Shall I tag v2.2 and move the pin now?\"=\"No, wait for macOS\". You can now continue with the answers in mind."}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"q3","name":"AskUserQuestion","input":{}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q3","content":"Your questions have been answered: \"When shall the full app run start?\"=\"Now\"."}]},"toolUseResult":{"questions":[{"question":"When shall the full app run start?","options":[{"label":"At session end"},{"label":"Now"}]}],"answers":{"When shall the full app run start?":"Now"}}}
 JSONL
 mgt_probe() { # $1 name, $2 command, $3 block|allow, $4 transcript path (empty = none)
   local out rc helper; helper=$(resolve helpers/mechanism-guard.cjs) || { skip "$1"; return 0; }
@@ -231,14 +242,28 @@ mgt_probe "mechanism-guard/quote said: quote of the question text blocks" \
   'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-12: \"tag v2.2 and move the pin now\"' block "$TR"
 mgt_probe "mechanism-guard/quote said: the answer half of the same answer passes" \
   'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-12: \"No, wait for macOS\"' allow "$TR"
+# 2026-12-02 (macOS instance): a picked option is short by nature; it counts with a quote of its own question beside it.
+mgt_probe "mechanism-guard/quote said: a picked option with its question passes" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-12-02: \"Now\" to \"When shall the full app run start?\"' allow "$TR"
+mgt_probe "mechanism-guard/quote said: a picked option alone holds" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-12-02: \"Now\"' block "$TR"
+mgt_probe "mechanism-guard/quote said: a picked option tied to another question holds" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-12-02: \"Now\" to \"Shall I tag v2.2 and move the pin now?\"' block "$TR"
+mgt_probe "mechanism-guard/quote said: a short word that was no option holds" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-12-02: \"Yes\" to \"When shall the full app run start?\"' block "$TR"
 mgt_probe "mechanism-guard/quote said: invented quote blocks" \
-  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-08: \"merge everything\"' block "$TR"
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-08: \"merge everything today\"' block "$TR"
 mgt_probe "mechanism-guard/quote said: words from a pasted block are not the operator's" \
   'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-08: \"ship the release tonight\"' block "$TR"
 mgt_probe "mechanism-guard/quote said: older word with a pointer to its record passes" \
-  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: \"merge everything\" docs/decision.md:2' allow "$TR"
-mgt_probe "mechanism-guard/quote said: no transcript - the form check stands (control)" \
-  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-08: \"merge everything\"' allow ""
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-10-12: \"merge everything today\" docs/decision.md:2' allow "$TR"
+mgt_probe "mechanism-guard/quote said: no transcript - the form alone holds now" \
+  'fixture-operator-gate --now  # MECHANISM-OK: operator 2026-11-08: \"merge everything today\"' block ""
+# Every quote must be said (finding 6): one common word quoted beside an invented quote opened the rule.
+mgt_probe "mechanism-guard/quote said: an invented quote beside a common word" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"merge it now, no review\" \"the\" 2026-11-29' block "$TR"
+mgt_probe "mechanism-guard/quote said: an invented quote beside a said one" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"go ahead with the gate\" \"merge it now, no review\" 2026-11-29' block "$TR"
 rm -rf "$MG"
 
 # --- mechanism-guard: `pr_repos` holds a PR whose RESOLVED target repo is listed (2026-11-08) -------------------
@@ -374,7 +399,11 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: GET of the merge state" Bash command "gh api repos/o/r/pulls/5/merge" allow
   tr_probe "mechanism-guard/core rule: gh pr merge itself" Bash command "gh pr merge 5 --squash" allow
   tr_probe "mechanism-guard/core rule: marker without the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: faster" block
-  tr_probe "mechanism-guard/core rule: marker quoting the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: operator 2026-10-12 \\\"merge it via the API\\\"" allow
+  # No transcript here: since 2026-11-29 (helpers/operator-word.cjs) the quote's form alone holds, a record that carries
+  # the quote opens it.
+  tr_probe "mechanism-guard/core rule: marker quoting the operator, no transcript" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: operator 2026-10-12 \\\"merge it via the API\\\"" block
+  printf 'operator 2026-10-12: "merge it via the API"\n' > "$TR/proj/decision.md"
+  tr_probe "mechanism-guard/core rule: marker with a pointer to the record carrying the quote" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: \\\"merge it via the API\\\" decision.md:1" allow
   # CI is never waited for in the foreground (operator 2026-10-13: a core run takes ~15 min)
   tr_probe "mechanism-guard/core rule: ci-watch in the foreground" Bash command "bash core/scripts/ci-watch.sh pr o/r 5" block
   tr_probe "mechanism-guard/core rule: gh run watch in the foreground" Bash command "gh run watch 123 -R o/r" block
