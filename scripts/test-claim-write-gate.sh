@@ -27,6 +27,14 @@ out="$(run "$S/sub/list.md")"
 rec me "{\"path\":\"$S/sub\",\"note\":\"handed to me\"}"
 [ -z "$(run "$S/sub/list.md")" ] && ok "own deeper claim inside the peer's: pass" || bad "own deeper claim: pass"
 rec me ''
+# a shell write is a write (2026-12-05: a python -c write went into a peer's claimed ledger past this gate)
+runb() { node -e 'process.stdout.write(JSON.stringify({session_id:"me",tool_name:"Bash",tool_input:{command:process.argv[1]},cwd:process.argv[2]}))' "$1" "$ROOT" | node "$GATE"; }
+out="$(runb "echo x >> $S/list.md")"
+[[ "$out" == *'"deny"'* ]] && ok "a shell redirection into a peer's claim: deny" || bad "shell redirect: deny ($out)"
+out="$(runb "cd $S && python -c 'p=\"list.md\"; s=open(p).read(); open(p,\"w\").write(s)'")"
+[[ "$out" == *'"deny"'* ]] && ok "a python -c write into a peer's claim (after cd): deny" || bad "python -c: deny ($out)"
+[ -z "$(runb "grep -n \"$S/list.md\" notes.md")" ] && ok "a grep naming the claimed path: pass (no write)" || bad "grep: pass"
+[ -z "$(runb "echo x > $ROOT/docs/other.md")" ] && ok "a shell write beside the claim: pass" || bad "shell beside: pass"
 export SESSION_AREAS_ALIVE=100
 [ -z "$(run "$S/list.md")" ] && ok "peer process gone: pass" || bad "peer gone: pass"
 export SESSION_AREAS_ALIVE=100,200
