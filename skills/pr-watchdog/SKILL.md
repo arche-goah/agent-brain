@@ -56,9 +56,12 @@ at the tag and says so.
    Windows + macOS review and its CI cover it; `scripts/release-preflight.sh vX.Y.Z` green
    (check 1b: the pin names the tag); after the OK come only the merge and the tag, in one
    step - no second PR, no second review round, no second question to the operator.
-3. **Marketplace pin in a SEPARATE repo — part of the release, never an optional
-   follow-up** (why: Evidence, 2026-08-14): only where the marketplace is another repo, a PR
-   there moves the plugin's `ref` to the new tag, by that repo's own merge rules.
+3. **No pin PR anywhere: version, tag and pin are one step** (why: Evidence, 2026-12-05 and
+   2026-08-14): where the marketplace lives in ANOTHER repo (a suite's pin in a shared
+   marketplace), the pin commit is written with the release, in the same run as the merge
+   and the tag - the release's one review round covers it, no pin PR and no second review.
+   A pin that has not moved when the tag is pushed is the release not finished, never a
+   follow-up for later.
 4. **Mechanical proof, not a word:** run `scripts/pin-check.sh` of the marketplace repo
    AFTER every tag; it reports per plugin whether the pin equals the newest tag. The
    release is done when the check is green for the plugin, not when the tag is pushed.
