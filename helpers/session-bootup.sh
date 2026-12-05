@@ -1061,10 +1061,41 @@ for f in sys.argv[1:]:
 fi
 [[ "$boot_limit" =~ ^[0-9]+$ ]] || boot_limit=30
 boot_took=$(( $(date +%s) - BOOT_T0 ))
+boot_slowest() {
+  awk -v t0="$BOOT_T0" '{ d = $2 - t0; t0 = $2; if (d > 0) print d, $1 }' "${BOOT_PARTS:-/dev/null}" 2>/dev/null \
+    | sort -rn | head -3 | awk '{ printf "%s%s %d s", (NR > 1 ? ", " : ""), $2, $1 }'
+}
 if (( boot_took * 3 >= boot_limit * 2 )); then
-  boot_slow=$(awk -v t0="$BOOT_T0" '{ d = $2 - t0; t0 = $2; if (d > 0) print d, $1 }' "${BOOT_PARTS:-/dev/null}" 2>/dev/null \
-    | sort -rn | head -3 | awk '{ printf "%s%s %d s", (NR > 1 ? ", " : ""), $2, $1 }')
+  boot_slow=$(boot_slowest)
   body+=$'\n'"!! session start took ${boot_took} s of its ${boot_limit} s limit — slowest: ${boot_slow:-every part under 1 s}. Past the limit the harness kills this hook and none of this report arrives; make the slow part cheaper (cache it, background it) before adding a check."
+else
+  # The trend, not only the limit (audit-audit 2026-11-30: the median doubled from 9.6 to 20.6 s in four weeks and
+  # nothing said so - the warning sat at two thirds of 120 s). Every start's duration goes to one log. The baseline is
+  # SLOW: the median of the OLDEST 20 starts kept (up to 200), so a gradual ramp is measured against where it began,
+  # not against itself (review of #732: a median of the last 20 followed a ramp 10 -> 79 s and never spoke).
+  boot_log="$R/.claude-state/bootup-times.log"
+  boot_med=$(head -20 "$boot_log" 2>/dev/null | awk '$2 ~ /^[0-9]+$/ {print $2}' | sort -n \
+    | awk '{a[NR]=$1} END { if (NR >= 5) print a[int((NR + 1) / 2)] }')
+  boot_min="${BOOTUP_TREND_MIN_S:-15}"   # below 15 s a doubling is noise
+  [[ "$boot_min" =~ ^[0-9]+$ ]] || boot_min=15
+  # BOOTUP_TOOK_S (fixture only) stands in for the duration in THIS comparison; the limit line and the log keep the
+  # real one (review of #732: applied earlier, it silenced the limit warning and logged a made-up 0).
+  boot_cmp=$boot_took
+  [[ "${BOOTUP_TOOK_S:-}" =~ ^[0-9]+$ ]] && boot_cmp=$BOOTUP_TOOK_S
+  # once per day: a slow start repeats on every start until fixed - one line a day says it without filling every report
+  boot_warned="$R/.claude-state/bootup-trend-warned"
+  if [[ "$boot_med" =~ ^[0-9]+$ ]] && (( boot_cmp >= boot_min && boot_cmp > 2 * boot_med )) \
+     && [[ "$(cat "$boot_warned" 2>/dev/null)" != "$(date +%Y-%m-%d)" ]]; then
+    boot_slow=$(boot_slowest)
+    body+=$'\n'"!! session start took ${boot_cmp} s, more than twice its baseline of ${boot_med} s (median of the oldest kept starts) — slowest: ${boot_slow:-every part under 1 s}. Find what grew before it reaches the ${boot_limit} s limit. Said once a day until it is back under twice the baseline."
+    mkdir -p "$R/.claude-state" 2>/dev/null && date +%Y-%m-%d > "$boot_warned" 2>/dev/null
+  fi
+fi
+if mkdir -p "$R/.claude-state" 2>/dev/null && printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$boot_took" >> "$R/.claude-state/bootup-times.log" 2>/dev/null; then
+  # ponytail: the log keeps its last 200 starts, trimmed when it passes 400 (the baseline moves on in steps of 200)
+  if (( $(wc -l < "$R/.claude-state/bootup-times.log") > 400 )); then
+    tail -200 "$R/.claude-state/bootup-times.log" > "$R/.claude-state/bootup-times.log.tmp" && mv "$R/.claude-state/bootup-times.log.tmp" "$R/.claude-state/bootup-times.log"
+  fi
 fi
 [[ -n "${BOOT_PARTS:-}" ]] && rm -f "$BOOT_PARTS"
 # end time budget report
