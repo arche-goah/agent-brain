@@ -319,6 +319,7 @@ known:     scripts/test-change-level.sh=1
 known:     scripts/test-check-request-gate.sh=1
 known:     scripts/test-ci-lint-local.sh=1
 known:     scripts/test-close-loss-gate.sh=1
+known:     scripts/test-close-release-position-gate.sh=1
 known:     scripts/test-code-scanning-alerts.sh=1
 known:     scripts/test-coherence-scan-files.sh=1
 known:     scripts/test-collab-watch-follow.sh=1
