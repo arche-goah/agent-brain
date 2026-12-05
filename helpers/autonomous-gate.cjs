@@ -228,6 +228,23 @@ function dialogNowPass(transcriptPath, root, rule) {
   catch (e) { return false; }
 }
 
+// HELD DIALOGS (operator 2026-12-05, translated: "not a few questions and then you ask the closing question again, and after
+// that you still wanted to do something. All interactive things must come in one block, then the closing question"). Every
+// dialog call this gate holds is recorded by its rule, per session; a call under the same rule that passes inside the
+// asking window marks it done. While one is open, the closing mode question of that window is held: the dialogs first.
+function heldFile(root) { return path.join(root, '.claude-state', 'held-dialogs.json'); }
+function heldMark(root, sid, rule, done) {
+  if (!rule) return;
+  let st = {};
+  try { st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {}; } catch (e) { st = {}; }
+  const s = st[sid] || (st[sid] = {});
+  if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done) s[rule] = { at: new Date().toISOString() };
+  try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }
+}
+function heldOpen(root, sid) {
+  try { const s = (JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {})[sid] || {}; return Object.keys(s).filter((k) => !s[k].done); } catch (e) { return []; }
+}
+
 function judge(input) {
   const tool = input.tool_name || '';
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
@@ -241,7 +258,16 @@ function judge(input) {
   const notice = defaultModeNotice(input, root);
   if (notice) return notice;
   const isQuestion = tool === 'AskUserQuestion';
-  if (isQuestion && onlyModeQuestion(input.tool_input, root)) return null;
+  const sid = String(input.session_id || 'no-session').replace(/[^\w-]/g, '');
+  if (isQuestion && onlyModeQuestion(input.tool_input, root)) {
+    // the closing mode question waits while dialogs held earlier in this session are still open and the operator is here
+    const open = heldOpen(root, sid);
+    if (open.length && askWindow(input.transcript_path || '', root) === 'turn') {
+      return `AUTONOMOUS-GATE: the closing mode question comes after every dialog - ${open.length} held earlier in this session ` +
+        `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it.`;
+    }
+    return null;
+  }
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
   const held = isQuestion || rule ? null : hitRule(CLASSIFIER_HELD, tool, input.tool_input || {}, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
@@ -253,7 +279,7 @@ function judge(input) {
   // the question tool refused, 15 a dialog edit, 3 a dialog command). The gate's own words stay locked (below), and a
   // later turn the operator did not open is outside the window (autonomous-mode.cjs).
   const win = own ? false : askWindow(input.transcript_path || '', root);
-  if (win === 'turn' || (win === 'deferred' && isQuestion)) return null;
+  if (win === 'turn' || (win === 'deferred' && isQuestion)) { if (win === 'turn') heldMark(root, sid, rule || held, true); return null; }
   if (own && wayOut(tool, input.tool_input || {}, root, input.transcript_path || '')) return null;
   // The operator answered the mode-confirm question "autonomous, only this dialog now" after this very call was held
   // (autonomous-mode.cjs BUILTIN_DIALOG_NOW, 2026-11-29): the call under the same rule goes to the harness dialog ONCE,
@@ -271,6 +297,7 @@ function judge(input) {
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
       'File the change with its reason in the operator-question ledger (a patch file beside it); it is made in the conversation.';
   }
+  heldMark(root, sid, rule || held, false);
   const what = isQuestion ? 'a question through the question tool'
     : rule ? `a call that the permission rule \`${rule}\` (ask) turns into a dialog`
       : `an edit of hook or permission data (\`${held}\`) that the auto-mode classifier holds for the operator`;

@@ -175,6 +175,13 @@ PRES2="$T/pres2.jsonl"; { user "work through the open points autonomously"; queu
 p2 "presence words open the window: the dialog edit passes" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
 p2 "presence words mid-turn open the window: the question tool passes" AskUserQuestion "$QQ" "$PRES2" allow
 case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$PRES")" "$(native "$B2")")" in autonomous) ok "presence switches no mode (still autonomous)";; *) bad "presence words switched the mode";; esac
+# 2026-12-05 (operator: all interactive things in one block, then the closing question): a dialog held mid-run keeps the
+# closing mode question of the next window waiting until the dialog has been made
+MQ='{"questions":[{"header":"mode-confirm","question":"Continue autonomously?","options":[{"label":"continue autonomously"},{"label":"stay interactive"}]}]}'
+p2 "a dialog edit mid-run is held (and recorded)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "operator here: the closing mode question waits while that dialog is open" AskUserQuestion "$MQ" "$PRES" block
+p2 "operator here: the held dialog passes" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
+p2 "after the dialog: the closing mode question passes" AskUserQuestion "$MQ" "$PRES" allow
 p2 "mid-run, the operator asked nothing: the question tool stays refused (control)" AskUserQuestion "$QQ" "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog edit stays refused (control)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog command stays refused (control)" Bash '{"command":"gh pr close 7"}' "$RUN2" block
