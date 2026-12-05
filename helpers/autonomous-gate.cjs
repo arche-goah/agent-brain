@@ -290,8 +290,12 @@ function judge(input) {
   // ended on that prompt only when a derived count was above 0; replay on the macOS instance: 14 asking prompts had
   // the question tool refused, 15 a dialog edit, 3 a dialog command). The gate's own words stay locked (below), and a
   // later turn the operator did not open is outside the window (autonomous-mode.cjs).
-  const win = own ? false : askWindow(input.transcript_path || '', root);
-  if (win === 'turn' || (win === 'deferred' && isQuestion)) { if (win === 'turn') heldMark(root, sid, rule || held, true); return null; }
+  // The gate's own words open in the operator's OWN turn (operator 2026-12-05, translated: "within the question block the
+  // interactive steps go through too, that is how we always had it - no extra question in between"): a run does not change
+  // its gate's data on its own, but the operator who is here in this turn can have it done. Outside that turn they stay locked.
+  const win = askWindow(input.transcript_path || '', root);
+  if (own && win !== 'turn') { /* locked: handled below */ }
+  else if (win === 'turn' || (win === 'deferred' && isQuestion)) { if (win === 'turn') heldMark(root, sid, rule || held, true); return null; }
   if (own && wayOut(tool, input.tool_input || {}, root, input.transcript_path || '')) return null;
   // The operator answered the mode-confirm question "autonomous, only this dialog now" after this very call was held
   // (autonomous-mode.cjs BUILTIN_DIALOG_NOW, 2026-11-29): the call under the same rule goes to the harness dialog ONCE,
