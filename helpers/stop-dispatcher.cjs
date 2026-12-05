@@ -301,18 +301,21 @@ function rotate(file) {
  * run(), never silent.
  */
 const MARKER_FILE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u;
-function recordFile(check) {
+// A BLOCKING check's trace goes to `<marker>.runs.jsonl`, never `<marker>.jsonl`: some blocking gates keep their own
+// log under that name (hand-step-gate, peer-talk-gate), and one block was written twice in two schemas (Windows review
+// of #730, 2026-12-02). The recorders keep `<marker>.jsonl`.
+function recordFile(check, suffix = '') {
   const marker = String((check && check.marker) || '');
   if (!MARKER_FILE.test(marker)) return null;
   const dir = path.join(ROOT, '.claude-state');
   fs.mkdirSync(dir, { recursive: true });
-  return path.join(dir, `${marker.toLowerCase()}.jsonl`);
+  return path.join(dir, `${marker.toLowerCase()}${suffix}.jsonl`);
 }
 
-function record(check, items, payload) {
+function record(check, items, payload, suffix = '') {
   try {
     const input = JSON.parse(payload);
-    const file = recordFile(check);
+    const file = recordFile(check, suffix);
     if (!file) return;
     const session = path.basename(input.transcript_path || 'unknown', '.jsonl');
     const stamp = new Date().toISOString();
@@ -333,9 +336,9 @@ function record(check, items, payload) {
  * block. Output that cannot be parsed, or `{"decision":"block"}` with no reason, leaves nothing - such a recorder
  * goes stale and the review asks about it, instead of reading as idle and healthy (Windows review of #693).
  */
-function ranEmpty(check) {
+function ranEmpty(check, suffix = '') {
   try {
-    const file = recordFile(check);
+    const file = recordFile(check, suffix);
     if (!file) return;
     fs.closeSync(fs.openSync(file, 'a'));
     const now = new Date();
@@ -406,9 +409,14 @@ function run(check, base) {
         }
         const message = typeof parsed.systemMessage === 'string' && parsed.systemMessage.trim()
           ? parsed.systemMessage.trim() : null;
+        // A blocking check leaves the same trace as a recorder (audit of the checks 2026-11-30): its block as a
+        // row `blocked: true`, a clean run as the file's mtime. Before, only `record` rows wrote anything, and for
+        // every blocking check the session transcript was the one proof that it ever ran or held a turn.
         if (parsed.decision === 'block' && parsed.reason) {
+          record(check, [{ blocked: true, reason: short(parsed.reason, 300) }], payload, '.runs');
           return resolve({ check, reason: parsed.reason, message, byLabel: parsed.echo === 'label' });
         }
+        if (!err && readable && parsed.decision !== 'block') ranEmpty(check, '.runs'); // cleanRun: see ranEmpty()
         resolve(message ? { check, message } : null);
       });
     child.stdin.end(payload);
