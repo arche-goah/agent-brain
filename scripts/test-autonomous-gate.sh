@@ -54,6 +54,12 @@ fi
 probe "same edit, not autonomous (the operator is there)" Edit "{\"file_path\":$SET}" "$INTER" allow
 probe "question tool in an autonomous run" AskUserQuestion '{"questions":[]}' "$AUTO" block
 probe "question tool, not autonomous" AskUserQuestion '{"questions":[]}' "$INTER" allow
+# 2026-12-03: the refusal named only "the operator-question ledger"; the agent reported that none existed and wrote its
+# question without "?", which question-gate never recorded. The refusal names the ledger file and the "?" form.
+out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"AskUserQuestion",tool_input:{questions:[]},transcript_path:process.argv[1],cwd:process.argv[2]}))' "$(native "$AUTO")" "$(native "$B")" \
+      | CLAUDE_PROJECT_DIR="$(native "$B")" CLAUDE_CONFIG_DIR="$(native "$T/userdir")" node "$(native "$G")" 2>&1)
+case "$out" in *'.claude-state/open-questions.json'*) ok "the refusal names the question ledger file";; *) bad "the refusal does not name the question ledger file: ${out:0:200}";; esac
+case "$out" in *'question-gate.cjs add'*) ok "the refusal names the direct record (question-gate add)";; *) bad "the refusal does not name question-gate add";; esac
 # 2026-11-06 (Windows instance): after "questions for me now" every operator item got answered and done, the
 # "asks" latch re-read "open for operator = 0" and the run counted as autonomous again - the mandatory closing mode
 # question (question-gate: alone, last) was refused. A call that asks ONLY the mode question is the run's end, no stop.
