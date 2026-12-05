@@ -116,6 +116,20 @@ function seen(transcript, text) {
   return words.every((w) => transcript.includes(w));
 }
 
+/** The session's own sub-agents write entries too (2026-12-05, macOS instance: 1 of 4 sampled refusals held replay
+ *  lines a sub-agent of the committing session had written - the gate read the main transcript only). Their
+ *  transcripts lie in <session>/subagents/agent-<id>.jsonl (same path rule as skill-gate.cjs). */
+function subagentText(tp) {
+  const dir = path.join(path.dirname(String(tp)), path.basename(String(tp), '.jsonl'), 'subagents');
+  let out = '';
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (f.endsWith('.jsonl')) { try { out += '\n' + fs.readFileSync(path.join(dir, f), 'utf8'); } catch (e) { /* skip one */ } }
+    }
+  } catch (e) { /* no sub-agents */ }
+  return out;
+}
+
 function main(raw) {
   let input;
   try { input = JSON.parse(raw); } catch (e) { return ''; }
@@ -129,6 +143,7 @@ function main(raw) {
   try { idRx = new RegExp(c.id_pattern || '^id:\\s*(\\S+)'); } catch (e) { return ''; }
   let transcript = '';
   try { transcript = fs.readFileSync(input.transcript_path, 'utf8'); } catch (e) { return ''; }
+  transcript += subagentText(input.transcript_path);
   const patterns = c.file_patterns || {};
   const foreign = [];
   for (const file of c.files) {
