@@ -55,7 +55,7 @@ function rx(builtins, extra) {
 // Windows instance: the German instance pattern "handgriff" had no lookbehind, and "kein Handgriff" held a clean
 // release twice). The guard lives here once instead of in every pattern; an instance adds its language's words
 // as `negation_words` (template: templates/rules-instance/close-loss.json).
-const BUILTIN_NEGATION = ['no', 'not', 'without', 'none'];
+const BUILTIN_NEGATION = ['no', 'not', 'without', 'none', 'nothing'];
 
 function handNamed(text, patterns, negations) {
   const neg = new Set([...BUILTIN_NEGATION, ...(negations || [])].map((w) => String(w).toLowerCase()));
@@ -63,8 +63,12 @@ function handNamed(text, patterns, negations) {
     let re;
     try { re = new RegExp(s, 'giu'); } catch (e) { continue; } // skip a broken regex
     for (const m of text.matchAll(re)) {
-      const before = text.slice(Math.max(0, m.index - 40), m.index).toLowerCase().match(/[\p{L}']+/gu) || [];
-      if (!before.slice(-2).some((w) => neg.has(w))) return true;
+      // the negation counts anywhere in the hand word's clause before it, not only in the two words before it (2026-11-24,
+      // macOS instance: "Nothing waits for a hand step of yours" was held twice - "Nothing" stood four words before)
+      const head = text.slice(Math.max(0, m.index - 120), m.index);
+      const clause = head.slice(Math.max(...['.', '!', '?', ';', ':', ',', '\n'].map((c) => head.lastIndexOf(c))) + 1);
+      const before = clause.toLowerCase().match(/[\p{L}']+/gu) || [];
+      if (!before.some((w) => neg.has(w))) return true;
     }
   }
   return false;
