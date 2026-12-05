@@ -406,6 +406,14 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: Monitor stream through a buffered grep" Monitor command "tail -f run.log | grep ERROR" block
   tr_probe "mechanism-guard/core rule: Monitor stream through grep --line-buffered" Monitor command "tail -f run.log | grep --line-buffered ERROR" allow
   tr_probe "mechanism-guard/core rule: the same grep in the foreground is no stream" Bash command "cat run.log | grep ERROR" allow
+  # 2026-12-05: a trailing cut/tr/sed/awk block-buffers the stream too (the DOWN line arrived 6 min late)
+  tr_probe "mechanism-guard/core rule: Monitor stream ending in cut" Monitor command "tail -f run.log | grep --line-buffered DOWN | cut -c1-160" block
+  tr_probe "mechanism-guard/core rule: Monitor stream through tr" Monitor command "tail -f run.log | grep --line-buffered DOWN | tr a-z A-Z" block
+  tr_probe "mechanism-guard/core rule: Monitor stream through sed without -u" Monitor command "tail -f run.log | sed 's/x/y/'" block
+  tr_probe "mechanism-guard/core rule: Monitor stream through sed -u" Monitor command "tail -f run.log | sed -u 's/x/y/'" allow
+  tr_probe "mechanism-guard/core rule: Monitor stream through awk with fflush" Monitor command "tail -f run.log | awk '{ print; fflush() }'" allow
+  tr_probe "mechanism-guard/core rule: Monitor stream through awk without fflush" Monitor command "tail -f run.log | awk '{ print }'" block
+  tr_probe "mechanism-guard/core rule: cut in the foreground is no stream" Bash command "cat run.log | cut -c1-20" allow
   # 2026-11-07, ported from instance data: a gate through a pipe reports the pipe's exit code
   tr_probe "mechanism-guard/core rule: a gate through a pipe" Bash command "python3 core/scripts/leak-scan.py | tail -5" block
   tr_probe "mechanism-guard/core rule: a gate through a pipe after a separator" Bash command "cd /r; bash core/scripts/handover-gate.sh | grep FAIL" block
