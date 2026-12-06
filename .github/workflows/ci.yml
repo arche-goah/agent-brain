@@ -339,7 +339,9 @@ jobs:
           n=0; red=""
           one() { # $1 log dir, $2 name, then the command
             local dir="$1" name="$2" rc; shift 2
-            echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1; rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
+            # `&& rc=0 || rc=$?`: the step's bash runs with -e, so a bare failing command ended the whole step here
+            # with its log unprinted (train #832 on windows-latest, 2026-12-06: one red suite, no output, no later suite)
+            echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1 && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
             n=$((n+1)); [ "$rc" = 0 ] || { red="$red $name"; echo "::error::$name exited $rc"; }
           }
           for s in scripts/test-*.sh scripts/*-test.sh; do one "$LOG" "$(basename "$s")" bash "$s"; done
