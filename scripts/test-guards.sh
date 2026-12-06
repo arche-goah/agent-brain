@@ -666,7 +666,14 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: a watch script's path assigned, a read thrown away (control)" Monitor command 'S=/tmp/x/scripts/collab-watch.sh; grep -q x $S > /dev/null' allow
   tr_probe "mechanism-guard/core rule: CI status cut by tail" Bash command "gh pr checks 5 -R o/r | tail -3" block
   tr_probe "mechanism-guard/core rule: run list cut by head" Bash command "gh run list -R o/r --workflow CI | head -2" block
-  tr_probe "mechanism-guard/core rule: heredoc fed to python" Bash command 'python3 - <<EOF\nprint(1)\nEOF' block
+  # 2026-12-06 (operator order of 2026-12-03, measured): an interpreter reading its script from a heredoc runs what
+  # `python3 <file>` would run - no file written past the file tools, no dialog in auto or accept-edits mode on the
+  # macOS instance. It passes; a heredoc that writes a file, or an interpreter heredoc redirected into one, still holds.
+  tr_probe "mechanism-guard/core rule: heredoc fed to python reads a script" Bash command 'python3 - <<EOF\nprint(1)\nEOF' allow
+  tr_probe "mechanism-guard/core rule: heredoc fed to node reads a script" Bash command "node - <<'JS'\nconsole.log(1)\nJS" allow
+  tr_probe "mechanism-guard/core rule: interpreter heredoc redirected into a file" Bash command "python3 - <<'X' > out.txt\nprint(1)\nX" block
+  tr_probe "mechanism-guard/core rule: heredoc written to a file with cat" Bash command "cat <<'X' > notes.md\nhi\nX" block
+  tr_probe "mechanism-guard/core rule: heredoc appended with tee" Bash command "tee -a notes.md <<'X'\nhi\nX" block
   tr_probe "mechanism-guard/core rule: here-string is no heredoc (control)" Bash command 'cat <<< "x"' allow
   tr_probe "mechanism-guard/core rule: commit message naming a heredoc (control)" Bash command 'git commit -m "no <<EOF here"' allow
   tr_probe "mechanism-guard/core rule: push through a cd chain" Bash command "cd /r && git push" block
