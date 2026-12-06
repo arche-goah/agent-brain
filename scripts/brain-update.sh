@@ -59,7 +59,7 @@ if [ ! -e core/.git ]; then
   exit 1
 fi
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-changed=0; plugin_moved=0; failed=0
+changed=0; plugin_moved=0; failed=0; alpha_stack=""
 mkt_failed=""; plug_failed=""   # marketplaces / plugins this run could not refresh (their cached state is not a pin)
 
 # -- settings readers (project + user merged) ---------------------------------
@@ -441,6 +441,38 @@ if [ -n "$core_plugin" ] && [ -d core ] && [ -e core/.git ]; then
       echo "FAIL core NOT moved $cur -> $tag: $tag is older than the core this brain committed (${pinned:0:12})"
       echo "     an intended rollback, by hand: git -C core checkout -q tags/$tag && git add core && git commit -m \"chore(core): roll back to $tag\""
       failed=1
+    elif [ "$have" != none ] && ! git -C core merge-base --is-ancestor "$at" "$have" 2>/dev/null; then
+      # core/ carries commits the tag lacks: an alpha or a PR under test. Operator 2026-12-06:
+      # "always update, the alphas come on top - alphas keep running, but the current core state
+      # must be pulled; here and on every other instance". Before, this branch checked out the bare
+      # tag and so ended the alpha. Now the PIN moves to the tag (committed in step 5) and the
+      # CHECKOUT goes back on top afterwards: as it is when it carries the tag, else with the tag
+      # merged in (detached). A conflict or local changes leave core/ untouched and fail loud.
+      if [ -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]; then
+        echo "FAIL core NOT moved $cur -> $tag: core/ carries own commits AND local changes — commit or drop them, then re-run"
+        failed=1
+      elif git -C core merge-base --is-ancestor "$have" "$at" 2>/dev/null; then
+        alpha_stack="$at"
+      elif git -C core checkout -q --detach "$at" 2>/dev/null \
+           && git -C core -c user.name=brain-update -c user.email=brain-update@localhost \
+                merge -q --no-edit -m "merge $tag under the running alpha (brain-update)" "$have" >/dev/null 2>&1; then
+        alpha_stack=$(git -C core rev-parse HEAD)
+      else
+        git -C core merge --abort >/dev/null 2>&1
+        git -C core checkout -q "$at" 2>/dev/null
+        echo "FAIL core alpha ${at:0:12} does not merge cleanly onto $tag — alpha left untouched; rebase it by hand, then re-run"
+        failed=1
+      fi
+      if [ -n "$alpha_stack" ]; then
+        if git -C core checkout -q "tags/$tag" 2>/dev/null; then
+          echo "OK   core pin $cur -> $tag; alpha ${alpha_stack:0:12} goes back on top after the pin commit"
+          changed=1
+        else
+          git -C core checkout -q "$alpha_stack" 2>/dev/null
+          echo "FAIL core could not move to $tag (network? tag missing?) — alpha left on ${alpha_stack:0:12}"
+          alpha_stack=""; failed=1
+        fi
+      fi
     elif git -C core checkout -q "tags/$tag" 2>/dev/null; then
       echo "OK   core $cur -> $tag"
       changed=1
@@ -568,6 +600,15 @@ elif [ "$pin_dirty" -eq 1 ]; then
     # session's commit, core/ moved, nothing was committed, and the run still ended DONE with rc 0 -
     # an unattended start would have reported a clean update over an uncommitted pin.
     echo "FAIL core/ moved but the pin was NOT committed (git commit failed - index locked by another session?) — commit by hand: git commit -m \"chore(core): brain-update to the released state\" -- ${own_paths[*]}"
+    failed=1
+  fi
+fi
+# 5b) the alpha goes back on top of the committed pin (step 3, operator 2026-12-06).
+if [ -n "$alpha_stack" ]; then
+  if git -C core checkout -q "$alpha_stack" 2>/dev/null; then
+    echo "OK   core alpha back on top: checkout ${alpha_stack:0:12} over pin $(git rev-parse -q --verify HEAD:core 2>/dev/null | cut -c1-12)"
+  else
+    echo "FAIL core alpha ${alpha_stack:0:12} could not be checked out again — core/ sits on the bare pin: git -C core checkout $alpha_stack"
     failed=1
   fi
 fi
