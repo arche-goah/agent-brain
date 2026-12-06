@@ -55,16 +55,41 @@ function rx(builtins, extra) {
 // Windows instance: the German instance pattern "handgriff" had no lookbehind, and "kein Handgriff" held a clean
 // release twice). The guard lives here once instead of in every pattern; an instance adds its language's words
 // as `negation_words` (template: templates/rules-instance/close-loss.json).
-const BUILTIN_NEGATION = ['no', 'not', 'without', 'none'];
+const BUILTIN_NEGATION = ['no', 'not', 'without', 'none', 'nothing'];
+// Words that may stand between a negation and the hand word it still governs: determiners, possessives, adjectives of
+// state, "for/of", and the verbs of waiting/needing ("nothing waits for a hand step"). An instance adds its language's
+// as `negation_bridge_words`.
+const BUILTIN_BRIDGE = ['a', 'an', 'the', 'any', 'one', 'single', 'more', 'further', 'other', 'open', 'pending',
+  'remaining', 'outstanding', 'manual', 'your', 'my', 'our', 'their', 'for', 'of', 'waits', 'wait', 'waiting', 'awaits',
+  'needs', 'requires', 'calls'];
 
-function handNamed(text, patterns, negations) {
-  const neg = new Set([...BUILTIN_NEGATION, ...(negations || [])].map((w) => String(w).toLowerCase()));
+/** True when a negation governs the hand word: it stands in the hand word's clause (back to the last . ! ? ; : , or line
+ * break, at most 120 characters) and only bridge words follow it - or it is one of the two words right before (the
+ * original window, kept so "keinen offenen Handgriff" needs no data). A negation of something else in the clause
+ * ("Not done yet and a hand step is open", "I could not finish it so a hand step ...") governs nothing (2026-12-06,
+ * macOS instance, merge-train review: the whole-clause window let both through). */
+function negated(tokens, neg, bridge) {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (!neg.has(tokens[i])) continue;
+    if (i >= tokens.length - 2 || tokens.slice(i + 1).every((w) => bridge.has(w))) return true;
+  }
+  return false;
+}
+
+function handNamed(text, patterns, negations, bridges) {
+  const lower = (l) => new Set(l.map((w) => String(w).toLowerCase()));
+  const neg = lower([...BUILTIN_NEGATION, ...(negations || [])]);
+  const bridge = lower([...BUILTIN_BRIDGE, ...(bridges || [])]);
   for (const s of patterns) {
     let re;
     try { re = new RegExp(s, 'giu'); } catch (e) { continue; } // skip a broken regex
     for (const m of text.matchAll(re)) {
-      const before = text.slice(Math.max(0, m.index - 40), m.index).toLowerCase().match(/[\p{L}']+/gu) || [];
-      if (!before.slice(-2).some((w) => neg.has(w))) return true;
+      // 2026-11-24 (macOS instance): "Nothing waits for a hand step of yours" was held twice - "Nothing" stood four
+      // words before; the clause window plus the bridge words reach it
+      const head = text.slice(Math.max(0, m.index - 120), m.index);
+      const clause = head.slice(Math.max(...['.', '!', '?', ';', ':', ',', '\n'].map((c) => head.lastIndexOf(c))) + 1);
+      const before = clause.toLowerCase().match(/[\p{L}']+/gu) || [];
+      if (!negated(before, neg, bridge)) return true;
     }
   }
   return false;
@@ -133,7 +158,7 @@ function judge(input) {
     const n = unpushed(r);
     if (n) open.push(`${n} commit(s) not pushed in ${path.basename(key)}`);
   }
-  if (handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words)) open.push('a hand step for the operator in the reply');
+  if (handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words, inst.negation_bridge_words)) open.push('a hand step for the operator in the reply');
   const sp = SCRATCH.exec(text);
   if (sp) open.push(`a path inside the session scratchpad (${sp[0].slice(0, 80)})`);
   if (!open.length) return null;
