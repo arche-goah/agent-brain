@@ -341,6 +341,7 @@ def main():
         ok(isinstance(res.get("at"), (int, float)) and {"real-work", "old-green"} <= ids,
            "the DONE-OPEN entries are written to ledger-reconcile.json with the run's time", json.dumps(res))
         ok("weak-check" not in ids, "an UNPROVEN entry is not written as DONE-OPEN", json.dumps(res))
+        ok(res.get("regressed") == [], "no ticked entry fails: 'regressed' is written, and empty", json.dumps(res))
         row = next((d for d in res.get("done_open", []) if d.get("id") == "real-work"), {})
         ok(row.get("ledger") == "docs/l.md" and isinstance(row.get("line"), int),
            "each row names its ledger and entry line", json.dumps(row))
@@ -527,6 +528,9 @@ def main():
         res = json.loads((R / ".claude-state" / "ledger-reconcile.json").read_text(encoding="utf-8"))
         ok({"on-main", "on-main-git"} <= {d.get("id") for d in res.get("done_open", [])},
            "MERGED-MAIN rows reach ledger-reconcile.json for open-items (tick it)", json.dumps(res))
+        ok(res.get("regressed") == ["ticked-nowhere"],
+           "REGRESSED rows reach ledger-reconcile.json for the core check (C5); a ticked entry green on main does not",
+           json.dumps(res))
         # Leftovers of an earlier run are swept (review 2026-11-13, Windows instance): a killed run's registered
         # worktree and a locked close's plain folder go; a live, young run's folder stays (negative control).
         dead = subprocess.Popen([sys.executable, "-c", ""])
