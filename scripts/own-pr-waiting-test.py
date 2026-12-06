@@ -59,4 +59,5 @@ if __name__ == '__main__':
         ok = rc == want_rc and (want_out in out if want_out else not out.strip())
         fails += 0 if ok else 1
         print(('ok  ' if ok else 'FAIL') + '  ' + title + ('' if ok else f' - rc={rc} out={out!r}'))
+    print(f'RESULT {len(CASES) - fails}/{len(CASES)}')   # the count CI compares with main (scripts/fixture-counts.json)
     sys.exit(1 if fails else 0)
