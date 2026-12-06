@@ -6,8 +6,9 @@ set -u
 _D="$(cd "$(dirname "$0")" && pwd)"
 S="$_D/../helpers/release-only.cjs"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+pass=0; total=0
+ok()  { echo "  OK  $1"; pass=$((pass+1)); total=$((total+1)); }
+bad() { echo "  FAIL $1"; fail=1; total=$((total+1)); }
 judge() { node -e 'const {judgeDiff}=require(process.argv[1]);process.stdout.write(String(judgeDiff(process.argv[2].replace(/\\n/g,"\n")).ok))' "$S" "$1"; }
 eq() { local got; got="$(judge "$2")"; [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got, wanted $3"; }
 H='diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n--- a/.claude-plugin/plugin.json\n+++ b/.claude-plugin/plugin.json\n@@ -1,3 +1,3 @@\n'
@@ -27,4 +28,5 @@ eq "a pin PR that also changes the source url: not release-only" "$M"'-        "
 eq "a ref line in plugin.json is no version line: not release-only" "$H"'-  "ref": "v1",\n+  "ref": "v2",\n' false
 eq "a version line in marketplace.json is no ref line: not release-only" "$M"'-  "version": "1",\n+  "version": "2",\n' false
 echo
+echo "RESULT $pass/$total"   # the count CI compares with main (scripts/fixture-counts.json)
 [ "$fail" -eq 0 ] && echo "release-only: all cases pass" || { echo "release-only: FAILURE"; exit 1; }
