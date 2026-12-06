@@ -126,6 +126,13 @@ done
 printf -- '---\nname: f\nmetadata:\n  von: dev-a\n---\nbody without numbers\n' > "$SM/core/request-core-590-thing-2026-09-14.md"
 out="$(printf '%s' "$(noask 590 2026-09-15T05:00:00Z)" | SHARED_MEMORY_SELF=dev-a "$PY" "$BALL" --now "$NOW")"
 [ -z "$out" ] && ok "the file name core-590 names the PR" || bad "file-name request: got: $out"
+# design review 2026-12-03: a mention in an own NOTE or reply is no review request
+printf -- '---\nname: n\nmetadata:\n  von: dev-a\n---\nstate of the strand: #592 and #593 are open\n' > "$SM/core/note-strand-2026-09-14.md"
+printf -- '---\nname: y\nmetadata:\n  von: dev-a\n---\nanswered, see #594\n' > "$SM/core/reply-x-2026-09-14.md"
+for n in 592 594; do
+  out="$(printf '%s' "$(noask $n 2026-09-15T05:00:00Z)" | SHARED_MEMORY_SELF=dev-a "$PY" "$BALL" --now "$NOW")"
+  case "$out" in *"agent-brain#$n yours - no review asked"*) ok "an own note or reply naming #$n is no review request" ;; *) bad "note/reply silenced $n: ${out:-<silence>}" ;; esac
+done
 rm -rf "$SM/grandma3"
 rm -rf "$SM/.git" "$SM/core"
 
@@ -213,9 +220,9 @@ kexpect_line "negative control: waiting-until reached, the move is named again" 
 expect_silent "draft: never a move" \
   "$(pr author '{"number":10,"isDraft":true,"body":"","repository":{"name":"core"},"author":{"login":"author"},"commits":{"nodes":[{"commit":{"committedDate":"2026-09-13T15:00:00Z"}}]},"reviews":{"nodes":[{"author":{"login":"maint"},"state":"CHANGES_REQUESTED","submittedAt":"2026-09-13T16:00:00Z"}]},"comments":{"nodes":[]},"reviewRequests":{"nodes":[]}}')"
 
-# 10. offline / gh error: no JSON on stdin is silence, exit 0
+# 10. offline / gh error: no JSON on stdin is said, exit 0 (was silence until 2026-12-03 - silence read as "nothing waits")
 out="$(printf '' | "$PY" "$BALL" --now "$NOW")"; rc=$?
-[ -z "$out" ] && [ "$rc" -eq 0 ] && ok "no input: silence and exit 0" || bad "no input: rc=$rc out=$out"
+case "$out" in *"NOT checked"*) [ "$rc" -eq 0 ] && ok "no input: a NOT-checked line and exit 0" || bad "no input: rc=$rc";; *) bad "no input: rc=$rc out=$out";; esac
 
 # 12. the line is pure ASCII, separator included. Measured 2026-09-15 on the Windows
 #     runner: Python prints through the console code page there, and an em dash in the
@@ -256,6 +263,14 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "  SKIP merge-ready cases: no node on this machine (the reader is os-review.cjs)"
 fi
+# design review 2026-12-03: a failed gh answer and a cut list are said, never silence
+expect_line "an empty gh answer (offline, 5xx) is NOT checked, never silence" "" "PR moves NOT checked"
+expect_line "a GraphQL error answer is NOT checked" '{"errors":[{"message":"HTTP 502"}]}' "NOT checked: HTTP 502"
+expect_silent "negative control: a readable empty search stays silent" '{"data":{"viewer":{"login":"me"},"search":{"issueCount":0,"nodes":[]}}}'
+node1() { printf '{"number":%s,"isDraft":false,"body":"","repository":{"name":"core"},"author":{"login":"Author"},"commits":{"nodes":[{"commit":{"committedDate":"2026-09-13T15:00:00Z"}}]},"reviews":{"nodes":[{"author":{"login":"maint"},"state":"CHANGES_REQUESTED","submittedAt":"2026-09-13T16:00:00Z"}]},"comments":{"nodes":[]},"reviewRequests":{"nodes":[]}}' "$1"; }
+many="$(node1 1),$(node1 2),$(node1 3),$(node1 4),$(node1 5),$(node1 6),$(node1 7),$(node1 8)"
+expect_line "eight moves, six printed: the line says how many it cut" "$(pr author "$many")" "(6 of 8"
+out="$(run x "$(pr author "$(node1 1)")")"; case "$out" in *" of "*) bad "one move got a cut count: $out";; *) ok "negative control: an uncut list carries no count";; esac
 if grep -q 'scripts/pr-ball.py' "$ROOT/helpers/session-bootup.sh"; then
   ok "session-bootup.sh calls pr-ball.py"
 else
