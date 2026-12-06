@@ -517,6 +517,11 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: commit message with push and +3 (control)" Bash command "git -C /r commit -q -m 'a push is judged by the branch' -m 'Fixture +3 with a real repo' -- a.cjs" allow
   tr_probe "mechanism-guard/core rule: commit message naming push --force (control)" Bash command "git -C /r commit -m 'never push --force again'" allow
   # marketplace pin (ported 2026-10-28): writes block, reads pass
+  # 2026-12-06: a suite MCP server started from Bash reaches the live system past every tool gate
+  tr_probe "mechanism-guard/core rule: suite MCP server started by node" Bash command "node /x/grandma3-suite/mcp/src/index.ts" block
+  tr_probe "mechanism-guard/core rule: suite MCP server built, started by node" Bash command "cd /tmp/pr && node /tmp/pr/mcp/dist/index.js" block
+  tr_probe "mechanism-guard/core rule: syntax check of a suite server passes" Bash command "node --check mcp/src/index.ts" allow
+  tr_probe "mechanism-guard/core rule: grep in a suite server passes" Bash command "grep -n tool mcp/src/index.ts" allow
   tr_probe "mechanism-guard/core rule: pin edit by sed -i" Bash command "sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by redirect" Bash command "echo x > m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by script" Bash command "python3 bump.py m/.claude-plugin/marketplace.json" block
