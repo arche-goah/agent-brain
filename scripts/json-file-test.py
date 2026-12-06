@@ -76,7 +76,11 @@ def make_brain(b):
     for sub in ("core/templates", "core/helpers", "core/hooks", ".claude/rules"):
         (b / sub).mkdir(parents=True, exist_ok=True)
     shutil.copy(CORE / "templates" / "settings.json", b / "core" / "templates")
-    shutil.copy(CORE / "hooks" / "hooks.json", b / "core" / "hooks")
+    # the whole hooks/ folder, as a consumed core ships it: hooks.json names a preload there (`node -r
+    # core/hooks/operator-lead.cjs`, #683) - with hooks.json alone hook-coverage reports every event as broken
+    for h in (CORE / "hooks").iterdir():
+        if h.is_file():
+            shutil.copy(h, b / "core" / "hooks")
     for h in (CORE / "helpers").iterdir():
         if h.suffix in (".cjs", ".sh") and h.is_file():
             shutil.copy(h, b / "core" / "helpers")
