@@ -259,6 +259,7 @@ const FINDING_RX = /^\s*(?:[-*>|]\s*)*(?:(?:\*\*)?(?:finding|FAIL)\b|\*\*[FN]\d+
 // Blocking unless the line itself says non-blocking (the reviews' own marker).
 const blockingLine = (b) => b.split(/\r?\n/).find((l) => FINDING_RX.test(l) && !/non-blocking/i.test(l));
 // The verdict a review states; "not ok" before "ok", "changes requested" before anything else.
+const CONDITION_RX = /\b(?:once|after|when|if|as soon as|provided|pending|subject to)\b/i;
 const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not ok|approved?|ok|comment)\b/i;
 // An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
 // now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, a private project repo: the
@@ -274,11 +275,15 @@ const ANSWER_RAISES_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*(?:${FINDING_HEA
 function says(b) {
   const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
   if (ANSWER_RX.test(first)) return ANSWER_RAISES_RX.test(b) ? 'open' : null;
-  const v = (VERDICT_RX.exec(b) || [])[1];
+  const vm = VERDICT_RX.exec(b);
+  const v = (vm || [])[1];
   if (v) {
     const w = v.toLowerCase();
     if (w === 'changes requested' || w === 'not ok') return 'open';
-    if (w === 'comment') return blockingLine(b) ? 'open' : 'close';
+    // An approval with a condition on its line ("approve once F1 is fixed") is a comment until the condition is met
+    // (round-2 review of the 2026-12-06 train: such a line closed while F1 stood blocking in the same comment).
+    const rest = b.slice(vm.index + vm[0].length).split(/\r?\n/)[0];
+    if (w === 'comment' || CONDITION_RX.test(rest)) return blockingLine(b) ? 'open' : 'close';
     return 'close';
   }
   if (blockingLine(b)) return 'open';

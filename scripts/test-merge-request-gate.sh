@@ -233,6 +233,13 @@ vpr '["Re-review - verdict: approve\n@K", "Reply to the answer.\n\nVerdict: not 
 probe "an answer saying Verdict: not OK reopens" "$M" block
 vpr '["Verdict: changes requested\n- **F1** x\n@K", "Pass on Windows, all green.\n@K"]'
 probe "a comment without a verdict saying green closes nothing" "$M" block
+# round-2 review of the 2026-12-06 train: an approval with a condition is a comment until it is met
+vpr '["Verdict: approve once F1 is fixed\n- **F1** x\n@K"]'
+probe "an approve with a condition and a blocking F1 line holds" "$M" block
+vpr '["Verdict: approve once F1 is fixed\n- **F1** x (non-blocking)\n@K"]'
+probe "  ... the same with F1 marked non-blocking passes" "$M" allow
+vpr '["Verdict: approve. The wording is clear once read twice.\n@K"]'
+probe "  ... a condition word on another line than the verdict does not hold (control)" "$M" allow
 
 # Fifth check (follow-up 5, port of an instance alpha): a finding of ANY instance that names the current head holds.
 hpr() { node -e 'process.stdout.write(JSON.stringify({body: "feat: x", headRefOid: process.argv[1], statusCheckRollup: [], comments: JSON.parse(process.argv[2]).map((b) => ({body: b})), reviews: []}))' "$1" "$2" > "$T/pr.json"; }
