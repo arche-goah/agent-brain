@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# covers: suite-alpha
+# Fixture for scripts/suite-alpha.sh - both directions, no network: a sandbox brain (config/ecosystem.json, settings),
+# a local "remote" repo for the suite, and a stand-in claude binary (CLAUDE_BIN) that logs each call and keeps
+# enabledPlugins of --scope local in the sandbox's settings.local.json the way the harness does.
+# Must: on clones origin/main, writes the local marketplace with a ./<suite> source, installs <plugin>-alpha and disables
+# <plugin>-next for this brain only, declares the alpha; update fast-forwards; status names the running commit; off
+# undoes all three. Must refuse: a dirty clone, a clone with a commit origin/main lacks, a suite without consumer plugin.
+# Never: a call that installs, uninstalls or moves the -next plugin's pin.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+S="$HERE/suite-alpha.sh"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+fail=0; pass=0; total=0
+ok()  { echo "  OK   $1"; pass=$((pass+1)); total=$((total+1)); }
+bad() { echo "  FAIL $1"; fail=1; total=$((total+1)); }
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+g() { git -c user.name=t -c user.email=t@t -c core.hooksPath="$T/nohooks" -c init.defaultBranch=main "$@"; }
+mkdir -p "$T/nohooks" "$T/hm/.claude" "$T/brain/config" "$T/brain/.claude/rules"
+
+# the suite's "remote": a repo with main and a plugin manifest
+g init -q "$T/remote"; mkdir -p "$T/remote/.claude-plugin"
+printf '{"name":"demo-suite"}\n' > "$T/remote/.claude-plugin/plugin.json"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm one
+printf '{"repos":{"demo-suite":{"kind":"suite","remote":"%s","consumer_plugin":"demo-next@arche-goah"},"bare-suite":{"kind":"suite","remote":"x"}}}\n' \
+  "$(native "$T/remote")" > "$T/brain/config/ecosystem.json"
+printf '{"enabledPlugins":{"demo-next@arche-goah":true}}\n' > "$T/brain/.claude/settings.json"
+printf '{"alpha":{}}\n' > "$T/brain/.claude/rules/local-machinery.json"
+
+# stand-in claude: log, a marketplace list, and enable/disable/install/uninstall --scope local into settings.local.json
+cat > "$T/claude" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+if [ "$1 $2 $3" = "plugin marketplace list" ]; then cat "$FAKE_MKTS" 2>/dev/null; exit 0; fi
+if [ "$1 $2 $3" = "plugin marketplace add" ]; then echo suite-alpha >> "$FAKE_MKTS"; exit 0; fi
+case "$2" in install|enable) v=true ;; disable) v=false ;; uninstall) v=drop ;; *) exit 0 ;; esac
+ID="$3" V="$v" L="$FAKE_LOCAL" python3 -c '
+import json, os
+p = os.environ["L"]
+try: d = json.load(open(p))
+except Exception: d = {}
+e = d.setdefault("enabledPlugins", {})
+if os.environ["V"] == "drop": e.pop(os.environ["ID"], None)
+else: e[os.environ["ID"]] = os.environ["V"] == "true"
+open(p, "w").write(json.dumps(d))'
+EOF
+chmod +x "$T/claude"
+export CLAUDE_BIN="$T/claude" SUITE_ALPHA_HOME="$(native "$T/alpha")" BRAIN_ROOT="$(native "$T/brain")" HOME="$(native "$T/hm")"
+export FAKE_LOG="$T/calls.log" FAKE_MKTS="$T/mkts.txt" FAKE_LOCAL="$(native "$T/brain/.claude/settings.local.json")"   # OS-3: paths a native process (python) opens go through native
+run() { bash "$S" "$@" 2>&1; }
+
+out=$(run demo-suite on --until 2026-12-31); rc=$?
+[ "$rc" = 0 ] && [ -f "$T/alpha/demo-suite/.claude-plugin/plugin.json" ] && ok "on clones origin/main into the alpha home" || bad "on failed: rc=$rc $out"
+grep -q '"source": "./demo-suite"' "$T/alpha/.claude-plugin/marketplace.json" && grep -q '"name": "demo-alpha"' "$T/alpha/.claude-plugin/marketplace.json" \
+  && ok "the local marketplace lists demo-alpha with a ./demo-suite source (loads in place)" || bad "marketplace.json wrong: $(cat "$T/alpha/.claude-plugin/marketplace.json" 2>/dev/null)"
+grep -q '^plugin install demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin disable demo-next@arche-goah --scope local$' "$FAKE_LOG" \
+  && ok "on installs the alpha and disables the -next plugin, both --scope local" || bad "calls: $(cat "$FAKE_LOG")"
+grep -q '"plugin:demo-alpha@suite-alpha"' "$T/brain/.claude/rules/local-machinery.json" && grep -q '"until": "2026-12-31"' "$T/brain/.claude/rules/local-machinery.json" \
+  && ok "on declares the alpha in local-machinery.json with its until" || bad "no declaration: $(cat "$T/brain/.claude/rules/local-machinery.json")"
+c1=$(git -C "$T/remote" rev-parse --short=8 HEAD)
+st=$(run demo-suite status)
+case "$st" in *"demo-alpha@suite-alpha enabled"*"demo-next@arche-goah disabled"*"at $c1, 0 behind"*) ok "status names the running commit, alpha on, -next off" ;; *) bad "status: $st" ;; esac
+
+printf 'x\n' > "$T/remote/new.txt"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm two; c2=$(git -C "$T/remote" rev-parse --short=8 HEAD)
+case "$(run demo-suite status)" in *"1 behind origin/main"*) ok "status says the clone is behind a new main commit" ;; *) bad "behind not said" ;; esac
+out=$(run demo-suite update); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$T/alpha/demo-suite" rev-parse --short=8 HEAD)" = "$c2" ] && ok "update fast-forwards the clone to origin/main" || bad "update: rc=$rc $out"
+
+printf 'local edit\n' >> "$T/alpha/demo-suite/new.txt"
+out=$(run demo-suite update); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"local changes"*) true ;; *) false ;; esac && ok "a dirty clone is refused" || bad "dirty clone not refused: rc=$rc $out"
+git -C "$T/alpha/demo-suite" checkout -q -- new.txt
+printf 'y\n' > "$T/alpha/demo-suite/own.txt"; g -C "$T/alpha/demo-suite" add own.txt; g -C "$T/alpha/demo-suite" commit -qm own
+out=$(run demo-suite update); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"origin/main does not have"*) true ;; *) false ;; esac && ok "a clone with its own commit is refused" || bad "ahead clone not refused: rc=$rc $out"
+g -C "$T/alpha/demo-suite" reset -q --hard origin/main
+
+out=$(run bare-suite on); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"no consumer_plugin"*) true ;; *) false ;; esac && ok "a suite without a consumer plugin is refused" || bad "bare suite: rc=$rc $out"
+
+out=$(run demo-suite off); rc=$?
+[ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@arche-goah --scope local$' "$FAKE_LOG" \
+  && ok "off uninstalls the alpha and enables the -next plugin again" || bad "off: rc=$rc $out"
+grep -q 'plugin:demo-alpha' "$T/brain/.claude/rules/local-machinery.json" && bad "off left the declaration" || ok "off drops the declaration"
+grep -qE '^plugin (install|uninstall) demo-next|marketplace (update|remove)|arche-goah/\.claude-plugin' "$FAKE_LOG" \
+  && bad "a call touched the -next plugin's install or a marketplace pin: $(cat "$FAKE_LOG")" || ok "no call installs, uninstalls or moves the -next plugin (its pin stays)"
+grep -q '"result":"on"\|"cmd":"on"' "$T/brain/.claude-state/suite-alpha.jsonl" && ok "every run writes the alpha's record" || bad "no record"
+
+echo
+echo "RESULT $pass/$total"
+[ "$fail" -eq 0 ] && echo "suite-alpha: all cases pass" || { echo "suite-alpha: FAILURE"; exit 1; }
