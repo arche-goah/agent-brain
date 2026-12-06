@@ -16,7 +16,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 N="$(native "$T")"  # native form: the gate (node) reads the --body-file paths below
 # the fake gh: `gh api ...` (the compare view) answers COMPARE_FILES, everything else the PR JSON
 # pr-<n>.json next to pr.json, when present, answers `gh pr view <n>` (a train's member); else pr.json
-printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
+printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nif (process.argv[2] === "pr" && process.argv[3] === "diff" && process.env.PR_DIFF) { process.stdout.write(fs.readFileSync(process.env.PR_DIFF, "utf8")); process.exit(0); }\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
 # a core-like repo: its root carries pr-risk.json
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
@@ -275,6 +275,13 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# RELEASE-ONLY (2026-12-03, release 2.1.8): a release commit (changelog text, the version line) inherits the reviews of the
+# head it sits on - no review of identical code; a diff that touches anything else is held as before
+printf 'diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n--- a/x\n+++ b/x\n-  "version": "2.1.7",\n+  "version": "2.1.8",\ndiff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\n' > "$T/rel.diff"
+printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\ndiff --git a/helpers/x-gate.cjs b/helpers/x-gate.cjs\n+x\n' > "$T/relcode.diff"
+pr "Risk: high - release <!-- instance-key: $A -->" ".claude-plugin/plugin.json,CHANGELOG.md" ""
+PR_DIFF="$(native "$T/rel.diff")" probe "merge of a release-only commit without its own review" "$M" allow
+PR_DIFF="$(native "$T/relcode.diff")" probe "control: a release commit that also changes a helper" "$M" block
 # VERDICT (2026-11-27, macOS instance): #654 "Verdict: not OK as is" and #662 "Verdict: changes needed (small)" at their
 # heads would have passed - the verdict was never read. The latest content review per key decides.
 vrev() { printf '%s\nVerdict: %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$1" "$B" > "$T/$2"; }

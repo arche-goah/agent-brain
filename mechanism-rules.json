@@ -157,7 +157,7 @@
     {
       "pattern": "(?:^|[\\n;&|(])\\s*(?:bash\\s+)?\\S*core-push-lint\\.sh\\s+(?!--fast)",
       "was": "a full core push lint (lint jobs plus every fixture suite, ~17 min, one run per machine) for a single branch instead of once at a merge train's head - measured 2026-11-11 on the macOS instance: ten PRs linted in full one by one, a queue of ~2 h, another machine waiting on it; ported 2026-11-17 with core-push-lint.sh",
-      "instead": "A branch push: `bash core/scripts/core-push-lint.sh --fast <worktree>` (seconds, stamp `<sha>.fast.ok`, which the push gate accepts). A fix to a train member goes into the train head (`merge-train.sh`): one lint, one CI run, one hand check per OS at the head. A full run at a train head only: the same command with `# MECHANISM-OK: train head <name>`."
+      "instead": "A branch push: `bash core/scripts/core-push-lint.sh --fast <worktree>` (seconds, stamp `<sha>.fast.ok`, which the push gate accepts). A fix to a train member goes into the train head (`merge-train.sh`): one lint, one CI run, one hand check per OS at the head. A full run at a train head only: the same command with `# MECHANISM-OK: train head <name>`. A release head that `node helpers/release-only.cjs <dir> <reviewed head> <release head>` calls release-only (changelog text and the version line) gets `--fast`: the full run of the head below it counts (2026-12-03, release 2.1.8)."
     },
     {
       "pattern": "(?:^|[\\n;&|(])\\s*git(?:\\s+(?:-C\\s+(?:\"[^\"]*\"|'[^']*'|\\S+)|-c\\s+\\S+|--[\\w-]+(?:=\\S+)?))*\\s+submodule\\s+update\\b[^\\n|;&#]*--remote",

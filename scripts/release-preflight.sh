@@ -353,6 +353,9 @@ EOF
       fi
     done
     for n in ${judged[@]+"${judged[@]}"}; do
+      # a release commit (changelog text and the version line only) inherits the OS proofs of the head it sits on;
+      # it adds no behaviour a hand check could see (helpers/release-only.cjs, 2026-12-03 release 2.1.8)
+      if (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" --pr "$n" >/dev/null 2>&1); then continue; fi
       mac_keys="$(printf '%s' "$rec" | awk -v n="$n" '$1==n && $2=="macOS" {print $3}' | sort -u | tr '\n' ' ')"
       win_keys="$(printf '%s' "$rec" | awk -v n="$n" '$1==n && $2=="Windows" {print $3}' | sort -u | tr '\n' ' ')"
       has_mac=0; has_win=0; [ "${mac_keys// /}" ] && has_mac=1; [ "${win_keys// /}" ] && has_win=1
