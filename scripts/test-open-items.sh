@@ -314,6 +314,15 @@ has "[PR|standing]" "$(line 'owned#9 ' "$outs")" && ok "negative control: a PR n
 printf '%s\n' '{"version":"9.9.9","repo":"core","status":"open","items":[],"excluded":{"owned#4":"next train"}}' > "$PS/.claude-state/release-scope.json"
 outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p7 "$PS")
 has "[PR|standing]" "$(line 'owned#4 ' "$outs")" && ok "negative control: an OPEN scope's exclusion stays the building session's work" || bad "open scope: $(line 'owned#4 ' "$outs")"
+# 2026-12-06: a left-out PR that a live train branch carries waits on nobody - the operator started that train.
+printf '%s\n' '{"version":"9.9.9","repo":"owned","status":"closed","items":[],"excluded":{"owned#4":"next train","owned#9":"next train"}}' > "$PS/.claude-state/release-scope.json"
+G="git -C $PS/core -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null"
+mkdir -p "$PS/core"; $G init -q -b main >/dev/null 2>&1; $G commit -q --allow-empty -m base >/dev/null 2>&1
+$G checkout -q -b train/x >/dev/null 2>&1; $G commit -q --allow-empty -m "train: #4 fix/a @ 1234567" >/dev/null 2>&1; $G checkout -q main >/dev/null 2>&1
+outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p8 "$PS")
+! has "[PR|human]" "$(line 'owned#4 ' "$outs")" && ok "a left-out PR riding a live train branch is no operator item" || bad "left-out in train: $(line 'owned#4 ' "$outs")"
+has "[PR|human]" "$(line 'owned#9 ' "$outs")" && ok "control: a left-out PR no train carries stays the operator's" || bad "left-out not in train: $(line 'owned#9 ' "$outs")"
+rm -rf "$PS/core"
 rm -rf "$PS/.claude-state"
 l1=$(line 'suite-x#1 ' "$out2")
 has "waiting on peer" "$l1" && ! has "reported in" "$l1" && ok "a wait does not count up" || bad "a wait was counted: $l1"

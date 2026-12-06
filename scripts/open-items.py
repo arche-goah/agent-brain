@@ -746,7 +746,37 @@ def next_release_waits(root):
     scope = load_json(root / ".claude-state" / "release-scope.json", {})
     if not isinstance(scope, dict) or scope.get("status") != "closed" or not scope.get("version"):
         return {}
-    return {k: str(scope["version"]) for k in (scope.get("excluded") or {}) if "#" in k}
+    riding = live_train_members(root)
+    # A left-out PR that a live train already carries waits on nobody: the operator started that train (measured
+    # 2026-12-06 on the macOS instance: four PRs left out of 2.1.8 rode train/2026-12-06-1253, built on the operator's
+    # word that day, and two sessions still told the operator "4 need you").
+    return {k: str(scope["version"]) for k in (scope.get("excluded") or {})
+            if "#" in k and k.split("#", 1)[1] not in riding}
+
+
+TRAIN_MEMBER = re.compile(r"^train: #(\d+) ")
+
+
+def live_train_members(root):
+    """PR numbers that a train branch not yet on main carries (`train: #<n> ...` commits of scripts/merge-train.sh),
+    read from the core checkout - `<root>/core` in a brain, `<root>` in the core repo itself. Local and fetched
+    train branches both count: the train exists from its build, before its PR is open. An unreadable git is no train."""
+    repo = root / "core" if (root / "core" / ".git").exists() else root
+    def git(*args):
+        try:
+            return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                                  encoding="utf-8", timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    refs = git("for-each-ref", "--format=%(refname)", "refs/heads/train/", "refs/remotes/origin/train/").split()
+    main = "origin/main" if git("rev-parse", "-q", "--verify", "origin/main").strip() else "main"
+    out = set()
+    for ref in refs:
+        for subj in git("log", "--format=%s", f"{main}..{ref}").splitlines():
+            m = TRAIN_MEMBER.match(subj)
+            if m:
+                out.add(m.group(1))
+    return out
 
 
 NOT_A_PROMPT = re.compile(r"^\s*(Stop hook feedback|<task-notification|<system-reminder|<local-command|<command-)")
