@@ -159,13 +159,17 @@ function buildRegex(cwd) {
 // action of some class and the held call belongs to none of the named classes, the condition is not about this call.
 // A sentence that names no action class still holds (the word alone decides, as before). English built-ins; the
 // instance adds its language as `action_patterns` {class: [regex]} in condition-patterns.json.
+// A merge train is merged, pushed and opened as a PR, not only tagged: "train" names all four classes. "start" and "run" name no class
+// of their own - they govern the object after them ("start the train", "run the audit"); as run words they put
+// "once the review is in, start the train" into release + run and let a merge or a push through (round-2 review of the
+// 2026-12-06 train). A sentence without a class word holds every call, as before.
 const ACTION_WORDS = {
-  push: ['\\bpush\\w*', '\\bupload\\w*'],
-  merge: ['\\bmerg\\w*'],
-  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b'],
+  push: ['\\bpush\\w*', '\\bupload\\w*', '\\btrain\\b'],
+  merge: ['\\bmerg\\w*', '\\btrain\\b'],
+  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b', '\\btrain\\b'],
   release: ['\\btag\\w*', '\\brelease\\w*', '\\bpin\\w*', '\\btrain\\b', '\\bbeta\\b', '\\bstable\\b', '\\bversion\\w*', '\\bcut\\b'],
   post: ['\\bcomment\\w*', '\\bpost\\w*', '\\banswer\\w*', '\\brepl\\w*', '\\bissue\\w*'],
-  run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*', '\\brun\\b', '\\bstart\\w*'],
+  run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*'],
 };
 const CALL_CLASS = {
   push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),

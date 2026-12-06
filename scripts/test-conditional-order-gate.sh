@@ -112,6 +112,14 @@ mk "$T/same-class.jsonl" '"once a pin is due, push the branch"' 0 ''
 run_case same-class block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
 mk "$T/no-class.jsonl" '"then it holds"' 0 ''
 run_case no-class block Bash '{"command":"git push origin feat/x"}'
+# round-2 review of the 2026-12-06 train: "start the train" put the sentence into release + run, and a merge or a push
+# of the train passed. A train is merged and pushed too; start / run name no class of their own.
+mk "$T/train-merge.jsonl" '"once the review is in, start the train"' 0 ''
+run_case train-merge block Bash '{"command":"gh pr merge 832 -R o/r --merge"}'
+mk "$T/train-push.jsonl" '"once the review is in, start the train"' 0 ''
+run_case train-push block Bash '{"command":"git push origin main"}'
+mk "$T/train-agent.jsonl" '"once the review is in, start the train"' 0 ''
+run_case train-agent allow Agent '{"prompt":"read the logs","description":"x"}'
 mk "$T/pr-view.jsonl" '"after the mac answers, update the PR text"' 0 ''
 run_case pr-view allow Bash '{"command":"gh pr view 681 -R o/r --json body"}'
 # 2026-11-28, review of #686 (Windows): the forms the regex missed, now read through the shared gh parser
