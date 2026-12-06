@@ -18,8 +18,9 @@
 # `env:` and every such variable has a local stand-in (see local_context: the PR view against
 # origin/main), then they run and say so;
 # lines starting with `sudo ` (runner package setup) are dropped, the rest of the step runs.
-# exit 0 = every runnable step passed · 1 = a step failed (its full output is printed) ·
-# 2 = the workflow or a job could not be read.
+# exit 0 = every step ran and passed, or was skipped on request (--skip, --commit) · 1 = a step failed (its full
+# output is printed) · 2 = the workflow or a job could not be read · 3 = no step failed, but a step could not run here
+# (GitHub context without a local value, a tool not installed): named NOT CHECKED; under --commit named, exit 0.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${CI_LINT_ROOT:-$HERE/..}" && pwd)"   # CI_LINT_ROOT: the fixture's synthetic repo
@@ -85,8 +86,10 @@ local_context() { # $1 = variable name -> prints its local value, rc 1 when ther
   esac
 }
 
-fail=0; ran=0; skipped=0; partial=0
+fail=0; ran=0; skipped=0; partial=0; unchecked=0
 while IFS=$'\t' read -r n job name why; do
+  # The parser's skip (GitHub context in the command itself) is a step that cannot run here: not measured.
+  [[ "$why" == skip:* ]] && why="unchecked:${why#skip:}"
   for s in "${skips[@]+"${skips[@]}"}"; do
     [[ -n "$s" && "$name" == *"$s"* ]] && why="skip:--skip $s"
   done
@@ -99,12 +102,18 @@ while IFS=$'\t' read -r n job name why; do
   if [[ "$why" == env:* ]]; then
     vars="${why#env:}"
     for v in ${vars//,/ }; do
-      val=$(local_context "$v") && [[ -n "$val" ]] || { why="skip:reads GitHub context ($v has no local value)"; break; }
+      val=$(local_context "$v") && [[ -n "$val" ]] || { why="unchecked:reads GitHub context ($v has no local value)"; break; }
       set_env+="export $v=$(printf %q "$val"); "
     done
   fi
   if [[ "$why" == skip:* ]]; then
     echo "  SKIP $job / $name (${why#skip:})"; skipped=$((skipped+1)); continue
+  fi
+  # A step that could not run HERE (GitHub context without a local value) was not measured: named, counted, and it
+  # keeps the run from being green (weak-checks audit 2026-11-29: SKIPs counted into "all passed", and
+  # core-push-lint stamped GREEN on it). A skip the caller asked for (--skip, --commit) is its choice and stays a SKIP.
+  if [[ "$why" == unchecked:* ]]; then
+    echo "  NOT CHECKED $job / $name (${why#unchecked:})"; skipped=$((skipped+1)); unchecked=$((unchecked+1)); continue
   fi
   ran=$((ran+1))
   # </dev/null: a step that reads stdin (a fixture suite did) would eat the rest of the step list
@@ -127,8 +136,8 @@ while IFS=$'\t' read -r n job name why; do
   elif [[ $? -eq 127 ]] && miss=$(sed -n 's/.*: \([^:]*\): command not found.*/\1/p' "$T/$n.log" | head -1) && [[ -n "$miss" ]]; then
     # A tool the step needs is not installed here (the runner installs it): not checked, said so —
     # never a finding, never a silent pass.
-    echo "  SKIP $job / $name (not installed here: $miss — this step was NOT checked)"
-    ran=$((ran-1)); skipped=$((skipped+1))
+    echo "  NOT CHECKED $job / $name (not installed here: $miss)"
+    ran=$((ran-1)); skipped=$((skipped+1)); unchecked=$((unchecked+1))
   else
     echo "  FAIL $job / $name"
     sed 's/^/       /' "$T/$n.log"
@@ -147,4 +156,8 @@ if (( partial && !commit )); then
   echo "ci-lint-local: $partial step(s) passed but did NOT check everything (lines above) — stage the files and re-run; this is not the run CI will see"
   exit 1
 fi
-echo "ci-lint-local: all $ran step(s) passed ($skipped skipped)"
+if (( unchecked && !commit )); then
+  echo "ci-lint-local: $ran step(s) passed, $unchecked NOT checked here (lines above) — not green; this is not the run CI will see"
+  exit 3
+fi
+echo "ci-lint-local: all $ran step(s) passed ($((skipped - unchecked)) skipped on request, $unchecked NOT checked)"
