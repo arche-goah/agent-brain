@@ -302,6 +302,11 @@ ask2() { # $1 name, $2 first question, $3 second question, $4 deny|allow, $5 roo
 R="$T/r-mode"; fresh "$R"
 ask2 "a decision bundled with 'continue autonomously?'" "Change the rule file now?" "Continue autonomously?" deny "$R"
 ask2 "two decisions without a mode question" "Change the rule file now?" "Merge PR 5 now?" allow "$R"
+# 2026-12-03 (macOS instance): a mode question in free wording ("Keep going on the list?") with the mode-confirm header,
+# bundled with decisions, passed - no on-word sentence matched. The header alone makes it the mode question.
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Change the rule file now?","header":"a","options":[{"label":"yes","description":"y"},{"label":"no","description":"n"}]},{"question":"Keep going on the list?","header":"mode-confirm","options":[{"label":"yes","description":"y"},{"label":"stay interactive","description":"n"}]}]}}' \
+  | CLAUDE_PROJECT_DIR="$(native "$R")" node "${GATE:-$G}" 2>&1)"
+case "$out" in *'"permissionDecision":"deny"'*'mode question'*) ok "a mode-confirm header bundled with a decision is refused, in any wording";; *) bad "a mode-confirm header bundled with a decision passed: '$out'";; esac
 ask2 "a question ABOUT autonomy that is not the last one" "How autonomous should the loop be at the desk?" "Merge PR 5 now?" allow "$R"
 ask "'continue autonomously?' asked alone" "Continue autonomously?" allow "$R"
 ask2 "a last decision that only mentions the autonomous gate in its context (2026-10-31)" "Merge PR 5 now?" "The autonomous gate held the edit back; the patch is in a file. Shall I apply it now?" allow "$R"

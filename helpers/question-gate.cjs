@@ -436,18 +436,25 @@ function preTool(input) {
   if (qs.length > 1 || siblings.length) {
     let on = null;
     let asksMode = null;
+    let isConfirm = () => false;
     try {
       const am = require('./autonomous-mode.cjs');
       on = am.words(root(input.cwd)).on;
       asksMode = am.asksMode;
+      isConfirm = am.isConfirm;
     } catch (e) { on = null; }
     // Only the LAST question of a call counts: that is where the mode question stands by rule, and a
     // question ABOUT autonomy earlier in the call ("how autonomous should the loop be?") is a decision,
     // not the mode question (replayed over the history 2026-10-26: matching any question hit two such).
     // And within it only the question sentence (2026-10-31, the same reader as autonomous-mode.cjs): a
     // decision that merely mentions "the autonomous gate" in its context is no mode question.
+    // A question with the mode-confirm header IS the mode question in any wording (2026-12-03, macOS instance: "Weiter
+    // autonom an der Liste?" as the last of four questions matched no on-word sentence, the call passed, its answer made the
+    // run autonomous before the three dialog edits the same answers had released, and the mode question had to be asked
+    // twice). The header is language-independent; the wording test stays for a mode question without that header.
     const isMode = (set) => {
       const lastQ = set[set.length - 1] || {};
+      if (isConfirm(lastQ)) return lastQ;
       return on && asksMode && asksMode(on, String(lastQ.question || '')) ? lastQ : null;
     };
     const others = qs.length - 1 + siblings.reduce((n, s) => n + s.length, 0);
