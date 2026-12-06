@@ -16,6 +16,8 @@ ok()  { echo "  OK   $1"; pass=$((pass+1)); total=$((total+1)); }
 bad() { echo "  FAIL $1"; fail=1; total=$((total+1)); }
 mkdir -p "$T/brain" "$T/tr/s-old/tool-results"
 printf '#!/usr/bin/env bash\nsleep 2\nprintf "%%s\\n" "=== BRAIN BOOTUP CHECK (x) ===" "git: branch=main uncommitted=3" "memory: 12/200 lines" "=== END BOOTUP ==="\n' > "$T/fake-bootup.sh"
+# a home of its own: the switch case runs session-bootup.sh (test-fixture-own-home.sh; its selfheal writes ~/.claude)
+mkdir -p "$T/hm"; export HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")"
 export CLAUDE_PROJECT_DIR="$(native "$T/brain")" BOOTUP_BG_SCRIPT="$T/fake-bootup.sh"
 P='{"session_id":"s-new","source":"startup"}'
 
