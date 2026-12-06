@@ -139,6 +139,15 @@ with tempfile.TemporaryDirectory() as tmp:
     reg_head = write("reg-head.csv", "id,item,qty\nP1,x,1\n")
     _, bad = ps.check_register(reg_head, 24, 14, RULES, NOW)
     check("register: a header other than the fixed one fails", len(bad) == 1 and "header" in bad[0])
+    # 2026-12-05 (operator decision on a macOS instance: a `shops_checked` column in the register): the instance's own
+    # columns come AFTER the fixed ones; a reordered or missing core column still fails
+    reg_extra = write("reg-extra.csv", H.rstrip("\n") + ",shops_checked\n" + row("P1", need=d(5)).rstrip("\n") + ",shop-b 12 EUR\n")
+    _, bad = ps.check_register(reg_extra, 24, 14, RULES, NOW)
+    check("register: an instance column after the fixed ones passes", bad == [])
+    swapped = ps.REGISTER_COLUMNS[1:2] + ps.REGISTER_COLUMNS[:1] + ps.REGISTER_COLUMNS[2:]
+    reg_swap = write("reg-swap.csv", ",".join(swapped) + ",shops_checked\nx,P1\n")
+    _, bad = ps.check_register(reg_swap, 24, 14, RULES, NOW)
+    check("register: the fixed columns out of order still fail (control)", len(bad) == 1 and "header" in bad[0])
 
     reg_due = write("reg-due.csv", H + row("LATE", need=d(-2)) + row("SOON", need=d(4)) + row("FAR", need=d(20))
                     + row("DONE", status="ordered", need=d(-5)) + row("NONE"))
