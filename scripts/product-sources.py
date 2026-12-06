@@ -137,7 +137,9 @@ def check_order(path, max_age_h, rules, now=None):
 REGISTER_COLUMNS = ["id", "item", "project", "qty", "spec", "product_url", "shop", "availability",
                     "availability_read_at", "lead_time", "need_by", "urgency", "status", "order_ref", "notes"]
 URGENCY = ("now", "soon", "later")
-STATUS = ("open", "ordered", "delivered", "stock", "dropped")
+# deferred: still wanted, but need, quantity or kind is not settled yet - no product link required, the reason in notes is;
+# dropped stays a purchase decision (the item is not bought)
+STATUS = ("open", "deferred", "ordered", "delivered", "stock", "dropped")
 
 
 def _need_by(r):
@@ -178,6 +180,8 @@ def check_register(path, max_age_h, window_days, rules, now=None):
             need = _need_by(r)
         except ValueError:
             p.append("need_by not a date (YYYY-MM-DD)")
+        if status == "deferred" and len((r.get("notes") or "").strip()) < 10:
+            p.append("deferred without a reason in notes")
         if status == "open":
             if not (r.get("item") or "").strip():
                 p.append("item empty")
@@ -204,11 +208,12 @@ def check_register(path, max_age_h, window_days, rules, now=None):
 
 
 def due_rows(rows, days, now=None):
-    """Open rows whose need_by is past or within `days`, soonest first, as (days_left, row)."""
+    """Open and deferred rows whose need_by is past or within `days`, soonest first, as (days_left, row): a deferred
+    purchase with a date must not drop out of sight."""
     today = (now or dt.datetime.now(dt.timezone.utc)).astimezone().date()
     out = []
     for r in rows:
-        if (r.get("status") or "").strip() != "open":
+        if (r.get("status") or "").strip() not in ("open", "deferred"):
             continue
         try:
             need = _need_by(r)
@@ -221,7 +226,8 @@ def due_rows(rows, days, now=None):
 
 def _due_text(left, r):
     when = f"{-left} d late" if left < 0 else ("today" if left == 0 else f"in {left} d")
-    return f"{r.get('id')} {r.get('item')} ({r.get('project') or 'no project'}) need_by {r.get('need_by')} {when}"
+    tag = " [deferred]" if (r.get("status") or "").strip() == "deferred" else ""
+    return f"{r.get('id')} {r.get('item')} ({r.get('project') or 'no project'}) need_by {r.get('need_by')} {when}{tag}"
 
 
 def register_main(sub, path, max_age_h, days, rules, now=None):
@@ -245,8 +251,8 @@ def register_main(sub, path, max_age_h, days, rules, now=None):
         return 0
     if not due and not bad:
         return 0
-    count = {s: sum(1 for r in rows if (r.get("status") or "").strip() == s) for s in ("open", "ordered")}
-    line = f"purchases: {count['open']} open, {count['ordered']} ordered"
+    count = {s: sum(1 for r in rows if (r.get("status") or "").strip() == s) for s in ("open", "deferred", "ordered")}
+    line = f"purchases: {count['open']} open, {count['deferred']} deferred, {count['ordered']} ordered"
     if due:
         line += "; due: " +" | ".join(_due_text(left, r) for left, r in due)
     if bad:
