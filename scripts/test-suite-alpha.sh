@@ -21,9 +21,9 @@ mkdir -p "$T/nohooks" "$T/hm/.claude" "$T/brain/config" "$T/brain/.claude/rules"
 # the suite's "remote": a repo with main and a plugin manifest
 g init -q "$T/remote"; mkdir -p "$T/remote/.claude-plugin"
 printf '{"name":"demo-suite"}\n' > "$T/remote/.claude-plugin/plugin.json"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm one
-printf '{"repos":{"demo-suite":{"kind":"suite","remote":"%s","consumer_plugin":"demo-next@arche-goah"},"bare-suite":{"kind":"suite","remote":"x"}}}\n' \
+printf '{"repos":{"demo-suite":{"kind":"suite","remote":"%s","consumer_plugin":"demo-next@example-mkt"},"bare-suite":{"kind":"suite","remote":"x"}}}\n' \
   "$(native "$T/remote")" > "$T/brain/config/ecosystem.json"
-printf '{"enabledPlugins":{"demo-next@arche-goah":true}}\n' > "$T/brain/.claude/settings.json"
+printf '{"enabledPlugins":{"demo-next@example-mkt":true}}\n' > "$T/brain/.claude/settings.json"
 printf '{"alpha":{}}\n' > "$T/brain/.claude/rules/local-machinery.json"
 
 # stand-in claude: log, a marketplace list, and enable/disable/install/uninstall --scope local into settings.local.json
@@ -52,13 +52,13 @@ out=$(run demo-suite on --until 2026-12-31); rc=$?
 [ "$rc" = 0 ] && [ -f "$T/alpha/demo-suite/.claude-plugin/plugin.json" ] && ok "on clones origin/main into the alpha home" || bad "on failed: rc=$rc $out"
 grep -q '"source": "./demo-suite"' "$T/alpha/.claude-plugin/marketplace.json" && grep -q '"name": "demo-alpha"' "$T/alpha/.claude-plugin/marketplace.json" \
   && ok "the local marketplace lists demo-alpha with a ./demo-suite source (loads in place)" || bad "marketplace.json wrong: $(cat "$T/alpha/.claude-plugin/marketplace.json" 2>/dev/null)"
-grep -q '^plugin install demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin disable demo-next@arche-goah --scope local$' "$FAKE_LOG" \
+grep -q '^plugin install demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin disable demo-next@example-mkt --scope local$' "$FAKE_LOG" \
   && ok "on installs the alpha and disables the -next plugin, both --scope local" || bad "calls: $(cat "$FAKE_LOG")"
 grep -q '"plugin:demo-alpha@suite-alpha"' "$T/brain/.claude/rules/local-machinery.json" && grep -q '"until": "2026-12-31"' "$T/brain/.claude/rules/local-machinery.json" \
   && ok "on declares the alpha in local-machinery.json with its until" || bad "no declaration: $(cat "$T/brain/.claude/rules/local-machinery.json")"
 c1=$(git -C "$T/remote" rev-parse --short=8 HEAD)
 st=$(run demo-suite status)
-case "$st" in *"demo-alpha@suite-alpha enabled"*"demo-next@arche-goah disabled"*"at $c1, 0 behind"*) ok "status names the running commit, alpha on, -next off" ;; *) bad "status: $st" ;; esac
+case "$st" in *"demo-alpha@suite-alpha enabled"*"demo-next@example-mkt disabled"*"at $c1, 0 behind"*) ok "status names the running commit, alpha on, -next off" ;; *) bad "status: $st" ;; esac
 
 printf 'x\n' > "$T/remote/new.txt"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm two; c2=$(git -C "$T/remote" rev-parse --short=8 HEAD)
 case "$(run demo-suite status)" in *"1 behind origin/main"*) ok "status says the clone is behind a new main commit" ;; *) bad "behind not said" ;; esac
@@ -78,10 +78,10 @@ out=$(run bare-suite on); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"no consumer_plugin"*) true ;; *) false ;; esac && ok "a suite without a consumer plugin is refused" || bad "bare suite: rc=$rc $out"
 
 out=$(run demo-suite off); rc=$?
-[ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@arche-goah --scope local$' "$FAKE_LOG" \
+[ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@example-mkt --scope local$' "$FAKE_LOG" \
   && ok "off uninstalls the alpha and enables the -next plugin again" || bad "off: rc=$rc $out"
 grep -q 'plugin:demo-alpha' "$T/brain/.claude/rules/local-machinery.json" && bad "off left the declaration" || ok "off drops the declaration"
-grep -qE '^plugin (install|uninstall) demo-next|marketplace (update|remove)|arche-goah/\.claude-plugin' "$FAKE_LOG" \
+grep -qE '^plugin (install|uninstall) demo-next|marketplace (update|remove)|example-mkt/\.claude-plugin' "$FAKE_LOG" \
   && bad "a call touched the -next plugin's install or a marketplace pin: $(cat "$FAKE_LOG")" || ok "no call installs, uninstalls or moves the -next plugin (its pin stays)"
 grep -q '"result":"on"\|"cmd":"on"' "$T/brain/.claude-state/suite-alpha.jsonl" && ok "every run writes the alpha's record" || bad "no record"
 
