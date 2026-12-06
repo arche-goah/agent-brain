@@ -310,6 +310,11 @@ function gate(input, script) {
   const read = [];
   const unread = [];
   const pub = require('./published-text.cjs').publishedText(cmd, ps);
+  // A relative --body-file is read where the gh call runs: after `cd <dir> &&` or `env -C <dir>`, not in the hook's
+  // cwd (measured 2026-12-06 on the macOS instance: `cd <worktree> && gh pr create ... --body-file ../body.md` was
+  // held as 'no instance key' although the file carried it; the absolute path passed).
+  const calls = require('./pr-repo.cjs').prCalls(cmd, cwd, ps, ['create', 'comment', 'edit', 'review', 'merge', 'close', 'reopen', 'ready']) || [];
+  const base = calls.length ? calls[0].dir : cwd;
   for (const f of pub ? pub.files : handedFiles(cmd)) {
     // `~` expands as the shell does it: a `--body-file ~/<file>` that stays unread hides its key (2026-10-18).
     // A Git Bash path (`/c/...`, `/tmp/...`) is what the shell sees; node on Windows cannot open it, so
@@ -318,7 +323,7 @@ function gate(input, script) {
     const v = require('./published-text.cjs').expandVars(f, cmd);
     if (v === null) { unread.push(f); continue; }
     const p = require('./public-text-guard.cjs').nativePath(v.replace(/^~(?=$|[\\/])/, require('os').homedir()));
-    try { read.push(fs.readFileSync(path.resolve(cwd, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
+    try { read.push(fs.readFileSync(path.resolve(base, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
   }
   text += read.map((t) => '\n' + t).join('');
   if (!key) {
