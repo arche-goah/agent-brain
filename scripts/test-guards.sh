@@ -522,6 +522,11 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin edit by script" Bash command "python3 bump.py m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by cp" Bash command "cp /tmp/x m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read by cat (control)" Bash command "cat m/.claude-plugin/marketplace.json" allow
+  # a quoted path with a space (train review 2026-12-06: the quoted-target tail let these pass)
+  tr_probe "mechanism-guard/core rule: pin edit by sed -i, quoted path with a space" Bash command 'sed -i s/a/b/ "/x/My Repo/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin edit by script, quoted path with a space" Bash command "python3 bump.py '/x/My Repo/.claude-plugin/marketplace.json'" block
+  tr_probe "mechanism-guard/core rule: pin edit by cp, quoted target with a space" Bash command 'cp new.json "/x/My Repo/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin read by cat, quoted path with a space (control)" Bash command 'cat "/x/My Repo/.claude-plugin/marketplace.json"' allow
   # 2026-12-05 (macOS instance, held twice that day): the path inside a quoted prose argument is text, not a target
   tr_probe "mechanism-guard/core rule: path named in a quoted prose argument of a script" Bash command "python3 rec.py new --incident \"a git log -- .claude-plugin/marketplace.json was held; then more\" --way agent" allow
   tr_probe "mechanism-guard/core rule: path named in a PR body" Bash command "gh pr create --title x --body \"the pin in .claude-plugin/marketplace.json moved\"" allow
