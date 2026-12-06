@@ -263,12 +263,15 @@ const HANDLED_CALL = /start-findings\.py\s+handled\b/;
 /** Interactive mode counts own start findings only once the operator released them in this session (operator
  *  2026-11-18, question tool: "Nur autonom oder freigegeben (Recommended)"; the Windows review of this PR measured a plain
  *  answer to an info question held while one finding was open). The release is `start-findings.py release --words`,
- *  for the session the start report recorded, and its words must stand in what the operator said. */
+ *  and its words must stand in what the operator said in THIS transcript - that alone ties it to the session. It is not
+ *  compared with `last_session`: that field names the session that STARTED last, and a parallel start overwrote it
+ *  (measured 2026-12-06 on the macOS instance: a release recorded in the main session carried the session id of a topic
+ *  session started minutes before, so the main session's turns were no longer held and it ended on a watcher). */
 function startReleased(root, tp) {
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return false; }
   const r = st && st.released;
-  if (!r || !r.words || (st.last_session && r.session && r.session !== st.last_session)) return false;
+  if (!r || !r.words) return false;
   return squash(operatorSaid(tp)).includes(squash(r.words));
 }
 
