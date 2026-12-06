@@ -165,5 +165,16 @@ out="$(run "$tmp/s2.jsonl")"
 case "$out" in *'I take that back - it is not guaranteed.'*) echo "  OK  the block names an accepted retraction sentence";; *) echo "  FAIL the block names no accepted retraction sentence"; fail=1;; esac
 turn "$tmp/s4.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" "$(txt 'I take that back - it is not guaranteed.')"
 expect "the sentence the block names is read as a retraction" pass "$(run "$tmp/s4.jsonl")"
+# 2026-12-05: a promise bounded by this session or run is no lasting promise (a test-run sentence was held), and an
+# unbounded one stays held (control); an instance adds its language as data.
+turn "$tmp/u1.jsonl" "x" "$(txt 'For the rest of this session I no longer report such attempts one by one.')"
+expect "a promise bounded by this session passes" pass "$(run "$tmp/u1.jsonl")"
+turn "$tmp/u2.jsonl" "x" "$(txt 'From now on I no longer report such attempts one by one.')"
+expect "the same promise without the bound blocks (control)" block "$(run "$tmp/u2.jsonl")"
+cp "$tmp/.claude/rules/commitments.json" "$tmp/cj2.bak"
+printf '{"patterns":["\\\\bhenceforth\\\\b"],"first_person":["\\\\b(I|we)\\\\b"],"session_scope_patterns":["\\\\bzzsessionzz\\\\b"]}\n' > "$tmp/.claude/rules/commitments.json"
+turn "$tmp/u3.jsonl" "x" "$(txt 'Henceforth zzsessionzz I keep the watcher running.')"
+expect "an instance session bound (data) passes" pass "$(run "$tmp/u3.jsonl")"
+mv "$tmp/cj2.bak" "$tmp/.claude/rules/commitments.json"
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail
