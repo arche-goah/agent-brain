@@ -233,6 +233,7 @@ paths:     --include=*.py --exclude=*-test.py scripts helpers
 known:     scripts/always-loaded.py=1
 known:     scripts/autonomy-diagnose.py=1
 known:     scripts/brain-scan-prep.py=4
+known:     scripts/branch-leak-scan.py=1
 known:     scripts/changelog-assemble.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
@@ -299,6 +300,8 @@ active suppression list for the scan agents, not git-tracked); it opens with `ne
 2026-11-29, check-idiom-lint.py, fixture-counts.py and mutation-probe.py baselined after the review: the
 baseline and counts files (`--write`), the stub and the JSON report all open with `newline="\n"`; the
 restore of a mutated subject writes its saved bytes back in binary mode.
+2026-12-06, scripts/branch-leak-scan.py baselined: its one write (the joint commit log of every branch in a temp dir,
+not git-tracked, handed to `leak-scan.py --text` and deleted with the dir) opens with `newline="\n"`.
 
 ## OS-3 — a fixture hands a shell path to a native process
 
@@ -328,6 +331,7 @@ known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
 known:     scripts/test-brain-check-brief.sh=1
 known:     scripts/test-brain-scan-files.sh=1
+known:     scripts/test-branch-leak-scan.sh=1
 known:     scripts/test-caveman-armed.sh=1
 known:     scripts/test-change-level.sh=1
 known:     scripts/test-check-request-gate.sh=1
