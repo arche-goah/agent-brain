@@ -88,7 +88,7 @@ function linesInOldEntries(cwd, file, rx) {
     diff = execFileSync('git', ['-C', cwd, 'diff', '-U0', 'HEAD', '--', ':/' + file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     body = fs.readFileSync(path.join(top, file), 'utf8');
-  } catch (e) { return []; }  // CHECK-OK: no HEAD or untracked file: no entry stood at HEAD, so no line was added inside one; added ids are checked apart
+  } catch (e) { return []; }  // CHECK-OK: no HEAD (a fresh repo) or no git: no entry stood at HEAD to add lines inside - an untracked file does not throw, its diff is empty; added ids are checked apart, by addedIds
   const added = new Set();
   for (const m of diff.matchAll(/^@@ -\d+,0 \+(\d+)(?:,(\d+))? @@/gm)) {
     const start = Number(m[1]), n = m[2] === undefined ? 1 : Number(m[2]);

@@ -41,6 +41,13 @@ g -C "$T/work" push -q origin leaky
 OUT="$(run)"; rc=$?
 case "$OUT" in *'origin/mailonly carries a watched name'*) bad "the e-mail branch is mislabelled once a name branch exists: $OUT";; *'origin/mailonly carries a private e-mail address'*) ok "with a name branch beside it the e-mail branch keeps its own label";; *) bad "e-mail branch missing next to a name branch: $OUT";; esac
 g -C "$T/work" push -q --delete origin leaky mailonly
+# round-2 review of the 2026-12-06 train: commit metadata that is no UTF-8 raised a traceback with exit 1 ("a leak")
+g -C "$T/work" checkout -q main; g -C "$T/work" checkout -q -b latin; echo e > "$T/work/e.txt"; g -C "$T/work" add e.txt
+# an encoding header git cannot convert from makes `git log` print the raw bytes (measured: a plain Latin-1 message is re-encoded)
+g -C "$T/work" -c i18n.commitEncoding=bogus-enc commit -q -m "$(printf 'caf\351 clean')" -- e.txt 2>/dev/null; g -C "$T/work" push -q origin latin
+OUT="$(run)"; rc=$?
+[ "$rc" = 0 ] && ok "a clean branch whose message is no UTF-8: exit 0, no traceback" || bad "non-UTF-8 message gave exit $rc: ${OUT:0:300}"
+g -C "$T/work" push -q --delete origin latin
 OUT="$(env -u LEAK_NAMES_JSON "$PY" "$HERE/branch-leak-scan.py" --clone "$(native "$T/scan")" --names "$(native "$T/none.json")" 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "no watch list: not run (2), never a silent 0" || bad "no list gave exit $rc"
 echo "RESULT $pass/$total"   # the count CI compares with main (scripts/fixture-counts.json)

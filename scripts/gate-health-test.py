@@ -234,5 +234,22 @@ with tempfile.TemporaryDirectory() as t2:
         json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 30 * 86400))}) + "\n", encoding="utf-8")
     ok(not gh.unread_records(r2, tpl, now=now), "control: records older than the window are no finding")
 
+# round-2 review of the 2026-12-06 train: a PRESENT but broken operator-lines.json was swallowed like a missing one
+import contextlib as _cl
+import io as _io
+with tempfile.TemporaryDirectory() as td:
+    rules = Path(td) / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    buf = _io.StringIO()
+    with _cl.redirect_stderr(buf):
+        none = gh.operator_sentences(td)
+    ok(none == [] and buf.getvalue() == "", "control: no operator-lines.json - empty, nothing said", buf.getvalue())
+    (rules / "operator-lines.json").write_text('{"lines": {"A": "x",}}', encoding="utf-8")
+    buf = _io.StringIO()
+    with _cl.redirect_stderr(buf):
+        broken = gh.operator_sentences(td)
+    ok(broken == [] and "operator-lines.json" in buf.getvalue(), "a broken operator-lines.json is named on stderr",
+       buf.getvalue())
+
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)
