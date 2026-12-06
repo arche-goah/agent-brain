@@ -67,6 +67,10 @@ if [ -f "$root/scripts/leak-scan.py" ]; then
     LEAK_NAMES_JSON="$(cat "$brain/.claude/rules/leak-names.json")" run_check "leak-scan" "$py" "$root/scripts/leak-scan.py" ${ls_args[@]+"${ls_args[@]}"}
   else
     run_check "leak-scan" "$py" "$root/scripts/leak-scan.py" ${ls_args[@]+"${ls_args[@]}"}
+    # Said, not silent (2026-12-06): this hook finds the brain as the folder above the core it runs from; where none
+    # carries a watch list, person names are not checked in this commit. A brain's own repo has its own list.
+    [ -f "$root/.claude/rules/leak-names.json" ] || [ -n "${LEAK_NAMES_JSON:-}" ] || \
+      echo "pre-commit: note - person names not checked: no brain watch list at $brain/.claude/rules/leak-names.json" >&2
   fi
 fi
 

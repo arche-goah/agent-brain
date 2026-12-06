@@ -78,5 +78,11 @@ OUT=$(run LEAK_NAMES_REQUIRED=1 "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 2 ]] && pass "a required watch list that is missing fails (exit 2)" || fail "missing list passed silently (rc=$rc): $OUT"
 OUT=$(run LEAK_NAMES_REQUIRED=1 LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "a required watch list that is present runs" || fail "present list refused (rc=$rc): $OUT"
+# 2026-12-06: a hand run without a list printed "0 findings" for a staged name - clean, but it had not looked
+OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q 'names not checked' <<<"$OUT" && pass "without a watch list a clean run says names were not checked" \
+  || fail "no-list run silent about names (rc=$rc): $OUT"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1)
+grep -q 'names not checked' <<<"$OUT" && fail "with a watch list the note still appears: $OUT" || pass "with a watch list there is no such note"
 
 exit $FAIL

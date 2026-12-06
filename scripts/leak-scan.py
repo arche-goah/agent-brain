@@ -218,6 +218,12 @@ def main() -> int:
               ".claude/rules/leak-names.json) — the names check would pass by not looking",
               file=sys.stderr)
         return 2
+    if not names:
+        # A clean result without a watch list says so (measured 2026-12-06 on the macOS instance: a hand run in a core
+        # worktree printed "0 findings" for a staged person name; the commit hook, which passes the brain's list, held
+        # it - the hand run had simply not looked). stderr, so a reader of the summary line is unchanged.
+        print("leak-scan: names not checked - no watch list (LEAK_NAMES_JSON or .claude/rules/leak-names.json); "
+              "the commit hook passes the brain's list", file=sys.stderr)
     add_instance_checks(ROOT)
 
     findings = []
