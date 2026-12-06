@@ -71,6 +71,9 @@ probe "commit --amend"               "$TWO" "git -C $REPO_N commit --amend --no-
 probe "commit by path"               "$TWO" "git -C $REPO_N commit a.txt -m x"                     allow
 probe "commit by path after --"      "$TWO" "git -C $REPO_N commit -m x -- a.txt"                  allow
 probe "commit -F file by path"       "$TWO" "git -C $REPO_N commit -F $TMP_N/msg a.txt"              allow
+# 2026-12-03: paths handed over as a file limit the commit like paths on the line.
+probe "commit --pathspec-from-file=" "$TWO" "git -C $REPO_N commit -m x --pathspec-from-file=$TMP_N/paths" allow
+probe "commit --pathspec-from-file value" "$TWO" "git -C $REPO_N commit -m x --pathspec-from-file $TMP_N/paths" allow
 # 2026-10-28: a "(" or ";" inside the quoted message cut the line before the pathspec.
 probe "by path, ( and ; in the message" "$TWO" "git -C $REPO_N commit -q -m \\\"gate (alpha; yes): x\\\" -- a.txt" allow
 probe "no pathspec, ( in the message"   "$TWO" "git -C $REPO_N commit -m \\\"gate (alpha)\\\""         block
