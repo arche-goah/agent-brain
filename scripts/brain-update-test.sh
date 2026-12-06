@@ -373,8 +373,23 @@ out=$(run_brain alpha2)
 [ "$(git -C "$SB/alpha2/core" rev-parse HEAD)" = "$A2" ] && [ "$(git -C "$SB/alpha2" rev-parse HEAD:core)" = "$V2" ] \
   && ok "alpha carrying the tag: checkout unchanged, pin v2.0.0" \
   || bad "alpha carrying the tag: checkout or pin wrong (HEAD:core $(git -C "$SB/alpha2" rev-parse HEAD:core), want $V2; last commit: $(git -C "$SB/alpha2" log -1 --format=%s)); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-1500)"
+# 11. a run interrupted between the tag checkout and step 5b (train review 2026-12-06, note 6): core/ is left on the
+# bare tag, the marker names the alpha, and the next run resumes it - never silent.
+mk_brain alpha3 v1.0.0 2.0.0 "mk" ""
+git -C "$SB/alpha3/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m alpha-change
+out=$(BRAIN_UPDATE_STOP_BEFORE_5B=1 run_brain alpha3)
+m3=$(head -n 1 "$SB/alpha3/.claude-state/core-alpha-restack" 2>/dev/null)
+if [ -n "$m3" ] && [ "$(git -C "$SB/alpha3/core" rev-parse HEAD)" = "$V2" ]; then
+  ok "interrupted before 5b: core/ on the bare tag, the marker names the alpha"
+else bad "interrupted before 5b: marker '$m3', core/ at $(git -C "$SB/alpha3/core" rev-parse HEAD); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-600)"; fi
+out=$(run_brain alpha3)
+if [ -n "$m3" ] && [ "$(git -C "$SB/alpha3/core" rev-parse HEAD)" = "$m3" ] && [ ! -e "$SB/alpha3/.claude-state/core-alpha-restack" ] \
+   && printf %s "$out" | grep -aq "restack RESUMED"; then
+  ok "the next run resumes the restack: core/ back on the alpha, said, marker gone"
+else bad "next run did not resume: core/ at $(git -C "$SB/alpha3/core" rev-parse HEAD), marker '$m3'; run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-600)"; fi
+
 rm -rf "$SB"
 
 echo
 if (( fails )); then echo "brain-update-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-update-test: all 21 checks passed"
+echo "brain-update-test: all 23 checks passed"
