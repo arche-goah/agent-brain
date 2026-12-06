@@ -120,6 +120,10 @@ known:     scripts/test-open-items.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=2
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
+known:     scripts/check-idiom-lint.py=10
+known:     scripts/fixture-counts.py=4
+known:     scripts/mutation-probe.py=10
+known:     scripts/test-mutation-probe.sh=1
 instances: 5
 repeat:    yes
 status:    closed
@@ -212,6 +216,9 @@ wired command text, never with a joined path.
 one join builds the path of the sibling `local-machinery.py`, which is only loaded as a module, the other the
 path of `.claude/rules/local-machinery.json`, which is only opened; the key comparison moved to
 `local-machinery.py` (`declared_live()`), which compares forward-slashed ids (`rel_id`), never a joined path.
+2026-11-29, check-idiom-lint.py, fixture-counts.py, mutation-probe.py and test-mutation-probe.sh baselined after
+the review: every os.path.join builds a path that is only opened; every path the programs REPORT or compare
+is built with "/" (`d + "/" + f`), never with the platform separator.
 
 ## OS-2 — a generator writes a git-tracked text file without pinning the line ending
 
@@ -250,6 +257,9 @@ known:     scripts/shared-memory-log-rotate.py=1
 known:     scripts/shared-memory-post.py=2
 known:     scripts/start-findings.py=1
 known:     scripts/template-drift.py=1
+known:     scripts/check-idiom-lint.py=1
+known:     scripts/fixture-counts.py=1
+known:     scripts/mutation-probe.py=2
 instances: 3
 repeat:    yes
 status:    closed
@@ -285,6 +295,9 @@ git-tracked, read by node in release-freeze-gate.cjs) opens with `newline="\n"`;
 git-tracked) opens with `newline="\n"`.
 2026-11-16, scripts/brain-scan-prep.py 3 -> 4: the fourth write is `suppressed.json` in the scan's scratch dir (the
 active suppression list for the scan agents, not git-tracked); it opens with `newline="\n"` like the other three.
+2026-11-29, check-idiom-lint.py, fixture-counts.py and mutation-probe.py baselined after the review: the
+baseline and counts files (`--write`), the stub and the JSON report all open with `newline="\n"`; the
+restore of a mutated subject writes its saved bytes back in binary mode.
 
 ## OS-3 — a fixture hands a shell path to a native process
 
@@ -437,6 +450,9 @@ known:     scripts/test-watch-readiness.sh=1
 known:     scripts/test-watch-supervisor.sh=1
 known:     scripts/test-workflow-path-args.sh=1
 known:     scripts/test-loop-watchdog-alarm.sh=1
+known:     scripts/test-check-idiom-lint.sh=1
+known:     scripts/test-fixture-counts.sh=1
+known:     scripts/test-mutation-probe.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -635,6 +651,9 @@ dir (`CLAUDE_PROJECT_DIR`), the model stub (`DECISION_REGISTER_BIN`) and the bac
 into node only through `native()`; the register and the source files are read back by bash (`grep`).
 2026-11-29, test-fixture-lib.sh baselined after the same review: the temp dir reaches only bash - each child suite is a
 bash script in it, and the library it sources hands paths to nothing native. No native process opens a temp path.
+2026-11-29, test-check-idiom-lint.sh, test-fixture-counts.sh and test-mutation-probe.sh baselined after the
+review: the repo and log paths reach python as ARGUMENTS through `nat()` (cygpath -m) or argv, which Git Bash
+converts; no temp path crosses into a native process as data.
 
 ## OS-5 — grep swallows a report line by calling the stream binary
 
@@ -1058,6 +1077,7 @@ script runs in a shell fixture (bash calls bash), or the Python side runs the lo
 pattern:   ["']bash["']\s*,|\[\s*["']bash["']
 paths:     --include=*.py scripts helpers skills
 known:
+known:     scripts/mutation-probe.py=1
 instances: 1
 repeat:    no
 status:    closed
@@ -1066,6 +1086,8 @@ note:      Measured 2026-10-11 in CI (windows-latest): `changelog-assemble-test.
 with a different PATH order was green — the runner, not the machine, showed it. The round trip
 moved into `release-preflight-test.sh`; the pattern then has zero hits in scripts, helpers and
 skills.
+2026-11-29, mutation-probe.py baselined after the review: it starts bash to run shell suites, and on Windows
+(`os.name == "nt"`) it refuses with exit 2 before any run - its CI job runs on Linux only.
 
 ## OS-15 — a hook calls an MSYS tool by bare name, and the hook's PATH has no Git\usr\bin
 

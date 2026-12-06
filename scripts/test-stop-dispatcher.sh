@@ -72,7 +72,7 @@ printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"
 OUT="$(feed "$TR")"
 
 assert_block "three findings" "$OUT" 0
-case "$OUT" in *'STOP-CHECKS'*) ok "emits one combined block";; *) bad "no combined block: $OUT";; esac
+case "$OUT" in *'STOP-CHECKS'*) ok "names the combined header";; *) bad "no combined header: $OUT";; esac
 n=$(printf '%s' "$OUT" | grep -o '·' | wc -l | tr -d ' ')
 [ "$n" -ge 2 ] && ok "collects $n findings in one message" || bad "only $n findings"
 # ZEIT is a RECORDING check since 2026-08-20: it must NOT appear in the block, and its
