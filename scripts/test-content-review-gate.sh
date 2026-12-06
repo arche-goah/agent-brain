@@ -566,4 +566,19 @@ out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"tra
 case "$out" in *"#205 (unreadable)"*) case "$out" in *"#200 (unreadable)"*) bad "budget overrun lost the answered members: ${out:0:200}";; *) ok "budget overrun names only the slow member";; esac;; *) bad "budget overrun did not name the slow member: ${out:0:200}";; esac
 for n in $(seq 200 209); do rm -f "$T/pr-$n.json"; done
 
+# A no with its reason is an answer, however short (2026-12-05: 5 of 422 reviews wrote "None at run time." for Cost and
+# failed the length alone); a bare no stays empty.
+miss() { node -e 'process.stdout.write(require(process.argv[1]).missing(process.argv[2]).join(","))' "$(native "$GATE")" "$1"; }
+L4='Fit: the change sits where its readers already look.
+Design: one reader, no second copy of the rule.
+Gaps: fed it a body with every form, two failed as expected.'
+[ "$(miss "$L4
+Cost: None at run time.")" = "" ] && ok "a no with its reason answers Cost" || bad "a reasoned no was rejected: $(miss "$L4
+Cost: None at run time.")"
+[ "$(miss "$L4
+Cost: None.")" = "Cost" ] && ok "a bare no stays empty (control)" || bad "a bare no was taken: $(miss "$L4
+Cost: None.")"
+[ "$(miss "$L4
+Cost: none here")" = "Cost" ] && ok "a no with one word is still too thin (control)" || bad "a one-word no was taken"
+
 [ "$fail" -eq 0 ] && echo "content-review-gate fixtures: ALL passed" || { echo "content-review-gate fixtures: FAILURES"; exit 1; }
