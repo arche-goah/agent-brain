@@ -168,6 +168,29 @@ def moves(data, now, my_key="", shared_shas=frozenset(), asked=frozenset(), ask_
     return sorted(out, reverse=True)
 
 
+def pages(raw):
+    """One answer from `gh api graphql --paginate`: the pages arrive as JSON objects one after the other. Their search
+    nodes are joined into the first page; one object (the old single-page call, a fixture) is read as it stands.
+    Measured 2026-12-06 on a macOS instance: the start's one page of 100 read 100 of 109 open PRs."""
+    dec, i, docs = json.JSONDecoder(), 0, []
+    while True:
+        while i < len(raw) and raw[i].isspace():
+            i += 1
+        if i >= len(raw):
+            break
+        doc, i = dec.raw_decode(raw, i)
+        docs.append(doc)
+    if not docs:
+        raise ValueError("no JSON")
+    first = docs[0]
+    search = ((first.get("data") or {}).get("search") if isinstance(first, dict) else None)
+    if isinstance(search, dict):
+        for d in docs[1:]:
+            more = ((d.get("data") or {}).get("search") or {}) if isinstance(d, dict) else {}
+            search.setdefault("nodes", []).extend(more.get("nodes") or [])
+    return first
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--now", help="ISO time, default: now (for fixtures)")
@@ -179,7 +202,7 @@ def main():
     # 2026-12-03: the bootup's PR query answered HTTP 502 on 2 of 3 tries and the start said nothing).
     raw = sys.stdin.read()
     try:
-        data = json.loads(raw)
+        data = pages(raw)
     except ValueError:
         print("!! PR moves NOT checked: gh gave no readable answer (offline, a 5xx, or a timeout) - rerun the start or "
               "`python scripts/pr-ball.py` with the bootup's query")
