@@ -74,7 +74,7 @@ const HOOK_ECHO = /^Stop hook feedback:/;
 function turnOf(tp) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
-  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = '';
+  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let results = []; let inputs = []; let prev = null; let lastUserIsNotification = false; let since = '';
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
   const askIds = new Set();
@@ -102,14 +102,20 @@ function turnOf(tp) {
       // and the measurement away) starts a turn with nothing in it yet - the turn being judged is the one before.
       if (t !== null && !HOOK_ECHO.test(t)) {
         lastUserIsNotification = /<task-notification>|<cross-session-message\b/.test(t);
-        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener };
+        if (text) prev = { text, wake, asked, answers: ans, cmds, results, inputs, since, opener };
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
         if (text && END_LINE.test(text)) lastEndText = text;
-        text = ''; wake = false; asked = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
+        text = ''; wake = false; asked = false; ans = ''; cmds = []; results = []; inputs = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
+        // what the turn's commands printed: the own-items measurement names the items (see listedOwn)
+        for (const b of c) {
+          if (!b || b.type !== 'tool_result') continue;
+          const r = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : '';
+          if (r) results.push(r);
+        }
       }
       continue;
     }
@@ -121,13 +127,30 @@ function turnOf(tp) {
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
+        if (b && b.type === 'tool_use' && b.input) inputs.push(JSON.stringify(b.input));
         if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', ts: Date.parse(d.timestamp || '') || 0 });
       }
     }
   }
   const waiting = [...armed].some((id) => !ended.has(id));
   if (!text && prev && lastUserIsNotification) return { ...prev, waiting, all, lastEndText: '' };
-  return { text, wake, asked, answers: ans, cmds, since, waiting, all, opener, lastEndText };
+  return { text, wake, asked, answers: ans, cmds, results, inputs, since, waiting, all, opener, lastEndText };
+}
+
+/** The ids open-items.py prints as the AI's own: `- [ledger|ai] <date> <id> —` and `- [PR|ai] <date> <repo>#<n> —`. */
+function listedOwn(results) {
+  const ids = new Set();
+  for (const r of results) {
+    for (const m of String(r).matchAll(/^- \[(?:ledger|PR)\|ai\] \S+ (\S+) —/gm)) ids.add(m[1]);
+  }
+  return [...ids];
+}
+
+/** Did a tool call of the turn name this item? A PR id also counts as `#<n>` or `pr <verb> <n>`. */
+function touchedIn(id, inputs) {
+  const pr = /^[\w.-]+#(\d+)$/.exec(id);
+  const rx = pr ? new RegExp(`(?:#${pr[1]}\\b|\\bpr\\s+\\w+\\s+${pr[1]}\\b|/pull/${pr[1]}\\b)`) : null;
+  return inputs.some((s) => s.includes(id) || (rx && rx.test(s)));
 }
 
 /** A watcher event that reports only this instance's own doing, or the watcher's own state - nothing to act on.
@@ -469,6 +492,21 @@ function judge(input, now) {
       return `IDLE: the operator released ${unnamed.slice(0, 5).join(', ')} in this session and the end line does not name `
         + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>`. '
         + 'Missing: continuation on released work';
+    }
+    // MEASURED IS NOT WORKED (operator 2026-12-06, translated: "you do not see by yourself what is to be done, and you do
+    // not do it even when pointed at it"). Measured on the macOS instance the same evening: turn after turn ran the own-items
+    // measurement, printed "38 lie with me" and ended on one BLOCKED line for the train - the measurement passed this gate,
+    // and nothing it listed was touched. An end line now needs a move on what the measurement lists as the AI's: at least
+    // one listed item touched by a tool call of this turn (its id in the call), or every listed item named as BLOCKED.
+    const listed = listedOwn(t.results || []);
+    if (listed.length) {
+      const touched = listed.filter((id) => touchedIn(id, t.inputs || []));
+      const left = listed.filter((id) => !blockedLines.some((l) => l.includes(id)));
+      if (!touched.length && left.length) {
+        return `IDLE: the measurement lists ${listed.length} item(s) as yours and this turn touched none of them - a measured `
+          + `list is not a worked one. Work on one now - next: ${left[0]} - (a tool call that names it), or name each in a line `
+          + '`BLOCKED: <id> — <what restores it, who>`. Missing: a move on the measured own items';
+      }
     }
     if (!own.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
     const open = own.filter((e) => !blockedLines.some((l) => l.includes(e.id)));

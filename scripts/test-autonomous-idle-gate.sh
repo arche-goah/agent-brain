@@ -37,6 +37,18 @@ bash_cmd() { printf '{"type":"assistant","message":{"role":"assistant","content"
 MEAS="core/scripts/open-items.py --brief"   # the gate matches the script, not the interpreter (OS-17 reads a bare interpreter name as a choice)
 f="$T/3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: item C — needs the operator's word on the deploy"; } > "$f"
 check "a BLOCKED line after measuring the list ends the turn" "$f" allow
+# MEASURED IS NOT WORKED (operator 2026-12-06): the measurement lists own items, the turn touches none, one BLOCKED line
+result() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":%s}]}}\n' "$(js "$1")"; }
+LIST="open for us: 3 — ai 2
+- [ledger|ai] 2026-12-01 item-alpha — operator: do alpha
+- [PR|ai] 2026-12-02 agent-brain#734 — perf: something"
+f="$T/mw1.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; result "$LIST"; asst "BLOCKED: train — the lint runs"; } > "$f"
+check "the incident: the list measured, none of its items touched, one unrelated BLOCKED line" "$f" block
+f="$T/mw2.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; result "$LIST"; bash_cmd "gh pr view 734 -R arche-goah/agent-brain"; asst "BLOCKED: train — the lint runs"; } > "$f"
+check "one listed item touched (the PR by its number) ends the turn" "$f" allow
+f="$T/mw3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; result "$LIST"; asst "BLOCKED: item-alpha — needs the operator
+BLOCKED: agent-brain#734 — waits on the train merge"; } > "$f"
+check "every listed item named as BLOCKED ends the turn (control)" "$f" allow
 # A beta tag / pin / Windows check blocks the merge, not the building (third case on an instance, 2026-10-30).
 f="$T/3w.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: follow-up PRs — the rest comes after the next beta tag"; } > "$f"
 check "a BLOCKED line that waits on a beta tag is no build blocker" "$f" block
