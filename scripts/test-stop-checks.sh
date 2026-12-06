@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: class-gate stop-verifier diagnose-gate stoppen-gate umlaut-gate
+# covers: class-gate stop-verifier diagnose-gate stoppen-gate
 #
 # Effect proof for the Stop checks that had none. They run bundled behind the
 # dispatcher, and a bundled check that stopped firing is invisible: the turn simply
@@ -15,36 +15,24 @@ cd "$ROOT" || exit 1
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-# Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
-# the core repo itself under helpers. A fixture that only knows one of them silently
-# tests nothing in the other — so resolution is explicit, and a missing subject is
-# SKIPPED loudly rather than passing quietly.
-resolve() {
-  # "core/helpers/x" inside the core repo is "helpers/x": without the third form every fixture was
-  # SKIPPED in both layouts and the run still said "ALL passed" (found 2026-10-12)
-  for cand in "core/$1" "$1" "${1#core/}"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-skip() { echo "  --  $1 (not in this layout)"; }
-
+# ok/bad, the subject and the decision come from the shared fixture library: in the core repo a missing subject is a
+# FAIL (measured 2026-11-29: stoppen-gate was looked up under scripts/hooks/, so its two cases were skipped in the core
+# on every run), and a block is the decision field; the marker each case names is checked on top.
+. "$(dirname "$0")/fixture-lib.sh"
 
 # $1 name, $2 hook path, $3 transcript, $4 block|allow, $5 expected marker (block only)
 run_hook() {
-  local out hook
-  hook=$(resolve "$2") || { skip "$1"; return 0; }
+  local out hook rc
+  hook=$(fixture_find "$2") || { fixture_missing "$1" "$2"; return 0; }
   # Git Bash on Windows: node cannot open /tmp/... - hand it the Windows form (no cygpath elsewhere: as it is)
   local tp; tp=$(cygpath -m "$3" 2>/dev/null || printf '%s' "$3")
   out=$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$tp" "$ROOT" \
-        | CLAUDE_PROJECT_DIR="$ROOT" node "$hook" 2>&1)
+        | CLAUDE_PROJECT_DIR="$ROOT" node "$hook" 2>&1); rc=$?
   if [ "$4" = "block" ]; then
-    case "$out" in *"${5:-}"*) ok "$1 blocks";; *) bad "$1 did not block: ${out:0:120}";; esac
+    assert_block "$1" "$out" "$rc"
+    case "$out" in *"${5:-}"*) ok "$1 names ${5:-}";; *) bad "$1 does not name ${5:-}: ${out:0:120}";; esac
   else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: ${out:0:120}"
+    assert_silent "$1" "$out" "$rc"
   fi
 }
 
@@ -99,14 +87,15 @@ run_hook "class-gate/.mcp.json (absolute)" core/helpers/class-gate.cjs "$T/mcp.j
 mk "$T/settingsdoc.jsonl" '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"docs/settings.json","new_string":"x"}}]}}'
 run_hook "class-gate/a settings.json outside .claude is data" core/helpers/class-gate.cjs "$T/settingsdoc.jsonl" allow
 # the level in the operator's language comes from instance data, never from the core
-if CG=$(resolve core/helpers/class-gate.cjs); then
+need_subject CG helpers/class-gate.cjs
+if [ -n "$CG" ]; then
   mkdir -p "$T/brain/.claude/rules"; printf '{"level_patterns": ["\\\\bzorbalevel\\\\b"]}\n' > "$T/brain/.claude/rules/class-gate.json"
   mk "$T/de.jsonl" '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"scripts/hooks/probe.cjs","new_string":"x"}}]}}' '{"message":{"role":"assistant","content":[{"type":"text","text":"⚙ zorbalevel holds now"}]}}'
   tp=$(cygpath -m "$T/de.jsonl" 2>/dev/null || printf '%s' "$T/de.jsonl")
   out=$(printf '{"transcript_path":"%s","stop_hook_active":false}' "$tp" | CLAUDE_PROJECT_DIR="$NT/brain" node "$CG" 2>&1)
   [ -z "$out" ] && ok "class-gate/level word from instance data allows" || bad "class-gate/instance level word: ${out:0:120}"
   out=$(printf '{"transcript_path":"%s","stop_hook_active":false}' "$tp" | CLAUDE_PROJECT_DIR="$NT/nobrain" node "$CG" 2>&1)
-  case "$out" in *CLASS-GATE*) ok "class-gate/same line without the data blocks (discriminator)";; *) bad "class-gate/discriminator allowed";; esac
+  assert_block "class-gate/same line without the data (discriminator)" "$out" $?
 fi
 
 # --- stop-verifier: only markers THIS turn wrote count -----------------------
@@ -139,24 +128,20 @@ run_hook "diagnose-gate/no failure" core/helpers/diagnose-gate.cjs "$T/nofail.js
 # (more cases, the instance data and the cooldown: scripts/test-diagnose-gate.sh)
 
 # --- stoppen-gate: a closing permission question is a disguised stop ---------
-mk "$T/ask.jsonl" '{"message":{"role":"assistant","content":[{"type":"text","text":"Aufbau steht. Soll ich jetzt weitermachen?"}]}}'
-run_hook "stoppen-gate/closing question" scripts/hooks/stoppen-gate.cjs "$T/ask.jsonl" block "STOPPEN-GATE"
+# English: the core keeps English built-ins, a language is instance data (the German sentence this case had could
+# never block in the core, which nobody saw while the case was skipped).
+mk "$T/ask.jsonl" '{"message":{"role":"assistant","content":[{"type":"text","text":"The setup stands. Should I proceed with the merge?"}]}}'
+run_hook "stoppen-gate/closing question" core/helpers/stoppen-gate.cjs "$T/ask.jsonl" block "STOPPEN-GATE"
 mk "$T/report.jsonl" '{"message":{"role":"assistant","content":[{"type":"text","text":"Aufbau steht, gemessen und berichtet."}]}}'
-run_hook "stoppen-gate/plain report" scripts/hooks/stoppen-gate.cjs "$T/report.jsonl" allow
+run_hook "stoppen-gate/plain report" core/helpers/stoppen-gate.cjs "$T/report.jsonl" allow
 
 # --- reconnect: a reload asked of the human without a waiter -----------------
 # The instance's reconnect-gate is absorbed by watch-gate case (c) in the core (instance
 # wording: `reload_ask_patterns` in .claude/rules/watch-gate.json); its cases stand in
 # scripts/test-watch-gate.sh.
 
-# --- umlaut-gate: unwired since 2026-08-20, still has to detect --------------
-# It runs as a report now, so its detection must keep working even though nothing
-# blocks on it any more — an unwired mechanism decays unnoticed by definition.
-mk "$T/ascii.jsonl" '{"message":{"role":"assistant","content":[{"type":"text","text":"Das ist noetig und laeuft waehrend der Messung."}]}}'
-run_hook "umlaut-gate/transliterated" scripts/hooks/umlaut-gate.cjs "$T/ascii.jsonl" block "UMLAUT-GATE"
-mk "$T/proper.jsonl" '{"message":{"role":"assistant","content":[{"type":"text","text":"Das ist nötig und läuft während der Messung."}]}}'
-run_hook "umlaut-gate/real umlauts" scripts/hooks/umlaut-gate.cjs "$T/proper.jsonl" allow
+# (umlaut-gate: an instance gate under scripts/hooks/, never part of the core - its two cases were skipped in every
+# layout this suite runs in, so they measured nothing and are gone; the instance that keeps the gate keeps its cases.)
 
 echo
-[ "$fail" -eq 0 ] && echo "stop-check fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

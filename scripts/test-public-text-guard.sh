@@ -12,16 +12,14 @@ native() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 if [ $# -ge 1 ]; then GATE="$1"; else
-  GATE=$(resolve helpers/public-text-guard.cjs) || { echo "  --  public-text-guard not in this layout"; exit 0; }
+  need_subject GATE helpers/public-text-guard.cjs
 fi
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 NT=$(native "$T")
 fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 STUB="$T/always-allow.cjs"
 printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));" > "$STUB"
@@ -380,5 +378,4 @@ expect "a non-ASCII name (NFC) blocks"                      block "$T" "gh pr co
 expect "a non-ASCII name (NFD) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFD\""
 expect "a longer word around it is no hit (control)"        allow "$T" "gh pr comment 1 -R o/pub --body \"$(printf 'jozb\303\251x')\""
 
-[ "$fail" -eq 0 ] && echo "public-text-guard: all checks passed" || echo "public-text-guard: FAILURE"
-exit "$fail"
+fixture_end

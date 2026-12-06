@@ -16,7 +16,8 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
-HC=$(resolve scripts/hook-coverage.py) || { echo "  --  hook-coverage.py not in this layout"; exit 0; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+need_subject HC scripts/hook-coverage.py
 CORE="$(dirname "$(dirname "$HC")")"
 [ -f "$CORE/hooks/hooks.json" ] || { echo "  --  $CORE ships no hooks/hooks.json"; exit 0; }
 
@@ -29,8 +30,6 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 NT=$(native "$T")
 fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 # A brain: the consumed core (helpers, hooks, templates) plus instance data that keeps every
 # other hook-coverage line silent, so the lines below are about the plugin only.
@@ -297,5 +296,4 @@ case "$(dev '{"until": "2000-01-01", "why": "test"}')" in *"$GAP"*) ok "an expir
 case "$(dev "{\"reviewed\": \"$(date +%Y-%m-%d)\", \"why\": $WHY}")" in *"$GAP"*) bad "a recertified unlimited deviation is still reported";; *) ok "an unlimited deviation recertified today is no gap";; esac
 case "$(dev '"kept under ask: the operator confirms every plugin update"')" in *"$GAP"*) ok "a bare text without a date does not count (operator 2026-11-18)";; *) bad "a bare text still counts";; esac
 
-if [ "$fail" -eq 0 ]; then echo "hook-coverage fixtures: ALL passed"; else echo "hook-coverage fixtures: FAILED"; fi
-exit "$fail"
+fixture_end
