@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// covers: close-stamp session-closing
+// covers: close-stamp
+// (not session-closing: this suite only names session-closing.sh as a command string in the calls it hands to
+// closeOpenEnds and never runs it - the mutation probe of train/2026-12-06-1253 kept it green with session-closing.sh
+// stubbed, deleted and inverted. The stamp writer is covered by test-session-closing.sh.)
 // pre-commit: covers
 // Fixture for helpers/close-stamp.cjs: the session's own stamp wins over the shared one. Measured 2026-12-05 (macOS
 // instance): two sessions closed two minutes apart, the later one overwrote the shared stamp, and the earlier session's
