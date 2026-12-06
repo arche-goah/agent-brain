@@ -357,7 +357,7 @@ A=$(git -C "$SB/alpha/core" rev-parse HEAD)
 out=$(run_brain alpha)
 at=$(git -C "$SB/alpha/core" rev-parse HEAD)
 [ "$(git -C "$SB/alpha" rev-parse HEAD:core)" = "$V2" ] && ok "alpha: the pin commit names the tag, not the alpha" \
-  || bad "alpha: pin is $(git -C "$SB/alpha" rev-parse HEAD:core), not v2.0.0: $(printf %s "$out" | grep -a -m2 core)"
+  || bad "alpha: pin is $(git -C "$SB/alpha" rev-parse HEAD:core), not v2.0.0 ($V2); last commit: $(git -C "$SB/alpha" log -1 --format=%s); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-1500)"
 if git -C "$SB/alpha/core" merge-base --is-ancestor "$A" "$at" && git -C "$SB/alpha/core" merge-base --is-ancestor "$V2" "$at"; then
   ok "alpha lacking the tag: checkout carries the alpha AND v2.0.0 (stacked)"
 else bad "alpha lacking the tag: checkout $at does not carry both: $(printf %s "$out" | grep -a -m3 core)"; fi
@@ -369,7 +369,7 @@ A2=$(git -C "$SB/alpha2/core" rev-parse HEAD)
 out=$(run_brain alpha2)
 [ "$(git -C "$SB/alpha2/core" rev-parse HEAD)" = "$A2" ] && [ "$(git -C "$SB/alpha2" rev-parse HEAD:core)" = "$V2" ] \
   && ok "alpha carrying the tag: checkout unchanged, pin v2.0.0" \
-  || bad "alpha carrying the tag: checkout or pin wrong: $(printf %s "$out" | grep -a -m3 core)"
+  || bad "alpha carrying the tag: checkout or pin wrong (HEAD:core $(git -C "$SB/alpha2" rev-parse HEAD:core), want $V2; last commit: $(git -C "$SB/alpha2" log -1 --format=%s)); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-1500)"
 rm -rf "$SB"
 
 echo
