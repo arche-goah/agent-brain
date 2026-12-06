@@ -168,7 +168,7 @@ probe "file-guard/another plugin's checkout on master (control)" file-guard.cjs 
 # reasons that have nothing to do with the guard.
 MG=$(mktemp -d)
 mkdir -p "$MG/.claude/rules"
-printf '%s' '[{"pattern":"\\bfixture-shortcut\\b","was":"fixture","stattdessen":"the documented path"}]' \
+printf '%s' '[{"pattern":"\\bfixture-shortcut\\b","was":"fixture","stattdessen":"the documented path"},{"pattern":">>?\\s*guarded-file\\.json","was":"a redirect into a guarded file","stattdessen":"the documented path"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 # Node prelude for the probe inputs below: argv as `a`, and unesc() for a value written with JSON escapes (\n, \", \\).
 UNESC='const a=process.argv;const unesc=(s)=>s.replace(/\\(["\\\/nt])/g,(m,c)=>c==="n"?"\n":c==="t"?"\t":c);'
@@ -229,6 +229,12 @@ mg_probe "mechanism-guard/commit message mentions it (single quotes)" \
   "git commit -m 'fixture-shortcut is documented'" allow
 mg_probe "mechanism-guard/PR body mentions it" \
   'gh pr create --title \"x\" --body=\"fixture-shortcut is banned\"' allow
+# The cut leaves a placeholder; one with `>` in it read as a redirect into the path after the message
+# (measured 2026-12-06: `git commit -m "…" .claude/rules/feedback.md` held as a shell write of that file).
+mg_probe "mechanism-guard/commit by path after a message (placeholder is no redirect)" \
+  'git commit -m \"diet\" guarded-file.json' allow
+mg_probe "mechanism-guard/real redirect into the guarded file (control)" \
+  'echo x > guarded-file.json' block
 mg_probe "mechanism-guard/command after a message" \
   'git commit -m \"ok\" && fixture-shortcut --now' block
 mg_probe "mechanism-guard/message substitutes the command" \
