@@ -349,6 +349,11 @@ function gh(args) {
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid';
+/** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
+function releaseOnly(repo, nr) {
+  try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }
+  catch (e) { return false; }
+}
 const readPr = (repo, nr) => JSON.parse(gh(['pr', 'view', String(nr), '-R', repo, '--json', PR_FIELDS]));
 
 /**
@@ -621,6 +626,9 @@ function checkMerge(cmd, ps, cwd) {
       continue;
     }
     if (r.held.length) held.push(...r.held.map((h) => `#${n}: instance ${h.key} - "${h.line}"`));
+    // a release commit (changelog text and the version line only) carries no behaviour to review: the reviews of the
+    // head it sits on count (helpers/release-only.cjs; 2026-12-03, release 2.1.8 asked a review of identical code)
+    else if (releaseOnly(t.repo, n)) continue;
     else open.push(`#${n} (risk ${RISKS[prRisk(p)]}, review on ${CFG.tiers[need(RISKS[prRisk(p)], 'review')]} or above)`);
   }
   let stale = [], amb = [];
