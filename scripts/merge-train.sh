@@ -62,6 +62,15 @@ if [ "$PROBE" -eq 1 ]; then
   # shellcheck disable=SC2064
   trap "git -C '$SRC' worktree remove --force '$WT' >/dev/null 2>&1; git -C '$SRC' branch -D '$NAME' >/dev/null 2>&1; git -C '$SRC' worktree prune >/dev/null 2>&1" EXIT
   DIR="$WT"
+else
+  # A real build checks the train branch out IN DIR. Measured 2026-12-06 on the macOS instance: DIR was a brain's live
+  # core/ submodule (a running alpha) - the build switched it to the train branch mid-session. A checkout that is the
+  # submodule of a brain is refused; a worktree of it (no superproject) or a clone is the place.
+  if [ -n "$(git -C "$DIR" rev-parse --show-superproject-working-tree 2>/dev/null)" ]; then
+    echo "merge-train: $DIR is a brain's live core/ checkout - build in a worktree of it:" >&2
+    echo "  git -C $DIR worktree add --detach <scratch>/train-wt origin/main, then --repo <scratch>/train-wt" >&2
+    exit 2
+  fi
 fi
 git -C "$DIR" checkout --quiet -B "$NAME" origin/main || exit 2
 
