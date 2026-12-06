@@ -325,7 +325,21 @@ function gate(input, script) {
     console.error('instance-key-gate: SHARED_MEMORY_SELF unset - this instance has no key, key not checked');
     return shaVerdict(cmd, ps, cwd, read, pub);
   }
-  if (new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(text)) return shaVerdict(cmd, ps, cwd, read, pub);
+  if (new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(text)) {
+    // K14 (2026-12-06): an OS review no reader counts is held at the poster, pointed to the one writer of the form
+    const os = /#\s*OS-REVIEW-OK:\s*\S/.test(cmd) ? null : require('./os-review.cjs').uncountedClaim(text);
+    if (os) {
+      console.error(`BLOCKED (instance-key-gate, OS review form): this text reads as a ${os} review with an OK, but no reader ` +
+        'counts it - the OS and the verdict stand on different lines, so the merge gate and release-preflight see no OK ' +
+        '(measured 2026-12-06, grandma3-suite #257).\n' +
+        `Write it with the one writer of the form: bash scripts/post-os-ok.sh <owner/repo> <pr> ${os} <details-file> ` +
+        '(it adds `<!-- os-review: os=… verdict=ok head=… -->` at the current head and prints the post line), or put ' +
+        `"${os}: OK at <sha>" on one line. Not an OS review (a content review that names the OS in passing): repeat with ` +
+        '"# OS-REVIEW-OK: <why>".');
+      return 2;
+    }
+    return shaVerdict(cmd, ps, cwd, read, pub);
+  }
   if (script && pub && (unread.length || pub.spans.some(([s, e]) => /\$/.test(cmd.slice(s, e).replace(/^--?[\w-]+=/, '').replace(/^'[\s\S]*'$/, ''))))) {
     console.error(`instance-key-gate: the script ${script} composes its post at run time - the key is not checked there`);
     return 0;

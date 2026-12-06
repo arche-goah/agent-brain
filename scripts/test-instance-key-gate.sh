@@ -33,6 +33,16 @@ probe "comment without key" "gh pr comment 5 -R o/r --body \"OK to merge\"" bloc
 probe "comment with own key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"" allow
 probe "comment with ANOTHER instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 -->\"" block
 # what the shell runs is published too (2026-11-18, review of #615: a post through bash -c or $( ) skipped every text gate)
+# K14 (2026-12-06, grandma3-suite #257): OS and verdict on different lines count for no reader - held at the poster
+printf '%s\n' "<!-- instance-key: $KEY -->" '**Review at head `8cbfb09` (the owner side, the Windows instance)** - rows read.' '- **Fit:** rows unchanged.' 'Review OK at `8cbfb09` from the owner side. CI green.' > "$T/k14.md"
+probe "an OS review no reader counts (OS and OK on two lines)" "gh pr comment 5 -R o/r --body-file $(native "$T/k14.md")" block
+probe "the same with the escape marker (not an OS review)" "gh pr comment 5 -R o/r --body-file $(native "$T/k14.md") # OS-REVIEW-OK: content review, names the OS in passing" allow
+printf '%s\n' "<!-- instance-key: $KEY -->" '**Windows: OK at `8cbfb09`** - rows read.' 'Review OK at `8cbfb09`.' > "$T/k14ok.md"
+probe "an OS review on one line (control)" "gh pr comment 5 -R o/r --body-file $(native "$T/k14ok.md")" allow
+printf '%s\n' "<!-- instance-key: $KEY -->" '<!-- os-review: os=Windows verdict=ok head=8cbfb09 -->' 'Review OK at `8cbfb09`, the Windows instance.' > "$T/k14form.md"
+probe "the structured form (control)" "gh pr comment 5 -R o/r --body-file $(native "$T/k14form.md")" allow
+printf '%s\n' "<!-- instance-key: $KEY -->" 'Fit: the Windows paths read fine. Design: one reader.' > "$T/k14none.md"
+probe "a content review naming the OS without a verdict line (control)" "gh pr comment 5 -R o/r --body-file $(native "$T/k14none.md")" allow
 probe "comment without key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK to merge\"'" block
 probe "comment with own key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"'" allow
 printf 'body\n<!-- instance-key: %s -->\n' "$KEY" > "$T/body.md"

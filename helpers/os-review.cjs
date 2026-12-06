@@ -204,6 +204,27 @@ function handReview(text, os, opts = {}) {
   return sentences(t).some((s) => saysOk(s, os)) ? key[1].toLowerCase() : null;
 }
 
+/**
+ * UNCOUNTED CLAIM (2026-12-06, K14 from the Windows instance's candidate list): a review whose OS and verdict stand on
+ * different lines ("Review at head `8cbfb09` (… the Windows instance …)" … "Review OK at `8cbfb09`") reads as an OS OK
+ * to a person and counts for no reader - measured on grandma3-suite #257: the merge waited for a restated line.
+ * `uncountedClaim(text)` names the OS such a text claims when NO reader here counts it for any OS: it carries the
+ * instance key, names an OS, has a line that STARTS with the verdict at a head ("Review OK at <sha>", "Verdict: OK at
+ * <sha>"), no structured form, no explicit no. Replay 2026-12-06 over 600 recent comments of the core and one suite: 4
+ * held (the incident and three core reviews of the Windows instance in the same shape), no mention ("thanks for the
+ * Windows OK at …") - a looser line (any review line with OK) held 76, mostly content reviews.
+ * The poster's gate then points to scripts/post-os-ok.sh, the one writer of the form - the reader is not loosened.
+ */
+const CLAIM_RX = /^[\s*_>-]*(?:(?:hand\s+|os\s+|content\s+)?(?:review|verdict))\b[*:_\s]*(?:ok|pass(?:es|ed)?)\s+at\s+`?[0-9a-f]{7,40}\b/im;
+function uncountedClaim(text) {
+  const t = String(text || '');
+  if (!KEY_RX.test(t) || !CLAIM_RX.test(t)) return null;
+  const named = Object.keys(NAME_RX).filter((o) => osRx(o).test(t));
+  if (!named.length) return null;
+  if (named.some((o) => structured(t, o) || handReview(t, o) || saysNo(t, o))) return null;
+  return named[0];
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   const os = args[0];
@@ -224,4 +245,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { saysOk, saysNo, handReview, statementAt, structured, formSays, NAME_RX, OK_RX, NOT_RX, KEY_RX, CI_NOTE };
+module.exports = { saysOk, saysNo, handReview, uncountedClaim, statementAt, structured, formSays, NAME_RX, OK_RX, NOT_RX, KEY_RX, CI_NOTE };
