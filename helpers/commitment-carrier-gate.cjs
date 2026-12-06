@@ -39,6 +39,12 @@ const BUILTIN = [/\bfrom now on\b/i, /\bgoing forward\b/i, /\bin future,? i(?:'l
   /\bi(?:'ll| will) always\b/i, /\bfrom here on\b/i, /\bhenceforth\b/i];
 const FIRST = [/\b(i|we)\b/i, /\bi'(ll|m)\b/i];
 const RETRACT = [/\bi take (that|it|this|the promise|the statement) back\b/i, /\bis not guaranteed\b/i, /\bi withdraw (that|it|the promise)\b/i];
+// A promise bounded by THIS session or run ("for the rest of this session", "in this run") is no promise about the
+// future: it ends with the session, so no mechanism that outlives it is owed (Working Rule #10 is about "from now on").
+// Measured 2026-12-05 on the macOS instance: a test-run sentence "I no longer report such attempts one by one" (valid
+// until the run ended) was held as a lasting promise; it took a retraction formula to pass. An instance adds its
+// language in commitments.json session_scope_patterns.
+const SESSION_SCOPE = [/\b(?:this|the current) (?:session|run|test run)\b/i, /\buntil (?:the )?(?:end of (?:the |this )?)?(?:session|run) (?:ends|is over|closes)?/i, /\bfor the rest of (?:this|the) (?:session|run)\b/i];
 const STOP = new Set(['which', 'every', 'their', 'there', 'these', 'those', 'about', 'after', 'before', 'where',
   'would', 'should', 'could', 'other', 'being', 'doing', 'start', 'starts', 'always', 'future', 'going', 'forward']);
 const MECH = /\/helpers\/[^/]+\.(?:c?js|mjs|sh)$|\/scripts\/[^/]+\.(?:py|sh|c?js|mjs|ps1)$|\/hooks\/|\/\.claude\/(?:settings(?:\.local)?\.json|rules\/[^/]+\.json)$|mechanism-rules\.json$|\/\.github\/workflows\//i;
@@ -159,12 +165,14 @@ function looseCommitments(events, inst) {
   // way out the block message names. Measured 2026-10-28: the retraction was written, and the gate
   // read the earlier sentence again on every stop, a loop.
   const retract = RETRACT.concat((inst.retract_patterns || []).map((p) => new RegExp(p, 'iu')));
+  const scoped = SESSION_SCOPE.concat((inst.session_scope_patterns || []).map((p) => new RegExp(p, 'iu')));
   let out = [];
   for (const e of events.filter((x) => x.kind === 'text')) {
     if (retract.some((p) => p.test(e.text))) { out = []; continue; }
     for (const sent of e.text.split(/(?<=[.!?])\s+|\n+/)) {
       const bare = sent.replace(/„[^“”]*[“”]|"[^"]*"|`[^`]*`|'[^']{3,}'/g, ' ');
       if (!patterns.some((p) => p.test(bare)) || !first.some((p) => p.test(bare))) continue;
+      if (scoped.some((p) => p.test(bare))) continue;   // bounded by this session: no future promise
       const need = words(sent, stop);
       // A sentence that NAMES the mechanism file written this turn is carried by it, whatever language the prose is in
       // (measured 2026-11-06 on the macOS instance: a sentence in the operator's language naming "open-items-Gate" was held
