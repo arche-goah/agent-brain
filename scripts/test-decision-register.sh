@@ -124,5 +124,23 @@ case "$rc3 $o3" in "0 "*"1 answers added"*) ok "default dir found for a path wit
 o4="$(HOME="$(native "$T/nohome")" USERPROFILE="$(native "$T/nohome")" CLAUDE_PROJECT_DIR="$(native "$SP")" node "$H" --backfill 2>&1)"; rc4=$?
 case "$rc4" in 0) ok "missing transcript dir is no crash";; *) bad "missing transcript dir crashed: rc=$rc4 $o4";; esac
 
+# 13. --proposals (2026-12-05, macOS instance): a root-cause review proposed a window lock in the bench app two days
+#     after the operator had removed exactly that lock ("gone entirely, the narrow one stays", in the register); the review never
+#     read the register. The incident is a hit, an unrelated proposal is none, and a dated protocol heading counts too.
+PR="$T/prop"; mkdir -p "$PR/.claude/rules"; printf '{"register":"reg.jsonl","protocol":"proto.md"}' > "$PR/.claude/rules/decision-register.json"
+printf '%s\n' '{"date":"2026-12-03","session":"s9","question":"The window lock counted every Python run that opens a window or starts a program, and blocked the plan editor too. Only what occupies your screen for minutes should be locked: the full app platform run. For that there is the narrow guard full_platform_check_blocks_screen (mini run with --pages free). The window lock is off since now.","answer":"Gone entirely, the narrow one stays"}' \
+  '{"date":"2026-11-20","session":"s8","question":"Router firmware: update now or at the next maintenance window?","answer":"next window"}' > "$PR/reg.jsonl"
+printf '%s\n' '# protocol' '' '## 2026-11-30 — shopping lists: one shop where possible' 'Bundle positions; a foreign shop only with a reason.' > "$PR/proto.md"
+printf '%s\n' 'Class D: the guard full_platform_check_blocks_screen knows only platform_check.py; the windows came from scratchpad scripts (window_batch.py, tab_ab.py). Proposal: a window lock in the bench app itself - no window without the state screen free.' \
+  '' 'Class E: the CI cache key misses the lockfile hash; proposal: add the hash to the cache key so a dependency bump invalidates it.' \
+  '' 'Class F: shopping lists spread over many shops; proposal: bundle positions into one shop where possible.' > "$T/report.md"
+o5="$(CLAUDE_PROJECT_DIR="$(native "$PR")" node "$H" --proposals "$(native "$T/report.md")")"; rc5=$?
+case "$o5" in *"vs DECISION 2026-12-03"*"Gone entirely, the narrow one stays"*) ok "a proposal against a newer operator decision is named (the incident)";; *) bad "incident missed: $o5";; esac
+case "$o5" in *"cache key"*) bad "an unrelated proposal was named: $o5";; *) ok "an unrelated proposal is not named";; esac
+case "$o5" in *"vs DECISION 2026-11-30"*) ok "a dated protocol heading counts as a decision";; *) bad "protocol entry missed: $o5";; esac
+[ "$rc5" = 1 ] && ok "a hit exits 1" || bad "exit on a hit: $rc5"
+printf 'Class E: the CI cache key misses the lockfile hash; proposal: add the hash to the cache key.\n' > "$T/clean.md"
+CLAUDE_PROJECT_DIR="$(native "$PR")" node "$H" --proposals "$(native "$T/clean.md")" >/dev/null; [ $? = 0 ] && ok "no hit exits 0" || bad "clean report exit"
+
 [ "$fail" = 0 ] && echo "test-decision-register: all passed" || echo "test-decision-register: FAILURES"
 exit "$fail"
