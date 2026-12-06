@@ -59,6 +59,20 @@ printf '{"tool_name":"Write","tool_input":{"file_path":"%s/w/real.py"},"cwd":"%s
   || ok "junk-cleaner removes __pycache__"
 [ -f "$T/.env" ] && ok "junk-cleaner leaves other dotfiles alone" \
   || bad "junk-cleaner deleted .env — collateral damage"
+# The project's other working folders (additionalDirectories, 2026-12-06): debris at their root goes, a short odd
+# name there stays (class 1 is the project root's only), and a folder not listed is never touched.
+X="$T/xdir"; N="$T/notlisted"; mkdir -p "$X" "$N" "$T/.claude"
+touch "$X/.DS_Store" "$X/flex" "$N/.DS_Store"
+printf '{"permissions":{"additionalDirectories":["%s"]}}' "$X" > "$T/.claude/settings.json"
+printf '{"tool_name":"Bash","tool_input":{"command":"x"},"cwd":"%s"}' "$T" \
+  | CLAUDE_PROJECT_DIR="$T" node "$(resolve helpers/junk-cleaner.cjs)" >/dev/null 2>&1
+[ -f "$X/.DS_Store" ] && bad "junk-cleaner left .DS_Store in an additional working folder" \
+  || ok "junk-cleaner removes .DS_Store in an additional working folder"
+[ -f "$X/flex" ] && ok "junk-cleaner leaves a short odd name in an additional folder (control)" \
+  || bad "junk-cleaner deleted a possible real file in the operator's folder"
+[ -f "$N/.DS_Store" ] && ok "junk-cleaner never touches a folder that is not listed (control)" \
+  || bad "junk-cleaner cleaned a folder outside the project's list"
+rm -f "$T/.claude/settings.json"
 
 # --- notify: must not crash on a payload, and must stay silent on stdout -----
 # It talks to the OS notifier; the contract that matters for a hook is that it never
