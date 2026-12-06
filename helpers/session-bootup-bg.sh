@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# session-bootup-bg.sh — the session start report built in the background; a LOCAL TEST ALPHA, not wired by the core.
+#
+# WHY (2026-12-03, measured on a macOS instance, session ebcdf2ca): the SessionStart hook session-bootup.sh ran 39.9 s with
+# a warm cache and up to 120 s cold, and the harness holds the first input until it ends - the mode question came after
+# 2 min 18 s. The operator (2026-12-03, translated): "we absolutely must test this locally as an alpha before we hook it
+# into the core - 1:1 tested and verified, on several systems, not only ours". So this ships as an opt-in helper the
+# instance wires itself; the core's hooks.json keeps session-bootup.sh.
+#
+#   start    (SessionStart; payload on stdin)  starts session-bootup.sh detached with the same payload, its output into
+#            .claude-state/bootup-bg/<session>.out, returns at once with one line saying the report is on its way
+#   deliver  (UserPromptSubmit; payload on stdin)  once per session: waits up to BOOTUP_BG_WAIT seconds (default 3) for the
+#            finished report and prints it as this prompt's context; not finished yet = one line, the next prompt delivers
+#
+# The measurement is the record .claude-state/bootup-bg.jsonl (one line per start and per delivery: session, epoch
+# seconds, ready, waited, bytes) - read by scripts/bootup-bg-report.py, which adds the question time from the transcript
+# and compares the delivered report with the old way's.
+# A compaction or a resume runs the old way synchronously: the session is already open, nobody waits on a question.
+# Opt-in: session-bootup.sh hands a session START over to `start` when the instance holds
+# .claude/rules/bootup-background.json {"enabled": true}; `deliver` is wired by the instance as a UserPromptSubmit hook.
+# Seams for the fixture: BOOTUP_BG_SCRIPT (the report script), BOOTUP_BG_WAIT.
+set -u
+R="${CLAUDE_PROJECT_DIR:-$PWD}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+SCRIPT="${BOOTUP_BG_SCRIPT:-$HERE/session-bootup.sh}"
+DIR="$R/.claude-state/bootup-bg"
+REC="$R/.claude-state/bootup-bg.jsonl"
+mode="${1:-}"
+payload=""
+[[ -t 0 ]] || IFS= read -r -t 2 payload 2>/dev/null || true
+sid=$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' | head -1)
+[[ -n "$sid" ]] || sid="nosession"
+mkdir -p "$DIR" 2>/dev/null || true
+rec() { printf '{"session":"%s","event":"%s","t":%s%s}\n' "$sid" "$1" "$(date +%s)" "${2:-}" >> "$REC" 2>/dev/null || true; }
+
+case "$mode" in
+  start)
+    if [[ "$payload" =~ \"source\"[[:space:]]*:[[:space:]]*\"(compact|resume)\" ]]; then
+      printf '%s\n' "$payload" | BOOTUP_BG_CHILD=1 bash "$SCRIPT"
+      exit 0
+    fi
+    rm -f "$DIR/$sid.out" "$DIR/$sid.done" "$DIR/$sid.delivered"
+    rec start
+    # Detached: the hook returns at once; the report lands in the file. A disowned subshell in the background; whether it
+    # outlives the hook under each system's harness is what the alpha measures (a start without a .done never delivers).
+    ( printf '%s\n' "$payload" | BOOTUP_BG_CHILD=1 bash "$SCRIPT" > "$DIR/$sid.out" 2>&1; date +%s > "$DIR/$sid.done" ) </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    printf '%s\n' "-> Claude: the session start report is being built in the background (local alpha bootup-bg); it arrives with the operator's first message. Ask the mode question first."
+    ;;
+  deliver)
+    [[ -f "$DIR/$sid.delivered" || ! -f "$REC" ]] && exit 0
+    grep -q "\"session\":\"$sid\",\"event\":\"start\"" "$REC" 2>/dev/null || exit 0
+    wait_s="${BOOTUP_BG_WAIT:-3}"; waited=0
+    while [[ ! -f "$DIR/$sid.done" && "$waited" -lt "$wait_s" ]]; do sleep 1; waited=$((waited + 1)); done
+    if [[ -f "$DIR/$sid.done" ]]; then
+      bytes=$(wc -c < "$DIR/$sid.out" | tr -d ' ')
+      cat "$DIR/$sid.out"
+      : > "$DIR/$sid.delivered"
+      rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes"
+    else
+      rec deliver ",\"ready\":false,\"waited\":$waited"
+      printf '%s\n' "-> Claude: the session start report is still being built in the background; it comes with the next message."
+    fi
+    ;;
+  *) echo "usage: session-bootup-bg.sh start|deliver  (hook payload on stdin)" >&2; exit 2 ;;
+esac
+exit 0
