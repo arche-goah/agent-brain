@@ -6,12 +6,19 @@
 # Usage: bash scripts/test-fixture-lib.sh   (exit 0 = all fixtures pass)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-. "$HERE/fixture-lib.sh"
+# The library is the SUBJECT here, so this suite never sources it in its own shell: a library replaced by `exit 0`
+# would end this suite green before its first case (mutation probe 2026-11-29). Own counter, the library only in
+# children and subshells.
+LIB="$HERE/fixture-lib.sh"
+[ -f "$LIB" ] || { echo "  FAIL scripts/fixture-lib.sh is missing"; echo "RESULT 0/1"; exit 1; }
+pass=0; total=0
+ok()  { echo "  OK  $1"; pass=$((pass + 1)); total=$((total + 1)); }
+bad() { echo "  FAIL $1"; total=$((total + 1)); }
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
 dec() { # $1 name, $2 output, $3 rc, $4 expected decision
-  local got; got=$(fixture_decision "$2" "$3")
+  local got; got=$( . "$LIB"; fixture_decision "$2" "$3"; rm -f "$FIXTURE_COUNT_FILE")
   [ "$got" = "$4" ] && ok "decision: $1 -> $4" || bad "decision: $1 -> $got, expected $4"
 }
 echo "decision read from the field:"
@@ -72,4 +79,5 @@ out=$(child "$CORE" 'fixture_adopt "$(printf "  OK   a\n  FAIL b\nall checks pas
 case "$rc:$out" in "1:"*"RESULT 1/3"*) ok "a FAIL line and rc 1 are red";; *) bad "adopt red: rc=$rc: $out";; esac
 
 echo
-fixture_end
+echo "RESULT $pass/$total"
+[ "$total" -gt 0 ] && [ "$pass" -eq "$total" ]

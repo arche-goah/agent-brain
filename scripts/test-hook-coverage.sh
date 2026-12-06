@@ -19,7 +19,7 @@ resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROO
 . "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 need_subject HC scripts/hook-coverage.py
 CORE="$(dirname "$(dirname "$HC")")"
-[ -f "$CORE/hooks/hooks.json" ] || { echo "  --  $CORE ships no hooks/hooks.json"; exit 0; }
+need_subject HOOKS_JSON hooks/hooks.json   # the core ships it: missing is a FAIL there, never a quiet pass
 
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
