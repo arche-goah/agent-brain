@@ -33,6 +33,13 @@ f="$T/1.jsonl"; { user "what sits on ether7?"; asst "$E"; user "and now?"; asst 
 check "the measured case: a conclusion comes back as a fact" "$f" block
 f="$T/2.jsonl"; { user "what sits on ether7?"; asst "$E"; user "and now?"; asst "At router ether7 the node presumably ran on PoE."; } > "$f"
 check "the repeat keeps its marker" "$f" allow
+# v2 (2026-12-05 replay, 0 of 8 sampled real): a marked paragraph lead covers its paragraph; an anchor the session names
+# everywhere pairs nothing.
+f="$T/para.jsonl"; { user "what sits on ether7?"; asst "$E"; user "and now?"; asst "$(printf 'By my reckoning, still:\nAt router ether7 the node ran on PoE instead.')"; } > "$f"
+check "a marked paragraph lead covers the repeat" "$f" allow
+f="$T/common.jsonl"; { user "what sits on ether7?"; asst "$E"
+  for k in 1 2 3 4 5 6 7 8 9 10 11 12 13; do asst "Port ether7 on PoE, note $k."; done; user "and now?"; asst "$N"; } > "$f"
+check "an anchor named in every other sentence pairs nothing" "$f" allow
 f="$T/3.jsonl"; { user "what sits on ether7?"; asst "$E"; tool mcp__mikrotik__mikrotik_poe '{"device":"router","port":"ether7"}'; user "and now?"; asst "$N"; } > "$f"
 check "a read carried every anchor in between" "$f" allow
 f="$T/3w.jsonl"; { user "what sits on ether7?"; asst "$E"; tool Edit '{"file_path":"docs/log.md","new_string":"router ether7 PoE"}'; user "and now?"; asst "$N"; } > "$f"
