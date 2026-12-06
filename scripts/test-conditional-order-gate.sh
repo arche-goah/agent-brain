@@ -100,6 +100,15 @@ mk "$T/pr-ready.jsonl" '"once the CI is green, mark it ready"' 0 ''
 run_case pr-ready block Bash '{"command":"gh pr ready 12 -R o/r"}'
 mk "$T/release.jsonl" '"after the review, cut the release"' 0 ''
 run_case release block Bash '{"command":"gh release create v1.2.3 -R o/r --notes-file n.md"}'
+# 2026-12-05 (macOS, replay of 176 holds): the condition names an action of another class than the held call -
+# "once the pin is due, we collect" bound the release, not a branch push. A sentence naming the call's own class, or
+# naming no action at all, still holds.
+mk "$T/other-class.jsonl" '"once a pin is due, cut the release"' 0 ''
+run_case other-class allow Bash '{"command":"git -C /x/y push -q origin feat/x"}'
+mk "$T/same-class.jsonl" '"once a pin is due, push the branch"' 0 ''
+run_case same-class block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
+mk "$T/no-class.jsonl" '"then it holds"' 0 ''
+run_case no-class block Bash '{"command":"git push origin feat/x"}'
 mk "$T/pr-view.jsonl" '"after the mac answers, update the PR text"' 0 ''
 run_case pr-view allow Bash '{"command":"gh pr view 681 -R o/r --json body"}'
 # 2026-11-28, review of #686 (Windows): the forms the regex missed, now read through the shared gh parser
