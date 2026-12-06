@@ -200,6 +200,11 @@ printf 'Content review at abc1234. One finding of the earlier round (B2) is fixe
 probe "an earlier finding the sentence calls fixed is no open one" "gh pr comment 5 -R o/r --body-file $N/rev-earlier-fixed.md" allow
 printf 'Content review at abc1234. One finding of the earlier round is fixed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-fixed-and-open.md"
 probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -R o/r --body-file $N/rev-fixed-and-open.md" block
+# "not fixed" is no fix (train review 2026-12-06: the negation was read as "fixed" and the open finding slipped)
+printf 'Content review at abc1234. Two blocking findings, not fixed yet.\nFit: x\n' > "$N/rev-not-fixed.md"
+probe "two findings 'not fixed yet' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-not-fixed.md" block
+printf 'Content review at abc1234. One blocking finding that is still not resolved.\nFit: x\n' > "$N/rev-not-resolved.md"
+probe "a finding 'still not resolved' still holds" "gh pr comment 5 -R o/r --body-file $N/rev-not-resolved.md" block
 printf 'Finding answered in abc1234: fixed, new case.\n' > "$N/rev-answer.md"
 probe "the author's answer to a finding is no review" "gh pr comment 5 -R o/r --body-file $N/rev-answer.md" allow
 
