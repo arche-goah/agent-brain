@@ -120,7 +120,7 @@ def main(argv) -> int:
         built = None
         if done_f.is_file():
             try:
-                built = int(done_f.read_text().strip()) - int(s["t"])
+                built = int(done_f.read_text(encoding="utf-8").strip()) - int(s["t"])
             except (ValueError, KeyError):
                 built = None
         prompt, question = transcript_times(tdir / f"{sid}.jsonl")
