@@ -15,6 +15,10 @@ machines is not): `parties.json` at the repo root, one file every party reads.
                            "legacy_ids": ["<old id>", ...],
                            "private_repos_without_access": ["<owner>/<repo>", ...],
                            "except_topics": ["<area>", ...]}}}
+Optional named groups (operator order 2026-12-06: a core train check goes to the core contributors, not to every
+Windows machine - an `os:windows` request reached a party that takes no core topics):
+  "groups": {"<name>": ["person:<p>" | "<device-id>" | "os:<o>", ...]}
+`group:<name>` reaches every device its members reach; an unknown member reaches nothing.
 A device may carry `"aliases": ["<other name>", ...]` (optional): names a `one-machine:` reason may use for it.
 `os: null` = not known; such a device is reached by its id and its person, never by an
 `os:` category (an unknown OS is not guessed into one). `private_repos_without_access` (optional):
@@ -28,6 +32,7 @@ narrows every category in its audience (`left_out()`).
 AUDIENCE SYNTAX (comma-separated, any mix):
   <device-id>          exactly that device (as before)
   person:<person>      every device of that person
+  group:<name>         every device of the group's members (parties.json `groups`)
   os:<macos|windows|linux>   every device with that OS
   alle-collaborator | alle | all | everyone   everyone
 
@@ -46,7 +51,7 @@ OS_VALUES = ("macos", "windows", "linux")
 EVERYONE = {"alle", "all", "everyone", "alle-collaborator"}
 # A category token keeps its prefix; everything else splits on what is not a word or a hyphen,
 # exactly as the readers did before (`alex-laptop:` in a heading still reads `alex-laptop`).
-TOKEN = re.compile(r"(?:(?:os|person):)?[\w-]+")
+TOKEN = re.compile(r"(?:(?:os|person|group):)?[\w-]+")
 
 
 def tokens(s: str) -> set[str]:
@@ -109,15 +114,22 @@ def left_out(device: str, via: str, topic: str, excepted: set[str], parties: dic
         return False
     if categories(dev, parties) & excepted:
         return True
-    if via.startswith("person:"):
+    if via.startswith(("person:", "group:")):   # a person or a group is named on purpose
         return False
     person = devices(parties).get(dev, (None, None))[0]
     p = (parties.get("people") or {}).get(person) or {} if person else {}
     return bool(topic) and topic.lower() in {str(t).lower() for t in (p.get("except_topics") or [])}
 
 
-def categories(device: str, parties: dict) -> set[str]:
-    """Every audience token that reaches `device`: its id, `person:<p>`, `os:<o>`."""
+def groups(parties: dict) -> dict[str, list[str]]:
+    """{group-name: [member tokens]} from parties.json `groups`; anything malformed is left out."""
+    g = parties.get("groups") if isinstance(parties, dict) else None
+    if not isinstance(g, dict):
+        return {}
+    return {str(k).lower(): [str(m).lower() for m in v] for k, v in g.items() if isinstance(v, list)}
+
+
+def _base_categories(device: str, parties: dict) -> set[str]:
     dev = devices(parties).get(device.lower())
     if not dev:
         return {device.lower()}
@@ -126,6 +138,20 @@ def categories(device: str, parties: dict) -> set[str]:
     if os_ in OS_VALUES:
         out.add(f"os:{os_}")
     return out
+
+
+def categories(device: str, parties: dict) -> set[str]:
+    """Every audience token that reaches `device`: its id, `person:<p>`, `os:<o>`, `group:<g>`."""
+    out = _base_categories(device, parties)
+    for name, members in groups(parties).items():
+        if out & set(members):
+            out.add(f"group:{name}")
+    return out
+
+
+def group_devices(name: str, parties: dict) -> set[str]:
+    """The devices `group:<name>` reaches."""
+    return {d for d in devices(parties) if f"group:{name.lower()}" in categories(d, parties)}
 
 
 def expand_self(me: set[str], parties: dict) -> set[str]:
@@ -145,7 +171,7 @@ def known(parties: dict) -> set[str]:
     devs = devices(parties)
     return (set(devs) | {f"person:{p}" for p, _ in devs.values()}
             | {f"person:{p.lower()}" for p in (parties.get("people") or {})}
-            | {f"os:{o}" for o in OS_VALUES} | EVERYONE)
+            | {f"os:{o}" for o in OS_VALUES} | {f"group:{g}" for g in groups(parties)} | EVERYONE)
 
 
 HANDOVER_KEEPS = re.compile(r"\bhandover-keeps:\s*\S", re.I)
@@ -201,7 +227,7 @@ def handover_referral(sender: str, audience: str, text: str, parties: dict) -> s
 
 
 def is_category(token: str) -> bool:
-    return token.startswith(("os:", "person:")) or token in EVERYONE
+    return token.startswith(("os:", "person:", "group:")) or token in EVERYONE
 
 
 # Who is asked first for a request that several parties can take (operator order 2026-10-13):

@@ -617,6 +617,47 @@ def main() -> int:
                  "--title", "Verify suite t5 on Windows", *body, me="kim-mac")
         check("--except with an unknown token is refused", r.returncode != 0 and "does not know" in r.stdout + r.stderr,
               r.stdout + r.stderr)
+    # 2026-12-06 (operator, translated): "no general Windows request for the train check, otherwise a collaborator feels
+    # addressed; such big core checks go to an audience like core contributors". With a `core-contributors` group in
+    # parties.json a core check goes to the group (or only its devices); without the group the os rule holds (above).
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], capture_output=True)
+        for area in ("core", "grandma3"):
+            (repo / area).mkdir()
+            (repo / area / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        (repo / "INDEX.md").write_text("# Index\n", encoding="utf-8")
+        (repo / "parties.json").write_text(json.dumps({"people": {
+            "kim": {"github": "k", "devices": {"kim-mac": {"os": "macos"}, "kim-win": {"os": "windows"}}},
+            "max": {"github": "m", "devices": {"max-win": {"os": "windows"}}},
+            "lee": {"github": "l", "devices": {"lee-win": {"os": "windows"}}}},
+            "groups": {"core-contributors": ["person:kim", "person:max"]}}), encoding="utf-8")
+        body = ("--body", "Run the full lint and the fixtures at the head.")
+        r = post(repo, "request", "--area", "core", "--to", "group:core-contributors",
+                 "--title", "Verify train g1 on Windows", *body, me="kim-mac")
+        t = repo / "core" / f"request-verify-train-g1-on-windows-{STATE}.md"
+        t = t.read_text(encoding="utf-8") if t.is_file() else ""
+        check("group: a core train check to group:core-contributors is written (the group holds a Windows device)",
+              r.returncode == 0 and "group:core-contributors" in t, r.stdout + r.stderr + t)
+        out = inbox(repo, "kim-win") + inbox(repo, "max-win")
+        check("group: the request reaches the group's Windows devices", out.count("Verify train g1") >= 2, out)
+        check("group: it does not reach a Windows device outside the group",
+              "Verify train g1" not in inbox(repo, "lee-win"), inbox(repo, "lee-win"))
+        lint = subprocess.run([sys.executable, str(HERE / "shared-memory-lint.py"), "--repo", str(repo)],
+                              capture_output=True, text=True, encoding="utf-8")
+        check("group: the lint knows group:<name> as an audience token", "audience token unknown" not in lint.stdout,
+              lint.stdout[-800:])
+        r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Verify train g2 on Windows",
+                 *body, me="kim-mac")
+        check("group: a core train check to os:windows is refused and names the group",
+              r.returncode != 0 and "group:core-contributors" in r.stdout + r.stderr
+              and not (repo / "core" / f"request-verify-train-g2-on-windows-{STATE}.md").is_file(), r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "kim-win, max-win", "--title", "Verify train g3 on Windows",
+                 *body, me="kim-mac")
+        check("group: devices that all lie inside the group pass", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "grandma3", "--to", "os:windows", "--title", "Verify suite g4 on Windows",
+                 *body, me="kim-mac")
+        check("NEGATIVE: a suite check outside the core keeps os:windows", r.returncode == 0, r.stdout + r.stderr)
     # 2026-11-27 (macOS instance): the one-machine reason "Windows workstation is down for now" passed the form checks and a
     # review any device of the collaborator could answer went to one of them. From ONE_MACHINE_TARGET_SINCE the reason
     # names its own target when another device (same person or same OS) could take the request - one reader with the lint.
