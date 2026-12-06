@@ -21,10 +21,9 @@
  *
  * CHECK 1 — `gh pr create`: the body carries a `Risk:` line at or above the floor of the branch's files
  *   (`git diff --name-only origin/<base>...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
- *   hook's cwd; <base> = the create invocation's own `--base`/`-B`, else the default branch, and the default
- *   branch again - said on stderr - when that base gives no readable or no changed files;
- *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`), and the session's model is at
- *   least `minimum.<risk>.build`.
+ *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`; <base> = the create invocation's own `--base`/`-B`, else
+ *   the default branch, and the default branch again - said on stderr - when that base gives no readable or no
+ *   changed files), and the session's model is at least `minimum.<risk>.build`.
  * GAPS (operator order 2026-11-15, the macOS instance): a review also says what it tried in order to BREAK the
  *   change — the inputs it fed, the result. Measured that day on agent-brain #533: fixtures green on two OS, the
  *   three content lines answerable, and twelve write forms of a pin rule probed by hand, six of them newly passing.
