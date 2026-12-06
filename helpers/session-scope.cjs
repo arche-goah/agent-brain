@@ -75,6 +75,12 @@ function patterns(root, key, builtin) {
   } catch (e) { /* no data: English only */ }
   return new RegExp(list.join('|'), 'iu');
 }
+function listOf(root, key) {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
+    return ((d && d[key]) || []).filter((x) => { try { new RegExp(x, 'iu'); return true; } catch (e) { return false; } });
+  } catch (e) { return []; }
+}
 function mainName(root) {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
@@ -112,10 +118,18 @@ function scopeOf(root, tp, msgs) {
   if (!tp || !Array.isArray(msgs) || !msgs.length) return null;
   const on = patterns(root, 'helper_scope_patterns', SCOPE_BUILTIN);
   const off = patterns(root, 'helper_clear_patterns', CLEAR_BUILTIN);
+  // An instance whose session start asks the operator for the session's mode names the ANSWER that makes it a helper
+  // (`helper_scope_answers`, regexes matched against the whole answer, no built-in). Measured 2026-12-06 on the macOS
+  // instance: the operator chose "Helper" in the mode question, no typed sentence followed, so this reader saw no scope -
+  // the idle gate asked the helper for the brain's own-items list at every turn end and the helper read the brain's
+  // "4 need you" to the operator five times. Any other answer still sets nothing (the AI writes the options; only the
+  // instance's named answer counts).
+  const ansList = listOf(root, 'helper_scope_answers');
+  const ansRx = ansList.length ? new RegExp(ansList.map((x) => `^(?:${x})$`).join('|'), 'iu') : null;
   ROOT = root; condRx = null;
   let last = null;
   for (const m of msgs) {
-    if (m.ans) continue;
+    if (m.ans) { if (ansRx && ansRx.test(String(m.s).trim())) last = m.s; continue; }
     if (off.test(unquoted(m.s))) last = null;
     if (statement(m.s, on)) last = m.s;
   }
