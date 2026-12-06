@@ -352,6 +352,41 @@ def main():
         rc, out = run(root, "--brief", "--ledger", "docs/l.md")
         ok("negative control missing" not in out, "a hand run with --ledger keeps no memory and judges nothing new", out)
 
+    # A negative control named in the entry (2026-12-05, macOS instance: it stood in prose, only a changed check text
+    # counted). `negative-control: <sha>` - the reader runs the check against that commit's tree itself.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        g = lambda *a: subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                      capture_output=True, text=True)
+        g("init", "-q")
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        json.dump({"ledgers": ["docs/l.md"], "allowed": ["test"]},
+                  open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8"))
+        (R / "docs" / "l.md").write_text("- [ ] **seed** — derived (2026-12-01)\n  id: seed\n  check: test -f always\n",
+                                         encoding="utf-8")
+        (R / "always").write_text("", encoding="utf-8")
+        g("add", "-A")
+        g("commit", "-q", "-m", "before")
+        before = g("rev-parse", "HEAD").stdout.strip()
+        run(root, "--brief")   # first run = baseline
+        (R / "built").write_text("", encoding="utf-8")
+        led = ("- [ ] **a** — derived (2026-12-05)\n  id: nc-red\n  check: test -f built\n"
+               f"  negative-control: {before[:9]}\n"
+               "- [ ] **b** — derived (2026-12-05)\n  id: nc-green\n  check: test -f always\n"
+               f"  negative-control: {before[:9]}\n"
+               "- [ ] **c** — derived (2026-12-05)\n  id: nc-unknown\n  check: test -f built\n"
+               "  negative-control: 0000000deadbeef\n")
+        (R / "docs" / "l.md").write_text(led, encoding="utf-8")
+        rc, out = run(root, "--brief")
+        un = next((l for l in out.splitlines() if "negative control missing" in l), "")
+        do = next((l for l in out.splitlines() if "done but still open" in l), "")
+        ok("nc-red" in do and "nc-red" not in un, "a check red at the named commit is proven: DONE-OPEN", out)
+        ok("nc-green" in un, "a check green at the named commit stays UNPROVEN (the control proves nothing)", out)
+        ok("nc-unknown" in un, "an unreadable commit stays UNPROVEN", out)
+        ok(g("diff", "--cached", "--name-only").stdout == "" and len(g("worktree", "list").stdout.splitlines()) == 1,
+           "the control touches no index and adds no worktree", g("worktree", "list").stdout)
+
     # PIN-MET (operator 2026-11-02): an open `check: none` entry waiting for "the pin that carries
     # #N" is named once every named PR is in the pinned core — measured that day, four such PRs were
     # in the pin and none of five entries moved. Both directions: a PR outside the pin, another
