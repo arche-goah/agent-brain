@@ -192,6 +192,15 @@ check "interactive: released BLOCKED, a start finding handled in the turn" "$f" 
 f="$T/i8d.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the peer's merge
 BLOCKED: f1a2b3c4 — waits on the owner of the shared carrier"; } > "$f"
 check "interactive: released BLOCKED, the own finding named BLOCKED too" "$f" allow "$R"
+# A parallel start moves last_session; the release still belongs to the transcript whose operator said its words
+# (2026-12-06, macOS instance: the main session ended on a watcher while its released findings were open).
+saved_sf=$(cat "$R/.claude-state/start-findings.json")
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"x"}},"released":{"words":"carry on with your items","session":"s-main"},"last_session":"s-topic"}' > "$R/.claude-state/start-findings.json"
+f="$T/i8p.jsonl"; { user "carry on with your items"; asst "PR is open, the CI watcher runs. Next: the gate fix."; } > "$f"
+check "interactive: a release said in this transcript holds after a parallel start moved last_session" "$f" block "$R"
+f="$T/i8q.jsonl"; { user "how late does the switch run?"; asst "It runs until 18:00."; } > "$f"
+check "interactive: the same release, words not said in this transcript (control)" "$f" allow "$R"
+printf '%s\n' "$saved_sf" > "$R/.claude-state/start-findings.json"
 # A HAND STEP closes the turn only after the independent work (2026-11-18: three hand-step ends with eleven own findings open).
 f="$T/i8h.jsonl"; { user "go ahead with the plan"; asst "HAND STEP: read the router log and send me the output"; } > "$f"
 check "a HAND STEP with an own start finding open is no end (the 2026-11-18 class)" "$f" block "$R"
