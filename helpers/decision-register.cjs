@@ -150,11 +150,17 @@ function answerPairs(questions, response, opts = {}) {
 // English built in; other languages as instance data `stop_words` (decision-register.json)
 const STOP = new Set(('the a an to of for and or is are be it this that with on in at by from as not now what which when should ' +
   'shall can will have has your you our we they them their there here into than then does still also only just').split(' '));
-for (const w of (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'rules', 'decision-register.json'), 'utf8')).stop_words || []; } catch (e) { return []; } })()) STOP.add(String(w).toLowerCase());
+const DATA = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'rules', 'decision-register.json'), 'utf8')); } catch (e) { return {}; } })();
+for (const w of DATA.stop_words || []) STOP.add(String(w).toLowerCase());
+// A fixed tail the instance puts on every question (e.g. a "Decision: <kind> - <why>" line) is form, not matter: its
+// words share the score's denominator and pull a long re-asked question under min_score (measured 2026-12-05 on a
+// macOS instance: a re-asked purchase question ranked its earlier answer first at 0.20 < 0.22; tail stripped 0.27,
+// and over 878 answered questions the judge load moved 346 -> 348). Instance data `strip_patterns` (regexes, i, s).
+const STRIP = (DATA.strip_patterns || []).map((p) => { try { return new RegExp(p, 'gis'); } catch (e) { return null; } }).filter(Boolean);
 function words(t) {
   // compounds split at hyphens ("19-inch-case"), a crude stem (first 7 letters) so plural and
   // case endings meet ("enclosure"/"enclosures") — the model, not the prefilter, judges meaning
-  const all = String(t).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
+  const all = STRIP.reduce((s, re) => s.replace(re, ' '), String(t)).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
   return [...new Set(all.filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => (w.length > 7 ? w.slice(0, 7) : w)))];
 }
 function candidates(question, entries, minScore, limit = 3) {
