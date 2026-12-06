@@ -90,6 +90,12 @@ function handNamed(text, patterns, negations, bridges) {
       const clause = head.slice(Math.max(...['.', '!', '?', ';', ':', ',', '\n'].map((c) => head.lastIndexOf(c))) + 1);
       const before = clause.toLowerCase().match(/[\p{L}']+/gu) || [];
       if (!negated(before, neg, bridge)) return true;
+      // Two forms where the negation does not cancel the hand step (round-2 review of the 2026-12-06 train): a contrast
+      // ("Not one hand step but two are open") and a need ("Without your hand step nothing moves" - a second negation
+      // after it says what the missing step blocks). The rest of the sentence decides.
+      const tail = text.slice(m.index + m[0].length, m.index + m[0].length + 120).split(/[.!?;\n]/)[0].toLowerCase();
+      if (/^not (?:one|a|an|just|only)$/.test(before.slice(-2).join(' ')) && /\bbut\b/.test(tail)) return true;
+      if (before.includes('without') && /\b(?:nothing|no|not|cannot|can't|won't|never|none)\b/.test(tail)) return true;
     }
   }
   return false;

@@ -51,6 +51,13 @@ turn "$T/1f.jsonl" "I could not finish it so a hand step of yours is needed - yo
 expect "a negation before an unrelated phrase does not cancel the hand step" block "$(run "$T/1f.jsonl" "$C")"
 turn "$T/1g.jsonl" "Everything persisted, without any open hand step - you can shut down."
 expect "a negation governing the hand word's noun phrase names none" allow "$(run "$T/1g.jsonl" "$C")"
+# round-2 review of the 2026-12-06 train: two residual phrasings the word window let through
+turn "$T/1i.jsonl" "Not one hand step but two are open. You can shut down."
+expect "a contrast 'not one ... but two' names the hand steps" block "$(run "$T/1i.jsonl" "$C")"
+turn "$T/1j.jsonl" "Without your hand step nothing moves. You can shut down."
+expect "a need 'without your hand step nothing moves' names the hand step" block "$(run "$T/1j.jsonl" "$C")"
+turn "$T/1k.jsonl" "No hand step for you, but the CI still runs. You can shut down."
+expect "  ... a plain 'no hand step, but ...' still names none (control)" allow "$(run "$T/1k.jsonl" "$C")"
 
 turn "$T/2.jsonl" "Persisted - you can shut down.
 - notes written
