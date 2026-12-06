@@ -46,12 +46,21 @@ git -C "$REPO" worktree add -q "$PRIV" -b fixture-private
 PRIVW="$TMP/claude/-proj/0f0e0d0c-0b0a-4908-8706-050403020101/scratchpad/wt"
 mkdir -p "$(dirname "$PRIVW")"
 git -C "$REPO" worktree add -q "$PRIVW" -b fixture-private-win
+# The newer shape (2026-12-06, macOS): `claude-<uid>/s/<digits>/scratchpad/…`, no project, no uuid.
+PRIVS="$TMP/claude-501/s/908733553393/scratchpad/wt"
+mkdir -p "$(dirname "$PRIVS")"
+git -C "$REPO" worktree add -q "$PRIVS" -b fixture-private-s
+# Negative control for it: an `s/` folder with no digits is no scratchpad.
+LOOKS="$TMP/claude-501/s/notdigits/scratchpad/wt"
+mkdir -p "$(dirname "$LOOKS")"
+git -C "$REPO" worktree add -q "$LOOKS" -b fixture-lookalike-s
 # Negative control: a look-alike directory name is no scratchpad.
 LOOK="$TMP/claudette/-proj/0f0e0d0c-0b0a-4908-8706-050403020102/scratchpad/wt"
 mkdir -p "$(dirname "$LOOK")"
 git -C "$REPO" worktree add -q "$LOOK" -b fixture-lookalike
 TMP_N=$(native "$TMP"); REPO_N=$(native "$REPO"); PRIV_N=$(native "$PRIV")
 PRIVW_N=$(native "$PRIVW"); LOOK_N=$(native "$LOOK")
+PRIVS_N=$(native "$PRIVS"); LOOKS_N=$(native "$LOOKS")
 
 # $1 name, $2 sessions fixture ("cwd1;cwd2" or ""), $3 command, $4 block|allow, [$5 session id]
 probe() {
@@ -112,6 +121,8 @@ probe "mention in grep, not a call"  "$TWO" "grep -n 'git commit --amend' README
 probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"                            allow
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow
 probe "private worktree, windows shape" "$TWO" "git -C $PRIVW_N commit -m x"                        allow
+probe "private worktree, s/<digits> shape" "$TWO" "git -C $PRIVS_N stash"                         allow
+probe "s/ folder without digits is no scratchpad" "$TWO" "git -C $LOOKS_N stash"                  block
 probe "look-alike dir is no scratchpad" "$TWO" "git -C $LOOK_N commit -m x"                         block
 probe "two sessions, not this repo"  "$TMP_N/x;$TMP_N/y" "git -C $REPO_N commit -m x"                   block
 probe "count without cwd (windows)"  "-;-"  "git -C $REPO_N commit -m x"                            block

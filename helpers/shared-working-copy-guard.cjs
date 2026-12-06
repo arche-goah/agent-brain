@@ -72,7 +72,10 @@ function fromShellPath(p) {
 const OWNER_FILE = 'claude-op-owner';
 // `claude-<uid>` on macOS/Linux, plain `claude` on Windows (`%TEMP%\claude\<project>\<session>\`):
 // there is no numeric uid there (measured on a Windows workstation 2026-10-13, OS-trap form A).
-const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]/;
+// A newer harness puts the scratchpad at `…/claude-<uid>/s/<digits>/scratchpad/…` (measured 2026-12-06 on the macOS
+// instance, Claude Code 2.1.3xx: `/private/tmp/claude-501/s/908733553393/scratchpad`); the old shape matched none of it,
+// so a session's own scratch worktree counted as shared and `git stash` there was held.
+const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/](?:[^\\/]+[\\/][0-9a-f-]{36}|s[\\/]\d{6,})[\\/]/;
 
 function isCliCall(args) {
   const first = (args || '').trim().split(/\s+/)[1] || '';
