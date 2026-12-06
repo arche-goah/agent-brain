@@ -247,7 +247,13 @@ grep -q 'issueCount nodes' "$ROOT/helpers/session-bootup.sh" && ok "the bootup q
 # Class guard (2026-11-03, four sites): an open-PR list read without a limit stops at gh's default
 # of 30. Every `gh pr list` in helpers/ and scripts/ names its --limit.
 unlimited="$(grep -rnE 'gh pr list' "$ROOT/helpers" "$ROOT/scripts" --include='*.sh' --include='*.py' --include='*.cjs' \
-  | grep -av -- '--limit' | grep -avE '^[^:]+:[0-9]+:\s*#|test-|pr-list\b|\| \.\.\.' || true)"
+  | grep -av -- '--limit' | grep -avE '^[^:]+:[0-9]+:\s*(#|//|/?\*)|test-|pr-list\b|\| \.\.\.' || true)"
+# A comment line is no call in any of the three languages (2026-12-01, a macOS instance: a `//` line in
+# helpers/content-review-gate.cjs naming "an earlier `gh pr list`" turned CI red; only `#` comments were skipped).
+cmt="$(printf '%s\n' 'x.cjs:1:  // a body, an earlier `gh pr list`; review' 'x.cjs:2:   * gh pr list here is prose' \
+  'x.sh:3:  gh pr list --json number' | grep -avE '^[^:]+:[0-9]+:\s*(#|//|/?\*)' || true)"
+[ "$cmt" = 'x.sh:3:  gh pr list --json number' ] && ok "a // or /* */ comment naming gh pr list is no call; a real call still counts" \
+  || bad "comment filter of the --limit guard: '$cmt'"
 [ -z "$unlimited" ] && ok "every gh pr list names its --limit" || bad "gh pr list without --limit (default 30 cuts silently): $unlimited"
 # Ready to merge (2026-11-13, a suite PR with macOS and Windows OK at one head stood unnamed for 19 days):
 # another login's PR, our look after its last commit, both OS OKs at the head, CLEAN = a move.
