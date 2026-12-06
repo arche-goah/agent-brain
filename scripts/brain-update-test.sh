@@ -349,8 +349,29 @@ case "$out" in
   *"FAIL core/ moved but the pin was NOT committed"*) [ "$rc" -ne 0 ] && ok "a failed pin commit is FAIL with rc $rc" || bad "a failed pin commit: FAIL line but rc 0" ;;
   *) bad "a failed pin commit was not reported: $(printf %s "$out" | grep -a -m2 -E 'pin|DONE')" ;;
 esac
+# 10. an alpha on core/ (operator 2026-12-06: "always update, the alphas come on top"): the PIN moves to the
+#     tag, the CHECKOUT goes back on top - merged with the tag when it lacks it ...
+mk_brain alpha v1.0.0 2.0.0 "mk" ""
+git -C "$SB/alpha/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m alpha-change
+A=$(git -C "$SB/alpha/core" rev-parse HEAD)
+out=$(run_brain alpha)
+at=$(git -C "$SB/alpha/core" rev-parse HEAD)
+[ "$(git -C "$SB/alpha" rev-parse HEAD:core)" = "$V2" ] && ok "alpha: the pin commit names the tag, not the alpha" \
+  || bad "alpha: pin is $(git -C "$SB/alpha" rev-parse HEAD:core), not v2.0.0: $(printf %s "$out" | grep -a -m2 core)"
+if git -C "$SB/alpha/core" merge-base --is-ancestor "$A" "$at" && git -C "$SB/alpha/core" merge-base --is-ancestor "$V2" "$at"; then
+  ok "alpha lacking the tag: checkout carries the alpha AND v2.0.0 (stacked)"
+else bad "alpha lacking the tag: checkout $at does not carry both: $(printf %s "$out" | grep -a -m3 core)"; fi
+# ... and kept as it is when it already carries the tag.
+mk_brain alpha2 v1.0.0 2.0.0 "mk" ""
+git -C "$SB/alpha2/core" checkout -q tags/v2.0.0
+git -C "$SB/alpha2/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m alpha-on-v2
+A2=$(git -C "$SB/alpha2/core" rev-parse HEAD)
+out=$(run_brain alpha2)
+[ "$(git -C "$SB/alpha2/core" rev-parse HEAD)" = "$A2" ] && [ "$(git -C "$SB/alpha2" rev-parse HEAD:core)" = "$V2" ] \
+  && ok "alpha carrying the tag: checkout unchanged, pin v2.0.0" \
+  || bad "alpha carrying the tag: checkout or pin wrong: $(printf %s "$out" | grep -a -m3 core)"
 rm -rf "$SB"
 
 echo
 if (( fails )); then echo "brain-update-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-update-test: all 18 checks passed"
+echo "brain-update-test: all 21 checks passed"
