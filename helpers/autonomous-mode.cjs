@@ -704,7 +704,9 @@ function modeReason(transcriptPath, cwd) {
 /** The time (ms) of this session's close stamp, or null (no stamp, or another session's). */
 function closeStampAt(transcriptPath, cwd) {
   const dir = cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const stamp = path.join(dir, '.claude-state', 'session-close.stamp');
+  // the session's own stamp first: the shared one is overwritten by a parallel close (2026-12-05)
+  const own = path.join(dir, '.claude-state', `session-close.${path.basename(String(transcriptPath || ''), '.jsonl')}.stamp`);
+  const stamp = transcriptPath && fs.existsSync(own) ? own : path.join(dir, '.claude-state', 'session-close.stamp');
   let st;
   let sid;
   try { st = fs.statSync(stamp); sid = (fs.readFileSync(stamp, 'utf8').split(/\r?\n/)[0] || '').trim(); } catch (e) { return null; }
