@@ -320,7 +320,7 @@ def control_red(chk, root, sha, timeout, shell):
                 else:
                     t.extractall(tmp)
             res = run_check(chk, tmp, timeout, shell)
-    except (OSError, subprocess.SubprocessError, tarfile.TarError):  # CHECK-OK: None is the documented 'commit or archive cannot be read', which the caller names
+    except (OSError, subprocess.SubprocessError, tarfile.TarError):  # CHECK-OK: None = the commit or archive cannot be read; the caller then leaves the entry unproven (the strict side), without naming it
         return None
     return {"fail": True, "pass": False}.get(res)
 

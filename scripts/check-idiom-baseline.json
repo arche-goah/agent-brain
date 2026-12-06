@@ -3,6 +3,7 @@
  "baseline": {
   "catch-allows": {
    "helpers/absence-gate.cjs": 3,
+   "helpers/agent-model-gate.cjs": 4,
    "helpers/autonomous-gate.cjs": 6,
    "helpers/autonomous-idle-gate.cjs": 13,
    "helpers/autonomous-mode.cjs": 7,
@@ -36,10 +37,12 @@
    "helpers/memory-sync.cjs": 4,
    "helpers/merge-request-gate.cjs": 2,
    "helpers/mode-log.cjs": 2,
+   "helpers/mode-confirm.cjs": 6,
    "helpers/mode-owed.cjs": 6,
    "helpers/no-input-control.cjs": 2,
    "helpers/notify.cjs": 2,
    "helpers/open-items-gate.cjs": 9,
+   "helpers/operator-lines.cjs": 1,
    "helpers/peer-session-gate.cjs": 3,
    "helpers/peer-talk-gate.cjs": 4,
    "helpers/plan-label-gate.cjs": 3,
@@ -52,6 +55,7 @@
    "helpers/question-gate.cjs": 11,
    "helpers/recall-gate.cjs": 4,
    "helpers/release-freeze-gate.cjs": 2,
+   "helpers/reply-language-gate.cjs": 2,
    "helpers/review-claim-gate.cjs": 2,
    "helpers/root-cause-gate.cjs": 18,
    "helpers/root-files-gate.cjs": 3,

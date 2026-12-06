@@ -77,7 +77,7 @@ def ts(s):
         return None
     try:
         d = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError:  # CHECK-OK: ts() documents None for an unparsable time; callers count such an entry, never drop it
+    except ValueError:  # CHECK-OK: ts() documents None for an unparsable time; callers skip such an event (events without a readable time cannot be ordered)
         return None
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
