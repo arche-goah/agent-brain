@@ -89,8 +89,9 @@
       "instead": "Read the verdict from the machine state, never from a filtered subset: the exit code of `gh pr checks`, or `--json conclusion` per run; look at the full output or the exit code."
     },
     {
-      "pattern": "(?:^|[\\n;&|(]\\s*)[A-Za-z0-9_/.\\\"'$-]+\\s+[^\\n]*(?:<<HEREDOC-STRIPPED>>|(?<!<)<<(?!<)-?\\s*(['\\\"]?)([A-Za-z_][\\w-]*)\\1[^\\n]*\\n(?:[\\s\\S]*?\\n)?[ \\t]*\\2[ \\t]*(?:$|[\\n)]))",
+      "pattern": "(?:^|[\\n;&|(]\\s*)(?!(?:\\S*/)?(?:python3?|node)\\s+-\\s+<<-?\\s*['\\\"]?[A-Za-z_][\\w-]*['\\\"]?[ \\t]*\\n)[A-Za-z0-9_/.\\\"'$-]+\\s+[^\\n]*(?:<<HEREDOC-STRIPPED>>|(?<!<)<<(?!<)-?\\s*(['\\\"]?)([A-Za-z_][\\w-]*)\\1[^\\n]*\\n(?:[\\s\\S]*?\\n)?[ \\t]*\\2[ \\t]*(?:$|[\\n)]))",
       "was": "a shell heredoc (<<MARKER) - Working Rule #8 (multi-line content goes into a file): it trips the obfuscation heuristics and bypasses the file tools; measured 2026-08-13 on the macOS instance: four heredocs in one day despite the rule and two announcements to stop",
+      "_interpreter_2026_12_06": "Operator order 2026-12-03 (relayed, translated): look at whether this is sensible and needed, and why it keeps being caught - 334 of 590 heredoc holds on the macOS instance were `python3 - <<X`. An interpreter reading its script from a heredoc (`python3 -`, `node -`, nothing after the marker on that line) runs what `python3 <file>` runs: no file written past the file tools; measured 2026-12-06 on the macOS instance in auto and in accept-edits mode: no dialog. It passes; a heredoc that writes a file, feeds a shell, or an interpreter heredoc redirected into a file still holds.",
       "instead": "Write the content to a file in the scratchpad (the Write tool), then run or append it: a script = Write <scratchpad>/x.py + python3 <scratchpad>/x.py (or `python`); an append = Edit/Write on the target file. A one-line `python3 -c '...'` (or `python`) is fine. A here-string (<<<) is no heredoc."
     },
     {
