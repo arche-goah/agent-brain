@@ -520,5 +520,19 @@ case "$(feed7)" in *'kind='*) bad "a .. path climbed out and ran";; *'outside th
 printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/probe.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
 
+# --- SubagentStop (2026-12-05): only rows marked "subagent": true run, on the AGENT's transcript, as recorders ---
+CFG8="$T/cfg8"; mkdir -p "$CFG8/.claude/rules" "$CFG8/.claude-state"
+printf '{"checks":[{"label":"SUBROW","marker":"SUB-PROBE","cmd":"%s","mode":"block","subagent":true},{"label":"MAINROW","marker":"MAIN-PROBE","cmd":"%s","mode":"block"}]}' \
+  "$(inprobe "$CFG8" "$PROBE")" "$(inprobe "$CFG8" "$PROBE")" > "$CFG8/.claude/rules/stop-checks.json"
+AGT="$T/agent.jsonl"; printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}' > "$AGT"
+feed8() { printf '{"hook_event_name":"%s","transcript_path":"%s","agent_transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$1" "$(native "$TR")" "$(native "$AGT")" "$(native "$CFG8")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG8")" node "$D" 2>/dev/null; }
+OUT8="$(feed8 SubagentStop)"
+case "$OUT8" in *'"decision":"block"'*) bad "a subagent stop blocked (rows run as recorders there): $OUT8";; *) ok "a subagent stop does not block";; esac
+case "$(cat "$CFG8/.claude-state/sub-probe.jsonl" 2>/dev/null)" in *'would_block'*) ok "the subagent row ran and recorded";; *) bad "the subagent row did not record";; esac
+[ -f "$CFG8/.claude-state/main-probe.jsonl" ] && bad "a row without subagent:true ran on a subagent stop" || ok "a row without subagent:true sits a subagent stop out"
+case "$(feed8 Stop)" in *'MAINROW'*) ok "the main Stop still runs every row (control)";; *) bad "main Stop lost its rows";; esac
+rm -rf "$CFG8"
+
 echo
 fixture_end
