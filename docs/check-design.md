@@ -17,18 +17,20 @@ weak. A check ships only together with the case that shows it red.
 
 ## Design rules (W1-W10)
 
-| Rule | Build it so | Not so |
+The same ten classes as questions to an EXISTING check, and the form a finding takes: `docs/check-weakness-classes.md`.
+
+| Class (names: `docs/check-weakness-classes.md`, the one list) | Build it so | Not so |
 |---|---|---|
-| W1 content, not existence | the check reads what the file, field or marker SAYS and compares it with what must be true | `test -f`, `grep -q <word>` as the verdict |
-| W2 result, not form | it measures the outcome it protects: the gate blocks, the command ran and succeeded, the value is right | "the field is set", "the heading is there" |
-| W3 a case that must fail | the fixture has a case that goes red when the protected thing is missing or broken - for every pattern, marker and threshold, the near miss that must still be held (`#` instead of `# MECHANISM-OK:`, a short answer instead of an empty one) | only cases that pass |
-| W4 no self-report | it reads the thing itself, never the label, stamp or report the checked party writes about itself; a marker or a quote is checked against its source | "the PR says reviewed", a marker opens the gate on its own |
-| W5 loud on error | a crash, a timeout, a missing or unreadable input is RED or a named "could not check" - never green. In the core repo a missing subject is a defect | `catch {}` then allow, `\|\| true` on the deciding command, `exit 0` when the subject is missing |
-| W6 triggered | something runs it: a hook entry, a CI step, a caller; a `--selftest` has a runner | a self-test nobody calls |
-| W7 fresh | a cache, snapshot or stamp carries its proof of freshness (time, head SHA, counter) and is refused without it | a stamp from an old head |
-| W8 tight pattern | the pattern matches the decision, not a substring; it is tried against bait (a quote, a code block, a comment, upper/lower case) and against the spellings it must catch (CRLF, BOM, a Windows path) | a gate's name in the output read as its block |
-| W9 the result, not the run | the verdict reads the RESULT of what ran (its decision, its count, its closing line), never only its exit code or that it started | `grep PASS log`, the exit code of a process that loads the subject |
-| W10 the whole, not a sample | every element that counts is checked; a window or a `head` is said as such | the first match, the first 20000 characters |
+| W1 existence instead of content | the check reads what the file, field or marker SAYS and compares it with what must be true | `test -f`, `grep -q <word>` as the verdict |
+| W2 form instead of result | it measures the outcome it protects: the gate blocks, the command ran and succeeded, the value is right | "the field is set", "the heading is there" |
+| W3 no counter-case | the fixture has a case that goes red when the protected thing is missing or broken - for every pattern, marker and threshold, the near miss that must still be held (`#` instead of `# MECHANISM-OK:`, a short answer instead of an empty one) | only cases that pass |
+| W4 self-report | it reads the thing itself, never the label, stamp or report the checked party writes about itself; a marker or a quote is checked against its source | "the PR says reviewed", a marker opens the gate on its own |
+| W5 silent on error | a crash, a timeout, a missing or unreadable input is RED or a named "could not check" - never green. In the core repo a missing subject is a defect | `catch {}` then allow, `\|\| true` on the deciding command, `exit 0` when the subject is missing |
+| W6 not triggered | something runs it: a hook entry, a CI step, a caller; a `--selftest` has a runner | a self-test nobody calls |
+| W7 stale data | a cache, snapshot or stamp carries its proof of freshness (time, head SHA, counter) and is refused without it | a stamp from an old head |
+| W8 loose pattern | the pattern matches the decision, not a substring; it is tried against bait (a quote, a code block, a comment, upper/lower case) and against the spellings it must catch (CRLF, BOM, a Windows path) | a gate's name in the output read as its block |
+| W9 the run instead of the result | the verdict reads the RESULT of what ran (its decision, its count, its closing line), never only its exit code or that it started | `grep PASS log`, the exit code of a process that loads the subject |
+| W10 a sample instead of the whole | every element that counts is checked; a window or a `head` is said as such | the first match, the first 20000 characters |
 
 ## Three mechanical guarantees (CI)
 
