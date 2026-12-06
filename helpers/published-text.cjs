@@ -270,7 +270,7 @@ function withoutPublished(cmd, ps) {
     const literal = /^'[\s\S]*'$/.test(raw.replace(/^--?[\w-]+=/, ''));
     // PowerShell has no backslash escape (its escape is the backquote itself): there it stays.
     if (/\$\(|`/.test(ps ? raw : raw.replace(/\\[\s\S]/g, '')) && !literal) continue;
-    out = out.slice(0, a) + '<MESSAGE-STRIPPED>' + out.slice(b);
+    out = out.slice(0, a) + 'MESSAGE-STRIPPED' + out.slice(b);
   }
   return out;
 }
