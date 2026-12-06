@@ -4,6 +4,7 @@
 # covers: branch-leak-scan
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/git-sandbox.sh"   # the host's git hooks must not decide the fixture's pushes (test-git-sandbox class guard)
 PY="$(command -v python3 || command -v python)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail=0
