@@ -242,8 +242,16 @@ expect_line "search cut: fewer nodes than issueCount is named" \
   '{"data":{"viewer":{"login":"me"},"search":{"issueCount":3,"nodes":[]}}}' "PR search cut: 0 of 3"
 expect_silent "negative control: issueCount equal to the nodes read is silent" \
   '{"data":{"viewer":{"login":"me"},"search":{"issueCount":0,"nodes":[]}}}'
-grep -q 'issueCount nodes' "$ROOT/helpers/session-bootup.sh" && ok "the bootup query asks the search's count" \
+grep -q 'issueCount pageInfo' "$ROOT/helpers/session-bootup.sh" && ok "the bootup query asks the search's count" \
   || bad "the bootup query asks no issueCount - a cut would stay silent"
+# Every page (2026-12-06: one page of 100 read 100 of 109): the bootup pages, the reader joins the pages it gets
+grep -q 'gh api graphql --paginate' "$ROOT/helpers/session-bootup.sh" && grep -q 'after: \$endCursor' "$ROOT/helpers/session-bootup.sh" \
+  && ok "the bootup query follows every page" || bad "the bootup query reads one page only"
+expect_silent "two pages joined: 2 of 2 read, no cut and no NOT-checked line" \
+  '{"data":{"viewer":{"login":"me"},"search":{"issueCount":2,"nodes":[{"number":1}]}}}
+{"data":{"viewer":{"login":"me"},"search":{"issueCount":2,"nodes":[{"number":2}]}}}'
+expect_line "one page of two still names the cut (control)" \
+  '{"data":{"viewer":{"login":"me"},"search":{"issueCount":2,"nodes":[{"number":1}]}}}' "PR search cut: 1 of 2"
 # Class guard (2026-11-03, four sites): an open-PR list read without a limit stops at gh's default
 # of 30. Every `gh pr list` in helpers/ and scripts/ names its --limit.
 unlimited="$(grep -rnE 'gh pr list' "$ROOT/helpers" "$ROOT/scripts" --include='*.sh' --include='*.py' --include='*.cjs' \
