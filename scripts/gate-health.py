@@ -19,7 +19,8 @@ size and mtime, voided when either data file changes), so only new or growing tr
 
 Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-refusals 20] [--dir <transcript folder>]
                       [--markers <gate-markers.json>] [--all] [--rates] [--no-cache]
-  prints one line per finding, nothing when all is quiet; --all lists every malfunctioning gate; --rates prints the table
+  prints one line per finding, nothing when all is quiet, one `NOT checked` line when no transcript of the window
+  could be read; --all lists every malfunctioning gate; --rates prints the table
   gate | refusals | by own marker | rate | rule path | calls carrying its marker. Exit 0 always (a report, not a gate).
 """
 from __future__ import annotations
@@ -291,6 +292,9 @@ def main(argv):
             cache = {}
     since = time.time() - days * 86400
     malf, rates, carry, fresh = {}, {}, {}, {}
+    # A folder without a transcript READ in the window gave "all quiet" (rc 0, no line) - the same silence as a healthy
+    # run (audit-audit 2026-11-30, F12; review of #729: count what was read, not what is named *.jsonl). Said once.
+    read_n = 0
     for f in sorted(folder.glob("*.jsonl")):
         try:
             st = f.stat()
@@ -308,6 +312,7 @@ def main(argv):
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
+        read_n += 1
         for nm, (n, what) in got["malf"].items():
             e = malf.setdefault(nm, {"n": 0, "sessions": set(), "what": what})
             e["n"] += n
@@ -325,6 +330,9 @@ def main(argv):
                 fh.write(json.dumps(fresh))
         except OSError:
             pass   # the cache is a speed-up, never a reason to fail
+    if not read_n:
+        print(f"gate-health: no transcript of the last {days:g} days read in {folder} - NOT checked")
+        return 0
     for nm, e in sorted(malf.items(), key=lambda kv: -kv[1]["n"]):
         if "--all" in argv or len(e["sessions"]) >= least:
             print(f"gate-health: {nm} {e['what']} {e['n']}x in {len(e['sessions'])} session(s) (last {days:g} days) - "
