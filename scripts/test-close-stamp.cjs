@@ -10,8 +10,8 @@ const os = require('os');
 const path = require('path');
 const { closeOpenEnds } = require('../helpers/close-stamp.cjs');
 
-let fails = 0;
-const ok = (c, m) => { console.log(`${c ? '  ok  ' : '  FAIL'} ${m}`); if (!c) fails++; };
+let fails = 0, total = 0;
+const ok = (c, m) => { console.log(`${c ? '  ok  ' : '  FAIL'} ${m}`); total++; if (!c) fails++; };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'close-stamp-'));
 fs.mkdirSync(path.join(root, '.claude-state'));
 fs.mkdirSync(path.join(root, 'docs', 'maintenance'), { recursive: true });
@@ -30,5 +30,6 @@ ok(Array.isArray(b) && /watch b/.test(b[0]), 'the later session reads the shared
 fs.unlinkSync(path.join(root, '.claude-state', 'session-close.A.stamp'));
 ok(closeOpenEnds(root, { sessionId: 'A', since: '', calls }) === null, 'without its own stamp, another session\'s shared stamp is no close of A (control)');
 fs.rmSync(root, { recursive: true, force: true });
+console.log(`RESULT ${total - fails}/${total}`);   // the count CI compares with main (scripts/fixture-counts.json)
 console.log(fails ? `close-stamp: ${fails} FAILED` : 'close-stamp: all pass');
 process.exitCode = fails ? 1 : 0;
