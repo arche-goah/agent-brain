@@ -383,7 +383,7 @@ known:     scripts/test-pre-commit-change-level.sh=1
 known:     scripts/test-pre-commit-hook-env.sh=1
 known:     scripts/test-pre-commit-os-traps.sh=1
 known:     scripts/test-pre-commit-backprop.sh=1
-known:     scripts/test-pre-commit-covers.sh=1
+known:     scripts/test-pre-commit-covers.sh=3
 known:     scripts/test-pre-commit-hardcode.sh=1
 known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
@@ -435,6 +435,7 @@ known:     scripts/test-watch-readiness.sh=1
 known:     scripts/test-watch-supervisor.sh=1
 known:     scripts/test-workflow-path-args.sh=1
 known:     scripts/test-loop-watchdog-alarm.sh=1
+note-2026-12-06b: scripts/test-pre-commit-covers.sh 1 -> 3 - two probe fixtures written by printf each take a mktemp -d; their paths stay inside bash (ln, echo, cat), no native process gets one.
 instances: 3
 repeat:    yes
 status:    closed
