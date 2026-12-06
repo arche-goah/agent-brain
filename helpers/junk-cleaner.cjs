@@ -77,6 +77,31 @@ try {
     }
   }
 
+  // The project's other working folders (permissions.additionalDirectories of its .claude/settings.json) get the same
+  // DEBRIS removal at their root - debris only, never class 1: those folders are the operator's, and a short odd name
+  // there may be real. Measured 2026-12-06 on the macOS instance: a .DS_Store in a neighbour repo had no defined way
+  // out, the agent chained an `rm -f` into a commit-and-push call, and the whole call was refused.
+  let extra = [];
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'settings.json'), 'utf8'));
+    extra = ((s.permissions || {}).additionalDirectories || []).filter((d) => typeof d === 'string' && path.isAbsolute(d));
+  } catch (e) { extra = []; }
+  for (const dir of extra) {
+    let names = [];
+    try { if (fs.lstatSync(dir).isSymbolicLink()) continue; names = fs.readdirSync(dir); } catch (e) { continue; }
+    for (const name of names) {
+      const full = path.join(dir, name);
+      let stat;
+      try { stat = fs.lstatSync(full); } catch (e) { continue; }
+      if (stat.isSymbolicLink()) continue;
+      if (DEBRIS_FILES.has(name) && stat.isFile()) {
+        try { fs.unlinkSync(full); deleted.push(path.join(path.basename(dir), name)); } catch (e) { /* skip */ }
+      } else if (DEBRIS_DIRS.has(name) && stat.isDirectory()) {
+        try { fs.rmSync(full, { recursive: true, force: true }); deleted.push(`${path.join(path.basename(dir), name)}/`); } catch (e) { /* skip */ }
+      }
+    }
+  }
+
   if (deleted.length > 0) {
     console.error(`[junk-cleaner] removed: ${deleted.join(', ')}`);
   }
