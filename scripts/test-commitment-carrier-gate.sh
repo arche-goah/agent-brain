@@ -157,7 +157,8 @@ expect "a shell READ of a mechanism file carries nothing (control)" block "$(run
 turn "$tmp/s3.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
   "$(wr "$tmp/projekt/skripte/window-guard.py" '# refuse any command that would open a window on the operator machine')"
 expect "a project folder outside MECH is no mechanism without instance data (control)" block "$(run "$tmp/s3.jsonl")"
-mkdir -p "$tmp/.claude/rules"; cp "$tmp/.claude/rules/commitments.json" "$tmp/cj.bak" 2>/dev/null || true
+mkdir -p "$tmp/.claude/rules"
+if [ -f "$tmp/.claude/rules/commitments.json" ]; then cp "$tmp/.claude/rules/commitments.json" "$tmp/cj.bak"; fi
 printf '{"mechanism_paths": ["/skripte/[^/]+\\\\.py$"]}\n' > "$tmp/.claude/rules/commitments.json"
 expect "... with commitments.json mechanism_paths it carries the promise" pass "$(run "$tmp/s3.jsonl")"
 if [ -f "$tmp/cj.bak" ]; then mv "$tmp/cj.bak" "$tmp/.claude/rules/commitments.json"; else rm -f "$tmp/.claude/rules/commitments.json"; fi

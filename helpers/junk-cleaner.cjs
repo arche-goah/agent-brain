@@ -95,9 +95,9 @@ try {
       try { stat = fs.lstatSync(full); } catch (e) { continue; }
       if (stat.isSymbolicLink()) continue;
       if (DEBRIS_FILES.has(name) && stat.isFile()) {
-        try { fs.unlinkSync(full); deleted.push(path.join(path.basename(dir), name)); } catch (e) { /* skip */ }
+        try { fs.unlinkSync(full); deleted.push(path.join(path.basename(dir), name)); } catch (e) { /* skip */ }  // CHECK-OK: a cleaner, not a check: a debris file it cannot delete stays and is not reported as deleted
       } else if (DEBRIS_DIRS.has(name) && stat.isDirectory()) {
-        try { fs.rmSync(full, { recursive: true, force: true }); deleted.push(`${path.join(path.basename(dir), name)}/`); } catch (e) { /* skip */ }
+        try { fs.rmSync(full, { recursive: true, force: true }); deleted.push(`${path.join(path.basename(dir), name)}/`); } catch (e) { /* skip */ }  // CHECK-OK: a cleaner, not a check: a debris folder it cannot delete stays and is not reported as deleted
       }
     }
   }

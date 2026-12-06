@@ -358,7 +358,7 @@ const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid';
 /** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
 function releaseOnly(repo, nr) {
   try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }
-  catch (e) { return false; }
+  catch (e) { return false; }  // CHECK-OK: an unreadable diff is never release-only: false keeps the review demand (strict side)
 }
 const readPr = (repo, nr) => JSON.parse(gh(['pr', 'view', String(nr), '-R', repo, '--json', PR_FIELDS]));
 
@@ -444,7 +444,7 @@ function branchFiles(cwd, prBase) {
   // the remote's default branch, not a fixed `main` (review of #478)
   let base = 'origin/main';
   try { base = git(['rev-parse', '--abbrev-ref', 'origin/HEAD']).trim() || base; } catch (e) { /* no origin/HEAD set: main */ }
-  try { return git(['diff', '--name-only', '--no-renames', `${base}...HEAD`]).split('\n').filter(Boolean); } catch (e) { return null; }
+  try { return git(['diff', '--name-only', '--no-renames', `${base}...HEAD`]).split('\n').filter(Boolean); } catch (e) { return null; }  // CHECK-OK: null is named by the caller (branch files unreadable, risk floor not checked)
 }
 
 /** The PR's files for `gh pr create`. With `-R <repo>` naming another repo than the checkout the call runs in, the

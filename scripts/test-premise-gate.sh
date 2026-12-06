@@ -117,18 +117,14 @@ echo_case foreign-label-echo '"Stop hook feedback:\nCLASS — premise.cjs change
 # 2026-11-28: 9 more holds, none still open; debt: its place is the question tool's PreToolUse). A premise AFTER the
 # answer is judged, with the turn's actions from its start.
 answer_case() { # $1 name, $2 prompt between (or -), $3 block|allow
-  local tr="$T/answer-$1.jsonl" out
+  local tr="$T/answer-$1.jsonl" out rc
   { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'
     printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"In a conflict the one who lets go last always wins."},{"type":"tool_use","id":"qa1","name":"AskUserQuestion","input":{}}]}}'
     printf '%s\n' '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"qa1","content":"The user answered: the first"}]}}'
     [ "$2" = "-" ] || printf '{"message":{"role":"user","content":"%s"}}\n' "$2"
     printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}'; } > "$tr"
-  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
-  if [ "$3" = block ]; then
-    case "$out" in *PREMISE-GATE*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = block ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 answer_case premise-before-answer - allow
 answer_case premise-before-a-new-prompt "next thing" allow

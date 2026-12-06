@@ -173,7 +173,7 @@ def released_on_main(clone, version):
         return False
     try:
         return json.loads(out).get("version") == version
-    except ValueError:
+    except ValueError:  # CHECK-OK: an unparsable plugin.json on main is no release there: the scope stays open (strict side)
         return False
 
 

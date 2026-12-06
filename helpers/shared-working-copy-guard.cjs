@@ -131,7 +131,7 @@ const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
 function busyMarks(gd) {
   const dir = path.join(gd, 'agent-busy');
   let names = [];
-  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }  // CHECK-OK: no agent-busy folder means no busy marks - the normal state
   const out = [];
   for (const n of names) {
     const f = path.join(dir, n);
@@ -300,7 +300,7 @@ process.stdin.on('end', () => {
   const sid = String(data.session_id || '');
   const marker = /MECHANISM-OK:/.test(cmd);
   let calls;
-  try { calls = gitCalls(cmd, shellCwd); } catch (_) { process.exit(0); }
+  try { calls = gitCalls(cmd, shellCwd); } catch (_) { process.exit(0); }  // CHECK-OK: an unparsable command line is no git call this guard can judge; the other permission layers still apply
   if (!calls.length) process.exit(0);
 
   // Sessions on this machine, this one included — counted once, only when a call needs it.

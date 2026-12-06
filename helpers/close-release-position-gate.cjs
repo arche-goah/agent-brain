@@ -28,7 +28,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 
 function releaseRe(cwd) {
   let inst = {};
-  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }  // CHECK-OK: close-loss.json is optional instance data; without it the built-in release words still judge
   return rx(BUILTIN_RELEASE, inst.release_patterns);
 }
 

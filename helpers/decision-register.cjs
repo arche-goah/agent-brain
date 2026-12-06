@@ -68,7 +68,7 @@ function config() {
     // the instance's protocol of operator corrections (markdown, dated headings) - read by --proposals next to the register
     protocol: d.protocol || '',
     // the instance's language for 'proposal' (English built in), one regex per entry
-    proposalMarkers: (d.proposal_markers || []).filter((x) => { try { new RegExp(x); return true; } catch (e) { return false; } }),
+    proposalMarkers: (d.proposal_markers || []).filter((x) => { try { new RegExp(x); return true; } catch (e) { return false; } }),  // CHECK-OK: a broken instance regex is dropped; the built-in English markers still apply
     state: path.join(ROOT, '.claude-state', 'decision-register-denied.json'),
     recurring: [...RECURRING, ...(d.recurring_patterns || [])].map((p) => { try { return new RegExp(p, 'iu'); } catch (e) { return null; } }).filter(Boolean),
     deferral: [...DEFERRAL, ...(d.deferral_patterns || [])].map((p) => { try { return new RegExp(p, 'giu'); } catch (e) { return null; } }).filter(Boolean),
@@ -352,7 +352,7 @@ function proposals(text) {
 }
 /** An operator protocol (markdown) as register entries: every heading that carries a date opens one entry. */
 function protocolEntries(file) {
-  let t = ''; try { t = fs.readFileSync(file, 'utf8'); } catch (e) { return []; }
+  let t = ''; try { t = fs.readFileSync(file, 'utf8'); } catch (e) { return []; }  // CHECK-OK: the protocol is an optional second source of the --proposals report; the register itself is read by load()
   const out = [];
   for (const sec of t.split(/\n(?=#{2,4} )/)) {
     const m = /^#{2,4} [^\n]*?(\d{4}-\d{2}-\d{2})[^\n]*/.exec(sec);

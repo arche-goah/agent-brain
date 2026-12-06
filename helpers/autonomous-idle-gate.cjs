@@ -286,9 +286,9 @@ function startReleased(root, tp) {
 function answeredStartOffer(root, tp) {
   let offer, go;
   try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); }
-  catch (e) { return false; }
+  catch (e) { return false; }  // CHECK-OK: false = no answered start offer, so the idle check keeps holding (the strict side)
   let lines;
-  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return false; }
+  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return false; }  // CHECK-OK: an unreadable transcript proves no answered offer; false keeps the idle check holding
   let offered = false;
   for (const line of lines) {
     if (!line.trim()) continue;

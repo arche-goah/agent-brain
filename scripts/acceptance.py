@@ -45,6 +45,9 @@ import time
 import webbrowser
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 MIN_LEN = 25  # fewer characters is a phrase, not a check
 WHY_LEN = 10  # a reason per fresh-eyes point
 ANSWER_RE = re.compile(r"^\s*(\d+)\s*:\s*(done|rejected)\s*:\s*(.+)$", re.S)
@@ -97,9 +100,11 @@ def check(path):
     if not s.exists():
         return False, "no acceptance for these bytes (%s)" % s
     try:
-        d = json.loads(s.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        d = json_file.load(s)
+    except json_file.Unreadable as e:
         return False, "acceptance unreadable: %s" % e
+    if d is None:
+        return False, "no acceptance for these bytes (%s)" % s
     if d.get("sha256") != sha or d.get("size") != size:
         return False, "acceptance belongs to other bytes - it was copied from another result"
     for k in ("inventory", "facts"):
@@ -166,7 +171,7 @@ def selftest():
     write(p, "i" * 30, "f" * 30, rep, good)
     assert check(p)[0], "a full acceptance must pass"
     assert not any(Path(d).glob("*.acceptance.json")), "no record may land next to the result"
-    rec = json.loads((store() / (digest(p)[0] + ".json")).read_text(encoding="utf-8"))
+    rec = json_file.load(store() / (digest(p)[0] + ".json"))
     assert rec["name"] == "image.png" and d not in json.dumps(rec), "the record names the file, never its path"
     write(p, "i" * 30, "f" * 30, rep, good, parse_claims("Moving heads come from the house ||\nWall 3.2 m || plan.pdf/2"))
     assert not check(p)[0], "a claim without a source must fail"

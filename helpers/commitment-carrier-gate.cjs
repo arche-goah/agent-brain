@@ -47,7 +47,7 @@ const MECH = /\/helpers\/[^/]+\.(?:c?js|mjs|sh)$|\/scripts\/[^/]+\.(?:py|sh|c?js
 // a project folder in the operator's language ("skripte") was never one (Windows instance, 2026-12-03).
 function isMech(file, inst) {
   if (MECH.test(file)) return true;
-  for (const p of (inst && inst.mechanism_paths) || []) { try { if (new RegExp(p, 'i').test(file)) return true; } catch (e) { /* skip */ } }
+  for (const p of (inst && inst.mechanism_paths) || []) { try { if (new RegExp(p, 'i').test(file)) return true; } catch (e) { /* skip */ } }  // CHECK-OK: a broken instance regex adds no mechanism path; the built-in MECH still decides (strict side)
   return false;
 }
 

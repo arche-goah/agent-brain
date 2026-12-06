@@ -62,7 +62,7 @@ def _operator_lines(root: str) -> dict:
         raw = (Path(root) / ".claude" / "rules" / "operator-lines.json").read_text(encoding="utf-8").lstrip("\ufeff")
         d = json.loads(raw).get("lines") or {}
         return d if isinstance(d, dict) else {}
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError):  # CHECK-OK: operator-lines.json is optional instance data; without it only the operator wording is missing
         return {}
 
 
@@ -308,11 +308,11 @@ def unread_records(root, template, now=None, days=7):
                 for line in fh:
                     try:
                         at = json.loads(line).get("at", "")
-                    except ValueError:
+                    except ValueError:  # CHECK-OK: one torn record line is skipped, the others are counted
                         continue
                     t = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if len(at) >= 19 else 0
                     n += t and now - t <= days * 86400
-        except OSError:
+        except OSError:  # CHECK-OK: no record log yet: nothing it failed to hold
             continue   # no records yet: nothing it failed to hold
         if n:
             out.append(f"gate-health: {c.get('marker')} holds no turn here - the core ships it as block, this brain runs it "

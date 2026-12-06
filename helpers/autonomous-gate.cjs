@@ -228,7 +228,7 @@ function judge(input) {
   try { const owed = require('./mode-owed.cjs').pre(input, root); if (owed) return owed; } catch (e) { /* fail open */ }
   // A mode word waiting for its mode-confirm answer holds the work until the question is asked (mode-confirm.cjs,
   // operator order 2026-11-25) - in both modes: the switch it would make is exactly what is not yet decided.
-  try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }
+  try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }  // CHECK-OK: a broken mode-confirm module must not hold every tool call; same fail-open as mode-owed above
   const notice = defaultModeNotice(input, root);
   if (notice) return notice;
   const isQuestion = tool === 'AskUserQuestion';

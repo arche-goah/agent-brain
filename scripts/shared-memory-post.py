@@ -443,7 +443,7 @@ def release_only_asked(text: str, title: str) -> str:
             env = dict(os.environ, RELEASE_ONLY_GH=os.environ.get("SHARED_MEMORY_POST_GH", "gh"))
             r = subprocess.run(["node", str(RELEASE_ONLY_JS), "--pr", n, "--repo", repo], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=60, env=env)
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired):  # CHECK-OK: unread is never release-only: the request goes on to the other checks (strict side)
             continue  # unread is never release-only: the request goes on to the other checks
         if r.returncode == 0:
             hit.append(f"{repo}#{n}")

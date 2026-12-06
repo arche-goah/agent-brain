@@ -363,7 +363,7 @@ function allowedRoots() {
 // The same folder reached through a symlink is the same folder: the check path and the roots are also compared after
 // resolving links (measured 2026-12-04 on the macOS instance: from a shell in a symlinked project path every check of
 // the dispatcher's own core was refused as "outside", because OWN_CORE comes from __dirname - always the real path).
-function real(p) { try { return fs.realpathSync.native(p); } catch (e) { return p; } }
+function real(p) { try { return fs.realpathSync.native(p); } catch (e) { return p; } }  // CHECK-OK: a path that cannot be resolved is compared as written - the pre-2026-12-04 behaviour
 function insideAllowed(file) {
   const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
   const within = (f, roots) => roots.some((r) => { const root = norm(r); return f === root || f.startsWith(root + path.sep); });

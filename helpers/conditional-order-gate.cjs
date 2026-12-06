@@ -183,9 +183,9 @@ function actionClasses(cwd) {
     const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
     for (const [k, v] of Object.entries(extra.action_patterns || {})) {
       if (!words[k] || !Array.isArray(v)) continue;
-      for (const s of v) { try { new RegExp(s); words[k].push(s); } catch (e) { /* skip broken regex */ } }
+      for (const s of v) { try { new RegExp(s); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
     }
-  } catch (e) { /* built-ins only */ }
+  } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in words judge
   const out = {};
   for (const [k, v] of Object.entries(words)) out[k] = new RegExp(v.join('|'), 'iu');
   return out;

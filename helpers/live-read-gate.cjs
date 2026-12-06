@@ -144,7 +144,7 @@ function resultText(b) {
 }
 function deliveredWhole(file, text) {
   let want;
-  try { want = fs.readFileSync(file, 'utf8').replace(/\s+$/, ''); } catch (_) { return false; }
+  try { want = fs.readFileSync(file, 'utf8').replace(/\s+$/, ''); } catch (_) { return false; }  // CHECK-OK: an unreadable file was not delivered whole: false keeps the read gate holding (strict side)
   return !!want && String(text).includes(want);
 }
 

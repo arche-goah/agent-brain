@@ -80,6 +80,8 @@ except (AttributeError, ValueError):  # a stream that cannot be reconfigured
 # (cwd or BRAIN_DIR), NOT from this script's own checkout: that sits as a submodule
 # under <instance>/core and would mint the wrong folder. --mem overrides.
 import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 _INSTANCE = Path(os.environ.get("BRAIN_DIR", Path.cwd())).resolve()
 # Claude Code replaces EVERY character except [A-Za-z0-9] with '-', not just '/'. On
 # POSIX the difference does not show; on Windows the path is `C:\Users\...\brain`, `/`
@@ -115,10 +117,10 @@ OTHER_REPO = re.compile(r"\b[\w-]+-suite:|\bagent-brain:")
 
 def vocab(root: Path) -> dict:
     """The instance's own words (optional .claude/rules/memory-lint.json); none without it."""
-    try:
-        d = json.loads((root / ".claude/rules/memory-lint.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {}
+    notes = []
+    d = json_file.load(root / ".claude/rules/memory-lint.json", {}, notes=notes)
+    for n in notes:
+        print(f"memory-lint: {n}", file=sys.stderr)
 
     def rx(key, fmt="{}"):
         words = d.get(key) or []

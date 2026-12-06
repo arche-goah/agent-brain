@@ -253,7 +253,7 @@ function transcriptOf(session) {
   if (!/^[\w-]{8,}$/.test(session || '')) return '';
   const base = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude'), 'projects');
   let dirs = [];
-  try { dirs = fs.readdirSync(base); } catch (e) { return ''; }
+  try { dirs = fs.readdirSync(base); } catch (e) { return ''; }  // CHECK-OK: the transcript path is a record field, never a verdict; empty = not found
   for (const d of dirs) { const p = path.join(base, d, `${session}.jsonl`); if (fs.existsSync(p)) return p; }
   return '';
 }

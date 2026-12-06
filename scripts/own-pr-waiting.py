@@ -20,6 +20,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 GREEN = ('SUCCESS', 'NEUTRAL', 'SKIPPED')
 
 
@@ -49,9 +52,12 @@ def main(argv):
     hours = float(argv[argv.index('--hours') + 1]) if '--hours' in argv else 12
     root = Path(argv[argv.index('--root') + 1]) if '--root' in argv else Path.cwd()
     try:
-        cfg = json.loads((root / '.claude/rules/collab-watch.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError) as e:
+        cfg = json_file.load(root / '.claude/rules/collab-watch.json')
+    except json_file.Unreadable as e:
         print(f'own-pr-waiting: NOT checked - collab-watch.json unreadable ({e})')
+        return 1
+    if cfg is None:
+        print('own-pr-waiting: NOT checked - collab-watch.json unreadable (file missing)')
         return 1
     repos = sorted({r for w in cfg.get('repo_watches') or [] for r in w.get('repos') or []})
     shared = Path(os.path.expanduser(str((cfg.get('shared_memory') or {}).get('repo') or '')))

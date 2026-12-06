@@ -52,6 +52,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from instance_key import key_for, key_in, self_id  # noqa: E402
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 DATA = HERE.parent / "core-check.json"
 REQUIRED_SOURCES = ("github:repos", "github:search", "shared-memory", "ledgers")
@@ -62,10 +63,12 @@ RANK = {"GREEN": 0, "AMBER": 1, "INCOMPLETE": 2, "RED": 3}
 
 
 def load_json(path, default=None):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+    """`default` when the file is absent; a present file that is no readable JSON is named on stderr, then `default`."""
+    notes = []
+    value = json_file.load(path, default, notes=notes)
+    for n in notes:
+        print(f"core-check: {n}", file=sys.stderr)
+    return value
 
 
 def ts(s):
@@ -74,7 +77,7 @@ def ts(s):
         return None
     try:
         d = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError:
+    except ValueError:  # CHECK-OK: ts() documents None for an unparsable time; callers count such an entry, never drop it
         return None
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
@@ -595,7 +598,7 @@ def record_counts(path, since):
                     if at is None or at >= since:
                         n += 1
                         sessions.add(e.get("session") if isinstance(e, dict) else None)
-        except FileNotFoundError:
+        except FileNotFoundError:  # CHECK-OK: the rotated .1.jsonl is often absent; other OSErrors are handled below
             continue
         except OSError:
             return None, 0

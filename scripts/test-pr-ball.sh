@@ -251,7 +251,7 @@ unlimited="$(grep -rnE 'gh pr list' "$ROOT/helpers" "$ROOT/scripts" --include='*
 # A comment line is no call in any of the three languages (2026-12-01, a macOS instance: a `//` line in
 # helpers/content-review-gate.cjs naming "an earlier `gh pr list`" turned CI red; only `#` comments were skipped).
 cmt="$(printf '%s\n' 'x.cjs:1:  // a body, an earlier `gh pr list`; review' 'x.cjs:2:   * gh pr list here is prose' \
-  'x.sh:3:  gh pr list --json number' | grep -avE '^[^:]+:[0-9]+:\s*(#|//|/?\*)' || true)"
+  'x.sh:3:  gh pr list --json number' | grep -avE '^[^:]+:[0-9]+:\s*(#|//|/?\*)' || true)"  # CHECK-OK: grep -v exits 1 when it filters all; the verdict compares the exact text below
 [ "$cmt" = 'x.sh:3:  gh pr list --json number' ] && ok "a // or /* */ comment naming gh pr list is no call; a real call still counts" \
   || bad "comment filter of the --limit guard: '$cmt'"
 [ -z "$unlimited" ] && ok "every gh pr list names its --limit" || bad "gh pr list without --limit (default 30 cuts silently): $unlimited"

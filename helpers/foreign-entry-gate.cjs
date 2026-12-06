@@ -88,7 +88,7 @@ function linesInOldEntries(cwd, file, rx) {
     diff = execFileSync('git', ['-C', cwd, 'diff', '-U0', 'HEAD', '--', ':/' + file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     body = fs.readFileSync(path.join(top, file), 'utf8');
-  } catch (e) { return []; }
+  } catch (e) { return []; }  // CHECK-OK: no HEAD or untracked file: no entry stood at HEAD, so no line was added inside one; added ids are checked apart
   const added = new Set();
   for (const m of diff.matchAll(/^@@ -\d+,0 \+(\d+)(?:,(\d+))? @@/gm)) {
     const start = Number(m[1]), n = m[2] === undefined ? 1 : Number(m[2]);
@@ -124,9 +124,9 @@ function subagentText(tp) {
   let out = '';
   try {
     for (const f of fs.readdirSync(dir)) {
-      if (f.endsWith('.jsonl')) { try { out += '\n' + fs.readFileSync(path.join(dir, f), 'utf8'); } catch (e) { /* skip one */ } }
+      if (f.endsWith('.jsonl')) { try { out += '\n' + fs.readFileSync(path.join(dir, f), 'utf8'); } catch (e) { /* skip one */ } }  // CHECK-OK: sub-agent text only widens the evidence; an unreadable one leaves the gate stricter, never looser
     }
-  } catch (e) { /* no sub-agents */ }
+  } catch (e) { /* no sub-agents */ }  // CHECK-OK: no sub-agent folder is the normal case; the main transcript still judges alone (stricter)
   return out;
 }
 
