@@ -87,6 +87,7 @@ such comparison misses and every such link is unfollowable.
 pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
+known:     scripts/feedback-change-check.py=1
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=23
 known:     scripts/backprop-report.py=5
@@ -296,6 +297,7 @@ not resolve for a native process — the process reads nothing, and a gate that 
 BLOCK stays silent, which the fixture cannot distinguish from a gate working correctly.
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
+known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
 known:     scripts/test-always-loaded.sh=1
 known:     scripts/test-auto-fire-coverage.sh=1

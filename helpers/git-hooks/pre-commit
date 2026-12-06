@@ -292,6 +292,15 @@ covers_check() {
 }
 covers_check
 
+# A change to the operator's rule file carries the operator's word in the protocol (operator decision 2026-12-06 on the
+# macOS instance: the AI rewrites .claude/rules/feedback.md without a permission dialog, under the same rules - a pointer
+# and the operator's wording). The dialog went from templates/settings.json; this check holds what it guarded: a staged
+# feedback.md change needs a staged protocol addition with a dated quotation (or an anchored maintenance line), and a
+# removed rule needs the operator's quoted word that replaces it. Only in a brain (the file is staged), in seconds.
+if [ -f "$core/scripts/feedback-change-check.py" ] && git diff --cached --name-only | grep -qx '.claude/rules/feedback.md'; then
+  run_check "feedback rules carry the operator's word (feedback-change-check)" "$py" "$core/scripts/feedback-change-check.py"
+fi
+
 # The content guard (malicious-content classes: invisible characters, bidi controls), where the repo ships it. Measured
 # 2026-11-12 on the macOS instance: an agent's fixture carried a literal U+FEFF, its commits passed leak-scan, and only
 # the full lint at the merge-train head found it - one more lint round. Runs in ~1 s over the repo.
