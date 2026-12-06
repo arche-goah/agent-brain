@@ -204,6 +204,24 @@ if grep -q big-old-row "$CFG3/.claude-state/rec-probe.1.jsonl" 2>/dev/null \
 else
   bad "a log above the limit was not rotated"
 fi
+# keep_history (2026-12-05: MODE-LOG lost every row before 2026-11-20 after two rotations): a full log moves to a dated
+# generation and no older generation is overwritten
+printf '{"checks":[{"label":"REC","marker":"REC-PROBE","cmd":"%s","mode":"record","keep_history":true}]}' \
+  "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
+rm -f "$RLOG" "$CFG3/.claude-state/"rec-probe.*.jsonl
+for _ in 1 2 3 4 5 6 7 8 9 10; do printf '{"probe":"gen-one-padding-padding"}\n' >> "$RLOG"; done
+feed3; sleep 1
+for _ in 1 2 3 4 5 6 7 8 9 10; do printf '{"probe":"gen-two-padding-padding"}\n' >> "$RLOG"; done
+feed3
+n="$(ls "$CFG3/.claude-state/" | grep -acE '^rec-probe\.[0-9]{8}T[0-9]{6}\.jsonl$')"
+if [ "$n" -ge 2 ] && grep -lq gen-one "$CFG3/.claude-state/"rec-probe.2*.jsonl && grep -lq gen-two "$CFG3/.claude-state/"rec-probe.2*.jsonl; then
+  ok "keep_history: both full generations stay, dated"
+else
+  bad "keep_history lost a generation ($n dated files)"
+fi
+rm -f "$CFG3/.claude-state/"rec-probe.2*.jsonl
+printf '{"checks":[{"label":"REC","marker":"REC-PROBE","cmd":"%s","mode":"record"}]}' \
+  "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
 # A recorder that ran and found nothing leaves its file, empty, with a fresh mtime (2026-11-26: two record-mode
 # gates ran for days with no file at all - "idle" and "dead" looked the same)
 printf '%s\n' "console.log(JSON.stringify({}))" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null

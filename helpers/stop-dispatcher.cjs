@@ -276,10 +276,14 @@ const RECORD_MAX_BYTES = (() => {
   const n = Number(process.env.STOP_RECORD_MAX_BYTES);
   return Number.isFinite(n) && n >= 0 && process.env.STOP_RECORD_MAX_BYTES !== '' ? n : 512 * 1024;
 })();
-function rotate(file) {
+// A recorder that IS the record of the past (`keep_history: true`, e.g. MODE-LOG: readers of old stops read the mode
+// written then) never loses a generation: a full log moves to `<name>.<stamp>.jsonl` instead of overwriting `.1`
+// (measured 2026-12-05 on a macOS instance: every MODE-LOG row before 2026-11-20 was gone after two rotations).
+function rotate(file, keepHistory) {
   try {
     if (RECORD_MAX_BYTES > 0 && fs.statSync(file).size >= RECORD_MAX_BYTES) {
-      fs.renameSync(file, file.replace(/\.jsonl$/, '.1.jsonl'));
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+      fs.renameSync(file, file.replace(/\.jsonl$/, keepHistory ? `.${stamp}.jsonl` : '.1.jsonl'));
     }
   } catch (e) { /* no file yet, or rotation failed: append as before */ }
 }
@@ -322,7 +326,7 @@ function record(check, items, payload, suffix = '') {
     const lines = items.map((it) => JSON.stringify({
       at: stamp, session, check: check.marker, ...it,
     })).join('\n');
-    rotate(file);
+    rotate(file, Boolean(check.keep_history));
     fs.appendFileSync(file, `${lines}\n`);
   } catch (e) { /* recording must never break a turn */ }
 }
