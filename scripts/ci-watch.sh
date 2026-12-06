@@ -154,6 +154,10 @@ if [[ -z "${CI_WATCH_SHARED_CHILD:-}" && "${CI_WATCH_SHARE:-1}" != 0 ]]; then
   }
   if ! mkdir "$L" 2>/dev/null; then
     owner=$(cat "$L/pid" 2>/dev/null)
+    # An owner between its `mkdir` and its pid write has no pid yet - not a dead one. Removing its directory then
+    # made two owners, the second one's `mv rc.tmp` failed (measured 2026-12-05 on a Linux runner: "mv: cannot stat
+    # .../rc.tmp", the ref-control fixture red, green on the re-run). Give a fresh directory up to 2 s to name its pid.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -n "$owner" ]] && break; sleep 0.2; owner=$(cat "$L/pid" 2>/dev/null); done
     if alive "$owner"; then
       echo "CI-WATCH SHARED: a watch for $REPO $MODE $TARGET already runs on this machine (pid $owner) — waiting for its verdict instead of polling GitHub"
       while alive "$owner" && [[ ! -f "$L/rc" ]]; do sleep "$POLL"; done
