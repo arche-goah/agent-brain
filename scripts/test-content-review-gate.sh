@@ -138,6 +138,14 @@ NCD="$(native "$T/cdocs")"; NCG="$(native "$T/cgate")"
 create_in "env -C <docs clone> from a cwd whose branch has a gate: the gate in the cwd does not raise the floor" "$T/brain" "env -C $NCD gh pr create --body-file $N/body-low.md" allow
 create_in "env -C <gate clone> from a docs-only cwd: the clone's gate sets the floor" "$T/bdocs" "env -C $NCG gh pr create --body-file $N/body-low.md" block
 create_in "cd <docs clone> && gh pr create from a gate cwd" "$T/brain" "cd $NCD && gh pr create --body-file $N/body-low.md" allow
+# a gate file moved out of helpers/ still sets the floor: its old path counts too (review of #735, 2026-12-01: a moved
+# file under hooks/ or .github/ counted only with its new path)
+mkrepo "$T/cmove" https://github.com/o/r.git helpers/z-gate.cjs
+git -C "$T/cmove" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$T/cmove/docs"; git -C "$T/cmove" mv helpers/z-gate.cjs docs/z-gate-notes.md
+git -C "$T/cmove" -c user.name=t -c user.email=t@t commit -q -m move
+NCM="$(native "$T/cmove")"
+create_in "a gate moved to docs/ on the branch: the old path sets the floor" "$T/bdocs" "env -C $NCM gh pr create --body-file $N/body-low.md" block
 create_in "cd <gate clone> && gh pr create from a docs-only cwd" "$T/bdocs" "cd $NCG && gh pr create --body-file $N/body-low.md" block
 create_in "env -C <gate clone> gh pr create -R o/r --head: the clone's branch, not the compare view" "$T/brain" "env -C $NCG gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "docs/a.md"
 create_in "env -C <docs clone> gh pr create -R o/r --head: a gate in the cwd does not count" "$T/brain" "env -C $NCD gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
