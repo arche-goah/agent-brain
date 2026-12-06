@@ -63,6 +63,17 @@ if [ "$PROBE" -eq 1 ]; then
   trap "git -C '$SRC' worktree remove --force '$WT' >/dev/null 2>&1; git -C '$SRC' branch -D '$NAME' >/dev/null 2>&1; git -C '$SRC' worktree prune >/dev/null 2>&1" EXIT
   DIR="$WT"
 fi
+# KEPT COMMITS (2026-12-06, macOS instance): a train-level fix (a commit made on the train branch itself, not on a member)
+# vanished on a rebuild - `checkout -B` reset the branch to main and only the members came back; the push lint at the new
+# head went red on exactly the three fixes the review had asked for. A rebuild of an existing train branch now carries its
+# own non-merge commits over, in their order, after the members; one that does not apply stops the build (exit 2) and is
+# named - never dropped in silence. MERGE_TRAIN_DROP_OWN=1 drops them on purpose.
+own=()
+if [ "$PROBE" -eq 0 ] && [ "$SAME" -eq 0 ] && git -C "$DIR" rev-parse --verify --quiet "refs/heads/$NAME" >/dev/null \
+   && [ "${MERGE_TRAIN_DROP_OWN:-0}" != 1 ]; then
+  while IFS= read -r c; do [ -n "$c" ] && own+=("$c"); done \
+    < <(git -C "$DIR" rev-list --reverse --first-parent --no-merges "origin/main..refs/heads/$NAME" 2>/dev/null)
+fi
 git -C "$DIR" checkout --quiet -B "$NAME" origin/main || exit 2
 
 joined=(); left=()
@@ -99,12 +110,30 @@ for pr in "$@"; do
   fi
 done
 
+kept=()
+for c in "${own[@]:-}"; do
+  [ -n "$c" ] || continue
+  if git -C "$DIR" -c user.email=train@local -c user.name=merge-train cherry-pick --allow-empty -x "$c" >/dev/null 2>&1; then
+    kept+=("$(git -C "$DIR" log -1 --format='%h %s' "$c")")
+  else
+    git -C "$DIR" cherry-pick --abort >/dev/null 2>&1
+    echo "merge-train: the train's own commit $(git -C "$DIR" log -1 --format='%h %s' "$c") does not apply to the rebuilt train" >&2
+    echo "merge-train: fix it onto its member branch, or drop the train's own commits on purpose with MERGE_TRAIN_DROP_OWN=1" >&2
+    exit 2
+  fi
+done
+
 if [ "$PROBE" -eq 1 ]; then echo "## Probe train (built in a throw-away worktree, nothing pushed)"; else echo "## Merge train $NAME"; fi
 echo
 echo "Base: main @ $(git -C "$DIR" rev-parse --short origin/main) · train head: $(git -C "$DIR" rev-parse --short HEAD)"
 echo
 echo "Contains (each PR's branch head, merged unchanged):"
 for j in "${joined[@]:-}"; do [ -n "$j" ] && echo "- $j"; done
+if [ ${#kept[@]} -gt 0 ]; then
+  echo
+  echo "Carried over (the train's own commits from its previous build):"
+  for k in "${kept[@]:-}"; do [ -n "$k" ] && echo "- $k"; done
+fi
 if [ ${#left[@]} -gt 0 ]; then
   echo
   echo "Left out:"

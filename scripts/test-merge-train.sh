@@ -70,4 +70,24 @@ g -C "$T/seed" checkout main; printf 'b\n' > "$T/seed/f.txt"; g -C "$T/seed" com
 out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/work" --name train/same3 --same-head 2 2>&1)"; rc=$?
 [ $rc -eq 1 ] && printf '%s' "$out" | grep -aq -- "not a descendant of main" && ok "--same-head on a head behind main is left out (negative control)" || bad "same-head behind rc=$rc: $out"
 
+# KEPT COMMITS (2026-12-06): a rebuild of an existing train carries the train's own fix commit over; a probe and a
+# new name do not; MERGE_TRAIN_DROP_OWN=1 drops it on purpose; one that no longer applies stops the build, named.
+g -C "$T/work" checkout train/test
+printf 'fix\n' > "$T/work/fix.txt"; g -C "$T/work" add fix.txt; g -C "$T/work" commit -m "fix(train): a train-level fix"
+out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/work" --name train/test 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && git -C "$T/work" show train/test:fix.txt >/dev/null 2>&1 \
+  && ok "a rebuild keeps the train's own fix commit" || bad "own commit lost on rebuild rc=$rc: $out"
+printf '%s' "$out" | grep -aq "Carried over" && printf '%s' "$out" | grep -aq "a train-level fix" \
+  && ok "the carried commit is named" || bad "carried commit not named: $out"
+out="$(MERGE_TRAIN_GH="$stub" MERGE_TRAIN_DROP_OWN=1 bash "$S" --repo "$T/work" --name train/test 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ! git -C "$T/work" show train/test:fix.txt >/dev/null 2>&1 \
+  && ok "MERGE_TRAIN_DROP_OWN=1 drops it on purpose (negative control)" || bad "drop-own rc=$rc: $out"
+# an own commit that edits a member's file conflicts once that member is left out of the rebuild
+g -C "$T/work" checkout train/test
+printf 'two fixed\n' > "$T/work/two.txt"; g -C "$T/work" commit -am "fix(train): touches two.txt"
+out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/work" --name train/test 1 2>&1)"; rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -aq "touches two.txt" && printf '%s' "$out" | grep -aq "does not apply" \
+  && ok "an own commit that no longer applies stops the build, named" || bad "non-applying own commit rc=$rc: $out"
+[ -z "$(git -C "$T/work" status --porcelain)" ] && ok "no cherry-pick left half-done" || bad "tree dirty after a stopped carry"
+
 [ $fail -eq 0 ] && echo "merge-train: all cases pass" || { echo "merge-train: FAILURE"; exit 1; }
