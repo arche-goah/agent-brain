@@ -202,6 +202,9 @@ mk_brain() { # $1 name, $2 committed core tag, $3 installed plugin version, $4 m
 }
 run_brain() { # $1 name, $2 the GitHub repo redirected to the local origin -> the run's output
   local d="$SB/$1"; command -v cygpath >/dev/null 2>&1 && d="$(cygpath -w "$d")"
+  # an identity for the pin commit: a CI runner has none (measured 2026-12-06 on ubuntu-latest: "empty ident name",
+  # the pin commit failed and the alpha cases went red while macOS, with a global identity, stayed green)
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
   PATH="$STUB:$PATH" CLAUDE_CONFIG_DIR="$SB/$1.cfg" BRAIN_UPDATE_ROOT="$d" GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0="url.$ORIG.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/${2:-none/none}.git" bash "$UPD" 2>&1
 }
