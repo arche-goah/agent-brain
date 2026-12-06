@@ -132,6 +132,17 @@ def run(cmd, cwd=None, timeout=25):
     return p.returncode, p.stdout
 
 
+def topic_tag(item):
+    """` · topic: <x>` for a ledger entry in docs/<x>/ - the domain the entry belongs to. Measured 2026-12-05 on the
+    macOS instance: the main core session split its open items to a core helper session by this list, which named no
+    topic; project entries (a hardware bench, an artwork's preview) went to the core helper, and the operator stopped
+    it. The line's head stays `[ledger|cls]` (open-items-gate parses it); the tag goes last."""
+    if item.get("kind") != "ledger":
+        return ""
+    m = re.match(r"docs/([^/]+)/", (item.get("scope") or "").replace("\\", "/"))
+    return f" · topic: {m.group(1)}" if m else ""
+
+
 def load_json(path, default):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -1351,7 +1362,7 @@ def main():
             age = (f"!! {i['overdue']} — that date has passed: read the work's own record before calling it "
                    "undone, then move or drop the waiting-until line; " + age)
         why = f" ({i['why']})" if i["why"] else ""
-        print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}")
+        print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
     if skip:
         print(f"- [more] {len(hidden['ai'])} more own and {len(hidden['human'])} more for the operator (newer than the ones above) - "
               f"full list: core/scripts/open-items.py --owner {owner}")
