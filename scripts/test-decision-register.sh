@@ -124,5 +124,15 @@ case "$rc3 $o3" in "0 "*"1 answers added"*) ok "default dir found for a path wit
 o4="$(HOME="$(native "$T/nohome")" USERPROFILE="$(native "$T/nohome")" CLAUDE_PROJECT_DIR="$(native "$SP")" node "$H" --backfill 2>&1)"; rc4=$?
 case "$rc4" in 0) ok "missing transcript dir is no crash";; *) bad "missing transcript dir crashed: rc=$rc4 $o4";; esac
 
+# 13. strip_patterns (2026-12-06): a fixed tail on every question is form, not matter - its words leave the prefilter
+#     (incident: a re-asked purchase question scored 0.20 < 0.22 because the tail diluted the share); without the
+#     pattern the tail's words stay (control)
+ST="$T/strip"; mkdir -p "$ST/.claude/rules"; printf '{"register":"reg.jsonl","strip_patterns":["Decision:[^\\\\n]*$"]}' > "$ST/.claude/rules/decision-register.json"
+W='Order the splitter now? Decision: goal - not measurable'
+o5="$(CLAUDE_PROJECT_DIR="$(native "$ST")" node -e 'console.log(require(process.argv[1]).words(process.argv[2]).join(","))' "$(native "$H")" "$W")"
+case ",$o5," in *",measura,"*) bad "strip_patterns kept the tail: $o5";; *",splitte,"*) ok "strip_patterns drops the fixed tail, keeps the matter";; *) bad "strip_patterns lost the matter: $o5";; esac
+o6="$(CLAUDE_PROJECT_DIR="$(native "$P")" node -e 'console.log(require(process.argv[1]).words(process.argv[2]).join(","))' "$(native "$H")" "$W")"
+case ",$o6," in *",measura,"*) ok "without strip_patterns the tail words stay (control)";; *) bad "tail words gone without a pattern: $o6";; esac
+
 [ "$fail" = 0 ] && echo "test-decision-register: all passed" || echo "test-decision-register: FAILURES"
 exit "$fail"
