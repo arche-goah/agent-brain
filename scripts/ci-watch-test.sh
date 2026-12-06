@@ -712,10 +712,10 @@ fi
 # ...and an owner that has taken the lock but not yet written its pid gets a grace before its directory is called dead
 # (2026-12-05: a Linux runner removed a fresh lock between its mkdir and its pid write; two owners raced on rc.tmp).
 # A directory without pid: the call waits about 2 s for a pid, then takes it over; the old code took it at once.
-L_FRESH=$(printf '%s|%s|%s|%s' pr owner/repo 81 "" | cksum | tr -c '0-9\n' '-')
+L_FRESH=$(printf '%s|%s|%s|%s' pr owner/repo 93 "" | cksum | tr -c '0-9\n' '-')
 mkdir -p "$TMP/locks/$L_FRESH"
 t0=$("$REAL_DATE" +%s)
-CI_WATCH_STUB=pr_green bash "$WATCH" pr owner/repo 81 30 >"$TMP/fresh" 2>&1; rcf=$?
+CI_WATCH_STUB=pr_green bash "$WATCH" pr owner/repo 93 30 >"$TMP/fresh" 2>&1; rcf=$?
 waited=$(( $("$REAL_DATE" +%s) - t0 ))
 if [[ "$rcf" == 0 && "$waited" -ge 1 ]]; then
   echo "  OK   a lock without its pid yet gets a grace before it is taken over (${waited} s, rc $rcf)"
