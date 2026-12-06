@@ -110,7 +110,7 @@ while read -r sm_line; do
   sm_alpha=$(declared_alpha "$sm_path")
   if [[ -n "$sm_alpha" ]]; then
     [[ "$sm_path" == core ]] && core_alpha=1
-    echo "submodule $sm_path runs a declared alpha ($sm_alpha; checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — expected, do not commit the pointer; brain-update.sh ends it"
+    echo "submodule $sm_path runs a declared alpha ($sm_alpha; checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — expected, do not commit the pointer; brain-update.sh moves the pin and keeps it on top"
     continue
   fi
   echo "!! submodule $sm_path off its committed pin (checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — a parent commit now would sweep the checkout in as the new pin; restore: git -C $sm_path checkout ${sm_pin:0:7}"
@@ -230,15 +230,17 @@ fi
 # 2.1.5 for at least 13 days, so the hooks of one release ran the helpers of another. The start
 # now runs the one command itself, detached (it calls the claude CLI and the network; the hook
 # budget cannot carry it), and the NEXT start reports how it ended. Held — said why, and the old
-# question stays — where the run would destroy something or the brain said no: a declared core
-# alpha (brain-update.sh ends it) · a checkout ahead of the pin (a PR under test) · local changes
-# in core/ · `.claude/rules/core-update.json` "auto": false or "hold_until": "<YYYY-MM-DD>" (a show
+# question stays — where the run would destroy something or the brain said no: local changes
+# in core/ · core/ on a branch (work in progress there) · `.claude/rules/core-update.json` "auto": false or "hold_until": "<YYYY-MM-DD>" (a show
 # day) · an earlier automatic run still going (two sessions starting together).
 # Review of #670 (Windows instance, 2026-11-25) made every hold fail CLOSED: the hold file is the one
 # safety switch for a show day, so a file that exists and cannot be read as a hold holds and says so
 # (a BOM, UTF-16, a trailing comma, "auto": "false", a non-ISO date each started the update before);
-# a core/ HEAD that is no released tag or sits on a branch holds (a clean checkout with local commits
-# passed every other test and was moved off its branch); the per-machine switch of the machine profile
+# a core/ HEAD on a branch holds (a clean checkout with local commits passed every other test and
+# was moved off its branch). NOT held any more (operator 2026-12-06, "always update, the alphas come
+# on top"): a declared core alpha, a checkout ahead of the pin, a HEAD that is no released tag -
+# brain-update.sh moves the pin and puts that checkout back on top (merged with the new tag if it
+# lacks it; a conflict leaves it untouched and fails loud); the per-machine switch of the machine profile
 # (`- Session pull: off` / `- Core update: off`, the show machine's switch) holds; one run at a time by
 # an atomic lock directory; a failed run is not retried for BU_QUIET_H hours (default 6).
 BU_LOG=".claude-state/brain-update-auto.log"
@@ -265,8 +267,6 @@ if [[ -n "$upd" ]]; then
   bu_source=""
   [[ "${HOOK_INPUT:-}" =~ \"source\"[[:space:]]*:[[:space:]]*\"([A-Za-z_-]*)\" ]] && bu_source="${BASH_REMATCH[1]}"
   [[ -n "$bu_source" && "$bu_source" != startup ]] && bu_hold="this is a $bu_source of a running session, not a start (the update runs only at a real start)"
-  [[ -z "$bu_hold" && -n "$core_alpha" ]] && bu_hold="a declared core alpha runs (brain-update.sh would end it)"
-  [[ -z "$bu_hold" && -n "$ahead_note" ]] && bu_hold="the core checkout is ahead of the pin (a PR under test)"
   [[ -z "$bu_hold" && -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]] && bu_hold="core/ has local changes"
   if [[ -z "$bu_hold" ]]; then
     bu_branch=$(git -C core symbolic-ref -q --short HEAD 2>/dev/null)
@@ -275,8 +275,6 @@ if [[ -n "$upd" ]]; then
     elif [[ -z "$(git -C core tag -l 2>/dev/null | head -n 1)" ]]; then
       # A shallow or tagless submodule clone: the hold would never lift by itself (review 2026-11-27).
       bu_hold="core/ carries no tags (a shallow or tagless clone) - run bash core/scripts/brain-update.sh by hand once, it fetches them"
-    elif ! git -C core describe --exact-match --tags HEAD >/dev/null 2>&1; then
-      bu_hold="core/ HEAD is no released tag (local commits or a hand checkout)"
     fi
   fi
   if [[ -z "$bu_hold" && -f "$HERE/../scripts/machine-key.sh" ]]; then
