@@ -38,7 +38,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:\[node "[^
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8
-CACHE_V = "6"
+CACHE_V = "7"
 
 
 def data():
@@ -205,6 +205,28 @@ def way_on(root: str, data: dict):
     return re.compile("|".join(good), re.I) if good else None
 
 
+DEMANDED = re.compile(r'["“„`]([^"“”`\n]{6,240})["”“`]')
+
+
+def demanded_forms(t: str):
+    """The literal forms a refusal demands, e.g. 'add to the question text: "Decision: <a|b> - not measurable: <why>"' gives
+    'Decision:' - the quoted text up to its first placeholder. A re-issue that newly carries one of them is the gate
+    followed (2026-12-05, macOS instance: 49 of 49 re-asks after an operator-question hold carried the demanded line and
+    were counted as passed in another form). Language-free: the form is read from the refusal itself."""
+    out = []
+    for m in DEMANDED.finditer(t):
+        lit = m.group(1).split("<")[0].strip()
+        # an override marker ("# NAME-OK: <why>") is no demanded form: passing by it is an override, counted apart
+        if len(lit) >= 6 and not lit.startswith("#") and not re.fullmatch(r"[A-Z][A-Z0-9-]+:", lit):
+            out.append(lit)
+    return out
+
+
+def _carries(call: str, lit: str) -> bool:
+    """The call is stored as JSON text: a non-ASCII form is looked for in both spellings."""
+    return lit in call or json.dumps(lit)[1:-1] in call
+
+
 def scan_file(f: Path, rx, gmap, way=None):
     """One transcript: {"malf": {gate: [n, what]}, "rates": {gate: [refusals, passed by own marker]}, "carry": {marker: n}}."""
     refusal, malf, gate = rx
@@ -244,7 +266,9 @@ def scan_file(f: Path, rx, gmap, way=None):
             if any(re.search(r"#\s*" + re.escape(n) + r"\b", inp2)
                    or re.search(r"(?m)^[ \t>*_`-]*" + re.escape(n) + r":", said) for n in own):
                 r[1] += 1
-            elif inp2 != inp and not (way and way.search(t)):
+            elif inp2 != inp and not (way and way.search(t)) \
+                    and not (not MARKER_USE.search(inp2)   # a marker in the re-issue is an override, never the form followed
+                         and any(_carries(inp2, lit) and not _carries(inp, lit) for lit in demanded_forms(t))):
                 # an identical retry, or a changed call after a refusal that names its way on, is the gate followed
                 r[2] += 1
             break

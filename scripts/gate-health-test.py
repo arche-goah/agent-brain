@@ -115,6 +115,17 @@ with tempfile.TemporaryDirectory() as d:
         lines += [use(n, f"edit z{k}"), res(n, True, "PreToolUse:Bash hook error: LOCAL-GATE: primero mira, luego remite."),
                   use(n + 1, f"edit z{k} ref"), res(n + 1, False, "ok")]
         n += 2
+    for k in range(21):                       # 21 refusals that quote the form they demand; the re-issue carries it: followed
+        lines += [use(n, f"ask the operator which way q{k} goes now please"), res(n, True, 'PreToolUse:Bash hook error: FORM-GATE: if it is one, add to the text: '
+                                                    '"Decision: <hands|money> — not measurable: <why>". If not, decide it.'),
+                  use(n + 1, f"ask the operator which way q{k} goes now please Decision: hands — not measurable:"),
+                  res(n + 1, False, "ok")]
+        n += 2
+    for k in range(21):                       # control: the same refusal, a changed re-issue WITHOUT the demanded form
+        lines += [use(n, f"tell the operator which way q{k} goes now please"), res(n, True, 'PreToolUse:Bash hook error: FORMLESS-GATE: if it is one, add to the text: '
+                                                     '"Decision: <hands|money> — not measurable: <why>". If not, decide it.'),
+                  use(n + 1, f"tell the operator which way q{k} goes now please anyway"), res(n + 1, False, "ok")]
+        n += 2
     for k in range(21):                       # 21 refusals of a markerless gate that never pass (the step dropped)
         lines += [use(n, f"touch q{k}"), res(n, True, "PreToolUse:Bash hook error: NEVER-GATE: not now.")]
         n += 1
@@ -173,6 +184,10 @@ with tempfile.TemporaryDirectory() as d:
        "--rates: other form and never passed per gate, a markerless gate rated too", out)
     ok("WAYON-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "a changed call after a refusal that names its way on (gate-markers.json way_on) is the gate followed, not another form", out)
+    ok("FORM-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
+       "a re-issue that newly carries the form the refusal quoted is the gate followed, not another form", out)
+    ok("FORMLESS-GATE | 21 | 0 | 0 % | - | - | 21 | 0" in out,
+       "a changed re-issue without the demanded form still counts as another form (control)", out)
     ok("LOCAL-GATE | 21 | 0 | 0 % | - | - | 21 | 0" in out,
        "without the instance's way-on words the same refusal in another language counts as another form (control)", out)
     out = run2("--rates", "--no-cache", "--root", str(wroot))
