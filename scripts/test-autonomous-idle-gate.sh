@@ -200,6 +200,13 @@ f="$T/i8p.jsonl"; { user "carry on with your items"; asst "PR is open, the CI wa
 check "interactive: a release said in this transcript holds after a parallel start moved last_session" "$f" block "$R"
 f="$T/i8q.jsonl"; { user "how late does the switch run?"; asst "It runs until 18:00."; } > "$f"
 check "interactive: the same release, words not said in this transcript (control)" "$f" allow "$R"
+# The release read from the transcript (2026-12-06): the start offer "shall I …?" answered with a go-ahead releases
+# the own findings even when nobody recorded it; an unrelated reply does not.
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"x"}}}' > "$R/.claude-state/start-findings.json"
+f="$T/i8s.jsonl"; { asst "State is clean. 3 items I can handle - shall I start on them?"; user "do them all"; asst "PR is open, the CI watcher runs."; } > "$f"
+check "interactive: the start offer answered with a go-ahead releases the own findings" "$f" block "$R"
+f="$T/i8t.jsonl"; { asst "State is clean. 3 items I can handle - shall I start on them?"; user "how late does the switch run?"; asst "It runs until 18:00."; } > "$f"
+check "interactive: the start offer answered with something else releases nothing (control)" "$f" allow "$R"
 printf '%s\n' "$saved_sf" > "$R/.claude-state/start-findings.json"
 # A HAND STEP closes the turn only after the independent work (2026-11-18: three hand-step ends with eleven own findings open).
 f="$T/i8h.jsonl"; { user "go ahead with the plan"; asst "HAND STEP: read the router log and send me the output"; } > "$f"
