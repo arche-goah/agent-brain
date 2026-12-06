@@ -4,6 +4,12 @@
 # Usage: bash scripts/test-reader-fixtures.sh   (exit 0 = all cases pass)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The subject must load and define its function: a sourced file that exits (a stub, a broken copy) would otherwise end
+# THIS shell with its exit code - the mutation probe of train/2026-12-06-1253 kept this suite green with
+# reader-fixtures.sh stubbed. A subshell loads it first and says LOADED only when the function is there.
+if [ "$( ( . "$ROOT/scripts/reader-fixtures.sh" >/dev/null 2>&1; type reader_fixtures >/dev/null 2>&1 && echo LOADED ) )" != LOADED ]; then
+  echo "  FAIL scripts/reader-fixtures.sh does not load or defines no reader_fixtures"; exit 1
+fi
 . "$ROOT/scripts/reader-fixtures.sh"
 . "$ROOT/scripts/git-sandbox.sh"   # the host's global hooksPath must not judge the probe commits
 T="$(mktemp -d)"
