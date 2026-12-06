@@ -406,7 +406,10 @@ function checkReviewComment(cmd, text) {
   // are no open finding (Windows instance, 2026-12-02: two clean OK reviews and one heavy-metal comment held).
   const counts = String(text).split(/(?<=[.!?;])\s+|\n+/).some((s) =>
     /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s)
-    && !/(?<!\bnot\s+(?:yet\s+)?)\b(?:fixed|closed|resolved)\b/i.test(s));   // "not fixed" is no fix (train review 2026-12-06)
+    && !(/\b(?:fixed|closed|resolved)\b/i.test(s)
+      // a negation up to three words before the fix word is no fix: "not (yet) fixed", "have not been fixed",
+      // "aren't fixed", "never fixed", "neither of them fixed", "no longer closed" (train review 2026-12-06, note 3)
+      && !/(?:\b(?:not|never|neither|no\s+longer)\b|n't\b)(?:\s+[\w'-]+){0,3}?\s+(?:fixed|closed|resolved)\b/i.test(s)));
   if (isReview && counts && !FINDING_FORM_RX.test(text)) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '

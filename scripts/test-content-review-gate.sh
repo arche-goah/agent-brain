@@ -203,6 +203,15 @@ probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -
 # "not fixed" is no fix (train review 2026-12-06: the negation was read as "fixed" and the open finding slipped)
 printf 'Content review at abc1234. Two blocking findings, not fixed yet.\nFit: x\n' > "$N/rev-not-fixed.md"
 probe "two findings 'not fixed yet' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-not-fixed.md" block
+# the class, not the two named sentences (macOS train review 2026-12-06, note 3): every negation before the fix word
+printf 'Content review at abc1234. Two findings have not been fixed.\nFit: x\n' > "$N/rev-neg1.md"
+probe "two findings 'have not been fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg1.md" block
+printf "Content review at abc1234. Two findings aren't fixed.\nFit: x\n" > "$N/rev-neg2.md"
+probe "two findings 'aren't fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg2.md" block
+printf 'Content review at abc1234. Two findings were never fixed.\nFit: x\n' > "$N/rev-neg3.md"
+probe "two findings 'never fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg3.md" block
+printf 'Content review at abc1234. Two findings, neither of them fixed.\nFit: x\n' > "$N/rev-neg4.md"
+probe "two findings 'neither of them fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg4.md" block
 printf 'Content review at abc1234. One blocking finding that is still not resolved.\nFit: x\n' > "$N/rev-not-resolved.md"
 probe "a finding 'still not resolved' still holds" "gh pr comment 5 -R o/r --body-file $N/rev-not-resolved.md" block
 printf 'Finding answered in abc1234: fixed, new case.\n' > "$N/rev-answer.md"
