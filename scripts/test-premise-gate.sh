@@ -77,6 +77,9 @@ run_case rule-plus-instruction '"Ein Motorfader haelt nie von selbst.\n\n1. **Pu
 # instruction (the two missed cases: "that is almost always the cable: 1. **...**")
 run_case built-description '"The gate now ends with 0 every time, so I write the fixture."' Write allow
 run_case rule-report '"The rule is fixed and the diff is clean."' Write allow
+# round-2 review of the 2026-12-06 train: the past tense exempted a premise that draws a consequence
+run_case past-premise-consequence '"This was always the cable, so I replace it."' Write block
+run_case past-narration '"It was always the cable in that rig."' Write allow
 run_case hedged-universal '"That is almost always the cable.\n\n1. **Swap** the cable."' - block
 
 # --- the record carries the sentence, early enough for the dispatcher's 300-character record (2026-11-18) ---

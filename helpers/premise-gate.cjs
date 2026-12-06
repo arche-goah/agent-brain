@@ -90,7 +90,18 @@ const BUILTIN_GENERALISATION = [
 ];
 // A sentence that DESCRIBES what was just built or changed is no premise (2026-12-05 replay, 471 record-mode hits, 0 of
 // 7 sampled real: "the gate now ends with 0 every time", "it never switches"). The instance adds its words.
-const BUILTIN_DESCRIBES = ['\\bnow\\b', '\\b(?:was|were|had|has been|have been)\\b', '\\bfrom\\s+now\\s+on\\b', '\\bsince\\s+the\\s+(fix|change)\\b', '\\bby\\s+design\\b'];
+const BUILTIN_DESCRIBES = ['\\bnow\\b', '\\bfrom\\s+now\\s+on\\b', '\\bsince\\s+the\\s+(fix|change)\\b', '\\bby\\s+design\\b'];
+
+// The past tense describes too - unless the sentence draws a consequence from it (round-2 review of the 2026-12-06 train:
+// "This was always the cable, so replace it" passed as narration; the consequence after it is what makes it a premise).
+const PAST = /\b(?:was|were|had|has been|have been)\b/iu;
+const CONSEQUENCE = /(?:,|;|\s)\s*(?:so|therefore|hence|thus|that'?s why|which is why)\b/iu;
+function describesPast(sentence, gen) {
+  if (!PAST.test(sentence)) return false;
+  const m = sentence.match(gen);
+  const after = m ? sentence.slice(m.index + m[0].length) : sentence;
+  return !CONSEQUENCE.test(after);
+}
 
 // (b) an instruction handed to the operator — the cheap textual half of "an
 // action rests on it". The expensive half (files written, decision asked) comes
@@ -219,7 +230,7 @@ process.stdin.on('end', () => {
     const instr = buildRegex(BUILTIN_INSTRUCTION, 'instruction_patterns', cwd, 'imu');
     for (const t of seen.texts) {
       const clean = stripQuoted(t.text);
-      const sents = clean.split(/(?<=[.!?:])\s+|\n+/).filter((x) => gen.test(x) && !describes.test(x));
+      const sents = clean.split(/(?<=[.!?:])\s+|\n+/).filter((x) => gen.test(x) && !describes.test(x) && !describesPast(x, gen));
       if (!sents.length) continue;
       const later = seen.actions.filter((a) => a.at > t.at).map((a) => a.name);
       let why = null;
