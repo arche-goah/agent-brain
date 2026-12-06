@@ -608,6 +608,21 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin edit by script" Bash command "python3 bump.py m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by cp" Bash command "cp /tmp/x m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read by cat (control)" Bash command "cat m/.claude-plugin/marketplace.json" allow
+  # a quoted path with a space (train review 2026-12-06: the quoted-target tail let these pass)
+  tr_probe "mechanism-guard/core rule: pin edit by sed -i, quoted path with a space" Bash command 'sed -i s/a/b/ "/x/My Repo/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin edit by script, quoted path with a space" Bash command "python3 bump.py '/x/My Repo/.claude-plugin/marketplace.json'" block
+  tr_probe "mechanism-guard/core rule: pin edit by cp, quoted target with a space" Bash command 'cp new.json "/x/My Repo/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin edit by redirect, quoted target with a space" Bash command 'jq . x > "/x/My Repo/.claude-plugin/marketplace.json"' block
+  # train review 2026-12-06: the sed-w alternative ran over spaces and held quoted prose with a w-word before the path
+  tr_probe "mechanism-guard/core rule: prose with a w-word before the pin path passes" Bash command 'python3 rec.py new --incident "the pin was moved: m/.claude-plugin/marketplace.json, by hand"' allow
+  tr_probe "mechanism-guard/core rule: sed -n w to the pin still holds" Bash command 'sed -n "w m/.claude-plugin/marketplace.json" x' block
+  tr_probe "mechanism-guard/core rule: pin edit by sed -n w, path with a space" Bash command 'sed -n "w /x/My Repo/.claude-plugin/marketplace.json" x' block
+  tr_probe "mechanism-guard/core rule: pin read by cat, quoted path with a space (control)" Bash command 'cat "/x/My Repo/.claude-plugin/marketplace.json"' allow
+  # 2026-12-05 (macOS instance, held twice that day): the path inside a quoted prose argument is text, not a target
+  tr_probe "mechanism-guard/core rule: path named in a quoted prose argument of a script" Bash command "python3 rec.py new --incident \"a git log -- .claude-plugin/marketplace.json was held; then more\" --way agent" allow
+  tr_probe "mechanism-guard/core rule: path named in a PR body" Bash command "gh pr create --title x --body \"the pin in .claude-plugin/marketplace.json moved\"" allow
+  tr_probe "mechanism-guard/core rule: pin edit by script, path quoted as one argument" Bash command "python3 bump.py \"m/.claude-plugin/marketplace.json\"" block
+  tr_probe "mechanism-guard/core rule: pin edit by script after quoted prose" Bash command "python3 bump.py --note \"x y\" m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read by sed -n (control)" Bash command "sed -n 1,40p m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: pin read by awk (control)" Bash command "awk '/name/' m/.claude-plugin/marketplace.json" allow
   # Windows review of #533 (2026-11-17): GNU awk edits in place - awk is a reader only without `-i inplace`
