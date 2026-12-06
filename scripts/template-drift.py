@@ -166,7 +166,8 @@ def key_drift(repo, template):
     if not gone:
         return None
     return (f"note: settings: {len(gone)} setting(s) of the core template are not in this brain's .claude/settings.json "
-            f"- {', '.join(gone)}. Take them over (a settings edit is the operator's), or set the brain's own value")
+            f"- {', '.join(gone)}. Take them over (a settings edit is the operator's), or set the brain's own value; "
+            f"a per-person value goes into .claude/settings.local.json and counts as that choice")
 
 
 def wanted_auto(user_template, org, key="autoMode"):

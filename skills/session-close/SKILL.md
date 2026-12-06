@@ -29,7 +29,7 @@ then an explicit release follows.
 1. **Secure open work (semantic — no script can do this):**
    - **The instance's own close steps run first (2026-11-23):** the instance rules file
      (`.claude/rules/working-rules-instance.md`) and the instance's feedback rules
-     (`.claude/rules/feedback.md`) may each carry steps for the session close - under a heading
+     (`.claude/rules/feedback.md` or the instance's equivalent) may each carry steps for the session close - under a heading
      or as a single bullet; every line that names the close ("session close", "close report", or
      the instance language's word for it) counts (Windows reviews of 2026-11-24 and 2026-11-26: an
      instance keeps its close rules as bullets in feedback.md, and a heading test missed them).
