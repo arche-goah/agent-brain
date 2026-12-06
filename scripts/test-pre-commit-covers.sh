@@ -93,6 +93,23 @@ printf '%s\n' '#!/usr/bin/env bash' '# covers: env-probe' '# pre-commit: covers'
 echo on > "$R/env-probe.txt"; gq -C "$R" add env-probe.txt scripts/test-env-probe.sh
 o=$(cd "$R" && GIT_INDEX_FILE="$R/.git/index" bash "$HOOK" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && ok "a fixture runs without the commit's GIT_INDEX_FILE" || bad "git env reached the fixture" "rc=$rc out: $o"
+gq -C "$R" commit -qm env
+
+# A fixture writes only into its own temp dir (2026-12-06): an instance brain's core/ checkout that a green fixture
+# changes - here through a link, the incident's shape - blocks, named; a fixture that leaves core/ alone passes.
+mkdir -p "$R/core"; echo '{}' > "$R/core/hooks.json"; gq init -q "$R/core"; gq -C "$R/core" add -A; gq -C "$R/core" commit -qm core
+printf '%s\n' '#!/usr/bin/env bash' '# covers: core-writer' '# pre-commit: covers' \
+  'T=$(mktemp -d); ln -s "$PWD/core" "$T/core"; echo x > "$T/core/hooks.json"; rm -rf "$T"; echo "core-writer: green"' > "$R/scripts/test-core-writer.sh"
+echo on > "$R/core-writer.txt"; gq -C "$R" add core-writer.txt scripts/test-core-writer.sh
+o=$(hook "$R"); rc=$?
+[[ $rc -ne 0 && "$o" == *"fixture scripts/test-core-writer.sh changed the live core checkout"* ]] \
+  && ok "a green fixture that writes into the linked core checkout blocks, named" || bad "core write not caught" "rc=$rc out: $o"
+gq -C "$R" reset -q; gq -C "$R/core" checkout -q -- hooks.json; rm -f "$R/scripts/test-core-writer.sh"
+printf '%s\n' '#!/usr/bin/env bash' '# covers: core-reader' '# pre-commit: covers' \
+  'T=$(mktemp -d); ln -s "$PWD/core" "$T/core"; cat "$T/core/hooks.json" >/dev/null; rm -rf "$T"; echo "core-reader: green"' > "$R/scripts/test-core-reader.sh"
+echo on > "$R/core-reader.txt"; gq -C "$R" add core-reader.txt scripts/test-core-reader.sh
+o=$(hook "$R"); rc=$?
+[[ $rc -eq 0 ]] && ok "a fixture that only reads the linked core passes (control)" || bad "reading fixture blocked" "rc=$rc out: $o"
 
 echo ""
 [ "$fails" -eq 0 ] && echo "pre-commit covers: all $checks checks pass" || echo "pre-commit covers: $fails of $checks FAILED"

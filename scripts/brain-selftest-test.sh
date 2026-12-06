@@ -141,6 +141,31 @@ else
   bad "a fixture inherited the caller's BRAIN_SELFTEST_BG — hook mode leaked into the proof"
 fi
 
+# --- a fixture that changes the live core checkout is named (2026-12-06) -----------
+# The incident's shape: a fixture links its temp core to the brain's core/ and writes through the link. Control: a
+# fixture that only reads through the link leaves no such line.
+rm -f "$TMP/brain/scripts/test-env-probe.sh"
+mkdir -p "$TMP/brain/core" && printf '{}\n' > "$TMP/brain/core/hooks.json"
+git -C "$TMP/brain/core" init -q && git -C "$TMP/brain/core" add hooks.json \
+  && git -C "$TMP/brain/core" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -qm core
+printf '%s\n' '#!/usr/bin/env bash' 'T=$(mktemp -d); ln -s "$PWD/core" "$T/core"; cat "$T/core/hooks.json" >/dev/null; rm -rf "$T"' \
+  > "$TMP/brain/scripts/test-core-reader.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'T=$(mktemp -d); ln -s "$PWD/core" "$T/core"; echo x > "$T/core/hooks.json"; rm -rf "$T"' \
+  > "$TMP/brain/scripts/test-core-writer.sh"
+coreout=$(cd "$TMP/brain" && bash "$HERE/brain-selftest.sh" --fixtures-only "$TMP/brain" 2>&1)
+if grep -q 'test-core-writer changed the live core checkout' <<<"$coreout"; then
+  ok "a fixture that writes into the linked core checkout is named"
+else
+  bad "a fixture changed core/ and the run said nothing"
+fi
+if grep -q 'test-core-reader changed' <<<"$coreout"; then
+  bad "a fixture that only reads core/ was named (control)"
+else
+  ok "a fixture that only reads core/ is not named (control)"
+fi
+git -C "$TMP/brain/core" checkout -q -- hooks.json
+rm -f "$TMP/brain/scripts/test-core-reader.sh" "$TMP/brain/scripts/test-core-writer.sh"
+
 # NOT asserted here, deliberately: "no comment in brain-selftest.sh names a script that
 # it would thereby clear". I wrote that check and it fired on `brain-check.sh` (named in
 # a comment that legitimately describes the relationship between the two) and on the
@@ -152,4 +177,4 @@ fi
 
 echo
 if (( fails )); then echo "brain-selftest-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-selftest-test: all 8 checks passed"
+echo "brain-selftest-test: all 10 checks passed"
