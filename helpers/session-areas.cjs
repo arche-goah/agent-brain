@@ -129,6 +129,9 @@ function areasFromCall(input) {
   for (const words of commitCalls(ti.command, ps)) {
     const ci = words.indexOf('commit');
     const sh = shared[k++];
+    // A target directory the command names through a variable it does not set is unknown: no area at all, never a guess
+    // at the cwd (measured 2026-12-06: `git -C $W commit -- mcp/scripts/x.sh` was recorded as `<brain>/mcp/scripts`).
+    if (sh ? sh.unresolved : /\$/.test(words.slice(0, ci).join(' '))) continue;
     const c = words.slice(0, ci).indexOf('-C');   // `git commit -C <sha>` after the verb is a message source
     // A leading `~` is the home folder (measured 2026-11-20: `git -C ~/Projects/<repo> commit -- scripts/x.py` from
     // the brain resolved to `<brain>/~/...`, no folder, and the file landed in `<brain>/scripts` - a false OVERLAP).
@@ -148,6 +151,7 @@ function areasFromCall(input) {
       continue;
     }
     for (const s of specs) {
+      if (/\$/.test(s)) continue;   // a pathspec through an unset variable is unknown too
       const abs = path.resolve(repoRoot(norm(base)) || base, nativePath(s));
       let isDir = false; try { isDir = fs.statSync(abs).isDirectory(); } catch (e) { isDir = false; }
       out.push(areaOf(abs, isDir));
@@ -250,10 +254,15 @@ function overlaps(me, peers, now, talked) {
       for (const c of me.claims || []) for (const [b, vb] of theirs) if (claimMeets(c, b, vb, true)) out.push({ key: `${p.id}|m|${c.file ? c.path : b}`, peer: p, path: c.file ? c.path : b, why: `claimed by ${me.name}${c.note ? ` (${c.note})` : ''}, written by ${p.name}` });
       continue;
     }
+    // A session that holds file claims has named its files: against it, two writes meet only on a common file, not
+    // on folders that contain each other (measured 2026-12-06: a peer with claims on scripts/onpc-watch*.sh wrote
+    // scripts/onpc-watch.sh, and "both write scripts/hooks" came every few minutes against a session writing hooks).
+    const byFile = [me, p].some((s) => (s.claims || []).some((c) => c.file));
     for (const [a, va] of mine) {
       for (const [b, vb] of theirs) {
         const aRepo = va.root === a; const bRepo = vb.root === b;
         if (a === b ? aRepo : !((inside(a, b) && !bRepo) || (inside(b, a) && !aRepo))) continue;
+        if (byFile && (va.files || []).length && (vb.files || []).length && !va.files.some((f) => vb.files.includes(f))) continue;
         const at = a.length >= b.length ? a : b;
         out.push({ key: `${p.id}|w|${at}`, peer: p, path: at, why: 'both write' });
       }
