@@ -59,7 +59,7 @@ function judgeStart(cmd, ps, cwd) {
     else {
       repo = repoOf(s.dir);
       if (!repo) return null;
-      prs = JSON.parse(gh(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '30', '--json', 'number,title,headRefName']));
+      prs = JSON.parse(gh(['pr', 'list', '-R', repo, '--state', 'open', '--limit', String(LIST_LIMIT), '--json', 'number,title,headRefName']));
     }
   } catch (e) { return null; }
   if (!Array.isArray(prs) || !prs.length) return null;
@@ -72,14 +72,21 @@ function judgeStart(cmd, ps, cwd) {
     '`# PRS-READ: <the closest PR, or none>`.';
 }
 
+// Every open PR, not one page (2026-12-06, measured on a macOS instance: the branch-start list read 30 and said "30 open
+// PR(s)" with 98 open; the overlap list read 100 of 109). gh pages up to this cap itself; 98 PRs with files took 3 s.
+const LIST_LIMIT = 1000;
+
 function gh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });
+  // fixture seam PR_OVERLAP_GH: a node script standing in for gh (same form as INSTANCE_KEY_GATE_GH; runs on Windows too)
+  const fake = process.env.PR_OVERLAP_GH;
+  return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
+    { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
 function read(t) {
   if (process.env.PR_OVERLAP_FIXTURE) return JSON.parse(process.env.PR_OVERLAP_FIXTURE);
   const files = gh(['api', `repos/${t.repo}/compare/${t.base}...${t.head}`, '--jq', '[.files[].filename]']);
-  const prs = gh(['pr', 'list', '-R', t.repo, '--state', 'open', '--limit', '100',
+  const prs = gh(['pr', 'list', '-R', t.repo, '--state', 'open', '--limit', String(LIST_LIMIT),
     '--json', 'number,title,headRefName,files']);
   return { files: JSON.parse(files), prs: JSON.parse(prs) };
 }

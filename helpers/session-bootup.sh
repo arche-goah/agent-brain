@@ -334,8 +334,10 @@ if [[ -n "$BOOT_BG" && -f "$HERE/shared-memory-check.sh" ]]; then
   smc_pid=$!
 fi
 if [[ -n "$BOOT_BG" && -n "$eco_owner" && -f "$HERE/../scripts/pr-ball.py" ]]; then
-  gh api graphql -f q="user:$eco_owner is:pr is:open archived:false" -f query='query($q: String!) { viewer { login }
-    search(query: $q, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest {
+  # --paginate (2026-12-06, measured: one page of 100 read 100 of 109 open PRs): gh follows pageInfo/$endCursor and
+  # prints the pages one after another; pr-ball.py joins them.
+  gh api graphql --paginate -f q="user:$eco_owner is:pr is:open archived:false" -f query='query($q: String!, $endCursor: String) { viewer { login }
+    search(query: $q, type: ISSUE, first: 100, after: $endCursor) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest {
       number isDraft mergeStateStatus createdAt body repository { name } author { login }
       commits(last: 1) { nodes { commit { oid committedDate } } }
       reviews(last: 30) { nodes { author { login } state submittedAt body } }
