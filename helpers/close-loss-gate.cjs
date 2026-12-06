@@ -142,7 +142,7 @@ function judge(input) {
     `or withhold the release and say what is awaited. Open: ${open.join('; ')}`;
 }
 
-module.exports = { judge, replyText };
+module.exports = { judge, replyText, BUILTIN_RELEASE, rx };
 
 if (require.main === module) {
   let raw = '';

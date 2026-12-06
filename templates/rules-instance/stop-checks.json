@@ -227,6 +227,17 @@
       "required": true
     },
     {
+      "label": "CLOSE-POSITION",
+      "marker": "CLOSE-POSITION",
+      "cmd": "core/helpers/close-release-position-gate.cjs",
+      "mode": "block",
+      "extract": "release stands in line (\\d+ of \\d+)",
+      "template": "The release stands in line {1} - write it alone as the first or the last line (\"You can shut down.\" or \"Not yet, because X.\")",
+      "maxLength": 200,
+      "onReissue": "run",
+      "required": true
+    },
+    {
       "label": "STALE PEER",
       "marker": "PEER-SESSION-GATE",
       "cmd": "core/helpers/peer-session-gate.cjs",
