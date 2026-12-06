@@ -537,6 +537,19 @@ printf '{"checks":[{"label":"CLIMB","marker":"CLIMB-PROBE","cmd":"scripts/../../
 case "$(feed7)" in *'kind='*) bad "a .. path climbed out and ran";; *'outside the allowed folders'*) ok "a .. path cannot climb out";; *) bad "climb case: $(feed7)";; esac
 printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/probe.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
+# The same project reached through a symlink (2026-12-04, macOS instance: a shell in a symlinked project path refused
+# every check). The row names the script by its real path, the project dir is the link. Skipped where ln -s cannot link.
+LNK="$T/cfg7-link"
+if ln -s "$CFG7" "$LNK" 2>/dev/null && [ -L "$LNK" ]; then
+  printf '{"checks":[{"label":"VIALINK","marker":"VIALINK-PROBE","cmd":"%s","mode":"block"}]}' "$(native "$CFG7/scripts/probe.cjs")" > "$CFG7/.claude/rules/stop-checks.json"
+  OUT13="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$LNK" | CLAUDE_PROJECT_DIR="$LNK" node "$D" 2>/dev/null)"
+  case "$OUT13" in *'kind='*) ok "a project reached through a symlink runs its own script";; *) bad "symlinked project refused its own script: $OUT13";; esac
+  printf '{"checks":[{"label":"OUTSIDE","marker":"OUTSIDE-PROBE","cmd":"%s","mode":"block"}]}' "$(native "$PROBE")" > "$CFG7/.claude/rules/stop-checks.json"
+  OUT14="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$LNK" | CLAUDE_PROJECT_DIR="$LNK" node "$D" 2>/dev/null)"
+  case "$OUT14" in *'kind='*) bad "through a symlink, a script outside the allowed folders ran: $OUT14";; *) ok "through a symlink, a script outside still does not run (control)";; esac
+else
+  ok "symlink cases skipped (ln -s cannot link here)"
+fi
 
 # --- SubagentStop (2026-12-05): only rows marked "subagent": true run, on the AGENT's transcript, as recorders ---
 CFG8="$T/cfg8"; mkdir -p "$CFG8/.claude/rules" "$CFG8/.claude-state"
