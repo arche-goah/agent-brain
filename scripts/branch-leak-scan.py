@@ -27,7 +27,9 @@ KINDS = {'person': 'a watched name', 'instance': 'a watched name', 'email': 'a p
 
 
 def git(clone, *a):
-    return subprocess.run(['git', '-C', str(clone), *a], capture_output=True, text=True, encoding='utf-8')
+    # errors='replace' (round-2 review of the 2026-12-06 train): commit metadata in another encoding raised a traceback
+    # with exit 1, which reads as "a leak", not as "not run"; a replaced byte cannot hide an ASCII name
+    return subprocess.run(['git', '-C', str(clone), *a], capture_output=True, text=True, encoding='utf-8', errors='replace')
 
 
 def main(argv):

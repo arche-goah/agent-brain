@@ -33,6 +33,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 HERE = Path(__file__).resolve().parent
 LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:\[node "[^"]*?([\w.-]+)\.cjs"\]:\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
@@ -58,12 +61,14 @@ MARKERS: list = []     # the table's markers - the labels a sentence can stand i
 def _operator_lines(root: str) -> dict:
     """The `lines` of the brain's .claude/rules/operator-lines.json, BOM stripped - the rule of
     helpers/operator-lines.cjs, the one reader in node."""
-    try:
-        raw = (Path(root) / ".claude" / "rules" / "operator-lines.json").read_text(encoding="utf-8").lstrip("\ufeff")
-        d = json.loads(raw).get("lines") or {}
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError, AttributeError):  # CHECK-OK: operator-lines.json is optional instance data; without it only the operator wording is missing
-        return {}
+    # A missing file is optional instance data; a PRESENT file that does not parse is named on stderr (round-2 review of
+    # the 2026-12-06 train: the broad except swallowed it, the class json_file.load exists for).
+    notes: list = []
+    d = json_file.load(Path(root) / ".claude" / "rules" / "operator-lines.json", {}, notes=notes)
+    for n in notes:
+        print(f"gate-health: {n}", file=sys.stderr)
+    lines = d.get("lines") if isinstance(d, dict) else None
+    return lines if isinstance(lines, dict) else {}
 
 
 def operator_sentences(root: str) -> list:
