@@ -437,6 +437,13 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: submodule update --remote" Bash command "git submodule update --remote core" block
   tr_probe "mechanism-guard/core rule: submodule update --remote=main after a separator" Bash command "cd /r && git -C /r submodule update --init --remote=main" block
   tr_probe "mechanism-guard/core rule: submodule update --init" Bash command "git submodule update --init core" allow
+  # 2026-12-06: a local git config write in a linked worktree changes the shared clone and the live core/
+  tr_probe "mechanism-guard/core rule: local git config write" Bash command "git config brain.preCommitFetch false" block
+  tr_probe "mechanism-guard/core rule: git -C config --local write" Bash command "git -C /tmp/wt config --local user.name x" block
+  tr_probe "mechanism-guard/core rule: git -C quoted path with a space, config write" Bash command "git -C \"/d/work dir/wt\" config core.hooksPath x" block
+  tr_probe "mechanism-guard/core rule: git config --get reads" Bash command "git config --get remote.origin.url" allow
+  tr_probe "mechanism-guard/core rule: git config --global" Bash command "git config --global user.name x" allow
+  tr_probe "mechanism-guard/core rule: git -c one command" Bash command "git -c user.name=x commit -m y" allow
   tr_probe "mechanism-guard/core rule: the phrase inside a commit message" Bash command "git -C /r commit -m \"docs: never git submodule update --remote\"" allow
   # review of the macOS instance on #627: git's global options before submodule, and a shell comment after the command
   tr_probe "mechanism-guard/core rule: submodule --remote after -c" Bash command "git -c protocol.file.allow=always submodule update --remote core" block
