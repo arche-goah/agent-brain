@@ -211,6 +211,18 @@ except Exception:
 sys.exit(0 if os.path.basename(os.environ["CANDIDATE"]) in manual else 1)
 PY
 }
+# A fixture writes only into its own temp dir (2026-12-06, macOS instance: a fixture linked $T/core to the brain's live
+# core checkout and a new case wrote core/hooks/hooks.json through the link; only a later git status showed it). The
+# core/ checkout of an instance brain is compared after every fixture; a change is red, named, and never repaired here.
+core_snap() { [ -e core/.git ] || return 0; git -C core rev-parse HEAD 2>/dev/null; git -C core status --porcelain 2>/dev/null; }
+CORE_BEFORE=$(core_snap)
+core_check() {
+  local now; now=$(core_snap)
+  [ "$now" = "$CORE_BEFORE" ] && return 0
+  echo "  !!  $1 changed the live core checkout (core/) - a fixture writes only into its own temp dir"
+  diff <(printf '%s\n' "$CORE_BEFORE") <(printf '%s\n' "$now") | sed -n 's/^[<>] /        /p' | head -8
+  fail=1; CORE_BEFORE=$now
+}
 for t in scripts/test-*.sh core/scripts/test-*.sh \
          scripts/*-test.sh core/scripts/*-test.sh; do
   name=$(basename "$t" .sh)
@@ -227,6 +239,7 @@ for t in scripts/test-*.sh core/scripts/test-*.sh \
     { echo "$out" | grep -aE 'FAIL' | head -8; echo "$out" | grep -aqE 'FAIL' || echo "$out" | tail -5; } | sed 's/^/        /'
     fail=1
   fi
+  core_check "$name"
 done
 # Node fixtures: a `.cjs` fixture was found by no loop, so a gate proven only by one counted as proven while
 # its proof never ran (audit-audit 2026-11-02: six instance `.cjs` fixtures). A live probe that calls a model
@@ -244,6 +257,7 @@ for t in scripts/test-*.cjs scripts/*-test.cjs scripts/hooks/test-*.cjs core/scr
     { echo "$out" | grep -aE 'FAIL' | head -8; echo "$out" | grep -aqE 'FAIL' || echo "$out" | tail -5; } | sed 's/^/        /'
     fail=1
   fi
+  core_check "$name"
 done
 for t in scripts/*-test.py core/scripts/*-test.py scripts/test-*.py core/scripts/test-*.py; do
   name=$(basename "$t")
@@ -260,6 +274,7 @@ for t in scripts/*-test.py core/scripts/*-test.py scripts/test-*.py core/scripts
     echo "$out" | grep -aE 'FAIL' | tail -5 | sed 's/^/        /'
     fail=1
   fi
+  core_check "$name"
 done
 shopt -u nullglob
 echo
