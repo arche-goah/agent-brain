@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""branch-leak-scan: every branch of a PUBLIC repo, scanned for names of the watch list in its commits.
+"""branch-leak-scan: every branch of a PUBLIC repo, scanned for leaks in its commits - every class leak-scan knows
+(watched names, private e-mail addresses, home paths, private IPs, MACs).
 
 Why (the operator, 2026-12-05, translated: "how can the private name keep coming into the public repo? there is CI and
 checks, aren't there?" - then "you must make sure it cannot happen again"): measured on the macOS instance the same day,
@@ -9,17 +10,20 @@ public for a month. Nothing looked at branches whose PR was gone. This script do
 given clone and runs leak-scan's commit check on what each branch carries beyond the default branch.
 
     branch-leak-scan.py --clone <clone of the public repo> [--base origin/main] [--names <leak-names.json>]
-Exit 0 = clean, 1 = a branch carries a watched name (named, matches redacted), 2 = could not run (no clone, no list,
+Exit 0 = clean, 1 = a branch carries a leak (named with the kind of finding, matches redacted), 2 = could not run (no clone, no list,
 fetch failed) - never a silent 0.
 """
 import argparse
-import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# leak-scan's finding classes, as the report names them
+KINDS = {'person': 'a watched name', 'instance': 'a watched name', 'email': 'a private e-mail address',
+         'home_path': 'a home path', 'private_ip': 'a private IP address', 'mac': 'a MAC address'}
 
 
 def git(clone, *a):
@@ -46,18 +50,26 @@ def main(argv):
         return 2
     refs = [r for r in git(a.clone, 'for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin').stdout.split()
             if r not in (a.base, 'origin/HEAD', 'origin')]
-    # one git log over every branch first: a text that names nobody of the list needs no per-branch leak-scan (94 branches
-    # took 6.7 s per branch run, the session-start budget is 5 s - measured 2026-12-05)
-    try:
-        wl = json.loads(env['LEAK_NAMES_JSON'])
-        words = [str(w).casefold() for k in ('names', 'instances') for w in (wl.get(k) or []) if str(w).strip()]
-    except ValueError:
-        words = []
-    if words:
-        blob = git(a.clone, 'log', '--remotes=origin', '--not', a.base, '--format=%an%n%ae%n%cn%n%ce%n%B').stdout.casefold()
-        if not any(w in blob for w in words):
-            print(f'branch-leak-scan: {len(refs)} branch(es) read, 0 with a watched name')
-            return 0
+    # one leak-scan over the log of every branch first: when that whole text holds no finding of ANY class leak-scan
+    # knows, no branch can, and the per-branch runs are skipped (94 branches took 6.7 s per branch run, the session-start
+    # budget is 5 s - measured 2026-12-05). A finding here only opens the per-branch runs; each branch is judged and
+    # labelled by its own findings, never by another branch's.
+    log = git(a.clone, 'log', '--remotes=origin', '--not', a.base, '--format=%an <%ae>%n%cn <%ce>%n%B')
+    if log.returncode != 0:
+        print(f'branch-leak-scan: NOT run - git log failed: {log.stderr.strip()[:200]}')
+        return 2
+    with tempfile.TemporaryDirectory() as td:
+        blob = Path(td) / 'all-branches.txt'
+        with open(blob, 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(log.stdout)
+        pre = subprocess.run([sys.executable, str(HERE / 'leak-scan.py'), '--root', str(a.clone), '--no-tree',
+                              '--text', str(blob)], capture_output=True, text=True, encoding='utf-8', env=env)
+    if pre.returncode == 0:
+        print(f'branch-leak-scan: {len(refs)} branch(es) read, 0 with a leak')
+        return 0
+    if pre.returncode != 1:
+        print(f'branch-leak-scan: NOT read - leak-scan over all branches rc={pre.returncode}')
+        return 2
     hits = []
     for ref in refs:
         r = subprocess.run([sys.executable, str(HERE / 'leak-scan.py'), '--root', str(a.clone), '--no-tree',
@@ -69,11 +81,16 @@ def main(argv):
             print(f'branch-leak-scan: NOT read - {ref}: leak-scan rc={r.returncode}')
             return 2
     for ref, lines in hits:
-        print(f'!! {ref} carries a watched name in {len(lines)} place(s):')
+        kinds = []
+        for l in lines:
+            k = KINDS.get(l[4:l.find(']')] if l.startswith('!! [') else '', 'a leak')
+            if k not in kinds:
+                kinds.append(k)
+        print(f'!! {ref} carries {" and ".join(kinds)} in {len(lines)} place(s):')
         for l in lines[:4]:
             print(f'   {l}')
         print(f'   delete it: gh api -X DELETE repos/<owner>/<repo>/git/refs/heads/{ref.split("/", 1)[1]}')
-    print(f'branch-leak-scan: {len(refs)} branch(es) read, {len(hits)} with a watched name')
+    print(f'branch-leak-scan: {len(refs)} branch(es) read, {len(hits)} with a leak')
     return 1 if hits else 0
 
 

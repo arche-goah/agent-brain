@@ -27,6 +27,19 @@ case "$OUT" in *'origin/clean carries'*) bad "the clean branch was named";; *) o
 git -C "$T/origin.git" update-ref -d refs/heads/leaky
 OUT="$(run)"; rc=$?
 [ "$rc" = 0 ] && ok "after the branch is deleted on the remote: exit 0 (fetch prunes it)" || bad "after delete exit $rc: $OUT"
+# every class leak-scan reports counts, and one branch's verdict never depends on another branch: a private author
+# e-mail with no watched name anywhere is a finding of its own (built in two parts so the tree scan does not see it)
+PRIV="kim.sample@$(printf 'mail').$(printf 'net')"
+g -C "$T/work" checkout -q main; g -C "$T/work" checkout -q -b mailonly; echo d > "$T/work/d.txt"; g -C "$T/work" add d.txt
+git -C "$T/work" -c user.name=neutral -c user.email="$PRIV" commit -q -m mail; g -C "$T/work" push -q origin mailonly
+OUT="$(run)"; rc=$?
+[ "$rc" = 1 ] && ok "a branch with only a private author e-mail, the only leaky one: exit 1" || bad "e-mail-only exit $rc, wanted 1: $OUT"
+case "$OUT" in *'origin/mailonly carries a private e-mail address'*) ok "the e-mail branch is named by its kind";; *) bad "e-mail branch not named by its kind: $OUT";; esac
+case "$OUT" in *'origin/clean carries'*) bad "the clean branch was named next to the e-mail branch";; *) ok "the clean branch stays unnamed next to the e-mail branch";; esac
+g -C "$T/work" push -q origin leaky
+OUT="$(run)"; rc=$?
+case "$OUT" in *'origin/mailonly carries a watched name'*) bad "the e-mail branch is mislabelled once a name branch exists: $OUT";; *'origin/mailonly carries a private e-mail address'*) ok "with a name branch beside it the e-mail branch keeps its own label";; *) bad "e-mail branch missing next to a name branch: $OUT";; esac
+g -C "$T/work" push -q --delete origin leaky mailonly
 OUT="$(env -u LEAK_NAMES_JSON "$PY" "$HERE/branch-leak-scan.py" --clone "$(native "$T/scan")" --names "$(native "$T/none.json")" 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "no watch list: not run (2), never a silent 0" || bad "no list gave exit $rc"
 [ "$fail" = 0 ] && echo "branch-leak-scan: all cases pass" || { echo "branch-leak-scan: FAILURES"; exit 1; }
