@@ -187,7 +187,10 @@ function localTimeOnly(cwd) {
 // verified when its exact wording stands in a source of this session (the session-start report's "27 days old", a
 // tool's output), or when this turn ran a command that reads a time (date, a git or gh timestamp, boot time). A
 // daypart in a sentence with a future marker ("the train PR this evening") is a plan, not a claim about the past.
-const TIME_READ = /\b(?:date\b|kern\.boottime|mergedAt|createdAt|updatedAt|closedAt|committedDate|publishedAt|%a[dDIi]|%c[dDIi]|stat\s+-[fc]|uptime\b|last\s+reboot)/;
+// Read only from a shell command, and `date` only as a word of its own (round-2 review of the 2026-12-06 train: over the whole
+// tool-input JSON `\bdate\b` matched "up-to-date", `--date` and prose in an Edit, and marked every time word of the turn as
+// verified). A command word is not preceded by a hyphen and not followed by one.
+const TIME_READ = /(?:(?<![\w-])date(?![\w=-])|\b(?:kern\.boottime|mergedAt|createdAt|updatedAt|closedAt|committedDate|publishedAt|%a[dDIi]|%c[dDIi]|stat\s+-[fc]|uptime\b|last\s+reboot))/;
 function verifiedBySource(phrase, sources) {
   const p = phrase.toLowerCase().replace(/\s+/g, ' ').trim();
   if (p.length < 6) return false;
@@ -274,7 +277,7 @@ function analyze(transcriptPath) {
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
         if (b.type === 'text' && b.text) events.push({ text: b.text });
-        if (b.type === 'tool_use' && b.input && TIME_READ.test(JSON.stringify(b.input))) events.push({ timeRead: true });
+        if (b.type === 'tool_use' && b.input && typeof b.input.command === 'string' && TIME_READ.test(b.input.command)) events.push({ timeRead: true });
       }
     }
   }

@@ -93,6 +93,10 @@ rec_tr() { # $1 name, $2 extra record line (json) before the reply, $3 reply tex
 }
 rec_tr rec-copied '{"message":{"role":"user","content":"session start: brain-scan 27 days old"}}' '"The brain-scan is 27 days old, so it is due."' '"would_block":false'
 rec_tr rec-time-read '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sysctl -n kern.boottime"}}]}}' '"The Mac was restarted 5 days ago."' '"would_block":false'
+# round-2 review of the 2026-12-06 train: `date` inside "up-to-date", `--date` or an Edit's prose read no time
+rec_tr rec-date-command '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"date +%s"}}]}}' '"The Mac was restarted 5 days ago."' '"would_block":false'
+rec_tr rec-up-to-date-edit '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"Edit","input":{"file_path":"/x.md","new_string":"the branch is up-to-date, see the date line"}}]}}' '"The Mac was restarted 5 days ago."' '"would_block":true'
+rec_tr rec-up-to-date-bash '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"echo up-to-date; git log --date=iso -0"}}]}}' '"The Mac was restarted 5 days ago."' '"would_block":true'
 run_case rec-planned '"I will open the train PR this evening."' record '"would_block":false' "$EN" --record
 # v3: a daypart the clock has reached is consistent with the clock (the --clock check catches the impossible one)
 TIME_GATE_NOW=2026-10-16T22:00:00 rec_tr rec-daypart-reached '{"message":{"role":"user","content":"ok"}}' '"My checks of this evening only tested the form."' '"would_block":false'
