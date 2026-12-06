@@ -9,8 +9,9 @@ PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail=0
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+pass=0; total=0
+ok()  { echo "  OK   $1"; pass=$((pass+1)); total=$((total+1)); }
+bad() { echo "  FAIL $1"; fail=1; total=$((total+1)); }
 g() { git -c user.name=neutral -c user.email=n@example.invalid -c init.defaultBranch=main "$@"; }
 g init -q --bare "$T/origin.git"
 g clone -q "$T/origin.git" "$T/work" 2>/dev/null
@@ -42,4 +43,5 @@ case "$OUT" in *'origin/mailonly carries a watched name'*) bad "the e-mail branc
 g -C "$T/work" push -q --delete origin leaky mailonly
 OUT="$(env -u LEAK_NAMES_JSON "$PY" "$HERE/branch-leak-scan.py" --clone "$(native "$T/scan")" --names "$(native "$T/none.json")" 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "no watch list: not run (2), never a silent 0" || bad "no list gave exit $rc"
+echo "RESULT $pass/$total"   # the count CI compares with main (scripts/fixture-counts.json)
 [ "$fail" = 0 ] && echo "branch-leak-scan: all cases pass" || { echo "branch-leak-scan: FAILURES"; exit 1; }
