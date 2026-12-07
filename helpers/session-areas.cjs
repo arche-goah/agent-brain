@@ -23,8 +23,9 @@
  * Who a session is (name as ListAgents shows it, pid, status) is read from the harness's own session
  * registry `<config dir>/sessions/<pid>.json`, never rebuilt. A record whose pid is gone is deleted.
  * An area is the written file's folder, cut to AREA_DEPTH levels below its repo root; two areas
- * overlap when equal or one contains the other — a repo root alone (a commit without paths) is
- * shown, never an overlap, since every session commits in the brain. Fails open: a hook error is
+ * overlap when equal, or when one contains the other AND the outer one's writes reach into the inner
+ * one (`reachesInto`) — a repo root alone (a commit without paths) is shown, never an overlap, since
+ * every session commits in the brain. Fails open: a hook error is
  * silence. Fixture: scripts/test-session-areas.sh.
  */
 'use strict';
@@ -204,6 +205,17 @@ function claimMeets(c, area, v, intoOnly) {
   return inside(area, c.path) || (!intoOnly && inside(c.path, area));
 }
 
+/** Does a write record of folder `outer` reach into the folder `inner` it contains? Only when one of its written
+ *  files lies in `inner` (a file cut to AREA_DEPTH), or when its files are unknown (a folder pathspec): a file
+ *  written directly in a parent folder is no write into a sub folder (measured 2026-12-07, macOS instance: a
+ *  session that wrote only `scripts/awake-time.py` - record `scripts` - was reported as "both write scripts/hooks"
+ *  against a session writing `scripts/hooks/*.cjs`, on every watch re-arm; the same for `docs/maintenance`). */
+function reachesInto(outer, vo, inner) {
+  if (outer === inner) return true;
+  const files = vo.files || [];
+  return !files.length || files.some((f) => inside(norm(f), inner));
+}
+
 /** The ListAgents names (and reply addresses) this session sent a SendMessage to, read from its transcript.
  *  The WHOLE transcript: a talk early in a long session counts (measured 2026-11-09 on the macOS instance: a 4 MB
  *  tail window missed the peer's messages at 2.9-3.2 MB of a 9.3 MB transcript). Only lines naming SendMessage
@@ -252,6 +264,8 @@ function overlaps(me, peers, now, talked) {
     }
     for (const [a, va] of mine) {
       for (const [b, vb] of theirs) {
+        // nested folders meet only where the outer record's writes reach into the inner folder (reachesInto)
+        if (a !== b && (inside(b, a) ? !reachesInto(a, va, b) : inside(a, b) && !reachesInto(b, vb, a))) continue;
         const aRepo = va.root === a; const bRepo = vb.root === b;
         if (a === b ? aRepo : !((inside(a, b) && !bRepo) || (inside(b, a) && !aRepo))) continue;
         const at = a.length >= b.length ? a : b;

@@ -90,6 +90,33 @@ mkdir -p "$T/hm"; ln -s "$T/proj" "$T/hm/proj" 2>/dev/null || cp -R "$T/proj" "$
 out=$(HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")" node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C ~/proj commit -m t -- firmware/main.c"}})))' "$G" "$B")
 has "a ~ path in -C is the home folder" "$out" "proj/firmware"
 lacks "a ~ path in -C does not land in the cwd" "$out" "brain/firmware"
+# 2026-12-07 (macOS instance): one session wrote only scripts/awake-time.py (record: scripts), the other wrote
+# scripts/hooks/*.cjs - "both write scripts/hooks" on every watch re-arm. A file directly in a parent folder is no
+# write into its sub folder; same folder, a file cut into the parent, a folder pathspec and a folder claim still meet.
+NEST='
+const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
+const s=(id,areas,claims)=>({id,name:id,claims:claims||[],areas});
+const par=s("par",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/awake-time.py"]}});
+const sub=s("sub",{[r+"/scripts/hooks"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}});
+const f=(me,p)=>overlaps(me,[p],now).map(o=>o.why+" "+o.path.slice(r.length));
+process.stdout.write(JSON.stringify({
+  nest:f(par,sub), nestRev:f(sub,par),
+  same:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/y.py"]}}),par),
+  cut:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/deep/z.cjs"]}}),sub),
+  spec:f(s("x",{[r+"/scripts"]:{at,root:r,files:[]}}),sub),
+  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub)}));'
+out=$(node -e "$NEST" "$G" "$B")
+has "a file in the parent folder is no overlap with the peer's sub folder (2026-12-07)" "$out" '"nest":[]'
+has "the same from the other side" "$out" '"nestRev":[]'
+has "two sessions writing the same folder still overlap" "$out" '"same":["both write /scripts"]'
+has "a parent record whose file lies in the sub folder still overlaps it" "$out" '"cut":["both write /scripts/hooks"]'
+has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"spec":["both write /scripts/hooks"]'
+has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
+sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
+grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
+cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"
+out=$(node -e "$NEST" "$(native "$T/mut-nest.cjs")" "$B")
+has "control: without the rule the parent-folder write is reported again" "$out" '"nest":["both write /scripts/hooks"]'
 
 out=$(ask s-b "check what the other session is doing")
 has "the operator's prompt about other sessions injects the map" "$out" "<session-map>"
@@ -152,8 +179,11 @@ B3="$(native "$T/brain3")"; mkdir -p "$T/brain3/.git"
 for i in 1 2 3 4 5 6; do printf '{"pid":30%s,"sessionId":"t-%s","cwd":"%s","name":"brain-t%s"}' $i $i "$B3" $i > "$T/cfg/sessions/30$i.json"; done
 ed3() { printf '{"session_id":"%s","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1" "$B3" "$2" | CLAUDE_PROJECT_DIR="$B3" SESSION_AREAS_ALIVE="301,302,303,304,305,306" node "$G" record 2>&1; }
 for s in 2 3 4 5 6; do for i in 1 2 3 4 5 6 7 8 9 10 11 12; do mkdir -p "$T/brain3/docs/p$s-$i"; ed3 t-$s "$B3/docs/p$s-$i/f.md" >/dev/null; done; done
-out=$(ed3 t-1 "$B3/docs/a.md"); [ "$(grep -o 'OVERLAP:' <<<"$out" | wc -l | tr -d ' ')" = 60 ] && ok "60 live overlaps are told at the first write" || bad "first tell: $(grep -o 'OVERLAP:' <<<"$out" | wc -l)"
-out=$(ed3 t-1 "$B3/docs/b.md"); [ -z "$out" ] && ok "more than 50 live overlaps are still told once" || bad "told again: $(grep -o 'OVERLAP:' <<<"$out" | wc -l) lines"
+# t-1 commits the whole folder (files unknown, so it reaches into every sub folder - a file written directly in docs/
+# would not, 2026-12-07)
+bc3() { node -e 'process.stdout.write(JSON.stringify({session_id:process.argv[1],cwd:process.argv[2],tool_name:"Bash",tool_input:{command:process.argv[3]}}))' "$1" "$B3" "$2" | CLAUDE_PROJECT_DIR="$B3" SESSION_AREAS_ALIVE="301,302,303,304,305,306" node "$G" record 2>&1; }
+out=$(bc3 t-1 "git -C $B3 commit -m a -- docs"); [ "$(grep -o 'OVERLAP:' <<<"$out" | wc -l | tr -d ' ')" = 60 ] && ok "60 live overlaps are told at the first write" || bad "first tell: $(grep -o 'OVERLAP:' <<<"$out" | wc -l)"
+out=$(bc3 t-1 "git -C $B3 commit -m b -- docs"); [ -z "$out" ] && ok "more than 50 live overlaps are still told once" || bad "told again: $(grep -o 'OVERLAP:' <<<"$out" | wc -l) lines"
 mkdir -p "$T/brain3/par/q"; ed3 t-2 "$B3/par/q/a.md" >/dev/null
 told=0; for r in 1 2 3 4 5 6; do
   rm -f "$T/brain3/.claude-state/session-areas/t-3.json"
