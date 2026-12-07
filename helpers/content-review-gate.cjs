@@ -643,9 +643,27 @@ function checkMerge(cmd, ps, cwd) {
   }
   const open = [], held = [], moved = [];
   const read = train ? readPrs(t.repo, members) : {};
+  // REVIEWS READ AT BUILD (2026-12-07): merge-train.sh writes each member's review as read at build time
+  // (helpers/member-verdicts.cjs). A member unreadable NOW counts on that record when the record was read for this very
+  // train head and names the member at its manifest sha - a malfunction report, not a hold (2026-12-03: thirteen
+  // "unreadable" members held train #711, a marker passed it). Members read now are judged live, as before.
+  const built = train ? require('./member-verdicts.cjs').parse(pr.body) : null;
+  const shaOf = {};
+  for (const m of contains.matchAll(/^- #(\d+) \S+ ([0-9a-f]{7,40})[ \t]*$/gm)) shaOf[m[1]] = m[2].toLowerCase();
+  const fromBuild = (n) => {
+    const r = built && built.head === String(pr.headRefOid || '').toLowerCase() && built.ok[n];
+    return r && shaOf[n] && (r.sha.startsWith(shaOf[n]) || shaOf[n].startsWith(r.sha)) ? r : null;
+  };
   for (const n of members) {
     let p = pr;
-    if (train) { p = read[n]; if (!p) { open.push(`#${n} (unreadable)`); continue; } }
+    if (train) {
+      p = read[n];
+      if (!p) {
+        const b = fromBuild(n);
+        if (b) { console.error(`content-review-gate: malfunction - #${n} unreadable now; counted on the review by ${b.key} read at the train's build`); continue; }
+        open.push(`#${n} (unreadable)`); continue;
+      }
+    }
     const r = reviewed(p);
     if (r.ok) {
       // TRAIN HEAD: a member not reviewed at its own head needs the review at the train head (see uncovered())

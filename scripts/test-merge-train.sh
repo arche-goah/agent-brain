@@ -33,9 +33,27 @@ cat > "$stub" <<'EOF'
 case "$3" in 1) echo feat/one ;; 2) echo feat/two ;; 3) echo feat/clash ;; *) exit 1 ;; esac
 EOF
 chmod +x "$stub"
+# member-verdicts.cjs reads the members through content-review-gate's seam: a node stand-in for gh, never the network.
+# PR 2 carries a content review by another instance that signs its head; every other PR has none.
+ONE0="$(git -C "$T/seed" rev-parse feat/one)"
+printf '%s\n' 'const fs = require("fs"); const n = process.argv[4]; const f = process.env.MT_REVIEWS + "/rev-" + n + ".json";' \
+  'process.stdout.write(fs.existsSync(f) ? fs.readFileSync(f, "utf8") : JSON.stringify({ body: "", comments: [], reviews: [], headRefOid: "" }));' > "$T/gh-reviews.js"
+mkdir -p "$T/reviews"
+node -e '
+const ans = "y".repeat(30);
+require("fs").writeFileSync(process.argv[2], JSON.stringify({ body: "Risk: low - fixture <!-- instance-key: 1111111111 -->", headRefOid: process.argv[1], files: [], reviews: [],
+  comments: [{ createdAt: "2026-12-07T09:00:00Z", body: `Content review at ${process.argv[1]}\nFit: ${ans}\nDesign: ${ans}\nCost: ${ans}\nGaps: ${ans}\nModel: claude-opus-5-5\n<!-- instance-key: 2222222222 -->` }] }));
+' -- "$TWO_HEAD" "$T/reviews/rev-2.json"
+CONTENT_REVIEW_GATE_GH="$(native "$T/gh-reviews.js")"; MT_REVIEWS="$(native "$T/reviews")"; export CONTENT_REVIEW_GATE_GH MT_REVIEWS
 
 out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/work" --name train/test 1 2 3 9 2>&1)"; rc=$?
 [ $rc -eq 0 ] && ok "a train with at least one PR exits 0" || bad "rc=$rc: $out"
+# REVIEWS READ AT BUILD (2026-12-07): the manifest carries each member's review as read now, for this train head
+TEST_HEAD="$(git -C "$T/work" rev-parse train/test)"
+printf '%s' "$out" | grep -aq -- "Reviews read at build (train head $TEST_HEAD):" && ok "the manifest names the train head its review record was read for" || bad "no review record header: $out"
+printf '%s' "$out" | grep -aq -- "- review #2 $TWO_HEAD ok by 2222222222" && ok "a member reviewed at its head is recorded ok with the reviewer's key" || bad "PR 2 review not recorded: $out"
+printf '%s' "$out" | grep -aq -- "- review #1 $ONE0 open" && ok "a member without a review at its head is recorded open (control)" || bad "PR 1 open line missing: $out"
+printf '%s' "$out" | grep -aq -- "- review #3 " && bad "a left-out PR got a review line" || ok "a left-out PR gets no review line"
 printf '%s' "$out" | grep -aq -- "- #1 feat/one" && ok "PR 1 joins" || bad "PR 1 missing: $out"
 printf '%s' "$out" | grep -aq -- "- #2 feat/two $TWO_HEAD" && ok "PR 2 joins with its exact branch head" || bad "PR 2 head missing: $out"
 printf '%s' "$out" | grep -aq -- "#3 (conflicts with the train so far)" && ok "a PR conflicting with the train is left out and named" || bad "clash not named: $out"

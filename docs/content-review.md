@@ -105,6 +105,18 @@ rebuilt, and one review is asked for at the new train head — never one per mem
 read as before. Design agreed between the macOS and the Windows instance in shared memory
 (`core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29`).
 
+Once the train PR is open, its head is frozen (`helpers/train-freeze.cjs`, called by `merge-train.sh`): a rebuild
+that adds a member or moves a head needs a review at the head whose `Verdict:` is not OK (a blocking fix) or a named
+exception class (`--class`/`--why`, `helpers/release-exceptions.json`). A fix for a non-blocking finding rides the
+next train.
+
+Reviews read at build: `merge-train.sh` writes each member's review state as read when the train was built, under
+`Reviews read at build (train head <sha>):` (`helpers/member-verdicts.cjs`). At the merge every member is still
+read live and judged as above; only a member the gate cannot read in its time budget counts on an `ok` line of that
+record - and only when the record names the train PR's current head and the member's manifest sha. That is said on
+stderr as a malfunction; it is no longer a hold that needs a marker. An `open` or `unread` line, a record for an
+older head, or no record keeps the hold.
+
 ## Risk — and the model that may build and review it
 
 Operator order 2026-11-10: a PR is judged by reach, complexity and risk, and that sets the intelligence

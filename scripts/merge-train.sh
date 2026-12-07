@@ -41,6 +41,11 @@
 # the manifest, earlier ones carried over, so the PR body counts the rounds. Measured 2026-12-03: 16 of 24 requests of
 # release 2.1.8 were re-reviews after fixes or members added after the round started.
 #
+# REVIEWS READ AT BUILD (2026-12-07): after a real build, helpers/member-verdicts.cjs reads each member's content
+# reviews once and writes them under "Reviews read at build" with the train head they were read for. content-review-gate
+# falls back to that record for a member it cannot read at the merge (12-03: thirteen members "unreadable" held a merge
+# that a marker then passed) - a malfunction report on stderr, no longer a hold.
+#
 # Usage: merge-train.sh [--repo DIR] [--name NAME] [--same-head] [--probe] [--class C --why TEXT] <pr> [<pr>...]
 #        (DIR: a clone of the repo; default cwd)
 # Exit 0 = train built (at least one PR in), 1 = no PR could join, 2 = could not run, 3 = refused by the freeze.
@@ -144,6 +149,12 @@ if [ -n "$FROZEN" ]; then
     [ "$frc" -eq 1 ] && exit 3 || exit 2
   fi
 fi
+verdicts=""
+if [ "$PROBE" -eq 0 ] && [ ${#joined[@]} -gt 0 ]; then
+  vargs=(); for j in "${joined[@]:-}"; do [ -n "$j" ] && vargs+=("$(printf '%s' "$j" | awk '{print substr($1,2)":"$3}')"); done
+  verdicts="$(node "$HELPERS/member-verdicts.cjs" "$slug" "$(git -C "$DIR" rev-parse HEAD)" "${vargs[@]:-}" 2>&1)" \
+    || verdicts="Reviews read at build: not read ($(printf '%s' "$verdicts" | head -n1))"
+fi
 
 if [ "$PROBE" -eq 1 ]; then echo "## Probe train (built in a throw-away worktree, nothing pushed)"; else echo "## Merge train $NAME"; fi
 echo
@@ -157,5 +168,6 @@ if [ ${#left[@]} -gt 0 ]; then
   for l in "${left[@]}"; do echo "- $l"; done
 fi
 if [ -n "$record" ]; then echo; echo "Rounds after the review request:"; printf '%s\n' "$record"; fi
+if [ -n "$verdicts" ]; then echo; printf '%s\n' "$verdicts"; fi
 [ ${#joined[@]} -gt 0 ] || exit 1
 exit 0
