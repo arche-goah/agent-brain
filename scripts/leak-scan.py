@@ -184,6 +184,29 @@ def files(only=None):
             yield path
 
 
+def decode(data: bytes):
+    """Text of a file in whichever encoding it carries, or None for a binary file.
+
+    Weak-checks run 2026-11-29 (S4): a file that was not UTF-8 (Latin-1, UTF-16) was skipped
+    in silence, so a name in it never reached the scan. UTF-8 first; a UTF-16 BOM, or NUL bytes
+    on every other position, is UTF-16; other NUL bytes = binary (None, named by the caller);
+    the rest is Latin-1, which decodes every byte.
+    """
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    if b"\0" in data:
+        even, odd = data[0::2], data[1::2]
+        for enc, nul in (("utf-16-le", odd), ("utf-16-be", even)):
+            if len(nul) and nul.count(0) >= 0.9 * len(nul):
+                return data.decode(enc, "replace")
+        return None
+    return data.decode("latin-1")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--json", action="store_true")
@@ -223,6 +246,7 @@ def main() -> int:
     add_instance_checks(ROOT)
 
     findings = []
+    not_scanned = []  # (path, why) - named on stderr, never skipped in silence
 
     def scan(lines, where):
         for lineno, line in enumerate(lines, 1):
@@ -253,18 +277,27 @@ def main() -> int:
                 continue  # the scanner names what it looks for
             blob = subprocess.run(["git", "-C", str(ROOT), "show", f":{rel}"], capture_output=True)
             if blob.returncode != 0:
+                not_scanned.append((p.as_posix(), "staged blob unreadable"))
                 continue
-            try:
-                scan(blob.stdout.decode("utf-8").splitlines(), p.as_posix())
-            except UnicodeDecodeError:
+            text = decode(blob.stdout)
+            if text is None:
+                not_scanned.append((p.as_posix(), "binary"))
                 continue
+            scan(text.splitlines(), p.as_posix())
     elif not args.no_tree:
         for path in files(args.only):
+            rel = path.relative_to(ROOT).as_posix()
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
+                text = decode(path.read_bytes())
+            except OSError as e:
+                not_scanned.append((rel, f"unreadable: {e.strerror or e}"))
                 continue
-            scan(lines, path.relative_to(ROOT).as_posix())
+            if text is None:
+                not_scanned.append((rel, "binary"))
+                continue
+            scan(text.splitlines(), rel)
+    for rel, why in not_scanned:
+        print(f"leak-scan: NOT scanned ({why}): {rel}", file=sys.stderr)
     for t in args.text:
         try:
             scan(Path(t).read_text(encoding="utf-8").splitlines(), f"text:{Path(t).name}")
