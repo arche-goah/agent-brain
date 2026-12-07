@@ -15,14 +15,19 @@
  *
  * So this gate judges STATE, not wording. In autonomous mode (autonomous-mode.cjs) the turn may end only:
  *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked), or
- *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do).
+ *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do), or
+ *   - with a line `RUNNING: <item> — <what runs, how its end arrives>` (the item is being worked right now by a
+ *     background run THIS turn started: a Bash/PowerShell or Agent call with run_in_background, a Monitor, or a
+ *     SendMessage that resumed an agent). It counts like BLOCKED, also for naming a released entry; without such a
+ *     start in the turn it does not count. Why (2026-12-07, macOS instance): with no form of its own, running work
+ *     was written as BLOCKED and the operator read a false state ("is it coming and running, or is it BLOCKED?").
  * The tokens are fixed and language-neutral; the text around them is the instance's language.
  * Neither a ScheduleWakeup nor a running waiter counts (since 2026-10-29, see judge()): a wakeup while own
  * work is doable now is the same idle stop under another name, and a waiter wakes the session for its own
  * event only. The skill still sets the wakeup before every turn end - it keeps the run alive, it does not
  * end the turn. (This list named the wakeup as a third end form until 2026-11-02; measured that day on the
  * Windows instance: a turn ended on a wakeup alone, trusting this header, and was blocked.)
- * A BLOCKED or POOL EMPTY line is a claim about the list, so the same turn must have MEASURED the list:
+ * Every end line (BLOCKED, POOL EMPTY, LIST EMPTY, RUNNING) is a claim about the list, so the same turn must have MEASURED the list:
  * a call of `core/scripts/open-items.py`, or of an instance command named as data
  * (`own_items_commands`, regexes, in .claude/rules/autonomous-patterns.json). Measured 2026-10-28 on the
  * macOS instance: a turn ended on "BLOCKED: waiting on the CI watchers, the peer, the operator" while the
@@ -43,7 +48,8 @@
  * that names neither the id nor the release words (operator decision 2026-11-10 after the alpha evaluation; see
  * superseded()). With such an entry open, the turn may end only:
  *   - with an AskUserQuestion call in this turn, or a line `HAND STEP: <what the operator does>`, or
- *   - when every released entry is named by its id in a `BLOCKED: <id> — <what restores it>` line, after
+ *   - when every released entry is named by its id in a `BLOCKED: <id> — <what restores it>` line (or a RUNNING line
+ *     over a run the turn started), after
  *     measuring the list (as above). A running waiter is no end, even with its condition named (operator,
  *     2026-11-02: while a waiter waits 15 minutes there is always something to work on): it explains why ONE
  *     item waits, and that item then stands in its own BLOCKED line.
@@ -69,14 +75,23 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 
 // LIST EMPTY (2026-11-02, coherence register P0-1): a list run ends when the ORDERED list is done -
 // Order Fidelity #3, an empty list is a success, not a reason to take the rest of the ledger as the pool.
-const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY):\s*\S/m;
+const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING):\s*\S/m;
+const RUNNING_LINE = /^[ \t>*_`-]*RUNNING:\s*\S/;
+const BLOCKED_LINE = /^[ \t>*_`-]*BLOCKED:\s*\S/;
+/** The text an end line is read from: a RUNNING line counts only when the turn started a background run. */
+const effective = (text, started) => (started ? text : String(text || '').split('\n').filter((l) => !RUNNING_LINE.test(l)).join('\n'));
+/** The lines that name an item as not workable now: BLOCKED, and RUNNING when the turn started a background run. */
+const namingLines = (text, started) => String(text || '').split('\n').filter((l) => BLOCKED_LINE.test(l) || (started && RUNNING_LINE.test(l)));
+/** A tool call that starts work running past the turn: a background shell or agent, a Monitor, a resumed agent. */
+const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
+  || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true);
 const HOOK_ECHO = /^Stop hook feedback:/;
 
 /** The running turn: its final assistant text and whether it called ScheduleWakeup. */
 function turnOf(tp) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
-  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let results = []; let inputs = []; let prev = null; let lastUserIsNotification = false; let since = '';
+  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let results = []; let inputs = []; let prev = null; let lastUserIsNotification = false; let since = ''; let started = false;
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
   const askIds = new Set();
@@ -104,12 +119,12 @@ function turnOf(tp) {
       // and the measurement away) starts a turn with nothing in it yet - the turn being judged is the one before.
       if (t !== null && !HOOK_ECHO.test(t)) {
         lastUserIsNotification = /<task-notification>|<cross-session-message\b/.test(t);
-        if (text) prev = { text, wake, asked, answers: ans, cmds, results, inputs, since, opener };
+        if (text) prev = { text, wake, asked, answers: ans, cmds, results, inputs, since, opener, started };
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
-        if (text && END_LINE.test(text)) lastEndText = text;
-        text = ''; wake = false; asked = false; ans = ''; cmds = []; results = []; inputs = []; since = d.timestamp || ''; opener = t;
+        if (text && END_LINE.test(effective(text, started))) lastEndText = effective(text, started);
+        text = ''; wake = false; asked = false; started = false; ans = ''; cmds = []; results = []; inputs = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
         // what the turn's commands printed: the own-items measurement names the items (see listedOwn)
@@ -128,6 +143,7 @@ function turnOf(tp) {
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
+        if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
         if (b && b.type === 'tool_use' && b.input) inputs.push(JSON.stringify(b.input));
         if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', ts: Date.parse(d.timestamp || '') || 0 });
@@ -136,7 +152,7 @@ function turnOf(tp) {
   }
   const waiting = [...armed].some((id) => !ended.has(id));
   if (!text && prev && lastUserIsNotification) return { ...prev, waiting, all, lastEndText: '' };
-  return { text, wake, asked, answers: ans, cmds, results, inputs, since, waiting, all, opener, lastEndText };
+  return { text, wake, asked, started, answers: ans, cmds, results, inputs, since, waiting, all, opener, lastEndText };
 }
 
 /** The ids open-items.py prints as the AI's own: `- [ledger|ai] <date> <id> —` and `- [PR|ai] <date> <repo>#<n> —`. */
@@ -472,8 +488,9 @@ function keepWatchdog(root, autonomous) {
  *  included; the end forms are the valve, not a quiet period):
  *    - a question through the question tool - interactive only, the one difference: autonomous files it and goes on;
  *    - a line `HAND STEP: <what the operator does>`;
- *    - a measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` line - every released entry named in a BLOCKED line, and
- *      the own start findings worked on (a `start-findings.py handled` call) or each named;
+ *    - a measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` / `RUNNING:` line - every released entry named in a BLOCKED
+ *      or RUNNING line, and the own start findings worked on (a `start-findings.py handled` call) or each named; a
+ *      RUNNING line counts only when this turn started a background run (startsRun);
  *    - the session close, a notification of only this instance's own events, an end line whose measurement still stands.
  *  A BLOCKED line that waits on a pin, beta tag or Windows check blocks the merge, not the building - in both modes. */
 function judge(input, now) {
@@ -509,7 +526,7 @@ function judge(input, now) {
   // operator: "warum hast du gestoppt, wenn bei dir was offen ist?". So with own start findings open, a HAND STEP line
   // counts only when each is handled in the turn or named in a BLOCKED line - the same test as the end lines below.
   if (HAND_STEP_LINE.test(t.text)) {
-    const named = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
+    const named = namingLines(t.text, t.started);
     const left = own.filter((e) => !named.some((l) => l.includes(e.id)));
     if (!left.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
     return `IDLE: this turn ends on a HAND STEP while ${left.length} own start finding(s) are open - a hand step closes the `
@@ -522,9 +539,16 @@ function judge(input, now) {
   const m = measurers(root);
   // A helper's list is its orders, read here from the transcript - no own-items command measures it.
   const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now);
+  // RUNNING stands only on a background run this turn started; a RUNNING line over nothing started is no end line.
+  if (END_LINE.test(t.text) && !END_LINE.test(effective(t.text, t.started))) {
+    return 'IDLE: this turn ends on a RUNNING line, but it started no background run - no Bash/PowerShell or Agent call '
+      + 'with run_in_background, no Monitor, no SendMessage that resumed an agent. Start the run now, or, if the item waits '
+      + 'on something else, name it in a line `BLOCKED: <item> — <what restores it, who>`. '
+      + 'Missing: the background start the RUNNING line stands on';
+  }
   if (END_LINE.test(t.text)) {
     if (!measured) {
-      return 'IDLE: this turn ends on a BLOCKED / POOL EMPTY / LIST EMPTY line, but the list behind it was not measured ' +
+      return 'IDLE: this turn ends on a BLOCKED / POOL EMPTY / LIST EMPTY / RUNNING line, but the list behind it was not measured ' +
         'in this turn — the line is a recollection, not a reading. Run the brain\'s own-items measurement now ' +
         '(core/scripts/open-items.py, or the instance command in .claude/rules/autonomous-patterns.json ' +
         '`own_items_commands`) as a command of its own, without a pipe or a filter after it (`| head` keeps the counts and drops ' +
@@ -543,7 +567,8 @@ function judge(input, now) {
       }
       return false;
     };
-    const blockedLines = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
+    const blockedLines = t.text.split('\n').filter((l) => BLOCKED_LINE.test(l));
+    const named = namingLines(t.text, t.started);   // BLOCKED, and RUNNING over a run this turn started
     const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(l)
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
@@ -551,10 +576,11 @@ function judge(input, now) {
         + `not the building: "${mergeOnly[0].trim().slice(0, 140)}". Build it now (stacked on the open PR if needed), `
         + 'or name the operator\'s order that sets this sequence. Missing: build or the order behind the wait';
     }
-    const unnamed = ids.filter((id) => !blockedLines.some((l) => l.includes(id)));
+    const unnamed = ids.filter((id) => !named.some((l) => l.includes(id)));
     if (unnamed.length) {
       return `IDLE: the operator released ${unnamed.slice(0, 5).join(', ')} in this session and the end line does not name `
-        + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>`. '
+        + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>` '
+        + '(`RUNNING: <id> — <what runs, how its end arrives>` when this turn started its background run). '
         + 'Missing: continuation on released work';
     }
     // MEASURED IS NOT WORKED (operator 2026-12-06, translated: "you do not see by yourself what is to be done, and you do
@@ -565,7 +591,7 @@ function judge(input, now) {
     const listed = listedOwn(t.results || []);
     if (listed.length) {
       const touched = listed.filter((id) => touchedIn(id, t.inputs || []));
-      const left = listed.filter((id) => !blockedLines.some((l) => l.includes(id)));
+      const left = listed.filter((id) => !named.some((l) => l.includes(id)));
       if (!touched.length && left.length) {
         return `IDLE: the measurement lists ${listed.length} item(s) as yours and this turn touched none of them - a measured `
           + `list is not a worked one. Work on one now - next: ${left[0]} - (a tool call that names it), or name each in a line `
@@ -573,7 +599,7 @@ function judge(input, now) {
       }
     }
     if (!own.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
-    const open = own.filter((e) => !blockedLines.some((l) => l.includes(e.id)));
+    const open = own.filter((e) => !named.some((l) => l.includes(e.id)));
     if (!open.length) return null;
     return `IDLE: the end line is measured, but the session start tracks ${own.length} finding(s) for the AI that nobody `
       + `else holds. Work on one now - next: ${open[0].id} ${String(open[0].text || '').slice(0, 120)} - and close it with `
@@ -591,9 +617,10 @@ function judge(input, now) {
     + 'Do the next item now (tool calls in this turn), or end in one of the allowed forms: '
     + (autonomous ? '' : 'a question through the question tool, ')
     + 'a line `HAND STEP: <what the operator does>`, a line `BLOCKED: <item> — <what restores it, who>`, '
+    + 'a line `RUNNING: <item> — <what runs, how its end arrives>` for an item a background run started in this turn works, '
     + '`POOL EMPTY: <how measured>`, or for an ordered list `LIST EMPTY: <the order, how measured>` — all after measuring '
     + 'the list in this turn. A wakeup alone is no continuation, and a running watcher continues only its own event. '
-    + 'Missing: continuation (the next item now, or a BLOCKED / POOL EMPTY / LIST EMPTY line after measuring the list)';
+    + 'Missing: continuation (the next item now, or a BLOCKED / RUNNING / POOL EMPTY / LIST EMPTY line after measuring the list)';
 }
 
 if (require.main === module) {
