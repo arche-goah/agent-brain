@@ -216,9 +216,24 @@ CONTROL = re.compile(r"[;&<>()$`\n\r{}]")
 WRITING_OPTION = re.compile(r"^(--output|--ext-diff|--textconv|-O|--open-files-in-pager|--exec)")
 
 
+def strip_comment(cmd):
+    """The check without its trailing shell comment (` # ...` outside quotes). Measured 2026-12-07 on the macOS instance:
+    8 of 9 refused checks carried `(` or `;` only in that comment - it never runs, so it does not decide."""
+    q = None
+    for i, ch in enumerate(cmd):
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+        elif ch == "#" and (i == 0 or cmd[i - 1] in " \t"):
+            return cmd[:i].rstrip()
+    return cmd
+
+
 def permitted(cmd, allowed):
     """True when every part of the check is an allowed reading command and nothing can write."""
-    parts = SPLIT.split(cmd.strip())
+    parts = SPLIT.split(strip_comment(cmd).strip())
     if any(CONTROL.search(p) for p in parts):
         return False
     for part in parts:

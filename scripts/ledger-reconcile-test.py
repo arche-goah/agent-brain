@@ -293,12 +293,16 @@ def main():
                 "git -c core.pager=rm log", "git push", "touch x",
                 "gh pr view 5 --web", "gh pr view 5 -w", "gh pr merge 5", "gh pr comment 5 -b x",
                 "git -C core push", "git -C core -c core.pager=rm log",
-                "gh pr view 95 --repo o/r --json state", "test -f a && gh pr view 5 --json state"]:
+                "gh pr view 95 --repo o/r --json state", "test -f a && gh pr view 5 --json state",
+                "grep -q x a#; rm -f b"]:
         ok(not lr.permitted(cmd, lr.ALLOWED), f"refused: {cmd!r}")
     for cmd in ["grep -q x file", "test -f a && git log -1 --format=%H", "git log --oneline | grep -q fix",
                 "! grep -q draft notes.md", "ls docs || test -d docs", "git diff --quiet HEAD -- a.md",
                 "gh pr view 437 -R o/r --json state --jq .state | grep -q MERGED",
-                "git -C core merge-base --is-ancestor cc8dfc3 HEAD", "git -C core log -1"]:
+                "git -C core merge-base --is-ancestor cc8dfc3 HEAD", "git -C core log -1",
+                # 2026-12-07: a trailing comment with ( or ; never runs, it does not decide
+                "git -C core merge-base --is-ancestor cc8dfc3 HEAD   # built commit (helper branch); see #843",
+                "grep -q \"a # b\" notes.md"]:
         ok(lr.permitted(cmd, lr.ALLOWED), f"allowed: {cmd!r}")
 
     # Negative control (operator 2026-10-28): a check green the first time it is seen on an open
