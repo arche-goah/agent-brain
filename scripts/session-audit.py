@@ -65,6 +65,7 @@ END_MARK = "=== END BOOTUP ==="
 TRUNC = "[... truncated at 32 KiB]"
 ABORT = "session-bootup aborted early"
 BOOTUP = re.compile(r"session-bootup\.sh")
+BG_HANDOFF = "being built in the background"
 CLOSE_SKILL = re.compile(r'"name"\s*:\s*"Skill"\s*,\s*"input"\s*:\s*\{\s*"skill"\s*:\s*"(?:[\w.-]+:)?session-close"')
 CLOSE_STEP = re.compile(r"session-closing\.sh[^\"\n]{0,80}--pre-commit")
 # A large hook output is stored as a preview plus a file; the end marker lives in the file.
@@ -150,8 +151,14 @@ def judge(path):
                         # through (measured 2026-10-14: 77 classify lines filled the cap) — a cut
                         # without the abort note is a long report, not a failed start.
                         done = END_MARK in text or (TRUNC in text and ABORT not in text)
-                        start = {"state": "ok" if done else "incomplete", "ms": a.get("durationMs") or 0,
-                                 "source": src}
+                        # The background alpha (session-bootup-bg.sh) hands the start off and delivers the report
+                        # with the first prompt (2026-12-07: every such start was read as "aborted partway").
+                        handed = BG_HANDOFF in text
+                        start = {"state": "ok" if done else ("handed" if handed else "incomplete"),
+                                 "ms": a.get("durationMs") or 0, "source": src}
+                continue
+            if start and start["state"] == "handed" and "session-bootup-bg" in line and END_MARK in line:
+                start["state"] = "ok"
                 continue
             if '"type":"user"' not in line.replace(" ", "") or "tool_result" in line:
                 continue
@@ -171,6 +178,8 @@ def judge(path):
         end = "headless"
     else:
         end = "closed" if closed else ("empty" if prompts == 0 else "unclosed")
+    if start and start["state"] == "handed":  # handed off, never delivered: with a prompt that is a lost report
+        start["state"] = "ok" if prompts == 0 else "incomplete"
     return {"end": end, "prompts": prompts, "first": first_ts, "last": last_ts, "start": start, "entry": entry}
 
 

@@ -41,9 +41,12 @@ grep -q '"event":"deliver","t":[0-9]*,"ready":true' "$T/brain/.claude-state/boot
 # the opt-in switch in session-bootup.sh hands a START over (and only with the instance's data file)
 mkdir -p "$T/brain/.claude/rules"; printf '{"enabled": true}\n' > "$T/brain/.claude/rules/bootup-background.json"
 t0=$(date +%s); out=$(printf '%s\n' '{"session_id":"s-sw","source":"startup"}' | bash "$_D/../helpers/session-bootup.sh"); t1=$(date +%s)
-[ $((t1 - t0)) -lt 2 ] && case "$out" in *"in the background"*) true ;; *) false ;; esac \
+# Thresholds hold under the parallel brain-check (2026-12-07: hand-off 3 s and a child not done after a fixed 3 s
+# there, both green alone) - the hand-off stays far below a full start, the child is polled, not slept for.
+[ $((t1 - t0)) -lt 10 ] && case "$out" in *"in the background"*) true ;; *) false ;; esac \
   && ok "session-bootup.sh with the opt-in hands a start to the background" || bad "switch: $((t1 - t0)) s, '${out:0:200}'"
-sleep 3; [ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && grep -q 'END BOOTUP' "$T/brain/.claude-state/bootup-bg/s-sw.out" \
+for _ in $(seq 1 60); do [ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && break; sleep 1; done
+[ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && grep -q 'END BOOTUP' "$T/brain/.claude-state/bootup-bg/s-sw.out" \
   && ok "  ... and the background child runs to its end" || bad "switch child: no done/out"
 rm -f "$T/brain/.claude/rules/bootup-background.json"
 
