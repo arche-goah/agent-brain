@@ -158,20 +158,29 @@ def same_intent(a, b) -> bool:
 def read_calls(f: Path):
     """The transcript as an ordered list of (id, tool, input json) - assistant text kept as (None, "_text", text) -
     and the results by call id: (is_error, text)."""
-    calls, res, allres = [], {}, []
+    # A record of type `api-request-blob` repeats earlier messages with the same tool_use ids, a Bash command sometimes
+    # with another text (measured 2026-12-07 on the macOS instance: 1372 of 2328 call ids twice in one transcript) - every
+    # refusal was counted twice and its copy as "passed in another form". Such records are skipped, an id counts once.
+    calls, res, allres, seen = [], {}, [], set()
     with f.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if '"tool_use"' not in line and '"tool_result"' not in line and '"text"' not in line:
                 continue
             try:
-                msg = json.loads(line).get("message") or {}
+                rec = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(rec, dict) or rec.get("type") == "api-request-blob":
+                continue
+            msg = rec.get("message") or {}
             content = msg.get("content") if isinstance(msg, dict) else None
             for b in content if isinstance(content, list) else []:
                 if not isinstance(b, dict):
                     continue
                 if b.get("type") == "tool_use":
+                    if b.get("id") in seen:
+                        continue
+                    seen.add(b.get("id"))
                     calls.append((b.get("id"), b.get("name"), json.dumps(b.get("input") or {})))
                 elif b.get("type") == "text" and b.get("text") and calls and msg.get("role") == "assistant":
                     calls.append((None, "_text", b["text"]))

@@ -99,6 +99,10 @@ with tempfile.TemporaryDirectory() as d:
     for k in range(21):                       # 21 refusals of a markerless gate that never pass (the step dropped)
         lines += [use(n, f"touch q{k}"), res(n, True, "PreToolUse:Bash hook error: NEVER-GATE: not now.")]
         n += 1
+    for k in range(21):                       # 21 refusals, each repeated by an api-request-blob record (2026-12-07)
+        lines += [use(n, f"touch b{k}"), res(n, True, "PreToolUse:Bash hook error: BLOB-GATE: not now."),
+                  json.dumps({"type": "api-request-blob", "hash": "h", "message": json.loads(use(n, f"cd /x && touch b{k}"))["message"]}) + "\n"]
+        n += 1
     for k in range(21):                       # 21 refusals passed by the identical retry (a step done in between)
         lines += [use(n, f"git pull q{k}"), res(n, True, "PreToolUse:Bash hook error: SAME-GATE: read first."),
                   use(n + 1, f"git pull q{k}"), res(n + 1, False, "ok")]
@@ -152,6 +156,8 @@ with tempfile.TemporaryDirectory() as d:
     ok("QUIET-GATE | 25 | 0 | 0 % | no | QUIET-OK 0 | 25 | 0" in out and "NEVER-GATE | 21 | 0 | 0 % | - | - | 0 | 21" in out
        and "SAME-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "--rates: other form and never passed per gate, a markerless gate rated too", out)
+    ok("BLOB-GATE | 21 | 0 | 0 % | - | - | 0 | 21" in out,
+       "a call repeated by an api-request-blob record counts once, its copy is no pass in another form", out)
     ok("WAYON-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "a changed call after a refusal that names its way on (gate-markers.json way_on) is the gate followed, not another form", out)
     ok("LOCAL-GATE | 21 | 0 | 0 % | - | - | 21 | 0" in out,
