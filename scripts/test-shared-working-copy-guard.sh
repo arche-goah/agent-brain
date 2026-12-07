@@ -154,6 +154,23 @@ probe "no operation: write passes"   "$TWO" "git -C $REPO_N add a.txt"          
 probe "marker pull --rebase; status"  "$TWO" "git -C $REPO_N pull --rebase; git -C $REPO_N status --short  # MECHANISM-OK: fixture" allow sess-A
 [ "$(cat "$GD/claude-op-owner" 2>/dev/null)" = "sess-A" ] && ok "owner kept when a later call in the same command reads" || bad "owner dropped by a later call in the same command"
 rm -f "$GD/claude-op-owner"
+# 2026-12-07 (macOS instance, 6 of 7 such holds): a merge a session's own script started in its scratch clone records no
+# owner; in a checkout private to THIS session it is this session's. A foreign owner, another session's scratchpad and
+# the shared checkout still hold.
+PSID="0f0e0d0c-0b0a-4908-8706-050403020100"   # the session id in $PRIV's scratchpad path
+PGD="$(git -C "$PRIV" rev-parse --git-dir)"
+case "$PGD" in /*) ;; *) PGD="$PRIV/$PGD";; esac
+rm -f "$PGD/claude-op-owner"   # the earlier "private worktree, rebase" probe recorded an owner here
+git -C "$PRIV" rev-parse HEAD > "$PGD/MERGE_HEAD"
+probe "own scratch clone, merge open, no owner: commit" "$TWO" "git -C $PRIV_N commit -m x"         allow "$PSID"
+probe "own scratch clone, merge open, no owner: add"    "$TWO" "git -C $PRIV_N add a.txt"           allow "$PSID"
+probe "another session's scratchpad, merge open"        "$TWO" "git -C $PRIV_N commit -m x"         block sess-B
+printf 'sess-B\n' > "$PGD/claude-op-owner"
+probe "own scratch clone, foreign owner recorded"       "$TWO" "git -C $PRIV_N commit -m x"         block "$PSID"
+rm -f "$PGD/claude-op-owner" "$PGD/MERGE_HEAD"
+git -C "$REPO" rev-parse HEAD > "$GD/MERGE_HEAD"
+probe "shared checkout, merge open, no owner"           "$TWO" "git -C $REPO_N add a.txt"           block sess-B
+rm -f "$GD/MERGE_HEAD"
 
 echo "one session, uncommitted work in the checkout (2026-11-03):"
 # measured: `git switch -c` ran in the operator's project checkout over their uncommitted settings — the guard held only
