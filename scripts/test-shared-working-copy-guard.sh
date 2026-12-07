@@ -86,6 +86,14 @@ probe "a real ; after the message still splits" "$TWO" "git -C $REPO_N commit -m
 probe "add -A"                       "$TWO" "git -C $REPO_N add -A"                                 block
 probe "add ."                        "$TWO" "git -C $REPO_N add ."                                  block
 probe "add by path"                  "$TWO" "git -C $REPO_N add a.txt b.txt"                        allow
+# 2026-12-07 (macOS instance, 4 holds in a month): -A/-u with a pathspec stage only under those paths
+probe "add -A -- named paths"        "$TWO" "git -C $REPO_N add -A -- INDEX.md core"                allow
+probe "add -u with a path"           "$TWO" "git -C $REPO_N add -u docs/x.md"                       allow
+probe "add -A -- ."                  "$TWO" "git -C $REPO_N add -A -- ."                            block
+probe "add -A :/"                    "$TWO" "git -C $REPO_N add -A :/"                              block
+probe "add -u '*'"                   "$TWO" "git -C $REPO_N add -u '*'"                             block
+probe "add -A, a comment is no path" "$TWO" "git -C $REPO_N add -A # stage everything"              block
+probe "add . alone"                  "$TWO" "git -C $REPO_N add -- ."                               block
 probe "stash"                        "$TWO" "git -C $REPO_N stash"                                  block
 probe "stash list only reads"        "$TWO" "git -C $REPO_N stash list"                             allow
 probe "stash show only reads"        "$TWO" "git -C $REPO_N stash show -p stash@{0}"                allow

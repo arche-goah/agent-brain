@@ -222,8 +222,12 @@ function judge(call) {
         instead: 'commit by path: `git commit <paths> -m "…"` — only those files, whatever else is staged' };
       return null;
     case 'add':
-      if (hasOpt(args, '-A', '--all', '-u', '--update', '--no-ignore-removal') || pos.includes('.') || pos.includes(':/'))
-        return { was: '`git add -A/-u/.` stages the other session\'s edits too', instead: 'stage by path: `git add <paths>`' };
+      // `-A`/`-u` with a pathspec stage only under those paths, as a plain `git add <dir>` does (2026-12-07, macOS
+      // instance: 4 holds in a month were `add -A -- <named paths>`). Without one, or with a pathspec that names the
+      // whole tree (`.`, `:/`, `*`, a magic pathspec), they stage the other session's edits too.
+      if (pos.some((p) => p === '.' || p === '*' || p.startsWith(':'))
+          || (hasOpt(args, '-A', '--all', '-u', '--update', '--no-ignore-removal') && !pos.length))
+        return { was: '`git add -A/-u/.` stages the other session\'s edits too', instead: 'stage by path: `git add <paths>` (or `git add -A -- <paths>`)' };
       return null;
     case 'stash':
       // `stash list` and `stash show` only read (measured 2026-10-30: a brain-scan could not list the stashes and left
