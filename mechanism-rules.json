@@ -120,8 +120,8 @@
       "instead": "Multi-line or quoted text goes into a file (Working Rule #8): write the script with the Write tool and run the file, or quote the argument in single quotes. An escaped backtick (\\`) is no hit."
     },
     {
-      "pattern": "(?:^|[\\n;&|(])\\s*git(?:\\s+-C\\s+(?:\"[^\"]*\"|'[^']*'|\\S+))?\\s+(?:add|commit|rm|restore|checkout)\\b[^\\n;&|]*\\s\\$\\{?[A-Za-z_]\\w*\\}?(?=\\s|$)",
-      "was": "a path list passed to git as an unquoted shell variable (`git add $F`): zsh does not split it into words, so it arrives as ONE path with spaces; bash splits it, PowerShell does neither - the same command means three things. Measured 2026-11-02 on the macOS instance, twice in one project (\"pathspec ... did not match any files\").",
+      "pattern": "(?:^|[\\n;&|(])\\s*git(?:\\s+-C\\s+(?:\"[^\"]*\"|'[^']*'|\\S+))?\\s+(?:add|commit|rm|restore|checkout)\\b[^\\n;&|]*\\s\\$\\{?(?<v>[A-Za-z_]\\w*)\\}?(?=\\s|$)(?<!(?:^|[\\s;&|(])\\k<v>=(?:\"[^\"\\s$*?\\[\\\\]*\"|'[^'\\s*?\\[]*'|[^\\s\"'$*?\\[\\\\;&|()]+)[ \\t]*(?:;|&&|\\n)[\\s\\S]*)",
+      "was": "a path list passed to git as an unquoted shell variable (`git add $F`): zsh does not split it into words, so it arrives as ONE path with spaces; bash splits it, PowerShell does neither - the same command means three things. Measured 2026-11-02 on the macOS instance, twice in one project (\"pathspec ... did not match any files\"). A variable the same command sets to ONE word (no space, no glob, no other variable, as a statement of its own: `F=a.md; git add -- $F`) is one path in every shell and passes (2026-12-07: 2 of 4 holds in a month were such single paths).",
       "instead": "Write the paths out (one call, by path - Working Rule #12). In a script of your own use an array (\"${ARR[@]}\" in bash, ${=VAR} only in zsh)."
     },
     {

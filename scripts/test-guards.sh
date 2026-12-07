@@ -666,6 +666,16 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: git -C commit with \${VAR}" Bash command 'git -C /r commit -m x -- ${FILES}' block
   tr_probe "mechanism-guard/core rule: git add with written-out paths (control)" Bash command "git add a.txt b.txt" allow
   tr_probe "mechanism-guard/core rule: variable only in the message text (control)" Bash command "git commit -m 'costs \$5 now' -- a.txt" allow
+  # 2026-12-07 (macOS instance, 2 of 4 holds in a month): a variable the same command sets to ONE word is one path in
+  # every shell. The first three are red on the old rule; a list, a glob, another variable or an escaped space still hold.
+  tr_probe "mechanism-guard/core rule: variable set to one path in the same command (control)" Bash command 'F=core/a.md; git -C /r add -- $F' allow
+  tr_probe "mechanism-guard/core rule: one-path variable in add and commit (control)" Bash command 'S=/r; F=a.md; git -C $S add -- INDEX.md $F && git -C $S commit -q -m x -- INDEX.md $F' allow
+  tr_probe "mechanism-guard/core rule: quoted one-path variable as \${F} (control)" Bash command "F='a.md'; git add \${F}" allow
+  tr_probe "mechanism-guard/core rule: variable set to a quoted path list still blocks" Bash command 'F="a.md b.md"; git add -- $F' block
+  tr_probe "mechanism-guard/core rule: variable set to a glob still blocks" Bash command 'F=*.md; git add $F' block
+  tr_probe "mechanism-guard/core rule: second variable holds a list still blocks" Bash command 'F=a.md; G="x y"; git add $F $G' block
+  tr_probe "mechanism-guard/core rule: variable set from another variable still blocks" Bash command 'F=$G; git add $F' block
+  tr_probe "mechanism-guard/core rule: variable with an escaped space still blocks" Bash command 'F=a\\ b; git add $F' block
   tr_probe "mechanism-guard/core rule: git stash" Bash command "git stash" block
   tr_probe "mechanism-guard/core rule: git -C stash push" Bash command "git -C /r stash push -m x" block
   tr_probe "mechanism-guard/core rule: git stash list (control)" Bash command "git stash list" allow
