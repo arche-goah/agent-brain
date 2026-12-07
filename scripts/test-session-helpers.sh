@@ -61,7 +61,9 @@ printf '{"tool_name":"Write","tool_input":{"file_path":"%s/w/real.py"},"cwd":"%s
 # name there stays (class 1 is the project root's only), and a folder not listed is never touched.
 X="$T/xdir"; N="$T/notlisted"; mkdir -p "$X" "$N" "$T/.claude"
 touch "$X/.DS_Store" "$X/flex" "$N/.DS_Store"
-printf '{"permissions":{"additionalDirectories":["%s"]}}' "$X" > "$T/.claude/settings.json"
+# A real Windows settings file holds a native path; an MSYS /tmp path resolves on another drive in node (CI 2026-12-06).
+XN="$X"; command -v cygpath >/dev/null 2>&1 && XN="$(cygpath -m "$X")"
+printf '{"permissions":{"additionalDirectories":["%s"]}}' "$XN" > "$T/.claude/settings.json"
 printf '{"tool_name":"Bash","tool_input":{"command":"x"},"cwd":"%s"}' "$T" \
   | CLAUDE_PROJECT_DIR="$T" node "$(resolve helpers/junk-cleaner.cjs)" >/dev/null 2>&1
 [ -f "$X/.DS_Store" ] && bad "junk-cleaner left .DS_Store in an additional working folder" \
