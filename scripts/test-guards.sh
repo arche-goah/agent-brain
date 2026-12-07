@@ -419,6 +419,14 @@ if CR=$(resolve mechanism-rules.json); then
 bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: a gate through bash's |& (stderr merged)" Bash command "python3 core/scripts/leak-scan.py |& tail -5" block
   tr_probe "mechanism-guard/core rule: stderr merged, exit code read alone" Bash command "python3 core/scripts/leak-scan.py 2>&1; echo exit=\$?" allow
+  # 2026-12-07 (macOS instance, held twice in one session): a gate name inside a quoted grep pattern behind \( or "(
+  # read as a subshell; a help call reports no verdict. Both red on the old rule; the real runs below stay held.
+  tr_probe "mechanism-guard/core rule: gate name in a quoted grep pattern after \\( (control)" Bash command 'grep -n "x.*\\(ci-watch\\|leak-scan\\|push\\)" guard.log | cut -c1-80' allow
+  tr_probe "mechanism-guard/core rule: gate name in a quoted pattern after \"( (control)" Bash command 'grep -vE "(leak-scan\\.py|x) y" out.txt | cut -c1-80' allow
+  tr_probe "mechanism-guard/core rule: a gate help call through a pipe (control)" Bash command "python3 core/scripts/memory-lint.py --help 2>&1 | head -3" allow
+  tr_probe "mechanism-guard/core rule: a gate through a pipe in a subshell still blocks" Bash command "(python3 core/scripts/leak-scan.py | tail -5)" block
+  tr_probe "mechanism-guard/core rule: a gate through a pipe in \$( ) still blocks" Bash command 'echo $(bash core/scripts/handover-gate.sh | tail -1)' block
+  tr_probe "mechanism-guard/core rule: a help call does not open a later real run" Bash command "bash core/scripts/handover-gate.sh --help; bash core/scripts/handover-gate.sh | tail" block
   # same class, the two foreground-wait rows: a quoted script path with a space
   tr_probe "mechanism-guard/core rule: ci-watch on a quoted path with a space in the foreground" Bash command "bash \"C:/x y/brain/core/scripts/ci-watch.sh\" pr o/r 5" block
   tr_probe "mechanism-guard/core rule: wait script on a quoted path with a space in the foreground" Bash command "bash \"C:/x y/brain/core/scripts/wait-mcp-reconnect.sh\"" block
