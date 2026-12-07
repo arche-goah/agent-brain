@@ -33,13 +33,25 @@
 # build in a throw-away worktree of DIR, removed afterwards with its branch - nothing pushed, DIR untouched. Its "Left out"
 # lines name the conflicts days before a train is fixed (train 2.1.6 was rebuilt six times on the day, 2026-11-17).
 #
-# Usage: merge-train.sh [--repo DIR] [--name NAME] [--same-head] [--probe] <pr> [<pr>...]   (DIR: a clone of the repo; default cwd)
-# Exit 0 = train built (at least one PR in), 1 = no PR could join, 2 = could not run.
+# FREEZE (2026-12-07; operator decision 2026-12-05, translated: once the operator's OK for a scope stands, it is not
+# questioned for days): once the train PR for NAME is open, its review is asked and its head is frozen. A rebuild that
+# adds or drops a member or moves a member's head is refused (exit 3, the local branch put back) unless the latest review
+# at the head is not OK (a blocking fix, recorded as class behaviour-after-review) or the caller names an exception class
+# with --class/--why (helpers/release-exceptions.json). helpers/train-freeze.cjs judges; each such rebuild is a line in
+# the manifest, earlier ones carried over, so the PR body counts the rounds. Measured 2026-12-03: 16 of 24 requests of
+# release 2.1.8 were re-reviews after fixes or members added after the round started.
+#
+# Usage: merge-train.sh [--repo DIR] [--name NAME] [--same-head] [--probe] [--class C --why TEXT] <pr> [<pr>...]
+#        (DIR: a clone of the repo; default cwd)
+# Exit 0 = train built (at least one PR in), 1 = no PR could join, 2 = could not run, 3 = refused by the freeze.
 set -u
-DIR="."; NAME=""; SAME=0; PROBE=0
+DIR="."; NAME=""; SAME=0; PROBE=0; CLASS=""; WHY=""
+HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../helpers" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) DIR="$2"; shift 2 ;;
+    --class) CLASS="$2"; shift 2 ;;
+    --why) WHY="$2"; shift 2 ;;
     --name) NAME="$2"; shift 2 ;;
     --same-head) SAME=1; shift ;;
     --probe) PROBE=1; shift ;;
@@ -70,6 +82,18 @@ else
     echo "merge-train: $DIR is a brain's live core/ checkout - build in a worktree of it:" >&2
     echo "  git -C $DIR worktree add --detach <scratch>/train-wt origin/main, then --repo <scratch>/train-wt" >&2
     exit 2
+  fi
+fi
+# The freeze: an open train PR for NAME means its head was asked for review (see FREEZE above).
+FROZEN=""
+if [ "$PROBE" -eq 0 ]; then
+  trainpr="$("$GH" pr list -R "$slug" --head "$NAME" --state open --json number -q '.[0].number' 2>/dev/null)"
+  if [ -n "$trainpr" ]; then
+    FROZEN="$(mktemp)"
+    # shellcheck disable=SC2064
+    trap "rm -f '$FROZEN'" EXIT
+    "$GH" pr view "$trainpr" -R "$slug" --json body,headRefOid,comments,reviews > "$FROZEN" 2>/dev/null \
+      || { echo "merge-train: the open train PR #$trainpr for $NAME could not be read - the freeze cannot be judged" >&2; exit 2; }
   fi
 fi
 git -C "$DIR" checkout --quiet -B "$NAME" origin/main || exit 2
@@ -108,6 +132,19 @@ for pr in "$@"; do
   fi
 done
 
+record=""
+if [ -n "$FROZEN" ]; then
+  args=(); for j in "${joined[@]:-}"; do [ -n "$j" ] && args+=("$(printf '%s' "$j" | awk '{print $1" "$3}')"); done
+  record="$(node "$HELPERS/train-freeze.cjs" --pr-json "$FROZEN" ${CLASS:+--class "$CLASS"} ${WHY:+--why "$WHY"} -- "${args[@]:-}")"; frc=$?
+  if [ "$frc" -ne 0 ]; then
+    # put the local branch back where the remote train is; nothing was pushed
+    if git -C "$DIR" fetch --quiet origin "+refs/heads/$NAME:refs/remotes/origin/$NAME" 2>/dev/null; then
+      git -C "$DIR" checkout --quiet -B "$NAME" "origin/$NAME"
+    fi
+    [ "$frc" -eq 1 ] && exit 3 || exit 2
+  fi
+fi
+
 if [ "$PROBE" -eq 1 ]; then echo "## Probe train (built in a throw-away worktree, nothing pushed)"; else echo "## Merge train $NAME"; fi
 echo
 echo "Base: main @ $(git -C "$DIR" rev-parse --short origin/main) · train head: $(git -C "$DIR" rev-parse --short HEAD)"
@@ -119,5 +156,6 @@ if [ ${#left[@]} -gt 0 ]; then
   echo "Left out:"
   for l in "${left[@]}"; do echo "- $l"; done
 fi
+if [ -n "$record" ]; then echo; echo "Rounds after the review request:"; printf '%s\n' "$record"; fi
 [ ${#joined[@]} -gt 0 ] || exit 1
 exit 0

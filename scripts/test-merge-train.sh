@@ -82,4 +82,59 @@ out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/brain/core" --name train/live
 out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/brain/core" --probe 1 2>&1)"; rc=$?
 [ $rc -eq 0 ] && ok "--probe from the live checkout still runs (its own throw-away worktree, control)" || bad "probe from live rc=$rc: $out"
 
+# FREEZE (2026-12-07): once the train PR is open, a rebuild that changes members or heads needs a blocking review at the
+# head or a named exception class. The stub answers `pr list --head train/frozen` with PR 77 once $T/open77 exists.
+g -C "$T/work" checkout --quiet --detach
+fstub="$T/gh-freeze"
+cat > "$fstub" <<EOF
+#!/bin/sh
+if [ "\$2" = list ]; then
+  for a in "\$@"; do [ "\$a" = train/frozen ] && [ -f "$T/open77" ] && { echo 77; exit 0; }; done
+  exit 0
+fi
+[ "\$2" = view ] && [ "\$3" = 77 ] && { cat "$T/pr77.json"; exit 0; }
+exec "$stub" "\$@"
+EOF
+chmod +x "$fstub"
+ONE_HEAD="$(git -C "$T/seed" rev-parse feat/one)"
+# pr77 <member lines> [<verdict>] [<extra body line>]: the train PR as gh returns it; a review signing $FHEAD when a verdict is given
+pr77() {
+  node -e '
+const [members, verdict, extra, head, file] = process.argv.slice(1);
+const ans = "x".repeat(30);
+const c = verdict ? [{ createdAt: "2026-12-07T10:00:00Z", body: `Fit: ${ans}\nDesign: ${ans}\nCost: ${ans}\nGaps: ${ans}\nModel: claude-opus\nVerdict: ${verdict} at ${head}\n<!-- instance-key: abcdef1234 -->` }] : [];
+require("fs").writeFileSync(file, JSON.stringify({ body: "## Merge train train/frozen\n\nContains:\n" + members + (extra ? "\n\nRounds after the review request:\n" + extra : ""), headRefOid: head, comments: c, reviews: [] }));
+' -- "$1" "${2:-}" "${3:-}" "$FHEAD" "$T/pr77.json"
+}
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "freeze: no open train PR - the train builds as before (control)" || bad "first build rc=$rc: $out"
+FHEAD="$(git -C "$T/work" rev-parse train/frozen)"; : > "$T/open77"
+pr77 "- #1 feat/one $ONE_HEAD"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2 2>&1)"; rc=$?
+[ $rc -eq 3 ] && printf '%s' "$out" | grep -aq "new #2" && ok "freeze: a member added after the review request is refused (exit 3, named)" || bad "added member rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ! printf '%s' "$out" | grep -aq "Rounds after" && ok "freeze: the same members at the same heads rebuild freely (control)" || bad "unchanged rebuild rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen --class bogus --why x 1 2 2>&1)"; rc=$?
+[ $rc -eq 3 ] && printf '%s' "$out" | grep -aq "not an exception class" && ok "freeze: an unknown class is refused" || bad "bogus class rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen --class operator-word 1 2 2>&1)"; rc=$?
+[ $rc -eq 3 ] && printf '%s' "$out" | grep -aq "needs --why" && ok "freeze: a class without --why is refused" || bad "class without why rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen --class operator-word --why 'ordered in 2026-12-07' 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -aq -- "- Rebuilt after the review request at ${FHEAD:0:7} (class: operator-word): new #2 - ordered in" \
+  && ok "freeze: a named class lets the rebuild through and records it in the manifest" || bad "class rebuild rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen --class unclassified --why 'no class fits' 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -aq "class: unclassified - a finding" && ok "freeze: unclassified is allowed and named a finding (never refused for budget)" || bad "unclassified rc=$rc: $out"
+g -C "$T/seed" checkout feat/one; printf 'one fixed\n' > "$T/seed/one.txt"; g -C "$T/seed" commit -am fix; g -C "$T/seed" push origin feat/one
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2>&1)"; rc=$?
+[ $rc -eq 3 ] && printf '%s' "$out" | grep -aq "moved #1" && ok "freeze: a member's moved head without a blocking review is refused (a non-blocking fix waits)" || bad "moved head rc=$rc: $out"
+pr77 "- #1 feat/one $ONE_HEAD" "OK"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2>&1)"; rc=$?
+[ $rc -eq 3 ] && ok "freeze: a positive review at the head does not open it (control)" || bad "positive review rc=$rc: $out"
+pr77 "- #1 feat/one $ONE_HEAD" "not OK" "- Rebuilt after the review request at 1111111 (class: ci-red): moved #1 - rerun"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -aq "class: behaviour-after-review): moved #1" && printf '%s' "$out" | grep -aq "(class: ci-red): moved #1 - rerun" \
+  && ok "freeze: a blocking review at the head lets the fix move without a flag; earlier rounds are carried over" || bad "blocking rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 2 2>&1)"; rc=$?
+[ $rc -eq 3 ] && ok "freeze: a blocking review does not let a NEW member in (negative control)" || bad "blocking + new rc=$rc: $out"
+rm -f "$T/open77"
+
 [ $fail -eq 0 ] && echo "merge-train: all cases pass" || { echo "merge-train: FAILURE"; exit 1; }
