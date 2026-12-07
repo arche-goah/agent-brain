@@ -581,4 +581,18 @@ Cost: None.")"
 [ "$(miss "$L4
 Cost: none here")" = "Cost" ] && ok "a no with one word is still too thin (control)" || bad "a one-word no was taken"
 
+# One filler line under every label is no review (weak-checks G19): four identical 25+ character answers, and the same
+# line with only case and punctuation changed, count for none of the labels; two distinct answers keep counting.
+FILL='Fit: looked at it, all fine here.
+Design: looked at it, all fine here.
+Cost: looked at it, all fine here.
+Gaps: looked at it, all fine here.'
+[ "$(miss "$FILL")" = "Fit,Design,Cost,Gaps" ] && ok "four identical filler answers count for no label" || bad "identical filler counted: [$(miss "$FILL")]"
+[ "$(miss "$L4
+Cost: Fed it a body with every form; two failed as expected!")" = "Cost,Gaps" ] && ok "an answer copied from another label (case and marks aside) counts for neither" \
+  || bad "a near-identical copy counted: [$(miss "$L4
+Cost: Fed it a body with every form; two failed as expected!")]"
+[ "$(miss "$L4
+Cost: one extra read per merge, measured under a second.")" = "" ] && ok "four distinct answers still count (control)" || bad "distinct answers rejected"
+
 [ "$fail" -eq 0 ] && echo "content-review-gate fixtures: ALL passed" || { echo "content-review-gate fixtures: FAILURES"; exit 1; }
