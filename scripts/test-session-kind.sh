@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# covers: session-kind
+# Fixture test for helpers/session-kind.cjs - every branch, both directions.
+# Must: silent without the brain's data, on bad data, on a peer message or a notification; at the first prompt ask the
+# kind FIRST (both kinds, none recommended) and then the topic within that kind (the brain's topics, none built in);
+# ask only the topic when a launcher set the kind; ask nothing when both are set, after the first prompt, once asked,
+# or with ask:false; take the kind from the launcher (name, label or a brain word) or the FIRST answer, never a later
+# one; a topic answer that is a question counts not; give the kind's context and start files once per session; append
+# the brain's text, never double a verbatim copy; add a kind only the brain names; show/tag/context for a status line.
+# Usage: bash scripts/test-session-kind.sh (exit 0 = pass)
+set -u
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+H="$(cd "$(dirname "$0")" && pwd)/../helpers/session-kind.cjs"
+TPL="$(cd "$(dirname "$0")" && pwd)/../templates/rules-instance/session-kinds.json"
+fail=0; n=0
+ok()  { n=$((n+1)); echo "  OK  $1"; }
+bad() { n=$((n+1)); echo "  FAIL $1"; fail=1; }
+[ -f "$H" ] || { echo "  FAIL helper missing: $H"; exit 1; }
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+has()  { case "$2" in *"$3"*) ok "$1";; *) bad "$1: $2";; esac; }
+hasnt() { case "$2" in *"$3"*) bad "$1: $2";; *) ok "$1";; esac; }
+
+P="$T/brain"; mkdir -p "$P/.claude/rules" "$P/docs/works"
+echo x > "$P/docs/works/river-light.md"; echo x > "$P/docs/map.md"
+export CLAUDE_PROJECT_DIR="$(native "$P")"
+unset CLAUDE_SESSION_KIND CLAUDE_SESSION_TOPIC
+TP="$T/s1.jsonl"; : > "$TP"
+say() { # say <prompt> [transcript]
+  local tp="${2:-$TP}"
+  node -e 'process.stdout.write(JSON.stringify({prompt:process.argv[1],transcript_path:process.argv[2],session_id:"x"}))' "$1" "$(native "$tp")" | node "$H" prompt
+}
+fresh() { rm -rf "$P/.claude-state"; : > "$TP"; }
+inst() { printf '%s' "$1" > "$P/.claude/rules/session-kinds.json"; }
+answer() { # answer <transcript> <header> <answer>
+  node -e 'const [h,a]=process.argv.slice(1);const q="Q "+h;console.log(JSON.stringify({type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:"t1",name:"AskUserQuestion",input:{questions:[{header:h,question:q}]}}]}}));console.log(JSON.stringify({type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t1",content:"ok"}]},toolUseResult:{questions:[{header:h,question:q}],answers:{[q]:a}}}))' "$2" "$3" >> "$1"
+}
+
+# --- opt-in: no brain data = silent, even with a launcher value
+out="$(CLAUDE_SESSION_KIND=technical say 'hello')"
+[ -z "$out" ] && ok "no brain data, silent" || bad "no brain data touched: $out"
+inst 'not json'
+out="$(say 'hello')"
+[ -z "$out" ] && ok "bad brain data, silent" || bad "bad data touched: $out"
+
+# --- the template copied verbatim
+cp "$TPL" "$P/.claude/rules/session-kinds.json"; fresh
+out="$(say 'hello')"
+has "first prompt asks the kind" "$out" 'headed "Session kind"'
+has "kind question offers Creative" "$out" '"Creative"'
+has "kind question offers Technical" "$out" '"Technical"'
+has "kind first, then topic within it" "$out" 'After the answer, ask a question headed "Topic"'
+has "no topic built in: free answer" "$out" 'a free answer (this kind lists no topics)'
+has "names the context command" "$out" 'context --transcript'
+hasnt "no kind marked as recommended" "$out" '(Recommended)'
+hasnt "no context before the kind is known" "$out" 'The subject is the'
+
+# kind from the first answer, later answer ignored; context once, not doubled from a verbatim copy
+answer "$TP" "Session kind" "Creative"
+answer "$TP" "Session kind" "Technical"
+st="$(node "$H" show --transcript "$(native "$TP")")"
+has "first answer sets the kind" "$st" '"kind":"creative"'
+has "source is the answer" "$st" '"kind_source":"answer"'
+out="$(node "$H" context --transcript "$(native "$TP")")"
+has "context command gives the creative text" "$out" 'The subject is the EFFECT'
+has "context carries the handover loop" "$out" 'HANDOVER LOOP'
+rest="${out#*The subject is the EFFECT}"
+case "$rest" in *'The subject is the EFFECT'*) bad "verbatim template copy doubled the text";; *) ok "verbatim template copy does not double the text";; esac
+out="$(node "$H" context --transcript "$(native "$TP")")"
+[ -z "$out" ] && ok "context given once per session" || bad "context repeated: $out"
+out="$(say 'next prompt')"
+hasnt "prompt hook does not repeat the context" "$out" 'EFFECT'
+# topic answer that is a question does not count; a few words do
+answer "$TP" "Topic" "is this the topic question?"
+st="$(node "$H" show --transcript "$(native "$TP")")"
+has "a question is no topic" "$st" '"topic":null'
+answer "$TP" "Topic" "River light"
+st="$(node "$H" tag --transcript "$(native "$TP")")"
+[ "$st" = "Creative: River light" ] && ok "tag shows kind: topic" || bad "tag: $st"
+
+# --- not the first prompt: no question
+fresh
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"an earlier prompt"}}' >> "$TP"
+out="$(say 'second')"
+[ -z "$out" ] && ok "after the first prompt nothing is asked" || bad "asked late: $out"
+# --- already asked: no question
+fresh
+node -e 'console.log(JSON.stringify({type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:"a",name:"AskUserQuestion",input:{questions:[{header:"Session kind",question:"q"}]}}]}}))' >> "$TP"
+out="$(say 'hello')"
+[ -z "$out" ] && ok "asked once, never twice" || bad "asked again: $out"
+
+# --- peer message and notification: silent
+fresh
+out="$(say '<cross-session-message from="peer">which kind?</cross-session-message>')"
+[ -z "$out" ] && ok "peer message, silent" || bad "peer touched: $out"
+out="$(say '<task-notification><summary>done</summary></task-notification>')"
+[ -z "$out" ] && ok "notification, silent" || bad "notification touched: $out"
+
+# --- launcher: kind only -> topic asked within that kind, context given at once
+fresh
+out="$(CLAUDE_SESSION_KIND=tech say 'hello')"
+has "launcher word sets the kind" "$out" 'SESSION KIND Technical'
+has "launcher kind: only the topic is asked" "$out" 'SESSION TOPIC: the session'"'"'s kind is Technical'
+hasnt "launcher kind: the kind is not asked" "$out" 'headed "Session kind"'
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"hello"}}' >> "$TP"   # the harness has written prompt 1
+out="$(CLAUDE_SESSION_KIND=tech say 'again')"
+[ -z "$out" ] && ok "launcher context once per session" || bad "repeated: $out"
+
+# --- brain data: own words, topics, start files, appended text, own kind, ask:false
+inst '{"kinds":{"creative":{"words":["kreativ"],"topics":["river light","core"],"start_files":["docs/map.md","docs/works/{topic}"],"context":"BRAIN-ADDITION."},"technical":{"topics":["network"]},"research":{"label":"Research","summary":"reads sources"}}}'
+fresh
+out="$(say 'hello')"
+has "brain kind added to the question" "$out" '"Research" (reads sources)'
+has "topics listed per kind" "$out" 'Creative: options "river light", "core", plus a free answer'
+has "the other kind's topics" "$out" 'Technical: options "network", plus a free answer'
+fresh
+out="$(CLAUDE_SESSION_KIND=kreativ CLAUDE_SESSION_TOPIC='river light' say 'hello')"
+hasnt "launcher kind and topic: nothing asked" "$out" 'SESSION TOPIC'
+has "brain word sets the kind" "$out" 'SESSION KIND Creative'
+has "brain text appended to the core text" "$out" 'BRAIN-ADDITION.'
+has "start files: plain file" "$out" 'docs/map.md'
+has "start files: topic file found" "$out" 'docs/works/river-light.md'
+fresh
+out="$(CLAUDE_SESSION_KIND=Creative CLAUDE_SESSION_TOPIC='ocean' say 'hello')"
+has "label sets the kind" "$out" 'SESSION KIND Creative'
+has "missing topic file is named" "$out" 'no file for topic "ocean"'
+# start files wait for the topic, then come once
+fresh
+out="$(CLAUDE_SESSION_KIND=creative say 'hello')"
+hasnt "start files wait while the topic is unknown" "$out" 'docs/map.md'
+answer "$TP" "Topic" "river light"
+out="$(CLAUDE_SESSION_KIND=creative node "$H" context --transcript "$(native "$TP")")"
+has "start files once the topic is answered" "$out" 'docs/works/river-light.md'
+hasnt "context not repeated with the files" "$out" 'SESSION KIND'
+# unknown launcher word: falls back to asking the kind
+fresh
+out="$(CLAUDE_SESSION_KIND=banana say 'hello')"
+has "unknown launcher word: kind is asked" "$out" 'headed "Session kind"'
+# ask:false: launcher only
+inst '{"ask":false}'
+fresh
+out="$(say 'hello')"
+[ -z "$out" ] && ok "ask:false, nothing asked" || bad "asked with ask:false: $out"
+out="$(CLAUDE_SESSION_KIND=technical say 'hello')"
+has "ask:false still gives the launcher kind's context" "$out" 'SESSION KIND Technical'
+
+[ "$fail" = 0 ] && echo "test-session-kind: all $n passed" || echo "test-session-kind: FAILURES"
+exit "$fail"

@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+/**
+ * session-kind.cjs - a session has two axes, fixed for its whole run: its KIND (built in: creative | technical) and
+ * its TOPIC (instance data, no topic built in).
+ *
+ * Why (operator, 2026-12-05/07, translated): the kind of a session should be decided at its start, within a second or
+ * two, and stay fixed: either the session is launched through a shortcut that names the kind (a shell wrapper sets
+ * CLAUDE_SESSION_KIND, optionally CLAUDE_SESSION_TOPIC), or the FIRST question of the session is "technical or
+ * creative?", then the topic, asked within that kind. No topic is the normal case: which topics exist, and whether
+ * one is preselected, is each instance's data - "it must be general enough that nobody is pushed in a direction that
+ * does not fit them". The kinds are defined once, generically: creative = the subject is the EFFECT (what a person
+ * perceives), technical = the subject is the FUNCTION (build, measure, operate); both share one handover loop.
+ *
+ * Data: core defaults `templates/rules-instance/session-kinds.json`, merged with the brain's
+ * `.claude/rules/session-kinds.json`. Without the brain's file this helper is silent (opt-in): a brain enables it by
+ * copying the template. Merge per kind: `words`, `start_files` and `topics` are joined (instance after core), `context`
+ * is APPENDED to the core text, `label`/`summary` are replaced; a kind only the instance names is added. Top level:
+ * `shared_context` appended; `ask`, `kind_header`, `topic_header` replaced. Kind words of other languages are data
+ * (CONVENTIONS §3): the engine knows only the English labels.
+ *
+ * Sources, first one wins, never changed later in the session:
+ *   kind  - env CLAUDE_SESSION_KIND (matched against a kind's name, label, words) · the FIRST answer to the question
+ *           headed `kind_header` in the session's own transcript (harness-written toolUseResult, never AI text)
+ *   topic - env CLAUDE_SESSION_TOPIC · the FIRST answer to the question headed `topic_header` (a few words, no question)
+ *
+ *   prompt                       UserPromptSubmit hook (plugin hooks): at the session's first operator prompt asks for
+ *                                what is unknown (kind first, then topic); once the kind is known gives its context
+ *                                and its start files ONCE per session (state .claude-state/session-kind/<id>.json)
+ *   show --transcript <p>        {kind, kind_source, label, topic, topic_source} as JSON (a status line reads it)
+ *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line
+ *   context --transcript <p>     what the prompt hook would give once (asked in the same turn as the questions)
+ * Fails silent: any error, no data, a peer message, a notification or a scheduled prompt = no output.
+ * Fixture: scripts/test-session-kind.sh.
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = () => process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const TEMPLATE = path.join(__dirname, '..', 'templates', 'rules-instance', 'session-kinds.json');
+
+function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { return null; } }
+const arr = (v) => (Array.isArray(v) ? v : []);
+const uniq = (a) => [...new Set(a)];
+
+/** Core defaults merged with the brain's data; null when the brain has no file (opt-in). */
+function load(root = ROOT()) {
+  const inst = readJson(path.join(root, '.claude', 'rules', 'session-kinds.json'));
+  if (!inst || typeof inst !== 'object') return null;
+  const core = readJson(TEMPLATE) || {};
+  const kinds = {};
+  const ck = core.kinds || {}; const ik = inst.kinds || {};
+  for (const name of uniq([...Object.keys(ck), ...Object.keys(ik)])) {
+    if (name.startsWith('_')) continue;
+    const c = ck[name] || {}; const i = ik[name] || {};
+    kinds[name] = {
+      label: i.label || c.label || name,
+      summary: i.summary || c.summary || '',
+      words: uniq([...arr(c.words), ...arr(i.words)].map((w) => String(w).toLowerCase())),
+      context: [c.context, i.context !== c.context && i.context].filter(Boolean).join(' '), // a verbatim copy of the template adds nothing
+      start_files: uniq([...arr(c.start_files), ...arr(i.start_files)]),
+      topics: uniq([...arr(c.topics), ...arr(i.topics)]),
+    };
+  }
+  const pick = (k, d) => (inst[k] !== undefined ? inst[k] : core[k] !== undefined ? core[k] : d);
+  return {
+    ask: pick('ask', true) !== false,
+    kind_header: pick('kind_header', 'Session kind'),
+    topic_header: pick('topic_header', 'Topic'),
+    shared_context: [core.shared_context, inst.shared_context !== core.shared_context && inst.shared_context].filter(Boolean).join(' '),
+    kinds,
+  };
+}
+
+/** A word -> a kind name (its name, label or one of its words, at the start of the text), else null. */
+function kindWord(s, data) {
+  const w = String(s || '').trim().toLowerCase().replace(/\((recommended)\)/g, ' ').trim();
+  if (!w || !data) return null;
+  for (const [name, k] of Object.entries(data.kinds)) {
+    for (const cand of [name, k.label, ...k.words]) {
+      const c = String(cand || '').toLowerCase();
+      if (c && (w === c || w.startsWith(c + ' ') || w.startsWith(c + ':') || w.startsWith(c + ','))) return name;
+    }
+  }
+  return null;
+}
+
+function records(tp) {
+  let raw = '';
+  try { raw = fs.readFileSync(tp, 'utf8'); } catch (e) { return []; }
+  const out = [];
+  for (const l of raw.split('\n')) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch (e) { /* skip */ } }
+  return out;
+}
+/** Answers to questions with this header, in transcript order (only harness-written toolUseResult, own session). */
+function answers(recs, hdr) {
+  const out = [];
+  for (const r of recs) {
+    const u = r && r.type === 'user' && !r.isSidechain && r.toolUseResult;
+    if (!u || !Array.isArray(u.questions) || !u.answers) continue;
+    for (const q of u.questions) if (q && q.header === hdr && typeof u.answers[q.question] === 'string') out.push(u.answers[q.question]);
+  }
+  return out;
+}
+function asked(recs, hdr) {
+  return recs.some((r) => r && !r.isSidechain && r.message && r.message.role === 'assistant' && Array.isArray(r.message.content)
+    && r.message.content.some((b) => b && b.type === 'tool_use' && b.name === 'AskUserQuestion'
+      && arr(b.input && b.input.questions).some((q) => q && q.header === hdr)));
+}
+/** A topic is a few words, never a sentence or a question (a free sentence typed into the field is no choice). */
+function topicWords(a) {
+  const s = String(a || '').replace(/\((recommended)\)/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (!s || /\?/.test(s) || s.split(' ').length > 6) return null;
+  return s;
+}
+
+function state(tp, data, recs = records(tp)) {
+  let kind = null; let kindSource = 'none';
+  const env = kindWord(process.env.CLAUDE_SESSION_KIND, data);
+  if (env) { kind = env; kindSource = 'env'; } else {
+    for (const a of answers(recs, data.kind_header)) { const k = kindWord(a, data); if (k) { kind = k; kindSource = 'answer'; break; } }
+  }
+  let topic = null; let topicSource = 'none';
+  const envT = topicWords(process.env.CLAUDE_SESSION_TOPIC);
+  if (envT) { topic = envT; topicSource = 'env'; } else {
+    for (const a of answers(recs, data.topic_header)) { const t = topicWords(a); if (t) { topic = t; topicSource = 'answer'; break; } }
+  }
+  return { kind, kind_source: kindSource, label: kind ? data.kinds[kind].label : null, topic, topic_source: topicSource };
+}
+
+const slug = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-|-$/g, '');
+
+/** The kind's start files as ONE line - pointers, never the content. `{topic}` in a pattern = a file in that folder
+ *  whose name holds the topic; a missing one is named, so the topic gets its file. Waits while the topic is unknown. */
+function startFiles(kind, topic, data, root = ROOT()) {
+  const pats = data.kinds[kind].start_files;
+  const found = []; const missing = [];
+  for (const p of pats) {
+    if (!p.includes('{topic}')) { if (fs.existsSync(path.join(root, p))) found.push(p); else missing.push(p); continue; }
+    const t = slug(topic);
+    if (!t) return null; // not yet: the topic decides this file
+    const dir = path.dirname(p);
+    let names = []; try { names = fs.readdirSync(path.join(root, dir)); } catch (e) { names = []; }
+    const hit = names.filter((n) => !n.startsWith('.') && slug(n).includes(t)).sort();
+    if (hit.length) found.push(...hit.map((n) => `${dir}/${n}`)); else missing.push(`${dir}/ (no file for topic "${topic}")`);
+  }
+  if (!found.length && !missing.length) return '';
+  return `Start files of this ${data.kinds[kind].label.toLowerCase()} session, read first: ${found.join(', ') || '-'}` +
+    (missing.length ? `; missing: ${missing.join(', ')}` : '') + '.';
+}
+
+function question(st, data) {
+  const kinds = Object.entries(data.kinds);
+  const topicsOf = (name) => data.kinds[name].topics;
+  const topicLine = (name) => (topicsOf(name).length ? `options ${topicsOf(name).map((t) => `"${t}"`).join(', ')}, plus a free answer`
+    : 'a free answer (this kind lists no topics)');
+  const topicQ = (forKind) => `a question headed "${data.topic_header}": "What is the topic?" - ` + (forKind
+    ? `${topicLine(forKind)}.`
+    : `options by the answered kind: ${kinds.map(([n, k]) => `${k.label}: ${topicLine(n)}`).join('; ')}.`);
+  if (!st.kind) {
+    return `SESSION KIND: this is the session's first prompt and its kind is not set. Before any other work, ask through ` +
+      `AskUserQuestion, FIRST and alone, a question headed "${data.kind_header}": "Which kind of session is this?" with ` +
+      `exactly these options, in this order, none marked as recommended: ${kinds.map(([, k]) => `"${k.label}" (${k.summary})`).join(' · ')}. ` +
+      `The kind stays for the whole session. ` + (st.topic ? `The topic is already set: "${st.topic}".` : `After the answer, ask ${topicQ(null)}`) +
+      ` Then go on with the prompt.`;
+  }
+  if (!st.topic) {
+    return `SESSION TOPIC: the session's kind is ${st.label}, its topic is not set. Before any other work, ask through ` +
+      `AskUserQuestion ${topicQ(st.kind)} Then go on with the prompt.`;
+  }
+  return '';
+}
+
+function stateFile(root, sid) { return path.join(root, '.claude-state', 'session-kind', `${sid.replace(/[^\w.-]/g, '_')}.json`); }
+
+/** The UserPromptSubmit output text ('' = nothing to say). */
+function onPrompt(input, root = ROOT()) {
+  const data = load(root);
+  if (!data) return '';
+  const tp = input.transcript_path || '';
+  const recs = records(tp);
+  const st = state(tp, data, recs);
+  const parts = [];
+  // ask: only at the session's first operator prompt, only what is unknown, only once
+  let firstPrompt = true;
+  try { firstPrompt = require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { firstPrompt = recs.length === 0; }
+  if (data.ask && firstPrompt && !asked(recs, data.kind_header) && !asked(recs, data.topic_header)) {
+    const q = question(st, data);
+    if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
+  }
+  const g = giveOnce(tp, input.session_id, st, data, root);
+  if (g) parts.push(g);
+  return parts.join('\n');
+}
+
+/** The kind's context and start files, ONCE per session each, as soon as they can be given ('' = nothing new). */
+function giveOnce(tp, sessionId, st, data, root = ROOT()) {
+  if (!st.kind) return '';
+  const parts = [];
+  const sid = String(path.basename(tp || '', '.jsonl') || sessionId || 'unknown');
+  const sf = stateFile(root, sid);
+  const given = readJson(sf) || {};
+  let changed = false;
+  if (!given.context) {
+    parts.push([`SESSION KIND ${st.label} (fixed for this session${st.topic ? `, topic "${st.topic}"` : ''}).`, data.kinds[st.kind].context, data.shared_context].filter(Boolean).join(' '));
+    given.context = st.kind; changed = true;
+  }
+  if (!given.files) {
+    const f = startFiles(st.kind, st.topic, data, root);
+    if (f !== null) { if (f) parts.push(f); given.files = true; changed = true; }
+  }
+  if (changed) { try { fs.mkdirSync(path.dirname(sf), { recursive: true }); fs.writeFileSync(sf, JSON.stringify(given)); } catch (e) { /* fail open */ } }
+  return parts.join('\n');
+}
+
+function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) : ''; }
+
+module.exports = { load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
+
+if (require.main === module) {
+  const argv = process.argv.slice(2);
+  const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+  const { exit: hookExit } = require('./hook-exit.cjs');
+  if (['show', 'tag', 'context'].includes(argv[0])) {
+    const tp = opt('--transcript') || '';
+    const data = load();
+    const st = data ? state(tp, data) : { kind: null, kind_source: 'none', label: null, topic: null, topic_source: 'none' };
+    if (argv[0] === 'show') console.log(JSON.stringify(st));
+    else if (argv[0] === 'tag') console.log(tag(st));
+    else { const g = data ? giveOnce(tp, null, st, data) : ''; if (g) console.log(g); }
+    hookExit(0);
+  } else if (argv[0] === 'prompt') {
+    const { isNotification, isPeerMessage, isScheduledPrompt } = require('./turn-kind.cjs');
+    let buf = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (c) => { buf += c; });
+    process.stdin.on('end', () => {
+      try {
+        const input = JSON.parse(buf);
+        const prompt = String(input.prompt || '');
+        if (isNotification(prompt) || isPeerMessage(input) || isScheduledPrompt(input) || /^\s*<cross-session-message\b/.test(prompt)) hookExit(0);
+        const out = onPrompt(input);
+        if (out) console.log(out);
+      } catch (e) { /* fail silent */ }
+      hookExit(0);
+    });
+  } else {
+    console.error('usage: session-kind.cjs prompt | show --transcript <p> | tag --transcript <p>');
+    process.exitCode = 2;
+  }
+}
