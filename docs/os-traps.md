@@ -452,6 +452,7 @@ known:     scripts/test-template-drift.sh=1
 known:     scripts/test-text-leaks-notice.sh=1
 known:     scripts/test-time-gate.sh=1
 known:     scripts/test-topic-sources.sh=1
+known:     scripts/test-session-kind.sh=1
 known:     scripts/test-transcript-archive.sh=1
 known:     scripts/test-turn-kind.sh=1
 known:     scripts/test-verification-gate.sh=1
