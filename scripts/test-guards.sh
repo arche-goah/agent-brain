@@ -150,7 +150,9 @@ FGC="$FG/core-co"; mkdir -p "$FGC/.claude-plugin"
 printf '{"name":"brain-core"}\n' > "$FGC/.claude-plugin/plugin.json"
 git -C "$FGC" -c init.defaultBranch=main init -q && git -C "$FGC" symbolic-ref HEAD refs/heads/main \
   && git -C "$FGC" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q --allow-empty -m init
-fg_edit() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s/notes.md"},"cwd":"%s"}' "$FGC" "$FG"; }
+# Native paths for node (OS-3; Windows CI 2026-12-06: an MSYS /tmp path resolved on another drive, all three blocks passed)
+fg_nat() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+fg_edit() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s/notes.md"},"cwd":"%s"}' "$(fg_nat "$FGC")" "$(fg_nat "$FG")"; }
 probe "file-guard/core checkout on main" file-guard.cjs "$(fg_edit)" block
 git -C "$FGC" branch -q -m main master
 probe "file-guard/core checkout on master" file-guard.cjs "$(fg_edit)" block
