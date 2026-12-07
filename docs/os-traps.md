@@ -101,7 +101,7 @@ known:     scripts/check-catalog.py=24
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
-known:     scripts/hook-coverage.py=28
+known:     scripts/hook-coverage.py=29
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
 known:     scripts/lesson-carriers.py=5
@@ -219,6 +219,9 @@ path of `.claude/rules/local-machinery.json`, which is only opened; the key comp
 2026-11-29, check-idiom-lint.py, fixture-counts.py, mutation-probe.py and test-mutation-probe.sh baselined after
 the review: every os.path.join builds a path that is only opened; every path the programs REPORT or compare
 is built with "/" (`d + "/" + f`), never with the platform separator.
+2026-12-07, hook-coverage.py 28 -> 29 (`table()`, weak-checks G26): the new join builds the path of the core's
+`templates/settings.json`, which is only opened; the rows it prints name the helper's FILE NAME, taken from the hook
+command after the `core/<sub>/` match, never a joined path.
 
 ## OS-2 — a generator writes a git-tracked text file without pinning the line ending
 
