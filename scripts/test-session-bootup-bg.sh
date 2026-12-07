@@ -57,7 +57,7 @@ p=$("$PY" -c 'import datetime,sys;print(datetime.datetime.fromtimestamp(int(sys.
 printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":"hi"}}\n{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","input":{}}]}}\n' "$p" "$q" > "$T/tr/s-new.jsonl"
 printf '%s\n' "=== BRAIN BOOTUP CHECK (y) ===" "git: branch=main uncommitted=7" "memory: 99/200 lines" "=== END BOOTUP ===" > "$T/tr/s-old/tool-results/hook-1.txt"
 out=$("$PY" "$_D/bootup-bg-report.py" --root "$(native "$T/brain")" --transcripts "$(native "$T/tr")"); rc=$?
-[ "$rc" = 0 ] && case "$out" in *"start->question 9"*"prompt->question 4"*"complete True"*"missing vs old: 0"*) true ;; *) false ;; esac \
+[ "$rc" = 0 ] && case "$out" in *"start->question 9"*"prompt->question 4"*"delivered True"*"complete True"*"missing vs old: 0"*) true ;; *) false ;; esac \
   && ok "report: times from the transcript, complete, nothing missing against the old way (counts differ)" || bad "report rc=$rc: '$out'"
 printf '%s\n' "=== BRAIN BOOTUP CHECK (y) ===" "git: branch=main uncommitted=7" "memory: 99/200 lines" "shared-memory: nothing new" "=== END BOOTUP ===" > "$T/tr/s-old/tool-results/hook-1.txt"
 out=$("$PY" "$_D/bootup-bg-report.py" --root "$(native "$T/brain")" --transcripts "$(native "$T/tr")"); rc=$?

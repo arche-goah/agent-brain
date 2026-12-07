@@ -103,7 +103,13 @@ def main(argv) -> int:
                 e = json.loads(line)
             except ValueError:
                 continue
-            (starts if e.get("event") == "start" else delivers).setdefault(e.get("session"), e)
+            if e.get("event") == "start":
+                starts.setdefault(e.get("session"), e)
+            # the first prompt often comes while the report is still building (ready false, the hook
+            # says "comes with the next message"); the delivery that counts is the first ready one
+            # (2026-12-07: 5 of 5 real starts read "delivered False" although each report arrived)
+            elif not (delivers.get(e.get("session")) or {}).get("ready"):
+                delivers[e.get("session")] = e
     except OSError:
         print(f"bootup-bg-report: NOT measured - no record at {rec}")
         return 2
