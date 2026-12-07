@@ -236,8 +236,10 @@ function judge(input) {
   // branch's hooks/hooks.json under the session scratchpad) is not what the classifier guards for the operator.
   const ti0 = input.tool_input || {};
   const target = ti0.file_path || ti0.notebook_path;
-  const outside = target && path.isAbsolute(String(target))
-    && norm(path.relative(root, String(target))).startsWith('../');
+  // On Windows a target on another drive than the root gets an absolute path back from path.relative, never '../'
+  // (CI 2026-12-06: root under the runner's temp folder, `/tmp/...` resolved on the workspace drive) - outside too.
+  const rel = target && path.isAbsolute(String(target)) ? path.relative(root, String(target)) : '';
+  const outside = !!rel && (norm(rel).startsWith('../') || path.isAbsolute(rel));
   const held = isQuestion || rule || outside ? null : hitRule(CLASSIFIER_HELD, tool, ti0, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
   if (!isQuestion && !rule && !held && !own) return null;
