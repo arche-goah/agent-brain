@@ -37,7 +37,9 @@
  * Released = an OPEN entry of a registered ledger (.claude/rules/ledgers.json) whose last exit is `ai-does-it`
  * and which carries `released: "<the operator's words>"` — and those words stand in one of the operator's own
  * messages of THIS transcript (a prompt, a message typed mid-turn, a question-tool answer). A quote the agent
- * invents releases nothing. A release is superseded once the operator writes, after it, a message of their own
+ * invents releases nothing. Since 2026-12-07 the operator's work-through order releases without that line: an answer
+ * to the agent's offer to work its own items, a go-ahead or a go-ahead for a part ("only core ..."), releases the
+ * `ai-does-it` entries of that part (see workThroughOrders()). A release is superseded once the operator writes, after it, a message of their own
  * that names neither the id nor the release words (operator decision 2026-11-10 after the alpha evaluation; see
  * superseded()). With such an entry open, the turn may end only:
  *   - with an AskUserQuestion call in this turn, or a line `HAND STEP: <what the operator does>`, or
@@ -239,10 +241,67 @@ function superseded(msgs, quotes, id, cont) {
     return s.length >= SHORT && !(cont && cont.test(s)) && !(idl && s.includes(idl)) && !quotes.some((q) => s.includes(q));
   });
 }
+/** WORK-THROUGH ORDERS: the operator's answer to the agent's offer to work its own items releases them, with no
+ *  hand-written `released:` line. Measured 2026-12-07 on the macOS instance: the operator answered the question
+ *  "31 own open points ... shall this be the goal of the session?" (option "yes, work through them") with "only core
+ *  things, ...", nothing wrote `released:`, and three turns that day ended on a list of own doable items; a second
+ *  session the same day measured the same after a typed "work through the open points". An order is an operator
+ *  message that answers an offer - a question-tool question whose text or options match the start report's `offer`
+ *  or `goahead` patterns, or an assistant text matching `offer` followed by a typed reply - and that is a go-ahead
+ *  (`goahead`, or a plain yes) or a go-ahead for a part (`scope`, open-items-gate.cjs; instance words in open-items.json). Returns
+ *  [{words, scope}] in transcript order: words = the operator's squashed message (as operatorMessages gives it, so the
+ *  release is superseded like a written one), scope = the words after the `scope` match up to the first comma, each
+ *  of 4+ letters ([] = every own item). No new word list: the start report's lists decide. */
+// A plain yes is a go-ahead only as the answer to an offer, so it lives here, not in the start report's `goahead` list
+// (there it would excuse a first reply from its offer). Other languages: the instance's goahead_patterns (e.g. `^\\s*ja\\b`).
+const AFFIRM = /^\s*yes\b/i;
+function workThroughOrders(root, tp) {
+  let offer, go, scope;
+  try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); scope = oi.patterns(root, 'scope'); }
+  catch (e) { return []; }  // CHECK-OK: [] = no order read; a written released: line still releases
+  let lines;
+  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }  // CHECK-OK: unreadable transcript proves no order
+  const out = []; const offerAsks = new Set(); let pending = false;
+  const take = (raw) => {
+    const s = squash(raw);
+    const bare = s.replace(RECOMMENDED, '').trim();
+    const m = scope.exec(bare);
+    if (m) {
+      const part = bare.slice(m.index + m[0].length).split(/[,.;!?]/)[0];
+      out.push({ words: s, scope: (part.match(/\p{L}{4,}/gu) || []).map((w) => w.toLowerCase()) });
+    } else if (go.test(bare) || AFFIRM.test(bare)) out.push({ words: s, scope: [] });
+  };
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    const queued = queuedHumanPrompt(d);
+    if (queued) { if (pending) take(operatorWords(queued.replace(FRAMES, ' ').replace(LOCAL, ' '))); pending = false; continue; }
+    if (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d) || !d.message) continue;
+    const msg = d.message;
+    if (msg.role === 'assistant' && Array.isArray(msg.content)) {
+      for (const b of msg.content) {
+        if (b && b.type === 'text' && offer.test(String(b.text || ''))) pending = true;
+        if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') {
+          const q = JSON.stringify((b.input && b.input.questions) || []);
+          if (offer.test(q) || go.test(q)) offerAsks.add(b.id);
+        }
+      }
+      continue;
+    }
+    if (msg.role !== 'user') continue;
+    if (offerAsks.size) for (const [, a] of answers(msg, offerAsks)) take(a);
+    const t = promptText(msg);
+    if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
+    if (pending) take(operatorWords(t.replace(FRAMES, ' ').replace(LOCAL, ' ')));
+    pending = false;
+  }
+  return out;
+}
+
 function releasedOpen(root, tp) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'ledgers.json'), 'utf8')); } catch (e) { return []; }
-  const out = []; let said = null; let cont = null;
+  const out = []; let said = null; let cont = null; let orders = null;
   for (const rel of (cfg && cfg.ledgers) || []) {
     let text;
     try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch (e) { continue; }
@@ -253,13 +312,18 @@ function releasedOpen(root, tp) {
       const block = [lines[i]];
       for (let j = i + 1; j < lines.length && lines[j].startsWith(' '); j++) block.push(lines[j]);
       const body = block.join('\n');
-      if (!body.includes('released:')) continue;
       const exit = newestExitKind(body);
       if (exit && exit !== 'ai-does-it') continue;
-      const quotes = [...body.matchAll(RELEASED)].map((q) => squash(q[1]));
-      if (!quotes.length) continue;
+      if (!body.includes('released:') && exit !== 'ai-does-it') continue;
       if (said === null) said = operatorMessages(tp);
-      const found = quotes.filter((q) => said.some((m) => m.s.includes(q)));
+      const quotes = [...body.matchAll(RELEASED)].map((q) => squash(q[1]));
+      let found = quotes.filter((q) => said.some((m) => m.s.includes(q)));
+      // No written release: an operator's work-through order of this session releases an ai-does-it entry in its scope.
+      if (!found.length && exit === 'ai-does-it') {
+        if (orders === null) orders = workThroughOrders(root, tp);
+        const low = body.toLowerCase();
+        found = orders.filter((o) => !o.scope.length || o.scope.some((w) => low.includes(w))).map((o) => o.words);
+      }
       if (!found.length) continue;
       const idm = /\bid:\s*`?([\w.:/-]+)/.exec(body);
       const id = idm ? idm[1].replace(/[.:]+$/, '') : m[1].replace(/[*`]/g, '').slice(0, 60);
@@ -544,4 +608,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { judge, END_LINE, operatorSaid, operatorMessages, answeredStartOffer };
+module.exports = { judge, END_LINE, operatorSaid, operatorMessages, answeredStartOffer, workThroughOrders };
