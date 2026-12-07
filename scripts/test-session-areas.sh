@@ -90,33 +90,6 @@ mkdir -p "$T/hm"; ln -s "$T/proj" "$T/hm/proj" 2>/dev/null || cp -R "$T/proj" "$
 out=$(HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")" node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C ~/proj commit -m t -- firmware/main.c"}})))' "$G" "$B")
 has "a ~ path in -C is the home folder" "$out" "proj/firmware"
 lacks "a ~ path in -C does not land in the cwd" "$out" "brain/firmware"
-# 2026-12-07 (macOS instance): one session wrote only scripts/awake-time.py (record: scripts), the other wrote
-# scripts/hooks/*.cjs - "both write scripts/hooks" on every watch re-arm. A file directly in a parent folder is no
-# write into its sub folder; same folder, a file cut into the parent, a folder pathspec and a folder claim still meet.
-NEST='
-const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
-const s=(id,areas,claims)=>({id,name:id,claims:claims||[],areas});
-const par=s("par",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/awake-time.py"]}});
-const sub=s("sub",{[r+"/scripts/hooks"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}});
-const f=(me,p)=>overlaps(me,[p],now).map(o=>o.why+" "+o.path.slice(r.length));
-process.stdout.write(JSON.stringify({
-  nest:f(par,sub), nestRev:f(sub,par),
-  same:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/y.py"]}}),par),
-  cut:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/deep/z.cjs"]}}),sub),
-  spec:f(s("x",{[r+"/scripts"]:{at,root:r,files:[]}}),sub),
-  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub)}));'
-out=$(node -e "$NEST" "$G" "$B")
-has "a file in the parent folder is no overlap with the peer's sub folder (2026-12-07)" "$out" '"nest":[]'
-has "the same from the other side" "$out" '"nestRev":[]'
-has "two sessions writing the same folder still overlap" "$out" '"same":["both write /scripts"]'
-has "a parent record whose file lies in the sub folder still overlaps it" "$out" '"cut":["both write /scripts/hooks"]'
-has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"spec":["both write /scripts/hooks"]'
-has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
-sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
-grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
-cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"
-out=$(node -e "$NEST" "$(native "$T/mut-nest.cjs")" "$B")
-has "control: without the rule the parent-folder write is reported again" "$out" '"nest":["both write /scripts/hooks"]'
 
 out=$(ask s-b "check what the other session is doing")
 has "the operator's prompt about other sessions injects the map" "$out" "<session-map>"
@@ -172,6 +145,33 @@ out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process
 has "control: without the guard the repo-root commit is reported as a write into the claim" "$out" "claimed by brain-aa"
 node "$G" release --session s-a >/dev/null
 
+# 2026-12-07 (macOS instance): one session wrote only scripts/awake-time.py (record: scripts), the other wrote
+# scripts/hooks/*.cjs - "both write scripts/hooks" on every watch re-arm. A file directly in a parent folder is no
+# write into its sub folder; same folder, a file cut into the parent, a folder pathspec and a folder claim still meet.
+NEST='
+const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
+const s=(id,areas,claims)=>({id,name:id,claims:claims||[],areas});
+const par=s("par",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/awake-time.py"]}});
+const sub=s("sub",{[r+"/scripts/hooks"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}});
+const f=(me,p)=>overlaps(me,[p],now).map(o=>o.why+" "+o.path.slice(r.length));
+process.stdout.write(JSON.stringify({
+  nest:f(par,sub), nestRev:f(sub,par),
+  same:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/y.py"]}}),par),
+  cut:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/deep/z.cjs"]}}),sub),
+  spec:f(s("x",{[r+"/scripts"]:{at,root:r,files:[]}}),sub),
+  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub)}));'
+out=$(node -e "$NEST" "$G" "$B")
+has "a file in the parent folder is no overlap with the peer's sub folder (2026-12-07)" "$out" '"nest":[]'
+has "the same from the other side" "$out" '"nestRev":[]'
+has "two sessions writing the same folder still overlap" "$out" '"same":["both write /scripts"]'
+has "a parent record whose file lies in the sub folder still overlaps it" "$out" '"cut":["both write /scripts/hooks"]'
+has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"spec":["both write /scripts/hooks"]'
+has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
+sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
+grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
+cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"
+out=$(node -e "$NEST" "$(native "$T/mut-nest.cjs")" "$B")
+has "control: without the rule the parent-folder write is reported again" "$out" '"nest":["both write /scripts/hooks"]'
 # 2026-11-23, told once for real: (1) the told list was a fixed tail of 50 keys - with more live overlaps the
 # oldest fell out and were told again on EVERY write; (2) two record calls of one session at the same time
 # (parallel tool calls) both told the same overlap; (3) a claim on a FILE met every write in its folder.
