@@ -17,7 +17,7 @@
  *   interactive            written mode interactive: a turn end is the normal hand-over, not judged
  *   unknown                no mode written near the stop (before mode-log, or a stop it missed)
  *   confirmed-unnecessary  autonomous, and the operator's restart asks why it stopped
- *   stated-block           autonomous, the closing text carries a BLOCKED / POOL EMPTY / LIST EMPTY line
+ *   stated-block           autonomous, the closing text carries a BLOCKED / POOL EMPTY / LIST EMPTY / RUNNING line
  *   suspect                autonomous, anything else — the review decides
  *
  * Usage: node scripts/pause-audit.cjs [--since YYYY-MM-DD] [--min-s N] [--out FILE] [FILE.jsonl ...]
