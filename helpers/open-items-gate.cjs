@@ -645,7 +645,7 @@ function judge(input) {
   return `First reply leaves out the open points from the session start — split by who acts: "n I can handle, shall I?" + "n need you" (up to ${HUMAN_LIST_MAX} named, more offered) + "n handled under a standing approval" when the list has such items; repeats said; the session-start findings counted ("n session-start findings"), said what happens to them, and every operator or loud item of the brief view named (by its id or in plain words). Missing: ${shown}`;
 }
 
-module.exports = { firstTurnOwnsQuestion, mandatedTopics };
+module.exports = { firstTurnOwnsQuestion, mandatedTopics, BOOTUP_BG, BOOT_PENDING };
 
 if (require.main === module) {
   let data = '';

@@ -66,5 +66,15 @@ out=$("$PY" "$_D/bootup-bg-report.py" --root "$(native "$T/brain")" --transcript
 out=$("$PY" "$_D/bootup-bg-report.py" --root "$(native "$T/nobrain")" --transcripts "$(native "$T/tr")"); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"NOT measured"*) true ;; *) false ;; esac && ok "report: no record is NOT measured (2)" || bad "no record rc=$rc: '$out'"
 
+# writer and reader share one wording: every "being built in the background" line the alpha prints must match the
+# regex open-items-gate.cjs reads it with, so a reworded printf cannot silently disable the gate's start exemption
+# (review of #880)
+_H="$(native "$_D/../helpers")"
+out=$(grep -o '"-> Claude: [^"]*background[^"]*"' "$_D/../helpers/session-bootup-bg.sh" | tr -d '"' | tr -d '\r' \
+  | node -e "const g=require('$_H/open-items-gate.cjs');let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=s.split('\n').filter(Boolean);const miss=l.filter(x=>!g.BOOT_PENDING.test(x));console.log(l.length+' '+miss.length)})")
+[ "${out%% *}" -ge 2 ] && [ "${out##* }" = 0 ] && ok "writer lines match the gate's reader regex ($out)" || bad "writer/reader wording drift: '$out'"
+node -e "const g=require('$_H/open-items-gate.cjs');process.exit(g.BOOTUP_BG.test('bash core/helpers/session-bootup-bg.sh deliver')?0:1)" \
+  && ok "the gate recognises the deliver hook by the script name" || bad "BOOTUP_BG does not match the deliver hook command"
+
 echo "RESULT $pass/$total"
 [ "$fail" = 0 ] && echo "session-bootup-bg: all cases pass" || { echo "session-bootup-bg: FAILURES"; exit 1; }
