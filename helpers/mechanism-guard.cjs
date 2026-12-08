@@ -138,6 +138,8 @@ function compile(list, source) {
                  // that text (multi-line text belongs in a file), which the cut below would hide.
                  target: r.target === 'path' ? 'path' : r.target === 'raw' ? 'raw' : 'command', source,
                  needsOperatorWord: r.needs_operator_word === true,
+                 // `pointer: release-scope`: a file pointer counts only as a release scope naming this version (2026-12-08)
+                 pointerKind: r.pointer === 'release-scope' ? 'release-scope' : 'record',
                  foregroundOnly: r.foreground_only === true, monitorOnly: r.monitor_only === true,
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
@@ -330,7 +332,38 @@ function quoteNotSaid(justification, transcript) {
   return true;
 }
 
-function operatorWordMissing(justification, project, transcript) {
+// RELEASE SCOPE (2026-12-08; operator's release model, translated: "my word is needed for the train scope, the cut,
+// the start ... after that only formalities"): for a rule with `pointer: release-scope` (the core pin) a file pointer counts
+// only when it is a release scope (release-scope.py's JSON) whose `version` is a version the command or the justification
+// names, and whose `operator_word` carries a quotation and a date. Before, any existing .json counted - a pointer to
+// package.json opened the pin.
+function scopePointer(text, cmd, project) {
+  const tokens = text.match(/(?:~|[A-Za-z]:)?[\w.~-]*[\\/][\w.\\/~-]*/g) || [];
+  const named = new Set(((text + ' ' + (cmd || '')).match(/\bv?\d+\.\d+\.\d+\b/g) || []).map((v) => v.replace(/^v/, '')));
+  for (const raw of tokens) {
+    let f = raw.replace(/[),.;:]+$/, '');
+    if (!/\.json$/i.test(f)) continue;
+    if (f.startsWith('~')) f = path.join(os.homedir(), f.slice(1));
+    if (!path.isAbsolute(f)) f = path.join(project, f);
+    let d = null;
+    try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { continue; }
+    const v = String((d && d.version) || '').replace(/^v/, '');
+    const w = String((d && d.operator_word) || '');
+    if (v && named.has(v) && QUOTE_RE.test(w) && DATE_RE.test(w)) return true;
+  }
+  return false;
+}
+
+function operatorWordMissing(justification, project, transcript, kind, cmd) {
+  if (kind === 'release-scope') {
+    if (scopePointer(justification, cmd, project)) return [];
+    const quote = QUOTE_RE.test(justification), date = DATE_RE.test(justification);
+    if (quote && date && !quoteNotSaid(justification, transcript)) return [];
+    return ['a pointer to the release scope of this version (.claude-state/release-scope.json, opened with '
+      + '`release-scope.py open <version> --operator-word \'"<the operator\'s words>" <YYYY-MM-DD>\'`) - its `version` must be the '
+      + 'version this command pins and its `operator_word` a dated quotation; or the operator\'s word quoted and dated from '
+      + 'this session'];
+  }
   const quote = QUOTE_RE.test(justification);
   const date = DATE_RE.test(justification);
   if (quote && date && !pointerExists(justification, project) && quoteNotSaid(justification, transcript)) {
@@ -394,7 +427,7 @@ process.stdin.on('end', () => {
     let missing = [];
     if (marker) {
       if (!r.needsOperatorWord) continue;
-      missing = operatorWordMissing(marker[1], project, transcript);
+      missing = operatorWordMissing(marker[1], project, transcript, r.pointerKind, cmd);
       if (missing.length === 0) continue;
     }
     const how = marker
