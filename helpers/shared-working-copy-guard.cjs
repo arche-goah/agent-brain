@@ -395,7 +395,11 @@ process.stdin.on('end', () => {
     // instance: `git switch -c` in the operator's project checkout over their uncommitted settings and profiles —
     // core rule #12 puts branch work into a scratchpad worktree always, the guard only held with a second session).
     // Calls that move HEAD or clear the tree are held while `git status` shows any change.
-    if (verdict && !shared && !isPrivate && !marker && /moves HEAD|removes|throws away|discards/i.test(verdict.was)) {
+    // When the presence check (not a single session) turned `shared` off, EVERY tree-moving call is held over changes:
+    // a peer's script can leave work here without a record, and git merges a fast-forward over an unrelated dirty file
+    // (content review of #863, Windows 2026-12-08: `merge other` with `M a.txt` exited 0 and moved HEAD).
+    if (verdict && !shared && !isPrivate && !marker
+        && (/moves HEAD|removes|throws away|discards/i.test(verdict.was) || (presence && treeMoving))) {
       const st = spawnSync('git', ['-C', top, 'status', '--porcelain'], { encoding: 'utf8' });
       const changes = st.status === 0 ? st.stdout.split('\n').filter(Boolean) : [];
       if (changes.length) {

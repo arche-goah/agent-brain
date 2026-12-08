@@ -235,6 +235,14 @@ reg 1001 sess-A "$TMP_N" self; reg 1002 sess-B "$TMP_N/other" peer-b
 probe "merge where no peer works"                     "$TWO" "git -C $REPO_N merge fixture-private"       allow
 probe "switch where no peer works"                    "$TWO" "git -C $REPO_N switch fixture-private"      allow
 probe "whole-index commit keeps the count rule"       "$TWO" "git -C $REPO_N commit -m x"                 block
+probe "merge where no peer works, clean tree"         "$TWO" "git -C $REPO_N merge other"                 allow
+probe "rebase where no peer works, clean tree"        "$TWO" "git -C $REPO_N rebase other"                allow
+# Content review of #863 (Windows): a fast-forward merge over an unrelated dirty file exits 0 and moves HEAD, so the
+# presence path that turned `shared` off must still hold every tree-moving call over uncommitted work.
+printf 'theirs\n' > "$REPO/a.txt"
+probe "merge where no peer works, uncommitted change"  "$TWO" "git -C $REPO_N merge other"                block
+probe "rebase where no peer works, uncommitted change" "$TWO" "git -C $REPO_N rebase other"               block
+git -C "$REPO" checkout -q -- a.txt
 rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
 probe "merge where the peer wrote recently"           "$TWO" "git -C $REPO_N merge fixture-private"       block
 [[ $LAST_OUT == *"peer-b (wrote in"* ]] && ok "the refusal names the peer and its write" || bad "peer not named: $LAST_OUT"
