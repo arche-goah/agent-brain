@@ -72,6 +72,28 @@ function readTail(p) {
   return lines;
 }
 
+/** The caller's transcripts as ONE line list in time order. "Since the previous post" is a time question; the
+ * session's and a sub-agent's lines stand in two files, and file order would put every agent line after every
+ * session line (Windows review of PR #887: an agent's diff from before the session's post read as after it). Each
+ * line keys on its record's `timestamp`; a line without one keeps the key of the line before it in its file, so
+ * file order holds inside a file and the sort is stable. */
+function callerLines(input) {
+  const files = transcripts(input);
+  if (files.length < 2) return files.flatMap(readTail);
+  const keyed = [];
+  for (const f of files) {
+    let key = -Infinity;
+    for (const line of readTail(f)) {
+      if (line.trim()) {
+        try { const t = Date.parse(JSON.parse(line).timestamp); if (!Number.isNaN(t)) key = t; } catch (e) { /* keep */ }
+      }
+      keyed.push({ key, i: keyed.length, line });
+    }
+  }
+  keyed.sort((a, b) => (a.key - b.key) || (a.i - b.i));
+  return keyed.map((k) => k.line);
+}
+
 /** Was THIS PR's diff read before the post? A diff command counts when it names the PR (`gh pr diff <n>`,
  * `pr-<n>`, `pull/<n>`) or the head the comment names (`head <sha>`). Measured in the replay 2026-11-03:
  * "any diff since the previous post" let the incident pass - the diff read before it was another PR's,
@@ -143,8 +165,8 @@ function gate(input) {
   let read;
   const pr = (/\bgh\s+(?:pr|issue)\s+(?:comment|review)\s+(\d+)\b/.exec(cmd) || [])[1] || '';
   const sha = (/\bhead\s+`?([0-9a-f]{7,40})\b/i.exec(text) || [])[1] || '';
-  // a sub-agent's own reads stand in its own transcript (helpers/caller-transcripts.cjs, 2026-12-08), after the session's
-  try { read = readForPr(transcripts(input).flatMap(readTail), cmd, pr, sha, namedFiles(text)); } catch (e) { return 0; }
+  // a sub-agent's own reads stand in its own transcript (helpers/caller-transcripts.cjs, 2026-12-08), merged by time
+  try { read = readForPr(callerLines(input), cmd, pr, sha, namedFiles(text)); } catch (e) { return 0; }
   if (read) return 0;
   console.error(
     `BLOCKED (review-claim-gate): this comment says "${m[0]}", but no diff was read since this session's previous post.\n` +

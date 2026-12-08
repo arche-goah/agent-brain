@@ -810,7 +810,9 @@ function preGate(input) {
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
   if (!hit) return;
   if (writes.some(isMechanismWrite)) return;
-  // a sub-agent's own writes stand in its own transcript (helpers/caller-transcripts.cjs, 2026-12-08)
+  // a sub-agent's own writes stand in its own transcript (helpers/caller-transcripts.cjs, 2026-12-08). Every turn of
+  // that transcript counts, not only the correction turn: a sub-agent lives inside ONE turn of the parent, so all of
+  // its writes belong to the turn the correction opened (Windows review of PR #887).
   const sub = require('./caller-transcripts.cjs').transcripts(input).slice(1);
   for (const p of sub) {
     let own = [];

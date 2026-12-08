@@ -16,12 +16,14 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
 # One transcript line per tool use: assistant record with a tool_use block.
-use() { # $1 tool name, $2 command or file path
+use() { # $1 tool name, $2 command or file path, $3 optional record timestamp (ISO)
   node -e '
-    const [name, arg] = process.argv.slice(1);
+    const [name, arg, ts] = process.argv.slice(1);
     const input = (name === "Bash" || name === "PowerShell") ? { command: arg } : { file_path: arg };
-    console.log(JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name, input }] } }));
-  ' "$1" "$2"
+    const rec = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name, input }] } };
+    if (ts) rec.timestamp = ts;
+    console.log(JSON.stringify(rec));
+  ' "$1" "$2" "${3:-}"
 }
 probe() { # $1 label, $2 transcript file, $3 command, $4 block|allow
   local out rc
@@ -60,17 +62,27 @@ probe "the same diff, but before the previous post" "$T/t9.jsonl" "$C_NAMED" blo
 # A sub-agent's own diff read stands in its own transcript, <session>/subagents/agent-<id>.jsonl (2026-12-08)
 { use Bash "ls"; } > "$T/sess.jsonl"; mkdir -p "$T/sess/subagents"
 { use Bash "gh pr diff 5 -R o/r"; } > "$T/sess/subagents/agent-ab12.jsonl"
-probe_agent() { # $1 label, $2 agent id, $3 block|allow
+probe_agent() { # $1 label, $2 agent id, $3 block|allow, $4 session transcript (default sess), $5 command (default C_CLAIM)
   local out rc
   out=$(node -e '
     const [t, c, cwd, id] = process.argv.slice(1);
     process.stdout.write(JSON.stringify({ tool_name: "Bash", cwd, transcript_path: t, agent_id: id, tool_input: { command: c } }));
-  ' "$(native "$T/sess.jsonl")" "$C_CLAIM" "$(native "$T")" "$2" | node "$(native "$GATE")" 2>&1); rc=$?
+  ' "$(native "${4:-$T/sess.jsonl}")" "${5:-$C_CLAIM}" "$(native "$T")" "$2" | node "$(native "$GATE")" 2>&1); rc=$?
   if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
   else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
 }
 probe_agent "a sub-agent's claim after its own gh pr diff 5" ab12 allow
 probe_agent "  ... without that agent's transcript (control)" zz99 block
+# The t9 pattern split across the two files (Windows review of this PR): the agent's diff of the named file at 10:00,
+# the session's post on PR 4 at 10:05. Read in time order the diff stands BEFORE the previous post: held. File order
+# (session lines, then the agent's) would put it after the post and let it through.
+{ use Bash "gh pr comment 4 -R o/r --body ok" 2026-12-08T10:05:00.000Z; } > "$T/sess2.jsonl"; mkdir -p "$T/sess2/subagents"
+{ use Bash "git diff origin/main...HEAD -- helpers/x.cjs" 2026-12-08T10:00:00.000Z; } > "$T/sess2/subagents/agent-cd34.jsonl"
+probe_agent "split t9: agent's diff before the session's previous post" cd34 block "$T/sess2.jsonl" "$C_NAMED"
+# Control: the agent's diff after the session's post counts.
+{ use Bash "gh pr comment 4 -R o/r --body ok" 2026-12-08T10:05:00.000Z; } > "$T/sess3.jsonl"; mkdir -p "$T/sess3/subagents"
+{ use Bash "git diff origin/main...HEAD -- helpers/x.cjs" 2026-12-08T10:10:00.000Z; } > "$T/sess3/subagents/agent-cd34.jsonl"
+probe_agent "split t9 control: agent's diff after the session's previous post" cd34 allow "$T/sess3.jsonl" "$C_NAMED"
 { use Read "/x/helpers/x.cjs"; } > "$T/t4.jsonl"
 probe "a Read of a file is no read of this PR's diff" "$T/t4.jsonl" "$C_CLAIM" block
 printf 'read the diff, no finding\n' > "$T/bare.md"
