@@ -71,6 +71,17 @@ fcase() { # $1 name, $2 file, $3 failing content, $4 passing content, $5 expecte
 }
 fcase "contract check" scripts/suite-check.py 'import sys; sys.exit(1)' 'import sys; sys.exit(0)' "contract / suite-check"
 fcase "workflow parse" scripts/workflow-parse-check.sh 'exit 1' 'exit 0' "workflows parse"
+# a whole-tree check of the OS-trap register runs although the branch changes no file it names (agent-brain#885)
+mkdir -p "$F/docs"; printf '%s\n' '## OS-99 - x' 'check:     scripts/test-tree-probe.sh - every file under scripts/' > "$F/docs/os-traps.md"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "RESULT 1/1"; test ! -e "$(dirname "$0")/flag.txt"' > "$F/scripts/test-tree-probe.sh"
+git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "a whole-tree probe"
+printf 'x\n' > "$F/scripts/flag.txt"; git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "a file the probe flags"
+bash "$S" --fast "$F" > "$T/ft" 2>&1; rt=$?
+[ "$rt" -ne 0 ] && grep -q "os-trap check scripts/test-tree-probe.sh" "$T/ft" && ok "--fast: a whole-tree os-trap check runs though no changed file names it, and is red" \
+  || bad "--fast whole-tree check: rc=$rt $(cat "$T/ft")"
+git -C "$F" rm -q scripts/flag.txt; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "flag gone"
+bash "$S" --fast "$F" > "$T/ft" 2>&1; rt=$?
+[ "$rt" -eq 0 ] && ok "--fast: the same check passing is green (control)" || bad "--fast whole-tree control: rc=$rt $(cat "$T/ft")"
 fcase "selftest of a changed entry point" scripts/x-gate.cjs \
   "if (process.argv.includes('--selftest')) process.exit(1);" "if (process.argv.includes('--selftest')) process.exit(0);" "selftest scripts/x-gate.cjs"
 echo
