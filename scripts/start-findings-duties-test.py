@@ -14,6 +14,8 @@ state file holds, including the legacy `last_handled` and `reopened` of prose ma
   4. a state (a second session, a deadline ahead) is never handled, is shown with its age and what ends it, never an item
   5. from two failed fixes on, only a root-cause entry (register:) is taken
   6. the wrapper: another hook's lines are recorded under their source, closed only by their own source, stderr lifted
+  7. a wrapped command that fails or cannot start leaves a kept finding of its source, never silence, and closes none
+     of the source's earlier findings (the `bash <script>` form and the PATH order: scripts/test-start-findings-wrap.sh)
 Run against another tree for the red side: START_FINDINGS_SCRIPTS=<dir with start-findings.py, open-items.py ...>.
 A real state file can be replayed (copied, never edited): START_FINDINGS_LIVE=<path to .claude-state/start-findings.json>.
 Usage: python3 scripts/start-findings-duties-test.py (exit 0 = pass)
@@ -198,6 +200,40 @@ def main():
         ok(p.returncode == 0 and "shop: 2 profiles without a price check" in texts, "6. wrap records the command's stdout under --source")
         ok("memory-sync: 3 file(s) look deleted elsewhere" in texts, "6. --stderr-findings lifts `[tag] !!` lines from stderr")
         ok("session-start findings of instance-shop: 2" in p.stdout, "6. wrap prints the brief view in place of the lines")
+
+        # 7. a wrapped command that fails (Windows review: the hook never ran and its failure was silent). The
+        # `bash <script>` form and the PATH-order resolution are proven where bash calls bash
+        # (scripts/test-start-findings-wrap.sh, os-traps OS-14): here the interpreter itself is the command.
+        def wrap(source, cmd, session, day):
+            return subprocess.run([sys.executable, str(root / "core" / "scripts" / "start-findings.py"), "wrap", "--root",
+                                   str(root), "--source", source, "--", *cmd],
+                                  input=json.dumps({"session_id": session}), capture_output=True, text=True,
+                                  encoding="utf-8", env={**os.environ, "START_FINDINGS_TODAY": day})
+
+        def of(source):
+            return {x.get("text"): x for x in state(root)["findings"].values() if x.get("source") == source}
+
+        good = root / "good.py"
+        good.write_text("import sys\nsys.stdin.read()\nprint('!! pyhook: 1 item to look at')\n", encoding="utf-8")
+        bad = root / "bad.py"
+        bad.write_text("import sys\nsys.stdin.read()\nsys.stderr.write('no network\\n')\nsys.exit(3)\n", encoding="utf-8")
+        wrap("instance-py", [sys.executable, str(good)], "s-fifth", "2026-12-12")
+        p = wrap("instance-py", [sys.executable, str(bad)], "s-sixth", "2026-12-13")
+        fails_of = [t for t in of("instance-py") if "the hook command failed" in (t or "")]
+        ok(p.returncode == 0 and bool(fails_of), "7. a failing wrapped command leaves a finding under its source (rc 0, so it reaches the session)")
+        ok(bool(fails_of) and "session-start findings of instance-py" in p.stdout and "the hook command failed" in p.stdout,
+           "7. the failure is printed in full beside the brief view")
+        e = of("instance-py").get(fails_of[0]) if fails_of else {}
+        ok(any("exit 3" in d for d in e.get("detail", [])) and any("no network" in d for d in e.get("detail", [])),
+           "7. the failure names the exit code and the last stderr line")
+        ok(not of("instance-py")["pyhook: 1 item to look at"].get("closed_at"),
+           "7. a failed run closes none of the source's earlier findings")
+        wrap("instance-py", [sys.executable, str(good)], "s-seventh", "2026-12-14")
+        ok(bool(fails_of) and bool(of("instance-py")[fails_of[0]].get("closed_at")),
+           "7. the next good run closes the failure finding")
+        p = wrap("instance-gone", ["no-such-program-xyz"], "s-seventh", "2026-12-14")
+        ok(p.returncode == 0 and any("the hook command failed" in (t or "") for t in of("instance-gone")),
+           "7. a command that cannot start leaves a finding too")
 
     print("start-findings duties: " + ("all cases pass" if not fails else f"{fails} FAILURES"))
     return 1 if fails else 0

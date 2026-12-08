@@ -74,7 +74,9 @@ BRIEF_MAX = 3
 # A line that names the operator's move. English built-ins; an instance adds its language as data.
 OPERATOR = [r"\bask the operator\b", r"\bthe operator'?s (edit|word|call|decision)\b", r"\bneeds? the operator\b"]
 # Lines session-audit.py reads back from the transcript as proof of a finished or broken start: printed as they are.
-KEEP = re.compile(r"^!! (session-bootup aborted early|session start took)")
+# Lines kept in full beside the brief view: a start that broke off - the bootup's own, or a wrapped hook's command
+# that failed (its findings never came, so the count alone would say nothing).
+KEEP = re.compile(r"^!! (session-bootup aborted early|session start took|[\w.-]+: the hook command failed)")
 FINDING = re.compile(r"^!!\s")
 OWN_BLOCK = re.compile(r"^!! open for us:")
 
@@ -270,9 +272,10 @@ def session_of(hook_input):
         return ""
 
 
-def update(st, found, session, op_rx, day=None, source="bootup", states=()):
+def update(st, found, session, op_rx, day=None, source="bootup", states=(), close_unseen=True):
     """Fold one hook's findings into the state. A new session counts once per source, a new local date once; one of
-    the same source not seen is closed (another hook's findings are not this hook's to close)."""
+    the same source not seen is closed (another hook's findings are not this hook's to close) - unless the run failed
+    (close_unseen False): a run that broke off has not seen them gone."""
     fs = st.setdefault("findings", {})
     by_src = st.setdefault("last_session_by_source", {})
     last = by_src.get(source) or (st.get("last_session") if source == "bootup" else "")
@@ -316,7 +319,7 @@ def update(st, found, session, op_rx, day=None, source="bootup", states=()):
             e["last_day"] = day
         e["last_seen"] = t
         e.pop("closed_at", None)
-    if new_session:
+    if new_session and close_unseen:
         for k, e in fs.items():
             if k not in seen and not e.get("closed_at") and (e.get("source") or "bootup") == source:
                 e["closed_at"] = t
@@ -398,7 +401,8 @@ def cmd_record(a, root, body=None):
     session = session_of(a.hook_input)
     with locked(root):
         st = load(state_path(root))
-        current = update(st, found, session, op_rx, source=source, states=states)
+        current = update(st, found, session, op_rx, source=source, states=states,
+                         close_unseen=not getattr(a, "keep_open", False))
         if session:
             try:
                 save(root, st)
@@ -425,8 +429,12 @@ def cmd_record(a, root, body=None):
 
 def cmd_wrap(a, root):
     """The one entrance for any further SessionStart hook: the hook's own stdin (the session JSON) goes to the command
-    unchanged, its output is recorded under --source like the bootup's. The command's exit code passes through; when
-    it fails, or this recording fails, its output is printed as it came - a finding is never lost to the wrapper."""
+    unchanged, its output is recorded under --source like the bootup's. When the command fails (non-zero exit, or it
+    cannot start), that is itself a finding of the source - `!! <source>: the hook command failed`, with the exit code
+    and the last stderr line - recorded and printed with exit 0, because a SessionStart hook's output reaches the
+    session only on success; a failed run closes none of the source's earlier findings (it has not seen them gone).
+    When this recording fails, the output is printed as it came - a finding is never lost to the wrapper."""
+    import shutil
     import subprocess
     cmd = list(a.command or [])
     if cmd and cmd[0] == "--":
@@ -435,22 +443,32 @@ def cmd_wrap(a, root):
         print("wrap needs a command after --", file=sys.stderr)
         return 2
     hook_input = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    # The program in PATH order: Windows' CreateProcess searches System32 before PATH, so a bare `bash` there is the
+    # WSL launcher, not the Git Bash the harness runs hooks with (Windows review of #868: the hook never ran).
+    cmd[0] = shutil.which(cmd[0]) or cmd[0]
+    failed = None
     try:
         p = subprocess.run(cmd, input=hook_input, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
-        print(f"!! start-findings wrap ({a.source}): could not run {cmd[0]}: {e}")
-        return 0
-    if p.stderr:
-        sys.stderr.write(p.stderr)
-    if p.returncode != 0:
-        sys.stdout.write(p.stdout)
-        return p.returncode
-    body = p.stdout
+        out, err, failed = "", "", [f"cannot start: {e}"]
+    else:
+        out, err = p.stdout or "", p.stderr or ""
+        if p.returncode != 0:
+            last = next((l.strip() for l in reversed(err.splitlines()) if l.strip()), "")
+            failed = [f"exit {p.returncode}"] + ([f"stderr: {last[:200]}"] if last else ["no stderr"])
+    if err:
+        sys.stderr.write(err)
+    body = out
+    if failed:
+        prog = os.path.basename(cmd[0])
+        body = body + ("" if not body or body.endswith("\n") else "\n") + \
+            f"!! {a.source}: the hook command failed ({prog})\n" + "".join(f"   {d}\n" for d in failed)
+        a.keep_open = True
     if a.stderr_findings:
         # A hook that logs its findings to stderr (`[tag] !! text`): the harness shows a SessionStart hook's stderr to
         # nobody, so such a line was a reporting duty that never reached a session. Lifted into the body as `!! tag: text`.
         lifted = [f"!! {m.group(1)}: {m.group(2)}" for m in
-                  (STDERR_FINDING.match(l) for l in (p.stderr or "").splitlines()) if m]
+                  (STDERR_FINDING.match(l) for l in err.splitlines()) if m]
         if lifted:
             body = body + ("" if not body or body.endswith("\n") else "\n") + "\n".join(lifted) + "\n"
     a.hook_input = a.hook_input or hook_input
