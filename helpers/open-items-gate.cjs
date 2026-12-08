@@ -62,6 +62,15 @@ const { PRE_COMMIT, closeOpenEnds } = require('./close-stamp.cjs');
 
 const MAX_BYTES = 16 * 1024 * 1024; // the first turn sits at the top; a huge file is past it
 const BOOTUP = /session-bootup\.sh/;
+// The start report built in the background (alpha bootup-bg, helpers/session-bootup-bg.sh): the SessionStart hook prints
+// one line that the report is on its way, and a UserPromptSubmit hook (`session-bootup-bg.sh deliver`) prints the report
+// with the operator's first message - or, not ready yet, one more such line, and the report comes with a later message.
+// Measured 2026-12-08 on the macOS instance: stoppen-gate held the start report's own closing question in 6 first
+// replies of 2026-12-06/07 ("shall I work through the 31 in this order?", "shall I show them to you?"), because this
+// reader saw only the SessionStart line, found no open-items block and gave the first turn no question of its own; in 4
+// of the 6 the report had not been delivered when the reply ended.
+const BOOTUP_BG = /session-bootup-bg\.sh/;
+const BOOT_PENDING = /\bsession start report is (?:still )?being built in the background\b/;
 const NOT_A_PROMPT = /^\s*(Stop hook feedback|<task-notification|<system-reminder)/;
 const HUMAN_LIST_MAX = 3;
 const BUILTIN = {
@@ -162,7 +171,20 @@ function readTurn(tp) {
       if (att.type === 'hook_cancelled') boot = { kind: 'cancelled', source, ms: att.durationMs };
       else if (att.type === 'hook_success') boot = { kind: 'ok', source, text: persistedText(String(att.content || att.stdout || '')) };
       else continue;
+      // a start handed to the background: its items are not known yet (firstTurnOwnsQuestion)
+      if (boot.kind === 'ok' && BOOT_PENDING.test(boot.text)) boot.pending = true;
       prompts = 0; reply = []; first = ''; last = []; newest = []; lastCmds = []; ended = false;
+      continue;
+    }
+    // The background start's report, delivered with an operator message: it is the start's text from here on. The turn it
+    // came with is the first one that can answer it - when an earlier turn already ended (the report came with a later
+    // message), that turn counts as the first; a delivery inside the first turn (a message typed mid-turn) changes no count.
+    if (att && att.type === 'hook_success' && att.hookEvent === 'UserPromptSubmit' && BOOTUP_BG.test(att.command || '')
+      && boot && boot.pending) {
+      const text = persistedText(String(att.content || att.stdout || ''));
+      if (!text.trim() || BOOT_PENDING.test(text)) continue;
+      boot = { kind: 'ok', source: boot.source, text };
+      if (ended || prompts > 1) { prompts = 1; ended = false; reply = []; first = lastPrompt; }
       continue;
     }
     // The first turn is over once the harness wrote its end (every Stop hook let it through). Later
@@ -212,6 +234,9 @@ function firstTurnOwnsQuestion(tp) {
   try {
     const t = readTurn(tp);
     if (!t || t.ended || !t.boot || t.boot.kind !== 'ok' || t.boot.source === 'compact' || t.prompts !== 1) return false;
+    // A start whose report is still being built: the items are not known, and the reply asks the opening question on
+    // what it has; the first reply owns it as it would with the report in hand.
+    if (t.boot.pending) return true;
     const blk = parseBlock(t.boot.text);
     if (!blk) return false;
     const human = blk.items.filter((it) => it.cls === 'human').length;

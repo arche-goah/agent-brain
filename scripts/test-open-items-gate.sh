@@ -24,7 +24,7 @@ bad() { echo "  FAIL $1"; fail=1; }
 # OS-3: node opens these paths; a Git-Bash /tmp path would not resolve and every
 # must-block case would pass for the wrong reason.
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
-js() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$1"; }
+js() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' -- "$1"; }
 
 BOOT_CMD='/bin/zsh \"$CLAUDE_PROJECT_DIR/core/helpers/session-bootup.sh\"'
 boot_ok() { # $1 hookName source, $2 bootup text
@@ -207,6 +207,32 @@ check "#610 does not name #61" "$f" block "$EN"
 check "stoppen-gate leaves the opening question alone" "$T/2.jsonl" allow "$EN" false "$SG"
 f="$T/13.jsonl"; { boot_ok startup "$P"; user "stand?"; asst "1 needs you: PR #61. Shall I start on the refactor?"; } > "$f"
 check "stoppen-gate still judges when no opening question is due" "$f" block "$EN" false "$SG"
+# 13b — the start report built in the background (alpha bootup-bg): SessionStart prints one line, the report arrives
+# through a UserPromptSubmit hook with an operator message - or not yet. Measured 2026-12-08 on the macOS instance: six
+# first replies held on their opening question; this reader saw only the SessionStart line. Red before: 13b and 13c.
+BG_CMD='bash \"$CLAUDE_PROJECT_DIR/core/helpers/session-bootup-bg.sh\" deliver'
+BG_START="-> Claude: the session start report is being built in the background (local alpha bootup-bg); it arrives with the operator's first message. Ask the mode question first."
+BG_WAIT="-> Claude: the session start report is still being built in the background; it comes with the next message."
+bg_deliver() { # $1 delivered text
+  printf '{"attachment":{"type":"hook_success","hookName":"UserPromptSubmit","hookEvent":"UserPromptSubmit","command":"%s","content":%s},"type":"attachment"}\n' "$BG_CMD" "$(js "$1")"
+}
+turn_end() { printf '{"type":"system","subtype":"turn_duration","durationMs":1000}\n'; }
+ASK_SHOW="Topic first: nothing open in this area. 14 items from other topics have not been looked at for 7 days. Shall I show them to you?"
+f="$T/13b.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BG_WAIT"; asst "$ASK_SHOW"; } > "$f"
+check "stoppen-gate: a background start not yet delivered - the first reply owns its question" "$f" allow "$EN" false "$SG"
+f="$T/13c.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BLOCK"; asst "$GOOD_EN"; } > "$f"
+check "stoppen-gate: a background start delivered with the first message - the opening question passes" "$f" allow "$EN" false "$SG"
+# ... delivered with the SECOND message (the first turn ended without it): that turn is the first that can answer it
+f="$T/13d.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BG_WAIT"; asst "Mode question first: interactive?"; turn_end; user "interactive"; bg_deliver "$BLOCK"; asst "$GOOD_EN"; } > "$f"
+check "stoppen-gate: a background start delivered with a later message - that reply owns the question" "$f" allow "$EN" false "$SG"
+# controls: the same question on a later reply in the middle of work still holds; an announcement on the first reply
+# with nothing running still holds; a pending line without a start of its own changes nothing
+f="$T/13e.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BLOCK"; asst "$GOOD_EN"; turn_end; user "go"; asst "Did the first two. $ASK_SHOW"; } > "$f"
+check "stoppen-gate: the start question on a later reply still holds" "$f" block "$EN" false "$SG"
+f="$T/13f.jsonl"; { boot_ok startup "$BG_START"; user "session start"; asst "Nothing open in this area. I will now build the fix."; } > "$f"
+check "stoppen-gate: an announcement on the first reply with nothing running still holds" "$f" block "$EN" false "$SG"
+f="$T/13g.jsonl"; { boot_ok startup "$P"; user "stand?"; bg_deliver "$BG_WAIT"; asst "1 needs you: PR #61. Shall I start on the refactor?"; } > "$f"
+check "stoppen-gate: a delivery line without a background start owns nothing" "$f" block "$EN" false "$SG"
 
 # 14 — a request named by its AGE counts (measured false fire 2026-10-09: all items named
 # with "open for 32 days", none with a date). A wrong age does not.
