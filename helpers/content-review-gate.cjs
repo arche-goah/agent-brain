@@ -20,9 +20,10 @@
  * when a check needs it; `<synthetic>` or an unknown family = not measured.
  *
  * CHECK 1 — `gh pr create`: the body carries a `Risk:` line at or above the floor of the branch's files
- *   (`git diff --name-only origin/main...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
- *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`), and the session's model is at
- *   least `minimum.<risk>.build`.
+ *   (`git diff --name-only origin/<base>...HEAD` in the call's directory: `env -C <dir>`, `cd <dir>`, else the
+ *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`; <base> = the create invocation's own `--base`/`-B`, else
+ *   the default branch, and the default branch again - said on stderr - when that base gives no readable or no
+ *   changed files), and the session's model is at least `minimum.<risk>.build`.
  * GAPS (operator order 2026-11-15, the macOS instance): a review also says what it tried in order to BREAK the
  *   change — the inputs it fed, the result. Measured that day on agent-brain #533: fixtures green on two OS, the
  *   three content lines answerable, and twelve write forms of a pin rule probed by hand, six of them newly passing.
@@ -108,7 +109,12 @@ function missing(text, labels = LABELS) {
     if (!m) continue;
     const label = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     const answer = m[2].replace(/\*\*/g, '').trim();
-    if (answer.length >= MIN_ANSWER && !EMPTY_RX.test(answer)) got[label] = true;
+    if (EMPTY_RX.test(answer)) continue;
+    // A no WITH its reason is an answer, however short: "None at run time." for Cost (2026-12-05, macOS instance: 15 of
+    // 422 reviews failed the length alone, 5 of them this form - #573, #574, #601, #635, #660). A bare "None." stays
+    // empty (EMPTY_RX); the no needs at least two more words.
+    const reasonedNo = /^(?:none|no|nothing|zero|0)\b[\s,:;-]*(?:\S+\s+){1,}\S+/i.test(answer);
+    if (answer.length >= MIN_ANSWER || reasonedNo) got[label] = true;
   }
   return labels.filter((l) => !got[l]);
 }
@@ -349,6 +355,11 @@ function gh(args) {
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid';
+/** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
+function releaseOnly(repo, nr) {
+  try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }
+  catch (e) { return false; }  // CHECK-OK: an unreadable diff is never release-only: false keeps the review demand (strict side)
+}
 const readPr = (repo, nr) => JSON.parse(gh(['pr', 'view', String(nr), '-R', repo, '--json', PR_FIELDS]));
 
 /**
@@ -416,14 +427,24 @@ function postedText(cmd, ps, cwd) {
   return text;
 }
 
-function branchFiles(cwd) {
+function branchFiles(cwd, prBase) {
   const seam = process.env.CONTENT_REVIEW_GATE_FILES;
   if (seam !== undefined) return seam.split('\n').filter(Boolean);
   const git = (args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A stacked PR (`--base <its parent's branch>`) is scored by what IT changes against that base, not by its parent's
+  // files against main (2026-12-01: #733 on #722 got the floor of ci.yml, which only #722 changes).
+  if (prBase) {
+    // An unreadable base, or an empty diff against it (the base IS the head's own branch), falls back to the default
+    // branch - said, never a silent "no files" (review of #735).
+    let got = null;
+    try { got = git(['diff', '--name-only', `origin/${prBase}...HEAD`]).split('\n').filter(Boolean); } catch (e) { got = null; }
+    if (got && got.length) return got;
+    console.error(`content-review-gate: --base ${prBase} gives ${got ? 'no changed files' : 'no readable diff'} - scored against the default branch`);
+  }
   // the remote's default branch, not a fixed `main` (review of #478)
   let base = 'origin/main';
   try { base = git(['rev-parse', '--abbrev-ref', 'origin/HEAD']).trim() || base; } catch (e) { /* no origin/HEAD set: main */ }
-  try { return git(['diff', '--name-only', `${base}...HEAD`]).split('\n').filter(Boolean); } catch (e) { return null; }
+  try { return git(['diff', '--name-only', '--no-renames', `${base}...HEAD`]).split('\n').filter(Boolean); } catch (e) { return null; }  // CHECK-OK: null is named by the caller (branch files unreadable, risk floor not checked)
 }
 
 /** The PR's files for `gh pr create`. With `-R <repo>` naming another repo than the checkout the call runs in, the
@@ -431,14 +452,18 @@ function branchFiles(cwd) {
  * by a brain script and forced to "medium"): the files come from the repo's compare view of `--head` instead, and
  * without `--head` they are unreadable (not checked, said on stderr). */
 function createFiles(cmd, cwd) {
-  if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd);
+  // the --base/-B flag of the parsed `gh pr create` invocation, never a `--base` word elsewhere in the text (a title,
+  // a body, an earlier listing of PRs; review of #735)
+  let prBase = '';
+  try { prBase = ((require('./pr-repo.cjs').prCalls(cmd, cwd, false, ['create']) || [])[0] || {}).baseFlag || ''; } catch (e) { prBase = ''; }
+  if (process.env.CONTENT_REVIEW_GATE_FILES !== undefined) return branchFiles(cwd, prBase);
   const repo = repoArg(cmd);
-  if (!repo) return branchFiles(cwd);
+  if (!repo) return branchFiles(cwd, prBase);
   let origin = '';
   try { origin = execFileSync('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch (e) { /* no checkout here */ }
   // the normalised OWNER/REPO, not a '/'-suffix: an SSH origin (git@github.com:owner/repo) has a ':' there
-  if (remoteSlug(origin) === repo.toLowerCase()) return branchFiles(cwd);
+  if (remoteSlug(origin) === repo.toLowerCase()) return branchFiles(cwd, prBase);
   const head = (/--head[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1];
   const base = (/--base[=\s]+["']?([^\s"']+)/.exec(cmd) || [])[1] || 'main';
   if (!head) { console.error(`content-review-gate: ${repo} is not this checkout and no --head given - risk floor not checked`); return null; }
@@ -480,7 +505,7 @@ function checkCommit(cmd, ps, cwd, getModel) {
   if (!fs.existsSync(path.join(root, 'pr-risk.json'))) return 0;
   let files = process.env.CONTENT_REVIEW_GATE_FILES;
   if (files === undefined) {
-    try { files = execFileSync('git', ['-C', root, 'diff', '--cached', '--name-only'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+    try { files = execFileSync('git', ['-C', root, 'diff', '--cached', '--name-only', '--no-renames'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch (e) { return 0; }
   }
   const fl = floor(String(files).split('\n').filter(Boolean));
@@ -562,7 +587,14 @@ function checkReviewComment(cmd, text) {
   // would not have held a merge - none carried `**Finding (builder ...)`).
   const { FINDING_FORM_RX } = require('./merge-request-gate.cjs');
   const isReview = /\bcontent review\b/i.test(text) || /^\s*Fit:/m.test(text);
-  const counts = /\b(?:one|two|three|four|five|\d+)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(text);
+  // A count of zero ("0 finding(s)" quoted from a tool) and a finding the same sentence calls fixed, closed or resolved
+  // are no open finding (Windows instance, 2026-12-02: two clean OK reviews and one heavy-metal comment held).
+  const counts = String(text).split(/(?<=[.!?;])\s+|\n+/).some((s) =>
+    /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s)
+    && !(/\b(?:fixed|closed|resolved)\b/i.test(s)
+      // a negation up to three words before the fix word is no fix: "not (yet) fixed", "have not been fixed",
+      // "aren't fixed", "never fixed", "neither of them fixed", "no longer closed" (train review 2026-12-06, note 3)
+      && !/(?:\b(?:not|never|neither|no\s+longer)\b|n't\b)(?:\s+[\w'-]+){0,3}?\s+(?:fixed|closed|resolved)\b/i.test(s)));
   if (isReview && counts && !FINDING_FORM_RX.test(text)) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '
@@ -621,6 +653,9 @@ function checkMerge(cmd, ps, cwd) {
       continue;
     }
     if (r.held.length) held.push(...r.held.map((h) => `#${n}: instance ${h.key} - "${h.line}"`));
+    // a release commit (changelog text and the version line only) carries no behaviour to review: the reviews of the
+    // head it sits on count (helpers/release-only.cjs; 2026-12-03, release 2.1.8 asked a review of identical code)
+    else if (releaseOnly(t.repo, n)) continue;
     else open.push(`#${n} (risk ${RISKS[prRisk(p)]}, review on ${CFG.tiers[need(RISKS[prRisk(p)], 'review')]} or above)`);
   }
   let stale = [], amb = [];

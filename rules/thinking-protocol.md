@@ -10,7 +10,7 @@ misunderstanding (operator decision 2026-10-05): stop, mirror the current functi
 presumed expectation in one sentence, get the yes, then continue. In an autonomous run (no
 question, no blocking turn end — `intelligence.md`, run modes) the same remark is mirrored in
 prose, the artifact is parked (not touched or re-released until the yes), the question goes to
-the instance's question ledger, and the run goes on with other items (operator decision
+the question ledger (`.claude-state/open-questions.json`, written by `core/helpers/question-gate.cjs add`), and the run goes on with other items (operator decision
 2026-11-03).
 **A mishap, a surprise or an operator correction opens the root-cause inquiry by itself**
 (operator order 2026-10-26: "find the cause and fix it generically at the root … always, up to
@@ -81,7 +81,9 @@ replayed over the history (the transcripts, the ledgers, the logs) shows the fur
 instances it would have caught; those ARE the class. A root-cause fix therefore ships with
 its replay and the count (skill `root-cause-review`, `root-cause-gate.cjs --review`).
 Mechanics: skill `verification-before-completion` (`references/class-gate.md`),
-`core/scripts/invariant-check.py`.
+`core/scripts/invariant-check.py`. **A check has weakness classes of its own** (2026-11-29): before one is
+trusted or built, ask which input turns it green although what it protects is wrong — W1-W10 in
+`core/docs/check-weakness-classes.md`, measured by `core/scripts/mutation-probe.py`.
 
 History: core/docs/rule-history.md, "Class Discipline (pointer — the mechanism lives elsewhere)".
 

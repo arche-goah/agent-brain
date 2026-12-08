@@ -80,6 +80,13 @@ on disk aborts the run loudly; fix the cause, then resume with `resumeFromRunId`
 - Report: `docs/research/coherence-scan/register-<DATE>.md` — prioritized
   contradiction register; per finding: both source locations (file + quote), a
   concrete failure scenario, resolution OPTIONS with a recommendation.
+- Before the register goes out, every resolution option is checked against the operator's earlier
+  decisions: `node core/helpers/decision-register.cjs --proposals docs/research/coherence-scan/register-<DATE>.md`
+  (the instance's register, plus its dated correction protocol `protocol` in `decision-register.json`).
+  A hit is marked next to its option, `against decision <date>: "<answer>"`, and the option is dropped
+  or keeps what changed since - a recommendation against a younger operator decision goes to the operator
+  as exactly that, never as a fresh idea (measured 2026-12-05: a review proposed a lock the operator had
+  removed two days before; the register held the answer).
 - Derived measures are appended as `abgeleitet` ("derived") proposals to
   `docs/maintenance/brain-scan-auftraege.md` — **NEVER executed by the run** (the
   workflow reports and fixes nothing). The file is an **instance artifact and may be missing**: in

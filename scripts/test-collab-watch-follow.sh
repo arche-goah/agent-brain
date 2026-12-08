@@ -58,6 +58,9 @@ grep -q "following its events" "$T/out3" && bad "followed a dead holder" || ok "
 echo "4. the holder logs what it reports"
 echo "NOTE: fixture line" > /dev/null
 wait_for "$T/state/events.log" "NOTE: collaboration watch armed" 50 && ok "the holder's own lines land in events.log" || bad "events.log lacks the holder's arm line"
+# watch design P2 (2026-12-03): the holder writes a heartbeat with its pid and the time
+wait_for "$T/state/heartbeat.json" '"at": "' 50 && ok "the holder writes a heartbeat with its time (a dead watch is readable as a stale beat)" \
+  || bad "no heartbeat: $(ls "$T/state")"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 sleep 0.5
 [[ -f "$T/state/collab-watch.pid" ]] && bad "the holder left its pid file on exit" || ok "the holder removes its pid file on exit"
@@ -69,6 +72,12 @@ grep -q "3d-print-suite #4" <<<"$out" && ok "a matching event passes" || bad "ma
 grep -q "agent-brain" <<<"$out" && bad "a foreign event passed the filter" || ok "a foreign event is not told"
 grep -q "^NOTE: armed" <<<"$out" && grep -q "^ERROR: a channel died" <<<"$out" && ok "NOTE and ERROR lines always pass" || bad "NOTE/ERROR dropped: $out"
 [[ "$(COLLAB_WATCH_SHOW= bash "$CW" --show-stdin <<<"$in")" == "$in" ]] && ok "no filter: every line passes" || bad "empty filter changed the stream"
+burst=$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "COMMENT acme/agent-brain https://x/pull/$i :: review $i"; done)
+out=$(COLLAB_WATCH_SHOW= bash "$CW" --show-stdin <<<"$burst")
+[[ "$(grep -c '^BATCH: 8+ events' <<<"$out")" == 1 ]] && ok "a burst of 12 events gets one BATCH line that names the log (2026-12-02, 23 reviews cut)" || bad "no single BATCH line: $out"
+[[ "$(grep -c '^COMMENT' <<<"$out")" == 12 ]] && ok "... and every event still passes" || bad "burst lost events: $out"
+out=$(COLLAB_WATCH_SHOW='pull/1[01] ' bash "$CW" --show-stdin <<<"$burst")
+grep -q '^BATCH' <<<"$out" && bad "a filtered burst of 2 shown lines got a BATCH line: $out" || ok "control: only lines this session is told count toward a burst"
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out5" 2>&1 & RUN=$!

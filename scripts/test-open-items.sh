@@ -520,6 +520,10 @@ out=$(run "" "$L")
 has "[ledger|wait] 2026-10-25 other-thing" "$out" && has "waiting on the ledger exit other-side: since 2026-10-25" "$out" \
   && ok "exit other-side waits quietly" || bad "exit other-side: $out"
 has "[ledger|ai] 2026-10-25 mine-thing" "$out" && ok "exit ai-does-it stays open work" || bad "exit ai-does-it: $out"
+# A ledger entry names its topic (docs/<topic>/) at the line's end, the head stays parseable (macOS 2026-12-05: a split
+# to a core helper session handed it project entries the list never marked as projects).
+printf '%s\n' "$out" | grep -a "mine-thing" | grep -aq " · topic: x$" && ok "a ledger line ends with its topic" || bad "no topic tag: $out"
+printf '%s\n' "$out" | grep -aq "^- \[ledger|ai\] 2026-10-25 mine-thing — " && ok "the line head is unchanged for the gate" || bad "line head changed: $out"
 # A question line outranks an ai-does-it exit (macOS incident 2026-11-23: the start report said "human 0" while the
 # entry asked the operator three questions).
 printf '%s\n' '' '- [ ] Mine with a question' '  id: mine-asks' '  question: wire the new check? recommendation yes' \

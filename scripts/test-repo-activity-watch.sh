@@ -20,14 +20,26 @@ hasnt() { case "$3" in *"$2"*) bad "$1" "unexpected [$2] in: $3" ;; *) ok ;; esa
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/data" "$T/clones"
 # fake gh: answers from $FAKE_DIR/<repo>.<channel>.json, `[]` when the file is missing;
-# FAKE_DOWN=1 makes every call fail (auth expired / network gone). Bash only — the temp dir
-# never reaches a native process as data.
+# FAKE_DOWN=1 makes every call fail (auth expired / network gone); FAKE_FAIL="<repo>.<channel> ..."
+# fails only those calls, with gh's error on stderr. A REST call with a query string is answered
+# like GitHub: `since` on the LAST UPDATE and inclusive, `sort`/`direction`, `per_page`/`page`
+# (default order: ascending id = file order). The temp dir never reaches a native process as
+# data: python reads the answer file on stdin.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_DOWN:-0}" = 1 ] && exit 1
-if [ "$1" = api ]; then
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+query=""
+if [ "$1" = api ] && [ "$2" = graphql ]; then
+  repo=""
+  for a in "$@"; do case "$a" in name=*) repo="${a#name=}" ;; esac; done
+  chan=reviews
+  f="$FAKE_DIR/$repo.reviews.json"
+  [ -f "$f" ] || f=""
+elif [ "$1" = api ]; then
   [ "$2" = rate_limit ] && { echo "${FAKE_RATE:-{\}}"; exit 0; }
   path="${2%%\?*}"; repo=$(printf '%s' "$path" | cut -d/ -f3)
+  case "$2" in *\?*) query="${2#*\?}" ;; esac
   chan=$(printf '%s' "$path" | cut -d/ -f4-5 | tr '/' '-')
   f="$FAKE_DIR/$repo.$chan.json"
 elif [ "$1" = pr ] && [ "$2" = list ]; then
@@ -35,15 +47,36 @@ elif [ "$1" = pr ] && [ "$2" = list ]; then
   while [ $# -gt 0 ]; do
     case "$1" in --repo) repo="${2#*/}"; shift ;; --state) state="$2"; shift ;; esac; shift
   done
-  f="$FAKE_DIR/$repo.$state.json"
+  f="$FAKE_DIR/$repo.$state.json"; chan="$state"
 elif [ "$1" = run ] && [ "$2" = list ]; then
   repo=""
   while [ $# -gt 0 ]; do
     case "$1" in --repo) repo="${2#*/}"; shift ;; esac; shift
   done
   f="$FAKE_DIR/$repo.runs.json"
+  chan=runs
 else
   exit 2
+fi
+case " ${FAKE_FAIL:-} " in
+  *" $repo.$chan "*) echo "HTTP 502: Bad Gateway (https://api.github.com/repos/acme/$repo)" >&2; exit 1 ;;
+esac
+if [ "$chan" = reviews ] && [ -z "$f" ]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'; exit 0; fi
+if [ -n "$query" ] && [ -f "$f" ]; then
+  "$PY" -c '
+import json, sys
+from urllib.parse import parse_qsl
+q = dict(parse_qsl(sys.argv[1]))
+items = list(enumerate(json.load(sys.stdin)))
+upd = lambda it: it.get("updated_at") or it.get("created_at") or ""
+items = [p for p in items if upd(p[1]) >= q.get("since", "")]
+if q.get("sort"):
+    k = "updated_at" if q["sort"] == "updated" else "created_at"
+    items.sort(key=lambda p: (p[1].get(k) or p[1].get("created_at") or "", p[0]),
+               reverse=q.get("direction") == "desc")
+pp, pg = int(q.get("per_page", 30)), int(q.get("page", 1))
+print(json.dumps([it for _, it in items][(pg - 1) * pp:pg * pp]))' "$query" < "$f"
+  exit 0
 fi
 [ -f "$f" ] && cat "$f" || echo '[]'
 EOF
@@ -114,6 +147,7 @@ out=$(run a "acme/one")
 hasnt "newest comment not replayed" "u2" "$out"
 hasnt "no PR replayed" "PR acme/one" "$out"
 hasnt "no red run replayed" "CI-RED" "$out"
+hasnt "NEGATIVE: a quiet round says no error" "WATCH-ERROR" "$out"
 
 echo "negative control: an author filter on the own login swallows the other own machine"
 seed b; out=$(run b "acme/one" GH_SELF_LOGIN=op)
@@ -152,6 +186,90 @@ seed j; out=$(run j "acme/one" FAKE_RATE="$low" WATCH_RATE_FLOOR_PCT=10)
 hasnt "NEGATIVE: the floor is configurable" "GitHub budget" "$out"
 seed k; out=$(run k "acme/one")
 hasnt "NEGATIVE: an unreadable answer stretches nothing" "GitHub budget" "$out"
+
+PY=python3; "$PY" -c "import sys" >/dev/null 2>&1 || PY=python
+count() { printf '%s\n' "$2" | grep -ac -- "$1"; }   # count <needle> <text>
+
+# Design P3 (2026-12-03): one cursor per (repo, kind), moved only by its own successful call.
+echo "a failed comments call next to a succeeded newer call: the comment waits, it is not lost"
+printf '%s' '[{"created_at":"2026-01-02T00:00:00Z","user":{"login":"peer"},"html_url":"u-flaky","body":"said while the API failed"}]' > "$D/flaky.issues-comments.json"
+printf '%s' '[{"workflowName":"CI","event":"push","headBranch":"main","status":"completed","conclusion":"success","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:05:00Z","url":"runF"}]' > "$D/flaky.runs.json"
+KC="$T/state/repo-activity-fl-cursors/acme__flaky.issue-comments.txt"
+seed fl; out=$(run fl "acme/flaky" FAKE_FAIL="flaky.issues-comments")
+has   "the failed call is said, with gh's error" "WATCH-ERROR acme/flaky issue-comments: HTTP 502: Bad Gateway" "$out"
+hasnt "the unread comment is not reported" "u-flaky" "$out"
+cur=$(tr -d '\r\n' < "$KC" 2>/dev/null)
+[[ "$cur" == "2026-01-01T00:00:00Z" ]] && ok || bad "the comments cursor stays where it was" "got '$cur'"
+cur=$(tr -d '\r\n' < "$T/state/repo-activity-fl-cursors/acme__flaky.runs.txt" 2>/dev/null)
+[[ "$cur" == "2026-01-03T00:05:00Z" ]] && ok || bad "the runs cursor moves on its own (control)" "got '$cur'"
+out=$(run fl "acme/flaky" FAKE_FAIL="flaky.issues-comments")
+hasnt "the same outage is said once, not every round" "WATCH-ERROR" "$out"
+out=$(run fl "acme/flaky")
+[[ $(count "u-flaky" "$out") -eq 1 ]] && ok || bad "the comment arrives once the call reads again" "$out"
+has   "the recovery is said" "NOTE: acme/flaky issue-comments readable again" "$out"
+out=$(run fl "acme/flaky")
+hasnt "NEGATIVE: and it does not come twice" "u-flaky" "$out"
+hasnt "NEGATIVE: no error line on a quiet round" "WATCH-ERROR" "$out"
+
+echo "120 comments across rounds with a page of 50: all of them, none twice"
+# 70 now, 50 more after the first round, a tie (two comments in one second) on the page boundary,
+# and an open PR newer than all of them - a shared cursor jumps to it and skips the rest of the page.
+gen() { "$PY" -c '
+import json, sys
+from datetime import datetime, timedelta
+a, b, base = int(sys.argv[1]), int(sys.argv[2]), datetime(2026, 1, int(sys.argv[3]))
+out = []
+for i in range(a, b + 1):
+    t = base + timedelta(minutes=i - (1 if i == 51 else 0))
+    out.append({"id": i, "created_at": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "user": {"login": "peer"},
+                "html_url": "m%03d" % i, "body": "comment %d" % i})
+print(json.dumps(out))' "$@"; }
+gen 1 70 5 > "$D/many.issues-comments.json"
+printf '%s' '[{"number":1,"title":"newer than every comment","author":{"login":"peer"},"createdAt":"2026-01-09T00:00:00Z","headRefName":"n"}]' > "$D/many.open.json"
+seed pg; all=$(run pg "acme/many" WATCH_PAGE_SIZE=50 WATCH_MAX_PAGES=1)
+"$PY" -c '
+import json, sys
+a = json.loads(sys.argv[1]); b = json.loads(sys.argv[2])
+print(json.dumps(a + b))' "$(gen 1 70 5)" "$(gen 71 120 10)" > "$D/many.issues-comments.json"
+for _ in 1 2 3 4; do all="$all"$'\n'"$(run pg "acme/many" WATCH_PAGE_SIZE=50 WATCH_MAX_PAGES=1)"; done
+n_all=$(printf '%s\n' "$all" | grep -ac "^COMMENT acme/many ")
+n_uniq=$(printf '%s\n' "$all" | grep -a "^COMMENT acme/many " | cut -d' ' -f3 | sort -u | wc -l | tr -d ' ')
+[[ "$n_uniq" -eq 120 ]] && ok || bad "all 120 comments emitted" "got $n_uniq distinct"
+[[ "$n_all" -eq 120 ]] && ok || bad "none emitted twice" "got $n_all lines for $n_uniq comments"
+hasnt "NEGATIVE: paging across rounds raises no error" "WATCH-ERROR" "$all"
+seed pq; out=$(run pq "acme/many" WATCH_PAGE_SIZE=50)
+[[ $(printf '%s\n' "$out" | grep -ac "^COMMENT acme/many ") -eq 120 ]] && ok \
+  || bad "within the page cap, one round pages through all 120" "$(printf '%s\n' "$out" | grep -ac '^COMMENT')"
+
+echo "a review without an inline comment is reported (review objects as their own kind)"
+printf '%s' '{"data":{"repository":{"pullRequests":{"nodes":[
+ {"number":3,"updatedAt":"2026-01-02T10:00:00Z","reviews":{"totalCount":5,"nodes":[
+  {"url":"rv-old","state":"APPROVED","submittedAt":"2025-12-31T00:00:00Z","body":"","author":{"login":"peer"}},
+  {"url":"rv-approve","state":"APPROVED","submittedAt":"2026-01-02T08:00:00Z","body":"","author":{"login":"peer"}},
+  {"url":"rv-changes","state":"CHANGES_REQUESTED","submittedAt":"2026-01-02T09:00:00Z","body":"blocking:\nthe gate never fires","author":{"login":"op"}},
+  {"url":"rv-container","state":"COMMENTED","submittedAt":"2026-01-02T09:30:00Z","body":"","author":{"login":"peer"}},
+  {"url":"rv-pending","state":"PENDING","submittedAt":null,"body":"draft","author":{"login":"peer"}}]}}]}}}}' > "$D/rev.reviews.json"
+seed rv; out=$(run rv "acme/rev")
+has   "an approval without a body" "REVIEW acme/rev rv-approve [peer] 2026-01-02T08:00:00Z :: APPROVED" "$out"
+has   "changes requested, body flattened" "REVIEW acme/rev rv-changes [op] 2026-01-02T09:00:00Z :: CHANGES_REQUESTED blocking: the gate never fires" "$out"
+hasnt "an empty COMMENTED review is only the inline comments' container" "rv-container" "$out"
+hasnt "a review before the cursor" "rv-old" "$out"
+hasnt "a pending (unsubmitted) review" "rv-pending" "$out"
+out=$(run rv "acme/rev")
+hasnt "NEGATIVE: no review again on re-arm" "REVIEW" "$out"
+seed rs; out=$(run rs "acme/rev" GH_SELF_LOGIN=op)
+hasnt "a review of the own login under a self filter" "rv-changes" "$out"
+has   "a peer's review under the self filter (control)" "rv-approve" "$out"
+seed ro; out=$(run ro "acme/rev" GH_ONLY_LOGINS=peer)
+hasnt "a review outside the include filter" "[op]" "$out"
+
+echo "a newest-first list that comes back full with nothing near the cursor says its gap"
+m2='[{"number":2,"title":"b","mergedBy":{"login":"peer"},"mergedAt":"2026-01-02T00:00:00Z","headRefName":"b"},
+     {"number":1,"title":"a","mergedBy":{"login":"peer"},"mergedAt":"2026-01-01T12:00:00Z","headRefName":"a"}]'
+out=$(printf '%s' "$m2" | REPO_ACTIVITY_LIMIT=2 "$PY" "$HERE/repo-activity-filter.py" merged acme/one 2026-01-01T00:00:00Z - -)
+has   "a full merged list newer than the cursor" "WATCH-ERROR acme/one merged: all 2 asked for are newer" "$out"
+out=$(printf '%s' "$m2" | REPO_ACTIVITY_LIMIT=3 "$PY" "$HERE/repo-activity-filter.py" merged acme/one 2026-01-01T00:00:00Z - -)
+hasnt "NEGATIVE: a list shorter than its limit has no gap" "WATCH-ERROR" "$out"
 
 echo "lock: a live holder is respected"
 seed g; echo $$ > "$T/state/repo-activity-g.pid"
@@ -192,7 +310,6 @@ if [[ $gone -eq 1 ]]; then ok; else
 fi
 [[ ! -f "$T/armstate/repo-activity-arm.pid" ]] && ok || bad "payload released its lock on TERM" "lock still there"
 
-PY=python3; "$PY" -c "import sys" >/dev/null 2>&1 || PY=python
 echo "a new commit on an already open PR is reported (2026-11-01: a push to an open PR went unseen)"
 H="$T/heads.json"; rm -f "$H"
 o1='[{"number":5,"title":"public marketplace","author":{"login":"peer"},"createdAt":"2026-01-01T00:00:00Z","headRefName":"feat/x","headRefOid":"aaaaaaa1111"}]'

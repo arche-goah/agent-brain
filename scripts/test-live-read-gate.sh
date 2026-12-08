@@ -23,8 +23,9 @@ native() {
 }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 if [ $# -ge 1 ]; then GATE="$1"; else
-  GATE=$(resolve helpers/live-read-gate.cjs) || { echo "  --  live-read-gate not in this layout"; exit 0; }
+  need_subject GATE helpers/live-read-gate.cjs
 fi
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -32,8 +33,6 @@ NT=$(native "$T")
 fail=0
 must_block=0
 flipped=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 STUB="$T/always-allow.cjs"
 printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));" > "$STUB"
@@ -59,6 +58,9 @@ printf '%s\n' "${CFG//MEMO/$NT/memo.md}" > "$T/.claude/rules/live-read.json"
 #   res : the harness's record of what a Read DELIVERED (file, startLine, numLines, totalLines)
 line() { printf '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"%s","input":%s}]}}\n' "$1" "$2"; }
 res()  { printf '{"message":{"role":"user","content":[{"type":"tool_result","content":"x"}]},"toolUseResult":{"type":"text","file":{"filePath":"%s","startLine":%s,"numLines":%s,"totalLines":%s}}}\n' "$NT/$1" "$2" "$3" "$4"; }
+#   catcall/catres: a Bash call with its id, and the tool_result the harness wrote for that id (the OUTPUT)
+catcall() { printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":%s}}]}}\n' "$1" "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")"; }
+catres()  { printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s%s}]}}\n' "$1" "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")" "${3:+,\"is_error\":true}"; }
 raw() { # $1 engine, $2 transcript, $3 tool name, $4 tool_input json → the hook's stdout
   # JSON built by node from argv (escaping; a printf-built input broke on a double quote, 2026-11-02)
   node -e 'const a=process.argv;const h={tool_name:a[1],tool_input:JSON.parse(a[2]),transcript_path:a[3],cwd:a[4]};if(a[5])h.agent_id=a[5];process.stdout.write(JSON.stringify(h))' "$3" "$4" "$(native "$2")" "$NT" "${AGENT_ID:-}" \
@@ -88,7 +90,7 @@ else
 fi
 
 # 2. both required read completely (delivered Read + cat of a small file) → allowed
-{ line Read "{\"file_path\":\"$NT/docs/net/ledger.md\"}"; res docs/net/ledger.md 1 1 1; line Bash "{\"command\":\"cat $NT/memo.md\"}"; } > "$T/t2.jsonl"
+{ line Read "{\"file_path\":\"$NT/docs/net/ledger.md\"}"; res docs/net/ledger.md 1 1 1; catcall c1 "cat $NT/memo.md"; catres c1 memo; } > "$T/t2.jsonl"
 check "2 both read (Read + cat)" allow "$T/t2.jsonl" mcp__nettool__health '{}'
 
 # 2b. the CALL alone is not a read: a Read tool_use with no delivered record
@@ -155,19 +157,40 @@ check "15 file grew after the read" deny "$T/t12.jsonl" mcp__longtool__x '{}'
 seq 1 1468 | sed 's/^/line /' > "$T/docs/net/long.md"
 
 # 16. a read far back in a large transcript still counts (a 16 MB tail window lost it)
-{ res docs/net/ledger.md 1 1 1; line Bash "{\"command\":\"cat $NT/memo.md\"}"; } > "$T/t16.jsonl"
+{ res docs/net/ledger.md 1 1 1; catcall c1 "cat $NT/memo.md"; catres c1 memo; } > "$T/t16.jsonl"
 node -e 'const fs=require("fs");const pad=JSON.stringify({message:{role:"user",content:[{type:"tool_result",content:"x".repeat(1024*1024)}]}})+"\n";for(let i=0;i<18;i++)fs.appendFileSync(process.argv[1],pad)' "$NT/t16.jsonl"
 check "16 read 18 MB back in the transcript" allow "$T/t16.jsonl" mcp__nettool__health '{}'
 
 # 17. a sub-agent reads in ITS OWN transcript; the hook input names the session's (2026-11-12)
 mkdir -p "$T/s17/subagents"
 : > "$T/s17.jsonl"
-{ res docs/net/ledger.md 1 1 1; line Bash "{\"command\":\"cat $NT/memo.md\"}"; } > "$T/s17/subagents/agent-abc123.jsonl"
+{ res docs/net/ledger.md 1 1 1; catcall c1 "cat $NT/memo.md"; catres c1 memo; } > "$T/s17/subagents/agent-abc123.jsonl"
 AGENT_ID=abc123 check "17a sub-agent read in its own transcript" allow "$T/s17.jsonl" mcp__nettool__health '{}'
 # 17c. another agent's read does not count for this one
 AGENT_ID=zzz999 check "17c another sub-agent's read" deny "$T/s17.jsonl" mcp__nettool__health '{}'
 # 17d. without an agent id the session's own (empty) transcript decides
 check "17d session call, read only in a sub-agent" deny "$T/s17.jsonl" mcp__nettool__health '{}'
+
+# 18. a cat counts by its OUTPUT, never by the call (weak-checks audit 2026-11-29, measured: each of these opened the
+#     gate). The memo gets three lines here, so a pipe into head delivers only part of it.
+printf 'memo 1\nmemo 2\nmemo 3\n' > "$T/memo.md"
+{ res docs/net/ledger.md 1 1 1; catcall h1 "cat $NT/memo.md | head -1"; catres h1 "memo 1"; } > "$T/t18a.jsonl"
+check "18a cat piped into head -1 (one line delivered)" deny "$T/t18a.jsonl" mcp__nettool__health '{}'
+{ res docs/net/ledger.md 1 1 1; catcall h2 "cat $NT/memo.md > /dev/null"; catres h2 ""; } > "$T/t18b.jsonl"
+check "18b cat redirected to /dev/null (nothing delivered)" deny "$T/t18b.jsonl" mcp__nettool__health '{}'
+{ res docs/net/ledger.md 1 1 1; catcall h3 "cat $NT/memo.md"; catres h3 "memo 1
+memo 2
+memo 3" err; } > "$T/t18c.jsonl"
+check "18c a cat whose result is an error" deny "$T/t18c.jsonl" mcp__nettool__health '{}'
+{ res docs/net/ledger.md 1 1 1; catcall h4 "cat $NT/memo.md"; } > "$T/t18d.jsonl"
+check "18d a cat call with no result" deny "$T/t18d.jsonl" mcp__nettool__health '{}'
+{ res docs/net/ledger.md 1 1 1; catcall h5 "cat $NT/memo.md"; catres h5 "memo 1
+memo 2
+memo 3"; } > "$T/t18e.jsonl"
+check "18e control: a cat whose output carries the whole file" allow "$T/t18e.jsonl" mcp__nettool__health '{}'
+out18=$(raw "$GATE" "$T/t18a.jsonl" mcp__nettool__health '{}')
+case "$out18" in *"output did not carry the whole file"*) ok "18f the reason says the cat's output was partial";; *) bad "18f reason: ${out18:0:200}";; esac
+printf 'memo\n' > "$T/memo.md"
 
 # 10. broken instance file → fail-open, logged
 printf '{"domains": [' > "$T/.claude/rules/live-read.json"
@@ -187,5 +210,4 @@ else
 fi
 
 echo
-[ "$fail" -eq 0 ] && echo "live-read-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

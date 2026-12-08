@@ -78,6 +78,26 @@ set -u
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
 
+# The gh form `-R|--repo <owner/repo>` (also `--repo=<owner/repo>`), anywhere after the mode, names the repo; the rest
+# stays positional (2026-12-05, macOS instance: 25 refused calls in 23 sessions, 5 of the last 6 in this form - each a
+# dead watch). A flag without a value is left in place, so the form check below still names it.
+# `--pr <n>` and `--tag|--ref|--branch <ref>` name the mode and the target the same way (the replay found
+# `--repo x --pr 24` and `--repo x --tag v0.2.0`).
+ARGS=(); FLAG_REPO=""; FLAG_MODE=""; FLAG_TARGET=""
+while (( $# )); do
+  case "$1" in
+    -R|--repo) if [[ -n "${2:-}" && "$2" != -* ]]; then FLAG_REPO="$2"; shift 2; continue; fi ;;
+    --repo=*) FLAG_REPO="${1#--repo=}"; shift; continue ;;
+    --pr) if [[ -n "${2:-}" && "$2" != -* ]]; then FLAG_MODE=pr; FLAG_TARGET="$2"; shift 2; continue; fi ;;
+    --tag|--ref|--branch) if [[ -n "${2:-}" && "$2" != -* ]]; then FLAG_MODE=ref; FLAG_TARGET="$2"; shift 2; continue; fi ;;
+  esac
+  ARGS+=("$1"); shift
+done
+if [[ -n "$FLAG_MODE" ]]; then ARGS=("$FLAG_MODE" "$FLAG_TARGET" "${ARGS[@]+"${ARGS[@]}"}"); fi
+# a bare PR number first (`<n> <owner/repo>`, `<n> --repo <owner/repo>`) is the pr mode (the replay's next form)
+if [[ "${ARGS[0]:-}" =~ ^[0-9]+$ ]]; then ARGS=(pr "${ARGS[@]+"${ARGS[@]}"}"); fi
+if [[ -n "$FLAG_REPO" && "${#ARGS[@]}" -ge 1 ]]; then REST=("${ARGS[@]+"${ARGS[@]}"}"); unset "REST[0]"; ARGS=("${ARGS[0]}" "$FLAG_REPO" "${REST[@]+"${REST[@]}"}"); fi
+set -- "${ARGS[@]+"${ARGS[@]}"}"
 MODE="${1:-}"; REPO="${2:-}"; TARGET="${3:-}"; TIMEOUT="${4:-3600}"
 POLL="${CI_WATCH_POLL:-15}"
 
@@ -134,6 +154,10 @@ if [[ -z "${CI_WATCH_SHARED_CHILD:-}" && "${CI_WATCH_SHARE:-1}" != 0 ]]; then
   }
   if ! mkdir "$L" 2>/dev/null; then
     owner=$(cat "$L/pid" 2>/dev/null)
+    # An owner between its `mkdir` and its pid write has no pid yet - not a dead one. Removing its directory then
+    # made two owners, the second one's `mv rc.tmp` failed (measured 2026-12-05 on a Linux runner: "mv: cannot stat
+    # .../rc.tmp", the ref-control fixture red, green on the re-run). Give a fresh directory up to 2 s to name its pid.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -n "$owner" ]] && break; sleep 0.2; owner=$(cat "$L/pid" 2>/dev/null); done
     if alive "$owner"; then
       echo "CI-WATCH SHARED: a watch for $REPO $MODE $TARGET already runs on this machine (pid $owner) — waiting for its verdict instead of polling GitHub"
       while alive "$owner" && [[ ! -f "$L/rc" ]]; do sleep "$POLL"; done
