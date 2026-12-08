@@ -624,9 +624,26 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin with the release scope of its version" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json" allow
   tr_probe "mechanism-guard/core rule: pin of another version than the scope" Bash command "sed -i 's/v2.1.8/v2.3.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json" block
   tr_probe "mechanism-guard/core rule: pin with a pointer to any other .json" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: ./package.json" block
+  # Windows review of PR 879: the version that counts is the one the command WRITES - never a version in the marker
+  # text, never the replaced old version of a sed (G3, G1)
+  tr_probe "mechanism-guard/core rule: pin of another version, marker text names the scope's version (G3)" Bash command "sed -i 's/v2.1.8/v2.9.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json (scope 2.2.0)" block
+  tr_probe "mechanism-guard/core rule: pin by script naming the scope's version as its target" Bash command "python3 bump.py m/.claude-plugin/marketplace.json 2.2.0  # MECHANISM-OK: .claude-state/release-scope.json" allow
+  printf '{"version": "2.2.0", "repo": "agent-brain", "status": "closed", "opened": "2026-12-08", "operator_word": "\\"cut the 2.2.0 train\\" 2026-12-08"}\n' > "$TR/proj/.claude-state/release-scope.json"
+  tr_probe "mechanism-guard/core rule: pin with a CLOSED scope of its version" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json" block
+  # G1: the previous release's closed scope (2.1.8) - the word of the last cut must not open the next pin
+  printf '{"version": "2.1.8", "repo": "agent-brain", "status": "closed", "opened": "2026-12-01", "operator_word": "\\"cut the 2.1.8 train\\" 2026-12-01"}\n' > "$TR/proj/.claude-state/release-scope.json"
+  tr_probe "mechanism-guard/core rule: old closed scope, sed old->new (G1)" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json" block
+  # the same old scope still open: the replaced side names its version, the written side does not
+  printf '{"version": "2.1.8", "repo": "agent-brain", "status": "open", "opened": "2026-12-01", "operator_word": "\\"cut the 2.1.8 train\\" 2026-12-01"}\n' > "$TR/proj/.claude-state/release-scope.json"
+  tr_probe "mechanism-guard/core rule: old open scope, sed old->new (replaced side is no target)" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json" block
+  # G2: a script pin without a version, the version only in the marker text
+  tr_probe "mechanism-guard/core rule: script pin, version only in the marker (G2)" Bash command "python3 bump.py m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json 2.1.8" block
+  # G7: a hand-made file with version + operator_word that is not release-scope.py's file
+  printf '{"version": "2.2.0", "status": "open", "operator_word": "\\"cut the 2.2.0 train\\" 2026-12-08"}\n' > "$TR/proj/other.json"
+  tr_probe "mechanism-guard/core rule: pointer to a hand-made other.json with version and word (G7)" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: ./other.json" block
   printf '{"version": "2.2.0", "status": "open", "operator_word": "cut it"}\n' > "$TR/proj/.claude-state/release-scope.json"
   tr_probe "mechanism-guard/core rule: pin with a scope whose word is no dated quotation" Bash command "sed -i 's/v2.1.8/v2.2.0/' m/.claude-plugin/marketplace.json  # MECHANISM-OK: .claude-state/release-scope.json" block
-  rm -f "$TR/proj/.claude-state/release-scope.json" "$TR/proj/package.json"
+  rm -f "$TR/proj/.claude-state/release-scope.json" "$TR/proj/package.json" "$TR/proj/other.json"
   # a quoted path with a space (train review 2026-12-06: the quoted-target tail let these pass)
   tr_probe "mechanism-guard/core rule: pin edit by sed -i, quoted path with a space" Bash command 'sed -i s/a/b/ "/x/My Repo/.claude-plugin/marketplace.json"' block
   tr_probe "mechanism-guard/core rule: pin edit by script, quoted path with a space" Bash command "python3 bump.py '/x/My Repo/.claude-plugin/marketplace.json'" block

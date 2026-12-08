@@ -334,22 +334,39 @@ function quoteNotSaid(justification, transcript) {
 
 // RELEASE SCOPE (2026-12-08; operator's release model, translated: "my word is needed for the train scope, the cut,
 // the start ... after that only formalities"): for a rule with `pointer: release-scope` (the core pin) a file pointer counts
-// only when it is a release scope (release-scope.py's JSON) whose `version` is a version the command or the justification
-// names, and whose `operator_word` carries a quotation and a date. Before, any existing .json counted - a pointer to
+// only when it is release-scope.py's file, still open, whose `version` is the version the command writes (pinTarget()),
+// and whose `operator_word` carries a quotation and a date. Before, any existing .json counted - a pointer to
 // package.json opened the pin.
+// The version a pin command WRITES (Windows review of PR 879): the replacement side of a sed `s<d>old<d>new<d>` when the
+// command has one, else the last version the command names; never a version of the marker text (text the AI writes
+// itself) and never the replaced old version (`s/v2.1.8/v2.2.0/` pins 2.2.0, and the closed 2.1.8 scope must not open
+// it). null = the command names no target version - no scope can be matched, the pin holds.
+const VERSION_RE = /\bv?\d+\.\d+\.\d+\b/g;
+function pinTarget(cmd) {
+  const c = String(cmd || '');
+  const sides = [];
+  const sRe = /(?:^|[\s'";{])s([\/|#,:@!])((?:\\.|(?!\1)[^\n])*)\1((?:\\.|(?!\1)[^\n])*)\1/g;
+  for (let m; (m = sRe.exec(c));) sides.push(m[3]);
+  const pool = sides.length ? sides.join(' ') : c;
+  const vs = pool.match(VERSION_RE) || [];
+  return vs.length ? vs[vs.length - 1].replace(/^v/, '') : null;
+}
+// Only release-scope.py's own file counts (by its name), and only while that scope is open: a closed scope is the word
+// of a cut that has shipped.
 function scopePointer(text, cmd, project) {
+  const target = pinTarget(cmd);
+  if (!target) return false;
   const tokens = text.match(/(?:~|[A-Za-z]:)?[\w.~-]*[\\/][\w.\\/~-]*/g) || [];
-  const named = new Set(((text + ' ' + (cmd || '')).match(/\bv?\d+\.\d+\.\d+\b/g) || []).map((v) => v.replace(/^v/, '')));
   for (const raw of tokens) {
     let f = raw.replace(/[),.;:]+$/, '');
-    if (!/\.json$/i.test(f)) continue;
+    if (!/(?:^|[\\/])release-scope\.json$/i.test(f)) continue;
     if (f.startsWith('~')) f = path.join(os.homedir(), f.slice(1));
     if (!path.isAbsolute(f)) f = path.join(project, f);
     let d = null;
     try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { continue; }
     const v = String((d && d.version) || '').replace(/^v/, '');
     const w = String((d && d.operator_word) || '');
-    if (v && named.has(v) && QUOTE_RE.test(w) && DATE_RE.test(w)) return true;
+    if (v === target && d.status === 'open' && QUOTE_RE.test(w) && DATE_RE.test(w)) return true;
   }
   return false;
 }
@@ -359,10 +376,11 @@ function operatorWordMissing(justification, project, transcript, kind, cmd) {
     if (scopePointer(justification, cmd, project)) return [];
     const quote = QUOTE_RE.test(justification), date = DATE_RE.test(justification);
     if (quote && date && !quoteNotSaid(justification, transcript)) return [];
-    return ['a pointer to the release scope of this version (.claude-state/release-scope.json, opened with '
+    return ['a pointer to the OPEN release scope of this version (.claude-state/release-scope.json, opened with '
       + '`release-scope.py open <version> --operator-word \'"<the operator\'s words>" <YYYY-MM-DD>\'`) - its `version` must be the '
-      + 'version this command pins and its `operator_word` a dated quotation; or the operator\'s word quoted and dated from '
-      + 'this session'];
+      + 'version this command writes (the replacement side of a sed, else the last version in the command; the marker text '
+      + 'does not count), its `status` open and its `operator_word` a dated quotation; or the operator\'s word quoted and '
+      + 'dated from this session'];
   }
   const quote = QUOTE_RE.test(justification);
   const date = DATE_RE.test(justification);
@@ -427,7 +445,7 @@ process.stdin.on('end', () => {
     let missing = [];
     if (marker) {
       if (!r.needsOperatorWord) continue;
-      missing = operatorWordMissing(marker[1], project, transcript, r.pointerKind, cmd);
+      missing = operatorWordMissing(marker[1], project, transcript, r.pointerKind, cmd.slice(0, marker.index));
       if (missing.length === 0) continue;
     }
     const how = marker
