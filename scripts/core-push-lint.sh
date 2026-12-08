@@ -116,8 +116,33 @@ $(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/
     fi
   fi
   rm -rf "$FLOGS"
+  # Three cheap CI steps the fast path left out (measured 2026-12-08 against ci.yml, each well under a second): the
+  # contract job (suite-check against itself), the workflow module parse of the release-tag job, and the `--selftest`
+  # entry points CI runs - only those the branch changed. python-floor and the portability smoke stay with CI.
+  extra=0
+  if [ -f "$DIR/scripts/suite-check.py" ]; then
+    extra=$((extra + 1))
+    (cd "$DIR" && "$PY" scripts/suite-check.py . >/dev/null 2>&1) || { rc=1; out="$out
+  FAIL contract / suite-check against itself"; }
+  fi
+  if [ -f "$DIR/scripts/workflow-parse-check.sh" ]; then
+    extra=$((extra + 1))
+    (cd "$DIR" && bash scripts/workflow-parse-check.sh >/dev/null 2>&1) || { rc=1; out="$out
+  FAIL release-tag / workflows parse"; }
+  fi
+  if [ -f "$DIR/scripts/fixture-counts.py" ]; then
+    changed="$(git -C "$DIR" diff --name-only "${base:-HEAD~1}" HEAD 2>/dev/null)"
+    while IFS= read -r f; do
+      [ -n "$f" ] && printf '%s\n' "$changed" | grep -aqxF "$f" || continue
+      extra=$((extra + 1))
+      case "$f" in *.py) (cd "$DIR" && "$PY" "$f" --selftest >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" --selftest >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" --selftest >/dev/null 2>&1) ;; esac
+      [ $? -eq 0 ] || { rc=1; out="$out
+  FAIL selftest $f"; }
+    done < <(cd "$DIR" && "$PY" scripts/fixture-counts.py --selftests 2>/dev/null)
+  fi
   if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
   else summary="$summary; $n touched fixture(s)"; fi
+  summary="$summary, $extra contract/workflow/selftest check(s)"
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
