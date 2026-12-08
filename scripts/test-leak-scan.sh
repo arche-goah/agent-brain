@@ -79,4 +79,19 @@ OUT=$(run LEAK_NAMES_REQUIRED=1 "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 OUT=$(run LEAK_NAMES_REQUIRED=1 LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "a required watch list that is present runs" || fail "present list refused (rc=$rc): $OUT"
 
+# Windows spellings (weak-checks run 2026-11-29: all three gave 0 findings). Built at run time, so this file carries none.
+WINHOME="C:$(printf '\\')Users$(printf '\\')zzperson$(printf '\\')Documents"
+DASHMAC="3C-22-FB-$(printf '11-22-33')"
+ULA="fd12:3456:$(printf '789a::1')"
+printf 'a %s\nb %s\nc %s\n' "$WINHOME" "$DASHMAC" "$ULA" > "$R/win.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1)
+grep -q '\[home_path\] win.md:1' <<<"$OUT" && pass "a Windows home path is found" || fail "Windows home path missed: $OUT"
+grep -q '\[mac\] win.md:2' <<<"$OUT" && pass "a MAC with dashes is found" || fail "dash MAC missed: $OUT"
+grep -q '\[ipv6_ula\] win.md:3' <<<"$OUT" && pass "an IPv6 ULA is found" || fail "IPv6 ULA missed: $OUT"
+# NEGATIVE CONTROL: a mixed-separator hex run, a version and a date stay clean
+printf 'x 3C-22:FB-11:22-33\nv 10.2.0\nd 2026-12-08\n' > "$R/win.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "control: mixed separators, version and date are clean" || fail "control flagged: $OUT"
+rm "$R/win.md"
+
 exit $FAIL

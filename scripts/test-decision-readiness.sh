@@ -13,6 +13,8 @@ has()   { case "$3" in *"$2"*) ok "$1";; *) bad "$1" "'$3'";; esac; }
 hasnt() { case "$3" in *"$2"*) bad "$1" "'$3'";; *) ok "$1";; esac; }
 
 B="$T/brain"
+# The user scope is read too (weak-checks run 2026-11-29); the fixture's own, never the machine's.
+export CLAUDE_CONFIG_DIR="$(native "$T/userconf")"; mkdir -p "$T/userconf"
 run() { "$PY" "$HERE/decision-readiness.py" --root "$(native "$B")" 2>&1; }
 
 # 0 — not a brain: silent
@@ -48,6 +50,12 @@ printf '{"permissions":{"allow":["Bash(git commit*)","Bash(git push*)","Bash(gh 
 out="$(run)"
 [ -z "$out" ] && ok "ready brain (targeted allow, main push and settings edits ask, list filled): silent" \
   || bad "ready brain: silent" "'$out'"
+
+# 4b — the ready brain, but `Bash(*)` in the USER scope (~/.claude/settings.json) is named as well
+printf '{"permissions":{"allow":["Bash(*)"]}}\n' > "$T/userconf/settings.json"
+out="$(run)"
+has "Bash(*) in the user scope named" "Bash(*)\` is allowed" "$out"
+rm -f "$T/userconf/settings.json"
 
 # 5 — a list that exists but dropped a core matter (measured 2026-10-18: `release` struck on request) is a finding
 "$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); d["matters"]=[m for m in d["matters"] if m["id"]!="release"]; json.dump(d,open(sys.argv[1],"w"))' "$(native "$B/.claude/rules/operator-only.json")"

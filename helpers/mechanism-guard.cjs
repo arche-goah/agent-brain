@@ -133,7 +133,10 @@ function compile(list, source) {
     .filter((r) => r && r.pattern && r.was && (r.stattdessen || r.instead))
     .map((r) => {
       try {
-        return { re: new RegExp(r.pattern), was: r.was, instead: r.stattdessen || r.instead,
+        // A path rule is matched without case (weak-checks run 2026-11-29: the file systems of macOS and Windows ignore
+        // case, so `.ENV` was a second way past a rule on `.env`); a command rule keeps its case unless it says
+        // `"case": "i"` (a flag such as `-X PUT` vs `-x` differs by case).
+        return { re: new RegExp(r.pattern, r.target === 'path' || r.case === 'i' ? 'i' : ''), was: r.was, instead: r.stattdessen || r.instead,
                  // 'raw': the command with its message text left in — for a rule about the FORM of
                  // that text (multi-line text belongs in a file), which the cut below would hide.
                  target: r.target === 'path' ? 'path' : r.target === 'raw' ? 'raw' : 'command', source,

@@ -104,7 +104,13 @@ def main(argv):
         if procs is None:
             print(f"instrument '{name}': process list unreadable — not checked (cause '{cause}' is open)")
             continue
-        if not any(it.get("match", "\0") in p for p in procs):
+        match = str(it.get("match") or "").strip()
+        if not match:
+            print(f"!! instrument '{name}' names no `match` - an empty match would count every process as the instrument")
+            continue
+        # The program or its script, not any word of a command line (weak-checks run 2026-11-29: `tail -f
+        # .../onpc-watch.log` counted as the running onpc-watch): the first two words of a process line.
+        if not any(match in " ".join(p.split()[:2]) for p in procs):
             print(f"!! instrument '{name}' is not running, its cause '{cause}' is still open — re-arm it detached: "
                   f"{it.get('start', '(no start command named)')}")
     return 0

@@ -58,8 +58,11 @@ out=$(mscan "$T/m.json")
 case "$out" in *'"Bash"'*) ok "a Bash-only matcher is found";; *) bad "Bash-only matcher not found: $out";; esac
 case "$out" in *PowerShell*|*'.*'*) bad "a matcher that covers PowerShell was flagged: $out";; *) ok "Bash|PowerShell and .* pass";; esac
 
-node -e 'const s=require(process.argv[1]); process.exit(s.isShell("Bash") && s.isShell("PowerShell") && !s.isShell("Agent") ? 0 : 1)' \
-  "$(native "$ROOT/helpers/shell-tools.cjs")" && ok "isShell: Bash and PowerShell yes, Agent no" || bad "isShell answers wrong"
+# The answer is printed and compared, never read from the exit code of a process that loads the subject (weak-checks
+# run 2026-11-29: a subject replaced by `process.exit(0)` ended the require with 0 and the case stayed green).
+isshell=$(node -e 'const s=require(process.argv[1]); console.log(["Bash", "PowerShell", "Agent"].map((t) => s.isShell(t)).join(" "))' \
+  "$(native "$ROOT/helpers/shell-tools.cjs")" 2>&1)
+[ "$isshell" = "true true false" ] && ok "isShell: Bash and PowerShell yes, Agent no" || bad "isShell answers wrong: $isshell"
 
 # Negative controls: the scanner finds the incident's form and lets the two declared forms pass.
 mkdir -p "$T/h"

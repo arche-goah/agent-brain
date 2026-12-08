@@ -33,6 +33,13 @@ printf -- '- [ ] **the app quits without a trace** | id: app-exit | class: todo\
 out=$(run); grep -q "its cause 'app-exit' is still open" <<< "$out" && ok "an id on the entry line counts (field form)" || bad "field form: '$out'"
 printf -- '- [ ] **something else**\n  id: other\n' > "$T/b/docs/ledger.md"
 out=$(run); grep -q "its cause 'app-exit' stands in no registered ledger" <<< "$out" && ok "cause in no ledger: stale instrument named" || bad "stale: '$out'"
+# weak-checks run 2026-11-29: only a reader of the instrument's log runs - that is not the instrument; an empty
+# match would count every process
+ledger " "; printf 'tail -f /tmp/logs/app-watch.sh.log\n' > "$T/ps.txt"
+out=$(run); grep -q "is not running" <<< "$out" && ok "a process that only names the instrument later (tail -f its log) is not it" || bad "tail counted: '$out'"
+printf '{"instruments":[{"id":"app-exit-watch","match":"","cause":"app-exit","start":"x"}]}' > "$T/b/.claude/rules/instruments.json"
+printf 'bash scripts/anything.sh\n' > "$T/ps.txt"
+out=$(run); grep -q "names no \`match\`" <<< "$out" && ok "an empty match is named, never green" || bad "empty match: '$out'"
 rm -f "$T/b/.claude/rules/instruments.json"
 out=$(run); [[ -z "$out" ]] && ok "no instruments declared: silent" || bad "none: '$out'"
 

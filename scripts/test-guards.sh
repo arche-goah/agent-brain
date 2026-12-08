@@ -352,6 +352,8 @@ tr_probe "mechanism-guard/tool rule via .mcp.json clone (command)" Bash command 
 tr_probe "mechanism-guard/tool rule, bare double quote in the value (escaping)" Bash command 'fixture-server-by-hand --x "y"' block
 tr_probe "mechanism-guard/tool rule via clone (path, Write)" Write file_path "$(native "$TR")/x/fixture-ipc.txt" block
 tr_probe "mechanism-guard/tool rule via clone (path, Edit)" Edit file_path "$(native "$TR")/x/fixture-ipc.txt" block
+tr_probe "mechanism-guard/path rule ignores case (macOS and Windows file systems do)" Write file_path "$(native "$TR")/x/FIXTURE-IPC.TXT" block
+tr_probe "mechanism-guard/command rule keeps its case" Bash command "FIXTURE-SERVER-BY-HAND --x" allow
 tr_probe "mechanism-guard/path rule ignores commands" Bash command "cat notes-about-fixture-ipc.txt.md" allow
 tr_probe "mechanism-guard/ordinary Write" Write file_path "$(native "$TR")/x/readme.md" allow
 tr_probe "mechanism-guard/tool rule via enabled plugin" Bash command "fixture-plugin-internal now" block

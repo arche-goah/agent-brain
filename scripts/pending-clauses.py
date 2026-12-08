@@ -102,7 +102,11 @@ def rule_files(repo):
 def pr_in_pin(core, n, cache):
     if n not in cache:
         try:
-            r = subprocess.run(["git", "-C", str(core), "log", "--format=%h", "-F", f"--grep=(#{n})", "-n", "1", "HEAD"],
+            # Every form a merged PR leaves in the history (measured 2026-11-29: 0 of the last 400 core subjects end in the
+            # squash form `(#N)`; members arrive as `train: #N <branch> @ sha`, `Merge #N <branch> into the train`,
+            # `Merge pull request #N from ...`).
+            form = rf"(\(#{n}\)|^train: #{n} |^Merge #{n} |^Merge pull request #{n} )"
+            r = subprocess.run(["git", "-C", str(core), "log", "--format=%h", "-E", f"--grep={form}", "-n", "1", "HEAD"],
                                capture_output=True, text=True, encoding="utf-8", timeout=20)
             cache[n] = r.stdout.strip() or None
         except (OSError, subprocess.SubprocessError):

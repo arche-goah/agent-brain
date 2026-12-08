@@ -99,6 +99,9 @@ if [ -n "$pl_json" ]; then
   scope_note=$(printf '%s' "$pl_json" | "$PY" "$(dirname "$0")/plugin-scope-check.py"); scope_rc=$?
 fi
 case "$scope_rc" in
+  # The text listing names a disabled plugin too (`Status: ✘ disabled`), so presence alone went green (weak-checks
+  # run 2026-11-29); read --json: no ENABLED core entry in any scope is a failure.
+  0) [ -n "$pl_json" ] && [ -z "$scope_note" ] && { p1=1; scope_note="core plugin listed but enabled in no scope"; };;
   1) p1=1; scope_note="$scope_note — same plugin enabled in TWO scopes; keep exactly ONE (either scope is fine, see ONBOARDING.md step 2)";;
   2) scope_note="scope UNCHECKED ($scope_note)";;
 esac

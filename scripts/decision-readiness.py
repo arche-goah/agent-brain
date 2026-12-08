@@ -129,8 +129,12 @@ def main():
                          "keep it with `\"operator_word\": \"<the operator's words> (<YYYY-MM-DD>)\"` on that matter")
 
     asked, star = [], False
-    for name in ("settings.json", "settings.local.json"):
-        perm = (load(brain / ".claude" / name) or {}).get("permissions") or {}
+    # Every layer the harness reads, user scope included (weak-checks run 2026-11-29: the incident's `Bash(*)` most
+    # likely stood in ~/.claude/settings.json, which this loop never read).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import settings_layers
+    for path, _scope in settings_layers.layers(brain):
+        perm = (load(Path(path)) or {}).get("permissions") or {}
         for r in perm.get("ask") or []:
             body = rule_body(r)
             if body and any(catches(body, e) for e in EVERYDAY):

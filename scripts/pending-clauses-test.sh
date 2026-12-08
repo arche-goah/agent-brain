@@ -32,6 +32,17 @@ grep -q "READ  CLAUDE.md:2 — pending clause without a PR number" <<<"$out" && 
 grep -q "CLAUDE.md:5" <<<"$out" && bad "a plain mention of a PR stays silent" || ok "a plain mention of a PR stays silent"
 grep -q "CLAUDE.md:6" <<<"$out" && bad "German clause without instance data stays silent" || ok "German clause without instance data stays silent"
 
+# The merge forms of a train (2026-11-29: 0 of the last 400 core subjects end in `(#N)`): a member merged as
+# `Merge #N ... into the train` or listed as `train: #N ...` is in the pin; #1 does not match #12.
+git -C "$TMP/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "Merge #12 fix/x into the train"
+git -C "$TMP/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "train: #13 fix/y @ abc1234"
+printf '%s\n' '# rules' 'Until core PR #12 lands, use A.' 'Until core PR #13 lands, use B.' 'Until core PR #1 lands, use C.' > "$TMP/brain/CLAUDE.md"
+out=$("$PY" "$HERE/pending-clauses.py" --repo "$TMP/brain" --core "$TMP/core" 2>&1)
+grep -q "STALE CLAUDE.md:2 — #12" <<<"$out" && ok "a train merge 'Merge #N ... into the train' is in the pin" || bad "train merge form not found: $out"
+grep -q "STALE CLAUDE.md:3 — #13" <<<"$out" && ok "a train member line 'train: #N' is in the pin" || bad "train member form not found: $out"
+grep -q "READ  CLAUDE.md:4 — #1 not provably" <<<"$out" && ok "#1 is not read into #12" || bad "#1 matched another number: $out"
+printf '%s\n' '# rules' 'The check runs at start once the pin carries it.' 'Until core PR #5 lands, use the manual path.' 'Until core PR #9 lands, use the other manual path.' 'A plain sentence about PR #5 that waits for nothing.' 'Gilt erst, sobald der Pin das enthaelt.' > "$TMP/brain/CLAUDE.md"
+
 printf '{"patterns": ["sobald der Pin"]}\n' > "$TMP/brain/.claude/rules/pending-clauses.json"
 out=$("$PY" "$HERE/pending-clauses.py" --repo "$TMP/brain" --core "$TMP/core" 2>&1)
 grep -q "READ  CLAUDE.md:6" <<<"$out" && ok "German clause found with instance data" || bad "German clause found with instance data"

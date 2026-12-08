@@ -100,7 +100,9 @@ def _mask_accounts(line: str) -> str:
 
 # /Users/Shared is a real macOS system path used for IPC with the console, not a
 # person's home directory.
-ALLOWED_PATHS = re.compile(r"^/Users/Shared\b")
+# The Windows spelling is scanned too since 2026-12-08; the core's docs name its traps with placeholders
+# (`C:\Users\First Last`, an 8.3 `ABCDEF~1`, `x`, `...`) - those whole names, never a prefix of a longer one, are no person.
+ALLOWED_PATHS = re.compile(r"^[\\/]Users[\\/](?:Shared|[A-Za-z]|\.{3}|First|ABCDEF)$")
 
 # RFC 7042 reserves 00:00:5E:00:53:xx for documentation. An example MAC has to be
 # written down somewhere, and this is the range that exists for it.
@@ -125,8 +127,11 @@ CHECKS = [
         r"|192\.168(?:\.\d{1,3}){2}"
         r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
         r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2})\b")),
-    ("mac", re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")),
-    ("home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")),
+    # Windows spellings too (weak-checks run 2026-11-29: `C:\Users\<name>`, the MAC `3C-22-FB-11-22-33` and an IPv6 ULA
+    # `fd12:3456:789a::1` all gave 0 findings; the core has a Windows instance).
+    ("mac", re.compile(r"\b(?:[0-9A-Fa-f]{2}([:-]))(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}\b")),
+    ("ipv6_ula", re.compile(r"\bf[cd][0-9a-fA-F]{2}:(?:[0-9a-fA-F]{0,4}:){1,6}[0-9a-fA-F]{0,4}\b")),
+    ("home_path", re.compile(r"[\\/](?:Users|home)[\\/][A-Za-z0-9._-]+")),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")),
 ]
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
