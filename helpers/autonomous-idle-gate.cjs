@@ -481,6 +481,49 @@ function keepWatchdog(root, autonomous) {
   } catch (_) { /* fail open: the watchdog never holds a turn */ }
 }
 
+/** The newest own-items count this transcript holds: the `open for us: N — ai X` line that open-items.py prints (in the
+ *  session start or a run of it). null when the transcript holds none. */
+function lastAiCount(tp) {
+  let text = '';
+  try { text = fs.readFileSync(tp, 'utf8'); } catch (e) { return null; }   // CHECK-OK: no transcript, no count - the gate holds nothing it cannot read, like turnOf
+  let last = null;
+  // the dash stands raw or JSON-escaped in the transcript
+  for (const m of text.matchAll(/open for us: \d+ (?:\u2014|\\u2014|-+) ai (\d+)/g)) last = Number(m[1]);
+  return last;
+}
+
+/** An interactive turn that a NOTIFICATION or a peer's message opened and that ends as a bare status note while own
+ *  items are open (2026-12-08, operator decision via the main session, option B). Measured that day on the macOS
+ *  instance: of 123 turn ends of the main session, 94 were status notes about running agents, watches and CI after a
+ *  notification or a peer message, none named what the other own items waited on, and the operator asked "du stoppst
+ *  warum? alles durch?" - 36 own items were open. In interactive mode this gate held only released ledger entries and
+ *  own start findings, so nothing held these ends. Now such a turn names, for the rest, what it waits on (a BLOCKED or
+ *  RUNNING line, measured as below) or moves them; a turn the OPERATOR opened is recorded, never held (a reply to the
+ *  operator ends where the reply ends). Returns a hold text, or null. */
+function statusEnd(input, root) {
+  const t = turnOf(input.transcript_path);
+  if (!t || !t.text) return null;
+  const notified = /<task-notification>|<cross-session-message\b/.test(t.opener || '');
+  if (t.asked || HAND_STEP_LINE.test(t.text) || END_LINE.test(effective(t.text, t.started))) return null;
+  if (notified) {
+    const { keyFor, selfId } = require('./instance-key-gate.cjs');
+    if (ownEventsOnly(t.opener, keyFor(selfId(root)))) return null;
+  }
+  const ai = lastAiCount(input.transcript_path);
+  if (!ai) return null;
+  try {
+    fs.appendFileSync(path.join(root, '.claude-state', 'idle-status-end.jsonl'), JSON.stringify({
+      at: new Date().toISOString(), session: input.session_id || '', opener: notified ? 'notification' : 'operator',
+      ai_open: ai, held: notified }) + '\n');
+  } catch (e) { /* CHECK-OK: the record is a measurement aid; the hold below does not depend on it */ }
+  if (!notified) return null;
+  return `IDLE: a notification or a peer's message opened this turn, and it ends as a status note while ${ai} own item(s) `
+    + 'are open (the newest own-items count in this transcript). Say what the rest waits on, or move them: measure the list '
+    + '(open-items.py as a command of its own), then name each item that cannot move now in a line '
+    + '`BLOCKED: <item> — <what it waits on>` (or `RUNNING:` for a run this turn started), or `LIST EMPTY:`. '
+    + 'Missing: what the other own items wait on';
+}
+
 /** ONE turn-end law for both run modes (operator 2026-11-18, question tool: one turn-end law for both,
  *  recommended option) - the modes behave alike except that interactive asks a question now and autonomous collects it).
  *  Own work: the autonomous run itself, the entries the operator released in this session, the AI's own open
@@ -506,7 +549,7 @@ function judge(input, now) {
   const scope = require('./session-scope.cjs').scopeOf(root, input.transcript_path, operatorMessages(input.transcript_path));
   const rel = scope ? [] : releasedOpen(root, input.transcript_path);
   const own = !scope && (autonomous || startReleased(root, input.transcript_path)) ? ownStartFindings(root) : [];
-  if (!autonomous && !rel.length && !own.length) return null; // no own work open: nothing to hold
+  if (!autonomous && !rel.length && !own.length) return scope ? null : statusEnd(input, root); // see statusEnd
   const t = turnOf(input.transcript_path);
   if (!t || !t.text) return null;
   // The session close ends every run (measured 2026-10-31 / 11-01): a close stamp written in THIS turn.

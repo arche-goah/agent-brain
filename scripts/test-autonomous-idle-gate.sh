@@ -375,6 +375,23 @@ f="$T/2.jsonl"
 out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
 case "$out" in *'Missing: continuation (the next item now, or a BLOCKED / RUNNING / POOL EMPTY / LIST EMPTY line after measuring the list)'*) ok "the continuation Missing value names the end forms";; *) bad "the continuation Missing value names no end form: ${out: -200}";; esac
 
+# INTERACTIVE, a turn a notification or a peer opened (2026-12-08, option B of the operator via the main session): a
+# bare status note while own items are open names what they wait on; a turn the operator opened is recorded, not held
+CNT="open for us: 5 — ai 3"
+f="$T/i1.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "$CNT"; asst "Started the agents."; user "<task-notification>CI green</task-notification>"; asst "PR 12 is green, the agent still runs."; } > "$f"
+check "interactive: a notification turn ends as a status note with own items open" "$f" block
+f="$T/i2.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "$CNT"; asst "Started the agents."; user "<cross-session-message from=\"x\">peer: a finding</cross-session-message>"; asst "Noted, the agent still runs."; } > "$f"
+check "interactive: a peer's message opened the turn, the same status note" "$f" block
+f="$T/i3.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "$CNT"; asst "Started the agents."; user "<task-notification>CI green</task-notification>"; asst "PR 12 is green.
+BLOCKED: the other two — they wait on the agent's PR"; } > "$f"
+check "interactive: the same turn naming what the rest waits on (control)" "$f" allow
+rm -f "$B/.claude-state/idle-status-end.jsonl"
+f="$T/i4.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "$CNT"; asst "Started the agents."; user "what is the state?"; asst "PR 12 is green, the agent still runs."; } > "$f"
+check "interactive: a turn the operator opened is not held" "$f" allow
+grep -q '"opener":"operator"' "$B/.claude-state/idle-status-end.jsonl" 2>/dev/null && ok "  ... but recorded as a status end with own items open" || bad "operator-opened status end not recorded"
+f="$T/i5.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "open for us: 2 — ai 0"; user "<task-notification>CI green</task-notification>"; asst "PR 12 is green."; } > "$f"
+check "interactive: no own item open, a status note ends the turn (control)" "$f" allow
+
 echo
 [ "$fail" -eq 0 ] && echo "autonomous-idle-gate: all cases pass" || echo "autonomous-idle-gate: FAILURES"
 exit "$fail"
