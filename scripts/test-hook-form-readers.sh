@@ -56,6 +56,20 @@ for src in sys.argv[2:]:
 ' "$NT/hooks.tsv" ${SRC[@]+"${SRC[@]}"} || { echo "  FAIL a hook source is unreadable: ${SRC[*]}"; echo "RESULT 0/1"; exit 1; }
 total=$(wc -l < "$T/hooks.tsv" | tr -d ' ')
 [ "$total" -gt 0 ] && ok "${#SRC[@]} hook source(s) register $total PreToolUse/PostToolUse hook command(s)" || bad "no hook read from ${SRC[*]}"
+# Forms no registered hook has today, each with the gate the readers must name (Windows review of agent-brain#885, ten
+# refusal forms fed to the readers): a Windows-native path (no `/` before the name), the preload with native paths,
+# a data-file argument after the gate (the gate is the script the runner starts, not the last path in the bracket),
+# `cmd /c` in front of the runner, a `bash -c "[ ... ] && ..."` command with a `]` inside the bracket, `node.exe`,
+# a dispatcher that takes its gate as an argument, a python hook with an option.
+form() { printf 'PreToolUse\t%s\t%s\n' "$1" "$2" >> "$T/hooks.tsv"; }
+form file-guard 'node "C:\Users\x\core\helpers\file-guard.cjs"'
+form native-gate 'node -r "C:\a\core\hooks\operator-lead.cjs" "C:\a\core\helpers\native-gate.cjs"'
+form config-gate 'node "/d/core/helpers/config-gate.cjs" --config "/d/cfg/rules.js"'
+form cmd-gate 'cmd /c node "/d/core/helpers/cmd-gate.cjs"'
+form test-then-gate 'bash -c "[ -n \"$CLAUDE_PROJECT_DIR\" ] && node \"$CLAUDE_PROJECT_DIR/core/helpers/test-then-gate.cjs\""'
+form exe-gate 'node.exe "/d/core/helpers/exe-gate.cjs"'
+form render-review-gate 'node "${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.cjs" render-review-gate.cjs'
+form pr-class 'python3 "$CLAUDE_PROJECT_DIR/scripts/pr-class.py" --hook'
 
 # 1. gate-label
 node -e '
@@ -105,7 +119,8 @@ for l in open(sys.argv[2], encoding="utf-8"):
         bad.append(f"{want or cmd[:40]}={got}")
 print(" ".join(bad))
 ' "$NR/scripts/gate-health.py" "$NT/hooks.tsv" > "$T/lab.out" 2>&1
-[ ! -s "$T/lab.out" ] || [ -z "$(tr -d ' \n' < "$T/lab.out")" ] && ok "gate-health LABEL takes every hook's gate name" \
+# \r too: python on Windows ends its (empty) line with CRLF (Windows review of agent-brain#885: RESULT 4/5 there)
+[ ! -s "$T/lab.out" ] || [ -z "$(tr -d ' \r\n' < "$T/lab.out")" ] && ok "gate-health LABEL takes every hook's gate name" \
   || bad "gate-health LABEL: $(cut -c1-300 "$T/lab.out")"
 
 # Negative control: the old pattern, which read only [node "<gate>"], misses the preload form - the suite can go red
