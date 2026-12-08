@@ -33,7 +33,10 @@ Declarations: `.claude/rules/local-machinery.json`
                  (third-party skills/plugins used as they are — not ours to port to the core)
    "alpha":   {"<id or prefix>": {"kind": "test" | "unreleased", "until": "YYYY-MM-DD", "why": "...",
                                   "core_pr": "<PR URL or owner/repo#n>",
-                                  "record": "<file the test writes to, or URL / owner/repo#n>"}},
+                                  "record": "<file the test writes to, or URL / owner/repo#n>",
+                                  "core_branch": "<core branch stacked onto core/, optional>"}},
+                 (core_branch: the session start fetches it and says when it is ahead of core/;
+                  scripts/alpha_catch_up.py stacks it)
                  (test: a real test phase, the core port waits for it, `why` names what is measured and
                   `record` where - a file that exists and was written within `record_days` (7), or the
                   place its result stands; no record, a missing or a silent one = loud;
@@ -81,7 +84,7 @@ SCRIPT_EXT = (".sh", ".py", ".cjs", ".js", ".mjs", ".ps1")
 TEXT_EXT = SCRIPT_EXT + (".md", ".json", ".txt", ".toml", ".yaml", ".yml", ".plist", ".xml", ".ts")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "site-packages", ".claude-state"}
 CORE_PLUGIN_PREFIXES = ("brain-core@", "brain-core-next@")  # same as plugin-scope-check.py
-LOUD = ("missing", "shadow", "wrapper", "contradiction", "outside", "expired", "offmain", "clone", "edited", "general", "noevidence", "badevidence", "channels", "caughtup", "alphakind", "alpharecord")
+LOUD = ("missing", "shadow", "wrapper", "contradiction", "outside", "expired", "offmain", "clone", "edited", "general", "noevidence", "badevidence", "channels", "caughtup", "alphakind", "alpharecord", "alphabehind")
 CLASSES = LOUD + ("duplicate", "undeclared", "review")
 # A deviation is not justified once and for all (operator order 2026-10-29: a local deviation must not
 # stay justified once and never questioned again; past exceptions need routine review). Measured the same day on the macOS
@@ -1112,6 +1115,7 @@ MESSAGES = {
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired: {x} — unwire the copy and its wiring now (the core carries it)",
     "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
+    "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
     "alpharecord": "!! local machinery: {n} test alpha(s) whose measurement has no living record: {x} — a test names \"record\": the file it writes its measurement to (the instrument creates it on its first run) or the URL / owner/repo#n where its result stands; a missing or silent record means the test measures nothing: make it write, or decide now (port, unwire) instead of at the date",
     "outside": "!! local machinery: {n} item(s) run from outside this brain and outside the core, undeclared: {x} — for the AI: classify each (why local, sensible, core-worthy?) and declare it as alpha with a date in .claude/rules/local-machinery.json, or open the core PR",
     "general": "!! local machinery: {n} undeclared item(s) contain none of this brain's identity tokens, presumably general: {x} — for the AI: core (or suite) PR, or declare as instance with the token it relies on as evidence",
@@ -1151,6 +1155,14 @@ def main(argv):
     found["alphakind"] = alpha_kinds(decl)
     found["alpharecord"] = alpha_records(decl, a.repo, a.home, a.today)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    # An alpha's core branch that moved on while core/ stayed (measured 2026-12-08: three fixes two days on the branch,
+    # the self-test red meanwhile); alpha_catch_up.py is the reader and the defined way to stack them.
+    try:
+        import alpha_catch_up
+        found["alphabehind"] = [f"{b} ({', '.join(k)}): {n} commit(s) ahead" if n else f"{b} ({', '.join(k)}): {note}"
+                                for b, k, n, _tip, note in alpha_catch_up.behind(a.repo, decl) if n is None or n > 0]
+    except ImportError:  # a copy run outside scripts/ (fixture negative controls)
+        found["alphabehind"] = []
     try:
         import template_deviation  # the one reader of the brain's last core update
         cu = template_deviation.core_updated(a.repo)
@@ -1193,7 +1205,7 @@ def main(argv):
         for it in items:
             print(f"{it['class']:11} {it['carrier']:12} {it['id']}")
 
-    for cls in ("missing", "edited", "channels", "offmain", "clone", "shadow", "wrapper", "contradiction", "caughtup", "expired", "alphakind", "alpharecord", "outside", "general",
+    for cls in ("missing", "edited", "channels", "offmain", "clone", "shadow", "wrapper", "contradiction", "caughtup", "expired", "alphakind", "alpharecord", "alphabehind", "outside", "general",
                 "noevidence", "badevidence", "duplicate", "undeclared", "review"):
         xs = uniq(found[cls])
         if not xs:
