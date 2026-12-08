@@ -96,6 +96,24 @@ done
 [ "$left" -eq 0 ] && ok "no filter process survives the run" || bad "$left filter process(es) left: $(ps -ef | grep -a 'rx=3d-print' | grep -av grep)"
 pkill -f "rx=3d-print" 2>/dev/null || true
 
+echo "5b. a second state dir beside the brain's others follows the live set instead of polling again (2026-12-08)"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+I="$T/inst"; mkdir -p "$I/.claude-state/collab-watch"
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out6" 2>&1 & RUN=$!
+wait_for "$T/out6" "no second set" 50 && ok "the second session names the running set" || bad "no machine-set note: $(head -3 "$T/out6")"
+echo "PR acme/3d-print-suite #6: seen through the set" >> "$I/.claude-state/collab-watch/events.log"
+wait_for "$T/out6" "seen through the set" 50 && ok "the running set's events reach it, filtered" || bad "not relayed: $(cat "$T/out6")"
+grep -q "NOTE: collaboration watch armed" "$T/out6" && bad "the second session armed a set of its own" || ok "the second session arms no set of its own"
+[[ -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]] && bad "the second session holds a set" || ok "no holder in the second state dir"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+mkdir -p "$T/other/state2"; sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$T/other/state2" bash "$CW" > "$T/out7" 2>&1 & RUN=$!
+wait_for "$T/out7" "NOTE: collaboration watch armed" 50 && ok "a state dir outside the brain's .claude-state keeps its own set (control)" || bad "outside state not armed: $(cat "$T/out7")"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
 echo "6. a slow tail start loses no line (portability windows-latest 2026-11-12: cases 1 and 5 flaky on Git Bash)"
 mkdir -p "$T/slowbin"
 REAL_TAIL="$(command -v tail)"
