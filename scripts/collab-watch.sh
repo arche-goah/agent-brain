@@ -32,8 +32,9 @@
 # State:  $COLLAB_WATCH_STATE, default <instance>/.claude-state/collab-watch — cursors AND
 #         locks of every channel. Its own shared-memory cursor on purpose: sharing the cursor
 #         of the session-start check lets ANY session's start consume a find before the
-#         designated watcher reports it. Two sessions that must watch independently each set
-#         their own COLLAB_WATCH_STATE (it moves the locks too, so neither is refused).
+#         designated watcher reports it. A second state dir beside the brain's others does NOT start a
+#         second set: while one of them has a live holder, the session follows it (2026-12-08, one set
+#         per machine). Only a state dir outside <instance>/.claude-state keeps a set of its own.
 #
 # Skill: skills/collab-watch/SKILL.md (procedure, handling flow, lessons).
 set -uo pipefail
@@ -115,6 +116,23 @@ if [[ "${1:-}" == "--filter-stdin" ]]; then sm_scope_filter; exit 0; fi
 if [[ "${1:-}" == "--show-stdin" ]]; then show_filter; exit 0; fi
 if [[ "${1:-}" == "--logins-for" ]]; then logins_for_tag "${2:-}"; exit 0; fi
 
+# One set per machine, whatever state dir a session names (2026-12-08, measured on the macOS instance): a topic session
+# armed with its own state dir under the brain's .claude-state polled all 24 repos a second time - two full sets until
+# the account's REST budget fell under 25 %. A state dir beside the brain's others (.claude-state/collab-watch*) is one
+# machine's set: when any of them has a live holder, this session follows THAT holder's events (with its own
+# COLLAB_WATCH_SHOW) and polls nothing; it takes over when the holder ends (the re-exec below looks again). A state dir
+# elsewhere (a fixture's, another brain's) keeps its own set.
+if [[ "$(dirname "$STATE")" == "$INSTANCE/.claude-state" ]]; then
+  for d in "$INSTANCE"/.claude-state/collab-watch*/; do
+    d="${d%/}"
+    [[ "$d" == "$STATE" ]] && continue
+    p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
+    [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null || continue
+    echo "NOTE: this machine's watch set already runs from $d (pid $p) — no second set; following it"
+    STATE="$d"
+    break
+  done
+fi
 mkdir -p "$STATE"
 # One watch per state dir and machine; every further session FOLLOWS it instead of being
 # skipped. WHY (measured 2026-11-06): a second session armed this script, every channel
