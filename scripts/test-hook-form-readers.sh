@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# test-hook-form-readers.sh - every hook command the core registers is named by the readers of a hook refusal.
+#
+# WHY (2026-12-08, macOS instance): since the operator-lead preload of 2026-11-26 every core hook runs as
+# `node -r "<lead>" "<gate>"`; the one form of where a gate's name sits in a refusal (gate-malfunction.json `gate`) and
+# the LABEL of scripts/gate-health.py read only `[node "<gate>"]`, so for twelve days every hook malfunction read
+# "a hook" - in the session start's gate-health report and in root-cause-gate. The third case that day of one class: a
+# call or output form changed, its readers not moved along. This suite takes the forms from hooks/hooks.json itself,
+# so a change of the call form turns it red at once: it names hooks/hooks.json, so core-push-lint --fast runs it
+# whenever that file changes (scripts/reader-fixtures.sh), and CI runs it with every fixture suite.
+#
+# Per PreToolUse / PostToolUse hook (the events whose refusal text carries the hook's command line):
+#   1. helpers/gate-label.cjs names an unlabelled timeout of it by its gate file
+#   2. scripts/gate-health.py counts the same timeout under that name (gate-malfunction.json `gate`)
+#   3. the LABEL of scripts/gate-health.py takes the same name from it
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# node and python are native processes: on Windows they get the drive form of a Git Bash path (OS-3)
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+NT="$(native "$T")"; NR="$(native "$ROOT")"
+pass=0; fail=0
+ok()  { echo "  OK  $1"; pass=$((pass + 1)); }
+bad() { echo "  FAIL $1"; fail=$((fail + 1)); }
+PY="$(command -v python3 || command -v python)"
+
+# The hooks under test: command and the gate file the readers must name (the last quoted .cjs/.js path of the command).
+"$PY" -c '
+import json, re, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+out = open(sys.argv[2], "w", encoding="utf-8", newline="\n")
+for ev in ("PreToolUse", "PostToolUse"):
+    for m in d.get("hooks", {}).get(ev, []):
+        for h in m.get("hooks", []):
+            cmd = h.get("command", "")
+            paths = re.findall(r"\"([^\"]+\.(?:cjs|js))\"", cmd)
+            want = re.sub(r".*/", "", paths[-1]).rsplit(".", 1)[0] if paths else ""
+            out.write(ev + "\t" + want + "\t" + cmd + "\n")
+' "$NR/hooks/hooks.json" "$NT/hooks.tsv"
+total=$(wc -l < "$T/hooks.tsv" | tr -d ' ')
+[ "$total" -gt 0 ] && ok "hooks.json registers $total PreToolUse/PostToolUse hook command(s)" || bad "no hook read from hooks/hooks.json"
+
+# 1. gate-label
+node -e '
+const fs = require("fs");
+const { gateLabel } = require(process.argv[1]);
+for (const line of fs.readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean)) {
+  const [ev, want, cmd] = line.split("\t");
+  const text = `${ev}:Bash hook error: [${cmd}]: timed out; blocking because onFailure is "block"`;
+  const got = gateLabel(text, process.argv[3]);
+  console.log((want && got === want ? "OK" : "FAIL") + "\t" + (want || "(no gate file in the command)") + "\t" + got);
+}' "$NR/helpers/gate-label.cjs" "$NT/hooks.tsv" "$NT" > "$T/label.out"
+nl=$(grep -c "^FAIL" "$T/label.out")
+[ "$nl" -eq 0 ] && ok "gate-label names every hook by its gate file" \
+  || bad "gate-label: $nl hook(s) not named by their gate: $(grep '^FAIL' "$T/label.out" | cut -f2,3 | tr '\t\n' '= ' | cut -c1-300)"
+
+# 2. gate-health counts each hook's timeout under its gate name (two sessions each, the report's threshold)
+"$PY" -c '
+import json, sys
+rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+for s in ("a", "b"):
+    with open(sys.argv[2] + "/" + s + ".jsonl", "w", encoding="utf-8", newline="\n") as fh:
+        for ev, want, cmd in rows:
+            text = ev + ":Bash hook error: [" + cmd + "]: timed out; blocking because onFailure is \"block\""
+            fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": text}]}}) + "\n")
+' "$NT/hooks.tsv" "$NT"
+"$PY" "$NR/scripts/gate-health.py" --root "$NT" --dir "$NT" --no-cache --all > "$T/health.out" 2>&1
+miss=""
+while IFS=$'\t' read -r ev want cmd; do
+  [ -n "$want" ] || continue
+  grep -q "gate-health: $want timed out" "$T/health.out" || miss="$miss $want"
+done < "$T/hooks.tsv"
+grep -q "gate-health: a hook timed out" "$T/health.out" && miss="$miss (a hook)"
+[ -z "$miss" ] && ok "gate-health counts every hook's timeout under its gate name" || bad "gate-health did not name:$miss"
+
+# 3. gate-health LABEL
+"$PY" -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gh", sys.argv[1]); gh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gh)
+bad = []
+for l in open(sys.argv[2], encoding="utf-8"):
+    ev, want, cmd = l.rstrip("\n").split("\t")
+    m = gh.LABEL.match(ev + ":Bash hook error: [" + cmd + "]: timed out")
+    got = m.group(1) if m else None
+    if not want or got != want:
+        bad.append(f"{want or cmd[:40]}={got}")
+print(" ".join(bad))
+' "$NR/scripts/gate-health.py" "$NT/hooks.tsv" > "$T/lab.out" 2>&1
+[ ! -s "$T/lab.out" ] || [ -z "$(tr -d ' \n' < "$T/lab.out")" ] && ok "gate-health LABEL takes every hook's gate name" \
+  || bad "gate-health LABEL: $(cut -c1-300 "$T/lab.out")"
+
+# Negative control: the old pattern, which read only [node "<gate>"], misses the preload form - the suite can go red
+old='\[node "[^"]*?([\w.-]+)\.(?:cjs|js)"[^\]]*\]'
+pre='PreToolUse:Bash hook error: [node -r "$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/x-gate.cjs"]: timed out'
+"$PY" -c 'import re, sys; sys.exit(0 if re.search(sys.argv[1], sys.argv[2]) is None else 1)' "$old" "$pre" \
+  && ok "negative control: the pre-2026-12-08 pattern does not name a preloaded hook" || bad "negative control matched"
+
+echo
+echo "RESULT $pass/$((pass + fail))"
+[ "$fail" -eq 0 ] && echo "hook-form-readers: all checks passed" || echo "hook-form-readers: FAILURES"
+exit "$fail"
