@@ -46,6 +46,17 @@ with tempfile.TemporaryDirectory() as t:
     note(root, "core", "request-of-another", dict(base, von="peer-main", description='"Review #700"'), "#700")
     note(root, "core", "request-closed", dict(base, status="done", description='"Review #701"'), "#701")
     note(root, "grandma3", "request-other-area", dict(base, description='"Review #702"'), "#702")
+    # The Windows review's five probes (2026-12-08): a horizontal rule in the body, a `#N` behind another repo's
+    # name or behind "issue", a CRLF-written request, a range wider than 50.
+    note(root, "core", "request-with-rule", base, "1. #900 first\n\n---\n\n2. #901 after a rule")
+    note(root, "core", "request-other-repo", base,
+         "measured on grandma3-suite #260, see arche-goah/show-tools#261 and issue #930, issues #931\n"
+         "core PR #940\n- #941 a bullet")
+    crlf = ("---\r\nname: request-crlf\r\n" + "".join(f"{k}: {v}\r\n" for k, v in base.items())
+            + "---\r\n\r\n#910 crlf\r\n")
+    with open(root / "core" / "request-crlf.md", "w", encoding="utf-8", newline="") as fh:
+        fh.write(crlf)
+    note(root, "core", "request-wide-range", base, "PRs 920-990")
     got = shared_answers.own_open_requests(str(root))
     ok("agent-brain#100" in got and "agent-brain#101" in got, "the old form `<repo>#N #M` in the description is read", got)
     ok("agent-brain#862" in got, "a `#N` in the body of a core request names that core PR", sorted(got))
@@ -55,6 +66,17 @@ with tempfile.TemporaryDirectory() as t:
     ok("agent-brain#700" not in got, "another device's request is not ours", sorted(got))
     ok("agent-brain#701" not in got, "a closed request names nothing", sorted(got))
     ok("agent-brain#702" not in got, "an area without a known repo maps no bare `#N` to the core", sorted(got))
+    ok("agent-brain#900" in got and "agent-brain#901" in got, "a horizontal rule in the body keeps the text before it",
+       sorted(got))
+    ok("agent-brain#260" not in got and "agent-brain#261" not in got,
+       "a `#N` behind another repo's name is not a core PR", sorted(got))
+    ok("agent-brain#930" not in got and "agent-brain#931" not in got, "a `#N` behind `issue` is not a core PR",
+       sorted(got))
+    ok("agent-brain#940" in got and "agent-brain#941" in got, "the same request's own core PR is still named",
+       sorted(got))
+    ok("agent-brain#910" in got, "a CRLF-written request is read", sorted(got))
+    ok("agent-brain#920" in got and "agent-brain#990" in got and "agent-brain#950" not in got,
+       "a range wider than 50 names only its two ends", sorted(got))
     ok(got.get("agent-brain#862") == ("peer-main", "2026-12-08"), "the request's next and date ride along", got.get("agent-brain#862"))
 
 print(f"RESULT {passed}/{total}")

@@ -112,7 +112,17 @@ def own_open_requests(repo=None):
         # our move, "review or merge is agent work"). Same mention rule as own_named_numbers (pr-ball.py).
         area = f.parent.parent.parent.name if f.parent.parent.name == "archive" else f.parent.name
         if area in AREA_REPO:
-            for a_, b_ in _pr_numbers(area).findall(field("description") + "\n" + text.split("\n---", 2)[-1]):
+            # Body = everything after the closing front-matter line; a horizontal rule in the body keeps the rest.
+            said = field("description") + "\n" + text.split("\n---", 1)[-1]
+            for m in _pr_numbers(area).finditer(said):
+                # `grandma3-suite #260`, `org/repo#5`, `issue #930`: a number behind another repo's name or behind
+                # "issue" is no core PR (Windows review 2026-12-08: a wrong hit hides own work as "waiting").
+                before = re.search(r"([\w./-]+)\s*$", said[max(0, m.start() - 80):m.start()])
+                word = before.group(1).lower() if before else ""
+                if re.fullmatch(r"issues?", word) or (re.search(r"[a-z]", word) and re.search(r"[-/]", word)
+                                                         and not word.endswith("agent-brain")):
+                    continue
+                a_, b_ = m.groups()
                 lo, hi = int(a_), int(b_ or a_)
                 for n in (range(lo, hi + 1) if 0 <= hi - lo <= 50 else (lo, hi)):
                     out.setdefault(f"{AREA_REPO[area]}#{n}", (field("next") or "?", field("date")))
