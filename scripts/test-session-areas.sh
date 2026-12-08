@@ -111,6 +111,7 @@ out=$(ask s-b "the report says parallel sessions overlap — coordinate with the
 mkdir -p "$T/mut/helpers"; cp "$_D/../session-areas.json" "$T/mut/"   # the mutant reads the core's word list beside it
 cp "$_D/../helpers/published-text.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/published-text.cjs" "$T/"   # and its parser
 cp "$_D/../helpers/git-target.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/git-target.cjs" "$T/"   # and the shared git-target reader
+cp "$_D/../helpers/caller-transcripts.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/caller-transcripts.cjs" "$T/"   # and the caller-transcript reader
 sed -e 's/ || PEER_TEXT\.test(text)//' -e 's/|<agent-message|/|/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas.cjs"
 out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process.argv[1],prompt:process.argv[2]}))' "$B" "$HB" | node "$(native "$T/mut/helpers/session-areas.cjs")" prompt 2>&1)
 has "control: without the peer filter the hand-back fires the map (the finding)" "$out" "<session-map>"
@@ -209,6 +210,20 @@ out=$(V4 node "$G" show --session v-2); has "a re-claim keeps the write into the
 V4 node "$G" release "$B4/work" --session v-2 >/dev/null
 V4 node "$G" claim "$B4/work" --note "fresh" --session v-2 >/dev/null
 out=$(V4 node "$G" show --session v-2); lacks "release then claim starts a new time: the older write no longer meets it" "$out" "written by brain-v1"
+
+# A sub-agent's SendMessage goes out under the session's address, and its call stands in the agent's own transcript
+# (<session>/subagents/agent-<id>.jsonl, 2026-12-08): a session whose agent talked to the peer has talked to it.
+B5="$(native "$T/brain5")"; mkdir -p "$T/brain5/.git" "$T/brain5/shared"
+printf '{"pid":501,"sessionId":"w-1","cwd":"%s","name":"brain-w1"}' "$B5" > "$T/cfg/sessions/501.json"
+printf '{"pid":502,"sessionId":"w-2","cwd":"%s","name":"brain-w2"}' "$B5" > "$T/cfg/sessions/502.json"
+V5() { CLAUDE_PROJECT_DIR="$B5" SESSION_AREAS_ALIVE="501,502" "$@"; }
+printf '{"type":"user","message":{"role":"user","content":"go"}}\n' > "$T/w2.jsonl"
+mkdir -p "$T/w2/subagents"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"m5","name":"SendMessage","input":{"to":"brain-w1","message":"x"}}]}}\n' > "$T/w2/subagents/agent-ef56.jsonl"
+ed5() { printf '{"session_id":"%s","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"},"transcript_path":"%s","agent_id":"%s"}' "$1" "$B5" "$2" "$(native "$T/w2.jsonl")" "$3" | V5 node "$G" record 2>&1; }
+ed5 w-1 "$B5/shared/a.md" none >/dev/null
+out=$(ed5 w-2 "$B5/shared/b.md" ef56); lacks "a sub-agent's own SendMessage to the peer counts as the session's talk" "$out" "both write"
+out=$(ed5 w-2 "$B5/shared/c.md" zz99); has "  ... another agent's call that never talked still meets the peer (control)" "$out" "both write"
 
 SESSION_AREAS_ALIVE="102" node "$G" show --session s-b >/dev/null
 [ ! -f "$T/brain/.claude-state/session-areas/s-a.json" ] && ok "a dead peer's record is deleted" || bad "dead record kept"

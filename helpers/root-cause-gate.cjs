@@ -810,6 +810,13 @@ function preGate(input) {
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
   if (!hit) return;
   if (writes.some(isMechanismWrite)) return;
+  // a sub-agent's own writes stand in its own transcript (helpers/caller-transcripts.cjs, 2026-12-08)
+  const sub = require('./caller-transcripts.cjs').transcripts(input).slice(1);
+  for (const p of sub) {
+    let own = [];
+    try { own = readTurns(p, true).flatMap((t) => t.writes); } catch (e) { own = []; }   // CHECK-OK: no agent transcript, the session's writes decide
+    if (own.some(isMechanismWrite)) return;
+  }
   if (causeIn(texts, loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu'))) return;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {

@@ -57,6 +57,20 @@ C_NAMED="gh pr comment 5 -R o/r --body-file $(native "$T/named.md")"
 probe "diff of the named file in a checkout, after the previous post" "$T/t8.jsonl" "$C_NAMED" allow
 { use Bash "git diff origin/main...HEAD -- helpers/x.cjs"; use Bash "gh pr comment 4 -R o/r --body ok"; } > "$T/t9.jsonl"
 probe "the same diff, but before the previous post" "$T/t9.jsonl" "$C_NAMED" block
+# A sub-agent's own diff read stands in its own transcript, <session>/subagents/agent-<id>.jsonl (2026-12-08)
+{ use Bash "ls"; } > "$T/sess.jsonl"; mkdir -p "$T/sess/subagents"
+{ use Bash "gh pr diff 5 -R o/r"; } > "$T/sess/subagents/agent-ab12.jsonl"
+probe_agent() { # $1 label, $2 agent id, $3 block|allow
+  local out rc
+  out=$(node -e '
+    const [t, c, cwd, id] = process.argv.slice(1);
+    process.stdout.write(JSON.stringify({ tool_name: "Bash", cwd, transcript_path: t, agent_id: id, tool_input: { command: c } }));
+  ' "$(native "$T/sess.jsonl")" "$C_CLAIM" "$(native "$T")" "$2" | node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
+  else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
+}
+probe_agent "a sub-agent's claim after its own gh pr diff 5" ab12 allow
+probe_agent "  ... without that agent's transcript (control)" zz99 block
 { use Read "/x/helpers/x.cjs"; } > "$T/t4.jsonl"
 probe "a Read of a file is no read of this PR's diff" "$T/t4.jsonl" "$C_CLAIM" block
 printf 'read the diff, no finding\n' > "$T/bare.md"

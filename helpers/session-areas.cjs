@@ -380,7 +380,8 @@ function record(input, now) {
     const peers = all.filter((s) => s.id !== id);
     let live = overlaps(me, peers, now);
     // The transcript is read only when there is something a talk could settle.
-    if (live.length) live = overlaps(me, peers, now, talkedTo(input.transcript_path));
+    // a sub-agent's SendMessage goes out under this session's address: its own transcript counts (2026-12-08)
+    if (live.length) live = overlaps(me, peers, now, new Set(require('./caller-transcripts.cjs').transcripts(input).flatMap((p) => [...talkedTo(p)])));
     const told = new Set(rec.told || []);
     const fresh = live.filter((o) => !told.has(o.key));
     // `told` keeps exactly the overlaps that are still live, so it never outgrows them. The old fixed tail of

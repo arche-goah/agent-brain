@@ -600,5 +600,20 @@ pre "Carrier: none with a reason frees it" "$T/p3.jsonl" "models/card-holder/car
 { user "make the tab narrower"; asst "ok"; } > "$T/p4.jsonl"
 pre "negative control: an order, no correction" "$T/p4.jsonl" "models/card-holder/card_holder.py" allow
 
+# A sub-agent that wrote the carrier itself (its writes stand in <session>/subagents/agent-<id>.jsonl, 2026-12-08)
+mkdir -p "$T/p1/subagents"; { user "build the gate, then fix the model"; write "tools/print_gates.py"; } > "$T/p1/subagents/agent-cd34.jsonl"
+pre_agent() { # $1 name, $2 agent id, $3 deny|allow
+  local out
+  out="$(printf "{\"transcript_path\":\"%s\",\"agent_id\":\"%s\",\"cwd\":\"%s\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":%s}}" "$(native "$T/p1.jsonl")" "$2" "$(native "$CWD")" \
+    "$(js "models/card-holder/card_holder.py")" | CLAUDE_PROJECT_DIR="$(native "$CWD")" node "$G" --pre 2>&1)"
+  if [ "$3" = deny ]; then
+    case "$out" in *'"permissionDecision":"deny"'*) ok "$1 denies";; *) bad "$1 did not deny: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 allows" || bad "$1 denied wrongly: '$out'"
+  fi
+}
+pre_agent "a sub-agent that wrote the carrier itself may edit the instance" cd34 allow
+pre_agent "  ... another agent without that write is held (control)" zz99 deny
+
 [ "$fail" = 0 ] && echo "root-cause-gate: all checks passed" || echo "root-cause-gate: FAILURES"
 exit "$fail"

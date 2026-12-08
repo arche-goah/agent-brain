@@ -58,6 +58,8 @@ function postedText(cmd, ps, cwd) {
   return text;
 }
 
+const { transcripts } = require('./caller-transcripts.cjs');
+
 function readTail(p) {
   const st = fs.statSync(p);
   const n = Math.min(st.size, 8 * 1024 * 1024);
@@ -141,7 +143,8 @@ function gate(input) {
   let read;
   const pr = (/\bgh\s+(?:pr|issue)\s+(?:comment|review)\s+(\d+)\b/.exec(cmd) || [])[1] || '';
   const sha = (/\bhead\s+`?([0-9a-f]{7,40})\b/i.exec(text) || [])[1] || '';
-  try { read = readForPr(readTail(input.transcript_path), cmd, pr, sha, namedFiles(text)); } catch (e) { return 0; }
+  // a sub-agent's own reads stand in its own transcript (helpers/caller-transcripts.cjs, 2026-12-08), after the session's
+  try { read = readForPr(transcripts(input).flatMap(readTail), cmd, pr, sha, namedFiles(text)); } catch (e) { return 0; }
   if (read) return 0;
   console.error(
     `BLOCKED (review-claim-gate): this comment says "${m[0]}", but no diff was read since this session's previous post.\n` +
