@@ -96,13 +96,26 @@ if [ "$FAST" -eq 1 ]; then
     node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
   done
   n=0
+  # Each touched suite's output is kept as the CI fixture step keeps it, and the CI's count comparison runs on them
+  # (2026-12-08, agent-brain#876: a new suite without its RESULT line was GREEN here and red in CI - the comparison
+  # ran only there). Suites that did not run are not judged (--partial).
+  FLOGS="$(mktemp -d)"
   [ -z "$inh" ] && while IFS= read -r f; do
     [ -n "$f" ] || continue
     n=$((n + 1))
-    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
+    log="$FLOGS/$(basename "$f").log"
+    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >"$log" 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >"$log" 2>&1) ;; *) (cd "$DIR" && bash "$f" >"$log" 2>&1) ;; esac
     [ $? -eq 0 ] || { rc=1; out="$out
   FAIL touched fixture $f"; }
   done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
+  if [ "$n" -gt 0 ] && [ -f "$DIR/scripts/fixture-counts.py" ]; then
+    case "$(uname -s)" in Darwin) fos=macOS ;; Linux) fos=Linux ;; *) fos=Windows ;; esac
+    if ! fc="$(cd "$DIR" && "$PY" scripts/fixture-counts.py --logs "$FLOGS" --os "$fos" --main-ref origin/main --partial 2>&1)"; then
+      rc=1; out="$out
+$(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/FAIL fixture-counts: FAIL /FAIL fixture-counts: /')"
+    fi
+  fi
+  rm -rf "$FLOGS"
   if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
   else summary="$summary; $n touched fixture(s)"; fi
   stamp="$STAMPS/$head.fast.ok"

@@ -52,6 +52,23 @@ sleep 1; git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m
 kill "$holder" 2>/dev/null; wait "$pe"; re=$?
 [ "$re" -eq 2 ] && grep -q "moved while queued" "$T/e" && [ ! -f "$CORE_PUSH_LINT_STAMPS/$old.ok" ] && ok "HEAD moved while queued: exit 2, no stamp for the old sha" \
   || bad "moved while queued: rc=$re $(cat "$T/e")"
+# --fast runs the CI's fixture count comparison on the suites it ran (2026-12-08, agent-brain#876: a new suite without
+# its RESULT line was GREEN here and red in CI)
+F="$T/fast"; mkdir -p "$F/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "ci-lint-local: 3 of 3 ok"' > "$F/scripts/ci-lint-local.sh"
+cp "$(dirname "$S")/fixture-counts.py" "$F/scripts/"
+printf '{"counts": {}, "legacy": []}\n' > "$F/scripts/fixture-counts.json"
+git -C "$F" init -q; git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm base
+git -C "$F" update-ref refs/remotes/origin/main HEAD
+printf '%s\n' '#!/usr/bin/env bash' 'echo "  OK  one"' > "$F/scripts/test-new.sh"
+git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "a new suite"
+bash "$S" --fast "$F" > "$T/f1" 2>&1; rf=$?
+[ "$rf" -ne 0 ] && grep -q "new suite without a RESULT line" "$T/f1" && ok "--fast: a new suite without a RESULT line is red, as in CI" \
+  || bad "--fast new suite: rc=$rf $(cat "$T/f1")"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "  OK  one"' 'echo "RESULT 1/1"' > "$F/scripts/test-new.sh"
+git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "the suite prints RESULT"
+bash "$S" --fast "$F" > "$T/f2" 2>&1; rf=$?
+[ "$rf" -eq 0 ] && ok "--fast: the same suite with its RESULT line passes (control)" || bad "--fast RESULT control: rc=$rf $(cat "$T/f2")"
 echo
 [ "$fail" -eq 0 ] && echo "core-push-lint queue: all cases pass" || echo "core-push-lint queue: FAILURES"
 exit "$fail"
