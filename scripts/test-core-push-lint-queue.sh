@@ -94,6 +94,40 @@ bash "$S" --fast "$F" > "$T/ft" 2>&1; rt=$?
 [ "$rt" -eq 0 ] && ok "--fast: the same check passing is green (control)" || bad "--fast whole-tree control: rc=$rt $(cat "$T/ft")"
 fcase "selftest of a changed entry point" scripts/x-gate.cjs \
   "if (process.argv.includes('--selftest')) process.exit(1);" "if (process.argv.includes('--selftest')) process.exit(0);" "selftest scripts/x-gate.cjs"
+# Windows review of agent-brain#884: Python on Windows prints the `--selftests` list with CRLF, every line ended in \r,
+# matched no changed file, and no selftest ran. A stand-in fixture-counts.py prints the list in CRLF on every OS.
+mv "$F/scripts/fixture-counts.py" "$F/scripts/fixture-counts-real.py"
+printf '%s\n' 'import os, runpy, sys' \
+  'if "--selftests" in sys.argv[1:]:' \
+  '    sys.stdout.buffer.write(b"scripts/y-gate.cjs\r\n"); sys.exit(0)' \
+  'runpy.run_path(os.path.abspath(__file__).replace("fixture-counts.py", "fixture-counts-real.py"), run_name="__main__")' \
+  > "$F/scripts/fixture-counts.py"
+git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "a reader that prints CRLF"
+fcase "selftest of a changed entry point, listed in CRLF" scripts/y-gate.cjs \
+  "if (process.argv.includes('--selftest')) process.exit(1);" "if (process.argv.includes('--selftest')) process.exit(0);" "selftest scripts/y-gate.cjs"
+git -C "$F" rm -q scripts/fixture-counts-real.py; cp "$(dirname "$S")/fixture-counts.py" "$F/scripts/"
+git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "the real reader back"
+# fixture-counts.py itself prints LF on every OS (the strip above is the second line of defence)
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)
+ncr=$("$PY" "$(dirname "$S")/fixture-counts.py" --selftests --root "$(dirname "$S")/.." | tr -dc '\r' | wc -c | tr -d ' ')
+[ "$ncr" = "0" ] && ok "fixture-counts.py --selftests prints LF only" || bad "fixture-counts.py --selftests printed $ncr CR byte(s)"
+# An os-trap `check:` naming a script in a form --fast does not run is named in a note, never skipped in silence
+printf '%s\n' '## OS-99 - x' 'check:     scripts/test-tree-probe.sh - every file under scripts/' \
+  '## OS-98 - y' 'check:     scripts/other-probe.sh - a form the fast path does not run' > "$F/docs/os-traps.md"
+git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "a check in another form"
+bash "$S" --fast "$F" > "$T/fn" 2>&1; rn=$?
+[ "$rn" -eq 0 ] && grep -q "os-trap check(s) not run by --fast.*scripts/other-probe.sh" "$T/fn" \
+  && ok "--fast: an os-trap check in another form is named in a note" || bad "--fast os-trap note: rc=$rn $(cat "$T/fn")"
+# --partial with a log that is present but empty (the reviewer's open probe): a counted suite with an empty log is
+# judged, and is red - --partial skips only the suites that have no log at all
+P="$T/partial"; mkdir -p "$P/scripts" "$P/logs"
+cp "$(dirname "$S")/fixture-counts.py" "$P/scripts/"
+printf '{"counts": {"test-x.sh": 2}, "legacy": []}\n' > "$P/scripts/fixture-counts.json"
+git -C "$P" init -q; git -C "$P" add -A; git -C "$P" -c user.name=t -c user.email=t@t commit -qm base
+: > "$P/logs/test-x.sh.log"
+(cd "$P" && "$PY" scripts/fixture-counts.py --logs logs --os macOS --main-ref HEAD --partial) > "$T/fp" 2>&1; rp=$?
+[ "$rp" -eq 1 ] && grep -q "test-x.sh: main counts 2 case(s), this run printed no RESULT line" "$T/fp" \
+  && ok "--partial: a counted suite with an empty log is red" || bad "--partial empty log: rc=$rp $(cat "$T/fp")"
 echo
 [ "$fail" -eq 0 ] && echo "core-push-lint queue: all cases pass" || echo "core-push-lint queue: FAILURES"
 exit "$fail"

@@ -91,6 +91,10 @@ def results(logs):
 
 
 def main(argv=None):
+    # LF on every OS: shell readers match these lines as they come (`--selftests` with CRLF matched no changed file
+    # on Windows, so the fast push lint ran no selftest there - Windows review of agent-brain#884; OS-9).
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(newline="\n")
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--logs")
     ap.add_argument("--os", dest="os_name")
