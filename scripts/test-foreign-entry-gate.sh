@@ -116,6 +116,20 @@ out="$(runc "$OWN" "git -C /no/such/dir commit -m x -- docs/maintenance/carrier-
 case "$out" in *"their-entry"*) ok "a -C that is no folder falls back to the cwd";; *) bad "unresolvable -C passed: '$out'";; esac
 
 # no data file: inert (a brain that has not named its append files)
+# a sub-agent's own write (2026-12-08): its calls land in <session>/subagents/agent-<id>.jsonl, not in the session
+# transcript the hook gets; a line it wrote through a script (fall-register.py set) and commits in its next call is its own
+SESS="$T/sess.jsonl"; printf '%s\n' '{"message":{"role":"user","content":"start an agent"}}' > "$SESS"
+mkdir -p "$T/sess/subagents"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 scripts/fall-register.py set --id their-entry --field carrier --value x"}}]}}' > "$T/sess/subagents/agent-abc123.jsonl"
+asub() { # $1 agent id, $2 command
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"transcript_path":"%s","agent_id":"%s","cwd":"%s"}' "$2" "$(native "$SESS")" "$1" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$G"
+}
+out="$(asub abc123 "$C")"
+case "$out" in *"their-entry"*) bad "a sub-agent's own entry held as foreign: '$out'";; *) ok "an entry the sub-agent wrote itself is its own";; esac
+case "$out" in *"my-entry"*) ok "an entry neither the session nor the agent saw is still held";; *) bad "unseen entry passed for a sub-agent: '$out'";; esac
+out="$(asub nosuch "$C")"
+case "$out" in *"their-entry"*) ok "without the agent's transcript its entry is held (control)";; *) bad "missing agent transcript passed: '$out'";; esac
+
 rm -f "$R/.claude/rules/foreign-entry.json"
 out="$(run "$OWN" "$C")"
 [ -z "$out" ] && ok "without foreign-entry.json the gate is inert" || bad "inert case blocked: '$out'"

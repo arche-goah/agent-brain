@@ -29,6 +29,7 @@ const os = require('os');
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 const { execFileSync } = require('child_process');
+const { readAll } = require('./caller-transcripts.cjs');   // a sub-agent's own calls count as this session's (2026-12-08)
 
 function cfg(project) {
   try {
@@ -127,8 +128,8 @@ function main(raw) {
   if (!c || !Array.isArray(c.files) || !c.files.length) return '';
   let idRx;
   try { idRx = new RegExp(c.id_pattern || '^id:\\s*(\\S+)'); } catch (e) { return ''; }
-  let transcript = '';
-  try { transcript = fs.readFileSync(input.transcript_path, 'utf8'); } catch (e) { return ''; }
+  const transcript = readAll(input);
+  if (!transcript) return '';
   const patterns = c.file_patterns || {};
   const foreign = [];
   for (const file of c.files) {
