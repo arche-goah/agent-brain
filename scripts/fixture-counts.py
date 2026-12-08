@@ -98,6 +98,9 @@ def main(argv=None):
     ap.add_argument("--root", default=root_dir())
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--selftests", action="store_true")
+    # --partial (2026-12-08): only the suites with a log are judged - the local fast push lint runs the touched suites
+    # alone, and "counted on main, but no log" would name every suite it did not run.
+    ap.add_argument("--partial", action="store_true")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
     if a.selftests:
@@ -160,7 +163,7 @@ def main(argv=None):
                 bad.append(f"{suite}: {t} case(s) on {a.os_name}, main counts {floor} - fewer cases ran "
                            f"(a deliberate drop goes under `lowered` with its reason)")
     for suite in sorted(m_counts):
-        if suite not in got and floor_for(m_counts[suite], a.os_name) is not None:
+        if not a.partial and suite not in got and floor_for(m_counts[suite], a.os_name) is not None:
             bad.append(f"{suite}: counted on main, but no log - the suite did not run")
     for b in bad:
         print(f"  FAIL {b}")
