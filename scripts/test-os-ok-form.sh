@@ -72,6 +72,45 @@ spr "$MARK
 **macOS OK at head \`abc1234\`**"
 gate "merge gate: a fail form beats the prose OK" block
 
+# A verdict over two lines, bound by the sha (measured 2026-12-06 on grandma3-suite #257: the OS on the heading line,
+# "Review OK at <sha>" on the last line; no reader counted it and the merge was held).
+TWO="$MARK
+**Review at head \`abc1234def56\` (the template owner's side, the Windows instance, 2026-12-06)** - rows read against the draft.
+
+- **Fit:** all twelve rows carry the draft's numbers unchanged.
+- **Gaps:** compared with the draft only.
+
+Review OK at \`abc1234def56\` from the template owner's side. CI green."
+review "two lines: OS on the heading, OK at the same sha below counts" "$TWO" Windows abc1234 0
+review "two lines: says nothing for macOS" "$TWO" macOS abc1234 1
+review "two lines: OK at another sha than the head is no OK here" "${TWO//abc1234def56/9999999aaaaa}" Windows abc1234 1
+review "loose prose: Windows in one paragraph, an unrelated OK elsewhere" "$MARK
+Tested the parser on Windows last week, see the notes below.
+
+OK at \`abc1234\`, merged the docs fix too." Windows abc1234 1
+review "loose prose: the OS line names no sha, the verdict line does" "$MARK
+Review on the Windows instance (2026-12-06).
+
+Review OK at \`abc1234\`." Windows abc1234 1
+review "two lines: a fail word in the verdict clause cancels" "$MARK
+Review at head \`abc1234\` (the Windows instance).
+OK at \`abc1234\` but lint red against main." Windows abc1234 1
+review "two lines: a promised OK is no verdict" "$MARK
+Review at head \`abc1234\` (the Windows instance).
+OK at \`abc1234\` once the fixture is fixed." Windows abc1234 1
+review "two lines: an OS line naming two systems binds neither" "$MARK
+Review at head \`abc1234\` (macOS and Windows instances).
+OK at \`abc1234\`." Windows abc1234 1
+printf '{"required_os": ["Windows"]}\n' > "$T/deps.json"
+spr "$TWO"
+gate "merge gate: the #257 two-line review" allow
+spr "$MARK
+Tested the parser on Windows last week.
+
+OK at \`abc1234\`, merged the docs fix too."
+gate "merge gate: loose prose with an unrelated OK" block
+printf '{"required_os": ["macOS"]}\n' > "$T/deps.json"
+
 # The poster writes the form the readers accept; no key = nothing posted.
 printf 'ran test-os-ok-form.sh: all passed, 0 missing, nothing open\n' > "$T/details.md"
 body="$(SHARED_MEMORY_SELF=mac POST_OS_OK_DRY=1 POST_OS_OK_HEAD=$H bash "$ROOT/scripts/post-os-ok.sh" o/r 67 macOS "$T/details.md")"; rc=$?

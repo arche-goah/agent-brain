@@ -38,6 +38,8 @@
  *   also names the CI is still a reviewer;
  * - judged per sentence; a bracket that says "against …" is a negative control, not a verdict;
  * - `head`: the text must name that short sha (a review on a merge train counts only at its head).
+ * - a verdict over two lines counts where the sha binds them (`boundOk`, 2026-12-08): an OS line naming the sha and a
+ *   line starting "OK at <same sha>"; the fixed form, written by scripts/post-os-ok.sh, needs no such reading.
  *
  * CLI: `node helpers/os-review.cjs <macOS|Windows|Linux> [--head <sha>]` reads ONE text on stdin;
  * prints the key and exits 0 when it is a hand review for that OS, exits 1 otherwise.
@@ -187,6 +189,39 @@ function formSays(text, os, shas) {
   return f.verdict === 'ok' && (!at.length || at.some((s) => f.head.startsWith(s)));
 }
 
+/**
+ * A VERDICT OVER TWO LINES, bound by the sha (2026-12-08; measured 2026-12-06 on grandma3-suite #257): a review whose
+ * heading line names the OS and the head ("Review at head `8cbfb09` (… the Windows instance …)") and whose verdict line
+ * STARTS with the verdict at that same sha ("Review OK at `8cbfb09` from …") reads as one OS OK to a person, and no
+ * line reader saw it. It counts when, in one text:
+ * - a verdict line starts with `[review|check|test] OK|passed|green at [head] <sha>` and names no OS (a line naming
+ *   one is the line reader's), with no fail word in its clause and no condition after it ("OK at <sha> once …");
+ * - another line names `os`, names no other OS, and names the SAME sha (7+ hex, one a prefix of the other).
+ * A mention of the OS without that sha, or a verdict that is not at a sha, stays no OK: the sha is the binding.
+ * `shas`: when given, the verdict's sha must be one of them (the PR head).
+ */
+const VERDICT_LINE_RX = /^[\s>*_#-]*(?:(?:hand\s+)?(?:review|check|test)\s+)?(?:ok|passed|green)[\s*_:,]+at\s+(?:the\s+)?(?:head\s+)?[`*_]*([0-9a-f]{7,40})\b[`*_]*(.*)$/i;
+const SHA_RX = /\b[0-9a-f]{7,40}\b/gi;
+function sameSha(a, b) { const x = a.toLowerCase(); const y = b.toLowerCase(); return x.startsWith(y) || y.startsWith(x); }
+function namesOs(line) { return Object.keys(NAME_RX).filter((o) => osRx(o).test(line)); }
+function boundOk(text, os, shas) {
+  const lines = String(text || '').split(/\r?\n/);
+  const at = (shas || []).filter(Boolean).map(String);
+  for (let i = 0; i < lines.length; i++) {
+    const v = VERDICT_LINE_RX.exec(lines[i]);
+    if (!v || namesOs(lines[i]).length) continue;
+    const sha = v[1];
+    if (at.length && !at.some((s) => sameSha(s, sha))) continue;
+    const tail = v[2] || '';
+    const end = tail.search(CLAUSE_END);
+    if (NOT_RX.test(end < 0 ? tail : tail.slice(0, end)) || CONDITION_AFTER.test(tail)) continue;
+    const bound = lines.some((l, j) => j !== i && namesOs(l).length === 1 && namesOs(l)[0] === os
+      && (l.match(SHA_RX) || []).some((s) => s.length >= 7 && sameSha(s, sha)));
+    if (bound) return true;
+  }
+  return false;
+}
+
 /** Is `text` a hand review for `os`? Returns the instance key, or null. */
 function handReview(text, os, opts = {}) {
   const t = String(text || '');
@@ -201,7 +236,8 @@ function handReview(text, os, opts = {}) {
   // pass words of its evidence ("Windows, measured: … 17/17 passed") must not turn a finding into an OK (measured
   // 2026-11-12 on 13 finding drafts for core PRs: every one read as a Windows hand review before this line).
   if (saysNo(t, os)) return null;
-  return sentences(t).some((s) => saysOk(s, os)) ? key[1].toLowerCase() : null;
+  return sentences(t).some((s) => saysOk(s, os)) || boundOk(t, os, opts.head ? [opts.head] : [])
+    ? key[1].toLowerCase() : null;
 }
 
 if (require.main === module) {
@@ -224,4 +260,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { saysOk, saysNo, handReview, statementAt, structured, formSays, NAME_RX, OK_RX, NOT_RX, KEY_RX, CI_NOTE };
+module.exports = { saysOk, saysNo, boundOk, handReview, statementAt, structured, formSays, NAME_RX, OK_RX, NOT_RX, KEY_RX, CI_NOTE };

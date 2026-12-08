@@ -65,13 +65,14 @@ function readPr(t) {
 
 // The OS verdict of a line is read by the ONE reader of OS reviews, shared with release-preflight check 8
 // (two readers disagreed on the same threads, measured 2026-11-06 - see helpers/os-review.cjs).
-const { saysOk, saysNo, formSays, OK_RX, NAME_RX } = require('./os-review.cjs');
+const { saysOk, saysNo, boundOk, formSays, OK_RX, NAME_RX } = require('./os-review.cjs');
 
-/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs). */
+/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs); a
+ * verdict over two lines counts where the sha binds the OS line to the verdict line (`boundOk`). */
 function textOk(x, os, shas) {
   const form = formSays(x, os, shas);
   if (form !== null) return form;
-  return !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
+  return !saysNo(x, os) && (x.split(/\r?\n/).some((l) => saysOk(l, os)) || boundOk(x, os, shas));
 }
 
 /** The repo's `dependencies.json` as an object, null when it has none (not a suite). */
@@ -191,7 +192,8 @@ function gate(input) {
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +
     `\`${String(pr.headRefOid).slice(0, 7)}\` on: ${gone.join(', ')}.\n` +
     'CONVENTIONS §11: a merge checked on one system only is a beta, labelled with that system. Either get the check on ' +
-    'the missing system at this head (a PR comment naming the OS, "OK" and the short sha - an OK only in the shared ' +
+    'the missing system at this head (a PR comment naming the OS, "OK" and the short sha; the fixed form is written by ' +
+    '`scripts/post-os-ok.sh <repo> <pr> <OS> <details-file>`, or one line `<OS>: OK at <sha>` - an OK only in the shared ' +
     'memory is not read here, so the checker posts it on the PR too), or merge it as a beta: add ' +
     '`# BETA-MERGE: <system checked>, <other> open` to the call and say the same in the PR.\n' +
     'Why: 2026-10-26, two suite PRs were merged checked on Windows only; the rule stood in prose, nothing read it.');
