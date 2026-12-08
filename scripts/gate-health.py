@@ -14,11 +14,16 @@
    gate's marker, in the call or as a line in the answer before it. Also counted: calls carrying a marker at all (a
    marker written before any refusal shows a gate expected to misfire).
 
+3. STOP HOLDS - a Stop check that held more than --stop-holds (10) turn ends of one session is named (measured
+   2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of one session, each answered with text; the
+   cause sat in the hook and was fixed in minutes once read). The check is the dispatcher label the hold names, asked
+   of `stop-dispatcher.cjs --list`, else the hook's script name.
+
 The session start runs it; per transcript the counts are cached (.claude-state/gate-health-cache.json, keyed by path,
 size and mtime, voided when either data file changes), so only new or growing transcripts are read.
 
 Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-refusals 20] [--dir <transcript folder>]
-                      [--markers <gate-markers.json>] [--all] [--rates] [--no-cache]
+                      [--markers <gate-markers.json>] [--stop-holds 10] [--all] [--rates] [--no-cache]
   prints one line per finding, nothing when all is quiet; --all lists every malfunctioning gate; --rates prints the table
   gate | refusals | by own marker | rate | rule path | calls carrying its marker. Exit 0 always (a report, not a gate).
 """
@@ -37,7 +42,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:\[node "[^
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8
-CACHE_V = "6"
+CACHE_V = "7"
 
 
 def data():
@@ -252,6 +257,59 @@ def scan_file(f: Path, rx, gmap, way=None):
     return out
 
 
+STOP_CHECKS = None   # [(label, marker)] of the stop dispatcher, asked once (lazily) of `stop-dispatcher.cjs --list`
+
+
+def stop_checks(root: str) -> list:
+    """The dispatcher's checks, asked of the dispatcher itself - recorder-report.py's reader, not a copy of the merge."""
+    global STOP_CHECKS
+    if STOP_CHECKS is None:
+        STOP_CHECKS = []
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("recorder_report", HERE / "recorder-report.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            checks, _why = mod.effective_checks(root)
+            STOP_CHECKS = [(c.get("label", ""), c.get("marker", "")) for c in checks or [] if isinstance(c, dict)]
+        except Exception:   # CHECK-OK: without the list a dispatcher hold still counts, under the dispatcher's name
+            STOP_CHECKS = []
+    return STOP_CHECKS
+
+
+def stop_holds(f: Path, root: str) -> dict:
+    """Stop holds per check in one transcript: {check: n}. A hold is the harness's `hook_blocking_error` attachment of a
+    Stop hook; the check is each dispatcher label its text names (the dispatcher's own echo form: `LABEL — ` or
+    `· LABEL `, or `[MARKER]`), else the hook's script name (a suite's own Stop hook)."""
+    out = {}
+    with f.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"hook_blocking_error"' not in line or '"Stop"' not in line:
+                continue
+            try:
+                a = json.loads(line).get("attachment") or {}
+            except ValueError:
+                continue
+            if a.get("type") != "hook_blocking_error" or a.get("hookName") != "Stop":
+                continue
+            be = a.get("blockingError") or {}
+            cmd = str(be.get("command") or "") if isinstance(be, dict) else ""
+            text = str(be.get("blockingError") or "") if isinstance(be, dict) else str(be)
+            names = []
+            if "stop-dispatcher" in cmd:
+                for lab, mk in stop_checks(root):
+                    if (lab and re.search(r"(?:^|\n)(?:· )?" + re.escape(lab) + r"(?: —|\s)", text)) \
+                            or (mk and "[" + mk + "]" in text):
+                        names.append(lab or mk)
+                names = list(dict.fromkeys(names)) or ["stop-dispatcher"]   # one label can stand for two markers
+            else:
+                m = re.findall(r"([\w.-]+)\.(?:c?js|mjs|py|sh)\b", cmd)
+                names = [m[-1] if m else (cmd.strip()[:40] or "a Stop hook")]
+            for nm in names:
+                out[nm] = out.get(nm, 0) + 1
+    return out
+
+
 def opt(argv, k, d):
     return argv[argv.index(k) + 1] if k in argv and argv.index(k) + 1 < len(argv) else d
 
@@ -261,6 +319,7 @@ def main(argv):
     days = float(opt(argv, "--days", "14"))
     least = int(opt(argv, "--min-sessions", "2"))
     least_n = int(opt(argv, "--min-refusals", "20"))
+    most_holds = int(opt(argv, "--stop-holds", "10"))
     folder = Path(opt(argv, "--dir", "")) if "--dir" in argv else transcript_dir(root)
     mpath = Path(opt(argv, "--markers", str(HERE.parent / "gate-markers.json")))
     try:
@@ -290,7 +349,7 @@ def main(argv):
         except (OSError, ValueError):
             cache = {}
     since = time.time() - days * 86400
-    malf, rates, carry, fresh = {}, {}, {}, {}
+    malf, rates, carry, fresh, held = {}, {}, {}, {}, {}
     for f in sorted(folder.glob("*.jsonl")):
         try:
             st = f.stat()
@@ -305,6 +364,7 @@ def main(argv):
         else:
             try:
                 got = scan_file(f, rx, gmap, way)
+                got["stop"] = stop_holds(f, root)
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
@@ -318,6 +378,9 @@ def main(argv):
                 r[idx] += v
         for mk, n in got["carry"].items():
             carry[mk] = carry.get(mk, 0) + n
+        for nm, n in (got.get("stop") or {}).items():
+            if n > most_holds:
+                held.setdefault(nm, []).append((n, f.stem))
     if "--no-cache" not in argv:
         try:
             cpath.parent.mkdir(parents=True, exist_ok=True)
@@ -329,6 +392,15 @@ def main(argv):
         if "--all" in argv or len(e["sessions"]) >= least:
             print(f"gate-health: {nm} {e['what']} {e['n']}x in {len(e['sessions'])} session(s) (last {days:g} days) - "
                   "a malfunction is no decision: measure why (its run time, what it read), fix it at the gate")
+    # A Stop check that holds turn end after turn end of one session is a finding that day, not an obstacle to answer
+    # with text (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of one session over
+    # about 12 hours; each was answered with a paragraph, the cause was read in the hook only when the operator asked).
+    for nm, ss in sorted(held.items(), key=lambda kv: -max(n for n, _ in kv[1])):
+        n, sid = max(ss)
+        print(f"gate-health: Stop check {nm} held {n} turn ends of one session ({sid[:8]}"
+              + (f", and {len(ss) - 1} more session(s) above {most_holds}" if len(ss) > 1 else "")
+              + f", last {days:g} days) - a hold on every turn end is a gate finding the same day: read its cause in "
+              "the check, then fix it or name its owner with a check")
     if "--rates" in argv:
         print("gate | refusals | by own marker | rate | rule path | calls carrying its marker | other form | never passed")
         for lab, (n, m, o, nv) in sorted(rates.items(), key=lambda kv: -kv[1][0]):
