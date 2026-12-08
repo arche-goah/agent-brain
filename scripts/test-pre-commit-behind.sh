@@ -58,6 +58,12 @@ passes "switched off for this repo (while behind)" "$T/a"
 gq -C "$T/a" config --unset brain.preCommitFetch
 refuses "  ... and on again, behind is refused" "$T/a" "is behind origin/main"
 
+echo "a work branch that tracks another branch (2026-12-08: a branch made from origin/main, or stacked on a PR)"
+gq -C "$T/a" checkout -q -b feat/x; gq -C "$T/a" branch -q --set-upstream-to=origin/main   # made from local main, which is behind
+passes "a work branch tracking origin/main while main moved on" "$T/a"
+gq -C "$T/a" checkout -q main
+refuses "  ... while main itself, behind, is still refused (control)" "$T/a" "is behind origin/main"
+
 echo "a merge being concluded"
 gq -C "$T/a" reset -q --hard
 echo mine > "$T/a/g.txt"; gq -C "$T/a" add -A; gq -C "$T/a" commit -qm "conflicting local"

@@ -163,6 +163,11 @@ behind_check() {
   br=$(git symbolic-ref --short HEAD 2>/dev/null) || return 0
   remote=$(git config "branch.$br.remote" 2>/dev/null)
   [ -n "$remote" ] && [ "$remote" != "." ] || return 0
+  # Only the SAME branch on the remote can be "pushed elsewhere" (2026-12-08, measured on the macOS instance): a work
+  # branch made with `git worktree add -b <branch> origin/main` tracks origin/main, and every merge into main made it
+  # "behind" - a branch stacked on an open PR was then committed with --no-verify twice. A branch that tracks another
+  # name (main, the PR it is stacked on) is judged by its own PR, not here.
+  [ "$(git config "branch.$br.merge" 2>/dev/null)" = "refs/heads/$br" ] || return 0
   # A watched background fetch, not `timeout` (stock macOS has none, os-traps OS-16).
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true git fetch -q --no-write-fetch-head "$remote" >/dev/null 2>&1 &
   fpid=$!
