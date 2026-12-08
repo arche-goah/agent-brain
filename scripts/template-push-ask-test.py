@@ -5,6 +5,9 @@ WHY (measured 2026-10-30 on the macOS instance): the old rules `git push * main*
 starting with "main" (a branch `maintenance-fix`, a comment), and missed `git push origin feat/x:main` (a push
 of another branch onto main: no space before "main"). The new rules ask on `main` as a word or `:main`.
 `*` is matched as "any characters", the way the permission globs read it.
+Since 2026-12-08 the template carries no main-push text rule at all: the pre-push hook judges main by its refs
+per repo (helpers/git-hooks/pre-push, behaviour in scripts/test-pre-push.sh); every case below is free, and the
+last check asserts the hook still holds main.
 
     python3 scripts/template-push-ask-test.py   (exit 0 = all pass)
 """
@@ -23,9 +26,9 @@ CASES = [
     # matched commit messages; the pre-push hook judges their real target (scripts/test-pre-push.sh).
     ("git -C /r push origin main", False),
     ("git -C /r commit -m 'a push to main needs a stamp'", False),
-    ("git push origin main", True),
-    ("git push origin HEAD:main", True),
-    ("git push origin feat/x:main", True),
+    ("git push origin main", False),
+    ("git push origin HEAD:main", False),
+    ("git push origin feat/x:main", False),
     ("git -C /r push origin maintenance-fix", False),
     ("git -C /r push -u origin fix/main-loop", False),
     ("git -C /r push https://github.com/o/r.git fix/x:fix/x", False),
@@ -45,5 +48,11 @@ if sorted(r[len("PowerShell("):] for r in ps) != sorted(r[len("Bash("):] for r i
     fail = 1
 else:
     print("  ok   every Bash rule has its PowerShell twin")
+hook = (ROOT / "helpers" / "git-hooks" / "pre-push").read_text(encoding="utf-8")
+if re.search(r"refs/heads/main\|refs/heads/master\)", hook) and "not in main_ok" in hook:
+    print("  ok   the pre-push hook still holds a push to main of an unlisted repo")
+else:
+    print("  FAIL the template leaves main to the pre-push hook, but the hook no longer holds it")
+    fail = 1
 print("template-push-ask: " + ("FAILED" if fail else "all pass"))
 sys.exit(fail)
