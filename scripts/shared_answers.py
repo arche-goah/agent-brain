@@ -106,7 +106,21 @@ def own_open_requests(repo=None):
         for name, first, more in REQ_PR.findall(field("description")):
             for n in [first] + re.findall(r"\d+", more):
                 out[f"{name.rsplit('/', 1)[-1]}#{n}"] = (field("next") or "?", field("date"))
+        # A request in an area whose repo is known names its PRs the way people write them - `#862`, `PRs 862-867`,
+        # `core 832` - in the description AND the body (2026-12-08, measured on the macOS instance: two open content-
+        # review requests to the other party named eight core PRs only so, and open-items listed every one of them as
+        # our move, "review or merge is agent work"). Same mention rule as own_named_numbers (pr-ball.py).
+        area = f.parent.parent.parent.name if f.parent.parent.name == "archive" else f.parent.name
+        if area in AREA_REPO:
+            for a_, b_ in _pr_numbers(area).findall(field("description") + "\n" + text.split("\n---", 2)[-1]):
+                lo, hi = int(a_), int(b_ or a_)
+                for n in (range(lo, hi + 1) if 0 <= hi - lo <= 50 else (lo, hi)):
+                    out.setdefault(f"{AREA_REPO[area]}#{n}", (field("next") or "?", field("date")))
     return out
+
+
+# The shared-memory area whose PR numbers name one repo (the core's area is `core`, see own_named_numbers).
+AREA_REPO = {"core": "agent-brain"}
 
 
 def _pr_numbers(area):
