@@ -514,7 +514,19 @@ train_pr "$H1" "$a2" "$T/th-h1-self.md"
 PCWD="$G" probe "limit (named): a keyless member is covered by a train-head review of its unknown author" "$TH" allow
 mpr 7 "$a2" ""
 train_pr "$H1" "$a2" "$T/th-h1.md"
-PCWD="$G" probe "train head (gap: never reviewed): a member with an empty thread is held despite the train-head review" "$TH" block
+# ONE review round per train (operator 2026-12-08): the train-head review covers a member with no review of its own
+# (was held here as "gap: never reviewed" - train #832 would have needed 71 member reviews)
+PCWD="$G" probe "train head: a member with an empty thread is covered by the train-head review" "$TH" allow
+train_pr "$H1" "$a2" ""
+PCWD="$G" probe "control: a member with an empty thread and no train-head review is held" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"#7: no review of its own"*) ok "  ... the deny says #7 has no review of its own";; *) bad "  ... deny text for the unreviewed member: ${out:0:300}";; esac
+train_pr "$H1" "$a2" "$T/th-h1-notok.md"
+PCWD="$G" probe "control: a member with an empty thread and a NEGATIVE train-head review is held" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-self.md"
+PCWD="$G" probe "control: a member with an empty thread, the train-head review by its own author does not cover it" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1.md"
 mpr 7 "$a3" "$T/th-m7-a1.md"
 train_pr "$H2" "$a3" "$T/th-h1.md"
 PCWD="$G" probe "train head (gap: rebuilt): the train moved to H2 after the review named H1" "$TH" block

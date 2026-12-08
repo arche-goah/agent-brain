@@ -72,11 +72,12 @@ An answer may be short; it may not be empty. "Nothing found" is an answer when i
 
 ## Merge trains — one review at the train head
 
-A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and each member
-still needs its own content review by another instance — a member never reviewed at any head is held. A member counts
-at its own head when one of its counting reviews names its head sha. A member that moved after its review (a fix
-pushed after the review, also for a non-blocking finding) is covered by ONE review on the train PR instead of a
-re-review in its own thread, when that review:
+A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and one review
+round covers the whole train (operator 2026-12-08, translated: "a review of the whole train by the second side ... at best only one
+review round"). A member counts at its own head when one of its counting reviews names its head sha. A member
+that moved after its review (a fix pushed after the review, also for a non-blocking finding) and a member with no
+review of its own are both covered by ONE review on the train PR instead of a review in their own thread, when that
+review:
 
 - is a content review (the four lines and `Model:`) by an instance other than the member's author, on a model the
   member's risk allows;

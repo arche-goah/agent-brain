@@ -283,8 +283,9 @@ function trainReviews(train, head, commits) {
   });
 }
 /** Why the train head does not cover member `p`, '' when it does. ctx = { head, dir, commits, reviews }. */
-function uncovered(p, ctx) {
+function uncovered(p, ctx, none) {
   const mHead = String(p.headRefOid || '').toLowerCase();
+  const what = none ? `no review of its own (head ${mHead.slice(0, 7)})` : `head ${mHead.slice(0, 7)} moved after its review`;
   if (!mHead) return 'its head is unreadable';
   if (!ctx.head) return 'the train head is unreadable';
   if (!ctx.commits) return `the train head ${ctx.head.slice(0, 7)} is not readable in ${ctx.dir} (fetch the train branch there)`;
@@ -297,9 +298,9 @@ function uncovered(p, ctx) {
   const lastOk = Math.max(-1, ...at.filter((r) => !negative(r.line) && tier(modelLine(r.t)) >= least).map((r) => r.pos));
   const neg = at.filter((r) => negative(r.line) && r.pos > lastOk).sort((a, b) => b.pos - a.pos)[0];
   if (lastOk >= 0 && !neg) return '';
-  if (neg) return `head ${mHead.slice(0, 7)} moved after its review; the review at the train head by ${neg.key} says "${neg.line}"`;
-  if (at.length) return `head ${mHead.slice(0, 7)} moved after its review; the review at the train head runs below ${CFG.tiers[least]}`;
-  return `head ${mHead.slice(0, 7)} moved after its review; no content review by another instance names the train head ${ctx.head.slice(0, 7)}`;
+  if (neg) return `${what}; the review at the train head by ${neg.key} says "${neg.line}"`;
+  if (at.length) return `${what}; the review at the train head runs below ${CFG.tiers[least]}`;
+  return `${what}; no content review by another instance names the train head ${ctx.head.slice(0, 7)}`;
 }
 
 /** The caller's model, measured: the last assistant record's `message.model` of a known family. null when unreadable. */
@@ -656,6 +657,11 @@ function checkMerge(cmd, ps, cwd) {
     // a release commit (changelog text and the version line only) carries no behaviour to review: the reviews of the
     // head it sits on count (helpers/release-only.cjs; 2026-12-03, release 2.1.8 asked a review of identical code)
     else if (releaseOnly(t.repo, n)) continue;
+    // ONE review round per train (operator 2026-12-08, translated: "a review of the whole train by the second side ... at best
+    // only one review round of the whole train"): a member with no review of its own is covered by the review at the train
+    // head, the same rule as a member that moved after its review (uncovered()). Measured 2026-12-08: train #832 carried 71
+    // of 77 members without an own review, and this gate would have held all 71 - one more round per member.
+    else if (train) moved.push({ n, p, none: true });
     else open.push(`#${n} (risk ${RISKS[prRisk(p)]}, review on ${CFG.tiers[need(RISKS[prRisk(p)], 'review')]} or above)`);
   }
   let stale = [], amb = [];
@@ -665,10 +671,10 @@ function checkMerge(cmd, ps, cwd) {
     const commits = head ? trainCommits(dir, head) : null;
     const reviews = commits ? trainReviews(pr, head, commits) : [];
     amb = [...new Set(reviews.flatMap((r) => r.amb))];
-    stale = moved.map(({ n, p }) => ({ n, why: uncovered(p, { head, dir, commits, reviews }) })).filter((m) => m.why)
+    stale = moved.map(({ n, p, none }) => ({ n, why: uncovered(p, { head, dir, commits, reviews }, none) })).filter((m) => m.why)
       .map((m) => `#${m.n}: ${m.why}`);
   }
-  const staleText = stale.length ? `Moved after their own review, not covered at the train head:\n  ${stale.join('\n  ')}\n` +
+  const staleText = stale.length ? `Not covered at the train head (moved after their own review, or none of their own):\n  ${stale.join('\n  ')}\n` +
     (amb.length ? `Not read (an ambiguous sha prefix on the train branch): ${amb.join(', ')}.\n` : '') +
     'They count once ONE content review by another instance on the train PR names the current train head sha (7+ hex) with ' +
     'a `Verdict:` that is not negative, and each member\'s head is in that train head. Fix on the member branches, rebuild ' +
