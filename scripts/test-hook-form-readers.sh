@@ -34,7 +34,7 @@ NT="$(native "$T")"; NR="$(native "$ROOT")"
 pass=0; fail=0
 ok()  { echo "  OK  $1"; pass=$((pass + 1)); }
 bad() { echo "  FAIL $1"; fail=$((fail + 1)); }
-PY="$(command -v python3 || command -v python)"
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)
 
 # The hooks under test: command and the gate the readers must name - the last script path of the command, whatever runs
 # it (node, python, bash) and whatever stands before it (a preload) or after it (arguments).
