@@ -158,8 +158,10 @@ function verdictLine(text) {
   return fence && inFence ? inFence : last;
 }
 /** A verdict that holds the merge: `not ok(ay)` / `not-ok`, `changes needed|requested|required`, `request(ed) changes`,
- * `blocked` - right after `Verdict:`, non-letters (marks, an emoji) allowed in between. */
-const negative = (line) => /verdict\s*(?::|\s[-–—])[^\w\n]*(?:not[\s-]+ok(?:ay)?|changes\s+(?:needed|requested|required)|request(?:ed)?\s+changes|blocked)\b/i
+ * `blocked` - right after `Verdict:`, non-letters (marks, an emoji) allowed in between. The two words may be joined by
+ * a hyphen or an underscore too (`changes-requested`, GitHub's `CHANGES_REQUESTED`; `_` is stripped below): 2026-12-08,
+ * Windows instance, 23 posted reviews with `Verdict: changes-requested` counted as positive. */
+const negative = (line) => /verdict\s*(?::|\s[-–—])[^\w\n]*(?:not[\s-]+ok(?:ay)?|changes[\s-]*(?:needed|requested|required)|request(?:ed)?[\s-]*changes|blocked)\b/i
   .test(String(line || '').replace(/[*`_]/g, ''));
 
 /** Does the PR thread hold a content review by another instance, on a model the risk allows, whose verdict is not
