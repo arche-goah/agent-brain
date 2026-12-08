@@ -16,8 +16,9 @@ WRAP="$HERE/../helpers/start-findings-wrap.sh"
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)
 fails=0
-ok()  { echo "  ok   $1"; }
-bad() { echo "  FAIL $1 — $2"; fails=$((fails + 1)); }
+cases=0
+ok()  { echo "  ok   $1"; cases=$((cases + 1)); }
+bad() { echo "  FAIL $1 — $2"; fails=$((fails + 1)); cases=$((cases + 1)); }
 has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1" "missing [$2] in [$3]" ;; esac; }
 
 T="$(mktemp -d)"
@@ -63,5 +64,6 @@ out=$(run s-3 instance-quiet bash "$T/quiet.sh"); rc=$?
 [ "$rc" -eq 0 ] && [ -z "$(texts instance-quiet)" ] && ok "a hook that prints nothing records nothing" || bad "a hook that prints nothing records nothing" "rc=$rc texts=[$(texts instance-quiet)]"
 
 echo
+echo "RESULT $((cases - fails))/$cases"   # the line scripts/fixture-counts.py compares, where the core has it
 if [ "$fails" -eq 0 ]; then echo "start-findings-wrap fixtures: ALL passed"; else echo "start-findings-wrap fixtures: $fails FAILED"; fi
 [ "$fails" -eq 0 ]
