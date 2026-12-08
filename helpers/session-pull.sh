@@ -321,8 +321,10 @@ done <<< "$plan"
 late=""
 [ "$n_late" -gt 0 ] && late=", $n_late not reached (budget ${BUDGET}s spent)"
 log "done in ${SECONDS}s: $n_checked checked, $n_updated updated, $n_cloned cloned, $n_look need a look$late"
-# stdout reaches the session: only what needs a look, never the all-clear (silence = fine).
+# stdout reaches the session: only what needs a look, never the all-clear (silence = fine). A top-level `!!` line, so
+# core/helpers/start-findings-wrap.sh records it as a tracked session-start finding (operator order 2026-12-08: every
+# reporting duty of the start belongs to the open points; before, this line reached the session and was never tracked).
 if [ "$n_look" -gt 0 ] || [ "$n_late" -gt 0 ]; then
-  printf 'session-pull: %s repo(s) need a look%s\n%s' "$n_look" "$late" "$LOOKS"
+  printf '!! session-pull: %s repo(s) need a look%s\n%s' "$n_look" "$late" "$LOOKS"
 fi
 exit 0

@@ -32,6 +32,9 @@ This script is the ONE list of open points at session start:
     instance is a member of (scripts/shared_channels.py; such an item's id and ref start with
     `<label>:`) — and every open PR under the ecosystem owner (`--owner`; without it the
     owner scripts/eco_owner.py names, the same one the session start passes);
+  * the session start's own DEFECTS that stopped being a report (scripts/start-findings.py, operator order 2026-12-08):
+    seen on 3+ days or back after a handled claim with evidence (a failed fix) — the AI's own item `[finding|ai]`;
+    a state (a second session, a deadline ahead) is never an item;
   * per item a class — automatic where the data says it (`circle:` A/C = ai, B/D/E/F =
     human; a request addressed to a human by name = human; a PR = ai), otherwise the
     agent classifies it ONCE (`--classify`), kept per machine in
@@ -610,6 +613,8 @@ def auto_class(it, repo, human_rx, root=None):
         return "ai", "issue: another instance asks us in its last word - answering is agent work"
     if it["kind"] == "session":
         return "ai", "the transcript holds the cause; the agent reads it and says it, the operator knows no more"
+    if it["kind"] == "finding":
+        return ("human" if it.get("fowner") == "operator" else "ai"), it.get("fwhy") or "a session-start defect"
     if it["kind"] == "ledger":
         # A question to the operator is its own line and wins over the exit (macOS incident 2026-11-23: one
         # entry held the AI's work AND the operator's questions, exit ai-does-it, the start report said
@@ -801,6 +806,42 @@ def sessions(root, hook_input):
         return None
     return [{"id": f["id"], "kind": "session", "date": f["when"][:10], "who": "this machine",
              "text": f["text"][:100], "scope": "session", "ref": f"session/{f['sid'][:8]}"} for f in found]
+
+
+def start_findings(root):
+    """The session start's own defects that stopped being a mere report (operator order 2026-12-08, translated: "every
+    reporting duty belongs to the open points; they must not wander from session to session, only reported"): a defect
+    of scripts/start-findings.py seen on `open_item_after_days` days or with a failed fix (a handled claim whose
+    evidence the next start disproved). The AI's own item (an operator-pattern line: the operator's); states are never
+    items. Read from the state the LAST start wrote - at the session start itself one start behind, which is the point:
+    what the previous starts left open. [] with no state file, None when it cannot be read."""
+    p = Path(root) / ".claude-state" / "start-findings.json"
+    if not p.is_file():
+        return []
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("start_findings", HERE / "start-findings.py")
+        sf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sf)
+        with open(p, encoding="utf-8") as f:
+            st = json.load(f)
+        _, after = sf.kinds(Path(root))
+        found = sf.escalated(st, after)
+    except Exception:
+        return None
+    out = []
+    for e in found:
+        failed = int(e.get("failed_fixes", 0))
+        last = (e.get("failed") or [{}])[-1].get("evidence") or []
+        why = (f"seen on {e.get('days_seen', 0)} days" + (f", {failed} failed fix(es) (last evidence: "
+               f"{', '.join(last)})" if failed else "")
+               + (f", produced by {e['source']}" if e.get("source") not in (None, "", "bootup") else "")
+               + " — fix it at the cause, then start-findings.py handled " + e["id"] + " --evidence ..."
+               + ("; a root-cause entry (register:ID) is required now" if failed >= 2 else ""))
+        out.append({"id": f"finding:{e['id']}", "kind": "finding", "date": str(e.get("first_seen", ""))[:10],
+                    "who": "session start", "text": (e.get("text") or "")[:100], "scope": "session-start finding",
+                    "ref": f"finding/{e['id']}", "fowner": e.get("owner") or "ai", "fwhy": why})
+    return out
 
 
 # Work ledgers (rules/working-rules.md "Project Work Ledgers"): the open entries of the files the
@@ -1165,18 +1206,20 @@ def main():
     ses = sessions(root, a.hook_input)
     led, led_unread = ledgers(root)
     carried_by_pr(led or [], pr or [])
+    fnd = start_findings(root)
     # No owner is no failed read (nothing a re-run could fix): it gets its own neutral line below.
     # pr stays None, so the PR counters are kept as for an unread source.
     failed = [name for name, v in ([("shared-memory requests" + ("" if c["default"] else f" [{c['label']}]"), r)
                                     for c, r in reads]
                                    + ([("PR search", pr), ("issue search", iss)] if owner else [])
                                    + [("session audit", ses),
-                                      ("work ledgers (no readable .claude/rules/ledgers.json)", led)]) if v is None]
+                                      ("work ledgers (no readable .claude/rules/ledgers.json)", led),
+                                      ("session-start findings (.claude-state/start-findings.json)", fnd)]) if v is None]
     if chan_error:
         failed.append(f"shared-memory channels ({chan_error})")
     failed += [f"ledger {u}" for u in led_unread]
     items = ([i for _, r in reads for i in r or []] + (pr or []) + (iss or []) + (ses or []) + (led or [])
-             + wake_items(rules, pr, a.repo))
+             + (fnd or []) + wake_items(rules, pr, a.repo))
 
     today = now.date().isoformat()
     keep = {}
@@ -1260,6 +1303,11 @@ def main():
         # A ledger key carries ':' and, without an id:, a '#' (`ledger:<file>#<slug>`): it is neither a
         # channel id nor a PR (found 2026-10-28 by the parallel session reading #164).
         is_led = k.startswith("ledger:")
+        is_fnd = k.startswith("finding:")
+        if is_fnd:
+            if k not in keep and fnd is None:
+                keep[k] = v  # an unreadable findings state is no "handled"
+            continue
         chan = ":" in k and not is_led and not k.startswith(("start:", "end:", "wake:"))
         if k not in keep and ((req is None and "#" not in k and not is_ses and not is_led and not k.startswith(labels))
                               or k.startswith(lost) or (chan_error and chan)

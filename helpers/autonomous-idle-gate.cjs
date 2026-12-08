@@ -251,12 +251,13 @@ const HAND_STEP_LINE = /^[ \t>*_`-]*HAND STEP:\s*\S/m;
 
 /** The AI's own open session-start findings (scripts/start-findings.py state): owner ai, neither handled nor closed.
  *  Why (2026-11-18, the macOS instance, the operator: the standstill was needless again): with every released entry
- *  named BLOCKED the turn ended four times in a row while the start report tracked 27 findings for the AI. */
+ *  named BLOCKED the turn ended four times in a row while the start report tracked 27 findings for the AI.
+ *  A state (start-findings.py kind "state": a second session, a deadline ahead) is no work and never handled (2026-12-08). */
 function ownStartFindings(root) {
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return []; }
   return Object.values((st && st.findings) || {})
-    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at)
+    .filter((e) => e && (e.owner || 'ai') === 'ai' && e.kind !== 'state' && !e.handled_at && !e.closed_at)
     .sort((a, b) => (Number(b.sessions_seen) || 0) - (Number(a.sessions_seen) || 0));
 }
 const HANDLED_CALL = /start-findings\.py\s+handled\b/;
@@ -388,7 +389,7 @@ function judge(input, now) {
     if (!left.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
     return `IDLE: this turn ends on a HAND STEP while ${left.length} own start finding(s) are open - a hand step closes the `
       + `turn once the independent work is done. Work on one now - next: ${left[0].id} ${String(left[0].text || '').slice(0, 120)} `
-      + '- and close it with `scripts/start-findings.py handled <id> --how "..."`, or name each in a line `BLOCKED: <id> — <why>`. '
+      + '- and close it with `scripts/start-findings.py handled <id> --evidence commit:SHA|pr:OWNER/REPO#N|register:ID|check:CMD`, or name each in a line `BLOCKED: <id> — <why>`. '
       + 'Missing: continuation on own start findings';
   }
   // A wakeup alone or a running waiter is no end (2026-10-29): only the forms above.
@@ -436,7 +437,7 @@ function judge(input, now) {
     if (!open.length) return null;
     return `IDLE: the end line is measured, but the session start tracks ${own.length} finding(s) for the AI that nobody `
       + `else holds. Work on one now - next: ${open[0].id} ${String(open[0].text || '').slice(0, 120)} - and close it with `
-      + '`scripts/start-findings.py handled <id> --how "..."`, or name each in a line `BLOCKED: <id> — <what restores it, who>`. '
+      + '`scripts/start-findings.py handled <id> --evidence commit:SHA|pr:OWNER/REPO#N|register:ID|check:CMD`, or name each in a line `BLOCKED: <id> — <what restores it, who>`. '
       + 'Missing: continuation on own start findings';
   }
   // A measured end line stands until the list or a blocker changes (operator 2026-11-08): when the turn before ended on

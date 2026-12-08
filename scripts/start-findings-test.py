@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as td:
     record(root, "s1", body(AI1.replace("3", "4"), OP1))
     ok(state(root)["findings"][k_ai]["sessions_seen"] == 1, "a resume of the same session counts nothing")
 
-    rc, _ = run(root, ["handled", k_ai, "--how", "filled the data file"])
+    rc, _ = run(root, ["handled", k_ai, "--evidence", "register:fixture-1", "--how", "filled the data file"])
     ok(rc == 0 and state(root)["findings"][k_ai].get("handled_at"), "handled marks the entry")
     record(root, "s1", body(AI1, OP1))
     ok(state(root)["findings"][k_ai].get("handled_at"), "handled holds within its own session")
@@ -123,11 +123,14 @@ with tempfile.TemporaryDirectory() as td:
     e = state(root)["findings"][k_ai]
     ok(e["sessions_seen"] == 2 and e["days_seen"] == 1, "a second session on the same day counts a session, not a day")
     ok(not e.get("handled_at") and e.get("reopened") == 1, "handled but back at a later start: reopened, handled cleared")
+    ok(e.get("failed_fixes") == 1 and e["failed"][-1]["evidence"] == ["register:fixture-1"],
+       "back after a handled WITH evidence: a failed fix, the evidence kept")
 
     out = record(root, "s2", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
     ok(e["sessions_seen"] == 3 and e["days_seen"] == 2, "a new day counts a day")
-    ok("[finding|loud]" not in out, "two days are below the loud mark (data: 3 days)")
+    ok(f"[finding|operator+loud] {k_op}" not in out, "two days are below the loud mark (data: 3 days)")
+    ok(f"[finding|loud] {k_ai}" in out and "1 failed fix(es)" in out, "a failed fix is loud at once, below the day mark")
 
     out = record(root, "s3", body(AI1, OP1, PROOF))
     ok(f"[finding|loud] {k_ai} seen on 3 days (4 sessions), not handled:" in out, "loud after N (data: 3) days")
@@ -170,7 +173,7 @@ with tempfile.TemporaryDirectory() as td:
     words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]  # numbers fold into one id
     record(root, "c1", body(*[f"!! [finding] concurrency case {w} needs a look" for w in words]))
     ids = sorted(state(root)["findings"])
-    procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(root), "handled", i, "--how", "parallel"],
+    procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(root), "handled", i, "--evidence", "register:fixture-par", "--how", "parallel"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for i in ids]
     rcs = [p.wait() for p in procs]
     marked = [i for i in ids if state(root)["findings"][i].get("handled_at")]
@@ -179,7 +182,7 @@ with tempfile.TemporaryDirectory() as td:
     lock = root / ".claude-state" / "start-findings.lock"
     lock.write_text("", encoding="utf-8")
     os.utime(lock, (0, 0))
-    rc, _ = run(root, ["handled", ids[0], "--how", "after a crashed holder"])
+    rc, _ = run(root, ["handled", ids[0], "--evidence", "register:fixture-lock", "--how", "after a crashed holder"])
     ok(rc == 0 and not lock.exists(), "a stale lock (crashed holder) is taken over")
 
 print("start-findings: all cases pass" if not fails else f"start-findings: {fails} FAILURES")

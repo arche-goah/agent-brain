@@ -321,6 +321,11 @@ function parseBlock(text) {
       // same words ("session", "close"), so words would let one sentence pass for all.
       items.push({ cls: m[1], ref: `${m[2]}-${m[3]}-${m[4]} ${m[5]}`, key: m[5], base: m[5],
         date: [m[2], m[3], m[4]], words: [], repeat });
+    } else if ((m = /^- \[finding\|(\w+|\?)\] (\d{4})-(\d{2})-(\d{2}) finding\/([0-9a-f]{8}) — (?:[^:]+: (.+?) — )?/.exec(l))) {
+      // A session-start defect that became an open item (open-items.py start_findings, operator order 2026-12-08):
+      // named by its id, its first date or age, or two of its own words.
+      items.push({ cls: m[1], ref: `finding ${m[5]}`, key: `finding:${m[5]}`, id: `finding:${m[5]}`, base: m[5], fid: m[5],
+        date: [m[2], m[3], m[4]], words: topicWords(m[6] || ''), repeat });
     } else if ((m = /^- \[wake\|(\w+|\?)\] (\d{4})-(\d{2})-(\d{2}) (.+?) — /.exec(l))) {
       // A parked domain whose pausing party moved again: an operator item, named by the
       // domain or the date like a request.
@@ -382,6 +387,7 @@ function genericWords(cwd) {
  */
 function named(item, reply, ageRx, generic) {
   if (item.num) return new RegExp(`#${item.num}(?!\\d)`).test(reply);
+  if (item.fid && reply.includes(item.fid)) return true;
   if (!item.date) {
     const low = fold(reply);
     const words = (item.words || []).filter((w) => !generic.has(w));

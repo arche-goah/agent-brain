@@ -316,7 +316,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/core/helpers/session-pull.sh\"",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/core/helpers/start-findings-wrap.sh\" session-pull -- bash \"$CLAUDE_PROJECT_DIR/core/helpers/session-pull.sh\"",
             "timeout": 60
           },
           {
@@ -326,7 +326,7 @@
           },
           {
             "type": "command",
-            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/memory-sync.cjs\" import",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/core/helpers/start-findings-wrap.sh\" memory-sync --stderr-findings -- node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/memory-sync.cjs\" import",
             "timeout": 10
           }
         ]

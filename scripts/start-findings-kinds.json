@@ -1,0 +1,13 @@
+{
+  "_why": "start-findings.py: a session-start line matching one of these patterns is a STATE (true while a state lasts), not a defect. A state is shown with its age and the action that ends it and is never 'handled'; every other line is a defect (the safe default). An instance adds its own as `state_patterns` in .claude/rules/start-findings.json, same shape. Operator order 2026-12-08: reporting duties belong to the open points; states could not be handled, so marking them fed a counter that meant nothing.",
+  "state_patterns": [
+    {
+      "match": "^\\d+ sessions in \\S",
+      "ends": "the other session ends; until then commit by path, never force-push (scripts/parallel-sessions.sh)"
+    },
+    {
+      "match": "^deadline \\d{4}-\\d{2}-\\d{2} in \\d+ d\\b",
+      "ends": "the deadline's own check passes (its check line in docs/business/deadlines.md) - an overdue deadline is a defect"
+    }
+  ]
+}
