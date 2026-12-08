@@ -583,5 +583,18 @@ d={"instance":{"a":{"why":"x","reviewed":"2026-11-15"},"b":{"why":"x","reviewed"
 print(m.review_due(d,"2026-11-18")[0], m.review_due(d,"2026-11-18",since_core="2026-11-17")[0])' "$HERE/local-machinery.py" 2>&1)"
 [[ "$out" == "0 1" ]] && ok "review-due-after-core-update" || bad "review-due-after-core-update: $out"
 
+# --- a declaration naming a rule id its rule file no longer carries (2026-12-08: #core_tag_pin_review dead since 11-29) ---
+mkdir -p "$T/dr/.claude/rules"
+printf '[{"id":"tag","pattern":"x"},{"id":"merge","pattern":"y"},{"id":"mergelint","pattern":"z"}]\n' > "$T/dr/.claude/rules/mechanism-rules.json"
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+F=".claude/rules/mechanism-rules.json"
+d={"instance":{F+"#tag":{"why":"x"},F+"#core_tag_pin_review":{"why":"x"},F+"#merge":{"why":"x"},".claude/rules/gone.json#a":{"why":"x"},"docs/f.md#2026-":{"why":"x"}}}
+print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "$(nat "$T/dr")" 2>&1)"
+[[ "$out" == *"#core_tag_pin_review (instance: no rule with id"* ]] && ok "dead-rule-id-named" || bad "dead-rule-id-named: $out"
+[[ "$out" != *"#tag ("* && "$out" != *"#merge ("* ]] && ok "live-rule-ids-silent" || bad "live-rule-ids-silent: $out"
+[[ "$out" == *"gone.json#a (instance:"*"unreadable or gone"* ]] && ok "rule-file-gone-named" || bad "rule-file-gone-named: $out"
+[[ "$out" != *"f.md"* ]] && ok "non-json-anchor-not-read" || bad "non-json-anchor-not-read: $out"
+
 (( fail )) && { echo "test-local-machinery: FAILED"; exit 1; }
 echo "test-local-machinery: all checks passed"
