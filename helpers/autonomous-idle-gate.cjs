@@ -88,8 +88,10 @@ const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
 const HOOK_ECHO = /^Stop hook feedback:/;
 
 /** The running turn: its final assistant text and whether it called ScheduleWakeup. */
-function turnOf(tp) {
+function turnOf(tp, meas) {
   let lines;
+  // `meas` (the measurers, optional): the newest own-items count is read from the output of THOSE calls only.
+  const measIds = new Set(); let aiCount = null;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
   let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let results = []; let inputs = []; let prev = null; let lastUserIsNotification = false; let since = ''; let started = false;
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
@@ -132,6 +134,9 @@ function turnOf(tp) {
           if (!b || b.type !== 'tool_result') continue;
           const r = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : '';
           if (r) results.push(r);
+          if (r && measIds.has(b.tool_use_id)) {
+            for (const n of r.matchAll(AI_COUNT)) aiCount = Number(n[1]);   // newest measurement wins
+          }
         }
       }
       continue;
@@ -145,14 +150,16 @@ function turnOf(tp) {
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
         if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
+        if (meas && b && b.type === 'tool_use' && isShell(b.name) && b.input && typeof b.input.command === 'string'
+          && meas.some((rx) => rx.test(b.input.command))) measIds.add(b.id);
         if (b && b.type === 'tool_use' && b.input) inputs.push(JSON.stringify(b.input));
         if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', ts: Date.parse(d.timestamp || '') || 0 });
       }
     }
   }
   const waiting = [...armed].some((id) => !ended.has(id));
-  if (!text && prev && lastUserIsNotification) return { ...prev, waiting, all, lastEndText: '' };
-  return { text, wake, asked, started, answers: ans, cmds, results, inputs, since, waiting, all, opener, lastEndText };
+  if (!text && prev && lastUserIsNotification) return { ...prev, waiting, all, lastEndText: '', aiCount };
+  return { text, wake, asked, started, answers: ans, cmds, results, inputs, since, waiting, all, opener, lastEndText, aiCount };
 }
 
 /** The ids open-items.py prints as the AI's own: `- [ledger|ai] <date> <id> —` and `- [PR|ai] <date> <repo>#<n> —`. */
@@ -436,6 +443,11 @@ function standingMeasurement(all, measurers, now) {
 // measurement must take stands IN that value (measured on the macOS instance 2026-11-11, review of #494).
 const MEASURE_MISSING = 'own-items measurement (open-items.py as a command of its own, no pipe after it)';
 
+// The own-items count as open-items.py prints it, `open for us: N — ai X` (the dash an em dash or hyphens). Read ONLY
+// from the output of a measurer call (turnOf, `meas`): the Windows review of #889 measured a file read of this gate's
+// fixture and a peer's message quoting ITS count both taken as this session's own count by a transcript-wide scan.
+const AI_COUNT = /open for us: \d+ (?:—|-+) ai (\d+)/g;
+
 /** The commands that measure the brain's own open items: the core's, plus the instance's (data). */
 function measurers(root) {
   // Nothing may follow the view: measured on an instance, the list piped into a filter kept the counts and
@@ -481,16 +493,6 @@ function keepWatchdog(root, autonomous) {
   } catch (_) { /* fail open: the watchdog never holds a turn */ }
 }
 
-/** The newest own-items count this transcript holds: the `open for us: N — ai X` line that open-items.py prints (in the
- *  session start or a run of it). null when the transcript holds none. */
-function lastAiCount(tp) {
-  let text = '';
-  try { text = fs.readFileSync(tp, 'utf8'); } catch (e) { return null; }   // CHECK-OK: no transcript, no count - the gate holds nothing it cannot read, like turnOf
-  let last = null;
-  // the dash stands raw or JSON-escaped in the transcript
-  for (const m of text.matchAll(/open for us: \d+ (?:\u2014|\\u2014|-+) ai (\d+)/g)) last = Number(m[1]);
-  return last;
-}
 
 /** An interactive turn that a NOTIFICATION or a peer's message opened and that ends as a bare status note while own
  *  items are open (2026-12-08, operator decision via the main session, option B). Measured that day on the macOS
@@ -501,7 +503,7 @@ function lastAiCount(tp) {
  *  RUNNING line, measured as below) or moves them; a turn the OPERATOR opened is recorded, never held (a reply to the
  *  operator ends where the reply ends). Returns a hold text, or null. */
 function statusEnd(input, root) {
-  const t = turnOf(input.transcript_path);
+  const t = turnOf(input.transcript_path, measurers(root));   // one read: the count rides along (t.aiCount)
   if (!t || !t.text) return null;
   const notified = /<task-notification>|<cross-session-message\b/.test(t.opener || '');
   if (t.asked || HAND_STEP_LINE.test(t.text) || END_LINE.test(effective(t.text, t.started))) return null;
@@ -509,7 +511,7 @@ function statusEnd(input, root) {
     const { keyFor, selfId } = require('./instance-key-gate.cjs');
     if (ownEventsOnly(t.opener, keyFor(selfId(root)))) return null;
   }
-  const ai = lastAiCount(input.transcript_path);
+  const ai = t.aiCount;
   if (!ai) return null;
   try {
     fs.appendFileSync(path.join(root, '.claude-state', 'idle-status-end.jsonl'), JSON.stringify({
@@ -518,10 +520,11 @@ function statusEnd(input, root) {
   } catch (e) { /* CHECK-OK: the record is a measurement aid; the hold below does not depend on it */ }
   if (!notified) return null;
   return `IDLE: a notification or a peer's message opened this turn, and it ends as a status note while ${ai} own item(s) `
-    + 'are open (the newest own-items count in this transcript). Say what the rest waits on, or move them: measure the list '
+    + 'are open (the newest own-items measurement in this session). Say what the rest waits on, or move them: measure the list '
     + '(open-items.py as a command of its own), then name each item that cannot move now in a line '
     + '`BLOCKED: <item> — <what it waits on>` (or `RUNNING:` for a run this turn started), or `LIST EMPTY:`. '
-    + 'Missing: what the other own items wait on';
+    + 'A question in prose does not end the turn; a real operator decision goes through the question tool. '
+    + 'Missing: what the other own items wait on (a BLOCKED / RUNNING / LIST EMPTY line; a prose question is none - only the question tool asks)';
 }
 
 /** ONE turn-end law for both run modes (operator 2026-11-18, question tool: one turn-end law for both,

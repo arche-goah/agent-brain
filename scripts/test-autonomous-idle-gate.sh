@@ -391,6 +391,18 @@ check "interactive: a turn the operator opened is not held" "$f" allow
 grep -q '"opener":"operator"' "$B/.claude-state/idle-status-end.jsonl" 2>/dev/null && ok "  ... but recorded as a status end with own items open" || bad "operator-opened status end not recorded"
 f="$T/i5.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "open for us: 2 — ai 0"; user "<task-notification>CI green</task-notification>"; asst "PR 12 is green."; } > "$f"
 check "interactive: no own item open, a status note ends the turn (control)" "$f" allow
+# The count is read only from the output of the own-items measurement (Windows review 2026-12-08): a file read that
+# shows the same line, a peer's message quoting its own count, and the newest of two measurements.
+readf() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"scripts/test.sh"}}]}}\n'; printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r1","content":%s}]}}\n' "$(js "$1")"; }
+f="$T/i6.jsonl"; { user "look at the test please"; readf "CNT=\"$CNT\""; asst "Read it."; user "<task-notification>CI green</task-notification>"; asst "The agent finished, PR 12 green."; } > "$f"
+check "interactive: the count only in a file-read result is no measurement" "$f" allow
+f="$T/i7.jsonl"; { user "look at the PRs please"; asst "On it."; user "<cross-session-message from=\"x\">peer: $CNT on my side</cross-session-message>"; asst "Noted, the agent still runs."; } > "$f"
+check "interactive: a peer's message quoting its own count is not ours" "$f" allow
+f="$T/i8.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "open for us: 2 — ai 0"; bash_cmd "$MEAS"; result "$CNT"; asst "Started the agents."; user "<task-notification>CI green</task-notification>"; asst "PR 12 is green."; } > "$f"
+check "interactive: the newest measurement wins (ai 0 then ai 3 holds)" "$f" block
+f="$T/i9.jsonl"; { user "look at the PRs please"; bash_cmd "$MEAS"; result "$CNT"; asst "Started the agents."; user "<task-notification>CI green</task-notification>"; asst "PR 12 is green. Shall I continue with the rest?"; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
+case "$out" in *'question tool'*) ok "interactive: the hold text says a prose question does not count, only the question tool";; *) bad "the hold text does not name the question tool: ${out: -200}";; esac
 
 echo
 [ "$fail" -eq 0 ] && echo "autonomous-idle-gate: all cases pass" || echo "autonomous-idle-gate: FAILURES"
