@@ -111,6 +111,7 @@ out=$(ask s-b "the report says parallel sessions overlap — coordinate with the
 mkdir -p "$T/mut/helpers"; cp "$_D/../session-areas.json" "$T/mut/"   # the mutant reads the core's word list beside it
 cp "$_D/../helpers/published-text.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/published-text.cjs" "$T/"   # and its parser
 cp "$_D/../helpers/git-target.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/git-target.cjs" "$T/"   # and the shared git-target reader
+cp "$_D/../helpers/turn-kind.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/turn-kind.cjs" "$T/"   # and the transcript-folder rule
 sed -e 's/ || PEER_TEXT\.test(text)//' -e 's/|<agent-message|/|/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas.cjs"
 out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process.argv[1],prompt:process.argv[2]}))' "$B" "$HB" | node "$(native "$T/mut/helpers/session-areas.cjs")" prompt 2>&1)
 has "control: without the peer filter the hand-back fires the map (the finding)" "$out" "<session-map>"
@@ -289,5 +290,19 @@ node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv
 out=$(V5 node "$G" show --session s-t1)
 has "generated pages: the topic entry is recorded" "$out" "shm/grandma3"
 lacks "generated pages: a regenerated core/OPEN.md is no write into core/" "$out" "shm/core"
+# only the documented layout is generated (Windows review of #881): LOG.md below the top and OPEN.md two levels down are
+# hand-written pages and count as writes
+mkdir -p "$SM/notes" "$SM/deep/topic"; printf 'l\n' > "$SM/notes/LOG.md"; printf 'o\n' > "$SM/deep/topic/OPEN.md"
+git -C "$SM" add -A; git -C "$SM" -c user.name=t -c user.email=t@t commit -q -m hand; sha=$(git -C "$SM" rev-parse --short HEAD)
+node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv[1],tool_name:"Bash",tool_input:{command:"git -C "+process.argv[2]+" commit -m hand"},tool_response:{stdout:"[main "+process.argv[3]+"] hand"}}))' "$B5" "$(native "$SM")" "$sha" \
+  | V5 node "$G" record >/dev/null 2>&1
+out=$(V5 node "$G" show --session s-t1)
+has "generated pages: a LOG.md below the top is a write" "$out" "shm/notes"
+has "generated pages: an OPEN.md two levels down is a write" "$out" "shm/deep/topic"
+# the transcript folder has one home (turn-kind.cjs projectTranscriptDir) and it honours CLAUDE_CONFIG_DIR
+tk="$(dirname "$G")/turn-kind.cjs"
+got=$(CLAUDE_CONFIG_DIR="$(native "$T/cfgx")" node -e 'process.stdout.write(require(process.argv[1]).projectTranscriptDir(process.argv[2]))' "$(native "$tk")" "$(native "$B5")")
+case "$got" in *cfgx*projects*) ok "transcript folder: projectTranscriptDir honours CLAUDE_CONFIG_DIR";; *) bad "transcript folder ignores CLAUDE_CONFIG_DIR: $got";; esac
+grep -qF 'A-Za-z0-9' "$G" && bad "session-areas.cjs still carries its own copy of the transcript-folder rule" || ok "session-areas.cjs uses the one transcript-folder rule"
 
 [ "$fail" = 0 ] && echo "test-session-areas: all checks passed" || { echo "test-session-areas: FAILED"; exit 1; }

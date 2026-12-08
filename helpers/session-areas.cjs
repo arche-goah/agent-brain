@@ -86,7 +86,7 @@ function repoRoot(dir) {
  *  INDEX.md, LOG.md and each topic's OPEN.md) is no write into that folder (2026-12-08, macOS instance: a post under
  *  grandma3/ regenerated core/OPEN.md and counted as a write
  *  into the main core session's claim on core/). */
-const GENERATED_PAGE = /(^|\/)(INDEX|LOG|OPEN)\.md$/;
+const GENERATED_PAGE = /^(?:(?:INDEX|LOG)\.md|[^/]+\/OPEN\.md)$/;   // only this layout (Windows review of #881)
 function generatedPage(root, rel) {
   return GENERATED_PAGE.test(String(rel)) && fs.existsSync(path.join(root, 'parties.json'));
 }
@@ -311,13 +311,9 @@ function overlapLine(me, o) {
   return `OVERLAP: ${me.name} and ${o.peer.name} — ${o.why} ${tilde(o.path)}. Coordinate now: SendMessage to ${o.peer.name} (its ListAgents name), agree who owns which area, then record it with \`${claimCmd()}\`.`;
 }
 
-/** Every pair's overlaps, each once (no session of its own: a watch, a hand run). */
-/** The transcript of session `id` in this brain (the harness's folder rule: the project path with every non-alphanumeric
- *  character turned into '-'). */
+/** The transcript of session `id` in this brain; the folder rule has one home, turn-kind.cjs projectTranscriptDir. */
 function transcriptOf(root, id) {
-  const dir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects',
-    path.resolve(String(root)).replace(/[^A-Za-z0-9]/g, '-'));
-  const f = path.join(dir, `${id}.jsonl`);
+  const f = path.join(require('./turn-kind.cjs').projectTranscriptDir(root), `${id}.jsonl`);
   return fs.existsSync(f) ? f : null;
 }
 /** Who `me` talked with, in either direction: the names it messaged, plus every peer whose transcript messaged it
@@ -329,6 +325,7 @@ function talksOf(root, me, peers) {
   return t;
 }
 
+/** Every pair's overlaps, each once (no session of its own: a watch, a hand run). */
 function allOverlapLines(all, now, root) {
   const seen = new Set(); const lines = [];
   for (const s of all) {
