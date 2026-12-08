@@ -37,6 +37,7 @@ ONLY="${GH_ONLY_LOGINS:--}"
 STATE_DIR="${REPO_ACTIVITY_STATE_DIR:-$(resolve_project_dir "$HERE")/.claude-state}"
 TAG="${REPO_ACTIVITY_TAG:+-$REPO_ACTIVITY_TAG}"
 CURSOR="$STATE_DIR/repo-activity${TAG}-cursor.txt"
+ETAGS="$STATE_DIR/repo-activity${TAG}-etags"
 LOCK="$STATE_DIR/repo-activity${TAG}.pid"
 # Heads of the open PRs, so a new commit on an already open PR is reported (PUSH lines, 2026-11-01).
 export REPO_ACTIVITY_HEADS="$STATE_DIR/repo-activity${TAG}-heads.json"
@@ -166,7 +167,8 @@ while true; do
     for full in "${REPOS[@]}"; do
       clone="$CLONE_ROOT/${full#*/}"
       for kind in issues/comments pulls/comments; do
-        emit "$clone" < <(gh api "repos/$full/$kind?since=$SINCE&per_page=50" 2>/dev/null \
+        # conditional: a 304 costs no budget (scripts/gh-conditional.py, 2026-12-08)
+        emit "$clone" < <("$PY" "$HERE/gh-conditional.py" "$ETAGS" "repos/$full/$kind?since=$SINCE&per_page=50" 2>/dev/null \
           | "$PY" "$HERE/repo-activity-filter.py" comments "$full" "$SINCE" "$SELF" "$ONLY")
       done
       emit "$clone" < <(gh pr list --repo "$full" --state open --limit 1000 \
