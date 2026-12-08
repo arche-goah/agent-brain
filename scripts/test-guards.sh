@@ -501,6 +501,31 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: -d with -C" Bash command 'git -C /r push -d origin feat' block
   tr_probe "mechanism-guard/core rule: --no-verify skips the pre-push hook" Bash command 'git -C /r push --no-verify origin main' block
   tr_probe "mechanism-guard/core rule: force-with-lease" Bash command 'git -C /r push --force-with-lease' block
+  # 2026-12-08 (Windows review of #866): a push that points the hook path elsewhere skips the pre-push hook
+  # like --no-verify does, but no rule held it - git's -c before or after -C, the env config form, a config write
+  tr_probe "mechanism-guard/core rule: --no-verify after the refspec" Bash command 'git -C /r push origin main --no-verify' block
+  tr_probe "mechanism-guard/core rule: -c core.hooksPath before -C on a push" Bash command 'git -c core.hooksPath=/dev/null -C /r push origin main' block
+  tr_probe "mechanism-guard/core rule: -c core.hooksPath after -C on a push" Bash command 'git -C /r -c core.hooksPath=nowhere push origin main' block
+  tr_probe "mechanism-guard/core rule: -c with the key in another case" Bash command 'git -c core.hookspath=/dev/null push origin main' block
+  tr_probe "mechanism-guard/core rule: -c with a quoted key=value" Bash command "git -c 'core.hooksPath=/x y' -C /r push origin main" block
+  tr_probe "mechanism-guard/core rule: --config-env core.hooksPath on a push" Bash command 'git --config-env=core.hooksPath=HP -C /r push origin main' block
+  tr_probe "mechanism-guard/core rule: GIT_CONFIG_COUNT/KEY/VALUE env on a push" Bash command 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git -C /r push origin main' block
+  tr_probe "mechanism-guard/core rule: env form through env(1)" Bash command 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git push origin main' block
+  tr_probe "mechanism-guard/core rule: GIT_CONFIG_PARAMETERS on a push" Bash command "GIT_CONFIG_PARAMETERS=\\\"'core.hooksPath=/dev/null'\\\" git push origin main" block
+  tr_probe "mechanism-guard/core rule: config write of core.hooksPath" Bash command 'git -C /r config core.hooksPath .husky' block
+  tr_probe "mechanism-guard/core rule: global config write of core.hooksPath" Bash command 'git config --global core.hooksPath /tmp/none' block
+  tr_probe "mechanism-guard/core rule: config set subcommand" Bash command 'git -C /r config set core.hooksPath /tmp/none' block
+  tr_probe "mechanism-guard/core rule: config unset of core.hooksPath" Bash command 'git config --global --unset core.hooksPath' block
+  tr_probe "mechanism-guard/core rule: config read of core.hooksPath (control)" Bash command 'git -C /r config core.hooksPath' allow
+  tr_probe "mechanism-guard/core rule: config --get of core.hooksPath (control)" Bash command 'git config --global --get core.hooksPath' allow
+  tr_probe "mechanism-guard/core rule: config read, then a pipe (control)" Bash command 'git config --show-origin core.hooksPath | head -1' allow
+  tr_probe "mechanism-guard/core rule: a clone's own .githooks, the CONVENTIONS path (control)" Bash command 'git -C /r config core.hooksPath .githooks' allow
+  tr_probe "mechanism-guard/core rule: config read with a redirect (control)" Bash command 'git -C /r config core.hooksPath 2>/dev/null' allow
+  tr_probe "mechanism-guard/core rule: config write with the operator quoted" Bash command 'git config core.hooksPath /x # MECHANISM-OK: operator 2026-12-08 \"use the husky hooks here\"' allow
+  tr_probe "mechanism-guard/core rule: other -c on a push (control)" Bash command 'git -c user.name=x -C /r push origin feat' allow
+  tr_probe "mechanism-guard/core rule: hooksPath -c on a log, not a push (control)" Bash command 'git -c core.hooksPath=/x -C /r log -1' allow
+  tr_probe "mechanism-guard/core rule: commit message naming the override (control)" Bash command "git -C /r commit -m 'hold git -c core.hooksPath=x push'" allow
+  tr_probe "mechanism-guard/core rule: grep for the key (control)" Bash command 'grep -n core.hooksPath scripts/install-git-hooks.sh' allow
   # 2026-11-09 (macOS instance): a ' + ' in the marker comment behind '#' was read as a +refspec and held a plain push
   tr_probe "mechanism-guard/core rule: plain push with a marker comment holding ' + ' (control)" Bash command 'git -C /r push -u origin rel/v1 # CONDITION-NONE: answered Ja, Tag + Pin' allow
   tr_probe "mechanism-guard/core rule: plain push with ':x' and --force inside the comment (control)" Bash command 'git -C /r push origin feat # MECHANISM-OK: see :notes and --force in the old log' allow

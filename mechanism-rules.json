@@ -57,6 +57,18 @@
       "needs_operator_word": true
     },
     {
+      "pattern": "\\bgit\\b(?=[^|;&\\n]*\\spush\\b)[^|;&\\n]*?\\s(?:-c\\s*|--config-env[=\\s]\\s*)[\\\"']?[cC][oO][rR][eE]\\.[hH][oO][oO][kK][sS][pP][aA][tT][hH]\\b|\\b(?:GIT_CONFIG_KEY_\\d+=[\\\"']?[cC][oO][rR][eE]\\.[hH][oO][oO][kK][sS][pP][aA][tT][hH]|GIT_CONFIG_PARAMETERS=[^\\n]*[cC][oO][rR][eE]\\.[hH][oO][oO][kK][sS][pP][aA][tT][hH])(?=[^\\n]*\\bgit\\b[^|;&\\n]*\\spush\\b)",
+      "was": "a push that points git's hook path elsewhere (`git -c core.hooksPath=<x> [-C <repo>] push`, before or after -C; `--config-env`; the GIT_CONFIG_COUNT/KEY/VALUE or GIT_CONFIG_PARAMETERS environment) - it skips the core's pre-push hook like --no-verify does, and the hook is the carrier that judges a push to main, a rewrite and a delete by its refs (Windows review of #866, 2026-12-08: every such form passed while --no-verify was held)",
+      "instead": "Push without the override; the pre-push hook decides by the refs (main of a repo outside .claude/rules/push-targets.json goes through a PR). A push the hook refuses is the operator's word: PUSH_GUARD_OK=\"<reason>\" git -C <repo> push ... # MECHANISM-OK: \"<operator words>\" YYYY-MM-DD",
+      "needs_operator_word": true
+    },
+    {
+      "pattern": "\\bgit\\b[^|;&\\n]*?\\sconfig\\b(?![^|;&\\n]*\\s--get)(?:[^|;&\\n]*?\\s[\\\"']?[cC][oO][rR][eE]\\.[hH][oO][oO][kK][sS][pP][aA][tT][hH][\\\"']?\\s+(?!\\d*[<>])(?![\\\"']?\\.githooks[\\\"']?(?:\\s|$))[^\\s|;&#<>]|[^|;&\\n]*?\\s(?:--unset(?:-all)?|unset)\\s[^|;&\\n]*?[cC][oO][rR][eE]\\.[hH][oO][oO][kK][sS][pP][aA][tT][hH])",
+      "was": "a write of git's hook path (`git [-C <repo>] config [--global|--local] core.hooksPath <x>`, `config set`, `--unset`) - it moves or removes the core's hooks (pre-push, pre-commit) for every later push and commit of that repo or of every repo (Windows review of #866, 2026-12-08); a read (`git config core.hooksPath`, `--get`) passes, and so does `.githooks`, the repo's own hooks dir CONVENTIONS.md names for every clone of a repo made from templates/repo/",
+      "instead": "The hook path is set by the core's installer: `bash core/scripts/install-git-hooks.sh` (local, the default) or with `--global` (opt-in); `--check` reads it. A fixture sets it inside its own sandbox script (scripts/git_sandbox.py), never by hand. Another hook path is the operator's word: # MECHANISM-OK: \"<operator words>\" YYYY-MM-DD",
+      "needs_operator_word": true
+    },
+    {
       "pattern": "\\bworktree\\s+add\\b[^\\n;|&]*\\bFETCH_HEAD\\b",
       "was": "a worktree created at FETCH_HEAD - FETCH_HEAD belongs to the whole repository, and a parallel fetch (another agent, another session) moves it between the fetch and the worktree add; measured 2026-11-17 on the Windows instance: of five parallel review agents, one worktree landed on another PR's commit (ported from that instance's rule)",
       "instead": "Name the full sha: `git -C <repo> fetch origin pull/<n>/head`, then `git -C <repo> worktree add <path> <full 40-char sha>`, then compare `git -C <path> rev-parse HEAD` with the PR head."
