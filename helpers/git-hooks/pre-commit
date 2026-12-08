@@ -163,11 +163,19 @@ behind_check() {
   br=$(git symbolic-ref --short HEAD 2>/dev/null) || return 0
   remote=$(git config "branch.$br.remote" 2>/dev/null)
   [ -n "$remote" ] && [ "$remote" != "." ] || return 0
-  # Only the SAME branch on the remote can be "pushed elsewhere" (2026-12-08, measured on the macOS instance): a work
-  # branch made with `git worktree add -b <branch> origin/main` tracks origin/main, and every merge into main made it
-  # "behind" - a branch stacked on an open PR was then committed with --no-verify twice. A branch that tracks another
-  # name (main, the PR it is stacked on) is judged by its own PR, not here.
-  [ "$(git config "branch.$br.merge" 2>/dev/null)" = "refs/heads/$br" ] || return 0
+  # A work branch that tracks the remote's DEFAULT branch is not "behind" when main moves (2026-12-08, measured on the
+  # macOS instance): `git worktree add -b <branch> origin/main` sets origin/main as its upstream, and every merge into
+  # main refused its commits - a branch stacked on an open PR was then committed with --no-verify twice. Its base is
+  # judged by its own PR. Only that case is skipped (Windows review of the fix: keying on "same name" let a branch
+  # tracking a FEATURE branch under another name through, the very "pushed past this checkout" case): the upstream is
+  # refs/heads/main or the branch <remote>/HEAD names, and the local branch is not that branch.
+  local merge def
+  merge=$(git config "branch.$br.merge" 2>/dev/null)
+  def=$(git symbolic-ref -q --short "refs/remotes/$remote/HEAD" 2>/dev/null); def=${def#"$remote"/}
+  case "$merge" in
+    refs/heads/main) [ "$br" != main ] && return 0 ;;
+    "refs/heads/$def") [ -n "$def" ] && [ "$br" != "$def" ] && return 0 ;;
+  esac
   # A watched background fetch, not `timeout` (stock macOS has none, os-traps OS-16).
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true git fetch -q --no-write-fetch-head "$remote" >/dev/null 2>&1 &
   fpid=$!
