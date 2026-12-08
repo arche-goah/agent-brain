@@ -155,4 +155,21 @@ out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/frozen 1 
 [ $rc -eq 3 ] && ok "freeze: a blocking review does not let a NEW member in (negative control)" || bad "blocking + new rc=$rc: $out"
 rm -f "$T/open77"
 
+# FREEZE AT THE CUT (2026-12-08): the first real build of a name freezes it - before any train PR is open, a rebuild
+# that adds a member is refused; the same members rebuild freely; a named class passes and moves the frozen state on.
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "cut: the first build of a name passes and freezes it" || bad "cut first build rc=$rc: $out"
+fz="$(cd "$T/work" && cd "$(git rev-parse --git-common-dir)" && pwd)/train-freeze/train_cut.json"
+[ -f "$fz" ] && ok "cut: the frozen manifest is written to the clone's git dir" || bad "no freeze file at $fz"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2 2>&1)"; rc=$?
+[ $rc -eq 3 ] && printf '%s' "$out" | grep -aq "new #2" && ok "cut: a member added after the cut is refused before any PR is open" || bad "cut added member rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "cut: the same members rebuild freely (control)" || bad "cut unchanged rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut --class operator-word --why 'ordered in 2026-12-08' 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -aq "(class: operator-word): new #2" && ok "cut: a named class lets the member in and records it" || bad "cut class rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "cut: after the allowed rebuild, its members are the frozen state" || bad "cut after class rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --probe 1 2 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "cut: a probe build freezes nothing and is never refused (control)" || bad "probe rc=$rc: $out"
+
 [ $fail -eq 0 ] && echo "merge-train: all cases pass" || { echo "merge-train: FAILURE"; exit 1; }

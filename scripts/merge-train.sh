@@ -34,7 +34,8 @@
 # lines name the conflicts days before a train is fixed (train 2.1.6 was rebuilt six times on the day, 2026-11-17).
 #
 # FREEZE (2026-12-07; operator decision 2026-12-05, translated: once the operator's OK for a scope stands, it is not
-# questioned for days): once the train PR for NAME is open, its review is asked and its head is frozen. A rebuild that
+# questioned for days): from the cut on - the first real build of NAME writes the frozen manifest, see FREEZE AT THE CUT
+# below (2026-12-08) - and once the train PR for NAME is open, its head is frozen. A rebuild that
 # adds or drops a member or moves a member's head is refused (exit 3, the local branch put back) unless the latest review
 # at the head is not OK (a blocking fix, recorded as class behaviour-after-review) or the caller names an exception class
 # with --class/--why (helpers/release-exceptions.json). helpers/train-freeze.cjs judges; each such rebuild is a line in
@@ -101,6 +102,14 @@ if [ "$PROBE" -eq 0 ]; then
       || { echo "merge-train: the open train PR #$trainpr for $NAME could not be read - the freeze cannot be judged" >&2; exit 2; }
   fi
 fi
+# FREEZE AT THE CUT (2026-12-08, operator's release model, translated: "my word is needed for the train scope, the cut,
+# the start; from then on ... one review round of the whole train"): the first real build of a train name IS the cut -
+# it writes the frozen manifest into the clone's common git dir (shared by its worktrees, never pushed). From then on a
+# rebuild is judged against that file even before the train PR is open; an open train PR (it carries the reviews) wins.
+# Before, the freeze began only with the PR, so members and fixes slid in between cut and request.
+FREEZE_DIR="$(cd "$DIR" && cd "$(git rev-parse --git-common-dir)" && pwd)/train-freeze"
+FREEZE_FILE="$FREEZE_DIR/$(printf '%s' "$NAME" | tr '/' '_').json"
+if [ -z "$FROZEN" ] && [ "$PROBE" -eq 0 ] && [ -f "$FREEZE_FILE" ]; then FROZEN="$FREEZE_FILE"; fi
 git -C "$DIR" checkout --quiet -B "$NAME" origin/main || exit 2
 
 joined=(); left=()
@@ -170,4 +179,14 @@ fi
 if [ -n "$record" ]; then echo; echo "Rounds after the review request:"; printf '%s\n' "$record"; fi
 if [ -n "$verdicts" ]; then echo; printf '%s\n' "$verdicts"; fi
 [ ${#joined[@]} -gt 0 ] || exit 1
+# the cut (first real build) and every allowed rebuild write the frozen state the next rebuild is judged against
+if [ "$PROBE" -eq 0 ]; then
+  mkdir -p "$FREEZE_DIR"
+  printf '%s\n' "${joined[@]:-}" | sed 's/^/- /' | node -e '
+let d = ""; process.stdin.on("data", (c) => (d += c)); process.stdin.on("end", () => {
+  const rec = (process.argv[2] || "").trim();
+  const body = "## Merge train " + process.argv[1] + " (frozen at the cut)\n\nContains:\n" + d + (rec ? "\n" + rec + "\n" : "");
+  process.stdout.write(JSON.stringify({ body, headRefOid: process.argv[3], comments: [], reviews: [] }) + "\n");
+});' "$NAME" "$record" "$(git -C "$DIR" rev-parse HEAD)" > "$FREEZE_FILE.tmp" && mv "$FREEZE_FILE.tmp" "$FREEZE_FILE"
+fi
 exit 0
