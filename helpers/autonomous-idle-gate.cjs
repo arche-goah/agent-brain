@@ -14,7 +14,8 @@
  * any running waiter count as continuation, although a CI watch continues nothing but its PR.
  *
  * So this gate judges STATE, not wording. In autonomous mode (autonomous-mode.cjs) the turn may end only:
- *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked), or
+ *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked; the item named by a handle,
+ *     the restorer not empty - since 2026-12-08, see bareBlocked), or
  *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do).
  * The tokens are fixed and language-neutral; the text around them is the instance's language.
  * Neither a ScheduleWakeup nor a running waiter counts (since 2026-10-29, see judge()): a wakeup while own
@@ -69,6 +70,34 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 // Order Fidelity #3, an empty list is a success, not a reason to take the rest of the ledger as the pool.
 const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY):\s*\S/m;
 const HOOK_ECHO = /^Stop hook feedback:/;
+
+// A BLOCKED line names its object (measured 2026-12-03/04 on the macOS instance): an item the operator ordered was
+// deferred inside a bucket line "BLOCKED: remaining own items — ... drafts (<three items>) need you in the conversation",
+// and another ended "BLOCKED: next step is the PR ..., once the check is done" with no item at all - the gate checked
+// that the line existed, never what it blocked. The form stays the one this gate asks for,
+// `BLOCKED: <item> — <what restores it, who>`: the item carries a handle (an id, a path or file, a PR or issue number,
+// a version, a code name in backticks) and the restorer is not empty. A reason alone, or a bucket, is no blocker.
+const BLOCKED_SEP = /\s[—–-]\s/;
+const HANDLE = new RegExp([
+  /#\d+/.source,                                          // PR or issue: #12, repo#12
+  /(?:^|[\s(])(?:~|\.{1,2})?\/[\w./-]+/.source,           // a path from the root, home or here
+  /[\w.-]+\/[\w./-]+\.[a-z][a-z0-9]{0,4}\b/.source,       // a relative path to a file
+  /\b[\w-]+\.[a-z][a-z0-9]{1,4}\b/.source,                // a file name: settings.json
+  /\b[0-9a-f]{7,40}\b/.source,                            // a commit or finding id
+  /\b[a-z0-9]+(?:-[a-z0-9]+)+\b/.source,                  // a kebab id: pkg-b, open-items-2026-11-23
+  /\bv?\d+\.\d+\.\d+\b/.source,                           // a version: 2.1.8
+  /`[^`\n]+`/.source,                                     // a code name
+].join('|'));
+
+/** The BLOCKED line without its object: no `<item> — <restorer>` form, no handle in the item, or no restorer. */
+function bareBlocked(line) {
+  const body = line.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
+  const sep = body.match(BLOCKED_SEP);
+  if (!sep) return true;
+  const item = body.slice(0, sep.index);
+  const why = body.slice(sep.index + sep[0].length);
+  return !HANDLE.test(item) || !/\w/.test(why);
+}
 
 /** The running turn: its final assistant text and whether it called ScheduleWakeup. */
 function turnOf(tp) {
@@ -418,6 +447,13 @@ function judge(input, now) {
       return false;
     };
     const blockedLines = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
+    const bare = blockedLines.filter(bareBlocked);
+    if (bare.length) {
+      return `IDLE: a BLOCKED line names no blocked object: "${bare[0].trim().slice(0, 140)}". The form is `
+        + '`BLOCKED: <item> — <what restores it, who>`, one line per item, the item named by its handle (an id, a path or '
+        + 'file, a PR or issue number, a version). A reason alone or a bucket ("the rest", "remaining items") blocks '
+        + 'nothing: work on the items now, or name each. Missing: the blocked object';
+    }
     const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(l)
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
