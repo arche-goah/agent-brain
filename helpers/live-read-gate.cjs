@@ -23,7 +23,8 @@
  *  2. The first version scanned only the last 16 MB of the transcript; a session with
  *     many image captures pushed its own reads out of that window and the gate blocked
  *     work whose reading had happened (2026-09-02). The whole transcript is walked now.
- * A Bash `cat` counts only for a file small enough that Bash output is not truncated.
+ * A Bash `cat` counts only for a file small enough that Bash output is not truncated, and only by its OUTPUT: the
+ * tool_result of that call must be no error and carry the whole file (a pipe, a redirect or a failed cat is no read).
  * grep/head/sed/tail never count. The transcript is the source — per session, so an
  * earlier session's read does not carry, and a forked subagent has its own transcript
  * and must read for itself.
@@ -130,16 +131,46 @@ function eachLine(file, wanted, fn) {
 /**
  * What this session has read of the required files:
  *   windows: Map<key, [first, last][]>  — line windows the harness DELIVERED
- *   cats:    Set<key>                   — files dumped via Bash `cat`
+ *   cats:    Set<key>                   — files whose Bash `cat` OUTPUT carried the whole file
+ *   tried:   Set<key>                   — a cat ran, its output did not
  */
+// A `cat` counts by the OUTPUT the tool delivered, never by the call (weak-checks audit 2026-11-29, measured on
+// copies: `cat <ledger> | head -1`, `cat <ledger> > /dev/null` and a cat whose result was an error each opened the
+// gate). The call is remembered by its tool_use id; it counts only when the tool_result with that id is no error and
+// carries the file's whole current text (trailing whitespace aside).
+function resultText(b) {
+  if (typeof b.content === 'string') return b.content;
+  return (Array.isArray(b.content) ? b.content : []).filter((x) => x && x.type === 'text').map((x) => x.text || '').join('\n');
+}
+function deliveredWhole(file, text) {
+  let want;
+  try { want = fs.readFileSync(file, 'utf8').replace(/\s+$/, ''); } catch (_) { return false; }  // CHECK-OK: an unreadable file was not delivered whole: false keeps the read gate holding (strict side)
+  return !!want && String(text).includes(want);
+}
+
 function readEvidence(transcriptPaths, requiredPaths) {
   const names = [...new Set(requiredPaths.map((p) => path.basename(p)))];
+  const byKey = new Map(requiredPaths.map((p) => [key(p), p]));
   const windows = new Map();
   const cats = new Set();
-  const wanted = (l) => names.some((n) => l.includes(n));
+  const tried = new Set(); // a cat was called, its output did not carry the whole file
+  const pending = new Map(); // tool_use id -> [keys of required files its cat named]
+  const wanted = (l) => names.some((n) => l.includes(n))
+    || (pending.size > 0 && l.includes('tool_result') && [...pending.keys()].some((id) => l.includes(id)));
   for (const transcriptPath of transcriptPaths) eachLine(transcriptPath, wanted, (line) => {
     let d;
     try { d = JSON.parse(line); } catch (_) { return; }
+    const um = d.message;
+    if (um && um.role === 'user' && Array.isArray(um.content)) {
+      for (const b of um.content) {
+        if (!b || b.type !== 'tool_result' || !pending.has(b.tool_use_id)) continue;
+        const keys = pending.get(b.tool_use_id);
+        pending.delete(b.tool_use_id);
+        if (b.is_error) { keys.forEach((k) => tried.add(k)); continue; }
+        const text = resultText(b);
+        for (const k of keys) { if (deliveredWhole(byKey.get(k), text)) cats.add(k); else tried.add(k); }
+      }
+    }
     // (a) the harness's own record of a Read result: what was actually delivered
     const f = d.toolUseResult && d.toolUseResult.file;
     if (f && f.filePath && Number(f.numLines) > 0) {
@@ -155,13 +186,15 @@ function readEvidence(transcriptPaths, requiredPaths) {
     for (const b of msg.content) {
       if (b.type !== 'tool_use' || !isShell(b.name) || !b.input || typeof b.input.command !== 'string') continue;
       const m = b.input.command.match(/(?:^|[;&|]\s*)cat\s+(?:-[A-Za-z]+\s+)*("[^"]+"|'[^']+'|\S+)/g);
+      const keys = [];
       for (const hit of m || []) {
         const file = hit.replace(/^.*?cat\s+(?:-[A-Za-z]+\s+)*/, '').replace(/^["']|["']$/g, '');
-        cats.add(key(file));
+        if (byKey.has(key(file))) keys.push(key(file));
       }
+      if (keys.length && b.id) pending.set(b.id, keys);
     }
   });
-  return { windows, cats };
+  return { windows, cats, tried };
 }
 
 /** Line count the way the harness counts it (a trailing newline does not open a new line). */
@@ -191,8 +224,9 @@ function unreadReason(req, ev) {
   if (ev.cats.has(req.key) && size <= CAT_MAX_BYTES) return '';
   const wins = ev.windows.get(req.key) || [];
   if (!wins.length) {
-    return ev.cats.has(req.key)
-      ? `cat does not count here: ${size} bytes exceed what Bash returns untruncated — use Read`
+    if (ev.cats.has(req.key)) return `cat does not count here: ${size} bytes exceed what Bash returns untruncated — use Read`;
+    return ev.tried && ev.tried.has(req.key)
+      ? `a cat ran, but its output did not carry the whole file (piped, redirected or failed) — use Read (${total} lines)`
       : `not read yet (${total} lines)`;
   }
   const gap = firstGap(wins, total);

@@ -14,9 +14,14 @@
 #     stem (the line pre-commit's covers_check and brain-selftest.sh read), and, for a `.py` file, a fixture that imports
 #     the module (`import <stem>`, `from <stem> import`).
 #   - Docs (.md/.txt, any case) pull no readers: they name everything; their readers are the lint steps.
-# Limits, named: a reader that builds the file name at run time, and a TRANSITIVE reader (a fixture naming gate.cjs, which
-# requires the changed lib.cjs - `stop-echo.cjs` is required by 19 helpers and named by no fixture) are not found; a base
-# name several files share (hooks.json, settings.json) over-selects.
+#   - One hop further: a fixture that names a CALLER of the changed file (a script under scripts/, helpers/ or hooks/
+#     whose text names the base name) is a reader too. Measured 2026-12-05 on agent-brain #760: a change to
+#     scripts/release-scope.py alone did not pick scripts/release-preflight-test.sh, which runs release-preflight.sh,
+#     which runs release-scope.py - the transitive reader this rule named as its limit until then. Price, measured the
+#     same day over origin/main (235 fixtures): release-scope.py 1 -> 16 fixtures, leak-scan.py 6 -> 37, stop-echo.cjs
+#     1 -> 34, hook-exit.cjs 2 -> 57 - a library many helpers require now runs the fixtures of those helpers.
+# Limits, named: a reader that builds the file name at run time, and a reader two hops away (a fixture of a caller of a
+# caller) are not found; a base name several files share (hooks.json, settings.json) over-selects.
 reader_fixtures() {
   local dir="$1"; shift
   local fx='^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$' a b f base stem covers
@@ -40,6 +45,16 @@ reader_fixtures() {
         scripts/*-test.sh scripts/*-test.py scripts/*-test.cjs 2>/dev/null)
       stem="${base%.*}"
       [ -n "$covers" ] && printf '%s\n' "$covers" | awk -F'\t' -v s="$stem" '$2 == s { print $1 }'
+      # one hop: the fixtures of every caller (a non-fixture, non-doc script that names the changed base name)
+      (cd "$dir" && grep -rlF -- "$base" scripts helpers hooks 2>/dev/null) | while IFS= read -r c; do
+        [ "$c" != "$f" ] || continue
+        printf '%s\n' "$c" | grep -aqE "$fx" && continue
+        case "$(printf '%s' "$c" | tr '[:upper:]' '[:lower:]')" in *.md|*.txt) continue ;; esac
+        cb="${c##*/}"
+        (cd "$dir" && grep -alF -- "$cb" scripts/test-*.sh scripts/test-*.py scripts/test-*.cjs \
+          scripts/*-test.sh scripts/*-test.py scripts/*-test.cjs 2>/dev/null)
+        [ -n "$covers" ] && printf '%s\n' "$covers" | awk -F'\t' -v s="${cb%.*}" '$2 == s { print $1 }'
+      done
       case "$base" in
         *.py) printf '%s' "$stem" | grep -aqE '^[A-Za-z_][A-Za-z0-9_]*$' || continue
           # also an inline `python3 -c '...; import <stem>'` in a shell fixture

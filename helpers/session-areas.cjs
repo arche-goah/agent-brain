@@ -191,10 +191,14 @@ function recent(s, now) {
  *  only thing compared); a claim on a folder meets every area inside it or containing it. A write whose last time
  *  (`v.at`) is older than the claim (`c.at`) does not meet it (measured 2026-11-28, macOS instance: the OVERLAP line
  *  "claimed by A, written by B" came back on every re-arm although B's last write into the folder was older than A's
- *  claim - only the paths were compared). A claim or write without a readable time keeps the path rule. */
+ *  claim - only the paths were compared). A claim or write without a readable time keeps the path rule.
+ *  A claim on a FILE compares that file's own time (`v.fileAt`), not the folder's (measured 2026-12-03, macOS
+ *  instance: a peer wrote file B before the claim on B and file A of the same folder after it; the folder time moved
+ *  with A, and B, still in the folder's file list, read as written after the claim). */
 function claimMeets(c, area, v, intoOnly) {
   if (v.root === area) return false;   // a write known only as a repo root is no evidence against a claim
-  const claimed = Date.parse(c.at || ''); const wrote = Date.parse(v.at || '');
+  const t = c.file && v.fileAt && v.fileAt[c.path] ? v.fileAt[c.path] : v.at;
+  const claimed = Date.parse(c.at || ''); const wrote = Date.parse(t || '');
   if (!Number.isNaN(claimed) && !Number.isNaN(wrote) && wrote < claimed) return false;
   if (c.file) return (v.files || []).includes(c.path);
   return inside(area, c.path) || (!intoOnly && inside(c.path, area));
@@ -371,7 +375,9 @@ function record(input, now) {
     for (const f of found) {
       const prev = rec.areas[f.area] || {};
       const files = f.file ? [f.file, ...(prev.files || []).filter((x) => x !== f.file)].slice(0, MAX_FILES) : (prev.files || []);
-      rec.areas[f.area] = { at, root: f.root, files };
+      // when each file was last written: the folder's `at` moves with any file in it, a file claim needs its own time
+      const fileAt = Object.fromEntries(files.map((x) => [x, x === f.file ? at : (prev.fileAt || {})[x]]).filter(([, t]) => t));
+      rec.areas[f.area] = { at, root: f.root, files, fileAt };
     }
     rec.areas = Object.fromEntries(Object.entries(rec.areas).sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at)).slice(0, MAX_AREAS));
     rec.updated = at;

@@ -70,4 +70,16 @@ g -C "$T/seed" checkout main; printf 'b\n' > "$T/seed/f.txt"; g -C "$T/seed" com
 out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/work" --name train/same3 --same-head 2 2>&1)"; rc=$?
 [ $rc -eq 1 ] && printf '%s' "$out" | grep -aq -- "not a descendant of main" && ok "--same-head on a head behind main is left out (negative control)" || bad "same-head behind rc=$rc: $out"
 
+# A brain's live core/ checkout (2026-12-06, macOS instance: a real build switched the running alpha to the train branch).
+g init -b main "$T/brain"; g -C "$T/brain" commit --allow-empty -m init
+g -C "$T/brain" -c protocol.file.allow=always submodule add "$T/origin.git" core
+git -C "$T/brain/core" remote set-url origin "https://github.com/o/r.git"
+git -C "$T/brain/core" config "url.$(native "$T")/origin.git.insteadOf" "https://github.com/o/r.git"
+before="$(git -C "$T/brain/core" rev-parse HEAD)"
+out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/brain/core" --name train/live 1 2>&1)"; rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -aq "live core/ checkout" && [ "$(git -C "$T/brain/core" rev-parse HEAD)" = "$before" ] \
+  && ok "a brain's live core/ checkout is refused and left as it was" || bad "live checkout rc=$rc: $out"
+out="$(MERGE_TRAIN_GH="$stub" bash "$S" --repo "$T/brain/core" --probe 1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "--probe from the live checkout still runs (its own throw-away worktree, control)" || bad "probe from live rc=$rc: $out"
+
 [ $fail -eq 0 ] && echo "merge-train: all cases pass" || { echo "merge-train: FAILURE"; exit 1; }

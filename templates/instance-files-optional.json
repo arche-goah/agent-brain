@@ -13,6 +13,7 @@
     "leak-names.json": "leak-scan.py, public-text-guard.cjs and others: the template lives at templates/leak-names.json, copied by bootstrap-brain.sh",
     "loop-watchdog.json": "loop-watchdog.sh: the repo an alarm outside a session opens its issue in; missing file = no issue opened, the alarm still reaches the next start report",
     "manual-tools.json": "brain-friction.py, brain-selftest.sh, local-machinery.py: hand tools a brain runs on purpose; missing file = none declared",
+    "memory-lint.json": "memory-lint.py checks 8 and 9: the instance's own words for a carrier, a line about the word HARD, a folder created later, other repos; missing file = the English built-ins only",
     "no-input-control.json": "no-input-control.cjs: extra patterns and allows with reasons; missing file is the normal case",
     "open-items.json": "open-items-gate.cjs, autonomous-mode.cjs and others: the instance's language (`<key>_patterns`, generic_words) and its waiting map; missing file = English built-ins, no waits",
     "orphan-check.json": "orphan-check.py: extra process paths and allows with reasons; missing file = built-ins only",

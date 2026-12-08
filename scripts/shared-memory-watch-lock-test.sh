@@ -22,7 +22,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WATCH="${1:-$HERE/shared-memory-watch.sh}"
-[ -f "$WATCH" ] || { echo "SKIP: no watch script at $WATCH"; exit 0; }
+[ -f "$WATCH" ] || { echo "FAIL: no watch script at $WATCH (the core ships it: missing is a defect, not a skip)"; exit 1; }
 N=8
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT

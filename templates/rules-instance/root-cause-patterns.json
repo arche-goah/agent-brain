@@ -17,11 +17,18 @@
     "incident's own session (\"this session\", a transcript id) and for a count over the history (\"in 12 sessions\"). The",
     "built-ins are English; an instance that writes its register in another language MUST fill both lists, else the",
     "replay-scope check stays silent there (measured 2026-11-23 on a German register: 0 of 142 replay lines matched the",
-    "English built-ins, 26 matched once the instance lists were filled)."
+    "English built-ins, 26 matched once the instance lists were filled).",
+    "own_cause_patterns: in a correction turn a cause line (or the two lines after it) must speak about the agent's",
+    "own conduct - first person plus a fault word - or say the cause is unknown. Built-ins are English ('I assumed',",
+    "'I <verb> ... without/instead of/not'); a German operator: \"\\\\b(habe|hatte) ich\\\\b[^\\\\n]{0,80}\\\\b(ohne|statt|fehlte)\\\\b\",",
+    "\"\\\\bursache (unbekannt|ungemessen)\\\\b\". Empty in another language = every correction there blocks until the",
+    "reply names a cause in English form (measured 2026-12-02, macOS instance: 6 of 7 correction turns with a cause",
+    "named no own conduct)."
   ],
   "correction_patterns": [],
   "self_surprise_patterns": [],
   "cause_patterns": [],
+  "own_cause_patterns": [],
   "_cases": [
     {
       "text": "why did you ask that again?",

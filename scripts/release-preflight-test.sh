@@ -282,8 +282,11 @@ sed -i.bak 's/status: open/status: answered/' "$SHM/core/request-x.md" && rm -f 
 RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "the same entry answered passes" 0 $?
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/no-such-shared" bash "$S" v2.0.0 2>&1)"; rc=$?
-case "$OUT" in *"NOT run"*) said=0;; *) said=1;; esac
-check "no shared-memory clone: said, not red" 0 $(( rc + said ))
+# weak-checks audit 2026-11-29: this case used to pass with rc 0 and the summary "all green" - a check that did not
+# run is no green. Now: exit 3, the summary counts it, and nothing says "all green".
+case "$OUT" in *"NOT RUN no shared-memory clone"*"1 NOT run — not green"*) said=0;; *) said=1;; esac
+case "$OUT" in *"all green"*) said=1;; esac
+check "no shared-memory clone: counted as NOT run, exit 3, never all green" 3 $(( rc + said * 10 ))
 rm -f "$SHM/core/request-x.md"
 # 15a. weak-checks run 2026-11-29 (S9): a shared-memory CLONE behind its origin is red - another instance's new entry
 #      is missing in it; the same clone pulled up passes
@@ -486,8 +489,11 @@ check "no scope brain: check 11 is red and says NOT run" 1 $(( rc * (1 - said) )
 SKEY="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import instance_key; print(instance_key.key_for("fixture-self"))' "$(native "$(dirname "$S")")")"
 printf '[{"number": 5, "headRefName": "feat/own", "title": "own", "body": "<!-- instance-key: %s -->"}]\n' "$SKEY" > "$TMP/prs-own.json"
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_PR_FIXTURE="$(native "$TMP/prs-own.json")" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
-case "$OUT" in *"OPEN PR agent-brain#5"*"FAIL release scope 2.0.0"*) said=0;; *) said=1;; esac
-check "an own open PR outside the scope is red and named" 1 $(( rc * (1 - said) ))
+# After the cut (#760, operator 2026-12-05): the release commit 2.0.0 is on main here, so an open PR outside the scope
+# rides a later train - named, not red. The question "is everything there" belongs to the cut (--strand, release-scope.py
+# check before the release commit lands), not to the tag.
+case "$OUT" in *"ride a later train"*"agent-brain#5"*) said=0;; *) said=1;; esac
+check "after the cut, an own open PR outside the scope rides later: named, not red" 0 $(( rc + said ))
 mkscope "$TMP/scope-brain-pr" 2.0.0 '["agent-brain#5"]'
 RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-pr" RELEASE_SCOPE_PR_FIXTURE="$(native "$TMP/prs-own.json")" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "the same PR in the scope passes" 0 $?
@@ -496,8 +502,8 @@ git -C "$R" -c user.email=t@t -c user.name=t commit --quiet --allow-empty -m wip
 git -C "$R" branch -f feat/unshipped HEAD
 git -C "$R" reset --quiet --hard origin/main
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
-case "$OUT" in *"OPEN branch feat/unshipped"*) said=0;; *) said=1;; esac
-check "an own branch with commits not on origin/main is red and named" 1 $(( rc * (1 - said) ))
+case "$OUT" in *"ride a later train"*"feat/unshipped"*) said=0;; *) said=1;; esac
+check "after the cut, an own branch with commits not on origin/main rides later: named, not red" 0 $(( rc + said ))
 git -C "$R" branch -q -D feat/unshipped
 mkscope "$TMP/scope-brain-old" 1.9.9 '[]'
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-old" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
