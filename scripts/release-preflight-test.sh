@@ -460,6 +460,27 @@ train_case "note lines in the train body are no members" 0 - \
   '<!-- instance-key: abc --> **macOS OK at head `abc1234`, by hand** (the macOS instance, measured once)' \
   '<!-- instance-key: def --> **Windows OK at head abc1234, by hand** (the Windows instance, measured once)'
 grep -aq "unreadable" "$LAST"; [ $? -eq 1 ]; check "no note line is read as an unreadable member" 0 $?
+# 19c. REVIEW CHAIN + TREE (2026-12-08, helpers/review-cover.cjs): with the train head readable in the clone, a hand review
+#      at H0 plus a delta review "H0..H1" per OS covers the head H1; the reviews at H0 alone do not (another tree). The
+#      commits are made with commit-tree, so the clone's branch and index stay as they were.
+C0=$(git -C "$R" commit-tree "$(git -C "$R" rev-parse 'HEAD^{tree}')" -p HEAD -m chain-h0)
+CB=$(printf 'chain\n' | git -C "$R" hash-object -w --stdin)
+C1=$(git -C "$R" commit-tree "$(printf '100644 blob %s\tchain.txt\n' "$CB" | git -C "$R" mktree)" -p "$C0" -m chain-h1)
+TRAIN="${TRAIN/train head: abc1234/train head: ${C1:0:7}}"
+train_case "chain: a review at H0 plus a delta H0..H1 per OS covers the train head H1" 0 - \
+  "<!-- instance-key: abc --> **macOS OK at head \`${C0:0:7}\`, by hand** (the macOS instance, measured once)" \
+  "<!-- instance-key: abc --> **macOS OK for the delta ${C0:0:7}..${C1:0:7}, by hand** (the macOS instance)" \
+  "<!-- instance-key: def --> **Windows OK at head ${C0:0:7}, by hand** (the Windows instance, measured once)" \
+  "<!-- instance-key: def --> **Windows OK for the delta ${C0:0:7}..${C1:0:7}, by hand** (the Windows instance)"
+C2=$(git -C "$R" commit-tree "$(git -C "$R" rev-parse "$C1^{tree}")" -p "$C1" -m chain-rebuild-same-tree)
+TRAIN_C1="$TRAIN"; TRAIN="${TRAIN/train head: ${C1:0:7}/train head: ${C2:0:7}}"
+train_case "tree: a rebuilt train head with the tree of the reviewed H1 is covered by the reviews at H1" 0 - \
+  "<!-- instance-key: abc --> **macOS OK at head \`${C1:0:7}\`, by hand** (the macOS instance, measured once)" \
+  "<!-- instance-key: def --> **Windows OK at head ${C1:0:7}, by hand** (the Windows instance, measured once)"
+TRAIN="$TRAIN_C1"
+train_case "control: reviews at H0 alone do not cover the train head H1 (another tree)" 1 "#9(neither)" \
+  "<!-- instance-key: abc --> **macOS OK at head \`${C0:0:7}\`, by hand** (the macOS instance, measured once)" \
+  "<!-- instance-key: def --> **Windows OK at head ${C0:0:7}, by hand** (the Windows instance, measured once)"
 rm -f "$TMP/proof-7.txt" "$TMP/proof-8.txt" "$TMP/proof-9.txt"
 
 # 20. check 11, the release scope (operator 2026-11-06): no brain = red and said "NOT run"; an own open PR outside the

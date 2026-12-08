@@ -435,12 +435,15 @@ probe "an empty train body is held" "$M" block
 G="$T/tr"; git init -q "$G"
 gc() { git -C "$G" -c user.name=t -c user.email=t@t "$@"; }
 gc commit -q --allow-empty -m base; base=$(git -C "$G" rev-parse HEAD)
-gc checkout -q -b m7; gc commit -q --allow-empty -m a1; a1=$(git -C "$G" rev-parse HEAD)
-gc commit -q --allow-empty -m a2; a2=$(git -C "$G" rev-parse HEAD)
-gc checkout -q -b m8 "$base"; gc commit -q --allow-empty -m b1; b1=$(git -C "$G" rev-parse HEAD)
+# Every step changes a file: since 2026-12-08 the cover reader compares TREES (review-cover.cjs), so empty commits
+# would all be the same code.
+fc() { printf '%s\n' "$2" > "$G/$1"; gc add "$1"; gc commit -q -m "$3"; }
+gc checkout -q -b m7; fc a.txt a1 a1; a1=$(git -C "$G" rev-parse HEAD)
+fc a.txt a2 a2; a2=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b m8 "$base"; fc b.txt b1 b1; b1=$(git -C "$G" rev-parse HEAD)
 gc checkout -q -b train "$base"; gc merge -q --no-ff -m "train: #7" "$a2"; gc merge -q --no-ff -m "train: #8" "$b1"
 H1=$(git -C "$G" rev-parse HEAD)
-gc checkout -q m7; gc commit -q --allow-empty -m a3; a3=$(git -C "$G" rev-parse HEAD)
+gc checkout -q m7; fc a.txt a3 a3; a3=$(git -C "$G" rev-parse HEAD)
 gc checkout -q train; gc merge -q --no-ff -m "train: #7 late fix" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
 # a member PR: $1 nr, $2 head, $3 comma list of review files (key B unless the file says otherwise)
 mpr() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: "Risk: high - gate <!-- instance-key: '"$A"' -->", headRefOid: process.argv[1], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[2]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$2" "${3-}" > "$T/pr-$1.json"; }
@@ -532,6 +535,19 @@ train_pr "$H2" "$a3" "$T/th-h1.md"
 PCWD="$G" probe "train head (gap: rebuilt): the train moved to H2 after the review named H1" "$TH" block
 train_pr "$H2" "$a3" "$T/th-h2.md"
 PCWD="$G" probe "control: a new review at the rebuilt head H2 covers it" "$TH" allow
+# REVIEW CHAIN + TREE (2026-12-08, helpers/review-cover.cjs): a delta review "H1..H2" after the full review at H1
+# covers H2; a rebuild with the same tree (R2) is covered by the review of H2; a delta whose start was never reviewed is not
+rv th-delta.md "the delta ${H1:0:7}..${H2:0:7}" "OK, the late fix reads right"
+train_pr "$H2" "$a3" "$T/th-h1.md,$T/th-delta.md"
+PCWD="$G" probe "chain: full review at H1 plus delta H1..H2 covers H2" "$TH" allow
+train_pr "$H2" "$a3" "$T/th-delta.md"
+PCWD="$G" probe "control: a delta whose start H1 was never reviewed does not cover H2" "$TH" block
+gc checkout -q train; gc commit -q --allow-empty -m "rebuild, same tree"; R2=$(git -C "$G" rev-parse HEAD)
+train_pr "$R2" "$a3" "$T/th-h2.md"
+PCWD="$G" probe "tree: a rebuilt head with the tree of the reviewed H2 is covered" "$TH" allow
+rv th-delta-notok.md "the delta ${H1:0:7}..${H2:0:7}" "not OK - the late fix drops a case"
+train_pr "$H2" "$a3" "$T/th-h1.md,$T/th-delta-notok.md"
+PCWD="$G" probe "control: a negative delta review of H2 holds it" "$TH" block
 train_pr "$H1" "$a2" "$T/th-h1.md"
 PCWD="$G" probe "train head: a member head (a3) that is not in the train head H1 is held" "$TH" block
 mpr 7 "$a2" "$T/th-m7-a1.md"

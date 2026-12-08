@@ -337,9 +337,27 @@ EOF
       done <<< "$B64"
       if [ "$is_train" = 1 ]; then
         [ -n "$head" ] || continue  # a manifest without its head line names no state a review could be at
-        for txt in ${texts[@]+"${texts[@]}"}; do
-          for os in macOS Windows; do
-            k="$(printf '%s' "$txt" | os_review "$os" "$head")" || continue
+        # Per OS and key, the hand reviews of the train thread form a chain (helpers/review-cover.cjs, 2026-12-08): a
+        # review at a commit of the same tree as the head, or a full review plus delta reviews "A..B", covers the head -
+        # one review round per train, a rebuild or a fix read in its delta asks no new full review.
+        for os in macOS Windows; do
+          pairs=""   # "<key> <base64 text>" per hand review of this OS (bash 3.2: no associative arrays, OS-22)
+          for txt in ${texts[@]+"${texts[@]}"}; do
+            k="$(printf '%s' "$txt" | os_review "$os")" || continue
+            pairs="$pairs$k $(printf '%s' "$txt" | base64 | tr -d '\n')"$'\n'
+          done
+          for k in $(printf '%s' "$pairs" | awk 'NF {print $1}' | sort -u); do
+            # shellcheck disable=SC2046
+            node "$(dirname "$OSR_JS")/review-cover.cjs" --dir "$ROOT" --head "$head" \
+              --b64 $(printf '%s' "$pairs" | awk -v k="$k" '$1==k {print $2}') >/dev/null 2>&1; cv=$?
+            if [ "$cv" = 2 ]; then
+              # the train head is not in this clone (train branch not fetched): only a review that names it counts, as before
+              cv=1
+              for b in $(printf '%s' "$pairs" | awk -v k="$k" '$1==k {print $2}'); do
+                printf '%s' "$b" | base64 -d 2>/dev/null | os_review "$os" "$head" >/dev/null && { cv=0; break; }
+              done
+            fi
+            [ "$cv" = 0 ] || continue
             for m in ${members[@]+"${members[@]}"}; do rec="$rec$m $os $k"$'\n'; done
           done
         done

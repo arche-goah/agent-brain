@@ -190,6 +190,21 @@ function latestByKey(pr) {
   return latest;
 }
 
+/** Every content review of a thread in time order: [{ key, t, pos }] - the chain reader (review-cover.cjs) needs the
+ * full review AND the later delta reviews of one key, which latestByKey() folds into one. */
+function allContentReviews(pr) {
+  const when = (c) => String((c && (c.createdAt || c.submittedAt)) || '');
+  const out = [];
+  [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ c, i }))
+    .sort((a, b) => (when(a.c) < when(b.c) ? -1 : when(a.c) > when(b.c) ? 1 : a.i - b.i))
+    .forEach(({ c }, pos) => {
+      const t = String((c && c.body) || '');
+      const k = (KEY_RX.exec(t) || [])[1];
+      if (k && missing(t, labelsAt(c)).length === 0) out.push({ key: k.toLowerCase(), t, pos });
+    });
+  return out;
+}
+
 function reviewed(pr) {
   const author = (KEY_RX.exec(String(pr.body || '')) || [])[1];
   const least = need(RISKS[prRisk(pr)], 'review');
@@ -254,6 +269,14 @@ function signedShas(text) {
   if (heads.length) return [...new Set(heads)];
   return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (l.match(HEX_RX) || []).map((x) => x.toLowerCase())))];
 }
+/** The text the chain reader reads: the shas the review signs and the "A..B" ranges it names, nothing from fences or quotes. */
+function signedText(text) {
+  const ranges = proseLines(text).join('\n').match(/\b[0-9a-f]{7,40}\.\.\.?[0-9a-f]{7,40}\b/gi) || [];
+  // a sha that only stands as the end of a range is no full review of that commit (a delta review "A..B" read A in full
+  // before, or not at all)
+  const ends = new Set(ranges.flatMap((r) => r.toLowerCase().split(/\.\.\.?/)));
+  return [...signedShas(text).filter((s) => !ends.has(s)), ...ranges].join(' ');
+}
 /** Does `text` sign `sha` (a 7-40 hex prefix of it, as a word, read by signedShas())? */
 const namesSha = (text, sha) => !!sha && signedShas(text).some((x) => sha.startsWith(x));
 /** A hex token resolved among the train branch's commits: { sha } for one match, { ambiguous: n } for more, {} for none. */
@@ -294,13 +317,18 @@ function uncovered(p, ctx, none) {
   const least = need(RISKS[prRisk(p)], 'review');
   // the newer side wins across keys, as reviewed() reads a single PR (Windows train review at d06e26e, B3: a positive
   // review at the head by key B passed although key C said "changes requested" at the same head an hour later)
-  const at = ctx.reviews.filter((r) => r.key !== author && r.head);
-  const lastOk = Math.max(-1, ...at.filter((r) => !negative(r.line) && tier(modelLine(r.t)) >= least).map((r) => r.pos));
-  const neg = at.filter((r) => negative(r.line) && r.pos > lastOk).sort((a, b) => b.pos - a.pos)[0];
-  if (lastOk >= 0 && !neg) return '';
-  if (neg) return `${what}; the review at the train head by ${neg.key} says "${neg.line}"`;
-  if (at.length) return `${what}; the review at the train head runs below ${CFG.tiers[least]}`;
-  return `${what}; no content review by another instance names the train head ${ctx.head.slice(0, 7)}`;
+  // The train head is covered when one review chain of another instance reaches it: a review at a commit of the same
+  // tree, or a full review plus delta reviews "A..B" (helpers/review-cover.cjs; operator 2026-12-08, one review round
+  // per train - a rebuild with the same tree or a fix read in its delta asks for no new full review).
+  const mine = (ctx.all || []).filter((r) => r.key !== author);
+  const usable = mine.filter((r) => negative(verdictLine(r.t)) || tier(modelLine(r.t)) >= least);
+  const cov = require('./review-cover.cjs').covers({ dir: ctx.dir, head: ctx.head,
+    reviews: usable.map((r) => ({ pos: r.pos, ok: !negative(verdictLine(r.t)), text: signedText(r.t) })) });
+  if (cov.ok) return '';
+  const neg = usable.filter((r) => negative(verdictLine(r.t))).sort((a, b) => b.pos - a.pos)[0];
+  if (/negative/.test(cov.why) && neg) return `${what}; the review at the train head by ${neg.key} says "${verdictLine(neg.t)}"`;
+  if (mine.length && !usable.some((r) => !negative(verdictLine(r.t)))) return `${what}; the review at the train head runs below ${CFG.tiers[least]}`;
+  return `${what}; no content review by another instance covers the train head ${ctx.head.slice(0, 7)} (a review at it or at a commit of the same tree, or a delta chain "A..B" from a reviewed head)`;
 }
 
 /** The caller's model, measured: the last assistant record's `message.model` of a known family. null when unreadable. */
@@ -671,7 +699,8 @@ function checkMerge(cmd, ps, cwd) {
     const commits = head ? trainCommits(dir, head) : null;
     const reviews = commits ? trainReviews(pr, head, commits) : [];
     amb = [...new Set(reviews.flatMap((r) => r.amb))];
-    stale = moved.map(({ n, p, none }) => ({ n, why: uncovered(p, { head, dir, commits, reviews }, none) })).filter((m) => m.why)
+    const all = allContentReviews(pr);
+    stale = moved.map(({ n, p, none }) => ({ n, why: uncovered(p, { head, dir, commits, reviews, all }, none) })).filter((m) => m.why)
       .map((m) => `#${m.n}: ${m.why}`);
   }
   const staleText = stale.length ? `Not covered at the train head (moved after their own review, or none of their own):\n  ${stale.join('\n  ')}\n` +
