@@ -35,7 +35,8 @@
 #
 # FREEZE (2026-12-07; operator decision 2026-12-05, translated: once the operator's OK for a scope stands, it is not
 # questioned for days): from the cut on - the first real build of NAME writes the frozen manifest, see FREEZE AT THE CUT
-# below (2026-12-08) - and once the train PR for NAME is open, its head is frozen. A rebuild that
+# below (2026-12-08; an accidental cut is undone by deleting the frozen file the refusal names) - and once the train PR
+# for NAME is open, its head is frozen. A rebuild that
 # adds or drops a member or moves a member's head is refused (exit 3, the local branch put back) unless the latest review
 # at the head is not OK (a blocking fix, recorded as class behaviour-after-review) or the caller names an exception class
 # with --class/--why (helpers/release-exceptions.json). helpers/train-freeze.cjs judges; each such rebuild is a line in
@@ -107,8 +108,11 @@ fi
 # it writes the frozen manifest into the clone's common git dir (shared by its worktrees, never pushed). From then on a
 # rebuild is judged against that file even before the train PR is open; an open train PR (it carries the reviews) wins.
 # Before, the freeze began only with the PR, so members and fixes slid in between cut and request.
+# UNDO an accidental cut (a real build where --probe was meant): delete <common git dir>/train-freeze/<NAME, '/' as
+# %2F>.json - the exit-3 refusal prints the path. With the train PR open, the PR is the freeze and deleting changes nothing.
 FREEZE_DIR="$(cd "$DIR" && cd "$(git rev-parse --git-common-dir)" && pwd)/train-freeze"
-FREEZE_FILE="$FREEZE_DIR/$(printf '%s' "$NAME" | tr '/' '_').json"
+# the name is percent-encoded ('%' and '/' only), so two train names never share one file (train/a_b vs train_a/b)
+FREEZE_FILE="$FREEZE_DIR/$(printf '%s' "$NAME" | sed -e 's/%/%25/g' -e 's,/,%2F,g').json"
 if [ -z "$FROZEN" ] && [ "$PROBE" -eq 0 ] && [ -f "$FREEZE_FILE" ]; then FROZEN="$FREEZE_FILE"; fi
 git -C "$DIR" checkout --quiet -B "$NAME" origin/main || exit 2
 
@@ -154,6 +158,9 @@ if [ -n "$FROZEN" ]; then
     # put the local branch back where the remote train is; nothing was pushed
     if git -C "$DIR" fetch --quiet origin "+refs/heads/$NAME:refs/remotes/origin/$NAME" 2>/dev/null; then
       git -C "$DIR" checkout --quiet -B "$NAME" "origin/$NAME"
+    fi
+    if [ "$frc" -eq 1 ] && [ "$FROZEN" = "$FREEZE_FILE" ]; then
+      echo "merge-train: $NAME is frozen at its cut ($FREEZE_FILE; no train PR is open yet). An accidental cut (a real build where --probe was meant) is undone by deleting that file, then building again." >&2
     fi
     [ "$frc" -eq 1 ] && exit 3 || exit 2
   fi

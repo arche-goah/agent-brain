@@ -159,10 +159,17 @@ rm -f "$T/open77"
 # that adds a member is refused; the same members rebuild freely; a named class passes and moves the frozen state on.
 out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2>&1)"; rc=$?
 [ $rc -eq 0 ] && ok "cut: the first build of a name passes and freezes it" || bad "cut first build rc=$rc: $out"
-fz="$(cd "$T/work" && cd "$(git rev-parse --git-common-dir)" && pwd)/train-freeze/train_cut.json"
+fz="$(cd "$T/work" && cd "$(git rev-parse --git-common-dir)" && pwd)/train-freeze/train%2Fcut.json"
 [ -f "$fz" ] && ok "cut: the frozen manifest is written to the clone's git dir" || bad "no freeze file at $fz"
 out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2 2>&1)"; rc=$?
 [ $rc -eq 3 ] && printf '%s' "$out" | grep -aq "new #2" && ok "cut: a member added after the cut is refused before any PR is open" || bad "cut added member rc=$rc: $out"
+# the refusal names the undo of an accidental cut: the frozen file's path (Windows review of #878, gap 2)
+printf '%s' "$out" | grep -aqF "train-freeze/train%2Fcut.json" && printf '%s' "$out" | grep -aq "accidental cut" \
+  && ok "cut: the refusal names the frozen file and how to undo an accidental cut" || bad "cut refusal names no undo: $out"
+# the name mapping is collision-free: train/a_b and train_a/b freeze into two files (gap 1)
+MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/a_b 1 >/dev/null 2>&1
+MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train_a/b 1 2 >/dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "cut: train_a/b is not judged against the freeze of train/a_b" || bad "name collision: train_a/b rc=$rc"
 out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut 1 2>&1)"; rc=$?
 [ $rc -eq 0 ] && ok "cut: the same members rebuild freely (control)" || bad "cut unchanged rc=$rc: $out"
 out="$(MERGE_TRAIN_GH="$fstub" bash "$S" --repo "$T/work" --name train/cut --class operator-word --why 'ordered in 2026-12-08' 1 2 2>&1)"; rc=$?
