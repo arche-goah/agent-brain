@@ -268,4 +268,26 @@ out=$(CLAUDE_PROJECT_DIR="$B2" SESSION_AREAS_ALIVE="201" node "$G" show --sessio
 has "control: without recorded writes the map says so" "$out" "nothing recorded yet"
 lacks "control: without recorded writes there is no OVERLAP" "$out" "OVERLAP"
 
+# 2026-12-08: the map read no talk - two sessions that agreed by
+# SendMessage still got "both write" lines from `show`/`overlaps` (the watch prints them on every re-arm)
+B5="$(native "$T/brain5")"; mkdir -p "$T/brain5/.git" "$T/proj5/.git" "$T/proj5/lib"
+printf '{"pid":501,"sessionId":"s-t1","cwd":"%s","name":"brain-t1","status":"busy"}' "$B5" > "$T/cfg/sessions/501.json"
+printf '{"pid":502,"sessionId":"s-t2","cwd":"%s","name":"brain-t2","status":"busy"}' "$B5" > "$T/cfg/sessions/502.json"
+V5() { CLAUDE_PROJECT_DIR="$B5" SESSION_AREAS_ALIVE="501,502" "$@"; }
+for sid in s-t1 s-t2; do printf '{"session_id":"%s","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$sid" "$B5" "$(native "$T/proj5/lib/$sid.c")" | V5 node "$G" record >/dev/null 2>&1; done
+out=$(V5 node "$G" overlaps --session s-t1); has "talk: two sessions writing one folder are an OVERLAP before they talked" "$out" "OVERLAP"
+TD="$T/cfg/projects/$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]).replace(/[^A-Za-z0-9]/g,"-"))' "$B5")"; mkdir -p "$TD"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"m5","name":"SendMessage","input":{"to":"brain-t1","message":"I take lib/s-t2.c"}}]}}\n' > "$TD/s-t2.jsonl"
+out=$(V5 node "$G" overlaps --session s-t1); lacks "talk: after the PEER messaged, the map prints no 'both write' line" "$out" "both write"
+out=$(V5 node "$G" overlaps); lacks "talk: the whole-brain overlap list reads the talk too" "$out" "both write"
+# a page the shared-memory tool regenerates (INDEX.md, LOG.md, <topic>/OPEN.md) is no write into that folder
+SM="$T/shm"; mkdir -p "$SM/core" "$SM/grandma3"; git -C "$SM" init -q; printf '{}\n' > "$SM/parties.json"
+printf 'x\n' > "$SM/core/OPEN.md"; printf 'y\n' > "$SM/grandma3/entry.md"; printf 'z\n' > "$SM/INDEX.md"
+git -C "$SM" add -A; git -C "$SM" -c user.name=t -c user.email=t@t commit -q -m post; sha=$(git -C "$SM" rev-parse --short HEAD)
+node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv[1],tool_name:"Bash",tool_input:{command:"git -C "+process.argv[2]+" commit -m post"},tool_response:{stdout:"[main "+process.argv[3]+"] post"}}))' "$B5" "$(native "$SM")" "$sha" \
+  | V5 node "$G" record >/dev/null 2>&1
+out=$(V5 node "$G" show --session s-t1)
+has "generated pages: the topic entry is recorded" "$out" "shm/grandma3"
+lacks "generated pages: a regenerated core/OPEN.md is no write into core/" "$out" "shm/core"
+
 [ "$fail" = 0 ] && echo "test-session-areas: all checks passed" || { echo "test-session-areas: FAILED"; exit 1; }

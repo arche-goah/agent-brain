@@ -82,6 +82,15 @@ function repoRoot(dir) {
 
 /** A written path -> {area, root, file}. A folder path (commit pathspec) counts as itself; `file` is the
  *  written file itself (null for a folder), so a claim on a FILE can be compared against files. */
+/** A page a shared tool regenerates on every post (the shared-memory repo, the one with parties.json at its top:
+ *  INDEX.md, LOG.md and each topic's OPEN.md) is no write into that folder (2026-12-08, macOS instance: a post under
+ *  grandma3/ regenerated core/OPEN.md and counted as a write
+ *  into the main core session's claim on core/). */
+const GENERATED_PAGE = /(^|\/)(INDEX|LOG|OPEN)\.md$/;
+function generatedPage(root, rel) {
+  return GENERATED_PAGE.test(String(rel)) && fs.existsSync(path.join(root, 'parties.json'));
+}
+
 function areaOf(p, isDir) {
   const abs = norm(p);
   const dir = isDir ? abs : norm(path.dirname(abs));
@@ -144,7 +153,9 @@ function areasFromCall(input) {
       const r = repoRoot(norm(base));
       if (!r) continue;
       const files = committedFiles(r, input.tool_response);
-      if (files.length) for (const f of files) out.push(areaOf(path.join(r, f), false));
+      const own = files.filter((f) => !generatedPage(r, f));
+      if (own.length) for (const f of own) out.push(areaOf(path.join(r, f), false));
+      else if (files.length) continue;   // only regenerated index pages: no area
       else out.push({ area: r, root: r, file: null });
       continue;
     }
@@ -301,10 +312,28 @@ function overlapLine(me, o) {
 }
 
 /** Every pair's overlaps, each once (no session of its own: a watch, a hand run). */
-function allOverlapLines(all, now) {
+/** The transcript of session `id` in this brain (the harness's folder rule: the project path with every non-alphanumeric
+ *  character turned into '-'). */
+function transcriptOf(root, id) {
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects',
+    path.resolve(String(root)).replace(/[^A-Za-z0-9]/g, '-'));
+  const f = path.join(dir, `${id}.jsonl`);
+  return fs.existsSync(f) ? f : null;
+}
+/** Who `me` talked with, in either direction: the names it messaged, plus every peer whose transcript messaged it
+ *  (2026-12-08: the map and the watch printed OVERLAP lines for pairs that had agreed by SendMessage - record() read
+ *  the talks, map() did not). */
+function talksOf(root, me, peers) {
+  const t = talkedTo(transcriptOf(root, me.id));
+  for (const p of peers) if (talkedWith(talkedTo(transcriptOf(root, p.id)), me)) t.add(p.name);
+  return t;
+}
+
+function allOverlapLines(all, now, root) {
   const seen = new Set(); const lines = [];
   for (const s of all) {
-    for (const o of overlaps(s, all.filter((x) => x.id !== s.id), now)) {
+    const others = all.filter((x) => x.id !== s.id);
+    for (const o of overlaps(s, others, now, root ? talksOf(root, s, others) : undefined)) {
       const k = [s.id, o.peer.id].sort().join('|') + o.path;
       if (!seen.has(k)) { seen.add(k); lines.push(overlapLine(s, o)); }
     }
@@ -326,7 +355,8 @@ function map(root, selfId, now, opts) {
     lines.push(`- ${s.name}${s.id === selfId ? ' (this session)' : ''}${s.pid ? ` pid ${s.pid}` : ''}${s.status ? ` ${s.status}` : ''}: `
       + `writes ${w.length ? w.join(', ') : 'nothing recorded yet'}; owns ${c.length ? c.join(', ') : 'nothing claimed'}`);
   }
-  return lines.concat(selfId ? overlaps(me, peers, now).map((o) => overlapLine(me, o)) : allOverlapLines(all, now));
+  return lines.concat(selfId ? overlaps(me, peers, now, talksOf(root, me, peers)).map((o) => overlapLine(me, o))
+    : allOverlapLines(all, now, root));
 }
 
 function writeRecord(root, rec) {
