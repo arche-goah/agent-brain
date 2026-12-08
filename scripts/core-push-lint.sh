@@ -113,6 +113,9 @@ $(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/
   if [ -f "$DIR/scripts/fixture-counts.py" ]; then
     changed="$(git -C "$DIR" diff --name-only "${base:-HEAD~1}" HEAD 2>/dev/null)"
     while IFS= read -r f; do
+      # Windows Python prints CRLF: an `f` ending in \r never matched the changed list, so no selftest ran there
+      # (Windows review of agent-brain#884). fixture-counts.py pins LF too; the strip holds for any other reader.
+      f=${f%$'\r'}
       [ -n "$f" ] && printf '%s\n' "$changed" | grep -aqxF "$f" || continue
       extra=$((extra + 1))
       case "$f" in *.py) (cd "$DIR" && "$PY" "$f" --selftest >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" --selftest >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" --selftest >/dev/null 2>&1) ;; esac
@@ -121,17 +124,27 @@ $(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/
     done < <(cd "$DIR" && "$PY" scripts/fixture-counts.py --selftests 2>/dev/null)
   fi
   # The OS-trap register's mechanized checks read the WHOLE tree (every shell file, every .py), so no changed file names
-  # them and the reader-fixture rule never picks them; they run every time, each about a second (measured 2026-12-08).
+  # them and the reader-fixture rule never picks them; they run every time, each about a second on macOS (measured 2026-12-08;
+  # on Windows 12.4 s, 41.2 s and 1.5 s, an upper bound under parallel load - Windows review of agent-brain#884).
   # agent-brain#885: a new suite chose python3 without its run probe, the push lint stamped GREEN, CI went red on
   # scripts/test-python-probe.sh. The list is the register's own `check:` lines - one source.
+  # A `check:` naming a script in another form is not run here, and says so (never skipped in silence).
   if [ -f "$DIR/docs/os-traps.md" ]; then
+    notrun=""
     while IFS= read -r f; do
-      [ -f "$DIR/$f" ] || continue
+      f=${f%$'\r'}
+      [ -n "$f" ] || continue
+      case "$f" in
+        scripts/test-*.sh|scripts/*-test.py) ;;
+        *) case " $notrun " in *" $f "*) ;; *) notrun="${notrun:+$notrun }$f" ;; esac; continue ;;
+      esac
+      [ -f "$DIR/$f" ] || { notrun="${notrun:+$notrun }$f(missing)"; continue; }
       extra=$((extra + 1))
       case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
       [ $? -eq 0 ] || { rc=1; out="$out
   FAIL os-trap check $f"; }
-    done < <(grep -aE '^check:' "$DIR/docs/os-traps.md" | grep -aoE 'scripts/(test-[A-Za-z0-9_.-]+\.sh|[A-Za-z0-9_.-]+-test\.py)' | sort -u)
+    done < <(grep -aE '^check:' "$DIR/docs/os-traps.md" | grep -aoE 'scripts/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+' | sort -u)
+    [ -z "$notrun" ] || echo "core-push-lint: note - os-trap check(s) not run by --fast (not a scripts/test-*.sh or scripts/*-test.py, or missing): $notrun"
   fi
   summary="$summary; $n touched fixture(s), $extra contract/workflow/selftest/os-trap check(s)"
   stamp="$STAMPS/$head.fast.ok"
