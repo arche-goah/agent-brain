@@ -103,17 +103,12 @@ open(p, "w", encoding="utf-8", newline="\n").write(json.dumps(d, ensure_ascii=Fa
 }
 known_marketplace() { "$CLAUDE" plugin marketplace list 2>/dev/null | grep -aq "$MKT"; }
 enabled_state() {   # prints the enabledPlugins value of an id across user < project < local (the harness order)
-  ID="$1" U="$(native "$HOME/.claude/settings.json")" P="$(native "$BRAIN/.claude/settings.json")" \
-  L="$(native "$BRAIN/.claude/settings.local.json")" "$PY" -c '
-import json, os
-v = None
-for f in (os.environ["U"], os.environ["P"], os.environ["L"]):
-    try:
-        e = (json.load(open(f, encoding="utf-8")).get("enabledPlugins") or {})
-    except Exception:
-        continue
-    if os.environ["ID"] in e:
-        v = e[os.environ["ID"]]
+  # one reader of the layers (scripts/settings_layers.py; settings-layers-test.py refuses a new own layer list)
+  ID="$1" B="$(native "$BRAIN")" H="$(native "$HOME")" SL="$(native "$(cd "$(dirname "$0")" && pwd)")" "$PY" -c '
+import os, sys
+sys.path.insert(0, os.environ["SL"])
+import settings_layers
+v = settings_layers.enabled_plugins(os.environ["B"], os.environ["H"]).get(os.environ["ID"])
 print({True: "enabled", False: "disabled", None: "not set"}[v])'
 }
 
