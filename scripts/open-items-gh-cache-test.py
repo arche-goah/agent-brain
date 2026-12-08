@@ -92,6 +92,16 @@ if hasattr(oi, "stale_for"):
     oi.GH_CACHE["oldest"] = time.mktime((2026, 12, 9, 12, 0, 0, 0, 0, -1))
     check("control: a PR missing from a cache newer than the exit date is gone (merged)",
           not oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#700"), cached))
+    # numbers are compared per repo (Windows review of #882, gap 2): agent-brain#860 being cached says nothing about
+    # some-suite#860
+    check("stale: a PR of another repo whose number the cache holds for agent-brain is read fresh",
+          oi.stale_for(led("exit: in-pr 2026-12-08 o/some-suite#860"), cached))
+    check("control: the same number in the cached repo is not stale",
+          not oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#860"), cached))
+    # the same day (gap 1): a cache written in the morning cannot know a PR opened that afternoon below the top number
+    oi.GH_CACHE["oldest"] = time.mktime((2026, 12, 8, 8, 39, 0, 0, 0, -1))
+    check("stale: a PR missing from a cache written on the exit's own day is read fresh",
+          oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#862"), cached))
     oi.GH_CACHE.pop("oldest", None)
 else:
     check("stale: open-items.py reads a stale PR cache fresh (stale_for)", False, "no stale_for() in open-items.py")

@@ -975,19 +975,26 @@ PR_MENTION = re.compile(r"(?<![\w/#])(?:[\w.-]+/)?([\w.-]+)?#(\d+)\b")
 
 def stale_for(ledger_items, pr_items):
     """True when an in-pr exit names a PR the cached list cannot know yet: its number is above every number in the
-    list, or the cache answer is older than that exit's date."""
-    nums = [int(p["ref"].rsplit("#", 1)[1]) for p in pr_items if "#" in p.get("ref", "")]
-    top = max(nums) if nums else 0
+    list (of that PR's repo, when the exit names one), or the cache answer is not newer than that exit's date (a cache
+    written on the exit's own day cannot know a PR opened later that day)."""
+    per_repo = {}
+    for p in pr_items:
+        if "#" in p.get("ref", ""):
+            repo, n = p["ref"].rsplit("#", 1)
+            per_repo.setdefault(repo.rsplit("/", 1)[-1], set()).add(int(n))
+    every = set().union(*per_repo.values()) if per_repo else set()
     oldest = GH_CACHE.get("oldest")
     for it in ledger_items:
         if it.get("exit") != "in-pr":
             continue
         for line in re.findall(FIELD_LINE + r"exit:.*$", it.get("body", ""), re.M):
             date = (re.search(r"\d{4}-\d{2}-\d{2}", line) or [""])[0]
-            for _repo, n in PR_MENTION.findall(line):
-                if int(n) > top:
+            for repo, n in PR_MENTION.findall(line):
+                # numbers per repo (Windows review of #882): agent-brain#860 says nothing about some-suite#860
+                nums = per_repo.get(repo, set()) if repo else every
+                if int(n) > max(nums, default=0):
                     return True
-                if oldest and date and datetime.date.fromtimestamp(oldest).isoformat() < date and int(n) not in nums:
+                if oldest and date and datetime.date.fromtimestamp(oldest).isoformat() <= date and int(n) not in nums:
                     return True
     return False
 
