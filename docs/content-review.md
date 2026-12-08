@@ -95,7 +95,9 @@ says it was not read ("moved to <sha> since, which I have not read"). Write the 
 `Verdict:` line.
 
 Limit: a member whose body carries no instance key has no known author, so a train-head review by its real author
-counts for it — the same limit the single-PR reading has. Every PR body the core's tools write carries the key.
+counts for it — the same limit the single-PR reading has, and only for a member that moved after a review of its own.
+A keyless member with NO review of its own is not covered by the train-head review and stays held: its author is
+unknown, so that review may be its own. Every PR body the core's tools write carries the key.
 
 The gate reads the train branch in the clone the merge is called from, so merge from a clone that has fetched it. A
 sha, never a clock: a rebased or cherry-picked fix keeps an old author date, and machine clocks differ. A train

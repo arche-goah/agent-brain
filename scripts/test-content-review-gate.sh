@@ -512,6 +512,13 @@ mpr 7 "$a2" "$T/th-m7-a1.md"
 sed -i.bak 's/ <!-- instance-key: [0-9a-f]* -->//' "$T/pr-7.json"
 train_pr "$H1" "$a2" "$T/th-h1-self.md"
 PCWD="$G" probe "limit (named): a keyless member is covered by a train-head review of its unknown author" "$TH" allow
+# ...but the limit does not widen to a keyless member with NO review of its own (Windows review of #874, gap 1): its
+# author is unknown, so no train-head review can be told apart from its own - it stays held as "no content review"
+mpr 7 "$a2" ""
+sed -i.bak 's/ <!-- instance-key: [0-9a-f]* -->//' "$T/pr-7.json"
+PCWD="$G" probe "keyless member with an empty thread: a train-head review by its real author does not cover it" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "keyless member with an empty thread: no train-head review covers it, also another instance's" "$TH" block
 mpr 7 "$a2" ""
 train_pr "$H1" "$a2" "$T/th-h1.md"
 # ONE review round per train (operator 2026-12-08): the train-head review covers a member with no review of its own

@@ -661,7 +661,10 @@ function checkMerge(cmd, ps, cwd) {
     // only one review round of the whole train"): a member with no review of its own is covered by the review at the train
     // head, the same rule as a member that moved after its review (uncovered()). Measured 2026-12-08: train #832 carried 71
     // of 77 members without an own review, and this gate would have held all 71 - one more round per member.
-    else if (train) moved.push({ n, p, none: true });
+    // ...but only a member whose author is known (its instance key): a keyless member's train-head review cannot be told
+    // apart from one by its own author, so with no review of its own it stays held (Windows review of #874, gap 1).
+    else if (train && KEY_RX.test(String(p.body || ''))) moved.push({ n, p, none: true });
+    else if (train) open.push(`#${n} (no review of its own and no instance key in its body - the train-head review cannot tell its author)`);
     else open.push(`#${n} (risk ${RISKS[prRisk(p)]}, review on ${CFG.tiers[need(RISKS[prRisk(p)], 'review')]} or above)`);
   }
   let stale = [], amb = [];
