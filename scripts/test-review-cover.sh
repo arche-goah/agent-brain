@@ -4,13 +4,10 @@
 # chain full review + delta reviews "A..B"; a later negative review of the head uncovers it. Real git trees, no network.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-H="$ROOT/helpers/review-cover.cjs"
-[ -f "$H" ] || { echo "  FAIL helpers/review-cover.cjs missing"; exit 1; }
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject H helpers/review-cover.cjs
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 G="$T/repo"; git init -q "$G"
 gc() { git -C "$G" -c user.name=f -c user.email=f@x -c commit.gpgsign=false "$@"; }
 printf 'a\n' > "$G/f"; gc add f; gc commit -q -m h0; H0=$(git -C "$G" rev-parse HEAD)
@@ -36,5 +33,4 @@ rv() { printf '{"ok":%s,"text":"%s"}' "$1" "$2"; }
   && ok "a negative review of a same-tree commit counts for the head too" || bad "negative same tree"
 [ "$(run "0000000" "[$(rv true "OK at ${H0:0:7}")]")" = 2 ] && ok "an unreadable head is not covered (exit 2, the caller decides)" || bad "unreadable head"
 
-[ "$fail" -eq 0 ] && echo "test-review-cover: all checks passed"
-exit "$fail"
+fixture_end
