@@ -471,4 +471,43 @@ if (require.main === module) {
   }
 }
 
-module.exports = { areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd };
+/** Who works in the checkout `top`, for shared-working-copy-guard: the live peers with their evidence (their
+ *  session folder is inside it, a claim inside or around it, a recent write inside it) and whether this session
+ *  claims it. A peer's record is read from its own brain (`<its cwd>/.claude-state/session-areas/`) and from
+ *  `projectRoot`, so a session of another project that wrote here counts too. `livePeers` is the number of live
+ *  peers the registry names: 0 means the registry could not tell (the guard then keeps its count rule).
+ *  Measured 2026-12-08 on the macOS instance: a `git -C <brain>/core merge` was refused because a second session
+ *  ran - one that worked only in docs/ of the brain, never in core/. */
+function presenceIn(top, selfId, now, projectRoot) {
+  // Paths compared as the disk names them: git gives the real path, a record may hold a link form (/tmp, /var on macOS).
+  // A path that is gone (a deleted folder) keeps the real form of its nearest existing parent.
+  const real = (p) => {
+    const n = norm(p); const up = path.dirname(n);
+    try { return norm(fs.realpathSync.native(n)); } catch (e) { return up === n ? n : `${real(up)}/${path.basename(n)}`; }
+  };
+  const t = real(top);
+  const reg = registry().filter((r) => alive(r.pid));
+  const roots = [...new Set([projectRoot, ...reg.map((r) => r.cwd)].filter(Boolean).map(norm))];
+  const recOf = (id) => {
+    for (const r of roots) { const rec = readJson(path.join(stateDir(r), `${id}.json`), null); if (rec) return rec; }
+    return null;
+  };
+  const peers = [];
+  let livePeers = 0;
+  for (const r of reg) {
+    if (r.sessionId === selfId) continue;
+    livePeers += 1;
+    const name = r.name || r.sessionId.slice(0, 8);
+    if (r.cwd && inside(real(r.cwd), t)) { peers.push({ name, why: 'its session folder is in this checkout', firm: true }); continue; }
+    const rec = recOf(r.sessionId) || {};
+    const c = (rec.claims || []).find((x) => inside(real(x.path), t) || inside(t, real(x.path)));
+    if (c) { peers.push({ name, why: `claims ${tilde(c.path)}`, firm: true }); continue; }
+    const w = recent(rec, now).find(([a]) => inside(real(a), t));
+    if (w) peers.push({ name, why: `wrote in ${tilde(w[0])} ${ago(w[1].at, now)}`, firm: false });
+  }
+  const own = recOf(selfId) || {};
+  const ownClaim = (own.claims || []).some((x) => inside(t, real(x.path)));
+  return { peers, ownClaim, livePeers };
+}
+
+module.exports = { areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd, presenceIn };

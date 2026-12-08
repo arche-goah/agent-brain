@@ -43,6 +43,11 @@
  * checkout) marks shared for sure; without lsof the count alone decides — a checkout
  * both sessions reach via `git -C <path>` (the shared-memory repo) is shared although it
  * is nobody's cwd, and that is exactly incident (2) and (3).
+ * Since 2026-12-08 a call that moves HEAD or starts an operation asks WHO works in the
+ * checkout (session-areas.cjs presenceIn: a live peer's session folder, claim or recent
+ * write there); with none it passes, and the session's own claim makes the checkout its
+ * own. A whole-index commit or add keeps the count rule. The registry naming no live peer
+ * leaves the count rule in place.
  *
  * Fail-open on every error (read-only hook, no decision on a broken probe). Log:
  * <project>/.claude-state/shared-working-copy-guard.log.
@@ -319,7 +324,21 @@ process.stdin.on('end', () => {
     if (!gd) continue;
     const isPrivate = SCRATCHPAD_RE.test(top + path.sep);
     const second = sessionCount() >= 2;
-    const shared = !isPrivate && second;
+    let shared = !isPrivate && second;
+    const verdict = judge(call);
+    // Who works HERE, not only how many run (measured 2026-12-08: `git -C <brain>/core merge` refused while the only
+    // peer worked in docs/ of the brain). A call that moves HEAD or starts an operation is held only when a live peer
+    // has its session folder, a claim or a recent write in this checkout; this session's own claim on the checkout
+    // makes it private unless a peer's folder or claim is there too. A whole-index commit or add keeps the count
+    // rule: a peer's script can stage here without leaving a write record (incident 3 of the header).
+    // ponytail: the registry knows no peer -> the count decides, as before.
+    let presence = null;
+    if (shared && verdict && sid && !['commit', 'add'].includes(call.sub)) {
+      try { presence = require('./session-areas.cjs').presenceIn(top, sid, Date.now(), project); } catch (_) { presence = null; }
+      if (presence && presence.livePeers > 0) {
+        shared = presence.peers.length > 0 && !(presence.ownClaim && !presence.peers.some((p) => p.firm));
+      } else presence = null;
+    }
     const op = openOperation(gd);
     const ownerPath = path.join(gd, OWNER_FILE);
 
@@ -335,7 +354,6 @@ process.stdin.on('end', () => {
       }
     }
 
-    const verdict = judge(call);
     // Every call that rewrites the tree files (class sweep 2026-11-23, widened by the Windows review 2026-11-24): a
     // branch switch, stash, reset --hard/--merge/--keep, rebase, merge, pull (fast-forward included), cherry-pick,
     // revert, am, a file-level checkout or restore, clean -f. A new branch on the same commit (`-b`, `-c`) changes no file.
@@ -387,8 +405,11 @@ process.stdin.on('end', () => {
       }
     }
     if (verdict && shared && !marker) {
+      const who = presence ? `\nWho works here: ${presence.peers.map((p) => `${p.name} (${p.why})`).join('; ')}.` : '';
       deny(`SHARED WORKING COPY (${top}): another claude session works on this machine, and this checkout is not private to\n` +
-        `this session (one index, one HEAD for both).\n\n  ${verdict.was}\n\nThe form that passes:\n  ${verdict.instead}\n\n` +
+        `this session (one index, one HEAD for both).${who}\n\n  ${verdict.was}\n\nThe form that passes:\n  ${verdict.instead}\n\n` +
+        `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
+        `session folder or claim is in it.\n\n` +
         `If this really has to run as written: repeat with "# MECHANISM-OK: <justification>" — then finish what it starts in the\n` +
         `same turn, so the other session never meets a half-done state.`, project, cmd);
     }
