@@ -30,7 +30,7 @@ function hookRx() {
   try {
     hookForm = new RegExp(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'gate-malfunction.json'), 'utf8')).gate);
   } catch (e) {
-    hookForm = /\[node (?:-r "[^"]*" )?"[^"]*?([\w.-]+)\.(?:cjs|js)"[^\]]*\]|\[command hook (\d+)\]/;
+    hookForm = /\[(?:node|python3?|py|bash|sh)\b[^\]]*[\s"/]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b[^\]]*\]|\[command hook (\d+)\]/;
   }
   return hookForm;
 }

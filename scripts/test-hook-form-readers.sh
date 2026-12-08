@@ -13,7 +13,18 @@
 #   1. helpers/gate-label.cjs names an unlabelled timeout of it by its gate file
 #   2. scripts/gate-health.py counts the same timeout under that name (gate-malfunction.json `gate`)
 #   3. the LABEL of scripts/gate-health.py takes the same name from it
+#
+# Usage: test-hook-form-readers.sh [--settings <file>]...   each file is a further hook source in the same shape
+#   (`{"hooks": {"PreToolUse": [...]}}`: a brain's .claude/settings.json, an installed plugin's hooks/hooks.json);
+#   without it only the core's own hooks/hooks.json is read.
 set -u
+EXTRA=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --settings) EXTRA+=("${2:-}"); shift 2 ;;
+    *) echo "unknown argument: $1"; exit 2 ;;
+  esac
+done
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -25,21 +36,26 @@ ok()  { echo "  OK  $1"; pass=$((pass + 1)); }
 bad() { echo "  FAIL $1"; fail=$((fail + 1)); }
 PY="$(command -v python3 || command -v python)"
 
-# The hooks under test: command and the gate file the readers must name (the last quoted .cjs/.js path of the command).
+# The hooks under test: command and the gate the readers must name - the last script path of the command, whatever runs
+# it (node, python, bash) and whatever stands before it (a preload) or after it (arguments).
+SRC=("$NR/hooks/hooks.json")
+for f in "${EXTRA[@]:-}"; do [ -n "$f" ] && SRC+=("$(native "$f")"); done
 "$PY" -c '
 import json, re, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-out = open(sys.argv[2], "w", encoding="utf-8", newline="\n")
-for ev in ("PreToolUse", "PostToolUse"):
-    for m in d.get("hooks", {}).get(ev, []):
-        for h in m.get("hooks", []):
-            cmd = h.get("command", "")
-            paths = re.findall(r"\"([^\"]+\.(?:cjs|js))\"", cmd)
-            want = re.sub(r".*/", "", paths[-1]).rsplit(".", 1)[0] if paths else ""
-            out.write(ev + "\t" + want + "\t" + cmd + "\n")
-' "$NR/hooks/hooks.json" "$NT/hooks.tsv"
+out = open(sys.argv[1], "w", encoding="utf-8", newline="\n")
+for src in sys.argv[2:]:
+    d = json.load(open(src, encoding="utf-8"))
+    for ev in ("PreToolUse", "PostToolUse"):
+        for m in d.get("hooks", {}).get(ev, []):
+            for h in m.get("hooks", []):
+                cmd = h.get("command", "")
+                if h.get("type", "command") != "command" or not cmd:
+                    continue
+                paths = re.findall(r"([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b", cmd)
+                out.write(ev + "\t" + (paths[-1] if paths else "") + "\t" + cmd + "\n")
+' "$NT/hooks.tsv" ${SRC[@]+"${SRC[@]}"} || { echo "  FAIL a hook source is unreadable: ${SRC[*]}"; echo "RESULT 0/1"; exit 1; }
 total=$(wc -l < "$T/hooks.tsv" | tr -d ' ')
-[ "$total" -gt 0 ] && ok "hooks.json registers $total PreToolUse/PostToolUse hook command(s)" || bad "no hook read from hooks/hooks.json"
+[ "$total" -gt 0 ] && ok "${#SRC[@]} hook source(s) register $total PreToolUse/PostToolUse hook command(s)" || bad "no hook read from ${SRC[*]}"
 
 # 1. gate-label
 node -e '

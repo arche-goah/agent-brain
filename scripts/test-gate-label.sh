@@ -23,6 +23,8 @@ is "a label after the hook bracket wins over the hook" 'PreToolUse:Bash hook err
 is "BLOCKED (<gate>, more) names the gate" 'PreToolUse:Bash hook error: BLOCKED (instance-key-gate, change level): no key' 'instance-key-gate'
 is "a bare BLOCKED: is named by its node hook" 'PreToolUse:Edit hook error: [node "x/core/helpers/file-guard.cjs"]: BLOCKED: /r/a.md' 'file-guard'
 is "an unlabelled refusal of a hook run with the operator-lead preload is named by the gate, not the preload" 'PreToolUse:Bash hook error: [node -r "$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/conditional-order-gate.cjs"]: timed out; blocking because onFailure is "block"' 'conditional-order-gate'
+is "a python hook with an argument is named by its script" 'PreToolUse:Bash hook error: [python3 "$CLAUDE_PROJECT_DIR/scripts/pr-class.py" --hook]: timed out; blocking because onFailure is "block"' 'pr-class'
+is "a runner that takes its gate as an argument is named by the gate, the last script path" 'PreToolUse:Bash hook error: [node "${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.cjs" render-review-gate.cjs]: timed out; blocking because onFailure is "block"' 'render-review-gate'
 is "a bare BLOCKED: without a hook is 'a hook'" 'PreToolUse:Edit hook error: BLOCKED: /r/a.md' 'a hook'
 is "lower-case text without a hook is 'a hook'" 'PreToolUse:Bash hook error: no.' 'a hook'
 [ $fail = 0 ] && echo "gate-label: all checks passed" || { echo "gate-label: FAILURES"; exit 1; }
