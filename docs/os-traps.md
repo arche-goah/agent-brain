@@ -87,7 +87,7 @@ such comparison misses and every such link is unfollowable.
 pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
-known:     scripts/alpha_catch_up.py=4
+known:     scripts/alpha_catch_up.py=6
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=23
 known:     scripts/backprop-report.py=5

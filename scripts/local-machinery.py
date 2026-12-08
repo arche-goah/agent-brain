@@ -35,7 +35,8 @@ Declarations: `.claude/rules/local-machinery.json`
                                   "core_pr": "<PR URL or owner/repo#n>",
                                   "record": "<file the test writes to, or URL / owner/repo#n>",
                                   "core_branch": "<core branch stacked onto core/, optional>"}},
-                 (core_branch: the session start fetches it and says when it is ahead of core/;
+                 (core_branch: the session start fetches it (5 s bound, no further fetch after a failed one)
+                  and says when it is ahead of core/ or could not be fetched;
                   scripts/alpha_catch_up.py stacks it)
                  (test: a real test phase, the core port waits for it, `why` names what is measured and
                   `record` where - a file that exists and was written within `record_days` (7), or the
@@ -1115,7 +1116,7 @@ MESSAGES = {
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired: {x} — unwire the copy and its wiring now (the core carries it)",
     "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
-    "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
+    "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
     "alpharecord": "!! local machinery: {n} test alpha(s) whose measurement has no living record: {x} — a test names \"record\": the file it writes its measurement to (the instrument creates it on its first run) or the URL / owner/repo#n where its result stands; a missing or silent record means the test measures nothing: make it write, or decide now (port, unwire) instead of at the date",
     "outside": "!! local machinery: {n} item(s) run from outside this brain and outside the core, undeclared: {x} — for the AI: classify each (why local, sensible, core-worthy?) and declare it as alpha with a date in .claude/rules/local-machinery.json, or open the core PR",
     "general": "!! local machinery: {n} undeclared item(s) contain none of this brain's identity tokens, presumably general: {x} — for the AI: core (or suite) PR, or declare as instance with the token it relies on as evidence",
@@ -1156,11 +1157,13 @@ def main(argv):
     found["alpharecord"] = alpha_records(decl, a.repo, a.home, a.today)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     # An alpha's core branch that moved on while core/ stayed (measured 2026-12-08: three fixes two days on the branch,
-    # the self-test red meanwhile); alpha_catch_up.py is the reader and the defined way to stack them.
+    # the self-test red meanwhile); alpha_catch_up.py is the reader and the defined way to stack them. A branch not
+    # fetched is named even when an older remote ref exists (review of #864: a failed fetch looked like "carried").
     try:
         import alpha_catch_up
-        found["alphabehind"] = [f"{b} ({', '.join(k)}): {n} commit(s) ahead" if n else f"{b} ({', '.join(k)}): {note}"
-                                for b, k, n, _tip, note in alpha_catch_up.behind(a.repo, decl) if n is None or n > 0]
+        found["alphabehind"] = [f"{b} ({', '.join(k)}): " + (f"{n} commit(s) ahead" if n else "") + (", " if n and note else "")
+                                + (f"{note} (counted from the last fetched ref)" if note and n is not None else note)
+                                for b, k, n, _tip, note in alpha_catch_up.behind(a.repo, decl) if n is None or n > 0 or note]
     except ImportError:  # a copy run outside scripts/ (fixture negative controls)
         found["alphabehind"] = []
     try:

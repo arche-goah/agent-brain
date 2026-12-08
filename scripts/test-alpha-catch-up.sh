@@ -27,6 +27,11 @@ mkdir -p "$T/b/.claude/rules"
 git clone -q "$T/origin.git" "$T/b/core" 2>/dev/null
 git -C "$T/b/core" merge -q --no-edit origin/feat/x   # the alpha stack as it stands
 printf '{"alpha":{"core/helpers/x.cjs":{"kind":"test","until":"2099-01-01","core_branch":"feat/x"}}}' > "$T/b/.claude/rules/local-machinery.json"
+# The shared-working-copy guard the script asks before a merge: its process list replaced by the fixture seam (one
+# session = no peer), no live-peer registry (an empty config dir), so the machine's real sessions do not leak in.
+export SHARED_COPY_FIXTURE_SESSIONS="$(nat "$T/b")" CLAUDE_CONFIG_DIR="$(nat "$T/nocfg")"
+mkdir -p "$T/nocfg"
+PEER="$(nat "$T/b");$(nat "$T/b/core")"   # a second session whose cwd is core/
 ACU() { "$PY" "$HERE/alpha_catch_up.py" --repo "$T/b" "$@"; }
 LM()  { "$PY" "$HERE/local-machinery.py" --repo "$T/b" --home "$T/home" --today 2026-12-08; }
 mkdir -p "$T/home"
@@ -44,11 +49,39 @@ ACU >/dev/null; rc=$?
 [[ $rc == 1 && $(git -C "$T/b/core" rev-parse HEAD) == "$head_before" ]] && ok "tracked local changes refused, core/ unchanged" || bad "dirty: rc=$rc"
 git -C "$T/b/core" checkout -q -- f.txt
 
+# review of #864: the merge runs out of sight of the PreToolUse guard, so the script asks the guard itself
+out=$(SHARED_COPY_FIXTURE_SESSIONS="$PEER" ACU); rc=$?
+[[ $rc == 1 && $out == *"SHARED WORKING COPY"* && $(git -C "$T/b/core" rev-parse HEAD) == "$head_before" ]] \
+  && ok "a live peer in core/: refused with the guard's text, core/ unchanged" || bad "peer: rc=$rc $out"
+
 out=$(ACU); rc=$?
 [[ $rc == 0 && $out == *"stacked feat/x"* ]] && ok "catch-up stacks the branch" || bad "stack: rc=$rc $out"
 git -C "$T/b/core" merge-base --is-ancestor "$(git -C "$T/dev" rev-parse HEAD)" HEAD && ok "core/ now contains the branch tip" || bad "tip not in core/"
 [[ $(git -C "$T/b/core" log -1 --format=%s) == "alpha: stack feat/x "* ]] && ok "one merge commit named after the branch" || bad "subject: $(git -C "$T/b/core" log -1 --format=%s)"
 out=$(ACU); [[ $out == *"ok feat/x"* ]] && ok "a second run changes nothing" || bad "idempotent: $out"
+
+# a merge that fails without a conflict: an untracked file in core/ is in the way of a file the branch adds
+printf 'y\n' > "$T/dev/y.txt"; git -C "$T/dev" add y.txt; git -C "$T/dev" commit -q -m y1; git -C "$T/dev" push -q origin feat/x
+printf 'mine\n' > "$T/b/core/y.txt"
+head_before=$(git -C "$T/b/core" rev-parse HEAD)
+out=$(ACU); rc=$?
+[[ $rc == 1 && $out == *"git says:"*"untracked"* && $out != *"conflicts"* && $(git -C "$T/b/core" rev-parse HEAD) == "$head_before" ]] \
+  && ok "a non-conflict merge failure reports git's own message, not 'conflicts'" || bad "untracked: rc=$rc $out"
+rm -f "$T/b/core/y.txt"
+out=$(SHARED_COPY_FIXTURE_SESSIONS="$PEER" ACU --mechanism-ok "fixture: the peer is idle"); rc=$?
+[[ $rc == 0 && $out == *"stacked feat/x"* ]] && ok "with a peer, --mechanism-ok hands the marker to the guard and stacks" || bad "marker: rc=$rc $out"
+
+# review of #864 gap (c): a failed fetch with an older remote ref present must not look carried; one failed fetch
+# stops the rest of the run's fetches
+url=$(git -C "$T/b/core" remote get-url origin)
+git -C "$T/b/core" remote set-url origin "$(nat "$T/nowhere.git")"
+printf '{"alpha":{"core/helpers/x.cjs":{"kind":"test","until":"2099-01-01","core_branch":"feat/x"},"k2":{"kind":"test","until":"2099-01-01","core_branch":"feat/y"}}}' > "$T/b/.claude/rules/local-machinery.json"
+out=$(LM); [[ $out == *"or not fetched"*"feat/x"*"not fetched"* ]] && ok "session start names a stale branch as not fetched" || bad "stale start: $out"
+out=$(ACU --check)
+[[ $out == *"!! feat/x"*"not fetched"*"stale"* && $out != *"ok feat/x"* ]] && ok "--check says not fetched instead of carried" || bad "stale check: $out"
+[[ $out == *"feat/y"*"skipped after the failed fetch of feat/x"* ]] && ok "after one failed fetch the next branch is not fetched" || bad "skip: $out"
+git -C "$T/b/core" remote set-url origin "$url"
+printf '{"alpha":{"core/helpers/x.cjs":{"kind":"test","until":"2099-01-01","core_branch":"feat/x"}}}' > "$T/b/.claude/rules/local-machinery.json"
 
 # conflict: the branch rewrites a line core/ changed locally in the alpha stack
 printf 'alpha-local\n' > "$T/b/core/x.txt"; git -C "$T/b/core" commit -q -am "local alpha edit"

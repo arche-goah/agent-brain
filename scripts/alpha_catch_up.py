@@ -5,8 +5,7 @@ WHY (measured 2026-12-08 on the macOS instance): three fixes lay for two days on
 origin/feat/bootup-background (ec60f312, 36e2ba2a, d23de8f7) while the brain's core/ checkout
 stayed on the alpha stack of d0304712: the self-test stayed red and the session start reported
 false start aborts. brain-update.sh stacks an alpha only when the pin moves; for a branch that
-moved under a running alpha there was no path, so the catch-up was a hand `git -C core merge`
-(which the shared-working-copy guard then held).
+moved under a running alpha there was no path.
 
 An alpha declaration in `.claude/rules/local-machinery.json` names its core branch:
     "alpha": {"<id>": {"kind": "test", "until": "...", "core_branch": "feat/x", ...}}
@@ -15,16 +14,32 @@ An alpha declaration in `.claude/rules/local-machinery.json` names its core bran
     alpha_catch_up.py           merge every branch that is ahead into core/ (one merge commit each,
                                 "alpha: stack <branch> <sha> (alpha-catch-up)"); a conflict aborts
                                 the merge, core/ stays where it was, exit 1 and a FAIL line
+    --mechanism-ok "<why>"      hands the marker to the shared-working-copy guard (see below)
 
-core/ with tracked local changes is refused (exit 1): the merge would mix them in.
+The merge runs in core/ through subprocess, out of sight of the PreToolUse shared-working-copy guard
+(content review of #864: a merge the guard held, re-issued through a script). So before every merge the
+script hands the guard the very call it is about to make (`git -C <core> merge --no-ff <tip>`, guard
+helpers/shared-working-copy-guard.cjs, the same hook input) and refuses with the guard's own text when the
+guard denies. A guard that cannot be asked (no node, an error) refuses too: the merge never runs unjudged.
+
+core/ with tracked local changes is refused (exit 1): the merge would mix them in. A merge that fails
+for another reason than a conflict (an untracked file in the way) is reported with git's own message.
+Fetch: 5 s bound per branch, and after the first failed fetch the rest of the run fetches nothing (an
+unreachable origin costs one bound, not one per branch). A branch not fetched says so, also when an older
+remote ref still exists: its count is from that stale ref.
 `behind()` is also read by local-machinery.py at the session start.
 Fixture: scripts/test-alpha-catch-up.sh.
 """
 import argparse
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
+
+FETCH_TIMEOUT = 5
+GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers", "shared-working-copy-guard.cjs")
 
 
 def git(core, *args, timeout=30):
@@ -43,21 +58,27 @@ def branches(decl):
 
 
 def behind(repo, decl, fetch=True):
-    """[(branch, keys, n_ahead or None, tip, note)] for every declared core branch."""
+    """[(branch, keys, n_ahead or None, tip, note)] for every declared core branch.
+    note is "" when the branch was fetched now; when it was not, note starts with "not fetched"."""
     core = os.path.join(repo, "core")
     res = []
     if not os.path.exists(os.path.join(core, ".git")):
         return res
+    failed = ""
     for b, keys in branches(decl).items():
         ref = f"refs/remotes/origin/{b}"
         note = ""
-        if fetch:
+        if fetch and failed:
+            note = f"not fetched: skipped after the failed fetch of {failed}"
+        elif fetch:
             try:
-                r = git(core, "fetch", "-q", "origin", f"+refs/heads/{b}:{ref}", timeout=20)
+                r = git(core, "fetch", "-q", "origin", f"+refs/heads/{b}:{ref}", timeout=FETCH_TIMEOUT)
                 if r.returncode:
                     note = "not fetched: " + ((r.stderr or "").strip().splitlines() or ["?"])[-1]
             except subprocess.TimeoutExpired:
-                note = "not fetched: timeout after 20 s"
+                note = f"not fetched: timeout after {FETCH_TIMEOUT} s"
+            if note:
+                failed = b
         tip = git(core, "rev-parse", "--verify", "-q", ref + "^{commit}").stdout.strip()
         if not tip:
             res.append((b, keys, None, "", note or "branch not on origin"))
@@ -65,6 +86,34 @@ def behind(repo, decl, fetch=True):
         n = git(core, "rev-list", "--count", f"HEAD..{tip}").stdout.strip()
         res.append((b, keys, int(n or 0), tip, note))
     return res
+
+
+def guard_denies(repo, core, tip, marker):
+    """The shared-working-copy guard's verdict on the merge this script is about to run: None (allowed) or
+    the guard's refusal text. The guard gets the hook input it would get for the same call typed by hand."""
+    cmd = f"git -C {shlex.quote(core.replace(os.sep, '/'))} merge --no-ff {tip}"
+    if marker:
+        cmd += f" # MECHANISM-OK: {marker}"
+    node = shutil.which("node")
+    if not node or not os.path.isfile(GUARD):
+        return f"the shared-working-copy guard cannot be asked (node: {node or 'not found'}, guard: {GUARD})"
+    payload = json.dumps({"tool_name": "Bash", "session_id": os.environ.get("CLAUDE_SESSION_ID", ""),
+                          "cwd": repo, "tool_input": {"command": cmd}})
+    try:
+        r = subprocess.run([node, GUARD], input=payload, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=30, env={**os.environ, "CLAUDE_PROJECT_DIR": repo})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"the shared-working-copy guard cannot be asked ({e})"
+    if r.returncode:
+        return f"the shared-working-copy guard failed (rc={r.returncode}: {(r.stderr or '').strip()[:200]})"
+    for line in (r.stdout or "").splitlines():
+        try:
+            out = json.loads(line).get("hookSpecificOutput") or {}
+        except (ValueError, AttributeError):
+            continue
+        if out.get("permissionDecision") == "deny":
+            return out.get("permissionDecisionReason") or "denied"
+    return None
 
 
 def load(repo):
@@ -79,9 +128,12 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", default=os.environ.get("CLAUDE_PROJECT_DIR") or ".")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--mechanism-ok", default="", metavar="WHY",
+                    help="the marker the shared-working-copy guard names, with its justification")
     a = ap.parse_args(argv)
-    core = os.path.join(a.repo, "core")
-    rows = behind(a.repo, load(a.repo))
+    repo = os.path.abspath(a.repo)
+    core = os.path.join(repo, "core")
+    rows = behind(repo, load(repo))
     if not rows:
         print("alpha-catch-up: no alpha names a core_branch")
         return 0
@@ -91,25 +143,45 @@ def main(argv):
     rc = 0
     for b, keys, n, tip, note in rows:
         who = ", ".join(keys)
+        stale = f" ({note}; counted from the last fetched ref, which may be stale)" if note else ""
         if n is None:
             print(f"!! {b} ({who}): {note}")
             rc = rc if a.check else 1
             continue
         if n == 0:
-            print(f"ok {b} ({who}): core/ carries it{' - ' + note if note else ''}")
+            if note:
+                print(f"!! {b} ({who}): core/ carries the last fetched ref{stale}")
+                rc = rc if a.check else 1
+            else:
+                print(f"ok {b} ({who}): core/ carries it")
             continue
         if a.check:
-            print(f"!! {b} ({who}): {n} commit(s) ahead of core/ - python3 core/scripts/alpha_catch_up.py (or `python`)")
+            print(f"!! {b} ({who}): {n} commit(s) ahead of core/{stale} - python3 core/scripts/alpha_catch_up.py (or `python`)")
             continue
+        denied = guard_denies(repo, core, tip, a.mechanism_ok)
+        if denied:
+            print(f"FAIL {b} ({who}): the shared-working-copy guard holds the merge of {tip[:8]} into core/, nothing merged:\n"
+                  f"{denied}\n(the marker goes in as: alpha_catch_up.py --mechanism-ok \"<why>\")")
+            rc = 1
+            continue
+        head = git(core, "rev-parse", "HEAD").stdout.strip()
         m = git(core, "-c", "user.name=alpha-catch-up", "-c", "user.email=alpha-catch-up@localhost",
                 "merge", "--no-ff", "--no-edit", "-m", f"alpha: stack {b} {tip[:8]} (alpha-catch-up, {n} new)", tip)
         if m.returncode:
-            git(core, "merge", "--abort")
-            print(f"FAIL {b} ({who}): merge of {tip[:8]} conflicts with core/ - aborted, core/ unchanged; "
-                  f"rebase the branch on the running alpha or stack it by hand")
+            gd = git(core, "rev-parse", "--absolute-git-dir").stdout.strip()
+            if gd and os.path.exists(os.path.join(gd, "MERGE_HEAD")):
+                files = git(core, "diff", "--name-only", "--diff-filter=U").stdout.split()
+                git(core, "merge", "--abort")
+                print(f"FAIL {b} ({who}): merge of {tip[:8]} conflicts with core/ ({', '.join(files) or '?'}) - aborted, "
+                      f"core/ unchanged; rebase the branch on the running alpha or stack it by hand")
+            else:
+                said = " | ".join(x.strip() for x in ((m.stderr or "") + (m.stdout or "")).splitlines() if x.strip())
+                moved = git(core, "rev-parse", "HEAD").stdout.strip() != head
+                print(f"FAIL {b} ({who}): merge of {tip[:8]} did not run{' (HEAD moved!)' if moved else ', core/ unchanged'}"
+                      f" - git says: {said or '?'}")
             rc = 1
             continue
-        print(f"stacked {b} ({who}): {n} new commit(s), core/ now {git(core, 'rev-parse', '--short', 'HEAD').stdout.strip()}")
+        print(f"stacked {b} ({who}): {n} new commit(s){stale}, core/ now {git(core, 'rev-parse', '--short', 'HEAD').stdout.strip()}")
     return rc
 
 
