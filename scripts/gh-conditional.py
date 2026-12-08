@@ -12,10 +12,14 @@ Usage: gh-conditional.py <cache-dir> <api-path>
   prints the response body (from GitHub on 200, from the cache on 304); exit 0. Any other answer (an error, no
   network, 304 without a cached body): prints nothing, exit 1 - the caller sees an empty answer, as with a failed
   `gh api` before. Cache files older than 7 days are removed on the way (a cursor that moved leaves its old path).
+  GH_CONDITIONAL_GH: the gh command line (shlex-split, default `gh`). A fixture names its fake there: on Windows a
+  Python child resolves a bare `gh` by PATHEXT and runs the real CLI, never a bash fake first on PATH (Windows review
+  of #886: the fixture's comment cases reached the real API).
 """
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -25,7 +29,7 @@ KEEP_S = 7 * 86400
 
 def main(argv):
     if len(argv) != 3:
-        print(__doc__.splitlines()[-6], file=sys.stderr)
+        print(next(x for x in __doc__.splitlines() if x.startswith("Usage:")), file=sys.stderr)
         return 2
     cache, path = argv[1], argv[2]
     os.makedirs(cache, exist_ok=True)
@@ -34,7 +38,7 @@ def main(argv):
     if os.path.isfile(key + ".etag") and os.path.isfile(key + ".body"):
         with open(key + ".etag", encoding="utf-8") as fh:
             etag = fh.read().strip()
-    cmd = ["gh", "api", "-i"] + (["-H", "If-None-Match: " + etag] if etag else []) + [path]
+    cmd = shlex.split(os.environ.get("GH_CONDITIONAL_GH") or "gh") + ["api", "-i"] + (["-H", "If-None-Match: " + etag] if etag else []) + [path]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
