@@ -175,6 +175,13 @@ turn "$tmp/h2.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h2.jsonl"; as
 expect "control: the re-issue that repeats the promise still blocks" block "$(run "$tmp/h2.jsonl")"
 turn "$tmp/h3.jsonl" "why did you stop?" "$gatew" "$(txt 'Done.')"; hold >> "$tmp/h3.jsonl"; asst "$promise" >> "$tmp/h3.jsonl"
 expect "a mechanism written before the hold still carries the re-issued promise" pass "$(run "$tmp/h3.jsonl")"
+# Windows review of #871 (P1/P4): an UNRELATED check's hold answered by a fragment does not erase the promise the
+# operator already read - only this gate's own hold replaces the draft
+other() { printf '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\\nCAUSE - name the cause"}}\n'; }
+turn "$tmp/h4.jsonl" "why did you stop?" "$promise"; other >> "$tmp/h4.jsonl"; asst "$(txt 'Cause: missing path.')" >> "$tmp/h4.jsonl"
+expect "another check's hold answered by a fragment: the promise still blocks" block "$(run "$tmp/h4.jsonl")"
+turn "$tmp/h5.jsonl" "why did you stop?" "$(txt 'Draft one.')" ; other >> "$tmp/h5.jsonl"; asst "$promise" >> "$tmp/h5.jsonl"; other >> "$tmp/h5.jsonl"; asst "$(txt 'Fixed.')" >> "$tmp/h5.jsonl"
+expect "a promise in a middle draft between two unrelated holds still blocks" block "$(run "$tmp/h5.jsonl")"
 
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail

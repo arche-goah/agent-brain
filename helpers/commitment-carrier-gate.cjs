@@ -31,7 +31,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
-const { declare } = require('./stop-echo.cjs');
+const { declare, ownEcho } = require('./stop-echo.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -92,8 +92,11 @@ function addedLines(old, neu) {
 }
 
 /** This turn: [{kind:'text', text}] and [{kind:'write', file, text, added}] since the last operator message. */
-function turnEvents(transcriptPath) {
+function turnEvents(transcriptPath, input = {}) {
   const events = [];
+  // only THIS gate's own hold drops the held draft: another check's hold may be answered by a fragment, and the
+  // operator has read the held draft (Windows review of #871, probes P1/P2/P4)
+  const own = ownEcho(input, /EMPTY PROMISE/);
   const questionAnswered = questionAnswers();   // the operator's question-tool answer ends the window too
   for (const line of readTail(transcriptPath)) {
     if (!line.trim()) continue;
@@ -104,7 +107,7 @@ function turnEvents(transcriptPath) {
     if (!msg || !isTranscriptRecord(d)) continue;
     if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
-      if (HOOK_ECHO.test(msg.content)) { events.push({ held: true }); continue; }
+      if (HOOK_ECHO.test(msg.content)) { if (own.test(msg.content)) events.push({ held: true }); continue; }
       if (!isNotification(msg.content) && !isAgentOrigin(d)) events.push({ boundary: true });
       continue;
     }
@@ -247,7 +250,7 @@ if (require.main === module) {
     let loose = [], prose = [];
     try {
       const root = input.cwd || process.cwd();
-      const events = turnEvents(input.transcript_path), inst = loadInstance(root);
+      const events = turnEvents(input.transcript_path, input), inst = loadInstance(root);
       loose = looseCommitments(events, inst);
       prose = proseRules(events, inst, root);
     } catch (e) { return allow(); }   // unreadable transcript never blocks
