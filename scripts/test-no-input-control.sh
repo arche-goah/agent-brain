@@ -85,6 +85,20 @@ expect "  ... the same ledger carried by a substitution into a later runner stil
 expect "  ... the same ledger carried by a PowerShell variable into iex still runs (control)" deny "$(call PowerShell "{\"command\":$(js "\$c = Get-Content docs/ledger.md -Raw; iex \$c")}")"
 printf 'tell application "%s" to %s "a"\n' "$SE" "$KS" > "$T/drive.applescript"
 expect "  ... a script file that types keys is still caught (control)" deny "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md; osascript drive.applescript")}")"
+# The Windows content review of #865: a script name only exempts a doc when the script itself follows a runner
+# (`<runner> [opts] <script> … <doc>`), never across a pipe or a `<`; a segment that copies or moves a doc feeds.
+expect "  ... a script name before the doc in a cat piped into the runner still runs (control)" deny "$(call Bash "{\"command\":$(js "cat reconcile.py docs/ledger.md | $P3 -")}")"
+expect "  ... a script name after 'runner -' with the doc on stdin still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 - reconcile.py < docs/ledger.md")}")"
+expect "  ... a doc copied to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... the same copy chained with && still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k.py && $P3 k.py")}")"
+expect "  ... a doc moved to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "mv docs/ledger.md k.sh || true; bash k.sh")}")"
+expect "  ... a PowerShell Copy-Item of the doc, then run, still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Copy-Item docs/ledger.md k.ps1; pwsh -File k.ps1")}")"
+expect "  ... a doc redirected into a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.py; $P3 k.py")}")"
+expect "  ... the same redirect chained with && still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.py && $P3 k.py")}")"
+expect "  ... a doc teed into a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md | tee k.py; $P3 k.py")}")"
+expect "  ... a background job that runs the doc on stdin still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 -c \"print(1)\" & $P3 - < docs/ledger.md")}")"
+expect "  ... a doc that is a script's argument in one segment and run directly in the next still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py --ledger docs/ledger.md; $P3 docs/ledger.md")}")"
+expect "  ... Get-Content of a script and the doc piped into python still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Get-Content reconcile.py, docs/ledger.md | python -")}")"
 # 2026-11-06: a doc path inside a quoted -c string is read, not run; a redirect target is written, not run.
 expect "a doc file opened for reading inside -c is no run" allow "$(call Bash "{\"command\":$(js "$P3 -c \"print(open('$N').read()[:10])\"")}")"
 expect "a doc file as a redirect target, the runner named only in quoted text, is no run" allow "$(call Bash "{\"command\":$(js "printf '%s\\n' 'use $P3 here' >> $N")}")"

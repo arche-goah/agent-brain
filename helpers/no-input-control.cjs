@@ -53,7 +53,9 @@ const OWN_FILES = /(?:^|[\\/])(?:no-input-control\.cjs|test-no-input-control\.sh
 const SCRIPT_EXT = /\.(?:py|js|cjs|mjs|sh|ps1|ahk|applescript|scpt|vbs|bat|cmd)$/i;
 const DOC_EXT = /\.(?:md|mdx|markdown|txt|rst)$/i;
 // A path in front (C:/Python312/python.exe, /usr/bin/python3) and an .exe ending are the same runner.
-const RUNNER = /(?:^|[\s;&|(`"'\/\\])(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\.|iex|invoke-expression)(?:\.exe)?(?=[\s;&|)`"']|$)/i;
+const RUNNERS = 'python[\\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\\.|iex|invoke-expression';
+const RUNNER = new RegExp(`(?:^|[\\s;&|(\`"'\\/\\\\])(?:${RUNNERS})(?:\\.exe)?(?=[\\s;&|)\`"']|$)`, 'i');
+const RUNNER_TOK = new RegExp(`^(?:.*[\\/\\\\])?(?:${RUNNERS})(?:\\.exe)?$`, 'i');
 
 function loadInstance(projectDir) {
   const fp = projectDir && path.join(projectDir, '.claude', 'rules', 'no-input-control.json');
@@ -102,29 +104,40 @@ function texts(toolName, ti, cwd) {
     // read of a ledger inside `-c`, and twice an append of a ledger entry whose text named the interpreter,
     // were refused because the ledger's own content describes the OS input path. Script files keep the
     // full reading (quoted or not).
-    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
+    // A redirect INTO a script name is a write of code that a later segment may run: it stays visible as a marker.
+    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
+      .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && SCRIPT_EXT.test(t) ? ' WRITES_SCRIPT ' : ' '));
     const runs = RUNNER.test(bare);
-    // A doc file that stands AFTER a script file in the same simple command is that script's argument, not code run
-    // by the interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
-    // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
-    const argOfScript = new Set();
-    for (const seg of bare.split(/[;&|\n]+/)) {
-      let afterScript = false;
-      for (const tok of seg.split(/[\s()<>"'`]+/)) {
-        if (afterScript && DOC_EXT.test(tok)) argOfScript.add(tok);
-        if (SCRIPT_EXT.test(tok)) afterScript = true;
-      }
-    }
     // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN
     // segment (macOS instance 2026-12-08: `grep … ledger.md; python3 -c "…"` was refused because the ledger quotes
     // the AppleScript window lock). A pipe stays one segment (`cat x.md | python3 -` runs x.md); a segment that
-    // carries a value to a later one (`$(…)`, backticks, `X=…`, PowerShell `$x = …`) keeps the whole-command reading.
-    const FEEDS = /\$\(|`|(?:^|\s)\$?[A-Za-z_]\w*\s*=/;
-    const segToks = new Set();
+    // carries a value to a later one (`$(…)`, backticks, `X=…`, PowerShell `$x = …`) keeps the whole-command reading,
+    // and so does a segment that copies, moves or writes a file a later segment can run (cp, mv, Copy-Item, tee,
+    // `>` into a script name; the Windows content review of #865: `cp x.md k.py; python3 k.py` ran x.md).
+    const FEEDS = new RegExp('\\$\\(|`|(?:^|\\s)\\$?[A-Za-z_]\\w*\\s*=|\\bWRITES_SCRIPT\\b|(?:^|[\\s(])(?:cp|mv|ln|install|copy|move|'
+      + 'ren|rename-item|copy-item|move-item|cpi|mi|tee|tee-object|set-content|add-content|out-file)(?:\\.exe)?(?=\\s|$)', 'i');
+    // A doc file that stands after `<runner> [options] <script>` is that script's argument, not code run by the
+    // interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
+    // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
+    // Only there: never across a pipe or `&`, never after a `<` (stdin), never after a script name a non-runner
+    // reads (the Windows content review of #865: `cat a.py x.md | python3 -` and `python3 - a.py < x.md` ran x.md).
+    const docToks = new Set();
     for (const seg of bare.split(/&&|\|\||[;\n]/)) {
-      if (RUNNER.test(seg) || (runs && FEEDS.test(seg))) for (const t of seg.split(/[\s()<>"'`]+/)) segToks.add(t);
+      if (!(RUNNER.test(seg) || (runs && FEEDS.test(seg)))) continue;
+      for (const part of seg.split(/[|&]/)) {
+        const [head, ...stdin] = part.split('<');
+        const toks = head.split(/[\s()>"'`]+/).filter(Boolean);
+        let argFrom = toks.length;
+        for (let i = 0; i < toks.length && argFrom === toks.length; i++) {
+          if (!RUNNER_TOK.test(toks[i])) continue;
+          let k = i + 1;
+          while (k < toks.length && /^--?\w/.test(toks[k])) k++;
+          if (k < toks.length && SCRIPT_EXT.test(toks[k])) argFrom = k + 1;
+        }
+        toks.forEach((t, i) => { if (i < argFrom && DOC_EXT.test(t)) docToks.add(t); });
+        for (const t of stdin.join(' ').split(/[\s()>"'`]+/)) if (DOC_EXT.test(t)) docToks.add(t);
+      }
     }
-    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/).filter((t) => !argOfScript.has(t) && segToks.has(t)));
     for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
       if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
       const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
