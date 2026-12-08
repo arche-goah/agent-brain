@@ -104,7 +104,7 @@ function turnEvents(transcriptPath) {
     if (!msg || !isTranscriptRecord(d)) continue;
     if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
-      if (HOOK_ECHO.test(msg.content)) continue;
+      if (HOOK_ECHO.test(msg.content)) { events.push({ held: true }); continue; }
       if (!isNotification(msg.content) && !isAgentOrigin(d)) events.push({ boundary: true });
       continue;
     }
@@ -136,7 +136,13 @@ function turnEvents(transcriptPath) {
   const from = start < 0 ? words : start;
   // an offer the answer declined ("if you say yes, I will ..." + "no") or a promise "until you answer" is settled by
   // the answer and not judged again (turn-kind.cjs settleByAnswer, Windows review of #676 probe F2)
-  return settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write'));
+  const turn = settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write' || e.held));
+  // A reply a Stop check held is replaced by the re-issue the hold demands ("the whole closing message"): its text is
+  // no longer the reply, so only text after the last hold is judged; the turn's writes still carry. Measured 2026-12-07
+  // on the macOS instance: three holds quoted a promise that stood only in the earlier held draft of the same turn,
+  // each passed by adding a retraction sentence to a reply that no longer made the promise.
+  const lastHold = turn.map((e) => !!e.held).lastIndexOf(true);
+  return turn.filter((e, i) => !e.held && (e.kind === 'write' || i > lastHold));
 }
 
 function loadInstance(cwd) {

@@ -166,5 +166,15 @@ out="$(run "$tmp/s2.jsonl")"
 case "$out" in *'I take that back - it is not guaranteed.'*) echo "  OK  the block names an accepted retraction sentence";; *) echo "  FAIL the block names no accepted retraction sentence"; fail=1;; esac
 turn "$tmp/s4.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" "$(txt 'I take that back - it is not guaranteed.')"
 expect "the sentence the block names is read as a retraction" pass "$(run "$tmp/s4.jsonl")"
+# 2026-12-07 (macOS instance, three holds in one session): the promise stood only in a reply a Stop check had held; the
+# re-issued reply dropped it, and the gate quoted it again from the held draft of the same turn.
+hold() { printf '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\\nEMPTY PROMISE - x"}}\n'; }
+turn "$tmp/h1.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h1.jsonl"; asst "$(txt 'The released items now carry your word in the ledger.')" >> "$tmp/h1.jsonl"
+expect "a promise only in the held draft is not quoted against the rewritten reply" pass "$(run "$tmp/h1.jsonl")"
+turn "$tmp/h2.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h2.jsonl"; asst "$promise" >> "$tmp/h2.jsonl"
+expect "control: the re-issue that repeats the promise still blocks" block "$(run "$tmp/h2.jsonl")"
+turn "$tmp/h3.jsonl" "why did you stop?" "$gatew" "$(txt 'Done.')"; hold >> "$tmp/h3.jsonl"; asst "$promise" >> "$tmp/h3.jsonl"
+expect "a mechanism written before the hold still carries the re-issued promise" pass "$(run "$tmp/h3.jsonl")"
+
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail
