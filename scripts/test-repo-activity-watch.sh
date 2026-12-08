@@ -24,7 +24,8 @@ mkdir -p "$T/bin" "$T/data" "$T/clones"
 # fails only those calls, with gh's error on stderr. A REST call with a query string is answered
 # like GitHub: `since` on the LAST UPDATE and inclusive, `sort`/`direction`, `per_page`/`page`
 # (default order: ascending id = file order). The temp dir never reaches a native process as
-# data: python reads the answer file on stdin.
+# data: python reads the answer file on stdin, and the fake reaches gh-conditional.py only as a
+# native path (GH_CONDITIONAL_GH below).
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_DOWN:-0}" = 1 ] && exit 1
@@ -110,6 +111,11 @@ fi
 [ -f "$f" ] && cat "$f" || echo '[]'
 EOF
 chmod +x "$T/bin/gh"
+# gh-conditional.py starts gh from Python, and on Windows a bare `gh` resolves by PATHEXT to the real CLI, never to the
+# bash fake above (Windows review of #886: the comment cases reached the real API). Name the fake explicitly, through
+# bash, in native form; exported so no child of this fixture can reach the real gh that way.
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+export GH_CONDITIONAL_GH="'$(native "$(command -v bash)")' '$(native "$T/bin/gh")'"
 
 D="$T/data"
 printf '%s' '[
@@ -451,6 +457,10 @@ out4=$(run k "acme/one" FAKE_LOG="$T/fake.log")
 has   "a change after a 304 round still arrives" "COMMENT acme/one u7 [peer]" "$out4"
 rm -rf "$T/state/repo-activity-k-etags"; out5=$(run k "acme/one" FAKE_LOG="$T/fake.log")
 hasnt "without its cache the watch asks plainly and repeats nothing (control)" "COMMENT acme/one u7" "$out5"
+# Windows review of #886: the fake is reached through GH_CONDITIONAL_GH, never through PATH - with the fake NOT on PATH
+# the comment list still comes from it (on the first head a bare `gh` ran: the real CLI, or none)
+out=$(env FAKE_DIR="$D" "$PY" "$HERE/gh-conditional.py" "$(native "$T/probe-etags")" "repos/acme/one/issues/comments?since=2026-01-01T00:00:00Z" 2>&1)
+has   "gh-conditional runs the gh the fixture names, not the one on PATH" '"u1"' "$out"
 
 echo
 if [[ $fails -eq 0 ]]; then echo "test-repo-activity-watch: all $checks checks passed"; exit 0; fi
