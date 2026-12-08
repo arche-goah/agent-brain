@@ -98,6 +98,13 @@ expect "  ... the same redirect chained with && still runs (control)" deny "$(ca
 expect "  ... a doc teed into a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md | tee k.py; $P3 k.py")}")"
 expect "  ... a background job that runs the doc on stdin still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 -c \"print(1)\" & $P3 - < docs/ledger.md")}")"
 expect "  ... a doc that is a script's argument in one segment and run directly in the next still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py --ledger docs/ledger.md; $P3 docs/ledger.md")}")"
+expect "  ... a script's doc argument whose output is piped into a runner still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py docs/ledger.md | $P3 -")}")"
+expect "  ... a script's doc argument whose output is written to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py docs/ledger.md > k.py; $P3 k.py")}")"
+expect "  ... a doc copied by dd to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "dd if=docs/ledger.md of=k.py; $P3 k.py")}")"
+expect "  ... a doc symlinked to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "ln -s docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... a doc installed to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "install docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... a doc copied to a name without extension, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k; $P3 k")}")"
+expect "  ... a doc handed over by process substitution still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 <(cat docs/ledger.md)")}")"
 expect "  ... Get-Content of a script and the doc piped into python still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Get-Content reconcile.py, docs/ledger.md | python -")}")"
 # 2026-11-06: a doc path inside a quoted -c string is read, not run; a redirect target is written, not run.
 expect "a doc file opened for reading inside -c is no run" allow "$(call Bash "{\"command\":$(js "$P3 -c \"print(open('$N').read()[:10])\"")}")"

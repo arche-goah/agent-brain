@@ -121,24 +121,32 @@ function texts(toolName, ti, cwd) {
     // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
     // Only there: never across a pipe or `&`, never after a `<` (stdin), never after a script name a non-runner
     // reads (the Windows content review of #865: `cat a.py x.md | python3 -` and `python3 - a.py < x.md` ran x.md).
+    // Nor where the script's output goes on to a runner: piped into one (`python3 a.py x.md | python3 -`) or
+    // written by a feeding segment (`python3 a.py x.md > k.py; python3 k.py`) - the coordinating session's
+    // counter-check of #865. A `name=` prefix is no part of the path (`dd if=x.md of=k.py`).
+    const unprefix = (t) => t.replace(/^[\w-]*=/, '');
     const docToks = new Set();
     for (const seg of bare.split(/&&|\|\||[;\n]/)) {
-      if (!(RUNNER.test(seg) || (runs && FEEDS.test(seg)))) continue;
-      for (const part of seg.split(/[|&]/)) {
-        const [head, ...stdin] = part.split('<');
-        const toks = head.split(/[\s()>"'`]+/).filter(Boolean);
+      const feeds = runs && FEEDS.test(seg);
+      if (!(RUNNER.test(seg) || feeds)) continue;
+      const parts = seg.split(/([|&])/);
+      for (let p = 0; p < parts.length; p += 2) {
+        let pipedToRunner = false;
+        for (let q = p + 2; q < parts.length && parts[q - 1] === '|'; q += 2) if (RUNNER.test(parts[q])) pipedToRunner = true;
+        const [head, ...stdin] = parts[p].split('<');
+        const toks = head.split(/[\s()>"'`]+/).filter(Boolean).map(unprefix);
         let argFrom = toks.length;
-        for (let i = 0; i < toks.length && argFrom === toks.length; i++) {
+        for (let i = 0; i < toks.length && argFrom === toks.length && !feeds && !pipedToRunner; i++) {
           if (!RUNNER_TOK.test(toks[i])) continue;
           let k = i + 1;
           while (k < toks.length && /^--?\w/.test(toks[k])) k++;
           if (k < toks.length && SCRIPT_EXT.test(toks[k])) argFrom = k + 1;
         }
         toks.forEach((t, i) => { if (i < argFrom && DOC_EXT.test(t)) docToks.add(t); });
-        for (const t of stdin.join(' ').split(/[\s()>"'`]+/)) if (DOC_EXT.test(t)) docToks.add(t);
+        for (const t of stdin.join(' ').split(/[\s()>"'`]+/).map(unprefix)) if (DOC_EXT.test(t)) docToks.add(t);
       }
     }
-    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
+    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/).map(unprefix)) {
       if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
       const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
       try { if (fs.statSync(fp).size < 2_000_000) out.push(fs.readFileSync(fp, 'utf8')); } catch (e) { /* not a file */ }
