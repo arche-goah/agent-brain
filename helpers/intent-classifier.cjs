@@ -222,7 +222,7 @@ if (require.main === module) {
     process.stdin.on('end', () => {
       try {
         const inp = JSON.parse(data || '{}');
-        // mode "answer": no gate reads it yet (they read mode "hook")
+        // mode "answer": conditional-order-gate.cjs reads it for a question-tool answer (the other gates read mode "hook")
         const answer = inp.tool_name === 'AskUserQuestion';
         const text = answer ? answerText(inp) : String(inp.prompt || '');
         if (!text.trim()) hookExit(0);

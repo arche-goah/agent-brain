@@ -45,7 +45,9 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { isNotification, isSkillExpansion, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
+const { isNotification, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
+// The classifier's own form of a question-tool answer: its record of the answer is matched on this text.
+const { answerText: classifierAnswerText } = require('./intent-classifier.cjs');
 // A push is git's push SUBCOMMAND, not "git … push" anywhere in the line (git-push.cjs, 2026-10-26).
 const { isGitPush } = require('./git-push.cjs');
 const { answerHalves, invocations } = require('./published-text.cjs');
@@ -169,14 +171,6 @@ function sentences(text) {
   return text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 }
 
-/** The operator's text of a user record, or null when the record is no operator text. */
-function promptText(msg) {
-  if (typeof msg.content === 'string') return msg.content;
-  if (!Array.isArray(msg.content) || msg.content.some((b) => b && b.type === 'tool_result')) return null;
-  const t = msg.content.filter((b) => b && b.type === 'text').map((b) => b.text).join('\n');
-  return t || null;
-}
-
 /** The operator's half of a question-tool answer record (its tool_result content, string or text blocks): only the
  * answer of each `"question"="answer"` pair - the whole pair is quoted and stripQuoted would drop it (Windows review
  * 2026-11-12). No pair: the whole text, unsure means stricter. */
@@ -203,6 +197,7 @@ function analyze(transcriptPath) {
   }
   let operator = null;
   let operatorAt = '';
+  let answerKey = null;   // set when the newest operator word is a question-tool answer
   let texts = [];
   let agents = 0;
   const answered = questionAnswers();
@@ -211,22 +206,30 @@ function analyze(transcriptPath) {
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
     const queued = queuedHumanPrompt(d);
-    if (queued !== null) { operator = queued; operatorAt = d.timestamp || ''; texts = []; agents = 0; continue; }
+    if (queued !== null) { operator = queued; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0; continue; }
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
     // The operator's answer in the question tool is the newest operator word too (measured 2026-11-07: the gate held
-    // a push on a condition from the FIRST prompt although an answer in the question tool came after it; promptText
-    // skips every tool_result). The answer text itself may carry a condition, so it becomes `operator`.
+    // a push on a condition from the FIRST prompt although an answer in the question tool came after it; a typed-prompt
+    // reader skips every tool_result). The answer text itself may carry a condition, so it becomes `operator`.
     if (answered(d)) {
       operator = answerText(msg); operatorAt = d.timestamp || ''; texts = []; agents = 0;
+      // The classifier's text of this answer (its record keeps the same "Question: … Answer: …" form), so the answer's
+      // own record can decide like a typed prompt's (below).
+      answerKey = d.toolUseResult && typeof d.toolUseResult === 'object' ? classifierAnswerText({ tool_response: d.toolUseResult }) : '';
       continue;
     }
     if (msg.role === 'user') {
-      // A loaded skill's text: no condition, no new turn (2026-10-19, "then" in session-close).
-      if (isSkillExpansion(d) || isAgentOrigin(d)) continue;
-      const t = promptText(msg);
+      // Only a prompt the operator typed is the operator's word (turn-kind.cjs operatorPrompt). A user record with
+      // isMeta is the harness's or another agent's text: a loaded skill (2026-10-19, "then" in session-close), a Stop
+      // hook's feedback, an image note, and the instruction /goal writes ("Briefly acknowledge the goal, then
+      // immediately start …"), which held every push of two sessions (macOS instance, 2026-11-27/28). Measured
+      // 2026-12-08 on the macOS instance over 1360 transcripts (Claude Code 2.1.205-2.1.339): 9422 isMeta user records
+      // without a source tool, a peer or a timer origin, 0 of them with a text the operator typed in the same
+      // transcript; a message typed mid-turn arrives as a queued_command (handled above).
+      const t = operatorPrompt(d);
       if (t === null || HOOK_ECHO.test(t) || isNotification(t)) continue;
-      operator = t; operatorAt = d.timestamp || ''; texts = []; agents = 0;   // a new turn starts here
+      operator = t; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0;   // a new turn starts here
       continue;
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
@@ -237,7 +240,7 @@ function analyze(transcriptPath) {
       }
     }
   }
-  return { operator, operatorAt, texts, agents };
+  return { operator, operatorAt, answerKey, texts, agents };
 }
 
 function deny(hit, why) {
@@ -299,10 +302,15 @@ process.stdin.on('end', () => {
   // (2026-10-30: "after #217 and #195" in the operator's language passed the word list), and 82 of 115 holds in 14
   // days were passed by marker.
   // Waive only on the record of exactly this prompt (intentExact); a hold may come from the looser match (intentFor).
-  const list = intents(input.transcript_path, cwd);
-  const own = intentExact(list, seen.operatorAt, seen.operator);
+  // A question-tool answer is read against the classifier's answer records (mode "answer", the same model call on
+  // PostToolUse) and their text form; a typed prompt against the prompt records. Before (macOS instance 2026-12-06), an
+  // answer was matched against prompt records only and never found its own: the words alone decided it.
+  const answer = seen.answerKey !== null && seen.answerKey !== undefined;
+  const list = intents(input.transcript_path, cwd, answer ? 'answer' : 'hook');
+  const key = answer ? seen.answerKey : seen.operator;
+  const own = key ? intentExact(list, seen.operatorAt, key) : null;
   if (own && own.condition === false) return allow();
-  const intent = own || intentFor(list, seen.operatorAt, seen.operator);
+  const intent = own || (key ? intentFor(list, seen.operatorAt, key) : null);
   if (intent && intent.condition === true && !hit) {
     hit = { sentence: stripQuoted(seen.operator).replace(/\s+/g, ' ').trim(), word: 'the prompt classifier read a condition', classifier: true };
   }
