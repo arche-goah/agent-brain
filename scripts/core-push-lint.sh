@@ -140,9 +140,22 @@ $(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/
   FAIL selftest $f"; }
     done < <(cd "$DIR" && "$PY" scripts/fixture-counts.py --selftests 2>/dev/null)
   fi
+  # The OS-trap register's mechanized checks read the WHOLE tree (every shell file, every .py), so no changed file names
+  # them and the reader-fixture rule never picks them; they run every time, each about a second (measured 2026-12-08).
+  # agent-brain#885: a new suite chose python3 without its run probe, the push lint stamped GREEN, CI went red on
+  # scripts/test-python-probe.sh. The list is the register's own `check:` lines - one source.
+  if [ -f "$DIR/docs/os-traps.md" ]; then
+    while IFS= read -r f; do
+      [ -f "$DIR/$f" ] || continue
+      extra=$((extra + 1))
+      case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
+      [ $? -eq 0 ] || { rc=1; out="$out
+  FAIL os-trap check $f"; }
+    done < <(grep -aE '^check:' "$DIR/docs/os-traps.md" | grep -aoE 'scripts/(test-[A-Za-z0-9_.-]+\.sh|[A-Za-z0-9_.-]+-test\.py)' | sort -u)
+  fi
   if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
   else summary="$summary; $n touched fixture(s)"; fi
-  summary="$summary, $extra contract/workflow/selftest check(s)"
+  summary="$summary, $extra contract/workflow/selftest/os-trap check(s)"
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
