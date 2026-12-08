@@ -558,6 +558,13 @@ def scan_rules(C):
     return out
 
 
+def rule_key(r, i):
+    """What a rule in a rule list is called: its `id`, else its list position. The one source for the inventory
+    (scan_guard_rules) and the dead-declaration reader (dead_rule_ids) - Windows review of PR 883: a second copy
+    without the position fallback reported six positional declarations of existing rules as dead."""
+    return str(r.get("id") or i)
+
+
 def scan_guard_rules(C):
     """Guard rules of the instance (`.claude/rules/mechanism-rules.json`), one item per rule:
     a rule refuses or allows a command in this brain only, so a general one is a deviation
@@ -576,7 +583,7 @@ def scan_guard_rules(C):
     for i, r in enumerate(rules or []):
         if not isinstance(r, dict) or not r.get("pattern"):
             continue
-        rid = f".claude/rules/mechanism-rules.json#{r.get('id') or i}"
+        rid = f".claude/rules/mechanism-rules.json#{rule_key(r, i)}"
         if r["pattern"] in known:
             C.core_hooks.append(("guard-rule", f"{rid} (core)"))
             continue
@@ -1031,8 +1038,9 @@ def dead_rule_ids(decl, repo):
     """A declaration `<rule file>.json#<id>` whose id the rule file no longer carries (2026-12-08, macOS instance: `#tag`
     and `#core_tag_pin_review` stood in local-machinery.json, the latter dead since 2026-11-29 - a declaration that
     covers nothing keeps a deviation alive in the list and hides that the rule went). Read: JSON files with a `rules`
-    list (or a top-level list) whose items carry `id`; a key whose id is a word-bounded prefix of a live id counts
-    (covers()). A file that cannot be read is named too."""
+    list (or a top-level list) of rule objects; a rule is named by rule_key() (its id, else its list position - the
+    name the inventory gives it, so a positional declaration `#4` of an existing rule stays silent); a key whose id
+    is a word-bounded prefix of a live id counts (covers()). A file that cannot be read is named too."""
     out = []
     for sec in ("instance", "external", "alpha"):
         for key in (decl.get(sec) or {}):
@@ -1050,9 +1058,11 @@ def dead_rule_ids(decl, repo):
                 out.append(f"{k} ({sec}: {rel} unreadable or gone)")
                 continue
             items = data.get("rules") if isinstance(data, dict) else data
-            ids = [str(r.get("id")) for r in (items or []) if isinstance(r, dict) and r.get("id")]
+            if not isinstance(items, list):
+                continue  # no rule list (ids under another key): not this reader's shape
+            ids = [rule_key(r, i) for i, r in enumerate(items) if isinstance(r, dict)]
             if not ids:
-                continue  # a file without rule ids: not this reader's shape
+                continue  # a list without rule objects: not this reader's shape
             if not any(covers(f"{rel}#{frag}", f"{rel}#{i}") for i in ids):
                 out.append(f"{k} ({sec}: no rule with id `{frag}` in {rel} any more)")
     return out

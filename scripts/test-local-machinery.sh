@@ -595,6 +595,23 @@ print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "
 [[ "$out" != *"#tag ("* && "$out" != *"#merge ("* ]] && ok "live-rule-ids-silent" || bad "live-rule-ids-silent: $out"
 [[ "$out" == *"gone.json#a (instance:"*"unreadable or gone"* ]] && ok "rule-file-gone-named" || bad "rule-file-gone-named: $out"
 [[ "$out" != *"f.md"* ]] && ok "non-json-anchor-not-read" || bad "non-json-anchor-not-read: $out"
+# a mixed rule file (some rules with an id, some without): a rule without an id is named by its list position, the
+# form scan_guard_rules() gives it (Windows review of PR 883: six positional declarations #4..#9 of existing rules
+# were reported as dead at every session start); a position past the end and a vanished id stay dead
+mkdir -p "$T/dm/.claude/rules"
+printf '{"rules":[{"id":"tag","pattern":"a"},{"pattern":"b"},{"pattern":"c"},{"id":"merge","pattern":"d"},{"pattern":"e"}]}\n' > "$T/dm/.claude/rules/mechanism-rules.json"
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+F=".claude/rules/mechanism-rules.json"
+d={"instance":{F+"#1":{"why":"x"},F+"#2":{"why":"x"},F+"#4":{"why":"x"},F+"#tag":{"why":"x"},F+"#9":{"why":"x"},F+"#gone_rule":{"why":"x"}}}
+print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "$(nat "$T/dm")" 2>&1)"
+[[ "$out" != *"#1 ("* && "$out" != *"#2 ("* && "$out" != *"#4 ("* && "$out" != *"#tag ("* ]] && ok "positional-ids-of-live-rules-silent" || bad "positional-ids-of-live-rules-silent: $out"
+[[ "$out" == *"#9 (instance: no rule with id"* && "$out" == *"#gone_rule (instance: no rule with id"* ]] && ok "dead-ids-in-mixed-file-named" || bad "dead-ids-in-mixed-file-named: $out"
+# the inventory and the dead-id reader name a rule the same way (one source: rule_key)
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},{"id":""}])))' "$HERE/local-machinery.py" 2>&1)"
+[[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
 
 (( fail )) && { echo "test-local-machinery: FAILED"; exit 1; }
 echo "test-local-machinery: all checks passed"
