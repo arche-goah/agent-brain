@@ -337,6 +337,14 @@ pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-noga
 probe "merge on an undated review without Gaps" "$M" block
 printf '%s\nModel: claude-opus-5-5\n' "$OLD" > "$T/rev-nogaps.md"
 probe "approve without a Gaps line" "gh pr review 5 -R o/r --approve --body-file $N/rev-nogaps.md" block
+# 2026-12-07 (grandma3-suite #260, Windows instance's re-review): a label with a note in parentheses before its colon
+# ("Gaps (what I fed it, ...):") is the same label; held as "no Gaps" and passed with a marker.
+printf '%s\nGaps (what I fed it, and what came out): a re-run of the fixture with the patch line removed, red\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-gaps-paren.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-gaps-paren.md")@2026-12-07T10:00:00Z"
+probe "merge on a review whose Gaps label carries a note in parentheses" "$M" allow
+printf '%s\nGaps (what I fed it): -\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-gaps-paren-empty.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-gaps-paren-empty.md")@2026-12-07T10:00:00Z"
+probe "control: the same label with an empty answer still holds" "$M" block
 pr "Risk: low - docs <!-- instance-key: $A -->" "docs/x.md" "$T/c-small.md" "" 1
 probe "control: low-risk docs PR, review on the smaller model" "$M" allow
 pr "Risk: low - docs <!-- instance-key: $A -->" "docs/x.md" "$T/c-small.md" "" 150
