@@ -122,6 +122,11 @@ def main():
         k_self, k_dead, k_ses = sf.fid("!! " + SELFTEST), sf.fid("!! " + DEADLINE), sf.fid("!! " + SESSIONS)
         k_alpha = sf.fid("!! " + ALPHAS)
 
+        if not live:
+            oi = open_items(root)
+            ok(f"finding/{k_self}" in oi and f"finding/{k_ses}" not in oi,
+               "4. an entry an older script wrote (no kind yet) is judged by its text: the state is no item")
+
         # The start of today prints all four again.
         _, out, _ = record(root, "s-today", body(SELFTEST, DEADLINE, SESSIONS, ALPHAS), "2026-12-08")
         st = state(root)["findings"]

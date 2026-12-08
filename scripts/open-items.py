@@ -825,8 +825,8 @@ def start_findings(root):
         spec.loader.exec_module(sf)
         with open(p, encoding="utf-8") as f:
             st = json.load(f)
-        _, after = sf.kinds(Path(root))
-        found = sf.escalated(st, after)
+        states, after = sf.kinds(Path(root))
+        found = sf.escalated(st, after, states=states)
     except Exception:
         return None
     out = []

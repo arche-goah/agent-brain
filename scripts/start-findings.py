@@ -162,12 +162,14 @@ def kind_of(text, states):
     return "defect", ""
 
 
-def escalated(st, after, current=None):
+def escalated(st, after, current=None, states=None):
     """The defects that are open items: seen on `after` days or more, or with a failed fix; neither closed nor carried
-    by a handled claim that the next start has not judged yet."""
+    by a handled claim that the next start has not judged yet. With `states` the kind is judged from the text now, so
+    an entry an older script wrote (no kind yet) is never taken for a defect when it is a state."""
     out = []
     for e in st.get("findings", {}).values():
-        if e.get("closed_at") or e.get("kind") == "state" or e.get("handled_at"):
+        kind = kind_of(e.get("text", ""), states)[0] if states is not None else e.get("kind")
+        if e.get("closed_at") or kind == "state" or e.get("handled_at"):
             continue
         if current is not None and e["id"] not in current:
             continue
@@ -552,7 +554,7 @@ def cmd_handled(a, root):
         if not e:
             print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
             return 1
-        if e.get("kind") == "state":
+        if e.get("kind") == "state" or kind_of(e.get("text", ""), kinds(root)[0])[0] == "state":
             print(f"{a.id} is a state, not a defect: it is never handled - it ends when: "
                   f"{e.get('ends') or 'the state changes'}", file=sys.stderr)
             return 3
