@@ -92,6 +92,29 @@ grep -q '\[ipv6_ula\] win.md:3' <<<"$OUT" && pass "an IPv6 ULA is found" || fail
 printf 'x 3C-22:FB-11:22-33\nv 10.2.0\nd 2026-12-08\n' > "$R/win.md"
 OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "control: mixed separators, version and date are clean" || fail "control flagged: $OUT"
+# Windows review of #869 (2026-12-08): two false positives of the new classes, two old gaps of the home path.
+# Each line alone, so a hit names its own case. Built at run time, so this file carries none.
+BS=$(printf '\\')
+leak1() { # $1 expected check name or "clean", $2 the line, $3 case name
+  printf '%s\n' "$2" > "$R/win.md"
+  OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+  if [[ "$1" == clean ]]; then [[ $rc -eq 0 ]] && pass "clean: $3" || fail "flagged ($3): $OUT"
+  else grep -q "\[$1\] win.md:1" <<<"$OUT" && pass "found as $1: $3" || fail "$1 missed ($3): $OUT"; fi
+}
+leak1 clean "at fc12:$(printf '30:45') the run ended" "a time-like fcNN:NN:NN token is no ULA"
+leak1 clean "at fd12:$(printf '30:45') the run ended" "a time-like fdNN:NN:NN token is no ULA"
+leak1 clean "dump de-ad-be-$(printf 'ef-00-11') end" "a lowercase six-byte dash hex dump is no MAC"
+leak1 clean "dump DE-AD-BE-EF-$(printf '00-11-22-33') end" "an eight-byte dash run is no MAC"
+leak1 clean "fp 3a:1b:$(printf '2c:4d')$(printf ':5e:6f:70')$(printf ':81:92:a3') end" "a ten-byte colon fingerprint is no MAC"
+leak1 mac "addr 3C-22-FB-$(printf '11-22-33') end" "an uppercase dash MAC (the Windows form)"
+leak1 mac "addr 3c:22:fb:$(printf '11:22:33') end" "a lowercase colon MAC"
+leak1 ipv6_ula "net fd12:$(printf '3456::1')/64" "a ULA with :: before a prefix length"
+leak1 ipv6_ula "net fd12:3456:$(printf '789a:1:0:0:0:1') end" "a full-form ULA"
+leak1 clean "the range fd00::/8 itself" "the ULA range notation names no network"
+leak1 home_path "c:${BS}users${BS}zzperson${BS}$(printf 'x.txt')" "the all-lowercase Windows home path"
+leak1 home_path "{\"p\": \"C:${BS}${BS}Users${BS}${BS}zzperson${BS}${BS}$(printf 'x')\"}" "the JSON-escaped Windows home path"
+leak1 clean "C:${BS}${BS}Users${BS}${BS}$(printf 'First') Last" "a JSON-escaped placeholder"
+leak1 clean "see https://api.github.com/users/$(printf 'octocat')" "a URL path /users/<name> is no home folder"
 rm "$R/win.md"
 
 exit $FAIL

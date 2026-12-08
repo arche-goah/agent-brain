@@ -156,6 +156,27 @@ PATH="$T/winbin:$PATH" run --skip nested --skip missing py >/dev/null; CI_LINT_R
 run nosuchjob; rc=$?
 [ "$rc" = 2 ] && grep -q "unknown job" "$T/out" && ok "an unknown job is rc 2 and named" || bad "an unknown job is rc 2 and named (rc $rc)"
 
+# The real workflow's "no bare python3" pattern, read from ci.yml (not a copy), against each command-position form
+# it claims (Windows review of #869, 2026-12-08: `if ! python3` and `! python3` passed, `\b!` never matches after a
+# space). The interpreter's name is assembled at run time, so this file carries no hit for the same step.
+CIY="$HERE/../.github/workflows/ci.yml"
+pat=$(grep -m1 "hits=\$(grep -rnE '.*python3" "$CIY" | cut -d"'" -f2)
+P=python3
+bare() { # $1 hit|clean, $2 the line
+  printf '%s\n' "$2" > "$T/bare.sh"
+  if grep -nE "$pat" "$T/bare.sh" > "$T/out" 2>&1; then got=hit; else got=clean; fi
+  [ "$got" = "$1" ] && ok "bare python3 lint: $1: $2" || bad "bare python3 lint: expected $1, got $got: $2"
+}
+if [ -z "$pat" ]; then echo "  FAIL the bare-python3 pattern is not found in ci.yml"; fails=$((fails+1)); else
+  for l in "$P x.py" "a && $P x.py" "a; $P x.py" "a | $P x.py" "v=\$($P x.py)" "if ! $P x.py; then :; fi" "! $P x.py" \
+           "a && ! $P x.py" "until ! $P x.py; do :; done" "if $P x.py; then :; fi" "while $P x.py; do :; done" \
+           "FOO=1 $P x.py" "echo \`$P x.py\`"; do bare hit "$l"; done
+  for l in "\"\$PY\" x.py" "for c in $P python; do :; done" "PY=$P" "command -v $P >/dev/null" "echo \\\`$P x.py" \
+           "echo use $P here" "symptom: ! $P x.py --brain b"; do bare clean "$l"; done
+  # known gap, named in ci.yml: a wrapper in front is not command position for this pattern
+  for l in "time $P x.py" "env $P x.py"; do bare clean "$l"; done
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then echo "test-ci-lint-local: all checks passed"; exit 0; fi
 echo "test-ci-lint-local: $fails check(s) FAILED"; exit 1

@@ -101,8 +101,8 @@ def _mask_accounts(line: str) -> str:
 # /Users/Shared is a real macOS system path used for IPC with the console, not a
 # person's home directory.
 # The Windows spelling is scanned too since 2026-12-08; the core's docs name its traps with placeholders
-# (`C:\Users\First Last`, an 8.3 `ABCDEF~1`, `x`, `...`) - those whole names, never a prefix of a longer one, are no person.
-ALLOWED_PATHS = re.compile(r"^[\\/]Users[\\/](?:Shared|[A-Za-z]|\.{3}|First|ABCDEF)$")
+# (`C:\Users\First Last`, an 8.3 `ABCDEF~1`, `x`, `...`, `someone`) - those whole names, never a prefix of a longer one, are no person.
+ALLOWED_PATHS = re.compile(r"^[\\/]{1,2}[Uu]sers[\\/]{1,2}(?:Shared|[A-Za-z]|\.{3}|First|ABCDEF|someone)$")
 
 # RFC 7042 reserves 00:00:5E:00:53:xx for documentation. An example MAC has to be
 # written down somewhere, and this is the range that exists for it.
@@ -129,9 +129,17 @@ CHECKS = [
         r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2})\b")),
     # Windows spellings too (weak-checks run 2026-11-29: `C:\Users\<name>`, the MAC `3C-22-FB-11-22-33` and an IPv6 ULA
     # `fd12:3456:789a::1` all gave 0 findings; the core has a Windows instance).
-    ("mac", re.compile(r"\b(?:[0-9A-Fa-f]{2}([:-]))(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}\b")),
-    ("ipv6_ula", re.compile(r"\bf[cd][0-9a-fA-F]{2}:(?:[0-9a-fA-F]{0,4}:){1,6}[0-9a-fA-F]{0,4}\b")),
-    ("home_path", re.compile(r"[\\/](?:Users|home)[\\/][A-Za-z0-9._-]+")),
+    # Windows review of #869 (2026-12-08) on the first form: a time-like `fcNN:NN:NN` read as a ULA and a six-byte dash
+    # hex dump as a MAC. So: exactly six bytes (a longer run - a fingerprint, a dump - is no MAC); the dash form only in
+    # upper case, the way Windows prints a MAC (ipconfig, getmac, Get-NetAdapter) - an upper-case six-byte dash dump
+    # still reads as one (named limit); a ULA only in fd00::/8 (fc00::/8 is unassigned) and only with an IPv6 shape:
+    # a `::`, or three colons and more. The home path also in lower case behind backslashes (`c:\users\<name>`; a
+    # lower-case `/users/<name>` is a URL path, not a home) and JSON-escaped (`C:\\Users\\<name>`).
+    ("mac", re.compile(r"(?<![0-9A-Fa-f][:-])\b(?:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|(?:[0-9A-F]{2}-){5}[0-9A-F]{2})"
+                       r"\b(?![:-][0-9A-Fa-f])")),
+    ("ipv6_ula", re.compile(r"\bfd[0-9a-fA-F]{2}:(?:(?:[0-9a-fA-F]{1,4}:){0,5}:|(?:[0-9a-fA-F]{1,4}:){2,6})"
+                            r"[0-9a-fA-F]{0,4}(?![0-9a-fA-F:])")),
+    ("home_path", re.compile(r"[\\/]{1,2}(?:Users|home)[\\/]{1,2}[A-Za-z0-9._-]+|\\{1,2}users\\{1,2}[A-Za-z0-9._-]+")),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")),
 ]
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
@@ -236,6 +244,8 @@ def main() -> int:
                     if name == "private_ip" and ALLOWED_IPS.match(hit):
                         continue
                     if name == "home_path" and ALLOWED_PATHS.match(hit):
+                        continue
+                    if name == "ipv6_ula" and hit.lower() == "fd00::":  # the range itself (fd00::/8), nobody's net
                         continue
                     if name == "mac" and ALLOWED_MACS.match(hit):
                         continue

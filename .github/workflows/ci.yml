@@ -142,11 +142,15 @@ jobs:
       # assumes it gets empty readers and reports success (measured: brain-update.sh
       # printed DONE without doing anything). Resolve into `$PY` first, see the block
       # at the top of scripts/onboarding-verify.sh. Prose, JSON and `for c in python3
-      # python` probes are not command position and stay untouched. Also after if/then/exec/do/else/while/elif/!,
-      # an unescaped backtick and a VAR=value prefix (weak-checks run 2026-11-29: those four forms passed).
+      # python` probes are not command position and stay untouched. Also after if/then/exec/do/else/while/until/elif,
+      # an unescaped backtick and a VAR=value prefix (weak-checks run 2026-11-29: those forms passed), and a `!`
+      # negation in any of these positions (`if ! python3`, `! python3`): `\b!` never matched after a space (Windows
+      # review of #869), so `!` is an optional word after the position. Not caught (known gap): a wrapper in front
+      # (`time`, `env`, `sudo`, `nohup python3`). Every form is a case in scripts/test-ci-lint-local.sh, which reads
+      # this pattern from here.
       - name: no bare python3 in shell scripts
         run: |
-          hits=$(grep -rnE '(^|\$\(|\||&&|;|[^\\]`|\b(if|then|exec|do|else|while|elif|!)[[:space:]]|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]])[[:space:]]*python3[[:space:]]' \
+          hits=$(grep -rnE '(^|\$\(|\||&&|;|[^\\]`|\b(if|then|exec|do|else|while|until|elif)[[:space:]]|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]])[[:space:]]*(![[:space:]]+)?python3[[:space:]]' \
                    --include='*.sh' . | grep -vE ':[0-9]+:[[:space:]]*#' || true)
           if [ -n "$hits" ]; then
             echo "$hits"

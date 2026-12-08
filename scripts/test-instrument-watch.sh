@@ -37,6 +37,33 @@ out=$(run); grep -q "its cause 'app-exit' stands in no registered ledger" <<< "$
 # match would count every process
 ledger " "; printf 'tail -f /tmp/logs/app-watch.sh.log\n' > "$T/ps.txt"
 out=$(run); grep -q "is not running" <<< "$out" && ok "a process that only names the instrument later (tail -f its log) is not it" || bad "tail counted: '$out'"
+# Windows review of #869 (2026-12-08): the program's script is found through the interpreter's options and wrappers,
+# wherever it stands on the line; a reader of the instrument's files is never it. Match `app-watch`.
+printf '{"instruments":[{"id":"app-exit-watch","match":"app-watch","cause":"app-exit","start":"x"}]}' > "$T/b/.claude/rules/instruments.json"
+psform() { # $1 expected running|not, $2 the process line
+  printf '%s\n' "$2" > "$T/ps.txt"; out=$(run)
+  if [[ "$1" == running ]]; then [[ -z "$out" ]] && ok "running: $2" || bad "should run: $2 -> '$out'"
+  else grep -q "is not running" <<< "$out" && ok "not running: $2" || bad "should not run: $2 -> '$out'"; fi
+}
+psform running '"C:\Program Files\Python311\python.exe" C:\tools\app-watch.py'
+psform running 'C:\Python311\python.exe -u C:\tools\app-watch.py'
+psform running 'bash -c scripts/app-watch.sh'
+psform running 'node -r ./x.cjs scripts/app-watch.js'
+psform running 'caffeinate -i bash scripts/app-watch.sh'
+psform running '/bin/bash scripts/app-watch.sh'
+psform running '/opt/homebrew/bin/python3.12 -X utf8 -m app-watch'
+psform running 'nohup env X=1 python3.11 scripts/app-watch.py --interval 5'
+psform running './app-watch'
+psform running 'bash -e scripts/app-watch.sh'
+psform running 'sudo -u op python3 scripts/app-watch.py'
+psform running 'pwsh -NoProfile -File C:\tools\app-watch.ps1'
+psform not 'python3 -c import app_watch'
+psform not 'tail -f /tmp/app-watch.log'
+psform not 'less /tmp/logs/app-watch.log'
+psform not 'grep -n app-watch scripts/x.sh'
+psform not 'python3 scripts/analyse.py /tmp/app-watch.log'
+psform not 'bash scripts/other.sh app-watch'
+psform not 'node -r ./app-watch-hook.cjs scripts/other.js'
 printf '{"instruments":[{"id":"app-exit-watch","match":"","cause":"app-exit","start":"x"}]}' > "$T/b/.claude/rules/instruments.json"
 printf 'bash scripts/anything.sh\n' > "$T/ps.txt"
 out=$(run); grep -q "names no \`match\`" <<< "$out" && ok "an empty match is named, never green" || bad "empty match: '$out'"
