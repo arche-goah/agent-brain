@@ -115,7 +115,16 @@ function texts(toolName, ti, cwd) {
         if (SCRIPT_EXT.test(tok)) afterScript = true;
       }
     }
-    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/).filter((t) => !argOfScript.has(t)));
+    // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN
+    // segment (macOS instance 2026-12-08: `grep … ledger.md; python3 -c "…"` was refused because the ledger quotes
+    // the AppleScript window lock). A pipe stays one segment (`cat x.md | python3 -` runs x.md); a segment that
+    // carries a value to a later one (`$(…)`, backticks, `X=…`, PowerShell `$x = …`) keeps the whole-command reading.
+    const FEEDS = /\$\(|`|(?:^|\s)\$?[A-Za-z_]\w*\s*=/;
+    const segToks = new Set();
+    for (const seg of bare.split(/&&|\|\||[;\n]/)) {
+      if (RUNNER.test(seg) || (runs && FEEDS.test(seg))) for (const t of seg.split(/[\s()<>"'`]+/)) segToks.add(t);
+    }
+    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/).filter((t) => !argOfScript.has(t) && segToks.has(t)));
     for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
       if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
       const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
