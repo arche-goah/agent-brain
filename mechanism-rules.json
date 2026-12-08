@@ -163,6 +163,11 @@
       "pattern": "(?:^|[\\n;&|(])\\s*git(?:\\s+(?:-C\\s+(?:\"[^\"]*\"|'[^']*'|\\S+)|-c\\s+\\S+|--[\\w-]+(?:=\\S+)?))*\\s+submodule\\s+update\\b[^\\n|;&#]*--remote",
       "was": "`git submodule update --remote` on a brain's core/ - it moves the submodule to the remote branch head (main), not to the released pin, and after a core repo move it resolves the OLD repo's main. The template CLAUDE.md said so as prose only; ported 2026-11-23 from the Windows instance's rule data (wired there since 2026-09-13). The command position is anchored, so the phrase quoted in a message is no hit",
       "instead": "Core update: `bash core/scripts/brain-update.sh` (follows the marketplace pin on every layer: plugin cache, submodule remote, .gitmodules, tag). `git submodule update --init` without --remote stays allowed. A submodule that is not the core and is meant to track a branch: the same command with `# MECHANISM-OK: <submodule> tracks <branch> on purpose`."
+    },
+    {
+      "pattern": "\\bgit\\s+-C\\s+(?:\\\"[^\\\"]*\\\"|'[^']*'|\\S+)\\s+worktree\\s+add\\s+(?:(?:-[bB]|--reason)\\s+\\S+\\s+|-{1,2}(?![bB]\\s)[\\w-]+\\s+)*(?![/~$\\\"']|[A-Za-z]:[\\\\/])[^\\s-]\\S*",
+      "was": "`git -C <repo> worktree add <relative path>` - git resolves the path against the -C folder, not against the shell's cwd; measured 2026-12-08 on the macOS instance: `cd <scratchpad> && git -C <brain>/core worktree add -b x wt-x origin/main` made the worktree inside the brain's core/ checkout",
+      "instead": "Give the worktree an absolute path: `git -C <repo> worktree add -b <branch> <scratchpad>/<name> origin/main`. A worktree made in the wrong place moves with `git -C <repo> worktree move <wrong> <absolute path>`."
     }
   ]
 }

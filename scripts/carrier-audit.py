@@ -141,7 +141,9 @@ def hook_commands(repo, core):
 
 
 def permission_rules(repo):
-    """Every permission rule string (allow/ask/deny) in the brain's and the user's settings."""
+    """Every ask and deny rule string in the brain's and the user's settings. An allow rule binds nothing: it only
+    spares a dialog, the same command without it still runs (weak-checks run 2026-11-29, S6: a lesson quoting a backticked
+    part of `Bash(git commit *)` in allow was classed GATE)."""
     rules = []
     for fp in ([os.path.join(repo, ".claude", n) for n in ("settings.json", "settings.local.json")]
                + [os.path.join(os.path.expanduser("~"), ".claude", "settings.json")]):
@@ -150,7 +152,7 @@ def permission_rules(repo):
                 perms = json.load(f).get("permissions") or {}
         except (OSError, ValueError, AttributeError):
             continue
-        for k in ("allow", "ask", "deny"):
+        for k in ("ask", "deny"):
             rules += [r for r in perms.get(k) or [] if isinstance(r, str)]
     return rules
 
@@ -229,6 +231,10 @@ def classify(ctext, ctx):
         return "NONE", []
     if OPERATOR_OK.search(ctext):
         return "OPERATOR-OK", []
+    # The carrier field that DECLARES itself prose or none is prose, whatever it names after (S6: "Carrier: prose for
+    # now; maybe later something next to `mechanism-guard.cjs`" was classed GATE on the helper's name).
+    if re.match(r"""[^:\n]{0,40}:\s*["'`*_]*(?:prose|none)\b""", ctext, re.I):
+        return "PROSE", []
     found, cls = [], None
     tokens = set(MECH_EXT.findall(ctext))
     for tok in tokens:

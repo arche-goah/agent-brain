@@ -213,6 +213,17 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
   [ -n "$base" ] || base="$(basename "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || echo "$ROOT")")"
   case "$base" in agent-brain) dtopic=core ;; *-suite) dtopic="${base%-suite}" ;; *) dtopic="$base" ;; esac
   TOPIC="${RELEASE_TOPIC:-$dtopic}"
+  # The clone must be as new as its origin (weak-checks run 2026-11-29, S9): an entry another instance pushed an hour
+  # ago is missing in a stale clone, and the check said "nothing open". A clone that cannot be fetched or lags behind
+  # origin/main is red - "not checked" counts as red here.
+  if [ -e "$SHARED/.git" ]; then
+    if ! git -C "$SHARED" fetch -q origin 2>/dev/null; then
+      bad "7 shared memory: the clone $SHARED could not be fetched - its OPEN.md may miss new entries (fix the access, then run again)"
+    elif git -C "$SHARED" rev-parse -q --verify origin/main >/dev/null \
+         && ! git -C "$SHARED" merge-base --is-ancestor origin/main HEAD; then
+      bad "7 shared memory: the clone $SHARED is behind origin/main - pull it (git -C <clone> pull --ff-only), then run again"
+    fi
+  fi
   if [ -d "$SHARED/$TOPIC" ]; then
     # the generated OPEN.md already settles entries answered elsewhere (answers:/closes:); without
     # it, the raw status fields of the files decide
