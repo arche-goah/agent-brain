@@ -138,31 +138,9 @@ function prRisk(pr) {
   return Math.max(declared(pr.body), floor(files).risk, 0);
 }
 
-/** A review's `Verdict:` line (trimmed), or null when it has none. The LAST such line outside fenced code blocks and
- * outside `>` quotes: the form puts the verdict at the end, and a quoted earlier verdict, a probe input listed in Gaps
- * or a form template in a fence above it is not this review's conclusion (Windows review of #697, 2026-11-28: the
- * first match held an OK review on a quoted `> Verdict: changes needed` and passed a not OK under a fenced template).
- * `Verdict - not OK` (a dash for the colon) counts as a verdict line too. */
-function verdictLine(text) {
-  const isVerdict = (raw) => /^\s*(?:(?:[-*]|\d+[.)])\s*)*(?:\*\*)?verdict(?:\*\*)?\s*(?::|\s[-–—])/i.test(raw);
-  let fence = null, last = null, inFence = null;
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    if (fence) {
-      // CommonMark: a fence closes on the same character, at least as long, with only blanks after it
-      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
-      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) { fence = null; inFence = null; continue; }
-      if (isVerdict(raw)) inFence = raw.trim();
-      continue;
-    }
-    // CommonMark: a backtick fence's info string holds no backtick, so a line opening with ```x``` is an inline span
-    const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
-    if (o) { fence = o[1] || o[2]; continue; }
-    if (isVerdict(raw)) last = raw.trim();
-  }
-  // a fence left open to the end is likelier a typo than a template: its verdict line counts, so the error holds
-  // (Windows review of #697, round four: an unclosed fence hid the final not OK and the merge passed)
-  return fence && inFence ? inFence : last;
-}
+// the sha filter is review-cover.cjs's (Windows review of PR 876: the --b64 reader of release-preflight read every hex
+// word as a full review while the gate dropped fences, quotes and "not read" lines - one reader for both now)
+const { verdictLine, signedShas, treeReader, covers } = require('./review-cover.cjs');
 /** A verdict that holds the merge: `not ok(ay)` / `not-ok`, `changes needed|requested|required`, `request(ed) changes`,
  * `blocked` - right after `Verdict:`, non-letters (marks, an emoji) allowed in between. */
 const negative = (line) => /verdict\s*(?::|\s[-–—])[^\w\n]*(?:not[\s-]+ok(?:ay)?|changes\s+(?:needed|requested|required)|request(?:ed)?\s+changes|blocked)\b/i
@@ -235,48 +213,6 @@ function reviewed(pr) {
  * never a clock: a rebased or cherry-picked fix keeps an old author date, machine clocks differ, and a push time needs
  * a second reader of GitHub state.
  */
-const HEX_RX = /\b[0-9a-f]{7,40}\b/gi;
-/** A line that says which head the review read: "Train head reviewed: <sha>", "Reviewed at <sha>", "Content review at". */
-const HEAD_LINE_RX = /\b(?:head\s+(?:reviewed|read|checked)|reviewed\s+(?:at|head)|review\s+(?:at|of))\b/i;
-/** A line that names a sha the reviewer says it did NOT read ("moved to <sha> since, which I have not read"). */
-const UNREAD_RX = /\bnot\s+(?:yet\s+)?(?:read|reviewed|checked|looked\s+at)\b|\bunread\b/i;
-/** The review's lines outside fenced code blocks and `>` quotes (the prose the reviewer signs). */
-function proseLines(text) {
-  const out = [];
-  let fence = null;
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    if (fence) {
-      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
-      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
-      continue;
-    }
-    const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
-    if (o) { fence = o[1] || o[2]; continue; }
-    if (!/^\s*>/.test(raw)) out.push(raw);
-  }
-  return out;
-}
-/** The sha(s) a review signs (lowercase hex tokens), read in this order (Windows train review at d06e26e, 2026-11-29:
- * a sha anywhere - in a fence, in "moved to <sha> since, not read" - counted as "reviewed at"): (1) the first sha on the
- * `Verdict:` line; (2) else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>"); (3) else
- * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. */
-function signedShas(text) {
-  const first = (line) => ((String(line || '').match(HEX_RX) || [])[0] || '').toLowerCase();
-  const v = first(verdictLine(text));
-  if (v) return [v];
-  const lines = proseLines(text);
-  const heads = lines.filter((l) => HEAD_LINE_RX.test(l)).map(first).filter(Boolean);
-  if (heads.length) return [...new Set(heads)];
-  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (l.match(HEX_RX) || []).map((x) => x.toLowerCase())))];
-}
-/** The text the chain reader reads: the shas the review signs and the "A..B" ranges it names, nothing from fences or quotes. */
-function signedText(text) {
-  const ranges = proseLines(text).join('\n').match(/\b[0-9a-f]{7,40}\.\.\.?[0-9a-f]{7,40}\b/gi) || [];
-  // a sha that only stands as the end of a range is no full review of that commit (a delta review "A..B" read A in full
-  // before, or not at all)
-  const ends = new Set(ranges.flatMap((r) => r.toLowerCase().split(/\.\.\.?/)));
-  return [...signedShas(text).filter((s) => !ends.has(s)), ...ranges].join(' ');
-}
 /** Does `text` sign `sha` (a 7-40 hex prefix of it, as a word, read by signedShas())? */
 const namesSha = (text, sha) => !!sha && signedShas(text).some((x) => sha.startsWith(x));
 /** A hex token resolved among the train branch's commits: { sha } for one match, { ambiguous: n } for more, {} for none. */
@@ -322,8 +258,16 @@ function uncovered(p, ctx, none) {
   // per train - a rebuild with the same tree or a fix read in its delta asks for no new full review).
   const mine = (ctx.all || []).filter((r) => r.key !== author);
   const usable = mine.filter((r) => negative(verdictLine(r.t)) || tier(modelLine(r.t)) >= least);
-  const cov = require('./review-cover.cjs').covers({ dir: ctx.dir, head: ctx.head,
-    reviews: usable.map((r) => ({ pos: r.pos, ok: !negative(verdictLine(r.t)), text: signedText(r.t) })) });
+  // One covers() per (author, minimum tier) and one tree cache per merge call (Windows review of PR 876: a fresh reader
+  // per member spawned `git rev-parse` once per sha per member - 71 members x 11 shas took 23.9 s against a 30 s hook)
+  ctx.cover = ctx.cover || new Map();
+  ctx.tree = ctx.tree || treeReader(ctx.dir || '.');
+  const ck = `${author}|${least}`;
+  if (!ctx.cover.has(ck)) {
+    ctx.cover.set(ck, covers({ dir: ctx.dir, head: ctx.head, tree: ctx.tree,
+      reviews: usable.map((r) => ({ pos: r.pos, ok: !negative(verdictLine(r.t)), text: r.t })) }));
+  }
+  const cov = ctx.cover.get(ck);
   if (cov.ok) return '';
   const neg = usable.filter((r) => negative(verdictLine(r.t))).sort((a, b) => b.pos - a.pos)[0];
   if (/negative/.test(cov.why) && neg) return `${what}; the review at the train head by ${neg.key} says "${verdictLine(neg.t)}"`;
@@ -700,7 +644,8 @@ function checkMerge(cmd, ps, cwd) {
     const reviews = commits ? trainReviews(pr, head, commits) : [];
     amb = [...new Set(reviews.flatMap((r) => r.amb))];
     const all = allContentReviews(pr);
-    stale = moved.map(({ n, p, none }) => ({ n, why: uncovered(p, { head, dir, commits, reviews, all }, none) })).filter((m) => m.why)
+    const ctx = { head, dir, commits, reviews, all };  // one ctx for every member: it carries the cover cache
+    stale = moved.map(({ n, p, none }) => ({ n, why: uncovered(p, ctx, none) })).filter((m) => m.why)
       .map((m) => `#${m.n}: ${m.why}`);
   }
   const staleText = stale.length ? `Not covered at the train head (moved after their own review, or none of their own):\n  ${stale.join('\n  ')}\n` +

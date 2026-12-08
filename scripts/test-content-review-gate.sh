@@ -538,7 +538,7 @@ PCWD="$G" probe "control: a new review at the rebuilt head H2 covers it" "$TH" a
 # REVIEW CHAIN + TREE (2026-12-08, helpers/review-cover.cjs): a delta review "H1..H2" after the full review at H1
 # covers H2; a rebuild with the same tree (R2) is covered by the review of H2; a delta whose start was never reviewed is not
 rv th-delta.md "the delta ${H1:0:7}..${H2:0:7}" "OK, the late fix reads right"
-train_pr "$H2" "$a3" "$T/th-h1.md,$T/th-delta.md"
+train_pr "$H2" "$a3" "$(native "$T/th-h1.md"),$(native "$T/th-delta.md")"
 PCWD="$G" probe "chain: full review at H1 plus delta H1..H2 covers H2" "$TH" allow
 train_pr "$H2" "$a3" "$T/th-delta.md"
 PCWD="$G" probe "control: a delta whose start H1 was never reviewed does not cover H2" "$TH" block
@@ -546,7 +546,7 @@ gc checkout -q train; gc commit -q --allow-empty -m "rebuild, same tree"; R2=$(g
 train_pr "$R2" "$a3" "$T/th-h2.md"
 PCWD="$G" probe "tree: a rebuilt head with the tree of the reviewed H2 is covered" "$TH" allow
 rv th-delta-notok.md "the delta ${H1:0:7}..${H2:0:7}" "not OK - the late fix drops a case"
-train_pr "$H2" "$a3" "$T/th-h1.md,$T/th-delta-notok.md"
+train_pr "$H2" "$a3" "$(native "$T/th-h1.md"),$(native "$T/th-delta-notok.md")"
 PCWD="$G" probe "control: a negative delta review of H2 holds it" "$TH" block
 train_pr "$H1" "$a2" "$T/th-h1.md"
 PCWD="$G" probe "train head: a member head (a3) that is not in the train head H1 is held" "$TH" block

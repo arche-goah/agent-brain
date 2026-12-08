@@ -20,7 +20,8 @@
  *
  * Library: covers({ dir, head, reviews }) -> { ok, why, via }; reviews = [{ pos, ok, text }] in time order (pos rises).
  * CLI:     node review-cover.cjs --dir <repo> --head <sha>   (stdin: JSON array [{ ok, text }]; exit 0 covered, 1 not,
- *          2 unreadable) - for the shell and Python readers.
+ *          2 head unreadable, 3 stdin no JSON array) - for the shell and Python readers. The review text is read
+ *          through signedText() here, for every caller: the gate and release-preflight read a review the same way.
  */
 'use strict';
 const { execFileSync } = require('child_process');
@@ -28,9 +29,77 @@ const { execFileSync } = require('child_process');
 const RANGE_RX = /\b([0-9a-f]{7,40})\.\.\.?([0-9a-f]{7,40})\b/gi;
 const HEX_RX = /\b[0-9a-f]{7,40}\b/gi;
 
-/** The shas a review names: delta ranges "A..B" and the single shas outside them. */
+/** A review's `Verdict:` line (trimmed), or null when it has none. The LAST such line outside fenced code blocks and
+ * outside `>` quotes: the form puts the verdict at the end, and a quoted earlier verdict, a probe input listed in Gaps
+ * or a form template in a fence above it is not this review's conclusion (Windows review of #697, 2026-11-28: the
+ * first match held an OK review on a quoted `> Verdict: changes needed` and passed a not OK under a fenced template).
+ * `Verdict - not OK` (a dash for the colon) counts as a verdict line too. */
+function verdictLine(text) {
+  const isVerdict = (raw) => /^\s*(?:(?:[-*]|\d+[.)])\s*)*(?:\*\*)?verdict(?:\*\*)?\s*(?::|\s[-–—])/i.test(raw);
+  let fence = null, last = null, inFence = null;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (fence) {
+      // CommonMark: a fence closes on the same character, at least as long, with only blanks after it
+      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) { fence = null; inFence = null; continue; }
+      if (isVerdict(raw)) inFence = raw.trim();
+      continue;
+    }
+    // CommonMark: a backtick fence's info string holds no backtick, so a line opening with ```x``` is an inline span
+    const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
+    if (o) { fence = o[1] || o[2]; continue; }
+    if (isVerdict(raw)) last = raw.trim();
+  }
+  // a fence left open to the end is likelier a typo than a template: its verdict line counts, so the error holds
+  // (Windows review of #697, round four: an unclosed fence hid the final not OK and the merge passed)
+  return fence && inFence ? inFence : last;
+}
+/** A line that says which head the review read: "Train head reviewed: <sha>", "Reviewed at <sha>", "Content review at". */
+const HEAD_LINE_RX = /\b(?:head\s+(?:reviewed|read|checked)|reviewed\s+(?:at|head)|review\s+(?:at|of))\b/i;
+/** A line that names a sha the reviewer says it did NOT read ("moved to <sha> since, which I have not read"). */
+const UNREAD_RX = /\bnot\s+(?:yet\s+)?(?:read|reviewed|checked|looked\s+at)\b|\bunread\b/i;
+/** The review's lines outside fenced code blocks and `>` quotes (the prose the reviewer signs). */
+function proseLines(text) {
+  const out = [];
+  let fence = null;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (fence) {
+      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
+    if (o) { fence = o[1] || o[2]; continue; }
+    if (!/^\s*>/.test(raw)) out.push(raw);
+  }
+  return out;
+}
+/** The sha(s) a review signs (lowercase hex tokens), read in this order (Windows train review at d06e26e, 2026-11-29:
+ * a sha anywhere - in a fence, in "moved to <sha> since, not read" - counted as "reviewed at"): (1) the first sha on the
+ * `Verdict:` line; (2) else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>"); (3) else
+ * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. */
+function signedShas(text) {
+  const first = (line) => ((String(line || '').match(HEX_RX) || [])[0] || '').toLowerCase();
+  const v = first(verdictLine(text));
+  if (v) return [v];
+  const lines = proseLines(text);
+  const heads = lines.filter((l) => HEAD_LINE_RX.test(l)).map(first).filter(Boolean);
+  if (heads.length) return [...new Set(heads)];
+  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (l.match(HEX_RX) || []).map((x) => x.toLowerCase())))];
+}
+/** The text the chain reader reads: the shas the review signs and the "A..B" ranges it names, nothing from fences or quotes. */
+function signedText(text) {
+  const ranges = proseLines(text).join('\n').match(/\b[0-9a-f]{7,40}\.\.\.?[0-9a-f]{7,40}\b/gi) || [];
+  // a sha that only stands as the end of a range is no full review of that commit (a delta review "A..B" read A in full
+  // before, or not at all)
+  const ends = new Set(ranges.flatMap((r) => r.toLowerCase().split(/\.\.\.?/)));
+  return [...signedShas(text).filter((s) => !ends.has(s)), ...ranges].join(' ');
+}
+
+/** The shas a review SIGNS: delta ranges "A..B" and the single shas outside them, read through signedText() - no sha from a
+ * fence, a `>` quote or a "not read" line (Windows review of PR 876: the --b64 path read every hex word as a full review). */
 function named(text) {
-  const t = String(text || '');
+  const t = signedText(text);
   const deltas = [...t.matchAll(RANGE_RX)].map((m) => [m[1].toLowerCase(), m[2].toLowerCase()]);
   const rest = t.replace(RANGE_RX, ' ');
   const full = [...new Set((rest.match(HEX_RX) || []).map((x) => x.toLowerCase()))];
@@ -98,11 +167,11 @@ if (require.main === module) {
   process.stdin.on('data', (c) => { raw += c; });
   process.stdin.on('end', () => {
     let reviews;
-    try { reviews = JSON.parse(raw || '[]'); } catch (e) { process.stderr.write('review-cover: stdin is no JSON array\n'); process.exit(2); }
+    try { reviews = JSON.parse(raw || '[]'); } catch (e) { process.stderr.write('review-cover: stdin is no JSON array\n'); process.exit(3); }
     const r = covers({ dir: opt('--dir') || '.', head: opt('--head'), reviews });
     process.stdout.write((r.ok ? `covered via ${r.via}` : `not covered: ${r.why}`) + '\n');
     process.exitCode = r.ok ? 0 : r.unreadable ? 2 : 1;
   });
 }
 
-module.exports = { covers, named };
+module.exports = { covers, named, treeReader, verdictLine, proseLines, signedShas, signedText };
