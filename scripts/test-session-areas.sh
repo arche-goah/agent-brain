@@ -202,6 +202,20 @@ sed -e '/if (!Number.isNaN(claimed) \&\& !Number.isNaN(wrote) \&\& wrote < claim
 grep -q 'wrote < claimed' "$T/mut/helpers/session-areas-time.cjs" && bad "control: the time mutation did not apply" || ok "control: the mutation removed the time rule"
 out=$(V4 node "$(native "$T/mut/helpers/session-areas-time.cjs")" show --session v-2); has "control: without the time rule the claimant is told of the stale write" "$out" "written by brain-v1"
 out=$(ed4 v-1 "$B4/work/b.md"); has "a write after the claim still meets it" "$out" "claimed by brain-v2 (rework)"
+# 2026-12-03 (macOS instance): a FILE claim was met by the FOLDER's time - the peer wrote the claimed file before the
+# claim and another file of the folder after it. The file's own time counts.
+mkdir -p "$T/brain4/fold"
+ed4 v-1 "$B4/fold/claimed.md" >/dev/null
+sleep 1
+V4 node "$G" claim "$B4/fold/claimed.md" --note "one file" --session v-2 >/dev/null
+sleep 1
+ed4 v-1 "$B4/fold/other.md" >/dev/null
+out=$(V4 node "$G" show --session v-2); lacks "a file claim is not met by a later write of another file in its folder" "$out" "(one file), written by brain-v1"
+sed -e 's/const t = c.file \&\& v.fileAt \&\& v.fileAt\[c.path\] ? v.fileAt\[c.path\] : v.at;/const t = v.at;/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas-fileat.cjs"
+grep -q 'v.fileAt\[c.path\]' "$T/mut/helpers/session-areas-fileat.cjs" && bad "control: the file-time mutation did not apply" || ok "control: the mutation removed the file time"
+out=$(V4 node "$(native "$T/mut/helpers/session-areas-fileat.cjs")" show --session v-2); has "control: with the folder time the stale file write is reported" "$out" "(one file), written by brain-v1"
+out=$(ed4 v-1 "$B4/fold/claimed.md"); has "the claimed file written after the claim still meets it" "$out" "claimed by brain-v2 (one file)"
+V4 node "$G" release "$B4/fold/claimed.md" --session v-2 >/dev/null
 # Review 2026-11-28: a re-claim of the same path (a new note) reset the claim time and hid the write made into the
 # earlier claim. The re-claim keeps the first time; a release followed by a new claim starts a new one.
 V4 node "$G" claim "$B4/work" --note "rework two" --session v-2 >/dev/null

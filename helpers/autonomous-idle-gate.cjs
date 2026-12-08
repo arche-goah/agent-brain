@@ -263,13 +263,52 @@ const HANDLED_CALL = /start-findings\.py\s+handled\b/;
 /** Interactive mode counts own start findings only once the operator released them in this session (operator
  *  2026-11-18, question tool: "Nur autonom oder freigegeben (Recommended)"; the Windows review of this PR measured a plain
  *  answer to an info question held while one finding was open). The release is `start-findings.py release --words`,
- *  for the session the start report recorded, and its words must stand in what the operator said. */
+ *  and its words must stand in what the operator said in THIS transcript - that alone ties it to the session. It is not
+ *  compared with `last_session`: that field names the session that STARTED last, and a parallel start overwrote it
+ *  (measured 2026-12-06 on the macOS instance: a release recorded in the main session carried the session id of a topic
+ *  session started minutes before, so the main session's turns were no longer held and it ended on a watcher). */
 function startReleased(root, tp) {
+  if (answeredStartOffer(root, tp)) return true;
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return false; }
   const r = st && st.released;
-  if (!r || !r.words || (st.last_session && r.session && r.session !== st.last_session)) return false;
+  if (!r || !r.words) return false;
   return squash(operatorSaid(tp)).includes(squash(r.words));
+}
+
+/** The release read from the transcript itself, so it no longer depends on the agent calling `start-findings.py
+ *  release` (measured 2026-12-06 on the macOS instance: the operator answered the start offer "shall I?" with a two-word yes,
+ *  the release was never recorded, and a later turn ended on a watcher with released work open - the operator:
+ *  "unnecessary pauses we do not need"). Released = the FIRST assistant reply that carries the offer question
+ *  (open-items-gate `offer` patterns, the same the start report is checked with) is answered by the operator's next
+ *  typed message with a go-ahead (open-items-gate `goahead` patterns: built-ins plus the instance's
+ *  `goahead_patterns`). No new word list: both lists already exist for the start report. */
+function answeredStartOffer(root, tp) {
+  let offer, go;
+  try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); }
+  catch (e) { return false; }  // CHECK-OK: false = this reader proves no release; the recorded release (start-findings.py release) still decides - the path before this reader
+  let lines;
+  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return false; }  // CHECK-OK: an unreadable transcript proves no answered offer; the recorded release still decides
+  let offered = false;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    if (!offered) {
+      const msg = d.message;
+      if (!isTranscriptRecord(d) || isAgentOrigin(d) || !msg || msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+      if (msg.content.some((b) => b && b.type === 'text' && offer.test(String(b.text || '')))) offered = true;
+      continue;
+    }
+    const queued = queuedHumanPrompt(d);
+    let t = queued;
+    if (!t) {
+      if (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d) || !d.message || d.message.role !== 'user') continue;
+      t = promptText(d.message);
+      if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
+    }
+    return go.test(operatorWords(String(t).replace(FRAMES, ' ').replace(LOCAL, ' ')));   // the next typed message decides
+  }
+  return false;
 }
 
 /** A measurement from an EARLIER turn still stands when nothing was done since and it is fresh.
@@ -467,4 +506,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { judge, END_LINE, operatorSaid, operatorMessages };
+module.exports = { judge, END_LINE, operatorSaid, operatorMessages, answeredStartOffer };

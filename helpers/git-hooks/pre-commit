@@ -273,7 +273,9 @@ covers_check() {
   local noenv=(env -u GIT_INDEX_FILE -u GIT_DIR -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT)
   # JS fixtures (test-*.cjs / test-*.js) take part the same way with `//` comments (reach finding at #453, 2026-11-07:
   # the gate fixtures are .cjs and stayed out of reach).
-  for f in "$root"/scripts/test-*.sh "$root"/scripts/*-test.py "$root"/scripts/test-*.cjs "$root"/scripts/test-*.js; do
+  # test-*.py too (measured 2026-12-05, macOS instance: a brain fixture named test-<name>.py could not opt in and ran
+  # only at the next session start, which went red)
+  for f in "$root"/scripts/test-*.sh "$root"/scripts/*-test.py "$root"/scripts/test-*.py "$root"/scripts/test-*.cjs "$root"/scripts/test-*.js; do
     [ -f "$f" ] && grep -qE '^(#|//) pre-commit: covers' "$f" || continue
     run=0
     case "$stems" in *" $(basename "${f%.*}") "*) run=1 ;; esac

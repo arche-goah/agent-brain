@@ -8,6 +8,10 @@ below, installed at USER level via `scripts/install-statusline.sh`) and
 `run-record.sh` (helper for scheduled jobs, called from launchers). Opt-in hooks a brain wires
 itself are marked so in their row (`intent-classifier.cjs`: a model call per prompt).
 
+A new hook here ships with a fixture built against `docs/check-design.md` (a case that must fail, the decision read
+from its field, a missing subject red in the core); CI holds it with the mutation probe, the idiom lint and the
+`RESULT` count against main.
+
 | Script | Event | Purpose |
 |--------|-------|---------|
 | session-bootup.sh | SessionStart | fast local sanity check (git/memory/settings/symlinks/brain-scan/tasks); one machine line from `scripts/machine-profile.sh` when the instance has `config/machines/` (identity from `config/machines/<key>.md`, tools measured live from `config/machines/probe-tools.txt`) |

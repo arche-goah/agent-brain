@@ -16,7 +16,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 N="$(native "$T")"  # native form: the gate (node) reads the --body-file paths below
 # the fake gh: `gh api ...` (the compare view) answers COMPARE_FILES, everything else the PR JSON
 # pr-<n>.json next to pr.json, when present, answers `gh pr view <n>` (a train's member); else pr.json
-printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
+printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nif (process.argv[2] === "pr" && process.argv[3] === "diff" && process.env.PR_DIFF) { process.stdout.write(fs.readFileSync(process.env.PR_DIFF, "utf8")); process.exit(0); }\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
 # a core-like repo: its root carries pr-risk.json
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
@@ -98,6 +98,26 @@ git -C "$T/ssh" add helpers/x-gate.cjs
 git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m gate
 create_in "create -R from an SSH origin of the same repo is scored by the branch (gate file, declared low)" "$T/ssh" "gh pr create -R o/r --body-file $N/body-low.md" block
 create_in "create -R HOST/OWNER/REPO from the same repo is scored by the branch" "$T/ssh" "gh pr create -R github.com/o/r --body-file $N/body-low.md" block
+# 2026-12-01 (#733 on #722): a stacked PR is scored by what IT changes against its --base, not by its parent's files
+git -C "$T/ssh" update-ref refs/remotes/origin/parent HEAD
+mkdir -p "$T/ssh/docs"; printf 'y\n' > "$T/ssh/docs/page.md"
+git -C "$T/ssh" add docs/page.md
+git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m doc
+create_in "a stacked PR (--base parent) that only adds a doc is not scored by the parent's gate file" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" allow
+create_in "  ... the same PR against main still carries the gate file (control)" "$T/ssh" "gh pr create -R o/r --base main --body-file $N/body-low.md" block
+# review of #735: the base is the parsed invocation's flag, never a `--base` word elsewhere in the text
+create_in "  ... -B parent (short flag) is read too" "$T/ssh" "gh pr create -R o/r -B parent --body-file $N/body-low.md" allow
+create_in "  ... a title that mentions --base parent does not set the base" "$T/ssh" "gh pr create -R o/r --title \"stacked on --base parent\" --base main --body-file $N/body-low.md" block
+create_in "  ... the last --base wins (parent then main)" "$T/ssh" "gh pr create -R o/r --base parent --base main --body-file $N/body-low.md" block
+create_in "  ... a --base of an earlier gh pr list is not the create's" "$T/ssh" "gh pr list --base parent && gh pr create -R o/r --body-file $N/body-low.md" block
+create_in "  ... an unfetched base falls back to the default branch, said" "$T/ssh" "gh pr create -R o/r --base nowhere --body-file $N/body-low.md" block
+git -C "$T/ssh" update-ref refs/remotes/origin/main2 HEAD
+create_in "  ... the base the head itself is on (empty diff) falls back too" "$T/ssh" "gh pr create -R o/r --base main2 --body-file $N/body-low.md" block
+# the child touches a gate file itself: held against its own base
+mkdir -p "$T/ssh/helpers"; printf 'z\n' > "$T/ssh/helpers/y-gate.cjs"
+git -C "$T/ssh" add helpers/y-gate.cjs
+git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m gate2
+create_in "a stacked PR that touches a gate file itself is held against its own base" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" block
 create_in "create -R a foreign repo with --head: the compare view sets the floor" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "helpers/x-gate.cjs"
 create_in "create -R a foreign repo with --head, docs only in the compare view (control)" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
 # 2026-11-12 (#524, #525): `env -C <clone> gh pr create` was scored by the HOOK cwd's branch (the brain's working copy),
@@ -118,6 +138,14 @@ NCD="$(native "$T/cdocs")"; NCG="$(native "$T/cgate")"
 create_in "env -C <docs clone> from a cwd whose branch has a gate: the gate in the cwd does not raise the floor" "$T/brain" "env -C $NCD gh pr create --body-file $N/body-low.md" allow
 create_in "env -C <gate clone> from a docs-only cwd: the clone's gate sets the floor" "$T/bdocs" "env -C $NCG gh pr create --body-file $N/body-low.md" block
 create_in "cd <docs clone> && gh pr create from a gate cwd" "$T/brain" "cd $NCD && gh pr create --body-file $N/body-low.md" allow
+# a gate file moved out of helpers/ still sets the floor: its old path counts too (review of #735, 2026-12-01: a moved
+# file under hooks/ or .github/ counted only with its new path)
+mkrepo "$T/cmove" https://github.com/o/r.git helpers/z-gate.cjs
+git -C "$T/cmove" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$T/cmove/docs"; git -C "$T/cmove" mv helpers/z-gate.cjs docs/z-gate-notes.md
+git -C "$T/cmove" -c user.name=t -c user.email=t@t commit -q -m move
+NCM="$(native "$T/cmove")"
+create_in "a gate moved to docs/ on the branch: the old path sets the floor" "$T/bdocs" "env -C $NCM gh pr create --body-file $N/body-low.md" block
 create_in "cd <gate clone> && gh pr create from a docs-only cwd" "$T/bdocs" "cd $NCG && gh pr create --body-file $N/body-low.md" block
 create_in "env -C <gate clone> gh pr create -R o/r --head: the clone's branch, not the compare view" "$T/brain" "env -C $NCG gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "docs/a.md"
 create_in "env -C <docs clone> gh pr create -R o/r --head: a gate in the cwd does not count" "$T/brain" "env -C $NCD gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
@@ -172,6 +200,10 @@ transcript claude-opus-5-5
 probe "approve with the full block on opus" "gh pr review 5 -R o/r --approve --body-file $N/rev-opus.md" allow
 probe "approve on tests only" "gh pr review 5 -R o/r --approve --body-file $N/rev-thin.md" block
 probe "approve with empty answers" "gh pr review 5 -R o/r --approve --body-file $N/rev-empty.md" block
+# short is not enough either (weak-checks run 2026-11-29: MIN_ANSWER 25 -> 1 left the suite green, the only short case
+# was `ok`, which EMPTY_RX catches on its own): every answer present, none of them "ok", each under 25 characters
+printf 'Fit: fits the plan.\nDesign: one place.\nCost: none here.\nGaps: fed a typo.\nModel: claude-opus-5-5\n' > "$T/rev-short.md"
+probe "approve with short answers that are not empty words" "gh pr review 5 -R o/r --approve --body-file $N/rev-short.md" block
 probe "a plain comment needs no block" "gh pr comment 5 -R o/r --body-file $N/rev-thin.md" allow
 transcript claude-sonnet-5-5
 probe "Model line claims opus, session is sonnet" "gh pr comment 5 -R o/r --body-file $N/rev-opus.md" block
@@ -194,6 +226,26 @@ printf 'Content review at abc1234. One finding.\n**Finding (builder: the author 
 probe "the same with the structured finding line" "gh pr comment 5 -R o/r --body-file $N/rev-form-finding.md" allow
 printf 'Content review at abc1234. No finding.\n' > "$N/rev-no-finding.md"
 probe "a review with no finding" "gh pr comment 5 -R o/r --body-file $N/rev-no-finding.md" allow
+printf 'Content review at abc1234. Lint: 0 finding(s).\nFit: x\n' > "$N/rev-zero-count.md"
+probe "a quoted zero count is no finding (Windows instance, 2026-12-02)" "gh pr comment 5 -R o/r --body-file $N/rev-zero-count.md" allow
+printf 'Content review at abc1234. One finding of the earlier round (B2) is fixed.\nFit: x\n' > "$N/rev-earlier-fixed.md"
+probe "an earlier finding the sentence calls fixed is no open one" "gh pr comment 5 -R o/r --body-file $N/rev-earlier-fixed.md" allow
+printf 'Content review at abc1234. One finding of the earlier round is fixed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-fixed-and-open.md"
+probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -R o/r --body-file $N/rev-fixed-and-open.md" block
+# "not fixed" is no fix (train review 2026-12-06: the negation was read as "fixed" and the open finding slipped)
+printf 'Content review at abc1234. Two blocking findings, not fixed yet.\nFit: x\n' > "$N/rev-not-fixed.md"
+probe "two findings 'not fixed yet' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-not-fixed.md" block
+# the class, not the two named sentences (macOS train review 2026-12-06, note 3): every negation before the fix word
+printf 'Content review at abc1234. Two findings have not been fixed.\nFit: x\n' > "$N/rev-neg1.md"
+probe "two findings 'have not been fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg1.md" block
+printf "Content review at abc1234. Two findings aren't fixed.\nFit: x\n" > "$N/rev-neg2.md"
+probe "two findings 'aren't fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg2.md" block
+printf 'Content review at abc1234. Two findings were never fixed.\nFit: x\n' > "$N/rev-neg3.md"
+probe "two findings 'never fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg3.md" block
+printf 'Content review at abc1234. Two findings, neither of them fixed.\nFit: x\n' > "$N/rev-neg4.md"
+probe "two findings 'neither of them fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg4.md" block
+printf 'Content review at abc1234. One blocking finding that is still not resolved.\nFit: x\n' > "$N/rev-not-resolved.md"
+probe "a finding 'still not resolved' still holds" "gh pr comment 5 -R o/r --body-file $N/rev-not-resolved.md" block
 printf 'Finding answered in abc1234: fixed, new case.\n' > "$N/rev-answer.md"
 probe "the author's answer to a finding is no review" "gh pr comment 5 -R o/r --body-file $N/rev-answer.md" allow
 
@@ -231,6 +283,13 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# RELEASE-ONLY (2026-12-03, release 2.1.8): a release commit (changelog text, the version line) inherits the reviews of the
+# head it sits on - no review of identical code; a diff that touches anything else is held as before
+printf 'diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n--- a/x\n+++ b/x\n-  "version": "2.1.7",\n+  "version": "2.1.8",\ndiff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\n' > "$T/rel.diff"
+printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\ndiff --git a/helpers/x-gate.cjs b/helpers/x-gate.cjs\n+x\n' > "$T/relcode.diff"
+pr "Risk: high - release <!-- instance-key: $A -->" ".claude-plugin/plugin.json,CHANGELOG.md" ""
+PR_DIFF="$(native "$T/rel.diff")" probe "merge of a release-only commit without its own review" "$M" allow
+PR_DIFF="$(native "$T/relcode.diff")" probe "control: a release commit that also changes a helper" "$M" block
 # VERDICT (2026-11-27, macOS instance): #654 "Verdict: not OK as is" and #662 "Verdict: changes needed (small)" at their
 # heads would have passed - the verdict was never read. The latest content review per key decides.
 vrev() { printf '%s\nVerdict: %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$1" "$B" > "$T/$2"; }
@@ -506,5 +565,20 @@ out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"tra
   | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" GH_SLOW_NR=205 CONTENT_REVIEW_GATE_BUDGET_MS=3000 node "$(native "$GATE")" 2>&1)
 case "$out" in *"#205 (unreadable)"*) case "$out" in *"#200 (unreadable)"*) bad "budget overrun lost the answered members: ${out:0:200}";; *) ok "budget overrun names only the slow member";; esac;; *) bad "budget overrun did not name the slow member: ${out:0:200}";; esac
 for n in $(seq 200 209); do rm -f "$T/pr-$n.json"; done
+
+# A no with its reason is an answer, however short (2026-12-05: 5 of 422 reviews wrote "None at run time." for Cost and
+# failed the length alone); a bare no stays empty.
+miss() { node -e 'process.stdout.write(require(process.argv[1]).missing(process.argv[2]).join(","))' "$(native "$GATE")" "$1"; }
+L4='Fit: the change sits where its readers already look.
+Design: one reader, no second copy of the rule.
+Gaps: fed it a body with every form, two failed as expected.'
+[ "$(miss "$L4
+Cost: None at run time.")" = "" ] && ok "a no with its reason answers Cost" || bad "a reasoned no was rejected: $(miss "$L4
+Cost: None at run time.")"
+[ "$(miss "$L4
+Cost: None.")" = "Cost" ] && ok "a bare no stays empty (control)" || bad "a bare no was taken: $(miss "$L4
+Cost: None.")"
+[ "$(miss "$L4
+Cost: none here")" = "Cost" ] && ok "a no with one word is still too thin (control)" || bad "a one-word no was taken"
 
 [ "$fail" -eq 0 ] && echo "content-review-gate fixtures: ALL passed" || { echo "content-review-gate fixtures: FAILURES"; exit 1; }

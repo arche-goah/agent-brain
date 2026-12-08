@@ -98,11 +98,17 @@ logins_for_tag() {
 # #512, measured at e0022f6 and f23a27f; reproduced on macOS: two arm notes after one takeover). With exec the
 # subshell IS awk: `kill $!` ends it, tail ends with SIGPIPE at the next line.
 show_filter() {
-  if [[ -n "$SHOW" ]]; then
-    exec awk -v rx="$SHOW" '/^(NOTE|ERROR):/ || $0 ~ rx { print; fflush() }'
-  else
-    exec cat
-  fi
+  # A burst of BATCH_AT or more lines (no gap above 3 s) gets one BATCH line: the notification that carries a long
+  # burst is cut, and the cut part reads like a quiet day (2026-12-02: 23 reviews of the other instance arrived in
+  # one arming burst, only the head was seen, they lay unread for hours). The line names the log to read in full.
+  exec bash -c '
+    rx=$1; log=$2; at=$3; n=0; last=0
+    while IFS= read -r l; do
+      if [[ -n "$rx" && ! "$l" =~ ^(NOTE|ERROR): ]] && ! grep -Eq -- "$rx" <<<"$l"; then continue; fi
+      now=$(date +%s); (( now - last > 3 )) && n=0; last=$now; n=$((n + 1))
+      printf "%s\n" "$l"
+      (( n == at )) && printf "BATCH: %s+ events in one burst - the notification may be cut; read every line of %s before reporting the watch handled\n" "$at" "$log"
+    done' show_filter "$SHOW" "${EVENTS:-events.log}" "${COLLAB_WATCH_BATCH_AT:-8}"
 }
 # Fixture seam: run only the shared-memory filter over stdin, arm nothing.
 if [[ "${1:-}" == "--filter-stdin" ]]; then sm_scope_filter; exit 0; fi
@@ -224,5 +230,16 @@ fi
 # The watch lives and dies with the session that armed it. A plain `wait` never returns
 # (supervisors restart forever), so an orphaned tree would keep polling and keep the locks.
 PARENT=$PPID
-while kill -0 "$PARENT" 2>/dev/null; do sleep 5 & wait $!; done
+# A heartbeat names the live holder and its time, every minute (watch design P2, 2026-12-03: a 5 h gap without any
+# watch was readable only from transcripts, and a pid file can outlive its process). A reader (the weekly core check,
+# the session start) takes a heartbeat older than two minutes as "no watch", whatever the pid file says.
+beat=0
+while kill -0 "$PARENT" 2>/dev/null; do
+  if (( beat % 12 == 0 )); then
+    printf '{"pid": %s, "at": "%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE/heartbeat.json.tmp" \
+      && mv -f "$STATE/heartbeat.json.tmp" "$STATE/heartbeat.json"
+  fi
+  beat=$((beat + 1))
+  sleep 5 & wait $!
+done
 exit 0

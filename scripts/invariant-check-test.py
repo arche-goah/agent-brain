@@ -328,6 +328,38 @@ status: open
         else:
             bad(f"15 carrier talked away without a name: {out.strip()[:200]}")
 
+        # 16. NEGATIVE (weak-checks audit 2026-11-29): a paths filter that matches no file read nothing - "ok (0 hits
+        #     in 0 files)" with rc 0 hid the real hit in src/a.sh behind a typo (*.bash for *.sh).
+        (tmp / "src" / "a.sh").write_text("x=$(python3 foo)\n", encoding="utf-8")
+        reg = write(tmp, """## Y-16 — a search over nothing
+invariant: no bare python3 in shell
+pattern: \\$\\(python3
+paths: --include=*.bash src
+known:
+instances: 1
+repeat: no
+status: closed
+""")
+        out, rc = run(reg)
+        if rc == 1 and "search spans nothing" in out and "  ok  Y-16" not in out:
+            ok("16 a search that reads no file is a failed search, never ok")
+        else:
+            bad(f"16 empty search space read as ok: rc={rc} {out.strip()[:200]}")
+        reg = write(tmp, """## Y-16b — the same search over the right files (control)
+invariant: no bare python3 in shell
+pattern: \\$\\(python3
+paths: --include=*.sh src
+known: src/a.sh=1
+instances: 1
+repeat: no
+status: closed
+""")
+        out, rc = run(reg)
+        if rc == 0 and "  ok  Y-16b" in out:
+            ok("16b control: the same search over the .sh file is ok with its known hit")
+        else:
+            bad(f"16b control failed: rc={rc} {out.strip()[:200]}")
+
     return 1 if fails else 0
 
 

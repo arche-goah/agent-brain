@@ -88,7 +88,7 @@ function linesInOldEntries(cwd, file, rx) {
     diff = execFileSync('git', ['-C', cwd, 'diff', '-U0', 'HEAD', '--', ':/' + file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     body = fs.readFileSync(path.join(top, file), 'utf8');
-  } catch (e) { return []; }
+  } catch (e) { return []; }  // CHECK-OK: no HEAD (a fresh repo) or no git: no entry stood at HEAD to add lines inside - an untracked file does not throw, its diff is empty; added ids are checked apart, by addedIds
   const added = new Set();
   for (const m of diff.matchAll(/^@@ -\d+,0 \+(\d+)(?:,(\d+))? @@/gm)) {
     const start = Number(m[1]), n = m[2] === undefined ? 1 : Number(m[2]);
@@ -116,6 +116,20 @@ function seen(transcript, text) {
   return words.every((w) => transcript.includes(w));
 }
 
+/** The session's own sub-agents write entries too (2026-12-05, macOS instance: 1 of 4 sampled refusals held replay
+ *  lines a sub-agent of the committing session had written - the gate read the main transcript only). Their
+ *  transcripts lie in <session>/subagents/agent-<id>.jsonl (same path rule as skill-gate.cjs). */
+function subagentText(tp) {
+  const dir = path.join(path.dirname(String(tp)), path.basename(String(tp), '.jsonl'), 'subagents');
+  let out = '';
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (f.endsWith('.jsonl')) { try { out += '\n' + fs.readFileSync(path.join(dir, f), 'utf8'); } catch (e) { /* skip one */ } }  // CHECK-OK: sub-agent text only widens the evidence; an unreadable one leaves the gate stricter, never looser
+    }
+  } catch (e) { /* no sub-agents */ }  // CHECK-OK: no sub-agent folder is the normal case; the main transcript still judges alone (stricter)
+  return out;
+}
+
 function main(raw) {
   let input;
   try { input = JSON.parse(raw); } catch (e) { return ''; }
@@ -129,6 +143,7 @@ function main(raw) {
   try { idRx = new RegExp(c.id_pattern || '^id:\\s*(\\S+)'); } catch (e) { return ''; }
   let transcript = '';
   try { transcript = fs.readFileSync(input.transcript_path, 'utf8'); } catch (e) { return ''; }
+  transcript += subagentText(input.transcript_path);
   const patterns = c.file_patterns || {};
   const foreign = [];
   for (const file of c.files) {

@@ -155,6 +155,56 @@ function buildRegex(cwd) {
   return new RegExp(patterns.join('|'), 'iu');
 }
 
+// The action a condition binds, by class (2026-12-05, macOS instance, replay of 176 holds in 30 days: 45 held a call
+// of another class than the one the sentence names - "once the pin is due, collect" held a branch push - and all 45
+// passed with CONDITION-NONE or with a CONDITION-MET about another action). When the condition sentence names an
+// action of some class and the held call belongs to none of the named classes, the condition is not about this call.
+// A sentence that names no action class still holds (the word alone decides, as before). English built-ins; the
+// instance adds its language as `action_patterns` {class: [regex]} in condition-patterns.json.
+const ACTION_WORDS = {
+  push: ['\\bpush\\w*', '\\bupload\\w*'],
+  merge: ['\\bmerg\\w*'],
+  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b'],
+  release: ['\\btag\\w*', '\\brelease\\w*', '\\bpin\\w*', '\\btrain\\b', '\\bbeta\\b', '\\bstable\\b', '\\bversion\\w*', '\\bcut\\b'],
+  post: ['\\bcomment\\w*', '\\bpost\\w*', '\\banswer\\w*', '\\brepl\\w*', '\\bissue\\w*'],
+  run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*', '\\brun\\b', '\\bstart\\w*'],
+};
+const CALL_CLASS = {
+  push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),
+  merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd),
+  pr: (tool, cmd) => /\bgh\s+pr\s+(?:create|edit|ready|close|reopen|comment|review)\b/.test(cmd),
+  release: (tool, cmd) => /\bgh\s+release\b/.test(cmd) || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--tags|\sv\d)/.test(cmd),
+  post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
+  run: (tool, cmd) => tool === 'Agent' || tool === 'Workflow' || /\bclaude\s+-p\b/.test(cmd),
+};
+
+function actionClasses(cwd) {
+  const words = {};
+  for (const [k, v] of Object.entries(ACTION_WORDS)) words[k] = [...v];
+  try {
+    const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
+    for (const [k, v] of Object.entries(extra.action_patterns || {})) {
+      if (!words[k] || !Array.isArray(v)) continue;
+      for (const s of v) { try { new RegExp(s); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
+    }
+  } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in words judge
+  const out = {};
+  for (const [k, v] of Object.entries(words)) out[k] = new RegExp(v.join('|'), 'iu');
+  return out;
+}
+
+/** True when the sentence names an action class and the call belongs to none of the named ones. */
+function otherAction(sentence, tool, cmd, cwd) {
+  const cls = actionClasses(cwd);
+  const named = Object.keys(cls).filter((k) => cls[k].test(sentence));
+  if (!named.length) return false;
+  // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
+  // GitHub class: never released on a guess (review fixtures of #686)
+  const gh = ['pr', 'merge', 'release', 'post'];
+  if (named.some((k) => gh.includes(k)) && ghExternal(cmd, tool === 'PowerShell')) return false;
+  return !named.some((k) => CALL_CLASS[k](tool, cmd));
+}
+
 // Talk ABOUT a condition quotes it; an order is given bare. Same stripper as promise-gate.
 function stripQuoted(text) {
   return text
@@ -227,6 +277,12 @@ function analyze(transcriptPath) {
       // 2026-12-08 on the macOS instance over 1360 transcripts (Claude Code 2.1.205-2.1.339): 9422 isMeta user records
       // without a source tool, a peer or a timer origin, 0 of them with a text the operator typed in the same
       // transcript; a message typed mid-turn arrives as a queued_command (handled above).
+      // The /goal frame is harness text (never the operator's word, above), but it opens a turn that names no
+      // condition: an earlier typed condition does not carry past it. It arrives as an isMeta record, which
+      // operatorPrompt skips, so it is read from the record's own text before that filter.
+      const raw = typeof msg.content === 'string' ? msg.content
+        : (Array.isArray(msg.content) ? msg.content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n') : '');
+      if (/^A session-scoped Stop hook is now active with condition:/.test(raw)) { operator = ''; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0; continue; }
       const t = operatorPrompt(d);
       if (t === null || HOOK_ECHO.test(t) || isNotification(t)) continue;
       operator = t; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0;   // a new turn starts here
@@ -237,6 +293,10 @@ function analyze(transcriptPath) {
         if (!b) continue;
         if (b.type === 'text' && b.text) texts.push(b.text);
         if (b.type === 'tool_use' && b.name === 'Agent') agents++;
+        if (b.type === 'tool_use' && b.input) {
+          const inner = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(inner) : []);
+          for (const s of inner(b.input)) if (/CONDITION-(?:MET|NONE):/.test(s)) texts.push(s);
+        }
       }
     }
   }
@@ -315,6 +375,8 @@ process.stdin.on('end', () => {
     hit = { sentence: stripQuoted(seen.operator).replace(/\s+/g, ' ').trim(), word: 'the prompt classifier read a condition', classifier: true };
   }
   if (!hit) return allow();
+  // shell calls only: an agent run or a workflow is held as before (its cost is the model run, not the target)
+  if (!hit.classifier && (tool === 'Bash' || tool === 'PowerShell') && otherAction(hit.sentence, tool, String(ti.command), cwd)) return allow();
   // The line may also stand in the call itself (a `# CONDITION-NONE: …` comment in the command,
   // a line in an agent's prompt): the hook always sees its own input, while a text written in
   // the same response as the call reached the transcript as `thinking` (2.1.303, 2026-10-19) or

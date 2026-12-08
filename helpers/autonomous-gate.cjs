@@ -3,7 +3,7 @@
  * PreToolUse hook: while the operator's autonomous order runs, no call may stop on the operator —
  * neither a question through the question tool nor a call that a permission `ask` rule turns into a
  * dialog. Both are refused here, before the harness can show anything, with the instruction to file
- * the step in the instance's operator-question ledger and go on with what is safely doable.
+ * the step in the question ledger (.claude-state/open-questions.json, question-shape.cjs LEDGER_HOW) and go on.
  *
  * WHY (measured 2026-10-26 on the Windows instance, in an autonomous run the operator had ordered in
  * words): an edit of `.claude/settings.json` (ask rule of the core template) raised a dialog, and the
@@ -202,6 +202,9 @@ function hitRule(rules, tool, input, root) {
 // everything, interactive asks directly"). Rebuilding the allow list here would be the error-prone
 // half (globs, MCP names, three settings layers); instead the gate says it ONCE per session, on the
 // first call of the run: switch to auto, or dialogs will come. Marker: .claude-state/, per session.
+// WHERE a collected question goes: one text for every gate that refuses the question tool (question-shape.cjs).
+const { LEDGER_HOW } = require('./question-shape.cjs');
+
 function defaultModeNotice(input, root) {
   if (input.permission_mode !== 'default') return null;
   if (!autonomousMode(input.transcript_path || '', root)) return null;
@@ -213,7 +216,7 @@ function defaultModeNotice(input, root) {
   return 'AUTONOMOUS-GATE: the run is autonomous, but this session runs in permission mode `default` - every call that ' +
     'no allow rule covers opens a harness dialog that stops the run until someone clicks it, before any hook can collect it. ' +
     'Not issued, once per session: tell the operator NOW, as a hand step, to switch the session to auto mode (Shift+Tab) ' +
-    'or to stay at the machine; file it in the operator-question ledger as well. Then repeat this call - it passes.';
+    `or to stay at the machine. ${LEDGER_HOW} Then repeat this call - it passes.`;
 }
 
 function judge(input) {
@@ -225,13 +228,22 @@ function judge(input) {
   try { const owed = require('./mode-owed.cjs').pre(input, root); if (owed) return owed; } catch (e) { /* fail open */ }
   // A mode word waiting for its mode-confirm answer holds the work until the question is asked (mode-confirm.cjs,
   // operator order 2026-11-25) - in both modes: the switch it would make is exactly what is not yet decided.
-  try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }
+  try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }  // CHECK-OK: a broken mode-confirm module must not hold every tool call; same fail-open as mode-owed above
   const notice = defaultModeNotice(input, root);
   if (notice) return notice;
   const isQuestion = tool === 'AskUserQuestion';
   if (isQuestion && onlyModeQuestion(input.tool_input, root)) return null;
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
-  const held = isQuestion || rule ? null : hitRule(CLASSIFIER_HELD, tool, input.tool_input || {}, root);
+  // The held data is the project's own live hook and permission data. A file outside the project root (a scratch worktree
+  // of the core on a branch, measured 2026-12-05 on a macOS instance: `Edit(**/hooks/hooks.json)` held an edit of a PR
+  // branch's hooks/hooks.json under the session scratchpad) is not what the classifier guards for the operator.
+  const ti0 = input.tool_input || {};
+  const target = ti0.file_path || ti0.notebook_path;
+  // On Windows a target on another drive than the root gets an absolute path back from path.relative, never '../'
+  // (CI 2026-12-06: root under the runner's temp folder, `/tmp/...` resolved on the workspace drive) - outside too.
+  const rel = target && path.isAbsolute(String(target)) ? path.relative(root, String(target)) : '';
+  const outside = !!rel && (norm(rel).startsWith('../') || path.isAbsolute(rel));
+  const held = isQuestion || rule || outside ? null : hitRule(CLASSIFIER_HELD, tool, ti0, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
   if (!isQuestion && !rule && !held && !own) return null;
   if (!autonomousMode(input.transcript_path || '', root)) return null;
@@ -246,7 +258,7 @@ function judge(input) {
   if (own) {
     return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
-      'File the change with its reason in the operator-question ledger (a patch file beside it); it is made in the conversation.';
+      `Write the change into a pending-edits file in the instance's maintenance docs (never under .claude-state/, which the settings template denies to Edit) and name that path in the question: ${LEDGER_HOW} It is made in the conversation.`;
   }
   const what = isQuestion ? 'a question through the question tool'
     : rule ? `a call that the permission rule \`${rule}\` (ask) turns into a dialog`
@@ -257,9 +269,8 @@ function judge(input) {
   try { why = require('./autonomous-mode.cjs').modeReason(input.transcript_path || '', root); } catch (e) { why = ''; }
   return `AUTONOMOUS-GATE: the operator ordered this run autonomous, and this is ${what} - it would stop the run on the operator. ` +
     (why ? `Still autonomous because ${why}. ` : '') +
-    'Not issued. File it with a recommendation in the instance\'s operator-question ledger (the open questions file the ' +
-    'session start lists; an edit as a patch file beside it), name it in the next prose report, and go on with everything ' +
-    'safely doable. The mode ends when the operator asks what is open or says an off-word.';
+    `Not issued. ${LEDGER_HOW} An edit goes into a pending-edits file in the instance's maintenance docs (never under .claude-state/, denied to Edit), its path named in the question. Go on with ` +
+    'everything safely doable. The mode ends when the operator asks what is open or says an off-word.';
 }
 
 if (require.main === module) {
