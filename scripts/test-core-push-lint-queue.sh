@@ -59,6 +59,20 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "  OK  one"' 'echo "RESULT 1/1"' > "$F
 git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "the suite prints RESULT"
 bash "$S" --fast "$F" > "$T/f2" 2>&1; rf=$?
 [ "$rf" -eq 0 ] && ok "--fast: the same suite with its RESULT line passes (control)" || bad "--fast RESULT control: rc=$rf $(cat "$T/f2")"
+# the contract job, the workflow parse and the --selftest of a changed entry point run under --fast too (each a stub
+# that fails, then passes)
+fcase() { # $1 name, $2 file, $3 failing content, $4 passing content, $5 expected FAIL text
+  printf '%s\n' "$3" > "$F/$2"; git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "red $1"
+  bash "$S" --fast "$F" > "$T/fc" 2>&1; local r=$?
+  [ "$r" -ne 0 ] && grep -q "$5" "$T/fc" && ok "--fast: a failing $1 is red" || bad "--fast $1 red: rc=$r $(cat "$T/fc")"
+  printf '%s\n' "$4" > "$F/$2"; git -C "$F" add -A; git -C "$F" -c user.name=t -c user.email=t@t commit -qm "green $1"
+  bash "$S" --fast "$F" > "$T/fc" 2>&1; r=$?
+  [ "$r" -eq 0 ] && ok "--fast: the same $1 passing is green (control)" || bad "--fast $1 green: rc=$r $(cat "$T/fc")"
+}
+fcase "contract check" scripts/suite-check.py 'import sys; sys.exit(1)' 'import sys; sys.exit(0)' "contract / suite-check"
+fcase "workflow parse" scripts/workflow-parse-check.sh 'exit 1' 'exit 0' "workflows parse"
+fcase "selftest of a changed entry point" scripts/x-gate.cjs \
+  "if (process.argv.includes('--selftest')) process.exit(1);" "if (process.argv.includes('--selftest')) process.exit(0);" "selftest scripts/x-gate.cjs"
 echo
 [ "$fail" -eq 0 ] && echo "core-push-lint queue: all cases pass" || echo "core-push-lint queue: FAILURES"
 exit "$fail"
