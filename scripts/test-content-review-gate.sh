@@ -349,7 +349,8 @@ printf '%s\nVerdict: OK at 093711e.\n' "$(cat "$T/v-cr0.md")" > "$T/v-last-ok.md
 pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-last-ok.md")@$d1"
 probe "control: an unquoted not OK then a final OK in one review passes (last line decides)" "$M" allow
 for v in "changes requested - two findings" "changes required - one fixture" "not okay - reader is wrong" \
-  "not-OK - reader is wrong" "$(printf '\360\237\232\253') not OK as is" "Changes Requested"; do
+  "not-OK - reader is wrong" "$(printf '\360\237\232\253') not OK as is" "Changes Requested" \
+  "changes-requested - the hyphen form a review template used" "CHANGES_REQUESTED" "request-changes" "not_ok - reader is wrong"; do
   vtail "" "$v" v-neg.md
   pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-neg.md")@$d1"
   probe "verdict '$v' holds (b)" "$M" block

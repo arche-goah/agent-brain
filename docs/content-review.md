@@ -64,7 +64,7 @@ the reviews they have.
 
 The merge also reads the review's conclusion: its LAST `Verdict:` line outside code fences (CommonMark rules; a fence
 left open to the end is read anyway) and `>` quotes (so end the review with it; a quoted earlier verdict or a probe input listed above it is not read). A verdict that
-opens with not OK, changes needed / requested / required, request(ed) changes or blocked holds the merge. Per
+opens with not OK, changes needed / requested / required, request(ed) changes or blocked holds the merge (the two words joined by a space, a hyphen or an underscore). Per
 instance key the latest review counts; across keys the newer side wins — a negative verdict newer than every
 counting OK holds, an OK posted after it lifts it. A review with no `Verdict:` line counts as before.
 
