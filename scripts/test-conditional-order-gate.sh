@@ -212,10 +212,26 @@ run_case skill-text allow Bash '{"command":"git push origin feat/x"}'
 mk "$T/cond-then-skill.jsonl" '"after the mac answers, push it"' 0 ''
 printf '{"isMeta":true,"sourceToolUseID":"toolu_x","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: x"}]}}\n' >> "$T/cond-then-skill.jsonl"
 run_case cond-then-skill block Bash '{"command":"git push origin feat/x"}'
-# ... and a message the operator sends mid-turn (isMeta, no sourceToolUseID) still counts
-mk "$T/midturn-operator.jsonl" '"run the scan"' 0 ''
-printf '{"isMeta":true,"message":{"role":"user","content":"after the mac answers, push it"}}\n' >> "$T/midturn-operator.jsonl"
-run_case midturn-operator block Bash '{"command":"git push origin feat/x"}'
+# ... a user record with isMeta and no human origin is the harness's text, not a message typed mid-turn (that arrives as
+# a queued_command, case queued-human below). Measured 2026-12-08 on the macOS instance: 9422 such records in 1360
+# transcripts, 0 with a text the operator typed. The /goal instruction is one of them and held every push of two
+# sessions (2026-11-27/28): red before.
+mk "$T/goal-harness.jsonl" '"build the stand"' 0 ''
+printf '{"type":"user","isMeta":true,"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: \\"x\\". Briefly acknowledge the goal, then immediately start (or continue) working toward it."}}\n' >> "$T/goal-harness.jsonl"
+run_case goal-harness allow Bash '{"command":"git push origin feat/x"}'
+# ... but only the harness's own record: a peer hand-back or a loaded skill whose text begins with the same sentence
+# ends no typed condition (train review 2026-12-09: red at 0b53c01, it passed)
+mk "$T/goal-peer.jsonl" '"after the mac answers, push it"' 0 ''
+printf '{"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: x"}}\n' >> "$T/goal-peer.jsonl"
+run_case goal-peer block Bash '{"command":"git push origin feat/x"}'
+mk "$T/goal-skill.jsonl" '"after the mac answers, push it"' 0 ''
+printf '{"type":"user","isMeta":true,"sourceToolUseID":"toolu_1","message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: x"}}\n' >> "$T/goal-skill.jsonl"
+run_case goal-skill block Bash '{"command":"git push origin feat/x"}'
+# ... and such a record does not replace the operator's own condition (an image note after a typed prompt: before, the
+# note became the operator's last word and the condition was lost)
+mk "$T/cond-then-image-note.jsonl" '"after the mac answers, push it"' 0 ''
+printf '{"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"[Image: original 1800x2350, displayed at 1680x2193.]"}]}}\n' >> "$T/cond-then-image-note.jsonl"
+run_case cond-then-image-note block Bash '{"command":"git push origin feat/x"}'
 
 # --- discriminator: the German hit must come from the DATA — same transcript, cwd without
 # --- the pattern file, the gate has to fall silent
@@ -397,6 +413,29 @@ run_case cls-long block Workflow '{"name":"x"}' "$CIC"
 printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-long","mode":"hook","model":{"condition":false},"prompt":%s}\n' "$(js "${LONGHEAD:0:160}")" > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-long allow Workflow '{"name":"x"}' "$CIC"
 
+# --- a question-tool answer is decided by the classifier's record OF THE ANSWER (mode "answer", written on PostToolUse
+# in the classifier's "Question: … Answer: …" form), like a typed prompt by its own record. Before (macOS instance
+# 2026-12-06), an answer was looked up among the prompt records only, never found its own, and the words decided:
+# 12 of 55 replayed holds of 14 days were answers whose own record read no condition.
+qa_rec() { # $1 file, $2 answer text: the question tool's call, its result and the harness's toolUseResult
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q2","name":"AskUserQuestion","input":{}}]}}\n' >> "$1"
+  printf '{"timestamp":"2026-12-06T21:11:09.000Z","toolUseResult":{"questions":[{"question":"Push to main?"}],"answers":{"Push to main?":"%s"},"annotations":{}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_q2","content":"The user answered: \\"Push to main?\\"=\\"%s\\"."}]}}\n' "$2" "$2" >> "$1"
+}
+mk "$T/cls-answer.jsonl" '"run the scan"' 0 ''
+qa_rec "$T/cls-answer.jsonl" "fine, then push it"
+rm -f "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"answer","model":{"condition":false},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer allow Bash '{"command":"git push origin feat/x"}' "$CIC"
+# ... the answer's record reading a condition holds (the measured 2026-12-06 answer: "if it holds for every user, then
+# main; if it needs the other side's feedback, then a PR" - model and words agreed)
+printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"answer","model":{"condition":true},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+# ... a PROMPT record with the same text does not waive an answer, and an answer record does not waive a typed prompt
+printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"hook","model":{"condition":false},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"answer","model":{"condition":false},"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
 # Fixture cases for core/scripts/test-conditional-order-gate.sh (insert before the final `echo` summary).
 # Draft from docs/research/conditional-order-holds-2026-12-04 (replay of 24 holds 2026-11-27..12-03).
 
