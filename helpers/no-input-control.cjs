@@ -77,6 +77,27 @@ function loadInstance(projectDir) {
   }
 }
 
+const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+const GIT_READ = /^(?:grep|log|show|diff|status|blame|ls-files)$/i;
+// A command made only of readers searches FOR the words, it runs nothing (Windows instance 2026-12-09, measured
+// on v2.1.8 and main: `grep -rn "<input library>" src/`, `rg`, `git grep` were denied - and so was the command
+// that measured it). Every segment must start with a reader (git only with a reading verb), and nothing may carry
+// a value on: no redirect into a file, no `$(…)`, backtick or `<(…)`, no assignment. Quoted text is the pattern.
+function readsOnly(cmd) {
+  const bare = cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
+  if (/\$\(|`|<\(|[<>]/.test(bare) || /(?:^|[\s;&|])\$?[A-Za-z_]\w*\s*=/.test(bare)) return false;
+  return bare.split(/&&|\|\||[;|\n]/).every((seg) => {
+    const t = seg.trim().split(/\s+/).filter(Boolean);
+    if (!t.length) return true;
+    if (/^git(?:\.exe)?$/i.test(t[0])) {
+      let i = 1;
+      while (i < t.length && /^-/.test(t[i])) i++;
+      return GIT_READ.test(t[i] || '');
+    }
+    return READ_ONLY.test(t[0]);
+  });
+}
+
 function texts(toolName, ti, cwd) {
   const out = [];
   if (!ti || typeof ti !== 'object') return out;
@@ -89,12 +110,13 @@ function texts(toolName, ti, cwd) {
   if (target && DOC_EXT.test(target)) return out;
   // Not an agent's prompt: a brief that NAMES an API is text about it, not a call (the alpha checked
   // command, content, new_string and script).
+  const reader = typeof ti.command === 'string' && readsOnly(ti.command);
   for (const k of ['command', 'content', 'new_string', 'new_source', 'script']) {
-    if (typeof ti[k] === 'string') out.push(ti[k]);
+    if (typeof ti[k] === 'string' && !(k === 'command' && reader)) out.push(ti[k]);
   }
   for (const e of Array.isArray(ti.edits) ? ti.edits : []) if (e && typeof e.new_string === 'string') out.push(e.new_string);
   // A command that runs a script file: the file's content counts as if it were typed here.
-  if (typeof ti.command === 'string') {
+  if (typeof ti.command === 'string' && !reader) {
     // A documentation file a command hands to an interpreter or an eval is a script for that command
     // (a collaborator's Windows check on #302, 2026-11-02: write the code into notes.txt, then
     // `python3 notes.txt` or `iex (Get-Content notes.txt -Raw)` - both steps passed). `cat`/`grep` stay unread.
@@ -118,7 +140,6 @@ function texts(toolName, ti, cwd) {
     // `cp x.md k.py; python3 k.py` ran x.md; the train review: `cat x.md > k; python3 k`, rsync, `| sponge` - a list
     // of copying tools always misses one, so the list names the readers instead).
     const FEEDS = /\$\(|`|(?:^|\s)\$?[A-Za-z_]\w*\s*=|\bWRITES_FILE\b/;
-    const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
     const writesFile = (seg) => FEEDS.test(seg) || seg.split(/[|&]/).some((part) => {
       const cmd = part.trim().split(/[\s()]+/)[0];
       return cmd && !RUNNER_TOK.test(cmd) && !READ_ONLY.test(cmd);
