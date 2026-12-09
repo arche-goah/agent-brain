@@ -8,7 +8,7 @@
   "test-derived-carry-gate.sh": 11,
   "test-fixture-counts.sh": 15,
   "test-fixture-lib.sh": 24,
-  "test-gpu-apps-gate.sh": 19,
+  "test-gpu-apps-gate.sh": 26,
   "test-guards.sh": 416,
   "test-hook-coverage.sh": 29,
   "test-live-read-gate.sh": 31,
