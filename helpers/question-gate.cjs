@@ -511,6 +511,21 @@ function preTool(input) {
     }));
     return;
   }
+  // Kind and matter in plain words (rules/intelligence.md): a code is a lookup handle, at most the trailing reference
+  // in parentheses. Ported 2026-12-09 from the Windows instance (operator 2026-10-26, translated: "no idea what you
+  // mean - I do not have the context you have"); the reader is question-codes.cjs.
+  let codes = [];
+  try { codes = require('./question-codes.cjs').findings(input.tool_input); } catch (e) { codes = []; }
+  if (codes.length) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: require('./question-codes.cjs').reason(codes),
+      },
+    }));
+    return;
+  }
   const state = load(root(input.cwd));
   const hits = [];
   for (const q of qs) {
