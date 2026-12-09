@@ -287,7 +287,9 @@ function ownStartFindings(root) {
   // A waiting finding (start-findings.py wait: on another party or a date) is not workable now and counts no more
   // (2026-12-05, operator: "a task that cannot be done right now must not block again and again"); measured the same
   // day, one helper session re-issued the same 10-14 BLOCKED lines at almost every turn end. Its own date ends the wait.
-  const today = new Date().toISOString().slice(0, 10);
+  // The LOCAL date, as start-findings.py's today() takes it (a UTC date disagreed for the offset hours near midnight).
+  const n = new Date();
+  const today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
   const waits = (e) => e.waiting && !(e.waiting.until && e.waiting.until < today);
   return Object.values((st && st.findings) || {})
     .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at && !waits(e))

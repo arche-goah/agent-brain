@@ -18,7 +18,8 @@ State: <brain>/.claude-state/start-findings.json (instance state, never committe
   days_seen, last_day (one per distinct local date that saw it)
   owner          "ai", or "operator" when any of its lines matches an operator pattern (built-ins below, plus the
                  instance's `operator_patterns` in .claude/rules/start-findings.json)
-  fp             8 hex of the WHOLE measured content (line with its list, and its sub-lines, normalised) - the id
+  fp             8 hex of the WHOLE measured content (line with its list, and its sub-lines; dates, shas and ages
+                 normalised, counts kept) - the id
                  stays the key, fp says whether what the start measures changed
   handled_at, handled_by, handled_how, handled_session, handled_fp   set by `handled`; cleared (and `reopened`
                  counted) when the finding is back at a later session start WITH A CHANGED fp - a fix that did not hold
@@ -53,7 +54,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 try:  # OS-9: the bootup and open-items-gate.cjs parse this output
@@ -101,11 +102,20 @@ def fid(line):
     return hashlib.sha1(key_text(line).encode("utf-8")).hexdigest()[:8]
 
 
+# An age: a number with a time unit. It grows by itself and is no change of content; every other number is a count.
+AGE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:s|sec|secs|seconds?|m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b",
+                 re.I)
+
+
 def fingerprint(line, sub):
-    """The whole measured content: the line WITH its list and every sub-line, with dates, shas and counts normalised
-    (an age that grows is no change of content; an item added to the list is)."""
+    """The whole measured content: the line WITH its list and every sub-line, with dates, shas and ages normalised.
+    A count stays in it (Windows review of this PR: "1 alpha past its date" marked handled, then "3 alpha", stayed
+    done); an age that grows is no change of content; an item added to the list is."""
     s = re.sub(r"^!!\s*", "", line.strip()) + "\n" + "\n".join(x.strip() for x in sub)
-    return hashlib.sha1(norm(s).encode("utf-8")).hexdigest()[:8]
+    s = re.sub(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?", "<date>", s)
+    s = re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "<sha>", s)
+    s = AGE.sub("<age>", s)
+    return hashlib.sha1(re.sub(r"\s+", " ", s).strip().lower().encode("utf-8")).hexdigest()[:8]
 
 
 def state_of(e, day=None):
@@ -365,8 +375,15 @@ def cmd_wait(a, root):
     if not e:
         print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
         return 1
-    if a.until and not re.match(r"^\d{4}-\d{2}-\d{2}$", a.until):
-        print("--until takes YYYY-MM-DD", file=sys.stderr)
+    a.on, a.why = a.on.strip(), a.why.strip()
+    if not a.on or not a.why:
+        print("wait needs a party (--on) and a reason (--why), both non-empty", file=sys.stderr)
+        return 2
+    try:  # a real calendar date: 2026-99-99 and 2026-02-30 are refused (Windows review of this PR)
+        if a.until and (not re.match(r"^\d{4}-\d{2}-\d{2}$", a.until) or not date.fromisoformat(a.until)):
+            raise ValueError
+    except ValueError:
+        print("--until takes a real date YYYY-MM-DD", file=sys.stderr)
         return 2
     e["waiting"] = {"on": a.on, "why": a.why, "until": a.until or "", "fp": e.get("fp", ""), "at": now()}
     save(root, st)

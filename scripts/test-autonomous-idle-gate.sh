@@ -238,6 +238,21 @@ printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one
 check "a waiting own finding does not hold (it was re-issued as BLOCKED at every turn end)" "$T/i8b.jsonl" allow "$R"
 printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"operator","why":"x","until":"2000-01-01"}}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
 check "a wait whose date passed counts again" "$T/i8b.jsonl" block "$R"
+# Windows review of this PR: the gate compared the wait's date with the UTC date, start-findings.py with the local one.
+# One of UTC+14 / UTC-12 always has a local date other than UTC's; on it the gate must judge like the producer.
+utcday=$(node -e 'process.stdout.write(new Date().toISOString().slice(0,10))')
+tzday=""; for z in Etc/GMT-14 Etc/GMT+12; do
+  d=$(TZ=$z node -e 'const n=new Date();process.stdout.write(n.getFullYear()+"-"+String(n.getMonth()+1).padStart(2,"0")+"-"+String(n.getDate()).padStart(2,"0"))')
+  [ "$d" != "$utcday" ] && { tzday=$d; tz=$z; break; }
+done
+if [ -n "$tzday" ]; then
+  # until = the earlier of the two dates: ended by the later one, still waiting by the earlier one
+  if [[ "$tzday" > "$utcday" ]]; then until=$utcday; want=block; else until=$tzday; want=allow; fi
+  printf '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"operator","why":"x","until":"%s"}}},"released":{"words":"go ahead with the plan"}}\n' "$until" > "$R/.claude-state/start-findings.json"
+  TZ=$tz check "a wait's end is judged on the local date like start-findings.py ($tz, local $tzday, UTC $utcday)" "$T/i8b.jsonl" "$want" "$R"
+else
+  echo "  SKIP local-date case: this node ignores TZ"
+fi
 printf '%s\n' '{"findings":{"f9e8d7c6":{"id":"f9e8d7c6","owner":"operator","text":"settings line"}}}' > "$R/.claude-state/start-findings.json"
 check "interactive: released BLOCKED, only operator findings open" "$T/i8b.jsonl" allow "$R"
 rm -f "$R/.claude-state/start-findings.json"
