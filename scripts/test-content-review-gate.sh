@@ -583,7 +583,29 @@ pr "$body" "" ""
 out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$M")}}" \
   | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" GH_SLOW_NR=205 CONTENT_REVIEW_GATE_BUDGET_MS=3000 node "$(native "$GATE")" 2>&1)
 case "$out" in *"#205 (unreadable)"*) case "$out" in *"#200 (unreadable)"*) bad "budget overrun lost the answered members: ${out:0:200}";; *) ok "budget overrun names only the slow member";; esac;; *) bad "budget overrun did not name the slow member: ${out:0:200}";; esac
+# REVIEWS READ AT BUILD (2026-12-07): the slow member counts on merge-train's record when it was read for THIS train head
+# at the manifest sha; a record for another head, another sha or one that says `open` keeps the hold.
+TH=feed000000000000000000000000000000000000
+slow() { # $1 label, $2 record lines, $3 train head in the record, $4 expect allow|block
+  pr "$body
+
+Reviews read at build (train head $3):
+$2" "" "" "" "" "$TH"
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$M")}}" \
+    | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" GH_SLOW_NR=205 CONTENT_REVIEW_GATE_BUDGET_MS=3000 node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$4" = allow ]; then [ $rc -eq 0 ] && case "$out" in *"malfunction - #205 unreadable now"*) true;; *) false;; esac && ok "$1" || bad "$1: rc=$rc ${out:0:200}"
+  else [ $rc -eq 2 ] && case "$out" in *"#205 (unreadable)"*) true;; *) false;; esac && ok "$1" || bad "$1: rc=$rc ${out:0:200}"; fi
+}
+slow "an unreadable member counts on the review read at build, said as a malfunction" "- review #205 abc1234 ok by $B" "$TH" allow
+slow "  ... not when the record was read for another train head (negative control)" "- review #205 abc1234 ok by $B" "dead000000000000000000000000000000000000" block
+slow "  ... not when the record names another member sha (negative control)" "- review #205 0123456 ok by $B" "$TH" block
+slow "  ... not when the record says open (negative control)" "- review #205 abc1234 open" "$TH" block
+# member-verdicts.cjs writes that record: one PR reviewed at its head, one without a review, one gh cannot answer
+mv=$(PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$ROOT/helpers/member-verdicts.cjs")" o/r "$TH" 200:abc1234 999:abc1234 2>&1)
 for n in $(seq 200 209); do rm -f "$T/pr-$n.json"; done
+case "$mv" in *"Reviews read at build (train head $TH):"*"- review #200 abc1234 ok by $B"*) ok "member-verdicts records a member reviewed at its head with the reviewer's key";; *) bad "member-verdicts ok line: $mv";; esac
+case "$mv" in *"- review #999 abc1234 open"*) ok "member-verdicts records a member without a review at that head as open (control)";; *) bad "member-verdicts open line: $mv";; esac
+node "$(native "$ROOT/helpers/member-verdicts.cjs")" o/r short 1:abc1234 >/dev/null 2>&1; [ $? -eq 2 ] && ok "member-verdicts refuses a short train head (usage)" || bad "member-verdicts took a short head"
 
 # A no with its reason is an answer, however short (2026-12-05: 5 of 422 reviews wrote "None at run time." for Cost and
 # failed the length alone); a bare no stays empty.
