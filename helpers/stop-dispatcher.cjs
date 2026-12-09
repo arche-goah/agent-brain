@@ -354,10 +354,13 @@ function allowedRoots() {
   return [path.join(ROOT, 'core', 'helpers'), path.join(ROOT, 'scripts'), path.join(ROOT, '.claude'),
     path.join(OWN_CORE, 'helpers'), path.join(OWN_CORE, 'scripts')].map((p) => path.resolve(p));
 }
+// One folder test for the dispatcher and the scope reader (check-scope.cjs pathInside; Windows review of the scope
+// PR: a second, case-sensitive copy let a scoped check sit out on a lower-case drive letter). Loaded outside the
+// turn's path: a copy without the helper refuses every check by name below, never silently.
+let scopeLib = null;
+try { scopeLib = require('./check-scope.cjs'); } catch (e) { /* reported per check by insideAllowed */ }
 function insideAllowed(file) {
-  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const f = norm(path.resolve(file));
-  return allowedRoots().some((r) => { const root = norm(r); return f === root || f.startsWith(root + path.sep); });
+  return !!scopeLib && allowedRoots().some((r) => scopeLib.pathInside(file, r));
 }
 
 function run(check, base) {
@@ -430,9 +433,8 @@ process.stdin.on('end', async () => {
   const payload = { ...input, turn_kind: kind };
   // A domain check declares `scope` (check-scope.cjs): it runs only where the session used its tools or wrote in its
   // paths; no scope, an unreadable one or no transcript = it runs (2026-12-05, operator: gates only where needed).
-  const { inScope } = require('./check-scope.cjs');
   const due = eligible.filter((c) => !(kind === 'notification' && c.onNotification === 'skip'))
-    .filter((c) => inScope(c.scope, input.transcript_path, ROOT));
+    .filter((c) => !scopeLib || scopeLib.inScope(c.scope, input.transcript_path, ROOT));
   const answered = (await Promise.all(due.map((c) => run(c, payload))))
     .filter(Boolean);
   // A let-through never comes back as hook feedback, so no cooldown reads it: the label
