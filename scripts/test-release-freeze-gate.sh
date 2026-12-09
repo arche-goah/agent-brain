@@ -66,6 +66,27 @@ git -C "$T/o/agent-brain.git" tag -d v2.1.4 >/dev/null
 git -C "$T/core" remote set-url origin https://example.invalid/o/agent-brain.git
 # No scope before a pin is due (operator 2026-11-12): an open scope without the operator's word was opened while the
 # train still collected - it holds nothing.
+# Release path train/next (2026-12-09): once the scope records the cut (head sha + branch), new branches and PRs elsewhere
+# are not held; only a push to the cut branch that is not the cut itself is.
+git -C "$T/core" checkout -q -b train/next
+git -C "$T/core" commit -q --allow-empty -m "release commit"
+CUT=$(git -C "$T/core" rev-parse HEAD)
+scope open '["feat/listed"]'
+probe "negative control, no head recorded: a new branch is held as before" "git -C $CORE switch -c feat/after-cut" block
+node -e 'const f=process.argv[1];const j=JSON.parse(require("fs").readFileSync(f,"utf8"));j.head=process.argv[2];j.branch="train/next";require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$(native "$T/brain/.claude-state/release-scope.json")" "$CUT"
+probe "cut recorded: a new branch outside the scope is not held" "git -C $CORE switch -c feat/after-cut" allow
+probe "cut recorded: gh pr create into train/next is not held" "gh pr create -R o/agent-brain -H feat/after-cut -B train/next -t x -b y" allow
+probe "cut recorded: pushing the cut itself to train/next passes" "git -C $CORE push origin train/next" allow
+probe "cut recorded: a bare push on train/next at the cut passes" "git -C $CORE push" allow
+git -C "$T/core" commit -q --allow-empty -m "merged after the cut"
+probe "cut recorded: a push to train/next past the cut is held" "git -C $CORE push origin train/next" block
+probe "cut recorded: a bare push on train/next past the cut is held" "git -C $CORE push" block
+probe "cut recorded: HEAD:train/next past the cut is held" "git -C $CORE push origin HEAD:refs/heads/train/next" block
+probe "cut recorded: a push of another branch passes" "git -C $CORE push origin feat/after-cut" allow
+probe "cut recorded: the operator's quoted word passes the push" "git -C $CORE push origin train/next # SCOPE-OK: \"push it now\" 2026-12-09" allow
+probe "cut recorded: a push to train/next of another repo passes" "git -C $SUITE push origin train/next" allow "$SUITE"
+git -C "$T/core" checkout -q main
 scope open '["feat/listed"]' '""'
 probe "open scope without the operator's word holds nothing" "git checkout -b feat/new" allow
 scope closed '[]'
