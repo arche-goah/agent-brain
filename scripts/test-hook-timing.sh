@@ -11,9 +11,7 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 OL="$(native "$_D/../hooks/operator-lead.cjs")"
 HT="$(native "$_D/../hooks/hook-timing.cjs")"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$_D/fixture-lib.sh"
 
 mkdir -p "$T/p" "$T/off" "$T/rot/.claude-state/hook-timing"
 printf 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse"}})+"\\n")\n' > "$T/p/quick-gate.cjs"
@@ -55,4 +53,4 @@ printf '%s' "$rep" | grep -aq '^old-gate.cjs: runs 1, unfinished 1' && printf '%
 rep="$(node "$HT" --report "$(native "$T/none.jsonl")")"
 [ "$rep" = "hook-timing: no records" ] && ok "no log: 'no records'" || bad "empty report: $rep"
 
-[ "$fail" = 0 ] && echo "hook-timing: all cases pass" || { echo "hook-timing: FAILURES"; exit 1; }
+fixture_end
