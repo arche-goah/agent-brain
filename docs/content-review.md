@@ -105,8 +105,10 @@ rebuilt, and one review is asked for at the new train head — never one per mem
 read as before. Design agreed between the macOS and the Windows instance in shared memory
 (`core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29`).
 
-Once the train PR is open, its head is frozen (`helpers/train-freeze.cjs`, called by `merge-train.sh`): a rebuild
-that adds a member or moves a head needs a review at the head whose `Verdict:` is not OK (a blocking fix) or a named
+From the cut on, a train is frozen (`helpers/train-freeze.cjs`, called by `merge-train.sh`): the first real build
+of a train name is the cut and writes the frozen manifest, before the train PR exists (`--probe` builds freeze
+nothing; an accidental cut is undone by deleting the frozen file the refusal names). A rebuild that adds a member
+or moves a head needs a review at the head whose `Verdict:` is not OK (a blocking fix) or a named
 exception class (`--class`/`--why`, `helpers/release-exceptions.json`). A fix for a non-blocking finding rides the
 next train.
 
