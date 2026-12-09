@@ -85,15 +85,25 @@ if [ "$FAST" -eq 1 ]; then
   out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   base="$(git -C "$DIR" merge-base HEAD origin/main 2>/dev/null)"
+  # A release-only commit (helpers/release-only.cjs) on a commit stamped in the last two days owes no touched fixture:
+  # its diff is changelog text and a version line, no reader of code (2026-12-09, release 2.1.10: the wagon on a stamped
+  # train head cost ~15 min of fixtures for identical code). The leak scan, lint and commit scan above still run - the
+  # release text is free text (Windows review of #913: inheriting in the push gate skipped them).
+  inh=""
+  for s in $(find "$STAMPS" -maxdepth 1 -mtime -2 -name '*.ok' 2>/dev/null | sed -nE 's#.*/([0-9a-f]{40})(\.fast)?\.ok$#\1#p' | sort -u); do
+    git -C "$DIR" merge-base --is-ancestor "$s" HEAD 2>/dev/null || continue
+    node "$DIR/helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
+  done
   n=0
-  while IFS= read -r f; do
+  [ -z "$inh" ] && while IFS= read -r f; do
     [ -n "$f" ] || continue
     n=$((n + 1))
     case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
     [ $? -eq 0 ] || { rc=1; out="$out
   FAIL touched fixture $f"; }
   done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
-  summary="$summary; $n touched fixture(s)"
+  if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
+  else summary="$summary; $n touched fixture(s)"; fi
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red

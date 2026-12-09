@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# covers: core-push-lint
+# Fixture for the release-only path of scripts/core-push-lint.sh --fast: a release-only commit on a stamped commit owes
+# no touched fixture, but the lint steps (leak scan, lint) still read it - the release text is free text (Windows
+# review of #913, G1: inheriting the stamp in the push gate let a secret-shaped token in CHANGELOG.md through).
+# Usage: bash scripts/test-core-push-lint-release-only.sh (exit 0 = pass)
+set -u
+D="$(cd "$(dirname "$0")/.." && pwd)"
+S="$D/scripts/core-push-lint.sh"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+fail=0
+ok()  { echo "  OK  $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+W="$T/wt"; mkdir -p "$W/scripts" "$W/helpers" "$W/.claude-plugin"
+cp "$D/scripts/reader-fixtures.sh" "$W/scripts/"; cp "$D/helpers/release-only.cjs" "$W/helpers/"
+# A stand-in lint: the leak scan is a grep for a secret-shaped token in the tree.
+printf '%s\n' '#!/usr/bin/env bash' 'if grep -rq "AKI""A[0-9A-Z]" --exclude-dir=.git .; then echo "  FAIL leak"; echo "ci-lint-local: 0 of 1 ok"; exit 1; fi' 'echo "ci-lint-local: 1 of 1 ok"' > "$W/scripts/ci-lint-local.sh"
+# A fixture that reads plugin.json: it records each run.
+printf '%s\n' '#!/usr/bin/env bash' '# reads .claude-plugin/plugin.json' 'echo ran >> "$FXLOG"' > "$W/scripts/test-x.sh"
+printf '{\n  "version": "1.0.0"\n}\n' > "$W/.claude-plugin/plugin.json"; echo "# log" > "$W/CHANGELOG.md"
+c() { git -C "$W" -c user.name=t -c user.email=t@t "$@"; }
+git -C "$W" init -q; git -C "$W" add -A; c commit -qm base
+export FXLOG="$T/fx" CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock" CORE_PUSH_LINT_NAMES="$T/none.json"
+mkdir -p "$T/stamps"; : > "$T/stamps/$(git -C "$W" rev-parse HEAD).fast.ok"
+bump() { printf '{\n  "version": "%s"\n}\n' "$1" > "$W/.claude-plugin/plugin.json"; printf '\n## %s\n' "$1" >> "$W/CHANGELOG.md"; c commit -qam "release $1"; }
+# 1 release-only on the stamped base: green, no fixture run
+bump 1.0.1; : > "$FXLOG"
+bash "$S" --fast "$W" > "$T/o1" 2>&1; r=$?
+[ "$r" -eq 0 ] && grep -q "touched fixtures inherited" "$T/o1" && [ ! -s "$FXLOG" ] && ok "release-only on a stamped base: green, touched fixtures inherited" || bad "release-only: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o1")"
+# 2 release-only with a secret-shaped token in the changelog, still on a stamped ancestor: red (the lint read it)
+printf 'key %s\n' "AKI""AIOSFODNN7EXAMPLE" >> "$W/CHANGELOG.md"; c commit -qam "release text with a token"
+bash "$S" --fast "$W" > "$T/o2" 2>&1; r=$?
+[ "$r" -eq 1 ] && ok "a token in the release text: red, the leak scan still runs" || bad "token passed: rc=$r $(cat "$T/o2")"
+# 3 control: a release-only commit with no stamped ancestor runs its touched fixtures
+W2="$T/wt2"; cp -R "$W" "$W2"; git -C "$W2" reset -q --hard HEAD~2; rm -f "$T"/stamps/*.ok; W="$W2"; : > "$FXLOG"
+bump 1.0.2
+bash "$S" --fast "$W" > "$T/o3" 2>&1; r=$?
+[ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ! grep -q "inherited" "$T/o3" && ok "no stamped ancestor: the touched fixtures run (control)" || bad "control: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o3")"
+echo
+[ "$fail" -eq 0 ] && echo "core-push-lint release-only: all cases pass" || echo "core-push-lint release-only: FAILURES"
+exit "$fail"

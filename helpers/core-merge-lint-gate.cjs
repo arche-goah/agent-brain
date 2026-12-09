@@ -114,30 +114,6 @@ function headOf(dir, args) {
   return git(['-C', dir, 'rev-parse', '--verify', '-q', rev]).trim();
 }
 
-/**
- * A release-only commit (helpers/release-only.cjs: changelog text, the version line, a tag pin) inherits the stamp of a
- * stamped ancestor: its diff adds nothing the lint could judge. Measured 2026-12-09, release 2.1.10: the release wagon
- * on a stamped train head cost one more ~15 min fast lint (84 touched fixtures) for identical code. Only stamps of the
- * last two days are tried (the stamp dir grows); an unreadable range never inherits (strict side).
- */
-function inheritsStamp(dir, head, stamps) {
-  let names;
-  try { names = fs.readdirSync(stamps); } catch (e) { return false; } // CHECK-OK: no stamp dir = nothing to inherit (strict side)
-  const since = Date.now() - 2 * 86400e3;
-  const shas = names.map((n) => /^([0-9a-f]{40})(?:\.fast)?\.ok$/.exec(n)).filter(Boolean)
-    .filter((m) => { try { return fs.statSync(path.join(stamps, m[0])).mtimeMs >= since; } catch (e) { return false; } })  // CHECK-OK: an unreadable stamp file is never inherited (strict side)
-    .map((m) => m[1]);
-  const { releaseOnlyRange } = require('./release-only.cjs');
-  for (const s of new Set(shas)) {
-    try { git(['-C', dir, 'merge-base', '--is-ancestor', s, head]); } catch (e) { continue; } // CHECK-OK: not an ancestor
-    if (releaseOnlyRange(dir, s, head).ok === true) {
-      console.error(`core-push-lint-gate: ${head.slice(0, 7)} is release-only on top of stamped ${s.slice(0, 7)} - inherits its stamp`);
-      return true;
-    }
-  }
-  return false;
-}
-
 function judgePush(cmd, repo, root, ps) {
   const t = pushTarget(cmd, repo, root, ps);
   if (!t) return null;
@@ -150,7 +126,6 @@ function judgePush(cmd, repo, root, ps) {
   try { head = headOf(dir, t.args); } catch (e) { return null; }
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
-  if (inheritsStamp(dir, head, stamps)) return null;
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-push-lint.sh --fast ${dir}\` detached (seconds; the full run belongs to a merge ` +
     'train head only), read its GREEN line, then push. Pushed on fixtures alone, the CI lint went red minutes later ' +
