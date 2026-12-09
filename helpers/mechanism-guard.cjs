@@ -397,10 +397,12 @@ process.stdin.on('end', () => {
   const marker = /MECHANISM-OK:([\s\S]*)$/.exec(cmd);
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
   const rules = loadRules();
-  // A broken rule of the instance or the core guards nothing; while it stands, a shell command is held and the
-  // rule named (a Write/Edit of the rules file is the way out and is never held here). A tool's broken rule is
-  // named in the log only - the instance cannot fix a plugin's file. The marker passes, as for any rule.
-  const own = broken.filter((b) => b.source === 'this instance' || b.source === 'agent-brain');
+  // A broken rule of the INSTANCE guards nothing; while it stands, a shell command is held and the rule named (a
+  // Write/Edit of the rules file is the way out and is never held here). A broken rule of the core or a tool is named
+  // in the log only: the instance cannot edit a plugin's file, and one bad pattern in a release would hold every shell
+  // command on every machine (review 2026-12-09, macOS instance). The core's own file is compile-checked in CI
+  // instead (scripts/test-guards.sh). The marker passes, as for any rule.
+  const own = broken.filter((b) => b.source === 'this instance');
   if (broken.length) {
     try {
       fs.appendFileSync(`${project}/.claude-state/mechanism-guard.log`,

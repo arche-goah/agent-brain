@@ -132,6 +132,15 @@ else
   bad "mechanism-guard/broken rule is not in the log"
 fi
 rm -rf "$MG"; MG=$MG_KEEP
+# The core's own rules never hold the shell (an instance cannot fix the plugin's file); they are compile-checked here,
+# so a pattern JavaScript rejects never reaches a release (review 2026-12-09, macOS instance).
+CORE_RULES=$(resolve mechanism-rules.json) || CORE_RULES=""
+if [ -n "$CORE_RULES" ]; then
+  cr_out=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).rules||[];let bad=[];for(const x of r){try{new RegExp(x.pattern)}catch(e){bad.push((x.id||x.pattern.slice(0,30))+": "+e.message)}}console.log(bad.length?bad.join("\n"):"ALL "+r.length+" compile")' "$CORE_RULES" 2>&1)
+  case "$cr_out" in ALL*) ok "mechanism-guard/core rules compile ($cr_out)" ;; *) bad "mechanism-guard/core rule does not compile: $cr_out" ;; esac
+else
+  skip "mechanism-guard/core rules compile"
+fi
 # A hand-built watcher is a Monitor command, not a Bash one. The guard never reads
 # tool_name, so this proves it is tool-agnostic and the ONLY thing between the class
 # and the guard is the matcher in settings.json. That other half is hook-coverage.py,
