@@ -111,6 +111,7 @@ with tempfile.TemporaryDirectory() as td:
 
     record(root, "s1", body(AI1.replace("3", "4"), OP1))
     ok(state(root)["findings"][k_ai]["sessions_seen"] == 1, "a resume of the same session counts nothing")
+    record(root, "s1", body(AI1, OP1))  # the mark below is taken on this content (a count is content since the review)
 
     rc, _ = run(root, ["handled", k_ai, "--how", "filled the data file"])
     ok(rc == 0 and state(root)["findings"][k_ai].get("handled_at"), "handled marks the entry")
@@ -191,6 +192,30 @@ with tempfile.TemporaryDirectory() as td:
     ok(not e.get("waiting") and e.get("wait_ended", {}).get("why") == "the measured content changed", "the wait ends when the content changes")
     rc, _ = run(root, ["wait", k_ai, "--on", "x", "--why", "y", "--until", "soon"])
     ok(rc == 2, "--until takes a date only")
+    # Windows review of this PR: an empty party or reason and an impossible date were accepted
+    for args, name in ((["--on", "", "--why", "y"], "an empty --on"), (["--on", "x", "--why", "  "], "a blank --why"),
+                       (["--on", "x", "--why", "y", "--until", "2026-99-99"], "--until 2026-99-99"),
+                       (["--on", "x", "--why", "y", "--until", "2026-02-30"], "--until 2026-02-30")):
+        rc, _ = run(root, ["wait", k_ai, *args])
+        ok(rc == 2, f"wait refuses {name}")
+
+with tempfile.TemporaryDirectory() as td:
+    # Windows review of this PR: the fingerprint replaced every number, so a handled finding whose COUNT grew stayed
+    # done. A count is content; an age (days, hours, minutes) is not.
+    root = Path(td)
+    CNT = "!! local machinery: 1 alpha past its date"
+    AGE = "!! brain-scan: last run 15 days ago"
+    record(root, "s1", body(CNT, AGE))
+    k_cnt, k_age = sf.fid(CNT), sf.fid(AGE)
+    run(root, ["handled", k_cnt, "--how", "extended"])
+    run(root, ["handled", k_age, "--how", "asked"])
+    record(root, "s2", body(CNT.replace("1 alpha", "3 alpha"), AGE.replace("15 days", "16 days")))
+    st = state(root)["findings"]
+    ok(not st[k_cnt].get("handled_at") and st[k_cnt].get("reopened") == 1, "handled, back with a grown count: reopened")
+    ok(st[k_age].get("handled_at") and not st[k_age].get("reopened"), "handled, back with a grown age only: stays handled")
+    ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
+    ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
+       "an age in hours, days or minutes is not")
 
 print("start-findings: all cases pass" if not fails else f"start-findings: {fails} FAILURES")
 sys.exit(1 if fails else 0)
