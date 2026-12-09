@@ -89,6 +89,11 @@ PYEOF
     git commit -q -m "chore: release $VER" || die "commit failed"
     node "$DN/helpers/release-only.cjs" "$DN" "$base" HEAD || die "the wagon is not release-only - reset it: git reset --hard $base"
     [ "$(version_at HEAD)" = "$VER" ] && [ "$(ref_at HEAD)" = "$TAG" ] || die "the wagon does not carry version $VER and the $CHAN pin $TAG - reset it: git reset --hard $base"
+    # train/next: the cut is recorded by the script, never typed - release-freeze-gate then holds only pushes to train/next
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
+        || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
+    fi
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
   tag)
