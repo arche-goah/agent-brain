@@ -91,7 +91,7 @@ expect "  ... a script name before the doc in a cat piped into the runner still 
 expect "  ... a script name after 'runner -' with the doc on stdin still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 - reconcile.py < docs/ledger.md")}")"
 expect "  ... a doc copied to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k.py; $P3 k.py")}")"
 expect "  ... the same copy chained with && still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k.py && $P3 k.py")}")"
-expect "  ... a doc moved to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "mv docs/ledger.md k.sh || true; bash k.sh")}")"
+expect "  ... a doc moved to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "mv docs/ledger.md k.sh; bash k.sh")}")"
 expect "  ... a PowerShell Copy-Item of the doc, then run, still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Copy-Item docs/ledger.md k.ps1; pwsh -File k.ps1")}")"
 expect "  ... a doc redirected into a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.py; $P3 k.py")}")"
 expect "  ... the same redirect chained with && still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.py && $P3 k.py")}")"
@@ -103,6 +103,14 @@ expect "  ... a script's doc argument whose output is written to a script name, 
 expect "  ... a doc copied by dd to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "dd if=docs/ledger.md of=k.py; $P3 k.py")}")"
 expect "  ... a doc symlinked to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "ln -s docs/ledger.md k.py; $P3 k.py")}")"
 expect "  ... a doc installed to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "install docs/ledger.md k.py; $P3 k.py")}")"
+# The train review of #865: a redirect into ANY name feeds (a runner runs `k` and `k.txt` too), and a copying
+# tool missing from a list (rsync, sponge) feeds as well - the segment exemption holds only for read-only commands.
+expect "  ... a doc redirected into a name without extension, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k; $P3 k")}")"
+expect "  ... a doc redirected into a .txt name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.txt; $P3 k.txt")}")"
+expect "  ... a doc appended to a name without extension, then run by bash, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md >> k; bash k")}")"
+expect "  ... a doc copied by rsync, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "rsync docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... a doc soaked up by sponge, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md | sponge k.py; $P3 k.py")}")"
+expect "a ledger read by grep with stderr to /dev/null in another segment is no run" allow "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md 2>/dev/null; $P3 -c \"print(1)\"")}")"
 expect "  ... a doc copied to a name without extension, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k; $P3 k")}")"
 expect "  ... a doc handed over by process substitution still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 <(cat docs/ledger.md)")}")"
 expect "  ... Get-Content of a script and the doc piped into python still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Get-Content reconcile.py, docs/ledger.md | python -")}")"

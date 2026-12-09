@@ -104,18 +104,25 @@ function texts(toolName, ti, cwd) {
     // read of a ledger inside `-c`, and twice an append of a ledger entry whose text named the interpreter,
     // were refused because the ledger's own content describes the OS input path. Script files keep the
     // full reading (quoted or not).
-    // A redirect INTO a script name is a write of code that a later segment may run: it stays visible as a marker.
+    // A redirect into any file is a write a later segment may run (a runner runs any name, `k` and `k.txt` too):
+    // it stays visible as a marker. Only `/dev/null` and a descriptor (`2>&1`) write nothing.
     const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
-      .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && SCRIPT_EXT.test(t) ? ' WRITES_SCRIPT ' : ' '));
+      .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && !/^\/dev\/null$/i.test(t) ? ' WRITES_FILE ' : ' '));
     const runs = RUNNER.test(bare);
     // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN
     // segment (macOS instance 2026-12-08: `grep … ledger.md; python3 -c "…"` was refused because the ledger quotes
     // the AppleScript window lock). A pipe stays one segment (`cat x.md | python3 -` runs x.md); a segment that
     // carries a value to a later one (`$(…)`, backticks, `X=…`, PowerShell `$x = …`) keeps the whole-command reading,
-    // and so does a segment that copies, moves or writes a file a later segment can run (cp, mv, Copy-Item, tee,
-    // `>` into a script name; the Windows content review of #865: `cp x.md k.py; python3 k.py` ran x.md).
-    const FEEDS = new RegExp('\\$\\(|`|(?:^|\\s)\\$?[A-Za-z_]\\w*\\s*=|\\bWRITES_SCRIPT\\b|(?:^|[\\s(])(?:cp|mv|ln|install|copy|move|'
-      + 'ren|rename-item|copy-item|move-item|cpi|mi|tee|tee-object|set-content|add-content|out-file)(?:\\.exe)?(?=\\s|$)', 'i');
+    // and so does a segment that may write a file a later segment can run: a redirect into a file, or any command
+    // that is neither a runner nor on the short read-only list below (the Windows content review of #865:
+    // `cp x.md k.py; python3 k.py` ran x.md; the train review: `cat x.md > k; python3 k`, rsync, `| sponge` - a list
+    // of copying tools always misses one, so the list names the readers instead).
+    const FEEDS = /\$\(|`|(?:^|\s)\$?[A-Za-z_]\w*\s*=|\bWRITES_FILE\b/;
+    const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+    const writesFile = (seg) => FEEDS.test(seg) || seg.split(/[|&]/).some((part) => {
+      const cmd = part.trim().split(/[\s()]+/)[0];
+      return cmd && !RUNNER_TOK.test(cmd) && !READ_ONLY.test(cmd);
+    });
     // A doc file that stands after `<runner> [options] <script>` is that script's argument, not code run by the
     // interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
     // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
@@ -127,7 +134,7 @@ function texts(toolName, ti, cwd) {
     const unprefix = (t) => t.replace(/^[\w-]*=/, '');
     const docToks = new Set();
     for (const seg of bare.split(/&&|\|\||[;\n]/)) {
-      const feeds = runs && FEEDS.test(seg);
+      const feeds = runs && writesFile(seg);
       if (!(RUNNER.test(seg) || feeds)) continue;
       const parts = seg.split(/([|&])/);
       for (let p = 0; p < parts.length; p += 2) {
