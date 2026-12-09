@@ -13,8 +13,9 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const TPL = path.join(__dirname, "..", "templates", "suite", "hooks");
-let fails = 0;
+let fails = 0, total = 0;
 const ok = (cond, what, extra) => {
+  total++;
   console.log((cond ? "PASS " : "FAIL ") + what);
   if (!cond) { fails++; if (extra) console.log("     " + String(extra).replace(/\n/g, "\n     ").slice(0, 1200)); }
 };
@@ -155,6 +156,8 @@ const waitFor = async (p, ms) => { const end = Date.now() + ms; while (!exists(p
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  // the RESULT line the fixture-count check reads on every OS (a new suite needs one)
+  console.log(`RESULT ${total - fails}/${total}`);
   console.log(fails ? `${fails} FAILED` : "all passed");
   process.exit(fails ? 1 : 0);
 })();
