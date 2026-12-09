@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""run-keeper.py - keeps a long queue run alive from OUTSIDE Claude: restarts its driver when it died, independent of
+any session, and never takes the machine away from the operator.
+
+Why (an instance, 2026-12-09): a priority render queue was stopped by the agent for another task; the other task's
+server never came up, a background wait without a limit waited 8.5 h, nothing woke the session, the GPU stood idle all
+night. loop-watchdog.sh guards a SESSION's heartbeat and only reports; nothing restarted a run whose driver had died.
+This script is the outside half: the OS scheduler runs it every 10 min, it measures and acts by files and processes.
+
+Registry: <brain>/.claude-state/runs.json - a list; a driver registers itself (no git churn, state not config):
+  {"name": "...", "order": "<the operator's words>", "priority": "...",
+   "queue": "<queue.json: [{name, folder}] - an item is done when <folder>/<done_file> exists>",
+   "done_file": "work/done.txt", "process_match": "<words that must all be argv file names of the driver>",
+   "start": ["<python>", "-u", "<driver.py>", "queue.json"], "cwd": "...", "journal": "<append-only log>",
+   "progress": "<file the driver touches while it works>", "paused": {"until": "YYYY-MM-DD HH:MM", "word": "..."}}
+Decision per run, in this order:
+  nothing open                      -> done
+  paused (the operator's word)      -> start nothing; {"until"} expires; a bare true counts PAUSE_MAX from first seen
+  driver running                    -> ok, or a STALLED line when progress has not moved for STALL_AFTER
+  gave up                           -> RESTART_MAX starts within RESTART_WINDOW without a newly done item: no restart
+                                       until an item is done (a broken item, a driver that ends at once) - one line
+  a foreign GPU program is working  -> a listed program runs AND GPU >= GPU_BUSY % without our driver: do not start
+                                       (the operator works); open but idle: start
+  otherwise                         -> start, remember the time; GRACE against a double start
+"Running" = a python process whose argv file names contain every word of process_match - never a text search over all
+command lines (measured 2026-12-09: the keeper's own start, a path with spaces in quotes, missed a plain substring
+pattern = a second driver every pass; any shell holding the pattern text counted as the driver).
+A second pass at the same time exits at once (lock file, stale after 15 min). Every pass writes one line to
+.claude-state/run-keeper.log - that line is the keeper's own pulse.
+
+Install (one of):
+  Windows:  schtasks /Create /TN brain-run-keeper /SC MINUTE /MO 10 /TR "<pythonw.exe> -I <brain>\\core\\scripts\\run-keeper.py"
+  macOS/Linux (cron):  */10 * * * * python3 -I <brain>/core/scripts/run-keeper.py
+Usage: python3 scripts/run-keeper.py [--selftest] [--dry]
+"""
+import json, os, pathlib, shlex, subprocess, sys, time
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent.parent if HERE.parent.name == 'core' else HERE.parent   # brain root when mounted as core/
+STATE = ROOT / '.claude-state'
+REGISTRY, LOG, MEMO, LOCK = STATE / 'runs.json', STATE / 'run-keeper.log', STATE / 'run-keeper-state.json', STATE / 'run-keeper.lock'
+STALL_AFTER, GRACE = 40 * 60, 5 * 60
+RESTART_WINDOW, RESTART_MAX = 90 * 60, 3
+PAUSE_MAX, GPU_BUSY = 4 * 3600, 30
+GPU_PROGRAMS = {'touchdesigner': 'TouchDesigner', 'houdini': 'Houdini', 'happrentice': 'Houdini', 'hindie': 'Houdini',
+                'resolve': 'DaVinci Resolve', 'blender': 'Blender', 'unrealeditor': 'Unreal'}
+
+
+def now():
+    return time.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def items(run):
+    return json.loads(pathlib.Path(run['queue']).read_text(encoding='utf-8-sig'))
+
+
+def open_items(run):
+    done = run.get('done_file', 'work/done.txt')
+    return [e['name'] for e in items(run) if not (pathlib.Path(e['folder']) / done).exists()]
+
+
+def processes():
+    """[(image name, command line)] of every process."""
+    if os.name == 'nt':
+        r = subprocess.run(['powershell', '-NoProfile', '-Command',
+                            'Get-CimInstance Win32_Process | Select-Object Name,CommandLine | ConvertTo-Json -Compress'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
+                           creationflags=0x08000000)
+        return [(p.get('Name') or '', p.get('CommandLine') or '') for p in json.loads(r.stdout or '[]')]
+    r = subprocess.run(['ps', '-axo', 'comm=,args='], capture_output=True, text=True, timeout=60)
+    out = []
+    for line in r.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if parts:
+            out.append((os.path.basename(parts[0]), parts[1] if len(parts) > 1 else ''))
+    return out
+
+
+def argv_names(cmdline):
+    try:
+        parts = shlex.split(cmdline, posix=False)
+    except ValueError:
+        parts = cmdline.split()
+    return [pathlib.PureWindowsPath(p.strip('"\'')).name.lower() for p in parts]
+
+
+def driver_running(run, procs):
+    words = [w.lower() for w in run['process_match'].split()]
+    return any(name.lower().startswith('python') and all(w in argv_names(cmd) for w in words) for name, cmd in procs)
+
+
+def foreign_gpu(procs):
+    return sorted({v for name, _ in procs for k, v in GPU_PROGRAMS.items() if name.lower().startswith(k)})
+
+
+def gpu():
+    try:
+        r = subprocess.run(['nvidia-smi', '--query-gpu=utilization.gpu,memory.used', '--format=csv,noheader,nounits'],
+                           capture_output=True, text=True, timeout=30)
+        u, m = r.stdout.strip().split(',')[:2]
+        return int(u), int(m)
+    except Exception:
+        return None, None
+
+
+def journal(run, text):
+    if run.get('journal'):
+        with open(run['journal'], 'a', encoding='utf-8') as f:
+            f.write(f'{now()} RUN-KEEPER {text}\n')
+
+
+def pause_active(run, st, t):
+    p = run.get('paused')
+    if not p:
+        st.pop('pause_seen', None)
+        return None
+    if isinstance(p, dict) and p.get('until'):
+        try:
+            until = time.mktime(time.strptime(p['until'], '%Y-%m-%d %H:%M'))
+        except ValueError:
+            until = 0
+        return f'paused until {p["until"]} ({p.get("word", "no word")})' if t < until else None
+    seen = st.setdefault('pause_seen', t)
+    return f'paused without an end (expires after {PAUSE_MAX // 3600} h)' if t - seen < PAUSE_MAX else None
+
+
+def one_pass(runs, procs, g, memo, dry=False, start=None, t=None):
+    t = t or time.time()
+    report = []
+    for run in runs:
+        if not run.get('queue'):
+            continue
+        name = run.get('name', '?')
+        st = memo.setdefault(name, {})
+        try:
+            todo = open_items(run)
+            done_n = len(items(run)) - len(todo)
+        except Exception as ex:
+            report.append(f'{name}: queue unreadable ({ex})'); continue
+        if not todo:
+            report.append(f'{name}: done, nothing open'); continue
+        if st.get('done_n') != done_n:   # progress resets the restart count and a give-up
+            st.update(done_n=done_n, starts=[], gave_up=False)
+        pause = pause_active(run, st, t)
+        if pause:
+            report.append(f'{name}: {len(todo)} open, {pause} - nothing started'); continue
+        if driver_running(run, procs):
+            pf = run.get('progress')
+            age = t - os.path.getmtime(pf) if pf and os.path.exists(pf) else 0
+            if age > STALL_AFTER:
+                text = f'STALLED? progress unchanged for {int(age // 60)} min, driver running, GPU {g[0]} %'
+                if not dry:
+                    journal(run, text)
+                report.append(f'{name}: {text}'); continue
+            report.append(f'{name}: running, {len(todo)} open, GPU {g[0]} %'); continue
+        starts = [s for s in st.get('starts', []) if t - s < RESTART_WINDOW]
+        st['starts'] = starts
+        if starts and t - starts[-1] < GRACE:
+            report.append(f'{name}: started {int((t - starts[-1]) // 60)} min ago, driver not visible yet - grace'); continue
+        if st.get('gave_up') or len(starts) >= RESTART_MAX:
+            text = f'GAVE UP: {len(starts)} restarts in {RESTART_WINDOW // 60} min without a newly done item, {len(todo)} open - needs a look'
+            if not st.get('gave_up') and not dry:
+                journal(run, text)
+            st['gave_up'] = True
+            report.append(f'{name}: {text}'); continue
+        foreign = foreign_gpu(procs)
+        if foreign and g[0] is not None and g[0] >= GPU_BUSY:
+            text = f'not started: {", ".join(foreign)} is working on the GPU ({g[0]} %), {len(todo)} open'
+            if st.get('gpu_busy') != text and not dry:
+                journal(run, text)
+            st['gpu_busy'] = text
+            report.append(f'{name}: {text}'); continue
+        st.pop('gpu_busy', None)
+        text = (f'driver was down, {len(todo)} open, GPU {g[0]} % / {g[1]} MiB'
+                + (f', {", ".join(foreign)} open but idle' if foreign else '') + ' - restarted')
+        if not dry:
+            (start or launch)(run)
+            journal(run, text)
+            st['starts'] = starts + [t]
+        report.append(f'{name}: {text}')
+    return report
+
+
+def launch(run):
+    cwd = run.get('cwd') or str(pathlib.Path(run['queue']).parent)
+    out = open(pathlib.Path(cwd) / 'run.log', 'a', encoding='utf-8')
+    err = open(pathlib.Path(cwd) / 'run-error.log', 'a', encoding='utf-8')
+    # CREATE_NO_WINDOW, not a detached process: the driver's console children (ffmpeg, git, python) inherit its hidden
+    # console instead of opening one window each on the operator's screen (docs/os-traps.md OS-18).
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    subprocess.Popen(run['start'], cwd=cwd, stdout=out, stderr=err, creationflags=flags,
+                     start_new_session=(os.name != 'nt'))
+
+
+def take_lock(lock):
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime > 15 * 60:
+            lock.unlink()
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        return True
+    except FileExistsError:
+        return False
+
+
+def selftest():
+    import tempfile
+    d = pathlib.Path(tempfile.mkdtemp())
+    for n in 'abc':
+        (d / n / 'work').mkdir(parents=True)
+    (d / 'a' / 'work' / 'done.txt').write_bytes(b'x')
+    q = d / 'q.json'
+    q.write_bytes(json.dumps([{'name': n, 'folder': str(d / n)} for n in 'abc']).encode())
+    j = d / 'journal.log'
+    run = {'name': 't', 'queue': str(q), 'process_match': 'driver.py q.json', 'journal': str(j),
+           'start': [r'C:\Users\X Y\Python311\python.exe', '-u', r'D:\a b\tools\driver.py', 'q.json']}
+    own = ('python.exe', subprocess.list2cmdline(run['start']))
+    shell = ('bash.exe', 'bash -c "grep driver.py q.json"')
+    started = []
+    s = lambda r: started.append(1)
+    T = 1_000_000.0
+    assert driver_running(run, [own]), 'own start (quoted path with spaces) must be seen - else a double start'
+    assert driver_running(run, [('python3', 'python3 -u ../tools/driver.py q.json')])
+    assert not driver_running(run, [shell]), 'a shell holding the text is no driver'
+    assert not driver_running(run, [('python.exe', 'python driver.py other.json')]), 'another queue is no driver'
+    m = {}
+    r = one_pass([run], [shell], (3, 1000), m, start=s, t=T)
+    assert started == [1] and 'restarted' in r[0], r
+    r = one_pass([run], [], (3, 1000), m, start=s, t=T + 60)
+    assert started == [1] and 'grace' in r[0], r
+    r = one_pass([run], [own], (90, 20000), m, start=s, t=T + 600)
+    assert started == [1] and 'running, 2 open' in r[0], r
+    for k in range(1, 6):   # a driver that dies at once: three starts, then one GAVE UP line
+        one_pass([run], [], (0, 0), m, start=s, t=T + 600 * k + 600)
+    assert len(started) == 3, started
+    assert j.read_text(encoding='utf-8').count('GAVE UP') == 1
+    (d / 'b' / 'work' / 'done.txt').write_bytes(b'x')
+    r = one_pass([run], [], (0, 0), m, start=s, t=T + 9000)
+    assert len(started) == 4 and 'restarted' in r[0], r
+    m2 = {}
+    r = one_pass([run], [('TouchDesigner.exe', '')], (85, 9000), m2, start=s, t=T)
+    assert len(started) == 4 and 'TouchDesigner is working' in r[0], r
+    r = one_pass([run], [('houdinifx.exe', '')], (0, 900), m2, start=s, t=T + 600)
+    assert len(started) == 5 and 'idle' in r[0], r
+    p = dict(run, paused={'word': 'I need the GPU', 'until': time.strftime('%Y-%m-%d %H:%M', time.localtime(T + 3600))})
+    m3 = {}
+    r = one_pass([p], [], (0, 0), m3, start=s, t=T)
+    assert len(started) == 5 and 'paused until' in r[0], r
+    r = one_pass([p], [], (0, 0), m3, start=s, t=T + 7200)
+    assert len(started) == 6, r
+    m4 = {}
+    r = one_pass([dict(run, paused=True)], [], (0, 0), m4, start=s, t=T)
+    assert len(started) == 6 and 'without an end' in r[0], r
+    r = one_pass([dict(run, paused=True)], [], (0, 0), m4, start=s, t=T + PAUSE_MAX + 1)
+    assert len(started) == 7, r
+    (d / 'c' / 'work' / 'done.txt').write_bytes(b'x')
+    r = one_pass([run], [], (0, 0), {}, start=s, t=T)
+    assert len(started) == 7 and 'done' in r[0], r
+    lock = d / 'k.lock'
+    assert take_lock(lock) and not take_lock(lock), 'a second pass at the same time must exit'
+    os.utime(lock, (T, T))
+    assert take_lock(lock), 'a stale lock is taken over'
+    print('selftest ok')
+
+
+if __name__ == '__main__':
+    if '--selftest' in sys.argv:
+        selftest(); sys.exit(0)
+    dry = '--dry' in sys.argv
+    STATE.mkdir(exist_ok=True)
+    if not take_lock(LOCK):
+        sys.exit(0)
+    try:
+        runs = json.loads(REGISTRY.read_text(encoding='utf-8-sig')) if REGISTRY.exists() else []
+        memo = json.loads(MEMO.read_text(encoding='utf-8')) if MEMO.exists() else {}
+        g = gpu()
+        report = one_pass(runs, processes(), g, memo, dry=dry)
+        if not dry:   # a dry pass writes nothing: the log line is the scheduler's pulse
+            MEMO.write_bytes(json.dumps(memo, ensure_ascii=False, indent=1).encode('utf-8'))   # bytes: LF on every OS (os-traps OS-2)
+            with open(LOG, 'a', encoding='utf-8') as f:
+                f.write(f'{now()} GPU {g[0]} % / {g[1]} MiB | ' + ' | '.join(report or ['no run registered']) + '\n')
+        print('\n'.join(report or ['no run registered']))
+    finally:
+        LOCK.unlink(missing_ok=True)
