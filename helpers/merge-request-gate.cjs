@@ -181,7 +181,7 @@ function gate(input) {
   // An unnamed or unreadable PR is HELD (weak-checks run 2026-11-29, findings 18 and 20): rc 0 with a stderr line let
   // the merge go on unchecked, and the harness shows no stderr at rc 0.
   if (lost || !all.length) {
-    console.error(`BLOCKED (merge-request-gate): the merge's PR cannot be named: ${lost ? lost.why : 'no gh pr merge call read'}.\n` +
+    console.error(`BLOCKED (merge-request-gate): the merge's PR cannot be named: ${lost ? lost.why : require('./pr-repo.cjs').noCallWhy(cmd, 'merge')}.\n` +
       'Its requests, OS checks, CI and findings cannot be read, so the merge is held. Name it as `gh pr merge <number> -R <owner/repo>`.');
     return 2;
   }

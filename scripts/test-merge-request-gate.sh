@@ -238,6 +238,42 @@ pr $'Tested on macOS and Windows, all green.' '[]'
 cprobe "target control: number in the repo's folder, nothing open" "gh pr merge 67 --squash" allow "$T/clone"
 cprobe "target control: branch name, nothing open" "gh pr merge feat/x -R o/r --squash" allow "$T"
 
+# The repo gh acts on, not the folder's origin (Windows content review): GH_REPO, `-R` with the value attached, a folder
+# with several remotes. Each probe below named the folder's origin with confidence - the gate checked another PR.
+PRR="$(native "$ROOT/helpers/pr-repo.cjs")"
+tgt() { # $1 command, $2 cwd, $3 ps 0|1, [$4 GH_REPO of the process, else unset] -> "repo#nr" per call, or "held"
+  if [ -n "${4-}" ]; then export GH_REPO="$4"; else unset GH_REPO; fi
+  node -e 'const r=require(process.argv[1]).prTargetsOf(process.argv[2],process.argv[3],process.argv[4]==="1","merge",()=>JSON.stringify({number:9}));process.stdout.write(r.map((t)=>t.nr?t.repo+"#"+t.nr:"held").join(" "))' \
+    "$PRR" "$1" "$(native "$2")" "$3"
+}
+expect() { # $1 label, $2 expected, $3.. tgt args
+  local l="$1" e="$2"; shift 2; local got; got="$(tgt "$@")"
+  [ "$got" = "$e" ] && ok "reader: $l -> $e" || bad "reader: $l -> '$got', expected '$e'"
+}
+git init -q "$T/two" && git -C "$T/two" remote add origin https://github.com/o/r.git && git -C "$T/two" remote add upstream https://github.com/up/real.git
+git init -q "$T/fork" && git -C "$T/fork" remote add upstream https://github.com/up/real.git
+expect "control: number in the folder, origin only" "o/r#5" "gh pr merge 5" "$T/clone" 0
+expect "GH_REPO as a prefix (Bash)" "g/h#5" "GH_REPO=g/h gh pr merge 5" "$T/clone" 0
+expect "GH_REPO through env" "g/h#5" "env GH_REPO=g/h gh pr merge 5" "$T/clone" 0
+expect "GH_REPO exported earlier" "g/h#5" "export GH_REPO=g/h; gh pr merge 5" "$T/clone" 0
+expect "GH_REPO in the process env" "g/h#5" "gh pr merge 5" "$T/clone" 0 g/h
+expect "GH_REPO in PowerShell" "g/h#5" "\$env:GH_REPO='g/h'; gh pr merge 5" "$T/clone" 1
+expect "GH_REPO in PowerShell, spaced" "g/h#5" "\$env:GH_REPO = \"g/h\"; gh pr merge 5" "$T/clone" 1
+expect "GH_REPO as HOST/OWNER/REPO" "g/h#5" "GH_REPO=github.com/g/h gh pr merge 5" "$T/clone" 0
+expect "-R beats GH_REPO" "o/r#5" "GH_REPO=g/h gh pr merge 5 -R o/r" "$T/clone" 0
+expect "a bare assignment is not exported" "o/r#5" "GH_REPO=g/h; gh pr merge 5" "$T/clone" 0
+expect "-R with the value attached" "g/h#5" "gh pr merge -Rg/h 5" "$T/clone" 0
+expect "several remotes, no gh default - held" "held" "gh pr merge 5" "$T/two" 0
+git -C "$T/two" config remote.upstream.gh-resolved base
+expect "several remotes, gh repo set-default names one" "up/real#5" "gh pr merge 5" "$T/two" 0
+expect "one remote not named origin" "up/real#5" "gh pr merge 5" "$T/fork" 0
+expect "a PR URL in capitals" "o/r#5" "gh pr merge HTTPS://GITHUB.COM/O/R/PULL/5" "$T" 0
+expect "a branch resolves in GH_REPO's repo" "g/h#9" "GH_REPO=g/h gh pr merge feat/x" "$T/clone" 0
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T")\",\"tool_input\":{\"command\":\"bash -c \\\"gh pr merge 5 -R o/r\\\"\"}}" \
+  | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" \
+    MERGE_REQUEST_GATE_GH="$(native "$T/gh2.js")" MERGE_REQUEST_GATE_OS=darwin node "$(native "$GATE")" 2>&1); rc=$?
+[ "$rc" = 2 ] && case "$out" in *nested*) true;; *) false;; esac && ok "a merge inside bash -c is held and the message says it is nested" || bad "nested merge: rc=$rc ${out:0:200}"
+
 echo
 [ "$fail" -eq 0 ] && echo "test-merge-request-gate: all checks passed" || echo "test-merge-request-gate: FAILURES"
 exit "$fail"

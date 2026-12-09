@@ -449,7 +449,7 @@ function checkMerge(cmd, ps, cwd) {
   const all = targets(cmd, 'merge', cwd, ps);
   const lost = all.find((t) => !t.nr);
   if (lost || !all.length) {
-    return block(`the merge's PR cannot be named: ${lost ? lost.why : 'no gh pr merge call read'}. A merge whose content review cannot be ` +
+    return block(`the merge's PR cannot be named: ${lost ? lost.why : require('./pr-repo.cjs').noCallWhy(cmd, 'merge')}. A merge whose content review cannot be ` +
       'read is held. Name the PR as `gh pr merge <number> -R <owner/repo>`, or add `# CONTENT-REVIEW-OK: <why>`.');
   }
   for (const t of all) {

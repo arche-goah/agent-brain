@@ -5,10 +5,12 @@
  * repo's NAME in the command text, so `env -C <checkout> gh pr create --fill` (repo only implied by the directory)
  * went through. The operator released a core guard that resolves the repo itself (question tool, 2026-11-08).
  *
- * Order, per `gh pr create` invocation: `--repo/-R <owner/repo>`; else the directory it runs in — `env -C <dir>`
- * before `gh`, else the last `cd <dir>` earlier in the same command, else the hook's cwd — read through
- * `git -C <dir> config --get remote.origin.url`. An unreadable command or a directory without an origin gives no
- * entry for that invocation (the caller decides; mechanism-guard treats "no repo" as "no match").
+ * Order, per `gh pr create` invocation, gh's own: `--repo/-R <owner/repo>` (also `-R<value>`); else GH_REPO as gh
+ * sees it (a prefix of the call, an `export` or PowerShell `$env:GH_REPO` earlier in the command, the process env);
+ * else the base repo of the directory it runs in — `env -C <dir>` before `gh`, else the last `cd <dir>` earlier in the
+ * same command, else the hook's cwd — read by baseRepoOf (the remote `gh repo set-default` marked, else the one repo
+ * the remotes point at; several without a default give all of them here). An unreadable command or a directory
+ * without a remote gives no entry for that invocation (the caller decides; mechanism-guard: "no repo" = "no match").
  * `prCalls` gives the same resolution as the directory per invocation (content-review-gate reads the branch there).
  */
 const path = require('path');
@@ -20,11 +22,38 @@ function slug(url) {
   return m ? `${m[1]}/${m[2]}`.toLowerCase() : '';
 }
 
-function originOf(dir) {
+/**
+ * The repo gh takes as the base when a call names none, read the way gh reads it (Windows content review: the reader
+ * always took `origin`): the remote `gh repo set-default` marked (`remote.<name>.gh-resolved`), else the one GitHub
+ * repo the folder's remotes point at. Several remotes on different repos and no default: gh's own pick is not
+ * repeated here - { repo: '', all: [...], why }. The caller holds; prTargets (a match list) takes all of them.
+ */
+function baseRepoOf(dir) {
+  let lines = [];
   try {
-    return slug(execFileSync('git', ['-C', dir, 'config', '--get', 'remote.origin.url'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }));
-  } catch (_) { return ''; }
+    lines = execFileSync('git', ['-C', dir, 'config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).split('\n');
+  } catch (_) { lines = []; }
+  const url = new Map();
+  let resolved = '';
+  for (const l of lines) {
+    const m = /^remote\.(.+)\.(url|gh-resolved) (.*)$/.exec(l.trim());
+    if (!m) continue;
+    if (m[2] === 'url') url.set(m[1], slug(m[3]));
+    else resolved = m[3].trim() === 'base' ? m[1] : (/^[\w.-]+\/[\w.-]+$/.test(m[3].trim()) ? `=${m[3].trim()}` : resolved);
+  }
+  if (resolved.startsWith('=')) return { repo: resolved.slice(1).toLowerCase(), all: [resolved.slice(1).toLowerCase()], why: '' };
+  if (resolved && url.get(resolved)) return { repo: url.get(resolved), all: [url.get(resolved)], why: '' };
+  const all = [...new Set([...url.values()].filter(Boolean))];
+  if (all.length === 1) return { repo: all[0], all, why: '' };
+  if (!all.length) return { repo: '', all, why: `the folder ${dir} has no GitHub remote` };
+  return { repo: '', all, why: `the folder ${dir} has several remotes (${[...url.keys()].join(', ')}) and no \`gh repo set-default\`` };
+}
+
+// gh's GH_REPO: OWNER/REPO or HOST/OWNER/REPO -> 'owner/repo', else ''.
+function ownerRepo(v) {
+  const r = String(v || '').replace(/\/+$/, '').split('/').slice(-2).join('/').toLowerCase();
+  return /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '';
 }
 
 function flagValue(w, i, names) {
@@ -32,8 +61,47 @@ function flagValue(w, i, names) {
   for (const f of names) {
     if (t === f) return w[i + 1] || '';
     if (f.startsWith('--') && t.startsWith(f + '=')) return t.slice(f.length + 1);
+    // a short flag with its value attached, as gh's flag parser takes it (`-Ro/r`; Windows content review)
+    if (!f.startsWith('--') && t.startsWith(f) && t.length > f.length) return t.slice(f.length);
   }
   return null;
+}
+
+/**
+ * GH_REPO as gh sees it for one segment of the command (Windows content review: `GH_REPO=o/r gh pr merge 5` and
+ * `$env:GH_REPO='o/r'; gh pr merge 5` were read as the folder's origin). `cur` is the value carried from earlier
+ * segments; returns { next, local }: `next` for the segments after this one, `local` for a gh call IN this segment.
+ * Bash: `export GH_REPO=v`, `unset GH_REPO`, a bare `GH_REPO=v` only while it is exported already (else gh never
+ * sees it), and `GH_REPO=v` / `env GH_REPO=v` as a prefix of the call. PowerShell: `$env:GH_REPO = v` (any case).
+ */
+const GH_REPO_RE = /^GH_REPO=(.*)$/;
+function ghRepoEnv(w, ps, cur, exported) {
+  if (ps) {
+    const j = w.join(' ').replace(/\s*=\s*/, '=');
+    const m = /^\$env:GH_REPO=(.*)$/i.exec(j);
+    return m && w.length <= 3 ? { next: m[1], local: m[1] } : { next: cur, local: cur };
+  }
+  if (w[0] === 'export') {
+    let next = cur;
+    for (const x of w.slice(1)) { const m = GH_REPO_RE.exec(x); if (m) next = m[1]; }
+    return { next, local: next, exported: true };
+  }
+  if (w[0] === 'unset' && w.includes('GH_REPO')) return { next: '', local: '' };
+  if (w.length && w.every((x) => /^[A-Za-z_]\w*=/.test(x))) {
+    const m = w.map((x) => GH_REPO_RE.exec(x)).filter(Boolean).pop();
+    return m && exported ? { next: m[1], local: m[1] } : { next: cur, local: cur };
+  }
+  // a prefix of the call: `GH_REPO=v gh ...`, `env [-C d] GH_REPO=v gh ...` - for this call only
+  let local = cur;
+  for (let i = 0; i < w.length; i++) {
+    const x = w[i];
+    const m = GH_REPO_RE.exec(x);
+    if (m) { local = m[1]; continue; }
+    if (/^[A-Za-z_]\w*=/.test(x) || /(^|\/)env$/.test(x) || /^-/.test(x)) continue;
+    if (/^-/.test(w[i - 1] || '') && /(^|\/)env$/.test(w[0])) continue;   // the value of an env flag (`-C <dir>`)
+    break;                                                                 // the command itself
+  }
+  return { next: cur, local };
 }
 
 /**
@@ -52,8 +120,13 @@ function prCalls(cmd, cwd, ps, verbs) {
   // nativePath: a Git Bash `cd /c/...` is no directory node can use on Windows (docs/os-traps.md OS-19)
   const abs = (base, d) => path.resolve(base, nativePath(String(d).replace(/^~(?=$|\/)/, home)));
   let dir = cwd || process.cwd();
+  let ghRepo = process.env.GH_REPO || '';
+  let exported = Object.prototype.hasOwnProperty.call(process.env, 'GH_REPO');
   const out = [];
   for (const w of segs) {
+    const env = ghRepoEnv(w, ps, ghRepo, exported);
+    ghRepo = env.next;
+    if (env.exported) exported = true;
     // A directory change (Windows review of #526, 2026-11-13: only a lower-case `cd` was read). Bash: cd, pushd.
     // PowerShell (case-insensitive): cd, chdir, sl, Set-Location, Push-Location, pushd; a -Path / -LiteralPath flag
     // word is skipped. `cd -` and popd are not followed (the earlier directory is not tracked).
@@ -73,7 +146,7 @@ function prCalls(cmd, cwd, ps, verbs) {
     }
     let repo = '';
     for (let j = g + 3; j < w.length; j++) repo = flagValue(w, j, ['--repo', '-R']) || repo;
-    out.push({ dir: here, verb: w[g + 2], repoFlag: repo });
+    out.push({ dir: here, verb: w[g + 2], repoFlag: repo, repoEnv: env.local });
   }
   return out;
 }
@@ -81,8 +154,11 @@ function prCalls(cmd, cwd, ps, verbs) {
 function prTargets(cmd, cwd, ps) {
   const out = [];
   for (const c of prCalls(cmd, cwd, ps, ['create']) || []) {
-    const r = c.repoFlag ? (c.repoFlag.includes('/') ? c.repoFlag.toLowerCase() : '') : originOf(c.dir);
-    if (r) out.push(r);
+    // gh's order: -R/--repo, then GH_REPO, then the folder's base repo; several remotes without a default give all
+    // of them (a match list: a rule naming any of them holds).
+    if (c.repoFlag) { if (c.repoFlag.includes('/')) out.push(ownerRepo(c.repoFlag) || c.repoFlag.toLowerCase()); continue; }
+    if (c.repoEnv) { if (ownerRepo(c.repoEnv)) out.push(ownerRepo(c.repoEnv)); continue; }
+    out.push(...baseRepoOf(c.dir).all);
   }
   return out;
 }
@@ -98,8 +174,11 @@ function prTargets(cmd, cwd, ps) {
  * and `gh pr merge feat/x -R o/r` passed both with "no repo and number in the command, nothing checked".
  *
  * Read the way gh reads it: the selector is the first word after the verb that is no flag and no flag's value - a
- * number, a PR URL (which also names the repo) or a branch; none = the branch checked out where the call runs. The repo
- * is `-R/--repo` (OWNER/REPO or HOST/OWNER/REPO), else the origin of the directory the call runs in (prCalls). A
+ * number, a PR URL in any case (which also names the repo) or a branch; none = the branch checked out where the call
+ * runs. The repo is `-R/--repo` (OWNER/REPO or HOST/OWNER/REPO, `-R<value>` too), else GH_REPO as gh sees it, else the
+ * base repo of the directory the call runs in (baseRepoOf); several remotes and no `gh repo set-default` is unresolved
+ * - gh's own pick there is not repeated, so the caller holds (Windows content review: the reader took `origin` and
+ * checked a PR gh would not merge). A
  * branch is turned into its number through `gh pr view <branch> -R <repo> --json number` (`ghRun(args)` -> stdout, the
  * caller's seam); without `ghRun`, or when that read fails, the target is unresolved.
  */
@@ -137,11 +216,15 @@ function prTargetsOf(cmd, cwd, ps, verb, ghRun) {
   const out = [];
   calls.forEach((c, i) => {
     const { sel, repo: flag } = sels[i] || { sel: null, repo: '' };
-    const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(sel || '');
+    const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i.exec(sel || '');
     if (url) { out.push({ repo: url[1].toLowerCase(), nr: url[2], why: '' }); return; }
-    let repo = flag ? flag.split('/').slice(-2).join('/').toLowerCase() : originOf(c.dir);
-    if (flag && !/^[\w.-]+\/[\w.-]+$/.test(repo)) repo = '';
-    if (!repo) { out.push({ repo: '', nr: null, why: flag ? `the repo "${flag}" is no OWNER/REPO` : `the folder ${c.dir} has no origin remote` }); return; }
+    // gh's order (Windows content review): -R/--repo, then GH_REPO, then the folder's base repo (baseRepoOf).
+    let repo;
+    let why = '';
+    if (flag) { repo = ownerRepo(flag); if (!repo) why = `the repo "${flag}" is no OWNER/REPO`; }
+    else if (c.repoEnv) { repo = ownerRepo(c.repoEnv); if (!repo) why = `GH_REPO "${c.repoEnv}" is no OWNER/REPO`; }
+    else { const b = baseRepoOf(c.dir); repo = b.repo; why = b.why; }
+    if (!repo) { out.push({ repo: '', nr: null, why }); return; }
     if (sel && /^#?\d+$/.test(sel)) { out.push({ repo, nr: sel.replace(/^#/, ''), why: '' }); return; }
     // a branch, or no selector at all: the PR of that branch (gh's own rule: no selector = the current branch)
     let branch = sel;
@@ -161,4 +244,12 @@ function prTargetsOf(cmd, cwd, ps, verb, ghRun) {
   return out;
 }
 
-module.exports = { prTargets, prCalls, prTargetsOf, slug };
+/** Why no `gh pr <verb>` call was read although the gate saw one: a nested shell is named as such (Windows content review). */
+function noCallWhy(cmd, verb) {
+  const nested = /(?:^|[\s;&|(])(?:bash|sh|zsh|dash|pwsh|powershell|cmd)(?:\.exe)?(?:\s+-\w+)*\s+(?:-c|-Command|\/c)\b/i.test(String(cmd || ''));
+  return nested
+    ? `no gh pr ${verb} call read at the top level: it sits inside a nested shell (bash -c, pwsh -Command, cmd /c), which the reader does not open`
+    : `no gh pr ${verb} call read`;
+}
+
+module.exports = { prTargets, prCalls, prTargetsOf, noCallWhy, baseRepoOf, slug };
