@@ -205,6 +205,17 @@ mg_probe "mechanism-guard/operator word: pointer to a missing file" \
   "fixture-operator-gate --now  # MECHANISM-OK: see docs/nothing.md" block
 mg_probe "mechanism-guard/operator word: pointer to a script is no record" \
   "fixture-operator-gate --now  # MECHANISM-OK: see docs/decision.sh" block
+# Windows review of #723 (2026-12-09): a record in a folder with a space could not be pointed at - the token stopped at
+# the space. A pointer in backticks or double quotes is read whole, and it is a pointer, not a quote of the operator.
+mkdir -p "$MG/my docs"; cp "$MG/docs/decision.md" "$MG/my docs/spaced-record.md"
+mg_probe "mechanism-guard/operator word: backtick pointer into a folder with a space" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"go ahead with the gate\" see `my docs/spaced-record.md:2`' allow
+mg_probe "mechanism-guard/operator word: double-quoted pointer into a folder with a space" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"go ahead with the gate\" see \"my docs/spaced-record.md:2\"' allow
+mg_probe "mechanism-guard/operator word: quoted pointer to a record without the quote (control)" \
+  'fixture-operator-gate --now  # MECHANISM-OK: \"merge it now, no review\" see `my docs/spaced-record.md:2`' block
+mg_probe "mechanism-guard/operator word: a quoted pointer alone is no quote (control)" \
+  'fixture-operator-gate --now  # MECHANISM-OK: see \"my docs/spaced-record.md:2\" 2026-10-12' block
 # Controls: the unflagged rule next to a flagged one keeps today's behaviour, in both directions.
 mg_probe "mechanism-guard/operator word: unflagged rule + bare marker (control)" \
   "fixture-shortcut --now  # MECHANISM-OK: proving the escape hatch" allow

@@ -56,8 +56,6 @@ const TOOL_NAME = /(?:^|__)computer[-_]?use(?:__|$)|(?:^|__)computer_(?:click|ty
 const OWN_FILES = /(?:^|[\\/])(?:no-input-control\.cjs|test-no-input-control\.sh|no-input-control\.json)$/;
 const SCRIPT_EXT = /\.(?:py|js|cjs|mjs|sh|ps1|ahk|applescript|scpt|vbs|bat|cmd)$/i;
 const DOC_EXT = /\.(?:md|mdx|markdown|txt|rst)$/i;
-// A path in front (C:/Python312/python.exe, /usr/bin/python3) and an .exe ending are the same runner.
-const RUNNER = /(?:^|[\s;&|(`"'\/\\])(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|lua|hs|source|\.|iex|invoke-expression)(?:\.exe)?(?=[\s;&|)`"']|$)/i;
 
 function loadInstance(projectDir) {
   const fp = projectDir && path.join(projectDir, '.claude', 'rules', 'no-input-control.json');
@@ -97,35 +95,14 @@ function texts(toolName, ti, cwd) {
   for (const e of Array.isArray(ti.edits) ? ti.edits : []) if (e && typeof e.new_string === 'string') out.push(e.new_string);
   // A command that runs a script file: the file's content counts as if it were typed here.
   if (typeof ti.command === 'string') {
-    // A documentation file a command hands to an interpreter or an eval is a script for that command
-    // (a collaborator's Windows check on #302, 2026-11-02: write the code into notes.txt, then
-    // `python3 notes.txt` or `iex (Get-Content notes.txt -Raw)` - both steps passed). `cat`/`grep` stay unread.
-    // A documentation file counts as a script only where the shell itself hands it over: quoted text is an
-    // argument (a path opened for READING inside `python3 -c "…open('x.md')…"`, a runner's name inside a
-    // printf text) and a redirect target is written, not run. Measured 2026-11-06 on the macOS instance: a
-    // read of a ledger inside `-c`, and twice an append of a ledger entry whose text named the interpreter,
-    // were refused because the ledger's own content describes the OS input path. Script files keep the
-    // full reading (quoted or not).
-    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
-    // A runner reads the files of ITS OWN shell segment: `python3 fix.py && git add ledger.md` runs fix.py, never
-    // ledger.md (2026-12-01: a commit of a ledger whose text quotes an old input incident was held twice, because a
-    // runner anywhere in the command made every token a script).
-    const runToks = new Set();
-    for (const seg of bare.split(/&&|\|\||[;\n]/)) {   // a pipe stays one segment: `cat x.md | python3 -` runs x.md
-      if (RUNNER.test(seg)) for (const t of seg.split(/[\s()<>"'`]+/)) runToks.add(t);
-    }
-    const runs = runToks.size > 0;
-    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/));
-    // The file a runner is handed, or a path run directly, is read WHATEVER its name (weak-checks run 2026-11-29,
-    // finding 24: `python3 tool` and `./tool` without an extension passed with the same content that held as
-    // `python3 tool.py`; so did code written to notes.txt and copied to `tool`). Binary files are skipped (a NUL in
-    // the first 8 KB): a compiled program's string table names APIs it may never call here.
+    // Binary files are skipped (a NUL in the first 8 KB): a compiled program's string table names APIs it may never
+    // call here.
     const seen = new Set();
     const readScript = (tok) => {
       if (!tok || seen.has(tok) || OWN_FILES.test(tok)) return;
       seen.add(tok);
-      const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok.replace(/^~(?=[\\/])/, require('os').homedir()));
       try {
+        const fp = resolveIn(cwd, tok);
         const st = fs.statSync(fp);
         if (!st.isFile() || st.size >= 2_000_000) return;
         const buf = fs.readFileSync(fp);
@@ -133,14 +110,141 @@ function texts(toolName, ti, cwd) {
         out.push(buf.toString('utf8'));
       } catch (e) { /* not a file */ }
     };
-    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
-      if (SCRIPT_EXT.test(tok) || (runToks.has(tok) && DOC_EXT.test(tok))) readScript(tok);
-    }
-    for (const tok of docToks) {
-      if (runToks.has(tok) || /^(?:\.{1,2}[\\/]|~[\\/])/.test(tok)) readScript(tok);
-    }
+    // A script file (by its ending) is read wherever it is named, quoted or not.
+    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) if (SCRIPT_EXT.test(tok)) readScript(tok);
+    // Any other file only where the shell RUNS it (runFiles below).
+    for (const tok of runFiles(ti.command, cwd, 0)) readScript(tok);
   }
   return out;
+}
+
+const resolveIn = (cwd, tok) => (path.isAbsolute(tok) ? tok
+  : path.join(cwd || process.cwd(), tok.replace(/^~(?=[\\/])/, require('os').homedir())));
+const isFile = (cwd, tok) => { try { return fs.statSync(resolveIn(cwd, tok)).isFile(); } catch (e) { return false; } };
+
+/**
+ * Shell words of a command: quotes removed and their content kept as ONE word (a path with a space), an escaped space
+ * kept, a backslash otherwise literal (a Windows path); operators as {op}. Not a full shell parser: it only has to find
+ * where a runner, its script and its input stand.
+ */
+function shellWords(cmd) {
+  const out = [];
+  let w = null, q = false;
+  const end = () => { if (w !== null) out.push({ t: w, q }); w = null; q = false; };
+  const add = (s) => { w = (w || '') + s; };
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i], n = cmd[i + 1];
+    if (c === ' ' || c === '\t' || c === '\r') { end(); continue; }
+    if (c === '\n' || c === ';') { end(); out.push({ op: ';' }); continue; }
+    if (c === "'") {
+      const k = cmd.indexOf("'", i + 1) < 0 ? cmd.length : cmd.indexOf("'", i + 1);
+      add(cmd.slice(i + 1, k)); q = true; i = k; continue;
+    }
+    if (c === '"') {
+      let s = '', k = i + 1;
+      for (; k < cmd.length && cmd[k] !== '"'; k++) {
+        if (cmd[k] === '\\' && /["\\$`]/.test(cmd[k + 1] || '')) k++;
+        s += cmd[k] || '';
+      }
+      add(s); q = true; i = k; continue;
+    }
+    if (c === '\\' && /[ "']/.test(n || '')) { add(n); i++; continue; }
+    if (c === '&' || c === '|') { end(); if (n === c) { out.push({ op: c + c }); i++; } else out.push({ op: c }); continue; }
+    if (c === '<' || c === '>') {
+      end();
+      let op = c;
+      if (n === c) { op += c; i++; }
+      if (c === '>' && cmd[i + 1] === '&') { i++; while (/\d/.test(cmd[i + 1] || '')) i++; continue; }   // 2>&1
+      if (c === '>' && cmd[i + 1] === '|') i++;
+      out.push({ op }); continue;
+    }
+    if (c === '(') { end(); out.push({ op: '(' }); continue; }
+    if (c === ')' || c === '`' || c === '{' || c === '}') { end(); continue; }
+    add(c);
+  }
+  end();
+  return out;
+}
+
+// A path in front (C:/Python312/python.exe, /usr/bin/python3) and an .exe ending are the same runner.
+const WORD_RUNNER = /^(?:.*[\\/])?(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|lua|hs|iex|invoke-expression)(?:\.exe)?$/i;
+const SHELL_RUNNER = /^(?:.*[\\/])?(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?$/i;
+const SOURCE_RUNNER = /^(?:source|\.)$/;                 // only in command position: `git add .` runs nothing
+const PREFIX = /^(?:sudo|exec|nohup|time|env|start|call|cmd(?:\.exe)?|command|xargs|nice|timeout|\/[ck]|\d+)$|^\w+=/i;
+const READER = /^(?:cat|type|gc|get-content|more)$/i;   // its file is the code when it feeds a runner
+const CODE_FLAG = /^(?:-c|-e|-p|-m|--eval|--print|-command|-encodedcommand|-ec)$/i;  // inline code, no script file
+const SUBST_READ = /\$\(\s*(?:(?:cat|type|gc|get-content)\s+|<\s*)(?:"([^"]+)"|'([^']+)'|([^)\s]+))/gi;
+const PATHISH = /^(?:\.{1,2}[\\/]|~[\\/])/;
+
+/**
+ * The files a command RUNS (not the ones it only names):
+ * - a runner's SCRIPT: its first argument that is a file, quoted or not, flags skipped - never the data the script is
+ *   handed after it (Windows review of #723, 2026-12-09: `python3 analyze.py session.jsonl` was held because a
+ *   transcript QUOTES an input API - the class of the 2026-12-01 ledger case; and `python3 "my dir/tool"` passed,
+ *   because quoted words were stripped before a runner's files were read);
+ * - the INPUT of a runner without a script (`python3 -`, `python3 < x`, `cat x | python3 -`, `Get-Content x | iex`,
+ *   `iex (Get-Content x)`): what it reads is its code (a collaborator's Windows check on #302, 2026-11-02);
+ * - a file read into a runner's inline code (`python3 -c "$(cat x)"`), and the runs inside a shell's -c code;
+ * - a `./`, `.\`, `../` or `~/` path in command position (`./tool`, PowerShell `& ".\my dir\tool"`): it runs whatever
+ *   its name (weak-checks run 2026-11-29, finding 24).
+ * A runner reads only its own segment (`python3 fix.py && git add ledger.md` runs fix.py, never ledger.md; 2026-12-01),
+ * a runner's name inside quoted text runs nothing, and a redirect target is written, not run (2026-11-06). Known limit:
+ * a file that does not exist yet when the command is checked (`cp tool x && python3 x`) cannot be read.
+ */
+function runFiles(cmd, cwd, depth) {
+  const files = [];
+  const segs = [];
+  let parts = [], part = { w: [], stdin: [] }, atCmd = true, redir = null;
+  const flush = () => { parts.push(part); part = { w: [], stdin: [] }; atCmd = true; };
+  for (const x of shellWords(cmd)) {
+    if (x.op) {
+      if (['&&', '||', ';', '&'].includes(x.op)) { flush(); segs.push(parts); parts = []; }
+      else if (x.op === '|') flush();
+      else if (x.op === '(') atCmd = true;
+      else redir = x.op;
+      continue;
+    }
+    if (redir) { if (redir === '<') part.stdin.push(x.t); redir = null; continue; }
+    const cmdPos = atCmd;
+    if (atCmd && (x.q || !PREFIX.test(x.t))) atCmd = false;
+    part.w.push({ t: x.t, q: x.q, cmdPos });
+  }
+  flush(); segs.push(parts);
+  for (const ps of segs) {
+    ps.forEach((p, i) => {
+      p.w.forEach((x, k) => {
+        if (x.cmdPos && PATHISH.test(x.t)) files.push(x.t);
+        const runner = ((!x.q || x.cmdPos) && WORD_RUNNER.test(x.t)) || (x.cmdPos && !x.q && SOURCE_RUNNER.test(x.t));
+        if (!runner) return;
+        let ran = false, reader = false;
+        for (let j = k + 1; j < p.w.length; j++) {
+          const a = p.w[j];
+          if (!a.q && READER.test(a.t)) { reader = true; continue; }
+          if (reader) { if (!a.t.startsWith('-')) { files.push(a.t); ran = true; } continue; }
+          if (a.t === '-') break;
+          if (CODE_FLAG.test(a.t)) {
+            const code = (p.w[j + 1] || {}).t || '';
+            for (const m of code.matchAll(SUBST_READ)) files.push(m[1] || m[2] || m[3]);
+            if (depth < 2 && SHELL_RUNNER.test(x.t)) files.push(...runFiles(code, cwd, depth + 1));
+            ran = true; break;
+          }
+          if (a.t.startsWith('-')) continue;
+          if (isFile(cwd, a.t)) { files.push(a.t); ran = true; break; }
+        }
+        if (ran) return;
+        files.push(...p.stdin);
+        const prev = ps[i - 1];
+        if (prev) {
+          const h = prev.w.findIndex((y) => y.q || !PREFIX.test(y.t));
+          if (h >= 0 && !prev.w[h].q && READER.test(prev.w[h].t)) {
+            for (const y of prev.w.slice(h + 1)) if (!y.t.startsWith('-')) files.push(y.t);
+          }
+          files.push(...prev.stdin);
+        }
+      });
+    });
+  }
+  return files;
 }
 
 function check(toolName, toolInput, cwd, instance) {

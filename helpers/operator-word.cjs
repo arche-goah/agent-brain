@@ -17,7 +17,15 @@
  *   transcript: typed prompts and question-tool answers (the answer halves only), pasted blocks excluded (turn-kind.cjs);
  * - a POINTER `path:line` to a record file (.md/.txt/.json/.jsonl/.yaml) passes when the lines around that line carry
  *   one of the justification's quotes verbatim - the record must say the words, existing is not enough. No line, no
- *   pointer. A pointer is the only way for a word older than this transcript, and the only way without one.
+ *   pointer. A pointer is the only way for a word older than this transcript, and the only way without one. Written
+ *   whole in backticks or double quotes, a pointer may hold a space (`my docs/x.md:3`); a quoted pointer is no quote.
+ * Known limits (Windows review of #723, 2026-12-09), not closed here:
+ * - a verbatim check cannot see NEGATION: "merge it now, no review has happened" quoted out of "please do not merge it
+ *   now, no review has happened yet" stands in the operator's words and opens. The words were said; their sense is not
+ *   checked.
+ * - a pointer is worth what its record says, and the record can be one the AI wrote itself (narrower than a pointer
+ *   that only had to exist, still self-writable).
+ * - root-cause-gate and autonomous-idle-gate keep their own verbatim-quote checks and do not use this library yet.
  * Returns the list of what is missing; [] = the operator's word is shown.
  */
 'use strict';
@@ -32,9 +40,13 @@ const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/;
 const RECORD_FILE_RE = /\.(md|txt|json|jsonl|ya?ml)$/i;
 const norm = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** Every quoted passage of the justification, as written. */
+// A pointer `path:line` to a record file; written whole in backticks or double quotes it may hold a space.
+const POINTER_RE = /^(?:~|[A-Za-z]:)?[^`"\n]*\.(?:md|txt|jsonl?|ya?ml)(?:#[\w-]+)?:\d+$/i;
+const isPointer = (s) => POINTER_RE.test(String(s).trim());
+
+/** Every quoted passage of the justification, as written - a quoted pointer is a pointer, not a quote. */
 function quotes(justification) {
-  return [...String(justification || '').matchAll(QUOTES_G)].map((m) => m[1] || m[2] || m[3] || '');
+  return [...String(justification || '').matchAll(QUOTES_G)].map((m) => m[1] || m[2] || m[3] || '').filter((q) => !isPointer(q));
 }
 const longEnough = (q) => norm(q).length >= MIN_CHARS && norm(q).split(' ').filter((w) => /[\p{L}\p{N}]/u.test(w)).length >= MIN_WORDS;
 
@@ -68,7 +80,10 @@ function operatorSaid(transcript) {
 /** Does a `path:line` pointer of the justification lead to a record whose lines there carry one of `qs`? */
 function pointerCarries(justification, project, qs) {
   if (!qs.length) return false;
-  const tokens = String(justification).match(/(?:~|[A-Za-z]:)?[\w.~\\/-]*\.(?:md|txt|jsonl?|ya?ml)(?:#[\w-]+)?:\d+/gi) || [];
+  const text = String(justification);
+  // Quoted first (a path with a space, Windows review of #723 2026-12-09), then bare tokens.
+  const tokens = [...text.matchAll(/`([^`\n]+)`|"([^"\n]+)"/g)].map((m) => (m[1] || m[2]).trim()).filter(isPointer)
+    .concat(text.match(/(?:~|[A-Za-z]:)?[\w.~\\/-]*\.(?:md|txt|jsonl?|ya?ml)(?:#[\w-]+)?:\d+/gi) || []);
   for (const raw of tokens) {
     const m = /^(.*):(\d+)$/.exec(raw);
     let p = m[1].replace(/#.*$/, '');
