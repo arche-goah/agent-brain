@@ -18,6 +18,13 @@
     "stattdessen": "Addresses and VLANs come from the network setup — use the instance's documented path; record here where it lives."
   },
   {
+    "_comment": "Example rule 1d (generic, keep or adapt): the DEVICE side of rules 1-1c - a switch or other rig device configured over its own command line (ssh, plink, putty, telnet with a configuration word: switchport, vlan <n>, configure terminal / conf t, interface <port>, write memory, copy running-config startup-config, set ip/vlan/port). Rules 1-1c only know host-OS commands. Ported 2026-12-09 from the Windows instance (its rig gate, coherence register 2026-10-25: the switch CLI half was unchecked); sharpened here: a read (`show vlan 10`, `show interfaces switchport`, `display interface ge0/1`) passes, the instance's form held those too. needs_operator_word: a write to a device is the operator's call, a MECHANISM-OK with an own reason does not open it. Limits: an interactive session without a command in the line (ssh admin@switch) and a device's web interface (curl, a browser tool) are not seen; a pattern for HTTP needs the instance's list of rig addresses.",
+    "pattern": "\\b(?:ssh|plink|putty|telnet)(?:\\.exe)?\\b[^\\n]*(?:(?<!\\b(?:show|sh|display|dis)\\s[^;\\n'\\\"]*)\\bswitchport\\b|(?<!\\b(?:show|sh|display|dis)\\s[^;\\n'\\\"]*)\\bvlan\\s+\\d+|\\bconf(?:igure)?\\s+t(?:erminal)?\\b|(?<!\\b(?:show|sh|display|dis)\\s[^;\\n'\\\"]*)\\binterface\\s+(?:gi|fa|te|ge|eth|port|lag|trk)\\S*|\\bwrite\\s+mem(?:ory)?\\b|\\bcopy\\s+run\\S*\\s+start\\S*|\\bset\\s+(?:ip|vlan|port)\\b)",
+    "was": "a switch or rig device reconfigured over its command line (ssh/telnet with a configuration command)",
+    "stattdessen": "Every write to the rig, the network or hardware needs the operator's word naming device and value first - record here where the instance keeps that gate. Reading is free (show vlan, show interface status, show running-config). Without the word: do not set it, say in one sentence which device should get which value.",
+    "needs_operator_word": true
+  },
+  {
     "_comment": "Example rule 2 (generic, fine to keep): waiting for CI with a hand-built poll loop. scripts/ci-watch.sh enumerates every terminal state and knows that `gh pr checks` exits 8 while checks are still pending; an ad-hoc loop reads that exit as an error, swallows it and ends silently, which looks exactly like still running. The negative lookahead lets a command through that calls ci-watch.sh itself, even in a compound with sleep.",
     "pattern": "^(?![\\s\\S]*ci-watch\\.sh)[\\s\\S]*?(?:while\\s+true|until\\s|for\\s*\\(\\(|\\bsleep\\s+\\d+)[\\s\\S]*\\bgh\\s+(?:pr\\s+checks|run\\s+(?:list|view|watch))\\b",
     "was": "waiting for CI with a hand-built poll loop",
