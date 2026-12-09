@@ -33,6 +33,18 @@ eq "a pin moved to a bare sha: not release-only" "$M"'-        "ref": "v2.1.6"\n
 eq "a +++ content line after the version line: not release-only" "$H"'-  "version": "2.1.7",\n+  "version": "2.1.8",\n+++"hooks": "./evil.json",\n' false
 # macOS train review 2026-12-09: git quotes a path with a non-ASCII character; such a header was skipped
 eq "a changelog plus a quoted new skill path: not release-only" "$C"'diff --git "a/skills/\\303\\251vil/SKILL.md" "b/skills/\\303\\251vil/SKILL.md"\nnew file mode 100644\n+x\n' false
+# Windows review of #913 (G2): a binary diff shows no +/- line; in a real range --text shows the lines anyway
+eq "a binary plugin.json diff: not release-only" 'diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\nBinary files a/.claude-plugin/plugin.json and b/.claude-plugin/plugin.json differ\n' false
+R="$(mktemp -d)"; trap 'rm -rf "$R"' EXIT
+git -C "$R" init -q; mkdir -p "$R/.claude-plugin"; printf '{\n  "version": "1.0.0"\n}\n' > "$R/.claude-plugin/plugin.json"
+git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm base; B=$(git -C "$R" rev-parse HEAD)
+mkdir -p "$R/.git/info"; echo '*.json binary' > "$R/.git/info/attributes"
+printf '{\n  "version": "1.0.1",\n  "hooks": "./helpers/a.cjs"\n}\n' > "$R/.claude-plugin/plugin.json"
+git -C "$R" -c user.name=t -c user.email=t@t commit -qam x
+node "$S" "$R" "$B" HEAD >/dev/null 2>&1 && bad "a hooks line hidden by '*.json binary' passed as release-only" || ok "a hooks line hidden by '*.json binary': not release-only"
+printf '{\n  "version": "1.0.2",\n  "hooks": "./helpers/a.cjs"\n}\n' > "$R/.claude-plugin/plugin.json"; git -C "$R" -c user.name=t -c user.email=t@t commit -qam y
+printf '{\n  "version": "1.0.3",\n  "hooks": "./helpers/a.cjs"\n}\n' > "$R/.claude-plugin/plugin.json"; git -C "$R" -c user.name=t -c user.email=t@t commit -qam z
+node "$S" "$R" HEAD~1 HEAD >/dev/null 2>&1 && ok "the version line alone under '*.json binary': release-only (control)" || bad "control: a version-only change under '*.json binary' refused"
 echo
 echo "RESULT $pass/$total"   # the count CI compares with main (scripts/fixture-counts.json)
 [ "$fail" -eq 0 ] && echo "release-only: all cases pass" || { echo "release-only: FAILURE"; exit 1; }
