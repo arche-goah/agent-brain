@@ -92,7 +92,8 @@ if [ "$FAST" -eq 1 ]; then
   inh=""
   for s in $(find "$STAMPS" -maxdepth 1 -mtime -2 -name '*.ok' 2>/dev/null | sed -nE 's#.*/([0-9a-f]{40})(\.fast)?\.ok$#\1#p' | sort -u); do
     git -C "$DIR" merge-base --is-ancestor "$s" HEAD 2>/dev/null || continue
-    node "$DIR/helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
+    # the consumed core judges, never the pushed tree (Windows review of #913, G3: a branch rewriting the reader judged itself)
+    node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
   done
   n=0
   [ -z "$inh" ] && while IFS= read -r f; do

@@ -34,4 +34,10 @@ W2="$T/wt2"; cp -R "$W" "$W2"; git -C "$W2" reset -q --hard HEAD~2; rm -f "$T"/s
 bump 1.0.2
 bash "$S" --fast "$W" > "$T/o3" 2>&1; r=$?
 [ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ! grep -q "inherited" "$T/o3" && ok "no stamped ancestor: the touched fixtures run (control)" || bad "control: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o3")"
+# 4 the pushed tree never judges itself (Windows review of #913, G3): a commit that rewrites its own release-only.cjs to
+# say yes, plus code, inherits nothing - the reader comes from the core running the lint
+: > "$T/stamps/$(git -C "$W" rev-parse HEAD).fast.ok"
+printf '%s\n' 'process.exit(0);' > "$W/helpers/release-only.cjs"; echo 'x' > "$W/helpers/code.cjs"; git -C "$W" add -A; c commit -qm "rewrite the reader"
+bash "$S" --fast "$W" > "$T/o4" 2>&1; r=$?
+[ "$r" -eq 0 ] && ! grep -q "inherited" "$T/o4" && ok "a commit rewriting its own reader inherits nothing" || bad "self-judging reader: rc=$r $(cat "$T/o4")"
 fixture_end
