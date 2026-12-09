@@ -28,10 +28,12 @@ permissions:
 # the repo policy allows only GitHub-owned and verified actions. Dependabot proposes
 # the bumps (.github/dependabot.yml); the version comment is what a human reads.
 
-# Rapid push series on a PR branch must not stack stale runs; main keeps every run.
+# Rapid push series on a PR branch must not stack stale runs; main and train/next keep every run - on train/next each
+# merge cancelled the ~60 min Windows job of the one before, so a head could never get the green push run the release
+# shortcut and release.sh wagon need (Windows review of #914, N1: run 48379300298 cancelled by the next merge).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/train/next' }}
 
 jobs:
   # The big runs (portability on three OS, python-floor) run ONCE per content (operator 2026-11-02: "the big
@@ -68,15 +70,25 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           REPO: ${{ github.repository }}
         run: |
           ro=false
           if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REF" = "train/next" ] && [ "$HEAD_REPO" = "$REPO" ]; then
             parent=$(git rev-parse HEAD^)
-            if node helpers/release-only.cjs . "$parent" HEAD; then
-              green=$(gh run list -R "$REPO" --workflow CI --branch train/next --event push --commit "$parent" \
-                --status success --json databaseId -q length 2>/dev/null || echo 0)
-              [ "${green:-0}" -gt 0 ] && ro=true || echo "parent $parent has no green push run on train/next"
+            # the BASE's reader judges, never the head's (Windows review of #914, B1: a head rewriting
+            # helpers/release-only.cjs to exit 0 judged itself release-only); no reader on the base = no shortcut
+            reader="$RUNNER_TEMP/release-only.cjs"
+            if git fetch -q --depth=1 origin "$BASE_SHA" && git show "$BASE_SHA:helpers/release-only.cjs" > "$reader" \
+               && node "$reader" . "$parent" HEAD; then
+              # the parent's newest green push run, and in it all three portability jobs RAN green - a run whose
+              # portability was skipped (job `proven`, same tree) proves nothing here (review of #914, N3)
+              run=$(gh run list -R "$REPO" --workflow CI --branch train/next --event push --commit "$parent" \
+                --status success --json databaseId -q '.[0].databaseId' 2>/dev/null)
+              ran=0
+              [ -n "$run" ] && ran=$(gh run view "$run" -R "$REPO" --json jobs \
+                -q '[.jobs[] | select((.name | startswith("portability (")) and .conclusion == "success")] | length' 2>/dev/null || echo 0)
+              [ "${ran:-0}" -ge 3 ] && ro=true || echo "parent $parent: no green push run on train/next with all three portability jobs run (run '${run}', ${ran:-0} of 3)"
             fi
           fi
           echo "release_only=$ro" >> "$GITHUB_OUTPUT"
@@ -85,7 +97,9 @@ jobs:
         name: is this push a merge whose tree a train run already checked?
         run: |
           same=false
-          if [ "${{ github.event_name }}" = "push" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+          # never on train/next: its green push run is what the release shortcut trusts, so it must run the matrix
+          # itself, not borrow a side run that no ruleset required green (Windows review of #914, N3)
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" != "refs/heads/train/next" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
             head_tree=$(git rev-parse HEAD^{tree}); side_tree=$(git rev-parse HEAD^2^{tree})
             msg=$(git log -1 --format=%s HEAD)
             case "$msg" in *"from arche-goah/train/"*) [ "$head_tree" = "$side_tree" ] && same=true ;; esac

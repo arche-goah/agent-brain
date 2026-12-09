@@ -92,7 +92,7 @@ PYEOF
     # train/next: the cut is recorded by the script, never typed - release-freeze-gate then holds only pushes to train/next
     if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
       "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
-        || echo "release.sh: no open release scope recorded the cut - open one (release-scope.py) and run: release-scope.py cut $(git rev-parse HEAD)" >&2
+        || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
