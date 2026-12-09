@@ -105,7 +105,7 @@ function declared(body) {
 function missing(text, labels = LABELS) {
   const got = {};
   for (const line of String(text || '').split(/\r?\n/)) {
-    const m = /^\s*(?:[-*>]\s*)*(?:\*\*)?(fit|design|cost|gaps)(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i.exec(line);
+    const m = /^\s*(?:[-*>]\s*)*(?:\*\*)?(fit|design|cost|gaps)(?:\*\*)?(?:\s*\([^)\n]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i.exec(line);
     if (!m) continue;
     const label = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     const answer = m[2].replace(/\*\*/g, '').trim();
@@ -123,7 +123,7 @@ const labelsAt = (c) => (String((c && (c.createdAt || c.submittedAt)) || '9') < 
 /** The model a `Model:` line names: the first word of a known family on the line ("Model: reviewed by Opus 5.5" names
  * opus - Windows review of #478 read "reviewed"), else its first word (an unknown name stays unknown, tier -1). */
 function modelLine(text) {
-  const rest = (/^\s*(?:[-*>]\s*)*(?:\*\*)?model(?:\*\*)?\s*:\s*(?:\*\*)?([^\n]*)/im.exec(String(text || '')) || [])[1];
+  const rest = (/^\s*(?:[-*>]\s*)*(?:\*\*)?model(?:\*\*)?(?:[ \t]*\([^)\n]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?([^\n]*)/im.exec(String(text || '')) || [])[1];
   if (rest === undefined) return undefined;
   const words = rest.replace(/<!--[\s\S]*?-->/g, ' ').replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
   return words.find((w) => tier(w) >= 0) || words[0];
