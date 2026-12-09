@@ -82,6 +82,11 @@ echo "live-read-gate:"
 # 1. nothing read → MCP live tool denied
 : > "$T/t1.jsonl"
 check "1 MCP live tool, nothing read" deny "$T/t1.jsonl" mcp__nettool__health '{}'
+# 1n. no readable transcript (weak-checks run 2026-11-29, G5): the live tool goes to the human (ask), never through silently
+out=$(raw "$GATE" "$T/absent.jsonl" mcp__nettool__health '{}')
+case "$out" in *'"permissionDecision":"ask"'*) ok "1n no transcript, live tool → ask";; *) bad "1n no transcript: expected ask, got: $out";; esac
+out=$(raw "$GATE" "$T/absent.jsonl" Read '{"file_path":"/x/notes.md"}')
+[ -z "$out" ] && ok "1n control: no transcript, a tool outside every domain stays silent" || bad "1n control: $out"
 # a double quote in the transcript path (escaping of the hook input); Windows refuses " in a file name
 if cp "$T/t1.jsonl" "$T/q\"x.jsonl" 2>/dev/null; then
   check "1q a double quote in the transcript path (escaping)" deny "$T/q\"x.jsonl" mcp__nettool__health '{}'

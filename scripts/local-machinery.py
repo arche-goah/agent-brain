@@ -1088,7 +1088,12 @@ def alpha_records(decl, repo, home, today):
                         dirs[:] = []
                     times += [(pathlib.Path(top) / f).stat().st_mtime for f in files if f not in OS_METADATA]
                 if not times:
-                    continue   # an empty folder counts as armed, like an empty file
+                    # an empty folder counts as armed only for `record_days` after it was made (weak-checks run
+                    # 2026-11-29, S16: an empty folder passed for good, an instrument that never wrote stayed "armed")
+                    age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+                    if age > days:
+                        out.append(f"{key} (record {r} is an empty folder, made {age} d ago - nothing ever written)")
+                    continue
                 age = (now - datetime.date.fromtimestamp(max(times))).days
                 if age > days:
                     out.append(f"{key} (record {r} not written for {age} d)")

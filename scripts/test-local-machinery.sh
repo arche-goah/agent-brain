@@ -195,6 +195,13 @@ out=$(run); grep -q 'no living record: scripts/rig-check.sh (record .claude-stat
 out=$(run); grep -q 'record .claude-state/runs not written for 37 d' <<< "$out" \
   && ok "test-alpha-record-metadata-file-is-no-write" || bad "test-alpha-record-metadata-file-is-no-write: $out"
 rm -rf "$T/b/.claude-state/runs"
+# weak-checks run 2026-11-29 (S16): an EMPTY folder counted as armed for good; now only for record_days after it was made
+mkdir -p "$T/b/.claude-state/runs"; touch -t 202609010000 "$T/b/.claude-state/runs"
+out=$(run); grep -q 'record .claude-state/runs is an empty folder, made 37 d ago' <<< "$out" \
+  && ok "test-alpha-record-empty-folder-old-loud" || bad "test-alpha-record-empty-folder-old-loud: $out"
+touch -t 202610070000 "$T/b/.claude-state/runs"
+out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-empty-folder-new-silent" || bad "test-alpha-record-empty-folder-new-silent: $out"
+rm -rf "$T/b/.claude-state/runs"
 # Windows-only forms (`~\` and a Git Bash drive path): run where they mean something
 if [ "${OS:-}" = Windows_NT ]; then
   mkdir -p "$T/fakehome/.claude-state"; : > "$T/fakehome/.claude-state/rig.jsonl"; touch -t 202610070000 "$T/fakehome/.claude-state/rig.jsonl"

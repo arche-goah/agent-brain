@@ -259,7 +259,12 @@ process.stdin.on('end', () => {
     d.tools.some((r) => r.test(tool)) || (cmd && d.bash.some((r) => r.test(cmd))));
   if (!hits.length) hookExit(0);
   if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {
-    log(`NO-TRANSCRIPT tool=${tool}`); hookExit(0);
+    // Without a transcript the reads cannot be proven; a live tool goes to the human instead of through silently
+    // (weak-checks run 2026-11-29, G5: rc 0 and a log line nobody sees in the turn - the header promises no bypass).
+    log(`NO-TRANSCRIPT tool=${tool}`);
+    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask',
+      permissionDecisionReason: `live-read-gate: no readable transcript, so the required reading for ${hits.map((d) => d.name).join(', ')} cannot be checked - confirm only if those files were read in this session` } }));
+    hookExit(0);
   }
 
   // A sub-agent's own Reads land in ITS transcript (<session>/subagents/agent-<id>.jsonl), while the

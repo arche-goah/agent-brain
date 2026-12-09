@@ -468,6 +468,10 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: GET of the merge state" Bash command "gh api repos/o/r/pulls/5/merge" allow
   tr_probe "mechanism-guard/core rule: gh pr merge itself" Bash command "gh pr merge 5 --squash" allow
   tr_probe "mechanism-guard/core rule: marker without the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: faster" block
+  # 2026-12-08: a relative worktree path is resolved against the -C folder (a worktree landed inside core/)
+  tr_probe "mechanism-guard/core rule: worktree add with a relative path" Bash command "git -C /b/core worktree add -b fix/x wt-x origin/main" block
+  tr_probe "mechanism-guard/core rule: worktree add with an absolute path" Bash command "git -C /b/core worktree add -b fix/x /tmp/s/wt-x origin/main" allow
+  tr_probe "mechanism-guard/core rule: worktree add with a home path" Bash command "git -C /b/core worktree add ~/wt-x main" allow
   tr_probe "mechanism-guard/core rule: marker quoting the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: operator 2026-10-12 \\\"merge it via the API\\\"" allow
   # CI is never waited for in the foreground (operator 2026-10-13: a core run takes ~15 min)
   tr_probe "mechanism-guard/core rule: ci-watch in the foreground" Bash command "bash core/scripts/ci-watch.sh pr o/r 5" block

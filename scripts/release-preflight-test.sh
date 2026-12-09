@@ -288,6 +288,21 @@ case "$OUT" in *"NOT RUN no shared-memory clone"*"1 NOT run — not green"*) sai
 case "$OUT" in *"all green"*) said=1;; esac
 check "no shared-memory clone: counted as NOT run, exit 3, never all green" 3 $(( rc + said * 10 ))
 rm -f "$SHM/core/request-x.md"
+# 15a. weak-checks run 2026-11-29 (S9): a shared-memory CLONE behind its origin is red - another instance's new entry
+#      is missing in it; the same clone pulled up passes
+git init --quiet --bare "$TMP/shm-origin.git"
+git clone --quiet "$TMP/shm-origin.git" "$TMP/shm-a" 2>/dev/null; mkdir -p "$TMP/shm-a/core"; : > "$TMP/shm-a/core/.keep"
+git -C "$TMP/shm-a" add -A && git -C "$TMP/shm-a" commit --quiet -m one && git -C "$TMP/shm-a" push --quiet origin HEAD:main
+git clone --quiet "$TMP/shm-origin.git" "$TMP/shm-b" 2>/dev/null
+printf -- '---\nname: n\nmetadata:\n  status: open\n---\nnew, pushed by another instance\n' > "$TMP/shm-a/core/new.md"
+git -C "$TMP/shm-a" add -A && git -C "$TMP/shm-a" commit --quiet -m two && git -C "$TMP/shm-a" push --quiet origin HEAD:main
+RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/shm-b" bash "$S" v2.0.0 >"$LAST" 2>&1; rc=$?
+grep -q "behind origin/main" "$LAST" || rc=99
+check "a shared-memory clone behind its origin is red" 1 $rc
+git -C "$TMP/shm-b" pull --quiet --ff-only
+RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/shm-b" bash "$S" v2.0.0 >"$LAST" 2>&1; rc=$?
+grep -q "behind origin/main" "$LAST" && rc=99
+check "control: the same clone pulled up: the freshness line is gone" 0 $(( rc == 99 ? 1 : 0 ))
 # 15b. the topic comes from the origin URL, not the folder name (2026-11-02: a worktree named
 #      `train-212` skipped check 7): folder `repo-XXXX`, origin `.../agent-brain.git`, no RELEASE_TOPIC
 R="$(mkrepo 2.0.0)"
