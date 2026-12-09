@@ -95,6 +95,8 @@ probe "cut recorded: gh pr merge of a PR based on train/next is held (B2)" "gh p
 probe "cut recorded: gh pr merge of a PR based on main passes" "gh pr merge 998 -R o/agent-brain --squash" allow
 probe "cut recorded: gh pr merge with an unreadable base is held" "gh pr merge 997 -R o/agent-brain --squash" block
 probe "cut recorded: gh pr merge into train/next of another repo passes" "gh pr merge 999 -R o/some-suite --squash" allow
+probe "cut recorded: a PR URL of the core from another cwd is held (B2b)" "gh pr merge https://github.com/o/agent-brain/pull/999 --squash" block "$SUITE"
+probe "cut recorded: a PR URL of another repo passes (control)" "gh pr merge https://github.com/o/some-suite/pull/999 --squash" allow "$SUITE"
 probe "cut recorded: the operator's quoted word passes the merge" "gh pr merge 999 -R o/agent-brain --squash # SCOPE-OK: \"merge it now\" 2026-12-09" allow
 git -C "$T/core" checkout -q main
 scope open '["feat/listed"]'

@@ -116,6 +116,9 @@ function merges(cmd, ps, cwd, branch) {
       if (r !== null) { repo = r; if (!w[j].includes('=')) j++; continue; }
       if (!pr && !w[j].startsWith('-')) pr = w[j];
     }
+    // a PR given as a URL names its repo itself, never the hook's cwd (Windows review of #914, B2b)
+    const u = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(pr);
+    if (u) { if (!repo) repo = u[1]; pr = u[2]; }
     let base = null;
     try {
       if (process.env.RELEASE_FREEZE_PR_BASE) base = JSON.parse(process.env.RELEASE_FREEZE_PR_BASE)[pr] || null;
