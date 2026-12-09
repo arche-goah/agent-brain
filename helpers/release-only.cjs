@@ -39,6 +39,9 @@ function judgeDiff(diff) {
   let hunk = false;  // file headers (+++/---) stand only before a file's first @@ (Windows review 2026-12-09, N3)
   const files = new Set();
   for (const line of diff.split(/\r?\n/)) {
+    // a binary diff shows no +/- line to refuse (Windows review of #913, G2: plugin.json with a NUL byte, or `*.json
+    // binary` in an attributes file, passed): never release-only
+    if (/^Binary files .* differ$/.test(line) || line.startsWith('GIT binary patch')) return { ok: false, why: `binary diff: ${line.slice(0, 80)}` };
     const h = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
     // git quotes a path with a non-ASCII character, `"` or `\` ("a/..." "b/..."): a header this reader cannot parse is
     // never release-only (macOS train review 2026-12-09: CHANGELOG.md plus a quoted new skills/<x>/SKILL.md passed).
@@ -74,7 +77,8 @@ function releaseOnlyPr(n, repo) {
 }
 
 function releaseOnlyRange(dir, base, head) {
-  const d = run('git', ['-C', dir, 'diff', '--no-color', '--no-renames', base, head]);
+  // --text: a file git or an attributes line calls binary still shows its lines (Windows review of #913, G2)
+  const d = run('git', ['-C', dir, 'diff', '--no-color', '--no-renames', '--text', '--no-ext-diff', '--no-textconv', base, head]);
   return d === null ? { ok: null, why: `git diff ${base} ${head}: unreadable` } : judgeDiff(d);
 }
 

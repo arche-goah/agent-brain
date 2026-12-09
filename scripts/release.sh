@@ -56,6 +56,13 @@ case "$CMD" in
     [ -z "$(git status --porcelain)" ] || die "worktree not clean"
     git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG exists already"
     base="$(git rev-parse HEAD)"
+    # train/next: the wagon goes on a head whose push run went green on all three OS - only then the release PR's
+    # matrix is skipped (ci.yml job `proven`, release_only); on any other head it runs again for ~1 h (2.1.10, #912)
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      green=$(gh run list --workflow CI --branch train/next --event push --commit "$base" --status success \
+        --json databaseId -q length 2>/dev/null || echo 0)
+      [ "${green:-0}" -gt 0 ] || die "train/next head ${base:0:7} has no green push run yet - wait for it, or cut at the last green head (gh run list --workflow CI --branch train/next --status success)"
+    fi
     "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" || die "changelog-assemble refused"
     RS_ROOT="$DN" RS_VER="$VER" RS_CHAN="$CHAN" "$PY" - <<'PYEOF' || die "version or pin line not written"
 import json, os, pathlib, re, sys
@@ -82,6 +89,11 @@ PYEOF
     git commit -q -m "chore: release $VER" || die "commit failed"
     node "$DN/helpers/release-only.cjs" "$DN" "$base" HEAD || die "the wagon is not release-only - reset it: git reset --hard $base"
     [ "$(version_at HEAD)" = "$VER" ] && [ "$(ref_at HEAD)" = "$TAG" ] || die "the wagon does not carry version $VER and the $CHAN pin $TAG - reset it: git reset --hard $base"
+    # train/next: the cut is recorded by the script, never typed - release-freeze-gate then holds only pushes to train/next
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
+        || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
+    fi
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
   tag)

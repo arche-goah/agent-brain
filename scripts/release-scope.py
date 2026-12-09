@@ -24,7 +24,8 @@ The scope is a file in the INSTANCE that cuts the release (a core script's own f
     <brain>/.claude-state/release-scope.json
     {"version": "2.1.4", "repo": "agent-brain", "status": "open"|"closed", "opened": "YYYY-MM-DD",
      "operator_word": "\"<their words>\" YYYY-MM-DD",
-     "items": ["agent-brain#433", "feat/x", "<ledger id>"], "excluded": {"<item>": "<reason>"}}
+     "items": ["agent-brain#433", "feat/x", "<ledger id>"], "excluded": {"<item>": "<reason>"},
+     "head": "<40-hex sha of the cut>", "branch": "train/next"}      (head/branch only after `cut`)
 An item is a ledger id, `<repo>#<n>` (or `#<n>`) or a branch name.
 
     release-scope.py open <version> --operator-word W [--repo NAME]
@@ -33,6 +34,9 @@ An item is a ledger id, `<repo>#<n>` (or `#<n>`) or a branch name.
     release-scope.py add <item> [<item> ...]          in this release
     release-scope.py exclude <item> <reason ...>      deliberately not in this release, with the reason; needs
                                                      RELEASE_SCOPE_EXCLUDE_OK='"<operator's words>" <YYYY-MM-DD>'
+    release-scope.py cut <sha> [--branch train/next]  the cut: the release commit's full sha on the collecting branch
+                                                     (release path train/next, 2026-12-09); from then on the freeze gate
+                                                     holds only pushes to that branch, no new branches or PRs elsewhere
     release-scope.py show
     release-scope.py check --core-clone DIR [--version X.Y.Z]
     release-scope.py close                            after the tag; the freeze ends
@@ -281,6 +285,9 @@ def main(argv=None):
     e = sub.add_parser("exclude", parents=[common])
     e.add_argument("item")
     e.add_argument("reason", nargs="+")
+    k = sub.add_parser("cut", parents=[common])
+    k.add_argument("sha", help="the full 40-hex sha of the release commit (the cut)")
+    k.add_argument("--branch", default="train/next", help="the branch the release is cut on")
     sub.add_parser("show", parents=[common])
     c = sub.add_parser("check", parents=[common])
     c.add_argument("--core-clone", required=True, help="the core clone whose branches and PRs are read")
@@ -318,6 +325,8 @@ def main(argv=None):
         print(f"release scope {scope.get('version')} ({scope.get('repo')}) - {scope.get('status')} since "
               f"{scope.get('closed') or scope.get('opened')}")
         print(f"  operator: {scope.get('operator_word') or '(none - opened before a pin was due; holds nothing)'}")
+        if scope.get("head"):
+            print(f"  cut: {scope.get('branch')} at {scope.get('head')} - only pushes to {scope.get('branch')} are held")
         for i in scope.get("items") or []:
             print(f"  in   {i}")
         for i, why in sorted((scope.get("excluded") or {}).items()):
@@ -353,6 +362,14 @@ def main(argv=None):
         scope.setdefault("excluded", {})[args.item] = reason
         save(root, scope)
         print(f"excluded from release scope {scope['version']}: {args.item} - {reason}")
+    elif args.cmd == "cut":
+        # A full sha, never a short one or a ref name: the gate compares it byte for byte with what a push sends.
+        if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
+            print(f"FAIL the cut is a full 40-hex commit sha, not {args.sha!r}")
+            return 2
+        scope["head"], scope["branch"] = args.sha, args.branch
+        save(root, scope)
+        print(f"release scope {scope['version']} cut on {args.branch} at {args.sha}; only pushes to {args.branch} are held")
     elif args.cmd == "close":
         scope["status"], scope["closed"] = "closed", today
         save(root, scope)
