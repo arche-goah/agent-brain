@@ -16,7 +16,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 B="$T/brain"; mkdir -p "$B" "$T/home"
-# a home of its own: the reader also takes the names of the user settings' enabled plugins
+# a home of its own: nothing of the machine's own settings reaches the cases
 export HOME="$T/home" USERPROFILE="$(native "$T/home")"
 
 # ask <case> <question JSON (one AskUserQuestion input)> <block|allow>
@@ -63,8 +63,7 @@ if node "$QC" --replay >/dev/null 2>&1; then bad "--replay without a dir: exit 0
 # Names the operator knows are no codes (macOS review of #906, 2026-12-09: repo, plugin, device and session names were
 # held). Brain N carries every source; brain B (above) carries none, so the same tokens hold there.
 N="$T/named"; mkdir -p "$N/.claude/rules" "$N/config"
-printf '%s\n' '{"repos":{"print-farm-suite":{}},"plugins":{"render-tools-kit":{}}}' > "$N/config/ecosystem.json"
-printf '%s\n' '{"enabledPlugins":{"brain-core-next@agent-brain":true}}' > "$N/.claude/settings.json"
+printf '%s\n' '{"repos":{"print-farm-suite":{}},"plugins":{"render-tools-kit@market-one":{},"brain-core-next@agent-brain":{}}}' > "$N/config/ecosystem.json"
 printf '%s\n' '{"mcpServers":{"light-desk-bridge":{"command":"node"}}}' > "$N/.mcp.json"
 printf '%s\n' '{"names":["uplink-lte-01"],"name_patterns":["claude-[a-z0-9-]+-\\d+","(["]}' > "$N/.claude/rules/question-codes.json"
 nask() { # nask <case> <question> <block|allow> <brain>
@@ -75,7 +74,7 @@ nask() { # nask <case> <question> <block|allow> <brain>
 }
 nask "a repo name from ecosystem.json" 'Update print-farm-suite now?' allow "$N"
 nask "a plugin name from ecosystem.json" 'Reload render-tools-kit?' allow "$N"
-nask "an enabled plugin's name from the settings" 'Update brain-core-next now?' allow "$N"
+nask "an installed plugin's name (name@marketplace) from ecosystem.json" 'Update brain-core-next now?' allow "$N"
 nask "an MCP server's name from .mcp.json" 'Restart light-desk-bridge?' allow "$N"
 nask "a device name from the instance's names" 'Reboot uplink-lte-01?' allow "$N"
 nask "a session name by the instance's pattern (a broken pattern beside it is skipped)" 'Close claude-brain-13?' allow "$N"

@@ -22,8 +22,8 @@
  * file the operator can open), a date, and a NAME the operator knows (macOS review of #906, 2026-12-09: 622 of 1870
  * questions there would have been held, many on repo, plugin, device and session names the operator reads every day).
  * Whether a name is a code depends on the instance, so the names come from the brain:
- *   - built in: the repos and plugins of config/ecosystem.json, the enabled plugins of the project, local and user
- *     settings (both halves of `name@marketplace`), the servers of .mcp.json;
+ *   - built in: the repos and plugins of config/ecosystem.json (a plugin as `name@marketplace`, both halves), the
+ *     servers of .mcp.json;
  *   - instance data .claude/rules/question-codes.json: `names` (exact, any case) and `name_patterns` (regexes on the
  *     whole token, e.g. the session names the harness shows) - template templates/rules-instance/question-codes.json.
  *
@@ -74,11 +74,10 @@ function knownNames(root) {
   const names = new Set();
   const add = (n) => { if (typeof n === 'string' && n.trim()) names.add(n.trim().toLowerCase()); };
   const eco = readJson(path.join(r, 'config', 'ecosystem.json')) || {};
-  for (const k of ['repos', 'plugins']) Object.keys((eco && typeof eco[k] === 'object' && eco[k]) || {}).forEach(add);
-  const home = process.env.HOME || process.env.USERPROFILE || '';
-  for (const p of [path.join(r, '.claude', 'settings.json'), path.join(r, '.claude', 'settings.local.json'),
-    home && path.join(home, '.claude', 'settings.json')].filter(Boolean)) {
-    for (const k of Object.keys((readJson(p) || {}).enabledPlugins || {})) String(k).split('@').forEach(add);
+  // plugins: the installed plugins as ecosystem-sync.py writes them (`name@marketplace`, both halves) - read here
+  // instead of the settings layers, which have one reader (scripts/settings_layers.py, settings-layers-test.py)
+  for (const k of ['repos', 'plugins']) {
+    Object.keys((eco && typeof eco[k] === 'object' && eco[k]) || {}).forEach((n) => String(n).split('@').forEach(add));
   }
   Object.keys((readJson(path.join(r, '.mcp.json')) || {}).mcpServers || {}).forEach(add);
   const data = readJson(path.join(r, '.claude', 'rules', 'question-codes.json')) || {};
