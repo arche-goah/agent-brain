@@ -586,6 +586,13 @@ mv=$(PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js
 for n in $(seq 200 209); do rm -f "$T/pr-$n.json"; done
 case "$mv" in *"Reviews read at build (train head $TH):"*"- review #200 abc1234 ok by $B"*) ok "member-verdicts records a member reviewed at its head with the reviewer's key";; *) bad "member-verdicts ok line: $mv";; esac
 case "$mv" in *"- review #999 abc1234 open"*) ok "member-verdicts records a member without a review at that head as open (control)";; *) bad "member-verdicts open line: $mv";; esac
+# The record's header is matched literally: every regex character in it is escaped (CodeQL on the train PR: only
+# the parentheses were). A header with a dot and a backslash finds its own record, and not a line where the dot
+# stands for another character.
+mvp() { node -e 'const {parse}=require(process.argv[1]);const r=parse(process.argv[2],process.argv[3]);process.stdout.write(r?r.head:"none")' "$(native "$ROOT/helpers/member-verdicts.cjs")" "$1" 'a.b\c (x '; }
+H40=0123456789abcdef0123456789abcdef01234567
+[ "$(mvp "a.b\\c (x $H40):")" = "$H40" ] && ok "member-verdicts reads a header with a dot and a backslash literally" || bad "member-verdicts literal header: $(mvp "a.b\\c (x $H40):")"
+[ "$(mvp "aXb\\c (x $H40):")" = none ] && ok "member-verdicts: the dot of the header matches no other character (control)" || bad "member-verdicts dot matched another character"
 node "$(native "$ROOT/helpers/member-verdicts.cjs")" o/r short 1:abc1234 >/dev/null 2>&1; [ $? -eq 2 ] && ok "member-verdicts refuses a short train head (usage)" || bad "member-verdicts took a short head"
 
 # A no with its reason is an answer, however short (2026-12-05: 5 of 422 reviews wrote "None at run time." for Cost and

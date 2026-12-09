@@ -38,10 +38,12 @@ function lines(repo, head, members) {
   return out;
 }
 
-/** The record in a train PR body: { head, ok: { <n>: { sha, key } } }, or null when the body has none. */
-function parse(body) {
+/** The record in a train PR body: { head, ok: { <n>: { sha, key } } }, or null when the body has none.
+ * `header` is the record's first words (HEADER; a parameter so the escaping is testable), matched literally. */
+function parse(body, header = HEADER) {
   const text = String(body || '');
-  const h = new RegExp(`^${HEADER.replace(/[()]/g, '\\$&')}([0-9a-f]{40})\\):[ \\t]*$`, 'm').exec(text);
+  const lit = String(header).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const h = new RegExp(`^${lit}([0-9a-f]{40})\\):[ \\t]*$`, 'm').exec(text);
   if (!h) return null;
   const ok = {};
   for (const m of text.slice(h.index).matchAll(/^- review #(\d+) ([0-9a-f]{7,40}) ok by ([0-9a-f]{6,})[ \t]*$/gm)) {
