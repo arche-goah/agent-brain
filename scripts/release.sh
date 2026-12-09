@@ -26,7 +26,8 @@ D="$(cd "$(dirname "$0")/.." && pwd)"
 # node and python on Windows cannot open a Git Bash path (docs/os-traps.md OS-3/OS-19): hand them the native form
 if command -v cygpath >/dev/null 2>&1; then DN="$(cygpath -m "$D")"; else DN="$D"; fi
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release.sh: version X.Y.Z, got $VER" >&2; exit 2; }
-PY="$(command -v python3 || command -v python)"
+PY=python3
+"$PY" -c "import sys" >/dev/null 2>&1 || PY=python  # a run probe, not existence: python3 on Windows can be the Store stub (docs/os-traps.md OS-17)
 
 pin_check() { # $1 = git ref holding the marketplace (origin/main)
   local v ref
