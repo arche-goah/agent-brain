@@ -491,6 +491,30 @@ check "German correction without instance data" "$T/t14.jsonl" allow "$CWD"
 check "German correction with instance data, no cause" "$T/t14.jsonl" block "$DE"
 { user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., ich habe ihn gefragt, ohne das Thema zu lesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
 check "German correction with a German cause line" "$T/t15.jsonl" allow "$DE"
+# --- 2026-12-09: a cause line that ANSWERS the operator's own question is no finding about our work (Windows instance,
+# 2026-12-05: "why does the game stutter on battery" answered with "Cause not measured: ..." was held for a mechanism and a
+# register entry; design by object from the macOS instance, shared memory core/reply-899-after-the-tag-root-cause-by-object)
+DQ="$T/cwd-dq"; mkdir -p "$DQ/.claude/rules"
+printf '%s\n' '{"cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "question_patterns": ["\\b(warum|wieso|weshalb|woran liegt)\\b"], "own_action_patterns": ["\\b(ich|wir|mein\\w*|unser\\w*)\\b"], "stopword_patterns": ["^(?:offen|ursache|sobald|warum|wieso)$"]}' > "$DQ/.claude/rules/root-cause-patterns.json"
+{ user "warum ruckelt das spiel im akku"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq1.jsonl"
+check "the operator asked why; the cause line answers his question (the 2026-12-05 case)" "$T/aq1.jsonl" allow "$DQ"
+{ user "warum ruckelt das spiel im akku"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt, dann das Spiel gestartet."; } > "$T/aq2.jsonl"
+check "the same question, the cause names an own action: a finding" "$T/aq2.jsonl" block "$DQ"
+{ user "los"; asst "Ursache: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq3.jsonl"
+check "the same cause line with no question of the operator: a finding (2026-10-28 class)" "$T/aq3.jsonl" block "$DQ"
+{ user "warum ist der luefter so laut"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq4.jsonl"
+check "a question about something else than the cause line explains: a finding" "$T/aq4.jsonl" block "$DQ"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery when the charger is unplugged."; } > "$T/aq5.jsonl"
+check "the English question answered by its cause line (built-ins)" "$T/aq5.jsonl" allow "$CWD"
+{ user "why does the commit hang?"; asst "Cause: helpers/file-guard.cjs holds the commit while the tree is busy."; } > "$T/aq6.jsonl"
+check "a question answered by a cause that names a brain tool: a finding" "$T/aq6.jsonl" block "$CWD"
+{ user "why did you restart the server? something went wrong"; asst "Cause: the server restarts when its config changes."; } > "$T/aq7.jsonl"
+check "a correction phrased as a question stays a finding (no own action named)" "$T/aq7.jsonl" block "$CWD"
+{ user "what is on battery? why does the game stutter"; asst "My earlier count was wrong.
+Cause not measured: Windows throttles the CPU on battery."; } > "$T/aq8.jsonl"
+check "an answered question in a turn whose own text finds a mishap: a finding" "$T/aq8.jsonl" block "$CWD"
+{ user "warum ruckelt das spiel im akku?"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt."; } > "$T/aq9.jsonl"
+check "an instance with own cause words but no own-action words gets no pass (its first person is invisible)" "$T/aq9.jsonl" block "$DE"
 # --- 2026-12-02 (macOS instance, 85 transcripts / 21 days: 5 of 5): a correction about the agent's conduct answered with a
 # technical cause only - the line says why a check did not stop the agent, never why the agent did it
 { user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders, so every edit there asks."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc1.jsonl"
@@ -540,6 +564,11 @@ SLUG="$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]).r
 mkdir -p "$T/fakehome/.claude/projects/$SLUG"; cp "$RD/a.jsonl" "$T/fakehome/.claude/projects/$SLUG/"
 out="$(cd "$PROJ" && HOME="$(native "$T/fakehome")" USERPROFILE="$(native "$T/fakehome")" CLAUDE_PROJECT_DIR="$(native "$PROJ")" node "$G" --review 10 2>&1)"
 case "$out" in *'transcripts 1 ·'*) ok "review finds the project's transcripts by the minted folder name";; *) bad "review default dir: $out";; esac
+# 2026-12-09: the review counts and lists the turns the answer rule releases, so they can be judged by hand
+RQ="$T/review-answer"; mkdir -p "$RQ"; cp "$T/aq5.jsonl" "$T/t20.jsonl" "$RQ/"
+out="$(cd "$CWD" && node "$G" --review 10 --dir "$(native "$RQ")" 2>&1)"
+case "$out" in *'without a mechanism write in the same turn 2 (100 %), of them answering the operator'"'"'s own question 1'*'stutter on battery?" -> "Cause not measured'*) ok "review counts and lists the answers to the operator's question";;
+  *) bad "review answer count: ${out:0:400}";; esac
 out="$(cd "$CWD" && node "$G" --review 10 --dir "$T/nowhere" 2>&1)"
 case "$out" in *'no transcripts under'*) ok "review without transcripts says so";; *) bad "review nowhere: $out";; esac
 

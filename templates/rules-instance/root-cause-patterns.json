@@ -23,12 +23,23 @@
     "'I <verb> ... without/instead of/not'); a German operator: \"\\\\b(habe|hatte) ich\\\\b[^\\\\n]{0,80}\\\\b(ohne|statt|fehlte)\\\\b\",",
     "\"\\\\bursache (unbekannt|ungemessen)\\\\b\". Empty in another language = every correction there blocks until the",
     "reply names a cause in English form (measured 2026-12-02, macOS instance: 6 of 7 correction turns with a cause",
-    "named no own conduct)."
+    "named no own conduct).",
+    "question_patterns / own_action_patterns / stopword_patterns: a cause line that ANSWERS the operator's own question",
+    "of the turn owes no carrier and no register entry (2026-12-09) - when his message asks (question_patterns; built-ins",
+    "'?', 'why', 'what causes', 'how come'), every cause line shares a content word with his question (stopword_patterns",
+    "drop words like the cause word itself; whole-word regexes such as \"^(?:offen|ursache)$\"), and no cause line",
+    "names an own action or a brain tool (own_action_patterns; built-ins 'I/we/my', helpers/ scripts/ hooks/ .claude/, a",
+    "script file, a *-gate name). A German operator: question \"\\\\b(warum|wieso|weshalb|woran liegt)\\\\b\", own action",
+    "\"\\\\b(ich|wir|mein\\\\w*|unser\\\\w*)\\\\b\". An instance that fills cause_patterns but leaves own_action_patterns empty",
+    "gets no pass at all (its first person is invisible to the English built-ins); question_patterns empty = only '?' asks."
   ],
   "correction_patterns": [],
   "self_surprise_patterns": [],
   "cause_patterns": [],
   "own_cause_patterns": [],
+  "question_patterns": [],
+  "own_action_patterns": [],
+  "stopword_patterns": [],
   "_cases": [
     {
       "text": "why did you ask that again?",
