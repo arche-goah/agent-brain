@@ -43,6 +43,12 @@ check "a marker with a reason passes" "$C # OVERLAP-OK: #194 lacks the instance 
 check "a marker without a reason does not pass" "$C # OVERLAP-OK:" block
 check "no overlap passes" "$C" allow '{"files":["helpers/x.cjs"],"prs":[{"number":194,"title":"t","headRefName":"b","files":[{"path":"scripts/pattern-cases.py"}]}]}'
 check "the branch's own PR (same head) does not count" "$C" allow '{"files":["a.py"],"prs":[{"number":9,"title":"t","headRefName":"feat/pattern-cases-commitments","files":[{"path":"a.py"}]}]}'
+# release path train/next (2026-12-09): PRs whose base is the proposed branch ride inside it - no overlap; the same files
+# in a PR on another base still are one (negative control).
+TN="gh pr create -R arche-goah/agent-brain --head train/next --base main --title x --body-file b.md"
+check "train/next -> main: a feature PR based on train/next is no overlap" "$TN" allow '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]}]}'
+check "train/next -> main: a PR on main with the same file still overlaps" "$TN" block '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]},{"number":6,"title":"fix(a)","headRefName":"fix/a","baseRefName":"main","files":[{"path":"a.py"}]}]}'
+check "a feature PR into train/next still sees a sibling on train/next" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" block '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]}]}'
 check "not a create call (gh pr list)" "gh pr list -R arche-goah/agent-brain" allow
 check "create without --head or repo fails open" "gh pr create --title x" allow
 check "unreadable data fails open" "$C" allow 'not json'
