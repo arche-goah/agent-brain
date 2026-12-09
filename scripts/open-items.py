@@ -120,6 +120,7 @@ def run(cmd, cwd=None, timeout=25):
         data = load_json(GH_CACHE["file"], {})
         hit = data.get(key)
         if hit and 0 <= time.time() - hit.get("at", 0) < GH_CACHE["ttl"]:
+            GH_CACHE["oldest"] = min(GH_CACHE.get("oldest") or hit.get("at", 0), hit.get("at", 0))
             return 0, hit.get("out", "")
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
@@ -972,6 +973,32 @@ def ledgers(root):
 PR_MENTION = re.compile(r"(?<![\w/#])(?:[\w.-]+/)?([\w.-]+)?#(\d+)\b")
 
 
+def stale_for(ledger_items, pr_items):
+    """True when an in-pr exit names a PR the cached list cannot know yet: its number is above every number in the
+    list (of that PR's repo, when the exit names one), or the cache answer is not newer than that exit's date (a cache
+    written on the exit's own day cannot know a PR opened later that day)."""
+    per_repo = {}
+    for p in pr_items:
+        if "#" in p.get("ref", ""):
+            repo, n = p["ref"].rsplit("#", 1)
+            per_repo.setdefault(repo.rsplit("/", 1)[-1], set()).add(int(n))
+    every = set().union(*per_repo.values()) if per_repo else set()
+    oldest = GH_CACHE.get("oldest")
+    for it in ledger_items:
+        if it.get("exit") != "in-pr":
+            continue
+        for line in re.findall(FIELD_LINE + r"exit:.*$", it.get("body", ""), re.M):
+            date = (re.search(r"\d{4}-\d{2}-\d{2}", line) or [""])[0]
+            for repo, n in PR_MENTION.findall(line):
+                # numbers per repo (Windows review of #882): agent-brain#860 says nothing about some-suite#860
+                nums = per_repo.get(repo, set()) if repo else every
+                if int(n) > max(nums, default=0):
+                    return True
+                if oldest and date and datetime.date.fromtimestamp(oldest).isoformat() <= date and int(n) not in nums:
+                    return True
+    return False
+
+
 def carried_by_pr(ledger_items, pr_items):
     """An entry whose exit is `in-pr` waits on the open PR its exit line names. Measured
     2026-10-28 on the macOS instance: four entries whose whole remaining work was an open core PR
@@ -1175,6 +1202,14 @@ def main():
     iss = issues(owner, cfg.get("pr_owners") or [])
     ses = sessions(root, a.hook_input)
     led, led_unread = ledgers(root)
+    if pr is not None and stale_for(led or [], pr):
+        # STALE CACHE (2026-12-08, macOS instance: entries pointing at #866/#867 read "its in-pr exit names no open PR any
+        # more" from a cache written at 08:39, before those PRs existed - the instance runs with a day-long TTL): a PR
+        # number above every number in the cached list, or a cache older than the entry's exit date, is read fresh
+        # before it is called gone.
+        ttl, GH_CACHE["ttl"] = GH_CACHE["ttl"], 0
+        pr = prs(owner, owners, [c["repo"] for c in chans], cfg.get("pr_owners") or []) or pr
+        GH_CACHE["ttl"] = ttl
     carried_by_pr(led or [], pr or [])
     # No owner is no failed read (nothing a re-run could fix): it gets its own neutral line below.
     # pr stays None, so the PR counters are kept as for an unread source.
