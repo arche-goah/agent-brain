@@ -34,7 +34,8 @@
     "core:a pr merge through the raw": "risk",
     "core:a destructive push in a form": "risk",
     "core:a push past the core's pre-push": "risk",
-    "core:moving a marketplace pin (any write": "release"
+    "core:moving a marketplace pin (any write": "release",
+    "core:a persistent environment variable for the": "hardware"
   },
   "_comment_retired": "Read from the CORE template only - in a brain's own copy this block is inert and says nothing about that brain. Ids the core took out of the list: a copy that still carries one is named by scripts/decision-readiness.py at every session start, until the entry is deleted or carries \"operator_word\": \"<the operator's words> (<YYYY-MM-DD>)\" (a DD.MM.YYYY date counts too).",
   "retired": [
