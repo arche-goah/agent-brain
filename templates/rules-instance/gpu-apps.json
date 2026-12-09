@@ -1,0 +1,12 @@
+{
+  "_comment": "Instance data for core/helpers/gpu-apps-gate.cjs (PreToolUse, mcp__.*): the GPU-heavy programs this machine drives through MCP. name = the program, value = a regex on the MCP tool name. The first call to a listed program in a session makes it the active one; a call to ANOTHER listed program is denied until the operator's own words for that switch are recorded (`node core/helpers/gpu-apps-gate.cjs allow <name> \"<their words>\"`) and stand in the session's transcript. Which programs count as GPU-heavy is the operator's call - list only those; servers for another machine stay out (they load a different GPU). An empty programs map keeps the gate inert.",
+  "programs": {},
+  "_example_programs": {
+    "touchdesigner": "^mcp__(touchdesigner(-\\d+)?|tdmcp)__",
+    "houdini": "^mcp__houdini__",
+    "blender": "^mcp__blender__",
+    "unreal": "^mcp__unreal__",
+    "comfyui": "^mcp__comfy-mcp__",
+    "davinci-resolve": "^mcp__davinci-resolve__"
+  }
+}

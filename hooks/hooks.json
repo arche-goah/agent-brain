@@ -187,6 +187,12 @@
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/live-watchdog.cjs\"",
             "timeout": 120,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/gpu-apps-gate.cjs\"",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
