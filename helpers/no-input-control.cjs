@@ -53,7 +53,9 @@ const OWN_FILES = /(?:^|[\\/])(?:no-input-control\.cjs|test-no-input-control\.sh
 const SCRIPT_EXT = /\.(?:py|js|cjs|mjs|sh|ps1|ahk|applescript|scpt|vbs|bat|cmd)$/i;
 const DOC_EXT = /\.(?:md|mdx|markdown|txt|rst)$/i;
 // A path in front (C:/Python312/python.exe, /usr/bin/python3) and an .exe ending are the same runner.
-const RUNNER = /(?:^|[\s;&|(`"'\/\\])(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\.|iex|invoke-expression)(?:\.exe)?(?=[\s;&|)`"']|$)/i;
+const RUNNERS = 'python[\\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\\.|iex|invoke-expression';
+const RUNNER = new RegExp(`(?:^|[\\s;&|(\`"'\\/\\\\])(?:${RUNNERS})(?:\\.exe)?(?=[\\s;&|)\`"']|$)`, 'i');
+const RUNNER_TOK = new RegExp(`^(?:.*[\\/\\\\])?(?:${RUNNERS})(?:\\.exe)?$`, 'i');
 
 function loadInstance(projectDir) {
   const fp = projectDir && path.join(projectDir, '.claude', 'rules', 'no-input-control.json');
@@ -102,21 +104,56 @@ function texts(toolName, ti, cwd) {
     // read of a ledger inside `-c`, and twice an append of a ledger entry whose text named the interpreter,
     // were refused because the ledger's own content describes the OS input path. Script files keep the
     // full reading (quoted or not).
-    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
+    // A redirect into any file is a write a later segment may run (a runner runs any name, `k` and `k.txt` too):
+    // it stays visible as a marker. Only `/dev/null` and a descriptor (`2>&1`) write nothing.
+    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
+      .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && !/^\/dev\/null$/i.test(t) ? ' WRITES_FILE ' : ' '));
     const runs = RUNNER.test(bare);
-    // A doc file that stands AFTER a script file in the same simple command is that script's argument, not code run
-    // by the interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
+    // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN
+    // segment (macOS instance 2026-12-08: `grep … ledger.md; python3 -c "…"` was refused because the ledger quotes
+    // the AppleScript window lock). A pipe stays one segment (`cat x.md | python3 -` runs x.md); a segment that
+    // carries a value to a later one (`$(…)`, backticks, `X=…`, PowerShell `$x = …`) keeps the whole-command reading,
+    // and so does a segment that may write a file a later segment can run: a redirect into a file, or any command
+    // that is neither a runner nor on the short read-only list below (the Windows content review of #865:
+    // `cp x.md k.py; python3 k.py` ran x.md; the train review: `cat x.md > k; python3 k`, rsync, `| sponge` - a list
+    // of copying tools always misses one, so the list names the readers instead).
+    const FEEDS = /\$\(|`|(?:^|\s)\$?[A-Za-z_]\w*\s*=|\bWRITES_FILE\b/;
+    const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+    const writesFile = (seg) => FEEDS.test(seg) || seg.split(/[|&]/).some((part) => {
+      const cmd = part.trim().split(/[\s()]+/)[0];
+      return cmd && !RUNNER_TOK.test(cmd) && !READ_ONLY.test(cmd);
+    });
+    // A doc file that stands after `<runner> [options] <script>` is that script's argument, not code run by the
+    // interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
     // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
-    const argOfScript = new Set();
-    for (const seg of bare.split(/[;&|\n]+/)) {
-      let afterScript = false;
-      for (const tok of seg.split(/[\s()<>"'`]+/)) {
-        if (afterScript && DOC_EXT.test(tok)) argOfScript.add(tok);
-        if (SCRIPT_EXT.test(tok)) afterScript = true;
+    // Only there: never across a pipe or `&`, never after a `<` (stdin), never after a script name a non-runner
+    // reads (the Windows content review of #865: `cat a.py x.md | python3 -` and `python3 - a.py < x.md` ran x.md).
+    // Nor where the script's output goes on to a runner: piped into one (`python3 a.py x.md | python3 -`) or
+    // written by a feeding segment (`python3 a.py x.md > k.py; python3 k.py`) - the coordinating session's
+    // counter-check of #865. A `name=` prefix is no part of the path (`dd if=x.md of=k.py`).
+    const unprefix = (t) => t.replace(/^[\w-]*=/, '');
+    const docToks = new Set();
+    for (const seg of bare.split(/&&|\|\||[;\n]/)) {
+      const feeds = runs && writesFile(seg);
+      if (!(RUNNER.test(seg) || feeds)) continue;
+      const parts = seg.split(/([|&])/);
+      for (let p = 0; p < parts.length; p += 2) {
+        let pipedToRunner = false;
+        for (let q = p + 2; q < parts.length && parts[q - 1] === '|'; q += 2) if (RUNNER.test(parts[q])) pipedToRunner = true;
+        const [head, ...stdin] = parts[p].split('<');
+        const toks = head.split(/[\s()>"'`]+/).filter(Boolean).map(unprefix);
+        let argFrom = toks.length;
+        for (let i = 0; i < toks.length && argFrom === toks.length && !feeds && !pipedToRunner; i++) {
+          if (!RUNNER_TOK.test(toks[i])) continue;
+          let k = i + 1;
+          while (k < toks.length && /^--?\w/.test(toks[k])) k++;
+          if (k < toks.length && SCRIPT_EXT.test(toks[k])) argFrom = k + 1;
+        }
+        toks.forEach((t, i) => { if (i < argFrom && DOC_EXT.test(t)) docToks.add(t); });
+        for (const t of stdin.join(' ').split(/[\s()>"'`]+/).map(unprefix)) if (DOC_EXT.test(t)) docToks.add(t);
       }
     }
-    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/).filter((t) => !argOfScript.has(t)));
-    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
+    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/).map(unprefix)) {
       if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
       const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
       try { if (fs.statSync(fp).size < 2_000_000) out.push(fs.readFileSync(fp, 'utf8')); } catch (e) { /* not a file */ }
