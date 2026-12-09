@@ -34,7 +34,8 @@ const BRAIN = arg('--brain');
 const WORK = arg('--work');
 const MAX = Number(arg('--max', '600'));
 const FILES = Number(arg('--files', '40'));
-const ALLOWED = Number(arg('--allowed', '300'));
+// default: half of --max each way, so neither path crowds the other out at any --max
+const ALLOWED = Number(arg('--allowed', String(Math.ceil(MAX / 2))));
 if (!TX || !BRAIN || !WORK) { console.error('usage: pretool-replay.cjs --transcripts <dir> --brain <root> --work <dir> [--core <dir>] [--max N] [--allowed N] [--files N]'); process.exit(2); }
 
 const D = require(path.join(CORE, 'helpers', 'pretool-dispatcher.cjs'));
@@ -180,6 +181,7 @@ async function main() {
   fs.mkdirSync(WORK, { recursive: true });
   const all = collect();
   const sel = select(all);
+  const poolDenials = all.filter((u) => u.denied).length;
   const A = sandbox('old'); const B = sandbox('new');
   const stub = path.join(WORK, 'model-stub.cjs');
   fs.writeFileSync(stub, "process.stdout.write('{}\\n');\n");
@@ -251,7 +253,9 @@ async function main() {
   fs.writeFileSync(path.join(WORK, 'replay-report.json'), JSON.stringify({ summary, gateDiffs: res.gateDiffs, finalDiffs: res.finalDiffs }, null, 1));
   console.log(JSON.stringify(summary, null, 1));
   if (summary.allowedInputs === 0) console.error('replay: 0 allowed inputs - the common path went untested, this run proves nothing about it');
-  process.exitCode = res.gateDiffs.length || res.finalDiffs.length ? 1 : summary.allowedInputs === 0 ? 2 : 0;
+  const noDenials = summary.knownDenials === 0 && poolDenials > 0;
+  if (noDenials) console.error(`replay: 0 of ${poolDenials} known denials replayed - the deny path went untested; raise --max or lower --allowed`);
+  process.exitCode = res.gateDiffs.length || res.finalDiffs.length ? 1 : summary.allowedInputs === 0 || noDenials ? 2 : 0;
 }
 
 main().catch((e) => { console.error(e.stack || e); process.exitCode = 2; });
