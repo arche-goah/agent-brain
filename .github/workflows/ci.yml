@@ -9,7 +9,9 @@ name: CI
 # matrix via pull_request, merges via push on main.
 on:
   push:
-    branches: [main]
+    # train/next (2026-12-09): the rolling integration branch - every core PR merges into it after its review and green
+    # ubuntu run; this push run is the macOS + Windows matrix over what it collected, in the background, nobody waits.
+    branches: [main, train/next]
     tags: ["v*"]
   pull_request:
   # The merge queue builds main + the queued PRs and needs the required checks on that
@@ -37,14 +39,48 @@ jobs:
   # brings no new content: the train PR's run already checked exactly that tree (measured 2026-11-02: release
   # train head a1fc703 and main 7e6dd1f carry the same tree 4288ab7, and main ran the same 54 min again).
   # Only push events are skipped - no merge is gated on them; every PR and every train keeps its full run.
+  #
+  # release_only (2026-12-09, the rolling branch train/next): the release PR train/next -> main carries the release
+  # commit (release.sh wagon: changelog text and the version line) on top of a train/next head whose PUSH run in this
+  # repo went green on all three OS. That run checked exactly the code; the release commit adds none
+  # (helpers/release-only.cjs, the one reader). Measured on release 2.1.10 (#912): the Windows job ran 59.5 min again on
+  # identical code. The portability matrix still STARTS (the ruleset requires its three names), its steps are skipped.
+  # A code commit cannot take this way: release-only.cjs refuses any other file or line; a fork cannot either: the
+  # parent must have a green push run on this repo's train/next.
   proven:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # gh run list: the parent's push run on train/next
     outputs:
       same: ${{ steps.tree.outputs.same }}
+      release_only: ${{ steps.ro.outputs.release_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          # the PR's own head, not the merge ref: the question is about the release commit and its parent
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - id: ro
+        name: is this PR a release commit on a train/next head whose push run went green?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          ro=false
+          if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REF" = "train/next" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            parent=$(git rev-parse HEAD^)
+            if node helpers/release-only.cjs . "$parent" HEAD; then
+              green=$(gh run list -R "$REPO" --workflow CI --branch train/next --event push --commit "$parent" \
+                --status success --json databaseId -q length 2>/dev/null || echo 0)
+              [ "${green:-0}" -gt 0 ] && ro=true || echo "parent $parent has no green push run on train/next"
+            fi
+          fi
+          echo "release_only=$ro" >> "$GITHUB_OUTPUT"
+          echo "release commit on a proven train/next head: $ro"
       - id: tree
         name: is this push a merge whose tree a train run already checked?
         run: |
@@ -320,17 +356,27 @@ jobs:
         # requires the macOS and Windows checks, so a PR alone cannot be merged past the train.
         os: ${{ fromJSON((github.event_name == 'pull_request' && !startsWith(github.head_ref, 'train/')) && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    # the release commit on a proven train/next head (job `proven`): the job runs, so the ruleset sees all three names,
+    # and every step below is skipped - the parent's push run checked this code on this OS
+    env:
+      RELEASE_ONLY: ${{ needs.proven.outputs.release_only }}
     steps:
+      - name: release commit on a proven train/next head - suites ran in the parent's push run
+        if: env.RELEASE_ONLY == 'true'
+        run: echo "release-only on a green train/next push run, nothing new to run"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RELEASE_ONLY != 'true'
         with:
           # some suites read the base version of a file, as the lint job does
           fetch-depth: 0
       # The line-ending check calls regen-skill-registry.py — without a pinned
       # Python the check depends on the runner image instead of the repo.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.RELEASE_ONLY != 'true'
         with:
           python-version: "3.12"
       - name: portability smoke (bootup, scan-gate, run-record, loop-watchdog, line endings)
+        if: env.RELEASE_ONLY != 'true'
         shell: bash
         # the suites run once, in the next step (measured 2026-11-02: both ran them, 10.7 + 8 min on ubuntu)
         env:
@@ -342,6 +388,7 @@ jobs:
       # them by hand, 12-22 min per PR and machine (measured 2026-10-26); the hand check is now the
       # changed parts on the real machine. fail-fast is off, so one OS failing still shows the others.
       - name: fixture suites (discovered — both directions each, every OS)
+        if: env.RELEASE_ONLY != 'true'
         shell: bash
         # Every suite runs even after one is red (before: `set -e` stopped at the first, a second defect showed only in
         # the next run), its output goes to a log, and the logs are held against the RESULT counts of the base branch:
