@@ -153,8 +153,23 @@ has "and the run says so" "could not be added" "$out5"
 echo "two sessions in one repo: another session's stamp does not silence the hook"
 n=$(plines); hook S4 >/dev/null
 [ "$(plines)" -eq $((n + 1)) ] && ok "hook of S4 still writes its line" || bad "hook of S4 still writes its line" "$n -> $(plines)"
-[ -f "$B2/.claude-state/session-close.stamp" ] && bad "stale stamp removed" "still there" || ok "stale stamp removed"
+# 2026-12-05: another session's shared stamp stays - its close turn may still be running (measured: a parallel close
+# overwrote and removed the stamp of a session in its close turn, and a gate asked it the mode question)
+[ "$(head -1 "$B2/.claude-state/session-close.stamp" 2>/dev/null)" = "S3" ] && ok "another session's stamp stays" || bad "another session's stamp stays" "removed"
 git_q -C "$B2" add -A; git_q -C "$B2" commit -qm "S4"
+
+echo "two sessions closing at once: each keeps its own stamp"
+pre --session P7; pre --session P8
+[ -f "$B2/.claude-state/session-close.P7.stamp" ] && [ -f "$B2/.claude-state/session-close.P8.stamp" ] \
+  && ok "each closing session has its own stamp" || bad "own stamps" "$(ls "$B2/.claude-state")"
+[ "$(head -1 "$B2/.claude-state/session-close.P7.stamp")" = "P7" ] && ok "the earlier session's own stamp survives the later close" || bad "P7 stamp" "overwritten"
+git_q -C "$B2" add -A; git_q -C "$B2" commit -qm "close P7 P8"
+hook P7 >/dev/null
+[ ! -f "$B2/.claude-state/session-close.P7.stamp" ] && [ -f "$B2/.claude-state/session-close.P8.stamp" ] \
+  && ok "the hook consumes only its own stamp" || bad "own stamp consumed" "$(ls "$B2/.claude-state")"
+hook P8 >/dev/null
+[ ! -f "$B2/.claude-state/session-close.stamp" ] && ok "the last closing session also removes the shared stamp" || bad "shared stamp" "still there"
+[ -z "$(git -C "$B2" status --porcelain)" ] && ok "tree clean after both hooks" || bad "tree clean" "$(git -C "$B2" status --porcelain)"
 
 echo "older harness: a stamp without a session id still dedupes"
 pre; git_q -C "$B2" add -A; git_q -C "$B2" commit -qm "close keyless"

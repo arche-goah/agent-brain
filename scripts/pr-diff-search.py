@@ -27,6 +27,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding="utf-8", errors="replace", newline="\n")
@@ -124,8 +127,9 @@ def hits_in(diff, rx):
 def load(repo):
     fx = os.environ.get("PR_DIFF_FIXTURE")
     if fx:
-        with open(fx, encoding="utf-8") as f:
-            d = json.load(f)
+        d = json_file.load(fx)
+        if d is None:
+            raise FileNotFoundError(f"PR_DIFF_FIXTURE not found: {fx}")
         return d.get("repo") or repo, d["prs"]
     prs = json.loads(gh(["pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,title"]))
     for p in prs:

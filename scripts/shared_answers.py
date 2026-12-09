@@ -120,7 +120,7 @@ def _pr_numbers(area):
 
 
 def own_named_numbers(repo=None, area=None):
-    """The PR numbers our own fact files (front matter `von: <self>`) under the area folder of the
+    """The PR numbers our own REQUEST files (front matter `von: <self>`, name `request-*`) under the area folder of the
     review repo name PR-shaped — in the file name, front matter or body — a range `561-568`
     expanded (span up to 50). pr-ball.py reads it as "a review of PR N was asked for". The area is
     the shared-memory topic of the repo (`core` for the core, PR_BALL_ASK_AREA replaces it):
@@ -139,6 +139,10 @@ def own_named_numbers(repo=None, area=None):
         except OSError:
             continue
         if f.name == "LOG.md" or not (text.startswith("---") and von.search(text.split("\n---", 2)[0])):
+            continue
+        # A review is "asked" by a REQUEST, never by a mention in a note or a reply (design review of the weekly core
+        # check, 2026-12-03: own notes naming #716, #723, #724 hid that no review had ever been asked for them).
+        if not f.stem.startswith("request-"):
             continue
         for a, b in rx.findall(f.stem + "\n" + text):
             lo, hi = int(a), int(b or a)

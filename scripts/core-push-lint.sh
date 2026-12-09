@@ -46,6 +46,16 @@ if [ -f "$NAMES" ] && git -C "$DIR" rev-parse --verify -q origin/main >/dev/null
     exit 1
   fi
 fi
+# A full run is keyed by the TREE too (2026-12-07; release review 2026-12-03, runs to delete): a train rebuilt with the
+# same members on the same main, a merge commit or a same-head release head is a new commit with the tree a full run
+# already read - every file the lint reads is identical, so it inherits that stamp (the commits' own metadata was
+# scanned just above). A fast stamp is never inherited: its touched-fixture list depends on the base, not the tree.
+tree="$(git -C "$DIR" rev-parse 'HEAD^{tree}')" || exit 2
+if [ "$FAST" -eq 0 ] && [ -f "$STAMPS/tree-$tree.ok" ]; then
+  printf 'inherited by tree %s from %s\n' "${tree:0:7}" "$(cat "$STAMPS/tree-$tree.ok")" > "$STAMPS/$head.ok"
+  echo "core-push-lint: GREEN ${head:0:7} — same tree as a full run already green ($(cat "$STAMPS/tree-$tree.ok"))"
+  exit 0
+fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
 waited=0
 until "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; do   # not the mkdir tool (OS-26)
@@ -88,13 +98,16 @@ if [ "$FAST" -eq 1 ]; then
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
   # in CI in a fixture (its copy list missed a new import).
-  out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck portability 2>&1)"; rc=$?
+  # The CI fixture-suites step reads matrix.os and cannot run here; skipped by name (not counted as NOT CHECKED): the
+  # portability smoke step of the same job runs the suites through its own loop.
+  out="$(cd "$DIR" && bash scripts/ci-lint-local.sh --skip "fixture suites (discovered" leaks lint shellcheck portability 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   stamp="$STAMPS/$head.ok"
 fi
 if moved; then echo "core-push-lint: HEAD of $DIR moved during the run (was ${head:0:7}) — no stamp, run again"; exit 2; fi
 if [ "$rc" -eq 0 ]; then
   printf '%s\n' "$summary" > "$stamp"
+  [ "$FAST" -eq 1 ] || printf '%s %s\n' "${head:0:7}" "$summary" > "$STAMPS/tree-$tree.ok"
   echo "core-push-lint: GREEN ${head:0:7} — $summary"
   exit 0
 fi

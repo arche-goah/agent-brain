@@ -1329,6 +1329,15 @@ hit at the shipped one) — the count IS the class statement. Carrier: skill
 `root-cause-review` step 1 and `helpers/root-cause-gate.cjs --review`; a root-cause fix
 ships with its replay and the count.
 
+**A check has weakness classes of its own** (operator order 2026-11-29, translated: "there are surely countless
+checks that do not check cleanly but only stroke the surface"; step 3 of that order: "make sure checks are
+built robustly from now on, generic and independent of topic, area, kind of check"). The weak-checks run of
+that day broke 204 gates by hand and 35 suites stayed green; the audit of the checks on 2026-11-30 found the
+ten classes again in the guarantees built the day before, and found the classes themselves in no loaded rule
+and in no core document - the rubric lived in one instance's research folder. The line in the rule is the
+pointer from loaded context; the classes and the form of a finding stand in `docs/check-weakness-classes.md`,
+the build side in `docs/check-design.md`.
+
 ### Confidence Assessment
 
 (coherence-scan

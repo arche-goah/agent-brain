@@ -35,18 +35,30 @@ f="$T/2.jsonl"; { user "work through the open points autonomously"; asst "Done w
 check "ScheduleWakeup alone does not end the turn" "$f" block
 bash_cmd() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":%s}}]}}\n' "$(js "$1")"; }
 MEAS="core/scripts/open-items.py --brief"   # the gate matches the script, not the interpreter (OS-17 reads a bare interpreter name as a choice)
-f="$T/3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: item C — needs the operator's word on the deploy"; } > "$f"
+f="$T/3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: item-c — needs the operator's word on the deploy"; } > "$f"
 check "a BLOCKED line after measuring the list ends the turn" "$f" allow
+# 2026-12-03/04 (macOS instance): an ordered item was deferred inside a bucket line, and another end line had no item
+# at all; the gate accepted both. A BLOCKED line names its object: `<item> — <what restores it, who>`, the item by a handle.
+f="$T/3b1.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: remaining own items — drafts need you in the conversation"; } > "$f"
+check "the incident: a bucket with a reason, no handle, is no blocker" "$f" block
+f="$T/3b2.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: next step is the PR, once the check reports by itself"; } > "$f"
+check "the incident: a BLOCKED line without the item — restorer form" "$f" block
+f="$T/3b3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: item-c —"; } > "$f"
+check "a BLOCKED line with an item but no restorer" "$f" block
+f="$T/3b4.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: #812 — the owner's review, asked in the thread
+BLOCKED: docs/pending-edits.md items 1-7 — the operator's yes in the dialog
+BLOCKED: f1a2b3c4 - the operator's router read-out"; } > "$f"
+check "a PR number, a path and a finding id each name the object (also with a plain dash)" "$f" allow
 # A beta tag / pin / Windows check blocks the merge, not the building (third case on an instance, 2026-10-30).
 f="$T/3w.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: follow-up PRs — the rest comes after the next beta tag"; } > "$f"
 check "a BLOCKED line that waits on a beta tag is no build blocker" "$f" block
-f="$T/3x.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: start report as core PR — by the operator's order only after the alpha ends, then the Windows check"; } > "$f"
+f="$T/3x.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: start-report core PR — by the operator's order only after the alpha ends, then the Windows check"; } > "$f"
 check "the same wait backed by the operator's order passes" "$f" allow
 # 2026-11-06: a line that QUOTES the operator passes when the quote stands in the operator's own words of the
 # transcript - no name or language list (a German genitive missed the instance's name pattern twice).
-f="$T/3q.jsonl"; { user "work through the open points autonomously"; user "windows goes down now, finish what you can, test tomorrow"; bash_cmd "$MEAS"; asst "BLOCKED: train — the Windows test is tomorrow: „windows goes down now, finish what you can, test tomorrow“"; } > "$f"
+f="$T/3q.jsonl"; { user "work through the open points autonomously"; user "windows goes down now, finish what you can, test tomorrow"; bash_cmd "$MEAS"; asst "BLOCKED: merge-train — the Windows test is tomorrow: „windows goes down now, finish what you can, test tomorrow“"; } > "$f"
 check "a quoted wait that stands in the operator's words passes" "$f" allow
-f="$T/3r.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: train — the Windows test is tomorrow: „windows goes down now, finish what you can, test tomorrow“"; } > "$f"
+f="$T/3r.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: merge-train — the Windows test is tomorrow: „windows goes down now, finish what you can, test tomorrow“"; } > "$f"
 check "the same quote the operator never wrote is held (control)" "$f" block
 f="$T/3y.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: run-gate check — the PR is merged, the check turns green with the beta tag"; } > "$f"
 check "work already merged, only the release waits: passes" "$f" allow
@@ -55,7 +67,7 @@ check "work already merged, only the release waits: passes" "$f" allow
 ago() { node -e 'process.stdout.write(new Date(Date.now()-Number(process.argv[1])*60000).toISOString())' "$1"; }
 bash_at() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"t%s","name":"Bash","input":{"command":%s}}]}}\n' "$(ago "$1")" "$1" "$(js "$2")"; }
 edit_at() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"e%s","name":"Edit","input":{"file_path":"x"}}]}}\n' "$(ago "$1")" "$1"; }
-BL="BLOCKED: item C — needs the operator's word on the deploy"
+BL="BLOCKED: item-c — needs the operator's word on the deploy"
 f="$T/3s.jsonl"; { user "work through the open points autonomously"; bash_at 5 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement from the turn before, nothing done since, stands" "$f" allow
 f="$T/3t.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "git commit -m x"; asst "$BL"; } > "$f"
@@ -87,23 +99,23 @@ check "a BLOCKED line without measuring the list in this turn" "$f" block
 f="$T/4c.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; user "<task-notification><task-id>x</task-id></task-notification>"; asst "POOL EMPTY: measured earlier"; } > "$f"
 check "a measurement of an earlier turn without a known time does not count" "$f" block
 # Measured on an instance: eight end lines stood on the list piped into a filter that kept only the counts.
-f="$T/4e.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS | head -3"; asst "BLOCKED: item D — the peer's merge"; } > "$f"
+f="$T/4e.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS | head -3"; asst "BLOCKED: item-d — the peer's merge"; } > "$f"
 check "the list piped into a filter is no measurement" "$f" block
 # 2026-11-08 (operator, question tool): a measured BLOCKED list stands until the list or a blocker changes.
 NOWTS="$(node -e 'process.stdout.write(new Date(Date.now()-60000).toISOString())')"
 tsbash() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":%s}}]}}\n' "$NOWTS" "$(js "$1")"; }
-f="$T/4s.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item C — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
+f="$T/4s.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
 check "the turn before ended on a measured BLOCKED list, nothing changed since: it stands" "$f" allow
 # Windows review 2026-11-12: with two quiet events the "Noted" turn in between must not hide the list that still stands.
-f="$T/4v.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item C — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; user "<task-notification>PR 13 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
+f="$T/4v.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; user "<task-notification>PR 13 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
 check "two quiet events after a measured BLOCKED list: it still stands" "$f" allow
-f="$T/4t.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item C — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "git commit -m 'x' -- a.md"; asst "Committed a fix."; } > "$f"
+f="$T/4t.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "git commit -m 'x' -- a.md"; asst "Committed a fix."; } > "$f"
 check "a state change since the measured list: the list is asked again" "$f" block
 f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "Working on item C."; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted."; } > "$f"
 check "the turn before ended without an end line: nothing stands" "$f" block
 IN="$T/inst"; mkdir -p "$IN/.claude/rules"
 printf '%s\n' '{"own_items_commands": ["offene-punkte\\.py"]}' > "$IN/.claude/rules/autonomous-patterns.json"
-f="$T/4d.jsonl"; { user "work through the open points autonomously"; bash_cmd "scripts/offene-punkte.py --liste"; asst "BLOCKED: item D — the peer's merge"; } > "$f"
+f="$T/4d.jsonl"; { user "work through the open points autonomously"; bash_cmd "scripts/offene-punkte.py --liste"; asst "BLOCKED: item-d — the peer's merge"; } > "$f"
 check "the instance's own measuring command counts (data)" "$f" allow "$IN"
 check "the same command without the instance data does not count (control)" "$f" block
 f="$T/5.jsonl"; { user "fix the parser"; asst "Done, tests green."; } > "$f"
@@ -192,6 +204,22 @@ check "interactive: released BLOCKED, a start finding handled in the turn" "$f" 
 f="$T/i8d.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the peer's merge
 BLOCKED: f1a2b3c4 — waits on the owner of the shared carrier"; } > "$f"
 check "interactive: released BLOCKED, the own finding named BLOCKED too" "$f" allow "$R"
+# A parallel start moves last_session; the release still belongs to the transcript whose operator said its words
+# (2026-12-06, macOS instance: the main session ended on a watcher while its released findings were open).
+saved_sf=$(cat "$R/.claude-state/start-findings.json")
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"x"}},"released":{"words":"carry on with your items","session":"s-main"},"last_session":"s-topic"}' > "$R/.claude-state/start-findings.json"
+f="$T/i8p.jsonl"; { user "carry on with your items"; asst "PR is open, the CI watcher runs. Next: the gate fix."; } > "$f"
+check "interactive: a release said in this transcript holds after a parallel start moved last_session" "$f" block "$R"
+f="$T/i8q.jsonl"; { user "how late does the switch run?"; asst "It runs until 18:00."; } > "$f"
+check "interactive: the same release, words not said in this transcript (control)" "$f" allow "$R"
+# The release read from the transcript (2026-12-06): the start offer "shall I …?" answered with a go-ahead releases
+# the own findings even when nobody recorded it; an unrelated reply does not.
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"x"}}}' > "$R/.claude-state/start-findings.json"
+f="$T/i8s.jsonl"; { asst "State is clean. 3 items I can handle - shall I start on them?"; user "do them all"; asst "PR is open, the CI watcher runs."; } > "$f"
+check "interactive: the start offer answered with a go-ahead releases the own findings" "$f" block "$R"
+f="$T/i8t.jsonl"; { asst "State is clean. 3 items I can handle - shall I start on them?"; user "how late does the switch run?"; asst "It runs until 18:00."; } > "$f"
+check "interactive: the start offer answered with something else releases nothing (control)" "$f" allow "$R"
+printf '%s\n' "$saved_sf" > "$R/.claude-state/start-findings.json"
 # A HAND STEP closes the turn only after the independent work (2026-11-18: three hand-step ends with eleven own findings open).
 f="$T/i8h.jsonl"; { user "go ahead with the plan"; asst "HAND STEP: read the router log and send me the output"; } > "$f"
 check "a HAND STEP with an own start finding open is no end (the 2026-11-18 class)" "$f" block "$R"
@@ -267,7 +295,7 @@ SHARED_MEMORY_SELF=mac check "own state line plus a peer's PR still blocks" "$f"
 
 # The piped view is no measurement, and the refusal's `Missing:` value - the only part the stop dispatcher
 # shows - names the form (measured 2026-11-07 on the Windows instance: four blocks in a row on `| head`).
-f="$T/pipe.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS | head -40"; asst "BLOCKED: item C — needs the operator's word on the deploy"; } > "$f"
+f="$T/pipe.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS | head -40"; asst "BLOCKED: item-c — needs the operator's word on the deploy"; } > "$f"
 check "a BLOCKED line after a piped view still blocks" "$f" block
 out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
 case "$out" in *'Missing: own-items measurement (open-items.py as a command of its own, no pipe after it)'*) ok "the Missing value names the form without a pipe";; *) bad "the Missing value does not name the form: ${out: -200}";; esac
