@@ -8,9 +8,7 @@ set -u
 D="$(cd "$(dirname "$0")/.." && pwd)"
 S="$D/scripts/core-push-lint.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+FIXTURE_ROOT="$D"; . "$D/scripts/fixture-lib.sh"
 W="$T/wt"; mkdir -p "$W/scripts" "$W/helpers" "$W/.claude-plugin"
 cp "$D/scripts/reader-fixtures.sh" "$W/scripts/"; cp "$D/helpers/release-only.cjs" "$W/helpers/"
 # A stand-in lint: the leak scan is a grep for a secret-shaped token in the tree.
@@ -36,6 +34,4 @@ W2="$T/wt2"; cp -R "$W" "$W2"; git -C "$W2" reset -q --hard HEAD~2; rm -f "$T"/s
 bump 1.0.2
 bash "$S" --fast "$W" > "$T/o3" 2>&1; r=$?
 [ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ! grep -q "inherited" "$T/o3" && ok "no stamped ancestor: the touched fixtures run (control)" || bad "control: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o3")"
-echo
-[ "$fail" -eq 0 ] && echo "core-push-lint release-only: all cases pass" || echo "core-push-lint release-only: FAILURES"
-exit "$fail"
+fixture_end
