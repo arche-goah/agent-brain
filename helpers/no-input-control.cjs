@@ -89,11 +89,16 @@ function readsOnly(cmd) {
   return bare.split(/&&|\|\||[;|\n]/).every((seg) => {
     const t = seg.trim().split(/\s+/).filter(Boolean);
     if (!t.length) return true;
+    // A reader with a flag that starts a program is no reader (macOS content review of #901: `rg --pre <prog>`
+    // runs <prog> on every file, `git grep -O<prog>` opens the hits with <prog>; `git -c core.pager=<prog>` and the
+    // external diff/textconv drivers likewise).
     if (/^git(?:\.exe)?$/i.test(t[0])) {
+      if (t.some((a) => /^(?:-O|--open-files-in-pager|-c$|--config-env|--ext-diff|--textconv)/.test(a))) return false;
       let i = 1;
       while (i < t.length && /^-/.test(t[i])) i++;
       return GIT_READ.test(t[i] || '');
     }
+    if (/^rg(?:\.exe)?$/i.test(t[0]) && t.some((a) => /^--pre(?:-glob)?(?:=|$)/.test(a))) return false;
     return READ_ONLY.test(t[0]);
   });
 }

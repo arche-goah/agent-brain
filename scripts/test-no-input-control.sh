@@ -135,6 +135,12 @@ expect "  ... the same search written to a file still counts (control)" deny "$(
 expect "  ... a reader segment next to a runner segment still checks the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f; $P3 -c \"import $PG\"")}")"
 expect "  ... a reader inside a command substitution still counts (control)" deny "$(call Bash "{\"command\":$(js "x=\$(grep -l $PG .); $P3 -c \"import $PG\"")}")"
 expect "  ... git with a verb that is not a reader still counts (control)" deny "$(call Bash "{\"command\":$(js "git commit -m \"$PG\" && $P3 -c \"import $PG\"")}")"
+# macOS content review of #901: a reader flag that starts a program makes the segment a run again.
+expect "  ... rg --pre runs a program on every file (control)" deny "$(call Bash "{\"command\":$(js "rg --pre ./run.py $PG .")}")"
+expect "  ... rg --pre=<prog> likewise (control)" deny "$(call Bash "{\"command\":$(js "rg --pre=./run.py $PG .")}")"
+expect "  ... git grep -O<prog> opens the hits with a program (control)" deny "$(call Bash "{\"command\":$(js "git grep -O./run.py $PG")}")"
+expect "  ... git -c core.pager=<prog> runs a program (control)" deny "$(call Bash "{\"command\":$(js "git -c core.pager=./run.py log -S $PG")}")"
+expect "grep -c (count) with the name is still a search" allow "$(call Bash "{\"command\":$(js "grep -c $PG src/a.txt")}")"
 
 # --- instance data: a declared allow with a reason lifts one pattern; an empty reason does not
 mkdir -p "$T/brain/.claude/rules"
