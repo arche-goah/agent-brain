@@ -84,6 +84,15 @@ rprobe "a named branch other than HEAD, only HEAD stamped" "git -C $WN push -u o
 rprobe "the same push of HEAD itself" "git -C $WN push -u origin HEAD:refs/heads/main" allow
 : > "$PS/$FEAT.fast.ok"
 rprobe "the named branch stamped" "git -C $WN push -u origin feat/x" allow
+# 2026-12-09 (release 2.1.10): a release-only commit on a stamped commit inherits the stamp; a code commit does not
+mkdir -p "$W/.claude-plugin"; printf '{\n  "version": "1.0.0"\n}\n' > "$W/.claude-plugin/plugin.json"
+git -C "$W" add .claude-plugin/plugin.json; git -C "$W" -c user.email=t@t -c user.name=t commit -q -m base
+BASE=$(git -C "$W" rev-parse HEAD); : > "$PS/$BASE.fast.ok"
+printf '{\n  "version": "1.0.1"\n}\n' > "$W/.claude-plugin/plugin.json"
+git -C "$W" -c user.email=t@t -c user.name=t commit -q -am "chore: release 1.0.1"
+rprobe "a release-only commit on a stamped base inherits the stamp" "git -C $WN push origin HEAD:refs/heads/train/x" allow
+printf 'x\n' > "$W/code.js"; git -C "$W" add code.js; git -C "$W" -c user.email=t@t -c user.name=t commit -q -m code
+rprobe "a code commit on top does not inherit (control)" "git -C $WN push origin HEAD:refs/heads/train/x" block
 # A relative -C path (2026-11-28: `cd <scratch> && git clone … ab-mine && … git -C ab-mine push origin <branch>` went out
 # unlinted - the gate read `ab-mine` against the hook's cwd and found no remote). No CORE_PUSH_REMOTE_URL: real remotes.
 R="$T/rel"; git init -q -b main "$R"; git -C "$R" remote add origin "https://github.com/example-org/core.git"
