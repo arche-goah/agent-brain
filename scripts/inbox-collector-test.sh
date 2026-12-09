@@ -60,6 +60,6 @@ kill "$holder" 2>/dev/null
 if [ "$took" -lt 10 ] && ! printf '%s' "$out" | grep -aq '^FOUND:'; then ok "with a live watcher holding the lock the pass does nothing (${took}s)"; else bad "the pass waited or polled beside a live watcher (${took}s): $out"; fi
 
 node_out=$(node "$HINT" --selftest 2>&1)
-if printf '%s' "$node_out" | grep -aq '7 ok'; then ok "inbox-hint selftest (7 cases)"; else bad "inbox-hint selftest: $node_out"; fi
+if printf '%s' "$node_out" | grep -aq '9 ok'; then ok "inbox-hint selftest (9 cases)"; else bad "inbox-hint selftest: $node_out"; fi
 
 fixture_end
