@@ -17,7 +17,8 @@
  * PR_OVERLAP_FIXTURE (JSON {files:[…], prs:[{number,title,headRefName,files:[{path}]}]}).
  * A PR whose BASE is the branch being proposed is no overlap (2026-12-09, release path train/next): it rides INSIDE
  * that branch - feature PRs into train/next share every file with the PR train/next -> main by construction, and the
- * release probe run held that PR three times (markers 4-6 of docs/research/release-weg-probelauf_v1.md).
+ * release probe run held that PR three times (markers 4-6 of docs/research/release-weg-probelauf_v1.md). The mirror
+ * holds too: an open PR whose HEAD is the base of the proposed one (the release PR, while feature PRs go into it).
  * Test: scripts/test-pr-overlap-gate.sh. Sibling of merge-request-gate.cjs; ran as an instance alpha
  * 2026-10-28 to 2026-11-17 (in use in 27 sessions) before this port.
  */
@@ -111,6 +112,9 @@ function judge(input) {
     if (pr.headRefName === t.head) continue;
     // it targets this branch, so it rides inside it (train/next -> main and the feature PRs into train/next)
     if (pr.baseRefName && pr.baseRefName === t.head) continue;
+    // the mirror (N2, #914 review): the open PR IS the branch this one targets (the release PR train/next -> main while
+    // a feature PR into train/next is opened) - this one will ride inside it
+    if (pr.headRefName === t.base) continue;
     const shared = (pr.files || []).map((f) => f.path).filter((p) => mine.has(p));
     if (shared.length) found.push({ pr, shared });
   }

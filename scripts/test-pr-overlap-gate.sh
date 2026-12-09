@@ -6,10 +6,9 @@
 # Usage: bash scripts/test-pr-overlap-gate.sh   (exit 0 = pass)
 set -u
 _D="$(cd "$(dirname "$0")" && pwd)"
-G="$_D/../helpers/pr-overlap-gate.cjs"
-fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+ROOT="$(cd "$_D/.." && pwd)"
+. "$_D/fixture-lib.sh"
+need_subject G helpers/pr-overlap-gate.cjs
 js() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$1"; }
 FIX='{"files":["scripts/pattern-cases.py","scripts/test-pattern-cases.sh"],"prs":[{"number":194,"title":"fix(pattern-cases)","headRefName":"fix/pattern-cases-answer","files":[{"path":"scripts/pattern-cases.py"}]},{"number":199,"title":"feat(device-status)","headRefName":"feat/device-status","files":[{"path":"scripts/device-status.py"}]}]}'
 check() { # $1 label, $2 command, $3 block|allow, [$4 fixture]
@@ -49,6 +48,12 @@ TN="gh pr create -R arche-goah/agent-brain --head train/next --base main --title
 check "train/next -> main: a feature PR based on train/next is no overlap" "$TN" allow '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]}]}'
 check "train/next -> main: a PR on main with the same file still overlaps" "$TN" block '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]},{"number":6,"title":"fix(a)","headRefName":"fix/a","baseRefName":"main","files":[{"path":"a.py"}]}]}'
 check "a feature PR into train/next still sees a sibling on train/next" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" block '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]}]}'
+# N2 (#914 review): the mirror - the open release PR train/next -> main is the base of a new feature PR, which rides in it
+REL='{"files":["a.py"],"prs":[{"number":914,"title":"release","headRefName":"train/next","baseRefName":"main","files":[{"path":"a.py"}]}]}'
+check "a feature PR into train/next while the release PR is open is no overlap" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" allow "$REL"
+check "the same with --base=train/next" "gh pr create -R arche-goah/agent-brain --head feat/b --base=train/next -t x -b y" allow "$REL"
+check "a feature PR into main still overlaps the release PR" "gh pr create -R arche-goah/agent-brain --head feat/b --base main -t x -b y" block "$REL"
+check "into train/next, a PR on main with the same file still overlaps" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" block '{"files":["a.py"],"prs":[{"number":914,"title":"release","headRefName":"train/next","baseRefName":"main","files":[{"path":"a.py"}]},{"number":6,"title":"fix(a)","headRefName":"fix/a","baseRefName":"main","files":[{"path":"a.py"}]}]}'
 check "not a create call (gh pr list)" "gh pr list -R arche-goah/agent-brain" allow
 check "create without --head or repo fails open" "gh pr create --title x" allow
 check "unreadable data fails open" "$C" allow 'not json'
@@ -71,5 +76,4 @@ check "a PRS-READ marker without a reason does not pass" "$W # PRS-READ:" block 
 check "a repo without open PRs passes" "$W" allow '{"repo":"a/b","prs":[]}'
 check "a worktree on an existing branch is no start" "git -C /x/r worktree add /tmp/w origin/main" allow "$SF"
 check "git checkout of a file is no start" "git checkout -- a.py" allow "$SF"
-echo
-[ "$fail" -eq 0 ] && echo "pr-overlap-gate: all cases pass" || { echo "pr-overlap-gate: FAILURE"; exit 1; }
+fixture_end
