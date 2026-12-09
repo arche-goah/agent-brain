@@ -6,8 +6,14 @@
     "'cause', 'fixed', 'measured', 'because'). A brain whose agent writes in another language and leaves these lists",
     "empty has a gate that sees only English.",
     "Match the dated FORM of an anomaly, not the bare word: a bare 'missing' held mostly open items ('the count is still",
-    "missing') in the first replay. Measure before switching on: node core/helpers/anomaly-followup-gate.cjs --replay <dir>."
+    "missing') in the first replay. Measure before switching on: node core/helpers/anomaly-followup-gate.cjs --replay <dir>.",
+    "_cases: run by scripts/pattern-cases.py through the real reader; text = the closing text of the turn."
   ],
   "anomaly_patterns": [],
-  "resolved_patterns": []
+  "resolved_patterns": [],
+  "_cases": [
+    {"text": "Render done. The preview copies are missing from clip 03 on.", "expect": "block"},
+    {"text": "The preview copies were missing from clip 03 on. Cause: no driver copied them; fixed in the driver.", "expect": "allow"},
+    {"text": "All four renders are done and in the folder.", "expect": "allow"}
+  ]
 }

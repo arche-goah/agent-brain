@@ -35,6 +35,8 @@ reader must reach on it:
   promise-patterns.json (promise-gate.cjs): text = the reply. "block" = a bounded promise.
   stop-patterns.json (stoppen-gate.cjs): text = the final reply. "block" = a closing question,
       a handoff or an announcement.
+  anomaly-patterns.json (anomaly-followup-gate.cjs): text = the closing text of the turn. "block" =
+      an anomaly named and no cause, reason or fix in the same text.
   time-patterns.json (time-gate.cjs, blocking mode): text = the reply. "block" = an un-anchored
       relative time reference or an estimated duration.
   diagnose-patterns.json (diagnose-gate.cjs): text = a tool result in the turn, "command" (default
@@ -93,6 +95,7 @@ READERS = {
     "secret-patterns.json": ("secret-guard.cjs", "tool"),
     "commitments.json": ("commitment-carrier-gate.cjs", "promise"),
     "start-report-patterns.json": ("start-report-gate.cjs", "first-turn"),
+    "anomaly-patterns.json": ("anomaly-followup-gate.cjs", "reply"),
 }
 VERDICTS = {"mode": ("autonomous", "interactive")}
 GATE_VERDICTS = ("block", "allow")
