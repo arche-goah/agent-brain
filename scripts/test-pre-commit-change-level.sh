@@ -58,7 +58,7 @@ gq -C "$R" reset -q -- scripts/y.py; rm -f "$R/scripts/y.py"
 # The same for leak-scan (class of the finding above): the commit's blobs, not the tree. The home path is built at run
 # time, so this file holds none.
 cp "$HERE/leak-scan.py" "$R/scripts/leak-scan.py"; gq -C "$R" add -A; gq -C "$R" commit -qm ls --no-verify
-hp="/Us""ers/someone/x"
+hp="/Us""ers/someone2/x"   # not the allowed placeholder `someone` (leak-scan ALLOWED_PATHS)
 printf 'p = "%s"\n' "$hp" > "$R/scripts/untracked2.py"; echo d > "$R/a.txt"; gq -C "$R" add a.txt
 o=$(hook "$R"); [ $? -eq 0 ] && ok "an untracked file with a home path does not hold another commit" || bad "leak-scan untracked held" "$o"
 rm "$R/scripts/untracked2.py"
