@@ -37,6 +37,7 @@ make_brain() { # make_brain <dir>
   mkdir -p "$1/core/templates" "$1/core/helpers" "$1/core/hooks" "$1/.claude/rules"
   cp "$CORE/templates/settings.json" "$1/core/templates/"
   cp "$CORE/hooks/hooks.json" "$1/core/hooks/"
+  cp "$CORE/hooks/pretool-gates.json" "$1/core/hooks/"   # the gates the PreToolUse dispatcher runs (2026-12-09)
   cp "$CORE"/hooks/*.cjs "$1/core/hooks/" 2>/dev/null   # the preload the hook commands name (#683)
   cp "$CORE"/helpers/*.cjs "$CORE"/helpers/*.sh "$1/core/helpers/" 2>/dev/null
   printf '{"names": ["placeholder"], "instances": []}\n' > "$1/.claude/rules/leak-names.json"
@@ -199,13 +200,15 @@ esac
 
 #    ... a matcher `.*` covers every tool (never "runs only on"), a narrower one is named, and an
 #    instance script that only shares the file name does not stand in for the core hook
-wire_input_guard() { # wire_input_guard <brain> <matcher> <command>: hooks.json as settings, one hook changed
+wire_input_guard() { # wire_input_guard <brain> <matcher> <command>: hooks.json as settings with the gate rows wired
+  # directly instead of the dispatcher (core/hooks/pretool-gates.json, 2026-12-09), one hook changed
   "$PY" -c 'import json,sys
 p,m,c=sys.argv[1:4]; d=json.load(open(p,encoding="utf-8")); h=json.load(open(sys.argv[4],encoding="utf-8"))
+h["hooks"]["PreToolUse"]=json.load(open(sys.argv[5],encoding="utf-8"))["hooks"]["PreToolUse"]
 for g in h["hooks"]["PreToolUse"]:
     for x in g["hooks"]:
         if "no-input-control.cjs" in x["command"]: g["matcher"]=m; x["command"]=c
-d["hooks"]=h["hooks"]; json.dump(d,open(p,"w",encoding="utf-8"),indent=2)' "$1/.claude/settings.json" "$2" "$3" "$1/core/hooks/hooks.json"
+d["hooks"]=h["hooks"]; json.dump(d,open(p,"w",encoding="utf-8"),indent=2)' "$1/.claude/settings.json" "$2" "$3" "$1/core/hooks/hooks.json" "$1/core/hooks/pretool-gates.json"
 }
 B="$T/matcher"; make_brain "$B"
 wire_input_guard "$B" ".*" 'node "$CLAUDE_PROJECT_DIR/core/helpers/no-input-control.cjs"'

@@ -50,7 +50,7 @@ mscan() {
       if (rx.test("Bash") && !rx.test("PowerShell")) console.log(`${ev}: matcher "${e.matcher}"`);
     }' "$(native "$1")"
 }
-out=$(mscan "$ROOT/hooks/hooks.json")
+out=$(mscan "$ROOT/hooks/hooks.json"; mscan "$ROOT/hooks/pretool-gates.json")   # the dispatched PreToolUse rows too (2026-12-09)
 [ -z "$out" ] && ok "every hooks.json matcher that fires on Bash fires on PowerShell" || bad "Bash-only matchers:
 $out"
 printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[]},{"matcher":"Bash|PowerShell","hooks":[]},{"matcher":".*","hooks":[]}]}}\n' > "$T/m.json"

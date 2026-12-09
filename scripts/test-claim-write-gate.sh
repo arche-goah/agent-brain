@@ -41,9 +41,10 @@ export SESSION_AREAS_ALIVE=100,200
 rec peer "{\"path\":\"$S\",\"note\":\"shopping\"}"
 reg 200 peer "$T/other" brain-b; rm "$ROOT/.claude-state/session-areas/peer.json"  # its record lives in its own root
 [ -z "$(run "$S/list.md")" ] && ok "peer in another root: pass" || bad "other root: pass"
-# the wiring: claim-write-gate runs on Bash too, root-cause-gate --pre does not (2026-12-05, PR wiring)
-HJ="$(native "$HERE/../hooks/hooks.json")"
+# the wiring: claim-write-gate runs on Bash too, root-cause-gate --pre does not (2026-12-05, PR wiring); the PreToolUse
+# gates are rows of hooks/pretool-gates.json since 2026-12-09 (one dispatcher runs them)
+HJ="$(native "$HERE/../hooks/pretool-gates.json")"
 w="$(node -e 'const d=require(process.argv[1]);const g=d.hooks.PreToolUse;const has=(n)=>g.filter((m)=>m.hooks.some((h)=>h.command.includes(n))).map((m)=>m.matcher);const c=has("claim-write-gate.cjs"),r=g.filter((m)=>m.hooks.some((h)=>h.command.includes("root-cause-gate.cjs")&&h.command.includes("--pre"))).map((m)=>m.matcher);process.stdout.write(String(c.some((m)=>m.split("|").includes("Bash")))+" "+String(r.some((m)=>m.split("|").includes("Bash"))))' "$HJ")"
-[ "$w" = "true false" ] && ok "hooks.json wires claim-write-gate on Bash, not the root-cause pre check" || bad "hooks.json wiring: $w"
+[ "$w" = "true false" ] && ok "pretool-gates.json wires claim-write-gate on Bash, not the root-cause pre check" || bad "pretool-gates.json wiring: $w"
 rm -rf "$T"
 [ "$fail" = 0 ] && echo "claim-write-gate: all pass" || { echo "claim-write-gate: FAILURES"; exit 1; }

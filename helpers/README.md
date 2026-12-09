@@ -7,6 +7,8 @@ deleted, git history has them). Two exceptions: `statusline.cjs` (not a hook, ta
 below, installed at USER level via `scripts/install-statusline.sh`) and
 `run-record.sh` (helper for scheduled jobs, called from launchers). Opt-in hooks a brain wires
 itself are marked so in their row (`intent-classifier.cjs`: a model call per prompt).
+Since 2026-12-09 the PreToolUse gates below are rows of `hooks/pretool-gates.json`, not of `hooks/hooks.json`:
+`pretool-dispatcher.cjs` runs them in one process. A new PreToolUse gate goes there (same row shape).
 
 A new hook here ships with a fixture built against `docs/check-design.md` (a case that must fail, the decision read
 from its field, a missing subject red in the core); CI holds it with the mutation probe, the idiom lint and the
@@ -18,6 +20,7 @@ from its field, a missing subject red in the core); CI holds it with the mutatio
 | session-pull.sh | SessionStart (settings template) | opt-in (`config/session-pull.json`, template `templates/session-pull.json`): fast-forwards the brain and every repo `config/ecosystem.json` records, plus `extra` repos it does not carry (shared memory); never the core submodule or any submodule (they follow their pin); dirty/diverged = reported, untouched; no upstream = skipped; missing with a remote = cloned; per-repo stall limit + run budget, no `timeout`; stderr only, exit 0; `- Session pull: off` in the machine profile switches it off on that machine; fixture `scripts/test-session-pull.sh` |
 | session-closing.sh | SessionEnd (+ `--pre-commit` from the session-close skill) | HANDOFF.md with real git data + line in docs/maintenance/session-log.md; the skill writes the line before the close commit, the hook only when no stamp says it is already there |
 | memory-sync.cjs | SessionStart/SessionEnd/PreCompact | auto-memory <-> docs/memory-snapshot sync; 3-way against a per-machine base in `<live>/.sync-base.json` (the tracked manifest only says what the snapshot holds); never overwrites a side that moved since that base; export also prunes a snapshot copy whose memory this machine synced unchanged and then deleted (anything else is held) |
+| pretool-dispatcher.cjs | PreToolUse (every tool; the one PreToolUse hook in `hooks/hooks.json`, timeout = the sum of the gates') | runs the gate rows of `hooks/pretool-gates.json` in ONE node process, each gate in a worker thread of its own (its preload, argv, stdin, exit, env), all at once; keeps each row's matcher, timeout and onFailure; first deny in row order wins; a gate with onFailure block that fails or times out is a deny naming it; timing per gate in the hook-timing log; replay `scripts/pretool-replay.cjs`; fixture `scripts/test-pretool-dispatcher.sh` |
 | file-guard.cjs | PreToolUse (Edit/Write) | protects sensitive files + branch gate: edits in a core checkout only on a feature branch (pin/main blocks) |
 | mechanism-guard.cjs | PreToolUse (Bash, PowerShell) | blocks known ad-hoc shortcuts; rules are instance data (`.claude/rules/mechanism-rules.json`) |
 | secret-guard.cjs | PreToolUse (Read/Edit/Write/Bash/PowerShell) | blocks secret channels into context/repo; patterns instance-extensible (`.claude/rules/secret-patterns.json`) |

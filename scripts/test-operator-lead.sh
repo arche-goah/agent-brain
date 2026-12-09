@@ -62,12 +62,14 @@ out="$(run "$T/b" "$DENY")"
 
 # Every node hook of the shipped hooks.json carries the preload (2026-11-26: #653 adds an Agent hook written before
 # this preload existed - whichever of the two merges second must fail here until its new line carries it).
+# The PreToolUse gates are rows of hooks/pretool-gates.json since 2026-12-09: the dispatcher hands each its preload.
 gone="$(node -e '
-const h=require(process.argv[1]).hooks, out=[];
+const out=[];
+for (const f of process.argv.slice(1)) { const h=require(f).hooks;
 for (const ev of Object.values(h)) for (const m of ev) for (const k of m.hooks||[])
-  if (/^node\s/.test(k.command||"") && !/operator-lead\.cjs/.test(k.command)) out.push(k.command);
-process.stdout.write(out.join("\n"));' "$(native "$_D/../hooks/hooks.json")")"
-[ -z "$gone" ] && ok "every node hook in hooks/hooks.json carries the operator-lead preload" || bad "node hooks without the preload: $gone"
+  if (/^node\s/.test(k.command||"") && !/operator-lead\.cjs/.test(k.command)) out.push(k.command); }
+process.stdout.write(out.join("\n"));' "$(native "$_D/../hooks/hooks.json")" "$(native "$_D/../hooks/pretool-gates.json")")"
+[ -z "$gone" ] && ok "every node hook in hooks/hooks.json and hooks/pretool-gates.json carries the operator-lead preload" || bad "node hooks without the preload: $gone"
 
 # --- Windows review of #683 (2026-11-26), the four before-merge points ---------------------------------------------
 LEAD="$(native "$_D/../hooks/operator-lead.cjs")"
