@@ -1,0 +1,13 @@
+{
+  "_comment": [
+    "Instance data for core/helpers/anomaly-followup-gate.cjs: regex strings in the operator's own language.",
+    "anomaly_patterns = the closing text names an anomaly; resolved_patterns = the same text carries a measured cause,",
+    "a reason or a fix. The built-ins are English ('missing from/since', 'unexpected', 'for some reason', 'unclear why' /",
+    "'cause', 'fixed', 'measured', 'because'). A brain whose agent writes in another language and leaves these lists",
+    "empty has a gate that sees only English.",
+    "Match the dated FORM of an anomaly, not the bare word: a bare 'missing' held mostly open items ('the count is still",
+    "missing') in the first replay. Measure before switching on: node core/helpers/anomaly-followup-gate.cjs --replay <dir>."
+  ],
+  "anomaly_patterns": [],
+  "resolved_patterns": []
+}
