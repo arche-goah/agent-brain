@@ -155,10 +155,11 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
   # gh resolves the repo from its working directory, not from $ROOT — run it IN $ROOT,
   # or a preflight started from another checkout (brain -> suite) asks the wrong repo
   # and reports that repo's green as this one's (measured 2026-09-23: agent-brain
-  # answered for touchdesigner-suite).
+  # answered for touchdesigner-suite). Releases ride as `train/release-*` since 2.1.8 (#902 was one); the
+  # `release/*` pattern alone never saw them (inventory 2026-12-09, contradiction 8).
   if command -v gh >/dev/null 2>&1; then
     OPEN="$(cd "$ROOT" && gh pr list --state open --limit 1000 --json headRefName,title \
-      --jq '[.[] | select((.headRefName | startswith("release/")) or (.title | startswith("chore: release")))] | length' 2>/dev/null || echo "?")"
+      --jq '[.[] | select((.headRefName | startswith("release/")) or (.headRefName | startswith("train/release-")) or (.title | startswith("chore: release")))] | length' 2>/dev/null || echo "?")"
     if [ "$OPEN" = "0" ]; then
       ok "no competing open release PR"
     elif [ "$OPEN" = "?" ]; then
