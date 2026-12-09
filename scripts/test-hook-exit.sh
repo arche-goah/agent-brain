@@ -23,6 +23,9 @@ node -e 'require(process.argv[1]).exit()' "$HX"; rc=$?
 [ "$rc" = 0 ] && ok "exit() without a code ends with 0" || bad "exit() gave rc=$rc"
 node -e 'process.stdin.on("end", () => { console.log("{\"decision\":\"block\"}"); require(process.argv[1]).exit(2); }); process.stdin.resume()' "$HX" < /dev/null | cat > "$T/o2"; rc=${PIPESTATUS[0]}
 [ "$rc" = 2 ] && grep -aq '"decision":"block"' "$T/o2" && ok "a hook's output before exit(2) arrives" || bad "hook output or code lost (rc=$rc)"
+# 2026-12-09: 'exit' listeners run, once (hooks/hook-timing.cjs writes a hook's end line from one; reallyExit alone skipped it)
+node -e 'process.on("exit", (c) => console.log("listener " + c)); require(process.argv[1]).exit(3)' "$HX" > "$T/o3" 2>&1; rc=$?
+[ "$rc" = 3 ] && [ "$(grep -ac 'listener 3' "$T/o3")" = 1 ] && ok "an 'exit' listener runs exactly once, with the code" || bad "exit listener: rc=$rc out=$(cat "$T/o3")"
 
 mkdir -p "$T/r/helpers"
 printf 'const t = input.transcript_path;\nprocess.exit(0);\n' > "$T/r/helpers/a-gate.cjs"
