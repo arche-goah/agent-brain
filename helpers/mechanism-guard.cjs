@@ -22,10 +22,15 @@
  * (Bash without run_in_background); the same command detached is the defined path.
  * `monitor_only: true` = the rule fires only for a Monitor command — a stream whose buffering decides
  * whether its events arrive at all (a background Bash reports once at its end; buffering is moot there).
- * If the file is missing, the guard has no instance rules. If a rules file is THERE but cannot be read (bad
- * JSON, a byte order mark used to count as bad, an unreadable file) the guard HOLDS every command and every write
- * except a write to that file itself, naming the file and the parse error (weak-checks audit 2026-11-29: a BOM or
- * a trailing comma switched every instance rule off without a word - DENY became PASS). helpers/read-rules.cjs.
+ * If the file is missing, the guard has no instance rules. If one of the instance's OWN rules files
+ * (.claude/rules/mechanism-rules.json, .claude/rules/purchase-register.json) is THERE but cannot be read (bad JSON,
+ * an EMPTY 0-byte file, an unreadable file; a byte order mark is decoded, no longer bad) the guard HOLDS every
+ * command and every write except a write to that file itself, naming the file and the parse error (weak-checks
+ * audit 2026-11-29: a BOM or a trailing comma switched every instance rule off without a word - DENY became PASS).
+ * A TOOL's rules file (an enabled plugin, a clone named in .mcp.json, the core submodule) holds nothing when it is
+ * unreadable: the instance cannot repair it in place (a plugin cache is overwritten by the next update, the core is
+ * restored through git), so its rules are out for the turn, it is recorded, and the stop dispatcher's RULES block
+ * names it at the turn end, while every other rule keeps judging. helpers/read-rules.cjs.
  * Every newly discovered shortcut gets added there as a rule — the system learns.
  *
  * OPERATOR'S WORD (added 2026-10-12): a rule whose documented path is "agree it with the
@@ -126,7 +131,8 @@ function literalPipes(cmd) {
 }
 
 // Discovery files (.mcp.json, settings, installed_plugins.json) are read BOM-safe; a broken one is recorded for the
-// turn end (helpers/read-rules.cjs) but holds nothing here. A RULES file that is there and unreadable holds (RULE_ERRORS).
+// turn end (helpers/read-rules.cjs) but holds nothing here; so does a tool's rules file (loadRules). An instance's
+// OWN rules file that is there and unreadable holds (RULE_ERRORS).
 const { readJson: readRulesJson } = require('./read-rules.cjs');
 function readJson(p) {
   const r = readRulesJson(p);
@@ -256,8 +262,12 @@ function loadRules() {
   try { rules.push(...registerRules(project)); } catch (_) {}
   let files = [];
   try { files = toolRuleFiles(project); } catch (_) { files = []; }
+  // A tool's rules file (an enabled plugin, a clone, the core submodule) is not the instance's own: the instance
+  // cannot repair it in place, so an unreadable one holds nothing here. readJson records it, and the stop
+  // dispatcher's RULES block names it at the turn end, while every other rule keeps judging (Windows content review:
+  // a plugin's broken file held every Bash and Write; the core's own file was dropped while the header promised a hold).
   for (const f of files) {
-    const data = readRules(f);
+    const data = readJson(f);
     if (data && Array.isArray(data.rules)) rules.push(...compile(data.rules, data.tool || path.dirname(f)));
   }
   return rules;

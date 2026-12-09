@@ -11,6 +11,9 @@ which the stop dispatcher names at the turn end.
 The readers left from before are listed with their count in scripts/json-reader-lint-allow.json. The list only
 shrinks: a file over its count, or a file not on it, is a finding; a file under its count is one too (lower the
 number, so the old form cannot come back unseen).
+The Python side has its own twin: scripts/json_file.py with the shrink-only scripts/py-json-reader-lint.py (PR #726,
+in the train when this was written). The two lists are kept apart on purpose (one per language), but a reader moved
+from one language to the other lowers the count on its own side.
 Usage: python3 scripts/json-reader-lint.py [--root <dir>]   exit 0 = clean, 1 = findings, 2 = the list is unreadable
 """
 import json

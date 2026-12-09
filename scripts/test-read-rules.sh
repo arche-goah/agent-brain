@@ -61,8 +61,39 @@ case "$(mg Bash 'danger-cmd run')" in *'"permissionDecision":"deny"'*'cannot be 
 case "$(mg Bash 'ls')" in *'"permissionDecision":"deny"'*) ok "mechanism-guard: a broken rules file holds any command";; *) bad "broken rules: ls passed";; esac
 case "$(mg Write "$(native "$P/.claude/rules/mechanism-rules.json")")" in '') ok "mechanism-guard: a Write to the broken file itself passes (the way out)";; *) bad "the repair write was held";; esac
 case "$(mg Write "$(native "$P/other.txt")")" in *'"permissionDecision":"deny"'*) ok "mechanism-guard: a Write elsewhere is held while the rules are broken";; *) bad "write elsewhere passed";; esac
+: > "$P/.claude/rules/mechanism-rules.json"
+case "$(mg Bash 'ls')" in *'"permissionDecision":"deny"'*'cannot be read'*) ok "mechanism-guard: an EMPTY (0-byte) instance rules file holds too - it is there and says nothing";; *) bad "empty instance rules file passed";; esac
 rm -f "$P/.claude/rules/mechanism-rules.json"
 case "$(mg Bash 'danger-cmd run')" in '') ok "mechanism-guard: no rules file is the quiet state";; *) bad "missing file held";; esac
+
+# The hold is for the instance's OWN rules files only (Windows content review): a file the instance does not own -
+# an enabled plugin's mechanism-rules.json, the core submodule's - is recorded and named at the turn end (RULES),
+# while every other rule keeps judging. A plugin's broken file used to hold every Bash and Write of the brain, with a
+# write into the plugin cache as the only way out.
+cp "$T/mg-rules.json" "$P/.claude/rules/mechanism-rules.json"
+HM="$T/home"; PL="$T/plugin-cache/suite"; mkdir -p "$PL" "$HM/.claude/plugins"
+printf '{"plugins":{"suite@mk":[{"installPath":%s}]}}\n' "$(js "$(native "$PL")")" > "$HM/.claude/plugins/installed_plugins.json"
+printf '{"enabledPlugins":{"suite@mk":true}}\n' > "$P/.claude/settings.json"
+printf '{"tool":"suite","rules":[{"pattern":"\\\\bsuite-danger\\\\b","was":"the suite shortcut","instead":"the suite tool"}]}\n' > "$PL/mechanism-rules.json"
+case "$(mg Bash 'suite-danger go')" in *'"permissionDecision":"deny"'*'the suite shortcut'*) ok "mechanism-guard control: an enabled plugin's rule holds";; *) bad "plugin control did not hold";; esac
+printf '{"tool":"suite","rules":[],}\n' > "$PL/mechanism-rules.json"
+rm -f "$P/.claude-state/rules-unreadable.jsonl"
+case "$(mg Bash 'ls')" in '') ok "mechanism-guard: a broken PLUGIN rules file does not hold an unrelated command";; *) bad "broken plugin file held ls";; esac
+case "$(mg Write "$(native "$P/other.txt")")" in '') ok "mechanism-guard: a broken PLUGIN rules file does not hold a Write elsewhere";; *) bad "broken plugin file held a write";; esac
+case "$(mg Bash 'danger-cmd run')" in *'"permissionDecision":"deny"'*'the danger command'*) ok "mechanism-guard: beside a broken plugin file the instance rule still judges by its own text";; *) bad "instance rule lost beside a broken plugin file";; esac
+grep -q 'suite' "$P/.claude-state/rules-unreadable.jsonl" 2>/dev/null && ok "mechanism-guard: the broken plugin file is recorded for the turn end" || bad "broken plugin file not recorded"
+printf '{}\n' > "$P/.claude/settings.json"
+rm -f "$P/.claude/rules/mechanism-rules.json" "$P/.claude-state/rules-unreadable.jsonl"
+mkdir -p "$P/core"
+printf '{"tool":"agent-brain","rules":[{"pattern":"\\\\bcore-danger\\\\b","was":"the core shortcut","instead":"the core tool"}]}\n' > "$P/core/mechanism-rules.json"
+case "$(mg Bash 'core-danger go')" in *'"permissionDecision":"deny"'*'the core shortcut'*) ok "mechanism-guard control: the core submodule's rule holds without a plugin";; *) bad "core control did not hold";; esac
+printf '{"tool":"agent-brain","rules":[],}\n' > "$P/core/mechanism-rules.json"
+case "$(mg Bash 'ls')" in '') ok "mechanism-guard: a broken CORE rules file does not hold an unrelated command (its repair runs through git)";; *) bad "broken core file held ls";; esac
+grep -q 'core' "$P/.claude-state/rules-unreadable.jsonl" 2>/dev/null && ok "mechanism-guard: the broken core file is recorded for the turn end" || bad "broken core file not recorded"
+mkdir -p "$P/.claude/rules"; printf '{"checks":[]}\n' > "$P/.claude/rules/stop-checks.json"
+dout="$(printf '{"session_id":"s"}' | CLAUDE_PROJECT_DIR="$(native "$P")" node "$(native "$ROOT/helpers/stop-dispatcher.cjs")" 2>/dev/null)"
+case "$dout" in *'"decision":"block"'*'RULES'*'core/mechanism-rules.json'*) ok "stop dispatcher: the broken core rules file is a RULES block at the turn end";; *) bad "dispatcher did not name the core file: $(printf '%s' "$dout" | head -c 300)";; esac
+rm -rf "$P/core" "$P/.claude/rules/stop-checks.json" "$P/.claude-state/rules-unreadable.jsonl"
 
 # --- live-read-gate -------------------------------------------------------------------------------------------
 L="$T/lr"; mkdir -p "$L/.claude/rules"
