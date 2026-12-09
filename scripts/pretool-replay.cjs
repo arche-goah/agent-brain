@@ -34,7 +34,8 @@ const BRAIN = arg('--brain');
 const WORK = arg('--work');
 const MAX = Number(arg('--max', '600'));
 const FILES = Number(arg('--files', '40'));
-if (!TX || !BRAIN || !WORK) { console.error('usage: pretool-replay.cjs --transcripts <dir> --brain <root> --work <dir> [--core <dir>] [--max N] [--files N]'); process.exit(2); }
+const ALLOWED = Number(arg('--allowed', '300'));
+if (!TX || !BRAIN || !WORK) { console.error('usage: pretool-replay.cjs --transcripts <dir> --brain <root> --work <dir> [--core <dir>] [--max N] [--allowed N] [--files N]'); process.exit(2); }
 
 const D = require(path.join(CORE, 'helpers', 'pretool-dispatcher.cjs'));
 const TAIL = 8 * 1024 * 1024;
@@ -85,15 +86,27 @@ const QUOTA = { Bash: 260, PowerShell: 40, Edit: 50, Write: 45, MultiEdit: 5, No
 function select(uses) {
   let seed = 20261209;
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
-  const pick = uses.filter((u) => u.denied);
-  const rest = uses.filter((u) => !u.denied).map((u) => ({ u, k: rnd() })).sort((a, b) => a.k - b.k).map((x) => x.u);
+  const shuffle = (a) => a.map((u) => ({ u, k: rnd() })).sort((x, y) => x.k - y.k).map((x) => x.u);
+  const rest = shuffle(uses.filter((u) => !u.denied));
+  const allowed = [];
+  const taken = new Set();
   const n = {};
-  for (const u of rest) {
-    const cat = u.tool.startsWith('mcp__') ? 'mcp' : (QUOTA[u.tool] !== undefined ? u.tool : 'other');
-    n[cat] = n[cat] || 0;
-    if (n[cat] >= QUOTA[cat] || pick.length >= MAX) continue;
-    n[cat]++; pick.push(u);
-  }
+  const take = (limit) => {
+    for (const u of rest) {
+      if (allowed.length >= limit) break;
+      if (taken.has(u)) continue;
+      const cat = u.tool.startsWith('mcp__') ? 'mcp' : (QUOTA[u.tool] !== undefined ? u.tool : 'other');
+      n[cat] = n[cat] || 0;
+      if (n[cat] >= QUOTA[cat]) continue;
+      n[cat]++; taken.add(u); allowed.push(u);
+    }
+  };
+  // the allowed path is the dispatcher's common case: it gets its share first, so many known
+  // denials can no longer crowd it out (macOS replay 2026-12-09: 1053 denials, 0 allowed at --max 600)
+  take(Math.min(ALLOWED, MAX));
+  const denied = shuffle(uses.filter((u) => u.denied)).slice(0, Math.max(0, MAX - allowed.length));
+  take(MAX - denied.length);
+  const pick = denied.concat(allowed);
   // in transcript order, so state the gates keep (cooldowns, once-per-session) evolves as it did
   return pick.sort((a, b) => (a.file === b.file ? a.end - b.end : a.file < b.file ? -1 : 1));
 }
@@ -233,11 +246,12 @@ async function main() {
   const t = (k) => ({ old: { p50: pct(res.timing[k].old, 50), p95: pct(res.timing[k].old, 95), max: pct(res.timing[k].old, 100) },
     new: { p50: pct(res.timing[k].new, 50), p95: pct(res.timing[k].new, 95), max: pct(res.timing[k].new, 100) }, n: res.timing[k].old.length });
   const summary = { node: process.version, os: `${os.platform()} ${os.release()}`, cpus: os.cpus().length, inputs: res.inputs, byTool: res.byTool,
-    knownDenials: res.knownDenials, oldDeny: res.oldDeny, newDeny: res.newDeny, oldKinds: res.oldKinds, newKinds: res.newKinds,
+    allowedInputs: res.inputs - res.knownDenials, knownDenials: res.knownDenials, oldDeny: res.oldDeny, newDeny: res.newDeny, oldKinds: res.oldKinds, newKinds: res.newKinds,
     gateRuns: res.gateRuns, gateDiffs: res.gateDiffs.length, finalDiffs: res.finalDiffs.length, timingMs: { Bash: t('Bash'), all: t('all') } };
   fs.writeFileSync(path.join(WORK, 'replay-report.json'), JSON.stringify({ summary, gateDiffs: res.gateDiffs, finalDiffs: res.finalDiffs }, null, 1));
   console.log(JSON.stringify(summary, null, 1));
-  process.exitCode = res.gateDiffs.length || res.finalDiffs.length ? 1 : 0;
+  if (summary.allowedInputs === 0) console.error('replay: 0 allowed inputs - the common path went untested, this run proves nothing about it');
+  process.exitCode = res.gateDiffs.length || res.finalDiffs.length ? 1 : summary.allowedInputs === 0 ? 2 : 0;
 }
 
 main().catch((e) => { console.error(e.stack || e); process.exitCode = 2; });
