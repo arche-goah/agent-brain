@@ -178,7 +178,7 @@
     },
     {
       "id": "release_sh_operator_word",
-      "pattern": "(?:^|[\\n;&|(])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:bash\\s+|sh\\s+)?(?:\\S*/)?release\\.sh\\s+[\"\\']?(?:wagon|tag)\\b",
+      "pattern": "(?:^|[\\s/\\\\\"\\'=])release\\.sh[\"\\']?\\s+[\"\\']?(?:wagon|tag)\\b",
       "was": "a release written or tagged by scripts/release.sh (wagon: version, changelog and the beta pin; tag: the release tag) - the train review of 2026-12-09 fed it and no guard saw the pin write or the tag push",
       "instead": "The release carries the operator's word for exactly this version - the word the train was cut with. Quote it in the marker with its date; without it, collect the train and ask.",
       "needs_operator_word": true

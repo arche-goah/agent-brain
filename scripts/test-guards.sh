@@ -473,6 +473,9 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: release.sh wagon without the operator" Bash command "bash scripts/release.sh wagon 2.1.10" block
   tr_probe "mechanism-guard/core rule: release.sh tag without the operator" Bash command "bash scripts/release.sh tag 2.1.10" block
   tr_probe "mechanism-guard/core rule: release.sh check is a read" Bash command "bash scripts/release.sh check 2.1.10" allow
+  # Windows review G1 2026-12-09: a quoted path (normal on a path with a space) and bash -x passed the first pattern
+  tr_probe "mechanism-guard/core rule: release.sh wagon by a quoted path" Bash command "bash \"scripts/release.sh\" wagon 2.1.10" block
+  tr_probe "mechanism-guard/core rule: release.sh tag under bash -x" Bash command "bash -x scripts/release.sh tag 2.1.10" block
   tr_probe "mechanism-guard/core rule: marker without the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: faster" block
   # 2026-12-08: a relative worktree path is resolved against the -C folder (a worktree landed inside core/)
   tr_probe "mechanism-guard/core rule: worktree add with a relative path" Bash command "git -C /b/core worktree add -b fix/x wt-x origin/main" block
