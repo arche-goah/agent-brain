@@ -243,6 +243,7 @@ function overlaps(me, peers, now, talked) {
   const out = [];
   const mine = recent(me, now);
   for (const p of peers) {
+    if (p.pid && me.pid && String(p.pid) === String(me.pid)) continue; // one process is never its own peer (2026-12-09)
     const theirs = recent(p, now);
     if (talkedWith(talked, p)) {
       for (const c of p.claims || []) for (const [a, va] of mine) if (claimMeets(c, a, va, true)) out.push({ key: `${p.id}|c|${c.file ? c.path : a}`, peer: p, path: c.file ? c.path : a, why: `claimed by ${p.name}${c.note ? ` (${c.note})` : ''}` });

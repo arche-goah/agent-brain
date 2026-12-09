@@ -223,6 +223,18 @@ lacks "a cleared session's claim (same pid, new session id) is gone" "$out" "old
 [ ! -f "$D1/s-old.json" ] && ok "a cleared session's record is deleted" || bad "cleared record kept"
 [ -f "$D1/s-free.json" ] && ok "control: a live pid the registry does not name keeps its record" || bad "unregistered live record deleted"
 rm -f "$D1/s-free.json"
+# Second symptom 2026-12-09: "OVERLAP: brain-fe and brain-fe" - two records of one process. Where the registry does not
+# name that pid, the cleared-session rule cannot tell them apart; a process is still never its own peer.
+NOW="$(node -e 'console.log(new Date().toISOString())')"
+for s in s-dup1 s-dup2; do
+  printf '{"id":"%s","pid":104,"name":"brain-dd","areas":{"%s/dup":{"at":"%s","root":null,"files":["%s/dup/a.md"]}},"claims":[]}' "$s" "$P" "$NOW" "$P" > "$D1/$s.json"
+done
+out=$(SESSION_AREAS_ALIVE="102,104" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
+lacks "same pid, two records -> no OVERLAP line" "$out" "brain-dd and brain-dd"
+sed -i 's/"pid":104/"pid":105/' "$D1/s-dup2.json"
+out=$(SESSION_AREAS_ALIVE="102,104,105" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
+has "control: two processes in the same folder still overlap" "$out" "OVERLAP: brain-dd and brain-dd"
+rm -f "$D1/s-dup1.json" "$D1/s-dup2.json"
 
 # Negative control: what the session list knew before this helper — pid and cwd per session, never an area.
 ctl=$(for f in "$T"/cfg/sessions/*.json; do node -e 'const r=require(process.argv[1]);console.log(`claude-session pid=${r.pid} cwd=${r.cwd}`)' "$(native "$f")"; done)
