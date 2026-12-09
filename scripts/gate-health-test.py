@@ -206,6 +206,39 @@ with tempfile.TemporaryDirectory() as d:
         fh.write(use(9999, "cat zz") + res(9999, True, QUIET))
     ok("QUIET-GATE | 26 |" in run2("--rates", "--root", str(root)), "a grown transcript is read again, not served from the cache")
 
+# --- Stop holds per check and session (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of
+# one session, each answered with text). More than --stop-holds (10) in ONE session is named; the check is the dispatcher
+# label the hold names, else the hook's script name.
+def hold(cmd, text):
+    return json.dumps({"type": "attachment", "attachment": {"type": "hook_blocking_error", "hookName": "Stop",
+                       "blockingError": {"blockingError": text, "command": cmd}}}) + "\n"
+
+
+SUITE = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/suite-guard.cjs" stop'
+DISP = 'node "$CLAUDE_PROJECT_DIR/core/helpers/stop-dispatcher.cjs"'
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    sroot = d / "sbrain"
+    (sroot / ".claude" / "rules").mkdir(parents=True)
+    (sroot / ".claude" / "rules" / "stop-checks.json").write_text(json.dumps({"checks": [
+        {"label": "IDLE", "marker": "IDLE-GATE", "cmd": "x.cjs"}, {"label": "EMPTY PROMISE", "marker": "PROMISE-X", "cmd": "y.cjs"}]}),
+        encoding="utf-8")
+    tr = d / "t"
+    tr.mkdir()
+    (tr / "s-loud.jsonl").write_text(hold(SUITE, "The network was changed and not checked since.") * 11
+                                     + hold(DISP, "IDLE — missing: a move on released work") * 4
+                                     + hold(DISP, "Stopped: a sentence.\nTurn end (2):\n· IDLE          missing\n· EMPTY PROMISE x") * 7,
+                                     encoding="utf-8")
+    (tr / "s-quiet.jsonl").write_text(hold(SUITE, "x") * 10 + hold(DISP, "EMPTY PROMISE — y") * 10, encoding="utf-8")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(sroot)}
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(tr), "--no-cache", "--root", str(sroot)],
+                         capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("Stop check suite-guard held 11 turn ends of one session (s-loud" in out,
+       "a suite Stop hook that held 11 turn ends of one session is named by its script", out)
+    ok("Stop check IDLE held 11 turn ends of one session (s-loud" in out,
+       "a dispatcher check is counted by its label in both echo forms (single and list)", out)
+    ok("EMPTY PROMISE" not in out and "s-quiet" not in out,
+       "10 holds (7 + 10 in two sessions, never more than 10 in one) are no finding", out)
 # 3. unread records (core check design P1, 2026-12-03): a block-shipped check run as record, records, no reader
 import importlib.util as _u
 _s = _u.spec_from_file_location("gh", str(HERE / "gate-health.py"))
