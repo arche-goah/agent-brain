@@ -23,7 +23,7 @@
   "test-public-text-guard.sh": 106,
   "test-published-text.sh": 23,
   "test-recall-gate.sh": 13,
-  "test-question-codes.sh": 22,
+  "test-question-codes.sh": 34,
   "test-session-helpers.sh": 53,
   "test-shared-working-copy-guard.sh": 72,
   "test-skill-gate.sh": 30,

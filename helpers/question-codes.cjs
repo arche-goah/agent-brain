@@ -19,11 +19,18 @@
  *   - a gate or hook name (*-gate, *-guard)
  *   - a bare script or data file name without its path (summary-gate.cjs)
  * Not a code: anything inside parentheses (the trailing reference), an absolute path (C:\..., /opt/..., ~/...; a
- * file the operator can open), a date.
+ * file the operator can open), a date, and a NAME the operator knows (macOS review of #906, 2026-12-09: 622 of 1870
+ * questions there would have been held, many on repo, plugin, device and session names the operator reads every day).
+ * Whether a name is a code depends on the instance, so the names come from the brain:
+ *   - built in: the repos and plugins of config/ecosystem.json, the enabled plugins of the project, local and user
+ *     settings (both halves of `name@marketplace`), the servers of .mcp.json;
+ *   - instance data .claude/rules/question-codes.json: `names` (exact, any case) and `name_patterns` (regexes on the
+ *     whole token, e.g. the session names the harness shows) - template templates/rules-instance/question-codes.json.
  *
  * Read by helpers/question-gate.cjs (PreToolUse on AskUserQuestion, one process for all question checks).
- * Replay over transcripts: node core/helpers/question-codes.cjs --replay <dir with *.jsonl> - counts the question
- * calls and lists the ones that would be held. Fixture: scripts/test-question-codes.sh.
+ * Replay over transcripts: node core/helpers/question-codes.cjs --replay <dir with *.jsonl> [--root <brain>] - counts
+ * the question calls and lists the ones that would be held, with that brain's names. Fixture:
+ * scripts/test-question-codes.sh.
  */
 const fs = require('fs');
 const path = require('path');
@@ -55,15 +62,48 @@ function carrying(text) {
   return s.replace(ABS_PATH, ' ').replace(DATE, ' ');
 }
 
-/** [{code, kind}] found in the carrying words of one AskUserQuestion input. */
-function findings(toolInput) {
+function readJson(p) {
+  try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(String.fromCharCode(0xfeff), '')); } catch (_) { return null; }  // CHECK-OK: a missing or broken source adds no name; the codes still hold
+}
+
+/** The names the operator knows in this brain: {names: Set (lower case), patterns: [RegExp]}. Cached per root. */
+const cache = new Map();
+function knownNames(root) {
+  const r = root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  if (cache.has(r)) return cache.get(r);
+  const names = new Set();
+  const add = (n) => { if (typeof n === 'string' && n.trim()) names.add(n.trim().toLowerCase()); };
+  const eco = readJson(path.join(r, 'config', 'ecosystem.json')) || {};
+  for (const k of ['repos', 'plugins']) Object.keys((eco && typeof eco[k] === 'object' && eco[k]) || {}).forEach(add);
+  const home = process.env.HOME || process.env.USERPROFILE || '';
+  for (const p of [path.join(r, '.claude', 'settings.json'), path.join(r, '.claude', 'settings.local.json'),
+    home && path.join(home, '.claude', 'settings.json')].filter(Boolean)) {
+    for (const k of Object.keys((readJson(p) || {}).enabledPlugins || {})) String(k).split('@').forEach(add);
+  }
+  Object.keys((readJson(path.join(r, '.mcp.json')) || {}).mcpServers || {}).forEach(add);
+  const data = readJson(path.join(r, '.claude', 'rules', 'question-codes.json')) || {};
+  (Array.isArray(data.names) ? data.names : []).forEach(add);
+  const patterns = [];
+  for (const s of Array.isArray(data.name_patterns) ? data.name_patterns : []) {
+    try { patterns.push(new RegExp(`^(?:${s})$`, 'i')); } catch (_) { /* skip */ }  // CHECK-OK: a broken instance pattern names nothing; the codes still hold
+  }
+  const out = { names, patterns };
+  cache.set(r, out);
+  return out;
+}
+const isName = (known, tok) => known.names.has(tok.toLowerCase()) || known.patterns.some((p) => p.test(tok));
+
+/** [{code, kind}] found in the carrying words of one AskUserQuestion input; root = the brain whose names count. */
+function findings(toolInput, root) {
   const out = [];
+  const known = knownNames(root);
   for (const q of (toolInput && toolInput.questions) || []) {
     const parts = [q.question, q.header, ...((q.options || []).flatMap((o) => [o && o.label, o && o.description]))];
     const text = carrying(parts.filter(Boolean).join('\n'));
     for (const [rx, kind] of RULES) {
       for (const m of text.match(rx) || []) {
         if (kind.startsWith('internal id') && phrase(m)) continue;
+        if (isName(known, m)) continue;
         if (!out.some((f) => f.code === m)) out.push({ code: m, kind });
       }
     }
@@ -79,7 +119,7 @@ function reason(found) {
     + 'stand only in parentheses at the end, as the reference (rules/intelligence.md, "Kind and matter in plain words").';
 }
 
-function replay(dir) {
+function replay(dir, root) {
   let calls = 0, hit = 0;
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl'))) {
     let raw = '';
@@ -91,7 +131,7 @@ function replay(dir) {
       for (const b of (d.message && Array.isArray(d.message.content) && d.message.content) || []) {
         if (!b || b.type !== 'tool_use' || b.name !== 'AskUserQuestion') continue;
         calls++;
-        const found = findings(b.input);
+        const found = findings(b.input, root);
         if (found.length) { hit++; process.stdout.write(`${f.slice(0, 8)} ${d.timestamp || ''} ${found.map((x) => x.code).join(' ')}\n`); }
       }
     }
@@ -101,13 +141,13 @@ function replay(dir) {
 }
 
 if (require.main === module) {
-  const [flag, dir] = process.argv.slice(2);
-  if (flag !== '--replay' || !dir) {
-    process.stderr.write('usage: node question-codes.cjs --replay <dir with *.jsonl>\n');
+  const [flag, dir, rflag, root] = process.argv.slice(2);
+  if (flag !== '--replay' || !dir || (rflag && (rflag !== '--root' || !root))) {
+    process.stderr.write('usage: node question-codes.cjs --replay <dir with *.jsonl> [--root <brain>]\n');
     process.exitCode = 1;
   } else {
-    try { replay(dir); } catch (e) { process.stderr.write(`question-codes replay: cannot read ${dir}: ${e.message}\n`); process.exitCode = 1; }
+    try { replay(dir, root); } catch (e) { process.stderr.write(`question-codes replay: cannot read ${dir}: ${e.message}\n`); process.exitCode = 1; }
   }
 }
 
-module.exports = { findings, carrying, reason, phrase };
+module.exports = { findings, carrying, reason, phrase, knownNames };

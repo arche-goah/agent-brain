@@ -515,7 +515,7 @@ function preTool(input) {
   // in parentheses. Ported 2026-12-09 from the Windows instance (operator 2026-10-26, translated: "no idea what you
   // mean - I do not have the context you have"); the reader is question-codes.cjs.
   let codes = [];
-  try { codes = require('./question-codes.cjs').findings(input.tool_input); } catch (e) { codes = []; }
+  try { codes = require('./question-codes.cjs').findings(input.tool_input, root(input.cwd)); } catch (e) { codes = []; }  // CHECK-OK: a reader that cannot load holds no question; the other question checks still run
   if (codes.length) {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {

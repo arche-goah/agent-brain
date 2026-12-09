@@ -15,7 +15,9 @@ need_subject QC helpers/question-codes.cjs
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
-B="$T/brain"; mkdir -p "$B"
+B="$T/brain"; mkdir -p "$B" "$T/home"
+# a home of its own: the reader also takes the names of the user settings' enabled plugins
+export HOME="$T/home" USERPROFILE="$(native "$T/home")"
 
 # ask <case> <question JSON (one AskUserQuestion input)> <block|allow>
 ask() {
@@ -57,4 +59,35 @@ out=$(node "$QC" --replay "$(native "$R")" 2>&1)
 case "$out" in *"calls=2 would_hold=1"*) ok "--replay counts calls and holds" ;; *) bad "--replay said: '$out'" ;; esac
 case "$out" in *"a1b2c3d4 t1 #242"*) ok "--replay names the held call" ;; *) bad "--replay listed: '$out'" ;; esac
 if node "$QC" --replay >/dev/null 2>&1; then bad "--replay without a dir: exit 0"; else ok "--replay without a dir is refused"; fi
+
+# Names the operator knows are no codes (macOS review of #906, 2026-12-09: repo, plugin, device and session names were
+# held). Brain N carries every source; brain B (above) carries none, so the same tokens hold there.
+N="$T/named"; mkdir -p "$N/.claude/rules" "$N/config"
+printf '%s\n' '{"repos":{"print-farm-suite":{}},"plugins":{"render-tools-kit":{}}}' > "$N/config/ecosystem.json"
+printf '%s\n' '{"enabledPlugins":{"brain-core-next@agent-brain":true}}' > "$N/.claude/settings.json"
+printf '%s\n' '{"mcpServers":{"light-desk-bridge":{"command":"node"}}}' > "$N/.mcp.json"
+printf '%s\n' '{"names":["uplink-lte-01"],"name_patterns":["claude-[a-z0-9-]+-\\d+","(["]}' > "$N/.claude/rules/question-codes.json"
+nask() { # nask <case> <question> <block|allow> <brain>
+  local out rc
+  out=$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":%s,"session_id":"s1","cwd":"%s"}' "$(q "$2")" "$(native "$4")" \
+        | CLAUDE_PROJECT_DIR="$(native "$4")" node "$G" 2>&1); rc=$?
+  if [ "$3" = block ]; then assert_block "$1" "$out" "$rc"; else assert_allow "$1" "$out" "$rc"; fi
+}
+nask "a repo name from ecosystem.json" 'Update print-farm-suite now?' allow "$N"
+nask "a plugin name from ecosystem.json" 'Reload render-tools-kit?' allow "$N"
+nask "an enabled plugin's name from the settings" 'Update brain-core-next now?' allow "$N"
+nask "an MCP server's name from .mcp.json" 'Restart light-desk-bridge?' allow "$N"
+nask "a device name from the instance's names" 'Reboot uplink-lte-01?' allow "$N"
+nask "a session name by the instance's pattern (a broken pattern beside it is skipped)" 'Close claude-brain-13?' allow "$N"
+nask "the same repo name in a brain that does not know it" 'Update print-farm-suite now?' block "$B"
+nask "the same device name in a brain that does not know it" 'Reboot uplink-lte-01?' block "$B"
+nask "a ledger id stays a code next to known names" 'Close render-farm-cleanup-step on uplink-lte-01?' block "$N"
+nask "a PR number stays a code next to known names" 'Merge #242 into print-farm-suite?' block "$N"
+R2="$T/replay2"; mkdir -p "$R2"
+{ printf '{"timestamp":"t1","message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","input":%s}]}}\n' "$(q 'Update print-farm-suite now?')"
+  printf '{"timestamp":"t2","message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","input":%s}]}}\n' "$(q 'Merge #242 now?')"; } > "$R2/e5f6a7b8-x.jsonl"
+out=$(node "$QC" --replay "$(native "$R2")" --root "$(native "$N")" 2>&1)
+case "$out" in *"calls=2 would_hold=1"*) ok "--replay --root reads that brain's names" ;; *) bad "--replay --root said: '$out'" ;; esac
+out=$(CLAUDE_PROJECT_DIR="$(native "$B")" node "$QC" --replay "$(native "$R2")" 2>&1)
+case "$out" in *"calls=2 would_hold=2"*) ok "--replay without the names holds both" ;; *) bad "--replay without names said: '$out'" ;; esac
 fixture_end
