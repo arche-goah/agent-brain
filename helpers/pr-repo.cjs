@@ -37,7 +37,7 @@ function flagValue(w, i, names) {
 }
 
 /**
- * Every `gh pr <verb>` invocation (verbs: e.g. ['create']) with the directory it runs in: [{ dir, verb, repoFlag }].
+ * Every `gh pr <verb>` invocation (verbs: e.g. ['create']) with the directory it runs in: [{ dir, verb, repoFlag, baseFlag }].
  * `dir` follows `env -C <dir>` before `gh`, else the last `cd <dir>` earlier in the command, else `cwd`; `repoFlag`
  * is the raw `--repo/-R` value or ''. null when the command cannot be read to its end. Also the reader of the
  * directory for content-review-gate (2026-11-12: it scored the hook cwd's branch, not the `env -C` clone's).
@@ -72,8 +72,12 @@ function prCalls(cmd, cwd, ps, verbs) {
       }
     }
     let repo = '';
-    for (let j = g + 3; j < w.length; j++) repo = flagValue(w, j, ['--repo', '-R']) || repo;
-    out.push({ dir: here, verb: w[g + 2], repoFlag: repo });
+    let base = '';
+    for (let j = g + 3; j < w.length; j++) {
+      repo = flagValue(w, j, ['--repo', '-R']) || repo;
+      base = flagValue(w, j, ['--base', '-B']) || base;   // the invocation's own flag, the last one wins (as gh does)
+    }
+    out.push({ dir: here, verb: w[g + 2], repoFlag: repo, baseFlag: base });
   }
   return out;
 }

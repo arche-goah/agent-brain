@@ -19,7 +19,8 @@ size and mtime, voided when either data file changes), so only new or growing tr
 
 Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-refusals 20] [--dir <transcript folder>]
                       [--markers <gate-markers.json>] [--all] [--rates] [--no-cache]
-  prints one line per finding, nothing when all is quiet; --all lists every malfunctioning gate; --rates prints the table
+  prints one line per finding, nothing when all is quiet, one `NOT checked` line when no transcript of the window
+  could be read; --all lists every malfunctioning gate; --rates prints the table
   gate | refusals | by own marker | rate | rule path | calls carrying its marker. Exit 0 always (a report, not a gate).
 """
 from __future__ import annotations
@@ -32,12 +33,15 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 HERE = Path(__file__).resolve().parent
 LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:\[node "[^"]*?([\w.-]+)\.cjs"\]:\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8
-CACHE_V = "6"
+CACHE_V = "7"
 
 
 def data():
@@ -57,12 +61,14 @@ MARKERS: list = []     # the table's markers - the labels a sentence can stand i
 def _operator_lines(root: str) -> dict:
     """The `lines` of the brain's .claude/rules/operator-lines.json, BOM stripped - the rule of
     helpers/operator-lines.cjs, the one reader in node."""
-    try:
-        raw = (Path(root) / ".claude" / "rules" / "operator-lines.json").read_text(encoding="utf-8").lstrip("\ufeff")
-        d = json.loads(raw).get("lines") or {}
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError, AttributeError):
-        return {}
+    # A missing file is optional instance data; a PRESENT file that does not parse is named on stderr (round-2 review of
+    # the 2026-12-06 train: the broad except swallowed it, the class json_file.load exists for).
+    notes: list = []
+    d = json_file.load(Path(root) / ".claude" / "rules" / "operator-lines.json", {}, notes=notes)
+    for n in notes:
+        print(f"gate-health: {n}", file=sys.stderr)
+    lines = d.get("lines") if isinstance(d, dict) else None
+    return lines if isinstance(lines, dict) else {}
 
 
 def operator_sentences(root: str) -> list:
@@ -204,6 +210,28 @@ def way_on(root: str, data: dict):
     return re.compile("|".join(good), re.I) if good else None
 
 
+DEMANDED = re.compile(r'["“„`]([^"“”`\n]{6,240})["”“`]')
+
+
+def demanded_forms(t: str):
+    """The literal forms a refusal demands, e.g. 'add to the question text: "Decision: <a|b> - not measurable: <why>"' gives
+    'Decision:' - the quoted text up to its first placeholder. A re-issue that newly carries one of them is the gate
+    followed (2026-12-05, macOS instance: 49 of 49 re-asks after an operator-question hold carried the demanded line and
+    were counted as passed in another form). Language-free: the form is read from the refusal itself."""
+    out = []
+    for m in DEMANDED.finditer(t):
+        lit = m.group(1).split("<")[0].strip()
+        # an override marker ("# NAME-OK: <why>") is no demanded form: passing by it is an override, counted apart
+        if len(lit) >= 6 and not lit.startswith("#") and not re.fullmatch(r"[A-Z][A-Z0-9-]+:", lit):
+            out.append(lit)
+    return out
+
+
+def _carries(call: str, lit: str) -> bool:
+    """The call is stored as JSON text: a non-ASCII form is looked for in both spellings."""
+    return lit in call or json.dumps(lit)[1:-1] in call
+
+
 def scan_file(f: Path, rx, gmap, way=None):
     """One transcript: {"malf": {gate: [n, what]}, "rates": {gate: [refusals, passed by own marker]}, "carry": {marker: n}}."""
     refusal, malf, gate = rx
@@ -243,7 +271,9 @@ def scan_file(f: Path, rx, gmap, way=None):
             if any(re.search(r"#\s*" + re.escape(n) + r"\b", inp2)
                    or re.search(r"(?m)^[ \t>*_`-]*" + re.escape(n) + r":", said) for n in own):
                 r[1] += 1
-            elif inp2 != inp and not (way and way.search(t)):
+            elif inp2 != inp and not (way and way.search(t)) \
+                    and not (not MARKER_USE.search(inp2)   # a marker in the re-issue is an override, never the form followed
+                         and any(_carries(inp2, lit) and not _carries(inp, lit) for lit in demanded_forms(t))):
                 # an identical retry, or a changed call after a refusal that names its way on, is the gate followed
                 r[2] += 1
             break
@@ -256,8 +286,52 @@ def opt(argv, k, d):
     return argv[argv.index(k) + 1] if k in argv and argv.index(k) + 1 < len(argv) else d
 
 
+def unread_records(root, template, now=None, days=7):
+    """3. UNREAD RECORDS - a Stop check the core ships as `block` that this brain runs as `record`, with records in the
+    last `days` and no `reader:` naming who reads them. Its duty then has no carrier: it sees every case and holds
+    none (weekly core check design P1, 2026-12-03: the watch gate recorded 'no standing watch' 245 times in one day,
+    1117 times in all, while no watch ran for 5 hours; the idle gate 611 times). One line per such check."""
+    now = now or time.time()
+    if not (Path(root) / ".claude" / "rules" / "stop-checks.json").is_file():
+        return []   # no instance stop checks: the template runs as shipped, nothing switched to record
+    try:
+        tpl = json.loads(Path(template).read_text(encoding="utf-8-sig"))
+        inst = json.loads((Path(root) / ".claude" / "rules" / "stop-checks.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        return [f"gate-health: stop-checks unreadable ({e}) - unread records NOT checked"]
+    shipped = {c.get("marker"): c.get("mode", "block") for c in tpl.get("checks") or [] if isinstance(c, dict)}
+    out = []
+    for c in inst.get("checks") or []:
+        if not isinstance(c, dict) or c.get("mode") != "record" or shipped.get(c.get("marker")) != "block":
+            continue
+        if str(c.get("reader") or "").strip():
+            continue
+        log = Path(root) / ".claude-state" / f"{str(c.get('marker', '')).lower()}.jsonl"
+        n = 0
+        try:
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    try:
+                        at = json.loads(line).get("at", "")
+                    except ValueError:  # CHECK-OK: one torn record line is skipped, the others are counted
+                        continue
+                    t = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if len(at) >= 19 else 0
+                    n += t and now - t <= days * 86400
+        except OSError:  # CHECK-OK: no record log yet: nothing it failed to hold
+            continue   # no records yet: nothing it failed to hold
+        if n:
+            out.append(f"gate-health: {c.get('marker')} holds no turn here - the core ships it as block, this brain runs it "
+                       f"as record: {n} records in {days} days and no `reader:` - a duty with no carrier; switch it back "
+                       f"or name who reads it")
+    return out
+
+
 def main(argv):
     root = opt(argv, "--root", os.environ.get("CLAUDE_PROJECT_DIR", "."))
+    if "--dir" not in argv or "--root" in argv:
+        tpl = HERE.parent / "templates" / "rules-instance" / "stop-checks.json"
+        for line in unread_records(root, opt(argv, "--template", str(tpl))):
+            print(line)
     days = float(opt(argv, "--days", "14"))
     least = int(opt(argv, "--min-sessions", "2"))
     least_n = int(opt(argv, "--min-refusals", "20"))
@@ -291,6 +365,9 @@ def main(argv):
             cache = {}
     since = time.time() - days * 86400
     malf, rates, carry, fresh = {}, {}, {}, {}
+    # A folder without a transcript READ in the window gave "all quiet" (rc 0, no line) - the same silence as a healthy
+    # run (audit-audit 2026-11-30, F12; review of #729: count what was read, not what is named *.jsonl). Said once.
+    read_n = 0
     for f in sorted(folder.glob("*.jsonl")):
         try:
             st = f.stat()
@@ -308,6 +385,7 @@ def main(argv):
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
+        read_n += 1
         for nm, (n, what) in got["malf"].items():
             e = malf.setdefault(nm, {"n": 0, "sessions": set(), "what": what})
             e["n"] += n
@@ -325,6 +403,9 @@ def main(argv):
                 fh.write(json.dumps(fresh))
         except OSError:
             pass   # the cache is a speed-up, never a reason to fail
+    if not read_n:
+        print(f"gate-health: no transcript of the last {days:g} days read in {folder} - NOT checked")
+        return 0
     for nm, e in sorted(malf.items(), key=lambda kv: -kv[1]["n"]):
         if "--all" in argv or len(e["sessions"]) >= least:
             print(f"gate-health: {nm} {e['what']} {e['n']}x in {len(e['sessions'])} session(s) (last {days:g} days) - "

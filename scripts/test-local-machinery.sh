@@ -101,8 +101,15 @@ mk "$(H "$(C 'bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/wrap.sh\" x python3 \"$CL
 mkdir -p "$T/b/scripts/hooks"; printf '# y of plotter-7\n' > "$T/b/scripts/y.py"; printf '# wrap\n' > "$T/b/scripts/hooks/wrap.sh"
 decl '{"instance":{"scripts/y.py":{"why":"w","evidence":"plotter-7"}},"alpha":{"scripts/hooks/wrap.sh":{"until":"2026-10-20","why":"a"}}}'
 out=$(run); ! grep -q 'contradicting' <<< "$out" && ok "wrapper-in-command-no-contradiction" || bad "wrapper-in-command-no-contradiction: $out"
+# A broken settings.json is NAMED, still exit 0 (never blocks a start). Before 2026-11-29 this case asserted silence:
+# the file was read as absent and its hooks fell out of the inventory without a word (weak-checks audit).
 out=$(mk '{' '' ''); rc=$?
-[[ $rc -eq 0 && -z "$out" ]] && ok "broken-settings-silent-exit0" || bad "broken-settings-silent-exit0 rc=$rc: $out"
+[[ $rc -eq 0 ]] && grep -q '^!! local machinery: unreadable: .*settings.json: present but cannot be read as JSON' <<< "$out" \
+  && ok "broken-settings-named-exit0" || bad "broken-settings-named-exit0 rc=$rc: $out"
+# A UTF-8 BOM (PowerShell 5.1 Out-File -Encoding utf8) is no break: the stop check behind it is inventoried.
+out=$(mk "$CORE_HOOK" "$(printf '\357\273\277')"'[{"cmd":"scripts/hooks/g.cjs"}]' '')
+grep -q 'g.cjs' <<< "$out" && ! grep -q 'unreadable' <<< "$out" \
+  && ok "bom-stop-checks-read" || bad "bom-stop-checks-read: $out"
 
 # --- edited core -------------------------------------------------------------------------
 mk "$CORE_HOOK" '' '' >/dev/null

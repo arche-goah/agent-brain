@@ -205,6 +205,34 @@ rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"<!-- instance-key: $KEY
 probe "  ... an answer does not close an own finding raised before it" "$M" block
 rpr '[]' "[\"Windows OK; leak-scan 0 findings, the old pattern fails both cases <!-- instance-key: $KEY -->\"]"
 probe "an OK that mentions findings and fails in prose (control)" "$M" allow
+# 2026-12-05 (macOS instance, measured on #729, #732, #735): the verdict line decides, not "ok/pass/green" anywhere.
+# vpr: comments as a JSON array, @K stands for this instance's key line.
+vpr() { KEYLINE="<!-- instance-key: $KEY -->" node -e 'const c = JSON.parse(process.argv[1]).map((b) => b.split("@K").join(process.env.KEYLINE));
+  process.stdout.write(JSON.stringify({body: "feat: x", statusCheckRollup: [], comments: c.map((b) => ({body: b}))}))' "$1" > "$T/pr.json"; }
+vpr '["**Content review - verdict: changes requested.**\n\n- **F1, path: x** - misses y\n\nGaps: the suite is green.\n@K"]'
+probe "changes requested with a **F1 line and 'green' in Gaps" "$M" block
+vpr '["Re-review at abc1234 - verdict: approve.\n\n**Finding (builder: author, non-blocking)** a\n**Finding (builder: author, non-blocking)** b\n**Finding (builder: author, non-blocking)** c\n@K"]'
+probe "an approving re-review listing non-blocking findings" "$M" allow
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Thanks for the review. Taken at head abc1234:\n\n- **F1** (owner) - done, the suite is green\n@K"]'
+probe "an answer opening 'Thanks for the review' closes nothing" "$M" block
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Answer to the review.\n**Finding (builder: macOS instance) - the path**: fixed\n@K"]'
+probe "an answer reporting a finding-form line as fixed raises and closes nothing" "$M" block
+vpr '["Verdict: comment\n- **Finding 4 (x)** - y\n@K"]'
+probe "a comment verdict with a blocking finding line" "$M" block
+vpr '["Verdict: comment\n- **Finding 4 (x, non-blocking)** - y\n@K"]'
+probe "  ... the same line marked non-blocking" "$M" allow
+vpr '["Verdict: changes requested\n**N1: x**\n@K", "Re-review - verdict: approve\n@K"]'
+probe "changes requested, then an approve" "$M" allow
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Verdict: OK. No blocking finding.\n@K"]'
+probe "the Windows form 'Verdict: OK. No blocking finding'" "$M" allow
+vpr '["Verdict: comment\n\n| # | note |\n|---|---|\n| **Finding 1** - x | y |\n@K"]'
+probe "a finding in a table row under a comment verdict" "$M" block
+vpr '["Verdict: changes requested\n\n**N1: the guard misses x**\n@K"]'
+probe "an **N1 line under changes requested" "$M" block
+vpr '["Re-review - verdict: approve\n@K", "Reply to the answer.\n\nVerdict: not OK - x\n@K"]'
+probe "an answer saying Verdict: not OK reopens" "$M" block
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Pass on Windows, all green.\n@K"]'
+probe "a comment without a verdict saying green closes nothing" "$M" block
 
 # Fifth check (follow-up 5, port of an instance alpha): a finding of ANY instance that names the current head holds.
 hpr() { node -e 'process.stdout.write(JSON.stringify({body: "feat: x", headRefOid: process.argv[1], statusCheckRollup: [], comments: JSON.parse(process.argv[2]).map((b) => ({body: b})), reviews: []}))' "$1" "$2" > "$T/pr.json"; }

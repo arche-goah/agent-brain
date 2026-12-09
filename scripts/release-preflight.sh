@@ -87,10 +87,13 @@ case "$TAG" in
 esac
 VER="${TAG#v}"
 
-checks=0; failed=0
+checks=0; failed=0; unchecked=0
 ok()  { checks=$((checks+1)); echo "OK   $1"; }
 bad() { checks=$((checks+1)); failed=$((failed+1)); echo "FAIL $1"; }
 note(){ echo "     $1"; }
+# A check that could not run is counted and named in the summary; it keeps the run from being green (exit 3,
+# weak-checks audit 2026-11-29: a missing shared-memory clone or gh printed a note, the summary said "all green", rc 0).
+unrun(){ unchecked=$((unchecked+1)); echo "NOT RUN $1"; }
 # stdin text is a hand review for system $1 (optionally at head $2): prints the instance key, rc 0.
 # The ONE reader is helpers/os-review.cjs (merge-request-gate reads its line level): key comment marker,
 # OS word + pass word, a first line that reads as a CI note only when it holds no "<OS> OK" statement,
@@ -159,12 +162,12 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
     if [ "$OPEN" = "0" ]; then
       ok "no competing open release PR"
     elif [ "$OPEN" = "?" ]; then
-      note "gh query failed — competing-release-PR check NOT run (counts as unchecked, not as green)"
+      unrun "gh query failed — competing-release-PR check NOT run"
     else
       bad "$OPEN open release PR(s) — the race guard says: comment there instead of cutting a second release"
     fi
   else
-    note "gh not available — competing-release-PR check NOT run (counts as unchecked, not as green)"
+    unrun "gh not available — competing-release-PR check NOT run"
   fi
 
  fi # 3-5: not in strand mode
@@ -279,7 +282,7 @@ EOF
       [ -n "$other" ] && note "open under $TOPIC/ but not awaited by this release (named only):$other"
     fi
   else
-    note "no shared-memory clone at $SHARED/$TOPIC — announced-contributions check NOT run (counts as unchecked, not as green)"
+    unrun "no shared-memory clone at $SHARED/$TOPIC — announced-contributions check NOT run"
   fi
 
   # 8. both OS proofs on every PR merged since the previous tag — pin maturity
@@ -350,6 +353,9 @@ EOF
       fi
     done
     for n in ${judged[@]+"${judged[@]}"}; do
+      # a release commit (changelog text and the version line only) inherits the OS proofs of the head it sits on;
+      # it adds no behaviour a hand check could see (helpers/release-only.cjs, 2026-12-03 release 2.1.8)
+      if (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" --pr "$n" >/dev/null 2>&1); then continue; fi
       mac_keys="$(printf '%s' "$rec" | awk -v n="$n" '$1==n && $2=="macOS" {print $3}' | sort -u | tr '\n' ' ')"
       win_keys="$(printf '%s' "$rec" | awk -v n="$n" '$1==n && $2=="Windows" {print $3}' | sort -u | tr '\n' ' ')"
       has_mac=0; has_win=0; [ "${mac_keys// /}" ] && has_mac=1; [ "${win_keys// /}" ] && has_win=1
@@ -364,7 +370,7 @@ EOF
       bad "PR(s) without both OS proofs in the thread:$missing — a tag ships only what was checked on both"
     fi
   else
-    note "gh not available — OS-proof check NOT run (counts as unchecked, not as green)"
+    unrun "gh not available — OS-proof check NOT run"
   fi
 
   # 9. the consumer is named
@@ -424,9 +430,12 @@ EOF
 fi
 
 echo
-if [ "$failed" -eq 0 ]; then
-  echo "preflight $TAG: $checks checks run, all green"
-else
-  echo "preflight $TAG: $failed of $checks checks FAILED — do not tag"
+if [ "$failed" -ne 0 ]; then
+  echo "preflight $TAG: $failed of $checks checks FAILED, $unchecked NOT run — do not tag"
+  exit 1
+elif [ "$unchecked" -ne 0 ]; then
+  echo "preflight $TAG: $checks of $((checks + unchecked)) checks run and green, $unchecked NOT run — not green, do not tag until they run"
+  exit 3
 fi
-exit "$([ "$failed" -eq 0 ] && echo 0 || echo 1)"
+echo "preflight $TAG: $checks of $checks checks run, all green"
+exit 0

@@ -19,7 +19,9 @@ The script runs every `check:` of the registered ledgers and reports:
   UNPROVEN    an open entry whose check was green the first time it was seen: no negative
               control, so "done" is unproven (operator 2026-10-28). The first results live in
               .claude-state/ledger-reconcile-seen.json; a brain's first run is a baseline, a
-              changed check is seen anew, a hand run with --ledger keeps no memory.
+              changed check is seen anew, a hand run with --ledger keeps no memory. An entry line
+              `negative-control: <sha>` lifts it when the check, run by this script against that
+              commit's tree, is red there.
   PIN-MET     an open `check: none` entry that names the pin and PRs (`#N`, `agent-brain#N`), and
               every one of them is in the brain's pinned core (`pin_repo`, default `core`): its
               head or merge commit is an ancestor of the checkout (`gh pr view` + `git merge-base
@@ -294,6 +296,35 @@ EXIT_DATE = re.compile(r"^\s*(?:[-*]\s+)?`?exit:\s*[\w-]+\s+(20\d\d-\d\d-\d\d)",
 # An entry the operator parked ("passt jetzt mal so", taken up again on their word) is not DONE-OPEN while its
 # check passes: the check measured the work so far, the operator chose to stop there. Measured 2026-11-25 on a
 # Windows brain: two parked entries stood in every start report as "check green - tick it" since the park.
+# A negative control said in the entry (2026-12-05, macOS instance: an entry carried "the check is red against the state
+# before the work: <sha>" in prose, and only a changed check text lifted UNPROVEN). The field names the commit; the
+# reader runs the check itself against that commit's tree - a control the entry only claims proves nothing.
+NEG_CONTROL = re.compile(r"^\s*(?:[-*]\s+)?`?negative-control:\s*([0-9a-f]{7,40})\b", re.M)
+
+
+def control_red(chk, root, sha, timeout, shell):
+    """Run the check in a copy of `sha`'s tree (git archive into a temp dir: no worktree, no index touched). True when
+    it is red there, False when green, None when the commit or its archive cannot be read."""
+    import io
+    import tarfile
+    import tempfile
+    try:
+        r = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", sha], capture_output=True,
+                           timeout=timeout)
+        if r.returncode != 0:
+            return None
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(fileobj=io.BytesIO(r.stdout)) as t:
+                if hasattr(tarfile, "data_filter"):
+                    t.extractall(tmp, filter="data")
+                else:
+                    t.extractall(tmp)
+            res = run_check(chk, tmp, timeout, shell)
+    except (OSError, subprocess.SubprocessError, tarfile.TarError):  # CHECK-OK: None = the commit or archive cannot be read; the caller then leaves the entry unproven (the strict side), without naming it
+        return None
+    return {"fail": True, "pass": False}.get(res)
+
+
 PARKED_EXIT = re.compile(r"^\s*(?:[-*]\s+)?`?exit:\s*parked\b", re.M)
 
 
@@ -517,6 +548,10 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             # A brain's first run records "baseline": checks written before this rule are not judged.
             if seen is not None and res in ("pass", "fail"):
                 first = seen.setdefault(key, "baseline" if baseline else res)
+            if res == "pass" and not e["done"] and first == "pass" and seen is not None:
+                m = NEG_CONTROL.search(e["text"])
+                if m and control_red(chk, root, m.group(1), timeout, shell):
+                    first = seen[key] = "fail"   # red at the named commit: proven, judged as seen red once
             if res in ("timeout", "error"):
                 out["broken"].append(f"{label(e, rel)} ({res})")
             elif res == "pass" and not e["done"] and first == "pass":
@@ -621,12 +656,14 @@ def main():
         # The DONE-OPEN entries machine-readably, with the run's time (audit-audit 2026-11-02, package D: entries
         # whose work shipped in a new pin stayed listed as open own work for up to 17 sessions, because the brief
         # above is prose only). open-items.py reads this file and lists such an entry as "check green - tick it",
-        # never as open work, while the result is fresher than the ledger file.
+        # never as open work, while the result is fresher than the ledger file. `regressed` (ticked, check
+        # red) too: the weekly core check (scripts/core-check.py, C5) re-measures both directions from here.
         res_path = seen_path.with_name("ledger-reconcile.json")
         tmp = res_path.with_name(f"{res_path.name}.{os.getpid()}")
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"at": time.time(), "done_open": r.get("done_open_at", []),
-                       "unproven": r.get("unproven_at", [])}, f, ensure_ascii=False, sort_keys=True)
+                       "unproven": r.get("unproven_at", []), "regressed": list(r.get("regressed", []))},
+                      f, ensure_ascii=False, sort_keys=True)
         os.replace(tmp, res_path)
     r.pop("done_open_at", None)
     r.pop("unproven_at", None)

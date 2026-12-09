@@ -54,6 +54,16 @@ git -C "$T/core" tag v2.1.4
 probe "open scope whose tag v2.1.4 already stands reads as closed" "git checkout -b feat/new" allow
 git -C "$T/core" tag -d v2.1.4 >/dev/null
 probe "tag removed again: the open scope holds" "git checkout -b feat/new" block
+# The tag on the remote counts (macOS 2026-12-05: v2.1.8 on the remote, the local checkout had not fetched it, a new PR
+# was held). The "remote" is a local bare repo named agent-brain.git, so no network is touched.
+mkdir -p "$T/o"; git init -q --bare -b main "$T/o/agent-brain.git"
+git -C "$T/core" remote set-url origin "$(native "$T/o/agent-brain.git")"
+git -C "$T/core" push -q origin main 2>/dev/null
+probe "negative control: the remote has no tag either - holds" "git checkout -b feat/new" block
+git -C "$T/o/agent-brain.git" tag v2.1.4 main
+probe "tag only on the remote, not fetched here: reads as closed" "git checkout -b feat/new" allow
+git -C "$T/o/agent-brain.git" tag -d v2.1.4 >/dev/null
+git -C "$T/core" remote set-url origin https://example.invalid/o/agent-brain.git
 # No scope before a pin is due (operator 2026-11-12): an open scope without the operator's word was opened while the
 # train still collected - it holds nothing.
 scope open '["feat/listed"]' '""'

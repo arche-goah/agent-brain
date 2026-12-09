@@ -52,7 +52,12 @@ about a tenth of a brain-scan.
    recommendation first, through the question tool if a decision is theirs. No fix is
    applied from inside this review (Order Fidelity #5); a clear, reversible, own-terrain fix
    goes into the next order or the ledger as `origin: derived`.
-5. **Append the review's date** to the instance's maintenance ledger so the next run can
+5. **Check every proposal against the operator's earlier decisions** before the report goes out:
+   `node core/helpers/decision-register.cjs --proposals docs/maintenance/root-cause-review-<date>.md`
+   (the instance's register, plus its dated correction protocol when `decision-register.json` names
+   one as `protocol`). Each hit is marked in the report next to its proposal: `against decision
+   <date>: "<answer>"` and either dropped or kept with what changed since (why: Evidence, 2026-12-05).
+6. **Append the review's date** to the instance's maintenance ledger so the next run can
    `--since` it.
 
 ## What the counts mean
@@ -64,3 +69,11 @@ about a tenth of a brain-scan.
   in step 3 can overrule the count, never the other way round.
 - A root-cause fix built this week is replayed here on purpose: the further instances it
   would have caught ARE its class (operator 2026-10-26); none found = one instance, said so.
+
+## Evidence
+
+The incidents behind steps of this skill; the steps carry only pointers.
+
+2026-12-05 - why step 5 exists: a review proposed a window lock in the bench app two days after the operator
+had removed exactly that lock ("gone entirely, the narrow one stays", in the decision register); nobody read the
+register, and the session that was to build the proposal found the decision.

@@ -12,9 +12,11 @@ State: <brain>/.claude-state/start-findings.json (instance state, never committe
   id             8 hex of the line with dates, shas and numbers normalised — the same finding keeps its id when
                  a count or an age in it changes; a line ending in a list (`…: a, b`) is keyed by its head
   text, detail   the latest line (without `!!`) and its indented sub-lines
+  also           the other lines of this start that share the id (they differ only in a count or a one-word tail);
+                 shown after the text, never dropped
   first_seen, last_seen, sessions_seen (one per distinct session id that saw it, information),
   days_seen, last_day (one per distinct local date that saw it)
-  owner          "ai", or "operator" when the line matches an operator pattern (built-ins below, plus the
+  owner          "ai", or "operator" when any of its lines matches an operator pattern (built-ins below, plus the
                  instance's `operator_patterns` in .claude/rules/start-findings.json)
   handled_at, handled_by, handled_how, handled_session   set by `handled`; cleared (and `reopened` counted) when
                  the finding is back at a later session start — a fix that did not hold is not a fix
@@ -166,14 +168,23 @@ def update(st, found, session, op_rx, day=None):
     seen = set()
     for _, _, line, sub in found:
         k = fid(line)
+        txt = re.sub(r"^!!\s*", "", line.strip())
         if k in seen:
+            # Two lines that differ only in a count or a one-word tail share an id (key_text). Both are kept: the
+            # second one's text goes along, never dropped (a red fixture vanished from the first reply this way -
+            # two `selftest: red fixture: <name>` lines became one finding, the second name gone).
+            if txt != fs[k]["text"] and txt not in fs[k]["also"]:
+                fs[k]["also"].append(txt)
+            if op_rx.search(line):
+                fs[k]["owner"] = "operator"   # any line of the id that is the operator's makes the finding theirs
             continue
         seen.add(k)
         e = fs.get(k)
         fresh = e is None
         if fresh:
             e = fs[k] = {"id": k, "first_seen": t, "sessions_seen": 0}
-        e["text"] = re.sub(r"^!!\s*", "", line.strip())
+        e["text"] = txt
+        e["also"] = []
         e["detail"] = [s.strip() for s in sub]
         e["owner"] = "operator" if op_rx.search(line) else "ai"
         if fresh or new_session:
@@ -197,6 +208,11 @@ def update(st, found, session, op_rx, day=None):
 
 def open_items(st):
     return [e for e in st.get("findings", {}).values() if not e.get("closed_at")]
+
+
+def shown_text(e):
+    also = e.get("also") or []
+    return e.get("text", "") + (f" | also: {' | '.join(also)}" if also else "")
 
 
 def brief(st, loud_after, current=None):
@@ -224,7 +240,7 @@ def brief(st, loud_after, current=None):
         tags = "+".join(t for t, on in (("operator", e in shown_op), ("loud", e in loud)) if on)
         rep = (f"seen on {e.get('days_seen', 0)} days ({e.get('sessions_seen', 0)} sessions), not handled: "
                if e in loud else "")
-        out.append(f"!! [finding|{tags}] {e['id']} {rep}{e['text']}")
+        out.append(f"!! [finding|{tags}] {e['id']} {rep}{shown_text(e)}")
     if len(oper) > BRIEF_MAX:
         out.append(f"!! [finding|operator] {len(oper) - BRIEF_MAX} more need the operator: python3 core/scripts/start-findings.py list --owner operator (or `python`)")
     return out
@@ -274,7 +290,7 @@ def cmd_list(a, root):
             flags.append(f"back {e['reopened']}x after handled")
         if e.get("closed_at"):
             flags.append(f"closed {e['closed_at'][:10]}")
-        print(f"{e['id']} [{' · '.join(flags)}] {e.get('text', '')}")
+        print(f"{e['id']} [{' · '.join(flags)}] {shown_text(e)}")
         for s in e.get("detail") or []:
             print(f"    {s}")
     if not items:
