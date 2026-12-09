@@ -22,6 +22,7 @@ else if (/issues\/comments\/222/.test(a)) console.log(JSON.stringify({ user: { l
 else if (/pr view 5/.test(a)) console.log(JSON.stringify({ number: 5, title: 'fix(x): y', body: 'the body' }));
 else if (/issues\/comments\/666/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', body: '**Finding (builder: the author, non-blocking) - a nit**' }));
 else if (/pulls\/5\/reviews\/777/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, submitted_at: 'x', state: 'CHANGES_REQUESTED', html_url: 'u', body: '' }));
+else if (/pr view 7/.test(a)) console.log(JSON.stringify({ number: 7, title: 'feat(y): own', body: 'own PR\n<!-- instance-key: ' + process.env.KEYX + ' -->' }));
 else if (/pulls\/comments\/555/.test(a)) console.log(JSON.stringify({ user: { login: 'peer' }, created_at: 'x', html_url: 'u', path: 'helpers/x.cjs', line: 12, body: 'inline: this regex misses CRLF' }));
 else { console.error('gh stub: no such object'); process.exit(1); }
 STUB
@@ -77,6 +78,41 @@ ib read rv:777 >/dev/null; out=$(ib list); case "$out" in *"rv:777 (reads as P1)
 mv "$T/root/.claude-state/inbox.json" "$T/inbox.saved"; mkdir "$T/root/.claude-state/inbox.json"
 out=$(ib --stop); case "$out" in *'"decision":"block"'*"could not be read or saved"*) ok "an inbox that cannot be saved holds, never silent (W5)";; *) bad "unsavable inbox: $out";; esac
 rmdir "$T/root/.claude-state/inbox.json"; mv "$T/inbox.saved" "$T/root/.claude-state/inbox.json"
+
+# --- Windows review of #739 (2026-12-09): the state is kept, never silently reset; a replaced log is read from its start;
+# the first run starts at the log's end; own PRs and pushes are done on read; two sessions do not overwrite each other.
+ST="$T/root/.claude-state/inbox.json"
+cp "$ST" "$T/good.json"
+printf '{"cursor": 12, "items": {' > "$ST"
+out=$(ib --stop); case "$out" in *'"decision":"block"'*"inbox.json"*"not valid JSON"*) ok "a corrupt inbox.json holds and names the file";; *) bad "corrupt state: $out";; esac
+[ "$(cat "$ST")" = '{"cursor": 12, "items": {' ] && ok "  ... and is kept as it was, never overwritten" || bad "corrupt state was overwritten: $(head -c 80 "$ST")"
+out=$(ib triage c:666 P2 "answer the nit in the thread"); case "$out" in *"not valid JSON"*) ok "  ... a CLI command refuses it as well";; *) bad "CLI on corrupt state: $out";; esac
+cp "$T/good.json" "$ST"
+ib2() { CLAUDE_PROJECT_DIR="$(native "$T/r2")" node "$IB" "$@" 2>&1; }
+mkdir -p "$T/r2/.claude-state/collab-watch"; L2="$T/r2/.claude-state/collab-watch/events.log"
+ib2 status >/dev/null   # an inbox before its log: the log is new from its first line on
+printf 'NOTE: collaboration watch armed\nPR o/core #81: a (peer)\n' > "$L2"
+for i in 1 2 3 4 5 6 7 8; do printf 'NOTE: padding line %s of the first log, long enough to move the cursor\n' "$i" >> "$L2"; done
+out=$(ib2 status); case "$out" in *'"unread":1'*) ok "control: the first log's item is taken in";; *) bad "first log: $out";; esac
+{ printf 'NOTE: collaboration watch armed\nPR o/core #91: b (peer)\n'
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf 'NOTE: padding line %s of the regrown log, longer than the old one\n' "$i"; done
+  printf 'PR o/core #92: c (peer)\n'; } > "$L2"
+out=$(ib2 list); case "$out" in *"pr:o/core#91"*"pr:o/core#92"*) ok "a log truncated and regrown past the old cursor is read from its start (no line skipped)";; *) bad "regrown log: $out";; esac
+case "$out" in *"pr:o/core#81"*) ok "  ... and the items already known stay once";; *) bad "known item lost: $out";; esac
+ib3() { CLAUDE_PROJECT_DIR="$(native "$T/r3")" node "$IB" "$@" 2>&1; }
+mkdir -p "$T/r3/.claude-state/collab-watch"; L3="$T/r3/.claude-state/collab-watch/events.log"
+for i in 1 2 3; do printf 'PR o/core #6%s: old history (peer)\n' "$i" >> "$L3"; done
+out=$(ib3 --stop); [ -z "$out" ] && ok "the first run starts at the log's end: its history is no item" || bad "first run took the history in: $out"
+printf 'PR o/core #7: feat(y): own (me)\nPUSH o/core #7: 1 commit, new head abc1234\n' >> "$L3"
+out=$(ib3 --stop); case "$out" in *"2 collaboration item(s)"*) ok "  ... a line after it is taken in";; *) bad "after first run: $out";; esac
+ib3 read --all >/dev/null; out=$(ib3 list)
+case "$out" in *"pr:o/core#7"*|*"push:o/core#7"*) bad "an own PR or push (instance key in its body) waits for triage: $out";; *) ok "an own PR and a push to it are done on read";; esac
+touch "$T/r3/.claude-state/inbox.json.lock"
+out=$(ib3 status); case "$out" in *"locked by another session"*) ok "a fresh lock of another session is waited for, then named, never written past";; *) bad "fresh lock: $out";; esac
+node -e 'const fs=require("fs");const t=new Date(Date.now()-120000);fs.utimesSync(process.argv[1],t,t)' "$(native "$T/r3/.claude-state/inbox.json.lock")"
+out=$(ib3 status); case "$out" in *'"done":2'*) ok "  ... a stale lock (a crashed session) is taken over";; *) bad "stale lock: $out";; esac
+[ -e "$T/r3/.claude-state/inbox.json.lock" ] && bad "the lock is left behind" || ok "  ... and released after the write"
+compgen -G "$T/r3/.claude-state/*.tmp*" >/dev/null && bad "a temp file is left behind" || ok "the state is written by rename, no temp file left"
 
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

@@ -108,7 +108,10 @@ and its Stop check `INBOX`:
    (the finding's `builder:`; for "the macOS instance" / "the PR author" that is THIS session unless the ledger
    names another live one).
 3. **Work the list by priority:** `list`, then `done <id> "<how>"` per item.
-The turn does not end while an item is unread or untriaged.
+The turn does not end while an item is unread or untriaged. The first run starts at the log's end; own posts, own
+PRs and pushes to them are done on read. The Stop check `UNREAD` (`delivered-read-gate.cjs`) is the same rule for
+one turn: a shared-memory file DELIVERED into this turn is opened in it; the inbox covers what the watch LOGGED
+across turns, including what a cut notification never showed. `read sm:<path>` satisfies both.
 
 ## Autonomous handling — the DEFAULT once armed
 

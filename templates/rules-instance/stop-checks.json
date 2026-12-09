@@ -268,7 +268,7 @@
       "extract": "INBOX: ([^\\n]+?)\\.\\n",
       "template": "Collaboration inbox: {1} - read each in full, triage, then work by priority",
       "maxLength": 200,
-      "_note": "Carrier of the operator order 2026-12-02 (23 reviews lay unread for hours behind a cut watch notification): every event the collaboration watch logged is read in full, triaged and worked; silent where no watch log exists."
+      "_note": "Carrier of the operator order 2026-12-02 (23 reviews lay unread for hours behind a cut watch notification): every event the collaboration watch logged is read in full, triaged and worked; silent where no watch log exists. Not a sub-agent check: the session that armed the watch triages, so this row carries no `subagent` key."
     }
   ],
   "_optional_checks_comment": "Opt-in per instance, decided with the operator: move an entry into \"checks\" to switch it on. The dispatcher reads only \"checks\".",

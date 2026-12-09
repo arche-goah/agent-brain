@@ -17,6 +17,20 @@
  *   CI-RED <repo> ... <run url>           -> ci:<url>          read: the failed log lines (gh run view)
  *   shared-memory inbox "¶ <path>" and FOUND file lists -> sm:<path>   read: the file from the shared-memory clone
  * NOTE / SESSIONS / OVERLAP / ERROR lines are watch state, not items.
+ * The first run starts at the log's end (its history was reported by the watch already); a log emptied and regrown
+ * in place is read from its start again (the bytes before the cursor identify it); items are kept once, by id.
+ *
+ * Frequency design: every turn end in a brain that has a watch log, no quiet period, on purpose - the case it exists
+ * for is an event that arrived in a burst nobody looked at, and a quiet period would let exactly that turn end. What
+ * keeps it cheap: only lines after the cursor are new (measured on Windows 2026-12-09: 86 ms with 5000 logged pushes);
+ * the first run takes no history in; own posts, own PRs and pushes to them are done on read; one `read --all` plus
+ * one triage sentence per item ends the hold, and `triage <id> none "<why>"` is the way out for an item that needs
+ * nothing. Not a sub-agent check (no `subagent` key in the template row): the session that armed the watch triages.
+ *
+ * Next to `delivered-read-gate.cjs` (Stop check UNREAD): that gate holds a shared-memory fact file DELIVERED into
+ * this turn (an inbox line in the transcript) and not opened in the same turn; this inbox holds what the watch LOGGED
+ * across turns, including entries a cut notification never delivered. Both mean "delivered is not read". A
+ * `read sm:<path>` here prints the file whole by a command that names its file name, the form UNREAD counts as read.
  *
  * CLI (state `<root>/.claude-state/inbox.json`; root = $CLAUDE_PROJECT_DIR or the working directory):
  *   node inbox.cjs ingest                     take the log's new lines in
@@ -44,15 +58,59 @@ const EVENTS = process.env.INBOX_EVENTS || path.join(ROOT, '.claude-state', 'col
 const GH = process.env.INBOX_GH || 'gh';
 const PRIOS = ['P1', 'P2', 'P3'];
 
+// The state is kept, never silently reset (Windows review of #739, 2026-12-09: a corrupt inbox.json read as an empty
+// one, the Stop check restarted from cursor 0 and overwrote all earlier triage). Missing = a new inbox (null); a file
+// that is not a state throws, names itself and stays as it is.
 function load() {
-  try {
-    const t = fs.readFileSync(STATE, 'utf8');
-    return JSON.parse(t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t);   // a BOM is no broken file
-  } catch (e) { return { cursor: 0, items: {} }; }
+  let t;
+  try { t = fs.readFileSync(STATE, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+  let s;
+  try { s = JSON.parse(t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t); } catch (e) {   // a BOM is no broken file
+    throw new Error(`the inbox state ${STATE} is not valid JSON (${e.message}); it is kept as it is - repair it or move it aside`);
+  }
+  if (!s || typeof s !== 'object' || !Number.isInteger(s.cursor) || !s.items || typeof s.items !== 'object') {
+    throw new Error(`the inbox state ${STATE} has no cursor and items; it is kept as it is - repair it or move it aside`);
+  }
+  return s;
 }
+// Written to a temp file and renamed: a torn write never leaves half a state.
 function save(s) {
   fs.mkdirSync(path.dirname(STATE), { recursive: true });
-  fs.writeFileSync(STATE, JSON.stringify(s, null, 1) + '\n');
+  const tmp = `${STATE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 1) + '\n');
+  fs.renameSync(tmp, STATE);
+}
+// Two sessions on one working copy (core working rule #12) both load-modify-save this file at their turn ends: the
+// change runs under a lock file, so one session's triage is never overwritten by the other's. A lock older than
+// LOCK_STALE_MS is a crashed holder and is taken over; a fresh one is waited for, then named.
+const LOCK = STATE + '.lock';
+const LOCK_STALE_MS = 30000;
+function withLock(fn) {
+  fs.mkdirSync(path.dirname(STATE), { recursive: true });
+  const until = Date.now() + 3000;
+  for (;;) {
+    try { fs.closeSync(fs.openSync(LOCK, 'wx')); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let age = 0;
+      try { age = Date.now() - fs.statSync(LOCK).mtimeMs; } catch (_) { continue; }
+      if (age > LOCK_STALE_MS) { fs.rmSync(LOCK, { force: true }); continue; }
+      if (Date.now() > until) throw new Error(`the inbox is locked by another session (${LOCK}); a lock older than ${LOCK_STALE_MS / 1000} s is taken over`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(LOCK, { force: true }); }
+}
+/** Load (a new inbox when none exists), change, save - under the lock. */
+function update(fn) {
+  return withLock(() => {
+    const s = load() || { cursor: null, items: {} };
+    const r = fn(s);
+    save(s);
+    return r;
+  });
 }
 
 function smRepo() {
@@ -84,10 +142,27 @@ function itemsOf(line) {
   return out;
 }
 
+// The bytes just before the cursor identify the log the cursor belongs to. The watch empties events.log in place at
+// arming (`: > events.log` above 1 MB: same file, same first line "NOTE: ... armed"), and a log regrown past the old
+// cursor before the next turn end had its first lines skipped for good (Windows review of #739, 2026-12-09). A
+// mismatch reads the log from its start; items already known are kept once (by id).
+const markAt = (buf, at) => crypto.createHash('sha256').update(buf.subarray(Math.max(0, at - 256), at)).digest('hex').slice(0, 16);
+
 function ingest(s) {
   let buf;
-  try { buf = fs.readFileSync(EVENTS); } catch (e) { return 0; }
-  if (s.cursor > buf.length) s.cursor = 0;   // the log was rotated or replaced
+  try { buf = fs.readFileSync(EVENTS); } catch (e) {
+    if (s.cursor === null) s.cursor = 0;   // an inbox before its log: the log is new from its first line on
+    return 0;
+  }
+  if (s.cursor === null) {
+    // The first run starts at the log's end (review of #739: the whole history - up to 1 MB - became unread items
+    // before any turn could end). What the watch logged before the inbox existed was reported by the watch itself.
+    s.cursor = buf.lastIndexOf(10) + 1;
+    s.mark = markAt(buf, s.cursor);
+    s.since = new Date().toISOString();
+    return 0;
+  }
+  if (s.cursor > buf.length || (s.cursor > 0 && s.mark && markAt(buf, s.cursor) !== s.mark)) s.cursor = 0;   // replaced or regrown
   const text = buf.slice(s.cursor).toString('utf8');
   const cut = text.lastIndexOf('\n') + 1;    // a half-written last line waits for the next call
   let n = 0;
@@ -99,6 +174,7 @@ function ingest(s) {
     }
   }
   s.cursor += Buffer.byteLength(text.slice(0, cut), 'utf8');
+  s.mark = markAt(buf, s.cursor);
   return n;
 }
 
@@ -119,7 +195,8 @@ function fullText(it) {
     return `${d.user && d.user.login} ${d.submitted_at} ${d.state} ${d.html_url}\n\n${d.body || ''}`;
   }
   if (it.kind === 'pr' || it.kind === 'push') {
-    const fields = it.kind === 'pr' ? 'number,title,state,author,headRefOid,body,files' : 'number,title,headRefOid,commits';
+    // a push carries its PR's body too: the instance key there says whose PR it is
+    const fields = it.kind === 'pr' ? 'number,title,state,author,headRefOid,body,files' : 'number,title,headRefOid,body,commits';
     return gh(['pr', 'view', it.n, '-R', it.repo, '--json', fields]);
   }
   if (it.kind === 'ci') return gh(['run', 'view', it.url.replace(/.*\/runs\//, ''), '-R', it.repo, '--log-failed']);
@@ -136,9 +213,11 @@ function ownKey() {
   return id ? crypto.createHash('sha256').update('instance-key:' + id).digest('hex').slice(0, 10) : '';
 }
 
+// The gh calls run outside the lock (a read of many items takes long); `read` returns what to record, `applyRead`
+// records it in the state loaded under the lock.
 function read(s, ids) {
-  const key = ownKey();
   let rc = 0;
+  const got = [];
   for (const id of ids) {
     const it = s.items[id];
     if (!it) { console.log(`=== ${id}: no such item`); rc = 1; continue; }
@@ -147,13 +226,23 @@ function read(s, ids) {
       console.log(`=== ${id}: NOT READ - ${String(e.message || e).split('\n')[0]}`); rc = 1; continue;
     }
     console.log(`=== ${id} (${it.kind}) - ${it.line.slice(0, 160)}\n${text}\n=== end of ${id}`);
+    got.push([id, text]);
+  }
+  return { rc, got };
+}
+function applyRead(s, got) {
+  const key = ownKey();
+  for (const [id, text] of got) {
+    const it = s.items[id];
+    if (!it) continue;
     it.read = { at: new Date().toISOString(), chars: text.length, sha: crypto.createHash('sha256').update(text).digest('hex').slice(0, 12) };
     it.suggest = suggestPrio(it, text);
+    // An own post, an own PR and a push to it (this instance's key in the text) are done on read (review of #739:
+    // own work needed a triage sentence each).
     const mine = key && new RegExp(`instance-key:\\s*${key}\\b`, 'i').test(text);
-    if (mine && ['comment', 'review-comment', 'review'].includes(it.kind)) Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
+    if (mine && ['comment', 'review-comment', 'review', 'pr', 'push'].includes(it.kind)) Object.assign(it, { status: 'done', triage: { prio: 'none', action: 'own post' } });
     else if (it.status === 'unread') it.status = 'read';
   }
-  return rc;
 }
 
 // The suggested priority, from the full text (design review 2026-12-03, P4): a blocking finding, a negative verdict
@@ -210,27 +299,44 @@ function stop(s) {
 }
 
 function main(argv) {
-  const s = load();
   const [cmd, ...rest] = argv;
   if (cmd === '--stop') {
     // The Stop check: an instance without the watch log has no inbox (silent). An inbox that cannot be read or saved
-    // holds - silence on an error would read like an empty inbox (design review 2026-12-03, W5).
+    // holds - silence on an error would read like an empty inbox (design review 2026-12-03, W5); a corrupt state is
+    // such an error, never an empty inbox (review of #739).
     let msg = '';
-    try { ingest(s); save(s); msg = stop(s); } catch (e) {
-      msg = `INBOX: the inbox could not be read or saved (${String(e.message || e).split('\n')[0]}).\n`
+    try { msg = update((s) => { ingest(s); return stop(s); }); } catch (e) {
+      msg = `INBOX: the inbox could not be read or saved - ${String(e.message || e).split('\n')[0]}.\n`
         + 'Nothing is known about unread items until it can - fix the state file or the watch log, then read and triage.';
     }
     if (msg) process.stdout.write(JSON.stringify({ decision: 'block', reason: msg }) + '\n');
     return 0;
   }
-  ingest(s);
+  try { return command(cmd, rest); } catch (e) {
+    console.error(`inbox: ${String(e.message || e).split('\n')[0]}`);
+    return 2;
+  }
+}
+
+function command(cmd, rest) {
+  if (cmd === 'read') {
+    const snap = update((s) => { ingest(s); return s; });
+    const ids = rest[0] === '--all' ? Object.keys(snap.items).filter((id) => snap.items[id].status === 'unread') : rest;
+    if (!ids.length) console.log('inbox: nothing unread');
+    const { rc, got } = read(snap, ids);
+    update((s) => applyRead(s, got));
+    return rc;
+  }
+  return update((s) => {
+    ingest(s);
+    return run(s, cmd, rest);
+  });
+}
+
+function run(s, cmd, rest) {
   let rc = 0;
   if (cmd === 'ingest') console.log(`inbox: ${JSON.stringify(counts(s))}`);
-  else if (cmd === 'read') {
-    const ids = rest[0] === '--all' ? Object.keys(s.items).filter((id) => s.items[id].status === 'unread') : rest;
-    if (!ids.length) console.log('inbox: nothing unread');
-    rc = read(s, ids);
-  } else if (cmd === 'triage') {
+  else if (cmd === 'triage') {
     const li = rest.indexOf('--lower');
     const lower = li >= 0 ? rest.slice(li + 1).join(' ') : '';
     const words = li >= 0 ? rest.slice(2, li) : rest.slice(2);
@@ -244,7 +350,6 @@ function main(argv) {
   } else if (cmd === 'list') list(s);
   else if (cmd === 'status') console.log(`inbox: ${JSON.stringify(counts(s))}`);
   else { console.error('usage: inbox.cjs ingest | read <id>...|--all | triage <id> P1|P2|P3|none "<text>" | done <id> "<how>" | list | status | --stop'); rc = 2; }
-  save(s);
   return rc;
 }
 
