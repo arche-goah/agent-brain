@@ -45,7 +45,7 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { isNotification, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
+const { isNotification, isTranscriptRecord, isAgentOrigin, isSkillExpansion, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
 // The classifier's own form of a question-tool answer: its record of the answer is matched on this text.
 const { answerText: classifierAnswerText } = require('./intent-classifier.cjs');
 // A push is git's push SUBCOMMAND, not "git … push" anywhere in the line (git-push.cjs, 2026-10-26).
@@ -279,8 +279,11 @@ function analyze(transcriptPath) {
       // transcript; a message typed mid-turn arrives as a queued_command (handled above).
       // The /goal frame is harness text (never the operator's word, above), but it opens a turn that names no
       // condition: an earlier typed condition does not carry past it. It arrives as an isMeta record, which
-      // operatorPrompt skips, so it is read from the record's own text before that filter.
-      const raw = typeof msg.content === 'string' ? msg.content
+      // operatorPrompt skips, so it is read from the record's own text before that filter - but only from a harness
+      // record (isMeta, no source tool, no peer or timer origin): a sub-agent hand-back or a loaded skill whose text
+      // begins with that sentence is not the frame and ends no condition (train review 2026-12-09).
+      const harness = d.isMeta === true && !isAgentOrigin(d) && !isSkillExpansion(d);
+      const raw = !harness ? '' : typeof msg.content === 'string' ? msg.content
         : (Array.isArray(msg.content) ? msg.content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n') : '');
       if (/^A session-scoped Stop hook is now active with condition:/.test(raw)) { operator = ''; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0; continue; }
       const t = operatorPrompt(d);
