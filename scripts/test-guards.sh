@@ -467,6 +467,8 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: --method PUT form" Bash command "gh api --method PUT repos/o/r/pulls/5/merge" block
   tr_probe "mechanism-guard/core rule: GET of the merge state" Bash command "gh api repos/o/r/pulls/5/merge" allow
   tr_probe "mechanism-guard/core rule: gh pr merge itself" Bash command "gh pr merge 5 --squash" allow
+  # 2026-12-09: the beta pin #909 was admin-merged past the ruleset's OS checks
+  tr_probe "mechanism-guard/core rule: merge with --admin" Bash command "gh pr merge 909 -R o/r --merge --admin" block
   tr_probe "mechanism-guard/core rule: marker without the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: faster" block
   # 2026-12-08: a relative worktree path is resolved against the -C folder (a worktree landed inside core/)
   tr_probe "mechanism-guard/core rule: worktree add with a relative path" Bash command "git -C /b/core worktree add -b fix/x wt-x origin/main" block

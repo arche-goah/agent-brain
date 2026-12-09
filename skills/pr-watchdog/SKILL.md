@@ -46,10 +46,15 @@ at the tag and says so.
    pin (step 3) ends the freeze.
 1. **Race guard before the cut** (why: Evidence, 2026-08-10). `git fetch --tags` and
    `git tag -l vX.Y.Z` in the plugin repo — when the tag exists, the release happened.
-   When a release PR (`chore: release` / a `release/*` branch) is already open, comment
+   When a release PR (`chore: release` / a `release/*` or `train/release-*` branch) is already open, comment
    THERE instead of opening a second one. The loser of a race closes its duplicate with
    a comment naming the tag, the pin and the time — never with a force push.
-2. **Version bump, CHANGELOG header, release commit** on a branch with a PR (a protected
+2. **In the core: `scripts/release.sh` is the path, not this prose** (why: Evidence,
+   2026-12-09). `release.sh wagon X.Y.Z` on the train branch puts version, changelog AND the
+   beta pin into one release-only commit on top of the train - one CI run on both systems,
+   one review round, one merge; after the merge `release.sh tag X.Y.Z` tags main and runs the
+   pin check. No release PR on its own branch, no pin PR. Suites keep steps 2-4 below.
+   **Suites: version bump, CHANGELOG header, release commit** on a branch with a PR (a protected
    main refuses direct edits); `scripts/release-preflight.sh vX.Y.Z` green; then the tag.
    **The release commit inherits the checks** (why: Evidence, 2026-12-03): measure
    `node helpers/release-only.cjs <clone> <reviewed head> <release head>` first. Exit 0
@@ -91,3 +96,6 @@ at the tag and says so.
   release-only helper decides, before any request goes out.
 - 2026-11-02: this skill lived in an instance-only plugin (as a local deviation from the
   one-system rule); the operator moved it into the core ("these should be core skills").
+- 2026-12-09: release 2.1.9 (a version line and a changelog) hit 16 holds; the release PR on its own
+  branch and the separate pin PR got no macOS/Windows CI the ruleset demands, and the pin PR
+  was admin-merged. Since then the core release rides as a wagon on the train (`release.sh`).

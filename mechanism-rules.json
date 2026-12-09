@@ -169,6 +169,12 @@
       "pattern": "\\bgit\\s+-C\\s+(?:\\\"[^\\\"]*\\\"|'[^']*'|\\S+)\\s+worktree\\s+add\\s+(?:(?:-[bB]|--reason)\\s+\\S+\\s+|-{1,2}(?![bB]\\s)[\\w-]+\\s+)*(?![/~$\\\"']|[A-Za-z]:[\\\\/])[^\\s-]\\S*",
       "was": "`git -C <repo> worktree add <relative path>` - git resolves the path against the -C folder, not against the shell's cwd; measured 2026-12-08 on the macOS instance: `cd <scratchpad> && git -C <brain>/core worktree add -b x wt-x origin/main` made the worktree inside the brain's core/ checkout",
       "instead": "Give the worktree an absolute path: `git -C <repo> worktree add -b <branch> <scratchpad>/<name> origin/main`. A worktree made in the wrong place moves with `git -C <repo> worktree move <wrong> <absolute path>`."
+    },
+    {
+      "pattern": "\\bgh\\s+pr\\s+merge\\b[^|;&\\n]*\\s--admin\\b",
+      "was": "a merge with --admin - it passes the ruleset's required checks (both systems' CI, the review) that the admin role may bypass; measured 2026-12-09: the beta pin #909 was admin-merged because its branch got no macOS/Windows CI",
+      "instead": "Let the required checks run: a release or pin rides as the release wagon on a train (scripts/release.sh wagon), where the full OS matrix runs once. A merge the checks cannot pass is a finding against the path, not a case for --admin.",
+      "needs_operator_word": true
     }
   ]
 }
