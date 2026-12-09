@@ -95,7 +95,8 @@ def main(argv=None):
     # on Windows, so the fast push lint ran no selftest there - Windows review of agent-brain#884; OS-9).
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(newline="\n")
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+        sys.stderr.reconfigure(encoding="utf-8")
+    ap =argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--logs")
     ap.add_argument("--os", dest="os_name")
     ap.add_argument("--main-ref", default="origin/main")
