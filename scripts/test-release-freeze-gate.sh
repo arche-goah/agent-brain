@@ -5,11 +5,9 @@
 # Both directions, no network: the "core" is a throwaway repo whose origin URL ends in agent-brain.git.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GATE="$ROOT/helpers/release-freeze-gate.cjs"
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject GATE helpers/release-freeze-gate.cjs
 . "$(dirname "$0")/git-sandbox.sh"
-fail=0; n=0
-ok()  { n=$((n+1)); echo "  OK   $1"; }
-bad() { n=$((n+1)); echo "  FAIL $1"; fail=1; }
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/brain/.claude-state"
@@ -86,7 +84,22 @@ probe "cut recorded: HEAD:train/next past the cut is held" "git -C $CORE push or
 probe "cut recorded: a push of another branch passes" "git -C $CORE push origin feat/after-cut" allow
 probe "cut recorded: the operator's quoted word passes the push" "git -C $CORE push origin train/next # SCOPE-OK: \"push it now\" 2026-12-09" allow
 probe "cut recorded: a push to train/next of another repo passes" "git -C $SUITE push origin train/next" allow "$SUITE"
+git -C "$T/core" reset -q --hard "$CUT"
+probe "cut recorded, at the cut: push --delete of train/next is held (N4)" "git -C $CORE push --delete origin train/next" block
+probe "cut recorded, at the cut: push -d of train/next is held (N4)" "git -C $CORE push -d origin train/next" block
+probe "cut recorded, at the cut: push :train/next is held (N4)" "git -C $CORE push origin :train/next" block
+probe "cut recorded: push --delete of another branch passes" "git -C $CORE push --delete origin feat/old" allow
+# B2 (#914 review): gh pr merge into the cut branch moves the release server-side
+export RELEASE_FREEZE_PR_BASE='{"999":"train/next","998":"main"}'
+probe "cut recorded: gh pr merge of a PR based on train/next is held (B2)" "gh pr merge 999 -R o/agent-brain --squash" block
+probe "cut recorded: gh pr merge of a PR based on main passes" "gh pr merge 998 -R o/agent-brain --squash" allow
+probe "cut recorded: gh pr merge with an unreadable base is held" "gh pr merge 997 -R o/agent-brain --squash" block
+probe "cut recorded: gh pr merge into train/next of another repo passes" "gh pr merge 999 -R o/some-suite --squash" allow
+probe "cut recorded: the operator's quoted word passes the merge" "gh pr merge 999 -R o/agent-brain --squash # SCOPE-OK: \"merge it now\" 2026-12-09" allow
 git -C "$T/core" checkout -q main
+scope open '["feat/listed"]'
+probe "no cut recorded: gh pr merge into train/next is not this gate's (old behaviour)" "gh pr merge 999 -R o/agent-brain --squash" allow
+unset RELEASE_FREEZE_PR_BASE
 scope open '["feat/listed"]' '""'
 probe "open scope without the operator's word holds nothing" "git checkout -b feat/new" allow
 scope closed '[]'
@@ -96,5 +109,4 @@ probe "no scope file" "git checkout -b feat/new" allow
 printf 'not json' > "$T/brain/.claude-state/release-scope.json"
 probe "unreadable scope file fails open" "git checkout -b feat/new" allow
 
-[ "$fail" -eq 0 ] && echo "test-release-freeze-gate: all $n green" || echo "test-release-freeze-gate: FAILED"
-exit "$fail"
+fixture_end

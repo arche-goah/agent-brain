@@ -26,7 +26,8 @@
  * `head` (the release commit's full sha) and `branch` (train/next), written by `release-scope.py cut` - new work
  * targets the collecting branch and cannot move the release: branch starts and `gh pr create` are no longer held. What
  * is held is a `git push` to that branch between cut and tag, unless what it pushes IS the cut (the release commit
- * itself). Without `head` the scope behaves as before (the train/* flow).
+ * itself), a delete of that branch, and a `gh pr merge` whose PR's base is that branch (an unreadable base holds).
+ * Without `head` the scope behaves as before (the train/* flow).
  * Exit 2 = block. Input is read to its end.
  */
 const fs = require('fs');
@@ -81,6 +82,7 @@ function pushes(cmd, ps, cwd) {
       if (w[i] === '-C') { dir = path.resolve(dir, nativeDir(w[i + 1] || '')); i += 2; } else if (w[i] === '-c') i += 2; else i++;
     }
     if (w[i] !== 'push') continue;
+    const del = w.slice(i + 1).some((a) => a === '--delete' || a === '-d');
     const args = w.slice(i + 1).filter((a) => !a.startsWith('-'));   // ponytail: option values (-o x) read as words
     const specs = args.slice(1);
     if (!specs.length) {
@@ -91,8 +93,40 @@ function pushes(cmd, ps, cwd) {
     for (const r of specs) {
       const [a, b] = r.replace(/^\+/, '').split(':');
       const strip = (x) => String(x || '').replace(/^refs\/heads\//, '');
-      out.push({ dir, dst: strip(b === undefined ? a : b), src: a || '' });
+      // a delete (`--delete`/`-d`, or the empty source of `:branch`) moves the branch whatever is local (N4, #914 review)
+      out.push({ dir, dst: strip(b === undefined ? a : b), src: a || '', del: del || (b !== undefined && !a) });
     }
+  }
+  return out;
+}
+
+// Every `gh pr merge` of the command whose PR's base is `branch`: [{ branch, dir, repo, full }] (B2, #914 review: after
+// the cut, a server-side merge into train/next moves the release as a push does). The base is read with one
+// `gh pr view <n> --json baseRefName`; an unreadable base holds (the strict side). RELEASE_FREEZE_PR_BASE (JSON
+// {"<n>": "<base>"}) stands in for gh in the fixture; a PR missing from it is unreadable.
+function merges(cmd, ps, cwd, branch) {
+  const ghs = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
+  if (ghs === null) return null;
+  const out = [];
+  for (const w of ghs) {
+    let pr = '';
+    let repo = '';
+    for (let j = 3; j < w.length; j++) {
+      const r = value(w, j, ['--repo', '-R']);
+      if (r !== null) { repo = r; if (!w[j].includes('=')) j++; continue; }
+      if (!pr && !w[j].startsWith('-')) pr = w[j];
+    }
+    let base = null;
+    try {
+      if (process.env.RELEASE_FREEZE_PR_BASE) base = JSON.parse(process.env.RELEASE_FREEZE_PR_BASE)[pr] || null;
+      else {
+        base = execFileSync('gh', ['pr', 'view', ...(pr ? [pr] : []), ...(repo ? ['-R', repo] : []), '--json', 'baseRefName',
+          '--jq', '.baseRefName'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 }).trim() || null;
+      }
+    } catch (e) { base = null; }
+    if (base !== null && base !== branch) continue;
+    out.push({ branch: base || `${branch} (base of PR ${pr || 'of this branch'} unreadable)`, dir: cwd,
+      repo: repo ? repoName(repo) : '', full: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : '' });
   }
   return out;
 }
@@ -115,10 +149,11 @@ function gate(input) {
   const listed = new Set([...(scope.items || []), ...Object.keys(scope.excluded || {})].map(String));
   const ps = input.tool_name === 'PowerShell';
   // After the cut only a push to the cut branch can move the release; a new branch or PR elsewhere cannot.
-  const found = cut ? (pushes(cmd, ps, input.cwd || process.cwd()) || [])
-    .filter((p) => p.dst === cut.branch && git(p.dir, ['rev-parse', '--verify', '-q', `${p.src || 'HEAD'}^{commit}`]) !== cut.head)
-    .map((p) => ({ branch: p.dst, dir: p.dir, repo: '' }))
-    : starts(cmd, ps, input.cwd || process.cwd());
+  const cwd = input.cwd || process.cwd();
+  const found = cut ? [...(pushes(cmd, ps, cwd) || [])
+    .filter((p) => p.dst === cut.branch && (p.del || git(p.dir, ['rev-parse', '--verify', '-q', `${p.src || 'HEAD'}^{commit}`]) !== cut.head))
+    .map((p) => ({ branch: p.dst, dir: p.dir, repo: '' })), ...(merges(cmd, ps, cwd, cut.branch) || [])]
+    : starts(cmd, ps, cwd);
   if (!found) return 0;
   // A scope whose version tag already stands is a release that has shipped: read it as closed (measured 2026-11-08 on
   // the macOS instance: scope 2.1.4 stayed `open` after tag v2.1.4 and held every new core branch for a day).
@@ -142,7 +177,7 @@ function gate(input) {
   const names = held.map((s) => s.branch).join(', ');
   if (cut) {
     console.error(`BLOCKED (release-freeze-gate): release ${scope.version} is cut on ${cut.branch} at ${cut.head.slice(0, 12)} ` +
-      '(.claude-state/release-scope.json), and this push would move it before the tag.\n' +
+      '(.claude-state/release-scope.json), and this push, delete or merge would move it before the tag.\n' +
       `Merge it after the tag (release-scope.py close), or with the operator's word: # SCOPE-OK: "<the operator's words>" <YYYY-MM-DD>`);
     return 2;
   }
@@ -168,4 +203,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, starts, pushes };
+module.exports = { gate, starts, pushes, merges };
