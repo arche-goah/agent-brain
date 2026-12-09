@@ -49,30 +49,35 @@ at the tag and says so.
    When a release PR (`chore: release` / a `release/*` or `train/release-*` branch) is already open, comment
    THERE instead of opening a second one. The loser of a race closes its duplicate with
    a comment naming the tag, the pin and the time — never with a force push.
-2. **In the core: `scripts/release.sh` is the path, not this prose** (why: Evidence,
-   2026-12-09). `release.sh wagon X.Y.Z` on the train branch puts version, changelog AND the
-   beta pin into one release-only commit on top of the train - one CI run on both systems,
-   one review round, one merge; after the merge `release.sh tag X.Y.Z` tags main and runs the
-   pin check. No release PR on its own branch, no pin PR. Suites keep steps 2-4 below.
-   **Suites: version bump, CHANGELOG header, release commit** on a branch with a PR (a protected
-   main refuses direct edits); `scripts/release-preflight.sh vX.Y.Z` green; then the tag.
-   **The release commit inherits the checks** (why: Evidence, 2026-12-03): measure
-   `node helpers/release-only.cjs <clone> <reviewed head> <release head>` first. Exit 0
-   (changelog text and the version line only) = no new content review, no OS hand check,
-   `core-push-lint.sh --fast`, no request to another machine; the merge gate, preflight
-   check 8 and `shared-memory-post.py` read the same helper. Only a PR that check 8 names as
-   missing its proofs is asked for, by name. When the release is decided before the train's
-   one review round, put the release commit into the train first: one round, one head.
-3. **Marketplace pin — part of the release, never an optional follow-up** (why:
-   Evidence, 2026-08-14): a PR in the marketplace repo that moves the plugin's `ref` to
-   the new tag, by that repo's own merge rules.
-4. **Mechanical proof, not a word:** run `scripts/pin-check.sh` of the marketplace repo
+2. **In the core: `scripts/release.sh wagon X.Y.Z` writes it, `release.sh tag X.Y.Z` follows the merge** (why: Evidence, 2026-12-09) - the prose below is what the script does, suites follow it by hand.
+   **Version bump, CHANGELOG header and the beta pin in ONE release commit, as the last
+   member of the train, before its one review round** (why: Evidence, 2026-12-05): where
+   the marketplace lives in the same repo, the release commit also moves the beta channel's
+   `ref` to the new tag. The train head then carries everything that ships; its one
+   Windows + macOS review and its CI cover it; `scripts/release-preflight.sh vX.Y.Z` green
+   (check 1b: the pin names the tag); after the OK come only the merge and the tag, in one
+   step - no second PR, no second review round, no second question to the operator.
+3. **No pin PR anywhere: version, tag and pin are one step** (why: Evidence, 2026-12-05 and
+   2026-08-14): where the marketplace lives in ANOTHER repo (a suite's pin in a shared
+   marketplace), the pin commit is written with the release, in the same run as the merge
+   and the tag - the release's one review round covers it, no pin PR and no second review.
+   A pin that has not moved when the tag is pushed is the release not finished, never a
+   follow-up for later.
+4. **Mechanical proof, not a word:** in the core `release.sh tag` runs it; elsewhere run `scripts/pin-check.sh` of the marketplace repo
    AFTER every tag; it reports per plugin whether the pin equals the newest tag. The
    release is done when the check is green for the plugin, not when the tag is pushed.
 5. **Bring the instance along:** `core/scripts/brain-update.sh` (submodule and plugin
    update) and measure its effect check green.
 
 ## Evidence
+
+- 2026-12-05: from the train head's Windows + macOS review to the merged pin took 1.9 h (2.1.4)
+  and 1.5 h (2.1.5), with the pin inside the release commit, then 3.1 h, 18.9 h and more than
+  54 h (2.1.6 to 2.1.8), with the pin and the release commit as PRs after the train, each with
+  its own CI round, its own hand checks and its own operator question. The operator, translated: "why
+  were pin and release planned as rounds of their own, with another extra review?" Step 3 had been
+  written when the marketplace was its own repo and was never folded into step 2 after the
+  marketplace moved into the core; every release repaired single holds and kept the extra rounds.
 
 - 2026-08-10: two brains saw the same merges and each opened a release PR for the same
   version (#44 vs #45 of the core's earlier history); the race guard in step 1 exists
