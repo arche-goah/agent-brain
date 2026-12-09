@@ -67,13 +67,16 @@ def processes():
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                            creationflags=0x08000000)
         return [(p.get('Name') or '', p.get('CommandLine') or '') for p in json.loads(r.stdout or '[]')]
-    r = subprocess.run(['ps', '-axo', 'comm=,args='], capture_output=True, text=True, timeout=60)
-    out = []
-    for line in r.stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if parts:
-            out.append((os.path.basename(parts[0]), parts[1] if len(parts) > 1 else ''))
-    return out
+    # args= only: macOS truncates comm= (a Python driver read as "Ce"), so the image name comes from argv[0]
+    # (review 2026-12-09, macOS instance: a running driver was never seen, a second one started every pass).
+    r = subprocess.run(['ps', '-axo', 'args='], capture_output=True, text=True, timeout=60)
+    return [(posix_name(line), line.strip()) for line in r.stdout.splitlines() if line.strip()]
+
+
+def posix_name(args_line):
+    """Image name of a POSIX process from its args line: argv[0]'s base name (a framework python reads as python3.x)."""
+    first = args_line.strip().split(None, 1)[0] if args_line.strip() else ''
+    return os.path.basename(first)
 
 
 def argv_names(cmdline):
@@ -164,8 +167,11 @@ def one_pass(runs, procs, g, memo, dry=False, start=None, t=None):
             st['gave_up'] = True
             report.append(f'{name}: {text}'); continue
         foreign = foreign_gpu(procs)
-        if foreign and g[0] is not None and g[0] >= GPU_BUSY:
-            text = f'not started: {", ".join(foreign)} is working on the GPU ({g[0]} %), {len(todo)} open'
+        # GPU load not measurable (no nvidia-smi, e.g. macOS): an open GPU program counts as working - the operator's
+        # work wins over a restart that cannot prove the GPU is idle (review 2026-12-09, macOS instance).
+        if foreign and (g[0] is None or g[0] >= GPU_BUSY):
+            load = 'not measurable' if g[0] is None else f'{g[0]} %'
+            text = f'not started: {", ".join(foreign)} is working on the GPU ({load}), {len(todo)} open'
             if st.get('gpu_busy') != text and not dry:
                 journal(run, text)
             st['gpu_busy'] = text
@@ -224,6 +230,10 @@ def selftest():
     assert driver_running(run, [('python3', 'python3 -u ../tools/driver.py q.json')])
     assert not driver_running(run, [shell]), 'a shell holding the text is no driver'
     assert not driver_running(run, [('python.exe', 'python driver.py other.json')]), 'another queue is no driver'
+    mac = '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -u /opt/tools/driver.py q.json'
+    assert driver_running(run, [(posix_name(mac), mac)]), 'macOS args= line: argv[0] base name, not truncated comm'
+    assert one_pass([run], [('TouchDesigner', '')], (None, None), {}, start=lambda r: None, t=1.0)[0].startswith('t: not started'), \
+        'GPU not measurable and a GPU program open: no start'
     m = {}
     r = one_pass([run], [shell], (3, 1000), m, start=s, t=T)
     assert started == [1] and 'restarted' in r[0], r
