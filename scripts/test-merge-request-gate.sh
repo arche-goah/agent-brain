@@ -79,13 +79,11 @@ spr 'feat: x' '["Windows OK at head `abc1234`, macOS: all 256 pass at head `abc1
 sprobe "a labelled second verdict in the same line (macOS:) stays a macOS OK" "$M" allow "$D"
 # 2026-12-09 (release 2.1.9, #902/#909): a release-only diff inherits the OS checks of its head.
 printf 'const f=process.env.REL_DIFF;process.stdout.write(f?require("fs").readFileSync(f,"utf8"):"")\n' > "$T/rel.js"
-if command -v cygpath >/dev/null 2>&1; then REL_GH="$T/relgh.cmd"; printf '@node "%s" %%*\r\n' "$(native "$T/rel.js")" > "$REL_GH"
-else REL_GH="$T/relgh"; printf '#!/bin/sh\nexec node "%s" "$@"\n' "$T/rel.js" > "$REL_GH"; chmod +x "$REL_GH"; fi
 printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 9.9.9\ndiff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n-  "version": "9.9.8",\n+  "version": "9.9.9",\n' > "$T/rel.diff"
 printf 'diff --git a/helpers/x.cjs b/helpers/x.cjs\n+x\n' > "$T/code.diff"
 spr 'chore: release' '["Windows OK at head `abc1234`"]'
-REL_DIFF="$(native "$T/rel.diff")" RELEASE_ONLY_GH="$(native "$REL_GH")" sprobe "release-only diff, no macOS line: inherits the head" "$M" allow "$D"
-REL_DIFF="$(native "$T/code.diff")" RELEASE_ONLY_GH="$(native "$REL_GH")" sprobe "control: a code diff, no macOS line" "$M" block "$D"
+REL_DIFF="$(native "$T/rel.diff")" RELEASE_ONLY_GH="$(native "$T/rel.js")" sprobe "release-only diff, no macOS line: inherits the head" "$M" allow "$D"
+REL_DIFF="$(native "$T/code.diff")" RELEASE_ONLY_GH="$(native "$T/rel.js")" sprobe "control: a code diff, no macOS line" "$M" block "$D"
 
 # 2026-11-15 (operator, question tool: "Ja, bauen"): a PR whose every file is under the suite's data_paths needs no OS OK.
 dpr() { node -e 'const f = JSON.parse(process.argv[1]); process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", body: "data: result rows", comments: [], changedFiles: Number(process.argv[2] || f.length), files: f.map((p) => ({path: p}))}))' "$1" "${2-}" > "$T/pr.json"; }

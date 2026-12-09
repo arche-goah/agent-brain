@@ -33,6 +33,7 @@
   "guards": {
     "core:a pr merge through the raw": "risk",
     "core:a merge with --admin - it": "risk",
+    "core:a release written or tagged by": "release",
     "core:a destructive push in a form": "risk",
     "core:a push past the core's pre-push": "risk",
     "core:moving a marketplace pin (any write": "release"
