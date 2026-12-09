@@ -113,6 +113,25 @@ mg_probe "mechanism-guard/plain command" "git status --short" allow
 # The marker is the guard's own escape hatch — if it stopped working, every documented
 # shortcut would be unreachable and the guard would be switched off within a day.
 mg_probe "mechanism-guard/MECHANISM-OK marker" "fixture-shortcut --now  # MECHANISM-OK: proving the escape hatch" allow
+# A pattern JavaScript cannot compile dropped its rule in silence (2026-12-09: a Python `(?s)` rule guarded nothing
+# for two days). A leading inline flag is translated and the rule works; any other broken pattern holds the shell
+# until the rules file is fixed. Own fixture dir, so the cases around keep their clean rules file.
+MG_KEEP=$MG
+MG="$MG_KEEP/broken-rules"; mkdir -p "$MG/.claude/rules" "$MG/.claude-state"
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"the documented path"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/leading (?s) translated: dot crosses the line" 'fixture-a\nfixture-b' block
+mg_probe "mechanism-guard/leading (?s) translated: unrelated command" "git status --short" allow
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?P<py>b)","was":"fixture","stattdessen":"x"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/broken rule holds the shell" "git status --short" block
+mg_probe "mechanism-guard/broken rule: marker passes" "git status --short  # MECHANISM-OK: fixing the rule file next" allow
+if grep -q 'BROKEN RULE (this instance) broken-one' "$MG/.claude-state/mechanism-guard.log" 2>/dev/null; then
+  ok "mechanism-guard/broken rule is named in the log"
+else
+  bad "mechanism-guard/broken rule is not in the log"
+fi
+rm -rf "$MG"; MG=$MG_KEEP
 # A hand-built watcher is a Monitor command, not a Bash one. The guard never reads
 # tool_name, so this proves it is tool-agnostic and the ONLY thing between the class
 # and the guard is the matcher in settings.json. That other half is hook-coverage.py,

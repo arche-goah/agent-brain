@@ -142,9 +142,31 @@ function compile(list, source) {
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null };
-      } catch (_) { return null; }
+      } catch (e) {
+        return retryPython(r, source, e);
+      }
     })
     .filter(Boolean);
+}
+
+// A pattern JavaScript cannot compile used to drop its rule without a word: measured 2026-12-09 on a Windows
+// instance, a rule written with Python's leading inline flag `(?s)` had guarded nothing for two days, and nobody
+// knew. Two answers: a LEADING inline flag group (`(?s)`, `(?i)`, `(?si)` - the form Python and PCRE writers use)
+// becomes the JS flags it means, and the rule works; any other pattern that does not compile is recorded in
+// `broken` and named - the guard holds shell commands while a rule of the instance or the core is broken
+// (see the stdin handler), a tool's broken rule is only named.
+const broken = [];
+function retryPython(r, source, err) {
+  const m = /^\(\?([imsu]+)\)/.exec(String(r.pattern));
+  if (m) {
+    try {
+      const flags = [...new Set(m[1] + (r.target === 'path' || r.case === 'i' ? 'i' : ''))].join('');
+      const re = new RegExp(String(r.pattern).slice(m[0].length), flags);
+      return compile([Object.assign({}, r, { pattern: '(?:)' })], source).map((c) => Object.assign(c, { re }))[0] || null;
+    } catch (_) { /* falls through to broken */ }
+  }
+  broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(err && err.message || err).slice(0, 160) });
+  return null;
 }
 
 function walkUpFor(start, name, maxUp) {
@@ -375,6 +397,25 @@ process.stdin.on('end', () => {
   const marker = /MECHANISM-OK:([\s\S]*)$/.exec(cmd);
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
   const rules = loadRules();
+  // A broken rule of the instance or the core guards nothing; while it stands, a shell command is held and the
+  // rule named (a Write/Edit of the rules file is the way out and is never held here). A tool's broken rule is
+  // named in the log only - the instance cannot fix a plugin's file. The marker passes, as for any rule.
+  const own = broken.filter((b) => b.source === 'this instance' || b.source === 'agent-brain');
+  if (broken.length) {
+    try {
+      fs.appendFileSync(`${project}/.claude-state/mechanism-guard.log`,
+        broken.map((b) => `${new Date().toISOString()} BROKEN RULE (${b.source}) ${b.id}: ${b.error}\n`).join(''));
+    } catch (_) {}
+  }
+  if (own.length && !marker && (isShell(hinTool) || hinTool === 'Monitor')) {
+    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+      permissionDecisionReason: 'MECHANISM CHECK (agent-brain): a rule does not compile in JavaScript and guards nothing:\n'
+        + own.map((b) => `  - ${b.id} (${b.source}): ${b.error}`).join('\n')
+        + '\nDocumented path: fix the pattern in its rules file with Edit (a leading (?s)/(?i) is translated; other '
+        + 'Python-only syntax is not), then repeat the command. Only if that cannot wait: the command with '
+        + '"# MECHANISM-OK: <why>".' } }));
+    hookExit(0);
+  }
   if (marker && !rules.some((r) => r.needsOperatorWord)) hookExit(0);
 
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the
