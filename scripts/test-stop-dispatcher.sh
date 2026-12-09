@@ -407,6 +407,12 @@ case "$(feed7)" in *'kind='*) bad "a .. path climbed out and ran";; *'outside th
 printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/probe.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
 
+# --- one turn-window scan per turn end (Windows content review of the turn-window fix): the dispatcher finds the
+# turn's opener once and hands the offset to its checks (TURN_START_HINT), so ~20 checks do not repeat the scan.
+printf '%s\n' "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{let h='none';try{const x=JSON.parse(process.env.TURN_START_HINT||'');if(Number.isInteger(x.start)&&x.file)h='yes'}catch(e){}console.log(JSON.stringify({decision:'block',reason:'hint='+h}))});" > "$CFG7/scripts/hint.cjs"
+printf '{"checks":[{"label":"HINT","marker":"HINT-PROBE","cmd":"scripts/hint.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
+case "$(feed7)" in *'hint=yes'*) ok "the dispatcher hands its checks the turn's start (TURN_START_HINT)";; *) bad "no turn-start hint handed to the checks: $(feed7)";; esac
+
 echo
 [ "$fail" -eq 0 ] && echo "stop-dispatcher fixtures: ALL passed" || echo "FAILURE"
 exit "$fail"

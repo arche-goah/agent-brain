@@ -22,6 +22,9 @@ const path = require('path');
 
 const EXEC_RE = /(?:^|[\n;&|(]|\$\()\s*(?:(?:env|command|exec|nohup|time)\s+|[A-Za-z_]\w*=\S*\s+)*(?:(?:bash|sh|zsh|python3?|node)(?:\s+-\S+)*\s+)?("[^"\n]+\.(?:sh|py|cjs|mjs|js)"|'[^'\n]+\.(?:sh|py|cjs|mjs|js)'|[^\s;&|()'"]+\.(?:sh|py|cjs|mjs|js))(?=$|[\s;&|)])/g;
 const DECLARED_RE = /^\s*(?:#|\/\/)\s*long-run:\s*detached\b/m;
+// A fixed tail ON PURPOSE, not turn-kind.cjs turnStart: learn() looks for a run backgrounded since the LAST tool call,
+// not for the turn's opener, and it runs on every foreground Bash call, so the mark is normally seconds old. The gap:
+// a result over 512 KB landing between the hand-backgrounded run and the next Bash call hides that run from learning.
 const TAIL_BYTES = 512 * 1024;
 
 function storeFile(project) { return path.join(project, '.claude-state', 'long-runs.json'); }

@@ -97,7 +97,7 @@ const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
 const TAIL_BYTES = 4 * 1024 * 1024;
-const { turnStart } = require('./turn-kind.cjs');
+const { turnStart, shareTurnStart } = require('./turn-kind.cjs');
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
 const { isNotification, queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
@@ -113,7 +113,11 @@ function recordText(msg) {
 function turnKind(transcriptPath) {
   try {
     const size = fs.statSync(transcriptPath).size;
+    // The one scan of this turn end: never a hint inherited from outside, and the result goes to every check
+    // through the environment of the processes started below (turn-kind.cjs, shareTurnStart).
+    delete process.env.TURN_START_HINT;
     const start = turnStart(transcriptPath, size, TAIL_BYTES);
+    shareTurnStart(transcriptPath, size, start);
     const fd = fs.openSync(transcriptPath, 'r');
     const buf = Buffer.alloc(size - start);
     try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }

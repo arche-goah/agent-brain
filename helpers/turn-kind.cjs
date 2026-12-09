@@ -229,8 +229,31 @@ function hasOpener(text) {
   }
   return false;
 }
+/**
+ * ONE scan per turn end (Windows content review: ~20 Stop checks start in parallel, each repeated the doubling scan).
+ * The stop dispatcher scans once and hands the result to its checks in TURN_START_HINT (`shareTurnStart`); a check's
+ * turnStart takes it when it names the same file and a size not larger than the file's now. The transcript only
+ * grows, so the opener found then is still after that start; the gate's own floor is never narrowed by a hint.
+ * Anything else (another file, a longer size = a replaced file, an unreadable hint) falls back to the scan.
+ */
+const HINT_ENV = 'TURN_START_HINT';
+function hinted(file, size, minBytes) {
+  const raw = process.env[HINT_ENV];
+  if (!raw) return null;
+  let h;
+  try { h = JSON.parse(raw); } catch (e) { return null; }
+  const path = require('path');
+  if (!h || typeof h.file !== 'string' || path.resolve(h.file) !== path.resolve(file)) return null;
+  if (!Number.isInteger(h.start) || !Number.isInteger(h.size) || h.start < 0 || h.size > size) return null;
+  return { start: Math.min(h.start, Math.max(0, size - minBytes)), capped: h.capped === true };
+}
+function shareTurnStart(file, size, start) {
+  process.env[HINT_ENV] = JSON.stringify({ file: require('path').resolve(file), size, start, capped: turnStart.capped === true });
+}
 function turnStart(file, size, minBytes) {
   const fs = require('fs');
+  const h = hinted(file, size, minBytes);
+  if (h) { turnStart.capped = h.capped; return h.start; }
   const envMax = Number(process.env.TURN_WINDOW_MAX_BYTES);
   const maxBytes = Number.isFinite(envMax) && envMax > 0 ? envMax : 256 * 1024 * 1024;
   let len = Math.min(size, minBytes);
@@ -255,4 +278,4 @@ function turnStart(file, size, minBytes) {
   }
 }
 
-module.exports = { turnStart, isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, FRAMES, LOCAL };
+module.exports = { turnStart, shareTurnStart, isHeadlessTranscript, projectTranscriptDir, isTurnEnd, isNotification, isSkillExpansion, isPeerMessage, isScheduledPrompt, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers, FRAMES, LOCAL };

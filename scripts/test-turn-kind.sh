@@ -139,4 +139,22 @@ printf '%s\n' "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":$(j
 node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1], JSON.stringify({type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t",content:"x".repeat(3*1024*1024)}]}})+"\n")' "$(native "$W")"
 set -- $(ts "$W" 2097152); [ "$1" -gt 0 ] && [ "$2" = true ] && ok "turnStart: no prompt up to the cap - capped, a notification is no opener" || bad "cap: $*"
 
+# --- the dispatcher's hint (Windows content review): one scan per turn end, every check reuses its offset ------------
+# $1 file, $2 hint JSON -> "<start> <capped>"; the floor is 1 MB as above.
+th() { TURN_START_HINT="$2" node -e 'const fs=require("fs");const {turnStart}=require(process.argv[1]);const f=process.argv[2];const s=turnStart(f,fs.statSync(f).size,1024*1024);process.stdout.write(s+" "+turnStart.capped)' "$(native "$D/turn-kind.cjs")" "$(native "$1")"; }
+HW="$T/hint.jsonl"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"then run the scan"}}' > "$HW"
+node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1], JSON.stringify({type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t",content:"x".repeat(3*1024*1024)}]}})+"\n")' "$(native "$HW")"
+HS=$(node -e 'process.stdout.write(String(require("fs").statSync(process.argv[1]).size))' "$(native "$HW")")
+HF=$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]))' "$(native "$HW")")
+hint() { node -e 'process.stdout.write(JSON.stringify({file:process.argv[1],size:Number(process.argv[2]),start:Number(process.argv[3]),capped:process.argv[4]==="true"}))' "$1" "$2" "$3" "$4"; }
+[ "$(th "$HW" "$(hint "$HF" "$HS" 7 true)")" = "7 true" ] && ok "turnStart: a hint for this file and size is taken as it is (no second scan)" || bad "hint not taken: $(th "$HW" "$(hint "$HF" "$HS" 7 true)")"
+[ "$(th "$HW" "$(hint "$HF.other" "$HS" 7 true)")" = "0 false" ] && ok "turnStart: a hint for another file is ignored" || bad "foreign hint taken: $(th "$HW" "$(hint "$HF.other" "$HS" 7 true)")"
+[ "$(th "$HW" "$(hint "$HF" "$((HS + 1))" 7 true)")" = "0 false" ] && ok "turnStart: a hint for a LONGER file (this one was replaced) is ignored" || bad "stale hint taken"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"a later prompt"}}' >> "$HW"
+set -- $(th "$HW" "$(hint "$HF" "$HS" 0 false)"); [ "$1" = 0 ] && ok "turnStart: the file grew since the hint - the hint's start still holds (append-only)" || bad "grown file: $*"
+HS2=$(node -e 'process.stdout.write(String(require("fs").statSync(process.argv[1]).size))' "$(native "$HW")")
+set -- $(th "$HW" "$(hint "$HF" "$HS2" "$HS2" false)"); [ "$1" -lt "$HS2" ] && [ "$1" -le $((HS2 - 1048576)) ] && ok "turnStart: a hint never narrows the gate's own floor" || bad "hint narrowed the floor: $*"
+[ "$(th "$HW" 'not json')" = "$(ts "$HW")" ] && ok "turnStart: an unreadable hint falls back to the scan" || bad "broken hint changed the result"
+
 [ "$fail" = 0 ] && echo "turn-kind: all cases pass" || { echo "turn-kind: FAILURES"; exit 1; }
