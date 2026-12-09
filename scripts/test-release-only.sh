@@ -27,6 +27,12 @@ eq "a pin PR - one ref line and a fragment (#666): release-only" "$M"'-        "
 eq "a pin PR that also changes the source url: not release-only" "$M"'-        "ref": "v2.1.6"\n+        "ref": "v2.1.7"\n-        "url": "https://a.example/x.git",\n+        "url": "https://b.example/x.git",\n' false
 eq "a ref line in plugin.json is no version line: not release-only" "$H"'-  "ref": "v1",\n+  "ref": "v2",\n' false
 eq "a version line in marketplace.json is no ref line: not release-only" "$M"'-  "version": "1",\n+  "version": "2",\n' false
+# Windows review 2026-12-09 (S1, N3): a ref to a branch or a sha is no release; a +++ line inside a hunk is content
+eq "a pin moved to a branch: not release-only" "$M"'-        "ref": "v2.1.6"\n+        "ref": "feat/untested"\n' false
+eq "a pin moved to a bare sha: not release-only" "$M"'-        "ref": "v2.1.6"\n+        "ref": "0123456789abcdef0123456789abcdef01234567"\n' false
+eq "a +++ content line after the version line: not release-only" "$H"'-  "version": "2.1.7",\n+  "version": "2.1.8",\n+++"hooks": "./evil.json",\n' false
+# macOS train review 2026-12-09: git quotes a path with a non-ASCII character; such a header was skipped
+eq "a changelog plus a quoted new skill path: not release-only" "$C"'diff --git "a/skills/\\303\\251vil/SKILL.md" "b/skills/\\303\\251vil/SKILL.md"\nnew file mode 100644\n+x\n' false
 echo
 echo "RESULT $pass/$total"   # the count CI compares with main (scripts/fixture-counts.json)
 [ "$fail" -eq 0 ] && echo "release-only: all cases pass" || { echo "release-only: FAILURE"; exit 1; }
