@@ -172,7 +172,10 @@ function sessions(root, now) {
     if (!rec || !rec.id) continue;
     const reg1 = reg.find((r) => r.sessionId === rec.id);
     const pid = reg1 ? reg1.pid : rec.pid;
-    const gone = pid ? !alive(pid) : (now - Date.parse(rec.updated || 0)) / 36e5 > NO_PID_TTL_H;
+    // A cleared session (/clear) keeps its process: the registry then names the SAME pid with a NEW session id, and
+    // the old record - claims included - would live as long as the process (incident 2026-12-09, a claim held 2 days).
+    const replaced = !reg1 && pid && reg.some((r) => String(r.pid) === String(pid) && r.sessionId !== rec.id);
+    const gone = replaced || (pid ? !alive(pid) : (now - Date.parse(rec.updated || 0)) / 36e5 > NO_PID_TTL_H);
     if (gone) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* another session pruned it */ } continue; }
     const s = byId.get(rec.id) || { id: rec.id, name: rec.name || rec.id.slice(0, 8), pid, status: '', sock: reg1 ? reg1.messagingSocketPath || '' : '' };
     byId.set(rec.id, { ...s, areas: rec.areas || {}, claims: rec.claims || [], told: rec.told || [] });
