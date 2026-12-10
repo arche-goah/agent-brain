@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs\"",
+            "command": "node -r \"${CLAUDE_PLUGIN_ROOT}/hooks/pin-guard.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs\"",
             "timeout": 505,
             "onFailure": "block"
           }
