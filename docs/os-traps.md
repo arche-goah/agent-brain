@@ -901,7 +901,7 @@ known:     scripts/session-audit.py=3
 known:     scripts/shared-memory-index.py=4
 known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=6
-known:     scripts/start-findings.py=2
+known:     scripts/start-findings.py=4
 known:     scripts/transcript-recall.py=1
 check:     the stderr half — scripts/text-encoding-test.py (AST scan of every git-tracked .py file): a script
 that calls `sys.stdout.reconfigure` must also call `sys.stderr.reconfigure`; negative control inside.
@@ -942,6 +942,8 @@ as long as that answer stays no. 2026-10-25, scripts/live-doc-lint.py (2): the q
 yes — its `--json` is parsed by the fixture and the text report is read by a CI log and a reviewer —
 so stdout is pinned at import, like the others. 2026-11-12, scripts/start-findings.py (2): yes — the session
 start prints its output and open-items-gate.cjs parses the count line and the items — so stdout is pinned at import.
+2026-12-05, scripts/start-findings.py 2 -> 4 after the same question: the new sites are the `wait` confirmation and the
+`waiting` list lines (an em dash between id, reason and text); the stdout pin at import from 2026-11-12 carries them.
 
 2026-10-25, lesson-carriers.py baselined after the review: its two report lines carry an em dash and are
 parsed by brain-scan-prep.py and the session-close step; stdout is pinned at the top of the script.
