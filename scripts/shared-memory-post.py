@@ -130,9 +130,11 @@ PR_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)\b")
 
 
 def check_sentences(text):
-    """The sentences of `text` that carry a check word."""
+    """The sentences of `text` that carry a check word; an entry id in them is a name, not an OS asked
+    (2026-11-29: an id like `note-windows-train-...` read as Windows)."""
     words = check_words()
-    return [s for s in SENTENCE.split(text) if s and any(w.search(s) for w in words)]
+    return [s for s in SENTENCE.split(_parties.ENTRY_IDS.sub(" ", text))
+            if s and any(w.search(s) for w in words)]
 
 
 def asked_os(sentences):
@@ -143,21 +145,35 @@ def asked_os(sentences):
     return [o for o, rx in OS_NAMES.items() if any(re.search(rx, c, re.I) for c in clauses)]
 
 
-def asked_prs(sentences, default):
+def asked_prs(sentences, default, area="", text=""):
     """(repo, number) pairs the check sentences name: owner/repo#n, a PR URL, or a bare #n bound to the one repo
-    the sentence names, else to `default`."""
+    the sentence names, else to the one repo the whole `text` names, else to `default` - the default only in the
+    areas whose PRs are the default repo's (core, ops, or the area named like it)."""
+    # Measured 2026-11-29 on the macOS instance: a Windows check of "heavy-metal PR #134" (area heavy-metal, the PR
+    # URL in the body) was read as agent-brain#134 - the bare number took the core default, not the post's area/text.
+    whole = {r for r, _ in PR_URL.findall(text)} | {r for r, _ in PR_REF.findall(text) if r}
+    owner = default.split("/", 1)[0] if "/" in (default or "") else ""
+    if area and default and area not in HANDOVER_AREAS and area.lower() != default.rsplit("/", 1)[-1].lower():
+        default = ""
     out = []
     for s in sentences:
         urls = PR_URL.findall(s)
         refs = PR_REF.findall(s)
         named = {r for r, _ in urls} | {r for r, _ in refs if r}
-        bind = next(iter(named)) if len(named) == 1 else default
+        bind = next(iter(named)) if len(named) == 1 else next(iter(whole)) if not named and len(whole) == 1 \
+            else default
         # `<repo> #n` - the repo's short name, a space, the number - binds to THAT repo when the name is one of
-        # the repos in play (a named slug, or the default). Measured 2026-11-06 on the macOS instance: "agent-brain
+        # the repos in play (a named slug, the text's repos, the default, or the post's area under the default's
+        # owner). Measured 2026-11-06 on the macOS instance: "agent-brain
         # #407" next to a chataigne-suite PR URL was read as chataigne-suite#407 and the request refused.
-        short = {slug.rsplit("/", 1)[-1].lower(): slug for slug in named | ({default} if default else set())}
-        # also `<repo>#n` without the space (2026-11-24 replay: "agent-brain#420" was read as no PR at all)
-        for m in re.finditer(r"(?<![\w/.-])([\w.-]+)\s*#(\d+)\b", s):
+        # "heavy-metal PR #134" and "heavy-metal#134" are that form too (2026-11-29); also `<repo>#n` without the
+        # space (2026-11-24 replay: "agent-brain#420" was read as no PR at all).
+        short = {slug.rsplit("/", 1)[-1].lower(): slug for slug in named | whole | ({default} if default else set())}
+        # not for the handover areas: their PRs belong to the default repo (Windows review of #727, 2026-12-02:
+        # "core #5" in area core bound to the non-existent <owner>/core and passed a single-PR hand check)
+        if area and owner and area.lower() not in HANDOVER_AREAS:
+            short.setdefault(area.lower(), f"{owner}/{area}")
+        for m in re.finditer(r"(?<![\w/.-])([\w.-]+?)(?:\s+(?:PR|pull request))?\s*#(\d+)\b", s, re.I):
             if m.group(1).lower() in short:
                 out.append((short[m.group(1).lower()], m.group(2)))
                 refs = [(r, n) for r, n in refs if r or n != m.group(2)]
@@ -227,15 +243,53 @@ def one_machine_unproven(one_machine, evidence, repo):
             "path[:line], or the operator's quoted words with their date")
 
 
-def os_check_misaddressed(text, to, one_machine):
-    """The refusal text when `text` asks for a check on an OS whose `os:` category is not addressed."""
+# A core check goes to the core contributors (operator order 2026-12-06, translated: "no general Windows request for the
+# train check, otherwise a collaborator feels addressed; such big core checks go to an audience like core contributors").
+# Generic: when parties.json names the group below, a core check request (area core, or a train / pin / agent-brain
+# check) goes to `group:<it>` or only to devices inside it; `os:windows` reached every Windows machine. Without the
+# group data the os rule alone holds, as before.
+CORE_GROUP = "core-contributors"
+CORE_CHECK = re.compile(r"\b(?:train|pin|agent-brain|core[- ]check)\b", re.I)
+
+
+def reached(token, parties):
+    """The devices one audience token reaches."""
+    devs = _parties.devices(parties)
+    if token in _parties.EVERYONE:
+        return set(devs)
+    return {d for d in devs if token in _parties.categories(d, parties)}
+
+
+def core_check_off_group(title, text, area, to, parties, one_machine):
+    """The refusal text when a core check request goes beyond the core-contributors group. As in main(), a request
+    addressed to an OS is that machine's work, so its title counts as a check sentence whatever its words."""
+    if one_machine or not parties or CORE_GROUP not in _parties.groups(parties):
+        return ""
+    title_rule = any(t.startswith("os:") for t in to) and not re.search(r"\bcontent[- ]review\b", title, re.I)
+    sentences = check_sentences(title + "\n" + text) + ([title] if title_rule else [])
+    if not sentences or not (area == "core" or any(CORE_CHECK.search(s) for s in sentences)):
+        return ""
+    inside = _parties.group_devices(CORE_GROUP, parties)
+    wide = [t for t in to if t != f"group:{CORE_GROUP}" and not (reached(t, parties) and reached(t, parties) <= inside)]
+    if not wide:
+        return ""
+    return (f"this is a core check and goes to {', '.join(wide)}, which reaches machines outside the core contributors - "
+            f"address group:{CORE_GROUP} (whoever of it comes first takes it); a check only one machine can do: "
+            "--one-machine <reason>")
+
+
+def os_check_misaddressed(text, to, one_machine, parties=None):
+    """The refusal text when `text` asks for a check on an OS whose `os:` category is not addressed. A `group:<g>`
+    that holds a device of that OS counts as addressing it."""
     if one_machine and HOLLOW_ONE_MACHINE.search(one_machine):
         return (f"--one-machine \"{one_machine}\" names only the OS - any machine of that OS fits it, so the request "
                 "goes to os:<os>; a one-machine reason names what only that machine has (a desk, a device, a file)")
     if one_machine:
         return ""
     wanted = asked_os(check_sentences(text))
-    missing = [o for o in wanted if f"os:{o}" not in to and not any(t.startswith("all") for t in to)]
+    devs = _parties.devices(parties) if parties else {}
+    by_group = {devs[d][1] for t in to if t.startswith("group:") for d in reached(t, parties or {})}
+    missing = [o for o in wanted if f"os:{o}" not in to and o not in by_group and not any(t.startswith("all") for t in to)]
     if not missing:
         return ""
     return (f"this asks for a check on {', '.join(missing)} but is addressed to {', '.join(to)} - a check request "
@@ -377,7 +431,7 @@ def is_release_branch(repo: str, branch: str):
     return RELEASE_FILE in (d.get("f") or [])
 
 
-def os_check_not_needed(text: str, extra=()) -> str:
+def os_check_not_needed(text: str, extra=(), area: str = "") -> str:
     """The refusal text when `text` asks an OS hand check, in a repo whose merge takes the CI as OS proof, of a head
     that does not carry the release commit.
     Measured 2026-11-06 on the macOS instance: three per-PR Windows checks went out for core PRs a merge train covers
@@ -392,8 +446,13 @@ def os_check_not_needed(text: str, extra=()) -> str:
     if not repos or not asked or not asked_os(asked):
         return ""
     default = pr_repo_default()
-    heads = [(f"{repo}#{n}", is_release_pr(repo, n)) for repo, n in asked_prs(asked, default) if repo.lower() in repos]
-    if default and default.lower() in repos and not heads:
+    prs = asked_prs(asked, default, area, text)
+    heads = [(f"{repo}#{n}", is_release_pr(repo, n)) for repo, n in prs if repo.lower() in repos]
+    # a PR named in another repo, or a post in another area, is no reason to read the default repo's heads from the
+    # text (the same area rule as asked_prs)
+    other_area = bool(area and default and area not in HANDOVER_AREAS
+                      and area.lower() != default.rsplit("/", 1)[-1].lower())
+    if default and default.lower() in repos and not prs and not other_area:
         # no PR named: the head is a branch or a commit, read from the whole text (the branch often stands only in a
         # step line, the commit in the title)
         refs = list(dict.fromkeys(BRANCH_REF.findall(text) + HEAD_SHA.findall("\n".join([text, *extra]))))
@@ -454,13 +513,13 @@ def release_only_asked(text: str, title: str) -> str:
             "proofs, ask for THAT PR, or say why this head needs a check: --hand-check-ok <reason>.")
 
 
-def os_check_not_ready(text: str) -> str:
+def os_check_not_ready(text: str, area: str = "") -> str:
     """The refusal text when `text` asks an OS check of a PR whose CI at the head is not green."""
     asked = check_sentences(text)
     if not asked or not asked_os(asked):
         return ""
     bad = []
-    for repo, n in asked_prs(asked, pr_repo_default()):
+    for repo, n in asked_prs(asked, pr_repo_default(), area, text):
         st = ci_state(repo, n)
         if st != "green":
             bad.append(f"{repo}#{n} ({st})")
@@ -485,7 +544,7 @@ def main() -> int:
                     help="the local shared-memory CHECKOUT (a folder) - not the GitHub repo of a PR the entry is about")
     ap.add_argument("--date", default=dt.date.today().isoformat())
     ap.add_argument("--except", dest="except_", default="",
-                    help="leave these out of a broad address: device ids, person:<p>, os:<o> (comma or space separated)")
+                    help="leave these out of a broad address: device ids, person:<p>, os:<o>, group:<g> (comma or space separated)")
     ap.add_argument("--one-machine", default="", help="a check that needs exactly this machine: the reason")
     ap.add_argument("--one-machine-evidence", default="",
                     help="evidence for --one-machine: URL, existing file path[:line], or the operator's quoted words with date")
@@ -546,7 +605,8 @@ def main() -> int:
     # A reply or claim reports on a check (its own, or the one it takes) and goes back to its sender; only a
     # request or note can ASK one (2026-11-06, Windows instance: a reply "I run the Windows hand check at the
     # train head" to the macOS sender was refused as a misaddressed Windows request).
-    miss = (a.kind in ("request", "note") and os_check_misaddressed(a.title + "\n" + body, to, a.one_machine)) \
+    miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine)) \
+        or (a.kind in ("request", "note") and os_check_misaddressed(a.title + "\n" + body, to, a.one_machine, parties)) \
         or (a.kind == "request" and one_machine_unproven(a.one_machine, a.one_machine_evidence, a.repo))
     if miss:
         return refuse(miss)
@@ -556,7 +616,8 @@ def main() -> int:
     # a reply too: the lint reads every kind (measured the same day: a reply "the Windows check of #34 goes to the
     # operator's own machine" to one Windows device was written here and refused at pre-commit)
     if a.kind in ("request", "note", "reply") and not a.one_machine:
-        one = _parties.windows_check_to_one_device(a.title + "\n" + body, ", ".join(to), parties)
+        one = _parties.windows_check_to_one_device(a.title + "\n" + body, ", ".join(to), parties,
+                                                         request=a.kind in ("request", "reply"))
         if one:
             return refuse(f"this asks for a Windows check but goes to one machine ({one}) - address os:windows "
                           "(whoever comes first takes it); a check only that machine can do: --one-machine <reason>")
@@ -565,14 +626,14 @@ def main() -> int:
         # (2026-11-20 replay: "Windows-Pruefung agent-brain #320 am Kopf ..." and 23 more single-PR titles had no check word).
         # A content review is no hand check (content review of #622, 2026-11-20): its title is not a check sentence.
         title_rule = any(t.startswith("os:") for t in to) and not re.search(r"\bcontent[- ]review\b", a.title, re.I)
-        needless = os_check_not_needed(a.title + "\n" + body, [a.title] if title_rule else [])
+        needless = os_check_not_needed(a.title + "\n" + body, [a.title] if title_rule else [], a.area)
         if needless:
             return refuse(needless)
         inherited = release_only_asked(body, a.title)
         if inherited:
             return refuse(inherited)
     if a.kind == "request" and not a.ci_not_green_ok:
-        early = os_check_not_ready(a.title + "\n" + body)
+        early = os_check_not_ready(a.title + "\n" + body, a.area)
         if early:
             return refuse(early)
     # A request about core or AI mechanics never goes to a party that handed those questions to the
@@ -607,7 +668,8 @@ def main() -> int:
             # 2026-11-24: `--to os:windows --except <every other Windows device>` wrote a check to ONE machine with
             # no reason, while `--to <that machine>` is refused).
             if a.kind in ("request", "note", "reply") and not a.one_machine:
-                one = _parties.windows_check_to_one_device(a.title + "\n" + body, ", ".join(to), parties)
+                one = _parties.windows_check_to_one_device(a.title + "\n" + body, ", ".join(to), parties,
+                                                         request=a.kind in ("request", "reply"))
                 if one:
                     return refuse(f"left out down to one machine ({one}), and this asks for a Windows check - a "
                                   "check only that machine can do: --one-machine <reason>")

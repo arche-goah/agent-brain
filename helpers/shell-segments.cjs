@@ -75,6 +75,17 @@ const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
  * code that writes a file (python -c, node -e). Quoted text that is not such an argument (a grep pattern, an echo, a
  * commit message) is never a target. Unresolvable words ($VAR, globs) are left out - a debt, not a guess.
  */
+// A Git Bash word carries MSYS paths: `/d/w/x` is `D:/w/x`, `/tmp/x` is the user's temp folder. Node resolves both
+// against the cwd's drive (`D:\d\w\x`, `D:\tmp\x`), so a shell write into a claimed file went unseen (Windows review of
+// #832, measured). Only on win32; elsewhere the word is returned as it is.
+function fromShellPath(p, platform = process.platform) {
+  if (platform !== 'win32') return p;
+  const m = /^\/([a-zA-Z])(\/.*)?$/.exec(p);
+  if (m) return `${m[1].toUpperCase()}:${m[2] || '/'}`;
+  const t = /^\/tmp(\/.*)?$/.exec(p);
+  return t ? require('os').tmpdir().replace(/\\/g, '/') + (t[1] || '') : p;
+}
+
 function writeTargets(cmd, cwd) {
   const out = new Set();
   // with a cwd, targets come back absolute; a `cd <dir>` segment moves the base for the segments after it
@@ -83,12 +94,13 @@ function writeTargets(cmd, cwd) {
   const add = (w) => {
     w = String(w || '').replace(/\)+$/, '');
     if (!w || SKIP_TARGET.test(w) || !PATHLIKE.test(w)) return;
+    w = fromShellPath(w);
     if (base && !w.startsWith('~')) w = path.resolve(base, w);
     out.add(w);
   };
   for (const seg of segments(cmd)) {
     const ws = words(seg);
-    if (base && ws[0] && ws[0].w === 'cd' && ws[1] && PATHLIKE.test(ws[1].w) && !ws[1].w.startsWith('~')) { base = path.resolve(base, ws[1].w); continue; }
+    if (base && ws[0] && ws[0].w === 'cd' && ws[1] && PATHLIKE.test(ws[1].w) && !ws[1].w.startsWith('~')) { base = path.resolve(base, fromShellPath(ws[1].w)); continue; }
     for (let i = 0; i < ws.length; i++) if (ws[i].redirect && ws[i + 1] && !ws[i + 1].redirect) add(ws[i + 1].w);
     // drop the redirection targets from the argument list
     const args = [];
@@ -130,4 +142,4 @@ function writeTargets(cmd, cwd) {
   return [...out];
 }
 
-module.exports = { segments, words, writeTargets };
+module.exports = { segments, words, writeTargets, fromShellPath };

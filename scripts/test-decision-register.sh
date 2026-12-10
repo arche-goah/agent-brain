@@ -135,6 +135,15 @@ case "$rc3 $o3" in "0 "*"1 answers added"*) ok "default dir found for a path wit
 o4="$(HOME="$(native "$T/nohome")" USERPROFILE="$(native "$T/nohome")" CLAUDE_PROJECT_DIR="$(native "$SP")" node "$H" --backfill 2>&1)"; rc4=$?
 case "$rc4" in 0) ok "missing transcript dir is no crash";; *) bad "missing transcript dir crashed: rc=$rc4 $o4";; esac
 
+# 14. strip_patterns (2026-12-06): a fixed tail on every question is form, not matter - its words leave the prefilter
+#     (incident: a re-asked purchase question scored 0.20 < 0.22 because the tail diluted the share); without the
+#     pattern the tail's words stay (control)
+ST="$T/strip"; mkdir -p "$ST/.claude/rules"; printf '{"register":"reg.jsonl","strip_patterns":["Decision:[^\\\\n]*$"]}' > "$ST/.claude/rules/decision-register.json"
+W='Order the splitter now? Decision: goal - not measurable'
+o7="$(CLAUDE_PROJECT_DIR="$(native "$ST")" node -e 'console.log(require(process.argv[1]).words(process.argv[2]).join(","))' "$(native "$H")" "$W")"
+case ",$o7," in *",measura,"*) bad "strip_patterns kept the tail: $o7";; *",splitte,"*) ok "strip_patterns drops the fixed tail, keeps the matter";; *) bad "strip_patterns lost the matter: $o7";; esac
+o8="$(CLAUDE_PROJECT_DIR="$(native "$P")" node -e 'console.log(require(process.argv[1]).words(process.argv[2]).join(","))' "$(native "$H")" "$W")"
+case ",$o8," in *",measura,"*) ok "without strip_patterns the tail words stay (control)";; *) bad "tail words gone without a pattern: $o8";; esac
 # 13. --proposals (2026-12-05, macOS instance): a root-cause review proposed a window lock in the bench app two days
 #     after the operator had removed exactly that lock ("gone entirely, the narrow one stays", in the register); the review never
 #     read the register. The incident is a hit, an unrelated proposal is none, and a dated protocol heading counts too.

@@ -89,7 +89,7 @@ case "$CMD" in
       git fetch -q origin main || die "fetch of main failed - the member list needs origin/main"
       list=$(node "$DN/helpers/train-members.cjs" "$DN" origin/main "$base") \
         || die "train/next carries a commit without a PR merge (named above) - merge every PR into train/next with a merge commit; revert or re-land the commit through a PR, then cut again. Nothing was committed."
-      members=$(printf '## Merge train - release %s over train/next\n\nMembers (from git: every PR merged into train/next since main; each needs its own content review at that head):\n\n%s\n' "$VER" "$list")
+      members=$(printf '## Merge train - release %s over train/next\n\nMembers (from git: every PR merged into train/next since main; the one release review at the train head judges each with its own line):\n\n%s\n' "$VER" "$list")
     fi
     "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" || die "changelog-assemble refused"
     RS_ROOT="$DN" RS_VER="$VER" RS_CHAN="$CHAN" "$PY" - <<'PYEOF' || die "version or pin line not written"
@@ -122,7 +122,9 @@ PYEOF
       "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
         || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
-    [ -n "$members" ] && printf '%s\n' "$members"
+    # `train head:` names the head the release review and the OS checks are read at (release-preflight.sh check 8 covers
+    # every member from a review on this thread that names it - Windows review of #938, N3)
+    [ -n "$members" ] && printf '%s\ntrain head: %s\n' "$members" "$(git rev-parse HEAD)"
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
   tag)
