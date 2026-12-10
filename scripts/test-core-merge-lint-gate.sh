@@ -125,11 +125,16 @@ psprobe "PowerShell Set-Location -Path to a core clone, no stamp" "Set-Location 
 # A branch not built on it, and a push to train/next or main itself, still owe the stamp.
 R="$T/member"; git init -q -b main "$R"; RN="$(native "$R")"
 rg() { git -C "$R" -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
+rg commit -q --allow-empty -m main0; rg update-ref refs/remotes/origin/main HEAD
 rg commit -q --allow-empty -m tn; rg update-ref refs/remotes/origin/train/next HEAD
 rg checkout -q -b fix/m; rg commit -q --allow-empty -m member
+# the release branch moves on after the member was cut: still a member (2026-12-10)
+rg checkout -q -b tn-later origin/train/next; rg commit -q --allow-empty -m later; rg update-ref refs/remotes/origin/train/next HEAD; rg checkout -q fix/m
+rg checkout -q -b fix/frommain origin/main; rg commit -q --allow-empty -m from-main
 rg checkout -q --orphan fix/old; rg commit -q --allow-empty -m old-root
 mprobe() { verdict "$1" "$(hook "$2" | CORE_PUSH_LINT_STAMPS="$PSN" CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN" node "$G")" "$3"; }
 mprobe "a member built on train/next pushes without a stamp" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" allow
+mprobe "control: a branch cut from main (no train/next commit) still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/frommain:fix/frommain" block
 mprobe "control: a branch not built on train/next still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/old:fix/old" block
 mprobe "control: a push to train/next itself still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/m:train/next" block
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
