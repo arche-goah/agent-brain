@@ -74,7 +74,7 @@ An answer may be short; it may not be empty. "Nothing found" is an answer when i
 
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
 "no loose features, the review traceable").** A PR into `train/next` merges on the author's fast lint and its
-automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged).
+automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
 Before the cut, ONE content review by the other instance judges the `train/next` head, and ONE full 3-OS run
 proves it. Findings from that round are fixed as PRs into `train/next` and re-checked only in their delta. The
 release PR `train/next -> main` (a `## Merge train` manifest) is where the gate demands it: one content review by an
