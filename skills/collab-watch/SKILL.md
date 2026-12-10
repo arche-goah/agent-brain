@@ -200,6 +200,21 @@ actions whenever it is armed parked every prompting step of every interactive se
 the operator at hand then never saw the prompt they were there to answer. With the operator
 at hand, a prompting action is issued and a real decision is asked through the question tool.
 
+## Review duty — when no session watches
+
+The watch lives and dies with a session; a review the other side waits on must not. `scripts/review-duty.cjs`
+finds the reviews this operator's instances owe (a release or train PR into the default branch without an own
+content review at its head; a thread asking this machine's OS for a check with no OK at the head) and starts
+ONE headless `claude -p` run per owed head that does step 1 and 2 above and posts one comment — never a merge,
+approval, tag or pin. A claim comment on the PR keeps two own machines from both running it; a live session
+on the machine gets `grace_minutes` first; `max_runs_per_day` caps the cost. Opt in with
+`"review_duty": {"enabled": true}` in `.claude/rules/collab-watch.json` (keys and defaults: the script's
+header), check with `node core/scripts/review-duty.cjs --dry-run`, then schedule it every 15 minutes in the
+brain root — Windows: `schtasks /Create /SC MINUTE /MO 15 /TN review-duty /TR "\"C:\Program Files\Git\bin\bash.exe\" -lc 'cd <brain> && node core/scripts/review-duty.cjs >> .claude-state/review-duty.out 2>&1'"`;
+macOS/Linux: a crontab line `*/15 * * * * cd <brain> && node core/scripts/review-duty.cjs >> .claude-state/review-duty.out 2>&1`
+(launchd: `StartInterval` 900 with the same command). The headless run needs `gh` and `claude` on the
+scheduler's PATH and the brain's allow list for `gh pr comment`; `claude_args` passes extra flags.
+
 ## Local cross-session hand-off
 
 Several sessions can share one machine and one checkout. What exists today:

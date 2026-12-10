@@ -742,4 +742,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, missing, reviewed, floor, declared, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX };
+module.exports = { gate, missing, reviewed, floor, declared, prRisk, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX, RISKS };

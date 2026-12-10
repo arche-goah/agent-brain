@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# covers: review-duty merge-request-gate content-review-gate
+# test-review-duty.sh — the reviews an instance owes are found and run without a watching session, once, within budget.
+# No network, no model: a fake gh answers from a JSON file and records posted comments, a fake claude records its call.
+#
+# WHY (2026-12-10): release PR #946 waited about an hour on the second instance's content review; a review happened only
+# when an interactive session with an armed watch acted on the event (scripts/review-duty.cjs).
+# arche-ui-exempt: fixture-suite, a shell test without any user interface.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject DUTY scripts/review-duty.cjs
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+KG="$(native "$ROOT/helpers/instance-key-gate.cjs")"
+key() { node -e 'console.log(require(process.argv[1]).keyFor(process.argv[2]))' "$KG" "$1"; }
+ME=$(key win-a); TWIN=$(key win-b); PEER=$(key mac)
+HEAD=aaaaaaa1111111111111111111111111111111111; OLD=bbbbbbb2222222222222222222222222222222222
+NOW=2026-12-10T18:00:00Z
+
+# fake gh: `pr list` prints $PRS, `pr comment` appends to $POSTED, `pr view` prints the PR's comments plus the posted
+# ones plus $RACE (a claim another own machine posted first).
+cat > "$T/gh.js" <<'EOF'
+const fs = require('fs'); const a = process.argv.slice(2);
+const prs = JSON.parse(fs.readFileSync(process.env.PRS, 'utf8'));
+const posted = () => (fs.existsSync(process.env.POSTED) ? JSON.parse(fs.readFileSync(process.env.POSTED, 'utf8')) : []);
+if (a[0] === 'pr' && a[1] === 'list') process.stdout.write(JSON.stringify(prs));
+else if (a[0] === 'pr' && a[1] === 'comment') {
+  const text = fs.readFileSync(a[a.indexOf('--body-file') + 1], 'utf8');
+  fs.writeFileSync(process.env.POSTED, JSON.stringify([...posted(), { nr: a[2], body: text, createdAt: process.env.REVIEW_DUTY_NOW }]));
+} else if (a[0] === 'pr' && a[1] === 'view') {
+  const pr = prs.find((p) => String(p.number) === a[2]) || { comments: [] };
+  const race = process.env.RACE ? [{ body: process.env.RACE, createdAt: '2026-12-10T17:59:00Z' }] : [];
+  process.stdout.write(JSON.stringify({ comments: [...pr.comments, ...race, ...posted().filter((c) => c.nr === a[2])] }));
+} else { process.stderr.write('fake gh: ' + a.join(' ')); process.exit(1); }
+EOF
+printf 'require("fs").writeFileSync(process.env.CLAUDE_LOG, JSON.stringify(process.argv.slice(2)))\n' > "$T/claude.js"
+
+brain() { # $1 = the review_duty block as JSON
+  rm -rf "$T/brain"; mkdir -p "$T/brain/.claude/rules"
+  printf '{"repo_watches":[{"tag":"core","repos":["o/core"],"interval":60}],"parties":[{"id":"win-a","kind":"self"},{"id":"win-b","kind":"self"},{"id":"mac","kind":"peer"}],"review_duty":%s}\n' "$1" \
+    > "$T/brain/.claude/rules/collab-watch.json"
+}
+# pr <body> <comments JSON array of {body, createdAt}> [base] [title]
+pr() {
+  node -e 'const [b, c, base, title, head] = process.argv.slice(1);
+    process.stdout.write(JSON.stringify([{ number: 946, title, isDraft: false, baseRefName: base, headRefOid: head, body: b,
+      comments: JSON.parse(c), reviews: [], files: [{ path: "hooks/hooks.json" }], changedFiles: 1 }]))' \
+    "$1" "$2" "${3:-main}" "${4:-release 2.1.12: train/next onto main}" "$HEAD" > "$T/prs.json"
+}
+SESSIONS=0
+run() { # extra args to the script; sets OUT, RC. DUTY_OS overrides the machine's OS (default win32).
+  rm -f "$T/posted.json" "$T/claude.log"
+  : > "$T/cmdlines"; for ((i = 0; i < SESSIONS; i++)); do echo '"C:\claude.exe"' >> "$T/cmdlines"; done
+  OUT=$(cd "$T" && PRS="$(native "$T/prs.json")" POSTED="$(native "$T/posted.json")" CLAUDE_LOG="$(native "$T/claude.log")" \
+    SHARED_MEMORY_SELF=win-a REVIEW_DUTY_GH="$(native "$T/gh.js")" REVIEW_DUTY_CLAUDE="$(native "$T/claude.js")" \
+    REVIEW_DUTY_OS="${DUTY_OS:-win32}" REVIEW_DUTY_NOW="$NOW" PARALLEL_SESSIONS_CMDLINES="$(native "$T/cmdlines")" RACE="${RACE:-}" \
+    node "$(native "$DUTY")" --root "$(native "$T/brain")" "$@" 2>&1); RC=$?
+}
+launched() { [ -f "$T/claude.log" ]; }
+expect() { # label, condition result (0 = holds)
+  if [ "$2" = 0 ]; then ok "$1"; else bad "$1: rc=$RC out='${OUT:0:400}'"; fi
+}
+review() { # key sha -> a content review comment signing sha
+  printf 'Fit: the change belongs in the core and nothing else does it.\nDesign: fixed at the writer, one reader shared.\nCost: one gh call per repo per pass, nothing always loaded.\nGaps: fed an old head and a foreign key, both held as expected.\nModel: opus\nVerdict: OK at %s\n<!-- instance-key: %s -->' "$2" "$1"
+}
+cmt() { node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1).map((b) => ({ body: b, createdAt: "2026-12-10T17:00:00Z" }))))' "$@"; }
+TRAIN=$'Release 2.1.12.\n\n## Merge train - release 2.1.12\n\n- #916 fix/x 375c515\n<!-- instance-key: '"$PEER"' -->'
+
+# 1. disabled: nothing at all
+brain '{"enabled": false}'; pr "$TRAIN" '[]'
+run; expect "disabled does nothing" "$([ "$RC" = 0 ] && ! launched && [ ! -f "$T/posted.json" ] && grep -q 'off' <<<"$OUT"; echo $?)"
+brain '{}'; run; expect "no enabled key is off too (default off)" "$([ "$RC" = 0 ] && ! launched; echo $?)"
+
+# 2. owed release review found and run once, claimed first, on the risk's review model
+brain '{"enabled": true}'; pr "$TRAIN" '[]'
+run
+expect "owed release review is named" "$([ "$RC" = 3 ] && grep -q "^OWED o/core#946 aaaaaaa release" <<<"$OUT"; echo $?)"
+expect "the headless run starts" "$(launched && grep -q '"-p"' "$T/claude.log"; echo $?)"
+expect "the run uses the review model of the PR's risk (hooks/* = high -> opus)" "$(grep -q '"--model","opus"' "$T/claude.log"; echo $?)"
+expect "the prompt names the PR, the head and the no-merge limit" "$(grep -q 'o/core#946' "$T/claude.log" && grep -q "$HEAD" "$T/claude.log" && grep -q 'Never merge' "$T/claude.log"; echo $?)"
+expect "a claim with this instance's key is posted before the run" "$(grep -q "review-duty-claim: aaaaaaa" "$T/posted.json" && grep -q "instance-key: $ME" "$T/posted.json"; echo $?)"
+expect "the launch is recorded" "$(grep -q '"nr":946' "$T/brain/.claude-state/review-duty.jsonl"; echo $?)"
+run
+expect "one run per head: the same head is not run again, said as UNPAID" "$([ "$RC" = 3 ] && ! launched && grep -q '^UNPAID o/core#946@aaaaaaa' <<<"$OUT"; echo $?)"
+
+# 3. answered at head (by the operator's OTHER machine) is not owed; at an older head it is
+brain '{"enabled": true}'; pr "$TRAIN" "$(cmt "$(review "$TWIN" "${HEAD:0:7}")")"
+run; expect "a content review by an own key at the head pays it" "$([ "$RC" = 0 ] && ! launched && ! grep -q OWED <<<"$OUT"; echo $?)"
+pr "$TRAIN" "$(cmt "$(review "$TWIN" "${OLD:0:7}")")"
+run; expect "a content review at an older head does not" "$([ "$RC" = 3 ] && grep -q '^OWED' <<<"$OUT" && launched; echo $?)"
+brain '{"enabled": true}'; pr "$TRAIN" "$(cmt "$(review "$PEER" "${HEAD:0:7}")")"
+run; expect "the peer's own review at the head does not pay this side's" "$([ "$RC" = 3 ] && grep -q '^OWED' <<<"$OUT"; echo $?)"
+
+# 4. a live session on this machine gets grace; past the grace the run starts anyway
+brain '{"enabled": true, "grace_minutes": 30}'; pr "$TRAIN" '[]'; SESSIONS=1
+run; expect "a live session present skips the launch (WAIT)" "$([ "$RC" = 3 ] && ! launched && grep -q '^WAIT' <<<"$OUT" && [ ! -f "$T/posted.json" ]; echo $?)"
+printf '{"o/core#946@aaaaaaa": "2026-12-10T17:00:00.000Z"}\n' > "$T/brain/.claude-state/review-duty-seen.json"
+run; expect "past the grace the run starts although a session is open" "$(launched && grep -q '^LAUNCH' <<<"$OUT"; echo $?)"
+SESSIONS=0
+
+# 5. budget exhausted: loud line, no run, no claim
+brain '{"enabled": true, "max_runs_per_day": 1}'; pr "$TRAIN" '[]'
+mkdir -p "$T/brain/.claude-state"; printf '{"t":"2026-12-10T09:00:00.000Z","repo":"o/core","nr":1,"head":"x"}\n' > "$T/brain/.claude-state/review-duty.jsonl"
+run; expect "budget exhausted skips with a loud line" "$([ "$RC" = 3 ] && ! launched && [ ! -f "$T/posted.json" ] && grep -q '^BUDGET-EXHAUSTED' <<<"$OUT"; echo $?)"
+printf '{"t":"2026-12-09T09:00:00.000Z","repo":"o/core","nr":1,"head":"x"}\n' > "$T/brain/.claude-state/review-duty.jsonl"
+run; expect "yesterday's runs do not count against today" "$(launched; echo $?)"
+
+# 6. claims: a fresh own claim means in progress; a stale one does not; a crossing claim from the twin wins
+CL=$'Review duty: taking it\n<!-- review-duty-claim: aaaaaaa -->\n<!-- instance-key: '"$TWIN"' -->'
+claimed_at() { node -e 'process.stdout.write(JSON.stringify([{ body: process.argv[1], createdAt: process.argv[2] }]))' "$CL" "$1"; }
+brain '{"enabled": true}'; pr "$TRAIN" "$(claimed_at 2026-12-10T17:30:00Z)"
+run; expect "a fresh claim by the other own machine: in progress, no second run" "$([ "$RC" = 0 ] && ! launched && grep -q '^CLAIMED' <<<"$OUT"; echo $?)"
+pr "$TRAIN" "$(claimed_at 2026-12-10T12:00:00Z)"
+run; expect "a claim older than the ttl is taken over" "$(launched; echo $?)"
+brain '{"enabled": true}'; pr "$TRAIN" '[]'
+RACE="$CL" run; expect "two machines claimed at once: the earlier claim runs, this one yields" "$([ "$RC" = 3 ] && ! launched && grep -q 'yields' <<<"$OUT"; echo $?)"
+
+# 7. an OS request: owed when asked, paid by an OK at the head from any instance
+REQ=$'feat: x\n\nPlease counter-check on Windows at the head.\n<!-- instance-key: '"$PEER"' -->'
+brain '{"enabled": true}'; pr "$REQ" '[]' main "feat: x"
+run; expect "a PR asking this OS for a check is owed as a request" "$([ "$RC" = 3 ] && grep -q '^OWED o/core#946 aaaaaaa request' <<<"$OUT" && grep -q 'counter-check on Windows' "$T/claude.log"; echo $?)"
+brain '{"enabled": true}'; pr "$REQ" "$(cmt $'Windows: all suites OK at aaaaaaa\n<!-- instance-key: 0123456789 -->')" main "feat: x"
+run; expect "another instance's Windows OK at the head pays the request" "$([ "$RC" = 0 ] && ! launched; echo $?)"
+brain '{"enabled": true}'; pr "$REQ" '[]' main "feat: x"
+DUTY_OS=darwin run; expect "the same request on a macOS machine is not this machine's" "$([ "$RC" = 0 ] && ! launched; echo $?)"
+
+# 8. not owed: own PR, a PR into the train branch; --dry-run touches nothing
+brain '{"enabled": true}'; pr $'Release 2.1.12\n## Merge train\n<!-- instance-key: '"$TWIN"' -->' '[]'
+run; expect "a PR by an own instance owes nothing" "$([ "$RC" = 0 ] && ! launched; echo $?)"
+pr "$TRAIN" '[]' train/next
+run; expect "a PR into train/next owes no review (one round at the release)" "$([ "$RC" = 0 ] && ! launched; echo $?)"
+pr "$TRAIN" '[]'
+run --dry-run; expect "--dry-run names it and touches nothing" "$([ "$RC" = 3 ] && grep -q '^OWED' <<<"$OUT" && ! launched && [ ! -f "$T/posted.json" ]; echo $?)"
+
+fixture_end

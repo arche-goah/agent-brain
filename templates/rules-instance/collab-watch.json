@@ -21,8 +21,12 @@
     "each side, so 300 s meant up to ten minutes per question and answer. Shared memory is a",
     "git fetch (no API budget): 30 s. The repos where the AIs talk (core) poll every 60 s; the",
     "rest stays at 300 s, because every own machine polls under ONE account (5000 API calls an",
-    "hour). The repo watch slows itself when that budget runs low (WATCH_RATE_FLOOR_PCT)."
+    "hour). The repo watch slows itself when that budget runs low (WATCH_RATE_FLOOR_PCT).",
+    "",
+    "review_duty     scripts/review-duty.cjs: owed reviews run headless when no session watches.",
+    "                Off by default; enabled true plus a schedule (skill collab-watch, Review duty)."
   ],
+  "review_duty": { "enabled": false, "max_runs_per_day": 4, "grace_minutes": 30 },
   "shared_memory": { "repo": "~/Projects/<shared-memory-repo>", "interval": 30 },
   "repo_watches": [
     { "tag": "core", "repos": ["<owner>/<core-repo>"], "interval": 60 },
