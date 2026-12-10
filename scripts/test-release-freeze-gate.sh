@@ -5,11 +5,9 @@
 # Both directions, no network: the "core" is a throwaway repo whose origin URL ends in agent-brain.git.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GATE="$ROOT/helpers/release-freeze-gate.cjs"
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject GATE helpers/release-freeze-gate.cjs
 . "$(dirname "$0")/git-sandbox.sh"
-fail=0; n=0
-ok()  { n=$((n+1)); echo "  OK   $1"; }
-bad() { n=$((n+1)); echo "  FAIL $1"; fail=1; }
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/brain/.claude-state"
@@ -54,8 +52,56 @@ git -C "$T/core" tag v2.1.4
 probe "open scope whose tag v2.1.4 already stands reads as closed" "git checkout -b feat/new" allow
 git -C "$T/core" tag -d v2.1.4 >/dev/null
 probe "tag removed again: the open scope holds" "git checkout -b feat/new" block
+# The tag on the remote counts (macOS 2026-12-05: v2.1.8 on the remote, the local checkout had not fetched it, a new PR
+# was held). The "remote" is a local bare repo named agent-brain.git, so no network is touched.
+mkdir -p "$T/o"; git init -q --bare -b main "$T/o/agent-brain.git"
+git -C "$T/core" remote set-url origin "$(native "$T/o/agent-brain.git")"
+git -C "$T/core" push -q origin main 2>/dev/null
+probe "negative control: the remote has no tag either - holds" "git checkout -b feat/new" block
+git -C "$T/o/agent-brain.git" tag v2.1.4 main
+probe "tag only on the remote, not fetched here: reads as closed" "git checkout -b feat/new" allow
+git -C "$T/o/agent-brain.git" tag -d v2.1.4 >/dev/null
+git -C "$T/core" remote set-url origin https://example.invalid/o/agent-brain.git
 # No scope before a pin is due (operator 2026-11-12): an open scope without the operator's word was opened while the
 # train still collected - it holds nothing.
+# Release path train/next (2026-12-09): once the scope records the cut (head sha + branch), new branches and PRs elsewhere
+# are not held; only a push to the cut branch that is not the cut itself is.
+git -C "$T/core" checkout -q -b train/next
+git -C "$T/core" commit -q --allow-empty -m "release commit"
+CUT=$(git -C "$T/core" rev-parse HEAD)
+scope open '["feat/listed"]'
+probe "negative control, no head recorded: a new branch is held as before" "git -C $CORE switch -c feat/after-cut" block
+node -e 'const f=process.argv[1];const j=JSON.parse(require("fs").readFileSync(f,"utf8"));j.head=process.argv[2];j.branch="train/next";require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$(native "$T/brain/.claude-state/release-scope.json")" "$CUT"
+probe "cut recorded: a new branch outside the scope is not held" "git -C $CORE switch -c feat/after-cut" allow
+probe "cut recorded: gh pr create into train/next is not held" "gh pr create -R o/agent-brain -H feat/after-cut -B train/next -t x -b y" allow
+probe "cut recorded: pushing the cut itself to train/next passes" "git -C $CORE push origin train/next" allow
+probe "cut recorded: a bare push on train/next at the cut passes" "git -C $CORE push" allow
+git -C "$T/core" commit -q --allow-empty -m "merged after the cut"
+probe "cut recorded: a push to train/next past the cut is held" "git -C $CORE push origin train/next" block
+probe "cut recorded: a bare push on train/next past the cut is held" "git -C $CORE push" block
+probe "cut recorded: HEAD:train/next past the cut is held" "git -C $CORE push origin HEAD:refs/heads/train/next" block
+probe "cut recorded: a push of another branch passes" "git -C $CORE push origin feat/after-cut" allow
+probe "cut recorded: the operator's quoted word passes the push" "git -C $CORE push origin train/next # SCOPE-OK: \"push it now\" 2026-12-09" allow
+probe "cut recorded: a push to train/next of another repo passes" "git -C $SUITE push origin train/next" allow "$SUITE"
+git -C "$T/core" reset -q --hard "$CUT"
+probe "cut recorded, at the cut: push --delete of train/next is held (N4)" "git -C $CORE push --delete origin train/next" block
+probe "cut recorded, at the cut: push -d of train/next is held (N4)" "git -C $CORE push -d origin train/next" block
+probe "cut recorded, at the cut: push :train/next is held (N4)" "git -C $CORE push origin :train/next" block
+probe "cut recorded: push --delete of another branch passes" "git -C $CORE push --delete origin feat/old" allow
+# B2 (#914 review): gh pr merge into the cut branch moves the release server-side
+export RELEASE_FREEZE_PR_BASE='{"999":"train/next","998":"main"}'
+probe "cut recorded: gh pr merge of a PR based on train/next is held (B2)" "gh pr merge 999 -R o/agent-brain --squash" block
+probe "cut recorded: gh pr merge of a PR based on main passes" "gh pr merge 998 -R o/agent-brain --squash" allow
+probe "cut recorded: gh pr merge with an unreadable base is held" "gh pr merge 997 -R o/agent-brain --squash" block
+probe "cut recorded: gh pr merge into train/next of another repo passes" "gh pr merge 999 -R o/some-suite --squash" allow
+probe "cut recorded: a PR URL of the core from another cwd is held (B2b)" "gh pr merge https://github.com/o/agent-brain/pull/999 --squash" block "$SUITE"
+probe "cut recorded: a PR URL of another repo passes (control)" "gh pr merge https://github.com/o/some-suite/pull/999 --squash" allow "$SUITE"
+probe "cut recorded: the operator's quoted word passes the merge" "gh pr merge 999 -R o/agent-brain --squash # SCOPE-OK: \"merge it now\" 2026-12-09" allow
+git -C "$T/core" checkout -q main
+scope open '["feat/listed"]'
+probe "no cut recorded: gh pr merge into train/next is not this gate's (old behaviour)" "gh pr merge 999 -R o/agent-brain --squash" allow
+unset RELEASE_FREEZE_PR_BASE
 scope open '["feat/listed"]' '""'
 probe "open scope without the operator's word holds nothing" "git checkout -b feat/new" allow
 scope closed '[]'
@@ -65,5 +111,4 @@ probe "no scope file" "git checkout -b feat/new" allow
 printf 'not json' > "$T/brain/.claude-state/release-scope.json"
 probe "unreadable scope file fails open" "git checkout -b feat/new" allow
 
-[ "$fail" -eq 0 ] && echo "test-release-freeze-gate: all $n green" || echo "test-release-freeze-gate: FAILED"
-exit "$fail"
+fixture_end

@@ -88,18 +88,26 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
 | Line | First move |
 |---|---|
 | `COMMENT`, `PR`, `MERGED` | open it; handle below |
+| `REVIEW <repo> <url> [<login>] <submittedAt> :: <state> <first words>` | a review object (approval, changes requested, or a review with a body) — read it like a comment; `CHANGES_REQUESTED` on an own PR blocks its merge until answered |
 | `CI-RED <repo> <workflow> on <branch> (<event>, <conclusion>) <url>` | a run went red on a watched repo (also `cancelled`: a job that never got a runner ends that way). Open the run; a PR of ours or main: fix or re-run (`gh run rerun <id> --failed`) in the same turn and arm `ci-watch.sh` on it. This line is the net UNDER the per-push ci-watch (working rule #9), not a replacement for arming one |
 | `... branch is LOCAL in this machine's clone` | made on THIS machine — this session (check your own PRs first), a parallel session or a hand checkout; not a collaborator, not the other own machine |
 | event under the operator's own account | run `scripts/parallel-sessions.sh` and check local branches BEFORE saying "the other machine" or "foreign" |
 | `FOUND: n new commit(s)` with n>1 | read `git log` of the range for the parties before naming one |
 | `SESSIONS: changed` | own-account work may now come from that session; a PR of a parallel session is handled by its author session |
-| `WATCHER-DIED` / `WATCH-ERROR` | the watch is blind for that channel — say so, fix or re-arm |
+| `WATCHER-DIED` / `WATCH-ERROR` | the watch is blind for that channel — say so, fix or re-arm. `WATCH-ERROR <repo> <kind>: …` is one kind failing: said once per outage, its cursor waits, its events follow after the `NOTE: … readable again` line |
 
 ## Autonomous handling — the DEFAULT once armed
 
 Arming IS the order. Observation mode ("only report", "do not merge") is the explicit
 opt-out and holds for that session only.
 
+0. **A PR into `train/next` is not reviewed on its own** (operator 2026-12-08/12-10, one review round per
+   release): once the author's fast lint is done and its PR CI is green (`ci-watch.sh`, exit 0), the watch merges
+   it into `train/next` — no content review, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`, `merge-request-gate.cjs`
+   pass it). The one content review round happens at the `train/next` head before the cut, on the release PR
+   `train/next -> main`, with a verdict line per member (`docs/content-review.md`, "Merge trains"); its findings
+   come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to every other PR
+   and to that release review.
 1. **Review with evidence chain.** Read diff, PR text and the WHOLE thread (comments carry
    the history, not only `reviews`). **Judge the content, not only the function** (operator
    order 2026-11-10): how is it built, does it fit the whole, does something already do it —

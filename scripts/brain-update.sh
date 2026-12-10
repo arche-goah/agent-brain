@@ -59,7 +59,7 @@ if [ ! -e core/.git ]; then
   exit 1
 fi
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-changed=0; plugin_moved=0; failed=0
+changed=0; plugin_moved=0; failed=0; alpha_stack=""
 mkt_failed=""; plug_failed=""   # marketplaces / plugins this run could not refresh (their cached state is not a pin)
 
 # -- settings readers (project + user merged) ---------------------------------
@@ -212,6 +212,24 @@ for p in $plugs; do
     echo "OK   plugin $p already current (${after:-not installed})"
   fi
 done
+
+# 2b) an alpha restack an earlier run left unfinished (stopped between the tag checkout of step 3 and step 5b: killed,
+#     timed out, the machine slept). Step 3 writes the alpha's commit to RESTACK before it moves core/ to the bare tag and
+#     5b removes it once the alpha is back; a RESTACK still there names an alpha left off - resumed here, never silent
+#     (train review of 2026-12-06, note 6: the alpha was reachable only through the sha printed in the terminal).
+RESTACK=".claude-state/core-alpha-restack"
+if [ -s "$RESTACK" ]; then
+  rs=$(head -n 1 "$RESTACK" | tr -d '\r\n ')
+  if [ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" = "$rs" ]; then
+    rm -f "$RESTACK"
+  elif [ -z "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ] && git -C core checkout -q "$rs" 2>/dev/null; then
+    echo "OK   core alpha restack RESUMED: an earlier run stopped before the alpha went back on top - checkout ${rs:0:12}"
+    rm -f "$RESTACK"
+  else
+    echo "FAIL core alpha restack unfinished: an earlier run left core/ off its alpha ${rs:0:12} and it cannot be checked out now (local changes?) - git -C core checkout $rs"
+    failed=1
+  fi
+fi
 
 # 3) core/ submodule onto the same released tag the plugin channel resolved.
 #    Convention: the core plugin and the core/ submodule are the SAME repo, same
@@ -441,6 +459,40 @@ if [ -n "$core_plugin" ] && [ -d core ] && [ -e core/.git ]; then
       echo "FAIL core NOT moved $cur -> $tag: $tag is older than the core this brain committed (${pinned:0:12})"
       echo "     an intended rollback, by hand: git -C core checkout -q tags/$tag && git add core && git commit -m \"chore(core): roll back to $tag\""
       failed=1
+    elif [ "$have" != none ] && ! git -C core merge-base --is-ancestor "$at" "$have" 2>/dev/null; then
+      # core/ carries commits the tag lacks: an alpha or a PR under test. Operator 2026-12-06:
+      # "always update, the alphas come on top - alphas keep running, but the current core state
+      # must be pulled; here and on every other instance". Before, this branch checked out the bare
+      # tag and so ended the alpha. Now the PIN moves to the tag (committed in step 5) and the
+      # CHECKOUT goes back on top afterwards: as it is when it carries the tag, else with the tag
+      # merged in (detached). A conflict or local changes leave core/ untouched and fail loud.
+      if [ -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]; then
+        echo "FAIL core NOT moved $cur -> $tag: core/ carries own commits AND local changes — commit or drop them, then re-run"
+        failed=1
+      elif git -C core merge-base --is-ancestor "$have" "$at" 2>/dev/null; then
+        alpha_stack="$at"
+      elif git -C core checkout -q --detach "$at" 2>/dev/null \
+           && git -C core -c user.name=brain-update -c user.email=brain-update@localhost \
+                merge -q --no-edit -m "merge $tag under the running alpha (brain-update)" "$have" >/dev/null 2>&1; then
+        alpha_stack=$(git -C core rev-parse HEAD)
+      else
+        git -C core merge --abort >/dev/null 2>&1
+        git -C core checkout -q "$at" 2>/dev/null
+        echo "FAIL core alpha ${at:0:12} does not merge cleanly onto $tag — alpha left untouched; rebase it by hand, then re-run"
+        failed=1
+      fi
+      if [ -n "$alpha_stack" ]; then
+        # the alpha's place is written BEFORE core/ leaves it: an interruption from here to 5b is resumed by 2b
+        mkdir -p .claude-state && printf '%s\n' "$alpha_stack" > "$RESTACK"
+        if git -C core checkout -q "tags/$tag" 2>/dev/null; then
+          echo "OK   core pin $cur -> $tag; alpha ${alpha_stack:0:12} goes back on top after the pin commit"
+          changed=1
+        else
+          git -C core checkout -q "$alpha_stack" 2>/dev/null && rm -f "$RESTACK"
+          echo "FAIL core could not move to $tag (network? tag missing?) — alpha left on ${alpha_stack:0:12}"
+          alpha_stack=""; failed=1
+        fi
+      fi
     elif git -C core checkout -q "tags/$tag" 2>/dev/null; then
       echo "OK   core $cur -> $tag"
       changed=1
@@ -568,6 +620,17 @@ elif [ "$pin_dirty" -eq 1 ]; then
     # session's commit, core/ moved, nothing was committed, and the run still ended DONE with rc 0 -
     # an unattended start would have reported a clean update over an uncommitted pin.
     echo "FAIL core/ moved but the pin was NOT committed (git commit failed - index locked by another session?) — commit by hand: git commit -m \"chore(core): brain-update to the released state\" -- ${own_paths[*]}"
+    failed=1
+  fi
+fi
+# 5b) the alpha goes back on top of the committed pin (step 3, operator 2026-12-06).
+# Fixture seam: BRAIN_UPDATE_STOP_BEFORE_5B=1 ends the run here, the way a kill would (scripts/brain-update-test.sh).
+[ -n "$alpha_stack" ] && [ "${BRAIN_UPDATE_STOP_BEFORE_5B:-}" = 1 ] && { echo "STOP (fixture seam) before step 5b"; exit 3; }
+if [ -n "$alpha_stack" ]; then
+  if git -C core checkout -q "$alpha_stack" 2>/dev/null && rm -f "$RESTACK"; then
+    echo "OK   core alpha back on top: checkout ${alpha_stack:0:12} over pin $(git rev-parse -q --verify HEAD:core 2>/dev/null | cut -c1-12)"
+  else
+    echo "FAIL core alpha ${alpha_stack:0:12} could not be checked out again — core/ sits on the bare pin: git -C core checkout $alpha_stack"
     failed=1
   fi
 fi

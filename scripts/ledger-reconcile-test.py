@@ -286,6 +286,12 @@ def main():
     spec = importlib.util.spec_from_file_location("lr", SCRIPT)
     lr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lr)
+    # Windows review of #734 (2026-12-02): the one PR list is bounded by what is left of the run's budget
+    lr._DEADLINE[:] = [time.monotonic() - 1]
+    t0 = time.monotonic()
+    res = lr.pr_list(tempfile.gettempdir(), 5)
+    ok(res is None and time.monotonic() - t0 < 1, "pr_list with no budget left reads nothing and waits for nothing", str(res))
+    lr._DEADLINE[:] = []
     for cmd in ["find . -name x -delete", "find . -name x -exec rm {} ;", "find . -exec rm {} +",
                 "test -f a & rm -f b", "diff <(rm -f b) a", "git diff --output=out.txt",
                 "git log --output out.txt", "git grep -Ovi x", "test -f a; rm -f b",
@@ -293,12 +299,16 @@ def main():
                 "git -c core.pager=rm log", "git push", "touch x",
                 "gh pr view 5 --web", "gh pr view 5 -w", "gh pr merge 5", "gh pr comment 5 -b x",
                 "git -C core push", "git -C core -c core.pager=rm log",
-                "gh pr view 95 --repo o/r --json state", "test -f a && gh pr view 5 --json state"]:
+                "gh pr view 95 --repo o/r --json state", "test -f a && gh pr view 5 --json state",
+                "grep -q x a#; rm -f b"]:
         ok(not lr.permitted(cmd, lr.ALLOWED), f"refused: {cmd!r}")
     for cmd in ["grep -q x file", "test -f a && git log -1 --format=%H", "git log --oneline | grep -q fix",
                 "! grep -q draft notes.md", "ls docs || test -d docs", "git diff --quiet HEAD -- a.md",
                 "gh pr view 437 -R o/r --json state --jq .state | grep -q MERGED",
-                "git -C core merge-base --is-ancestor cc8dfc3 HEAD", "git -C core log -1"]:
+                "git -C core merge-base --is-ancestor cc8dfc3 HEAD", "git -C core log -1",
+                # 2026-12-07: a trailing comment with ( or ; never runs, it does not decide
+                "git -C core merge-base --is-ancestor cc8dfc3 HEAD   # built commit (helper branch); see #843",
+                "grep -q \"a # b\" notes.md"]:
         ok(lr.permitted(cmd, lr.ALLOWED), f"allowed: {cmd!r}")
 
     # Negative control (operator 2026-10-28): a check green the first time it is seen on an open
@@ -341,6 +351,7 @@ def main():
         ok(isinstance(res.get("at"), (int, float)) and {"real-work", "old-green"} <= ids,
            "the DONE-OPEN entries are written to ledger-reconcile.json with the run's time", json.dumps(res))
         ok("weak-check" not in ids, "an UNPROVEN entry is not written as DONE-OPEN", json.dumps(res))
+        ok(res.get("regressed") == [], "no ticked entry fails: 'regressed' is written, and empty", json.dumps(res))
         row = next((d for d in res.get("done_open", []) if d.get("id") == "real-work"), {})
         ok(row.get("ledger") == "docs/l.md" and isinstance(row.get("line"), int),
            "each row names its ledger and entry line", json.dumps(row))
@@ -350,6 +361,41 @@ def main():
         ok("weak-check" not in out, "a sharpened check is seen anew (red now, not reported)", out)
         rc, out = run(root, "--brief", "--ledger", "docs/l.md")
         ok("negative control missing" not in out, "a hand run with --ledger keeps no memory and judges nothing new", out)
+
+    # A negative control named in the entry (2026-12-05, macOS instance: it stood in prose, only a changed check text
+    # counted). `negative-control: <sha>` - the reader runs the check against that commit's tree itself.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        g = lambda *a: subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                      capture_output=True, text=True)
+        g("init", "-q")
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        json.dump({"ledgers": ["docs/l.md"], "allowed": ["test"]},
+                  open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8"))
+        (R / "docs" / "l.md").write_text("- [ ] **seed** — derived (2026-12-01)\n  id: seed\n  check: test -f always\n",
+                                         encoding="utf-8")
+        (R / "always").write_text("", encoding="utf-8")
+        g("add", "-A")
+        g("commit", "-q", "-m", "before")
+        before = g("rev-parse", "HEAD").stdout.strip()
+        run(root, "--brief")   # first run = baseline
+        (R / "built").write_text("", encoding="utf-8")
+        led = ("- [ ] **a** — derived (2026-12-05)\n  id: nc-red\n  check: test -f built\n"
+               f"  negative-control: {before[:9]}\n"
+               "- [ ] **b** — derived (2026-12-05)\n  id: nc-green\n  check: test -f always\n"
+               f"  negative-control: {before[:9]}\n"
+               "- [ ] **c** — derived (2026-12-05)\n  id: nc-unknown\n  check: test -f built\n"
+               "  negative-control: 0000000deadbeef\n")
+        (R / "docs" / "l.md").write_text(led, encoding="utf-8")
+        rc, out = run(root, "--brief")
+        un = next((l for l in out.splitlines() if "negative control missing" in l), "")
+        do = next((l for l in out.splitlines() if "done but still open" in l), "")
+        ok("nc-red" in do and "nc-red" not in un, "a check red at the named commit is proven: DONE-OPEN", out)
+        ok("nc-green" in un, "a check green at the named commit stays UNPROVEN (the control proves nothing)", out)
+        ok("nc-unknown" in un, "an unreadable commit stays UNPROVEN", out)
+        ok(g("diff", "--cached", "--name-only").stdout == "" and len(g("worktree", "list").stdout.splitlines()) == 1,
+           "the control touches no index and adds no worktree", g("worktree", "list").stdout)
 
     # PIN-MET (operator 2026-11-02): an open `check: none` entry waiting for "the pin that carries
     # #N" is named once every named PR is in the pinned core — measured that day, four such PRs were
@@ -527,6 +573,9 @@ def main():
         res = json.loads((R / ".claude-state" / "ledger-reconcile.json").read_text(encoding="utf-8"))
         ok({"on-main", "on-main-git"} <= {d.get("id") for d in res.get("done_open", [])},
            "MERGED-MAIN rows reach ledger-reconcile.json for open-items (tick it)", json.dumps(res))
+        ok(res.get("regressed") == ["ticked-nowhere"],
+           "REGRESSED rows reach ledger-reconcile.json for the core check (C5); a ticked entry green on main does not",
+           json.dumps(res))
         # Leftovers of an earlier run are swept (review 2026-11-13, Windows instance): a killed run's registered
         # worktree and a locked close's plain folder go; a live, young run's folder stays (negative control).
         dead = subprocess.Popen([sys.executable, "-c", ""])
@@ -562,6 +611,221 @@ def main():
     detach = "0x0000000" + "8"
     ok("0x08000000" in launch and detach not in launch,
        "background run on Windows starts with CREATE_NO_WINDOW, not the detach flag", launch)
+
+    # FORM-ONLY (audit of the checks 2026-11-30): a word or file probe is no proof of delivery for an entry whose
+    # exit says the delivery is the AI's own work or a PR. Open: named, not run, never DONE-OPEN. Ticked: counted by
+    # --form-report. Controls both ways: the same probe on an entry that claims no delivery, a run, a merge, form-ok.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "marker-present").write_text("x\n", encoding="utf-8")
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        (R / "docs" / "orders.md").write_text("""# Orders
+- [ ] **gate built** (2026-11-30)
+  id: form-open-own
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present && grep -q x marker-present
+
+- [ ] **gate built, probe is red** (2026-11-30)
+  id: form-open-red
+  exit: in-pr 2026-11-30
+  check: test -f marker-absent
+
+- [ ] **gate built, asked of git** (2026-11-30)
+  id: form-open-git
+  exit: ai-does-it 2026-11-30
+  check: git -C core grep -q word origin/main -- helpers/x.cjs
+
+- [ ] **rule line written** (2026-11-30)
+  id: form-ok-declared
+  exit: ai-does-it 2026-11-30
+  form-ok: the delivery is this one rule line, nothing runs
+  check: test -f marker-present
+
+- [ ] **form-ok without a reason** (2026-11-30)
+  id: form-ok-empty
+  exit: ai-does-it 2026-11-30
+  form-ok:
+  check: test -f marker-present
+
+- [ ] **waits for a device** (2026-11-30)
+  id: form-open-later
+  exit: later-at-system 2026-11-30
+  check: test -f marker-present
+
+- [ ] **proved by a run** (2026-11-30)
+  id: run-open-own
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present && sleep 0
+
+- [ ] **proved by the merge** (2026-11-30)
+  id: merge-open-own
+  exit: in-pr 2026-11-30
+  check: git merge-base --is-ancestor HEAD HEAD
+
+- [x] **ticked on a word** (2026-11-30)
+  id: form-ticked-own
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present
+
+- [x] **ticked as done already, on a word** (2026-11-30)
+  id: form-ticked-done-already
+  exit: done-already 2026-11-30
+  check: grep -q x marker-absent
+
+- [x] **ticked without an exit line, on a word** (2026-11-30)
+  id: form-ticked-no-exit
+  check: ls marker-present
+
+- [x] **dropped** (2026-11-30)
+  id: form-ticked-drop
+  exit: drop 2026-11-30 superseded
+  check: test -f marker-present
+
+- [x] **ticked, the text is the delivery** (2026-11-30)
+  id: form-ticked-ok
+  exit: done-already 2026-11-30
+  form-ok: a document, read by people
+  check: test -f marker-present
+
+- [x] **ticked on a run** (2026-11-30)
+  id: run-ticked
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present && sleep 0
+""", encoding="utf-8")
+        with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 2, "budget_s": 30,
+                       "allowed": ["test", "grep", "ls", "sleep", "git grep", "git merge-base"]}, fh)
+        subprocess.run(["git", "init", "-q", root], capture_output=True)
+        subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "--allow-empty", "-m", "c"], capture_output=True)
+        rc, out = run(root, "--brief")
+        fo = next((l for l in out.splitlines() if "only a word or file" in l), "")
+        do = next((l for l in out.splitlines() if "done but still open" in l), "")
+        up = next((l for l in out.splitlines() if "green from its first run" in l), "")
+        ok("form-open-own" in fo and "form-open-red" in fo and "form-open-git" in fo,
+           "FORM-ONLY: an open own-work entry on test/grep/git grep alone is named", out)
+        ok("form-open-own" not in do and "form-open-own" not in up,
+           "FORM-ONLY: its green probe is neither DONE-OPEN nor UNPROVEN - it is no proof", out)
+        ok("form-ok-empty" in fo, "FORM-ONLY: `form-ok:` without a reason declares nothing", out)
+        ok("form-ok-declared" not in fo, "FORM-ONLY control: `form-ok: <why>` lets the probe count", out)
+        ok("form-open-later" not in fo, "FORM-ONLY control: an entry whose exit claims no delivery keeps its probe", out)
+        ok("run-open-own" not in fo and "merge-open-own" not in fo,
+           "FORM-ONLY control: a check with a run in it, and the merge, are proofs", out)
+        ok("form-ticked" not in fo, "FORM-ONLY names open entries only - ticked ones are the report's", out)
+        # Windows review of #731 (2026-12-02): three more word-or-file probes passed as proof of delivery
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lr", SCRIPT)
+        lr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lr)
+        for cmd in ("git show HEAD:docs/x.md | grep -q word", "git rev-parse --verify HEAD:docs/x.md",
+                    "gh pr view 5 --json title | grep -q word", "gh pr view 5 --json title,body | grep -q x"):
+            ok(lr.form_only(cmd), f"form_only: `{cmd}` is a word-or-file probe")
+        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
+            ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
+        rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")
+        res = json.loads(out)
+        ok(res == {"form-open-own": "form-only", "run-open-own": "pass", "form-ok-declared": "pass"},
+           "--ids: a form-only proof is 'form-only', never 'pass'", out)
+        rc, out = run(root, "--form-report")
+        t = [l for l in out.splitlines() if l.startswith("  ticked")]
+        ok(rc == 1 and len(t) == 3 and all(any(i in l for l in t) for i in
+                                           ("form-ticked-own", "form-ticked-done-already", "form-ticked-no-exit")),
+           "--form-report: three ticked entries that claim a delivery stand on a probe - exit 1", out)
+        ok(not any(i in out for i in ("form-ticked-drop", "form-ticked-ok", "run-ticked")),
+           "--form-report control: a dropped entry, a form-ok one and a run are not counted", out)
+        ok("3 ticked" in out and "4 open" in out and "2 more declare `form-ok`" in out,
+           "--form-report: the closing line counts ticked, open and declared", out)
+        text = (R / "docs" / "orders.md").read_text(encoding="utf-8")
+        for i in ("form-ticked-own", "form-ticked-done-already", "form-ticked-no-exit"):
+            text = text.replace(f"  id: {i}\n", f"  id: {i}\n  form-ok: fixture, declared on purpose\n")
+        (R / "docs" / "orders.md").write_text(text, encoding="utf-8")
+        rc, out = run(root, "--form-report")
+        ok(rc == 0 and "0 ticked" in out, "--form-report: with every ticked one declared or proved it is 0 - exit 0", out)
+        os.remove(R / ".claude" / "rules" / "ledgers.json")
+        rc, out = run(root, "--form-report")
+        ok(rc == 2 and "NOT counted" in out, "--form-report without registered ledgers is 'not counted', never 0", out)
+
+    # The network never costs a local check its run (audit of the checks 2026-11-30: 60 `gh` checks and 58 pin
+    # lookups, one after the other, used up the budget and 105 checks - most of them local - were "not reached").
+    # A fake `gh` that takes a second: six network checks stand BEFORE one local check, the budget fits three in a row.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "marker-present").write_text("", encoding="utf-8")
+        (R / "docs").mkdir()
+        (R / "bin").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        with open(R / "bin" / "gh", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write('#!/bin/sh\necho "$*" >> "$GH_LOG"\ncase "$1 $2" in\n  "pr list") cat "$GH_LIST";;\n'
+                     '  "pr view") sleep 1; echo \'{"state":"MERGED"}\';;\nesac\n')
+        os.chmod(R / "bin" / "gh", 0o755)
+        net = "".join(f"- [ ] **merged {i}** (2026-11-30)\n  id: net-{i}\n  check: gh pr view {i} --json state | grep -q MERGED\n\n"
+                      for i in range(1, 7))
+        (R / "docs" / "orders.md").write_text(
+            net + "- [ ] **local** (2026-11-30)\n  id: local-behind\n  check: test -f marker-present\n", encoding="utf-8")
+        with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 2, "budget_s": 5,
+                       "allowed": ["test", "grep", "gh pr view"]}, fh)
+        env = dict(os.environ, PATH=str(R / "bin") + os.pathsep + os.environ.get("PATH", ""), GH_LOG=str(R / "gh.log"))
+        r = subprocess.run([sys.executable, SCRIPT, "--root", root, "--brief"], env=env,
+                           capture_output=True, text=True, encoding="utf-8")
+        out = r.stdout + r.stderr
+        do = next((l for l in out.splitlines() if "done but still open" in l), "")
+        ok("local-behind" in do, "a local check behind six network checks is reached - local checks run first", out)
+        ok("not reached" not in out, "the six network checks run several at a time and all fit the budget", out)
+        ok("7 entr" in do, "all seven verdicts are judged (six network, one local)", out)
+        calls = (R / "gh.log").read_text(encoding="utf-8").splitlines() if (R / "gh.log").exists() else []
+        ok(len(calls) == 6, "each network check ran once", "\n".join(calls))
+
+    # The pin lookups read the PR list ONCE per run instead of one `gh pr view` per PR. POSIX only: the lookup starts
+    # `gh` from Python, and a shell script is no program Windows can start that way (the list call itself is the same
+    # on every OS; the Windows job runs every other case of this suite).
+    if os.name == "nt":
+        print("  --   pin lookups through one PR list: not run on Windows (the fake gh is a shell script)")
+    else:
+        with tempfile.TemporaryDirectory() as root:
+            R = pathlib.Path(root)
+            P = R / "core"
+            P.mkdir()
+            g = ["git", "-C", str(P), "-c", "user.email=t@t", "-c", "user.name=t"]
+            subprocess.run(g[:3] + ["init", "-q", "-b", "main"], check=True)
+            (P / "a").write_text("a", encoding="utf-8")
+            subprocess.run(g[:3] + ["add", "a"], check=True)
+            subprocess.run(g + ["commit", "-qm", "in pin"], check=True)
+            inside = subprocess.run(g[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            (R / "docs").mkdir()
+            (R / "bin").mkdir()
+            (R / ".claude" / "rules").mkdir(parents=True)
+            with open(R / "bin" / "gh", "w", encoding="utf-8", newline="\n") as fh:
+                fh.write('#!/bin/sh\necho "$*" >> "$GH_LOG"\ncase "$1 $2" in\n  "pr list") cat "$GH_LIST";;\n'
+                         '  "pr view") echo \'{"headRefOid":"' + "0" * 40 + '","mergeCommit":null}\';;\nesac\n')
+            os.chmod(R / "bin" / "gh", 0o755)
+            with open(R / "list.json", "w", encoding="utf-8", newline="\n") as fh:
+                json.dump([{"number": 1, "headRefOid": inside, "mergeCommit": None},
+                           {"number": 2, "headRefOid": "1" * 40, "mergeCommit": None},
+                           {"number": 3, "headRefOid": "2" * 40, "mergeCommit": {"oid": inside}}], fh)
+            with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
+                json.dump({"ledgers": ["docs/l.md"], "allowed": ["test"]}, fh)
+            (R / "docs" / "l.md").write_text(
+                "- [ ] **one** (2026-11-02)\n  id: list-met-head\n  check: none — waits for the pin that carries #1\n\n"
+                "- [ ] **three** (2026-11-02)\n  id: list-met-merge\n  check: none — waits for the pin that carries #3\n\n"
+                "- [ ] **two** (2026-11-02)\n  id: list-one-outside\n  check: none — after the Pin with agent-brain#1 and #2\n\n"
+                "- [ ] **nine** (2026-11-02)\n  id: list-not-listed\n  check: none — the pin with #9\n", encoding="utf-8")
+            env = dict(os.environ, PATH=str(R / "bin") + os.pathsep + os.environ.get("PATH", ""),
+                       GH_LOG=str(R / "gh.log"), GH_LIST=str(R / "list.json"))
+            env.pop("LEDGER_RECONCILE_PR_SHAS", None)
+            r = subprocess.run([sys.executable, SCRIPT, "--root", root, "--brief"], env=env,
+                               capture_output=True, text=True, encoding="utf-8")
+            out = r.stdout + r.stderr
+            pm = next((l for l in out.splitlines() if "waiting for a pin" in l), "")
+            ok("list-met-head" in pm and "list-met-merge" in pm,
+               "pin lookups: a PR's head or merge commit from the ONE list call counts", out)
+            ok("list-one-outside" not in pm and "list-not-listed" not in pm,
+               "pin lookups control: a PR outside the pin, and one the list does not carry, keep the entry silent", out)
+            calls = (R / "gh.log").read_text(encoding="utf-8").splitlines() if (R / "gh.log").exists() else []
+            ok(sum(c.startswith("pr list") for c in calls) == 1, "pin lookups: the PR list is read once per run", "\n".join(calls))
+            ok([c for c in calls if c.startswith("pr view")] == ["pr view 9 --json headRefOid,mergeCommit"],
+               "pin lookups: only the PR the list does not carry is asked for by itself", "\n".join(calls))
 
     print()
     if fails:

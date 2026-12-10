@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * PreToolUse Hook (Read|Edit|Write|Bash|PowerShell|Monitor): blocks reading, modifying, and
+ * PreToolUse Hook (Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Bash|PowerShell|Monitor): blocks reading, modifying, and
  * exfiltrating secret material through the tool layer.
  *
  * Complements file-guard.cjs, which only covers Edit/Write on known file
@@ -170,39 +170,175 @@ function log(data) {
   } catch {}
 }
 
+// The directories themselves: an archive or a copy of the whole folder carries every key in it
+// (`tar cf - ~/.ssh | base64`, weak-checks run 2026-11-29). Checked on shell words only.
+const SENSITIVE_DIRS = [
+  { level: 'critical', id: 'ssh-dir',    regex: /(?:^|\/)\.ssh\/?$/,    reason: 'SSH directory holds private keys' },
+  { level: 'critical', id: 'aws-dir',    regex: /(?:^|\/)\.aws\/?$/,    reason: 'AWS directory holds credentials' },
+  { level: 'critical', id: 'gnupg-dir',  regex: /(?:^|\/)\.gnupg\/?$/,  reason: 'GnuPG directory holds private keys' },
+];
+
+// Commands that touch a protected path by NAME only - they never put its content into the output or
+// move it anywhere. Every other command that names a protected path is held (weak-checks run
+// 2026-11-29: the guard listed reader verbs, and `grep . .env`, `sed -n p .env`, `awk 1 .env`,
+// `nl .env`, `xxd .env` and `python3 -c "print(open('.env').read())"` passed while `cat .env` was
+// held). `ssh`/`ssh-add` take a key file to USE it, not to print it; `chmod` sets its mode.
+const NAME_ONLY = new Set(['ls', 'test', '[', '[[', 'stat', 'ssh', 'ssh-add', 'chmod', 'chown', 'touch', 'mkdir', 'dirname', 'basename', 'realpath', 'readlink', 'which', 'type']);
+const NAME_ONLY_GIT = new Set(['check-ignore', 'status', 'ls-files']);
+// Words before the real command word.
+const PREFIX = new Set(['sudo', 'env', 'command', 'exec', 'time', 'nice', 'nohup', 'xargs', 'doas']);
+// Interpreters whose inline code is read for its string literals (`open('.env')`).
+const INTERP = /^(?:python[0-9.]*|py|node|nodejs|deno|bun|ruby|perl|php|osascript|lua|tclsh|pwsh|powershell)$/;
+const SHELLS = /^(?:ba|z|da|k|fi)?sh$/;
+const QUOTED = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
+
+function norm(p) { return String(p).replace(/\\/g, '/').toLowerCase(); }
+
+// One candidate path against the allowlist and the protected patterns. Lower case first: APFS and
+// NTFS open `.ENV` as `.env` (weak-checks run 2026-11-29: Read on `C:\Users\x\.ENV` passed).
+function matchPath(candidate, threshold, instance, withDirs) {
+  const fp = norm(candidate);
+  if (!fp) return null;
+  const allow = ALLOWLIST.concat(instance ? instance.allowlist : []);
+  if (allow.some(p => p.test(fp))) return null;
+  const patterns = SENSITIVE_FILES.concat(instance ? instance.files : [], withDirs ? SENSITIVE_DIRS : []);
+  for (const p of patterns) {
+    if (LEVELS[p.level] <= threshold && p.regex.test(fp)) return p;
+  }
+  return null;
+}
+
 function checkFilePath(filePath, safetyLevel, instance) {
   if (!filePath) return { blocked: false, pattern: null };
-  const fp = filePath.replace(/\\/g, '/');
+  const p = matchPath(filePath, LEVELS[safetyLevel] || 2, instance, false);
+  return p ? { blocked: true, pattern: p } : { blocked: false, pattern: null };
+}
+
+// The candidate paths one shell word carries: the word itself and its parts around `=`, `,`, `:`,
+// `<`, `>` (`--env-file=.env`, `host:.env`, `<.env`, `C:/x/.env`).
+function wordCandidates(word) {
+  const w = String(word);
+  return [w, ...w.split(/[=,:<>]/)].map(s => s.replace(/^[0-9&]+/, '')).filter(Boolean);
+}
+
+// A key PATH handed over as an identity argument is named, not read (heavy-metal bench, 2026-12-02: `scp -i <key>`
+// and a deploy script's `--key <key>` were refused). Long forms for any command; `-i` and `-o IdentityFile=` only
+// for the ssh family - `base64 -i <file>` reads its input. A script given the path may still read it: the long
+// form trusts the flag's name, which a script chooses.
+const SSH_FAMILY = new Set(['ssh', 'scp', 'sftp', 'rsync', 'ssh-copy-id']);
+const IDENTITY_LONG = /^--(?:key|key-file|identity|identity-file|ssh-key)$/;
+function isIdentityArg(verb, prev, word) {
+  if (IDENTITY_LONG.test(prev) || /^--(?:key|key-file|identity|identity-file|ssh-key)=/.test(word)) return true;
+  if (!SSH_FAMILY.has(verb)) return false;
+  return prev === '-i' || /^-oIdentityFile=/i.test(word) || (prev === '-o' && /^IdentityFile=/i.test(word));
+}
+
+let PT = null;
+function pt() {
+  if (PT === null) { try { PT = require('./published-text.cjs'); } catch (e) { PT = false; } }
+  return PT || null;
+}
+
+/**
+ * The protected path a shell command names, or null. The TARGET is judged, never a verb list: every
+ * word of every segment is a candidate path, the allowlist applies to that word alone (never to the
+ * command text - weak-checks run 2026-11-29: `cat .env; echo x.env.example` and a trailing
+ * `# see.env.example` comment opened the whole command), and only a NAME_ONLY command may name one.
+ * Published message text (commit message, PR body) is data and is blanked first. An interpreter's
+ * inline code is read for its string literals; a shell's `-c` code is read as a command.
+ * Named limit: a path the command BUILDS at run time (`'.e'+'nv'`, `$(printf …)`) is not seen.
+ */
+function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
+  const lib = pt();
+  const blanked = lib ? (lib.withoutPublished(cmd, ps) || cmd) : cmd;
+  const segs = lib ? lib.shellSegments(blanked, ps) : null;
+  // Unreadable to its end (heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
+  if (!segs) {
+    for (const t of String(blanked).split(/[\s'"`;&|()]+/)) {
+      for (const c of wordCandidates(t)) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+    }
+    return null;
+  }
+  for (const w of segs) {
+    let i = 0;
+    while (i < w.length && (/^[A-Za-z_]\w*=/.test(w[i]) || PREFIX.has(w[i]) || (i > 0 && PREFIX.has(w[i - 1]) && /^-/.test(w[i])))) i++;
+    const verb = String(w[i] || '').replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase();
+    if (NAME_ONLY.has(verb)) continue;
+    if (verb === 'git') {
+      let j = i + 1;
+      while (j < w.length && /^-/.test(w[j])) j += (w[j] === '-C' || w[j] === '-c') ? 2 : 1;
+      if (NAME_ONLY_GIT.has(w[j])) continue;
+    }
+    // A shell's -c code runs as a command of its own.
+    if (SHELLS.test(verb) && depth < 3) {
+      const c = w.findIndex((x, k) => k > i && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x));
+      if (c > 0 && w[c + 1] !== undefined) {
+        const p = protectedInCommand(w[c + 1], threshold, instance, false, depth + 1);
+        if (p) return p;
+      }
+    }
+    const interp = INTERP.test(verb);
+    for (let k = i; k < w.length; k++) {
+      if (k > i && isIdentityArg(verb, w[k - 1], w[k])) continue;
+      for (const c of wordCandidates(w[k])) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+      if (interp || /[\s(]/.test(w[k])) {
+        for (const m of String(w[k]).matchAll(QUOTED)) {
+          for (const c of wordCandidates(m[0].slice(1, -1))) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// The command with every allowlisted WORD blanked: the allowlist names files, so it lifts a pattern
+// for that word only (weak-checks run 2026-11-29, finding 12).
+function withoutAllowed(cmd, instance, ps) {
   const allow = ALLOWLIST.concat(instance ? instance.allowlist : []);
-  if (allow.some(p => p.test(fp))) return { blocked: false, pattern: null };
+  const lib = pt();
+  const segs = lib ? lib.shellSegments(cmd, ps) : null;
+  if (!segs) return String(cmd).replace(/[^\s'"`;&|()]+/g, t => (allow.some(p => p.test(norm(t))) ? ' ' : t));
+  const spans = [];
+  for (const w of segs) w.forEach((word, k) => { if (allow.some(p => p.test(norm(word)))) spans.push(w.spans[k]); });
+  let out = String(cmd);
+  for (const [a, b] of spans.sort((x, y) => y[0] - x[0])) out = out.slice(0, a) + ' '.repeat(b - a) + out.slice(b);
+  return out;
+}
+
+function checkBashCommand(cmd, safetyLevel, instance, ps) {
+  if (!cmd) return { blocked: false, pattern: null };
   const threshold = LEVELS[safetyLevel] || 2;
-  const patterns = SENSITIVE_FILES.concat(instance ? instance.files : []);
+  const text = withoutAllowed(cmd, instance, ps);
+  const patterns = BASH_PATTERNS.concat(instance ? instance.bash : []);
   for (const p of patterns) {
-    if (LEVELS[p.level] <= threshold && p.regex.test(fp)) return { blocked: true, pattern: p };
+    if (LEVELS[p.level] <= threshold && p.regex.test(text)) return { blocked: true, pattern: p };
+  }
+  const hit = protectedInCommand(cmd, threshold, instance, ps);
+  if (hit) {
+    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it, and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
   }
   return { blocked: false, pattern: null };
 }
 
-function checkBashCommand(cmd, safetyLevel, instance) {
-  if (!cmd) return { blocked: false, pattern: null };
-  const allow = ALLOWLIST.concat(instance ? instance.allowlist : []);
-  if (allow.some(p => p.test(cmd))) return { blocked: false, pattern: null };
-  const threshold = LEVELS[safetyLevel] || 2;
-  const patterns = BASH_PATTERNS.concat(instance ? instance.bash : []);
-  for (const p of patterns) {
-    if (LEVELS[p.level] <= threshold && p.regex.test(cmd)) return { blocked: true, pattern: p };
-  }
-  return { blocked: false, pattern: null };
-}
+// Every tool that reads or writes a file by path. Grep reads content (weak-checks run 2026-11-29: Grep
+// on .env passed; the hook matcher did not even list it); its glob may name the file too.
+const PATH_TOOLS = ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Grep'];
 
 function check(toolName, toolInput, safetyLevel, instance) {
   const level = safetyLevel || SAFETY_LEVEL;
-  if (['Read', 'Edit', 'Write'].includes(toolName)) {
-    return checkFilePath(toolInput && toolInput.file_path, level, instance);
+  const ti = toolInput || {};
+  if (PATH_TOOLS.includes(toolName)) {
+    const paths = [ti.file_path, ti.notebook_path, ti.path];
+    if (toolName === 'Grep' && ti.glob) paths.push(String(ti.glob).replace(/\*/g, ''));
+    for (const p of paths) {
+      const r = checkFilePath(p, level, instance);
+      if (r.blocked) return r;
+    }
+    return { blocked: false, pattern: null };
   }
   // Monitor runs a shell command too (a `tail -f .env` streams the secret into context).
   if (toolName === 'Bash' || toolName === 'PowerShell' || toolName === 'Monitor') {
-    return checkBashCommand(toolInput && toolInput.command, level, instance);
+    return checkBashCommand(ti.command, level, instance, toolName === 'PowerShell');
   }
   return { blocked: false, pattern: null };
 }
@@ -215,7 +351,7 @@ async function main() {
     const data = JSON.parse(input);
     const { tool_name, tool_input, session_id, cwd, permission_mode } = data;
 
-    if (!['Read', 'Edit', 'Write', 'Bash', 'PowerShell', 'Monitor'].includes(tool_name)) {
+    if (!PATH_TOOLS.concat(['Bash', 'PowerShell', 'Monitor']).includes(tool_name)) {
       return console.log('{}');
     }
 
@@ -226,10 +362,11 @@ async function main() {
       const p = result.pattern;
       const level = p.level in ASK ? p.level : 'high';
       const decision = ASK[level] === true ? 'ask' : 'deny';
-      const target = (tool_input && tool_input.file_path) || (tool_input && tool_input.command || '').slice(0, 100);
+      const ti = tool_input || {};
+      const target = ti.file_path || ti.notebook_path || ti.path || String(ti.command || '').slice(0, 100);
       log({ decision, id: p.id, priority: p.level, tool: tool_name, target, session_id, cwd, permission_mode });
 
-      const action = { Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute', PowerShell: 'execute', Monitor: 'execute' }[tool_name];
+      const action = { Read: 'read', Grep: 'search', Edit: 'modify', MultiEdit: 'modify', NotebookEdit: 'modify', Write: 'write to', Bash: 'execute', PowerShell: 'execute', Monitor: 'execute' }[tool_name];
       return console.log(JSON.stringify({
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
@@ -249,7 +386,7 @@ if (require.main === module) {
   main();
 } else {
   module.exports = {
-    SENSITIVE_FILES, BASH_PATTERNS, ALLOWLIST, LEVELS, SAFETY_LEVEL, ASK,
-    check, checkFilePath, checkBashCommand, loadInstancePatterns,
+    SENSITIVE_FILES, SENSITIVE_DIRS, BASH_PATTERNS, ALLOWLIST, LEVELS, SAFETY_LEVEL, ASK, PATH_TOOLS,
+    check, checkFilePath, checkBashCommand, protectedInCommand, loadInstancePatterns,
   };
 }

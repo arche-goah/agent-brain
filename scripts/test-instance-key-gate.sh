@@ -32,6 +32,9 @@ probe() { # $1 label, $2 command, $3 block|allow, [$4 SELF value, default mac]
 probe "comment without key" "gh pr comment 5 -R o/r --body \"OK to merge\"" block
 probe "comment with own key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"" allow
 probe "comment with ANOTHER instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 -->\"" block
+# 2026-12-07 (grandma3-suite #260): a key copied from another instance's comment next to our own
+probe "comment with own AND another instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 --> <!-- instance-key: $KEY -->\"" block
+probe "control: own key twice" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY --> <!-- instance-key: $KEY -->\"" allow
 # what the shell runs is published too (2026-11-18, review of #615: a post through bash -c or $( ) skipped every text gate)
 probe "comment without key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK to merge\"'" block
 probe "comment with own key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"'" allow
@@ -45,6 +48,10 @@ HOME="$T" USERPROFILE="$T" probe "create, key in --body-file ~/<file>" "gh pr cr
 # A Git Bash path (`/c/...`, `/tmp/...`): the shell reads it, node on Windows did not (2026-10-14).
 # Elsewhere the POSIX path is the native one, so the case runs on every OS.
 probe "create, key in --body-file as a POSIX path" "gh pr create --head x --title t --body-file $T/body.md" allow
+# 2026-12-06: a relative --body-file after `cd <dir> &&` is read in <dir>, not in the hook's cwd (held although keyed)
+mkdir -p "$T/wt/sub"; cp "$T/body.md" "$T/wt/kbody.md"; printf 'body without a key\n' > "$T/wt/nkbody.md"
+probe "cd <dir> && create, keyed --body-file ../<file> relative to <dir>" "cd $(native "$T/wt/sub") && gh pr create --head x --title t --body-file ../kbody.md" allow
+probe "cd <dir> && create, unkeyed --body-file ../<file> (control)" "cd $(native "$T/wt/sub") && gh pr create --head x --title t --body-file ../nkbody.md" block
 # A variable in the path (2026-10-28, Windows instance of another brain: `--body-file "$S/x.md"` was
 # read literally and the post blocked). Set in the same command, or in the environment.
 G="g""h"

@@ -31,6 +31,46 @@ EVERYDAY = ("git commit -m x", "git push", "git push origin feat/x", "git -C /re
             "gh pr comment 1 --body x", "gh pr create --title x")
 
 
+def word_guards(brain):
+    """Every guard rule that demands the operator's word (`needs_operator_word`): the instance's by its `id`, the
+    core's (which carry no id) as `core:` + the first six words of `was`."""
+    out = []
+    inst = load(brain / ".claude/rules/mechanism-rules.json")
+    for r in (inst.get("rules", []) if isinstance(inst, dict) else inst or []):
+        if isinstance(r, dict) and str(r.get("needs_operator_word")).lower() == "true" and r.get("id"):
+            out.append(str(r["id"]))
+    core = load(brain / "core/mechanism-rules.json")
+    for r in (core.get("rules", []) if isinstance(core, dict) else core or []):
+        if isinstance(r, dict) and str(r.get("needs_operator_word")).lower() == "true":
+            out.append("core:" + " ".join(str(r.get("was", "")).lower().split()[:6]))
+    return out
+
+
+def guard_lines(brain, data, matters):
+    """A guard that demands the operator's word decides a matter only the operator decides - so it names one of the
+    list (operator-only.json `guards`: guard -> matter id). Why (coherence register 2026-12-05 §P0-2, macOS instance):
+    guards demanded the operator's word for a large download and a bench run while the list did not name them; the
+    stop test then called asking a stop violation, and not asking left the order lying - two rules, no way out."""
+    mapping = data.get("guards")
+    if mapping is None:
+        return []  # a brain that has not started the mapping is not judged; the template names the key
+    if not isinstance(mapping, dict):
+        return [".claude/rules/operator-only.json `guards` is no object (guard -> matter id)"]
+    have = word_guards(brain)
+    out = []
+    for g in have:
+        if g not in mapping:
+            out.append(f"guard {g} demands the operator's word but names no matter of .claude/rules/operator-only.json "
+                       "- map it in `guards`, or the stop test and the guard disagree on who decides")
+        elif mapping[g] not in matters:
+            out.append(f"guard {g} maps to {mapping[g]!r}, which is no matter of .claude/rules/operator-only.json")
+    # a core mapping is judged stale only against a core rule file that is there to read
+    core_read = (brain / "core/mechanism-rules.json").is_file()
+    out += [f".claude/rules/operator-only.json `guards` names {g}, which no guard with needs_operator_word carries "
+            "(stale mapping)" for g in mapping if g not in have and (core_read or not g.startswith("core:"))]
+    return out
+
+
 def load(path):
     try:
         # utf-8-sig: a list edited by hand on Windows (PowerShell 5.1 `Out-File -Encoding utf8`) starts with a BOM, and
@@ -127,6 +167,7 @@ def main():
             lines.append(f".claude/rules/operator-only.json still names {r['id']}, which the core took out of the list "
                          f"({r.get('since', '?')}: {r.get('why', 'no reason given')}) — {why}; delete the entry, or "
                          "keep it with `\"operator_word\": \"<the operator's words> (<YYYY-MM-DD>)\"` on that matter")
+        lines += guard_lines(brain, data, have)
 
     asked, star = [], False
     for name in ("settings.json", "settings.local.json"):

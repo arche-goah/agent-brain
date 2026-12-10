@@ -10,6 +10,7 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 TN="$(native "$T")"
 export CORE_LINT_REPO="example-org/core"
 export CLAUDE_PROJECT_DIR="$TN"
+export CORE_MERGE_LINT_BEHIND=1  # main moved past the head unless a probe says 0
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -28,6 +29,12 @@ probe "core merge with a stamp for head + main" "gh pr merge 7 -R example-org/co
 probe "the --repo spelling with a stamp" "gh pr merge 7 --repo example-org/core --squash" allow
 REFS='{"refs/pull/7/head":"aaaa111","refs/heads/main":"cccc333"}'
 probe "same stamp, main moved" "gh pr merge 7 -R example-org/core --squash" block
+# 2026-12-09 (pin #909): main already in the head - the merged tree is the head's, no stamp needed
+verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BEHIND=0 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+# One review round (operator 2026-12-10): a PR into train/next merges on its PR CI, no stamp; a merge into main keeps it
+verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
+verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 probe "another repo is not gated" "gh pr merge 7 -R example-org/other --squash" allow
 probe "the name as an argument is no merge" "grep -n 'gh pr merge 7 -R example-org/core' notes.md" allow
 # The head is the branch, not the pull ref (2026-10-31: refs/pull/N/head one push behind the branch).

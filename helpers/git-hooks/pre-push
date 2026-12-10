@@ -69,6 +69,22 @@ sys.exit(0 if sys.argv[2].lower() in {s.lower() for s in d.get("main_ok", [])} e
   then main_ok=yes; else main_ok=no; fi
 fi
 
+# 5. NO WATCHED NAME INTO A PUBLIC REPO (operator 2026-12-05, translated: "how can the private name keep coming into the
+#    public repo? ... you must make sure it cannot happen again"). Measured: two commits of 2026-11-04 carried the
+#    operator's private author name onto public branches; the commit-time check sees only `git commit` typed in a
+#    session, never a commit made by a script, a rebase, a merge or an agent. The push is where every path meets.
+#    A repo counts as public when push-targets.json lists it under "public"; the names come from the brain's
+#    .claude/rules/leak-names.json (names, instances). This block has no marker: a name never goes out.
+names_file="$brain/.claude/rules/leak-names.json"
+is_public=no
+if [ -f "$targets" ] && [ -f "$names_file" ]; then
+  py=python3; "$py" -c 'import sys' >/dev/null 2>&1 || py=python
+  "$py" -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if sys.argv[2].lower() in {s.lower() for s in d.get("public", [])} else 1)' "$targets" "$slug" >/dev/null 2>&1 && is_public=yes
+fi
+names_problems=""
+
 problems=""
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "${remote_ref:-}" ] || continue
@@ -76,6 +92,19 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   if [ -z "${local_sha//0/}" ]; then
     problems="$problems\n  delete $remote_ref on $slug"
     continue
+  fi
+  if [ "$is_public" = yes ]; then
+    nrem=--remotes; git remote 2>/dev/null | grep -qxF "$remote_name" && nrem="--remotes=$remote_name"
+    hit=$("$py" -c 'import json, subprocess, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+words = [str(w).casefold() for k in ("names", "instances") for w in (d.get(k) or []) if str(w).strip()]
+log = subprocess.run(["git", "log", "--format=%h%x09%an%x09%ae%x09%cn%x09%ce", sys.argv[2], "--not", sys.argv[3]],
+                     capture_output=True, text=True, encoding="utf-8").stdout
+for line in log.splitlines():
+    sha, *who = line.split("\t")
+    if any(w in " ".join(who).casefold() for w in words):
+        print(sha)' "$names_file" "$local_sha" "$nrem" 2>/dev/null)
+    [ -n "$hit" ] && names_problems="$names_problems\n  ${remote_ref#refs/heads/} on $slug: commit identity carries a watched name in $(printf '%s' "$hit" | tr '\n' ' ')"
   fi
   if [ -n "${remote_sha//0/}" ]; then
     if ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
@@ -123,6 +152,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 done
 
+if [ -n "$names_problems" ]; then
+  printf 'pre-push: BLOCKED (%s) - a watched name would become public:%b\n' "${remote_name:-remote}" "$names_problems" >&2
+  printf '  Re-create the commits under the neutral identity (git -c user.name=<account> -c user.email=<noreply> commit --amend --reset-author, or a cherry-pick in a clean clone); no marker opens this.\n' >&2
+  exit 1
+fi
 [ -z "$problems" ] && exit 0
 if [ -n "${PUSH_GUARD_OK:-}" ]; then
   printf 'pre-push: allowed by PUSH_GUARD_OK (%s):%b\n' "$PUSH_GUARD_OK" "$problems" >&2

@@ -110,11 +110,18 @@ while read -r sm_line; do
   sm_alpha=$(declared_alpha "$sm_path")
   if [[ -n "$sm_alpha" ]]; then
     [[ "$sm_path" == core ]] && core_alpha=1
-    echo "submodule $sm_path runs a declared alpha ($sm_alpha; checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — expected, do not commit the pointer; brain-update.sh ends it"
+    echo "submodule $sm_path runs a declared alpha ($sm_alpha; checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — expected, do not commit the pointer; brain-update.sh moves the pin and keeps it on top"
     continue
   fi
   echo "!! submodule $sm_path off its committed pin (checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — a parent commit now would sweep the checkout in as the new pin; restore: git -C $sm_path checkout ${sm_pin:0:7}"
 done < <(git submodule status 2>/dev/null)
+# An alpha restack an update left unfinished (brain-update.sh step 2b/5b, 2026-12-06): core/ sits on the bare pin while
+# its alpha waits in the marker - named here, so the session does not run without it unnoticed.
+if [[ -s .claude-state/core-alpha-restack ]]; then
+  rs=$(head -n 1 .claude-state/core-alpha-restack | tr -d '\r\n ')
+  [[ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" == "$rs" ]] \
+    || echo "!! core alpha restack unfinished: an update stopped before the alpha ${rs:0:12} went back on top — core/ runs without it; bash core/scripts/brain-update.sh resumes it"
+fi
 
 # Released-state check (operator order 2026-08-13): the human never has to ask
 # "is core current? is the plugin current?" — channels are an implementation detail.
@@ -230,15 +237,17 @@ fi
 # 2.1.5 for at least 13 days, so the hooks of one release ran the helpers of another. The start
 # now runs the one command itself, detached (it calls the claude CLI and the network; the hook
 # budget cannot carry it), and the NEXT start reports how it ended. Held — said why, and the old
-# question stays — where the run would destroy something or the brain said no: a declared core
-# alpha (brain-update.sh ends it) · a checkout ahead of the pin (a PR under test) · local changes
-# in core/ · `.claude/rules/core-update.json` "auto": false or "hold_until": "<YYYY-MM-DD>" (a show
+# question stays — where the run would destroy something or the brain said no: local changes
+# in core/ · core/ on a branch (work in progress there) · `.claude/rules/core-update.json` "auto": false or "hold_until": "<YYYY-MM-DD>" (a show
 # day) · an earlier automatic run still going (two sessions starting together).
 # Review of #670 (Windows instance, 2026-11-25) made every hold fail CLOSED: the hold file is the one
 # safety switch for a show day, so a file that exists and cannot be read as a hold holds and says so
 # (a BOM, UTF-16, a trailing comma, "auto": "false", a non-ISO date each started the update before);
-# a core/ HEAD that is no released tag or sits on a branch holds (a clean checkout with local commits
-# passed every other test and was moved off its branch); the per-machine switch of the machine profile
+# a core/ HEAD on a branch holds (a clean checkout with local commits passed every other test and
+# was moved off its branch). NOT held any more (operator 2026-12-06, "always update, the alphas come
+# on top"): a declared core alpha, a checkout ahead of the pin, a HEAD that is no released tag -
+# brain-update.sh moves the pin and puts that checkout back on top (merged with the new tag if it
+# lacks it; a conflict leaves it untouched and fails loud); the per-machine switch of the machine profile
 # (`- Session pull: off` / `- Core update: off`, the show machine's switch) holds; one run at a time by
 # an atomic lock directory; a failed run is not retried for BU_QUIET_H hours (default 6).
 BU_LOG=".claude-state/brain-update-auto.log"
@@ -265,8 +274,6 @@ if [[ -n "$upd" ]]; then
   bu_source=""
   [[ "${HOOK_INPUT:-}" =~ \"source\"[[:space:]]*:[[:space:]]*\"([A-Za-z_-]*)\" ]] && bu_source="${BASH_REMATCH[1]}"
   [[ -n "$bu_source" && "$bu_source" != startup ]] && bu_hold="this is a $bu_source of a running session, not a start (the update runs only at a real start)"
-  [[ -z "$bu_hold" && -n "$core_alpha" ]] && bu_hold="a declared core alpha runs (brain-update.sh would end it)"
-  [[ -z "$bu_hold" && -n "$ahead_note" ]] && bu_hold="the core checkout is ahead of the pin (a PR under test)"
   [[ -z "$bu_hold" && -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]] && bu_hold="core/ has local changes"
   if [[ -z "$bu_hold" ]]; then
     bu_branch=$(git -C core symbolic-ref -q --short HEAD 2>/dev/null)
@@ -275,8 +282,6 @@ if [[ -n "$upd" ]]; then
     elif [[ -z "$(git -C core tag -l 2>/dev/null | head -n 1)" ]]; then
       # A shallow or tagless submodule clone: the hold would never lift by itself (review 2026-11-27).
       bu_hold="core/ carries no tags (a shallow or tagless clone) - run bash core/scripts/brain-update.sh by hand once, it fetches them"
-    elif ! git -C core describe --exact-match --tags HEAD >/dev/null 2>&1; then
-      bu_hold="core/ HEAD is no released tag (local commits or a hand checkout)"
     fi
   fi
   if [[ -z "$bu_hold" && -f "$HERE/../scripts/machine-key.sh" ]]; then
@@ -539,6 +544,12 @@ fi
 # they replied past (unanswered) may scroll away for good.
 if command -v node >/dev/null 2>&1 && [[ -f "$HERE/question-gate.cjs" ]]; then
   CLAUDE_PROJECT_DIR="$R" node "$HERE/question-gate.cjs" list 2>/dev/null
+fi
+
+# A guard rule JavaScript cannot compile guards nothing (2026-12-09: a Python `(?s)` rule, silent for two days): named
+# here, one line per rule, silent when all compile - visibility instead of a hold (core PR #918, "Fewest holds").
+if command -v node >/dev/null 2>&1 && [[ -f "$HERE/mechanism-guard.cjs" ]]; then
+  CLAUDE_PROJECT_DIR="$R" node "$HERE/mechanism-guard.cjs" --check < /dev/null 2>/dev/null
 fi
 
 # Start mode guard (autonomous-mode.cjs initialState, operator 2026-11-02): an autonomous start the brain
@@ -1061,10 +1072,41 @@ for f in sys.argv[1:]:
 fi
 [[ "$boot_limit" =~ ^[0-9]+$ ]] || boot_limit=30
 boot_took=$(( $(date +%s) - BOOT_T0 ))
+boot_slowest() {
+  awk -v t0="$BOOT_T0" '{ d = $2 - t0; t0 = $2; if (d > 0) print d, $1 }' "${BOOT_PARTS:-/dev/null}" 2>/dev/null \
+    | sort -rn | head -3 | awk '{ printf "%s%s %d s", (NR > 1 ? ", " : ""), $2, $1 }'
+}
 if (( boot_took * 3 >= boot_limit * 2 )); then
-  boot_slow=$(awk -v t0="$BOOT_T0" '{ d = $2 - t0; t0 = $2; if (d > 0) print d, $1 }' "${BOOT_PARTS:-/dev/null}" 2>/dev/null \
-    | sort -rn | head -3 | awk '{ printf "%s%s %d s", (NR > 1 ? ", " : ""), $2, $1 }')
+  boot_slow=$(boot_slowest)
   body+=$'\n'"!! session start took ${boot_took} s of its ${boot_limit} s limit — slowest: ${boot_slow:-every part under 1 s}. Past the limit the harness kills this hook and none of this report arrives; make the slow part cheaper (cache it, background it) before adding a check."
+else
+  # The trend, not only the limit (audit-audit 2026-11-30: the median doubled from 9.6 to 20.6 s in four weeks and
+  # nothing said so - the warning sat at two thirds of 120 s). Every start's duration goes to one log. The baseline is
+  # SLOW: the median of the OLDEST 20 starts kept (up to 200), so a gradual ramp is measured against where it began,
+  # not against itself (review of #732: a median of the last 20 followed a ramp 10 -> 79 s and never spoke).
+  boot_log="$R/.claude-state/bootup-times.log"
+  boot_med=$(head -20 "$boot_log" 2>/dev/null | awk '$2 ~ /^[0-9]+$/ {print $2}' | sort -n \
+    | awk '{a[NR]=$1} END { if (NR >= 5) print a[int((NR + 1) / 2)] }')
+  boot_min="${BOOTUP_TREND_MIN_S:-15}"   # below 15 s a doubling is noise
+  [[ "$boot_min" =~ ^[0-9]+$ ]] || boot_min=15
+  # BOOTUP_TOOK_S (fixture only) stands in for the duration in THIS comparison; the limit line and the log keep the
+  # real one (review of #732: applied earlier, it silenced the limit warning and logged a made-up 0).
+  boot_cmp=$boot_took
+  [[ "${BOOTUP_TOOK_S:-}" =~ ^[0-9]+$ ]] && boot_cmp=$BOOTUP_TOOK_S
+  # once per day: a slow start repeats on every start until fixed - one line a day says it without filling every report
+  boot_warned="$R/.claude-state/bootup-trend-warned"
+  if [[ "$boot_med" =~ ^[0-9]+$ ]] && (( boot_cmp >= boot_min && boot_cmp > 2 * boot_med )) \
+     && [[ "$(cat "$boot_warned" 2>/dev/null)" != "$(date +%Y-%m-%d)" ]]; then
+    boot_slow=$(boot_slowest)
+    body+=$'\n'"!! session start took ${boot_cmp} s, more than twice its baseline of ${boot_med} s (median of the oldest kept starts) — slowest: ${boot_slow:-every part under 1 s}. Find what grew before it reaches the ${boot_limit} s limit. Said once a day until it is back under twice the baseline."
+    mkdir -p "$R/.claude-state" 2>/dev/null && date +%Y-%m-%d > "$boot_warned" 2>/dev/null
+  fi
+fi
+if mkdir -p "$R/.claude-state" 2>/dev/null && printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$boot_took" >> "$R/.claude-state/bootup-times.log" 2>/dev/null; then
+  # ponytail: the log keeps its last 200 starts, trimmed when it passes 400 (the baseline moves on in steps of 200)
+  if (( $(wc -l < "$R/.claude-state/bootup-times.log") > 400 )); then
+    tail -200 "$R/.claude-state/bootup-times.log" > "$R/.claude-state/bootup-times.log.tmp" && mv "$R/.claude-state/bootup-times.log.tmp" "$R/.claude-state/bootup-times.log"
+  fi
 fi
 [[ -n "${BOOT_PARTS:-}" ]] && rm -f "$BOOT_PARTS"
 # end time budget report
