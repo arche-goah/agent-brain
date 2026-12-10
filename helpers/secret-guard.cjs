@@ -227,8 +227,12 @@ function wordCandidates(word) {
 // form trusts the flag's name, which a script chooses.
 const SSH_FAMILY = new Set(['ssh', 'scp', 'sftp', 'rsync', 'ssh-copy-id']);
 const IDENTITY_LONG = /^--(?:key|key-file|identity|identity-file|ssh-key)$/;
+// The long form only for a key-shaped name (round-2 review of the 2026-12-06 train: `mytool --key .env` passed - the flag's
+// name exempted any path for any command): id_<x>, <x>.pem / .key / .ppk, or an ssh key's own file name.
+const KEY_SHAPED = /(?:^|[\\/])(?:id_[\w-]+|[\w.-]+\.(?:pem|key|ppk)|[\w.-]*_(?:rsa|ed25519|ecdsa|dsa))$/i;
 function isIdentityArg(verb, prev, word) {
-  if (IDENTITY_LONG.test(prev) || /^--(?:key|key-file|identity|identity-file|ssh-key)=/.test(word)) return true;
+  const eq = /^--(?:key|key-file|identity|identity-file|ssh-key)=(.*)$/.exec(word);
+  if ((IDENTITY_LONG.test(prev) && KEY_SHAPED.test(word)) || (eq && KEY_SHAPED.test(eq[1]))) return true;
   if (!SSH_FAMILY.has(verb)) return false;
   return prev === '-i' || /^-oIdentityFile=/i.test(word) || (prev === '-o' && /^IdentityFile=/i.test(word));
 }

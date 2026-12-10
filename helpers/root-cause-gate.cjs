@@ -62,6 +62,10 @@ const { repeatIn, namesEarlier, entries: registerEntries } = require('./refusal-
 
 let OWN_ECHO = /ROOT-CAUSE-GATE/;
 const HOOK_ECHO = /^Stop hook feedback:/;
+// A typed slash command (`/goal …`) leaves a record of command frames, then its expansion as an isMeta record (measured
+// 2026-12-10 on the Windows instance: the order text of /goal was judged as a correction). The command opens a turn of
+// its own that is never judged as a correction; the expansion is harness text, no prompt.
+const SLASH_CMD = /<command-name>\s*\/[^<\s]+\s*<\/command-name>/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 // `tools/` is a mechanism folder too (2026-11-03, macOS instance: a 3D-print repo keeps its build kit and print gates there).
 const MECHANISM_PATH = /(^|[\\/])(helpers|scripts|hooks|rules|skills|workflows|tools)[\\/]|[\\/]\.claude[\\/]rules[\\/]|[\\/]\.claude[\\/]settings/;
@@ -120,6 +124,8 @@ const BUILTIN_CAUSE = [
   '\\b(the |its |my )?(root )?cause (is|was|lies|lay|sits|sat)\\b',
   '\\bcause unknown\\b',
   '\\bcaused by\\b',
+  // the reply forms "why it did not work: …" and "what was wrong: …" (measured 2026-12-10: a named cause read as none)
+  "^[ \\t>*_-]*(why it (did not|didn't) work|what was wrong)\\b[^\\n]{0,24}:",
 ];
 // A correction is two findings - the thing, and the agent's own conduct that produced it or let it pass (operator
 // 2026-12-02, translated: "why did you work superficially in the first place, why was it not caught, why did you not
@@ -145,6 +151,113 @@ const BUILTIN_OWN_CAUSE = [
 const BUILTIN_NOCARRIER = [
   '^[ \\t>*_-]*(carrier|mechanism)\\b[^\\n]{0,24}:\\s*(none|not possible|n/a)\\b[^\\n]{8,}',
 ];
+// A cause line that ANSWERS the operator's own question is no finding about our work (2026-12-09; measured 2026-12-05 on the
+// Windows instance: the operator asked why a game stutters on battery, the reply began "cause not measured: ..." about the
+// laptop's power limits, and the gate asked for a mechanism and a register entry for a mishap that never was). Narrowed by
+// the OBJECT, not by a trigger (design from the macOS instance, shared memory core/reply-899-after-the-tag-root-cause-by-
+// object-2026-12-09): the 2026-10-28 class - a self-found cause with no correction - stays held. It passes only when the
+// operator's own message of the turn ASKED (question_patterns), every cause line shares a content word with that question
+// (stopword_patterns left out, simple inflection folded), no cause line shares a content word with an object the SESSION
+// touched (touchedWords below) or names the brain's own machinery (own_action_patterns), the turn is no correction and the
+// agent's own text finds no mishap. Other languages: the three keys in root-cause-patterns.json.
+// A "?" asks only where it ends a sentence (content review of #908, probe P4: the "?" of a URL query counted as a question).
+const BUILTIN_QUESTION = ['\\?(?=[\\s)"\'\\]]|$)', '\\bwhy\\b', '\\bwhat causes\\b', '\\bhow come\\b'];
+// What names OUR work by itself, whatever this session touched: the first person, the brain's own folders, a tool-shaped
+// name, "this run/session/agent" (probes P2, P8, P9 of the first review). The rest of "our work" is MEASURED, not read
+// from words (second content review of #908, macOS instance, 2026-12-10: the impersonal "why is X empty/broken/black?"
+// answered by our own earlier change passed every word list): the objects the session acted on - see touchedWords. The
+// artefact-word list (commit/push/merge/tag/release/branch/PR/fixture/lint/build), the hex sha, the script-file shape and the
+// turn's own written basenames went out with it; an object the session touched covers them, from this turn and earlier ones.
+const BUILTIN_OWN_ACTION = [
+  '\\b(?:i(?!\\.e\\.)|we|my|our|me|us)\\b',
+  '(?:^|[^\\w])(?:helpers|scripts|hooks|skills|workflows|rules)[\\\\/]',
+  '\\.claude[\\\\/]',
+  '\\b[a-z]+(?:-[a-z]+)*-(?:gate|guard|hook|dispatcher|watcher|watch|checker|check|lint|sync|recorder|runner)\\b',
+  '\\b(?:this|the|our|a|current) (?:session|agent|brain|gate|hook|skill|helper|run|turn)s?\\b',
+];
+// The objects the session acted on, as content words: the paths it wrote (Write, Edit, MultiEdit, NotebookEdit), the
+// commands it ran (Bash, PowerShell, Monitor - their targets stand in the command) and the MCP calls it made (tool name and
+// every string of the input), in this turn AND the earlier turns of the transcript the gate reads (its 4 MB tail). Reads
+// and searches touch nothing.
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+function touchedWords(turns, stopRx) {
+  const parts = [];
+  const strings = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
+  for (const t of turns || []) {
+    for (const c of t.calls || []) {
+      const inp = c.input || {};
+      if (WRITE_TOOLS.has(c.name)) parts.push(String(inp.file_path || inp.notebook_path || ''));
+      else if (typeof inp.command === 'string') parts.push(inp.command);
+      else if (/^mcp__/.test(String(c.name || ''))) parts.push(String(c.name).replace(/^mcp__/, ''), ...strings(inp));
+    }
+  }
+  return [...new Set(contentWords(parts.join('\n'), stopRx))];
+}
+// The core's own helper and script names (hyphenated basenames), read once: a bare "stop-dispatcher" is our tool.
+let CORE_TOOL_NAMES = null;
+function coreToolNames() {
+  if (CORE_TOOL_NAMES) return CORE_TOOL_NAMES;
+  const names = new Set();
+  for (const d of ['helpers', 'scripts']) {
+    try {
+      for (const f of fs.readdirSync(path.join(__dirname, '..', d))) {
+        const b = f.replace(/\.[^.]+$/, '');
+        if (b.includes('-')) names.add(b.toLowerCase());
+      }
+    } catch (e) { /* CHECK-OK: outside a core checkout the name list stays empty; the built-in tool-shaped patterns still hold */ }
+  }
+  CORE_TOOL_NAMES = names;
+  return names;
+}
+const escRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// function words carry no object (replay 2026-12-09: a German word for "every" shared by question and cause line released a cause
+// about the agent's own build - the instance lists its language's words in stopword_patterns)
+const BUILTIN_STOPWORDS = ['^(?:about|after|also|been|before|being|both|cause|caused|causes|could|does|doing|each|even|every'
+  + '|from|have|here|into|just|like|made|make|many|measured|more|most|much|need|only|other|over|root|same|seem|seems|should'
+  + '|some|still|such|than|that|their|them|then|there|these|they|this|those|unknown|very|want|well|were|what|when|where'
+  + '|which|while|will|with|would|your|why)$'];
+const contentWords = (text, stopRx) => (String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
+  .filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !stopRx.test(w));
+// one word in two simple forms ("allow"/"allowed", "battery"/"batteries", "ruckelt"/"ruckeln"): a shared stem of at least
+// four letters that leaves at most two letters of the shorter word, the two at most three letters apart in length
+function sameWord(a, b) {
+  if (a === b) return true;
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n += 1;
+  return n >= 4 && n >= Math.min(a.length, b.length) - 2 && Math.abs(a.length - b.length) <= 3;
+}
+/** The cause line that answers the operator's own question of the turn, or null (see BUILTIN_QUESTION above). */
+function answersQuestion(group, texts, causeRx, cwd, session) {
+  // An instance that names its cause lines in another language but not its first-person words gets no pass: the English
+  // own-action built-ins cannot see "ich habe ..." (replay 2026-12-09 over 213 transcripts of a German instance: 10 passes
+  // with the built-ins alone, 4 of them a first-person cause about the agent's own change).
+  let inst = {};
+  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8')) || {}; } catch (e) { inst = {}; }
+  const filled = (k) => Array.isArray(inst[k]) && inst[k].length > 0;
+  if (filled('cause_patterns') && !filled('own_action_patterns')) return null;
+  const qRx = loadPatterns(cwd, 'question_patterns', BUILTIN_QUESTION, 'iu');
+  const ownRx = loadPatterns(cwd, 'own_action_patterns', BUILTIN_OWN_ACTION, 'iu');
+  const stopRx = loadPatterns(cwd, 'stopword_patterns', BUILTIN_STOPWORDS, 'iu');
+  // the operator's own words only - a paste, a quote or a notification asks nothing (notifications open no turn)
+  const asked = group.flatMap((seg) => stripQuoted(operatorWords(seg.prompt || '')).split(/(?<=[.?!])\s+|\n+/))
+    .filter((s) => qRx.test(s));
+  if (!asked.length) return null;
+  const askWords = contentWords(asked.join(' '), stopRx);
+  const lines = texts.flatMap((t) => stripQuoted(t).split('\n')).filter((l) => causeRx.test(l));
+  if (!lines.length) return null;
+  // the core's own tools, by name: ours whether or not this session touched them
+  const named = [...coreToolNames()].filter((n) => n.length >= 4).map(escRx);
+  const toolRx = named.length ? new RegExp(`(?:^|[^\\w-])(?:${named.join('|')})(?![\\w-])`, 'iu') : null;
+  const touched = touchedWords(session, stopRx);
+  for (const l of lines) {
+    if (ownRx.test(l) || (toolRx && toolRx.test(l))) return null;
+    const words = contentWords(l, stopRx);
+    // a cause about an object this session acted on is about our work, however impersonal its words
+    if (words.some((w) => touched.some((o) => sameWord(o, w)))) return null;
+    if (!words.some((w) => askWords.some((a) => sameWord(a, w)))) return null;
+  }
+  return lines[0];
+}
 const isFolderMechanism = (p) => MECHANISM_PATH.test(p) && !/\.md$/i.test(p);
 // A project repo names its own carriers (operator 2026-11-08, question tool: "Ja, als Kern-PR bauen"; measured that day:
 // a project kept its gates and generators in docs/bench/layout/*.py and its rules in .claude/skills/*/SKILL.md, none of
@@ -433,6 +546,13 @@ function readTurns(tp, tail) {
       }
       continue;
     }
+    // isMeta = written by the harness (a slash command's expansion, a skill, a notice), never typed by the operator
+    if (d.isMeta === true) continue;
+    if (SLASH_CMD.test(t) && !isAgentOrigin(d)) {
+      cur = { prompt: t, when: d.timestamp || '', texts: [], writes: [], fired: false, queued: false, slash: true };
+      turns.push(cur);
+      continue;
+    }
     if (isNotification(t) || isAgentOrigin(d) || isSkillExpansion(d) || HARNESS_NOTICE.test(t)) continue;
     cur = { prompt: t, when: d.timestamp || '', texts: [], writes: [], fired: false, queued: false };
     turns.push(cur);
@@ -497,10 +617,10 @@ function firstCorrection(group, cwd, transcriptPath, rx, causeRx) {
   let knownAns = null;
   for (let i = 0; i < group.length; i += 1) {
     const seg = group[i];
-    let hit = correctionIn(seg.prompt, rx);
+    let hit = seg.slash ? null : correctionIn(seg.prompt, rx);
     if (!known) known = intents(transcriptPath, cwd);
     const intent = intentFor(known, seg.when, seg.prompt);
-    if (intent && typeof intent.correction === 'boolean') {
+    if (!seg.slash && intent && typeof intent.correction === 'boolean') {
       hit = intent.correction ? hit || sentenceAt(stripQuoted(seg.prompt), 0) : null;
     }
     if (hit && !(causeRx && causeIn(group.slice(i).flatMap((t) => t.texts), causeRx))) return hit;
@@ -855,7 +975,18 @@ function noCarrierAgreed(texts, rxNone, turns) {
 function inTempArea(p) {
   const n = path.resolve(p).split(path.sep).join('/').toLowerCase();
   const roots = [require('os').tmpdir(), '/tmp', '/private/tmp'].map((r) => path.resolve(r).split(path.sep).join('/').toLowerCase());
-  return roots.some((r) => n.startsWith(r + '/'));
+  return roots.some((r) => n.startsWith(r + '/')) && !inWorkTree(p);
+}
+/** Is `p` (or its nearest existing folder) inside a git work tree? A project worktree under the scratchpad (where core
+ *  working rule #12 sends branch work) or a project under a drive's `\tmp` is real work, not a throwaway (Windows review
+ *  of #710). Unreadable = not a work tree. */
+function inWorkTree(p) {
+  let d = path.dirname(path.resolve(p));
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  try {
+    return require('child_process').execFileSync('git', ['-C', d, 'rev-parse', '--is-inside-work-tree'],
+      { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
+  } catch (e) { return false; } // CHECK-OK: git unreadable keeps the temp-area rule as it stood before this check (documented above)
 }
 
 function preGate(input) {
@@ -939,6 +1070,9 @@ function gate(input) {
       loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
     const own = !corrected || ownCauseIn(texts, causeRx, loadPatterns(cwd, 'own_cause_patterns', BUILTIN_OWN_CAUSE, 'imu'));
     if (mech && registered && !gaps.length && own) return;
+    // the answer to the operator's own question about a thing outside our work owes neither carrier nor entry
+    if (!fired && !corrected && !registered && answersQuestion(group, texts, causeRx, cwd, turns)
+      && !selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'))) return;
     const missing = [!own && 'the cause names no own conduct (a correction is two findings: the thing, and what YOU read, '
       + 'skipped or assumed that produced it - a cause line in the first person with the fault, e.g. "Cause: I took the '
       + 'error as an obstacle and worked around it without reading it", or "cause unknown")',
@@ -1068,9 +1202,11 @@ function review(args) {
       .map((f) => ({ f, m: fs.statSync(f).mtimeMs })).sort((a, b) => b.m - a.m).slice(0, n).map((x) => x.f);
   } catch (e) { console.log(`root-cause review: no transcripts under ${dir}`); return 1; }
   const rxN = loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu');
+  const rxS = loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu');
   const found = [];
-  let turnsTotal = 0, causeTurns = 0, causeNoMech = 0;
+  let turnsTotal = 0, causeTurns = 0, causeNoMech = 0, causeAnswer = 0;
   const causeNoMechList = [];
+  const answerList = [];
   for (const f of files) {
     let turns;
     try { turns = readTurns(f, false); } catch (e) { continue; }
@@ -1082,10 +1218,14 @@ function review(args) {
         causeTurns++;
         if (!t.writes.some(isMechanismWrite) && !causeIn(t.texts, rxN)) {
           causeNoMech++;
-          causeNoMechList.push(`${t.when.slice(0, 10)} ${path.basename(f, '.jsonl').slice(0, 8)}: "${t.prompt.replace(/\s+/g, ' ').slice(0, 100)}"`);
+          // the answer to the operator's own question (the live gate's pass, 2026-12-09), marked so it can be judged by hand
+          const ans = correctionIn(t.prompt, rxC) || selfSurprise(t.texts, rxS) ? null : answersQuestion([t], t.texts, rxZ, cwd, turns.slice(0, i + 1));
+          const answer = Boolean(ans);
+          if (answer) { causeAnswer++; answerList.push(`${t.when.slice(0, 10)} ${path.basename(f, '.jsonl').slice(0, 8)}: "${t.prompt.replace(/\s+/g, ' ').slice(0, 100)}" -> "${ans.trim().slice(0, 140)}"`); }
+          causeNoMechList.push(`${t.when.slice(0, 10)} ${path.basename(f, '.jsonl').slice(0, 8)}: "${t.prompt.replace(/\s+/g, ' ').slice(0, 100)}"${answer ? ' (answers the operator\'s question)' : ''}`);
         }
       }
-      const hit = correctionIn(t.prompt, rxC);
+      const hit = t.slash ? null : correctionIn(t.prompt, rxC);
       if (!hit) return;
       const cause = causeIn(t.texts, rxZ);
       const later = turns.slice(i, i + CARRIER_TURNS + 1);
@@ -1101,7 +1241,8 @@ function review(args) {
   console.log(`transcripts ${files.length} · operator turns ${turnsTotal} · corrections ${found.length}`
     + ` · reply named a cause ${withCause} (${pct(withCause, found.length)})`
     + ` · a mechanism file written within ${CARRIER_TURNS} turns ${withCarrier} (${pct(withCarrier, found.length)})`
-    + ` · turns naming a cause ${causeTurns}, without a mechanism write in the same turn ${causeNoMech} (${pct(causeNoMech, causeTurns)})\n`);
+    + ` · turns naming a cause ${causeTurns}, without a mechanism write in the same turn ${causeNoMech} (${pct(causeNoMech, causeTurns)})`
+    + `, of them answering the operator's own question ${causeAnswer}\n`);
   const months = {};
   for (const x of found) {
     const k = x.when.slice(0, 7) || '?';
@@ -1141,6 +1282,9 @@ function review(args) {
   for (const e of unstated.slice(-20)) console.log(`- effect not stated: ${e.date} ${e.id || e.title.slice(0, 60)}`);
   console.log('\n## Turns that named a cause and wrote no mechanism (newest 40)\n');
   for (const x of causeNoMechList.sort().slice(-40)) console.log(`- ${x}`);
+  // every pass of the answer rule, question and cause line side by side - to judge by hand (no newest-40 cut)
+  console.log('\n## Turns whose cause line answers the operator\'s own question (no carrier owed)\n');
+  for (const x of answerList.sort()) console.log(`- ${x}`);
   console.log('\n## Corrections whose reply named a cause\n');
   for (const x of found.filter((y) => y.cause)) {
     console.log(`- ${x.when} ${x.session} ${x.carrier ? '(mechanism written later)' : ''}: "${x.hit.replace(/\s+/g, ' ').slice(0, 140)}"`);

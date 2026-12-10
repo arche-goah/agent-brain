@@ -115,6 +115,13 @@ while read -r sm_line; do
   fi
   echo "!! submodule $sm_path off its committed pin (checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — a parent commit now would sweep the checkout in as the new pin; restore: git -C $sm_path checkout ${sm_pin:0:7}"
 done < <(git submodule status 2>/dev/null)
+# An alpha restack an update left unfinished (brain-update.sh step 2b/5b, 2026-12-06): core/ sits on the bare pin while
+# its alpha waits in the marker - named here, so the session does not run without it unnoticed.
+if [[ -s .claude-state/core-alpha-restack ]]; then
+  rs=$(head -n 1 .claude-state/core-alpha-restack | tr -d '\r\n ')
+  [[ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" == "$rs" ]] \
+    || echo "!! core alpha restack unfinished: an update stopped before the alpha ${rs:0:12} went back on top — core/ runs without it; bash core/scripts/brain-update.sh resumes it"
+fi
 
 # Released-state check (operator order 2026-08-13): the human never has to ask
 # "is core current? is the plugin current?" — channels are an implementation detail.
@@ -541,6 +548,12 @@ if command -v node >/dev/null 2>&1 && [[ -f "$HERE/question-gate.cjs" ]]; then
   CLAUDE_PROJECT_DIR="$R" node "$HERE/question-gate.cjs" list 2>/dev/null
 fi
 
+# A guard rule JavaScript cannot compile guards nothing (2026-12-09: a Python `(?s)` rule, silent for two days): named
+# here, one line per rule, silent when all compile - visibility instead of a hold (core PR #918, "Fewest holds").
+if command -v node >/dev/null 2>&1 && [[ -f "$HERE/mechanism-guard.cjs" ]]; then
+  CLAUDE_PROJECT_DIR="$R" node "$HERE/mechanism-guard.cjs" --check < /dev/null 2>/dev/null
+fi
+
 # Start mode guard (autonomous-mode.cjs initialState, operator 2026-11-02): an autonomous start the brain
 # could not end in the operator's language is refused - said here, loud, with the way to fix it.
 if command -v node >/dev/null 2>&1 && [[ -f "$HERE/autonomous-mode.cjs" ]]; then
@@ -700,6 +713,16 @@ fi
 # release only — warn until the instance has migrated its side.
 if [[ -f CLAUDE.md ]] && grep -q '@core/rules/arbeitsregeln\.md' CLAUDE.md; then
   echo "!! legacy import: CLAUDE.md imports @core/rules/arbeitsregeln.md — the stub is removed (2.1.6), this import loads NOTHING; change it to @core/rules/working-rules.md"
+fi
+# Manifest import (2026-12-10, Windows review of #918, C6): rules/manifest.md loads only where CLAUDE.md imports it, and an
+# existing brain gets a template change by hand or never. Reads the brain's OWN CLAUDE.md, not the template; silent when
+# the pinned core carries no rules/manifest.md (nothing to import) or the import stands.
+if [[ -f core/rules/manifest.md ]]; then
+  if [[ ! -f CLAUDE.md ]]; then
+    echo "note: manifest import not checked - no CLAUDE.md in this folder"
+  elif ! grep -q '@core/rules/manifest\.md' CLAUDE.md; then
+    echo "!! manifest import: CLAUDE.md does not import @core/rules/manifest.md - the manifest essence loads in no session of this brain; add the line @core/rules/manifest.md above the other @core/rules imports (templates/CLAUDE.md shows the place)"
+  fi
 fi
 lg=$(grep -lE 'autonomer-lauf|kohaerenz-scan' .claude/rules/*.md 2>/dev/null)
 [[ -n "$lg" ]] && echo "!! legacy skill names (autonomer-lauf -> autonomous-run, kohaerenz-scan -> coherence-scan) still referenced in: ${lg//$'\n'/, } (the redirect stubs are removed — these names no longer load)"

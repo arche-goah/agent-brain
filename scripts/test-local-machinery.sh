@@ -175,6 +175,15 @@ out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-own-interval-silent" || bad
 decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"checks a PR head","record":["https://github.com/o/r/pull/9",".claude-state/rig.jsonl"],"record_days":40}}}'
 out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-list-with-url-silent" || bad "test-alpha-record-list-with-url-silent: $out"
 rm -f "$T/b/.claude-state/rig.jsonl"
+# round-2 review of the 2026-12-06 train: a blocking stop check traces to <marker>.runs.jsonl (core #730); a declaration
+# naming <marker>.jsonl reads it as its record
+decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"measures holds","record":".claude-state/rig.jsonl"}}}'
+: > "$T/b/.claude-state/rig.runs.jsonl"; touch -t 202610070000 "$T/b/.claude-state/rig.runs.jsonl"
+out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-read-from-runs-trace" || bad "test-alpha-record-read-from-runs-trace: $out"
+touch -t 202609010000 "$T/b/.claude-state/rig.runs.jsonl"
+out=$(run); grep -q 'no living record: scripts/rig-check.sh (record .claude-state/rig.jsonl not written for 37 d)' <<< "$out" \
+  && ok "test-alpha-runs-trace-silent-loud" || bad "test-alpha-runs-trace-silent-loud: $out"
+rm -f "$T/b/.claude-state/rig.runs.jsonl"
 # Windows review of #650 (2026-11-24): a URL without its scheme and a folder of runs were "does not exist";
 # a folder's freshness is its newest file, not the folder's own mtime
 decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"result on a page","record":"github.com/o/r/issues/3"}}}'
@@ -596,6 +605,36 @@ s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.mo
 d={"instance":{"a":{"why":"x","reviewed":"2026-11-15"},"b":{"why":"x","reviewed":"2026-11-18"}}}
 print(m.review_due(d,"2026-11-18")[0], m.review_due(d,"2026-11-18",since_core="2026-11-17")[0])' "$HERE/local-machinery.py" 2>&1)"
 [[ "$out" == "0 1" ]] && ok "review-due-after-core-update" || bad "review-due-after-core-update: $out"
+
+# --- a declaration naming a rule id its rule file no longer carries (2026-12-08: #core_tag_pin_review dead since 11-29) ---
+mkdir -p "$T/dr/.claude/rules"
+printf '[{"id":"tag","pattern":"x"},{"id":"merge","pattern":"y"},{"id":"mergelint","pattern":"z"}]\n' > "$T/dr/.claude/rules/mechanism-rules.json"
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+F=".claude/rules/mechanism-rules.json"
+d={"instance":{F+"#tag":{"why":"x"},F+"#core_tag_pin_review":{"why":"x"},F+"#merge":{"why":"x"},".claude/rules/gone.json#a":{"why":"x"},"docs/f.md#2026-":{"why":"x"}}}
+print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "$(nat "$T/dr")" 2>&1)"
+[[ "$out" == *"#core_tag_pin_review (instance: no rule with id"* ]] && ok "dead-rule-id-named" || bad "dead-rule-id-named: $out"
+[[ "$out" != *"#tag ("* && "$out" != *"#merge ("* ]] && ok "live-rule-ids-silent" || bad "live-rule-ids-silent: $out"
+[[ "$out" == *"gone.json#a (instance:"*"unreadable or gone"* ]] && ok "rule-file-gone-named" || bad "rule-file-gone-named: $out"
+[[ "$out" != *"f.md"* ]] && ok "non-json-anchor-not-read" || bad "non-json-anchor-not-read: $out"
+# a mixed rule file (some rules with an id, some without): a rule without an id is named by its list position, the
+# form scan_guard_rules() gives it (Windows review of PR 883: six positional declarations #4..#9 of existing rules
+# were reported as dead at every session start); a position past the end and a vanished id stay dead
+mkdir -p "$T/dm/.claude/rules"
+printf '{"rules":[{"id":"tag","pattern":"a"},{"pattern":"b"},{"pattern":"c"},{"id":"merge","pattern":"d"},{"pattern":"e"}]}\n' > "$T/dm/.claude/rules/mechanism-rules.json"
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+F=".claude/rules/mechanism-rules.json"
+d={"instance":{F+"#1":{"why":"x"},F+"#2":{"why":"x"},F+"#4":{"why":"x"},F+"#tag":{"why":"x"},F+"#9":{"why":"x"},F+"#gone_rule":{"why":"x"}}}
+print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "$(nat "$T/dm")" 2>&1)"
+[[ "$out" != *"#1 ("* && "$out" != *"#2 ("* && "$out" != *"#4 ("* && "$out" != *"#tag ("* ]] && ok "positional-ids-of-live-rules-silent" || bad "positional-ids-of-live-rules-silent: $out"
+[[ "$out" == *"#9 (instance: no rule with id"* && "$out" == *"#gone_rule (instance: no rule with id"* ]] && ok "dead-ids-in-mixed-file-named" || bad "dead-ids-in-mixed-file-named: $out"
+# the inventory and the dead-id reader name a rule the same way (one source: rule_key)
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},{"id":""}])))' "$HERE/local-machinery.py" 2>&1)"
+[[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
 
 (( fail )) && { echo "test-local-machinery: FAILED"; exit 1; }
 echo "test-local-machinery: all checks passed"

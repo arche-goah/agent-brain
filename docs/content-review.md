@@ -42,6 +42,10 @@ Gaps:   <answer>
 - What does it add to always-loaded context, to a run's tokens, to a session's wait?
 - A new gate: what is its frequency design, its escape, and which existing check does it weaken or make
   ritual (a gate that fires on every hit with no quiet period trains people to override it)?
+- A new hold at all (operator 2026-12-10, `rules/thinking-protocol.md` "Fewest holds")? Which existing part could
+  carry it by a change, and what does the PR remove? A hold for an edge case, or one that closes the bypass of a hold
+  the same PR adds, is a finding unless the review shows the hold is needed at all: what does it catch that CI or an
+  existing hold does not (proposal of the Windows instance, 2026-12-09)? The levels and the hold budget: `docs/mechanism-without-locking.md`.
 
 ## Gaps — what did you try in order to break it?
 
@@ -71,6 +75,25 @@ counting OK holds, an OK posted after it lifts it. A review with no `Verdict:` l
 An answer may be short; it may not be empty. "Nothing found" is an answer when it names where you looked.
 
 ## Merge trains — one review at the train head
+
+**The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
+"no loose features, the review traceable").** A PR into `train/next` merges on the author's fast lint and its
+automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
+Before the cut, ONE content review by the other instance judges the `train/next` head, and ONE full 3-OS run
+proves it. Findings from that round are fixed as PRs into `train/next` and re-checked only in their delta. The
+release PR `train/next -> main` (a `## Merge train` manifest) is where the gate demands it: one content review by an
+instance other than the release PR's author that signs the current `train/next` head sha (the sha reading below),
+on a model the risk allows, with a `Verdict:` that is not negative, and one line per manifest member:
+
+```
+- #<n>: approve - <reason, 10+ characters>
+- #<n>: changes-requested - <what holds it>
+```
+
+The newest such review decides. A member without its line, or with `changes-requested`, holds the release merge; a
+member's own review does not stand in for its line. The reviewer may be a member's author: one review round of the
+whole train, by the side that did not cut it, is the operator's picture. The rest of this section is the older
+train form (a train branch built by `merge-train.sh`) and holds for it unchanged.
 
 A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and one review
 round covers the whole train (operator 2026-12-08, translated: "a review of the whole train by the second side ... at best only one

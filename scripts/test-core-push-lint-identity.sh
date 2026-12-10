@@ -24,7 +24,7 @@ run() { # name, author name, expect RED|GREEN
   echo "x" >> "$T/repo/file.txt"
   git -C "$T/repo" -c "user.name=$2" -c user.email=151987871+arche-goah@users.noreply.github.com add file.txt
   git -C "$T/repo" -c "user.name=$2" -c user.email=151987871+arche-goah@users.noreply.github.com commit -q -m "change"
-  local out; out="$(CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_NAMES="$T/names.json" bash "$HERE/core-push-lint.sh" --fast "$T/repo" 2>&1)"
+  local out; out="$(CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock" CORE_PUSH_LINT_NAMES="$T/names.json" bash "$HERE/core-push-lint.sh" --fast "$T/repo" 2>&1)"
   case "$out" in *"core-push-lint: $3"*) echo "  OK  $1";; *) echo "  FAIL $1 (got: ${out:0:200})"; fail=1;; esac
 }
 run "author carries a watch-listed name -> RED before the lint" "Watched Person" RED

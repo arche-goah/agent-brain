@@ -8,5 +8,7 @@
   "exempt_paths": [],
   "carrier_words": [],
   "retract_patterns": [],
-  "mechanism_paths": []
+  "mechanism_paths": [],
+  "session_scope_patterns": [],
+  "_session_scope_patterns": "Sentences in the instance's language that bound a promise to the running session or run (e.g. a German 'in dieser Session'); such a promise ends with the session and is not held as lasting. The core ships the English forms."
 }

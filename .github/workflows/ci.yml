@@ -10,9 +10,14 @@ name: CI
 on:
   push:
     # train/next (2026-12-09): the rolling integration branch - every core PR merges into it after its review and green
-    # ubuntu run; this push run is the macOS + Windows matrix over what it collected, in the background, nobody waits.
+    # ubuntu run. Its push run is the PR CI again (ubuntu suites + lints), the newest head wins (concurrency below).
+    # Measured 2026-12-10: a full matrix per merge ran ~61 min on Windows, every further merge cancelled the pending
+    # run while an outdated head kept running, and a head rarely got green while merges went on.
     branches: [main, train/next]
     tags: ["v*"]
+  # The full matrix on macOS and Windows runs ONCE per release, on the head to cut: `gh workflow run CI --ref
+  # train/next` (release.sh wagon names the command and checks this run; job `proven` refuses any other ref).
+  workflow_dispatch:
   pull_request:
   # The merge queue builds main + the queued PRs and needs the required checks on that
   # build (operator 2026-10-28: the queue replaces "branches up to date", which forced an
@@ -28,12 +33,13 @@ permissions:
 # the repo policy allows only GitHub-owned and verified actions. Dependabot proposes
 # the bumps (.github/dependabot.yml); the version comment is what a human reads.
 
-# Rapid push series on a PR branch must not stack stale runs; main and train/next keep every run - on train/next each
-# merge cancelled the ~60 min Windows job of the one before, so a head could never get the green push run the release
-# shortcut and release.sh wagon need (Windows review of #914, N1: run 48379300298 cancelled by the next merge).
+# Rapid push series on a PR branch must not stack stale runs; main keeps every run. train/next (2026-12-10): the newest
+# head wins - its push run is the short PR CI, nothing waits on an older head's run; the release waits on the full run
+# (workflow_dispatch), which has its own group, so a merge during it does not cancel it (it stays valid for the head
+# it ran on - the wagon is cut there or the full run is started again).
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/train/next' }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-full' || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # The big runs (portability on three OS, python-floor) run ONCE per content (operator 2026-11-02: "the big
@@ -43,28 +49,59 @@ jobs:
   # Only push events are skipped - no merge is gated on them; every PR and every train keeps its full run.
   #
   # release_only (2026-12-09, the rolling branch train/next): the release PR train/next -> main carries the release
-  # commit (release.sh wagon: changelog text and the version line) on top of a train/next head whose PUSH run in this
-  # repo went green on all three OS. That run checked exactly the code; the release commit adds none
-  # (helpers/release-only.cjs, the one reader). Measured on release 2.1.10 (#912): the Windows job ran 59.5 min again on
-  # identical code. The portability matrix still STARTS (the ruleset requires its three names), its steps are skipped.
-  # A code commit cannot take this way: release-only.cjs refuses any other file or line; a fork cannot either: the
-  # parent must have a green push run on this repo's train/next.
+  # commit (release.sh wagon: changelog text and the version line) on top of a train/next head whose FULL run
+  # (workflow_dispatch, since 2026-12-10; before: its push run) in this repo went green on all three OS. That run checked
+  # exactly the code; the release commit adds none (helpers/release-only.cjs, the one reader). Measured on release
+  # 2.1.10 (#912): the Windows job ran 59.5 min again on identical code. The three required `portability (<os>)` checks
+  # still report (job portability-os), the suite shards do not start. A code commit cannot take this way:
+  # release-only.cjs refuses any other file or line; a fork cannot either: the parent must have a green full run on
+  # this repo's train/next, and only someone with write access can start one.
   proven:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read   # gh run list: the parent's push run on train/next
+      actions: read   # gh run list: the parent's full run on train/next
     outputs:
       same: ${{ steps.tree.outputs.same }}
       release_only: ${{ steps.ro.outputs.release_only }}
+      oses: ${{ steps.plan.outputs.oses }}
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
+      # Which OS run the fixture suites, in how many shards (round robin, scripts/fixture-counts.py --suites --shard).
+      # A PR that is no train and a push to train/next: ubuntu only, as every PR. Everything else (the full run, a
+      # train PR, main, tags, the merge queue): all three OS. Shards from the last full Windows run (48425271344,
+      # suites 55.0 min in one job): Windows 4 -> about 16 min of suites per job, macOS (22.2 min) 2, ubuntu (19 min) 2.
+      - id: plan
+        name: which OS run the suites, in how many shards (the full run on train/next only)
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          # the full run belongs to the head to cut on train/next; on any other ref job `proven` fails, so no shard
+          # starts and portability-os reports red
+          if [ "$EVENT" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/train/next ]; then
+            echo "::error::the full run is for the head to cut on train/next (gh workflow run CI --ref train/next), not $GITHUB_REF"
+            exit 1
+          fi
+          u='{"os":"ubuntu-latest","shard":1,"of":2},{"os":"ubuntu-latest","shard":2,"of":2}'
+          if { [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != train/* ]]; } \
+             || { [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/train/next ]; }; then
+            oses='["ubuntu-latest"]'; inc="$u"
+          else
+            oses='["ubuntu-latest","macos-latest","windows-latest"]'
+            inc="$u"',{"os":"macos-latest","shard":1,"of":2},{"os":"macos-latest","shard":2,"of":2}'
+            for i in 1 2 3 4; do inc="$inc"',{"os":"windows-latest","shard":'"$i"',"of":4}'; done
+          fi
+          echo "oses=$oses" >> "$GITHUB_OUTPUT"
+          echo "shards={\"include\":[$inc]}" >> "$GITHUB_OUTPUT"
+          echo "suites on $oses"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           # the PR's own head, not the merge ref: the question is about the release commit and its parent
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: ro
-        name: is this PR a release commit on a train/next head whose push run went green?
+        name: is this PR a release commit on a train/next head whose full run went green?
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -74,21 +111,36 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ro=false
+          judge=""
+          # the release PR train/next -> main, and (2026-12-10) the push run of that same release commit on train/next:
+          # GitHub reads a required check by name on the commit, so the push run's full matrix (~55 min on release
+          # 2.1.11, run 48425271344) held the release PR although the PR's own run had skipped (root-cause review
+          # docs/research/release-weg-wurzel_v1 of the operator's brain, U3)
           if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REF" = "train/next" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            judge="$BASE_SHA"
+          elif [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = "refs/heads/train/next" ]; then
+            # a push to this repo's train/next: the PARENT's reader judges - the parent's own green full run is the
+            # condition below, so the reader comes from code that already ran green, never from the commit judged
+            judge=$(git rev-parse HEAD^)
+          fi
+          if [ -n "$judge" ]; then
             parent=$(git rev-parse HEAD^)
             # the BASE's reader judges, never the head's (Windows review of #914, B1: a head rewriting
             # helpers/release-only.cjs to exit 0 judged itself release-only); no reader on the base = no shortcut
             reader="$RUNNER_TEMP/release-only.cjs"
-            if git fetch -q --depth=1 origin "$BASE_SHA" && git show "$BASE_SHA:helpers/release-only.cjs" > "$reader" \
+            if git fetch -q --depth=1 origin "$judge" && git show "$judge:helpers/release-only.cjs" > "$reader" \
                && node "$reader" . "$parent" HEAD; then
-              # the parent's newest green push run, and in it all three portability jobs RAN green - a run whose
-              # portability was skipped (job `proven`, same tree) proves nothing here (review of #914, N3)
-              run=$(gh run list -R "$REPO" --workflow CI --branch train/next --event push --commit "$parent" \
+              # the parent's newest green FULL run (workflow_dispatch on train/next; a push run there is ubuntu only
+              # since 2026-12-10), and in it all three portability checks RAN green - a run whose portability was
+              # skipped proves nothing here (review of #914, N3). A full run never takes a shortcut itself: job
+              # `proven` judges release_only on pull_request and push only, and `same` on push only. The same
+              # reader as release.sh wagon: the three exact check names, each success.
+              run=$(gh run list -R "$REPO" --workflow CI --branch train/next --event workflow_dispatch --commit "$parent" \
                 --status success --json databaseId -q '.[0].databaseId' 2>/dev/null)
               ran=0
               [ -n "$run" ] && ran=$(gh run view "$run" -R "$REPO" --json jobs \
-                -q '[.jobs[] | select((.name | startswith("portability (")) and .conclusion == "success")] | length' 2>/dev/null || echo 0)
-              [ "${ran:-0}" -ge 3 ] && ro=true || echo "parent $parent: no green push run on train/next with all three portability jobs run (run '${run}', ${ran:-0} of 3)"
+                -q '[.jobs[] | select((.name == "portability (ubuntu-latest)" or .name == "portability (macos-latest)" or .name == "portability (windows-latest)") and .conclusion == "success")] | length' 2>/dev/null || echo 0)
+              [ "${ran:-0}" -ge 3 ] && ro=true || echo "parent $parent: no green full run on train/next with all three portability checks run (run '${run}', ${ran:-0} of 3) - gh workflow run CI --ref train/next"
             fi
           fi
           echo "release_only=$ro" >> "$GITHUB_OUTPUT"
@@ -97,8 +149,8 @@ jobs:
         name: is this push a merge whose tree a train run already checked?
         run: |
           same=false
-          # never on train/next: its green push run is what the release shortcut trusts, so it must run the matrix
-          # itself, not borrow a side run that no ruleset required green (Windows review of #914, N3)
+          # never on train/next: what runs there must run itself, not borrow a side run that no ruleset required green
+          # (Windows review of #914, N3)
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" != "refs/heads/train/next" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
             head_tree=$(git rev-parse HEAD^{tree}); side_tree=$(git rev-parse HEAD^2^{tree})
             msg=$(git log -1 --format=%s HEAD)
@@ -126,10 +178,11 @@ jobs:
       - name: instance-data leak scan (tree)
         run: python3 scripts/leak-scan.py
       # Every commit the event brings in: author/committer address and message. A PR scans
-      # base..head; a push scans before..after, or the whole history when the ref is new.
+      # base..head; a push scans before..after, or the whole history when the ref is new; the full run on train/next
+      # scans what the release PR to main will bring (origin/main..head).
       - name: leak scan (commits)
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || (github.event_name == 'workflow_dispatch' && 'origin/main' || '') }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -150,6 +203,13 @@ jobs:
           python-version: "3.12"
       # skill-lint expects an instance layout (.claude/skills); here the skills ARE
       # the plugin payload at skills/, so point it there explicitly.
+      # Workflows need a check of their OWN: `node --check` alone parses as CommonJS
+      # and reports exit 0, while the workflow tool's module parse fails (brain-scan.js,
+      # v1.0.0 to 2026-08-04). It ran only on tag pushes until 2026-12-06 - a train
+      # review found coherence-scan.js unloadable behind 13 green PR checks - so it
+      # runs on every PR and push now, and the local push lint (which reads this file) runs it too.
+      - name: workflows parse (the way the workflow tool loads them)
+        run: bash scripts/workflow-parse-check.sh
       - name: skill lint (plugin payload)
         run: python3 scripts/skill-lint.py --skills skills
       # English-only is a ratchet, not a grep: scripts/english-legacy.txt freezes the
@@ -262,7 +322,8 @@ jobs:
       # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref: all files.
       - name: check idioms (no new green-without-checking site)
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          # the full run on train/next judges what the release PR to main will judge: the files changed since main
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || (github.event_name == 'workflow_dispatch' && 'origin/main' || '') }}
         run: |
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             python3 scripts/check-idiom-lint.py --main-ref origin/main
@@ -346,74 +407,68 @@ jobs:
       - name: tag matches manifest + CHANGELOG
         run: bash scripts/release-preflight.sh --ci-tag "${GITHUB_REF_NAME}"
 
-      # Workflows need a check of their OWN: `node --check` alone parses as CommonJS
-      # and reports exit 0, while the workflow tool's module parse fails. That is
-      # exactly how brain-scan.js stayed unstartable from v1.0.0 to 2026-08-04
-      # without CI ever saying a word.
-      - name: workflows parse (the way the workflow tool loads them)
-        run: bash scripts/workflow-parse-check.sh
 
   # The core scripts are actually EXECUTED on every OS, not just linted: the
   # v1.2.0 regression (PR #27) was a BSD/GNU fallback that never ran on GNU — the
   # bootup died on every non-Mac, and no check here saw it. windows-latest with
   # shell: bash IS the Git Bash environment of the Windows brain.
+  #
+  # Shards (2026-12-10): the suites of one OS run in parallel jobs, `portability shard (<os>, I/N)`, a round robin over
+  # the discovered list (scripts/fixture-counts.py --suites --shard I/N; plan in job `proven`). Measured on the last
+  # full run before (48425271344): Windows 61 min in one job (smoke 5.5, suites 55.0), macOS 25, ubuntu 21. The
+  # ruleset requires `portability (<os>)`: job portability-os reports exactly those names from the shards.
   portability:
     needs: proven
-    if: needs.proven.outputs.same != 'true'
+    # the release commit on a proven train/next head (job `proven`): no shard starts - the parent's full run checked
+    # this code on every OS; portability-os still reports the three names
+    if: needs.proven.outputs.same != 'true' && needs.proven.outputs.release_only != 'true'
+    name: portability shard (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.of }})
     strategy:
       fail-fast: false
-      matrix:
-        # A single PR runs the fixture suites on Ubuntu only; macOS and Windows run on a merge train
-        # (branch train/*, scripts/merge-train.sh), on main and on tags (operator 2026-10-31: "PR schnell,
-        # Zug voll"). Measured the same day: 21 PR runs of ~13 jobs each sat queued for over half an hour.
-        # Nothing is skipped in total — every PR reaches main only inside a train, and the ruleset still
-        # requires the macOS and Windows checks, so a PR alone cannot be merged past the train.
-        os: ${{ fromJSON((github.event_name == 'pull_request' && !startsWith(github.head_ref, 'train/')) && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+      # A single PR runs the fixture suites on Ubuntu only; macOS and Windows run on a merge train
+      # (branch train/*, scripts/merge-train.sh), on main, on tags and in the full run on train/next (operator
+      # 2026-10-31: "PR schnell, Zug voll"). Measured the same day: 21 PR runs of ~13 jobs each sat queued for over
+      # half an hour. Nothing is skipped in total — every PR reaches main only through the release PR, and the ruleset
+      # still requires the macOS and Windows checks. The list comes from job `proven` (step plan).
+      matrix: ${{ fromJSON(needs.proven.outputs.shards) }}
     runs-on: ${{ matrix.os }}
-    # the release commit on a proven train/next head (job `proven`): the job runs, so the ruleset sees all three names,
-    # and every step below is skipped - the parent's push run checked this code on this OS
-    env:
-      RELEASE_ONLY: ${{ needs.proven.outputs.release_only }}
     steps:
-      - name: release commit on a proven train/next head - suites ran in the parent's push run
-        if: env.RELEASE_ONLY == 'true'
-        run: echo "release-only on a green train/next push run, nothing new to run"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.RELEASE_ONLY != 'true'
         with:
           # some suites read the base version of a file, as the lint job does
           fetch-depth: 0
       # The line-ending check calls regen-skill-registry.py — without a pinned
       # Python the check depends on the runner image instead of the repo.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: env.RELEASE_ONLY != 'true'
         with:
           python-version: "3.12"
+      # once per OS, in shard 1
       - name: portability smoke (bootup, scan-gate, run-record, loop-watchdog, line endings)
-        if: env.RELEASE_ONLY != 'true'
+        if: matrix.shard == 1
         shell: bash
         # the suites run once, in the next step (measured 2026-11-02: both ran them, 10.7 + 8 min on ubuntu)
         env:
           SMOKE_SUITES_RUN_BY_CI: "1"
         run: bash scripts/portability-smoke.sh
       # Every fixture suite on every OS (operator decision 2026-10-26, "all tests in CI on 3 OS").
-      # DISCOVERED, not listed: three naming shapes, all globbed (OS-4 in docs/os-traps.md).
+      # DISCOVERED, not listed: three naming shapes, all globbed (OS-4 in docs/os-traps.md) - by
+      # scripts/fixture-counts.py --suites, the one list this loop and the count comparison share.
       # Before, the suites ran on ubuntu only and a counter-check on macOS or Windows re-ran all of
       # them by hand, 12-22 min per PR and machine (measured 2026-10-26); the hand check is now the
       # changed parts on the real machine. fail-fast is off, so one OS failing still shows the others.
       - name: fixture suites (discovered — both directions each, every OS)
-        if: env.RELEASE_ONLY != 'true'
         shell: bash
         # Every suite runs even after one is red (before: `set -e` stopped at the first, a second defect showed only in
         # the next run), its output goes to a log, and the logs are held against the RESULT counts of the base branch:
         # a suite that ends before its cases, or runs fewer than main counts, is red although it exits 0
-        # (scripts/fixture-counts.py, weak-checks run 2026-11-29). Every `--selftest` entry point runs too.
+        # (scripts/fixture-counts.py, weak-checks run 2026-11-29). Every `--selftest` entry point runs too (shard 1).
         env:
           COUNTS_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/main' }}
           FIXTURE_OS: ${{ runner.os }}
+          SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
-          shopt -s nullglob
           PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub
+          SHARD="${SHARD:-1/1}"
           TMPR="${RUNNER_TEMP:-$(mktemp -d)}"; LOG="$TMPR/fixture-logs"; SELF="$TMPR/selftest-logs"; mkdir -p "$LOG" "$SELF"
           n=0; red=""
           one() { # $1 log dir, $2 name, then the command
@@ -423,23 +478,58 @@ jobs:
             echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1 && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
             n=$((n+1)); [ "$rc" = 0 ] || { red="$red $name"; echo "::error::$name exited $rc"; }
           }
-          for s in scripts/test-*.sh scripts/*-test.sh; do one "$LOG" "$(basename "$s")" bash "$s"; done
-          # cp1252 on every OS, as the smoke loop did: a print cp1252 cannot encode crashed on windows-latest only (2026-10-28)
-          for s in scripts/*-test.py scripts/test-*.py; do one "$LOG" "$(basename "$s")" env PYTHONIOENCODING=cp1252 "$PY" "$s"; done
-          # Node fixtures too (2026-11-02, audit-audit: the self-test and this step found no .cjs fixture; the only
-          # one ran because a shell wrapper calls it - the next one would have run nowhere).
-          for s in scripts/test-*.cjs scripts/*-test.cjs; do one "$LOG" "$(basename "$s")" node "$s"; done
-          [ "$n" -gt 0 ] || { echo "no fixture suite discovered — the glob is broken"; exit 1; }
-          echo "$n fixture suite(s) run on $FIXTURE_OS"
-          for f in $("$PY" scripts/fixture-counts.py --selftests); do
-            case "$f" in
-              *.cjs) one "$SELF" "selftest-$(basename "$f")" node "$f" --selftest ;;
-              *.py)  one "$SELF" "selftest-$(basename "$f")" "$PY" "$f" --selftest ;;
-              *.sh)  one "$SELF" "selftest-$(basename "$f")" bash "$f" --selftest ;;
+          # tr -d '\r': Python on Windows ends its lines with CRLF, and a name with a trailing CR matched no case below
+          # (measured 2026-12-10, run 48425271344: windows-latest ran 1 of the 2 selftests macOS ran)
+          list=$("$PY" scripts/fixture-counts.py --suites --shard "$SHARD" | tr -d '\r') || { echo "fixture-counts --suites failed"; exit 1; }
+          for s in $list; do
+            case "$s" in
+              *.sh)  one "$LOG" "$(basename "$s")" bash "$s" ;;
+              # cp1252 on every OS, as the smoke loop did: a print cp1252 cannot encode crashed on windows-latest only (2026-10-28)
+              *.py)  one "$LOG" "$(basename "$s")" env PYTHONIOENCODING=cp1252 "$PY" "$s" ;;
+              # Node fixtures too (2026-11-02, audit-audit: the self-test and this step found no .cjs fixture; the only
+              # one ran because a shell wrapper calls it - the next one would have run nowhere).
+              *.cjs) one "$LOG" "$(basename "$s")" node "$s" ;;
+              *) red="$red unknown-suite:$s" ;;
             esac
           done
-          "$PY" scripts/fixture-counts.py --logs "$LOG" --os "$FIXTURE_OS" --main-ref "$COUNTS_BASE" || red="$red fixture-counts"
+          [ "$n" -gt 0 ] || { echo "no fixture suite discovered — the glob is broken"; exit 1; }
+          echo "$n fixture suite(s) run on $FIXTURE_OS, shard $SHARD"
+          if [ "${SHARD%%/*}" = 1 ]; then
+            for f in $("$PY" scripts/fixture-counts.py --selftests | tr -d '\r'); do
+              case "$f" in
+                *.cjs) one "$SELF" "selftest-$(basename "$f")" node "$f" --selftest ;;
+                *.py)  one "$SELF" "selftest-$(basename "$f")" "$PY" "$f" --selftest ;;
+                *.sh)  one "$SELF" "selftest-$(basename "$f")" bash "$f" --selftest ;;
+                *) red="$red unknown-selftest:$f" ;;
+              esac
+            done
+          fi
+          "$PY" scripts/fixture-counts.py --logs "$LOG" --os "$FIXTURE_OS" --main-ref "$COUNTS_BASE" --shard "$SHARD" || red="$red fixture-counts"
           [ -z "$red" ] || { echo "red:$red"; exit 1; }
+
+  # The three check names the ruleset requires, one per OS of the plan: green when every shard ran green, or when the
+  # release commit sits on a train/next head whose full run went green (job `proven`). Runs when `proven` failed too
+  # (its outputs then empty, no shard ran): red, never a skipped required check. A shard is a matrix entry of ONE
+  # job, so `needs` reads the result of all shards together: one red shard on one OS turns every name red - the red
+  # shard job names its OS.
+  portability-os:
+    needs: [proven, portability]
+    if: ${{ !cancelled() && needs.proven.outputs.same != 'true' }}
+    name: portability (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.proven.outputs.oses || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: every suite shard ran green, or the release commit sits on a proven train/next head
+        env:
+          RELEASE_ONLY: ${{ needs.proven.outputs.release_only }}
+          SHARDS: ${{ needs.portability.result }}
+        run: |
+          if [ "$RELEASE_ONLY" = true ]; then echo "release-only on a green train/next full run, nothing new to run"; exit 0; fi
+          [ "$SHARDS" = success ] || { echo "::error::the suite shards ended '$SHARDS'"; exit 1; }
+          echo "every shard green"
 
   contract:
     runs-on: ubuntu-latest

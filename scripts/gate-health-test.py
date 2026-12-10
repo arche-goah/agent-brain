@@ -74,6 +74,20 @@ with tempfile.TemporaryDirectory() as d:
                          capture_output=True, text=True, encoding="utf-8").stdout
     ok(out == "", "all quiet (a transcript without a malfunction): silent", out)
 
+# --- 2026-12-08: since 2026-11-26 every hook command carries the operator-lead preload (`node -r "<lead>" "<gate>"`);
+# the gate form read only `[node "<gate>"]`, so every malfunction since was named "a hook" (macOS instance: a
+# conditional-order-gate timeout of that day stood in the 14-day report as "a hook timed out 1x")
+PRELOAD = ('PreToolUse:Bash hook error: [node -r "$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs" '
+           '"$CLAUDE_PROJECT_DIR/core/helpers/slow-gate.cjs"]: timed out; blocking because onFailure is "block"')
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    (d / "p1.jsonl").write_text(result(PRELOAD), encoding="utf-8")
+    (d / "p2.jsonl").write_text(result(PRELOAD), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("slow-gate timed out 2x in 2 session(s)" in out, "a gate run with the operator-lead preload is named, not 'a hook'", out)
+    ok("operator-lead" not in out, "the preload is not taken for the gate", out)
+
 # --- marker rate per gate (operator 2026-11-23: "a gate that errs is a finding"): >= 20 refusals, > 50 % by marker
 def use(i, cmd):
     return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
@@ -129,6 +143,10 @@ with tempfile.TemporaryDirectory() as d:
     for k in range(21):                       # 21 refusals of a markerless gate that never pass (the step dropped)
         lines += [use(n, f"touch q{k}"), res(n, True, "PreToolUse:Bash hook error: NEVER-GATE: not now.")]
         n += 1
+    for k in range(21):                       # 21 refusals, each repeated by an api-request-blob record (2026-12-07)
+        lines += [use(n, f"touch b{k}"), res(n, True, "PreToolUse:Bash hook error: BLOB-GATE: not now."),
+                  json.dumps({"type": "api-request-blob", "hash": "h", "message": json.loads(use(n, f"cd /x && touch b{k}"))["message"]}) + "\n"]
+        n += 1
     for k in range(21):                       # 21 refusals passed by the identical retry (a step done in between)
         lines += [use(n, f"git pull q{k}"), res(n, True, "PreToolUse:Bash hook error: SAME-GATE: read first."),
                   use(n + 1, f"git pull q{k}"), res(n + 1, False, "ok")]
@@ -182,6 +200,8 @@ with tempfile.TemporaryDirectory() as d:
     ok("QUIET-GATE | 25 | 0 | 0 % | no | QUIET-OK 0 | 25 | 0" in out and "NEVER-GATE | 21 | 0 | 0 % | - | - | 0 | 21" in out
        and "SAME-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "--rates: other form and never passed per gate, a markerless gate rated too", out)
+    ok("BLOB-GATE | 21 | 0 | 0 % | - | - | 0 | 21" in out,
+       "a call repeated by an api-request-blob record counts once, its copy is no pass in another form", out)
     ok("WAYON-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "a changed call after a refusal that names its way on (gate-markers.json way_on) is the gate followed, not another form", out)
     ok("FORM-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
@@ -283,6 +303,13 @@ with tempfile.TemporaryDirectory() as td:
         broken = gh.operator_sentences(td)
     ok(broken == [] and "operator-lines.json" in buf.getvalue(), "a broken operator-lines.json is named on stderr",
        buf.getvalue())
+
+# hold register: refusals of the permission layer count as holds (2026-12-10)
+cls = gh.PERMISSION.search("Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you")
+ok(cls and cls.group(1) == "Undermining Oversight", "a classifier refusal is a hold, labelled by its reason", str(cls))
+rule = gh.PERMISSION.search("Permission to use Bash with command git push --force origin x has been denied.")
+ok(rule and rule.group(1) is None, "a settings-rule refusal is a hold", str(rule))
+ok(gh.PERMISSION.search("Permission granted, command ran") is None, "control: a granted call is no hold", "")
 
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)

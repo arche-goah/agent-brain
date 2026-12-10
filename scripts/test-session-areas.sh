@@ -90,6 +90,26 @@ mkdir -p "$T/hm"; ln -s "$T/proj" "$T/hm/proj" 2>/dev/null || cp -R "$T/proj" "$
 out=$(HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")" node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C ~/proj commit -m t -- firmware/main.c"}})))' "$G" "$B")
 has "a ~ path in -C is the home folder" "$out" "proj/firmware"
 lacks "a ~ path in -C does not land in the cwd" "$out" "brain/firmware"
+# 2026-12-06 (MA3 session record): `W=<scratch worktree>; git -C $W commit -- mcp/scripts/x.sh` from the brain was
+# recorded as <brain>/mcp/scripts, a folder that does not exist
+mkdir -p "$T/wt/.git" "$T/wt/mcp/scripts"; WT="$(native "$T/wt")"
+out=$(node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"W="+process.argv[3]+"; git -C $W commit -q -m x -- mcp/scripts/onpc-watch.sh"}})))' "$G" "$B" "$WT")
+has "a -C through a variable set in the same command lands in its folder" "$out" "wt/mcp/scripts"
+lacks "a -C through a variable set in the same command never lands in the cwd" "$out" "brain/mcp"
+out=$(node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C $NOT_SET_HERE commit -q -m x -- mcp/scripts/onpc-watch.sh"}})))' "$G" "$B")
+[ "$out" = "[]" ] && ok "a -C through a variable the command does not set records no area" || bad "unset variable: '$out'"
+# 2026-12-06: a peer with file claims (scripts/onpc-watch*.sh) wrote scripts/onpc-watch.sh; the other session wrote
+# scripts/hooks/x.cjs - "both write scripts/hooks" came every few minutes. Against a file-claim holder, only a common file meets.
+fl=$(node -e '
+const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
+const claimAt=new Date(now-36e5).toISOString();
+const ma3={id:"m",name:"ma3",claims:[{path:r+"/scripts/onpc-watch.sh",file:true,at:claimAt}],areas:{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/onpc-watch.sh"]}}};
+const core=(f)=>({id:"c",name:"core",claims:[],areas:{[r+"/scripts/hooks"]:{at,root:r,files:[f]}}});
+const a=overlaps(core(r+"/scripts/hooks/x.cjs"),[ma3],now).map(o=>o.why+" "+o.path);
+const b=overlaps({...ma3,areas:{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}}},[core(r+"/scripts/hooks/x.cjs")],now).map(o=>o.why+" "+o.path);
+process.stdout.write(JSON.stringify({a,b}));' "$G" "$B")
+case "$fl" in *'"a":[]'*) ok "against a file-claim holder, folders that contain each other are no overlap" ;; *) bad "file-level: $fl" ;; esac
+case "$fl" in *'"b":["both write'*) ok "control: the same file written by both is still an overlap" ;; *) bad "file-level control: $fl" ;; esac
 
 out=$(ask s-b "check what the other session is doing")
 has "the operator's prompt about other sessions injects the map" "$out" "<session-map>"
@@ -258,6 +278,28 @@ out=$(V4 node "$G" show --session v-2); lacks "release then claim starts a new t
 SESSION_AREAS_ALIVE="102" node "$G" show --session s-b >/dev/null
 [ ! -f "$T/brain/.claude-state/session-areas/s-a.json" ] && ok "a dead peer's record is deleted" || bad "dead record kept"
 out=$(SESSION_AREAS_ALIVE="102" node "$G" show --session s-b --peers-only); [ -z "$out" ] && ok "no live peer: --peers-only is silent" || bad "peers-only: '$out'"
+# Incident 2026-12-09: /clear keeps the process, the registry names the same pid with a new session id; the old
+# record's claim stayed until the process ended. Control: a record of a live pid the registry does not name stays.
+D1="$T/brain/.claude-state/session-areas"
+printf '{"id":"s-old","pid":102,"name":"brain-bb","areas":{},"claims":[{"path":"%s/x.json","file":true,"note":"old claim","at":"2026-12-07T00:00:00Z"}]}' "$B" > "$D1/s-old.json"
+printf '{"id":"s-free","pid":103,"name":"brain-ff","areas":{},"claims":[]}' > "$D1/s-free.json"
+out=$(SESSION_AREAS_ALIVE="102,103" node "$G" show --session s-b)
+lacks "a cleared session's claim (same pid, new session id) is gone" "$out" "old claim"
+[ ! -f "$D1/s-old.json" ] && ok "a cleared session's record is deleted" || bad "cleared record kept"
+[ -f "$D1/s-free.json" ] && ok "control: a live pid the registry does not name keeps its record" || bad "unregistered live record deleted"
+rm -f "$D1/s-free.json"
+# Second symptom 2026-12-09: "OVERLAP: brain-fe and brain-fe" - two records of one process. Where the registry does not
+# name that pid, the cleared-session rule cannot tell them apart; a process is still never its own peer.
+NOW="$(node -e 'console.log(new Date().toISOString())')"
+for s in s-dup1 s-dup2; do
+  printf '{"id":"%s","pid":104,"name":"brain-dd","areas":{"%s/dup":{"at":"%s","root":null,"files":["%s/dup/a.md"]}},"claims":[]}' "$s" "$P" "$NOW" "$P" > "$D1/$s.json"
+done
+out=$(SESSION_AREAS_ALIVE="102,104" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
+lacks "same pid, two records -> no OVERLAP line" "$out" "brain-dd and brain-dd"
+node -e 'const f=process.argv[1],fs=require("fs");fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("\"pid\":104","\"pid\":105"))' "$(native "$D1/s-dup2.json")"
+out=$(SESSION_AREAS_ALIVE="102,104,105" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
+has "control: two processes in the same folder still overlap" "$out" "OVERLAP: brain-dd and brain-dd"
+rm -f "$D1/s-dup1.json" "$D1/s-dup2.json"
 
 # Negative control: what the session list knew before this helper — pid and cwd per session, never an area.
 ctl=$(for f in "$T"/cfg/sessions/*.json; do node -e 'const r=require(process.argv[1]);console.log(`claude-session pid=${r.pid} cwd=${r.cwd}`)' "$(native "$f")"; done)

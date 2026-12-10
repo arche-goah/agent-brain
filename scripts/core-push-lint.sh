@@ -57,20 +57,46 @@ if [ "$FAST" -eq 0 ] && [ -f "$STAMPS/tree-$tree.ok" ]; then
   exit 0
 fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
+# First come, first served (2026-12-08, measured: 16 runs from three sessions queued on the lock, the oldest 1:59 h; the
+# lock was taken by whichever waiter polled first, so arrival order meant nothing). Every run draws a ticket - a file
+# named by its arrival time in ns and its pid - in "$LOCK.queue"; only the oldest LIVE ticket may take the lock.
+# A ticket whose pid is gone is removed by whoever sees it, so a killed run never blocks the queue.
+QUEUE="$LOCK.queue"
+"$PY" -c 'import os, sys; os.makedirs(sys.argv[1], exist_ok=True)' "$QUEUE"   # not the mkdir tool (OS-26)
+ticket="$QUEUE/$("$PY" -c 'import time; print("%020d" % time.time_ns())')-$$"
+printf '%s\n' "$(basename "$DIR") ${head:0:7}" > "$ticket"
+trap 'rm -f "$ticket"' EXIT
+# Prints "<position> <count> <first ticket>" over the live tickets, dead ones removed on the way.
+queue_state() {
+  local pos=0 n=0 first="" t p
+  for t in "$QUEUE"/*; do
+    [ -f "$t" ] || continue
+    p="${t##*-}"
+    if ! kill -0 "$p" 2>/dev/null; then rm -f "$t"; continue; fi
+    n=$((n + 1)); [ -z "$first" ] && first="$t"
+    [ "$t" = "$ticket" ] && pos=$n
+  done
+  echo "$pos $n $first"
+}
 waited=0
-until "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; do   # not the mkdir tool (OS-26)
+while :; do
+  read -r pos count first < <(queue_state)
+  if [ "$pos" -eq 1 ] && "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; then break; fi
   # A lock whose owner died is taken over (its pid file names a process that is gone).
   owner="$(cat "$LOCK/pid" 2>/dev/null)"
   if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
-  [ "$waited" -eq 0 ] && echo "core-push-lint: queued behind pid ${owner:-?} (one run per machine)"
-  waited=$((waited + 1)); sleep 5
+  if [ "$waited" -eq 0 ]; then
+    ahead="$(cat "$first" 2>/dev/null)"
+    echo "core-push-lint: queued at position $pos of $count, first in line: pid ${first##*-} (${ahead:-?}); running now: pid ${owner:-none} (one run per machine)"
+  fi
+  waited=$((waited + 1)); sleep "${CORE_PUSH_LINT_POLL:-5}"
   # Waiting for another run of the same commit: its stamp ends the wait.
   if [ -f "$want" ]; then echo "core-push-lint: GREEN ${head:0:7} — stamped by the run ahead"; exit 0; fi
 done
 echo $$ > "$LOCK/pid"
 # The tree is busy while the lint reads it: the guard holds a branch switch or reset there meanwhile (2026-11-23).
 . "$HERE/busy-tree.sh"
-trap 'rm -rf "$LOCK"; busy_tree_clear' EXIT
+trap 'rm -f "$ticket"; rm -rf "$LOCK"; busy_tree_clear' EXIT
 busy_tree_mark "$DIR" "core-push-lint ${head:0:7}"
 # The stamp names the commit read at the start, the lint reads the files at run time (2026-11-03, measured: a run queued
 # 20 min while two commits landed in its worktree — it would have stamped the old sha for the new files).
@@ -85,6 +111,11 @@ if [ "$FAST" -eq 1 ]; then
   out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   base="$(git -C "$DIR" merge-base HEAD origin/main 2>/dev/null)"
+  # A branch for train/next owes the fixtures of ITS change, not of everything train/next carries beyond main: the
+  # nearer of the two bases counts (2026-12-10, measured on the macOS instance: one-file fixes for train/next ran 39-41
+  # touched fixtures each, the queue held 29 runs; the PR CI and train/next's push matrix run the rest anyway).
+  tn="$(git -C "$DIR" merge-base HEAD origin/train/next 2>/dev/null)"
+  if [ -n "$tn" ] && { [ -z "$base" ] || git -C "$DIR" merge-base --is-ancestor "$base" "$tn" 2>/dev/null; }; then base="$tn"; fi
   # A release-only commit (helpers/release-only.cjs) on a commit stamped in the last two days owes no touched fixture:
   # its diff is changelog text and a version line, no reader of code (2026-12-09, release 2.1.10: the wagon on a stamped
   # train head cost ~15 min of fixtures for identical code). The leak scan, lint and commit scan above still run - the
@@ -96,15 +127,79 @@ if [ "$FAST" -eq 1 ]; then
     node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
   done
   n=0
+  # Each touched suite's output is kept as the CI fixture step keeps it, and the CI's count comparison runs on them
+  # (2026-12-08, agent-brain#876: a new suite without its RESULT line was GREEN here and red in CI - the comparison
+  # ran only there). Suites that did not run are not judged (--partial).
+  FLOGS="$(mktemp -d)"
   [ -z "$inh" ] && while IFS= read -r f; do
     [ -n "$f" ] || continue
     n=$((n + 1))
-    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
+    log="$FLOGS/$(basename "$f").log"
+    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >"$log" 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >"$log" 2>&1) ;; *) (cd "$DIR" && bash "$f" >"$log" 2>&1) ;; esac
     [ $? -eq 0 ] || { rc=1; out="$out
   FAIL touched fixture $f"; }
   done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
+  if [ "$n" -gt 0 ] && [ -f "$DIR/scripts/fixture-counts.py" ]; then
+    case "$(uname -s)" in Darwin) fos=macOS ;; Linux) fos=Linux ;; *) fos=Windows ;; esac
+    if ! fc="$(cd "$DIR" && "$PY" scripts/fixture-counts.py --logs "$FLOGS" --os "$fos" --main-ref origin/main --partial 2>&1)"; then
+      rc=1; out="$out
+$(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/FAIL fixture-counts: FAIL /FAIL fixture-counts: /')"
+    fi
+  fi
+  rm -rf "$FLOGS"
+  # Three cheap CI steps the fast path left out (measured 2026-12-08 against ci.yml, each well under a second): the
+  # contract job (suite-check against itself), the workflow module parse of the release-tag job, and the `--selftest`
+  # entry points CI runs - only those the branch changed. python-floor and the portability smoke stay with CI.
+  extra=0
+  if [ -f "$DIR/scripts/suite-check.py" ]; then
+    extra=$((extra + 1))
+    (cd "$DIR" && "$PY" scripts/suite-check.py . >/dev/null 2>&1) || { rc=1; out="$out
+  FAIL contract / suite-check against itself"; }
+  fi
+  if [ -f "$DIR/scripts/workflow-parse-check.sh" ]; then
+    extra=$((extra + 1))
+    (cd "$DIR" && bash scripts/workflow-parse-check.sh >/dev/null 2>&1) || { rc=1; out="$out
+  FAIL release-tag / workflows parse"; }
+  fi
+  if [ -f "$DIR/scripts/fixture-counts.py" ]; then
+    changed="$(git -C "$DIR" diff --name-only "${base:-HEAD~1}" HEAD 2>/dev/null)"
+    while IFS= read -r f; do
+      # Windows Python prints CRLF: an `f` ending in \r never matched the changed list, so no selftest ran there
+      # (Windows review of agent-brain#884). fixture-counts.py pins LF too; the strip holds for any other reader.
+      f=${f%$'\r'}
+      [ -n "$f" ] && printf '%s\n' "$changed" | grep -aqxF "$f" || continue
+      extra=$((extra + 1))
+      case "$f" in *.py) (cd "$DIR" && "$PY" "$f" --selftest >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" --selftest >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" --selftest >/dev/null 2>&1) ;; esac
+      [ $? -eq 0 ] || { rc=1; out="$out
+  FAIL selftest $f"; }
+    done < <(cd "$DIR" && "$PY" scripts/fixture-counts.py --selftests 2>/dev/null)
+  fi
+  # The OS-trap register's mechanized checks read the WHOLE tree (every shell file, every .py), so no changed file names
+  # them and the reader-fixture rule never picks them; they run every time, each about a second on macOS (measured 2026-12-08;
+  # on Windows 12.4 s, 41.2 s and 1.5 s, an upper bound under parallel load - Windows review of agent-brain#884).
+  # agent-brain#885: a new suite chose python3 without its run probe, the push lint stamped GREEN, CI went red on
+  # scripts/test-python-probe.sh. The list is the register's own `check:` lines - one source.
+  # A `check:` naming a script in another form is not run here, and says so (never skipped in silence).
+  if [ -f "$DIR/docs/os-traps.md" ]; then
+    notrun=""
+    while IFS= read -r f; do
+      f=${f%$'\r'}
+      [ -n "$f" ] || continue
+      case "$f" in
+        scripts/test-*.sh|scripts/*-test.py) ;;
+        *) case " $notrun " in *" $f "*) ;; *) notrun="${notrun:+$notrun }$f" ;; esac; continue ;;
+      esac
+      [ -f "$DIR/$f" ] || { notrun="${notrun:+$notrun }$f(missing)"; continue; }
+      extra=$((extra + 1))
+      case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
+      [ $? -eq 0 ] || { rc=1; out="$out
+  FAIL os-trap check $f"; }
+    done < <(grep -aE '^check:' "$DIR/docs/os-traps.md" | grep -aoE 'scripts/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+' | sort -u)
+    [ -z "$notrun" ] || echo "core-push-lint: note - os-trap check(s) not run by --fast (not a scripts/test-*.sh or scripts/*-test.py, or missing): $notrun"
+  fi
   if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
-  else summary="$summary; $n touched fixture(s)"; fi
+  else summary="$summary; $n touched fixture(s)"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
+  summary="$summary, $extra contract/workflow/selftest/os-trap check(s)"
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red

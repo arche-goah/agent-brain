@@ -33,7 +33,8 @@
  *       "template":"{1} -> class? register?",       // {1}.. = capture groups
  *       "basename": true,                   // optional: paths in {1} to basenames
  *       "onNotification": "skip",           // optional: sit out notification turns
- *       "onReissue": "run"                  // optional: also run on the re-issue pass
+ *       "onReissue": "run",                 // optional: also run on the re-issue pass
+ *       "scope": {"tools": "mcp__x.*", "paths": ["dir"]}  // optional: only where the session used them (check-scope.cjs)
  *     }]
  *   }
  *
@@ -118,6 +119,33 @@ const TAIL_BYTES = 4 * 1024 * 1024;
 const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
 const { isNotification, queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
+
+// An agent that reports through the SubagentHandback tool (Claude Code v2.1.271+) leaves its REPORT in that tool call's
+// `message`, and its last text block is closing text or empty (measured 2026-12-06 on a macOS instance: 2 of 2 agent
+// transcripts; the hooks reference says the same of `last_assistant_message`). The checks read the last assistant text,
+// so they get a view of the agent transcript with the last handed-back report appended as the final text. The agent's
+// own file is never written; without a handback the original path is returned unchanged.
+function handbackView(p) {
+  try {
+    let report = null;
+    const raw = fs.readFileSync(p, 'utf8');
+    for (const line of raw.split('\n')) {
+      if (!line.includes('SubagentHandback')) continue;
+      let r; try { r = JSON.parse(line); } catch (e) { continue; }
+      const c = r && r.message && r.message.content;
+      if (Array.isArray(c)) for (const b of c) {
+        if (b && b.type === 'tool_use' && b.name === 'SubagentHandback' && b.input && typeof b.input.message === 'string') report = b.input.message;
+      }
+    }
+    if (report === null) return p;
+    // ponytail: one small temp dir per agent stop, left to the OS temp cleanup; reap it if agent stops get frequent
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'subagent-stop-'));
+    const view = path.join(dir, path.basename(p));
+    fs.writeFileSync(view, raw.replace(/\n?$/, '\n') + JSON.stringify({ type: 'assistant', message: { role: 'assistant',
+      content: [{ type: 'text', text: report }] } }) + '\n');
+    return view;
+  } catch (e) { return p; }   // CHECK-OK: unreadable - the rows read what they read before
+}
 
 function recordText(msg) {
   if (typeof msg.content === 'string') return msg.content;
@@ -360,15 +388,19 @@ function allowedRoots() {
   return [path.join(ROOT, 'core', 'helpers'), path.join(ROOT, 'scripts'), path.join(ROOT, '.claude'),
     path.join(OWN_CORE, 'helpers'), path.join(OWN_CORE, 'scripts')].map((p) => path.resolve(p));
 }
+// One folder test for the dispatcher and the scope reader (check-scope.cjs pathInside; Windows review of the scope
+// PR: a second, case-sensitive copy let a scoped check sit out on a lower-case drive letter). Loaded outside the
+// turn's path: a copy without the helper refuses every check by name below, never silently.
+let scopeLib = null;
+try { scopeLib = require('./check-scope.cjs'); } catch (e) { /* reported per check by insideAllowed */ }  // CHECK-OK: a missing scope helper is not silent - insideAllowed then refuses every check by name (the STOP-CHECK path message)
 // The same folder reached through a symlink is the same folder: the check path and the roots are also compared after
 // resolving links (measured 2026-12-04 on the macOS instance: from a shell in a symlinked project path every check of
 // the dispatcher's own core was refused as "outside", because OWN_CORE comes from __dirname - always the real path).
 function real(p) { try { return fs.realpathSync.native(p); } catch (e) { return p; } }  // CHECK-OK: a path that cannot be resolved is compared as written - the pre-2026-12-04 behaviour
 function insideAllowed(file) {
-  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const within = (f, roots) => roots.some((r) => { const root = norm(r); return f === root || f.startsWith(root + path.sep); });
+  if (!scopeLib) return false;
   const roots = allowedRoots();
-  return within(norm(path.resolve(file)), roots) || within(norm(real(path.resolve(file))), roots.map(real));
+  return roots.some((r) => scopeLib.pathInside(file, r)) || roots.some((r) => scopeLib.pathInside(real(path.resolve(file)), real(r)));
 }
 
 function run(check, base) {
@@ -448,11 +480,14 @@ process.stdin.on('end', async () => {
     .filter((c) => (sub ? c.subagent === true : true) && (!reissue || c.onReissue === 'run'))
     .map((c) => (sub ? { ...c, mode: c.subagent_mode === 'block' ? c.mode : 'record' } : c));
   if (eligible.length === 0) hookExit(0);
-  if (sub && input.agent_transcript_path) input = { ...input, transcript_path: input.agent_transcript_path, subagent: true };
+  if (sub && input.agent_transcript_path) input = { ...input, transcript_path: handbackView(input.agent_transcript_path), subagent: true };
 
   const kind = input.transcript_path ? turnKind(input.transcript_path) : 'unknown';
   const payload = { ...input, turn_kind: kind };
-  const due = eligible.filter((c) => !(kind === 'notification' && c.onNotification === 'skip'));
+  // A domain check declares `scope` (check-scope.cjs): it runs only where the session used its tools or wrote in its
+  // paths; no scope, an unreadable one or no transcript = it runs (2026-12-05, operator: gates only where needed).
+  const due = eligible.filter((c) => !(kind === 'notification' && c.onNotification === 'skip'))
+    .filter((c) => !scopeLib || scopeLib.inScope(c.scope, input.transcript_path, ROOT));
   const answered = (await Promise.all(due.map((c) => run(c, payload))))
     .filter(Boolean);
   // A let-through never comes back as hook feedback, so no cooldown reads it: the label

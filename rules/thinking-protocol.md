@@ -72,7 +72,14 @@ A defect is done only when its FINDING CLASS is addressed: name the invariant, e
 SEARCH, close or register every site. Goal before class (2026-08-06): is this the right
 object, and which axis does a new carrier weaken? Build threshold (2026-08-06): search
 always · 1 site = done · 2 = fix both · >=3 or a repeat = a mechanism for the CLASS; outside
-the order list, but do what is in reach. A wrongly kept ledger state is a defect of its own
+the order list, but do what is in reach. **Fewest holds** (operator 2026-12-10: rule text alone
+does not hold, what matters needs a mechanism - yet no ever more holds for edge cases, nothing that
+locks up to inability; to the root, with as few rules as possible): the mechanism first CHANGES or
+REMOVES the part that produced the class - a tool, a writer, a default, one reader - so the wrong
+path does not arise; a new hold (gate, guard, stop check) only where no such part can carry it,
+naming what it replaces; none for an edge case or for the bypass of a
+new hold. A hold mostly passed by its marker or with no true catch in 30 days
+(`core/scripts/gate-health.py`) is removed or defused, never sealed. Guideline: `core/docs/mechanism-without-locking.md`. A wrongly kept ledger state is a defect of its own
 (2026-10-19) — fix its cause; entries name their `check:`, run by
 `core/scripts/ledger-reconcile.py`. Not the procedure-class question (`intelligence.md`).
 **Two ways to the class** (operator 2026-10-26): the direct one — the connection between

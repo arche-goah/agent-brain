@@ -44,9 +44,15 @@
  * Stdlib only.
  */
 const NAME_RX = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blinux\b/i };
-const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b/i;
+// "approve" counts: a content review's verdict at the head is that OS's OK (2026-12-10: "Windows content review at
+// c50399736: approve" on #968 was not read, and the main merge waited on a second line saying the same).
+// Only as the VERDICT ("...: approve", "Verdict: approve"), never as a word in a request ("please review and approve
+// at <sha>" would pay its own request - macOS review of #952 on this PR, 2026-12-10). A review word must stand before
+// the separator in the same clause: "Windows: approve at <sha>?" and "Windows instance - approve ..." are requests,
+// not reviews (Windows release review of #970, five request forms measured as OK).
+const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b|(?<=\breview\b[^.?!\n]{0,60}[:–—-]\s*)approved?\b|\bverdict:?\s*approved?\b/i;
 // whole words: a hyphen or a word character on either side makes a compound, not a verdict
-const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
+const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|requested|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/i;
 const CI_NOTE = /from ci|windows-latest|macos-latest|portability \(|ci job|windows job|ci at|checks? none failing|\bci (?:is |was )?green\b/i;
 // a dash (not a hyphen) or a bracket starts the evidence; "OK - the fixture is red" stays one clause

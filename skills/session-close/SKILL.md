@@ -42,7 +42,7 @@ then an explicit release follows.
    - Unfinished orders and intermediate STATES go into the list that owns them — the
      domain ledger or order list (Project Work Ledgers rule) — not into memory. Memory
      gets the FACTS this session found (observe the auto-memory rules and the MEMORY.md
-     index) plus a pointer to where the state lives; a LESSON goes to its strongest carrier
+     index) plus a pointer to where the state lives; a LESSON goes to its carrier (Knowledge Carriers #2)
      (gate, skill step, rule — Knowledge Carriers in `rules/intelligence.md`), memory keeps
      at most the pointer to it. A state written to both
      becomes two hand-kept copies; the next session updates the ledger, and the memory
@@ -154,6 +154,13 @@ then an explicit release follows.
    scan LAST: `device-status.py` commits and pushes into the shared-memory repo and only
    WARNs when the push fails — run after `session-closing.sh`, its unpushed commit was never
    seen by the FAIL scan that step 4 relies on.
+   - **Only if this session deleted, merged or renamed a memory file - first, before the export:**
+     ```bash
+     node core/helpers/memory-sync.cjs prune
+     ```
+     Export (also the SessionEnd/PreCompact hook) prunes only what this machine's base proves was
+     deleted HERE; anything it holds (`snapshot-only kept` in its summary) stays, and the next
+     session's import would bring the memory back. (why: Evidence, 2026-12-05)
    ```bash
    node core/helpers/memory-sync.cjs export
    ```
@@ -163,10 +170,6 @@ then an explicit release follows.
    (interpreter per instance rule) Records which core, plugin channel and suites this device runs into the shared memory
    (`devices/<device>.json`; written only when something changed). The other devices read it
    with `device-status.py [--person <p>|--device <id>|--os <os>]`.
-   **If this session deleted, merged or renamed a memory file: run `memory-sync.cjs prune`
-   BEFORE `export`.** Export (also the SessionEnd/PreCompact hook) prunes only what this
-   machine's base proves was deleted HERE; anything it holds (`snapshot-only kept` in its
-   summary) stays, and the next session's import would bring the memory back.
    ```bash
    bash core/helpers/session-closing.sh --pre-commit --session "${CLAUDE_SESSION_ID}"
    ```
@@ -299,11 +302,18 @@ then an explicit release follows.
      `memory-sync.cjs export` leaves it without a diff (anything else means a memory
      changed after step 2 — export and commit it with the close), working tree clean or
      the remainder justified.
-5. **Close report to the operator:** 3-5 lines — what was persisted, what stays open
-   (with its location), then explicitly: "Persisted — you can shut down." The release, or
-   "Not yet, because X.", stands ALONE as the first or the last line of the report, never inside
-   a sentence in the middle (operator correction 2026-12-03; Stop check CLOSE-POSITION,
-   `helpers/close-release-position-gate.cjs`). What stays open
+5. **Close report to the operator — a fixed skeleton, not a line count.** The duty lines are
+   never cut for brevity; prose around them is at most three lines (why: Evidence, 2026-12-05). In this order, a line only when it has content:
+   - the release line, alone: "Persisted — you can shut down." or "Not yet, because <X>." (first
+     or last line, never inside a sentence in the middle - operator correction 2026-12-03; Stop check
+     CLOSE-POSITION, `helpers/close-release-position-gate.cjs`);
+   - persisted: the close commit(s) and where;
+   - open: each own item still open, with its location; someone else's move only as data (below);
+   - uncommitted or unpushed, each with its reason;
+   - live systems: the live-verify result per system the session touched, or the frozen state;
+   - shared reach: which findings went to the shared memory, or that none had that reach;
+   - the instance's own close duties, one line each (its rule file names them).
+   What stays open
    names every item the session start listed as ours and still open, said as OURS; one is
    someone else's move only once that is on record as data (`waiting` map, `waiting-until:`,
    a fresh `open-items.py` run) — never in prose alone (`helpers/open-items-gate.cjs`). Only after
@@ -384,3 +394,9 @@ rule keeps its measured reason; the steps carry only a pointer.
 - **2026-10-26 — step 5, hand step first.** The incident: the
   report opened with "Persisted — you can shut down" and carried, in the fourth bullet, a command
   only the operator could run, pointing into the session's scratchpad that vanishes with it.
+
+2026-12-05 - why step 2 runs prune first and step 5 has a skeleton (coherence register of that day, §P1-11): the
+prune paragraph stood after the export it must precede, so a reader following the text in order ran export first;
+and the close report was capped at three to five lines while steps 1-4 demand more one-line duties (live verify, uncommitted
+with reason, open items, shared reach, instance duties) - nothing said which gives way, and a five-line report could
+bury a half-built live system.

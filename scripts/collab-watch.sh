@@ -126,6 +126,34 @@ EVENTS="$STATE/events.log"
 HOLDER="$STATE/collab-watch.pid"
 PARENT=$PPID
 holder_alive() { local p; p=$(cat "$HOLDER" 2>/dev/null) && [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null; }
+# --once: ONE pass over every channel into $EVENTS, then exit - the collector the OS scheduler runs
+# (`schtasks ... /SC MINUTE /MO 10 /TR "bash <brain>/core/scripts/collab-watch.sh --once"` on Windows, a cron line
+# elsewhere). WHY (measured 2026-12-09, Windows instance): the standing watch depends on a session arming it; that
+# morning nobody did (0 Monitor calls, watch-gate in record mode, 65 turn ends it would have held over five
+# sessions) and a review request lay unread for about nine hours. A collector run by the OS fills the same log whether
+# or not a session armed anything; helpers/inbox-hint.cjs lays the unread lines before the next reply. A live holder
+# is already collecting: the pass then does nothing. Each channel's own lock keeps it from polling twice.
+if [[ "${1:-}" == "--once" ]]; then
+  if holder_alive; then echo "NOTE: collaboration watch held by pid $(cat "$HOLDER") - it collects; nothing to do"; exit 0; fi
+  echo "$$" > "$HOLDER"
+  trap '[[ "$(cat "$HOLDER" 2>/dev/null)" == "$$" ]] && rm -f "$HOLDER"' EXIT
+  [[ -f "$EVENTS" && $(wc -c < "$EVENTS") -gt 1048576 ]] && : > "$EVENTS"
+  {
+    while read -r kind a b rest; do
+      case "$kind" in
+        SM|CHANNEL)
+          if [[ "$kind" == SM ]]; then repo="$b${rest:+ $rest}"; label=""; else repo="$rest"; label="$a"; fi
+          repo="${repo/#\~/$HOME}"; lock="$STATE${label:+/shared-memory-$label}"; mkdir -p "$lock"
+          SHARED_MEMORY_REPO="$repo" SHARED_MEMORY_STATE="$STATE/shared-memory-cursor${label:+-$label}.json" \
+            SHARED_MEMORY_LOCK_DIR="$lock" SHARED_MEMORY_LABEL="$label" bash "$HERE/shared-memory-watch.sh" once ;;
+        REPO)
+          REPO_ACTIVITY_STATE_DIR="$STATE" REPO_ACTIVITY_TAG="$a" GH_WATCH_REPOS="$rest" \
+            GH_SELF_LOGIN="-" GH_ONLY_LOGINS="$(logins_for_tag "$a")" bash "$HERE/repo-activity-watch.sh" once ;;
+      esac
+    done <<<"$PLAN"
+  } 2>&1 | sm_scope_filter | grep -av '^NOTE: ' | tee -a "$EVENTS"
+  exit 0
+fi
 if holder_alive; then
   touch "$EVENTS"
   # Read from the byte the log had BEFORE the note, not `-n 0` at tail's start: tail starts later than this line runs
@@ -133,10 +161,12 @@ if holder_alive; then
   # of test-collab-watch-follow.sh red in one run, green in another.
   from=$(( $(wc -c < "$EVENTS") + 1 ))
   echo "NOTE: collaboration watch already held by pid $(cat "$HOLDER") — following its events ($EVENTS); taking over if it ends"
-  # No filter: tail alone, `$!` is its pid. With a filter: a plain pipe; `$!` is then the filter's pid, and killing it
-  # leaves tail to end with SIGPIPE at the next line, which the new holder writes at once (its arm note goes to the log).
+  # `$!` must be tail's own pid in both forms. A plain pipe gave the filter's pid: killing it left tail waiting for a
+  # next line (SIGPIPE) that never came when the follower ended with its parent or its log was gone - two `tail -F`
+  # on deleted fixture logs ran on for hours (orphan-check, macOS 2026-12-10). The filter reads a process
+  # substitution, as the holder's own output does below, and ends at tail's EOF.
   if [[ -n "$SHOW" ]]; then
-    tail -c "+$from" -F "$EVENTS" 2>/dev/null | show_filter &
+    tail -c "+$from" -F "$EVENTS" 2>/dev/null > >(show_filter) &
   else
     tail -c "+$from" -F "$EVENTS" 2>/dev/null &
   fi
