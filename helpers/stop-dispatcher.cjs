@@ -120,6 +120,33 @@ const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
 const { isNotification, queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
 
+// An agent that reports through the SubagentHandback tool (Claude Code v2.1.271+) leaves its REPORT in that tool call's
+// `message`, and its last text block is closing text or empty (measured 2026-12-06 on a macOS instance: 2 of 2 agent
+// transcripts; the hooks reference says the same of `last_assistant_message`). The checks read the last assistant text,
+// so they get a view of the agent transcript with the last handed-back report appended as the final text. The agent's
+// own file is never written; without a handback the original path is returned unchanged.
+function handbackView(p) {
+  try {
+    let report = null;
+    const raw = fs.readFileSync(p, 'utf8');
+    for (const line of raw.split('\n')) {
+      if (!line.includes('SubagentHandback')) continue;
+      let r; try { r = JSON.parse(line); } catch (e) { continue; }
+      const c = r && r.message && r.message.content;
+      if (Array.isArray(c)) for (const b of c) {
+        if (b && b.type === 'tool_use' && b.name === 'SubagentHandback' && b.input && typeof b.input.message === 'string') report = b.input.message;
+      }
+    }
+    if (report === null) return p;
+    // ponytail: one small temp dir per agent stop, left to the OS temp cleanup; reap it if agent stops get frequent
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'subagent-stop-'));
+    const view = path.join(dir, path.basename(p));
+    fs.writeFileSync(view, raw.replace(/\n?$/, '\n') + JSON.stringify({ type: 'assistant', message: { role: 'assistant',
+      content: [{ type: 'text', text: report }] } }) + '\n');
+    return view;
+  } catch (e) { return p; }   // unreadable: the rows read what they read before
+}
+
 function recordText(msg) {
   if (typeof msg.content === 'string') return msg.content;
   if (!Array.isArray(msg.content) || msg.content.some((b) => b.type === 'tool_result')) return null;
@@ -277,10 +304,14 @@ const RECORD_MAX_BYTES = (() => {
   const n = Number(process.env.STOP_RECORD_MAX_BYTES);
   return Number.isFinite(n) && n >= 0 && process.env.STOP_RECORD_MAX_BYTES !== '' ? n : 512 * 1024;
 })();
-function rotate(file) {
+// A recorder that IS the record of the past (`keep_history: true`, e.g. MODE-LOG: readers of old stops read the mode
+// written then) never loses a generation: a full log moves to `<name>.<stamp>.jsonl` instead of overwriting `.1`
+// (measured 2026-12-05 on a macOS instance: every MODE-LOG row before 2026-11-20 was gone after two rotations).
+function rotate(file, keepHistory) {
   try {
     if (RECORD_MAX_BYTES > 0 && fs.statSync(file).size >= RECORD_MAX_BYTES) {
-      fs.renameSync(file, file.replace(/\.jsonl$/, '.1.jsonl'));
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+      fs.renameSync(file, file.replace(/\.jsonl$/, keepHistory ? `.${stamp}.jsonl` : '.1.jsonl'));
     }
   } catch (e) { /* no file yet, or rotation failed: append as before */ }
 }
@@ -302,25 +333,28 @@ function rotate(file) {
  * run(), never silent.
  */
 const MARKER_FILE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u;
-function recordFile(check) {
+// A BLOCKING check's trace goes to `<marker>.runs.jsonl`, never `<marker>.jsonl`: some blocking gates keep their own
+// log under that name (hand-step-gate, peer-talk-gate), and one block was written twice in two schemas (Windows review
+// of #730, 2026-12-02). The recorders keep `<marker>.jsonl`.
+function recordFile(check, suffix = '') {
   const marker = String((check && check.marker) || '');
   if (!MARKER_FILE.test(marker)) return null;
   const dir = path.join(ROOT, '.claude-state');
   fs.mkdirSync(dir, { recursive: true });
-  return path.join(dir, `${marker.toLowerCase()}.jsonl`);
+  return path.join(dir, `${marker.toLowerCase()}${suffix}.jsonl`);
 }
 
-function record(check, items, payload) {
+function record(check, items, payload, suffix = '') {
   try {
     const input = JSON.parse(payload);
-    const file = recordFile(check);
+    const file = recordFile(check, suffix);
     if (!file) return;
     const session = path.basename(input.transcript_path || 'unknown', '.jsonl');
     const stamp = new Date().toISOString();
     const lines = items.map((it) => JSON.stringify({
       at: stamp, session, check: check.marker, ...it,
     })).join('\n');
-    rotate(file);
+    rotate(file, Boolean(check.keep_history));
     fs.appendFileSync(file, `${lines}\n`);
   } catch (e) { /* recording must never break a turn */ }
 }
@@ -334,9 +368,9 @@ function record(check, items, payload) {
  * block. Output that cannot be parsed, or `{"decision":"block"}` with no reason, leaves nothing - such a recorder
  * goes stale and the review asks about it, instead of reading as idle and healthy (Windows review of #693).
  */
-function ranEmpty(check) {
+function ranEmpty(check, suffix = '') {
   try {
-    const file = recordFile(check);
+    const file = recordFile(check, suffix);
     if (!file) return;
     fs.closeSync(fs.openSync(file, 'a'));
     const now = new Date();
@@ -359,8 +393,14 @@ function allowedRoots() {
 // turn's path: a copy without the helper refuses every check by name below, never silently.
 let scopeLib = null;
 try { scopeLib = require('./check-scope.cjs'); } catch (e) { /* reported per check by insideAllowed */ }
+// The same folder reached through a symlink is the same folder: the check path and the roots are also compared after
+// resolving links (measured 2026-12-04 on the macOS instance: from a shell in a symlinked project path every check of
+// the dispatcher's own core was refused as "outside", because OWN_CORE comes from __dirname - always the real path).
+function real(p) { try { return fs.realpathSync.native(p); } catch (e) { return p; } }  // CHECK-OK: a path that cannot be resolved is compared as written - the pre-2026-12-04 behaviour
 function insideAllowed(file) {
-  return !!scopeLib && allowedRoots().some((r) => scopeLib.pathInside(file, r));
+  if (!scopeLib) return false;
+  const roots = allowedRoots();
+  return roots.some((r) => scopeLib.pathInside(file, r)) || roots.some((r) => scopeLib.pathInside(real(path.resolve(file)), real(r)));
 }
 
 function run(check, base) {
@@ -410,9 +450,14 @@ function run(check, base) {
         }
         const message = typeof parsed.systemMessage === 'string' && parsed.systemMessage.trim()
           ? parsed.systemMessage.trim() : null;
+        // A blocking check leaves the same trace as a recorder (audit of the checks 2026-11-30): its block as a
+        // row `blocked: true`, a clean run as the file's mtime. Before, only `record` rows wrote anything, and for
+        // every blocking check the session transcript was the one proof that it ever ran or held a turn.
         if (parsed.decision === 'block' && parsed.reason) {
+          record(check, [{ blocked: true, reason: short(parsed.reason, 300) }], payload, '.runs');
           return resolve({ check, reason: parsed.reason, message, byLabel: parsed.echo === 'label' });
         }
+        if (!err && readable && parsed.decision !== 'block') ranEmpty(check, '.runs'); // cleanRun: see ranEmpty()
         resolve(message ? { check, message } : null);
       });
     child.stdin.end(payload);
@@ -426,8 +471,16 @@ process.stdin.on('end', async () => {
   const cfg = loadConfig();
   // The re-issue pass runs only the checks that opted in (header, RE-ISSUE PASS).
   const reissue = !!input.stop_hook_active;
-  const eligible = cfg.checks.filter((c) => !reissue || c.onReissue === 'run');
+  // SUBAGENT STOP (2026-12-05, replay on the macOS instance: 346 agent spawns since 2026-10-01 ended with no Stop check at
+  // all; a helper's agent read on around a refusal and reported "measured" numbers no check looked at). On SubagentStop
+  // only the rows marked `"subagent": true` run, against the AGENT's transcript, and as recorders unless the row says
+  // `"subagent_mode": "block"` - a new reader on 857 agent transcripts earns its block by a replay first.
+  const sub = input.hook_event_name === 'SubagentStop';
+  const eligible = cfg.checks
+    .filter((c) => (sub ? c.subagent === true : true) && (!reissue || c.onReissue === 'run'))
+    .map((c) => (sub ? { ...c, mode: c.subagent_mode === 'block' ? c.mode : 'record' } : c));
   if (eligible.length === 0) hookExit(0);
+  if (sub && input.agent_transcript_path) input = { ...input, transcript_path: handbackView(input.agent_transcript_path), subagent: true };
 
   const kind = input.transcript_path ? turnKind(input.transcript_path) : 'unknown';
   const payload = { ...input, turn_kind: kind };
@@ -444,7 +497,11 @@ process.stdin.on('end', async () => {
   // Loop brake: a check that blocked the last LOOP_LIMIT Stop passes in a row lets the turn end now.
   if (results.length && input.transcript_path) {
     const streaks = priorStreaks(input.transcript_path, results.map((r) => r.check));
-    const braked = results.filter((r) => (streaks.get(r.check.marker) || 0) >= LOOP_LIMIT);
+    // A check may name its own limit (`loopLimit`, an integer >= 2): a check whose way out is to work on, not to
+    // rephrase (the idle gate), loses its teeth at the third block - measured 2026-12-04 on the macOS instance: 95
+    // loop brakes of AUTONOMOUS-IDLE in .claude-state/stop-loops.jsonl, each an idle turn end the gate had seen.
+    const limitOf = (c) => (Number.isInteger(c.loopLimit) && c.loopLimit >= LOOP_LIMIT ? c.loopLimit : LOOP_LIMIT);
+    const braked = results.filter((r) => (streaks.get(r.check.marker) || 0) >= limitOf(r.check));
     for (const r of braked) {
       const n = streaks.get(r.check.marker);
       recordLoop(r, n);

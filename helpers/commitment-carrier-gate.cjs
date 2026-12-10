@@ -31,7 +31,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
-const { declare } = require('./stop-echo.cjs');
+const { declare, ownEcho } = require('./stop-echo.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -42,6 +42,28 @@ const RETRACT = [/\bi take (that|it|this|the promise|the statement) back\b/i, /\
 const STOP = new Set(['which', 'every', 'their', 'there', 'these', 'those', 'about', 'after', 'before', 'where',
   'would', 'should', 'could', 'other', 'being', 'doing', 'start', 'starts', 'always', 'future', 'going', 'forward']);
 const MECH = /\/helpers\/[^/]+\.(?:c?js|mjs|sh)$|\/scripts\/[^/]+\.(?:py|sh|c?js|mjs|ps1)$|\/hooks\/|\/\.claude\/(?:settings(?:\.local)?\.json|rules\/[^/]+\.json)$|mechanism-rules\.json$|\/\.github\/workflows\//i;
+
+// A mechanism path: the built-in MECH, or one the instance names in commitments.json `mechanism_paths` (regexes) -
+// a project folder in the operator's language ("skripte") was never one (Windows instance, 2026-12-03).
+function isMech(file, inst) {
+  if (MECH.test(file)) return true;
+  for (const p of (inst && inst.mechanism_paths) || []) { try { if (new RegExp(p, 'i').test(file)) return true; } catch (e) { /* skip */ } }  // CHECK-OK: a broken instance regex adds no mechanism path; the built-in MECH still decides (strict side)
+  return false;
+}
+
+// The files a shell command WRITES: a redirection (`>`, `>>`), `tee`, `sed -i`, the target of `cp`/`mv`/`install`
+// (Windows instance 2026-12-03: a mechanism written by a shell script counted as no write, three stops in a row).
+// A read (`cat x`, `grep`) names no write; a path inside quotes after `-m`/`--body` is text, not a target.
+function shellWrites(cmd) {
+  const out = [];
+  const c = String(cmd || '');
+  const unq = c.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ');   // a ">" inside a quoted message is text
+  for (const m of unq.matchAll(/(?:^|[^<>&0-9])>>?\s*([^\s"';|&<>()]+)/g)) out.push(m[1]);
+  for (const m of c.matchAll(/\btee\s+(?:-a\s+)?"?([^\s"';|&<>()]+)/g)) out.push(m[1]);
+  for (const m of c.matchAll(/\bsed\s+(?:-[a-zA-Z]*i[a-zA-Z]*|--in-place)(?:\s+''|\s+"")?\s+(?:-e\s+)?(?:'[^']*'|"[^"]*"|\S+)\s+"?([^\s"';|&<>()]+)/g)) out.push(m[1]);
+  for (const m of c.matchAll(/\b(?:cp|mv|install)\s+(?:-\S+\s+)*(?:"[^"]+"|\S+)\s+"?([^\s"';|&<>()]+)/g)) out.push(m[1]);
+  return out.filter((f) => f && f !== '/dev/null' && !/^&?\d$/.test(f));
+}
 
 function allow() { hookExit(0); }
 
@@ -70,8 +92,11 @@ function addedLines(old, neu) {
 }
 
 /** This turn: [{kind:'text', text}] and [{kind:'write', file, text, added}] since the last operator message. */
-function turnEvents(transcriptPath) {
+function turnEvents(transcriptPath, input = {}) {
   const events = [];
+  // only THIS gate's own hold drops the held draft: another check's hold may be answered by a fragment, and the
+  // operator has read the held draft (Windows review of #871, probes P1/P2/P4)
+  const own = ownEcho(input, /EMPTY PROMISE/);
   const questionAnswered = questionAnswers();   // the operator's question-tool answer ends the window too
   for (const line of readTail(transcriptPath)) {
     if (!line.trim()) continue;
@@ -82,7 +107,7 @@ function turnEvents(transcriptPath) {
     if (!msg || !isTranscriptRecord(d)) continue;
     if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
-      if (HOOK_ECHO.test(msg.content)) continue;
+      if (HOOK_ECHO.test(msg.content)) { if (own.test(msg.content)) events.push({ held: true }); continue; }
       if (!isNotification(msg.content) && !isAgentOrigin(d)) events.push({ boundary: true });
       continue;
     }
@@ -90,6 +115,12 @@ function turnEvents(transcriptPath) {
     for (const b of msg.content) {
       if (b.type === 'text' && b.text) events.push({ kind: 'text', text: b.text });
       if (b.type !== 'tool_use' || !b.input) continue;
+      if ((b.name === 'Bash' || b.name === 'PowerShell') && b.input.command) {
+        for (const f of shellWrites(b.input.command)) {
+          events.push({ kind: 'write', file: '/' + String(f).replace(/\\/g, '/').replace(/^\/+/, ''), text: b.input.command, added: b.input.command });
+        }
+        continue;
+      }
       const file = String(b.input.file_path || '').replace(/\\/g, '/');
       if (!file) continue;
       let text = '', added = '';
@@ -108,7 +139,13 @@ function turnEvents(transcriptPath) {
   const from = start < 0 ? words : start;
   // an offer the answer declined ("if you say yes, I will ..." + "no") or a promise "until you answer" is settled by
   // the answer and not judged again (turn-kind.cjs settleByAnswer, Windows review of #676 probe F2)
-  return settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write'));
+  const turn = settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write' || e.held));
+  // A reply a Stop check held is replaced by the re-issue the hold demands ("the whole closing message"): its text is
+  // no longer the reply, so only text after the last hold is judged; the turn's writes still carry. Measured 2026-12-07
+  // on the macOS instance: three holds quoted a promise that stood only in the earlier held draft of the same turn,
+  // each passed by adding a retraction sentence to a reply that no longer made the promise.
+  const lastHold = turn.map((e) => !!e.held).lastIndexOf(true);
+  return turn.filter((e, i) => !e.held && (e.kind === 'write' || i > lastHold));
 }
 
 function loadInstance(cwd) {
@@ -122,10 +159,10 @@ function looseCommitments(events, inst) {
   const patterns = BUILTIN.concat((inst.patterns || []).map((p) => new RegExp(p, 'i')));
   const first = FIRST.concat((inst.first_person || []).map((p) => new RegExp(p, 'i')));
   const stop = new Set([...STOP, ...(inst.stopwords || []).map((s) => s.toLowerCase())]);
-  const mech = events.filter((e) => e.kind === 'write' && MECH.test(e.file))
+  const mech = events.filter((e) => e.kind === 'write' && isMech(e.file, inst))
     .map((e) => words(e.text + ' ' + path.basename(e.file).replace(/[^A-Za-z]+/g, ' '), stop));
   // The mechanism files' names without extension ("open-items-gate"), long enough not to match by chance.
-  const stems = events.filter((e) => e.kind === 'write' && MECH.test(e.file))
+  const stems = events.filter((e) => e.kind === 'write' && isMech(e.file, inst))
     .map((e) => path.basename(e.file).replace(/\.[^.]+$/, '').toLowerCase()).filter((s) => s.length >= 8);
   // A later text of the same turn that takes the promise back clears what came before it — the
   // way out the block message names. Measured 2026-10-28: the retraction was written, and the gate
@@ -168,7 +205,7 @@ function carrierNamed(text, root, inst) {
   while ((m = line.exec(text))) {
     const p = m[1].replace(/^~(?=\/)/, require('os').homedir());
     const abs = path.isAbsolute(p) ? p : path.join(root, p);
-    if (fs.existsSync(abs) && MECH.test('/' + abs.replace(/\\/g, '/'))) return true;
+    if (fs.existsSync(abs) && isMech('/' + abs.replace(/\\/g, '/'), inst)) return true;
   }
   return false;
 }
@@ -181,7 +218,7 @@ function proseRules(events, inst, root) {
   const ruleWords = RULE_WORDS.concat(rx(inst.rule_words));
   const writes = events.filter((e) => e.kind === 'write');
   const isProse = (f) => prose.some((p) => p.test(f));
-  if (writes.some((e) => MECH.test(e.file) && !isProse(e.file))) return [];
+  if (writes.some((e) => isMech(e.file, inst) && !isProse(e.file))) return [];
   const out = [];
   for (const w of writes) {
     if (!isProse(w.file) || exempt.some((p) => p.test(w.file))) continue;
@@ -200,7 +237,7 @@ function proseRules(events, inst, root) {
   return out;
 }
 
-module.exports = { looseCommitments, proseRules, MECH };
+module.exports = { looseCommitments, proseRules, MECH, shellWrites, isMech };
 
 if (require.main === module) {
   let data = '';
@@ -213,7 +250,7 @@ if (require.main === module) {
     let loose = [], prose = [];
     try {
       const root = input.cwd || process.cwd();
-      const events = turnEvents(input.transcript_path), inst = loadInstance(root);
+      const events = turnEvents(input.transcript_path, input), inst = loadInstance(root);
       loose = looseCommitments(events, inst);
       prose = proseRules(events, inst, root);
     } catch (e) { return allow(); }   // unreadable transcript never blocks
@@ -223,9 +260,10 @@ if (require.main === module) {
       reason: 'EMPTY PROMISE: conduct promised without a mechanism written this turn:\n' +
         loose.slice(0, 5).map((s) => '  - ' + s).join('\n') + (loose.length ? '\n' : '') +
         prose.slice(0, 5).map((s) => '  - rule written into prose: ' + s).join('\n') + (prose.length ? '\n' : '') +
-        'Build the carrier now (a gate, a script a hook runs, gate data, a CI step) — a rule text, memory or ' +
+        'Build the carrier now (a tool or default that does it, a writer, a record with a named reader, a CI step; a gate only where none of these can) — a rule text, memory or ' +
         'feedback entry does not carry it; a written rule may name an existing mechanism file ("Carrier: <path>") — ' +
-        'or take the promise back and say what is not guaranteed.',
+        'or take the promise back and say what is not guaranteed, in a sentence this gate reads as a retraction, e.g. ' +
+        '"I take that back - it is not guaranteed." (an instance adds its language in commitments.json retract_patterns).',
     }, input)));
     hookExit(0);
   });

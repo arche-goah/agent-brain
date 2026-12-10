@@ -13,17 +13,6 @@ native() {
 }
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
-# Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
-# the core repo itself under helpers. A fixture that only knows one of them silently
-# tests nothing in the other — so resolution is explicit, and a missing subject is
-# SKIPPED loudly rather than passing quietly.
-resolve() {
-  for cand in "core/$1" "$1"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-skip() { echo "  --  $1 (not in this layout)"; }
 # The dispatcher runs only scripts under the project's core/helpers/, scripts/ or .claude/ (or its own
 # core). A probe written to a temp folder would be refused, so each config gets its own copy.
 inprobe() { # $1 project root, $2 probe file -> native path of the copy
@@ -33,11 +22,18 @@ inprobe() { # $1 project root, $2 probe file -> native path of the copy
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-D=$(cd "$ROOT" && resolve helpers/stop-dispatcher.cjs || resolve scripts/hooks/stop-dispatcher.cjs)
-D="$ROOT/$D"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad and every subject come from the shared fixture library: in the core repo a missing subject is a FAIL, never a
+# skipped section (measured 2026-11-29: the time recorder was looked up under scripts/hooks/ only, so its two cases
+# were skipped in the core on every run), and a block is the decision field, never the header text.
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject D helpers/stop-dispatcher.cjs
+need_subject CG helpers/class-gate.cjs
+need_subject PG helpers/premise-gate.cjs
+need_subject TG helpers/time-gate.cjs
+need_subject SG helpers/stoppen-gate.cjs
+need_subject CCG helpers/commitment-carrier-gate.cjs
+need_subject TPL templates/rules-instance/stop-checks.json
 
 
 
@@ -47,20 +43,17 @@ bad() { echo "  FAIL $1"; fail=1; }
 # the dispatcher at that.
 CFG="$(mktemp -d)"
 mkdir -p "$CFG/.claude/rules"
-CG=$(cd "$ROOT" && resolve helpers/class-gate.cjs)
-PG=$(cd "$ROOT" && resolve helpers/premise-gate.cjs || resolve scripts/hooks/premise-gate.cjs)
-TG=$(cd "$ROOT" && resolve scripts/hooks/time-gate.cjs || true)
 {
   printf '{"header":"STOP-CHECKS ({n})","checks":['
-  printf '{"label":"CLASS","marker":"CLASS-GATE","cmd":"%s","mode":"block",' "$(native "$ROOT/$CG")"
+  printf '{"label":"CLASS","marker":"CLASS-GATE","cmd":"%s","mode":"block",' "$(native "$CG")"
   # ' *' instead of a backslash class: same match, no escape to survive two layers of
   # quoting. The heredoc that used to build this JSON was the only thing in the suite
   # that needed an interpreter, and the only thing that failed on Windows.
   printf '"extract":"Touched this turn: *(.+)","template":"{1} -> class?","basename":true}'
-  printf ',{"label":"PREMISE","marker":"PREMISE-GATE","cmd":"%s","mode":"block",' "$(native "$ROOT/$PG")"
+  printf ',{"label":"PREMISE","marker":"PREMISE-GATE","cmd":"%s","mode":"block",' "$(native "$PG")"
   printf '"extract":"Rule-shaped wording: *(.+)","template":"{1} carries an action"}'
   if [ -n "$TG" ]; then
-    printf ',{"label":"TIME","marker":"TIME-GATE","cmd":"%s","mode":"record","args":["--record"]}' "$(native "$ROOT/$TG")"
+    printf ',{"label":"TIME","marker":"TIME-GATE","cmd":"%s","mode":"record","args":["--record"]}' "$(native "$TG")"
   fi
   printf ']}'
 } > "$CFG/.claude/rules/stop-checks.json"
@@ -78,7 +71,8 @@ printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$TR"
 printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"That has been open since yesterday. In a conflict the one who lets go last always wins."},{"type":"tool_use","name":"Write","id":"w1","input":{"file_path":"scripts/hooks/probe-fixture.cjs","content":"x"}}]}}' >> "$TR"
 OUT="$(feed "$TR")"
 
-case "$OUT" in *'STOP-CHECKS'*) ok "emits one combined block";; *) bad "no combined block: $OUT";; esac
+assert_block "three findings" "$OUT" 0
+case "$OUT" in *'STOP-CHECKS'*) ok "names the combined header";; *) bad "no combined header: $OUT";; esac
 n=$(printf '%s' "$OUT" | grep -o '·' | wc -l | tr -d ' ')
 [ "$n" -ge 2 ] && ok "collects $n findings in one message" || bad "only $n findings"
 # ZEIT is a RECORDING check since 2026-08-20: it must NOT appear in the block, and its
@@ -89,8 +83,6 @@ if [ -n "$TG" ]; then
   LOG="$CFG/.claude-state/time-gate.jsonl"
   grep -q '"phrase"' "$LOG" 2>/dev/null && ok "recording check wrote to its log" \
     || bad "recorder registered but nothing landed in $LOG"
-else
-  skip "recording check (no recorder in this layout)"
 fi
 # Operator 2026-10-10: no codes in the lines. A gate that finds its echo by its label
 # (premise-gate) declares it and its line goes out without a token; a gate that does not
@@ -212,6 +204,24 @@ if grep -q big-old-row "$CFG3/.claude-state/rec-probe.1.jsonl" 2>/dev/null \
 else
   bad "a log above the limit was not rotated"
 fi
+# keep_history (2026-12-05: MODE-LOG lost every row before 2026-11-20 after two rotations): a full log moves to a dated
+# generation and no older generation is overwritten
+printf '{"checks":[{"label":"REC","marker":"REC-PROBE","cmd":"%s","mode":"record","keep_history":true}]}' \
+  "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
+rm -f "$RLOG" "$CFG3/.claude-state/"rec-probe.*.jsonl
+for _ in 1 2 3 4 5 6 7 8 9 10; do printf '{"probe":"gen-one-padding-padding"}\n' >> "$RLOG"; done
+feed3; sleep 1
+for _ in 1 2 3 4 5 6 7 8 9 10; do printf '{"probe":"gen-two-padding-padding"}\n' >> "$RLOG"; done
+feed3
+n="$(ls "$CFG3/.claude-state/" | grep -acE '^rec-probe\.[0-9]{8}T[0-9]{6}\.jsonl$')"
+if [ "$n" -ge 2 ] && grep -lq gen-one "$CFG3/.claude-state/"rec-probe.2*.jsonl && grep -lq gen-two "$CFG3/.claude-state/"rec-probe.2*.jsonl; then
+  ok "keep_history: both full generations stay, dated"
+else
+  bad "keep_history lost a generation ($n dated files)"
+fi
+rm -f "$CFG3/.claude-state/"rec-probe.2*.jsonl
+printf '{"checks":[{"label":"REC","marker":"REC-PROBE","cmd":"%s","mode":"record"}]}' \
+  "$(inprobe "$CFG3" "$REC")" > "$CFG3/.claude/rules/stop-checks.json"
 # A recorder that ran and found nothing leaves its file, empty, with a fresh mtime (2026-11-26: two record-mode
 # gates ran for days with no file at all - "idle" and "dead" looked the same)
 printf '%s\n' "console.log(JSON.stringify({}))" > "$REC"; inprobe "$CFG3" "$REC" >/dev/null
@@ -278,6 +288,39 @@ grep -q '"would_block":true' "$CFG3/.claude-state/blk-probe.jsonl" 2>/dev/null \
   && ok "a block in a record slot lands in the log as would_block" \
   || bad "a block in a record slot was dropped — the recorder records nothing"
 
+# --- a BLOCKING check leaves the same trace (audit of the checks 2026-11-30): before, only record rows wrote a
+# log, and for a blocking check the transcript was the one proof that it ran or held a turn ---
+BLOG="$CFG3/.claude-state/blk-live.runs.jsonl"   # a blocking check traces to <marker>.runs.jsonl (review of #730)
+OWNLOG="$CFG3/.claude-state/blk-live.jsonl"       # the name a blocking gate may own for its own log
+blockcfg() { printf '{"checks":[{"label":"LIVE","marker":"%s","cmd":"%s"}]}' "$1" "$(inprobe "$CFG3" "$BLK")" > "$CFG3/.claude/rules/stop-checks.json"; }
+blockrun() { printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$(native "$CFG3")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG3")" node "$D" 2>/dev/null; }
+blockcfg BLK-LIVE; rm -f "$BLOG"
+BOUT="$(blockrun)"
+case "$BOUT" in *'"decision":"block"'*'probe premise'*) ok "control: a blocking check still blocks";; *) bad "the blocking check did not block: '$BOUT'";; esac
+if grep -q '"blocked":true' "$BLOG" 2>/dev/null && grep -q '"reason":"probe premise"' "$BLOG" && grep -q '"check":"BLK-LIVE"' "$BLOG"; then
+  ok "a block of a blocking check lands in its log as blocked, with the reason"
+else bad "a blocking check blocked and wrote no log row: $(cat "$BLOG" 2>&1)"; fi
+grep -q '"would_block"' "$BLOG" 2>/dev/null && bad "a real block was logged as would_block" || ok "a real block is not logged as would_block"
+[ ! -e "$OWNLOG" ] && ok "the gate's own log name stays untouched: one block, one row (Windows review of #730)" || bad "the dispatcher wrote into <marker>.jsonl, the name a gate owns: $(cat "$OWNLOG")"
+printf '%s\n' "console.log(JSON.stringify({}))" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+rm -f "$BLOG"; BOUT="$(blockrun)"
+if [ -z "$BOUT" ] && [ -f "$BLOG" ] && [ ! -s "$BLOG" ]; then ok "a blocking check that ran clean leaves an empty file (it ran)"
+else bad "a clean blocking run left no trace, or blocked: '$BOUT'"; fi
+printf '%s\n' "console.log('not json at all')" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+rm -f "$BLOG"; blockrun >/dev/null
+[ ! -f "$BLOG" ] && ok "a blocking check with unparseable output leaves no clean-run trace" || bad "unparseable output of a blocking check left the clean-run file"
+printf '%s\n' "process.exit(3)" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+rm -f "$BLOG"; blockrun >/dev/null
+[ ! -f "$BLOG" ] && ok "a blocking check that crashed leaves no clean-run trace" || bad "a crashed blocking check left the clean-run file"
+printf '%s\n' "console.log(JSON.stringify({decision:'block',reason:'probe premise'}))" > "$BLK"; inprobe "$CFG3" "$BLK" >/dev/null
+blockcfg "../../escaped"
+BOUT="$(blockrun)"
+case "$BOUT" in *'"decision":"block"'*'probe premise'*) ok "a blocking check whose marker is no file name still blocks (the log is the lesser thing)";;
+  *) bad "a marker that is no file name stopped a blocking check: '$BOUT'";; esac
+[ -z "$(find "$CFG3" "$(dirname "$CFG3")" -maxdepth 2 -name 'escaped.jsonl' 2>/dev/null)" ] \
+  && ok "... and writes no log outside .claude-state" || { bad "a blocking check's marker wrote outside .claude-state"; rm -f "$(dirname "$CFG3")/escaped.jsonl"; }
+
 # --- re-issue pass: only a check that opts in runs (onReissue), a loud let-through is forwarded ---
 # stoppen-gate since 2026-10-15: an operator decision re-issued as closing prose instead of
 # through the question tool must not pass by repetition — so the re-issue has to reach it.
@@ -304,7 +347,6 @@ case "$OUT7" in *'"decision"'*) bad "a let-through turned into a block: $OUT7";;
   *) bad "systemMessage swallowed: $OUT7";; esac
 # End to end with the real stoppen-gate and the template's entry: the prose decision question
 # re-issued after the gate's own block blocks again, in full; without onReissue it passes.
-SG=$(cd "$ROOT" && resolve helpers/stoppen-gate.cjs || true)
 if [ -n "$SG" ]; then
   TQ="$T/reissue.jsonl"
   { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'
@@ -313,7 +355,7 @@ if [ -n "$SG" ]; then
     printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"The fix is ready. Should I proceed with the merge?"}]}}'; } > "$TQ"
   sgcfg() { # $1 extra key ("" or ,"onReissue":"run")
     printf '{"checks":[{"label":"CLOSING QUESTION","marker":"STOPPEN-GATE","cmd":"%s","mode":"block","extract":"Closing question in this reply: *(.+)","template":"Closing question {1}"%s}]}' \
-      "$(native "$ROOT/$SG")" "$1" > "$CFG4/.claude/rules/stop-checks.json"
+      "$(native "$SG")" "$1" > "$CFG4/.claude/rules/stop-checks.json"
   }
   sgcfg ',"onReissue":"run"'
   OUT8="$(feed4 "$TQ" true)"
@@ -333,13 +375,11 @@ if [ -n "$SG" ]; then
   sgcfg ''
   OUT9="$(feed4 "$TQ" true)"
   [ -z "$OUT9" ] && ok "without onReissue the re-issue passes as before" || bad "re-issue judged without opt-in: $OUT9"
-else
-  skip "stoppen-gate end to end"
 fi
 
 # A template check marked required runs in a brain whose instance file lacks it (2026-10-26:
 # a check added to the template later otherwise ships and runs nowhere).
-if [ -f "$ROOT/helpers/commitment-carrier-gate.cjs" ] && [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
+if [ -n "$CCG" ] && [ -n "$TPL" ]; then
   P="$T/req-brain"; mkdir -p "$P/.claude/rules"; ln -s "$ROOT" "$P/core"
   printf '%s\n' '{"checks":[]}' > "$P/.claude/rules/stop-checks.json"
   TR="$T/req.jsonl"
@@ -372,13 +412,11 @@ sys.exit(0 if tests[sys.argv[2]] else 1)' "$1" "$2"; }
   printf '%s\n' '{"checks":[],"disabled":{"COMMITMENT-CARRIER-GATE":"test brain"}}' > "$P/.claude/rules/stop-checks.json"
   L="$(lst)"
   has "$L" absent && ok "--list leaves out a required check disabled with a reason" || bad "--list still names the disabled check: ${L:0:200}"
-else
-  skip "required template checks"
 fi
 
 # The template's open-items line names the branch that fired (2026-10-28: a fixed sentence read
 # "missing from the first reply" for the close-report branch). A stand-in gate prints that reason.
-if [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
+if [ -n "$TPL" ]; then
   P="$T/oi-brain"; mkdir -p "$P/.claude/rules"
   printf '%s\n' "console.log(JSON.stringify({decision:'block',reason:'The close report leaves out what the session start lists as ours and is still open — the operator shuts down on this answer. Missing: core#7'}))" > "$T/oi-gate.cjs"
   node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8")).checks.find(x=>x.marker==="OPEN-ITEMS-GATE");c.cmd=process.argv[2];fs.writeFileSync(process.argv[3],JSON.stringify({checks:[c]}))' \
@@ -397,8 +435,6 @@ if [ -f "$ROOT/templates/rules-instance/stop-checks.json" ]; then
   case "$ID" in *"missing: own-items measurement"*) ok "idle line names the missing branch in one short line";;
     *) bad "idle line: $ID";; esac
   case "$ID" in *"not measured in this turn"*) bad "idle line still carries the full text: $ID";; *) ok "idle line without the gate's full text";; esac
-else
-  skip "open-items template line"
 fi
 
 # --- one short line per finding, the cut text in a detail file (2026-10-31) -----------------
@@ -470,6 +506,15 @@ case "$(feed6 "$R1")" in *'"decision":"block"'*) ok "with the real two-line echo
 R2="$T/loopr2.jsonl"; { cat "$R1"; realfb "$FIRST6"; said c; } > "$R2"
 case "$(feed6 "$R2")" in *'"decision"'*) bad "real echo: the third block still blocks";;
   *'PLAIN'*'loop brake'*) ok "with the real two-line echo the third block ends the turn";; *) bad "real echo: loop brake silent";; esac
+# A check's own loopLimit (2026-12-04): with loopLimit 4 the third block in a row still blocks, the fifth brakes; a value
+# below the default is ignored.
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block","loopLimit":4}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+case "$(feed6 "$L2")" in *'"decision":"block"'*) ok "loopLimit 4: the third block in a row still blocks";; *) bad "loopLimit 4 braked at the third block";; esac
+L5="$T/loop5.jsonl"; { cat "$L2"; fb; said d; fb; said e; } > "$L5"
+case "$(feed6 "$L5")" in *'"decision"'*) bad "loopLimit 4: the fifth block still blocks";; *'loop brake'*) ok "loopLimit 4: the fifth block brakes";; *) bad "loopLimit 4: fifth block silent";; esac
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block","loopLimit":1}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
+case "$(feed6 "$L1")" in *'"decision":"block"'*) ok "loopLimit below the default is ignored (the second block still blocks)";; *) bad "loopLimit 1 lowered the brake";; esac
+printf '{"checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
 # A re-issue wording that starts with another check's label is not read as that check's echo.
 printf '{"reissueLine":"OTHER message again","checks":[{"label":"PLAIN","marker":"PLAIN-PROBE","cmd":"%s","mode":"block"}]}' "$(inprobe "$CFG6" "$PROBE")" > "$CFG6/.claude/rules/stop-checks.json"
 FIRST6B="$(feed6 "$R0")"
@@ -492,6 +537,46 @@ printf '{"checks":[{"label":"CLIMB","marker":"CLIMB-PROBE","cmd":"scripts/../../
 case "$(feed7)" in *'kind='*) bad "a .. path climbed out and ran";; *'outside the allowed folders'*) ok "a .. path cannot climb out";; *) bad "climb case: $(feed7)";; esac
 printf '{"checks":[{"label":"INSIDE","marker":"INSIDE-PROBE","cmd":"scripts/probe.cjs","mode":"block"}]}' > "$CFG7/.claude/rules/stop-checks.json"
 case "$(feed7)" in *'kind='*) ok "a script under scripts/ runs";; *) bad "an allowed script was refused: $(feed7)";; esac
+# The same project reached through a symlink (2026-12-04, macOS instance: a shell in a symlinked project path refused
+# every check). The row names the script by its real path, the project dir is the link. Skipped where ln -s cannot link.
+LNK="$T/cfg7-link"
+if ln -s "$CFG7" "$LNK" 2>/dev/null && [ -L "$LNK" ]; then
+  printf '{"checks":[{"label":"VIALINK","marker":"VIALINK-PROBE","cmd":"%s","mode":"block"}]}' "$(native "$CFG7/scripts/probe.cjs")" > "$CFG7/.claude/rules/stop-checks.json"
+  OUT13="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$LNK" | CLAUDE_PROJECT_DIR="$LNK" node "$D" 2>/dev/null)"
+  case "$OUT13" in *'kind='*) ok "a project reached through a symlink runs its own script";; *) bad "symlinked project refused its own script: $OUT13";; esac
+  printf '{"checks":[{"label":"OUTSIDE","marker":"OUTSIDE-PROBE","cmd":"%s","mode":"block"}]}' "$(native "$PROBE")" > "$CFG7/.claude/rules/stop-checks.json"
+  OUT14="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$TR2")" "$LNK" | CLAUDE_PROJECT_DIR="$LNK" node "$D" 2>/dev/null)"
+  case "$OUT14" in *'kind='*) bad "through a symlink, a script outside the allowed folders ran: $OUT14";; *) ok "through a symlink, a script outside still does not run (control)";; esac
+else
+  ok "symlink cases skipped (ln -s cannot link here)"
+fi
+
+# --- SubagentStop (2026-12-05): only rows marked "subagent": true run, on the AGENT's transcript, as recorders ---
+CFG8="$T/cfg8"; mkdir -p "$CFG8/.claude/rules" "$CFG8/.claude-state"
+printf '{"checks":[{"label":"SUBROW","marker":"SUB-PROBE","cmd":"%s","mode":"block","subagent":true},{"label":"MAINROW","marker":"MAIN-PROBE","cmd":"%s","mode":"block"}]}' \
+  "$(inprobe "$CFG8" "$PROBE")" "$(inprobe "$CFG8" "$PROBE")" > "$CFG8/.claude/rules/stop-checks.json"
+AGT="$T/agent.jsonl"; printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}' > "$AGT"
+feed8() { printf '{"hook_event_name":"%s","transcript_path":"%s","agent_transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$1" "$(native "$TR")" "$(native "$AGT")" "$(native "$CFG8")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG8")" node "$D" 2>/dev/null; }
+OUT8="$(feed8 SubagentStop)"
+case "$OUT8" in *'"decision":"block"'*) bad "a subagent stop blocked (rows run as recorders there): $OUT8";; *) ok "a subagent stop does not block";; esac
+case "$(cat "$CFG8/.claude-state/sub-probe.jsonl" 2>/dev/null)" in *'would_block'*) ok "the subagent row ran and recorded";; *) bad "the subagent row did not record";; esac
+[ -f "$CFG8/.claude-state/main-probe.jsonl" ] && bad "a row without subagent:true ran on a subagent stop" || ok "a row without subagent:true sits a subagent stop out"
+case "$(feed8 Stop)" in *'MAINROW'*) ok "the main Stop still runs every row (control)";; *) bad "main Stop lost its rows";; esac
+# An agent that reports through the SubagentHandback tool (Claude Code v2.1.271+, measured 2026-12-06 on a macOS
+# instance: 2 of 2 agent transcripts carried their report only there, the last text block was closing text or empty):
+# the rows must read the REPORT, not the closing text.
+SEEN="$T/seen-probe.cjs"
+printf '%s\n' "const fs=require('fs');let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const i=JSON.parse(d);let last='';for(const l of fs.readFileSync(i.transcript_path,'utf8').split('\n')){if(!l)continue;const r=JSON.parse(l);const c=(r.message||{}).content;if(r.message&&r.message.role==='assistant'&&Array.isArray(c))for(const b of c)if(b.type==='text')last=b.text;}fs.writeFileSync(process.env.CLAUDE_PROJECT_DIR+'/.claude-state/seen.txt',last);});" > "$SEEN"
+printf '{"checks":[{"label":"SEENROW","marker":"SEEN-PROBE","cmd":"%s","mode":"record","subagent":true}]}' "$(inprobe "$CFG8" "$SEEN")" > "$CFG8/.claude/rules/stop-checks.json"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"h1","name":"SubagentHandback","input":{"message":"REPORT: 12 of 12 measured"}}]}}' \
+  '{"message":{"role":"assistant","content":[{"type":"text","text":"closing words"}]}}' > "$AGT"
+feed8 SubagentStop > /dev/null
+case "$(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)" in *'REPORT: 12 of 12 measured'*) ok "a handed-back report is what the agent rows read";; *) bad "the rows read the closing text, not the handed-back report: $(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)";; esac
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"plain final text"}]}}' > "$AGT"
+feed8 SubagentStop > /dev/null
+case "$(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)" in 'plain final text') ok "an agent without a handback is read as it stands (control)";; *) bad "plain agent transcript changed: $(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)";; esac
+rm -rf "$CFG8"
 
 # --- scope (2026-12-05, operator: gates only where they are needed) - both directions ------------
 # A probe that always blocks, declared with a scope: it runs only where the session used its tools or wrote in its
@@ -551,5 +636,4 @@ esac
 rm -rf "$CFG8"
 
 echo
-[ "$fail" -eq 0 ] && echo "stop-dispatcher fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

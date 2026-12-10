@@ -75,8 +75,25 @@ const BUILTIN_FAILURE = [
   '\\bnot responding\\b',
   '\\bconnection refused\\b',
 ];
-// Guards and previews are intent, not a defect — they must never trigger.
-const BUILTIN_NOT_FAILURE = ['REFUSED', 'PREVIEW', 'Permission (for this action )?was denied', 'permission denied'];
+// Guards and previews are intent, not a defect — they must never trigger. The harness moving a long command to the
+// background is no failure either (2026-12-05 replay: "exceeded the 120s timeout ... moved to the background").
+const BUILTIN_NOT_FAILURE = ['REFUSED', 'PREVIEW', 'Permission (for this action )?was denied', 'permission denied',
+  'moved to the background', 'running in background'];
+// Version 3 (2026-12-05, macOS instance, replay of 128 would-block records since 2026-10-27: 0 of 9 sampled were real,
+// and two real cases were missed): the gate fired on any failure word in a tool output and never asked whether the
+// reply CLAIMED a cause; and a claim resting on a failure from an earlier turn passed. Now it fires when the closing
+// reply has a sentence that both names a failure and claims a cause or a state from it, and a failure was reported in
+// this turn or the two before. Replay: 10 of 128 records keep firing. English built-ins; the instance adds its language
+// as `causal_patterns` and `failure_words` in diagnose-patterns.json.
+const BUILTIN_CAUSAL = [
+  '\\b(?:because|caused by|due to|the cause|root cause|that is why|which is why)\\b',
+  '\\b(?:is|was|are|were) (?:probably |likely |still )?(?:down|offline|dead|unreachable|crashed|broken|off)\\b',
+  '\\bstill (?:down|offline|unreachable|dead)\\b',
+];
+const BUILTIN_FAILURE_WORDS = [
+  '\\b(?:time ?out|timed out|unreachable|not responding|no connection|connection|ping|link|offline|down|error|failed|refused|loss|no power|does not boot|does not start|broken|dead|crashed)\\b',
+];
+const FAILURE_TURNS = 3;   // this turn and the two before
 // Whoever read the log asked the origin question. Generic log readers; a brain adds its own.
 const BUILTIN_LOG_READ = [
   '\\bjournalctl\\b', '\\blog show\\b', '\\bGet-WinEvent\\b', '\\bGet-EventLog\\b',
@@ -100,6 +117,8 @@ function loadPatterns(cwd) {
     failure: list(BUILTIN_FAILURE, cfg.failure_patterns).map((p) => new RegExp(p, 'iu')),
     notFailure: new RegExp(list(BUILTIN_NOT_FAILURE, cfg.not_failure_patterns).join('|'), 'iu'),
     logRead: new RegExp(list(BUILTIN_LOG_READ, cfg.log_read_patterns).join('|'), 'iu'),
+    causal: new RegExp(list(BUILTIN_CAUSAL, cfg.causal_patterns).join('|'), 'iu'),
+    failureWord: new RegExp(list(BUILTIN_FAILURE_WORDS, cfg.failure_words).join('|'), 'iu'),
   };
 }
 
@@ -173,6 +192,7 @@ function analyze(transcriptPath, pats) {
 
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
+        if (b.type === 'text' && b.text) { events.push({ text: b.text }); continue; }
         if (b.type !== 'tool_use') continue;
         if (b.id) origin.set(b.id, { name: b.name || '', cmd: (b.input && b.input.command) || '' });
         const probe = JSON.stringify(b.input || {}) + ' ' + (b.name || '');
@@ -186,6 +206,16 @@ function analyze(transcriptPath, pats) {
     if (events[i].boundary) { last = i; break; }
   }
   const turn = events.slice(last);
+  // the failure may stand in an earlier turn: the claim resting on it is made now (2026-11-29, "the CRS is off")
+  let first = events.length, seenB = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].boundary && ++seenB >= FAILURE_TURNS) { first = i; break; }
+    first = i;
+  }
+  const windowEv = events.slice(first);
+  const texts = turn.filter((e) => e.text).map((e) => e.text);
+  const reply = texts.join('\n');   // every text of the turn: a claim in an earlier block is said too
+  const claim = reply.split(/(?<=[.!?:])\s+|\n+/).find((x) => pats.causal.test(x) && pats.failureWord.test(x)) || '';
 
   let lastGate = -1;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -198,8 +228,9 @@ function analyze(transcriptPath, pats) {
   }
 
   return {
-    failures: [...new Set(turn.filter((e) => e.failure).map((e) => e.failure))],
+    failures: [...new Set(windowEv.filter((e) => e.failure).map((e) => e.failure))],
     logread: turn.some((e) => e.logread),
+    claim,
     quiet: turnsSinceGate < COOLDOWN_TURNS,
   };
 }
@@ -220,6 +251,7 @@ process.stdin.on('end', () => {
   }
   if (seen.quiet) return allow();
   if (seen.failures.length === 0) return allow();
+  if (!seen.claim) return allow();   // the reply claims no cause or state from the failure: nothing to evidence
   if (seen.logread) return allow(); // the counter-check demonstrably ran
 
   const shown = seen.failures.slice(0, 3).map((f) => `"${f}"`).join(', ');
@@ -229,6 +261,7 @@ process.stdin.on('end', () => {
     reason:
       'DIAGNOSE-GATE (fires because a tool reported a FAILURE and no log or journal was read in this turn).\n' +
       `Reported: ${shown}\n` +
+      `The reply claims: "${seen.claim.slice(0, 160)}"\n` +
       'Answer briefly, then stop — no new round of work:\n' +
       '1. ORIGIN FIRST: did a HUMAN act in the time window (re-plugged, restarted, rebuilt, an admin tool open)? ' +
       'That is the most often missed cause — the operator works on the same system in parallel. Announced ' +

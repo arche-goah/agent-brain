@@ -120,6 +120,7 @@ def run(cmd, cwd=None, timeout=25):
         data = load_json(GH_CACHE["file"], {})
         hit = data.get(key)
         if hit and 0 <= time.time() - hit.get("at", 0) < GH_CACHE["ttl"]:
+            GH_CACHE["oldest"] = min(GH_CACHE.get("oldest") or hit.get("at", 0), hit.get("at", 0))
             return 0, hit.get("out", "")
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
@@ -130,6 +131,17 @@ def run(cmd, cwd=None, timeout=25):
         data[key] = {"at": time.time(), "out": p.stdout}  # ponytail: keys never expire from the file, few searches
         save_json(GH_CACHE["file"], data)
     return p.returncode, p.stdout
+
+
+def topic_tag(item):
+    """` · topic: <x>` for a ledger entry in docs/<x>/ - the domain the entry belongs to. Measured 2026-12-05 on the
+    macOS instance: the main core session split its open items to a core helper session by this list, which named no
+    topic; project entries (a hardware bench, an artwork's preview) went to the core helper, and the operator stopped
+    it. The line's head stays `[ledger|cls]` (open-items-gate parses it); the tag goes last."""
+    if item.get("kind") != "ledger":
+        return ""
+    m = re.match(r"docs/([^/]+)/", (item.get("scope") or "").replace("\\", "/"))
+    return f" · topic: {m.group(1)}" if m else ""
 
 
 def load_json(path, default):
@@ -961,7 +973,46 @@ def ledgers(root):
 PR_MENTION = re.compile(r"(?<![\w/#])(?:[\w.-]+/)?([\w.-]+)?#(\d+)\b")
 
 
-def carried_by_pr(ledger_items, pr_items):
+def stale_for(ledger_items, pr_items):
+    """True when an in-pr exit names a PR the cached list cannot know yet: its number is above every number in the
+    list (of that PR's repo, when the exit names one), or the cache answer is not newer than that exit's date (a cache
+    written on the exit's own day cannot know a PR opened later that day)."""
+    per_repo = {}
+    for p in pr_items:
+        if "#" in p.get("ref", ""):
+            repo, n = p["ref"].rsplit("#", 1)
+            per_repo.setdefault(repo.rsplit("/", 1)[-1], set()).add(int(n))
+    every = set().union(*per_repo.values()) if per_repo else set()
+    oldest = GH_CACHE.get("oldest")
+    for it in ledger_items:
+        if it.get("exit") != "in-pr":
+            continue
+        for line in re.findall(FIELD_LINE + r"exit:.*$", it.get("body", ""), re.M):
+            date = (re.search(r"\d{4}-\d{2}-\d{2}", line) or [""])[0]
+            for repo, n in PR_MENTION.findall(line):
+                # numbers per repo (Windows review of #882): agent-brain#860 says nothing about some-suite#860
+                nums = per_repo.get(repo, set()) if repo else every
+                if int(n) > max(nums, default=0):
+                    return True
+                if oldest and date and datetime.date.fromtimestamp(oldest).isoformat() <= date and int(n) not in nums:
+                    return True
+    return False
+
+
+FULL_PR = re.compile(r"(?<![\w/.-])([\w.-]+/[\w.-]+)#(\d+)\b")
+
+
+def _pr_state(repo, n):
+    """OPEN / MERGED / CLOSED of one PR read directly, "" when it cannot be read (never counted as open).
+    OPEN_ITEMS_PR_STATE_FIXTURE (a JSON file {"owner/repo#N": "OPEN"}) answers for fixtures."""
+    fx = os.environ.get("OPEN_ITEMS_PR_STATE_FIXTURE")
+    if fx:
+        return str(load_json(fx, {}).get(f"{repo}#{n}", ""))
+    rc, out = run(["gh", "pr", "view", str(n), "-R", repo, "--json", "state", "--jq", ".state"])
+    return out.strip() if rc == 0 else ""
+
+
+def carried_by_pr(ledger_items, pr_items, pr_state=None):
     """An entry whose exit is `in-pr` waits on the open PR its exit line names. Measured
     2026-10-28 on the macOS instance: four entries whose whole remaining work was an open core PR
     printed as the agent's open work with "nothing done yet", next to the same PR in the list.
@@ -996,6 +1047,14 @@ def carried_by_pr(ledger_items, pr_items):
         elif it["exit"] == "in-pr" and not named:
             # Measured 2026-11-03: "in-pr" with no PR reference read as "no open PR any more".
             it["pr_note"] = "its in-pr exit names no PR at all — add the PR reference (owner/repo#N)"
+        elif it["exit"] == "in-pr":
+            # Measured 2026-12-05 on the macOS instance: three entries in-pr agent-brain#758 read as "names no open PR
+            # any more" right after the PR was opened - the search list (cached, indexed with a lag) did not hold it
+            # yet. A named PR missing from the list is read directly before it is called closed.
+            live = sorted(f"{o}#{n}" for o, n in FULL_PR.findall(block) if (pr_state or _pr_state)(o, n) == "OPEN")
+            if live:
+                it["waiting_on"] = ("the open PR " + ", ".join(live),
+                                    "the PR carries this entry; it is listed again once the PR closes")
         elif it["exit"] == "ai-does-it" and hits:
             # Measured 2026-11-03: seven entries carried by open PRs printed as the agent's open work
             # because the exit was never moved when the PR opened. The writer decides; the reader says it.
@@ -1164,6 +1223,14 @@ def main():
     iss = issues(owner, cfg.get("pr_owners") or [])
     ses = sessions(root, a.hook_input)
     led, led_unread = ledgers(root)
+    if pr is not None and stale_for(led or [], pr):
+        # STALE CACHE (2026-12-08, macOS instance: entries pointing at #866/#867 read "its in-pr exit names no open PR any
+        # more" from a cache written at 08:39, before those PRs existed - the instance runs with a day-long TTL): a PR
+        # number above every number in the cached list, or a cache older than the entry's exit date, is read fresh
+        # before it is called gone.
+        ttl, GH_CACHE["ttl"] = GH_CACHE["ttl"], 0
+        pr = prs(owner, owners, [c["repo"] for c in chans], cfg.get("pr_owners") or []) or pr
+        GH_CACHE["ttl"] = ttl
     carried_by_pr(led or [], pr or [])
     # No owner is no failed read (nothing a re-run could fix): it gets its own neutral line below.
     # pr stays None, so the PR counters are kept as for an unread source.
@@ -1351,7 +1418,7 @@ def main():
             age = (f"!! {i['overdue']} — that date has passed: read the work's own record before calling it "
                    "undone, then move or drop the waiting-until line; " + age)
         why = f" ({i['why']})" if i["why"] else ""
-        print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}")
+        print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
     if skip:
         print(f"- [more] {len(hidden['ai'])} more own and {len(hidden['human'])} more for the operator (newer than the ones above) - "
               f"full list: core/scripts/open-items.py --owner {owner}")

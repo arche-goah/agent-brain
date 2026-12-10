@@ -74,7 +74,8 @@ parallel):
 
 ```
 Agent(subagent_type="reviewer", description="Audit: correctness",
-  prompt="""READ-ONLY audit of <repo path>. Dimension: correctness/logic bugs.
+  prompt="""Model: inherit — judging which code is a defect needs the session model.
+  READ-ONLY audit of <repo path>. Dimension: correctness/logic bugs.
   Start from repo-recon hotspots: <list largest + most-churned files>.
   For each issue return a JSON object matching findings-schema.json
   (id, title, location 'file:line', dimension='correctness', severity,
@@ -88,6 +89,10 @@ Agent(subagent_type="reviewer", description="Audit: resource-leaks",  prompt="..
 Agent(subagent_type="reviewer", description="Audit: dead/dup code",   prompt="... dimension=dead-or-duplicated-code ...")
 ```
 
+Every brief opens with its `Model:` line (core `rules/intelligence.md`, Model Routing; the
+`agent-model-gate` holds a spawn without one): the reviewers judge, so they inherit the session model;
+the elided prompts above carry the same first line.
+
 (Dependency-risk and test-coverage-gap dimensions come from the
 `dependency-audit` and `test-survey` scripts rather than a sub-agent.)
 
@@ -100,7 +105,8 @@ Hallucinated findings are the main failure mode of automated audits. Run a
 
 ```
 Agent(subagent_type="reviewer", description="Refute audit findings",
-  prompt="""You are a SKEPTIC. Here are candidate findings: <JSON>.
+  prompt="""Model: inherit — refuting a finding is a judgment, the session model.
+  You are a SKEPTIC. Here are candidate findings: <JSON>.
   For EACH, open the cited file:line and try to prove it WRONG — consider
   callers, guards elsewhere, framework behavior, and whether the 'bug' is
   actually reachable. Set refuted=true with a refutation_note for any you

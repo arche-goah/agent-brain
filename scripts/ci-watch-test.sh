@@ -11,7 +11,35 @@ trap 'rm -rf "$TMP"' EXIT
 # --- gh stub: behavior selected via CI_WATCH_STUB, state kept in $TMP ---------
 cat > "$TMP/gh" <<'STUB'
 #!/usr/bin/env bash
+arm() {
 case "${CI_WATCH_STUB:?}" in
+  # point 10 (2026-12-10): `run <id>` reads actions/runs/<id> (the stub answers what the --jq gives, |-joined: status,
+  # conclusion, attempt, name, event, head sha). Two runs on ONE head with different events: the push run is
+  # green, the dispatched full run red - each id gets its own run's verdict, never the newest run of the head.
+  run_two_events)
+              case "$*" in
+                *actions/runs/111*) printf 'completed|success|1|CI|push|abc1234\n' ;;
+                *actions/runs/222*) printf 'completed|failure|1|CI|workflow_dispatch|abc1234\n' ;;
+                *) echo "HTTP 404: Not Found" >&2; exit 1 ;;
+              esac ;;
+  # ...attempt 1 failed, attempt 2 re-queued: the run's current attempt is waited on (queued, running, done).
+  run_requeued) f="${CI_WATCH_STATE:?}"; n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
+              case "$n" in
+                0) printf 'queued||2|CI|workflow_dispatch|abc1234\n' ;;
+                1) printf 'in_progress||2|CI|workflow_dispatch|abc1234\n' ;;
+                *) printf 'completed|success|2|CI|workflow_dispatch|abc1234\n' ;;
+              esac ;;
+  # ...the read right before the re-run lands still shows attempt 1 failed: that IS the verdict of the run as read.
+  run_attempt1_red) printf 'completed|failure|1|CI|workflow_dispatch|abc1234\n' ;;
+  # ...the read sees attempt 1 done, then the re-run: a watch that already left would have missed it; one that
+  # reads attempt 2 while it runs says the re-run and waits.
+  run_rerun_seen) f="${CI_WATCH_STATE:?}"; n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
+              case "$n" in
+                0) printf 'in_progress||1|CI|workflow_dispatch|abc1234\n' ;;
+                1) printf 'queued||2|CI|workflow_dispatch|abc1234\n' ;;
+                *) printf 'completed|success|2|CI|workflow_dispatch|abc1234\n' ;;
+              esac ;;
+  run_running) printf 'in_progress||1|CI|workflow_dispatch|abc1234\n' ;;
   pr_green)   echo '[{"bucket":"pass"},{"bucket":"skipping"}]' ;;
   pr_red)     echo '[{"bucket":"pass"},{"bucket":"fail"}]' ;;
   # 2026-11-03: a cancelled job that never got a runner (no steps) — infrastructure, not code.
@@ -204,6 +232,17 @@ case "${CI_WATCH_STUB:?}" in
                     elif [[ "${1:-}" == api && "$*" == *actions/runs* ]]; then
                       if [[ "$CI_WATCH_STUB" == pr_run_flip && -f "$f" ]]; then echo 0; else touch "$f"; echo 1; fi
                     else echo '[{"bucket":"pass","name":"CodeQL"},{"bucket":"pass","name":"Analyze"}]'; fi ;;
+  # weak-checks S23: the listed checks are green, but the read of the head's open runs fails. pr_run_unread: on every
+  # poll (must end UNKNOWN, never GREEN); pr_run_unread_flip: once, then it reads 0 (GREEN after the wait).
+  pr_run_unread|pr_run_unread_flip)
+                    f="${CI_WATCH_STATE:?}"
+                    if [[ "$*" == *headRefOid* ]]; then echo 3429ad2e44c66a393de8354938717ffafaf6d26b
+                    elif [[ "${1:-}" == pr && "${2:-}" == view ]]; then echo MERGEABLE
+                    elif [[ "${1:-}" == api && "$*" == *actions/runs* ]]; then
+                      if [[ "$CI_WATCH_STUB" == pr_run_unread_flip && -f "$f" ]]; then echo 0
+                      else touch "$f"; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+                    elif [[ "${1:-}" == api ]]; then echo 0
+                    else echo '[{"bucket":"pass","name":"CodeQL"}]'; fi ;;
   # 2026-10-16: right after a push the PR still shows the OLD head and its green checks.
   # 2026-10-28 (point 8): the deadline passes while a check-run of the head still runs. flip: it
   # turns green 60 fake seconds in; stuck: it never ends (the ceiling ends it); old: it started
@@ -372,6 +411,25 @@ case "${CI_WATCH_STUB:?}" in
                     elif [[ "$CI_WATCH_STUB" == pr_oldred_flip && -f "$f" ]]; then echo '[{"bucket":"pass","name":"lint"}]'
                     else touch "$f"; echo '[{"bucket":"fail","name":"lint"}]'; fi ;;
 esac
+}
+# Since weak-checks S23 an unreadable open-run read is a wait, not green. Most arms answer every call with one
+# generic reply (checks JSON, MERGEABLE) and were never about that read: their generic reply to the head read and to
+# the open-run count is mapped to a fixed sha and to 0 here, AFTER the arm ran (its call log and sleep stay). A
+# deliberate head value ("none", a sha) and the arms that test the read itself (pr_run_*) are passed through.
+out=$(arm "$@"); rc=$?
+case "$CI_WATCH_STUB" in pr_run_*) ;; *)
+  if (( rc == 0 )) && [[ "$*" == *"--json headRefOid --jq .headRefOid"* && "$out" =~ ^(\[|\{|MERGEABLE|UNKNOWN|CONFLICTING) && "$out" != *fail* ]]; then
+    out=3429ad2e44c66a393de8354938717ffafaf6d26b
+  elif (( rc == 0 )) && [[ "$*" == *'select(.status != "completed")] | length'* && ! "$out" =~ ^[0-9]+$ ]]; then
+    out=0
+  elif (( rc == 0 )) && [[ "$*" == *"/check-runs?per_page=100"* && "$out" == '[{"bucket"'* ]]; then
+    # the head is a real sha now, so the old-red check reads the head's check-runs: a generic arm's red is the
+    # head's own red (before, the unreadable head kept that check out and the red stood)
+    out='[{"name":"stub","conclusion":"failure"}]'
+  fi ;;
+esac
+[[ -n "$out" ]] && printf '%s\n' "$out"
+exit "$rc"
 STUB
 chmod +x "$TMP/gh"
 # Fake clock for cases that must not depend on real runtime: with CI_WATCH_FAKE_CLOCK set,
@@ -449,6 +507,9 @@ check "pr 'no checks reported' waits, then timeout(2)" pr_nochecks 2 pr 12 2
 check "pr 'no checks' then green"       pr_nochecks_flip 0 pr 12
 check "pr pending then green"           pr_flip    0 pr 12
 check "gh hard error = unknown"         gh_broken  2 pr 12
+# rc 2 alone also passes on a deadline UNKNOWN under load (Windows review of #715): the output must name the reason
+grep -q "gh pr checks failed (rc=1): .*HTTP 500 boom" "$TMP/out" && echo "  OK   the hard-error verdict names the failed gh call" \
+  || { echo "  FAIL the hard-error verdict does not name the failed gh call"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
 check "one network timeout, then green = GREEN" net_flip 0 pr 12 30
 check "network down on every poll = unknown(2)" net_dead 2 pr 12 30
 check "pr unparseable once, then green" pr_garbage_flip 0 pr 12
@@ -502,6 +563,12 @@ check "ref: ref keeps moving = unknown(2) naming the moves" ref_moves_forever 2 
 grep -q "moved 6 times" "$TMP/out" && echo "  OK   endless moves end as UNKNOWN naming the count" \
   || { echo "  FAIL endless moves not named"; fails=$((fails+1)); }
 check "gh hard error in ref mode"       gh_broken  2 ref v9.9.9
+# Measured 2026-12-03: in ref mode the stub fails already at the commits call that resolves the ref, which reads as
+# "not resolvable yet" and ends on the DEADLINE - the runs-call hard-error path is not reached. The case asserts that
+# real path (a named debt in the changelog), so it no longer passes as if it proved a hard-error verdict.
+grep -q "not resolvable on owner/repo yet" "$TMP/out" && grep -q "timeout after 5s" "$TMP/out" \
+  && echo "  OK   ref mode: a gh hard error on the ref ends on the deadline, naming the unresolvable ref (named debt)" \
+  || { echo "  FAIL ref mode: the gh hard error no longer ends as the named deadline UNKNOWN - read the output, update the case"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
 check "pr: repo without workflows = NO-CI(3) at once" pr_noci          3 pr 12 30
 grep -q "not green" "$TMP/out" && echo "  OK   no-CI verdict says not green" \
   || { echo "  FAIL no-CI verdict does not say not green"; fails=$((fails+1)); }
@@ -522,6 +589,10 @@ grep -q "left the status stale" "$TMP/out" && { echo "  FAIL running check-run w
 check "pr: pending commit status without a check-run = wait, timeout(2)" pr_stale_status 2 pr 12 2
 check "pr: listed checks green, a workflow run still open = wait, timeout(2)" pr_run_open 2 pr 12 2
 check "pr: listed checks green, the open run completes = GREEN"          pr_run_flip 0 pr 12 30
+check "pr: listed checks green, open runs unreadable on every poll = unknown(2), not GREEN" pr_run_unread 2 pr 12 30
+grep -q "unreadable 3 polls in a row" "$TMP/out" && echo "  OK   the unknown verdict names the unreadable open-run read" \
+  || { echo "  FAIL unreadable open-run read not named"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
+check "pr: open runs unreadable once, then 0 = GREEN after the wait" pr_run_unread_flip 0 pr 12 30
 check "pr: head flips after the first green poll = no GREEN, waits, timeout(2)" pr_head_flip_green 2 pr 12 3
 CI_WATCH_SHA=bbbb2222 check "pr: CI_WATCH_SHA, head still old, then flips = GREEN on the new head" pr_head_lag 0 pr 12 30
 CI_WATCH_SHA=bbbb2222 check "pr: CI_WATCH_SHA, head never reaches it = wait, timeout(2)"   pr_head_stuck 2 pr 12 2
@@ -709,6 +780,20 @@ if [[ "$rc1" == 0 && "$rc2" == 0 ]] && grep -q "CI-WATCH SHARED" "$TMP/second" &
 else
   echo "  FAIL ref control: same tip not taken over: rc $rc1/$rc2"; sed 's/^/       /' "$TMP/second"; fails=$((fails+1))
 fi
+# ...and an owner that has taken the lock but not yet written its pid gets a grace before its directory is called dead
+# (2026-12-05: a Linux runner removed a fresh lock between its mkdir and its pid write; two owners raced on rc.tmp).
+# A directory without pid: the call waits about 2 s for a pid, then takes it over; the old code took it at once.
+L_FRESH=$(printf '%s|%s|%s|%s' pr owner/repo 93 "" | cksum | tr -c '0-9\n' '-')
+mkdir -p "$TMP/locks/$L_FRESH"
+t0=$("$REAL_DATE" +%s)
+CI_WATCH_STUB=pr_green bash "$WATCH" pr owner/repo 93 30 >"$TMP/fresh" 2>&1; rcf=$?
+waited=$(( $("$REAL_DATE" +%s) - t0 ))
+if [[ "$rcf" == 0 && "$waited" -ge 1 ]]; then
+  echo "  OK   a lock without its pid yet gets a grace before it is taken over (${waited} s, rc $rcf)"
+else
+  echo "  FAIL a lock without its pid yet was taken over at once: ${waited} s, rc $rcf"; sed 's/^/       /' "$TMP/fresh"; fails=$((fails+1))
+fi
+rm -rf "${TMP:?}/locks/$L_FRESH"
 # ...and a dead owner's leftover directory is taken over, not waited on.
 mkdir -p "$TMP/locks/stale"; echo 999999 > "$TMP/locks/stale/pid"
 L_STALE=$(printf '%s|%s|%s|%s' pr owner/repo 79 "" | cksum | tr -c '0-9\n' '-')
@@ -723,14 +808,39 @@ form() { # label expected_rc expected_text args...
   if [[ "$got" == "$want" ]] && grep -q -- "$text" "$TMP/out"; then echo "  OK   $label (rc=$got)"
   else echo "  FAIL $label: rc=$got wanted $want with '$text'"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); fi
 }
-form "repo not owner/name names the form"  2 "is not <owner/repo>"   pr 33 --repo owner/repo
+form "repo not owner/name names the form"  2 "is not <owner/repo>"   pr 33 nonsense
 form "pr target not a number names it"     2 "is not a PR number"     pr owner/repo --repo
+form "run target not a number names it"    2 "is not a run id"        run owner/repo latest
+# 2026-12-05 (macOS instance, 25 refused calls in 23 sessions): the gh flag form names the repo
+form "gh form pr <n> --repo <owner/repo> is read"   0 "CI-WATCH GREEN" pr 12 --repo owner/repo 5
+form "gh form pr <n> -R <owner/repo> is read"       0 "CI-WATCH GREEN" pr 12 -R owner/repo 5
+form "gh form --repo=<owner/repo> is read"          0 "CI-WATCH GREEN" pr 12 --repo=owner/repo 5
+form "gh form ref -R <owner/repo> <ref> is read (the pr stub has no ref run)" 2 "ref owner/repo main" ref -R owner/repo main 1
+form "a flag without a value still names the form"  2 "is not"         pr 12 --repo
+form "--repo <owner/repo> --pr <n> is read"         0 "CI-WATCH GREEN" --repo owner/repo --pr 12 5
+form "a bare number first with --repo is the pr mode" 0 "CI-WATCH GREEN" 12 --repo owner/repo 5
+form "a bare number first with owner/repo is the pr mode" 0 "CI-WATCH GREEN" 12 owner/repo 5
+form "a bare number without a repo still names the usage" 2 "usage:" 12
+form "--repo <owner/repo> --tag <ref> is read (the pr stub has no ref run)" 2 "ref owner/repo v1.0.0" --repo owner/repo --tag v1.0.0 1
 form "timeout not a number names it"       2 "is not a number of seconds" pr owner/repo 12 soon
 form "valid form still watches (control)"  0 "CI-WATCH GREEN"          pr owner/repo 12 5
 # 2026-11-11 (macOS instance, three times in two weeks: 10-27, twice on 11-11): `pr <number> <owner/repo>` is
 # unambiguous - a number and an owner/name - so it is read in that order instead of dying on the usage
 form "swapped pr form is read (number first)" 0 "CI-WATCH GREEN"          pr 12 owner/repo 5
 form "swapped form names the order it read"   0 "read as: pr owner/repo 12" pr 12 owner/repo 5
+
+# point 10 (2026-12-10, measured three times in one release): `run <id>` waits on exactly that run's current attempt
+check "run: the dispatched run on a head is judged by itself (red), not by the head's green push run" run_two_events 1 run 222
+check "run: the push run on the same head is judged by itself (green) - control" run_two_events 0 run 111
+grep -q "workflow_dispatch" "$TMP/out" && { echo "  FAIL run: the green verdict named the other run's event"; fails=$((fails+1)); } \
+  || echo "  OK   run: the verdict names its own run's event"
+check "run: a re-queued attempt 2 is waited on until it completes (green)" run_requeued 0 run 333
+check "run: attempt 1 failed and no re-run = RED (control)" run_attempt1_red 1 run 333
+check "run: a re-run seen while waiting moves the watch to attempt 2 (green)" run_rerun_seen 0 run 333
+grep -q "now waiting on attempt 2" "$TMP/out" && echo "  OK   run: the re-run is said" \
+  || { echo "  FAIL run: the re-run was not said"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
+check "run: a run that never completes = UNKNOWN at the deadline" run_running 2 run 333 2
+check "run: an unknown run id = UNKNOWN (not found)" run_two_events 2 run 999
 
 echo
 if (( fails )); then echo "ci-watch-test: $fails FAILURE(S)"; exit 1; fi
