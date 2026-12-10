@@ -183,10 +183,14 @@ function slugFromRemote(dir) {
 
 function targetRepos(cmd, cwd, ps) {
   const slugs = new Set();
-  for (const m of cmd.matchAll(/(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
+  // `-R` and `repos/<owner>/<repo>` are read only from the gh calls of the command (2026-12-01 and 2026-12-03, macOS
+  // instance: a sed payload that wrote a ledger line naming `-R <public repo>` made the private brain's commit in the
+  // same command a post to that repo, and the brain's author "a name for a public repo"). Other commands' text is data.
+  const gh = commandParts(cmd).filter((p) => /(?:^|[\s/\\])gh(?:\.exe)?\s/.test(p.judge)).map((p) => p.raw).join('\n');
+  for (const m of gh.matchAll(/(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
   // `-R "$1"` (a script's argument, a variable): the repo is chosen at run time - unknown, not the cwd's
-  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(cmd)) slugs.add('?');
-  for (const m of cmd.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
+  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(gh)) slugs.add('?');
+  for (const m of gh.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
   // Targets that are no `-R` (weak-checks run 2026-11-29, finding 15): a gist belongs to no repo and can be public (its
   // visibility is unknown here, so public); `gh repo edit <owner/repo>` names its repo as a word; a new repo is
   // public unless the command says --private/--internal.
