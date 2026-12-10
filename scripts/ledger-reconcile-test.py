@@ -606,6 +606,140 @@ def main():
     ok("0x08000000" in launch and detach not in launch,
        "background run on Windows starts with CREATE_NO_WINDOW, not the detach flag", launch)
 
+    # FORM-ONLY (audit of the checks 2026-11-30): a word or file probe is no proof of delivery for an entry whose
+    # exit says the delivery is the AI's own work or a PR. Open: named, not run, never DONE-OPEN. Ticked: counted by
+    # --form-report. Controls both ways: the same probe on an entry that claims no delivery, a run, a merge, form-ok.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "marker-present").write_text("x\n", encoding="utf-8")
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        (R / "docs" / "orders.md").write_text("""# Orders
+- [ ] **gate built** (2026-11-30)
+  id: form-open-own
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present && grep -q x marker-present
+
+- [ ] **gate built, probe is red** (2026-11-30)
+  id: form-open-red
+  exit: in-pr 2026-11-30
+  check: test -f marker-absent
+
+- [ ] **gate built, asked of git** (2026-11-30)
+  id: form-open-git
+  exit: ai-does-it 2026-11-30
+  check: git -C core grep -q word origin/main -- helpers/x.cjs
+
+- [ ] **rule line written** (2026-11-30)
+  id: form-ok-declared
+  exit: ai-does-it 2026-11-30
+  form-ok: the delivery is this one rule line, nothing runs
+  check: test -f marker-present
+
+- [ ] **form-ok without a reason** (2026-11-30)
+  id: form-ok-empty
+  exit: ai-does-it 2026-11-30
+  form-ok:
+  check: test -f marker-present
+
+- [ ] **waits for a device** (2026-11-30)
+  id: form-open-later
+  exit: later-at-system 2026-11-30
+  check: test -f marker-present
+
+- [ ] **proved by a run** (2026-11-30)
+  id: run-open-own
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present && sleep 0
+
+- [ ] **proved by the merge** (2026-11-30)
+  id: merge-open-own
+  exit: in-pr 2026-11-30
+  check: git merge-base --is-ancestor HEAD HEAD
+
+- [x] **ticked on a word** (2026-11-30)
+  id: form-ticked-own
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present
+
+- [x] **ticked as done already, on a word** (2026-11-30)
+  id: form-ticked-done-already
+  exit: done-already 2026-11-30
+  check: grep -q x marker-absent
+
+- [x] **ticked without an exit line, on a word** (2026-11-30)
+  id: form-ticked-no-exit
+  check: ls marker-present
+
+- [x] **dropped** (2026-11-30)
+  id: form-ticked-drop
+  exit: drop 2026-11-30 superseded
+  check: test -f marker-present
+
+- [x] **ticked, the text is the delivery** (2026-11-30)
+  id: form-ticked-ok
+  exit: done-already 2026-11-30
+  form-ok: a document, read by people
+  check: test -f marker-present
+
+- [x] **ticked on a run** (2026-11-30)
+  id: run-ticked
+  exit: ai-does-it 2026-11-30
+  check: test -f marker-present && sleep 0
+""", encoding="utf-8")
+        with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 2, "budget_s": 30,
+                       "allowed": ["test", "grep", "ls", "sleep", "git grep", "git merge-base"]}, fh)
+        subprocess.run(["git", "init", "-q", root], capture_output=True)
+        subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "--allow-empty", "-m", "c"], capture_output=True)
+        rc, out = run(root, "--brief")
+        fo = next((l for l in out.splitlines() if "only a word or file" in l), "")
+        do = next((l for l in out.splitlines() if "done but still open" in l), "")
+        up = next((l for l in out.splitlines() if "green from its first run" in l), "")
+        ok("form-open-own" in fo and "form-open-red" in fo and "form-open-git" in fo,
+           "FORM-ONLY: an open own-work entry on test/grep/git grep alone is named", out)
+        ok("form-open-own" not in do and "form-open-own" not in up,
+           "FORM-ONLY: its green probe is neither DONE-OPEN nor UNPROVEN - it is no proof", out)
+        ok("form-ok-empty" in fo, "FORM-ONLY: `form-ok:` without a reason declares nothing", out)
+        ok("form-ok-declared" not in fo, "FORM-ONLY control: `form-ok: <why>` lets the probe count", out)
+        ok("form-open-later" not in fo, "FORM-ONLY control: an entry whose exit claims no delivery keeps its probe", out)
+        ok("run-open-own" not in fo and "merge-open-own" not in fo,
+           "FORM-ONLY control: a check with a run in it, and the merge, are proofs", out)
+        ok("form-ticked" not in fo, "FORM-ONLY names open entries only - ticked ones are the report's", out)
+        # Windows review of #731 (2026-12-02): three more word-or-file probes passed as proof of delivery
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lr", SCRIPT)
+        lr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lr)
+        for cmd in ("git show HEAD:docs/x.md | grep -q word", "git rev-parse --verify HEAD:docs/x.md",
+                    "gh pr view 5 --json title | grep -q word", "gh pr view 5 --json title,body | grep -q x"):
+            ok(lr.form_only(cmd), f"form_only: `{cmd}` is a word-or-file probe")
+        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
+            ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
+        rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")
+        res = json.loads(out)
+        ok(res == {"form-open-own": "form-only", "run-open-own": "pass", "form-ok-declared": "pass"},
+           "--ids: a form-only proof is 'form-only', never 'pass'", out)
+        rc, out = run(root, "--form-report")
+        t = [l for l in out.splitlines() if l.startswith("  ticked")]
+        ok(rc == 1 and len(t) == 3 and all(any(i in l for l in t) for i in
+                                           ("form-ticked-own", "form-ticked-done-already", "form-ticked-no-exit")),
+           "--form-report: three ticked entries that claim a delivery stand on a probe - exit 1", out)
+        ok(not any(i in out for i in ("form-ticked-drop", "form-ticked-ok", "run-ticked")),
+           "--form-report control: a dropped entry, a form-ok one and a run are not counted", out)
+        ok("3 ticked" in out and "4 open" in out and "2 more declare `form-ok`" in out,
+           "--form-report: the closing line counts ticked, open and declared", out)
+        text = (R / "docs" / "orders.md").read_text(encoding="utf-8")
+        for i in ("form-ticked-own", "form-ticked-done-already", "form-ticked-no-exit"):
+            text = text.replace(f"  id: {i}\n", f"  id: {i}\n  form-ok: fixture, declared on purpose\n")
+        (R / "docs" / "orders.md").write_text(text, encoding="utf-8")
+        rc, out = run(root, "--form-report")
+        ok(rc == 0 and "0 ticked" in out, "--form-report: with every ticked one declared or proved it is 0 - exit 0", out)
+        os.remove(R / ".claude" / "rules" / "ledgers.json")
+        rc, out = run(root, "--form-report")
+        ok(rc == 2 and "NOT counted" in out, "--form-report without registered ledgers is 'not counted', never 0", out)
+
     print()
     if fails:
         print(f"ledger-reconcile-test: {fails} FAILURE(S)")
