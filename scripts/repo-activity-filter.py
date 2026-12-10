@@ -165,21 +165,25 @@ def documents(raw: str) -> list:
 
 
 def review_items(docs: list, repo: str, since: str, limit: int) -> list:
-    """Flatten the GraphQL answer to one dict per review; say a gap where the answer is cut."""
-    items = []
-    for doc in docs:
-        prs = doc["data"]["repository"]["pullRequests"]["nodes"]
-        if limit and len(prs) >= limit and min(p.get("updatedAt") or "" for p in prs) > since:
-            print(f"WATCH-ERROR {repo} reviews: all {len(prs)} pull requests asked for changed since {since} - "
-                  f"reviews on older-changed ones are NOT read")
-        for pr in prs:
-            conn = pr.get("reviews") or {}
-            nodes = [r for r in conn.get("nodes") or [] if r]
-            stamps = [r.get("submittedAt") or "" for r in nodes]
-            if (conn.get("totalCount") or 0) > len(nodes) and stamps and min(stamps) > since:
-                print(f"WATCH-ERROR {repo} reviews: #{pr.get('number')} has more reviews since {since} "
-                      f"than the {len(nodes)} read - the older ones are NOT read")
-            items += nodes
+    """Flatten the GraphQL answer (one document per page, the caller pages down to the cursor and says
+    a cut at its page cap) to one dict per review; a PR that moved up between two page calls comes
+    twice and counts once. REPO_ACTIVITY_LIMIT still says a single unpaged answer that is cut."""
+    items, seen = [], set()
+    prs_all = [pr for doc in docs for pr in doc["data"]["repository"]["pullRequests"]["nodes"]]
+    if limit and len(prs_all) >= limit and min(p.get("updatedAt") or "" for p in prs_all) > since:
+        print(f"WATCH-ERROR {repo} reviews: all {len(prs_all)} pull requests asked for changed since {since} - "
+              f"reviews on older-changed ones are NOT read")
+    for pr in prs_all:
+        if pr.get("number") in seen:
+            continue
+        seen.add(pr.get("number"))
+        conn = pr.get("reviews") or {}
+        nodes = [r for r in conn.get("nodes") or [] if r]
+        stamps = [r.get("submittedAt") or "" for r in nodes]
+        if (conn.get("totalCount") or 0) > len(nodes) and stamps and min(stamps) > since:
+            print(f"WATCH-ERROR {repo} reviews: #{pr.get('number')} has more reviews since {since} "
+                  f"than the {len(nodes)} read - the older ones are NOT read")
+        items += nodes
     return items
 
 
