@@ -7,9 +7,7 @@
 set -u
 _D="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$_D/fixture-lib.sh"
 g() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -c user.name=t -c user.email=t@t -c core.hooksPath="$T/nohooks" -c init.defaultBranch=main "$@"; }
 mkdir -p "$T/nohooks"
 
@@ -35,4 +33,4 @@ case "$out" in *"names not checked"*) bad "a hook with a brain list still says n
 out=$(hook lone); rc=$?
 [ "$rc" = 0 ] && case "$out" in *"person names not checked"*) true ;; *) false ;; esac && ok "without a brain list the hook says names were not checked" || bad "no-brain case silent: rc=$rc $out"
 
-[ "$fail" = 0 ] && echo "test-pre-commit-names: all checks passed" || { echo "test-pre-commit-names: FAILED"; exit 1; }
+fixture_end

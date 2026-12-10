@@ -543,7 +543,7 @@ function presenceIn(top, selfId, now, projectRoot) {
   // A path that is gone (a deleted folder) keeps the real form of its nearest existing parent.
   const real = (p) => {
     const n = norm(p); const up = path.dirname(n);
-    try { return norm(fs.realpathSync.native(n)); } catch (e) { return up === n ? n : `${real(up)}/${path.basename(n)}`; }
+    try { return norm(fs.realpathSync.native(n)); } catch (e) { return up === n ? n : `${real(up)}/${path.basename(n)}`; }  // CHECK-OK: a path that does not exist yet resolves through its nearest existing parent - the fallback is the answer, not a silenced error
   };
   const t = real(top);
   const reg = registry().filter((r) => alive(r.pid));
