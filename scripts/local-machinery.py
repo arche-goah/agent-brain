@@ -1098,13 +1098,19 @@ def alpha_records(decl, repo, home, today):
                 if age > days:
                     out.append(f"{key} (record {r} not written for {age} d)")
                 continue
-            if not os.path.isfile(p):
+            # A blocking stop check traces to `<marker>.runs.jsonl` beside the recorders' `<marker>.jsonl` (core #730, after
+            # its Windows review); a declaration naming `<marker>.jsonl` is read with that sibling, the fresher write
+            # counts (round-2 review of the 2026-12-06 train: the trace had no reader, and a test alpha of a blocking
+            # check measured nothing again).
+            runs = p[:-len(".jsonl")] + ".runs.jsonl" if p.endswith(".jsonl") and not p.endswith(".runs.jsonl") else None
+            found = [f for f in (p, runs) if f and os.path.isfile(f)]
+            if not found:
                 # A URL written without its scheme (github.com/...) is a place, not a path - checked only after the
                 # path test, so a relative path that happens to look like a domain is still read as a path.
                 if not WEB_NO_SCHEME.match(r):
                     out.append(f"{key} (record {r} does not exist)")
                 continue
-            age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+            age = (now - datetime.date.fromtimestamp(max(os.path.getmtime(f) for f in found))).days
             if age > days:
                 out.append(f"{key} (record {r} not written for {age} d)")
     return out

@@ -175,6 +175,15 @@ out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-own-interval-silent" || bad
 decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"checks a PR head","record":["https://github.com/o/r/pull/9",".claude-state/rig.jsonl"],"record_days":40}}}'
 out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-list-with-url-silent" || bad "test-alpha-record-list-with-url-silent: $out"
 rm -f "$T/b/.claude-state/rig.jsonl"
+# round-2 review of the 2026-12-06 train: a blocking stop check traces to <marker>.runs.jsonl (core #730); a declaration
+# naming <marker>.jsonl reads it as its record
+decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"measures holds","record":".claude-state/rig.jsonl"}}}'
+: > "$T/b/.claude-state/rig.runs.jsonl"; touch -t 202610070000 "$T/b/.claude-state/rig.runs.jsonl"
+out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-read-from-runs-trace" || bad "test-alpha-record-read-from-runs-trace: $out"
+touch -t 202609010000 "$T/b/.claude-state/rig.runs.jsonl"
+out=$(run); grep -q 'no living record: scripts/rig-check.sh (record .claude-state/rig.jsonl not written for 37 d)' <<< "$out" \
+  && ok "test-alpha-runs-trace-silent-loud" || bad "test-alpha-runs-trace-silent-loud: $out"
+rm -f "$T/b/.claude-state/rig.runs.jsonl"
 # Windows review of #650 (2026-11-24): a URL without its scheme and a folder of runs were "does not exist";
 # a folder's freshness is its newest file, not the folder's own mtime
 decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"result on a page","record":"github.com/o/r/issues/3"}}}'
