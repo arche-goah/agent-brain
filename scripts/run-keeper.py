@@ -36,6 +36,8 @@ Usage: python3 scripts/run-keeper.py [--selftest] [--dry]
 import json, os, pathlib, shlex, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 ROOT = HERE.parent.parent if HERE.parent.name == 'core' else HERE.parent   # brain root when mounted as core/
 STATE = ROOT / '.claude-state'
 REGISTRY, LOG, MEMO, LOCK = STATE / 'runs.json', STATE / 'run-keeper.log', STATE / 'run-keeper-state.json', STATE / 'run-keeper.lock'
@@ -300,7 +302,7 @@ if __name__ == '__main__':
         sys.exit(0)
     try:
         runs = json.loads(REGISTRY.read_text(encoding='utf-8-sig')) if REGISTRY.exists() else []
-        memo = json.loads(MEMO.read_text(encoding='utf-8')) if MEMO.exists() else {}
+        memo = json_file.load(MEMO, {})
         g = gpu()
         report = one_pass(runs, processes(), g, memo, dry=dry)
         if not dry:   # a dry pass writes nothing: the log line is the scheduler's pulse
