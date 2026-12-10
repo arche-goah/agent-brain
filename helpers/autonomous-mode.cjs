@@ -362,13 +362,17 @@ function norm(s) { return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 4
  *  turn starts. Measured 2026-11-18 on the macOS instance: record 06:39:22 (mode_off), user record 06:39:31 - the
  *  forward-only window missed it, the words read "autonom" as an order, the operator's off-word did nothing. */
 const INTENT_BEFORE_MS = 30 * 60 * 1000;
-function intentFor(list, ts, text) {
+// forwardOnly (2026-12-10, release review 2.1.13, finding on #949): a reading that SWITCHES ON takes only the record the
+// classifier wrote after the text itself, never an older one - an `answer` record keeps the QUESTION as its prompt, so an
+// earlier answer to the same question matches by text, and the classifier is async: in the window where the answer's own
+// record is not written yet, round 1's record switched round 3's hesitation on.
+function intentFor(list, ts, text, forwardOnly) {
   const t = Date.parse(ts || '');
   if (Number.isNaN(t)) return null;
   const want = norm(text);
   const same = (r) => r.prompt === null || !want || norm(r.prompt).slice(0, want.length) === want.slice(0, norm(r.prompt).length);
   const hit = list.find((r) => r.at >= t && r.at - t <= INTENT_WINDOW_MS && same(r))
-    || list.filter((r) => r.prompt !== null && want && r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop();
+    || (forwardOnly ? null : list.filter((r) => r.prompt !== null && want && r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop());
   return hit ? hit.model : null;
 }
 
@@ -504,7 +508,7 @@ function promptModes(transcriptPath, cwd) {
           // operator asked for the mode first and the question only confirms it. Free text that names interactive or an
           // off-word stays interactive whatever the record says; no record yet (the classifier is async) = the words.
           const opt = (asked.labels || []).some((l) => String(l || '').trim() === String(a || '').trim());
-          const ia = opt ? null : intentFor(knownAnswers, d.timestamp, `Question: ${q}`);
+          const ia = opt ? null : intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true);   // its OWN record only (forwardOnly)
           if (ia && typeof ia.mode_on === 'boolean' && !(w.off.test(a) || INTER.test(a))) {
             state = ia.mode_change !== false && ia.mode_on === true && ia.mode_off !== true;
           } else state = confirmChoice(w, asked.labels, a, asked.direction);

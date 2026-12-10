@@ -194,6 +194,23 @@ got="$(node "$M" "$(native "$f")" "$(native "$IC")")"; [ "$got" = interactive ] 
 f="$T/mc5.jsonl"; tconfirm "$f" 2026-12-10T14:26:19Z "only the main session's orders" > "$f"
 arec 2026-12-10T14:26:26Z mc5 false false false > "$IC/.claude-state/intent-classifier.jsonl"
 got="$(node "$M" "$(native "$f")" "$(native "$IC")")"; [ "$got" = interactive ] && ok "a record that says no change keeps interactive (the record decides both ways)" || bad "record no: expected interactive, got $got"
+# Release review 2.1.13 (Windows instance, finding on #949): an OLDER answer's record switched a later free-text answer on.
+# An `answer` record keeps the QUESTION as its prompt, intentFor reaches 30 min back, and the classifier is async - in the
+# window where the answer's own record is not written yet, round 1's record (18.5 min old) was taken for round 3's
+# hesitation. Three rounds of the same question; only round 1 has a record; round 3 must stay interactive (its words).
+f="$T/mc6.jsonl"; {
+  tconfirm "$f" 2026-12-10T14:26:19Z "from now on only the main session's orders. only the main session does the watch"
+  printf '{"type":"user","timestamp":"2026-12-10T14:30:00Z","message":{"role":"user","content":"stop, continue interactively"}}\n'
+  printf '{"type":"user","timestamp":"2026-12-10T14:40:00Z","message":{"role":"user","content":"continue autonomously"}}\n'
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"k2","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"mode-confirm","multiSelect":false,"options":[{"label":"Collaboration watch + release (Recommended)"},{"label":"Collaboration watch only"},{"label":"Stay interactive"}]}]}}]}}\n' "$(js "$QC")"
+  printf '{"type":"user","timestamp":"2026-12-10T14:45:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"k2","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QC\"=\"hm, wait a moment\". You can now continue")"
+} > "$f"
+arec 2026-12-10T14:26:26Z mc6 true true false > "$IC/.claude-state/intent-classifier.jsonl"
+got="$(node "$M" "$(native "$f")" "$(native "$IC")")"; [ "$got" = interactive ] && ok "a free-text answer without a record of its own is not switched on by an older answer's record" || bad "round 3 on round 1's record: expected interactive, got $got"
+# the control: the same round-3 answer WITH its own record (written 7 s after it) is read by it, as in the 2026-12-10 pair
+{ cat "$f"; } > "$T/mc7.jsonl"
+{ arec 2026-12-10T14:26:26Z mc7 true true false; arec 2026-12-10T14:45:07Z mc7 true true false; } > "$IC/.claude-state/intent-classifier.jsonl"
+got="$(node "$M" "$(native "$T/mc7.jsonl")" "$(native "$IC")")"; [ "$got" = autonomous ] && ok "control: its own record (7 s later) still decides" || bad "own record: expected autonomous, got $got"
 # finding 3: a misordered option list is held at ask time
 QM='{"questions":[{"question":"Mode?","header":"mode-confirm","options":[{"label":"Stay interactive"},{"label":"The open list"}]}]}'
 [ "$(hook AskUserQuestion "$T/1.jsonl" s12 "$QM" | pre)" = held ] && ok "pre: the interactive option first is held" || bad "pre: a misordered list passed"
