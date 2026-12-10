@@ -65,6 +65,23 @@ for p in '<task-notification>\n<task-id>x</task-id> done</task-notification>' '<
 done
 [ "$n1" = "$(lines)" ] && ok "a background notice and a peer message are not classified" || bad "a notice wrote a line"
 
+# 2026-12-10, the instance alpha's two fields ported: mode_change decides first, approves_write reads the shown plan
+vstub() { printf 'process.stdin.resume();let i="";process.stdin.on("data",(d)=>i+=d);process.stdin.on("end",()=>{require("fs").writeFileSync(%s,i);console.log(JSON.stringify(%s))});\n' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$T/seen.txt")")" "$1" > "$T/v.cjs"; }
+vstub '{asks_open:false,mode_change:false,mode_on:true,mode_off:false,correction:false,condition:false,orders_task:false,approves_write:false}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("you are interactive now? what made you switch?")))' "$H")
+case "$out" in *'"mode_change":false'*'"mode_on":false'*) ok "mode_change false forces mode_on false (talk ABOUT the mode switches nothing)";; *) bad "mode_change gate: $out";; esac
+vstub '{asks_open:false,mode_on:true,mode_off:false,correction:false,condition:false,orders_task:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("work through it autonomously")))' "$H")
+case "$out" in *'"mode_change":true'*'"mode_on":true'*) ok "a model answer without mode_change keeps the change it names (control)";; *) bad "no mode_change key: $out";; esac
+case "$out" in *'"approves_write":false'*) ok "the record carries all eight fields";; *) bad "eight fields: $out";; esac
+grep -q '"approves_write": bool' "$H" && grep -q '"mode_change": bool' "$H" && ok "the instruction asks for mode_change and approves_write" || bad "instruction lacks a field"
+TP="$T/plan.jsonl"; printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"WRITE-PLAN: sw-1:port_role\\nshall I?"}]}}\n' > "$TP"
+printf '{"prompt":"switch it on and leave it on","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+grep -q "Plan shown before the message" "$T/seen.txt" && grep -q "WRITE-PLAN: sw-1:port_role" "$T/seen.txt" && ok "a typed consent is classified with the write plan shown before it" || bad "plan context missing: $(head -c 200 "$T/seen.txt")"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done, nothing planned"}]}}\n' > "$TP"
+printf '{"prompt":"ok","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+grep -q "Plan shown before the message" "$T/seen.txt" && bad "a plan context was sent without a WRITE-PLAN line" || ok "no WRITE-PLAN line, no plan context (control)"
+
 # Windows review of #594 (2026-11-18): an npm install leaves claude.cmd, which spawnSync cannot start without a shell
 WB="$T/winbin"; mkdir -p "$WB/node_modules/@anthropic-ai/claude-code"; : > "$WB/claude.cmd"; : > "$WB/node_modules/@anthropic-ai/claude-code/cli.js"
 r="$(node -e 'const {resolveBin}=require(process.argv[1]);const [c,a]=resolveBin("claude","win32",process.argv[2]);process.stdout.write((c===process.execPath?"node":c)+" "+a.join(" "))' "$H" "$WB")"

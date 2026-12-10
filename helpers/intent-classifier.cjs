@@ -40,10 +40,14 @@ const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const LOG = process.env.INTENT_CLASSIFIER_LOG || path.join(ROOT, '.claude-state', 'intent-classifier.jsonl');
 const MODEL = process.env.INTENT_CLASSIFIER_MODEL || 'sonnet';
 const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
-const KEYS = ['asks_open', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task'];
+// mode_change (2026-11-24, ported from the instance alpha 2026-12-10): decided FIRST; without it mode_on and mode_off are
+// forced false - measured that morning on the macOS instance, five messages ABOUT the mode flipped it four times in ten
+// minutes. approves_write (2026-12-09, ported 2026-12-10): consent to a shown write plan, read by an instance gate for
+// event-network writes after three clear releases were held by its word list.
+const KEYS = ['asks_open', 'mode_change', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task', 'approves_write'];
 
 const INSTRUCTION = `Classify the operator's message to an AI assistant. Answer with ONE line of JSON and nothing else:
-{"asks_open": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool}
+{"asks_open": bool, "mode_change": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool, "approves_write": bool}
 asks_open: the operator asks what is open, pending or needed from them, or asks for the open questions or decisions to be put
   to them now ("any other open questions to me now", "what do you need from me") (any wording, any language).
   TRUE also when an order to go on working asks in the same message for the questions that block the work ("go on with the
@@ -55,6 +59,21 @@ asks_open: the operator asks what is open, pending or needed from them, or asks 
   FALSE for a factual question about a NAMED thing - what is not yet ordered, which deadline falls on a date, what a file says
   ("what is not ordered yet? and which deadline is on the 18th?") - it wants information, not the questions or decisions
   for the operator; "not yet" or "open" inside such a question does not make it one.
+mode_change: decide this FIRST, before mode_on and mode_off. The assistant works in one of two modes: autonomous (works on its
+  own, collects its questions) or interactive (asks at once). Does the operator, with THIS message, want the mode to be
+  DIFFERENT from now on, or want a mode the assistant wrongly left to be restored? TRUE only then - the message sets or
+  restores a mode. FALSE whenever the message is ABOUT the modes without setting one: it asks which mode is active or since
+  when or why it changed ("you are in interactive mode now? it was autonomous, what made you switch?", "when did I say you
+  should work interactively?"); it reports or disputes what the mode was ("the mode has not been autonomous since then");
+  it asks for an analysis of a mode switch ("analyse that properly"); it discusses how the modes or their detection should
+  work ("the classifier must see whether there is any intention to change the mode at all"); or it says HOW something
+  should be put to the operator ("questions interactively" = put the questions through the question tool - that is
+  asks_open, no mode). When in doubt between "talks about the mode" and "sets the mode": FALSE - a missed switch costs one
+  more sentence from the operator, a wrong switch silently changes how the assistant works.
+  An answer in the question tool to a question that asked WHAT is to be handled autonomously (a mode confirmation after the
+  operator asked for the autonomous mode) names the scope: a scope in free text ("from now on only the main session's
+  orders") is mode_change TRUE and mode_on TRUE; hesitation ("hm, not sure") or "stay interactive" is not.
+  When mode_change is false, mode_on and mode_off are both false.
 mode_on: the operator ORDERS the assistant to work on its own without asking, now (not a mention, not a question about it).
   The short word "auto mode" at the start of the message is such an order; "ask mode" is never one.
   FALSE when "autonomous" only settles the default or start setting ("keep the default autonomous", "start sessions
@@ -70,10 +89,19 @@ mode_on: the operator ORDERS the assistant to work on its own without asking, no
   reason", "why do you do all this only after being asked several times?") - a correction about the work, not the mode.
   FALSE for a report that something asked interactively during auto mode, and for a question about what a go would do
   ("the settings change came up interactively in auto mode", "if I give the go, will there be interactive prompts again?").
+  FALSE when the operator REPORTS what a device, tool or OS did without asking ("the flash goes through without a prompt")
+  - "without asking" there describes the machine, not an order to the assistant (2026-11-20).
+  FALSE when the operator asks for FEWER questions on a task or more independence in it ("decide that yourself", "I just
+  don't want three questions before a harmless port change", "it is the lab!") - the assistant decides more itself while
+  the operator stays in the dialog; the mode needs the mode word (2026-12-09).
   FALSE when the operator explains or checks what the INTERACTIVE mode means while staying in it.
   TRUE when the operator complains that the assistant switched to interactive by itself, or is NOT working autonomously
-  although autonomy was ordered - such a message is a correction AND mode_on, both true.
-  TRUE when the order is limited to a scope or a role ("work only these tasks on your own").
+  although autonomy was ordered - such a message is a correction AND mode_on, both true - but ONLY when the message itself
+  names autonomy as what was ordered or wanted. A message that says autonomy was never ordered ("I never said you should
+  work autonomously") is mode_on FALSE and mode_off TRUE; a complaint that the assistant stopped or left items open names no
+  mode (FALSE); a complaint that the assistant switched TO autonomous is mode_on FALSE and mode_off TRUE (2026-11-18).
+  TRUE when the order is limited to a scope or a role ("work only these tasks on your own", "helper session: take the
+  tasks of the other sessions and work them autonomously") - a narrow scope is still the order.
 mode_off: the operator ends that autonomous mode - the short word "ask mode" always does; or orders interactive or normal work
   again ("continue interactively", "normal mode", "not autonomous anymore"), or says they are back.
   TRUE when the operator says the switch to autonomous was wrong or not wanted, or asks to be set back to interactive
@@ -86,6 +114,12 @@ correction: the operator says the ASSISTANT did something wrong, missed somethin
 condition: the operator ties a step to an event that must come first ("merge it once CI is green", "clear it with X, then ...") -
   not a word order ("first A, then B" describing a layout), not a reason, not a description of the past.
 orders_task: the operator orders work to be done now (build, fix, check, merge, write ...) - not a greeting, not a status question.
+approves_write: a write plan stands before the message (a line "WRITE-PLAN: <device>:<tool>", in the "Plan shown before" part
+  or in the question the operator answers). TRUE when the message consents to carrying out THAT plan now, in any wording
+  and language: "yes", "go", "fine", "I released it already", "switch it on and leave it on", a chosen option that approves
+  it, an impatient "what are you waiting for? I gave you the order already". FALSE when there is no such plan, and when the
+  message refuses, defers or holds it ("no", "not yet", "wait", "later"), asks about it ("why?", "what does that do?"),
+  ties it to an event that has not happened ("only after the show"), or approves only a different change.
 
 Message:
 `;
@@ -106,7 +140,7 @@ function wordVerdict(text) {
   let w;
   try { w = require('./autonomous-mode.cjs').words(ROOT); } catch (e) { return null; }  // CHECK-OK: no word verdict in the record (measurement only); the gates compute their own
   const t = (rx) => (rx ? rx.test(text) : null);
-  return { asks_open: w.ask.test(text), mode_on: w.on.test(text), mode_off: w.off.test(text),
+  return { asks_open: w.ask.test(text), mode_change: null, mode_on: w.on.test(text), mode_off: w.off.test(text),
     correction: t(rxOf('root-cause-patterns.json', 'correction_patterns', 'iu')),
     condition: t(rxOf('condition-patterns.json', 'condition_patterns', 'iu')),
     orders_task: t(rxOf('start-report-patterns.json', 'order_patterns', 'i')) };
@@ -132,13 +166,31 @@ function resolveBin(bin, platform = process.platform, pathEnv = process.env.PATH
   return [null, []];   // nothing to start: modelVerdict records why instead of a silent ENOENT
 }
 
-function modelVerdict(text) {
+/** The assistant's last message before this prompt, when it shows a write plan (WRITE-PLAN line): the object a typed
+ *  consent like "switch it on and leave it on" consents to. A question-tool answer carries its question (and plan). */
+function planContext(transcriptPath) {
+  let lines;
+  try { lines = fs.readFileSync(transcriptPath, 'utf8').split('\n'); } catch (e) { return ''; }  // CHECK-OK: no plan context = approves_write judged on the message alone (false without a plan); it decides nothing by itself
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let d; try { d = JSON.parse(lines[i]); } catch (e) { continue; }
+    const m = d && d.message;
+    if (!m || m.role !== 'assistant') continue;
+    const t = typeof m.content === 'string' ? m.content
+      : Array.isArray(m.content) ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n') : '';
+    if (!t.trim()) continue;   // a tool-call-only turn: look further back for the words the operator read
+    return /WRITE-PLAN:/.test(t) ? t.slice(-1500) : '';
+  }
+  return '';
+}
+
+function modelVerdict(text, context) {
   const args = ['-p', '--model', MODEL, '--settings', '{"disableAllHooks": true}'];
   // a .cjs/.js stub runs through node - the fixture's stand-in for the model on every OS (no shebang on Windows)
   const [cmd, pre] = resolveBin(BIN);
   if (!cmd) { modelVerdict.why = `no ${BIN} binary found on PATH (win32: .exe, or the npm shim's target)`; return null; }
   const r = spawnSync(cmd, [...pre, ...args], {
-    input: INSTRUCTION + text.slice(0, 4000), encoding: 'utf8', timeout: 60000, cwd: os.tmpdir(),
+    input: (context ? INSTRUCTION.replace(/Message:\n$/, `Plan shown before the message (the assistant's last words):\n${context}\n\nMessage:\n`) : INSTRUCTION)
+      + text.slice(0, 4000), encoding: 'utf8', timeout: 60000, cwd: os.tmpdir(),
     env: { ...process.env, INTENT_CLASSIFIER_CHILD: '1' },
   });
   if (r.status !== 0) return null;
@@ -146,7 +198,11 @@ function modelVerdict(text) {
   if (!m) return null;
   try {
     const o = JSON.parse(m[0]);
-    return Object.fromEntries(KEYS.map((k) => [k, o[k] === true]));
+    const v = Object.fromEntries(KEYS.map((k) => [k, o[k] === true]));
+    // the first decision gates the other two; a model that answers without the key intends a change when it names one
+    if (typeof o.mode_change !== 'boolean') v.mode_change = v.mode_on || v.mode_off;
+    if (!v.mode_change) { v.mode_on = false; v.mode_off = false; }
+    return v;
   } catch (e) { return null; }  // CHECK-OK: an unparsable model answer is recorded as no verdict; a gate without a record falls back to the words
 }
 
@@ -209,7 +265,7 @@ function answerText(inp) {
   }).join('\n\n');
 }
 
-module.exports = { resolveBin, wordVerdict, modelVerdict, differ, prompts, answerText };
+module.exports = { resolveBin, wordVerdict, modelVerdict, differ, prompts, answerText, planContext };
 
 if (require.main === module) {
   const a = process.argv.slice(2);
@@ -227,7 +283,7 @@ if (require.main === module) {
         const text = answer ? answerText(inp) : String(inp.prompt || '');
         if (!text.trim()) hookExit(0);
         if (!answer && (NOT_OPERATOR.test(text) || isNotification(text))) hookExit(0);
-        const w = wordVerdict(text), m = modelVerdict(text);
+        const w = wordVerdict(text), m = modelVerdict(text, answer ? '' : planContext(inp.transcript_path));
         log({ mode: answer ? 'answer' : 'hook', session: inp.session_id, words: w, model: m, differ: differ(w, m), prompt: text.slice(0, 160) });
       } catch (e) { /* never blocks */ }  // CHECK-OK: the classifier hook records and never holds a prompt; the gates read its record or the words
       hookExit(0);
