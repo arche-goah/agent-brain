@@ -38,7 +38,8 @@
 10. **A commitment about future behaviour becomes a MECHANISM in the same turn**
     (2026-10-09; sharpened 2026-10-26, the operator: "a rule entered in the feedback amounts
     to an empty promise in the long run"): "from now on I will…" binds only when the same
-    turn builds what enforces it — a gate, a script a hook runs, gate data, a CI step. Rule
+    turn builds what carries it — a tool or default that does it, a writer, a record with a
+    named reader, a CI step, a gate only where none of these can. Rule
     text, memory or a feedback entry is prose and does not carry it; prose only with the
     operator's quoted ok. Carriers: `core/helpers/commitment-carrier-gate.cjs` (turn end),
     `core/scripts/carrier-audit.py` (pre-commit on new lessons, report on old ones),
