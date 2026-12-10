@@ -94,6 +94,17 @@ PYEOF
       "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
         || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
+    # train/next: the release PR's member list comes from the branch, never typed (helpers/train-members.cjs; release
+    # 2.1.11 #915 needed it by hand, and a member left out of a typed list rides to main unread by every gate)
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      git fetch -q origin main || die "fetch of main failed - the member list needs origin/main"
+      echo "## Merge train - release $VER over train/next"
+      echo
+      echo "Members (from git: every PR merged into train/next since main; each needs its own content review at that head):"
+      echo
+      node "$DN/helpers/train-members.cjs" "$DN" origin/main "$base" || die "the member list of train/next could not be read"
+      echo
+    fi
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
   tag)
