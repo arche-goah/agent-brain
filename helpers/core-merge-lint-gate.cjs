@@ -130,8 +130,13 @@ function releaseMember(dir, head, args) {
   if (!dst || dst === 'HEAD') { try { dst = git(['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD']).trim(); } catch (e) { return false; } }  // CHECK-OK: unreadable branch = no exemption (strict side)
   dst = dst.replace(/^refs\/heads\//, '');
   if (!dst || dst === 'HEAD' || dst === 'main' || dst === RELEASE_BRANCH) return false;
-  try { git(['-C', dir, 'merge-base', '--is-ancestor', `origin/${RELEASE_BRANCH}`, head]); return true; }
-  catch (e) { return false; }  // CHECK-OK: not built on the release branch (or no such ref) = the stamp is owed
+  // Built on the release branch = it carries at least one release-branch commit that main does not have. Not "the
+  // current tip is an ancestor": the tip moves with every member merge, and a branch cut a few merges back is still a
+  // member (2026-12-10, release 2.1.13: the tip test held such a push for a stamp).
+  try {
+    const base = git(['-C', dir, 'merge-base', head, `origin/${RELEASE_BRANCH}`]).trim();
+    return Boolean(base) && Number(git(['-C', dir, 'rev-list', '--count', `origin/main..${base}`]).trim()) > 0;
+  } catch (e) { return false; }  // CHECK-OK: not built on the release branch (or no such ref) = the stamp is owed
 }
 
 function judgePush(cmd, repo, root, ps) {
