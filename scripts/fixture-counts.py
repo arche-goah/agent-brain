@@ -129,6 +129,7 @@ def main(argv=None):
     # at the producer, for every reader
     try:
         sys.stdout.reconfigure(newline="\n")
+        sys.stderr.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):  # CHECK-OK: a stream without reconfigure (a test double) keeps its own newline
         pass
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
