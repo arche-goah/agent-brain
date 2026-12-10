@@ -42,7 +42,7 @@ mkdir -p "$T/reviews"
 node -e '
 const ans = "y".repeat(30);
 require("fs").writeFileSync(process.argv[2], JSON.stringify({ body: "Risk: low - fixture <!-- instance-key: 1111111111 -->", headRefOid: process.argv[1], files: [], reviews: [],
-  comments: [{ createdAt: "2026-12-07T09:00:00Z", body: `Content review at ${process.argv[1]}\nFit: ${ans}\nDesign: ${ans}\nCost: ${ans}\nGaps: ${ans}\nModel: claude-opus-5-5\n<!-- instance-key: 2222222222 -->` }] }));
+  comments: [{ createdAt: "2026-12-07T09:00:00Z", body: `Content review at ${process.argv[1]}\nFit: fit ${ans}\nDesign: design ${ans}\nCost: cost ${ans}\nGaps: gaps ${ans}\nModel: claude-opus-5-5\n<!-- instance-key: 2222222222 -->` }] }));
 ' -- "$TWO_HEAD" "$T/reviews/rev-2.json"
 CONTENT_REVIEW_GATE_GH="$(native "$T/gh-reviews.js")"; MT_REVIEWS="$(native "$T/reviews")"; export CONTENT_REVIEW_GATE_GH MT_REVIEWS
 
@@ -120,7 +120,7 @@ pr77() {
   node -e '
 const [members, verdict, extra, head, file] = process.argv.slice(1);
 const ans = "x".repeat(30);
-const c = verdict ? [{ createdAt: "2026-12-07T10:00:00Z", body: `Fit: ${ans}\nDesign: ${ans}\nCost: ${ans}\nGaps: ${ans}\nModel: claude-opus\nVerdict: ${verdict} at ${head}\n<!-- instance-key: abcdef1234 -->` }] : [];
+const c = verdict ? [{ createdAt: "2026-12-07T10:00:00Z", body: `Fit: fit ${ans}\nDesign: design ${ans}\nCost: cost ${ans}\nGaps: gaps ${ans}\nModel: claude-opus\nVerdict: ${verdict} at ${head}\n<!-- instance-key: abcdef1234 -->` }] : [];
 require("fs").writeFileSync(file, JSON.stringify({ body: "## Merge train train/frozen\n\nContains:\n" + members + (extra ? "\n\nRounds after the review request:\n" + extra : ""), headRefOid: head, comments: c, reviews: [] }));
 ' -- "$1" "${2:-}" "${3:-}" "$FHEAD" "$T/pr77.json"
 }
