@@ -119,6 +119,33 @@ const HOOK_ECHO = /^\s*Stop hook feedback/;
 // One definition of "notification record", shared with every gate's cooldown count.
 const { isNotification, queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
 
+// An agent that reports through the SubagentHandback tool (Claude Code v2.1.271+) leaves its REPORT in that tool call's
+// `message`, and its last text block is closing text or empty (measured 2026-12-06 on a macOS instance: 2 of 2 agent
+// transcripts; the hooks reference says the same of `last_assistant_message`). The checks read the last assistant text,
+// so they get a view of the agent transcript with the last handed-back report appended as the final text. The agent's
+// own file is never written; without a handback the original path is returned unchanged.
+function handbackView(p) {
+  try {
+    let report = null;
+    const raw = fs.readFileSync(p, 'utf8');
+    for (const line of raw.split('\n')) {
+      if (!line.includes('SubagentHandback')) continue;
+      let r; try { r = JSON.parse(line); } catch (e) { continue; }
+      const c = r && r.message && r.message.content;
+      if (Array.isArray(c)) for (const b of c) {
+        if (b && b.type === 'tool_use' && b.name === 'SubagentHandback' && b.input && typeof b.input.message === 'string') report = b.input.message;
+      }
+    }
+    if (report === null) return p;
+    // ponytail: one small temp dir per agent stop, left to the OS temp cleanup; reap it if agent stops get frequent
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'subagent-stop-'));
+    const view = path.join(dir, path.basename(p));
+    fs.writeFileSync(view, raw.replace(/\n?$/, '\n') + JSON.stringify({ type: 'assistant', message: { role: 'assistant',
+      content: [{ type: 'text', text: report }] } }) + '\n');
+    return view;
+  } catch (e) { return p; }   // unreadable: the rows read what they read before
+}
+
 function recordText(msg) {
   if (typeof msg.content === 'string') return msg.content;
   if (!Array.isArray(msg.content) || msg.content.some((b) => b.type === 'tool_result')) return null;
@@ -448,7 +475,7 @@ process.stdin.on('end', async () => {
     .filter((c) => (sub ? c.subagent === true : true) && (!reissue || c.onReissue === 'run'))
     .map((c) => (sub ? { ...c, mode: c.subagent_mode === 'block' ? c.mode : 'record' } : c));
   if (eligible.length === 0) hookExit(0);
-  if (sub && input.agent_transcript_path) input = { ...input, transcript_path: input.agent_transcript_path, subagent: true };
+  if (sub && input.agent_transcript_path) input = { ...input, transcript_path: handbackView(input.agent_transcript_path), subagent: true };
 
   const kind = input.transcript_path ? turnKind(input.transcript_path) : 'unknown';
   const payload = { ...input, turn_kind: kind };

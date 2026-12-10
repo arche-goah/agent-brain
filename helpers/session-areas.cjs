@@ -139,6 +139,9 @@ function areasFromCall(input) {
   for (const words of commitCalls(ti.command, ps)) {
     const ci = words.indexOf('commit');
     const sh = shared[k++];
+    // A target directory the command names through a variable it does not set is unknown: no area at all, never a guess
+    // at the cwd (measured 2026-12-06: `git -C $W commit -- mcp/scripts/x.sh` was recorded as `<brain>/mcp/scripts`).
+    if (sh ? sh.unresolved : /\$/.test(words.slice(0, ci).join(' '))) continue;
     const c = words.slice(0, ci).indexOf('-C');   // `git commit -C <sha>` after the verb is a message source
     // A leading `~` is the home folder (measured 2026-11-20: `git -C ~/Projects/<repo> commit -- scripts/x.py` from
     // the brain resolved to `<brain>/~/...`, no folder, and the file landed in `<brain>/scripts` - a false OVERLAP).
@@ -160,6 +163,7 @@ function areasFromCall(input) {
       continue;
     }
     for (const s of specs) {
+      if (/\$/.test(s)) continue;   // a pathspec through an unset variable is unknown too
       const abs = path.resolve(repoRoot(norm(base)) || base, nativePath(s));
       let isDir = false; try { isDir = fs.statSync(abs).isDirectory(); } catch (e) { isDir = false; }
       out.push(areaOf(abs, isDir));
@@ -184,7 +188,10 @@ function sessions(root, now) {
     if (!rec || !rec.id) continue;
     const reg1 = reg.find((r) => r.sessionId === rec.id);
     const pid = reg1 ? reg1.pid : rec.pid;
-    const gone = pid ? !alive(pid) : (now - Date.parse(rec.updated || 0)) / 36e5 > NO_PID_TTL_H;
+    // A cleared session (/clear) keeps its process: the registry then names the SAME pid with a NEW session id, and
+    // the old record - claims included - would live as long as the process (incident 2026-12-09, a claim held 2 days).
+    const replaced = !reg1 && pid && reg.some((r) => String(r.pid) === String(pid) && r.sessionId !== rec.id);
+    const gone = replaced || (pid ? !alive(pid) : (now - Date.parse(rec.updated || 0)) / 36e5 > NO_PID_TTL_H);
     if (gone) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* another session pruned it */ } continue; }
     const s = byId.get(rec.id) || { id: rec.id, name: rec.name || rec.id.slice(0, 8), pid, status: '', sock: reg1 ? reg1.messagingSocketPath || '' : '' };
     byId.set(rec.id, { ...s, areas: rec.areas || {}, claims: rec.claims || [], told: rec.told || [] });
@@ -267,18 +274,24 @@ function overlaps(me, peers, now, talked) {
   const out = [];
   const mine = recent(me, now);
   for (const p of peers) {
+    if (p.pid && me.pid && String(p.pid) === String(me.pid)) continue; // one process is never its own peer (2026-12-09)
     const theirs = recent(p, now);
     if (talkedWith(talked, p)) {
       for (const c of p.claims || []) for (const [a, va] of mine) if (claimMeets(c, a, va, true)) out.push({ key: `${p.id}|c|${c.file ? c.path : a}`, peer: p, path: c.file ? c.path : a, why: `claimed by ${p.name}${c.note ? ` (${c.note})` : ''}` });
       for (const c of me.claims || []) for (const [b, vb] of theirs) if (claimMeets(c, b, vb, true)) out.push({ key: `${p.id}|m|${c.file ? c.path : b}`, peer: p, path: c.file ? c.path : b, why: `claimed by ${me.name}${c.note ? ` (${c.note})` : ''}, written by ${p.name}` });
       continue;
     }
+    // A session that holds file claims has named its files: against it, two writes meet only on a common file, not
+    // on folders that contain each other (measured 2026-12-06: a peer with claims on scripts/onpc-watch*.sh wrote
+    // scripts/onpc-watch.sh, and "both write scripts/hooks" came every few minutes against a session writing hooks).
+    const byFile = [me, p].some((s) => (s.claims || []).some((c) => c.file));
     for (const [a, va] of mine) {
       for (const [b, vb] of theirs) {
         // nested folders meet only where the outer record's writes reach into the inner folder (reachesInto)
         if (a !== b && (inside(b, a) ? !reachesInto(a, va, b) : inside(a, b) && !reachesInto(b, vb, a))) continue;
         const aRepo = va.root === a; const bRepo = vb.root === b;
         if (a === b ? aRepo : !((inside(a, b) && !bRepo) || (inside(b, a) && !aRepo))) continue;
+        if (byFile && (va.files || []).length && (vb.files || []).length && !va.files.some((f) => vb.files.includes(f))) continue;
         const at = a.length >= b.length ? a : b;
         out.push({ key: `${p.id}|w|${at}`, peer: p, path: at, why: 'both write' });
       }
@@ -518,4 +531,43 @@ if (require.main === module) {
   }
 }
 
-module.exports = { areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd };
+/** Who works in the checkout `top`, for shared-working-copy-guard: the live peers with their evidence (their
+ *  session folder is inside it, a claim inside or around it, a recent write inside it) and whether this session
+ *  claims it. A peer's record is read from its own brain (`<its cwd>/.claude-state/session-areas/`) and from
+ *  `projectRoot`, so a session of another project that wrote here counts too. `livePeers` is the number of live
+ *  peers the registry names: 0 means the registry could not tell (the guard then keeps its count rule).
+ *  Measured 2026-12-08 on the macOS instance: a `git -C <brain>/core merge` was refused because a second session
+ *  ran - one that worked only in docs/ of the brain, never in core/. */
+function presenceIn(top, selfId, now, projectRoot) {
+  // Paths compared as the disk names them: git gives the real path, a record may hold a link form (/tmp, /var on macOS).
+  // A path that is gone (a deleted folder) keeps the real form of its nearest existing parent.
+  const real = (p) => {
+    const n = norm(p); const up = path.dirname(n);
+    try { return norm(fs.realpathSync.native(n)); } catch (e) { return up === n ? n : `${real(up)}/${path.basename(n)}`; }
+  };
+  const t = real(top);
+  const reg = registry().filter((r) => alive(r.pid));
+  const roots = [...new Set([projectRoot, ...reg.map((r) => r.cwd)].filter(Boolean).map(norm))];
+  const recOf = (id) => {
+    for (const r of roots) { const rec = readJson(path.join(stateDir(r), `${id}.json`), null); if (rec) return rec; }
+    return null;
+  };
+  const peers = [];
+  let livePeers = 0;
+  for (const r of reg) {
+    if (r.sessionId === selfId) continue;
+    livePeers += 1;
+    const name = r.name || r.sessionId.slice(0, 8);
+    if (r.cwd && inside(real(r.cwd), t)) { peers.push({ name, why: 'its session folder is in this checkout', firm: true }); continue; }
+    const rec = recOf(r.sessionId) || {};
+    const c = (rec.claims || []).find((x) => inside(real(x.path), t) || inside(t, real(x.path)));
+    if (c) { peers.push({ name, why: `claims ${tilde(c.path)}`, firm: true }); continue; }
+    const w = recent(rec, now).find(([a]) => inside(real(a), t));
+    if (w) peers.push({ name, why: `wrote in ${tilde(w[0])} ${ago(w[1].at, now)}`, firm: false });
+  }
+  const own = recOf(selfId) || {};
+  const ownClaim = (own.claims || []).some((x) => inside(t, real(x.path)));
+  return { peers, ownClaim, livePeers };
+}
+
+module.exports = { areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd, presenceIn };

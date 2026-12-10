@@ -154,7 +154,10 @@ const REPORT_ASK_BUILTIN = [
   `\\breport\\s+back\\s+(?:when|once|as\\s+soon\\s+as)\\b${NOT_A_STATE}`,
 ];
 // The case names of --only / --skip (header, CASE SELECTION).
-const CASES = ['shared-memory', 'pr-watch', 'reload', 'ci-watch', 'hand-step', 'report-ask', 'thread-ask', 'standing-watch', 'done-claim'];
+const CASES = ['shared-memory', 'pr-watch', 'reload', 'ci-watch', 'hand-step', 'report-ask', 'thread-ask', 'standing-watch', 'done-claim', 'review-mirror'];
+// (i) a review act on a PR: review, comment, merge, ready, close - and the raw API forms of review and comment.
+// A read of the same API paths (no field, no POST) is no act.
+const REVIEW_ACT = /\bgh\s+pr\s+(?:review|comment|merge|ready|close)\b|\bgh\s+api\b(?=[^\n|;&]*(?:\s-[fF]\s|--(?:raw-)?field\b|--input\b|POST))[^\n|;&]*\/(?:pulls\/\d+\/reviews|issues\/\d+\/comments)\b/;
 function caseSelection(argv) {
   const list = (flag) => {
     const i = argv.findIndex((a) => a === flag || a.startsWith(`${flag}=`));
@@ -781,15 +784,32 @@ function main(input) {
     const smPush = shell.some((c) => isGitPush(c.cmd) && c.cmd.includes(repoName));
     if (!smPush || !fs.existsSync(repo)) continue;
     const files = awaiting(repo, since);
-    if (files.length && !smWatched(root, label)) {
+    // A reply to a shared-memory request may come on GitHub (a PR comment, a review, a merge): a plain shared-memory
+    // watcher misses it (2026-12-07: a whole-train check came as a PR comment, the operator saw it first). The default
+    // channel counts as watched only with the collab watch alive, which covers both. Operator 2026-12-07 (translated):
+    // "whoever watches the collaborators never watches only the shared memory, always the GitHub activity too".
+    if (files.length && !(smWatched(root, label) && (label || prWatched(root, calls)))) {
       missing.push({ text: label
         ? `shared-memory [${label}]: ${files.slice(0, 3).join(', ')} waits on another party — arm `
           + 'Monitor({command: "bash core/scripts/collab-watch.sh", timeout_ms: 1800000}) (it watches every channel); '
           + 'mark a pure report `status: info`'
         : `shared-memory: ${files.slice(0, 3).join(', ')} waits on another party — arm `
-          + 'Monitor({command: "bash core/scripts/shared-memory-watch.sh watch 60", timeout_ms: 1800000}) '
-          + '(or collab-watch); mark a pure report `status: info`',
+          + 'Monitor({command: "bash core/scripts/collab-watch.sh", timeout_ms: 1800000}) (shared memory AND GitHub: '
+          + 'the reply may come as a PR comment or review); mark a pure report `status: info`',
       covered: (ends) => files.every((f) => listed(ends, [path.basename(f).replace(/\.md$/, '')])) });
+    }
+  }
+  // (i) review-mirror: a review act on GitHub (review, comment, merge, ready, close) is mirrored into the shared memory in
+  // the same turn, so the other party's watcher of the shared memory sees it too. Operator 2026-12-07 (translated):
+  // "whoever reviews, comments on or approves a PR never acts only on GitHub, but always writes a short shared-memory
+  // entry that mirrors and references the task".
+  if (want('review-mirror')) {
+    const acts = shell.filter((c) => !c.failed && REVIEW_ACT.test(stripQuoted(c.cmd)));
+    const mirrored = shell.some((c) => !c.failed && /shared-memory-post\.py\b/.test(c.cmd));
+    if (acts.length && !mirrored) {
+      missing.push({ text: `review act on GitHub not mirrored: ${acts.slice(0, 2).map((c) => (stripQuoted(c.cmd).match(REVIEW_ACT) || [''])[0]).join(', ')}`
+        + ' — write a short shared-memory entry that names the PR and what was done (core/scripts/shared-memory-post.py '
+        + 'note|reply ... --area <topic>), then push it', covered: ghListed(acts, root) });
     }
   }
   const prCreates = shell.filter((c) => /\bgh\s+pr\s+create\b/.test(c.cmd));

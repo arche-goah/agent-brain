@@ -57,6 +57,30 @@ case "$(cat "$R/scripts/fixture-counts.json")" in *'"test-a.sh": 10'*) ok "--wri
 mkdir -p "$T/empty"; out=$(run "$T/empty" Linux); rc=$?
 [ "$rc" = 2 ] && ok "no log at all is a usage error, never green" || bad "empty logs rc=$rc: $out"
 
+# Shards (2026-12-10): round robin over shell, Python, node suites, each sorted; a shard holds only its own suites.
+printf '%s\n' '{"counts":{"test-a.sh":10,"test-b.sh":{"Linux":5,"macOS":4}},"legacy":["test-old.sh"],"lowered":{}}' > "$R/scripts/fixture-counts.json"
+for f in test-a.sh test-b.sh test-c.sh x-test.py test-d.cjs; do : > "$R/scripts/$f"; done
+s1=$("$PY" "$FC" --root "$(nat "$R")" --suites --shard 1/2 | tr '\n' ' '); s2=$("$PY" "$FC" --root "$(nat "$R")" --suites --shard 2/2 | tr '\n' ' ')
+all=$("$PY" "$FC" --root "$(nat "$R")" --suites | tr '\n' ' ')
+[ "$s1" = "scripts/test-a.sh scripts/test-c.sh scripts/test-d.cjs " ] && [ "$s2" = "scripts/test-b.sh scripts/x-test.py " ] \
+  && ok "--suites --shard splits round robin over shell, Python, node in order" || bad "shards: 1=[$s1] 2=[$s2]"
+[ "$all" = "scripts/test-a.sh scripts/test-b.sh scripts/test-c.sh scripts/x-test.py scripts/test-d.cjs " ] \
+  && ok "--suites alone lists every suite once, in the CI loop's order" || bad "suites: [$all]"
+srun() { "$PY" "$FC" --root "$(nat "$R")" --main-ref main --logs "$(nat "$1")" --os Linux --shard "$2" 2>&1; }
+logs "$T/s1" "test-a.sh=RESULT 10/10"
+out=$(srun "$T/s1" 1/2); rc=$?
+[ "$rc" = 0 ] && ok "shard 1 without the log of a shard-2 suite is green" || bad "shard 1 rc=$rc: $out"
+out=$(srun "$T/s1" 2/2); rc=$?
+case "$rc:$out" in "1:"*"test-b.sh: counted on main, but no log"*) ok "shard 2 without its own suite's log is red";; *) bad "shard 2 rc=$rc: $out";; esac
+rm -f "$R/scripts/test-b.sh"
+out=$(srun "$T/s1" 1/2); rc=$?
+case "$rc:$out" in "1:"*"test-b.sh: counted on main, but no log"*) ok "a counted suite the head lost is red in shard 1";; *) bad "lost suite shard 1 rc=$rc: $out";; esac
+out=$(srun "$T/s1" 2/2); rc=$?
+case "$rc:$out" in *"test-b.sh"*) bad "the lost suite was reported by shard 2 too: $out";; *) ok "... and only there, not in shard 2";; esac
+out=$(srun "$T/s1" 3/2); rc=$?
+[ "$rc" = 2 ] && ok "a shard outside 1..N is a usage error" || bad "shard 3/2 rc=$rc: $out"
+rm -f "$R/scripts/test-a.sh" "$R/scripts/test-c.sh" "$R/scripts/x-test.py" "$R/scripts/test-d.cjs"
+
 printf '%s\n' "if (process.argv.includes('--selftest')) { process.exit(0); }" > "$R/helpers/a.cjs"
 printf '%s\n' "// run with --selftest some day" > "$R/helpers/b.cjs"
 printf '%s\n' 'if [ "${1:-}" = "--selftest" ]; then exit 0; fi' > "$R/scripts/c.sh"
