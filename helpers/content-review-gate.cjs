@@ -183,13 +183,22 @@ const negative = (line) => /verdict\s*(?::|\s[-–—])[^\w\n]*(?:not[\s-]*ok(?:
  * { <key>: { t, pos } }, `pos` = its place in that order. One reader for a PR and for a train PR. */
 function latestByKey(pr) {
   const when = (c) => String((c && (c.createdAt || c.submittedAt)) || '');
-  const latest = {};
+  const latest = {}, full = {};
   [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ c, i }))
     .sort((a, b) => (when(a.c) < when(b.c) ? -1 : when(a.c) > when(b.c) ? 1 : a.i - b.i))
     .forEach(({ c }, pos) => {
       const t = String((c && c.body) || '');
       const k = (KEY_RX.exec(t) || [])[1];
-      if (k && missing(t, labelsAt(c)).length === 0) latest[k.toLowerCase()] = { t, pos };
+      if (!k) return;
+      const key = k.toLowerCase();
+      // A DELTA review counts on the reviewer's earlier full review (2026-12-10, #935: the Windows delta review at the
+      // fixed head carried Fit/Design/Cost/Model and a Verdict but no Gaps line - the reviewer's first review had all
+      // four and had found the bug the delta checked; the merge was held on the missing label, not on missing content.
+      // The operator: "a gate checks something unnecessary too strictly - examine purpose and implementation"). The
+      // labels' purpose - one full content review with probes per reviewer - is met once; a later review by the same
+      // key needs only its Verdict line.
+      if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos }; }
+      else if (full[key] && verdictLine(t)) latest[key] = { t, pos };
     });
   return latest;
 }

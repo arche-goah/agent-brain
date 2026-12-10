@@ -283,6 +283,13 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# DELTA REVIEW (2026-12-10, #935): a later review by the same key with only a Verdict counts on its earlier full review
+printf 'Fit: the change belongs here and replaces the old reader in one place.\nDesign: fixed at the writer, the level is right.\nCost: one more read per merge, measured under a second.\nGaps: fed the other OS form and a look-alike name, both held as they should.\nVerdict: changes-requested at abc1234\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-full-neg.md"
+printf 'Delta at def5678: the fix closes the finding.\nVerdict: approve at def5678\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-delta.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-full-neg.md@2026-12-10T10:00:00Z,$T/c-delta.md@2026-12-10T12:00:00Z"
+probe "a delta approve by the same reviewer after its full review counts" "$M" allow
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-delta.md@2026-12-10T12:00:00Z"
+probe "control: a verdict-only review without an earlier full review of that key is held" "$M" block
 # RELEASE-ONLY (2026-12-03, release 2.1.8): a release commit (changelog text, the version line) inherits the reviews of the
 # head it sits on - no review of identical code; a diff that touches anything else is held as before
 printf 'diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n--- a/x\n+++ b/x\n-  "version": "2.1.7",\n+  "version": "2.1.8",\ndiff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\n' > "$T/rel.diff"
