@@ -25,6 +25,8 @@
 #   COLLAB_WATCH_CLONE_ROOT where local clones live (default $HOME/Projects, CONVENTIONS §13)
 #   WATCH_PAGE_SIZE         items per page / list (default 50; GitHub's REST maximum is 100)
 #   WATCH_MAX_PAGES         comment pages read per round before the rest waits for the next (default 5)
+#   WATCH_REVIEW_PAGE_SIZE  pull requests per review page (default 100, GraphQL's maximum)
+#   WATCH_REVIEW_MAX_PAGES  review pages read per round down to the cursor (default 10)
 #
 # The cursor is a FILE: whatever happens while nothing runs is reported at the next start.
 # One cursor per (repo, kind) since 2026-12-03 (design P3, derived from the code, not observed
@@ -51,6 +53,8 @@ ERRF="$STATE_DIR/repo-activity${TAG}-gh.err"
 LOCK="$STATE_DIR/repo-activity${TAG}.pid"
 PAGE="${WATCH_PAGE_SIZE:-50}"
 MAX_PAGES="${WATCH_MAX_PAGES:-5}"
+RPAGE="${WATCH_REVIEW_PAGE_SIZE:-100}"
+RMAX="${WATCH_REVIEW_MAX_PAGES:-10}"
 # Heads of the open PRs, so a new commit on an already open PR is reported (PUSH lines, 2026-11-01).
 export REPO_ACTIVITY_HEADS="$STATE_DIR/repo-activity${TAG}-heads.json"
 CLONE_ROOT="${COLLAB_WATCH_CLONE_ROOT:-$HOME/Projects}"
@@ -217,15 +221,73 @@ except Exception:
 }
 
 # Review OBJECTS (an approval or "changes requested" without an inline comment reaches no comment
-# endpoint). ONE GraphQL query per repo and round: the PAGE most recently updated pull requests of
-# any state (a review on a merged PR counts as much as a comment there), each with its last 30
-# reviews. Cost ~1 GraphQL point a round (1 + PAGE connections / 100), against one REST call per
-# open PR for `pulls/{n}/reviews`. A cut answer is said by the filter (REPO_ACTIVITY_LIMIT).
-REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) {
+# endpoint). GraphQL over the pull requests of any state (a review on a merged PR counts as much as
+# a comment there), most recently updated first, each with its last 30 reviews, PAGED down to the
+# cursor: a page whose oldest PR changed at or before `since` ends it, and so does the last page.
+# Measured 2026-12-10 on the macOS instance: with ONE page of 50 more than 50 PRs of the core repo
+# had changed since the reviews cursor (it moves only on a new review), so every round said the cut
+# (9 times in one day) and never read reviews on the rest. Cost ~1 GraphQL point a page (1 + 100
+# connections / 100), at most WATCH_REVIEW_MAX_PAGES pages a round; a cut at that cap (or an empty
+# page with a next one) holds the cursor and is said once until a round reads down to the cursor
+# again. A failure on any page leaves the cursor.
+REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(first: $n, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(first: $n, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes { number updatedAt
         reviews(last: 30) { totalCount nodes { url state submittedAt body author { login } } } } } } }'
+
+# A round that did NOT reach the cursor (the page cap, or an empty page that still has a next one)
+# HOLDS the cursor at `since`: a review behind the cut can be older than every review read, so moving
+# the cursor to the newest one read would bury it for good (Windows review of #933, probe: reviews on
+# #1 and #60, one page of 50 - rv-060 never arrived). What a held round said is kept by URL in
+# <repo>.reviews.seen and not said again; the first round that reaches the cursor moves it and
+# clears the file.
+poll_reviews() {  # <clone> <repo>
+  local clone="$1" full="$2" since p=1 all="" info state held=0 cut seen
+  local -a after=()
+  since=$(since_of "$full" reviews)
+  cut="$KDIR/${full/\//__}.reviews.cut"
+  seen="$KDIR/${full/\//__}.reviews.seen"
+  while :; do
+    call "$full" reviews "$since" gh api graphql -f query="$REVIEW_QUERY" \
+        -f owner="${full%%/*}" -f name="${full#*/}" -F n="$RPAGE" ${after[@]+"${after[@]}"} || return 0
+    all="$all$GH_OUT"$'\n'
+    # "<state> <endCursor>": more = a next page exists and this page's oldest PR changed after since;
+    # empty = a next page exists but this page holds no PR (nothing to judge the cursor by); done.
+    info=$(printf '%s' "$GH_OUT" | "$PY" -c 'import json, sys
+try:
+    c = json.load(sys.stdin)["data"]["repository"]["pullRequests"]
+    pi, nodes = c.get("pageInfo") or {}, c.get("nodes") or []
+    nxt = bool(pi.get("hasNextPage") and pi.get("endCursor"))
+    old = min((n.get("updatedAt") or "" for n in nodes), default="")
+    st = "empty" if nxt and not nodes else "more" if nxt and old > sys.argv[1] else "done"
+    print(st, pi.get("endCursor") or "-")
+except Exception:
+    print("done -")' "$since")
+    state=${info%% *}
+    [[ "$state" == done ]] && break
+    if [[ "$state" == empty ]]; then
+      [[ -f "$cut" ]] || echo "WATCH-ERROR $full reviews: page $p came back empty while GitHub names a next one - reviews behind it are NOT read; the cursor stays at $since (said once until a round reads down to the cursor)"
+      : > "$cut"; held=1
+      break
+    fi
+    if [[ "$p" -ge "$RMAX" ]]; then
+      [[ -f "$cut" ]] || echo "WATCH-ERROR $full reviews: more than $((RPAGE * RMAX)) pull requests changed since $since ($RMAX pages of $RPAGE read) - reviews on older-changed ones are NOT read; the cursor stays at $since, raise WATCH_REVIEW_MAX_PAGES (said once until a round reads down to the cursor)"
+      : > "$cut"; held=1
+      break
+    fi
+    after=(-f "after=${info#* }")
+    p=$((p + 1))
+  done
+  if [[ $held -eq 0 && -f "$cut" ]]; then
+    rm -f "$cut"
+    echo "NOTE: $full reviews read down to the cursor again"
+  fi
+  GH_OUT="$all"
+  feed "$clone" "$full" reviews reviews "$since" REPO_ACTIVITY_SEEN="$seen" REPO_ACTIVITY_HOLD="$held"
+  [[ $held -eq 1 ]] || rm -f "$seen"
+}
 
 # Budget guard. Every machine of the operator polls under ONE account, and the API allows
 # 5000 calls an hour per account (REST and GraphQL each). One round costs about three REST
@@ -280,10 +342,7 @@ while true; do
       call "$full" runs "$s" gh run list --repo "$full" --limit "$PAGE" \
           --json workflowName,event,headBranch,status,conclusion,createdAt,updatedAt,url \
         && feed "$clone" "$full" runs runs "$s" REPO_ACTIVITY_LIMIT="$PAGE"
-      s=$(since_of "$full" reviews)
-      call "$full" reviews "$s" gh api graphql -f query="$REVIEW_QUERY" \
-          -f owner="${full%%/*}" -f name="${full#*/}" -F n="$PAGE" \
-        && feed "$clone" "$full" reviews reviews "$s" REPO_ACTIVITY_LIMIT="$PAGE"
+      poll_reviews "$clone" "$full"
     done
     [[ "$NEWEST" != "$SINCE" ]] && echo "$NEWEST" > "$CURSOR"
     pct=$(budget_pct "$RL")

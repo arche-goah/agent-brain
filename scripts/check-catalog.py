@@ -71,6 +71,10 @@ def first_sentence(path):
 
 def rows_hooks(root):
     data = json_file.load(os.path.join(root, "hooks", "hooks.json"), {})  # a broken file raises, never "no hooks"
+    # the gates helpers/pretool-dispatcher.cjs runs in one process (2026-12-09): same shape, each its own row here
+    gates = json_file.load(os.path.join(root, "hooks", "pretool-gates.json"), {})
+    for event, groups in (gates.get("hooks") or {}).items():
+        data.setdefault("hooks", {}).setdefault(event, []).extend(groups or [])
     out = {"tool": [], "prompt": [], "start": [], "end": [], "turn": [], "other": []}
     lvl = {"PreToolUse": "tool", "PostToolUse": "tool", "UserPromptSubmit": "prompt", "SessionStart": "start",
            "SessionEnd": "end", "PreCompact": "end", "Notification": "other", "Stop": "turn"}
