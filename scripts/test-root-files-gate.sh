@@ -57,6 +57,20 @@ printf '{"allowed":["capture.png"]}\n' > "$R/.claude/rules/root-files.json"
 run "a file the instance declares passes" allow
 rm "$R/.claude/rules/root-files.json"
 
+# Weak-checks G22: only `??` counted, so `git add` of the stray file hid it. A staged new file and a file moved into the
+# root count; a staged change to a tracked root file does not.
+git -C "$R" add capture.png
+run "a stray file that is staged (git add) still blocks" block
+git -C "$R" reset -q capture.png; rm "$R/capture.png"
+git -C "$R" mv docs/note.md moved.md
+out=$(printf '{"cwd":"%s"}' "$(native "$R")" | env -u CLAUDE_PROJECT_DIR node "$GATE")
+grep -q 'ROOT-FILES' <<<"$out" && grep -q 'moved.md' <<<"$out" && ! grep -q 'docs/note.md' <<<"$out" \
+  && pass "a file moved into the root (staged rename) blocks, named by its new path" || fail "staged rename into the root missed: $out"
+git -C "$R" mv moved.md docs/note.md
+printf 'y\n' >> "$R/legacy.txt"; git -C "$R" add legacy.txt
+run "control: a staged change to a tracked root file passes" allow
+git -C "$R" reset -q legacy.txt; git -C "$R" checkout -q -- legacy.txt
+
 mkdir "$TMP/plain"; printf 'x\n' > "$TMP/plain/capture.png"
 run "a folder that is no git repo passes (cannot measure)" allow '' "$TMP/plain"
 

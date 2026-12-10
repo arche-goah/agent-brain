@@ -11,6 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 # --- gh stub: behavior selected via CI_WATCH_STUB, state kept in $TMP ---------
 cat > "$TMP/gh" <<'STUB'
 #!/usr/bin/env bash
+arm() {
 case "${CI_WATCH_STUB:?}" in
   pr_green)   echo '[{"bucket":"pass"},{"bucket":"skipping"}]' ;;
   pr_red)     echo '[{"bucket":"pass"},{"bucket":"fail"}]' ;;
@@ -204,6 +205,17 @@ case "${CI_WATCH_STUB:?}" in
                     elif [[ "${1:-}" == api && "$*" == *actions/runs* ]]; then
                       if [[ "$CI_WATCH_STUB" == pr_run_flip && -f "$f" ]]; then echo 0; else touch "$f"; echo 1; fi
                     else echo '[{"bucket":"pass","name":"CodeQL"},{"bucket":"pass","name":"Analyze"}]'; fi ;;
+  # weak-checks S23: the listed checks are green, but the read of the head's open runs fails. pr_run_unread: on every
+  # poll (must end UNKNOWN, never GREEN); pr_run_unread_flip: once, then it reads 0 (GREEN after the wait).
+  pr_run_unread|pr_run_unread_flip)
+                    f="${CI_WATCH_STATE:?}"
+                    if [[ "$*" == *headRefOid* ]]; then echo 3429ad2e44c66a393de8354938717ffafaf6d26b
+                    elif [[ "${1:-}" == pr && "${2:-}" == view ]]; then echo MERGEABLE
+                    elif [[ "${1:-}" == api && "$*" == *actions/runs* ]]; then
+                      if [[ "$CI_WATCH_STUB" == pr_run_unread_flip && -f "$f" ]]; then echo 0
+                      else touch "$f"; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+                    elif [[ "${1:-}" == api ]]; then echo 0
+                    else echo '[{"bucket":"pass","name":"CodeQL"}]'; fi ;;
   # 2026-10-16: right after a push the PR still shows the OLD head and its green checks.
   # 2026-10-28 (point 8): the deadline passes while a check-run of the head still runs. flip: it
   # turns green 60 fake seconds in; stuck: it never ends (the ceiling ends it); old: it started
@@ -372,6 +384,25 @@ case "${CI_WATCH_STUB:?}" in
                     elif [[ "$CI_WATCH_STUB" == pr_oldred_flip && -f "$f" ]]; then echo '[{"bucket":"pass","name":"lint"}]'
                     else touch "$f"; echo '[{"bucket":"fail","name":"lint"}]'; fi ;;
 esac
+}
+# Since weak-checks S23 an unreadable open-run read is a wait, not green. Most arms answer every call with one
+# generic reply (checks JSON, MERGEABLE) and were never about that read: their generic reply to the head read and to
+# the open-run count is mapped to a fixed sha and to 0 here, AFTER the arm ran (its call log and sleep stay). A
+# deliberate head value ("none", a sha) and the arms that test the read itself (pr_run_*) are passed through.
+out=$(arm "$@"); rc=$?
+case "$CI_WATCH_STUB" in pr_run_*) ;; *)
+  if (( rc == 0 )) && [[ "$*" == *"--json headRefOid --jq .headRefOid"* && "$out" =~ ^(\[|\{|MERGEABLE|UNKNOWN|CONFLICTING) && "$out" != *fail* ]]; then
+    out=3429ad2e44c66a393de8354938717ffafaf6d26b
+  elif (( rc == 0 )) && [[ "$*" == *'select(.status != "completed")] | length'* && ! "$out" =~ ^[0-9]+$ ]]; then
+    out=0
+  elif (( rc == 0 )) && [[ "$*" == *"/check-runs?per_page=100"* && "$out" == '[{"bucket"'* ]]; then
+    # the head is a real sha now, so the old-red check reads the head's check-runs: a generic arm's red is the
+    # head's own red (before, the unreadable head kept that check out and the red stood)
+    out='[{"name":"stub","conclusion":"failure"}]'
+  fi ;;
+esac
+[[ -n "$out" ]] && printf '%s\n' "$out"
+exit "$rc"
 STUB
 chmod +x "$TMP/gh"
 # Fake clock for cases that must not depend on real runtime: with CI_WATCH_FAKE_CLOCK set,
@@ -522,6 +553,10 @@ grep -q "left the status stale" "$TMP/out" && { echo "  FAIL running check-run w
 check "pr: pending commit status without a check-run = wait, timeout(2)" pr_stale_status 2 pr 12 2
 check "pr: listed checks green, a workflow run still open = wait, timeout(2)" pr_run_open 2 pr 12 2
 check "pr: listed checks green, the open run completes = GREEN"          pr_run_flip 0 pr 12 30
+check "pr: listed checks green, open runs unreadable on every poll = unknown(2), not GREEN" pr_run_unread 2 pr 12 30
+grep -q "unreadable 3 polls in a row" "$TMP/out" && echo "  OK   the unknown verdict names the unreadable open-run read" \
+  || { echo "  FAIL unreadable open-run read not named"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
+check "pr: open runs unreadable once, then 0 = GREEN after the wait" pr_run_unread_flip 0 pr 12 30
 check "pr: head flips after the first green poll = no GREEN, waits, timeout(2)" pr_head_flip_green 2 pr 12 3
 CI_WATCH_SHA=bbbb2222 check "pr: CI_WATCH_SHA, head still old, then flips = GREEN on the new head" pr_head_lag 0 pr 12 30
 CI_WATCH_SHA=bbbb2222 check "pr: CI_WATCH_SHA, head never reaches it = wait, timeout(2)"   pr_head_stuck 2 pr 12 2

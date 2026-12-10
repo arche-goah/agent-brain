@@ -220,6 +220,9 @@ path of `.claude/rules/local-machinery.json`, which is only opened; the key comp
 2026-11-29, check-idiom-lint.py, fixture-counts.py, mutation-probe.py and test-mutation-probe.sh baselined after
 the review: every os.path.join builds a path that is only opened; every path the programs REPORT or compare
 is built with "/" (`d + "/" + f`), never with the platform separator.
+2026-12-07, hook-coverage.py 28 -> 29 (`table()`, weak-checks G26): the new join builds the path of the core's
+`templates/settings.json`, which is only opened; the rows it prints name the helper's FILE NAME, taken from the hook
+command after the `core/<sub>/` match, never a joined path.
 
 ## OS-2 — a generator writes a git-tracked text file without pinning the line ending
 

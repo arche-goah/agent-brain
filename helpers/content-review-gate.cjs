@@ -101,6 +101,7 @@ function declared(body) {
   return m && m[2].trim().length >= 10 ? RISKS.indexOf(m[1].toLowerCase()) : -1;
 }
 
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** The labels of the block that are missing or carry no real answer in `text`. [] = a content review. */
 function missing(text, labels = LABELS) {
   const got = {};
@@ -114,9 +115,13 @@ function missing(text, labels = LABELS) {
     // 422 reviews failed the length alone, 5 of them this form - #573, #574, #601, #635, #660). A bare "None." stays
     // empty (EMPTY_RX); the no needs at least two more words.
     const reasonedNo = /^(?:none|no|nothing|zero|0)\b[\s,:;-]*(?:\S+\s+){1,}\S+/i.test(answer);
-    if (answer.length >= MIN_ANSWER || reasonedNo) got[label] = true;
+    if (answer.length >= MIN_ANSWER || reasonedNo) (got[label] = got[label] || []).push(norm(answer));
   }
-  return labels.filter((l) => !got[l]);
+  // One filler line pasted under every label is no answer to any of them (weak-checks run 2026-11-29, G19: four
+  // identical 25-character lines counted as a review). An answer that matches, case and punctuation aside, an answer
+  // given under ANOTHER label does not count for either.
+  const shared = (l, a) => Object.keys(got).some((o) => o !== l && got[o].includes(a));
+  return labels.filter((l) => !(got[l] || []).some((a) => !shared(l, a)));
 }
 /** The labels a posted review must carry: without `Gaps` when it is dated before GAPS_FROM. */
 const labelsAt = (c) => (String((c && (c.createdAt || c.submittedAt)) || '9') < GAPS_FROM ? LABELS.filter((l) => l !== 'Gaps') : LABELS);

@@ -423,16 +423,29 @@ pr_head_behind_branch() {   # exit 0 = the PR's head is not yet its branch tip
   return 0
 }
 
+# An unreadable answer here is NOT "no run open" (weak-checks run 2026-11-29, S23: a gh error read as green). It is
+# a wait, named once; OPEN_UNREADABLE_MAX unreadable reads in a row end as a named UNKNOWN, never as GREEN.
 warned_open_run=0
-pr_run_still_open() {   # exit 0 = a run of the head commit is still open
+open_unreadable=0
+OPEN_UNREADABLE_MAX="${CI_WATCH_OPEN_UNREADABLE_MAX:-3}"
+open_run_unreadable() {
+  open_unreadable=$(( open_unreadable + 1 ))
+  if (( open_unreadable >= OPEN_UNREADABLE_MAX )); then
+    fail_unknown "listed checks on PR #$TARGET are green, but whether a workflow run of the head is still open was unreadable $open_unreadable polls in a row (${1}) — not green"
+  fi
+  echo "ci-watch: open runs of the head of PR #$TARGET unreadable (${1}), read $open_unreadable of $OPEN_UNREADABLE_MAX — waiting, not green" >&2
+  return 0
+}
+pr_run_still_open() {   # exit 0 = a run of the head commit is still open, or unreadable (wait)
   local sha open
-  ghq pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid || return 1
+  ghq pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid || { open_run_unreadable "head read failed"; return 0; }
   sha=$gh_out
-  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || { open_run_unreadable "head '${sha:0:20}' is no sha"; return 0; }
   ghq api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" \
-      --jq '[.workflow_runs[] | select(.status != "completed")] | length' || return 1
+      --jq '[.workflow_runs[] | select(.status != "completed")] | length' || { open_run_unreadable "runs read failed"; return 0; }
   open=$gh_out
-  [[ "$open" =~ ^[0-9]+$ ]] || return 1
+  [[ "$open" =~ ^[0-9]+$ ]] || { open_run_unreadable "runs answer '${open:0:20}' is no count"; return 0; }
+  open_unreadable=0
   (( open > 0 )) || return 1
   if (( warned_open_run == 0 )); then
     echo "ci-watch: listed checks on PR #$TARGET are green, but $open workflow run(s) of the" \

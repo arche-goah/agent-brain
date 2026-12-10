@@ -82,6 +82,23 @@ printf 'Thanks Zorbanek, as Zorbanek-lights wrote\n' > "$TMP/acct2.txt"
 OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"],"accounts":["Zorbanek-lights"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/acct2.txt" 2>&1); rc=$?
 [[ $rc -eq 1 ]] && pass "control: the bare name next to the login is still found" || fail "bare name masked with the login: $OUT"
 
+# Weak-checks S4: a file that is not UTF-8 was skipped in silence. Latin-1 and UTF-16 are read; a binary is named.
+E="$TMP/enc"; git -c init.defaultBranch=main init -q "$E"
+"$PY" -c 'import sys; open(sys.argv[1], "wb").write("Café notes from Zorbanek\n".encode("latin-1"))' "$E/latin1.txt"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'latin1.txt:1' <<<"$OUT" && pass "a name in a Latin-1 file is found" || fail "Latin-1 file skipped (rc=$rc): $OUT"
+rm -f "$E/latin1.txt"
+"$PY" -c 'import sys; open(sys.argv[1], "wb").write("Thanks Zorbanek\n".encode("utf-16"))' "$E/utf16.txt"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'utf16.txt:1' <<<"$OUT" && pass "a name in a UTF-16 file is found" || fail "UTF-16 file skipped (rc=$rc): $OUT"
+rm -f "$E/utf16.txt"
+"$PY" -c 'import sys; open(sys.argv[1], "wb").write(b"\x00\x01\x02Zorbanek\x00\xff\x00\x00\x00\x10")' "$E/blob.dat"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+grep -q 'NOT scanned (binary): blob.dat' <<<"$OUT" && pass "a binary file is named as not scanned" || fail "binary skipped in silence (rc=$rc): $OUT"
+printf 'plain\n' > "$E/plain.txt"; rm -f "$E/blob.dat"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && ! grep -q 'NOT scanned' <<<"$OUT" && pass "control: a clean UTF-8 tree names nothing as not scanned" || fail "clean tree (rc=$rc): $OUT"
+
 OUT=$(run LEAK_NAMES_REQUIRED=1 "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 2 ]] && pass "a required watch list that is missing fails (exit 2)" || fail "missing list passed silently (rc=$rc): $OUT"
 OUT=$(run LEAK_NAMES_REQUIRED=1 LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
