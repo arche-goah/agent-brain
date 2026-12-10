@@ -35,7 +35,7 @@ CHECKS (all read-only, no writes, stdlib only):
                      its own area (see the note at CATCH_ALL). Never sets the exit code.
   9. audience        entries dated AUDIENCE_SINCE or later, when the repo carries
                      parties.json: every `audience` token resolves (device, person:<p>,
-                     os:<os>, everyone); a Windows check — fact file or LOG heading — goes
+                     os:<os>, group:<g> of parties.json `groups`, everyone); a Windows check — fact file or LOG heading — goes
                      to os:windows unless it says `one-machine: <why>`. 9b: a request with
                      `one-machine:` gives evidence, names more than the OS and, from
                      ONE_MACHINE_TARGET_SINCE on, names its own target device when another
@@ -616,7 +616,7 @@ def audience_findings(f: dict, where: str, audience: str, what: str, parties: di
     AI"), so only the Windows check applies there, not the token check."""
     for t in sorted(_parties.tokens(audience) - known) if unknown else ():
         f["audience"].append({"where": where, "issue": "audience token unknown", "token": t,
-                              "fix": "a device id, person:<person> or os:<macos|windows|linux> "
+                              "fix": "a device id, person:<person>, os:<macos|windows|linux>, group:<name> "
                                      "from parties.json, or an everyone spelling"})
     one = _parties.windows_check_to_one_device(what, audience, parties)
     if one and not _parties.ONE_MACHINE.search(escape):

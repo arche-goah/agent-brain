@@ -227,15 +227,53 @@ def one_machine_unproven(one_machine, evidence, repo):
             "path[:line], or the operator's quoted words with their date")
 
 
-def os_check_misaddressed(text, to, one_machine):
-    """The refusal text when `text` asks for a check on an OS whose `os:` category is not addressed."""
+# A core check goes to the core contributors (operator order 2026-12-06, translated: "no general Windows request for the
+# train check, otherwise a collaborator feels addressed; such big core checks go to an audience like core contributors").
+# Generic: when parties.json names the group below, a core check request (area core, or a train / pin / agent-brain
+# check) goes to `group:<it>` or only to devices inside it; `os:windows` reached every Windows machine. Without the
+# group data the os rule alone holds, as before.
+CORE_GROUP = "core-contributors"
+CORE_CHECK = re.compile(r"\b(?:train|pin|agent-brain|core[- ]check)\b", re.I)
+
+
+def reached(token, parties):
+    """The devices one audience token reaches."""
+    devs = _parties.devices(parties)
+    if token in _parties.EVERYONE:
+        return set(devs)
+    return {d for d in devs if token in _parties.categories(d, parties)}
+
+
+def core_check_off_group(title, text, area, to, parties, one_machine):
+    """The refusal text when a core check request goes beyond the core-contributors group. As in main(), a request
+    addressed to an OS is that machine's work, so its title counts as a check sentence whatever its words."""
+    if one_machine or not parties or CORE_GROUP not in _parties.groups(parties):
+        return ""
+    title_rule = any(t.startswith("os:") for t in to) and not re.search(r"\bcontent[- ]review\b", title, re.I)
+    sentences = check_sentences(title + "\n" + text) + ([title] if title_rule else [])
+    if not sentences or not (area == "core" or any(CORE_CHECK.search(s) for s in sentences)):
+        return ""
+    inside = _parties.group_devices(CORE_GROUP, parties)
+    wide = [t for t in to if t != f"group:{CORE_GROUP}" and not (reached(t, parties) and reached(t, parties) <= inside)]
+    if not wide:
+        return ""
+    return (f"this is a core check and goes to {', '.join(wide)}, which reaches machines outside the core contributors - "
+            f"address group:{CORE_GROUP} (whoever of it comes first takes it); a check only one machine can do: "
+            "--one-machine <reason>")
+
+
+def os_check_misaddressed(text, to, one_machine, parties=None):
+    """The refusal text when `text` asks for a check on an OS whose `os:` category is not addressed. A `group:<g>`
+    that holds a device of that OS counts as addressing it."""
     if one_machine and HOLLOW_ONE_MACHINE.search(one_machine):
         return (f"--one-machine \"{one_machine}\" names only the OS - any machine of that OS fits it, so the request "
                 "goes to os:<os>; a one-machine reason names what only that machine has (a desk, a device, a file)")
     if one_machine:
         return ""
     wanted = asked_os(check_sentences(text))
-    missing = [o for o in wanted if f"os:{o}" not in to and not any(t.startswith("all") for t in to)]
+    devs = _parties.devices(parties) if parties else {}
+    by_group = {devs[d][1] for t in to if t.startswith("group:") for d in reached(t, parties or {})}
+    missing = [o for o in wanted if f"os:{o}" not in to and o not in by_group and not any(t.startswith("all") for t in to)]
     if not missing:
         return ""
     return (f"this asks for a check on {', '.join(missing)} but is addressed to {', '.join(to)} - a check request "
@@ -485,7 +523,7 @@ def main() -> int:
                     help="the local shared-memory CHECKOUT (a folder) - not the GitHub repo of a PR the entry is about")
     ap.add_argument("--date", default=dt.date.today().isoformat())
     ap.add_argument("--except", dest="except_", default="",
-                    help="leave these out of a broad address: device ids, person:<p>, os:<o> (comma or space separated)")
+                    help="leave these out of a broad address: device ids, person:<p>, os:<o>, group:<g> (comma or space separated)")
     ap.add_argument("--one-machine", default="", help="a check that needs exactly this machine: the reason")
     ap.add_argument("--one-machine-evidence", default="",
                     help="evidence for --one-machine: URL, existing file path[:line], or the operator's quoted words with date")
@@ -546,7 +584,8 @@ def main() -> int:
     # A reply or claim reports on a check (its own, or the one it takes) and goes back to its sender; only a
     # request or note can ASK one (2026-11-06, Windows instance: a reply "I run the Windows hand check at the
     # train head" to the macOS sender was refused as a misaddressed Windows request).
-    miss = (a.kind in ("request", "note") and os_check_misaddressed(a.title + "\n" + body, to, a.one_machine)) \
+    miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine)) \
+        or (a.kind in ("request", "note") and os_check_misaddressed(a.title + "\n" + body, to, a.one_machine, parties)) \
         or (a.kind == "request" and one_machine_unproven(a.one_machine, a.one_machine_evidence, a.repo))
     if miss:
         return refuse(miss)
