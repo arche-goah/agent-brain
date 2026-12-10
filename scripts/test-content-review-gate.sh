@@ -633,6 +633,24 @@ mpr 7 "$a2" "$T/th-m7-a2.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
 rel "$REL" main train/next "$H1" ""
 PCWD="$G" probe "release PR: members' own reviews do not stand in for the release review" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
+# hole 4 (Windows review of the per-member verdict, 2026-12-10): a member merge whose tree is not the clean merge of its
+# parents carries a change no member review saw. H3 = H1 + member #9 merged with an extra file written in the merge.
+gc checkout -q -b m9 "$base"; gc commit -q --allow-empty -m c1; c1=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b train3 "$H1"; gc merge -q --no-ff --no-commit "$c1"; echo edit > "$G/in-merge.txt"; gc add in-merge.txt
+gc commit -q -m "Merge pull request #9 from o/m9"; M9=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b m10 "$base"; gc commit -q --allow-empty -m d1; d1=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train3; gc merge -q --no-ff -m "Merge pull request #10 from o/m10" "$d1"; H3=$(git -C "$G" rev-parse HEAD)
+REL3="$REL
+- #9 m9 $c1
+- #10 m10 $d1"
+rr3() { printf 'Train head reviewed: %s\n%s\n- #7: approve - the late fix keeps the reader and the writer in one place\n- #8: approve - one regex, fixture covers both directions\n- #9: approve - the member itself is an empty commit\n- #10: approve - the member itself is an empty commit\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H3:0:7}" "$GOOD" "$2" "${H3:0:7}" "$B" > "$T/$1"; }
+rr3 rel3-plain.md ""
+rr3 rel3-named.md "Merge ${M9:0:7}: approve - the file written in the merge is the release note the member forgot"
+rel "$REL3" main train/next "$H3" "$T/rel3-plain.md"
+PCWD="$G" probe "release PR: a member merge with a change of its own holds when the review does not name it (hole 4)" "$TH" block
+rel "$REL3" main train/next "$H3" "$T/rel3-named.md"
+PCWD="$G" probe "release PR: the same merge passes once the release review names its sha" "$TH" allow
+gc checkout -q train
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # gap: ambiguous prefix - two train commits share the token; read in the resolver (a real 7-hex collision needs ~16k commits)
 amb=$(node -e 'const g=require(process.argv[1]); const c=["abc1234aaaa","abc1234bbbb","fff0000"]; process.stdout.write([JSON.stringify(g.resolveSha("abc1234",c)), g.resolveSha("abc1234a",c).sha, JSON.stringify(g.resolveSha("1234567",c))].join(" "))' "$(native "$GATE")")

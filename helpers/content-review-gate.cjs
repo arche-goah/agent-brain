@@ -678,6 +678,25 @@ function memberVerdicts(text) {
   }
   return out;
 }
+/**
+ * ALTERED MERGES (Windows review of the per-member verdict, hole 4, 2026-12-10): a member's merge commit whose tree is not
+ * the clean merge of its two parents carries changes of its own - a conflict resolution or an edit made in the merge -
+ * that no member review saw. Returns the full shas of such merges on the first-parent line base..head. A merge git
+ * cannot merge cleanly (merge-tree exit 1) counts as altered: its resolution is the merge's own change.
+ */
+function alteredMerges(dir, base, head) {
+  const git = (a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const out = [];
+  for (const line of git(['rev-list', '--merges', '--first-parent', '--parents', `${base}..${head}`]).split('\n').filter(Boolean)) {
+    const [m, p1, p2] = line.split(' ');
+    if (!p2) continue;
+    let clean = '';
+    try { clean = git(['merge-tree', '--write-tree', p1, p2]).split('\n')[0]; } catch (e) { clean = ''; }  // CHECK-OK: exit 1 = conflicts; the empty tree id never equals the merge's tree, so it counts as altered
+    if (clean !== git(['rev-parse', `${m}^{tree}`])) out.push(m);
+  }
+  return out;
+}
+
 function checkRelease(t, pr, members, cmd, ps, cwd) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const dir = callDir(cmd, ps, cwd, ['merge']);
@@ -713,7 +732,17 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   const v = memberVerdicts(r.t);
   const gone = members.filter((n) => !v[n]);
   const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
-  if (!gone.length && !no.length) return 0;
+  if (!gone.length && !no.length) {
+    // A merge that carries its own change is judged only when the release review names it (its sha, 7+ hex).
+    let altered;
+    try { altered = alteredMerges(dir, 'origin/main', head); }
+    catch (e) { return block(`${t.repo}#${t.nr} - the merges of ${head.slice(0, 7)} are not readable in ${dir}, so a merge with changes of its own cannot be ruled out.`); }  // CHECK-OK: fail-closed
+    const unseen = altered.filter((m) => !new RegExp(`\\b${m.slice(0, 7)}`, 'i').test(r.t));
+    if (!unseen.length) return 0;
+    return block(`${t.repo}#${t.nr} - ${unseen.length} merge(s) on ${RELEASE_BRANCH} carry changes of their own (a conflict ` +
+      `resolution or an edit in the merge), which no member review saw:\n  ${unseen.map((m) => m.slice(0, 7)).join('\n  ')}\n` +
+      `The release review names each such merge sha with its judgment, or the member is merged again cleanly.`);
+  }
   return block(`${t.repo}#${t.nr} - the review at the head by ${r.key} does not judge every member:\n` +
     (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
     (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
