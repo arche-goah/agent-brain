@@ -251,7 +251,7 @@ if (require.main === module) {
       reason: 'EMPTY PROMISE: conduct promised without a mechanism written this turn:\n' +
         loose.slice(0, 5).map((s) => '  - ' + s).join('\n') + (loose.length ? '\n' : '') +
         prose.slice(0, 5).map((s) => '  - rule written into prose: ' + s).join('\n') + (prose.length ? '\n' : '') +
-        'Build the carrier now (a gate, a script a hook runs, gate data, a CI step) — a rule text, memory or ' +
+        'Build the carrier now (a tool or default that does it, a writer, a record with a named reader, a CI step; a gate only where none of these can) — a rule text, memory or ' +
         'feedback entry does not carry it; a written rule may name an existing mechanism file ("Carrier: <path>") — ' +
         'or take the promise back and say what is not guaranteed, in a sentence this gate reads as a retraction, e.g. ' +
         '"I take that back - it is not guaranteed." (an instance adds its language in commitments.json retract_patterns).',

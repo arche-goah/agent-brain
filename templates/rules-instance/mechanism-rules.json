@@ -1,6 +1,6 @@
 [
   {
-    "_comment": "Rules for core/helpers/mechanism-guard.cjs — instance knowledge. pattern = JS regex matched against the command of the matched tool. That is Bash AND Monitor: a hand-built watcher is a Monitor command, and the guard reads tool_input.command without ever looking at tool_name. Every newly discovered shortcut gets added here. Example rule (generic, fine to keep):",
+    "_comment": "Rules for core/helpers/mechanism-guard.cjs — instance knowledge. pattern = JS regex matched against the command of the matched tool. That is Bash AND Monitor: a hand-built watcher is a Monitor command, and the guard reads tool_input.command without ever looking at tool_name. A newly discovered shortcut gets a rule here only when no existing part - a tool, a default, one reader - can keep it from arising (core rules/thinking-protocol.md, Fewest holds). Example rule (generic, fine to keep):",
     "pattern": "\\bnetworksetup\\s+-set|\\bifconfig\\s+\\S+\\s+(inet|alias)\\b|\\broute\\s+(add|delete)\\b|\\bipconfig\\s+set\\b",
     "was": "IP/routing configuration done locally on the end device",
     "stattdessen": "Addresses come from the network setup (DHCP reservation on the router or similar) — use the instance's documented path; record here where it lives."

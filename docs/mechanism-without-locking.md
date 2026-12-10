@@ -40,7 +40,8 @@ Choose the lowest level that carries the rule. Go up only with a reason.
   that hold is needed at all (what does it catch that CI or an existing hold does not?).
 - **A hold mostly passed by its marker, or with no true catch in 30 days, is removed or defused - never sealed.**
   A true catch is a refusal that stayed unpassed - neither by marker nor in another form (`gate-health.py`
-  column "never passed"); a hold whose column stays 0 for 30 days catches nothing.
+  column "never passed", read with `gate-health.py --rates --days 30`); a hold whose column stays 0 for 30 days
+  catches nothing.
 - **An alpha hold has an end date and a record**; at the end date its record decides: port, extend with a reason,
   or unwire (instance `local-machinery.json`; the evaluation reads the holds one by one - "no real catch" is a
   measurement, not an assumption).

@@ -23,7 +23,8 @@
  * `monitor_only: true` = the rule fires only for a Monitor command — a stream whose buffering decides
  * whether its events arrive at all (a background Bash reports once at its end; buffering is moot there).
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
- * Every newly discovered shortcut gets added there as a rule — the system learns.
+ * A newly discovered shortcut gets a rule there only when no existing part - a tool, a default, one reader - can keep
+ * it from arising (rules/thinking-protocol.md, Fewest holds).
  *
  * OPERATOR'S WORD (added 2026-10-12): a rule whose documented path is "agree it with the
  * operator first" may set `needs_operator_word: true`. Then the marker alone does not open
