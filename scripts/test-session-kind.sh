@@ -11,12 +11,9 @@
 set -u
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-H="$(cd "$(dirname "$0")" && pwd)/../helpers/session-kind.cjs"
-TPL="$(cd "$(dirname "$0")" && pwd)/../templates/rules-instance/session-kinds.json"
-fail=0; n=0
-ok()  { n=$((n+1)); echo "  OK  $1"; }
-bad() { n=$((n+1)); echo "  FAIL $1"; fail=1; }
-[ -f "$H" ] || { echo "  FAIL helper missing: $H"; exit 1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, RESULT line (fixture-lib.sh)
+need_subject H helpers/session-kind.cjs
+need_subject TPL templates/rules-instance/session-kinds.json
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 has()  { case "$2" in *"$3"*) ok "$1";; *) bad "$1: $2";; esac; }
 hasnt() { case "$2" in *"$3"*) bad "$1: $2";; *) ok "$1";; esac; }
@@ -144,5 +141,4 @@ out="$(say 'hello')"
 out="$(CLAUDE_SESSION_KIND=technical say 'hello')"
 has "ask:false still gives the launcher kind's context" "$out" 'SESSION KIND Technical'
 
-[ "$fail" = 0 ] && echo "test-session-kind: all $n passed" || echo "test-session-kind: FAILURES"
-exit "$fail"
+fixture_end
