@@ -18,9 +18,17 @@ An OS without a number is reported, not compared.
   fixture-counts.py --logs DIR --os OS [--main-ref REF]   compare (DIR holds <suite>.log; OS = runner.os)
   fixture-counts.py --logs DIR --os OS --write            raise the head's counts to what the logs show
   fixture-counts.py --selftests [--root DIR]              list the `--selftest` entry points CI runs
+  fixture-counts.py --suites [--shard I/N] [--root DIR]   list the fixture suites CI runs (shard I of N)
+  fixture-counts.py --logs DIR --os OS --shard I/N        compare one shard: only its own suites must have a log
+
+Shards (2026-12-10): the CI fixture step runs on macOS and Windows in N parallel jobs - on Windows all suites in one
+job took 55 min (run 48425271344). The split is round robin over the discovered list (the CI's three naming shapes per
+language: shell, then Python, then node, each sorted): deterministic, one source for the CI loop and this comparison.
+A suite main counts that the head no longer has belongs to shard 1, so its missing log is still red exactly once.
 Exit 0 = all held, 1 = a suite fell short, 2 = usage / unreadable input.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -79,6 +87,31 @@ def selftests(root):
     return found
 
 
+SUITE_GLOBS = (("test-*.sh", "*-test.sh"), ("*-test.py", "test-*.py"), ("test-*.cjs", "*-test.cjs"))
+
+
+def suites(root):
+    """The fixture suites the CI loop runs, in its order: shell, Python, node; each language sorted, each file once."""
+    p = os.path.join(root, "scripts")
+    names = sorted(os.listdir(p)) if os.path.isdir(p) else []
+    out = []
+    for globs in SUITE_GLOBS:
+        out += [f"scripts/{f}" for f in names if any(fnmatch.fnmatchcase(f, g) for g in globs)]
+    return out
+
+
+def parse_shard(text):
+    m = re.fullmatch(r"(\d+)/(\d+)", text or "")
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def shard_of(name, listed, n):
+    """Shard (1-based) of a suite by its base name; a name the head does not list is shard 1."""
+    return listed.index(name) % n + 1 if name in listed else 1
+
+
 def results(logs):
     out = {}
     for f in sorted(os.listdir(logs)):
@@ -91,6 +124,14 @@ def results(logs):
 
 
 def main(argv=None):
+    # the lists this prints are read by shell loops; on Windows Python writes CRLF and a name then ends in \r (Windows
+    # review of #935, B1: test-fixture-counts.sh 20/22 there; the same cause had made 1 of 2 selftests run) - fix it here,
+    # at the producer, for every reader
+    try:
+        sys.stdout.reconfigure(newline="\n")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):  # CHECK-OK: a stream without reconfigure (a test double) keeps its own newline
+        pass
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--logs")
     ap.add_argument("--os", dest="os_name")
@@ -98,8 +139,20 @@ def main(argv=None):
     ap.add_argument("--root", default=root_dir())
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--selftests", action="store_true")
+    ap.add_argument("--suites", action="store_true")
+    ap.add_argument("--shard", default="1/1")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
+    shard = parse_shard(a.shard)
+    if shard is None:
+        print(f"fixture-counts: --shard wants I/N with 1 <= I <= N, got {a.shard!r}", file=sys.stderr)
+        return 2
+    listed = [os.path.basename(f) for f in suites(root)]
+    if a.suites:
+        for f in suites(root):
+            if shard_of(os.path.basename(f), listed, shard[1]) == shard[0]:
+                print(f)
+        return 0
     if a.selftests:
         for f in selftests(root):
             print(f)
@@ -160,12 +213,14 @@ def main(argv=None):
                 bad.append(f"{suite}: {t} case(s) on {a.os_name}, main counts {floor} - fewer cases ran "
                            f"(a deliberate drop goes under `lowered` with its reason)")
     for suite in sorted(m_counts):
+        if shard_of(suite, listed, shard[1]) != shard[0]:
+            continue  # another shard's job runs it and holds its log
         if suite not in got and floor_for(m_counts[suite], a.os_name) is not None:
             bad.append(f"{suite}: counted on main, but no log - the suite did not run")
     for b in bad:
         print(f"  FAIL {b}")
     n_res = sum(1 for r in got.values() if r)
-    print(f"fixture-counts: {len(got)} suite log(s) on {a.os_name}, {n_res} with a RESULT line, "
+    print(f"fixture-counts: {len(got)} suite log(s) on {a.os_name} (shard {shard[0]}/{shard[1]}), {n_res} with a RESULT line, "
           f"{len(got) - n_res} without ({len(m_legacy)} on the legacy list of main), {uncompared} without a floor "
           f"for this OS; {len(bad)} shortfall(s)")
     return 1 if bad else 0

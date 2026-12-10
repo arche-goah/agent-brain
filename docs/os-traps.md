@@ -121,7 +121,7 @@ known:     scripts/test-suite-plugin-linkage.sh=2
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
 known:     scripts/check-idiom-lint.py=10
-known:     scripts/fixture-counts.py=4
+known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=10
 known:     scripts/test-mutation-probe.sh=1
 instances: 5
@@ -465,6 +465,7 @@ known:     scripts/test-loop-watchdog-alarm.sh=1
 known:     scripts/test-check-idiom-lint.sh=1
 known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
+known:     scripts/test-train-members.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -666,6 +667,8 @@ bash script in it, and the library it sources hands paths to nothing native. No 
 2026-11-29, test-check-idiom-lint.sh, test-fixture-counts.sh and test-mutation-probe.sh baselined after the
 review: the repo and log paths reach python as ARGUMENTS through `nat()` (cygpath -m) or argv, which Git Bash
 converts; no temp path crosses into a native process as data.
+2026-12-10, test-train-members.sh baselined: the temp repo path reaches node only as an ARGUMENT through `native()`
+(cygpath -m); no temp path is passed as data.
 
 ## OS-5 — grep swallows a report line by calling the stream binary
 

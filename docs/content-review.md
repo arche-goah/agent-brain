@@ -42,6 +42,10 @@ Gaps:   <answer>
 - What does it add to always-loaded context, to a run's tokens, to a session's wait?
 - A new gate: what is its frequency design, its escape, and which existing check does it weaken or make
   ritual (a gate that fires on every hit with no quiet period trains people to override it)?
+- A new hold at all (operator 2026-12-10, `rules/thinking-protocol.md` "Fewest holds")? Which existing part could
+  carry it by a change, and what does the PR remove? A hold for an edge case, or one that closes the bypass of a hold
+  the same PR adds, is a finding unless the review shows the hold is needed at all: what does it catch that CI or an
+  existing hold does not (proposal of the Windows instance, 2026-12-09)? The levels and the hold budget: `docs/mechanism-without-locking.md`.
 
 ## Gaps — what did you try in order to break it?
 

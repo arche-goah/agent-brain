@@ -72,7 +72,9 @@ function fromShellPath(p) {
 const OWNER_FILE = 'claude-op-owner';
 // `claude-<uid>` on macOS/Linux, plain `claude` on Windows (`%TEMP%\claude\<project>\<session>\`):
 // there is no numeric uid there (measured on a Windows workstation 2026-10-13, OS-trap form A).
-const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]/;
+// 2026-12-10: the harness also uses `claude-<uid>/s/<number>/scratchpad/` (measured on the macOS instance; two sessions
+// were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private
+const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude-\d+[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
 
 function isCliCall(args) {
   const first = (args || '').trim().split(/\s+/)[1] || '';

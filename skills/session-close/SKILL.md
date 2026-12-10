@@ -42,7 +42,7 @@ then an explicit release follows.
    - Unfinished orders and intermediate STATES go into the list that owns them — the
      domain ledger or order list (Project Work Ledgers rule) — not into memory. Memory
      gets the FACTS this session found (observe the auto-memory rules and the MEMORY.md
-     index) plus a pointer to where the state lives; a LESSON goes to its strongest carrier
+     index) plus a pointer to where the state lives; a LESSON goes to its carrier (Knowledge Carriers #2)
      (gate, skill step, rule — Knowledge Carriers in `rules/intelligence.md`), memory keeps
      at most the pointer to it. A state written to both
      becomes two hand-kept copies; the next session updates the ledger, and the memory
