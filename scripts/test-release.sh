@@ -11,7 +11,7 @@ git init -q --bare "$T/origin.git"
 git init -q -b main "$T/w"
 mkdir -p "$T/w/.claude-plugin" "$T/w/changelog.d" "$T/w/scripts" "$T/w/helpers"
 cp "$SRC/scripts/release.sh" "$SRC/scripts/changelog-assemble.py" "$T/w/scripts/"
-cp "$SRC/helpers/release-only.cjs" "$T/w/helpers/"
+cp "$SRC/helpers/release-only.cjs" "$SRC/helpers/train-members.cjs" "$T/w/helpers/"
 printf '{\n  "name": "x",\n  "version": "1.0.0"\n}\n' > "$T/w/.claude-plugin/plugin.json"
 printf '{\n  "plugins": [\n    {\n      "name": "brain-core",\n      "source": {\n        "source": "url",\n        "ref": "v1.0.0"\n      }\n    },\n    {\n      "name": "brain-core-next",\n      "source": {\n        "source": "url",\n        "ref": "v1.0.0"\n      }\n    }\n  ]\n}\n' > "$T/w/.claude-plugin/marketplace.json"
 printf '# Changelog\n\n## 1.0.0 — 2026-01-01\n\n- first\n' > "$T/w/CHANGELOG.md"
@@ -45,8 +45,11 @@ printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' \
   'case "$1 $2" in "run list") printf "%s\n" "${GH_RUN:-}" ;; "run view") printf "%s\n" "${GH_RAN:-0}" ;; esac' > "$T/bin/gh"
 chmod +x "$T/bin/gh"
 G checkout -q -b train/next main
+# the wagon reads its members from the PR merges on train/next (helpers/train-members.cjs): the member rides in as one
+G checkout -q -b fix-b train/next
 printf 'import sys\nsys.exit(0)\n' > "$T/w/scripts/release-scope.py"
 printf -- '- **b fix** (test: T0)\n' > "$T/w/changelog.d/fix-b.md"; G add -A; G commit -q -m "fix: b"
+G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #2 from o/fix-b" fix-b
 base="$(G rev-parse HEAD)"
 W() { PATH="$T/bin:$PATH" GH_LOG="$T/gh.log" R wagon 1.0.2; }
 : > "$T/gh.log"
