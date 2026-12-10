@@ -117,6 +117,8 @@ probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"        
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow
 probe "private worktree, windows shape" "$TWO" "git -C $PRIVW_N commit -m x"                        allow
 probe "private worktree, claude-<uid>/s/<n> shape" "$TWO" "git -C $PRIVS_N cherry-pick abc"           allow
+NEARS="$TMP/claude/s/1/repo"; mkdir -p "$(dirname "$NEARS")"; git -C "$REPO" worktree add -q "$NEARS" -b fixture-near-s; NEARS_N=$(native "$NEARS")
+probe "claude/s/<n> without uid and scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
 probe "look-alike dir is no scratchpad" "$TWO" "git -C $LOOK_N commit -m x"                         block
 probe "two sessions, not this repo"  "$TMP_N/x;$TMP_N/y" "git -C $REPO_N commit -m x"                   block
 probe "count without cwd (windows)"  "-;-"  "git -C $REPO_N commit -m x"                            block
