@@ -18,7 +18,8 @@
  * Ported 2026-11-17 from an instance alpha (in use since 2026-10-28, 129 sessions). THE CORE REPO is data, never a
  * name in this file: CORE_LINT_REPO=<owner/name>, else the origin of the core checkout this helper lives in (in a
  * brain: its core/ submodule). No readable repo = inert. A network read that fails = allow (the merge itself and
- * merge-request-gate still hold). Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_STAMPS,
+ * merge-request-gate still hold). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
+ * needs no stamp. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.
  */
@@ -27,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { gitCalls } = require('./git-target.cjs');
+const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
 
 function git(args, timeout = 5000) {
   return execFileSync('git', args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -132,20 +134,30 @@ function judgePush(cmd, repo, root, ps) {
     '(2026-10-21, 2026-10-26 three times, 2026-10-30).';
 }
 
-/** refs/heads/<branch> of a same-repo PR, or a ref that resolves to nothing. */
-function branchRef(pr, repo) {
-  if (process.env.CORE_MERGE_LINT_REFS) return `branch-of-${pr}`;
+/** { ref, base } of a PR: refs/heads/<branch> of a same-repo PR (or a ref that resolves to nothing) and its base
+ * branch ('' when unreadable - the stamp is then still demanded). Seam: CORE_MERGE_LINT_BASE. */
+function prRefs(pr, repo) {
+  if (process.env.CORE_MERGE_LINT_REFS) return { ref: `branch-of-${pr}`, base: process.env.CORE_MERGE_LINT_BASE || 'main' };
   try {
-    const name = execFileSync('gh', ['pr', 'view', pr, '-R', repo, '--json', 'headRefName,isCrossRepository', '-q',
-      'select(.isCrossRepository|not) | .headRefName'], { encoding: 'utf8', timeout: 15000 }).trim();
-    return name ? `refs/heads/${name}` : 'refs/heads/-none-';
-  } catch (e) { return 'refs/heads/-none-'; }
+    const j = JSON.parse(execFileSync('gh', ['pr', 'view', pr, '-R', repo, '--json', 'headRefName,isCrossRepository,baseRefName'],
+      { encoding: 'utf8', timeout: 15000 }));
+    return { ref: !j.isCrossRepository && j.headRefName ? `refs/heads/${j.headRefName}` : 'refs/heads/-none-', base: j.baseRefName || '' };
+  } catch (e) { return { ref: 'refs/heads/-none-', base: '' }; }
 }
 
 function lsRemote(ref, repo) {
   if (process.env.CORE_MERGE_LINT_REFS) return JSON.parse(process.env.CORE_MERGE_LINT_REFS)[ref] || null;
   const out = git(['ls-remote', `https://github.com/${repo}`, ref], 15000);
   return (out.split(/\s/)[0] || '').trim() || null;
+}
+
+/** Is main an ancestor of head (GitHub compare: head is 0 commits behind main)? Unreadable = false (strict side). */
+function mainInHead(repo, main, head) {
+  if (process.env.CORE_MERGE_LINT_BEHIND !== undefined) return process.env.CORE_MERGE_LINT_BEHIND === '0';
+  try {
+    return execFileSync('gh', ['api', `repos/${repo}/compare/${main}...${head}`, '--jq', '.behind_by'],
+      { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() === '0';
+  } catch (e) { return false; } // CHECK-OK: unread keeps the stamp demand (strict side)
 }
 
 function judge(input) {
@@ -161,11 +173,18 @@ function judge(input) {
   if (push) return push;
   const pr = target(cmd, repo);
   if (!pr) return null;
+  const info = prRefs(pr, repo);
+  // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
+  // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
+  if (info.base === RELEASE_BRANCH) return null;
   let head, main;
-  try { head = lsRemote(branchRef(pr, repo), repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
+  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
   if (!head || !main) return null;
   const stamps = process.env.CORE_MERGE_LINT_STAMPS || path.join(root, '.claude-state', 'core-merge-lint');
   if (fs.existsSync(path.join(stamps, `${head}-${main}.ok`))) return null;
+  // main already in the head: the merged tree IS the head's and the CI at the head judged it; core-merge-lint.sh
+  // stamps green without a run in this case, so demanding the run only costs a round (measured 2026-12-09, pin #909).
+  if (mainInHead(repo, main, head)) return null;
   return `CORE-MERGE-LINT: core PR #${pr} has no green lint stamp for head ${head.slice(0, 7)} merged with main ${main.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-merge-lint.sh ${pr}\` detached, read its GREEN line, then merge. ` +
     'The ruleset does not demand an up-to-date branch; this lint on the merged state carries what that rule caught.';

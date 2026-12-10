@@ -97,14 +97,14 @@ function rxOf(file, key, flags) {
   try {
     const list = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'rules', file), 'utf8'))[key] || [];
     return list.length ? new RegExp(list.join('|'), flags) : null;
-  } catch (e) { return null; }
+  } catch (e) { return null; }  // CHECK-OK: a missing or broken word list leaves the recorded word verdict empty (measurement only); no gate decides on it
 }
 
 /** The words' verdict, for the measurement only (the gates compute their own). correction, condition and orders_task
  *  from the brain's data files; their English built-ins live in the gates that run on stdin and export nothing. */
 function wordVerdict(text) {
   let w;
-  try { w = require('./autonomous-mode.cjs').words(ROOT); } catch (e) { return null; }
+  try { w = require('./autonomous-mode.cjs').words(ROOT); } catch (e) { return null; }  // CHECK-OK: no word verdict in the record (measurement only); the gates compute their own
   const t = (rx) => (rx ? rx.test(text) : null);
   return { asks_open: w.ask.test(text), mode_on: w.on.test(text), mode_off: w.off.test(text),
     correction: t(rxOf('root-cause-patterns.json', 'correction_patterns', 'iu')),
@@ -133,7 +133,13 @@ function resolveBin(bin, platform = process.platform, pathEnv = process.env.PATH
 }
 
 function modelVerdict(text) {
-  const args = ['-p', '--model', MODEL, '--settings', '{"disableAllHooks": true}'];
+  // LEAN call (measured 2026-12-07 on the macOS instance, cwd = the temp folder as below): the plain form loaded the default
+  // system prompt, every tool and MCP server - 29 092 tokens, 0.070 USD cold / 0.003 USD warm; with an own system prompt, no
+  // tools and no MCP: 2 993 tokens, 0.012 USD cold / 0.0004 USD warm, same 0.9-1.3 s. `--bare` is no option: it skips the
+  // keychain login ("Not logged in").
+  const args = ['-p', '--model', MODEL, '--settings', '{"disableAllHooks": true}',
+    '--system-prompt', 'You classify text for a monitoring tool and answer with exactly one line of JSON.',
+    '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
   // a .cjs/.js stub runs through node - the fixture's stand-in for the model on every OS (no shebang on Windows)
   const [cmd, pre] = resolveBin(BIN);
   if (!cmd) { modelVerdict.why = `no ${BIN} binary found on PATH (win32: .exe, or the npm shim's target)`; return null; }
@@ -147,7 +153,7 @@ function modelVerdict(text) {
   try {
     const o = JSON.parse(m[0]);
     return Object.fromEntries(KEYS.map((k) => [k, o[k] === true]));
-  } catch (e) { return null; }
+  } catch (e) { return null; }  // CHECK-OK: an unparsable model answer is recorded as no verdict; a gate without a record falls back to the words
 }
 
 function differ(a, b) {
@@ -158,7 +164,7 @@ function log(o) {
   try {
     fs.mkdirSync(path.dirname(LOG), { recursive: true });
     fs.appendFileSync(LOG, JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n');
-  } catch (e) { /* logging never blocks */ }
+  } catch (e) { /* logging never blocks */ }  // CHECK-OK: a recorder; a lost record makes the gates fall back to the words, never to a pass
 }
 
 /** The operator prompts of one transcript (plain text records only - no tool results, no hook echoes). */
@@ -222,14 +228,14 @@ if (require.main === module) {
     process.stdin.on('end', () => {
       try {
         const inp = JSON.parse(data || '{}');
-        // mode "answer": no gate reads it yet (they read mode "hook")
+        // mode "answer": conditional-order-gate.cjs reads it for a question-tool answer (the other gates read mode "hook")
         const answer = inp.tool_name === 'AskUserQuestion';
         const text = answer ? answerText(inp) : String(inp.prompt || '');
         if (!text.trim()) hookExit(0);
         if (!answer && (NOT_OPERATOR.test(text) || isNotification(text))) hookExit(0);
         const w = wordVerdict(text), m = modelVerdict(text);
         log({ mode: answer ? 'answer' : 'hook', session: inp.session_id, words: w, model: m, differ: differ(w, m), prompt: text.slice(0, 160) });
-      } catch (e) { /* never blocks */ }
+      } catch (e) { /* never blocks */ }  // CHECK-OK: the classifier hook records and never holds a prompt; the gates read its record or the words
       hookExit(0);
     });
   }

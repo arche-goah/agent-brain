@@ -46,9 +46,19 @@ if [ -f "$NAMES" ] && git -C "$DIR" rev-parse --verify -q origin/main >/dev/null
     exit 1
   fi
 fi
+# A full run is keyed by the TREE too (2026-12-07; release review 2026-12-03, runs to delete): a train rebuilt with the
+# same members on the same main, a merge commit or a same-head release head is a new commit with the tree a full run
+# already read - every file the lint reads is identical, so it inherits that stamp (the commits' own metadata was
+# scanned just above). A fast stamp is never inherited: its touched-fixture list depends on the base, not the tree.
+tree="$(git -C "$DIR" rev-parse 'HEAD^{tree}')" || exit 2
+if [ "$FAST" -eq 0 ] && [ -f "$STAMPS/tree-$tree.ok" ]; then
+  printf 'inherited by tree %s from %s\n' "${tree:0:7}" "$(cat "$STAMPS/tree-$tree.ok")" > "$STAMPS/$head.ok"
+  echo "core-push-lint: GREEN ${head:0:7} — same tree as a full run already green ($(cat "$STAMPS/tree-$tree.ok"))"
+  exit 0
+fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
 waited=0
-until mkdir "$LOCK" 2>/dev/null; do
+until "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; do   # not the mkdir tool (OS-26)
   # A lock whose owner died is taken over (its pid file names a process that is gone).
   owner="$(cat "$LOCK/pid" 2>/dev/null)"
   if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
@@ -75,26 +85,45 @@ if [ "$FAST" -eq 1 ]; then
   out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   base="$(git -C "$DIR" merge-base HEAD origin/main 2>/dev/null)"
+  # A branch for train/next owes the fixtures of ITS change, not of everything train/next carries beyond main: the
+  # nearer of the two bases counts (2026-12-10, measured on the macOS instance: one-file fixes for train/next ran 39-41
+  # touched fixtures each, the queue held 29 runs; the PR CI and train/next's push matrix run the rest anyway).
+  tn="$(git -C "$DIR" merge-base HEAD origin/train/next 2>/dev/null)"
+  if [ -n "$tn" ] && { [ -z "$base" ] || git -C "$DIR" merge-base --is-ancestor "$base" "$tn" 2>/dev/null; }; then base="$tn"; fi
+  # A release-only commit (helpers/release-only.cjs) on a commit stamped in the last two days owes no touched fixture:
+  # its diff is changelog text and a version line, no reader of code (2026-12-09, release 2.1.10: the wagon on a stamped
+  # train head cost ~15 min of fixtures for identical code). The leak scan, lint and commit scan above still run - the
+  # release text is free text (Windows review of #913: inheriting in the push gate skipped them).
+  inh=""
+  for s in $(find "$STAMPS" -maxdepth 1 -mtime -2 -name '*.ok' 2>/dev/null | sed -nE 's#.*/([0-9a-f]{40})(\.fast)?\.ok$#\1#p' | sort -u); do
+    git -C "$DIR" merge-base --is-ancestor "$s" HEAD 2>/dev/null || continue
+    # the consumed core judges, never the pushed tree (Windows review of #913, G3: a branch rewriting the reader judged itself)
+    node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
+  done
   n=0
-  while IFS= read -r f; do
+  [ -z "$inh" ] && while IFS= read -r f; do
     [ -n "$f" ] || continue
     n=$((n + 1))
     case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
     [ $? -eq 0 ] || { rc=1; out="$out
   FAIL touched fixture $f"; }
   done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
-  summary="$summary; $n touched fixture(s)"
+  if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
+  else summary="$summary; $n touched fixture(s)"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
   # in CI in a fixture (its copy list missed a new import).
-  out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck portability 2>&1)"; rc=$?
+  # The CI fixture-suites step reads matrix.os and cannot run here; skipped by name (not counted as NOT CHECKED): the
+  # portability smoke step of the same job runs the suites through its own loop.
+  out="$(cd "$DIR" && bash scripts/ci-lint-local.sh --skip "fixture suites (discovered" leaks lint shellcheck portability 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   stamp="$STAMPS/$head.ok"
 fi
 if moved; then echo "core-push-lint: HEAD of $DIR moved during the run (was ${head:0:7}) — no stamp, run again"; exit 2; fi
 if [ "$rc" -eq 0 ]; then
   printf '%s\n' "$summary" > "$stamp"
+  [ "$FAST" -eq 1 ] || printf '%s %s\n' "${head:0:7}" "$summary" > "$STAMPS/tree-$tree.ok"
   echo "core-push-lint: GREEN ${head:0:7} — $summary"
   exit 0
 fi

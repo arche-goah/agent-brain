@@ -129,7 +129,7 @@ The `disarm` output is the evidence that belongs in the report:
 7. **Never wait on a prompt** (operator decision 2026-10-18). A permission prompt halts
    the run until someone clicks. Issue only what passes without one; an action that may
    raise one (not surely in the allow list, or prompted or refused before) and every
-   question for the operator go into the instance's ledger and reach the operator bundled
+   question for the operator go into the question ledger (`node core/helpers/question-gate.cjs add "<question>" --about "<context>"`, file `.claude-state/open-questions.json`) and reach the operator bundled
    in the report — no interactive question mid-run, and none at the seeming end either:
    the report is prose (what is done, the collected questions with a recommendation, where
    they are filed). **What counts as autonomous** (operator decision 2026-10-19): the
@@ -142,7 +142,7 @@ The `disarm` output is the evidence that belongs in the report:
    **Carrier:** `helpers/autonomous-mode.cjs` reads the mode from the operator's newest prompt
    (their words: `.claude/rules/autonomous-patterns.json`). While it holds, `stoppen-gate`
    asks for the ledger instead of the question tool — the report carries one line
-   `⚙ autonomous: <where the questions are filed>` — and `open-items-gate` takes the order as
+   `⚙ autonomous: <n> question(s) in .claude-state/open-questions.json` — and `open-items-gate` takes the order as
    the go-ahead.
 
 ## Read time, do not compute it

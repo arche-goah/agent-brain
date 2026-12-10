@@ -28,9 +28,14 @@ fresh() { # $1 name -> a brain whose core/ is a clean checkout detached on a rel
   rm -rf "$T/$1"; mkdir -p "$T/$1/.claude/rules"; g init "$T/$1/core"; g -C "$T/$1/core" commit --allow-empty -m one
   g -C "$T/$1/core" tag v1.0.0; g -C "$T/$1/core" checkout --detach v1.0.0
 }
-run() { # $1 brain, then env assignments; prints the block's output
+run() { # $1 brain, [--xtrace <file>], then env assignments; prints the block's output
   local b="$1"; shift
-  (cd "$T/$b" && env "$@" PY="$PY" HERE="$T/stubcore/helpers" bash -c "core_alpha=\"\${core_alpha:-}\"; ahead_note=\"\${ahead_note:-}\"; upd=\"\${upd:-}\"; $BLOCK")
+  local xt=""; if [ "${1:-}" = --xtrace ]; then xt="$2"; shift 2; fi
+  if [ -n "$xt" ]; then   # the block's own trace (bash -x, stamped) for the simultaneous-start case
+    (cd "$T/$b" && env "$@" PY="$PY" HERE="$T/stubcore/helpers" PS4='+ ${EPOCHREALTIME:-} ' bash -x -c "core_alpha=\"\${core_alpha:-}\"; ahead_note=\"\${ahead_note:-}\"; upd=\"\${upd:-}\"; $BLOCK" 2>"$xt")
+  else
+    (cd "$T/$b" && env "$@" PY="$PY" HERE="$T/stubcore/helpers" bash -c "core_alpha=\"\${core_alpha:-}\"; ahead_note=\"\${ahead_note:-}\"; upd=\"\${upd:-}\"; $BLOCK")
+  fi
 }
 check() { # name, output, pattern (case glob)
   case "$2" in $3) echo "ok   $1" ;; *) echo "FAIL $1: $2"; fail=1 ;; esac
@@ -67,10 +72,17 @@ out=$(run b upd="x -> y" BU_QUIET_H=0)
 check "after the quiet period it runs again" "$out" "core update started automatically:*"
 wait_rc "$T/b"
 
-fresh c; held "a declared core alpha holds it" c "a declared core alpha*" core_alpha=1
-fresh d; held "a checkout ahead of the pin holds it" d "the core checkout is ahead*" ahead_note="ahead"
+# Operator 2026-12-06: "always update, the alphas come on top" - an alpha, a checkout ahead of the pin and a
+# clean core/ with local commits no longer hold it; brain-update.sh keeps that checkout on top of the new pin.
+runs() { # name, brain, env...
+  local n="$1" b="$2"; shift 2
+  check "$n" "$(run "$b" upd="x -> y" "$@")" "core update started automatically:*"; wait_rc "$T/$b"
+  [ -f "$T/$b/.claude-state/stub-ran" ] || { echo "FAIL $n: the update did not run"; fail=1; }
+}
+fresh c; runs "a declared core alpha does not hold it" c core_alpha=1
+fresh d; runs "a checkout ahead of the pin does not hold it" d ahead_note="ahead"
 fresh e; echo dirt > "$T/e/core/x.txt"; held "local changes in core/ hold it" e "core/ has local changes*"
-fresh f2; g -C "$T/f2/core" commit --allow-empty -m local; held "a clean core/ with a local commit holds it" f2 "core/ HEAD is no released tag*"
+fresh f2; g -C "$T/f2/core" commit --allow-empty -m local; runs "a clean core/ with a local commit does not hold it" f2
 fresh f3; g -C "$T/f3/core" checkout -b feature; held "core/ on a branch holds it" f3 "core/ is on branch feature*"
 
 hold_file h1 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "a hold date holds it, with its reason" h1 "held until 2999-01-01*show day*"
@@ -95,6 +107,10 @@ fresh m2; mkdir -p "$T/m2/config/machines"; printf '# testbox\r\n- Core update: 
 held "a Core update: off line (CRLF, any case) holds it" m2 "switched off on this machine*"
 
 fresh l; mkdir -p "$T/l/.claude-state/brain-update-auto.lock"; held "a run still going (the lock) holds a second one" l "*still going*"
+# 2026-12-03: `mkdir` of uutils coreutils (ubuntu-26.04) returns 0 for an existing directory, so the lock must not rest
+# on the mkdir TOOL. A mkdir on the PATH that always succeeds stands in for it: the standing lock still holds.
+mkdir -p "$T/fakebin"; printf "%s\n" "#!/bin/sh" "exit 0" > "$T/fakebin/mkdir"; chmod +x "$T/fakebin/mkdir"
+fresh l3; mkdir -p "$T/l3/.claude-state/brain-update-auto.lock"; held "the lock holds even where the mkdir tool reports success for an existing directory" l3 "*still going*" PATH="$T/fakebin:$PATH"
 fresh l2; mkdir -p "$T/l2/.claude-state/brain-update-auto.lock"; touch -t 200001010000 "$T/l2/.claude-state/brain-update-auto.lock"
 out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$out" "core update started automatically:*"; wait_rc "$T/l2"
 # The stub holds its run until both starts have returned (STUB_HOLD), so the first run still holds the lock when the
@@ -104,15 +120,17 @@ out=$(run l2 upd="x -> y"); check "a lock older than an hour is taken over" "$ou
 # not seen; cause unknown (230 runs of this case on macOS, 6 in parallel, never failed). The failure output names it:
 # each start's begin and end time and pid, the lock as it stood before the release, and the stubs' own trace lines.
 now() { if [ -n "${EPOCHREALTIME:-}" ]; then printf "%s" "$EPOCHREALTIME"; else "$PY" -c "import time; print(\"%.3f\" % time.time(), end=\"\")"; fi; }
-fresh p; ( echo "begin $(now) pid ${BASHPID:-?}"; run p upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.1" &
-( echo "begin $(now) pid ${BASHPID:-?}"; run p upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.2" & wait
+fresh p; ( echo "begin $(now) pid ${BASHPID:-?}"; run p --xtrace "$T/p.x1" upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.1" &
+( echo "begin $(now) pid ${BASHPID:-?}"; run p --xtrace "$T/p.x2" upd="x -> y" STUB_HOLD="$T/p.go"; echo "end $(now)" ) > "$T/p.2" & wait
 p_lock=$(ls -ld "$T/p/.claude-state/brain-update-auto.lock" 2>&1); p_hold=$([ -e "$T/p.go" ] && echo "already there" || echo absent)
 touch "$T/p.go"; wait_rc "$T/p"
+[ -s "$T/p.x1" ] && grep -q "brain-update-auto.lock" "$T/p.x1" && echo "ok   the simultaneous-start case records its own trace" || { echo "FAIL the simultaneous-start trace is empty"; fail=1; }
 n=$(cat "$T/p.1" "$T/p.2" | grep -ac "started automatically")
 [ "$n" = 1 ] && echo "ok   two starts at the same instant: one run" || { echo "FAIL two simultaneous starts gave $n runs"; fail=1
   echo "  release at $(now); before it: hold file $p_hold, lock: $p_lock"
+  echo "  mkdir in use: $(command -v mkdir) - $(mkdir --version 2>&1 | sed -n 1p)"   # 2026-12-03: both mkdir calls of the lock returned 0 on ubuntu-26.04
   sleep 1   # the second stub's trace line
-  for f in "$T/p.1" "$T/p.2" "$T/p/.claude-state/brain-update-auto.log" "$T/p/.claude-state/stub-trace"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
+  for f in "$T/p.1" "$T/p.2" "$T/p.x1" "$T/p.x2" "$T/p/.claude-state/brain-update-auto.log" "$T/p/.claude-state/stub-trace"; do echo "  --- $f"; sed 's/^/  | /' "$f" 2>/dev/null; done; }
 wait_rc "$T/p"
 fresh o; held "BRAIN_UPDATE_AUTO_OFF holds it" o "BRAIN_UPDATE_AUTO_OFF*" BRAIN_UPDATE_AUTO_OFF=1
 

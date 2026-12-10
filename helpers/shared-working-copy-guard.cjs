@@ -43,6 +43,11 @@
  * checkout) marks shared for sure; without lsof the count alone decides — a checkout
  * both sessions reach via `git -C <path>` (the shared-memory repo) is shared although it
  * is nobody's cwd, and that is exactly incident (2) and (3).
+ * Since 2026-12-08 a call that moves HEAD or starts an operation asks WHO works in the
+ * checkout (session-areas.cjs presenceIn: a live peer's session folder, claim or recent
+ * write there); with none it passes, and the session's own claim makes the checkout its
+ * own. A whole-index commit or add keeps the count rule. The registry naming no live peer
+ * leaves the count rule in place.
  *
  * Fail-open on every error (read-only hook, no decision on a broken probe). Log:
  * <project>/.claude-state/shared-working-copy-guard.log.
@@ -72,7 +77,9 @@ function fromShellPath(p) {
 const OWNER_FILE = 'claude-op-owner';
 // `claude-<uid>` on macOS/Linux, plain `claude` on Windows (`%TEMP%\claude\<project>\<session>\`):
 // there is no numeric uid there (measured on a Windows workstation 2026-10-13, OS-trap form A).
-const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]/;
+// 2026-12-10: the harness also uses `claude-<uid>/s/<number>/scratchpad/` (measured on the macOS instance; two sessions
+// were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private
+const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude-\d+[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
 
 function isCliCall(args) {
   const first = (args || '').trim().split(/\s+/)[1] || '';
@@ -131,7 +138,7 @@ const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
 function busyMarks(gd) {
   const dir = path.join(gd, 'agent-busy');
   let names = [];
-  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }  // CHECK-OK: no agent-busy folder means no busy marks - the normal state
   const out = [];
   for (const n of names) {
     const f = path.join(dir, n);
@@ -191,6 +198,9 @@ const COMMIT_VALUE_OPTS = new Set(['-m', '-F', '--file', '--message', '--author'
   '--reuse-message', '--reedit-message', '--fixup', '--squash', '--cleanup', '--template', '-t', '--trailer']);
 
 function commitHasPathspec(args) {
+  // `--pathspec-from-file` limits the commit to the named paths as much as paths on the line do (2026-12-03,
+  // macOS instance: a commit of a long path list passed as a file was held as "without a pathspec").
+  if (hasOpt(args, '--pathspec-from-file')) return true;
   let i = 0;
   while (i < args.length) {
     const a = args[i];
@@ -222,8 +232,12 @@ function judge(call) {
         instead: 'commit by path: `git commit <paths> -m "…"` — only those files, whatever else is staged' };
       return null;
     case 'add':
-      if (hasOpt(args, '-A', '--all', '-u', '--update', '--no-ignore-removal') || pos.includes('.') || pos.includes(':/'))
-        return { was: '`git add -A/-u/.` stages the other session\'s edits too', instead: 'stage by path: `git add <paths>`' };
+      // `-A`/`-u` with a pathspec stage only under those paths, as a plain `git add <dir>` does (2026-12-07, macOS
+      // instance: 4 holds in a month were `add -A -- <named paths>`). Without one, or with a pathspec that names the
+      // whole tree (`.`, `:/`, `*`, a magic pathspec), they stage the other session's edits too.
+      if (pos.some((p) => p === '.' || p === '*' || p.startsWith(':'))
+          || (hasOpt(args, '-A', '--all', '-u', '--update', '--no-ignore-removal') && !pos.length))
+        return { was: '`git add -A/-u/.` stages the other session\'s edits too', instead: 'stage by path: `git add <paths>` (or `git add -A -- <paths>`)' };
       return null;
     case 'stash':
       // `stash list` and `stash show` only read (measured 2026-10-30: a brain-scan could not list the stashes and left
@@ -297,7 +311,7 @@ process.stdin.on('end', () => {
   const sid = String(data.session_id || '');
   const marker = /MECHANISM-OK:/.test(cmd);
   let calls;
-  try { calls = gitCalls(cmd, shellCwd); } catch (_) { process.exit(0); }
+  try { calls = gitCalls(cmd, shellCwd); } catch (_) { process.exit(0); }  // CHECK-OK: an unparsable command line is no git call this guard can judge; the other permission layers still apply
   if (!calls.length) process.exit(0);
 
   // Sessions on this machine, this one included — counted once, only when a call needs it.
@@ -319,14 +333,35 @@ process.stdin.on('end', () => {
     if (!gd) continue;
     const isPrivate = SCRATCHPAD_RE.test(top + path.sep);
     const second = sessionCount() >= 2;
-    const shared = !isPrivate && second;
+    let shared = !isPrivate && second;
+    const verdict = judge(call);
+    // Who works HERE, not only how many run (measured 2026-12-08: `git -C <brain>/core merge` refused while the only
+    // peer worked in docs/ of the brain). A call that moves HEAD or starts an operation is held only when a live peer
+    // has its session folder, a claim or a recent write in this checkout; this session's own claim on the checkout
+    // makes it private unless a peer's folder or claim is there too. A whole-index commit or add keeps the count
+    // rule: a peer's script can stage here without leaving a write record (incident 3 of the header).
+    // ponytail: the registry knows no peer -> the count decides, as before.
+    let presence = null;
+    if (shared && verdict && sid && !['commit', 'add'].includes(call.sub)) {
+      try { presence = require('./session-areas.cjs').presenceIn(top, sid, Date.now(), project); } catch (_) { presence = null; }
+      if (presence && presence.livePeers > 0) {
+        shared = presence.peers.length > 0 && !(presence.ownClaim && !presence.peers.some((p) => p.firm));
+      } else presence = null;
+    }
     const op = openOperation(gd);
     const ownerPath = path.join(gd, OWNER_FILE);
 
     if (op && second && WRITES.has(call.sub)) {
       let owner = '';
       try { owner = fs.readFileSync(ownerPath, 'utf8').trim(); } catch (_) {}
-      if (owner !== sid && !marker) {
+      // An operation with NO owner recorded in a checkout private to a session was started there by that session, through
+      // a script the hook never sees as a git call (merge-train.sh merging in its own scratch clone). Measured 2026-12-07 on
+      // the macOS instance: 6 of 7 holds "in progress that THIS session did not start" were in the session's own scratch
+      // clone, passed by marker. A recorded foreign owner still holds there; the old scratchpad shape names its session, so
+      // a checkout in ANOTHER session's scratchpad keeps holding.
+      const pathSession = (/[\\/]([0-9a-f-]{36})[\\/]/.exec(top + path.sep) || [])[1] || '';
+      const ownPrivate = isPrivate && !owner && (!pathSession || !sid || pathSession === sid);
+      if (owner !== sid && !marker && !ownPrivate) {
         deny(`SHARED WORKING COPY (${top}): a ${op.replace(/_HEAD$/, '').toLowerCase()} is in progress that THIS session did not start` +
           (owner ? ` (owner session ${owner.slice(0, 8)}…)` : ' (no owner recorded — started outside a guarded session)') +
           `.\n\nLeave it: do not stage, commit, continue or abort it. Message the other session (SendMessage / ListAgents) or wait\n` +
@@ -335,7 +370,6 @@ process.stdin.on('end', () => {
       }
     }
 
-    const verdict = judge(call);
     // Every call that rewrites the tree files (class sweep 2026-11-23, widened by the Windows review 2026-11-24): a
     // branch switch, stash, reset --hard/--merge/--keep, rebase, merge, pull (fast-forward included), cherry-pick,
     // revert, am, a file-level checkout or restore, clean -f. A new branch on the same commit (`-b`, `-c`) changes no file.
@@ -377,7 +411,11 @@ process.stdin.on('end', () => {
     // instance: `git switch -c` in the operator's project checkout over their uncommitted settings and profiles —
     // core rule #12 puts branch work into a scratchpad worktree always, the guard only held with a second session).
     // Calls that move HEAD or clear the tree are held while `git status` shows any change.
-    if (verdict && !shared && !isPrivate && !marker && /moves HEAD|removes|throws away|discards/i.test(verdict.was)) {
+    // When the presence check (not a single session) turned `shared` off, EVERY tree-moving call is held over changes:
+    // a peer's script can leave work here without a record, and git merges a fast-forward over an unrelated dirty file
+    // (content review of #863, Windows 2026-12-08: `merge other` with `M a.txt` exited 0 and moved HEAD).
+    if (verdict && !shared && !isPrivate && !marker
+        && (/moves HEAD|removes|throws away|discards/i.test(verdict.was) || (presence && treeMoving))) {
       const st = spawnSync('git', ['-C', top, 'status', '--porcelain'], { encoding: 'utf8' });
       const changes = st.status === 0 ? st.stdout.split('\n').filter(Boolean) : [];
       if (changes.length) {
@@ -387,8 +425,11 @@ process.stdin.on('end', () => {
       }
     }
     if (verdict && shared && !marker) {
+      const who = presence ? `\nWho works here: ${presence.peers.map((p) => `${p.name} (${p.why})`).join('; ')}.` : '';
       deny(`SHARED WORKING COPY (${top}): another claude session works on this machine, and this checkout is not private to\n` +
-        `this session (one index, one HEAD for both).\n\n  ${verdict.was}\n\nThe form that passes:\n  ${verdict.instead}\n\n` +
+        `this session (one index, one HEAD for both).${who}\n\n  ${verdict.was}\n\nThe form that passes:\n  ${verdict.instead}\n\n` +
+        `A claim (\`node core/helpers/session-areas.cjs claim ${top}\`) makes the checkout this session's, unless a peer's\n` +
+        `session folder or claim is in it.\n\n` +
         `If this really has to run as written: repeat with "# MECHANISM-OK: <justification>" — then finish what it starts in the\n` +
         `same turn, so the other session never meets a half-done state.`, project, cmd);
     }
