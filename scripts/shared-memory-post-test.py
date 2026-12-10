@@ -173,7 +173,15 @@ def main() -> int:
             # 2026-10-28: a Windows check sent to one device never reached the other Windows instances
             ("a Windows check addressed to one device",
              post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "u",
-                  "--body", "Please counter-check #7 on Windows at the head.", me="alex-mac")),
+                  "--body", "Please counter-check #7 on Windows at the head.", "--check-on", "windows", me="alex-mac")),
+            # 2026-12-10: the check is declared - a declared Windows check to a macOS-only party is misaddressed
+            ("a declared Windows check addressed to a macOS-only device",
+             post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "u2",
+                  "--body", "Please run the fixtures at the head of #7.", "--check-on", "windows")),
+            ("--check-on on a note (a note asks nothing)",
+             post(repo, "note", "--area", "core", "--to", "os:windows", "--title", "u3", "--check-on", "windows")),
+            ("--check-on naming no OS",
+             post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "u4", "--check-on", "amiga")),
             # 2026-10-29: a core check went by name to a party that handed core mechanics to the sender's side
             ("a core request to a party that handed core mechanics over",
              post(repo, "request", "--area", "core", "--to", "sam-win", "--title", "t")),
@@ -298,6 +306,23 @@ def main() -> int:
         check("the LOG line carries the one-machine reason too (the lint reads it there)",
               f"core/request-one-machine-check-{STATE}.md · one-machine: the USB device sits at this box"
               in (repo / "core" / "LOG.md").read_text(encoding="utf-8"))
+        # 2026-12-10, measured twice: a promise and a description were refused as check requests (word guessing)
+        for kind, title, sent, to, me_ in (
+                ("note", "Delta checks follow", "I re-check each delta on macOS when it lands.", "alex-win", "alex-mac"),
+                ("request", "Delta checks follow r", "I re-check each delta on macOS when it lands.", "alex-win", "alex-mac"),
+                ("note", "Base check by CI", "every merge into train/next starts the full push matrix there (ubuntu, "
+                 "macOS, Windows) - that run is the check at the new base.", "alex-mac", "kim-pc"),
+                ("request", "Base check by CI r", "every merge into train/next starts the full push matrix there (ubuntu, "
+                 "macOS, Windows) - that run is the check at the new base.", "alex-win", "alex-mac")):
+            r = post(repo, kind, "--area", "core", "--to", to, "--title", title, "--body", sent, me=me_)
+            check(f"measured 2026-12-10: '{sent[:40]}...' posts as a {kind} without --check-on", r.returncode == 0,
+                  r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Declared check on Windows",
+                 "--body", "Run the fixtures at main.", "--check-on", "windows", me="alex-mac")
+        dc = repo / "core" / f"request-declared-check-on-windows-{STATE}.md"
+        check("a declared check request is written with its check-on field",
+              r.returncode == 0 and dc.is_file() and "  check-on: windows\n" in dc.read_text(encoding="utf-8"),
+              r.stdout + r.stderr)
         r = post(repo, "note", "--area", "core", "--to", "alex-win", "--title", "Windows box moved",
                  "--body", "The Windows box now stands in room 2.", me="alex-mac")
         check("control: a note that only names Windows (no check asked) passes", r.returncode == 0, r.stdout + r.stderr)
@@ -410,12 +435,18 @@ def main() -> int:
                 # 2026-11-06: an OS with a report word ("macOS OK is posted") in a check sentence was read as asked.
                 ("Two suite PRs", "Windows check at head, please, for two suite PRs of ours (macOS OK is posted on "
                  "both, CI green on both):", 0, "an OS in a report clause of the check sentence is not asked"),
-                ("macOS asked of Windows", "macOS check at head, please", 2,
-                 "control: an OS in the check clause is still asked"),
             ):
                 r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", title, "--body", body,
                          me="alex-mac", brain=cib)
                 check(f"check sentence: {label}", r.returncode == want, r.stdout + r.stderr)
+            # 2026-12-10: which OS is asked is declared, never read from the words
+            r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "macOS asked of Windows",
+                     "--body", "macOS check at head, please", "--check-on", "macos", me="alex-mac", brain=cib)
+            check("declared: a macOS check addressed to os:windows is refused",
+                  r.returncode == 2 and "check on macos" in r.stdout, r.stdout + r.stderr)
+            r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "macOS words to Windows",
+                     "--body", "macOS check at head, please", me="alex-mac", brain=cib)
+            check("undeclared: an OS in the words is no request on that OS", r.returncode == 0, r.stdout + r.stderr)
             check("check sentence: the incident request is written",
                   (repo / "core" / f"request-two-suite-prs-{STATE}.md").is_file())
             r = post(repo, "request", "--area", "core", "--to", "os:macos", "--title", "macOS check at main",
