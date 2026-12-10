@@ -109,7 +109,7 @@ if [ "$FAST" -eq 1 ]; then
   FAIL touched fixture $f"; }
   done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
   if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
-  else summary="$summary; $n touched fixture(s)"; fi
+  else summary="$summary; $n touched fixture(s)"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
