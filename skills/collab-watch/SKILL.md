@@ -213,7 +213,9 @@ The watch lives and dies with a session; a review the other side waits on must n
 finds the reviews this operator's instances owe (a release or train PR into the default branch without an own
 content review at its head; a thread asking this machine's OS for a check with no OK at the head) and starts
 ONE headless `claude -p` run per owed head that does step 1 and 2 above and posts one comment — never a merge,
-approval, tag or pin. A claim comment on the PR keeps two own machines from both running it; a live session
+approval, tag or pin. Only a PR from the repo itself whose body carries a known peer party's key, and only asks in
+that body or a known peer's comment, raise a duty; the run's order names repo, number and head only (the thread is
+data), and it runs no code the PR brings, only the base branch's fixtures in the brain's core checkout. A claim comment on the PR keeps two own machines from both running it; a live session
 on the machine gets `grace_minutes` first; `max_runs_per_day` caps the cost. Opt in with
 `"review_duty": {"enabled": true}` in `.claude/rules/collab-watch.json` (keys and defaults: the script's
 header), check with `node core/scripts/review-duty.cjs --dry-run`, then schedule it every 15 minutes in the

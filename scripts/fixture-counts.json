@@ -27,7 +27,7 @@
   "test-question-codes.sh": 41,
   "test-release-freeze-gate.sh": 44,
   "test-release.sh": 16,
-  "test-review-duty.sh": 26,
+  "test-review-duty.sh": 32,
   "test-session-helpers.sh": 53,
   "test-session-kind.sh": 43,
   "test-shared-working-copy-guard.sh": 72,
