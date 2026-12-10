@@ -712,6 +712,16 @@ fi
 if [[ -f CLAUDE.md ]] && grep -q '@core/rules/arbeitsregeln\.md' CLAUDE.md; then
   echo "!! legacy import: CLAUDE.md imports @core/rules/arbeitsregeln.md — the stub is removed (2.1.6), this import loads NOTHING; change it to @core/rules/working-rules.md"
 fi
+# Manifest import (2026-12-10, Windows review of #918, C6): rules/manifest.md loads only where CLAUDE.md imports it, and an
+# existing brain gets a template change by hand or never. Reads the brain's OWN CLAUDE.md, not the template; silent when
+# the pinned core carries no rules/manifest.md (nothing to import) or the import stands.
+if [[ -f core/rules/manifest.md ]]; then
+  if [[ ! -f CLAUDE.md ]]; then
+    echo "note: manifest import not checked - no CLAUDE.md in this folder"
+  elif ! grep -q '@core/rules/manifest\.md' CLAUDE.md; then
+    echo "!! manifest import: CLAUDE.md does not import @core/rules/manifest.md - the manifest essence loads in no session of this brain; add the line @core/rules/manifest.md above the other @core/rules imports (templates/CLAUDE.md shows the place)"
+  fi
+fi
 lg=$(grep -lE 'autonomer-lauf|kohaerenz-scan' .claude/rules/*.md 2>/dev/null)
 [[ -n "$lg" ]] && echo "!! legacy skill names (autonomer-lauf -> autonomous-run, kohaerenz-scan -> coherence-scan) still referenced in: ${lg//$'\n'/, } (the redirect stubs are removed — these names no longer load)"
 
