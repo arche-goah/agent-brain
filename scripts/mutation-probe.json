@@ -1,0 +1,4 @@
+{
+ "_comment": "Read by scripts/mutation-probe.py: survivors accepted for now. Every entry needs `reason`, `until` (YYYY-MM-DD, the day the debt is due) and `ref` (where the debt is tracked: an issue, a PR, a ledger id); an entry missing one of the three, or past its day, declares nothing. Only shrinks: CI holds an entry main does not carry (--main-ref). Empty since 2026-12-01: the 21 survivors of the first full run are killed - 19 by the in-process stub (the suites do read their subject, the old stub ended them while loading), two by a case their suite gained.",
+ "accepted": []
+}

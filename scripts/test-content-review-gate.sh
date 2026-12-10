@@ -16,7 +16,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 N="$(native "$T")"  # native form: the gate (node) reads the --body-file paths below
 # the fake gh: `gh api ...` (the compare view) answers COMPARE_FILES, everything else the PR JSON
 # pr-<n>.json next to pr.json, when present, answers `gh pr view <n>` (a train's member); else pr.json
-printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
+printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nif (process.argv[2] === "pr" && process.argv[3] === "diff" && process.env.PR_DIFF) { process.stdout.write(fs.readFileSync(process.env.PR_DIFF, "utf8")); process.exit(0); }\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
 # a core-like repo: its root carries pr-risk.json
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
@@ -98,6 +98,26 @@ git -C "$T/ssh" add helpers/x-gate.cjs
 git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m gate
 create_in "create -R from an SSH origin of the same repo is scored by the branch (gate file, declared low)" "$T/ssh" "gh pr create -R o/r --body-file $N/body-low.md" block
 create_in "create -R HOST/OWNER/REPO from the same repo is scored by the branch" "$T/ssh" "gh pr create -R github.com/o/r --body-file $N/body-low.md" block
+# 2026-12-01 (#733 on #722): a stacked PR is scored by what IT changes against its --base, not by its parent's files
+git -C "$T/ssh" update-ref refs/remotes/origin/parent HEAD
+mkdir -p "$T/ssh/docs"; printf 'y\n' > "$T/ssh/docs/page.md"
+git -C "$T/ssh" add docs/page.md
+git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m doc
+create_in "a stacked PR (--base parent) that only adds a doc is not scored by the parent's gate file" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" allow
+create_in "  ... the same PR against main still carries the gate file (control)" "$T/ssh" "gh pr create -R o/r --base main --body-file $N/body-low.md" block
+# review of #735: the base is the parsed invocation's flag, never a `--base` word elsewhere in the text
+create_in "  ... -B parent (short flag) is read too" "$T/ssh" "gh pr create -R o/r -B parent --body-file $N/body-low.md" allow
+create_in "  ... a title that mentions --base parent does not set the base" "$T/ssh" "gh pr create -R o/r --title \"stacked on --base parent\" --base main --body-file $N/body-low.md" block
+create_in "  ... the last --base wins (parent then main)" "$T/ssh" "gh pr create -R o/r --base parent --base main --body-file $N/body-low.md" block
+create_in "  ... a --base of an earlier gh pr list is not the create's" "$T/ssh" "gh pr list --base parent && gh pr create -R o/r --body-file $N/body-low.md" block
+create_in "  ... an unfetched base falls back to the default branch, said" "$T/ssh" "gh pr create -R o/r --base nowhere --body-file $N/body-low.md" block
+git -C "$T/ssh" update-ref refs/remotes/origin/main2 HEAD
+create_in "  ... the base the head itself is on (empty diff) falls back too" "$T/ssh" "gh pr create -R o/r --base main2 --body-file $N/body-low.md" block
+# the child touches a gate file itself: held against its own base
+mkdir -p "$T/ssh/helpers"; printf 'z\n' > "$T/ssh/helpers/y-gate.cjs"
+git -C "$T/ssh" add helpers/y-gate.cjs
+git -C "$T/ssh" -c user.name=t -c user.email=t@t commit -q -m gate2
+create_in "a stacked PR that touches a gate file itself is held against its own base" "$T/ssh" "gh pr create -R o/r --base parent --body-file $N/body-low.md" block
 create_in "create -R a foreign repo with --head: the compare view sets the floor" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "helpers/x-gate.cjs"
 create_in "create -R a foreign repo with --head, docs only in the compare view (control)" "$T/brain" "gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
 # 2026-11-12 (#524, #525): `env -C <clone> gh pr create` was scored by the HOOK cwd's branch (the brain's working copy),
@@ -118,6 +138,14 @@ NCD="$(native "$T/cdocs")"; NCG="$(native "$T/cgate")"
 create_in "env -C <docs clone> from a cwd whose branch has a gate: the gate in the cwd does not raise the floor" "$T/brain" "env -C $NCD gh pr create --body-file $N/body-low.md" allow
 create_in "env -C <gate clone> from a docs-only cwd: the clone's gate sets the floor" "$T/bdocs" "env -C $NCG gh pr create --body-file $N/body-low.md" block
 create_in "cd <docs clone> && gh pr create from a gate cwd" "$T/brain" "cd $NCD && gh pr create --body-file $N/body-low.md" allow
+# a gate file moved out of helpers/ still sets the floor: its old path counts too (review of #735, 2026-12-01: a moved
+# file under hooks/ or .github/ counted only with its new path)
+mkrepo "$T/cmove" https://github.com/o/r.git helpers/z-gate.cjs
+git -C "$T/cmove" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$T/cmove/docs"; git -C "$T/cmove" mv helpers/z-gate.cjs docs/z-gate-notes.md
+git -C "$T/cmove" -c user.name=t -c user.email=t@t commit -q -m move
+NCM="$(native "$T/cmove")"
+create_in "a gate moved to docs/ on the branch: the old path sets the floor" "$T/bdocs" "env -C $NCM gh pr create --body-file $N/body-low.md" block
 create_in "cd <gate clone> && gh pr create from a docs-only cwd" "$T/bdocs" "cd $NCG && gh pr create --body-file $N/body-low.md" block
 create_in "env -C <gate clone> gh pr create -R o/r --head: the clone's branch, not the compare view" "$T/brain" "env -C $NCG gh pr create -R o/r --head feat/x --body-file $N/body-low.md" block "docs/a.md"
 create_in "env -C <docs clone> gh pr create -R o/r --head: a gate in the cwd does not count" "$T/brain" "env -C $NCD gh pr create -R o/r --head feat/x --body-file $N/body-low.md" allow "docs/a.md"
@@ -172,6 +200,10 @@ transcript claude-opus-5-5
 probe "approve with the full block on opus" "gh pr review 5 -R o/r --approve --body-file $N/rev-opus.md" allow
 probe "approve on tests only" "gh pr review 5 -R o/r --approve --body-file $N/rev-thin.md" block
 probe "approve with empty answers" "gh pr review 5 -R o/r --approve --body-file $N/rev-empty.md" block
+# short is not enough either (weak-checks run 2026-11-29: MIN_ANSWER 25 -> 1 left the suite green, the only short case
+# was `ok`, which EMPTY_RX catches on its own): every answer present, none of them "ok", each under 25 characters
+printf 'Fit: fits the plan.\nDesign: one place.\nCost: none here.\nGaps: fed a typo.\nModel: claude-opus-5-5\n' > "$T/rev-short.md"
+probe "approve with short answers that are not empty words" "gh pr review 5 -R o/r --approve --body-file $N/rev-short.md" block
 probe "a plain comment needs no block" "gh pr comment 5 -R o/r --body-file $N/rev-thin.md" allow
 transcript claude-sonnet-5-5
 probe "Model line claims opus, session is sonnet" "gh pr comment 5 -R o/r --body-file $N/rev-opus.md" block
@@ -194,6 +226,26 @@ printf 'Content review at abc1234. One finding.\n**Finding (builder: the author 
 probe "the same with the structured finding line" "gh pr comment 5 -R o/r --body-file $N/rev-form-finding.md" allow
 printf 'Content review at abc1234. No finding.\n' > "$N/rev-no-finding.md"
 probe "a review with no finding" "gh pr comment 5 -R o/r --body-file $N/rev-no-finding.md" allow
+printf 'Content review at abc1234. Lint: 0 finding(s).\nFit: x\n' > "$N/rev-zero-count.md"
+probe "a quoted zero count is no finding (Windows instance, 2026-12-02)" "gh pr comment 5 -R o/r --body-file $N/rev-zero-count.md" allow
+printf 'Content review at abc1234. One finding of the earlier round (B2) is fixed.\nFit: x\n' > "$N/rev-earlier-fixed.md"
+probe "an earlier finding the sentence calls fixed is no open one" "gh pr comment 5 -R o/r --body-file $N/rev-earlier-fixed.md" allow
+printf 'Content review at abc1234. One finding of the earlier round is fixed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-fixed-and-open.md"
+probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -R o/r --body-file $N/rev-fixed-and-open.md" block
+# "not fixed" is no fix (train review 2026-12-06: the negation was read as "fixed" and the open finding slipped)
+printf 'Content review at abc1234. Two blocking findings, not fixed yet.\nFit: x\n' > "$N/rev-not-fixed.md"
+probe "two findings 'not fixed yet' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-not-fixed.md" block
+# the class, not the two named sentences (macOS train review 2026-12-06, note 3): every negation before the fix word
+printf 'Content review at abc1234. Two findings have not been fixed.\nFit: x\n' > "$N/rev-neg1.md"
+probe "two findings 'have not been fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg1.md" block
+printf "Content review at abc1234. Two findings aren't fixed.\nFit: x\n" > "$N/rev-neg2.md"
+probe "two findings 'aren't fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg2.md" block
+printf 'Content review at abc1234. Two findings were never fixed.\nFit: x\n' > "$N/rev-neg3.md"
+probe "two findings 'never fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg3.md" block
+printf 'Content review at abc1234. Two findings, neither of them fixed.\nFit: x\n' > "$N/rev-neg4.md"
+probe "two findings 'neither of them fixed' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-neg4.md" block
+printf 'Content review at abc1234. One blocking finding that is still not resolved.\nFit: x\n' > "$N/rev-not-resolved.md"
+probe "a finding 'still not resolved' still holds" "gh pr comment 5 -R o/r --body-file $N/rev-not-resolved.md" block
 printf 'Finding answered in abc1234: fixed, new case.\n' > "$N/rev-answer.md"
 probe "the author's answer to a finding is no review" "gh pr comment 5 -R o/r --body-file $N/rev-answer.md" allow
 
@@ -231,6 +283,20 @@ probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
+# DELTA REVIEW (2026-12-10, #935): a later review by the same key with only a Verdict counts on its earlier full review
+printf 'Fit: the change belongs here and replaces the old reader in one place.\nDesign: fixed at the writer, the level is right.\nCost: one more read per merge, measured under a second.\nGaps: fed the other OS form and a look-alike name, both held as they should.\nVerdict: changes-requested at abc1234\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-full-neg.md"
+printf 'Delta at def5678: the fix closes the finding.\nVerdict: approve at def5678\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-delta.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-full-neg.md")@2026-12-10T10:00:00Z,$(native "$T/c-delta.md")@2026-12-10T12:00:00Z"
+probe "a delta approve by the same reviewer after its full review counts" "$M" allow
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-delta.md")@2026-12-10T12:00:00Z"
+probe "control: a verdict-only review without an earlier full review of that key is held" "$M" block
+# RELEASE-ONLY (2026-12-03, release 2.1.8): a release commit (changelog text, the version line) inherits the reviews of the
+# head it sits on - no review of identical code; a diff that touches anything else is held as before
+printf 'diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n--- a/x\n+++ b/x\n-  "version": "2.1.7",\n+  "version": "2.1.8",\ndiff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\n' > "$T/rel.diff"
+printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 2.1.8\ndiff --git a/helpers/x-gate.cjs b/helpers/x-gate.cjs\n+x\n' > "$T/relcode.diff"
+pr "Risk: high - release <!-- instance-key: $A -->" ".claude-plugin/plugin.json,CHANGELOG.md" ""
+PR_DIFF="$(native "$T/rel.diff")" probe "merge of a release-only commit without its own review" "$M" allow
+PR_DIFF="$(native "$T/relcode.diff")" probe "control: a release commit that also changes a helper" "$M" block
 # VERDICT (2026-11-27, macOS instance): #654 "Verdict: not OK as is" and #662 "Verdict: changes needed (small)" at their
 # heads would have passed - the verdict was never read. The latest content review per key decides.
 vrev() { printf '%s\nVerdict: %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$GOOD" "$1" "$B" > "$T/$2"; }
@@ -290,7 +356,8 @@ printf '%s\nVerdict: OK at 093711e.\n' "$(cat "$T/v-cr0.md")" > "$T/v-last-ok.md
 pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-last-ok.md")@$d1"
 probe "control: an unquoted not OK then a final OK in one review passes (last line decides)" "$M" allow
 for v in "changes requested - two findings" "changes required - one fixture" "not okay - reader is wrong" \
-  "not-OK - reader is wrong" "$(printf '\360\237\232\253') not OK as is" "Changes Requested"; do
+  "not-OK - reader is wrong" "$(printf '\360\237\232\253') not OK as is" "Changes Requested" \
+  "changes-requested - the hyphen form a review template used" "CHANGES_REQUESTED" "request-changes" "not_ok - reader is wrong"; do
   vtail "" "$v" v-neg.md
   pr "$H" "helpers/x-gate.cjs" "$(native "$T/v-neg.md")@$d1"
   probe "verdict '$v' holds (b)" "$M" block
@@ -337,6 +404,14 @@ pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-noga
 probe "merge on an undated review without Gaps" "$M" block
 printf '%s\nModel: claude-opus-5-5\n' "$OLD" > "$T/rev-nogaps.md"
 probe "approve without a Gaps line" "gh pr review 5 -R o/r --approve --body-file $N/rev-nogaps.md" block
+# 2026-12-07 (grandma3-suite #260, Windows instance's re-review): a label with a note in parentheses before its colon
+# ("Gaps (what I fed it, ...):") is the same label; held as "no Gaps" and passed with a marker.
+printf '%s\nGaps (what I fed it, and what came out): a re-run of the fixture with the patch line removed, red\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-gaps-paren.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-gaps-paren.md")@2026-12-07T10:00:00Z"
+probe "merge on a review whose Gaps label carries a note in parentheses" "$M" allow
+printf '%s\nGaps (what I fed it): -\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$OLD" "$B" > "$T/c-gaps-paren-empty.md"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-gaps-paren-empty.md")@2026-12-07T10:00:00Z"
+probe "control: the same label with an empty answer still holds" "$M" block
 pr "Risk: low - docs <!-- instance-key: $A -->" "docs/x.md" "$T/c-small.md" "" 1
 probe "control: low-risk docs PR, review on the smaller model" "$M" allow
 pr "Risk: low - docs <!-- instance-key: $A -->" "docs/x.md" "$T/c-small.md" "" 150
@@ -379,10 +454,11 @@ gc commit -q --allow-empty -m base; base=$(git -C "$G" rev-parse HEAD)
 gc checkout -q -b m7; gc commit -q --allow-empty -m a1; a1=$(git -C "$G" rev-parse HEAD)
 gc commit -q --allow-empty -m a2; a2=$(git -C "$G" rev-parse HEAD)
 gc checkout -q -b m8 "$base"; gc commit -q --allow-empty -m b1; b1=$(git -C "$G" rev-parse HEAD)
-gc checkout -q -b train "$base"; gc merge -q --no-ff -m "train: #7" "$a2"; gc merge -q --no-ff -m "train: #8" "$b1"
+gc checkout -q -b train "$base"; gc merge -q --no-ff -m "Merge pull request #7 from o/m7" "$a2"; gc merge -q --no-ff -m "Merge pull request #8 from o/m8" "$b1"
 H1=$(git -C "$G" rev-parse HEAD)
+gc update-ref refs/remotes/origin/main "$base"   # the release check reads the members from git since main
 gc checkout -q m7; gc commit -q --allow-empty -m a3; a3=$(git -C "$G" rev-parse HEAD)
-gc checkout -q train; gc merge -q --no-ff -m "train: #7 late fix" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train; gc merge -q --no-ff -m "Merge pull request #7 from o/m7" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
 # a member PR: $1 nr, $2 head, $3 comma list of review files (key B unless the file says otherwise)
 mpr() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: "Risk: high - gate <!-- instance-key: '"$A"' -->", headRefOid: process.argv[1], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[2]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$2" "${3-}" > "$T/pr-$1.json"; }
 # a review: $1 file, $2 the sha text, $3 verdict, [$4 key, default B], [$5 model, default opus]
@@ -447,15 +523,45 @@ PCWD="$G" probe "control (sha read): the head line names the train head first, a
 printf 'Content review.\n```\ngit log --oneline %s\n```\n%s\nVerdict: OK at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "$GOOD" "${H1:0:7}" "$B" > "$T/th-verdict.md"
 train_pr "$H1" "$a2" "$T/th-verdict.md"
 PCWD="$G" probe "control (sha read): the Verdict line names the train head, an older sha in a fence" "$TH" allow
+# Windows review of #713 (2026-12-02): a range <old>..<head> signed its OLD end (P1, P2); a head sha in a four-space
+# indented code block counted as signed (P3)
+printf 'Train head reviewed: %s\n%s\nVerdict: OK for the delta %s..%s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "${a1:0:7}" "${H1:0:7}" "$B" > "$T/th-range-v.md"
+train_pr "$H1" "$a2" "$T/th-range-v.md"
+PCWD="$G" probe "train head (range): 'Verdict: OK for the delta <old>..<head>' signs the head (P1)" "$TH" allow
+printf 'Delta review of %s...%s.\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "${H1:0:7}" "$GOOD" "$B" > "$T/th-range-h.md"
+train_pr "$H1" "$a2" "$T/th-range-h.md"
+PCWD="$G" probe "train head (range): a head line 'Delta review of <old>...<head>' signs the head (P2)" "$TH" allow
+printf 'Content review.\n\n    git log --oneline %s\n\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$B" > "$T/th-indent.md"
+train_pr "$H1" "$a2" "$T/th-indent.md"
+PCWD="$G" probe "train head (sha read): the head sha only in an indented code block (P3)" "$TH" block
 # the keyless-member limit (named in docs/content-review.md): a member body without an instance key has no known
 # author, so a train-head review by its real author counts - the same limit reviewed() has for a single PR
 mpr 7 "$a2" "$T/th-m7-a1.md"
 sed -i.bak 's/ <!-- instance-key: [0-9a-f]* -->//' "$T/pr-7.json"
 train_pr "$H1" "$a2" "$T/th-h1-self.md"
 PCWD="$G" probe "limit (named): a keyless member is covered by a train-head review of its unknown author" "$TH" allow
+# ...but the limit does not widen to a keyless member with NO review of its own (Windows review of #874, gap 1): its
+# author is unknown, so no train-head review can be told apart from its own - it stays held as "no content review"
+mpr 7 "$a2" ""
+sed -i.bak 's/ <!-- instance-key: [0-9a-f]* -->//' "$T/pr-7.json"
+PCWD="$G" probe "keyless member with an empty thread: a train-head review by its real author does not cover it" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1.md"
+PCWD="$G" probe "keyless member with an empty thread: no train-head review covers it, also another instance's" "$TH" block
 mpr 7 "$a2" ""
 train_pr "$H1" "$a2" "$T/th-h1.md"
-PCWD="$G" probe "train head (gap: never reviewed): a member with an empty thread is held despite the train-head review" "$TH" block
+# ONE review round per train (operator 2026-12-08): the train-head review covers a member with no review of its own
+# (was held here as "gap: never reviewed" - train #832 would have needed 71 member reviews)
+PCWD="$G" probe "train head: a member with an empty thread is covered by the train-head review" "$TH" allow
+train_pr "$H1" "$a2" ""
+PCWD="$G" probe "control: a member with an empty thread and no train-head review is held" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"#7: no review of its own"*) ok "  ... the deny says #7 has no review of its own";; *) bad "  ... deny text for the unreviewed member: ${out:0:300}";; esac
+train_pr "$H1" "$a2" "$T/th-h1-notok.md"
+PCWD="$G" probe "control: a member with an empty thread and a NEGATIVE train-head review is held" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1-self.md"
+PCWD="$G" probe "control: a member with an empty thread, the train-head review by its own author does not cover it" "$TH" block
+train_pr "$H1" "$a2" "$T/th-h1.md"
 mpr 7 "$a3" "$T/th-m7-a1.md"
 train_pr "$H2" "$a3" "$T/th-h1.md"
 PCWD="$G" probe "train head (gap: rebuilt): the train moved to H2 after the review named H1" "$TH" block
@@ -471,6 +577,62 @@ PCWD="$G" probe "control: a member whose review names its own head needs no trai
 mpr 7 "$a2" "$T/th-m7-a1.md"
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/th-m7-a1.md" "" "" "$a2"
 PCWD="$G" probe "control: a single PR outside a train whose review names an older sha merges as before" "$TH" allow
+
+# ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into train/next merges with no review of its own; the release PR
+# train/next -> main needs ONE review at its head by another instance with a verdict line per member.
+# $1 body, $2 base, $3 head branch, $4 head sha, $5 comma list of comment files
+rel() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$@" > "$T/pr.json"; }
+rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
+probe "a PR into train/next without a review of its own merges" "$M" allow
+rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
+probe "control: the same PR into main without a review is held" "$M" block
+rel "Risk: high - gate <!-- instance-key: $A -->" train/next-old feat/x "$a2" ""
+probe "control: a base that only starts like train/next is held" "$M" block
+REL="## Merge train train/next <!-- instance-key: $A -->
+- #7 m7 $a2
+- #8 m8 $b1"
+# a release review: $1 file, $2 member lines, [$3 key, default B], [$4 verdict, default OK]
+rr() { printf 'Train head reviewed: %s\n%s\n%s\nVerdict: %s at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$2" "${4:-OK}" "${H1:0:7}" "${3:-$B}" > "$T/$1"; }
+rr rel-all.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - one regex, fixture covers both directions"
+rr rel-miss.md "- #7: approve - the late fix keeps the reader and the writer in one place"
+rr rel-cr.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: changes-requested - the fixture misses the PowerShell form"
+rr rel-short.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - ok"
+rr rel-self.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - one regex, fixture covers both directions" "$A"
+rr rel-neg.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - one regex, fixture covers both directions" "$B" "changes requested"
+rel "$REL" main train/next "$H1" "$T/rel-all.md"
+PCWD="$G" probe "release PR: one review at the head with a line per member passes" "$TH" allow
+rel "$REL" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: one member without its verdict line holds" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"no verdict line: #8"*) ok "  ... the deny names #8";; *) bad "  ... deny text: ${out:0:300}";; esac
+rel "$REL" main train/next "$H1" "$T/rel-cr.md"
+PCWD="$G" probe "release PR: one member with changes-requested holds" "$TH" block
+rel "$REL" main train/next "$H1" "$T/rel-short.md"
+PCWD="$G" probe "release PR: a member line without a reason holds" "$TH" block
+rel "$REL" main train/next "$H1" "$T/rel-self.md"
+PCWD="$G" probe "release PR: the review by the release PR's own author does not count" "$TH" block
+rel "$REL" main train/next "$H1" "$T/rel-neg.md"
+PCWD="$G" probe "release PR: an overall negative Verdict holds" "$TH" block
+rel "$REL" main train/next "$H2" "$T/rel-all.md"
+PCWD="$G" probe "release PR: the head moved after the review holds" "$TH" block
+# Windows review of #938: N1 - a line above the manifest heading must not skip the member check
+rel "Release notes first.
+$REL" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: a line above the manifest heading still needs every member line (N1)" "$TH" block
+# N2 - the body lists #7 only while the branch carries #7 and #8: the branch's list counts, not the text
+rel "## Merge train train/next <!-- instance-key: $A -->
+- #7 m7 $a2" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: a body that drops a member the branch carries holds (N2)" "$TH" block
+mpr 7 "$a2" "$T/th-m7-a2.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
+rel "$REL" main train/next "$H1" ""
+PCWD="$G" probe "release PR: members' own reviews do not stand in for the release review" "$TH" block
+rm -f "$T/pr-7.json" "$T/pr-8.json"
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # gap: ambiguous prefix - two train commits share the token; read in the resolver (a real 7-hex collision needs ~16k commits)
 amb=$(node -e 'const g=require(process.argv[1]); const c=["abc1234aaaa","abc1234bbbb","fff0000"]; process.stdout.write([JSON.stringify(g.resolveSha("abc1234",c)), g.resolveSha("abc1234a",c).sha, JSON.stringify(g.resolveSha("1234567",c))].join(" "))' "$(native "$GATE")")
@@ -505,6 +667,64 @@ pr "$body" "" ""
 out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$M")}}" \
   | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" GH_SLOW_NR=205 CONTENT_REVIEW_GATE_BUDGET_MS=3000 node "$(native "$GATE")" 2>&1)
 case "$out" in *"#205 (unreadable)"*) case "$out" in *"#200 (unreadable)"*) bad "budget overrun lost the answered members: ${out:0:200}";; *) ok "budget overrun names only the slow member";; esac;; *) bad "budget overrun did not name the slow member: ${out:0:200}";; esac
+# REVIEWS READ AT BUILD (2026-12-07): the slow member counts on merge-train's record when it was read for THIS train head
+# at the manifest sha; a record for another head, another sha or one that says `open` keeps the hold.
+TH=feed000000000000000000000000000000000000
+slow() { # $1 label, $2 record lines, $3 train head in the record, $4 expect allow|block
+  pr "$body
+
+Reviews read at build (train head $3):
+$2" "" "" "" "" "$TH"
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$M")}}" \
+    | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" GH_SLOW_NR=205 CONTENT_REVIEW_GATE_BUDGET_MS=3000 node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$4" = allow ]; then [ $rc -eq 0 ] && case "$out" in *"malfunction - #205 unreadable now"*) true;; *) false;; esac && ok "$1" || bad "$1: rc=$rc ${out:0:200}"
+  else [ $rc -eq 2 ] && case "$out" in *"#205 (unreadable)"*) true;; *) false;; esac && ok "$1" || bad "$1: rc=$rc ${out:0:200}"; fi
+}
+slow "an unreadable member counts on the review read at build, said as a malfunction" "- review #205 abc1234 ok by $B" "$TH" allow
+slow "  ... not when the record was read for another train head (negative control)" "- review #205 abc1234 ok by $B" "dead000000000000000000000000000000000000" block
+slow "  ... not when the record names another member sha (negative control)" "- review #205 0123456 ok by $B" "$TH" block
+slow "  ... not when the record says open (negative control)" "- review #205 abc1234 open" "$TH" block
+# member-verdicts.cjs writes that record: one PR reviewed at its head, one without a review, one gh cannot answer
+mv=$(PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$ROOT/helpers/member-verdicts.cjs")" o/r "$TH" 200:abc1234 999:abc1234 2>&1)
 for n in $(seq 200 209); do rm -f "$T/pr-$n.json"; done
+case "$mv" in *"Reviews read at build (train head $TH):"*"- review #200 abc1234 ok by $B"*) ok "member-verdicts records a member reviewed at its head with the reviewer's key";; *) bad "member-verdicts ok line: $mv";; esac
+case "$mv" in *"- review #999 abc1234 open"*) ok "member-verdicts records a member without a review at that head as open (control)";; *) bad "member-verdicts open line: $mv";; esac
+# The record's header is matched literally: every regex character in it is escaped (CodeQL on the train PR: only
+# the parentheses were). A header with a dot and a backslash finds its own record, and not a line where the dot
+# stands for another character.
+mvp() { node -e 'const {parse}=require(process.argv[1]);const r=parse(process.argv[2],process.argv[3]);process.stdout.write(r?r.head:"none")' "$(native "$ROOT/helpers/member-verdicts.cjs")" "$1" 'a.b\c (x '; }
+H40=0123456789abcdef0123456789abcdef01234567
+[ "$(mvp "a.b\\c (x $H40):")" = "$H40" ] && ok "member-verdicts reads a header with a dot and a backslash literally" || bad "member-verdicts literal header: $(mvp "a.b\\c (x $H40):")"
+[ "$(mvp "aXb\\c (x $H40):")" = none ] && ok "member-verdicts: the dot of the header matches no other character (control)" || bad "member-verdicts dot matched another character"
+node "$(native "$ROOT/helpers/member-verdicts.cjs")" o/r short 1:abc1234 >/dev/null 2>&1; [ $? -eq 2 ] && ok "member-verdicts refuses a short train head (usage)" || bad "member-verdicts took a short head"
+
+# A no with its reason is an answer, however short (2026-12-05: 5 of 422 reviews wrote "None at run time." for Cost and
+# failed the length alone); a bare no stays empty.
+miss() { node -e 'process.stdout.write(require(process.argv[1]).missing(process.argv[2]).join(","))' "$(native "$GATE")" "$1"; }
+L4='Fit: the change sits where its readers already look.
+Design: one reader, no second copy of the rule.
+Gaps: fed it a body with every form, two failed as expected.'
+[ "$(miss "$L4
+Cost: None at run time.")" = "" ] && ok "a no with its reason answers Cost" || bad "a reasoned no was rejected: $(miss "$L4
+Cost: None at run time.")"
+[ "$(miss "$L4
+Cost: None.")" = "Cost" ] && ok "a bare no stays empty (control)" || bad "a bare no was taken: $(miss "$L4
+Cost: None.")"
+[ "$(miss "$L4
+Cost: none here")" = "Cost" ] && ok "a no with one word is still too thin (control)" || bad "a one-word no was taken"
+
+# One filler line under every label is no review (weak-checks G19): four identical 25+ character answers, and the same
+# line with only case and punctuation changed, count for none of the labels; two distinct answers keep counting.
+FILL='Fit: looked at it, all fine here.
+Design: looked at it, all fine here.
+Cost: looked at it, all fine here.
+Gaps: looked at it, all fine here.'
+[ "$(miss "$FILL")" = "Fit,Design,Cost,Gaps" ] && ok "four identical filler answers count for no label" || bad "identical filler counted: [$(miss "$FILL")]"
+[ "$(miss "$L4
+Cost: Fed it a body with every form; two failed as expected!")" = "Cost,Gaps" ] && ok "an answer copied from another label (case and marks aside) counts for neither" \
+  || bad "a near-identical copy counted: [$(miss "$L4
+Cost: Fed it a body with every form; two failed as expected!")]"
+[ "$(miss "$L4
+Cost: one extra read per merge, measured under a second.")" = "" ] && ok "four distinct answers still count (control)" || bad "distinct answers rejected"
 
 [ "$fail" -eq 0 ] && echo "content-review-gate fixtures: ALL passed" || { echo "content-review-gate fixtures: FAILURES"; exit 1; }

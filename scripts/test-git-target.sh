@@ -53,6 +53,9 @@ probe "a call after do is a call" 'for f in a; do git -C /kwdir push; done' "/kw
 probe "a call after ! is a call" '! git -C /kwdir diff --quiet' "/kwdir|diff"
 probe "--git-dir <dir> names the repository (review of #679)" "git --git-dir /gdir/.git commit -m x" "/gdir/.git|commit"
 probe "--git-dir=<dir> names the repository" "git --git-dir=/gdir/.git commit -m x" "/gdir/.git|commit"
+probe "a -C through a variable set in the same command is expanded (2026-12-06)" 'W=/work/wt; git -C $W commit -m x' "/work/wt|commit"
+probe "an exported \${VAR} for cd is expanded" 'export R=/work/r && cd ${R} && git status' "/work/r|status"
+node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls("git -C $NOT_SET_HERE commit -m x","/cwd")[0];const d=gitCalls("W=/w; git -C $W commit","/cwd")[0];process.exit(c.unresolved===true&&!d.unresolved?0:1)' "$GT" && ok "a variable the command does not set marks the call unresolved, a set one does not" || bad "unresolved mark"
 probe "a git -C in a comment line is no call" "$(printf '# see git -C /nodir status\ngit status')" "/cwd|status"
 case "${OSTYPE:-}" in
   msys*|cygwin*)

@@ -53,7 +53,40 @@ with tempfile.TemporaryDirectory() as d:
     empty.mkdir()
     out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(empty), "--no-cache"],
                          capture_output=True, text=True, encoding="utf-8").stdout
-    ok(out == "", "all quiet: silent", out)
+    # an empty or missing folder is no "all quiet": it says it did not look (audit-audit 2026-11-30, F12)
+    ok("NOT checked" in out, "no transcripts: said, not silent", out)
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d / "missing"), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("NOT checked" in out, "a missing folder: said, not silent", out)
+    # review of #729: a *.jsonl that is a folder, or a transcript older than the window, is nothing read
+    odd = d / "odd"
+    (odd / "x.jsonl").mkdir(parents=True)
+    old = odd / "old.jsonl"
+    old.write_text("{}\n", encoding="utf-8")
+    os.utime(old, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(odd), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("NOT checked" in out, "only a folder named *.jsonl and a transcript older than the window: said, not silent", out)
+    quiet = d / "quiet"
+    quiet.mkdir()
+    (quiet / "q.jsonl").write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n", encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(quiet), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok(out == "", "all quiet (a transcript without a malfunction): silent", out)
+
+# --- 2026-12-08: since 2026-11-26 every hook command carries the operator-lead preload (`node -r "<lead>" "<gate>"`);
+# the gate form read only `[node "<gate>"]`, so every malfunction since was named "a hook" (macOS instance: a
+# conditional-order-gate timeout of that day stood in the 14-day report as "a hook timed out 1x")
+PRELOAD = ('PreToolUse:Bash hook error: [node -r "$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs" '
+           '"$CLAUDE_PROJECT_DIR/core/helpers/slow-gate.cjs"]: timed out; blocking because onFailure is "block"')
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    (d / "p1.jsonl").write_text(result(PRELOAD), encoding="utf-8")
+    (d / "p2.jsonl").write_text(result(PRELOAD), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("slow-gate timed out 2x in 2 session(s)" in out, "a gate run with the operator-lead preload is named, not 'a hook'", out)
+    ok("operator-lead" not in out, "the preload is not taken for the gate", out)
 
 # --- marker rate per gate (operator 2026-11-23: "a gate that errs is a finding"): >= 20 refusals, > 50 % by marker
 def use(i, cmd):
@@ -96,8 +129,23 @@ with tempfile.TemporaryDirectory() as d:
         lines += [use(n, f"edit z{k}"), res(n, True, "PreToolUse:Bash hook error: LOCAL-GATE: primero mira, luego remite."),
                   use(n + 1, f"edit z{k} ref"), res(n + 1, False, "ok")]
         n += 2
+    for k in range(21):                       # 21 refusals that quote the form they demand; the re-issue carries it: followed
+        lines += [use(n, f"ask the operator which way q{k} goes now please"), res(n, True, 'PreToolUse:Bash hook error: FORM-GATE: if it is one, add to the text: '
+                                                    '"Decision: <hands|money> — not measurable: <why>". If not, decide it.'),
+                  use(n + 1, f"ask the operator which way q{k} goes now please Decision: hands — not measurable:"),
+                  res(n + 1, False, "ok")]
+        n += 2
+    for k in range(21):                       # control: the same refusal, a changed re-issue WITHOUT the demanded form
+        lines += [use(n, f"tell the operator which way q{k} goes now please"), res(n, True, 'PreToolUse:Bash hook error: FORMLESS-GATE: if it is one, add to the text: '
+                                                     '"Decision: <hands|money> — not measurable: <why>". If not, decide it.'),
+                  use(n + 1, f"tell the operator which way q{k} goes now please anyway"), res(n + 1, False, "ok")]
+        n += 2
     for k in range(21):                       # 21 refusals of a markerless gate that never pass (the step dropped)
         lines += [use(n, f"touch q{k}"), res(n, True, "PreToolUse:Bash hook error: NEVER-GATE: not now.")]
+        n += 1
+    for k in range(21):                       # 21 refusals, each repeated by an api-request-blob record (2026-12-07)
+        lines += [use(n, f"touch b{k}"), res(n, True, "PreToolUse:Bash hook error: BLOB-GATE: not now."),
+                  json.dumps({"type": "api-request-blob", "hash": "h", "message": json.loads(use(n, f"cd /x && touch b{k}"))["message"]}) + "\n"]
         n += 1
     for k in range(21):                       # 21 refusals passed by the identical retry (a step done in between)
         lines += [use(n, f"git pull q{k}"), res(n, True, "PreToolUse:Bash hook error: SAME-GATE: read first."),
@@ -152,8 +200,14 @@ with tempfile.TemporaryDirectory() as d:
     ok("QUIET-GATE | 25 | 0 | 0 % | no | QUIET-OK 0 | 25 | 0" in out and "NEVER-GATE | 21 | 0 | 0 % | - | - | 0 | 21" in out
        and "SAME-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "--rates: other form and never passed per gate, a markerless gate rated too", out)
+    ok("BLOB-GATE | 21 | 0 | 0 % | - | - | 0 | 21" in out,
+       "a call repeated by an api-request-blob record counts once, its copy is no pass in another form", out)
     ok("WAYON-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
        "a changed call after a refusal that names its way on (gate-markers.json way_on) is the gate followed, not another form", out)
+    ok("FORM-GATE | 21 | 0 | 0 % | - | - | 0 | 0" in out,
+       "a re-issue that newly carries the form the refusal quoted is the gate followed, not another form", out)
+    ok("FORMLESS-GATE | 21 | 0 | 0 % | - | - | 21 | 0" in out,
+       "a changed re-issue without the demanded form still counts as another form (control)", out)
     ok("LOCAL-GATE | 21 | 0 | 0 % | - | - | 21 | 0" in out,
        "without the instance's way-on words the same refusal in another language counts as another form (control)", out)
     out = run2("--rates", "--no-cache", "--root", str(wroot))
@@ -171,6 +225,91 @@ with tempfile.TemporaryDirectory() as d:
     with (d / "m.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(use(9999, "cat zz") + res(9999, True, QUIET))
     ok("QUIET-GATE | 26 |" in run2("--rates", "--root", str(root)), "a grown transcript is read again, not served from the cache")
+
+# --- Stop holds per check and session (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of
+# one session, each answered with text). More than --stop-holds (10) in ONE session is named; the check is the dispatcher
+# label the hold names, else the hook's script name.
+def hold(cmd, text):
+    return json.dumps({"type": "attachment", "attachment": {"type": "hook_blocking_error", "hookName": "Stop",
+                       "blockingError": {"blockingError": text, "command": cmd}}}) + "\n"
+
+
+SUITE = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/suite-guard.cjs" stop'
+DISP = 'node "$CLAUDE_PROJECT_DIR/core/helpers/stop-dispatcher.cjs"'
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    sroot = d / "sbrain"
+    (sroot / ".claude" / "rules").mkdir(parents=True)
+    (sroot / ".claude" / "rules" / "stop-checks.json").write_text(json.dumps({"checks": [
+        {"label": "IDLE", "marker": "IDLE-GATE", "cmd": "x.cjs"}, {"label": "EMPTY PROMISE", "marker": "PROMISE-X", "cmd": "y.cjs"}]}),
+        encoding="utf-8")
+    tr = d / "t"
+    tr.mkdir()
+    (tr / "s-loud.jsonl").write_text(hold(SUITE, "The network was changed and not checked since.") * 11
+                                     + hold(DISP, "IDLE — missing: a move on released work") * 4
+                                     + hold(DISP, "Stopped: a sentence.\nTurn end (2):\n· IDLE          missing\n· EMPTY PROMISE x") * 7,
+                                     encoding="utf-8")
+    (tr / "s-quiet.jsonl").write_text(hold(SUITE, "x") * 10 + hold(DISP, "EMPTY PROMISE — y") * 10, encoding="utf-8")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(sroot)}
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(tr), "--no-cache", "--root", str(sroot)],
+                         capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("Stop check suite-guard held 11 turn ends of one session (s-loud" in out,
+       "a suite Stop hook that held 11 turn ends of one session is named by its script", out)
+    ok("Stop check IDLE held 11 turn ends of one session (s-loud" in out,
+       "a dispatcher check is counted by its label in both echo forms (single and list)", out)
+    ok("EMPTY PROMISE" not in out and "s-quiet" not in out,
+       "10 holds (7 + 10 in two sessions, never more than 10 in one) are no finding", out)
+# 3. unread records (core check design P1, 2026-12-03): a block-shipped check run as record, records, no reader
+import importlib.util as _u
+_s = _u.spec_from_file_location("gh", str(HERE / "gate-health.py"))
+gh = _u.module_from_spec(_s)
+_s.loader.exec_module(gh)
+with tempfile.TemporaryDirectory() as t2:
+    r2 = Path(t2)
+    (r2 / ".claude" / "rules").mkdir(parents=True)
+    (r2 / ".claude-state").mkdir()
+    tpl = r2 / "tpl.json"
+    tpl.write_text(json.dumps({"checks": [{"marker": "WATCH-GATE", "mode": "block"}, {"marker": "NOTE-GATE", "mode": "record"},
+                                         {"marker": "READ-GATE", "mode": "block"}]}), encoding="utf-8")
+    (r2 / ".claude" / "rules" / "stop-checks.json").write_text(json.dumps({"checks": [
+        {"marker": "WATCH-GATE", "mode": "record"}, {"marker": "NOTE-GATE", "mode": "record"},
+        {"marker": "READ-GATE", "mode": "record", "reader": "scripts/read-gate-report.py"}]}), encoding="utf-8")
+    now = time.time()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 3600))
+    for m in ("watch-gate", "note-gate", "read-gate"):
+        (r2 / ".claude-state" / f"{m}.jsonl").write_text(json.dumps({"at": stamp}) + "\n", encoding="utf-8")
+    lines = gh.unread_records(r2, tpl, now=now)
+    ok(any("WATCH-GATE holds no turn here" in l and "1 records" in l for l in lines),
+       "a check the core ships as block, run here as record with records and no reader, is named", "\n".join(lines))
+    ok(not any("NOTE-GATE" in l for l in lines), "control: a check the core ships as record is not named", "\n".join(lines))
+    ok(not any("READ-GATE" in l for l in lines), "control: a record check with a named reader is not named", "\n".join(lines))
+    (r2 / ".claude-state" / "watch-gate.jsonl").write_text(
+        json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 30 * 86400))}) + "\n", encoding="utf-8")
+    ok(not gh.unread_records(r2, tpl, now=now), "control: records older than the window are no finding")
+
+# round-2 review of the 2026-12-06 train: a PRESENT but broken operator-lines.json was swallowed like a missing one
+import contextlib as _cl
+import io as _io
+with tempfile.TemporaryDirectory() as td:
+    rules = Path(td) / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    buf = _io.StringIO()
+    with _cl.redirect_stderr(buf):
+        none = gh.operator_sentences(td)
+    ok(none == [] and buf.getvalue() == "", "control: no operator-lines.json - empty, nothing said", buf.getvalue())
+    (rules / "operator-lines.json").write_text('{"lines": {"A": "x",}}', encoding="utf-8")
+    buf = _io.StringIO()
+    with _cl.redirect_stderr(buf):
+        broken = gh.operator_sentences(td)
+    ok(broken == [] and "operator-lines.json" in buf.getvalue(), "a broken operator-lines.json is named on stderr",
+       buf.getvalue())
+
+# hold register: refusals of the permission layer count as holds (2026-12-10)
+cls = gh.PERMISSION.search("Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you")
+ok(cls and cls.group(1) == "Undermining Oversight", "a classifier refusal is a hold, labelled by its reason", str(cls))
+rule = gh.PERMISSION.search("Permission to use Bash with command git push --force origin x has been denied.")
+ok(rule and rule.group(1) is None, "a settings-rule refusal is a hold", str(rule))
+ok(gh.PERMISSION.search("Permission granted, command ran") is None, "control: a granted call is no hold", "")
 
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)

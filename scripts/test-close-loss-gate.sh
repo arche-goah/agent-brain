@@ -38,6 +38,19 @@ turn "$T/1n.jsonl" "Everything persisted, no hand step is open - you can shut do
 expect "a negated hand step names none" allow "$(run "$T/1n.jsonl" "$C")"
 turn "$T/1h.jsonl" "Persisted - you can shut down. One hand step: plug the router back in."
 expect "an affirmative hand step still blocks (control)" block "$(run "$T/1h.jsonl" "$C")"
+# 2026-11-24 (macOS instance, held twice): the negation stands earlier in the clause, not in the two words before
+turn "$T/1c.jsonl" "Nothing waits for a hand step of yours - you can shut down."
+expect "a negation earlier in the clause names no hand step" allow "$(run "$T/1c.jsonl" "$C")"
+turn "$T/1d.jsonl" "No reboot was needed, one hand step remains: plug the router back in - you can shut down."
+expect "a negation in an earlier clause does not cover the hand step (control)" block "$(run "$T/1d.jsonl" "$C")"
+# 2026-12-06 (macOS instance, merge-train review): a negation in the clause that does not govern the hand word's
+# noun phrase must not cancel it - both were caught on the two-word window and passed on the whole-clause window
+turn "$T/1e.jsonl" "Not done yet and a hand step is open - you can shut down."
+expect "a negation of another verb in the clause does not cancel the hand step" block "$(run "$T/1e.jsonl" "$C")"
+turn "$T/1f.jsonl" "I could not finish it so a hand step of yours is needed - you can shut down."
+expect "a negation before an unrelated phrase does not cancel the hand step" block "$(run "$T/1f.jsonl" "$C")"
+turn "$T/1g.jsonl" "Everything persisted, without any open hand step - you can shut down."
+expect "a negation governing the hand word's noun phrase names none" allow "$(run "$T/1g.jsonl" "$C")"
 
 turn "$T/2.jsonl" "Persisted - you can shut down.
 - notes written
@@ -70,6 +83,12 @@ expect "negated instance hand word without negation_words still blocks (the data
 printf '%s\n' '{"release_patterns":["\\bdu kannst runterfahren\\b"],"hand_patterns":["\\bhandgriff\\b"],"negation_words":["nope"]}' > "$C/.claude/rules/close-loss.json"
 expect "negated instance hand word with negation_words passes" allow "$(run "$T/7n.jsonl" "$C")"
 expect "an un-negated instance hand word still blocks (control)" block "$(run "$T/6.jsonl" "$C")"
+# The words between a governing negation and the hand word are language data too (stand-in words here)
+turn "$T/7b.jsonl" "Gespeichert. Nope zorp blif ein Handgriff von dir, du kannst runterfahren."
+expect "instance negation far from the hand word without bridge words still blocks" block "$(run "$T/7b.jsonl" "$C")"
+printf '%s\n' '{"release_patterns":["\\bdu kannst runterfahren\\b"],"hand_patterns":["\\bhandgriff\\b"],"negation_words":["nope"],"negation_bridge_words":["zorp","blif","ein"]}' > "$C/.claude/rules/close-loss.json"
+expect "instance negation with negation_bridge_words passes" allow "$(run "$T/7b.jsonl" "$C")"
+expect "an un-negated instance hand word still blocks with bridge words (control)" block "$(run "$T/6.jsonl" "$C")"
 
 # A corrected close report replaces the one before it (2026-10-28, macOS instance: the first report released and named a
 # hand step, the corrected one did not, and the check read the first one on every stop - a loop until the operator wrote).

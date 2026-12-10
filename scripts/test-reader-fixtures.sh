@@ -4,6 +4,12 @@
 # Usage: bash scripts/test-reader-fixtures.sh   (exit 0 = all cases pass)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The subject must load and define its function: a sourced file that exits (a stub, a broken copy) would otherwise end
+# THIS shell with its exit code - the mutation probe of train/2026-12-06-1253 kept this suite green with
+# reader-fixtures.sh stubbed. A subshell loads it first and says LOADED only when the function is there.
+if [ "$( ( . "$ROOT/scripts/reader-fixtures.sh" >/dev/null 2>&1; type reader_fixtures >/dev/null 2>&1 && echo LOADED ) )" != LOADED ]; then
+  echo "  FAIL scripts/reader-fixtures.sh does not load or defines no reader_fixtures"; exit 1
+fi
 . "$ROOT/scripts/reader-fixtures.sh"
 . "$ROOT/scripts/git-sandbox.sh"   # the host's global hooksPath must not judge the probe commits
 T="$(mktemp -d)"
@@ -38,6 +44,13 @@ printf 'import os, git_sandbox as gs\n' > "$R/scripts/importer-test.py"
 printf 'from git_sandbox import sandbox\n' > "$R/scripts/test-from-import.py"
 printf 'import git_sandboxes\n' > "$R/scripts/test-other-module.py"
 printf "K=\"\$(\$PY -c 'import sys; import git_sandbox as g; print(1)')\"\n" > "$R/scripts/test-inline-import.sh"
+# one hop (2026-12-05, #760): release-scope.py is run by release-preflight.sh, whose fixture never names release-scope.py
+echo 'x' > "$R/scripts/scope-lib.py"
+echo 'python3 scripts/scope-lib.py check' > "$R/scripts/preflight-run.sh"
+echo 'bash scripts/preflight-run.sh' > "$R/scripts/test-preflight-run.sh"
+echo 'scope-lib.py is documented here' > "$R/helpers/NOTES.md"
+echo 'other' > "$R/scripts/unrelated.sh"
+echo 'bash scripts/unrelated.sh' > "$R/scripts/test-unrelated.sh"
 g add -A; g commit -qm base
 
 # $1 name, $2 expected selection (space-separated, sorted)
@@ -67,6 +80,9 @@ echo y > "$R/helpers/stop-echo.cjs"; g commit -qam c8
 check covers-line-pulls-reader 'scripts/test-stop-dispatcher.sh'
 echo y > "$R/scripts/git_sandbox.py"; g commit -qam c9
 check python-import-pulls-reader 'scripts/importer-test.py scripts/test-from-import.py scripts/test-inline-import.sh'
+# the caller's fixture comes along; a doc naming the file and an unrelated fixture do not
+echo y > "$R/scripts/scope-lib.py"; g commit -qam c10
+check caller-fixture-one-hop 'scripts/test-preflight-run.sh'
 
 if [ "$fail" -eq 0 ]; then echo "reader-fixtures fixtures: ALL passed"; exit 0; fi
 echo "reader-fixtures fixtures: FAILED"; exit 1

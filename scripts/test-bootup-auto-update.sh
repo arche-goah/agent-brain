@@ -72,10 +72,17 @@ out=$(run b upd="x -> y" BU_QUIET_H=0)
 check "after the quiet period it runs again" "$out" "core update started automatically:*"
 wait_rc "$T/b"
 
-fresh c; held "a declared core alpha holds it" c "a declared core alpha*" core_alpha=1
-fresh d; held "a checkout ahead of the pin holds it" d "the core checkout is ahead*" ahead_note="ahead"
+# Operator 2026-12-06: "always update, the alphas come on top" - an alpha, a checkout ahead of the pin and a
+# clean core/ with local commits no longer hold it; brain-update.sh keeps that checkout on top of the new pin.
+runs() { # name, brain, env...
+  local n="$1" b="$2"; shift 2
+  check "$n" "$(run "$b" upd="x -> y" "$@")" "core update started automatically:*"; wait_rc "$T/$b"
+  [ -f "$T/$b/.claude-state/stub-ran" ] || { echo "FAIL $n: the update did not run"; fail=1; }
+}
+fresh c; runs "a declared core alpha does not hold it" c core_alpha=1
+fresh d; runs "a checkout ahead of the pin does not hold it" d ahead_note="ahead"
 fresh e; echo dirt > "$T/e/core/x.txt"; held "local changes in core/ hold it" e "core/ has local changes*"
-fresh f2; g -C "$T/f2/core" commit --allow-empty -m local; held "a clean core/ with a local commit holds it" f2 "core/ HEAD is no released tag*"
+fresh f2; g -C "$T/f2/core" commit --allow-empty -m local; runs "a clean core/ with a local commit does not hold it" f2
 fresh f3; g -C "$T/f3/core" checkout -b feature; held "core/ on a branch holds it" f3 "core/ is on branch feature*"
 
 hold_file h1 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "a hold date holds it, with its reason" h1 "held until 2999-01-01*show day*"
