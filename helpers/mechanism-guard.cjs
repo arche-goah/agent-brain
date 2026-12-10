@@ -22,6 +22,9 @@
  * (Bash without run_in_background); the same command detached is the defined path.
  * `monitor_only: true` = the rule fires only for a Monitor command — a stream whose buffering decides
  * whether its events arrive at all (a background Bash reports once at its end; buffering is moot there).
+ * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
+ * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
+ * the harness bounds it (timeout_ms).
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
  * Every newly discovered shortcut gets added there as a rule — the system learns.
  *
@@ -139,6 +142,7 @@ function compile(list, source) {
                  target: r.target === 'path' ? 'path' : r.target === 'raw' ? 'raw' : 'command', source,
                  needsOperatorWord: r.needs_operator_word === true,
                  foregroundOnly: r.foreground_only === true, monitorOnly: r.monitor_only === true,
+                 backgroundOnly: r.background_only === true,
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null };
@@ -385,7 +389,8 @@ process.stdin.on('end', () => {
     const hit = r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
-    if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)) continue;
+    if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)
+        || (r.backgroundOnly && (!background || monitor))) continue;
     if (r.prRepos) {
       let targets = [];
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
