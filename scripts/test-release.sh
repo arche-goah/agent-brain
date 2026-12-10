@@ -11,7 +11,10 @@ git init -q --bare "$T/origin.git"
 git init -q -b main "$T/w"
 mkdir -p "$T/w/.claude-plugin" "$T/w/changelog.d" "$T/w/scripts" "$T/w/helpers"
 cp "$SRC/scripts/release.sh" "$SRC/scripts/changelog-assemble.py" "$T/w/scripts/"
-cp "$SRC/helpers/release-only.cjs" "$T/w/helpers/"
+# the helpers release.sh names, read from release.sh itself - never a hand list (2026-12-10: the list missed
+# train-members.cjs after #919); all of helpers/ would bring gates that judge the fixture's own commits
+for h in $(grep -o 'helpers/[a-z0-9-]*\.cjs' "$SRC/scripts/release.sh" | sort -u); do cp "$SRC/$h" "$T/w/helpers/"; done
+[ -f "$T/w/helpers/train-members.cjs" ] && [ -f "$T/w/helpers/release-only.cjs" ] || bad "fixture input: release.sh names no helpers any more - the copy read nothing"
 printf '{\n  "name": "x",\n  "version": "1.0.0"\n}\n' > "$T/w/.claude-plugin/plugin.json"
 printf '{\n  "plugins": [\n    {\n      "name": "brain-core",\n      "source": {\n        "source": "url",\n        "ref": "v1.0.0"\n      }\n    },\n    {\n      "name": "brain-core-next",\n      "source": {\n        "source": "url",\n        "ref": "v1.0.0"\n      }\n    }\n  ]\n}\n' > "$T/w/.claude-plugin/marketplace.json"
 printf '# Changelog\n\n## 1.0.0 — 2026-01-01\n\n- first\n' > "$T/w/CHANGELOG.md"
@@ -42,11 +45,14 @@ if out="$(R check 1.0.2)"; then bad "check green for 1.0.2: $out"; else ok "chec
 # GH_RAN = the count of green portability checks the view query returns; every call lands in $T/gh.log.
 mkdir -p "$T/bin"
 printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' \
-  'case "$1 $2" in "run list") printf "%s\n" "${GH_RUN:-}" ;; "run view") printf "%s\n" "${GH_RAN:-0}" ;; esac' > "$T/bin/gh"
+  'case "$1 $2 $*" in *"--event push"*) printf "%s\n" "${GH_PUSH:-}" ;; "run list"*) printf "%s\n" "${GH_RUN:-}" ;; "run view"*) printf "%s\n" "${GH_RAN:-0}" ;; esac' > "$T/bin/gh"
 chmod +x "$T/bin/gh"
 G checkout -q -b train/next main
+# the wagon reads its members from the PR merges on train/next (helpers/train-members.cjs): the member rides in as one
+G checkout -q -b fix-b train/next
 printf 'import sys\nsys.exit(0)\n' > "$T/w/scripts/release-scope.py"
 printf -- '- **b fix** (test: T0)\n' > "$T/w/changelog.d/fix-b.md"; G add -A; G commit -q -m "fix: b"
+G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #2 from o/fix-b" fix-b
 base="$(G rev-parse HEAD)"
 W() { PATH="$T/bin:$PATH" GH_LOG="$T/gh.log" R wagon 1.0.2; }
 : > "$T/gh.log"
@@ -54,8 +60,8 @@ out="$(GH_RUN="" W)"; rc=$?
 if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [[ "$out" == *"gh workflow run CI --ref train/next"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
   ok "train/next without a green full run: refused, names the command that starts it, nothing committed"
 else bad "no full run rc=$rc head moved=$([ "$(G rev-parse HEAD)" = "$base" ] || echo yes): $out"; fi
-if grep -q -- "--event workflow_dispatch" "$T/gh.log" && grep -q -- "--commit $base" "$T/gh.log" && ! grep -q -- "--event push" "$T/gh.log"; then
-  ok "the wagon asks for a workflow_dispatch run on the cut head, not a push run"
+if grep -q -- "--event workflow_dispatch --commit $base --status success" "$T/gh.log" && ! grep -q -- "--event push --commit $base --status success" "$T/gh.log"; then
+  ok "the wagon asks for a green workflow_dispatch run on the cut head; the push run is only read for its red"
 else bad "gh calls: $(cat "$T/gh.log")"; fi
 out="$(GH_RUN=77 GH_RAN=2 W)"; rc=$?
 if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
@@ -63,8 +69,14 @@ if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [ "$(G rev-parse HE
 else bad "two of three rc=$rc: $out"; fi
 out="$(GH_RUN=77 GH_RAN=garbage W)"; rc=$?
 if [ $rc -ne 0 ] && [ "$(G rev-parse HEAD)" = "$base" ]; then ok "an unreadable job count is refused, never read as green"; else bad "garbage count rc=$rc: $out"; fi
+out="$(GH_RUN="" GH_PUSH="completed failure https://x/runs/9" W)"; rc=$?
+if [ $rc -ne 0 ] && [[ "$out" == *"push run is RED"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
+  ok "a red push run on the head is said before a full run is asked for"
+else bad "red push run rc=$rc: $out"; fi
+out="$(GH_RUN="" GH_PUSH="in_progress  https://x/runs/9" W)"; rc=$?
+if [ $rc -ne 0 ] && [[ "$out" == *"push run still runs"* ]]; then ok "a running push run is waited for"; else bad "running push rc=$rc: $out"; fi
 : > "$T/gh.log"
-out="$(GH_RUN=77 GH_RAN=3 W)"; rc=$?
+out="$(GH_RUN=77 GH_RAN=3 GH_PUSH="completed failure https://x/runs/9" W)"; rc=$?
 if [ $rc -eq 0 ] && [ "$(G rev-parse HEAD^)" = "$base" ] && grep -q '"version": "1.0.2"' "$T/w/.claude-plugin/plugin.json"; then
   ok "a green full run with all three portability checks: the wagon rides on the cut head"
 else bad "green full run rc=$rc: $out"; fi
