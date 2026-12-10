@@ -242,10 +242,10 @@ function heldMark(root, sid, rule, done) {
   try { st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {}; } catch (e) { st = {}; }
   const s = st[sid] || (st[sid] = {});
   if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done) s[rule] = { at: new Date().toISOString() };
-  try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }
+  try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }  // CHECK-OK: the held-dialogs record only decides whether the closing mode question waits; unwritable, it asks as before this record existed, no dialog is blocked or passed by it
 }
 function heldOpen(root, sid) {
-  try { const s = (JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {})[sid] || {}; return Object.keys(s).filter((k) => !s[k].done); } catch (e) { return []; }
+  try { const s = (JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {})[sid] || {}; return Object.keys(s).filter((k) => !s[k].done); } catch (e) { return []; }  // CHECK-OK: an unreadable record names no held dialog, so the closing mode question is asked as before; holding it needs a readable record
 }
 
 function judge(input) {
