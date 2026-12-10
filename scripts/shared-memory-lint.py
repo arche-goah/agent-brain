@@ -35,8 +35,11 @@ CHECKS (all read-only, no writes, stdlib only):
                      its own area (see the note at CATCH_ALL). Never sets the exit code.
   9. audience        entries dated AUDIENCE_SINCE or later, when the repo carries
                      parties.json: every `audience` token resolves (device, person:<p>,
-                     os:<os>, everyone); a Windows check — fact file or LOG heading — goes
-                     to os:windows unless it says `one-machine: <why>`.
+                     os:<os>, group:<g> of parties.json `groups`, everyone); a Windows check — fact file or LOG heading — goes
+                     to os:windows unless it says `one-machine: <why>`. 9b: a request with
+                     `one-machine:` gives evidence, names more than the OS and, from
+                     ONE_MACHINE_TARGET_SINCE on, names its own target device when another
+                     device could take it (shared-memory-parties.one_machine_target_finding).
   10. fields         the routing fields (docs/shared-memory-fields.md), only where a file
                      USES them: `status` outside the vocabulary; `status: open` without
                      `next`; `next` naming no device of parties.json (when it exists);
@@ -350,6 +353,20 @@ def supersession_re(repo: Path) -> "re.Pattern[str]":
                       + r")\b", re.I)
 
 
+def unquote(v: str) -> str:
+    """A YAML scalar's value: one pair of enclosing quotes removed and its escapes resolved, a plain value as written.
+    Measured 2026-11-25 on the macOS instance: stripping every leading and trailing quote char cut the closing quote
+    off `Alex 2026-11-25: "..."` and the opening one off `"..." (Alex, 2026-11-25)`, so check 9b called both
+    evidence values "without evidence" although shared-memory-post.py had accepted them."""
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        # \n \r \t too: shared-memory-post.py escapes control characters, so no raw CR splits the line here
+        return re.sub(r'\\(["\\nrt])', lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(1), m.group(1)),
+                      v[1:-1])
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    return v
+
+
 def frontmatter(text: str) -> dict | None:
     """Minimal YAML frontmatter parser — only what this schema needs.
     Deliberately NO yaml import: this runs without pip, like the rest of scripts/."""
@@ -375,7 +392,7 @@ def frontmatter(text: str) -> dict | None:
         if ":" not in line:
             continue
         k, _, v = line.partition(":")
-        k, v = k.strip(), v.strip().strip('"').strip("'")
+        k, v = k.strip(), unquote(v.strip())
         if indented and section:
             out.setdefault(section, {})[k] = v
             last = (out[section], k)
@@ -591,7 +608,7 @@ def handover_findings(f: dict, where: str, sender: str, audience: str, text: str
 
 
 def audience_findings(f: dict, where: str, audience: str, what: str, parties: dict,
-                      known: set[str], escape: str = "", unknown: bool = True) -> None:
+                      known: set[str], escape: str = "", unknown: bool = True, request: bool = False) -> None:
     """9. Every audience token resolves; a Windows check is not sent to one Windows device.
     `what` is the text that states the request (slug + description, or a heading title);
     `escape` is where the writer may say why one machine is needed (`one-machine: <why>`).
@@ -599,9 +616,11 @@ def audience_findings(f: dict, where: str, audience: str, what: str, parties: di
     AI"), so only the Windows check applies there, not the token check."""
     for t in sorted(_parties.tokens(audience) - known) if unknown else ():
         f["audience"].append({"where": where, "issue": "audience token unknown", "token": t,
-                              "fix": "a device id, person:<person> or os:<macos|windows|linux> "
+                              "fix": "a device id, person:<person>, os:<macos|windows|linux>, group:<name> "
                                      "from parties.json, or an everyone spelling"})
-    one = _parties.windows_check_to_one_device(what, audience, parties)
+    # ok_line=False: the "post the Windows OK" form is the post tool's only (it would name an existing entry here and
+    # block every commit; the writer stays the stricter reader, so it never writes what this lint refuses)
+    one = _parties.windows_check_to_one_device(what, audience, parties, request=request, ok_line=False)
     if one and not _parties.ONE_MACHINE.search(escape):
         f["audience"].append({"where": where, "issue": "a Windows check goes to one machine",
                               "device": one,
@@ -616,15 +635,36 @@ HOLLOW_ONE_MACHINE = re.compile(
     r"|^\s*an?\s+(?:windows|macos|mac|linux)\s+check\b", re.I)
 
 
+# The one definition of the evidence FORMS (9b here, and shared-memory-post.py before it writes): a URL, a file
+# path[:line] - POSIX or Windows (`C:\...`, `C:/...`), no spaces -, or the operator's quoted words with their date.
+# The post checks the file exists on top; the lint cannot (it does not know the writer's working directory).
+# Windows review of #694 (2026-11-26): the two had their own path rules, and an absolute Windows path or a path with
+# a space was accepted at the post and refused here. A path with a space is refused at the post now, with the reason.
+# `~` (2026-11-28): a Windows 8.3 short path (`C:\Users\ABCDEF~1\...`, the form %TEMP% takes under a profile name
+# with a space) is a path. EVIDENCE_PATH_CHARS is the character class, so the post can name a character it refuses.
+EVIDENCE_PATH_CHARS = r"\w./\\~-"
+EVIDENCE_PATH = re.compile(rf"(?:[A-Za-z]:[\\/])?[{EVIDENCE_PATH_CHARS}]+\.\w+(?::\d+)?$")
+
+
+def evidence_kind(ev: str) -> str:
+    """'url', 'path', 'quote', or '' (no evidence form). One reader for the post and the lint."""
+    ev = (ev or "").strip()
+    if re.match(r"https?://\S+$", ev):
+        return "url"
+    if EVIDENCE_PATH.match(ev):
+        return "path"
+    if re.search(r"[\"„“'«].{3,}[\"“”'»]", ev) and re.search(r"\b20\d\d-\d\d-\d\d\b", ev):
+        return "quote"
+    return ""
+
+
 def one_machine_findings(f: dict, where: str, reason: str, evidence: str) -> None:
     """9b. `one-machine:` names more than the OS, and `one-machine-evidence:` is a URL, a path or the operator's
-    dated quote (the same forms shared-memory-post.py accepts; the file itself is checked there, at writing)."""
+    dated quote (`evidence_kind`, the same forms shared-memory-post.py accepts; the file itself is checked there)."""
     if HOLLOW_ONE_MACHINE.search(reason):
         f["audience"].append({"where": where, "issue": "one-machine reason names only the OS", "reason": reason,
                               "fix": "address os:<os> - any machine of that OS fits this reason"})
-    ev = evidence.strip()
-    ok = bool(re.match(r"https?://\S+$", ev) or re.match(r"[\w./-]+\.\w+(?::\d+)?$", ev)
-              or (re.search(r"[\"„“'«].{3,}[\"“”'»]", ev) and re.search(r"\b20\d\d-\d\d-\d\d\b", ev)))
+    ok = bool(evidence_kind(evidence))
     if not ok:
         f["audience"].append({"where": where, "issue": "request to one machine without evidence",
                               "fix": "one-machine-evidence: a URL, a file path[:line], or the operator's quoted "
@@ -818,8 +858,10 @@ def lint(repo: Path, baseline_path: Path | None = None, area_min: int = AREA_MIN
             # 9. audience categories (see AUDIENCE_SINCE)
             if parties and not legacy and str(meta.get("date", "")) >= AUDIENCE_SINCE:
                 audience_findings(f, rel, str(meta.get("audience") or ""),
-                                  f"{p.stem}\n{fm.get('description') or ''}", parties, known,
-                                  escape=text)
+                                  # the entry's own stem is its title, read as words: a NAMED entry id is a
+                                  # mention and taken out by the reader (2026-11-29)
+                                  f"{p.stem.replace('-', ' ')}\n{fm.get('description') or ''}", parties, known,
+                                  escape=text, request=p.stem.startswith(("request-", "reply-")))
                 handover_findings(f, rel, str(meta.get("von") or ""), str(meta.get("audience") or ""),
                                   text, parties)
             # 9b. a request to one machine carries a reason beyond its OS and evidence (operator 2026-11-03,
@@ -828,6 +870,12 @@ def lint(repo: Path, baseline_path: Path | None = None, area_min: int = AREA_MIN
             if (str(meta.get("date", "")) >= ONE_MACHINE_EVIDENCE_SINCE and p.stem.startswith("request-")
                     and meta.get("one-machine")):
                 one_machine_findings(f, rel, str(meta.get("one-machine")), str(meta.get("one-machine-evidence") or ""))
+                if parties and str(meta.get("date", "")) >= _parties.ONE_MACHINE_TARGET_SINCE:
+                    hollow = _parties.one_machine_target_finding(str(meta.get("one-machine")),
+                                                                 str(meta.get("audience") or ""), parties)
+                    if hollow:
+                        f["audience"].append({"where": rel, "issue": hollow[0],
+                                              "reason": str(meta.get("one-machine")), "fix": hollow[1]})
             # 10. routing fields — no ratchet: they are optional, judged only where used
             field_findings(f, rel, meta, repo, areas, devices)
             # 11. relations — entries dated STATE_SINCE or later. Measured the day it was written:

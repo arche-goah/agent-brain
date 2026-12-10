@@ -22,12 +22,24 @@
     { "id": "risk", "label": "risk the operator carries" },
     { "id": "external", "label": "external effect: making something public, first publication, deployment, a push outside the organisation's repos, social accounts" },
     { "id": "release", "label": "release and stable pin of the core" },
-    { "id": "core-new", "label": "new functionality in the core (agreed first; follow-up fixes are free)" },
     { "id": "live", "label": "intervening in a running show or a live system outside its agreed frame" },
     { "id": "ownership", "label": "who is responsible for what" },
     { "id": "taste", "label": "taste: how an artefact looks or sounds" },
     { "id": "hands", "label": "hand steps at a device, the operator's body" },
     { "id": "people", "label": "relationships with people (collaborators, clients, venues)" },
     { "id": "deferred", "label": "topics the operator deferred in their own words" }
+  ],
+  "_comment_guards": "Optional: every guard rule that demands the operator's word (needs_operator_word in the core's or the instance's mechanism-rules.json) names the matter it guards - instance rules by id, core rules as \"core:\" plus the first six words of their `was`. Once this key exists, scripts/decision-readiness.py names an unmapped guard, a mapping to an unknown matter and a stale mapping. Why: a guard that demands the word for a matter this list does not name leaves no way out - asking is a stop the stop test refuses, not asking leaves the order lying.",
+  "guards": {
+    "core:a pr merge through the raw": "risk",
+    "core:a merge with --admin - it": "risk",
+    "core:a release written or tagged by": "release",
+    "core:a destructive push in a form": "risk",
+    "core:a push past the core's pre-push": "risk",
+    "core:moving a marketplace pin (any write": "release"
+  },
+  "_comment_retired": "Read from the CORE template only - in a brain's own copy this block is inert and says nothing about that brain. Ids the core took out of the list: a copy that still carries one is named by scripts/decision-readiness.py at every session start, until the entry is deleted or carries \"operator_word\": \"<the operator's words> (<YYYY-MM-DD>)\" (a DD.MM.YYYY date counts too).",
+  "retired": [
+    { "id": "core-new", "since": "2026-11-25", "why": "new core functionality is a normal PR, the review decides (rules/working-rules.md #11)" }
   ]
 }

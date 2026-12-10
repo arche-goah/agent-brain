@@ -21,10 +21,12 @@ MACHINERY, and neither guesses what the other measures.
 Exit 0 always: everything here is a candidate for a decision, never a verdict. A tool
 that fails on a suspicion trains people to ignore it.
 """
-import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 # This script's stdout is PARSED by scripts/brain-check.sh (a `sed` for the candidate
 # count). On Windows, Python's stdout is neither UTF-8 nor LF once it is redirected: it
@@ -53,11 +55,13 @@ def note(kind, text, why):
 
 
 def read_json(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    except Exception:
-        return {}
+    """{} for a missing file, as before; a present file that cannot be read is {} too, and a candidate of its own
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json was read as "no stop checks", without a word)."""
+    notes = []
+    data = json_file.load(path, {}, notes)
+    for n in notes:
+        note("unreadable config", path, n)
+    return data
 
 
 def walk_files(*dirs, exts=(".sh", ".py", ".cjs", ".js", ".md", ".json")):
@@ -150,8 +154,9 @@ for c in checks:
         continue
     log = f"{c.get('marker', '').lower()}.jsonl"
     # A gate may keep a log of its own instead (promise-gate: promises.jsonl, read by
-    # skill session-close) — then the dispatcher's log never exists, and the own log is
-    # the one that needs a reader.
+    # skill session-close) — then the dispatcher's log holds no rows (it is still created,
+    # empty, on every clean run since core #693), and the own log is the one that needs a
+    # reader.
     gate = c.get("cmd", "")
     own = set(re.findall(r"['\"]([\w.-]+\.jsonl)['\"]", sources.get(gate, ""))) - {log}
     if own:

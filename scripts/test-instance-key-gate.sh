@@ -32,6 +32,9 @@ probe() { # $1 label, $2 command, $3 block|allow, [$4 SELF value, default mac]
 probe "comment without key" "gh pr comment 5 -R o/r --body \"OK to merge\"" block
 probe "comment with own key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"" allow
 probe "comment with ANOTHER instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 -->\"" block
+# 2026-12-07 (grandma3-suite #260): a key copied from another instance's comment next to our own
+probe "comment with own AND another instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 --> <!-- instance-key: $KEY -->\"" block
+probe "control: own key twice" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY --> <!-- instance-key: $KEY -->\"" allow
 # what the shell runs is published too (2026-11-18, review of #615: a post through bash -c or $( ) skipped every text gate)
 probe "comment without key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK to merge\"'" block
 probe "comment with own key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"'" allow
@@ -45,6 +48,10 @@ HOME="$T" USERPROFILE="$T" probe "create, key in --body-file ~/<file>" "gh pr cr
 # A Git Bash path (`/c/...`, `/tmp/...`): the shell reads it, node on Windows did not (2026-10-14).
 # Elsewhere the POSIX path is the native one, so the case runs on every OS.
 probe "create, key in --body-file as a POSIX path" "gh pr create --head x --title t --body-file $T/body.md" allow
+# 2026-12-06: a relative --body-file after `cd <dir> &&` is read in <dir>, not in the hook's cwd (held although keyed)
+mkdir -p "$T/wt/sub"; cp "$T/body.md" "$T/wt/kbody.md"; printf 'body without a key\n' > "$T/wt/nkbody.md"
+probe "cd <dir> && create, keyed --body-file ../<file> relative to <dir>" "cd $(native "$T/wt/sub") && gh pr create --head x --title t --body-file ../kbody.md" allow
+probe "cd <dir> && create, unkeyed --body-file ../<file> (control)" "cd $(native "$T/wt/sub") && gh pr create --head x --title t --body-file ../nkbody.md" block
 # A variable in the path (2026-10-28, Windows instance of another brain: `--body-file "$S/x.md"` was
 # read literally and the post blocked). Set in the same command, or in the environment.
 G="g""h"
@@ -80,6 +87,43 @@ probe "the same script with the key" "bash $(native "$SC/key.sh") 5" allow
 probe "a script that posts nothing" "bash $(native "$SC/quiet.sh")" allow
 probe "a script whose body file comes at run time" "bash $(native "$SC/runtime.sh") 5 body.md" allow
 probe "a script the gate cannot read (variable path)" 'bash "$NOSUCHDIR/nokey.sh" 5' allow
+# The core's own guard fixtures, as public-text-guard reads them (#614, operator 2026-11-18 "Ja, eng begrenzt"): their gh
+# commands are probes against throw-away repos and a fake gh. Measured 2026-11-25 on the macOS instance: a hand run of
+# scripts/test-public-text-guard.sh was refused here ("carries no instance key") after public-text-guard let it pass.
+FX="$T/fxcore"; mkdir -p "$FX/scripts" "$FX/helpers"; : > "$FX/helpers/public-text-guard.cjs"
+cp "$SC/nokey.sh" "$FX/scripts/test-guards.sh"; cp "$SC/nokey.sh" "$FX/scripts/test-public-text-guard.sh"; cp "$SC/nokey.sh" "$FX/scripts/test-other.sh"
+cp -R "$FX" "$T/fxfake"; git init -q "$T/fxfake"; git -C "$T/fxfake" remote add origin https://github.com/o/pub.git
+git init -q "$FX"; git -C "$FX" remote add origin https://github.com/arche-goah/agent-brain.git
+probe "the core's guard fixture test-guards.sh is not read as posts" "bash $(native "$FX")/scripts/test-guards.sh" allow
+probe "the core's guard fixture test-public-text-guard.sh is not read as posts" "bash $(native "$FX")/scripts/test-public-text-guard.sh" allow
+probe "another script beside the guard is read (control)" "bash $(native "$FX")/scripts/test-other.sh 5" block
+probe "the same layout in another repo is read (control)" "bash $(native "$T")/fxfake/scripts/test-guards.sh 5" block
+# A heredoc makes a script unreadable as a whole; it is then read line by line (2026-11-25: one heredoc turned the JSON
+# data "Bash(gh pr create*)" of scripts/test-template-drift.sh into a post, six refused runs).
+printf '%s\n' '#!/usr/bin/env bash' 'cat > x.txt <<EOF' 'y' 'EOF' "printf '%s' '{\"allow\":[\"Bash(gh pr create*)\"]}' > t.json" > "$SC/heredoc-data.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'cat > x.txt <<EOF' 'y' 'EOF' "$G pr comment 5 -R o/r --body \"fixed\"" > "$SC/heredoc-post.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'cat > x.txt <<EOF' 'y' 'EOF' "$G pr comment 5 -R o/r --body \"line one" 'line two"' > "$SC/heredoc-multi.sh"
+probe "a script with a heredoc whose gh text is only data" "bash $(native "$SC/heredoc-data.sh")" allow
+probe "a script with a heredoc and a real post without the key (control)" "bash $(native "$SC/heredoc-post.sh")" block
+probe "a multi-line post in a script with a heredoc (control)" "bash $(native "$SC/heredoc-multi.sh")" block
+# Review of #680 (2026-11-26, Windows): a backticked gh call in a script's COMMENT line is no post (scripts/
+# test-content-review-gate.sh was refused by hand), and a `gh \` continued onto the next line is one (it passed).
+printf '%s\n' '#!/usr/bin/env bash' '# the gate reads `env -C <clone> gh pr create` as the create' 'echo ok' > "$SC/comment-tick.sh"
+printf '%s\n' '#!/usr/bin/env bash' "$G \\" '  pr comment 5 -R o/r --body "fixed"' > "$SC/cont-post.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'cat > x.txt <<EOF' 'y' 'EOF' "$G \\" '  pr comment 5 -R o/r --body "fixed"' > "$SC/cont-heredoc.sh"
+probe "a backticked gh call in a script's comment line is no post" "bash $(native "$SC/comment-tick.sh")" allow
+probe "a gh post continued onto the next line (control)" "bash $(native "$SC/cont-post.sh")" block
+probe "a continued gh post in a script with a heredoc (control)" "bash $(native "$SC/cont-heredoc.sh")" block
+probe "a continued gh post in the command itself (control)" "$G \\
+  pr comment 5 -R o/r --body fixed" block
+# A gate fixture posts nothing, its post strings are test data (2026-11-28: test-guards.sh refused on both instances).
+# The fixture convention is name AND `covers:` header; either one alone is no fixture.
+printf '%s\n' '#!/usr/bin/env bash' '# covers: some-gate' "$G pr comment \"\$1\" -R o/r --body \"fixed\"" > "$SC/test-some-gate.sh"
+printf '%s\n' '#!/usr/bin/env bash' "$G pr comment \"\$1\" -R o/r --body \"fixed\"" > "$SC/test-no-header.sh"
+printf '%s\n' '#!/usr/bin/env bash' '# covers: some-gate' "$G pr comment \"\$1\" -R o/r --body \"fixed\"" > "$SC/post-review.sh"
+probe "a gate fixture (test-*.sh with covers:) is no post" "bash $(native "$SC/test-some-gate.sh") 5" allow
+probe "a test-*.sh without a covers: header is read" "bash $(native "$SC/test-no-header.sh") 5" block
+probe "a covers: header on a script not named as a fixture is read" "bash $(native "$SC/post-review.sh") 5" block
 
 # The block message names the exact line to add (an agent must not have to guess the key).
 out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr comment 5 --body hi"}}' \

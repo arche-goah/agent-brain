@@ -44,6 +44,14 @@
 #      check-run of the watched commit is still in_progress: it moves on poll by poll until
 #      the run ends, up to CI_WATCH_RUN_CEILING (default 7200 s) after the oldest running
 #      check-run started. Nothing running, nothing readable, or past the ceiling = UNKNOWN.
+#  10. (2026-12-10, measured three times on the macOS instance in one release) `ref` judged the NEWEST run of
+#      the ref - a push run - while the dispatched full run on the same head was the one that mattered, and
+#      `gh run watch` returned at once on a run whose attempt 1 had failed and attempt 2 was queued. `run <id>`
+#      waits on exactly that run, read from `actions/runs/<id>` (status and conclusion of its CURRENT attempt):
+#      queued/in_progress/waiting = wait, completed = the verdict, a re-run = the new attempt is waited on.
+#   9. (2026-11-28) An attached watch (point 6) replayed the owner's GREEN for the PREVIOUS head while the
+#      pushed head's runs were queued. A GREEN/RED/UNKNOWN is taken over only when the sha it was measured for is the
+#      PR's head (pr) or the ref's tip (ref) now; otherwise the attached call watches the current one itself.
 # This script matches refs via the run's headBranch FIELD from JSON (works for tags
 # and branches alike), enumerates every terminal state, and cannot end silently:
 # exit 0 = all green · 1 = something failed/cancelled/timed out in CI · 2 = could
@@ -54,6 +62,7 @@
 # Usage:
 #   scripts/ci-watch.sh pr  <owner/repo> <pr-number> [timeout_s]
 #   scripts/ci-watch.sh ref <owner/repo> <ref>       [timeout_s]   # branch or tag
+#   scripts/ci-watch.sh run <owner/repo> <run-id>    [timeout_s]   # exactly that run, its current attempt
 #   CI_WATCH_SHA=<pushed sha> scripts/ci-watch.sh pr …   # after a push: wait for THAT head
 #   CI_WATCH_WAIT_ALL=1 scripts/ci-watch.sh pr …         # pr: no early red, wait for every check
 #   A second call for the same target on this machine attaches to the first (point 6).
@@ -75,11 +84,31 @@ set -u
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
 
+# The gh form `-R|--repo <owner/repo>` (also `--repo=<owner/repo>`), anywhere after the mode, names the repo; the rest
+# stays positional (2026-12-05, macOS instance: 25 refused calls in 23 sessions, 5 of the last 6 in this form - each a
+# dead watch). A flag without a value is left in place, so the form check below still names it.
+# `--pr <n>` and `--tag|--ref|--branch <ref>` name the mode and the target the same way (the replay found
+# `--repo x --pr 24` and `--repo x --tag v0.2.0`).
+ARGS=(); FLAG_REPO=""; FLAG_MODE=""; FLAG_TARGET=""
+while (( $# )); do
+  case "$1" in
+    -R|--repo) if [[ -n "${2:-}" && "$2" != -* ]]; then FLAG_REPO="$2"; shift 2; continue; fi ;;
+    --repo=*) FLAG_REPO="${1#--repo=}"; shift; continue ;;
+    --pr) if [[ -n "${2:-}" && "$2" != -* ]]; then FLAG_MODE=pr; FLAG_TARGET="$2"; shift 2; continue; fi ;;
+    --tag|--ref|--branch) if [[ -n "${2:-}" && "$2" != -* ]]; then FLAG_MODE=ref; FLAG_TARGET="$2"; shift 2; continue; fi ;;
+  esac
+  ARGS+=("$1"); shift
+done
+if [[ -n "$FLAG_MODE" ]]; then ARGS=("$FLAG_MODE" "$FLAG_TARGET" "${ARGS[@]+"${ARGS[@]}"}"); fi
+# a bare PR number first (`<n> <owner/repo>`, `<n> --repo <owner/repo>`) is the pr mode (the replay's next form)
+if [[ "${ARGS[0]:-}" =~ ^[0-9]+$ ]]; then ARGS=(pr "${ARGS[@]+"${ARGS[@]}"}"); fi
+if [[ -n "$FLAG_REPO" && "${#ARGS[@]}" -ge 1 ]]; then REST=("${ARGS[@]+"${ARGS[@]}"}"); unset "REST[0]"; ARGS=("${ARGS[0]}" "$FLAG_REPO" "${REST[@]+"${REST[@]}"}"); fi
+set -- "${ARGS[@]+"${ARGS[@]}"}"
 MODE="${1:-}"; REPO="${2:-}"; TARGET="${3:-}"; TIMEOUT="${4:-3600}"
 POLL="${CI_WATCH_POLL:-15}"
 
-usage() { echo "usage: ci-watch.sh pr|ref <owner/repo> <pr-number|ref> [timeout_s]" >&2; exit 2; }
-[[ "$MODE" == "pr" || "$MODE" == "ref" ]] || usage
+usage() { echo "usage: ci-watch.sh pr|ref|run <owner/repo> <pr-number|ref|run-id> [timeout_s]" >&2; exit 2; }
+[[ "$MODE" == "pr" || "$MODE" == "ref" || "$MODE" == "run" ]] || usage
 [[ -n "$REPO" && -n "$TARGET" ]] || usage
 # The swapped pr form `pr <number> <owner/repo>` is unambiguous, so it is read, not refused (2026-11-11: the
 # third wrong order in two weeks - 10-27, twice on 11-11 - each a dead watch and a restart). Said on stderr.
@@ -91,6 +120,7 @@ fi
 # repo and `--repo` as the PR and died later on an unbound variable instead of naming the usage).
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "ci-watch: '$REPO' is not <owner/repo>" >&2; usage; }
 [[ "$MODE" != "pr" || "$TARGET" =~ ^[0-9]+$ ]] || { echo "ci-watch: '$TARGET' is not a PR number" >&2; usage; }
+[[ "$MODE" != "run" || "$TARGET" =~ ^[0-9]+$ ]] || { echo "ci-watch: '$TARGET' is not a run id" >&2; usage; }
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || { echo "ci-watch: timeout '$TIMEOUT' is not a number of seconds" >&2; usage; }
 
 # --- one watch per target on this machine (point 6, 2026-10-26) ---------------------------
@@ -107,18 +137,46 @@ if [[ -z "${CI_WATCH_SHARED_CHILD:-}" && "${CI_WATCH_SHARE:-1}" != 0 ]]; then
   mkdir -p "$LOCKROOT" 2>/dev/null
   alive() { [[ -n "$1" ]] && kill -0 "$1" 2>/dev/null; }
   replay() { cat "$L/out" 2>/dev/null; cat "$L/err" >&2 2>/dev/null; exit "$(cat "$L/rc")"; }
+  # Point 9 (2026-11-28, measured on the macOS instance): a watch armed right after a push attached to a watch
+  # another session had started on the same PR earlier and replayed its `GREEN — 14 checks` while the pushed
+  # head's runs were still queued - the owner's verdict was for the PREVIOUS head. A GREEN, RED or UNKNOWN is taken over
+  # only when the sha it was measured for ($L/sha, written by the owner) is the target's sha now - the PR's head
+  # (pr mode) or the commit the ref points at (ref mode: the owner judged the tip it last read, and a ref moves);
+  # otherwise (another sha, none recorded, unreadable) this call watches the current one itself.
+  verdict_is_current() {   # returns 0 = replay; else it does not return (watches on its own)
+    local rc judged head what
+    # GREEN, RED and UNKNOWN are each about one head or tip; NO-CI (3) is about the repo and is replayed as is
+    rc=$(cat "$L/rc"); [[ "$rc" == 0 || "$rc" == 1 || "$rc" == 2 ]] || return 0
+    judged=$(cat "$L/sha" 2>/dev/null)
+    if [[ "$MODE" == pr ]]; then
+      head=$(gh pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null); what="PR #$TARGET head"
+    elif [[ "$MODE" == run ]]; then
+      head=$(gh api "repos/$REPO/actions/runs/$TARGET" --jq '"attempt-\(.run_attempt)"' 2>/dev/null); what="run $TARGET"
+    else
+      head=$(gh api "repos/$REPO/commits/$TARGET" --jq .sha 2>/dev/null); what="ref '$TARGET'"
+    fi
+    [[ -n "$judged" && "$head" == "$judged" ]] && return 0
+    echo "CI-WATCH SHARED: that watch's verdict was measured for ${judged:-(no sha recorded)}, $what is now ${head:-(unreadable)} — not taken over, watching it here"
+    # pr mode binds the own watch to that head; ref mode judges the commit the ref points at on each poll (point 4)
+    [[ "$MODE" == pr && "$head" =~ ^[0-9a-f]{7,40}$ ]] && export CI_WATCH_SHA="$head"
+    CI_WATCH_SHARED_CHILD=1 exec bash "$0" "$@"
+  }
   if ! mkdir "$L" 2>/dev/null; then
     owner=$(cat "$L/pid" 2>/dev/null)
+    # An owner between its `mkdir` and its pid write has no pid yet - not a dead one. Removing its directory then
+    # made two owners, the second one's `mv rc.tmp` failed (measured 2026-12-05 on a Linux runner: "mv: cannot stat
+    # .../rc.tmp", the ref-control fixture red, green on the re-run). Give a fresh directory up to 2 s to name its pid.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -n "$owner" ]] && break; sleep 0.2; owner=$(cat "$L/pid" 2>/dev/null); done
     if alive "$owner"; then
       echo "CI-WATCH SHARED: a watch for $REPO $MODE $TARGET already runs on this machine (pid $owner) — waiting for its verdict instead of polling GitHub"
       while alive "$owner" && [[ ! -f "$L/rc" ]]; do sleep "$POLL"; done
-      [[ -f "$L/rc" ]] && replay
+      [[ -f "$L/rc" ]] && verdict_is_current "$@" && replay
     fi
     rm -rf "$L"
     mkdir "$L" 2>/dev/null || exec bash "$0" "$@"   # another call took it over first: attach to that one
   fi
   echo $$ > "$L/pid"
-  { CI_WATCH_SHARED_CHILD=1 bash "$0" "$@" 2>"$L/err"; echo $? > "$L/rc.tmp"; } | tee "$L/out"
+  { CI_WATCH_SHARED_CHILD=1 CI_WATCH_VERDICT_SHA_FILE="$L/sha" bash "$0" "$@" 2>"$L/err"; echo $? > "$L/rc.tmp"; } | tee "$L/out"
   cat "$L/err" >&2
   mv "$L/rc.tmp" "$L/rc"
   exit "$(cat "$L/rc")"
@@ -138,7 +196,29 @@ last_sha=""
 moves=0
 MOVES_MAX=${CI_WATCH_MOVES_MAX:-5}
 
-fail_unknown() { echo "CI-WATCH UNKNOWN: $*" >&2; exit 2; }
+# An UNKNOWN is handed on under the same rule as a GREEN or RED (point 9): it names the sha it was reached on -
+# the PR's head or the ref's tip. Read with plain gh, not ghq: an UNKNOWN can come out of ghq itself (a rate-limit
+# ceiling), and a wait there would only delay the exit. Nothing readable = nothing recorded = an attached call
+# watches on its own.
+record_unknown_sha() {
+  [[ -n "${CI_WATCH_VERDICT_SHA_FILE:-}" ]] || return 0
+  local s=""
+  if [[ "$MODE" == pr ]]; then s=$(gh pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null)
+  elif [[ "$MODE" == run ]]; then s=${run_attempt:+attempt-$run_attempt}
+  else s=${last_sha:-$(gh api "repos/$REPO/commits/$TARGET" --jq .sha 2>/dev/null)}; fi
+  [[ "$s" =~ ^[0-9a-f]{7,40}$|^attempt-[0-9]+$ ]] && printf '%s\n' "$s" > "$CI_WATCH_VERDICT_SHA_FILE"
+  return 0
+}
+fail_unknown() { record_unknown_sha; echo "CI-WATCH UNKNOWN: $*" >&2; exit 2; }
+# Point 9: the sha a GREEN or RED was measured for, for a watch that attaches to this one. $1 = the sha (ref mode:
+# the tip the verdict's runs belong to); none given = the PR's head read now (a pr-mode red is judged on the head
+# the checks above were just read for).
+record_verdict_sha() {
+  [[ -n "${CI_WATCH_VERDICT_SHA_FILE:-}" ]] || return 0
+  local s="${1:-}"
+  if [[ -z "$s" ]] && ghq pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid; then s=$gh_out; fi
+  printf '%s\n' "$s" > "$CI_WATCH_VERDICT_SHA_FILE"
+}
 
 # --- rate limit (header, point 5) ----------------------------------------------------
 # ghq <gh args…> runs gh in THIS shell (never inside $(…), so the deadline extension
@@ -243,6 +323,7 @@ pr_conflicting_check() {
   if [[ "$m" == "CONFLICTING" ]]; then
     if (( conflict_seen )); then
       echo "CI-WATCH UNKNOWN: $REPO PR #$TARGET is CONFLICTING (two consecutive reads) — either GitHub creates no pull_request run for it at all (zero checks), or the checks you see are GREEN BUT STALE, computed before the base changed. Both mean the same thing: not mergeable, and no re-trigger helps — rebase the branch, then re-arm." >&2
+      record_unknown_sha
       exit 2
     fi
     conflict_seen=1
@@ -352,16 +433,29 @@ pr_head_behind_branch() {   # exit 0 = the PR's head is not yet its branch tip
   return 0
 }
 
+# An unreadable answer here is NOT "no run open" (weak-checks run 2026-11-29, S23: a gh error read as green). It is
+# a wait, named once; OPEN_UNREADABLE_MAX unreadable reads in a row end as a named UNKNOWN, never as GREEN.
 warned_open_run=0
-pr_run_still_open() {   # exit 0 = a run of the head commit is still open
+open_unreadable=0
+OPEN_UNREADABLE_MAX="${CI_WATCH_OPEN_UNREADABLE_MAX:-3}"
+open_run_unreadable() {
+  open_unreadable=$(( open_unreadable + 1 ))
+  if (( open_unreadable >= OPEN_UNREADABLE_MAX )); then
+    fail_unknown "listed checks on PR #$TARGET are green, but whether a workflow run of the head is still open was unreadable $open_unreadable polls in a row (${1}) — not green"
+  fi
+  echo "ci-watch: open runs of the head of PR #$TARGET unreadable (${1}), read $open_unreadable of $OPEN_UNREADABLE_MAX — waiting, not green" >&2
+  return 0
+}
+pr_run_still_open() {   # exit 0 = a run of the head commit is still open, or unreadable (wait)
   local sha open
-  ghq pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid || return 1
+  ghq pr view "$TARGET" -R "$REPO" --json headRefOid --jq .headRefOid || { open_run_unreadable "head read failed"; return 0; }
   sha=$gh_out
-  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || { open_run_unreadable "head '${sha:0:20}' is no sha"; return 0; }
   ghq api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" \
-      --jq '[.workflow_runs[] | select(.status != "completed")] | length' || return 1
+      --jq '[.workflow_runs[] | select(.status != "completed")] | length' || { open_run_unreadable "runs read failed"; return 0; }
   open=$gh_out
-  [[ "$open" =~ ^[0-9]+$ ]] || return 1
+  [[ "$open" =~ ^[0-9]+$ ]] || { open_run_unreadable "runs answer '${open:0:20}' is no count"; return 0; }
+  open_unreadable=0
   (( open > 0 )) || return 1
   if (( warned_open_run == 0 )); then
     echo "ci-watch: listed checks on PR #$TARGET are green, but $open workflow run(s) of the" \
@@ -547,6 +641,38 @@ print(f"{int(n)} {int(sys.argv[2]) - int(t.timestamp())}" if int(n) > 0 else "0 
   return 0
 }
 
+# --- run mode (point 10): one run, its current attempt --------------------------------------
+if [[ "$MODE" == run ]]; then
+  run_attempt=""; seen_attempt=""
+  while :; do
+    (( $(date +%s) < deadline )) || fail_unknown "timeout after ${TIMEOUT}s — run $TARGET in $REPO (attempt ${run_attempt:-?}) never completed (do NOT read this as green)"
+    if ! ghq api "repos/$REPO/actions/runs/$TARGET" --jq '[.status, (.conclusion // ""), (.run_attempt|tostring), .name, .event, .head_sha] | join("|")'; then
+      gh_fail=$(( gh_fail + 1 ))
+      grep -qiE 'HTTP 404|Not Found' <<<"$gh_err" && fail_unknown "run $TARGET not found in $REPO"
+      (( gh_fail >= 3 )) && fail_unknown "run $TARGET in $REPO unreadable three times: $(head -c 200 <<<"$gh_err")"
+      sleep "$POLL"; continue
+    fi
+    gh_fail=0
+    # '|', not a tab: IFS whitespace folds the empty conclusion of a running attempt into the next field
+    IFS='|' read -r status conclusion run_attempt rname revent rsha <<<"$gh_out"
+    [[ "$run_attempt" =~ ^[0-9]+$ ]] || fail_unknown "run $TARGET in $REPO: unparseable answer: $(head -c 200 <<<"$gh_out")"
+    if [[ "$run_attempt" != "$seen_attempt" ]]; then
+      [[ -n "$seen_attempt" ]] && echo "ci-watch: run $TARGET was re-run — now waiting on attempt $run_attempt" >&2
+      seen_attempt=$run_attempt
+    fi
+    if [[ "$status" != completed ]]; then sleep "$POLL"; continue; fi
+    record_verdict_sha "attempt-$run_attempt"
+    what="$REPO run $TARGET ($rname, $revent, ${rsha:0:7}, attempt $run_attempt)"
+    case "$conclusion" in
+      success)                    echo "CI-WATCH GREEN: $what — success"; exit 0 ;;
+      skipped|neutral)            echo "CI-WATCH GREEN: $what — $conclusion (no failing verdict)"; exit 0 ;;
+      failure|cancelled|timed_out|startup_failure|action_required|stale)
+                                  echo "CI-WATCH RED: $what — $conclusion"; exit 1 ;;
+      *)                          fail_unknown "$what completed with conclusion '${conclusion:-none}'" ;;
+    esac
+  done
+fi
+
 while :; do
   now=$(date +%s)
   if (( now >= deadline )); then
@@ -625,6 +751,7 @@ print(len(b), sum(x == "pending" for x in b), sum(x in ("fail", "cancel") for x 
     # at once, and twice "only that check is red" was read while the other jobs still ran; one of them was
     # really red). Without the variable the early report above stays the default.
     if (( pending > 0 && ${failed:-0} > 0 )) && [[ "${CI_WATCH_WAIT_ALL:-}" != 1 ]] && ! pr_head_behind_branch && ! pr_red_not_of_head; then
+      record_verdict_sha
       echo "CI-WATCH RED: $REPO PR #$TARGET — $failed failing check(s), $pending still running (a failed check does not turn green)"
       exit 1
     fi
@@ -633,6 +760,7 @@ print(len(b), sum(x == "pending" for x in b), sum(x in ("fail", "cancel") for x 
     if (( bad > 0 )) && pr_red_not_of_head; then sleep "$POLL"; continue; fi
     if (( bad > 0 )); then
       names=$("$PY" -c 'import json,sys; print(", ".join(sorted({c.get("name","?") for c in json.load(sys.stdin) if c.get("bucket") in ("fail","cancel")})))' <<<"$json" 2>/dev/null)
+      record_verdict_sha
       echo "CI-WATCH RED: $REPO PR #$TARGET — $bad failing/cancelled check(s)${names:+: $names}"
       never_started_note
       exit 1
@@ -656,6 +784,7 @@ print(len(b), sum(x == "pending" for x in b), sum(x in ("fail", "cancel") for x 
       green_head=$gh_out
       sleep "$POLL"; continue
     fi
+    record_verdict_sha "$green_head"
     echo "CI-WATCH GREEN: $REPO PR #$TARGET — $total checks, none failing"
     exit 0
   fi
@@ -789,6 +918,9 @@ else:
       continue
     fi
   fi
+  # point 9: the tip these runs belong to - an attached call takes the verdict over only for that tip
+  case "$conclusion" in success|failure|cancelled|timed_out|startup_failure|action_required|skipped|neutral)
+    record_verdict_sha "$sha" ;; esac
   case "$conclusion" in
     success)                    echo "CI-WATCH GREEN: $REPO $TARGET — success"; exit 0 ;;
     failure|cancelled|timed_out|startup_failure|action_required)

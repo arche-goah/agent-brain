@@ -87,10 +87,13 @@ case "$TAG" in
 esac
 VER="${TAG#v}"
 
-checks=0; failed=0
+checks=0; failed=0; unchecked=0
 ok()  { checks=$((checks+1)); echo "OK   $1"; }
 bad() { checks=$((checks+1)); failed=$((failed+1)); echo "FAIL $1"; }
 note(){ echo "     $1"; }
+# A check that could not run is counted and named in the summary; it keeps the run from being green (exit 3,
+# weak-checks audit 2026-11-29: a missing shared-memory clone or gh printed a note, the summary said "all green", rc 0).
+unrun(){ unchecked=$((unchecked+1)); echo "NOT RUN $1"; }
 # stdin text is a hand review for system $1 (optionally at head $2): prints the instance key, rc 0.
 # The ONE reader is helpers/os-review.cjs (merge-request-gate reads its line level): key comment marker,
 # OS word + pass word, a first line that reads as a CI note only when it holds no "<OS> OK" statement,
@@ -109,6 +112,22 @@ else
   bad "plugin.json says '${MV:-unreadable}', tag says '$VER' — a consumer's plugin cache keys on this string and would keep stale content that looks current"
 fi
 
+# 1b. the beta pin rides in the release commit (operator 2026-12-05, question tool, translated: "yes, pin and release into the train";
+# measured the same day: 2.1.4 and 2.1.5 carried the pin in the release commit and took 1.9 h and 1.5 h from the train
+# head's Windows + macOS review to the pin; from 2.1.6 the pin was its own PR with its own review round and CI, and
+# 2.1.8 took more than 54 h). The beta channel names this tag before the tag exists; the merge and the tag follow
+# each other in one step. RELEASE_CHANNEL names the beta plugin (default brain-core-next).
+MP="$ROOT/.claude-plugin/marketplace.json"
+CH="${RELEASE_CHANNEL:-brain-core-next}"
+PREF="$("$PY" -c "import json,sys;d=json.load(open(sys.argv[1]));print(next((p.get('source') or {}).get('ref','') for p in d['plugins'] if p['name']==sys.argv[2]))" "$MP" "$CH" 2>/dev/null || true)"  # CHECK-OK: unreadable leaves PREF empty, which the branch below reports as bad (red)
+if [ ! -f "$MP" ]; then
+  ok "no marketplace in this repo - the pin is not part of this release commit"
+elif [ "$PREF" = "$TAG" ]; then
+  ok "the $CH pin in the release commit names $TAG (one train, one review round, then merge and tag)"
+else
+  bad "the $CH pin says '${PREF:-unreadable}', not $TAG - move it in the release commit, inside the train, before its one review round; a pin PR after the tag is a second round"
+fi
+
 # 2. CHANGELOG section — an untagged change reaches nobody, an unlogged one surprises everybody
 if grep -qE "^## ${VER//./\\.}( |$)" "$ROOT/CHANGELOG.md" 2>/dev/null; then
   ok "CHANGELOG.md carries a '## $VER' section"
@@ -123,7 +142,7 @@ unrel="$(awk '/^## Unreleased/{u=1;next} /^## /{u=0} u && NF' "$ROOT/CHANGELOG.m
 if [ "$left" = "0" ] && [ "$unrel" = "0" ]; then
   ok "no CHANGELOG fragment left behind (changelog.d/ empty, ## Unreleased empty)"
 else
-  bad "$left fragment(s) in changelog.d/ and $unrel line(s) under ## Unreleased not in a version section — run: python3 scripts/changelog-assemble.py $VER"
+  bad "$left fragment(s) in changelog.d/ and $unrel line(s) under ## Unreleased not in a version section — run: python3 scripts/changelog-assemble.py $VER (or \`python\`)"
 fi
 
 fi # 1-2b: not in strand mode (the release commit does not exist yet)
@@ -152,19 +171,20 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
   # gh resolves the repo from its working directory, not from $ROOT — run it IN $ROOT,
   # or a preflight started from another checkout (brain -> suite) asks the wrong repo
   # and reports that repo's green as this one's (measured 2026-09-23: agent-brain
-  # answered for touchdesigner-suite).
+  # answered for touchdesigner-suite). Releases ride as `train/release-*` since 2.1.8 (#902 was one); the
+  # `release/*` pattern alone never saw them (inventory 2026-12-09, contradiction 8).
   if command -v gh >/dev/null 2>&1; then
     OPEN="$(cd "$ROOT" && gh pr list --state open --limit 1000 --json headRefName,title \
-      --jq '[.[] | select((.headRefName | startswith("release/")) or (.title | startswith("chore: release")))] | length' 2>/dev/null || echo "?")"
+      --jq '[.[] | select((.headRefName | startswith("release/")) or (.headRefName | startswith("train/release-")) or (.title | startswith("chore: release")))] | length' 2>/dev/null || echo "?")"
     if [ "$OPEN" = "0" ]; then
       ok "no competing open release PR"
     elif [ "$OPEN" = "?" ]; then
-      note "gh query failed — competing-release-PR check NOT run (counts as unchecked, not as green)"
+      unrun "gh query failed — competing-release-PR check NOT run"
     else
       bad "$OPEN open release PR(s) — the race guard says: comment there instead of cutting a second release"
     fi
   else
-    note "gh not available — competing-release-PR check NOT run (counts as unchecked, not as green)"
+    unrun "gh not available — competing-release-PR check NOT run"
   fi
 
  fi # 3-5: not in strand mode
@@ -213,6 +233,17 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
   [ -n "$base" ] || base="$(basename "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || echo "$ROOT")")"
   case "$base" in agent-brain) dtopic=core ;; *-suite) dtopic="${base%-suite}" ;; *) dtopic="$base" ;; esac
   TOPIC="${RELEASE_TOPIC:-$dtopic}"
+  # The clone must be as new as its origin (weak-checks run 2026-11-29, S9): an entry another instance pushed an hour
+  # ago is missing in a stale clone, and the check said "nothing open". A clone that cannot be fetched or lags behind
+  # origin/main is red - "not checked" counts as red here.
+  if [ -e "$SHARED/.git" ]; then
+    if ! git -C "$SHARED" fetch -q origin 2>/dev/null; then
+      bad "7 shared memory: the clone $SHARED could not be fetched - its OPEN.md may miss new entries (fix the access, then run again)"
+    elif git -C "$SHARED" rev-parse -q --verify origin/main >/dev/null \
+         && ! git -C "$SHARED" merge-base --is-ancestor origin/main HEAD; then
+      bad "7 shared memory: the clone $SHARED is behind origin/main - pull it (git -C <clone> pull --ff-only), then run again"
+    fi
+  fi
   if [ -d "$SHARED/$TOPIC" ]; then
     # the generated OPEN.md already settles entries answered elsewhere (answers:/closes:); without
     # it, the raw status fields of the files decide
@@ -230,6 +261,29 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
     # named, never counted. gh unreadable = every entry counts, as before.
     OPEN_NRS="?"
     command -v gh >/dev/null 2>&1 && OPEN_NRS="$(cd "$ROOT" && gh pr list --state open --limit 200 --json number,isDraft --jq '[.[].number] | join(" ")' 2>/dev/null || echo "?")"
+    # A PR the release scope EXCLUDES for this version (release-scope.py exclude, the operator's word) is not awaited:
+    # measured 2026-11-25 at v2.1.7, an entry that named the excluded #653 and #662 and itself said "not for 2.1.7"
+    # held the tag. The scope file is the brain's (RELEASE_SCOPE_BRAIN), its version must be this one.
+    SCOPE_JSON="${RELEASE_SCOPE_BRAIN:-}/.claude-state/release-scope.json"
+    if [ "$OPEN_NRS" != "?" ] && [ -n "${RELEASE_SCOPE_BRAIN:-}" ] && [ -f "$SCOPE_JSON" ]; then
+      command -v cygpath >/dev/null 2>&1 && SCOPE_JSON="$(cygpath -m "$SCOPE_JSON")"   # OS-3: python reads it as data
+      # prints "<open numbers left>|<excluded numbers>"
+      SPLIT="$("$PY" -c 'import json,re,sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+ex = []
+if str(d.get("version", "")).lstrip("v") == sys.argv[2].lstrip("v"):
+    # a bare number, "#n", or "<this repo>#n"; ledger ids and numbers of other repos are no PR of this repo (Windows
+    # review of #696: the first regex let the prefix eat digits, "653" read as 3)
+    for k in d.get("excluded") or {}:
+        m = re.fullmatch(r"(?:(\S*?)#)?(\d+)", str(k).strip())
+        if m and (not m.group(1) or m.group(1).rsplit("/", 1)[-1] == sys.argv[4]):
+            ex.append(m.group(2))
+print(" ".join(n for n in sys.argv[3].split() if n not in ex) + "|" + " ".join(ex))' "$SCOPE_JSON" "$VER" "$OPEN_NRS" "$base" 2>/dev/null)"
+      if [ -n "$SPLIT" ]; then
+        OPEN_NRS="${SPLIT%%|*}"; EXCL_NRS="${SPLIT#*|}"
+        [ -n "$EXCL_NRS" ] && note "PRs excluded from the $VER scope do not count as awaited: #${EXCL_NRS// / #}"
+      fi
+    fi
     awaited=""; other=""
     while IFS= read -r f; do
       [ -n "$f" ] || continue
@@ -256,7 +310,7 @@ EOF
       [ -n "$other" ] && note "open under $TOPIC/ but not awaited by this release (named only):$other"
     fi
   else
-    note "no shared-memory clone at $SHARED/$TOPIC — announced-contributions check NOT run (counts as unchecked, not as green)"
+    unrun "no shared-memory clone at $SHARED/$TOPIC — announced-contributions check NOT run"
   fi
 
   # 8. both OS proofs on every PR merged since the previous tag — pin maturity
@@ -327,6 +381,9 @@ EOF
       fi
     done
     for n in ${judged[@]+"${judged[@]}"}; do
+      # a release commit (changelog text and the version line only) inherits the OS proofs of the head it sits on;
+      # it adds no behaviour a hand check could see (helpers/release-only.cjs, 2026-12-03 release 2.1.8)
+      if (cd "$ROOT" && node "$(dirname "$OSR_JS")/release-only.cjs" --pr "$n" >/dev/null 2>&1); then continue; fi
       mac_keys="$(printf '%s' "$rec" | awk -v n="$n" '$1==n && $2=="macOS" {print $3}' | sort -u | tr '\n' ' ')"
       win_keys="$(printf '%s' "$rec" | awk -v n="$n" '$1==n && $2=="Windows" {print $3}' | sort -u | tr '\n' ' ')"
       has_mac=0; has_win=0; [ "${mac_keys// /}" ] && has_mac=1; [ "${win_keys// /}" ] && has_win=1
@@ -341,7 +398,7 @@ EOF
       bad "PR(s) without both OS proofs in the thread:$missing — a tag ships only what was checked on both"
     fi
   else
-    note "gh not available — OS-proof check NOT run (counts as unchecked, not as green)"
+    unrun "gh not available — OS-proof check NOT run"
   fi
 
   # 9. the consumer is named
@@ -401,9 +458,12 @@ EOF
 fi
 
 echo
-if [ "$failed" -eq 0 ]; then
-  echo "preflight $TAG: $checks checks run, all green"
-else
-  echo "preflight $TAG: $failed of $checks checks FAILED — do not tag"
+if [ "$failed" -ne 0 ]; then
+  echo "preflight $TAG: $failed of $checks checks FAILED, $unchecked NOT run — do not tag"
+  exit 1
+elif [ "$unchecked" -ne 0 ]; then
+  echo "preflight $TAG: $checks of $((checks + unchecked)) checks run and green, $unchecked NOT run — not green, do not tag until they run"
+  exit 3
 fi
-exit "$([ "$failed" -eq 0 ] && echo 0 || echo 1)"
+echo "preflight $TAG: $checks of $checks checks run, all green"
+exit 0

@@ -19,7 +19,8 @@ of it** (operator order 2026-10-12); the paragraphs below define each slot:
    line with the next concrete step.
 4. **Open points for this instance** — "n I can handle — shall I?" (ONE question, only here — the one
    closing question `stoppen-gate.cjs` lets stand) and "m need you"; details below.
-5. **Due decisions** — a due brain-scan or deep check, a deferred point said once, a pending update:
+5. **Due decisions** — a due brain-scan or deep check, a deferred point said once, a core update the
+   start HELD (it runs by itself otherwise — operator decision 2026-11-25, `CONVENTIONS.md` sync beat):
    each a direct question with its price, through the question tool ("Presenting to the Operator").
 
 Whatever came back clean stays silent; empty slots are left out. A later reply repeats none of slots
@@ -61,6 +62,8 @@ operator rules; code that IS the artefact is untouched.
 need for action, note) and what it is about. Priority grades, ledger ids and every other internal
 scheme (circle letters, test classes, gate names, finding classes) are lookup handles — at most a
 trailing reference in parentheses. Test: would the reader understand the sentence with the code deleted?
+Recorded for the question tool by `core/helpers/question-gate.cjs` (reader `core/helpers/question-codes.cjs`): a code
+outside parentheses is counted at the session start; it does not hold the question (a record, "Fewest holds").
 
 **Relevance beats completeness** (operator correction 2026-08-13): a briefing names ONLY what the
 operator must know or decide now; a clean check is silence. Reporting DUTIES stay — and **a reporting
@@ -87,7 +90,7 @@ a best-effort fallback. NO `memory/session_*.md` files — memory lives in auto-
 ## Auto-Organization (ALWAYS)
 
 1. Every new file goes into the right folder immediately (instance folder table).
-2. Every new FACT → auto-memory (file + MEMORY.md index); a new LESSON goes to its strongest carrier
+2. Every new FACT → auto-memory (file + MEMORY.md index); a new LESSON goes to its carrier (Knowledge Carriers #2)
    (Knowledge Carriers below), memory keeps at most the pointer. An entry asserting a state of the
    core names the submodule state (tag or commit) it was measured against. **Slug and `name` carry
    the LESSON, not the momentary state** (operator decision 2026-08-10). **Before every memory-based
@@ -103,9 +106,10 @@ History: core/docs/rule-history.md, "Auto-Organization (ALWAYS)".
 Prose lessons are recalled as stimulus→response, not as a causal model: EVIDENCE, never the carrier.
 
 1. **Name the invariant, not the anecdote.**
-2. **Give it the strongest carrier that fits:** mechanical check/gate/lint > tool or skill
-   (`skill-builder`) > mechanism document (causal; reusable → the tool suite; a skill's `references/`)
-   > memory (pointer + invariant).
+2. **Give it a mechanical carrier at the lowest level that holds** (`docs/manifest.md`, operator 2026-12-10):
+   the path shaped - a tool, a writer, a default, one reader (`skill-builder` for a skill) > a record with a named
+   reader > a hold, only for the irreversible, the externally effective and safety > mechanism document (causal;
+   reusable → the tool suite; a skill's `references/`) > memory (pointer + invariant).
 3. **The trigger is a per-task question, not a repetition counter:** "is this task's PROCEDURE CLASS
    repeatable?" If yes, propose a skill/tool (build directly only where tool-first is ordered).
 
@@ -153,7 +157,12 @@ History: core/docs/rule-history.md, "Knowledge Carriers (lesson → invariant �
 
 Nothing here is built on one's own authority (`working-rules.md` Order Fidelity #5). **EXCEPTION
 tool-first:** in the tool suites, building execution tools for tasks the agent would execute itself is
-ORDERED; content, structures, UI artifacts and features stay propose-not-build.
+ORDERED; content, structures, UI artifacts and features stay propose-not-build. **In the core, the
+open PR IS the proposal** (operator corrections 2026-11-24/25, `working-rules.md` #11): a new core
+skill, gate, script or rule is built on a branch and opened as a normal PR, and the content review
+decides; "propose" above and in Knowledge Carriers #3 and the skill-first step 3 means that PR for
+the core, never a question before it, and the OK a derived item needs (Order Fidelity #2) is that
+review. Order Fidelity #5 guards operating surfaces, not a PR branch.
 
 ## Presenting to the Operator
 
@@ -204,7 +213,9 @@ History: core/docs/rule-history.md, "Presenting to the Operator".
 
 **Before EVERY agent spawn (Agent tool or workflow stage), evaluate the model class: does THIS task
 need the session model, or is the small one enough?** (operator decision 2026-08-13 — inheriting
-counts as a choice.) Read/search/collect/copy → small model; judge/verify/synthesize/write → session
+counts as a choice.) The choice is written into the spawn (2026-11-23): one prompt line
+`Model: <class|inherit> — <why this class for this task>`, the same class the call sets; carrier
+`core/helpers/agent-model-gate.cjs`, record `.claude-state/agent-spawns.jsonl`. Read/search/collect/copy → small model; judge/verify/synthesize/write → session
 model, hard verify stages → higher effort; audit workflows per stage via `args.models`. No model
 version names in docs. Multi-agent costs ~15x chat tokens — only for broad independent work, as
 separate phase workflows; resumable scripts and salvage after a limit-kill: `core/docs/multi-agent-relay.md`.

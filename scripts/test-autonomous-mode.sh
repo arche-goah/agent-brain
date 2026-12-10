@@ -330,6 +330,10 @@ f="$T/ma1l.jsonl"; { user "anything open for me?"; oanswer t6 "" "$MQ" '["Push P
 mode "multi-select: the mode option chosen second switches it on" "$f" "$EN" autonomous
 f="$T/ma1m.jsonl"; { user "anything open for me?"; oanswer t6 "" "$MQ" '["Push PRs on your own", "Autonomous", "Stay interactive"]' "Autonomous, but not today" multi; } > "$f"
 mode "multi-select: a comma part that is no label makes it free text (control)" "$f" "$EN" interactive
+f="$T/ma1o.jsonl"; { user "anything open for me?"; oanswer t6 "" "$MQ" '["Autonomous", "Stay interactive"]' "Autonomous, Stay interactive" multi; } > "$f"
+mode "multi-select: the mode option and its alternative chosen together stay interactive" "$f" "$EN" interactive
+f="$T/ma1p.jsonl"; { user "anything open for me?"; oanswer t6 "" "$MQ" '["Push PRs on your own", "Autonomous", "Stay interactive"]' "Push PRs on your own, Autonomous" multi; } > "$f"
+mode "multi-select: a non-mode option beside the mode option still switches it on (control)" "$f" "$EN" autonomous
 f="$T/ma2.jsonl"; { user "autonomous, please"; user "anything open for me?"; answer '"Shall I work through it autonomously or stay in ask mode?"="Ask mode"'; } > "$f"
 mode "an answer that names the other mode keeps it off" "$f" "$EN" interactive
 f="$T/ma3.jsonl"; { user "anything open for me?"; answer '"Continue autonomously?"="No, not autonomously"'; } > "$f"

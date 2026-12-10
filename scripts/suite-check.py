@@ -39,6 +39,31 @@ SKIP_SUFFIX = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".ico", "
 RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
 
 
+def runs_step(text: str, step: str) -> bool:
+    """Does a workflow RUN `step`? Not a comment, not a command switched off: the line that names it must not end in
+    `|| true`, and its step block (from the `- ` item that holds it to the next one at that indent) must not carry
+    `continue-on-error: true` or `if: false`. Weak-checks run 2026-11-29 (S7): a probe suite whose only hit was a
+    comment `# leak-scan.py disabled` plus a step with all three passed with 0 errors."""
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        code = ln.split("#", 1)[0] if not ln.lstrip().startswith("#") else ""
+        if step not in code or re.search(r"\|\|\s*(true|:)\s*$", code):
+            continue
+        start = i
+        while start > 0 and not re.match(r"\s*- ", lines[start]):
+            start -= 1
+        indent = len(lines[start]) - len(lines[start].lstrip())
+        end = i + 1
+        while end < len(lines) and not (re.match(r"\s*- ", lines[end])
+                                        and len(lines[end]) - len(lines[end].lstrip()) <= indent):
+            end += 1
+        block = "\n".join(lines[start:end])
+        if re.search(r"^\s*-?\s*continue-on-error:\s*true\b|^\s*-?\s*if:\s*(false|\$\{\{\s*false\s*\}\})\s*$", block, re.M):
+            continue
+        return True
+    return False
+
+
 def git_out(repo: Path, *args: str) -> str:
     try:
         return subprocess.run(["git", "-C", str(repo), *args],
@@ -59,7 +84,11 @@ def single_branch(repo: Path) -> bool:
 # 2026-11-03 on the macOS instance: two suites carried the same 105 lines, differing only in the
 # five lines naming the suite, and a fix in one copy reached no other. A copy that differs from
 # this core's template is a WARN, not an ERROR: a suite may deviate with a reason it writes down.
-HOOK_TEMPLATES = ("hooks/ensure-deps.cjs", "hooks/hooks.json")
+HOOK_TEMPLATES = ("hooks/ensure-deps.cjs", "hooks/ensure-link.cjs", "hooks/hooks.json")
+# ensure-link.cjs (2026-11-25) is the one writer of the mcp/node_modules link and the server's preload:
+# after `claude plugin update` the first MCP connect ran before the SessionStart hook relinked, failed,
+# and the harness cached the failure (measured 2026-11-13 on the Windows instance, grandma3-next 1.2.0).
+PRELOAD = "hooks/ensure-link.cjs"
 
 
 def hook_template_findings(repo: Path, core: Path = CORE) -> list:
@@ -79,6 +108,15 @@ def hook_template_findings(repo: Path, core: Path = CORE) -> list:
         else:
             out.append(("WARN", f"{rel}: differs from the core template templates/suite/{rel} - take the "
                                 "template unchanged (the plugin name is read from plugin.json), or say why not"))
+    if (repo / "hooks" / "ensure-deps.cjs").is_file() and (core / "templates" / "suite" / PRELOAD).is_file():
+        if not (repo / PRELOAD).is_file():
+            out.append(("WARN", f"{PRELOAD}: missing - the template ensure-deps.cjs requires it; copy "
+                                f"templates/suite/{PRELOAD} unchanged"))
+        mcp = repo / ".mcp.json"
+        if mcp.is_file() and PRELOAD not in mcp.read_text(encoding="utf-8", errors="replace"):
+            out.append(("WARN", f".mcp.json: the server start does not preload {PRELOAD} - start it as "
+                                f"`node --require ${{CLAUDE_PLUGIN_ROOT}}/{PRELOAD} <server>`, or the first "
+                                "connect after a plugin update fails before the SessionStart hook relinks"))
     return out
 
 
@@ -349,8 +387,9 @@ def check(repo: Path, contract: dict):
     if ci.is_dir():
         text = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in ci.glob("*.yml"))
         for step in contract["required_ci_steps"]:
-            if step not in text:
-                add("ERROR", f"no CI step runs {step}")
+            if not runs_step(text, step):
+                add("ERROR", f"no CI step runs {step} (a comment, `|| true`, `continue-on-error: true` "
+                             "or `if: false` does not count)")
         if live_docs_declared and "live-doc-lint.py" not in text:
             add("WARN", "dependencies.json declares live_docs but no CI step runs live-doc-lint.py "
                         "(core scripts/live-doc-lint.py --changed <base-ref>)")

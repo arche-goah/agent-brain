@@ -27,7 +27,8 @@
 8. **Shell commands are atomic and must match a permission pattern** (2026-08-01,
    2026-10-07): one command per call; another directory through the tool's own flag
    (`git -C <abs-path> push`), never `cd … &&`; multi-line content goes into a file — no
-   shell heredocs.
+   shell heredoc that writes or feeds a shell; an interpreter reading its script from one
+   (`python3 - <<X`, `node - <<X`) is fine (2026-12-06).
 9. **A PR is opened together with its CI watch** (2026-10-09; every push that starts a
    run — PR branch, merge, tag — likewise, 2026-10-13 "fatal"): arm `core/scripts/ci-watch.sh
    pr|ref` in the same turn, **never in the foreground**, and read the verdict before
@@ -37,18 +38,24 @@
 10. **A commitment about future behaviour becomes a MECHANISM in the same turn**
     (2026-10-09; sharpened 2026-10-26, the operator: "a rule entered in the feedback amounts
     to an empty promise in the long run"): "from now on I will…" binds only when the same
-    turn builds what enforces it — a gate, a script a hook runs, gate data, a CI step. Rule
+    turn builds what carries it — a tool or default that does it, a writer, a record with a
+    named reader, a CI step, a gate only where none of these can. Rule
     text, memory or a feedback entry is prose and does not carry it; prose only with the
     operator's quoted ok. Carriers: `core/helpers/commitment-carrier-gate.cjs` (turn end),
     `core/scripts/carrier-audit.py` (pre-commit on new lessons, report on old ones),
-    `core/scripts/commitments.py` (session report, prose counted as not carried).
-11. **Core PRs: new functionality is discussed first, follow-ups may be pushed**
-    (2026-10-09). NEW functionality (a new gate, hook, script, skill or rule) is agreed
-    with the operator before it is built — usually the order is that agreement. A
-    FOLLOW-UP (a fix, a correction, a catch-up inside an agreed strand, the clear findings
-    of an ordered audit, the port of running instance machinery, the rule text for an
-    operator correction) may be pushed and opened without a new word: the agreed channel
-    ASK OR ACT step 1 names. Making a repo public, a first publication, a push outside the
+    `core/scripts/commitments.py` (session report, prose counted as not carried). Which kind of mechanism
+    - shape the path, record, or hold - and its budget: `core/docs/mechanism-without-locking.md`.
+11. **Core PRs are normal PRs: the review decides, not a prior word** (2026-10-09;
+    operator corrections 2026-11-24 and 2026-11-25). NEW functionality (a new gate, hook,
+    script, skill or rule) waits for no word: built (best as a local alpha that has shown
+    its effect), it is opened as a normal PR, and another instance's critical content
+    review (Model Routing) judges it before the beta - that review is where an objection
+    belongs when something is not built cleanly. The AIs may talk safety, complexity and
+    reversibility of a change through with each other beforehand; that is an option, never
+    a gate, and no PR waits for the operator's word to be opened. A FOLLOW-UP (a fix, a
+    correction, a catch-up inside a strand, the clear findings of an ordered audit, the
+    port of running instance machinery, the rule text for an operator correction) goes the
+    same way: the agreed channel ASK OR ACT step 1 names. Making a repo public, a first publication, a push outside the
     organisation's repos and a deployment stay gated. Carriers on every push: leak-scan,
     the English-only ratchet, the instance's name guard. Commit messages, branch names and
     PR texts are English too, on every path into the core (the ratchet reads files only).
@@ -84,10 +91,15 @@
     fixture suite over a repo), a workflow, a clone, an update — started with the tool's
     own background flag or a Monitor, the result read before anything is claimed, the
     foreground work going on meanwhile. A run the operator has to push to the background
-    by hand is a finding against this rule: the command joins the `foreground_only` rules
-    of `mechanism-rules.json` (core or suite) with its measured duration. Not detached: a
+    by hand is a finding against this rule: first the tool's own default or background
+    flag changes; only where that cannot carry it does the command join the `foreground_only`
+    rules of `mechanism-rules.json` (core or suite) with its measured duration (Fewest holds). Not detached: a
     command whose result the very next step needs and that ends within seconds, and the
-    operator's own hand steps (a dialog, an interactive login).
+    operator's own hand steps (a dialog, an interactive login). **The push and merge lints
+    mark the checkout they read busy** (incident 2026-11-23, `core/scripts/busy-tree.sh`):
+    while the mark stands, no git call rewrites that tree
+    (`core/helpers/shared-working-copy-guard.cjs` holds them) — other work goes into its own
+    worktree.
 
 History: core/docs/rule-history.md, "Working Rules".
 
@@ -233,7 +245,8 @@ only with the continuation armed (`ScheduleWakeup` or a watcher).
 **Mechanically secured:** `core/helpers/mechanism-guard.cjs` blocks shortcuts with a
 documented path unless a `# MECHANISM-OK: <reason>` marker is given; rules from the
 instance (`.claude/rules/mechanism-rules.json`) and each tool's own `mechanism-rules.json`;
-every new shortcut gets added there. `needs_operator_word: true` demands the operator
+a new shortcut gets a rule there only when no existing part - a tool, a default, one
+reader - can keep it from arising (`thinking-protocol.md`, Fewest holds). `needs_operator_word: true` demands the operator
 quoted (words plus date, or a record `path[:line]`) — a paraphrase is not a quotation.
 **A request to another machine names the defined path AS IT EXISTS THERE.**
 
@@ -287,7 +300,8 @@ History: core/docs/rule-history.md, "A Needed Reload Is Not a Wait State (operat
 1. **The assignment is the measure, not the activity.**
 2. **No self-invented goals while an operator assignment is open.** Every item on an
    assignment list carries its origin (`von: Operator` | `abgeleitet` =
-   `origin: operator | derived`); derived items are **proposals** and need an OK.
+   `origin: operator | derived`); derived items are **proposals** and need an OK — for
+   new core functionality the open PR is the proposal and the content review its OK (Working Rule #11).
 3. **An empty list is a SUCCESS, not an emergency** → **report and stop** (stop = the
    work, not the session or the run mode), don't refill;
    order done → check-in with the operator. Only a scheduled time-boxed run derives follow-ups, from a **reserve pool agreed

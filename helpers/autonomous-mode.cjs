@@ -78,6 +78,8 @@ const BUILTIN_PRESENT = [
   '\\bwhat do you need( from me)?\\b',
 ];
 const BUILTIN_YES = ['^\\s*yes\\b'];
+// a chosen part that names the other mode (review of #654, 2026-11-28): staying interactive, being asked
+const MODE_ALT = /\b(interactive|interaktiv|ask|frag)/i;
 // A session close word is NO mode switch: it ends the autonomous mode at once, without the mode-confirm question, in
 // every brain (operator 2026-11-25, question tool, translated: "closing the session is a point of its own that behaves
 // differently. what I said concerns recognising a mode switch between autonomous and interactive. closing always
@@ -297,7 +299,11 @@ function modeAnswer(w, answer, labels, multi) {
   const ls = (labels || []).map((l) => l.trim()).filter(Boolean);
   const parts = multi ? a.split(', ').map((p) => p.trim()) : [a.trim()];
   const chosen = ls.length && parts.every((p) => ls.includes(p)) ? parts : [];
-  if (w.yes.test(a) || chosen.some((c) => w.on.test(c.split(/\s+/)[0] || ''))) return true;
+  const onHead = (c) => w.on.test(c.split(/\s+/)[0] || '');
+  // A multi-select answer that picks the mode option AND its alternative ("Autonomous, Stay interactive") contradicts
+  // itself, and a disagreement never resolves towards autonomous (review of #654, Windows instance 2026-11-28).
+  if (multi && chosen.some(onHead) && chosen.some((c) => !onHead(c) && MODE_ALT.test(c))) return null;
+  if (w.yes.test(a) || chosen.some(onHead)) return true;
   return null;
 }
 
@@ -402,6 +408,30 @@ function intentFor(list, ts, text) {
  * words"). Hand-judged sample the same day on the macOS instance, 40 disagreements per field: the model was right in
  * 91 % (asks_open), 81 % (correction) and 97 % (orders_task) of the decided cases.
  */
+/**
+ * The record whose prompt IS this prompt (whitespace folded, the 160 characters a record keeps) - for a reading that
+ * WAIVES a check. intentFor matches on a 40-character prefix and reaches 30 min back, right for adding a check, wrong for
+ * removing one: measured 2026-11-26 by the Windows review of #682, an earlier "ok" or a prompt with the same first
+ * 40 characters waived a hold main kept, and a failed call of the prompt itself fell back to an older record.
+ */
+// Round two of that review (2026-11-27): the prompt's OWN record - the forward window, the classifier runs on submit - is
+// taken before any older one (an older record of the same text overruled it), and an older record counts only for a
+// prompt under 160 characters, whose stored text is then complete (two prompts sharing their first 160 characters were
+// one prompt to it).
+const KEPT = 160;
+const INTENT_LEAD_MS = 10 * 1000;
+function intentExact(list, ts, text) {
+  const t = Date.parse(ts || '');
+  const fold = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+  const whole = fold(text);
+  const want = whole.slice(0, KEPT);
+  if (Number.isNaN(t) || !want) return null;
+  const same = (r) => r.prompt !== null && r.model && fold(r.prompt).slice(0, KEPT) === want;
+  const hit = list.find((r) => r.at >= t - INTENT_LEAD_MS && r.at - t <= INTENT_WINDOW_MS && same(r))
+    || (whole.length < KEPT ? list.filter((r) => r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop() : null);
+  return hit ? hit.model : null;
+}
+
 function modelSays(key, transcriptPath, cwd, ts, text) {
   const hit = intentFor(intents(transcriptPath, cwd), ts, text);
   return hit && typeof hit[key] === 'boolean' ? hit[key] : null;
@@ -507,7 +537,19 @@ function promptModes(transcriptPath, cwd) {
           // The mode-confirm answer: the one place a mode word's switch takes effect.
           if (pending) { pending.window = false; pending = null; }
           const asked = confirmQs.get(key);
-          state = confirmChoice(w, asked.labels, a, asked.direction);
+          // A chosen option is read by its position (confirmChoice). A FREE-TEXT answer is read by the classifier's
+          // record of this answer when there is one (operator 2026-12-10, translated: "the answer to question-tool questions must be
+          // read by the classifier too"): measured that day on the macOS instance, after "continue autonomously" the
+          // free-text scope "from now on only the main session's orders" carried no on-word, the word
+          // rule kept the session interactive for three hours - while the record of that answer said mode_on. The
+          // 2026-11-17 rule (the model alone never switches on) stands for answers to other questions; here the
+          // operator asked for the mode first and the question only confirms it. Free text that names interactive or an
+          // off-word stays interactive whatever the record says; no record yet (the classifier is async) = the words.
+          const opt = (asked.labels || []).some((l) => String(l || '').trim() === String(a || '').trim());
+          const ia = opt ? null : intentFor(knownAnswers, d.timestamp, `Question: ${q}`);
+          if (ia && typeof ia.mode_on === 'boolean' && !(w.off.test(a) || INTER.test(a))) {
+            state = ia.mode_change !== false && ia.mode_on === true && ia.mode_off !== true;
+          } else state = confirmChoice(w, asked.labels, a, asked.direction);
           if (state) lastOn = Date.parse(d.timestamp) || null;
           // autonomous AND "this dialog now": the one call held before the question may go to the harness dialog
           dialogNow = state && lastHeld && w.dialogNow.test(a) ? { id, rule: lastHeld } : null;
@@ -725,7 +767,9 @@ function modeReason(transcriptPath, cwd) {
 /** The time (ms) of this session's close stamp, or null (no stamp, or another session's). */
 function closeStampAt(transcriptPath, cwd) {
   const dir = cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const stamp = path.join(dir, '.claude-state', 'session-close.stamp');
+  // the session's own stamp first: the shared one is overwritten by a parallel close (2026-12-05)
+  const own = path.join(dir, '.claude-state', `session-close.${path.basename(String(transcriptPath || ''), '.jsonl')}.stamp`);
+  const stamp = transcriptPath && fs.existsSync(own) ? own : path.join(dir, '.claude-state', 'session-close.stamp');
   let st;
   let sid;
   try { st = fs.statSync(stamp); sid = (fs.readFileSync(stamp, 'utf8').split(/\r?\n/)[0] || '').trim(); } catch (e) { return null; }
@@ -806,7 +850,7 @@ function switches(transcriptPath, cwd) {
   return out;
 }
 
-module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason,
+module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, intentExact, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason,
   confirmPending, dialogGrant, answersOwnQuestion, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER };
 
 if (require.main === module) {

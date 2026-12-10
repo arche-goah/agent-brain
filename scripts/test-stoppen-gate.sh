@@ -12,12 +12,11 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 # In the core the helpers live one level up in helpers/; an instance that still carries
 # its own copy under scripts/hooks/ keeps working, because the fallback is checked.
-_D="$(cd "$(dirname "$0")" && pwd)"
-G="$_D/../helpers/stoppen-gate.cjs"
-[ -f "$G" ] || G="$_D/hooks/stoppen-gate.cjs"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad, the subject and the decision come from the shared fixture library: a block is `"decision": "block"`, never
+# the gate marker (measured 2026-11-29: with the decision removed, 33 of 44 block cases that read the marker stayed OK).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/stoppen-gate.cjs
 
 # OS-3: the transcript and cwd below go into a JSON field that NODE opens. A Git-Bash
 # `/tmp/...` path does not resolve for a native process, so the hook would read an empty
@@ -31,14 +30,10 @@ run_case() { # $1 name, $2 assistant text (JSON string), $3 expect: block|allow,
   local tr="$T/$1.jsonl"
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' \
-          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"
-  if [ "$3" = "block" ]; then
-    case "$out" in *"STOPPEN-GATE"*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 # A cwd with NO instance pattern file: these cases must be carried by the built-ins
@@ -81,14 +76,10 @@ run_case_turn() { # $1 name, $2 final text (JSON string), $3 expect, $4 cwd, $5 
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   printf '%s\n' "$5" >> "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' \
-          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"
-  if [ "$3" = "block" ]; then
-    case "$out" in *"STOPPEN-GATE"*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+          "$(native "$tr")" "$(native "$4")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = "block" ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 # German via the instance file
@@ -101,11 +92,26 @@ run_case de-no-pack '"Bericht fertig. Soll ich das jetzt umsetzen?"' allow "$CWD
 # English engine built-ins
 run_case en-proceed '"The fix is ready. Should I proceed with the merge?"' block "$CWD"
 run_case en-want-me '"Tests are green. Do you want me to tag the release?"' block "$CWD"
+# The question shape: auxiliary + you + ?, without a first-person handback phrase
+run_case en-you-shape '"Tests are green. Would you like the gate as a core PR for every brain?"' block "$CWD"
+run_case en-you-bold '"**To agree:** Do you want the gate in the core?"' block "$CWD"
+run_case en-you-wh '"Both fixes are ready. Which one do you want merged first?"' block "$CWD"
+run_case en-you-inline '"The rule forbids endings like do you want X? at the turn end, fixed."' allow "$CWD"
+# Windows content review 2026-11-26: a question after a line break or after another question was missed
+run_case en-you-newline '"Tests are green\n\nWould you like the gate as a core PR?"' block "$CWD"
+run_case en-you-after-question '"Ready? Do you want the merge now?"' block "$CWD"
+# Windows re-review 2026-11-27: a question after a dash or a closing parenthesis, and "were you", were missed
+run_case en-you-after-dash '"All green - do you want the merge now?"' block "$CWD"
+run_case en-you-after-paren '"All green (both OS) Do you want the merge now?"' block "$CWD"
+run_case en-you-were '"Done. Were you expecting the old head?"' block "$CWD"
+run_case en-you-hyphen-word '"The well-known fix is in, nothing open."' allow "$CWD"
 # English built-ins still grip with a language file present (merge, not replace)
 run_case en-with-pack '"Tests are green. Do you want me to tag the release?"' block "$DE"
 # Negative direction
 run_case clean '"Erledigt und verifiziert, Messwert im Log. Bericht folgt unten."' allow "$DE"
 run_case quoted '"Die Regel verbietet Schlussfragen wie \"soll ich weitermachen?\" am Turn-Ende."' allow "$DE"
+# the TYPED German quote: „ opens, a straight " closes (invariant Q-1 of a macOS instance, 2026-12-06)
+run_case quoted-typed-closer '"Die Regel verbietet Schlussfragen wie „soll ich weitermachen?\" am Turn-Ende."' allow "$DE"
 run_case option-q '"Offene Frage an Alex: welcher Kanal ist gemeint?"' allow "$DE"
 
 # Language-as-data contract: a Czech pattern in the instance file must grip
@@ -139,6 +145,8 @@ BG='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg1
 END='{"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>\n<status>completed</status>\n</task-notification>"}}'
 MON='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_m1","name":"Monitor","input":{"command":"x"}}]}}'
 WAKE='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_w1","name":"ScheduleWakeup","input":{"delaySeconds":600}}]}}'
+PSBG='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ps1","name":"PowerShell","input":{"command":"x","run_in_background":true}}]}}'
+
 FG='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_f1","name":"Bash","input":{"command":"x"}}]}}'
 run_case en-announce '"Tests are green. Next, I will write the Windows request."' block "$CWD"
 run_case en-announce-now '"The fixture passes. Doing that now."' block "$CWD"
@@ -154,6 +162,8 @@ LONG_TAIL="$(printf 'Item two waits for the Windows check of the other machine, 
 run_case en-announce-early "\"1. The lock for watch-pr is due, I will build it next. 2. $LONG_TAIL\"" block "$CWD"
 # NEGATIVE: a running waiter is what the announcement waits for.
 run_case_turn waiter-bash-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$BG"
+# PowerShell is a shell too (2026-11-24): its background run is a waiter like Bash's.
+run_case_turn waiter-powershell-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$PSBG"
 run_case_turn waiter-monitor-live '"Watcher scharf. Once it reports, I will read the answer."' allow "$CWD" "$MON"
 run_case_turn waiter-wakeup '"Wakeup gesetzt. Arbeite weiter, sobald er feuert."' allow "$DE" "$WAKE"
 # A Workflow always runs in the background; an Agent counts only when started in the
@@ -200,11 +210,11 @@ run_gate() { # $1 name, $2 final text (JSON), $3 block|allow|loud, $4 cwd, $5 re
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   [ -n "$5" ] && printf '%s\n' "$5" >> "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$2" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":%s,"cwd":"%s"%s}' \
-          "$(native "$tr")" "$6" "$(native "$4")" "${XP:-}" | node "$G" 2>&1)"
+          "$(native "$tr")" "$6" "$(native "$4")" "${XP:-}" | node "$G" 2>&1)"; rc=$?
   case "$3" in
-    block) case "$out" in *'"decision":"block"'*STOPPEN-GATE*) ;; *) bad "$1 did not block: '$out'"; return;; esac ;;
+    block) [ "$(fixture_decision "$out" "$rc")" = block ] || { bad "$1 did not block: '$out'"; return; } ;;
     loud)  case "$out" in *'"decision"'*|'') bad "$1 not a loud let-through: '$out'"; return;; *systemMessage*) ;; *) bad "$1 no systemMessage: '$out'"; return;; esac ;;
     allow) [ -z "$out" ] || { bad "$1 blocked wrongly: '$out'"; return; } ;;
   esac
@@ -262,8 +272,10 @@ $ECHO_OTHER" true
 # verification/watcher block carried a new "I will build it next" and the autonomous run stood still)
 run_gate announce-after-other-gate '"Verdicts read, all green. Next, I will build the watch-pr lock."' block "$CWD" "$PRIOR
 $ECHO_OTHER" true "an announcement is not an action"
-# unchanged: a clarification that is no permission handback is not judged
-run_gate clarification-question '"Two log files match. Which of them did you mean, the old or the new one?"' allow "$CWD" "" false
+# a clarification question to the operator goes through the question tool too (operator 2026-11-26 on the
+# macOS instance: "questions to me cleanly through the question tool, otherwise something gets lost again";
+# supersedes the earlier exemption of clarifications from this gate)
+run_gate clarification-question '"Two log files match. Which of them did you mean, the old or the new one?"' block "$CWD" "" false
 # unchanged: the German pack grips the same way through the instance file
 run_gate de-ask-reissue-blocks '"Bericht fertig. Soll ich das jetzt umsetzen?"' block "$DE" '{"message":{"role":"assistant","content":[{"type":"text","text":"Bericht fertig. Soll ich das jetzt umsetzen?"}]}}
 '"$ECHO_OWN" true "question tool"
@@ -289,5 +301,4 @@ $ECHO_FOREIGN" true
 XP=''
 
 echo
-[ "$fail" -eq 0 ] && echo "stoppen-gate fixtures (incl. language-as-data): ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

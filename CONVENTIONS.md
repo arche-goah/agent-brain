@@ -51,9 +51,12 @@ Every suite is a Claude Code plugin. Verified layout (2026-08-03, CLI 2.1.220):
   skills/<skill-name>/SKILL.md
   commands/*.md                # optional
   agents/*.md                  # optional
-  hooks/hooks.json             # optional; a suite with an npm MCP server copies hooks.json +
-  hooks/ensure-deps.cjs        #   ensure-deps.cjs from the core's templates/suite/hooks/ unchanged
-  .mcp.json                    # optional: the suite's MCP server
+  hooks/hooks.json             # optional; a suite with an npm MCP server copies hooks.json,
+  hooks/ensure-deps.cjs        #   ensure-deps.cjs and ensure-link.cjs from the core's
+  hooks/ensure-link.cjs        #   templates/suite/hooks/ unchanged
+  .mcp.json                    # optional: the suite's MCP server; an npm server starts as
+                               #   node --require ${CLAUDE_PLUGIN_ROOT}/hooks/ensure-link.cjs <server>
+                               #   (a .ts <server> needs a node that runs .ts directly; else the built .js)
   mcp/                         # server source
   config/<name>.example.json
   .github/workflows/lint.yml
@@ -211,6 +214,9 @@ zero: a field it cannot read is said as "not countable", never as 0. Measured on
 instance 2026-11-02 (audit-audit): three recorders reported 0 blocks over 31 real ones and two
 unreadable logs, seven fixtures were run by no loop, and a missing stop-check file was skipped
 without a word — each passed every existing fixture, because no fixture provoked the case.
+The contract every check meets — the design rules W1-W10 and the three mechanical guarantees CI holds (mutation
+probe, idiom lint, `RESULT` counts against main) — stands in `docs/check-design.md`; a new gate, lint or fixture is
+built against it, a shell fixture on `scripts/fixture-lib.sh`.
 
 ## 8. How changes flow between two brains
 
@@ -449,10 +455,20 @@ conflict a human must resolve by hand — reached structurally, not through care
    show data stay per person. There is no "merge" of two memories — separate histories are
    the normal case, not a defect.
 
-**The sync beat.** Pulling (each side for itself, weekly is enough, never on a show day):
+**The sync beat.** Pulling (each side for itself):
 `bash core/scripts/brain-update.sh` — refreshes the marketplaces, every enabled plugin
 (cache provenance verified against the pin), the `core/` submodule onto the pinned tag,
-`ecosystem.json`. Not `git submodule update --remote core`: that tracks `main`, not the
+`ecosystem.json`. **The session start runs it by itself** when a channel is behind the pin
+(operator decision 2026-11-25: the plugin moved on while `core/` stayed, a Windows brain ran
+the hooks of 2.1.5 over the helpers of 2.0.4), in the background; the next start reports how
+it ended. It runs only at a real start (SessionStart source `startup`), never on a compaction,
+a resume or a clear. It holds — and asks instead — on a declared core alpha, a checkout ahead of the pin,
+local changes in `core/`, a `core/` HEAD that is no released tag or sits on a branch (a `core/`
+without any tags says so: one hand run fetches them), a failed
+automatic run less than six hours ago, the machine profile's `- Session pull: off` or
+`- Core update: off` (per machine: the show machine's switch), or `.claude/rules/core-update.json`
+(brain-wide): `{"hold_until": "YYYY-MM-DD", "reason": "show day"}`, `{"auto": false, "reason": "…"}`.
+A hold file that exists but cannot be read as a hold also holds, and says so. Not `git submodule update --remote core`: that tracks `main`, not the
 released pin. Giving:
 branch → CI green → PR → merge → **tag → marketplace pin**. Only the pin makes a change
 visible to the other side — "I pushed" never means "something changed for you"; the

@@ -14,7 +14,8 @@
  * any running waiter count as continuation, although a CI watch continues nothing but its PR.
  *
  * So this gate judges STATE, not wording. In autonomous mode (autonomous-mode.cjs) the turn may end only:
- *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked), or
+ *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked; the item named by a handle,
+ *     the restorer not empty - since 2026-12-08, see bareBlocked), or
  *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do).
  * The tokens are fixed and language-neutral; the text around them is the instance's language.
  * Neither a ScheduleWakeup nor a running waiter counts (since 2026-10-29, see judge()): a wakeup while own
@@ -59,6 +60,7 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
+const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
 const { isTranscriptRecord, isNotification, isSkillExpansion, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
@@ -68,6 +70,34 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 // Order Fidelity #3, an empty list is a success, not a reason to take the rest of the ledger as the pool.
 const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY):\s*\S/m;
 const HOOK_ECHO = /^Stop hook feedback:/;
+
+// A BLOCKED line names its object (measured 2026-12-03/04 on the macOS instance): an item the operator ordered was
+// deferred inside a bucket line "BLOCKED: remaining own items — ... drafts (<three items>) need you in the conversation",
+// and another ended "BLOCKED: next step is the PR ..., once the check is done" with no item at all - the gate checked
+// that the line existed, never what it blocked. The form stays the one this gate asks for,
+// `BLOCKED: <item> — <what restores it, who>`: the item carries a handle (an id, a path or file, a PR or issue number,
+// a version, a code name in backticks) and the restorer is not empty. A reason alone, or a bucket, is no blocker.
+const BLOCKED_SEP = /\s[—–-]\s/;
+const HANDLE = new RegExp([
+  /#\d+/.source,                                          // PR or issue: #12, repo#12
+  /(?:^|[\s(])(?:~|\.{1,2})?\/[\w./-]+/.source,           // a path from the root, home or here
+  /[\w.-]+\/[\w./-]+\.[a-z][a-z0-9]{0,4}\b/.source,       // a relative path to a file
+  /\b[\w-]+\.[a-z][a-z0-9]{1,4}\b/.source,                // a file name: settings.json
+  /\b[0-9a-f]{7,40}\b/.source,                            // a commit or finding id
+  /\b[a-z0-9]+(?:-[a-z0-9]+)+\b/.source,                  // a kebab id: pkg-b, open-items-2026-11-23
+  /\bv?\d+\.\d+\.\d+\b/.source,                           // a version: 2.1.8
+  /`[^`\n]+`/.source,                                     // a code name
+].join('|'));
+
+/** The BLOCKED line without its object: no `<item> — <restorer>` form, no handle in the item, or no restorer. */
+function bareBlocked(line) {
+  const body = line.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
+  const sep = body.match(BLOCKED_SEP);
+  if (!sep) return true;
+  const item = body.slice(0, sep.index);
+  const why = body.slice(sep.index + sep[0].length);
+  return !HANDLE.test(item) || !/\w/.test(why);
+}
 
 /** The running turn: its final assistant text and whether it called ScheduleWakeup. */
 function turnOf(tp) {
@@ -118,7 +148,7 @@ function turnOf(tp) {
         if (b && b.type === 'tool_use' && b.name === 'ScheduleWakeup') wake = true;
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
-          || ((b.name === 'Bash' || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
+          || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
         if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', ts: Date.parse(d.timestamp || '') || 0 });
       }
@@ -254,21 +284,74 @@ const HAND_STEP_LINE = /^[ \t>*_`-]*HAND STEP:\s*\S/m;
 function ownStartFindings(root) {
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return []; }
+  // A waiting finding (start-findings.py wait: on another party or a date) is not workable now and counts no more
+  // (2026-12-05, operator: "a task that cannot be done right now must not block again and again"); measured the same
+  // day, one helper session re-issued the same 10-14 BLOCKED lines at almost every turn end. Its own date ends the wait.
+  // The LOCAL date, as start-findings.py's today() takes it (a UTC date disagreed for the offset hours near midnight).
+  const n = new Date();
+  const today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+  const waits = (e) => e.waiting && !(e.waiting.until && e.waiting.until < today);
   return Object.values((st && st.findings) || {})
-    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at)
+    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at && !waits(e))
     .sort((a, b) => (Number(b.sessions_seen) || 0) - (Number(a.sessions_seen) || 0));
 }
-const HANDLED_CALL = /start-findings\.py\s+handled\b/;
+// The ids a turn's own commands handled or set waiting: only those leave the count (2026-12-05: one handled call
+// used to clear the whole check, whatever the number of findings still open).
+const HANDLED_IDS = /start-findings\.py\s+(?:handled|wait)\s+([0-9a-f]{8})\b/g;
+function idsHandledIn(cmds) {
+  const out = new Set();
+  for (const c of cmds) for (const m of String(c).matchAll(HANDLED_IDS)) out.add(m[1]);
+  return out;
+}
 /** Interactive mode counts own start findings only once the operator released them in this session (operator
  *  2026-11-18, question tool: "Nur autonom oder freigegeben (Recommended)"; the Windows review of this PR measured a plain
  *  answer to an info question held while one finding was open). The release is `start-findings.py release --words`,
- *  for the session the start report recorded, and its words must stand in what the operator said. */
+ *  and its words must stand in what the operator said in THIS transcript - that alone ties it to the session. It is not
+ *  compared with `last_session`: that field names the session that STARTED last, and a parallel start overwrote it
+ *  (measured 2026-12-06 on the macOS instance: a release recorded in the main session carried the session id of a topic
+ *  session started minutes before, so the main session's turns were no longer held and it ended on a watcher). */
 function startReleased(root, tp) {
+  if (answeredStartOffer(root, tp)) return true;
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return false; }
   const r = st && st.released;
-  if (!r || !r.words || (st.last_session && r.session && r.session !== st.last_session)) return false;
+  if (!r || !r.words) return false;
   return squash(operatorSaid(tp)).includes(squash(r.words));
+}
+
+/** The release read from the transcript itself, so it no longer depends on the agent calling `start-findings.py
+ *  release` (measured 2026-12-06 on the macOS instance: the operator answered the start offer "shall I?" with a two-word yes,
+ *  the release was never recorded, and a later turn ended on a watcher with released work open - the operator:
+ *  "unnecessary pauses we do not need"). Released = the FIRST assistant reply that carries the offer question
+ *  (open-items-gate `offer` patterns, the same the start report is checked with) is answered by the operator's next
+ *  typed message with a go-ahead (open-items-gate `goahead` patterns: built-ins plus the instance's
+ *  `goahead_patterns`). No new word list: both lists already exist for the start report. */
+function answeredStartOffer(root, tp) {
+  let offer, go;
+  try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); }
+  catch (e) { return false; }  // CHECK-OK: false = this reader proves no release; the recorded release (start-findings.py release) still decides - the path before this reader
+  let lines;
+  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return false; }  // CHECK-OK: an unreadable transcript proves no answered offer; the recorded release still decides
+  let offered = false;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    if (!offered) {
+      const msg = d.message;
+      if (!isTranscriptRecord(d) || isAgentOrigin(d) || !msg || msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+      if (msg.content.some((b) => b && b.type === 'text' && offer.test(String(b.text || '')))) offered = true;
+      continue;
+    }
+    const queued = queuedHumanPrompt(d);
+    let t = queued;
+    if (!t) {
+      if (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d) || !d.message || d.message.role !== 'user') continue;
+      t = promptText(d.message);
+      if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
+    }
+    return go.test(operatorWords(String(t).replace(FRAMES, ' ').replace(LOCAL, ' ')));   // the next typed message decides
+  }
+  return false;
 }
 
 /** A measurement from an EARLIER turn still stands when nothing was done since and it is fresh.
@@ -383,8 +466,9 @@ function judge(input, now) {
   // counts only when each is handled in the turn or named in a BLOCKED line - the same test as the end lines below.
   if (HAND_STEP_LINE.test(t.text)) {
     const named = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
-    const left = own.filter((e) => !named.some((l) => l.includes(e.id)));
-    if (!left.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
+    const done = idsHandledIn(t.cmds);
+    const left = own.filter((e) => !done.has(e.id) && !named.some((l) => l.includes(e.id)));
+    if (!left.length) return null;
     return `IDLE: this turn ends on a HAND STEP while ${left.length} own start finding(s) are open - a hand step closes the `
       + `turn once the independent work is done. Work on one now - next: ${left[0].id} ${String(left[0].text || '').slice(0, 120)} `
       + '- and close it with `scripts/start-findings.py handled <id> --how "..."`, or name each in a line `BLOCKED: <id> — <why>`. '
@@ -417,6 +501,13 @@ function judge(input, now) {
       return false;
     };
     const blockedLines = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
+    const bare = blockedLines.filter(bareBlocked);
+    if (bare.length) {
+      return `IDLE: a BLOCKED line names no blocked object: "${bare[0].trim().slice(0, 140)}". The form is `
+        + '`BLOCKED: <item> — <what restores it, who>`, one line per item, the item named by its handle (an id, a path or '
+        + 'file, a PR or issue number, a version). A reason alone or a bucket ("the rest", "remaining items") blocks '
+        + 'nothing: work on the items now, or name each. Missing: the blocked object';
+    }
     const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(l)
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
@@ -430,8 +521,9 @@ function judge(input, now) {
         + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>`. '
         + 'Missing: continuation on released work';
     }
-    if (!own.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
-    const open = own.filter((e) => !blockedLines.some((l) => l.includes(e.id)));
+    if (!own.length) return null;
+    const done = idsHandledIn(t.cmds);
+    const open = own.filter((e) => !done.has(e.id) && !blockedLines.some((l) => l.includes(e.id)));
     if (!open.length) return null;
     return `IDLE: the end line is measured, but the session start tracks ${own.length} finding(s) for the AI that nobody `
       + `else holds. Work on one now - next: ${open[0].id} ${String(open[0].text || '').slice(0, 120)} - and close it with `
@@ -466,4 +558,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { judge, END_LINE, operatorSaid, operatorMessages };
+module.exports = { judge, END_LINE, operatorSaid, operatorMessages, answeredStartOffer };

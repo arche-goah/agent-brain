@@ -25,6 +25,11 @@ ok('a heredoc is not read', p.shellSegments(`${G} pr comment 1 --body "$(cat <<'
 ok('an unbalanced quote is not read', p.shellSegments(`git commit -m "open`, false) === null);
 ok('PowerShell keeps backslashes', p.shellSegments('x C:\\a\\b', true)[0][1] === 'C:\\a\\b');
 ok('bash unquoted backslash escapes', p.shellSegments('x a\\ b', false)[0][1] === 'a b');
+// review of #680 (2026-11-26): a backslash-newline is a line continuation, the two lines are one command
+s = p.shellSegments(`${G} \\\n  pr comment 5 --body x`, false);
+ok('a line continuation joins the command', s.length === 1 && s[0].slice(0, 3).join('|') === `${G}|pr|comment`, s);
+s = p.shellSegments(`${G} \\\r\n  pr comment 5 --body "a \\\nb"`, false);
+ok('a CRLF continuation and one inside double quotes', s.length === 1 && s[0][2] === 'comment' && s[0][5] === 'a b', s);
 
 // publishedText
 let t = p.publishedText(`${G} pr create --title T --body-file f.md -f k=v -F n=@g.md`, false);
@@ -44,18 +49,18 @@ ok('a real one after ; is found',
 
 // withoutPublished
 ok('a message value is blanked, the rest stays byte for byte',
-  p.withoutPublished(`git commit -m "rm -rf x" && ls -la`, false) === 'git commit -m <MESSAGE-STRIPPED> && ls -la');
+  p.withoutPublished(`git commit -m "rm -rf x" && ls -la`, false) === 'git commit -m MESSAGE-STRIPPED && ls -la');
 ok('a value that can execute stays',
   p.withoutPublished('git commit -m "$(danger)"', false) === 'git commit -m "$(danger)"');
 ok('a single-quoted $( ) is literal and blanked',
-  p.withoutPublished("git commit -m '$(not run)'", false) === 'git commit -m <MESSAGE-STRIPPED>');
+  p.withoutPublished("git commit -m '$(not run)'", false) === 'git commit -m MESSAGE-STRIPPED');
 // 2026-10-28: an escaped backquote or $( in double quotes is literal to the shell.
 ok('an escaped backquote in double quotes is literal and blanked',
-  p.withoutPublished('gh pr comment 1 --body "run \\`bash x.sh\\` there"', false) === 'gh pr comment 1 --body <MESSAGE-STRIPPED>');
+  p.withoutPublished('gh pr comment 1 --body "run \\`bash x.sh\\` there"', false) === 'gh pr comment 1 --body MESSAGE-STRIPPED');
 ok('an unescaped backquote in double quotes still stays',
   p.withoutPublished('gh pr comment 1 --body "run `bash x.sh` there"', false) === 'gh pr comment 1 --body "run `bash x.sh` there"');
 ok('an escaped $( in double quotes is literal and blanked',
-  p.withoutPublished('git commit -m "\\$(not run)"', false) === 'git commit -m <MESSAGE-STRIPPED>');
+  p.withoutPublished('git commit -m "\\$(not run)"', false) === 'git commit -m MESSAGE-STRIPPED');
 ok('PowerShell: a backslash before $( escapes nothing, the value stays',
   p.withoutPublished('git commit -m "\\$(run)"', true) === 'git commit -m "\\$(run)"');
 ok('no gh/git: nothing blanked', p.withoutPublished('tool --body "x"', false) === 'tool --body "x"');

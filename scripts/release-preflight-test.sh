@@ -253,14 +253,56 @@ mv "$TMP/request-x.md" "$SHM/core/request-x.md"
 echo 7 > "$TMP/gh-open"
 RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "control: the PR-naming entry blocks again while #7 is open" 1 $?
+# v2.1.7, 2026-11-25: an entry naming PRs the release scope EXCLUDES (the operator's word) held the tag
+mkscope "$TMP/scope-brain-excl" 2.0.0 '[]'
+"$PY" -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["excluded"]={"7": "next train - operator \"later\" 2026-11-25"}; json.dump(d,open(p,"w"))' "$(native "$TMP/scope-brain-excl/.claude-state/release-scope.json")"
+OUT="$(RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-excl" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
+case "$OUT" in *"excluded from the 2.0.0 scope"*"#7"*) said=0;; *) said=1;; esac
+check "an entry naming only a PR the scope excludes does not hold the release, and it is said" 0 $(( rc + said ))
+mkscope "$TMP/scope-brain-excl-old" 1.9.0 '[]'
+"$PY" -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["excluded"]={"7": "x"}; json.dump(d,open(p,"w"))' "$(native "$TMP/scope-brain-excl-old/.claude-state/release-scope.json")"
+RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-excl-old" bash "$S" v2.0.0 >"$LAST" 2>&1
+check "an exclusion of another version's scope does not count" 1 $?
+# Windows review of #696: a multi-digit bare key (the v2.1.7 form "653") and keys that are no PR of this repo
+printf -- '---\nname: x\nmetadata:\n  status: open\n---\nPR #653 follows\n' > "$SHM/core/request-x.md"
+echo 653 > "$TMP/gh-open"
+mkscope "$TMP/scope-brain-653" 2.0.0 '[]'
+"$PY" -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["excluded"]={"653": "next train - operator \"later\" 2026-11-25"}; json.dump(d,open(p,"w"))' "$(native "$TMP/scope-brain-653/.claude-state/release-scope.json")"
+OUT="$(RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-653" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
+case "$OUT" in *"excluded from the 2.0.0 scope"*"#653"*) said=0;; *) said=1;; esac
+check "a multi-digit bare key (653) excludes #653, said" 0 $(( rc + said ))
+mkscope "$TMP/scope-brain-other" 2.0.0 '[]'
+"$PY" -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["excluded"]={"other-suite#653": "x", "ledger-item-653": "x"}; json.dump(d,open(p,"w"))' "$(native "$TMP/scope-brain-other/.claude-state/release-scope.json")"
+RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-other" bash "$S" v2.0.0 >"$LAST" 2>&1
+check "another repo's #653 and a ledger id ending in 653 exclude nothing here" 1 $?
+printf -- '---\nname: x\nmetadata:\n  status: open\n---\nPR #7 follows\n' > "$SHM/core/request-x.md"
+echo 7 > "$TMP/gh-open"
 : > "$TMP/gh-open"
 sed -i.bak 's/status: open/status: answered/' "$SHM/core/request-x.md" && rm -f "$SHM/core/request-x.md.bak"
 RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "the same entry answered passes" 0 $?
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/no-such-shared" bash "$S" v2.0.0 2>&1)"; rc=$?
-case "$OUT" in *"NOT run"*) said=0;; *) said=1;; esac
-check "no shared-memory clone: said, not red" 0 $(( rc + said ))
+# weak-checks audit 2026-11-29: this case used to pass with rc 0 and the summary "all green" - a check that did not
+# run is no green. Now: exit 3, the summary counts it, and nothing says "all green".
+case "$OUT" in *"NOT RUN no shared-memory clone"*"1 NOT run — not green"*) said=0;; *) said=1;; esac
+case "$OUT" in *"all green"*) said=1;; esac
+check "no shared-memory clone: counted as NOT run, exit 3, never all green" 3 $(( rc + said * 10 ))
 rm -f "$SHM/core/request-x.md"
+# 15a. weak-checks run 2026-11-29 (S9): a shared-memory CLONE behind its origin is red - another instance's new entry
+#      is missing in it; the same clone pulled up passes
+git init --quiet --bare "$TMP/shm-origin.git"
+git clone --quiet "$TMP/shm-origin.git" "$TMP/shm-a" 2>/dev/null; mkdir -p "$TMP/shm-a/core"; : > "$TMP/shm-a/core/.keep"
+git -C "$TMP/shm-a" add -A && git -C "$TMP/shm-a" commit --quiet -m one && git -C "$TMP/shm-a" push --quiet origin HEAD:main
+git clone --quiet "$TMP/shm-origin.git" "$TMP/shm-b" 2>/dev/null
+printf -- '---\nname: n\nmetadata:\n  status: open\n---\nnew, pushed by another instance\n' > "$TMP/shm-a/core/new.md"
+git -C "$TMP/shm-a" add -A && git -C "$TMP/shm-a" commit --quiet -m two && git -C "$TMP/shm-a" push --quiet origin HEAD:main
+RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/shm-b" bash "$S" v2.0.0 >"$LAST" 2>&1; rc=$?
+grep -q "behind origin/main" "$LAST" || rc=99
+check "a shared-memory clone behind its origin is red" 1 $rc
+git -C "$TMP/shm-b" pull --quiet --ff-only
+RELEASE_PREFLIGHT_ROOT="$R" SHARED_MEMORY_REPO="$TMP/shm-b" bash "$S" v2.0.0 >"$LAST" 2>&1; rc=$?
+grep -q "behind origin/main" "$LAST" && rc=99
+check "control: the same clone pulled up: the freshness line is gone" 0 $(( rc == 99 ? 1 : 0 ))
 # 15b. the topic comes from the origin URL, not the folder name (2026-11-02: a worktree named
 #      `train-212` skipped check 7): folder `repo-XXXX`, origin `.../agent-brain.git`, no RELEASE_TOPIC
 R="$(mkrepo 2.0.0)"
@@ -447,8 +489,11 @@ check "no scope brain: check 11 is red and says NOT run" 1 $(( rc * (1 - said) )
 SKEY="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import instance_key; print(instance_key.key_for("fixture-self"))' "$(native "$(dirname "$S")")")"
 printf '[{"number": 5, "headRefName": "feat/own", "title": "own", "body": "<!-- instance-key: %s -->"}]\n' "$SKEY" > "$TMP/prs-own.json"
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_PR_FIXTURE="$(native "$TMP/prs-own.json")" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
-case "$OUT" in *"OPEN PR agent-brain#5"*"FAIL release scope 2.0.0"*) said=0;; *) said=1;; esac
-check "an own open PR outside the scope is red and named" 1 $(( rc * (1 - said) ))
+# After the cut (#760, operator 2026-12-05): the release commit 2.0.0 is on main here, so an open PR outside the scope
+# rides a later train - named, not red. The question "is everything there" belongs to the cut (--strand, release-scope.py
+# check before the release commit lands), not to the tag.
+case "$OUT" in *"ride a later train"*"agent-brain#5"*) said=0;; *) said=1;; esac
+check "after the cut, an own open PR outside the scope rides later: named, not red" 0 $(( rc + said ))
 mkscope "$TMP/scope-brain-pr" 2.0.0 '["agent-brain#5"]'
 RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-pr" RELEASE_SCOPE_PR_FIXTURE="$(native "$TMP/prs-own.json")" bash "$S" v2.0.0 >"$LAST" 2>&1
 check "the same PR in the scope passes" 0 $?
@@ -457,8 +502,8 @@ git -C "$R" -c user.email=t@t -c user.name=t commit --quiet --allow-empty -m wip
 git -C "$R" branch -f feat/unshipped HEAD
 git -C "$R" reset --quiet --hard origin/main
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
-case "$OUT" in *"OPEN branch feat/unshipped"*) said=0;; *) said=1;; esac
-check "an own branch with commits not on origin/main is red and named" 1 $(( rc * (1 - said) ))
+case "$OUT" in *"ride a later train"*"feat/unshipped"*) said=0;; *) said=1;; esac
+check "after the cut, an own branch with commits not on origin/main rides later: named, not red" 0 $(( rc + said ))
 git -C "$R" branch -q -D feat/unshipped
 mkscope "$TMP/scope-brain-old" 1.9.9 '[]'
 OUT="$(RELEASE_PREFLIGHT_ROOT="$R" RELEASE_SCOPE_BRAIN="$TMP/scope-brain-old" bash "$S" v2.0.0 2>&1)"; rc=$?; printf '%s\n' "$OUT" > "$LAST"
@@ -482,6 +527,25 @@ OUT="$(PATH="$GHSTUB:$PATH" RELEASE_PREFLIGHT_ROOT="$R" bash "$S" --strand v2.0.
 case "$OUT" in *"strand mode needs RELEASE_STRAND_PRS"*) said=0;; *) said=1;; esac
 check "strand mode without its member list is red" 1 $(( rc * (1 - said) ))
 cp "$TMP/strand-manifest.bak" "$R/.claude-plugin/plugin.json"
+
+# 1b (2026-12-05). the beta pin rides in the release commit: a marketplace whose brain-core-next ref names the tag
+# passes, one still on the previous tag is red (a pin PR after the tag would be a second review round)
+mkpin() { # mkpin <ref> -> a repo at 2.0.0 whose marketplace pins brain-core-next to <ref>
+  local d; d="$(mkrepo 2.0.0)"
+  printf '{"plugins":[{"name":"brain-core","source":{"ref":"v1.0.0"}},{"name":"brain-core-next","source":{"ref":"%s"}}]}\n' "$1" > "$d/.claude-plugin/marketplace.json"
+  git -C "$d" -c user.email=t@t -c user.name=t add -A
+  git -C "$d" -c user.email=t@t -c user.name=t commit --quiet -m pin
+  git -C "$d" push --quiet origin main
+  echo "$d"
+}
+R="$(mkpin v2.0.0)"
+OUT="$(RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"
+case "$OUT" in *"pin in the release commit names v2.0.0"*) said=0;; *) said=1;; esac
+check "the beta pin in the release commit names the tag: green" 0 $said
+R="$(mkpin v1.9.9)"
+OUT="$(RELEASE_PREFLIGHT_ROOT="$R" bash "$S" v2.0.0 2>&1)"; rc=$?
+case "$OUT" in *"FAIL the brain-core-next pin says 'v1.9.9', not v2.0.0"*) said=0;; *) said=1;; esac
+check "the beta pin still on the previous tag: red" 1 $(( rc * (1 - said) ))
 
 echo
 echo "$pass/$((pass+fail)) passed"

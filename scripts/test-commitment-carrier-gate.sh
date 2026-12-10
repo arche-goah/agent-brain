@@ -95,13 +95,45 @@ res() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool
 promise="$(txt 'From now on I never open a window on the operator machine.')"
 asst() { printf '{"type":"assistant","message":{"role":"assistant","content":%s}}\n' "$1"; }
 turn "$tmp/r.jsonl" "x" "$promise" "$(ask q1 AskUserQuestion)"; res q1 false >> "$tmp/r.jsonl"; asst "$(txt 'Done.')" >> "$tmp/r.jsonl"
-expect "a promise before a question-tool answer belongs to the previous turn" pass "$(run "$tmp/r.jsonl")"
+# A question does not end the turn: no Stop runs between a question and its answer (Windows review 2026-11-26, 590 answered
+# questions, 0 stops in between, probe P1), so the promise before it is judged at this turn's stop - it was judged by none.
+expect "a promise before a question-tool answer is judged at the turn's own stop" block "$(run "$tmp/r.jsonl")"
 turn "$tmp/s.jsonl" "x" "$promise" "$(ask b1 Bash)"; res b1 false >> "$tmp/s.jsonl"; asst "$(txt 'Done.')" >> "$tmp/s.jsonl"
 expect "another tool's result that reads like an answer is no boundary" block "$(run "$tmp/s.jsonl")"
 turn "$tmp/t.jsonl" "x" "$promise" "$(ask q2 AskUserQuestion)"; res q2 true >> "$tmp/t.jsonl"; asst "$(txt 'Done.')" >> "$tmp/t.jsonl"
 expect "a refused question (error result) is no boundary" block "$(run "$tmp/t.jsonl")"
 turn "$tmp/u.jsonl" "x" "$(ask q3 AskUserQuestion)"; res q3 false >> "$tmp/u.jsonl"; asst "$promise" >> "$tmp/u.jsonl"
 expect "a promise AFTER a question-tool answer still blocks" block "$(run "$tmp/u.jsonl")"
+# 2026-11-25 (macOS instance, held twice): the mechanism was written in the turn BEFORE a question; the promise came
+# after the answer. The answer arrives inside the turn: it bounds which promises are new, not what the turn built.
+gatew="$(wr "$tmp/core/helpers/no-window-gate.cjs" '// refuse any command that would open a window on the operator machine')"
+turn "$tmp/v.jsonl" "stop measuring" "$gatew" "$(ask q4 AskUserQuestion)"; res q4 false >> "$tmp/v.jsonl"; asst "$promise" >> "$tmp/v.jsonl"
+expect "a mechanism written before the question carries the promise after the answer" pass "$(run "$tmp/v.jsonl")"
+tend() { printf '{"type":"system","subtype":"turn_duration","durationMs":1}\n'; }
+turn "$tmp/w.jsonl" "stop measuring" "$gatew"; tend >> "$tmp/w.jsonl"
+printf '{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"}}\n' >> "$tmp/w.jsonl"; asst "$promise" >> "$tmp/w.jsonl"
+expect "control: a mechanism of an ENDED turn carries nothing in the next one" block "$(run "$tmp/w.jsonl")"
+turn "$tmp/x.jsonl" "x" "$promise"; tend >> "$tmp/x.jsonl"
+printf '{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"}}\n' >> "$tmp/x.jsonl"; asst "$(txt 'Done.')" >> "$tmp/x.jsonl"
+expect "a promise of an ended turn is not judged again in a turn a notification opened" pass "$(run "$tmp/x.jsonl")"
+# Windows review 2026-11-26, probe P6: no prompt and no turn end in the tail - the window falls back to the newest operator
+# word like every other gate, so a mechanism before the answer does not carry a promise after it (the tail may cut a turn)
+{ asst "$gatew"; asst "$(ask q5 AskUserQuestion)"; } > "$tmp/y.jsonl"; res q5 false >> "$tmp/y.jsonl"; asst "$promise" >> "$tmp/y.jsonl"
+expect "no turn start in the tail: the window falls back to the newest operator word" block "$(run "$tmp/y.jsonl")"
+# Probe P7, the harness contract (turn-kind.cjs isTurnEnd): the turn end is written AFTER the Stop hooks. A transcript whose
+# last record is one is an ended turn - nothing in it is judged. Fixed here so a change of that contract shows.
+turn "$tmp/z.jsonl" "x" "$promise"; tend >> "$tmp/z.jsonl"
+expect "contract: a turn end as the last record means the turn is over (the gate passes)" pass "$(run "$tmp/z.jsonl")"
+# Windows review of #676 (2026-11-28), probe F2: an offer ("if you say yes, from now on I will ...") the answer declined
+# leaves nothing to carry; the same offer answered yes still needs its mechanism (turn-kind.cjs settleByAnswer).
+resv() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(node -e 'console.log(JSON.stringify(process.argv[1]))' "$2")"; }
+offer="$(txt 'If you say yes, from now on I will run the lint before every push.')"
+turn "$tmp/f2.jsonl" "x" "$offer" "$(ask q6 AskUserQuestion)"; resv q6 'User has answered your questions: "Lint before every push?"="No, not needed". You can now continue.' >> "$tmp/f2.jsonl"; asst "$(txt 'Understood, nothing changes.')" >> "$tmp/f2.jsonl"
+expect "an offer the answer declined leaves nothing to carry (F2)" pass "$(run "$tmp/f2.jsonl")"
+turn "$tmp/f2y.jsonl" "x" "$offer" "$(ask q7 AskUserQuestion)"; resv q7 'User has answered your questions: "Lint before every push?"="Yes". You can now continue.' >> "$tmp/f2y.jsonl"; asst "$(txt 'Understood.')" >> "$tmp/f2y.jsonl"
+expect "control: the same offer answered yes still needs its mechanism (F2)" block "$(run "$tmp/f2y.jsonl")"
+turn "$tmp/f2p.jsonl" "x" "$(txt 'From now on I will run the lint before every push.')" "$(ask q8 AskUserQuestion)"; resv q8 'User has answered your questions: "Anything else?"="No". You can now continue.' >> "$tmp/f2p.jsonl"; asst "$(txt 'Done.')" >> "$tmp/f2p.jsonl"
+expect "control: a plain promise is not settled by an unrelated no (F2)" block "$(run "$tmp/f2p.jsonl")"
 
 # 2026-11-06 (macOS instance, held three times): the sentence names the mechanism file written this turn, but prose and
 # code share no word (another language) - the file name carries it; a write to another mechanism file does not.
@@ -111,6 +143,45 @@ expect "a sentence naming the mechanism file written this turn passes" pass "$(r
 turn "$tmp/n2.jsonl" "x" "$(txt 'Henceforth I build quorvlast into the open-items-gate, so its blenvor names the plimfiles.')" \
   "$(wr "$tmp/core/helpers/unrelated-thing-gate.cjs" '// seen-file, per key: waiting-map yes|no')"
 expect "negative control: another mechanism file does not carry it" block "$(run "$tmp/n2.jsonl")"
+
+
+# 2026-12-03 (Windows instance, three stops in a row): a mechanism written through the SHELL counted as no write; a project
+# folder in the operator's language was no mechanism path; the block named no retraction sentence the gate accepts.
+sh_() { node -e 'console.log(JSON.stringify([{type:"tool_use",name:"Bash",input:{command:process.argv[1]}}]))' "$1"; }
+turn "$tmp/s1.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(sh_ "printf '%s' '// refuse any command that would open a window on the operator machine' > $tmp/core/helpers/no-window-gate2.cjs")"
+expect "promise carried by a gate written through a shell redirection passes" pass "$(run "$tmp/s1.jsonl")"
+turn "$tmp/s2.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(sh_ "cat $tmp/core/helpers/no-window-gate.cjs")"
+expect "a shell READ of a mechanism file carries nothing (control)" block "$(run "$tmp/s2.jsonl")"
+turn "$tmp/s3.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(wr "$tmp/projekt/skripte/window-guard.py" '# refuse any command that would open a window on the operator machine')"
+expect "a project folder outside MECH is no mechanism without instance data (control)" block "$(run "$tmp/s3.jsonl")"
+mkdir -p "$tmp/.claude/rules"
+if [ -f "$tmp/.claude/rules/commitments.json" ]; then cp "$tmp/.claude/rules/commitments.json" "$tmp/cj.bak"; fi
+printf '{"mechanism_paths": ["/skripte/[^/]+\\\\.py$"]}\n' > "$tmp/.claude/rules/commitments.json"
+expect "... with commitments.json mechanism_paths it carries the promise" pass "$(run "$tmp/s3.jsonl")"
+if [ -f "$tmp/cj.bak" ]; then mv "$tmp/cj.bak" "$tmp/.claude/rules/commitments.json"; else rm -f "$tmp/.claude/rules/commitments.json"; fi
+out="$(run "$tmp/s2.jsonl")"
+case "$out" in *'I take that back - it is not guaranteed.'*) echo "  OK  the block names an accepted retraction sentence";; *) echo "  FAIL the block names no accepted retraction sentence"; fail=1;; esac
+turn "$tmp/s4.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" "$(txt 'I take that back - it is not guaranteed.')"
+expect "the sentence the block names is read as a retraction" pass "$(run "$tmp/s4.jsonl")"
+# 2026-12-07 (macOS instance, three holds in one session): the promise stood only in a reply a Stop check had held; the
+# re-issued reply dropped it, and the gate quoted it again from the held draft of the same turn.
+hold() { printf '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\\nEMPTY PROMISE - x"}}\n'; }
+turn "$tmp/h1.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h1.jsonl"; asst "$(txt 'The released items now carry your word in the ledger.')" >> "$tmp/h1.jsonl"
+expect "a promise only in the held draft is not quoted against the rewritten reply" pass "$(run "$tmp/h1.jsonl")"
+turn "$tmp/h2.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h2.jsonl"; asst "$promise" >> "$tmp/h2.jsonl"
+expect "control: the re-issue that repeats the promise still blocks" block "$(run "$tmp/h2.jsonl")"
+turn "$tmp/h3.jsonl" "why did you stop?" "$gatew" "$(txt 'Done.')"; hold >> "$tmp/h3.jsonl"; asst "$promise" >> "$tmp/h3.jsonl"
+expect "a mechanism written before the hold still carries the re-issued promise" pass "$(run "$tmp/h3.jsonl")"
+# Windows review of #871 (P1/P4): an UNRELATED check's hold answered by a fragment does not erase the promise the
+# operator already read - only this gate's own hold replaces the draft
+other() { printf '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\\nCAUSE - name the cause"}}\n'; }
+turn "$tmp/h4.jsonl" "why did you stop?" "$promise"; other >> "$tmp/h4.jsonl"; asst "$(txt 'Cause: missing path.')" >> "$tmp/h4.jsonl"
+expect "another check's hold answered by a fragment: the promise still blocks" block "$(run "$tmp/h4.jsonl")"
+turn "$tmp/h5.jsonl" "why did you stop?" "$(txt 'Draft one.')" ; other >> "$tmp/h5.jsonl"; asst "$promise" >> "$tmp/h5.jsonl"; other >> "$tmp/h5.jsonl"; asst "$(txt 'Fixed.')" >> "$tmp/h5.jsonl"
+expect "a promise in a middle draft between two unrelated holds still blocks" block "$(run "$tmp/h5.jsonl")"
 
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail

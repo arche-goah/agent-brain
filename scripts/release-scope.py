@@ -24,7 +24,8 @@ The scope is a file in the INSTANCE that cuts the release (a core script's own f
     <brain>/.claude-state/release-scope.json
     {"version": "2.1.4", "repo": "agent-brain", "status": "open"|"closed", "opened": "YYYY-MM-DD",
      "operator_word": "\"<their words>\" YYYY-MM-DD",
-     "items": ["agent-brain#433", "feat/x", "<ledger id>"], "excluded": {"<item>": "<reason>"}}
+     "items": ["agent-brain#433", "feat/x", "<ledger id>"], "excluded": {"<item>": "<reason>"},
+     "head": "<40-hex sha of the cut>", "branch": "train/next"}      (head/branch only after `cut`)
 An item is a ledger id, `<repo>#<n>` (or `#<n>`) or a branch name.
 
     release-scope.py open <version> --operator-word W [--repo NAME]
@@ -33,6 +34,9 @@ An item is a ledger id, `<repo>#<n>` (or `#<n>`) or a branch name.
     release-scope.py add <item> [<item> ...]          in this release
     release-scope.py exclude <item> <reason ...>      deliberately not in this release, with the reason; needs
                                                      RELEASE_SCOPE_EXCLUDE_OK='"<operator's words>" <YYYY-MM-DD>'
+    release-scope.py cut <sha> [--branch train/next]  the cut: the release commit's full sha on the collecting branch
+                                                     (release path train/next, 2026-12-09); from then on the freeze gate
+                                                     holds only pushes to that branch, no new branches or PRs elsewhere
     release-scope.py show
     release-scope.py check --core-clone DIR [--version X.Y.Z]
     release-scope.py close                            after the tag; the freeze ends
@@ -163,6 +167,20 @@ def unshipped_branches(clone):
     return found
 
 
+def released_on_main(clone, version):
+    """True when origin/main already carries the release commit of `version` (its plugin.json says so): the release's
+    content is then fixed - it is origin/main - and nothing still open can be in it any more."""
+    if not version:
+        return False
+    rc, out = run(["git", "-C", str(clone), "show", "refs/remotes/origin/main:.claude-plugin/plugin.json"])
+    if rc != 0:
+        return False
+    try:
+        return json.loads(out).get("version") == version
+    except ValueError:  # CHECK-OK: an unparsable plugin.json on main is no release there: the scope stays open (strict side)
+        return False
+
+
 def ledger_items(root):
     """(items, unread) from open-items.py's ledger reader - one parser, not a third (items None: no registry)."""
     spec = importlib.util.spec_from_file_location("open_items", HERE / "open-items.py")
@@ -224,6 +242,19 @@ def check(root, clone, version):
             if not {it.get("ref"), it.get("id")} & covered:
                 findings.append(("ledger", it.get("ref"), f"exit {it['exit']}: {it.get('text', '')[:70]}"))
 
+    # After the cut (the operator 2026-12-05, translated: "build our system so that no pointless extra sentences from me
+    # are needed for a train to run that we approved several times and that was checked on Windows"): once origin/main carries this version's release commit, the release IS origin/main. An open PR, a branch
+    # off main or an open ledger entry cannot be in it - it rides a later train - so it is named, never a finding that
+    # waits for an exclusion word. Measured 2026-12-05 on the macOS instance, release 2.1.8: the train was reviewed on
+    # both systems and merged, yet 7 PRs opened after the merge and 15 old local branches held the tag until each was
+    # excluded on the operator's quoted word.
+    if released_on_main(clone, scope.get("version")):
+        later = [f for f in findings if f[0] in ("PR", "branch", "ledger")]
+        findings = [f for f in findings if f[0] not in ("PR", "branch", "ledger")]
+        if later:
+            notes.append(f"{len(later)} open item(s) of this instance ride a later train - origin/main already carries "
+                         f"the {scope.get('version')} release commit, so its content is fixed: "
+                         + ", ".join(i for _, i, _ in later[:12]) + (" ..." if len(later) > 12 else ""))
     for n in notes:
         print(f"     {n}")
     if not findings:
@@ -254,6 +285,9 @@ def main(argv=None):
     e = sub.add_parser("exclude", parents=[common])
     e.add_argument("item")
     e.add_argument("reason", nargs="+")
+    k = sub.add_parser("cut", parents=[common])
+    k.add_argument("sha", help="the full 40-hex sha of the release commit (the cut)")
+    k.add_argument("--branch", default="train/next", help="the branch the release is cut on")
     sub.add_parser("show", parents=[common])
     c = sub.add_parser("check", parents=[common])
     c.add_argument("--core-clone", required=True, help="the core clone whose branches and PRs are read")
@@ -291,6 +325,8 @@ def main(argv=None):
         print(f"release scope {scope.get('version')} ({scope.get('repo')}) - {scope.get('status')} since "
               f"{scope.get('closed') or scope.get('opened')}")
         print(f"  operator: {scope.get('operator_word') or '(none - opened before a pin was due; holds nothing)'}")
+        if scope.get("head"):
+            print(f"  cut: {scope.get('branch')} at {scope.get('head')} - only pushes to {scope.get('branch')} are held")
         for i in scope.get("items") or []:
             print(f"  in   {i}")
         for i, why in sorted((scope.get("excluded") or {}).items()):
@@ -326,6 +362,14 @@ def main(argv=None):
         scope.setdefault("excluded", {})[args.item] = reason
         save(root, scope)
         print(f"excluded from release scope {scope['version']}: {args.item} - {reason}")
+    elif args.cmd == "cut":
+        # A full sha, never a short one or a ref name: the gate compares it byte for byte with what a push sends.
+        if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
+            print(f"FAIL the cut is a full 40-hex commit sha, not {args.sha!r}")
+            return 2
+        scope["head"], scope["branch"] = args.sha, args.branch
+        save(root, scope)
+        print(f"release scope {scope['version']} cut on {args.branch} at {args.sha}; only pushes to {args.branch} are held")
     elif args.cmd == "close":
         scope["status"], scope["closed"] = "closed", today
         save(root, scope)

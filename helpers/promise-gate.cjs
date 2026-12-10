@@ -66,7 +66,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
 // count down this gate's cooldown (2026-10-07; one definition: turn-kind.cjs).
-const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers } = require('./turn-kind.cjs');
+const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
 
 // stdin is read to its END, never on a timer -- same reason as the premise gate: a
 // timer can fire before the first `data` event, the payload is then empty and the gate
@@ -110,7 +110,17 @@ const BUILTIN_CONDITION = [
   '\\bfor\\s+now\\b',
   '\\bfor\\s+the\\s+duration\\b',
   '\\bwhile\\s+\\w+\\s+(is|are|runs|sleeps|checks|tests)\\b',
+  // a promise bounded by a REASON has a condition that can lapse too (2026-12-05 replay: "I do not write there, because
+  // another session works on it" - two such promises passed, no end named)
+  '\\bbecause\\b',
 ];
+
+// v2 (2026-12-05, macOS instance, machinery reduction plan: 168 record lines, 0 of 8 sampled real): the gate fired
+// exactly on the correctly bounded promise - "until X, I do not write" names its end, which is what the gate asks for.
+// Now a promise passes when the sentence names its END (an event: until/once/as soon as); it fires when the bound is a
+// state or a reason with no end ("for now", "as long as", "because ..."). The instance adds its language as
+// `end_patterns`.
+const BUILTIN_END = ['\\buntil\\b', '\\btill\\b', '\\bonce\\b', '\\bas\\s+soon\\s+as\\b'];
 
 function buildRegex(builtins, key, cwd, flags) {
   const patterns = [...builtins];
@@ -170,9 +180,10 @@ function analyze(transcriptPath) {
     if (!line.trim()) continue;
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
+    if (isTurnEnd(d)) { events.push({ turnEnd: true }); continue; }
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
-    if (questionAnswered(d)) { events.push({ boundary: true }); continue; }
+    if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
       if (HOOK_ECHO.test(msg.content)) {
         if (OWN_ECHO.test(msg.content)) events.push({ gate: true });
@@ -188,12 +199,14 @@ function analyze(transcriptPath) {
     }
   }
 
-  let last = events.length;
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].boundary) { last = i; break; }
-  }
+  // the promises of the turn from its start - no Stop runs between a question and its answer (turnWindows); no turn
+  // start in the tail = from the newest operator word, no boundary at all = nothing, as before
+  // a promise the answer settled ("until you answer", an offer the answer declined) is not judged again after it
+  const win = turnWindows(events);
+  const last = win.start < 0 ? (win.words < 0 ? events.length : win.words) : win.start;
+  const settled = settleByAnswer(events);
   const texts = [];
-  for (let i = last; i < events.length; i++) if (events[i].text) texts.push(events[i].text);
+  for (let i = last; i < settled.length; i++) if (settled[i].text) texts.push(settled[i].text);
 
   let lastGate = -1;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -202,7 +215,9 @@ function analyze(transcriptPath) {
   let turnsSinceGate = Infinity;
   if (lastGate >= 0) {
     turnsSinceGate = 0;
-    for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary) turnsSinceGate++;
+    // turns are operator prompts: an answer arrives inside the turn and no longer starts the claim window, so it may
+    // not end the cooldown either (Windows review of #676, probe F4: two answers after a hold re-held the same sentence)
+    for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary && !events[i].byAnswer) turnsSinceGate++;
   }
   return { texts, quiet: turnsSinceGate < COOLDOWN_TURNS };
 }
@@ -213,7 +228,7 @@ function record(cwd, hits) {
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString();
     const rows = hits.map((h) => JSON.stringify({
-      ts: stamp, promise: h.sentence.slice(0, 300), bound_by: h.condition,
+      ts: stamp, promise: h.sentence.slice(0, 300), bound_by: h.condition, end_named: Boolean(h.ended),
     })).join('\n');
     fs.appendFileSync(path.join(dir, 'promises.jsonl'), rows + '\n');
   } catch (e) { /* a record that cannot be written must not break the turn */ }
@@ -234,13 +249,15 @@ process.stdin.on('end', () => {
     if (seen.quiet) return allow();
     const commitment = buildRegex(BUILTIN_COMMITMENT, 'commitment_patterns', cwd, 'iu');
     const condition = buildRegex(BUILTIN_CONDITION, 'condition_patterns', cwd, 'iu');
+    const end = buildRegex(BUILTIN_END, 'end_patterns', cwd, 'iu');
 
     for (const s of sentences(stripQuoted(seen.texts.join('\n')))) {
       if (!commitment.test(s)) continue;
       const m = s.match(condition);
       if (!m) continue;
+      // the end is named: the promise carries its condition already - recorded for the close, never held
       if (hits.some((h) => h.sentence === s)) continue;
-      hits.push({ sentence: s, condition: m[0].toLowerCase() });
+      hits.push({ sentence: s, condition: m[0].toLowerCase(), ended: end.test(s) });
     }
   } catch (e) {
     return allow(); // transcript unreadable -- never block because of that
@@ -248,6 +265,8 @@ process.stdin.on('end', () => {
   if (hits.length === 0) return allow();
 
   record(cwd, hits);
+  hits = hits.filter((h) => !h.ended);   // only a promise without a named end is held
+  if (hits.length === 0) return allow();
   if (RECORD_ONLY) return allow();
 
   const shown = hits.slice(0, 2).map((h) => `"${h.sentence.slice(0, 140)}"`).join(' | ');

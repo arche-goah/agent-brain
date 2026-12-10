@@ -12,16 +12,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-resolve() {
-  for cand in "core/$1" "$1"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-HELPER=$(resolve helpers/shared-working-copy-guard.cjs) || { echo "  --  helper not in this layout"; exit 0; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+need_subject HELPER helpers/shared-working-copy-guard.cjs
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -46,20 +38,26 @@ git -C "$REPO" worktree add -q "$PRIV" -b fixture-private
 PRIVW="$TMP/claude/-proj/0f0e0d0c-0b0a-4908-8706-050403020101/scratchpad/wt"
 mkdir -p "$(dirname "$PRIVW")"
 git -C "$REPO" worktree add -q "$PRIVW" -b fixture-private-win
+# The newer shape: `claude-<uid>/s/<number>/scratchpad/…` (measured 2026-12-10).
+PRIVS="$TMP/claude-501/s/369656252973/scratchpad/wt"
+mkdir -p "$(dirname "$PRIVS")"
+git -C "$REPO" worktree add -q "$PRIVS" -b fixture-private-s
 # Negative control: a look-alike directory name is no scratchpad.
 LOOK="$TMP/claudette/-proj/0f0e0d0c-0b0a-4908-8706-050403020102/scratchpad/wt"
 mkdir -p "$(dirname "$LOOK")"
 git -C "$REPO" worktree add -q "$LOOK" -b fixture-lookalike
 TMP_N=$(native "$TMP"); REPO_N=$(native "$REPO"); PRIV_N=$(native "$PRIV")
-PRIVW_N=$(native "$PRIVW"); LOOK_N=$(native "$LOOK")
+PRIVW_N=$(native "$PRIVW"); LOOK_N=$(native "$LOOK"); PRIVS_N=$(native "$PRIVS")
 
 # $1 name, $2 sessions fixture ("cwd1;cwd2" or ""), $3 command, $4 block|allow, [$5 session id]
 probe() {
-  local out rc sid="${5:-sess-A}"
+  local out rc sid="${5:-sess-A}" cwd="${6:-$REPO_N}"   # $6: the shell's cwd (default: the main checkout)
   # JSON built by node from argv (a printf-built input broke on a bare double quote, 2026-11-02); the probes keep
   # writing \" and \n as JSON escapes, unesc() turns them into the characters.
-  out=$(node -e 'const a=process.argv;const unesc=(s)=>s.replace(/\\(["\\\/nt])/g,(m,c)=>c==="n"?"\n":c==="t"?"\t":c);process.stdout.write(JSON.stringify({tool_name:"Bash",session_id:a[1],cwd:a[2],tool_input:{command:unesc(a[3])}}))' "$sid" "$REPO_N" "$3" \
-        | SHARED_COPY_FIXTURE_SESSIONS="$2" CLAUDE_PROJECT_DIR="$TMP_N" node "$HELPER" 2>&1)
+  out=$(node -e 'const a=process.argv;const unesc=(s)=>s.replace(/\\(["\\\/nt])/g,(m,c)=>c==="n"?"\n":c==="t"?"\t":c);process.stdout.write(JSON.stringify({tool_name:"Bash",session_id:a[1],cwd:a[2],tool_input:{command:unesc(a[3])}}))' "$sid" "$cwd" "$3" \
+        | SHARED_COPY_FIXTURE_SESSIONS="$2" CLAUDE_PROJECT_DIR="$TMP_N" CLAUDE_CONFIG_DIR="$(native "${CFG:-$TMP/nocfg}")" \
+          SESSION_AREAS_ALIVE="${ALIVE:-}" node "$HELPER" 2>&1)
+  LAST_OUT=$out
   rc=$?
   if printf '%s' "$out" | grep -q '"permissionDecision": *"deny"'; then
     [ "$4" = "block" ] && ok "$1 blocks" || bad "$1 blocked what it should allow: $out"
@@ -79,6 +77,9 @@ probe "commit --amend"               "$TWO" "git -C $REPO_N commit --amend --no-
 probe "commit by path"               "$TWO" "git -C $REPO_N commit a.txt -m x"                     allow
 probe "commit by path after --"      "$TWO" "git -C $REPO_N commit -m x -- a.txt"                  allow
 probe "commit -F file by path"       "$TWO" "git -C $REPO_N commit -F $TMP_N/msg a.txt"              allow
+# 2026-12-03: paths handed over as a file limit the commit like paths on the line.
+probe "commit --pathspec-from-file=" "$TWO" "git -C $REPO_N commit -m x --pathspec-from-file=$TMP_N/paths" allow
+probe "commit --pathspec-from-file value" "$TWO" "git -C $REPO_N commit -m x --pathspec-from-file $TMP_N/paths" allow
 # 2026-10-28: a "(" or ";" inside the quoted message cut the line before the pathspec.
 probe "by path, ( and ; in the message" "$TWO" "git -C $REPO_N commit -q -m \\\"gate (alpha; yes): x\\\" -- a.txt" allow
 probe "no pathspec, ( in the message"   "$TWO" "git -C $REPO_N commit -m \\\"gate (alpha)\\\""         block
@@ -86,6 +87,14 @@ probe "a real ; after the message still splits" "$TWO" "git -C $REPO_N commit -m
 probe "add -A"                       "$TWO" "git -C $REPO_N add -A"                                 block
 probe "add ."                        "$TWO" "git -C $REPO_N add ."                                  block
 probe "add by path"                  "$TWO" "git -C $REPO_N add a.txt b.txt"                        allow
+# 2026-12-07 (macOS instance, 4 holds in a month): -A/-u with a pathspec stage only under those paths
+probe "add -A -- named paths"        "$TWO" "git -C $REPO_N add -A -- INDEX.md core"                allow
+probe "add -u with a path"           "$TWO" "git -C $REPO_N add -u docs/x.md"                       allow
+probe "add -A -- ."                  "$TWO" "git -C $REPO_N add -A -- ."                            block
+probe "add -A :/"                    "$TWO" "git -C $REPO_N add -A :/"                              block
+probe "add -u '*'"                   "$TWO" "git -C $REPO_N add -u '*'"                             block
+probe "add -A, a comment is no path" "$TWO" "git -C $REPO_N add -A # stage everything"              block
+probe "add . alone"                  "$TWO" "git -C $REPO_N add -- ."                               block
 probe "stash"                        "$TWO" "git -C $REPO_N stash"                                  block
 probe "stash list only reads"        "$TWO" "git -C $REPO_N stash list"                             allow
 probe "stash show only reads"        "$TWO" "git -C $REPO_N stash show -p stash@{0}"                allow
@@ -108,10 +117,18 @@ probe "push --force-with-lease"      "$TWO" "git -C $REPO_N push --force-with-le
 probe "push plain"                   "$TWO" "git -C $REPO_N push origin main"                       allow
 probe "status / log / diff"          "$TWO" "git -C $REPO_N status --short; git -C $REPO_N log -1"    allow
 probe "marker opens"                 "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK: fixture"   allow
+# the other direction of the marker (weak-checks run 2026-11-29: with the marker loosened to "any #", every case above
+# stayed green): a plain shell comment, or the word without its colon, opens nothing
+probe "a plain comment is no marker"  "$TWO" "git -C $REPO_N commit -m x  # tidy up"                  block
+probe "marker word without colon"     "$TWO" "git -C $REPO_N commit -m x  # MECHANISM-OK fixture"    block
+probe "marker in lower case"          "$TWO" "git -C $REPO_N commit -m x  # mechanism-ok: fixture"   block
 probe "mention in grep, not a call"  "$TWO" "grep -n 'git commit --amend' README.md"             allow
 probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"                            allow
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow
 probe "private worktree, windows shape" "$TWO" "git -C $PRIVW_N commit -m x"                        allow
+probe "private worktree, claude-<uid>/s/<n> shape" "$TWO" "git -C $PRIVS_N cherry-pick abc"           allow
+NEARS="$TMP/claude/s/1/repo"; mkdir -p "$(dirname "$NEARS")"; git -C "$REPO" worktree add -q "$NEARS" -b fixture-near-s; NEARS_N=$(native "$NEARS")
+probe "claude/s/<n> without uid and scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
 probe "look-alike dir is no scratchpad" "$TWO" "git -C $LOOK_N commit -m x"                         block
 probe "two sessions, not this repo"  "$TMP_N/x;$TMP_N/y" "git -C $REPO_N commit -m x"                   block
 probe "count without cwd (windows)"  "-;-"  "git -C $REPO_N commit -m x"                            block
@@ -146,6 +163,23 @@ probe "no operation: write passes"   "$TWO" "git -C $REPO_N add a.txt"          
 probe "marker pull --rebase; status"  "$TWO" "git -C $REPO_N pull --rebase; git -C $REPO_N status --short  # MECHANISM-OK: fixture" allow sess-A
 [ "$(cat "$GD/claude-op-owner" 2>/dev/null)" = "sess-A" ] && ok "owner kept when a later call in the same command reads" || bad "owner dropped by a later call in the same command"
 rm -f "$GD/claude-op-owner"
+# 2026-12-07 (macOS instance, 6 of 7 such holds): a merge a session's own script started in its scratch clone records no
+# owner; in a checkout private to THIS session it is this session's. A foreign owner, another session's scratchpad and
+# the shared checkout still hold.
+PSID="0f0e0d0c-0b0a-4908-8706-050403020100"   # the session id in $PRIV's scratchpad path
+PGD="$(git -C "$PRIV" rev-parse --git-dir)"
+case "$PGD" in /*) ;; *) PGD="$PRIV/$PGD";; esac
+rm -f "$PGD/claude-op-owner"   # the earlier "private worktree, rebase" probe recorded an owner here
+git -C "$PRIV" rev-parse HEAD > "$PGD/MERGE_HEAD"
+probe "own scratch clone, merge open, no owner: commit" "$TWO" "git -C $PRIV_N commit -m x"         allow "$PSID"
+probe "own scratch clone, merge open, no owner: add"    "$TWO" "git -C $PRIV_N add a.txt"           allow "$PSID"
+probe "another session's scratchpad, merge open"        "$TWO" "git -C $PRIV_N commit -m x"         block sess-B
+printf 'sess-B\n' > "$PGD/claude-op-owner"
+probe "own scratch clone, foreign owner recorded"       "$TWO" "git -C $PRIV_N commit -m x"         block "$PSID"
+rm -f "$PGD/claude-op-owner" "$PGD/MERGE_HEAD"
+git -C "$REPO" rev-parse HEAD > "$GD/MERGE_HEAD"
+probe "shared checkout, merge open, no owner"           "$TWO" "git -C $REPO_N add a.txt"           block sess-B
+rm -f "$GD/MERGE_HEAD"
 
 echo "one session, uncommitted work in the checkout (2026-11-03):"
 # measured: `git switch -c` ran in the operator's project checkout over their uncommitted settings — the guard held only
@@ -161,8 +195,105 @@ printf 'x\n' > "$PRIV/scratch.txt"
 probe "own scratchpad worktree, dirty" "$ONE" "git -C $PRIV_N switch -c in-scratch"                    allow
 git -C "$REPO" checkout -q -- a.txt; rm -f "$REPO/untracked.txt" "$PRIV/scratch.txt"
 
+echo "busy tree (a run marked the checkout it reads, scripts/busy-tree.sh):"
+# The incident (2026-11-23): a branch switch in a clone while a detached push lint read it. One session, own
+# scratchpad worktree - no other rule of the guard holds there, so only the mark can.
+BUSY_SH=$(resolve scripts/busy-tree.sh) || BUSY_SH=""
+if [ -n "$BUSY_SH" ]; then
+  (
+    # the caller's own trap clears the mark, as in core-push-lint.sh (`trap '…; busy_tree_clear' EXIT`)
+    . "$BUSY_SH"; trap 'touch "$TMP/caller-trap-ran"; busy_tree_clear' EXIT; busy_tree_mark "$PRIV" "core-push-lint fixture"
+    probe "the incident: switch under a running lint"   "$ONE" "git -C $PRIV_N switch fixture-lookalike"       block
+    probe "reset --hard under the run"                  "$ONE" "git -C $PRIV_N reset --hard"                   block
+    probe "pull --ff-only under the run"                "$ONE" "git -C $PRIV_N pull --ff-only"                 block
+    probe "file-level checkout under the run"           "$ONE" "git -C $PRIV_N checkout -- a.txt"              block
+    probe "restore . under the run"                     "$ONE" "git -C $PRIV_N restore ."                      block
+    probe "clean -fd under the run"                     "$ONE" "git -C $PRIV_N clean -fd"                      block
+    probe "restore --staged changes no file"            "$ONE" "git -C $PRIV_N restore --staged a.txt"         allow
+    probe "a new branch on the same commit (switch -c)" "$ONE" "git -C $PRIV_N switch -c side"                 allow
+    # Windows review of #692, gaps 1, 2, 4: --worktree undoes the --staged exemption, a start point moves the files, -X before f
+    probe "restore --staged --worktree rewrites files"  "$ONE" "git -C $PRIV_N restore --staged --worktree a.txt" block
+    probe "a new branch on ANOTHER start point (switch -c n other)" "$ONE" "git -C $PRIV_N switch -c side fixture-lookalike" block
+    probe "a new branch on another start point (checkout -b n other)" "$ONE" "git -C $PRIV_N checkout -b side fixture-lookalike" block
+    probe "clean -Xdf under the run"                    "$ONE" "git -C $PRIV_N clean -Xdf"                     block
+    # Windows review of #692, round two (2026-11-27): the branch name inside the option token, the start point the one positional
+    probe "a new branch on another start point (switch --create=n other)" "$ONE" "git -C $PRIV_N switch --create=side fixture-lookalike" block
+    probe "the same with --force-create=n other"        "$ONE" "git -C $PRIV_N switch --force-create=side fixture-lookalike" block
+    probe "a new branch on the same commit (switch --create=n)" "$ONE" "git -C $PRIV_N switch --create=side"   allow
+    # named follow-ups taken into the train: a forced checkout discards files without a positional; a marked
+    # worktree removed from another checkout loses its files under the run
+    probe "checkout -f under the run"                   "$ONE" "git -C $PRIV_N checkout -f"                    block
+    probe "switch -c n --discard-changes under the run" "$ONE" "git -C $PRIV_N switch -c side --discard-changes" block
+    probe "worktree remove of the marked worktree from the main checkout" "$ONE" "git -C $REPO_N worktree remove --force $PRIV_N" block
+    # Windows review of #692, 2026-11-28: a relative target resolves against the folder git runs in, not the repo top
+    mkdir -p "$REPO/sub"
+    probe "worktree remove of the marked worktree by a path relative to a subfolder (-C)" "$ONE" "git -C $REPO_N/sub worktree remove --force ../../${PRIV#"$TMP"/}" block
+    probe "the same from a subfolder the shell stands in" "$ONE" "git worktree remove --force ../../${PRIV#"$TMP"/}" block sess-A "$REPO_N/sub"
+    # Windows review of #692, round one (reader gap, taken into the train 2026-11-28): the shell cd-ed into the marked
+    # checkout in an earlier command, the call has no -C; the project dir is elsewhere
+    probe "a bare switch where the shell stands in the marked checkout" "$ONE" "git switch fixture-lookalike" block sess-A "$PRIV_N"
+    probe "a bare status there still passes"             "$ONE" "git status --short" allow sess-A "$PRIV_N"
+    probe "worktree remove of an unmarked worktree"     "$ONE" "git -C $REPO_N worktree remove --force $(native "$PRIVW")-absent" allow
+    probe "commit by path under the run"                "$ONE" "git -C $PRIV_N commit a.txt -m x"              allow
+    probe "marker opens it"                             "$ONE" "git -C $PRIV_N switch fixture-lookalike  # MECHANISM-OK: fixture" allow
+    probe "the sibling worktree is not busy"            "$ONE" "git -C $(native "$PRIVW") switch fixture-lookalike" allow
+    touch -t 202601010000 "$BUSY_TREE_FILE"
+    probe "a mark older than two hours counts no more"  "$ONE" "git -C $PRIV_N switch fixture-lookalike"       allow
+    touch "$BUSY_TREE_FILE"
+    # bad() sets fail in THIS subshell only - hand it out (Windows review of #692, 2026-11-28: six FAIL lines, exit 0)
+    exit "$fail"
+  ) || fail=1
+  marks=$(ls "$(git -C "$PRIV" rev-parse --absolute-git-dir)/agent-busy" 2>/dev/null | wc -l | tr -d ' ')
+  [ "$marks" = 0 ] && ok "the mark is gone when the run exits" || bad "a mark is left after the run: $marks"
+  probe "after the run: the switch passes"              "$ONE" "git -C $PRIV_N switch fixture-lookalike"       allow
+  [ -f "$TMP/caller-trap-ran" ] && ok "the caller's EXIT trap ran (busy-tree sets no trap of its own)" || bad "the caller's EXIT trap did not run"
+  # both lint scripts put busy_tree_clear into their EXIT trap
+  for s in core-push-lint.sh core-merge-lint.sh; do
+    f=$(resolve "scripts/$s") && grep -q "trap .*busy_tree_clear.* EXIT" "$f" && ok "$s clears its mark on exit" || bad "$s: no busy_tree_clear in its EXIT trap"
+  done
+else
+  echo "  --  scripts/busy-tree.sh not in this layout"
+fi
+
+echo "who works in the checkout (session registry + session-areas records), two sessions:"
+# Incident 2026-12-08 (macOS instance): `git -C <brain>/core merge` refused while the only peer worked in docs/.
+CFG="$TMP/cfg"; ALIVE="1001,1002"; mkdir -p "$CFG/sessions" "$TMP/.claude-state/session-areas"
+AREAS="$TMP/.claude-state/session-areas"
+NOW=$(node -e 'process.stdout.write(new Date().toISOString())')
+reg() { # $1 pid, $2 session id, $3 cwd, $4 name
+  printf '{"pid":%s,"sessionId":"%s","cwd":"%s","name":"%s"}\n' "$1" "$2" "$3" "$4" > "$CFG/sessions/$1.json"; }
+rec() { printf '%s\n' "$2" > "$AREAS/$1.json"; }   # $1 session id, $2 record json
+reg 1001 sess-A "$TMP_N" self; reg 1002 sess-B "$TMP_N/other" peer-b
+probe "merge where no peer works"                     "$TWO" "git -C $REPO_N merge fixture-private"       allow
+probe "switch where no peer works"                    "$TWO" "git -C $REPO_N switch fixture-private"      allow
+probe "whole-index commit keeps the count rule"       "$TWO" "git -C $REPO_N commit -m x"                 block
+probe "merge where no peer works, clean tree"         "$TWO" "git -C $REPO_N merge other"                 allow
+probe "rebase where no peer works, clean tree"        "$TWO" "git -C $REPO_N rebase other"                allow
+# Content review of #863 (Windows): a fast-forward merge over an unrelated dirty file exits 0 and moves HEAD, so the
+# presence path that turned `shared` off must still hold every tree-moving call over uncommitted work.
+printf 'theirs\n' > "$REPO/a.txt"
+probe "merge where no peer works, uncommitted change"  "$TWO" "git -C $REPO_N merge other"                block
+probe "rebase where no peer works, uncommitted change" "$TWO" "git -C $REPO_N rebase other"               block
+git -C "$REPO" checkout -q -- a.txt
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
+probe "merge where the peer wrote recently"           "$TWO" "git -C $REPO_N merge fixture-private"       block
+[[ $LAST_OUT == *"peer-b (wrote in"* ]] && ok "the refusal names the peer and its write" || bad "peer not named: $LAST_OUT"
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"2026-01-01T00:00:00Z\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
+probe "a write older than the area TTL counts no more" "$TWO" "git -C $REPO_N merge fixture-private"      allow
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
+rec sess-A "{\"id\":\"sess-A\",\"areas\":{},\"claims\":[{\"path\":\"$REPO_N\",\"file\":false,\"at\":\"$NOW\"}]}"
+probe "own claim over a peer's mere write"            "$TWO" "git -C $REPO_N merge fixture-private"       allow
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{},\"claims\":[{\"path\":\"$REPO_N/docs\",\"file\":false,\"at\":\"$NOW\"}]}"
+probe "own claim against a peer's claim inside"       "$TWO" "git -C $REPO_N merge fixture-private"       block
+rm -f "$AREAS/sess-A.json" "$AREAS/sess-B.json"
+reg 1002 sess-B "$REPO_N" peer-b
+probe "merge where the peer's session folder is"      "$TWO" "git -C $REPO_N merge fixture-private"       block
+reg 1002 sess-B "$TMP_N/other" peer-b; ALIVE="1001"
+probe "a dead peer is no peer: registry names none, count rule" "$TWO" "git -C $REPO_N merge fixture-private" block
+CFG=""; ALIVE=""
+
 echo "fail-open:"
 probe "not a git repo"               "$TWO" "git -C $TMP_N/nowhere commit -m x"                     allow
 probe "broken json"                  "$TWO" ""                                                     allow
 
-exit $fail
+fixture_end
