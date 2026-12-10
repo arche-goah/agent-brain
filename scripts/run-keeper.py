@@ -43,7 +43,7 @@ STALL_AFTER, GRACE = 40 * 60, 5 * 60
 RESTART_WINDOW, RESTART_MAX = 90 * 60, 3
 PAUSE_MAX, GPU_BUSY = 4 * 3600, 30
 GPU_PROGRAMS = {'touchdesigner': 'TouchDesigner', 'houdini': 'Houdini', 'happrentice': 'Houdini', 'hindie': 'Houdini',
-                'resolve': 'DaVinci Resolve', 'blender': 'Blender', 'unrealeditor': 'Unreal'}
+                'resolve': 'DaVinci Resolve', 'davinci': 'DaVinci Resolve', 'blender': 'Blender', 'unrealeditor': 'Unreal'}
 
 
 def now():
@@ -117,13 +117,21 @@ def pause_active(run, st, t):
     if not p:
         st.pop('pause_seen', None)
         return None
+    bad = None
     if isinstance(p, dict) and p.get('until'):
         try:
             until = time.mktime(time.strptime(p['until'], '%Y-%m-%d %H:%M'))
-        except ValueError:
-            until = 0
-        return f'paused until {p["until"]} ({p.get("word", "no word")})' if t < until else None
+        except (ValueError, TypeError, OverflowError):
+            until, bad = None, p['until']
+        if until is not None:
+            return f'paused until {p["until"]} ({p.get("word", "no word")})' if t < until else None
+    first = 'pause_seen' not in st
     seen = st.setdefault('pause_seen', t)
+    if bad is not None:
+        # an unreadable end keeps the operator's pause (safe default), bounded by PAUSE_MAX
+        if first:
+            journal(run, f'pause end unreadable: {bad}')
+        return f'pause end unreadable: {bad} (pause kept, expires after {PAUSE_MAX // 3600} h)' if t - seen < PAUSE_MAX else None
     return f'paused without an end (expires after {PAUSE_MAX // 3600} h)' if t - seen < PAUSE_MAX else None
 
 
@@ -264,6 +272,15 @@ def selftest():
     assert len(started) == 6 and 'without an end' in r[0], r
     r = one_pass([dict(run, paused=True)], [], (0, 0), m4, start=s, t=T + PAUSE_MAX + 1)
     assert len(started) == 7, r
+    assert foreign_gpu([('DaVinci', '')]) == ['DaVinci Resolve']  # macOS argv[0] of Resolve
+    for bad in ('2026-12-10 25:00', '10.12.2026 23:00'):
+        mb = {}
+        pb = dict(run, paused={'word': 'I need the GPU', 'until': bad})
+        r = one_pass([pb], [], (0, 0), mb, start=s, t=T)
+        assert len(started) == 7 and 'pause end unreadable' in r[0] and bad in r[0], (bad, r)
+        r = one_pass([pb], [], (0, 0), mb, start=s, t=T + PAUSE_MAX + 1)
+        assert len(started) == 8, r
+        started.pop()
     (d / 'c' / 'work' / 'done.txt').write_bytes(b'x')
     r = one_pass([run], [], (0, 0), {}, start=s, t=T)
     assert len(started) == 7 and 'done' in r[0], r
