@@ -227,8 +227,12 @@ function judge(call) {
         instead: 'commit by path: `git commit <paths> -m "…"` — only those files, whatever else is staged' };
       return null;
     case 'add':
-      if (hasOpt(args, '-A', '--all', '-u', '--update', '--no-ignore-removal') || pos.includes('.') || pos.includes(':/'))
-        return { was: '`git add -A/-u/.` stages the other session\'s edits too', instead: 'stage by path: `git add <paths>`' };
+      // `-A`/`-u` with a pathspec stage only under those paths, as a plain `git add <dir>` does (2026-12-07, macOS
+      // instance: 4 holds in a month were `add -A -- <named paths>`). Without one, or with a pathspec that names the
+      // whole tree (`.`, `:/`, `*`, a magic pathspec), they stage the other session's edits too.
+      if (pos.some((p) => p === '.' || p === '*' || p.startsWith(':'))
+          || (hasOpt(args, '-A', '--all', '-u', '--update', '--no-ignore-removal') && !pos.length))
+        return { was: '`git add -A/-u/.` stages the other session\'s edits too', instead: 'stage by path: `git add <paths>` (or `git add -A -- <paths>`)' };
       return null;
     case 'stash':
       // `stash list` and `stash show` only read (measured 2026-10-30: a brain-scan could not list the stashes and left
@@ -331,7 +335,14 @@ process.stdin.on('end', () => {
     if (op && second && WRITES.has(call.sub)) {
       let owner = '';
       try { owner = fs.readFileSync(ownerPath, 'utf8').trim(); } catch (_) {}
-      if (owner !== sid && !marker) {
+      // An operation with NO owner recorded in a checkout private to a session was started there by that session, through
+      // a script the hook never sees as a git call (merge-train.sh merging in its own scratch clone). Measured 2026-12-07 on
+      // the macOS instance: 6 of 7 holds "in progress that THIS session did not start" were in the session's own scratch
+      // clone, passed by marker. A recorded foreign owner still holds there; the old scratchpad shape names its session, so
+      // a checkout in ANOTHER session's scratchpad keeps holding.
+      const pathSession = (/[\\/]([0-9a-f-]{36})[\\/]/.exec(top + path.sep) || [])[1] || '';
+      const ownPrivate = isPrivate && !owner && (!pathSession || !sid || pathSession === sid);
+      if (owner !== sid && !marker && !ownPrivate) {
         deny(`SHARED WORKING COPY (${top}): a ${op.replace(/_HEAD$/, '').toLowerCase()} is in progress that THIS session did not start` +
           (owner ? ` (owner session ${owner.slice(0, 8)}…)` : ' (no owner recorded — started outside a guarded session)') +
           `.\n\nLeave it: do not stage, commit, continue or abort it. Message the other session (SendMessage / ListAgents) or wait\n` +

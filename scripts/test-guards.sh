@@ -620,6 +620,14 @@ if CR=$(resolve mechanism-rules.json); then
 bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: a gate through bash's |& (stderr merged)" Bash command "python3 core/scripts/leak-scan.py |& tail -5" block
   tr_probe "mechanism-guard/core rule: stderr merged, exit code read alone" Bash command "python3 core/scripts/leak-scan.py 2>&1; echo exit=\$?" allow
+  # 2026-12-07 (macOS instance, held twice in one session): a gate name inside a quoted grep pattern behind \( or "(
+  # read as a subshell; a help call reports no verdict. Both red on the old rule; the real runs below stay held.
+  tr_probe "mechanism-guard/core rule: gate name in a quoted grep pattern after \\( (control)" Bash command 'grep -n "x.*\\(ci-watch\\|leak-scan\\|push\\)" guard.log | cut -c1-80' allow
+  tr_probe "mechanism-guard/core rule: gate name in a quoted pattern after \"( (control)" Bash command 'grep -vE "(leak-scan\\.py|x) y" out.txt | cut -c1-80' allow
+  tr_probe "mechanism-guard/core rule: a gate help call through a pipe (control)" Bash command "python3 core/scripts/memory-lint.py --help 2>&1 | head -3" allow
+  tr_probe "mechanism-guard/core rule: a gate through a pipe in a subshell still blocks" Bash command "(python3 core/scripts/leak-scan.py | tail -5)" block
+  tr_probe "mechanism-guard/core rule: a gate through a pipe in \$( ) still blocks" Bash command 'echo $(bash core/scripts/handover-gate.sh | tail -1)' block
+  tr_probe "mechanism-guard/core rule: a help call does not open a later real run" Bash command "bash core/scripts/handover-gate.sh --help; bash core/scripts/handover-gate.sh | tail" block
   # same class, the two foreground-wait rows: a quoted script path with a space
   tr_probe "mechanism-guard/core rule: ci-watch on a quoted path with a space in the foreground" Bash command "bash \"C:/x y/brain/core/scripts/ci-watch.sh\" pr o/r 5" block
   tr_probe "mechanism-guard/core rule: wait script on a quoted path with a space in the foreground" Bash command "bash \"C:/x y/brain/core/scripts/wait-mcp-reconnect.sh\"" block
@@ -882,6 +890,16 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: git -C commit with \${VAR}" Bash command 'git -C /r commit -m x -- ${FILES}' block
   tr_probe "mechanism-guard/core rule: git add with written-out paths (control)" Bash command "git add a.txt b.txt" allow
   tr_probe "mechanism-guard/core rule: variable only in the message text (control)" Bash command "git commit -m 'costs \$5 now' -- a.txt" allow
+  # 2026-12-07 (macOS instance, 2 of 4 holds in a month): a variable the same command sets to ONE word is one path in
+  # every shell. The first three are red on the old rule; a list, a glob, another variable or an escaped space still hold.
+  tr_probe "mechanism-guard/core rule: variable set to one path in the same command (control)" Bash command 'F=core/a.md; git -C /r add -- $F' allow
+  tr_probe "mechanism-guard/core rule: one-path variable in add and commit (control)" Bash command 'S=/r; F=a.md; git -C $S add -- INDEX.md $F && git -C $S commit -q -m x -- INDEX.md $F' allow
+  tr_probe "mechanism-guard/core rule: quoted one-path variable as \${F} (control)" Bash command "F='a.md'; git add \${F}" allow
+  tr_probe "mechanism-guard/core rule: variable set to a quoted path list still blocks" Bash command 'F="a.md b.md"; git add -- $F' block
+  tr_probe "mechanism-guard/core rule: variable set to a glob still blocks" Bash command 'F=*.md; git add $F' block
+  tr_probe "mechanism-guard/core rule: second variable holds a list still blocks" Bash command 'F=a.md; G="x y"; git add $F $G' block
+  tr_probe "mechanism-guard/core rule: variable set from another variable still blocks" Bash command 'F=$G; git add $F' block
+  tr_probe "mechanism-guard/core rule: variable with an escaped space still blocks" Bash command 'F=a\\ b; git add $F' block
   tr_probe "mechanism-guard/core rule: git stash" Bash command "git stash" block
   tr_probe "mechanism-guard/core rule: git -C stash push" Bash command "git -C /r stash push -m x" block
   tr_probe "mechanism-guard/core rule: git stash list (control)" Bash command "git stash list" allow
