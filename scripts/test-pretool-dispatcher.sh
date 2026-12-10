@@ -133,7 +133,7 @@ node -e '
 const [hj, gf] = process.argv.slice(1).map((f) => JSON.parse(require("fs").readFileSync(f, "utf8")));
 const pre = hj.hooks.PreToolUse; const h = pre.length === 1 && pre[0].hooks.length === 1 ? pre[0].hooks[0] : {};
 let sum = 0; for (const g of gf.hooks.PreToolUse) for (const r of g.hooks) sum += r.timeout;
-const ok = pre[0].matcher === ".*" && /operator-lead\.cjs/.test(h.command) && /pretool-dispatcher\.cjs/.test(h.command) && h.timeout === sum && h.onFailure === "block";
+const ok = pre[0].matcher === ".*" && /pin-guard\.cjs/.test(h.command) && /pretool-dispatcher\.cjs/.test(h.command) && h.timeout === sum && h.onFailure === "block";
 process.stdout.write(`${ok} ${sum}`);' "$(native "$HJ")" "$(native "$GATES")" > "$T/w"
 [[ "$(cat "$T/w")" == true* ]] && ok "hooks.json: the dispatcher is the one PreToolUse hook, timeout = sum of the gates ($(cut -d' ' -f2 "$T/w") s), onFailure block" || bad "hooks.json wiring: $(cat "$T/w")"
 # every row parses, and its preload and script are files this core ships ("<P>/core" stands for the brain's core/)
@@ -147,5 +147,18 @@ for (const grp of g.hooks.PreToolUse) for (const h of grp.hooks) {
 }
 process.stdout.write(out.join("\n"));' "$(native "$D")" "$(native "$GATES")" "$(native "$ROOT")")"
 [ -z "$bad_rows" ] && ok "every shipped gate row is a node command whose script the core ships, with a timeout" || bad "rows: $bad_rows"
+
+# 13. plugin ahead of the pin (Windows instance 2026-12-10: plugin 2.1.12 over a v2.1.8 pin held EVERY tool call -
+# "Cannot find module .../pretool-dispatcher.cjs" with onFailure block): a brain whose core/ has no dispatcher gets
+# the call through and one stderr line naming brain-update.sh; a brain whose core/ has it still runs it.
+cmd13="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.PreToolUse[0].hooks[0].command)' "$(native "$HJ")")"
+mkdir -p "$T/oldpin/core/helpers"
+err13="$(printf '{"tool_name":"Read","tool_input":{}}' | CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/oldpin" bash -c "$cmd13" 2>&1 >/dev/null)"; rc13=$?
+[ "$rc13" = 0 ] && case "$err13" in *brain-update*) true ;; *) false ;; esac \
+  && ok "plugin ahead of the pin: the call passes and the stderr line names the brain-update script" || bad "old pin: rc=$rc13 $err13"
+mkdir -p "$T/newpin/core/helpers" "$T/newpin/core/hooks"
+printf 'process.stdout.write("RAN");\n' > "$T/newpin/core/helpers/pretool-dispatcher.cjs"
+out13="$(printf '{}' | CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/newpin" bash -c "$cmd13" 2>/dev/null)"
+[ "$out13" = RAN ] && ok "control: a core/ with the dispatcher still runs it" || bad "new pin did not run the dispatcher: $out13"
 
 fixture_end
