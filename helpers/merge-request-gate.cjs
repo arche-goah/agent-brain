@@ -150,11 +150,22 @@ function dataOnly(pr, deps) {
   return files.every((f) => rx.some((r) => r.test(f)));
 }
 
-function uncovered(pr, deps, repo) {
+function uncovered(pr, deps, repo, nr) {
   if (!deps) return [];
   if (dataOnly(pr, deps)) {
     console.error('merge-request-gate: every file is under the suite\'s data_paths - a data change, no OS OK required');
     return [];
+  }
+  // A release-only change (changelog text, the version line, a pin ref) inherits every OS check of the head it sits on
+  // (helpers/release-only.cjs, the one reader). Measured 2026-12-09, release 2.1.9: #902 and the pin #909 asked a hand
+  // OS line for identical code; content-review-gate and preflight 8 already skip it, this gate did not.
+  if (nr && repo) {
+    let ro = { ok: null };
+    try { ro = require('./release-only.cjs').releaseOnlyPr(nr, repo); } catch (e) { ro = { ok: null }; } // CHECK-OK: unread is never release-only (strict side)
+    if (ro.ok === true) {
+      console.error(`merge-request-gate: ${ro.why} - inherits the OS checks of its head, no OS OK required`);
+      return [];
+    }
   }
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   const shas = headShas(pr);
@@ -185,7 +196,7 @@ function gate(input) {
     return 0;
   }
   let gone;
-  try { gone = uncovered(pr, readDeps(t), t.repo); } catch (e) { console.error('merge-request-gate: dependencies.json unreadable, OS coverage not checked'); return 0; }
+  try { gone = uncovered(pr, readDeps(t), t.repo, t.nr); } catch (e) { console.error('merge-request-gate: dependencies.json unreadable, OS coverage not checked'); return 0; }
   if (!gone.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +
