@@ -90,6 +90,28 @@ check "the same end line set as inline code ends the turn" "$f" allow
 # Class (2026-11-17): every marker-line reader in helpers/ allows the backtick among its markdown prefixes.
 old_prefix=$(grep -rlF '^[ \t>*_-]*' "$(dirname "$0")/../helpers" 2>/dev/null)
 if [ -z "$old_prefix" ]; then echo "  OK  no marker reader without the backtick prefix"; else echo "  FAIL marker reader without the backtick prefix: $old_prefix"; fail=1; fi
+# RUNNING (2026-12-07, macOS instance): work running right now had no end form of its own, so it was written as BLOCKED
+# and the operator read a false state. A RUNNING line counts like BLOCKED, but only over a background run THIS turn started.
+sendmsg() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"s1","name":"SendMessage","input":{"to":"agent-1","message":"go on"}}]}}\n'; }
+RUN="RUNNING: item C — the test suite runs in the background, its notification reports the end"
+f="$T/run1.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; tool Bash; asst "$RUN"; } > "$f"
+check "a RUNNING line over a background Bash run this turn started ends the turn" "$f" allow
+f="$T/run2.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; tool Agent; asst "$RUN"; } > "$f"
+check "a RUNNING line over a background agent this turn started ends the turn" "$f" allow
+f="$T/run3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; sendmsg; asst "$RUN"; } > "$f"
+check "a RUNNING line over an agent this turn resumed (SendMessage) ends the turn" "$f" allow
+f="$T/run4.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; tool Monitor; asst "$RUN"; } > "$f"
+check "a RUNNING line over a Monitor this turn armed ends the turn" "$f" allow
+f="$T/run5.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a RUNNING line with no background start in the turn is held" "$f" block
+out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
+case "$out" in *'Missing: the background start the RUNNING line stands on'*) ok "the hold names the missing start";; *) bad "the hold does not name the missing start: ${out: -200}";; esac
+f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
+check "a RUNNING line over a foreground command only is held (control)" "$f" block
+f="$T/run7.jsonl"; { user "work through the open points autonomously"; tool Bash; asst "$RUN"; user "<task-notification>CI green</task-notification>"; asst "$RUN"; } > "$f"
+check "a background start in an EARLIER turn does not carry a RUNNING line (control)" "$f" block
+f="$T/run8.jsonl"; { user "work through the open points autonomously"; tool Bash; asst "$RUN"; } > "$f"
+check "a RUNNING line without measuring the list is held like BLOCKED (control)" "$f" block
 f="$T/4m.jsonl"; { user "work through the open points autonomously"; asst "LIST EMPTY: all done"; } > "$f"
 check "a LIST EMPTY line without a measurement in the turn is held" "$f" block
 # 2026-10-28 (macOS instance): "BLOCKED: waiting on the watchers, the peer, the operator" while the session
@@ -228,6 +250,12 @@ check "a HAND STEP after handling a start finding in the turn ends it" "$f" allo
 f="$T/i8j.jsonl"; { user "go ahead with the plan"; asst "BLOCKED: f1a2b3c4 — waits on the operator's router read-out
 HAND STEP: read the router log"; } > "$f"
 check "a HAND STEP with every own finding named BLOCKED ends it" "$f" allow "$R"
+f="$T/i8k.jsonl"; { user "go ahead with the plan"; tool Agent; asst "RUNNING: f1a2b3c4 — a background agent builds the fix, its notification reports the end
+HAND STEP: read the router log"; } > "$f"
+check "a HAND STEP with the own finding named RUNNING over a run this turn started ends it" "$f" allow "$R"
+f="$T/i8l.jsonl"; { user "go ahead with the plan"; asst "RUNNING: f1a2b3c4 — a background agent builds the fix
+HAND STEP: read the router log"; } > "$f"
+check "the same RUNNING line with no start in the turn names nothing (control)" "$f" block "$R"
 # 2026-12-05: one handled call ended the whole check, whatever else was open; now only the ids it names leave
 printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
 check "one finding handled in the turn, a second own finding open: still held (the loophole)" "$T/i8c.jsonl" block "$R"
@@ -262,6 +290,12 @@ check "interactive: a waiter with its condition covers its item only, another re
 f="$T/i11.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — CI watcher, PR 12 green
 BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
 check "interactive: both released items named BLOCKED" "$f" allow "$R"
+f="$T/i11r.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: pkg-a — its test suite runs in the background, the notification reports the end
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "interactive: a released item named RUNNING over a run this turn started, the other BLOCKED" "$f" allow "$R"
+f="$T/i11s.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: pkg-a — its test suite runs in the background
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "interactive: the same RUNNING line with no start in the turn does not name pkg-a (control)" "$f" block "$R"
 # A release the operator left for a new topic is superseded (evaluation 2026-11-10: 28 of 36 interactive blocks in
 # one session, all on a release given hours before the operator moved on).
 f="$T/i11b.jsonl"; { user "go ahead with the plan"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: package A."; } > "$f"
@@ -373,7 +407,7 @@ out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$
 case "$out" in *'Missing: own-items measurement (open-items.py as a command of its own, no pipe after it)'*) ok "the Missing value names the form without a pipe";; *) bad "the Missing value does not name the form: ${out: -200}";; esac
 f="$T/2.jsonl"
 out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
-case "$out" in *'Missing: continuation (the next item now, or a BLOCKED / POOL EMPTY / LIST EMPTY line after measuring the list)'*) ok "the continuation Missing value names the end forms";; *) bad "the continuation Missing value names no end form: ${out: -200}";; esac
+case "$out" in *'Missing: continuation (the next item now, or a BLOCKED / RUNNING / POOL EMPTY / LIST EMPTY line after measuring the list)'*) ok "the continuation Missing value names the end forms";; *) bad "the continuation Missing value names no end form: ${out: -200}";; esac
 
 echo
 [ "$fail" -eq 0 ] && echo "autonomous-idle-gate: all cases pass" || echo "autonomous-idle-gate: FAILURES"

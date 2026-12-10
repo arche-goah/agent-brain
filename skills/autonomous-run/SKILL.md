@@ -108,7 +108,7 @@ The `disarm` output is the evidence that belongs in the report:
    (that is order fidelity #3 applied inside a time-boxed run, not a contradiction of it),
    or through the BLOCKED end below. Nothing else ends it. The end lines are the idle gate's
    tokens, its one source (`helpers/autonomous-idle-gate.cjs`): `POOL EMPTY:` (time-boxed
-   run), `LIST EMPTY:` (list run), `BLOCKED:` (either). Ending is the WORK's end, never the
+   run), `LIST EMPTY:` (list run), `BLOCKED:` (either), `RUNNING:` (an item a background run started in this turn works on - never `BLOCKED:` for running work). Ending is the WORK's end, never the
    session's or the run mode's.
 6. **BLOCKED end — items remain, none can run** (coherence finding 2026-09-18): every
    remaining item, main order and pool alike, depends on a defined path that is
