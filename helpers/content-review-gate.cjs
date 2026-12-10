@@ -49,6 +49,8 @@
  *   after its review; it counts only when one content review on the TRAIN PR by another instance names the current
  *   train head sha with a verdict that is not negative, and the member's head is in that train head. A single PR
  *   outside a train is read as before.
+ *   ONE REVIEW ROUND (2026-12-10, see checkRelease()): a PR whose base is RELEASE_BRANCH needs no review of its own;
+ *   the release PR RELEASE_BRANCH -> main needs one review at its head with a verdict line per member.
  * Override, said in the call: `# CONTENT-REVIEW-OK: <why>` (a repo with no second reviewer, a pure data
  * PR) — it goes to the change log like every marker.
  *
@@ -101,6 +103,7 @@ function declared(body) {
   return m && m[2].trim().length >= 10 ? RISKS.indexOf(m[1].toLowerCase()) : -1;
 }
 
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** The labels of the block that are missing or carry no real answer in `text`. [] = a content review. */
 function missing(text, labels = LABELS) {
   const got = {};
@@ -114,9 +117,13 @@ function missing(text, labels = LABELS) {
     // 422 reviews failed the length alone, 5 of them this form - #573, #574, #601, #635, #660). A bare "None." stays
     // empty (EMPTY_RX); the no needs at least two more words.
     const reasonedNo = /^(?:none|no|nothing|zero|0)\b[\s,:;-]*(?:\S+\s+){1,}\S+/i.test(answer);
-    if (answer.length >= MIN_ANSWER || reasonedNo) got[label] = true;
+    if (answer.length >= MIN_ANSWER || reasonedNo) (got[label] = got[label] || []).push(norm(answer));
   }
-  return labels.filter((l) => !got[l]);
+  // One filler line pasted under every label is no answer to any of them (weak-checks run 2026-11-29, G19: four
+  // identical 25-character lines counted as a review). An answer that matches, case and punctuation aside, an answer
+  // given under ANOTHER label does not count for either.
+  const shared = (l, a) => Object.keys(got).some((o) => o !== l && got[o].includes(a));
+  return labels.filter((l) => !(got[l] || []).some((a) => !shared(l, a)));
 }
 /** The labels a posted review must carry: without `Gaps` when it is dated before GAPS_FROM. */
 const labelsAt = (c) => (String((c && (c.createdAt || c.submittedAt)) || '9') < GAPS_FROM ? LABELS.filter((l) => l !== 'Gaps') : LABELS);
@@ -181,13 +188,24 @@ const negative = (line) => /verdict\s*(?::|\s[-–—])[^\w\n]*(?:not[\s-]*ok(?:
  * { <key>: { t, pos } }, `pos` = its place in that order. One reader for a PR and for a train PR. */
 function latestByKey(pr) {
   const when = (c) => String((c && (c.createdAt || c.submittedAt)) || '');
-  const latest = {};
+  const latest = {}, full = {};
   [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ c, i }))
     .sort((a, b) => (when(a.c) < when(b.c) ? -1 : when(a.c) > when(b.c) ? 1 : a.i - b.i))
     .forEach(({ c }, pos) => {
       const t = String((c && c.body) || '');
       const k = (KEY_RX.exec(t) || [])[1];
-      if (k && missing(t, labelsAt(c)).length === 0) latest[k.toLowerCase()] = { t, pos };
+      if (!k) return;
+      const key = k.toLowerCase();
+      // A DELTA review counts on the reviewer's earlier full review (2026-12-10, #935: the Windows delta review at the
+      // fixed head carried Fit/Design/Cost/Model and a Verdict but no Gaps line - the reviewer's first review had all
+      // four and had found the bug the delta checked; the merge was held on the missing label, not on missing content.
+      // The operator: "a gate checks something unnecessary too strictly - examine purpose and implementation"). The
+      // labels' purpose - one full content review with probes per reviewer - is met once; a later review by the same
+      // key needs only its Verdict line.
+      if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos }; }
+      // ... and the delta names the head it covers (Windows review of #938, N5: without it a verdict-only approve counted
+      // for whatever the PR had grown into since the full review)
+      else if (full[key] && /\b[0-9a-f]{7,40}\b/i.test(verdictLine(t) || '')) latest[key] = { t, pos };
     });
   return latest;
 }
@@ -227,34 +245,48 @@ const HEX_RX = /\b[0-9a-f]{7,40}\b/gi;
 const HEAD_LINE_RX = /\b(?:head\s+(?:reviewed|read|checked)|reviewed\s+(?:at|head)|review\s+(?:at|of))\b/i;
 /** A line that names a sha the reviewer says it did NOT read ("moved to <sha> since, which I have not read"). */
 const UNREAD_RX = /\bnot\s+(?:yet\s+)?(?:read|reviewed|checked|looked\s+at)\b|\bunread\b/i;
-/** The review's lines outside fenced code blocks and `>` quotes (the prose the reviewer signs). */
+/** The review's lines outside fenced code blocks, indented (four-space or tab) code blocks and `>` quotes (the prose the
+ * reviewer signs). An indented block starts only after a blank line, as in Markdown, where it cannot interrupt a
+ * paragraph (Windows review of #713: a head sha in an indented block counted as signed). */
 function proseLines(text) {
   const out = [];
   let fence = null;
+  let blank = true;
+  let indented = false;
   for (const raw of String(text || '').split(/\r?\n/)) {
     if (fence) {
       const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
       if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
       continue;
     }
+    if (!raw.trim()) { blank = true; continue; }
+    const code = /^(?: {4}|\t)/.test(raw) && (blank || indented);
+    blank = false;
+    indented = code;
+    if (code) continue;
     const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
     if (o) { fence = o[1] || o[2]; continue; }
     if (!/^\s*>/.test(raw)) out.push(raw);
   }
   return out;
 }
+/** A range `<old>..<head>` (or `...`): it signs its RIGHT end (Windows review of #713: "Verdict: OK for the delta
+ * <old>..<head>" signed the old end and held the train). */
+const RANGE_RX = /\b([0-9a-f]{7,40})\.{2,3}([0-9a-f]{7,40})\b/gi;
+const rightEnds = (line) => String(line || '').replace(RANGE_RX, '$2');
 /** The sha(s) a review signs (lowercase hex tokens), read in this order (Windows train review at d06e26e, 2026-11-29:
  * a sha anywhere - in a fence, in "moved to <sha> since, not read" - counted as "reviewed at"): (1) the first sha on the
  * `Verdict:` line; (2) else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>"); (3) else
- * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. */
+ * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. A range reads as
+ * its right end everywhere. */
 function signedShas(text) {
-  const first = (line) => ((String(line || '').match(HEX_RX) || [])[0] || '').toLowerCase();
+  const first = (line) => ((rightEnds(line).match(HEX_RX) || [])[0] || '').toLowerCase();
   const v = first(verdictLine(text));
   if (v) return [v];
   const lines = proseLines(text);
   const heads = lines.filter((l) => HEAD_LINE_RX.test(l)).map(first).filter(Boolean);
   if (heads.length) return [...new Set(heads)];
-  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (l.match(HEX_RX) || []).map((x) => x.toLowerCase())))];
+  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (rightEnds(l).match(HEX_RX) || []).map((x) => x.toLowerCase())))];
 }
 /** Does `text` sign `sha` (a 7-40 hex prefix of it, as a word, read by signedShas())? */
 const namesSha = (text, sha) => !!sha && signedShas(text).some((x) => sha.startsWith(x));
@@ -357,7 +389,7 @@ function gh(args) {
   return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
-const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid';
+const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid,baseRefName,headRefName';
 /** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
 function releaseOnly(repo, nr) {
   try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }
@@ -624,6 +656,71 @@ function checkReviewComment(cmd, text) {
     + QUESTIONS + '\nWhy: 2026-11-12 - a review in another form was posted, counted nowhere, and found only at the train merge.');
 }
 
+/**
+ * ONE REVIEW ROUND (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
+ * "no loose features, the review traceable"). PRs merge into RELEASE_BRANCH on the author's lint and their CI, with no review
+ * of their own (checkMerge). The release PR RELEASE_BRANCH -> main is where the content is judged: ONE content review
+ * by an instance other than the release PR's author, signing the current head of the release branch (the sha reading
+ * of the train-head rule), whose model meets the release PR's risk, whose `Verdict:` is not negative, and which carries
+ * a line per manifest member: `- #<n>: approve|changes-requested - <reason>`. The newest such review decides. A member
+ * without its line, or with changes-requested, holds the merge; no member's own review stands in for it.
+ * Measured 2026-12-10: the per-PR demand cost every PR 2-3 Windows review rounds before it reached the train.
+ */
+const RELEASE_BRANCH = 'train/next';
+const MEMBER_VERDICT_RX = /^\s*(?:[-*]\s*)?(?:\*\*)?#(\d+)(?:\*\*)?\s*:\s*(?:\*\*)?(approve|changes[\s_-]*requested)(?:\*\*)?\s*[-–—:]\s*(.*)$/i;
+/** The member verdict lines of a review (prose only, the last per member wins): { <n>: { ok, line } }. A line whose
+ * reason is shorter than 10 characters is no verdict. */
+function memberVerdicts(text) {
+  const out = {};
+  for (const l of proseLines(text)) {
+    const m = MEMBER_VERDICT_RX.exec(l);
+    if (m && m[3].replace(/\*\*/g, '').trim().length >= 10) out[m[1]] = { ok: /^approve$/i.test(m[2]), line: l.trim() };
+  }
+  return out;
+}
+function checkRelease(t, pr, members, cmd, ps, cwd) {
+  const head = String(pr.headRefOid || '').toLowerCase();
+  const dir = callDir(cmd, ps, cwd, ['merge']);
+  const commits = head ? trainCommits(dir, head) : null;
+  const form = `one content review by another instance at the ${RELEASE_BRANCH} head: the four lines, \`Model:\`, a \`Verdict:\` ` +
+    `naming the head sha, and per member a line \`- #<n>: approve|changes-requested - <reason>\` (${DOC}, "Merge trains")`;
+  if (!head || !commits) return block(`${t.repo}#${t.nr} - the release head ${head.slice(0, 7) || '(unreadable)'} is not readable in ${dir} ` +
+    `(fetch ${RELEASE_BRANCH} there), so its review cannot be read.`);
+  // The members come from the branch, not from the body (Windows review of #938, N2: a body listing #7 while the train
+  // carried #8 passed). helpers/train-members.cjs reads every PR merge on the first-parent line since main; the release
+  // wagon (`chore: release X.Y.Z`) is the one plain commit allowed on top; any other plain commit is a member nobody
+  // reviewed. The body's list must equal the branch's.
+  let fromGit;
+  try { fromGit = require('./train-members.cjs').members(dir, 'origin/main', head); }
+  catch (e) { return block(`${t.repo}#${t.nr} - the members of ${head.slice(0, 7)} are not readable from git in ${dir} (fetch main and ${RELEASE_BRANCH} there).`); }  // CHECK-OK: fail-closed - an unreadable member list holds the merge
+  const plain = fromGit.other.filter((o) => !/^[0-9a-f]{7} chore: release \d+\.\d+\.\d+\b/.test(o));
+  if (plain.length) return block(`${t.repo}#${t.nr} - ${RELEASE_BRANCH} carries commits that came in without a PR merge, so no review covers them:\n  ${plain.join('\n  ')}`);
+  const git = fromGit.out.map((l) => (/^- #(\d+)/.exec(l) || [])[1]).filter(Boolean);
+  const notInBody = git.filter((n) => !members.includes(n)), notInGit = members.filter((n) => !git.includes(n));
+  if (notInBody.length || notInGit.length) {
+    return block(`${t.repo}#${t.nr} - the body's member list is not the branch's:` +
+      (notInBody.length ? ` on the branch, missing in the body: ${notInBody.map((n) => '#' + n).join(', ')};` : '') +
+      (notInGit.length ? ` in the body, not on the branch: ${notInGit.map((n) => '#' + n).join(', ')};` : '') +
+      ` write the list release.sh prints (helpers/train-members.cjs).`);
+  }
+  const author = ((KEY_RX.exec(String(pr.body || '')) || [])[1] || '').toLowerCase();
+  const at = trainReviews(pr, head, commits).filter((r) => r.key !== author && r.head);
+  if (!at.length) return block(`${t.repo}#${t.nr} - the release PR needs ${form}; none names the head ${head.slice(0, 7)}.`);
+  const r = at.sort((a, b) => b.pos - a.pos)[0];
+  const least = need(RISKS[prRisk(pr)], 'review');
+  if (tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
+  if (negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
+  const v = memberVerdicts(r.t);
+  const gone = members.filter((n) => !v[n]);
+  const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
+  if (!gone.length && !no.length) return 0;
+  return block(`${t.repo}#${t.nr} - the review at the head by ${r.key} does not judge every member:\n` +
+    (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
+    (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
+    `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +
+    `head with a line for every member. Needed: ${form}.`);
+}
+
 function checkMerge(cmd, ps, cwd) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
   if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
@@ -631,7 +728,16 @@ function checkMerge(cmd, ps, cwd) {
   if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
   try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }
-  const train = /^\s*##\s*Merge train\b/.test(String(pr.body || ''));
+  // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its
+  // CI only; its content is judged once, at the release PR (checkRelease below).
+  if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
+    console.error(`content-review-gate: ${t.repo}#${t.nr} goes into ${RELEASE_BRANCH} - no review of its own; the release PR's review judges it`);
+    return 0;
+  }
+  // The release PR is recognised by its branches, never by its body's first line (Windows review of #938, N1: one line
+  // above the manifest heading sent it to the single-PR path, which asks for no member line).
+  const release = String(pr.headRefName || '') === RELEASE_BRANCH && String(pr.baseRefName || '') === 'main';
+  const train = release || /^\s*##\s*Merge train\b/m.test(String(pr.body || ''));
   // members are manifest lines (`- #N <branch> <sha>`), never a note line "- #N: …" or a left-out "- #N (conflicts …)" (merge
   // train 2.1.6: release-preflight read train #510's notes as members; this reader had the same loose form)
   // ONE pattern with release-preflight.sh (#574 review): the form merge-train.sh writes, `- #N <branch> <sha>` with 7-40
@@ -644,6 +750,7 @@ function checkMerge(cmd, ps, cwd) {
     return block(`${t.repo}#${t.nr} - a merge train whose body names no member in the form \`- #N <branch> <sha>\` (7-40 hex), ` +
       'so no member review could be read. Write the members as merge-train.sh writes them, or add `# CONTENT-REVIEW-OK: <why>`.');
   }
+  if (release) return checkRelease(t, pr, members, cmd, ps, cwd);
   const open = [], held = [], moved = [];
   const read = train ? readPrs(t.repo, members) : {};
   // REVIEWS READ AT BUILD (2026-12-07): merge-train.sh writes each member's review as read at build time
@@ -742,4 +849,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, missing, reviewed, floor, declared, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX };

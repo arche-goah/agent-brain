@@ -40,4 +40,15 @@ bash "$S" --fast "$W" > "$T/o3" 2>&1; r=$?
 printf '%s\n' 'process.exit(0);' > "$W/helpers/release-only.cjs"; echo 'x' > "$W/helpers/code.cjs"; git -C "$W" add -A; c commit -qm "rewrite the reader"
 bash "$S" --fast "$W" > "$T/o4" 2>&1; r=$?
 [ "$r" -eq 0 ] && ! grep -q "inherited" "$T/o4" && ok "a commit rewriting its own reader inherits nothing" || bad "self-judging reader: rc=$r $(cat "$T/o4")"
+# 5 a branch for train/next owes the fixtures of its own change only (2026-12-10): train/next changed plugin.json beyond
+# main, the branch on top changes a doc - no touched fixture; control: with only main known, the train/next change counts
+W3="$T/wt3"; mkdir -p "$W3"; cp -R "$W2/." "$W3/"; W="$W3"; rm -f "$T"/stamps/*.ok
+git -C "$W" update-ref refs/remotes/origin/main HEAD
+bump 1.0.3; git -C "$W" update-ref refs/remotes/origin/train/next HEAD
+echo "doc" > "$W/notes.md"; git -C "$W" add notes.md; c commit -qm "doc only"
+: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o5" 2>&1; r=$?
+[ "$r" -eq 0 ] && [ ! -s "$FXLOG" ] && ok "train/next branch: only its own change owes fixtures (none here)" || bad "train/next base: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o5")"
+git -C "$W" update-ref -d refs/remotes/origin/train/next; rm -f "$T"/stamps/*.ok; : > "$FXLOG"
+bash "$S" --fast "$W" > "$T/o6" 2>&1; r=$?
+[ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ok "control: with only main known, the train/next change owes its fixture" || bad "main-base control: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o6")"
 fixture_end

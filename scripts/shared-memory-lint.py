@@ -35,7 +35,7 @@ CHECKS (all read-only, no writes, stdlib only):
                      its own area (see the note at CATCH_ALL). Never sets the exit code.
   9. audience        entries dated AUDIENCE_SINCE or later, when the repo carries
                      parties.json: every `audience` token resolves (device, person:<p>,
-                     os:<os>, everyone); a Windows check — fact file or LOG heading — goes
+                     os:<os>, group:<g> of parties.json `groups`, everyone); a Windows check — fact file or LOG heading — goes
                      to os:windows unless it says `one-machine: <why>`. 9b: a request with
                      `one-machine:` gives evidence, names more than the OS and, from
                      ONE_MACHINE_TARGET_SINCE on, names its own target device when another
@@ -608,7 +608,7 @@ def handover_findings(f: dict, where: str, sender: str, audience: str, text: str
 
 
 def audience_findings(f: dict, where: str, audience: str, what: str, parties: dict,
-                      known: set[str], escape: str = "", unknown: bool = True) -> None:
+                      known: set[str], escape: str = "", unknown: bool = True, request: bool = False) -> None:
     """9. Every audience token resolves; a Windows check is not sent to one Windows device.
     `what` is the text that states the request (slug + description, or a heading title);
     `escape` is where the writer may say why one machine is needed (`one-machine: <why>`).
@@ -616,9 +616,11 @@ def audience_findings(f: dict, where: str, audience: str, what: str, parties: di
     AI"), so only the Windows check applies there, not the token check."""
     for t in sorted(_parties.tokens(audience) - known) if unknown else ():
         f["audience"].append({"where": where, "issue": "audience token unknown", "token": t,
-                              "fix": "a device id, person:<person> or os:<macos|windows|linux> "
+                              "fix": "a device id, person:<person>, os:<macos|windows|linux>, group:<name> "
                                      "from parties.json, or an everyone spelling"})
-    one = _parties.windows_check_to_one_device(what, audience, parties)
+    # ok_line=False: the "post the Windows OK" form is the post tool's only (it would name an existing entry here and
+    # block every commit; the writer stays the stricter reader, so it never writes what this lint refuses)
+    one = _parties.windows_check_to_one_device(what, audience, parties, request=request, ok_line=False)
     if one and not _parties.ONE_MACHINE.search(escape):
         f["audience"].append({"where": where, "issue": "a Windows check goes to one machine",
                               "device": one,
@@ -856,8 +858,10 @@ def lint(repo: Path, baseline_path: Path | None = None, area_min: int = AREA_MIN
             # 9. audience categories (see AUDIENCE_SINCE)
             if parties and not legacy and str(meta.get("date", "")) >= AUDIENCE_SINCE:
                 audience_findings(f, rel, str(meta.get("audience") or ""),
-                                  f"{p.stem}\n{fm.get('description') or ''}", parties, known,
-                                  escape=text)
+                                  # the entry's own stem is its title, read as words: a NAMED entry id is a
+                                  # mention and taken out by the reader (2026-11-29)
+                                  f"{p.stem.replace('-', ' ')}\n{fm.get('description') or ''}", parties, known,
+                                  escape=text, request=p.stem.startswith(("request-", "reply-")))
                 handover_findings(f, rel, str(meta.get("von") or ""), str(meta.get("audience") or ""),
                                   text, parties)
             # 9b. a request to one machine carries a reason beyond its OS and evidence (operator 2026-11-03,
