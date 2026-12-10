@@ -13,6 +13,33 @@ cat > "$TMP/gh" <<'STUB'
 #!/usr/bin/env bash
 arm() {
 case "${CI_WATCH_STUB:?}" in
+  # point 10 (2026-12-10): `run <id>` reads actions/runs/<id> (the stub answers what the --jq gives, |-joined: status,
+  # conclusion, attempt, name, event, head sha). Two runs on ONE head with different events: the push run is
+  # green, the dispatched full run red - each id gets its own run's verdict, never the newest run of the head.
+  run_two_events)
+              case "$*" in
+                *actions/runs/111*) printf 'completed|success|1|CI|push|abc1234\n' ;;
+                *actions/runs/222*) printf 'completed|failure|1|CI|workflow_dispatch|abc1234\n' ;;
+                *) echo "HTTP 404: Not Found" >&2; exit 1 ;;
+              esac ;;
+  # ...attempt 1 failed, attempt 2 re-queued: the run's current attempt is waited on (queued, running, done).
+  run_requeued) f="${CI_WATCH_STATE:?}"; n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
+              case "$n" in
+                0) printf 'queued||2|CI|workflow_dispatch|abc1234\n' ;;
+                1) printf 'in_progress||2|CI|workflow_dispatch|abc1234\n' ;;
+                *) printf 'completed|success|2|CI|workflow_dispatch|abc1234\n' ;;
+              esac ;;
+  # ...the read right before the re-run lands still shows attempt 1 failed: that IS the verdict of the run as read.
+  run_attempt1_red) printf 'completed|failure|1|CI|workflow_dispatch|abc1234\n' ;;
+  # ...the read sees attempt 1 done, then the re-run: a watch that already left would have missed it; one that
+  # reads attempt 2 while it runs says the re-run and waits.
+  run_rerun_seen) f="${CI_WATCH_STATE:?}"; n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
+              case "$n" in
+                0) printf 'in_progress||1|CI|workflow_dispatch|abc1234\n' ;;
+                1) printf 'queued||2|CI|workflow_dispatch|abc1234\n' ;;
+                *) printf 'completed|success|2|CI|workflow_dispatch|abc1234\n' ;;
+              esac ;;
+  run_running) printf 'in_progress||1|CI|workflow_dispatch|abc1234\n' ;;
   pr_green)   echo '[{"bucket":"pass"},{"bucket":"skipping"}]' ;;
   pr_red)     echo '[{"bucket":"pass"},{"bucket":"fail"}]' ;;
   # 2026-11-03: a cancelled job that never got a runner (no steps) — infrastructure, not code.
@@ -783,6 +810,7 @@ form() { # label expected_rc expected_text args...
 }
 form "repo not owner/name names the form"  2 "is not <owner/repo>"   pr 33 nonsense
 form "pr target not a number names it"     2 "is not a PR number"     pr owner/repo --repo
+form "run target not a number names it"    2 "is not a run id"        run owner/repo latest
 # 2026-12-05 (macOS instance, 25 refused calls in 23 sessions): the gh flag form names the repo
 form "gh form pr <n> --repo <owner/repo> is read"   0 "CI-WATCH GREEN" pr 12 --repo owner/repo 5
 form "gh form pr <n> -R <owner/repo> is read"       0 "CI-WATCH GREEN" pr 12 -R owner/repo 5
@@ -800,6 +828,19 @@ form "valid form still watches (control)"  0 "CI-WATCH GREEN"          pr owner/
 # unambiguous - a number and an owner/name - so it is read in that order instead of dying on the usage
 form "swapped pr form is read (number first)" 0 "CI-WATCH GREEN"          pr 12 owner/repo 5
 form "swapped form names the order it read"   0 "read as: pr owner/repo 12" pr 12 owner/repo 5
+
+# point 10 (2026-12-10, measured three times in one release): `run <id>` waits on exactly that run's current attempt
+check "run: the dispatched run on a head is judged by itself (red), not by the head's green push run" run_two_events 1 run 222
+check "run: the push run on the same head is judged by itself (green) - control" run_two_events 0 run 111
+grep -q "workflow_dispatch" "$TMP/out" && { echo "  FAIL run: the green verdict named the other run's event"; fails=$((fails+1)); } \
+  || echo "  OK   run: the verdict names its own run's event"
+check "run: a re-queued attempt 2 is waited on until it completes (green)" run_requeued 0 run 333
+check "run: attempt 1 failed and no re-run = RED (control)" run_attempt1_red 1 run 333
+check "run: a re-run seen while waiting moves the watch to attempt 2 (green)" run_rerun_seen 0 run 333
+grep -q "now waiting on attempt 2" "$TMP/out" && echo "  OK   run: the re-run is said" \
+  || { echo "  FAIL run: the re-run was not said"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
+check "run: a run that never completes = UNKNOWN at the deadline" run_running 2 run 333 2
+check "run: an unknown run id = UNKNOWN (not found)" run_two_events 2 run 999
 
 echo
 if (( fails )); then echo "ci-watch-test: $fails FAILURE(S)"; exit 1; fi
