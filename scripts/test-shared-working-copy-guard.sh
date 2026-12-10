@@ -55,7 +55,9 @@ probe() {
   # JSON built by node from argv (a printf-built input broke on a bare double quote, 2026-11-02); the probes keep
   # writing \" and \n as JSON escapes, unesc() turns them into the characters.
   out=$(node -e 'const a=process.argv;const unesc=(s)=>s.replace(/\\(["\\\/nt])/g,(m,c)=>c==="n"?"\n":c==="t"?"\t":c);process.stdout.write(JSON.stringify({tool_name:"Bash",session_id:a[1],cwd:a[2],tool_input:{command:unesc(a[3])}}))' "$sid" "$cwd" "$3" \
-        | SHARED_COPY_FIXTURE_SESSIONS="$2" CLAUDE_PROJECT_DIR="$TMP_N" node "$HELPER" 2>&1)
+        | SHARED_COPY_FIXTURE_SESSIONS="$2" CLAUDE_PROJECT_DIR="$TMP_N" CLAUDE_CONFIG_DIR="$(native "${CFG:-$TMP/nocfg}")" \
+          SESSION_AREAS_ALIVE="${ALIVE:-}" node "$HELPER" 2>&1)
+  LAST_OUT=$out
   rc=$?
   if printf '%s' "$out" | grep -q '"permissionDecision": *"deny"'; then
     [ "$4" = "block" ] && ok "$1 blocks" || bad "$1 blocked what it should allow: $out"
@@ -252,6 +254,43 @@ if [ -n "$BUSY_SH" ]; then
 else
   echo "  --  scripts/busy-tree.sh not in this layout"
 fi
+
+echo "who works in the checkout (session registry + session-areas records), two sessions:"
+# Incident 2026-12-08 (macOS instance): `git -C <brain>/core merge` refused while the only peer worked in docs/.
+CFG="$TMP/cfg"; ALIVE="1001,1002"; mkdir -p "$CFG/sessions" "$TMP/.claude-state/session-areas"
+AREAS="$TMP/.claude-state/session-areas"
+NOW=$(node -e 'process.stdout.write(new Date().toISOString())')
+reg() { # $1 pid, $2 session id, $3 cwd, $4 name
+  printf '{"pid":%s,"sessionId":"%s","cwd":"%s","name":"%s"}\n' "$1" "$2" "$3" "$4" > "$CFG/sessions/$1.json"; }
+rec() { printf '%s\n' "$2" > "$AREAS/$1.json"; }   # $1 session id, $2 record json
+reg 1001 sess-A "$TMP_N" self; reg 1002 sess-B "$TMP_N/other" peer-b
+probe "merge where no peer works"                     "$TWO" "git -C $REPO_N merge fixture-private"       allow
+probe "switch where no peer works"                    "$TWO" "git -C $REPO_N switch fixture-private"      allow
+probe "whole-index commit keeps the count rule"       "$TWO" "git -C $REPO_N commit -m x"                 block
+probe "merge where no peer works, clean tree"         "$TWO" "git -C $REPO_N merge other"                 allow
+probe "rebase where no peer works, clean tree"        "$TWO" "git -C $REPO_N rebase other"                allow
+# Content review of #863 (Windows): a fast-forward merge over an unrelated dirty file exits 0 and moves HEAD, so the
+# presence path that turned `shared` off must still hold every tree-moving call over uncommitted work.
+printf 'theirs\n' > "$REPO/a.txt"
+probe "merge where no peer works, uncommitted change"  "$TWO" "git -C $REPO_N merge other"                block
+probe "rebase where no peer works, uncommitted change" "$TWO" "git -C $REPO_N rebase other"               block
+git -C "$REPO" checkout -q -- a.txt
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
+probe "merge where the peer wrote recently"           "$TWO" "git -C $REPO_N merge fixture-private"       block
+[[ $LAST_OUT == *"peer-b (wrote in"* ]] && ok "the refusal names the peer and its write" || bad "peer not named: $LAST_OUT"
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"2026-01-01T00:00:00Z\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
+probe "a write older than the area TTL counts no more" "$TWO" "git -C $REPO_N merge fixture-private"      allow
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{\"$REPO_N/docs\":{\"at\":\"$NOW\",\"root\":\"$REPO_N\",\"files\":[]}},\"claims\":[]}"
+rec sess-A "{\"id\":\"sess-A\",\"areas\":{},\"claims\":[{\"path\":\"$REPO_N\",\"file\":false,\"at\":\"$NOW\"}]}"
+probe "own claim over a peer's mere write"            "$TWO" "git -C $REPO_N merge fixture-private"       allow
+rec sess-B "{\"id\":\"sess-B\",\"areas\":{},\"claims\":[{\"path\":\"$REPO_N/docs\",\"file\":false,\"at\":\"$NOW\"}]}"
+probe "own claim against a peer's claim inside"       "$TWO" "git -C $REPO_N merge fixture-private"       block
+rm -f "$AREAS/sess-A.json" "$AREAS/sess-B.json"
+reg 1002 sess-B "$REPO_N" peer-b
+probe "merge where the peer's session folder is"      "$TWO" "git -C $REPO_N merge fixture-private"       block
+reg 1002 sess-B "$TMP_N/other" peer-b; ALIVE="1001"
+probe "a dead peer is no peer: registry names none, count rule" "$TWO" "git -C $REPO_N merge fixture-private" block
+CFG=""; ALIVE=""
 
 echo "fail-open:"
 probe "not a git repo"               "$TWO" "git -C $TMP_N/nowhere commit -m x"                     allow
