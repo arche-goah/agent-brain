@@ -48,7 +48,13 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8
-CACHE_V = "8"   # 7 was taken by two branches at once (the train's and the Stop-holds one); 8 voids both caches
+CACHE_V = "9"   # 9: permission-layer refusals counted (hold register, 2026-12-10)
+# A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
+# classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
+# classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
+# 53 rule refusals - none of them in any gate count before.
+PERMISSION = re.compile(r"Permission for this action was denied by the Claude Code auto mode classifier\. Reason: \[([^\]]+)\]"
+                        r"|Permission to use \w+ with command .* has been denied", re.S)
 
 
 def data():
@@ -267,9 +273,10 @@ def scan_file(f: Path, rx, gmap, way=None):
         if name == "_text":
             continue
         err, t = res.get(cid, (False, ""))
-        if not err or not refusal.search(t) or malf.search(t):
+        perm = PERMISSION.search(t) if err else None
+        if not err or (not perm and (not refusal.search(t) or malf.search(t))):
             continue
-        lab = label_of(t, gate)
+        lab = (f"PERMISSION classifier: {perm.group(1)}" if perm.group(1) else "PERMISSION rule") if perm else label_of(t, gate)
         # [refusals, passed by its own marker, passed in another form, never passed within the window] - the last two
         # rate a gate without a marker too (strand review 2026-11-23: AUTONOMOUS-GATE, the incident's gate, has none)
         r = out["rates"].setdefault(lab, [0, 0, 0, 0])
@@ -493,8 +500,12 @@ def main(argv):
               + (f", and {len(ss) - 1} more session(s) above {most_holds}" if len(ss) > 1 else "")
               + f", last {days:g} days) - a hold on every turn end is a gate finding the same day: read its cause in "
               "the check, then fix it or name its owner with a check")
-    if "--rates" in argv:
-        print("gate | refusals | by own marker | rate | rule path | calls carrying its marker | other form | never passed")
+    if "--rates" in argv or "--register" in argv:
+        # --register <file>: the same table written as the hold register (operator 2026-12-10: "a register of all blocked
+        # actions", read with fresh eyes at every brain-scan - docs/mechanism-without-locking.md, level 2)
+        out_lines = []
+        say = print if "--register" not in argv else out_lines.append
+        say("gate | refusals | by own marker | rate | rule path | calls carrying its marker | other form | never passed")
         for lab, (n, m, o, nv) in sorted(rates.items(), key=lambda kv: -kv[1][0]):
             g = gmap.get(lab) or {}
             rp = "-" if "rule_path" not in g else ("yes" if g["rule_path"] else "no")
@@ -502,7 +513,19 @@ def main(argv):
             shared = lambda mk: [o for o, og in gmap.items() if o != lab and mk in (og.get("markers") or [])]
             ca = " + ".join(f"{mk} {carry.get(mk, 0)}" + (f" (shared with {', '.join(shared(mk))})" if shared(mk) else "")
                             for mk in g.get("markers") or []) or "-"
-            print(f"{lab} | {n} | {m} | {round(100 * m / n)} % | {rp} | {ca} | {o} | {nv}")
+            say(f"{lab} | {n} | {m} | {round(100 * m / n)} % | {rp} | {ca} | {o} | {nv}")
+        for nm, ss in sorted(held.items(), key=lambda kv: -max(n for n, _ in kv[1])):
+            say(f"Stop check {nm} | {sum(n for n, _ in ss)} turn ends held in {len(ss)} session(s) above {most_holds} | - | - | - | - | - | -")
+        if "--register" in argv:
+            reg = Path(opt(argv, "--register", ""))
+            head = [f"# Hold register - last {days:g} days, {read_n} transcripts, written {time.strftime('%Y-%m-%d %H:%M')}", "",
+                    "Every refusal the brain met: gates, Stop checks, the permission layer. Read with fresh eyes at every "
+                    "brain-scan (core docs/mechanism-without-locking.md); a hold with no true catch is removed or defused.", "",
+                    "| " + out_lines[0] + " |", "|" + "---|" * 8]
+            reg.parent.mkdir(parents=True, exist_ok=True)
+            with reg.open("w", encoding="utf-8", newline="\n") as fh:   # pinned line ending (docs/os-traps.md OS-2)
+                fh.write("\n".join(head + ["| " + x + " |" for x in out_lines[1:]]) + "\n")
+            print(f"gate-health: hold register written - {reg} ({len(out_lines) - 1} rows)")
         return 0
     for lab, (n, m, o, _nv) in sorted(rates.items(), key=lambda kv: -kv[1][0]):
         g = gmap.get(lab) or {}
