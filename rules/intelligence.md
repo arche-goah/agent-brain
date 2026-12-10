@@ -104,9 +104,10 @@ History: core/docs/rule-history.md, "Auto-Organization (ALWAYS)".
 Prose lessons are recalled as stimulus→response, not as a causal model: EVIDENCE, never the carrier.
 
 1. **Name the invariant, not the anecdote.**
-2. **Give it the strongest carrier that fits:** mechanical check/gate/lint > tool or skill
-   (`skill-builder`) > mechanism document (causal; reusable → the tool suite; a skill's `references/`)
-   > memory (pointer + invariant).
+2. **Give it a mechanical carrier at the lowest level that holds** (`docs/manifest.md`, operator 2026-12-10):
+   the path shaped - a tool, a writer, a default, one reader (`skill-builder` for a skill) > a record with a named
+   reader > a hold, only for the irreversible, the externally effective and safety > mechanism document (causal;
+   reusable → the tool suite; a skill's `references/`) > memory (pointer + invariant).
 3. **The trigger is a per-task question, not a repetition counter:** "is this task's PROCEDURE CLASS
    repeatable?" If yes, propose a skill/tool (build directly only where tool-first is ordered).
 
