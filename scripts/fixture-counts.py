@@ -124,6 +124,13 @@ def results(logs):
 
 
 def main(argv=None):
+    # the lists this prints are read by shell loops; on Windows Python writes CRLF and a name then ends in \r (Windows
+    # review of #935, B1: test-fixture-counts.sh 20/22 there; the same cause had made 1 of 2 selftests run) - fix it here,
+    # at the producer, for every reader
+    try:
+        sys.stdout.reconfigure(newline="\n")
+    except (AttributeError, ValueError):  # CHECK-OK: a stream without reconfigure (a test double) keeps its own newline
+        pass
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--logs")
     ap.add_argument("--os", dest="os_name")
