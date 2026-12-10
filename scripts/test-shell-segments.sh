@@ -15,5 +15,22 @@ eq "a | inside a grep pattern does not split" "grep -E 'a|b' dir" "[\"grep -E 'a
 eq "an escaped quote stays inside the string" 'echo "x \" ; y" ; ls' '["echo \"x \\\" ; y\"","ls"]'
 eq "real separators split (control)" 'cd x && grep -r foo . ; ls | wc -l' '["cd x","grep -r foo .","ls","wc -l"]'
 eq "a subshell splits (control)" 'echo $(git log) (cd x)' '["echo","git log)","cd x)"]'
+# writeTargets (2026-12-05): the files a command WRITES, read from its structure - both directions
+wt() { node -e 'const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets(process.argv[2]).sort()))' "$S" "$1"; }
+te() { local got; got="$(wt "$2")"; [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got, wanted $3"; }
+te "a redirection is a target" 'make > build/out.log 2>&1' '["build/out.log"]'
+te "an append and tee are targets" 'ls >> a.txt; ls | tee -a b/c.txt' '["a.txt","b/c.txt"]'
+te "the destination of cp is the target, not the source" 'cp docs/a.md out/b.md' '["out/b.md"]'
+te "sed -i edits its files, not its script" "sed -i '' 's/a/b/' f.sh g.sh" '["f.sh","g.sh"]'
+te "python -c writing through a variable names its path literals" "python3 -c 'p=\"docs/m/ledger.md\"; s=open(p).read(); open(p,\"w\").write(s)'" '["docs/m/ledger.md"]'
+te "python -c writing a literal names only that literal" "python3 -c 's=open(\"in.md\").read(); open(\"out/o.txt\",\"w\").write(s)'" '["out/o.txt"]'
+te "a grep pattern that looks like a path is no target" 'grep -n "docs/maintenance/x.md" notes.md' '[]'
+te "a > inside quotes is no target" 'echo "a > b.txt"; git commit -m "x > c.md" -- d.md' '[]'
+te "python -c that only reads is no target" "python3 -c 'print(open(\"docs/r.md\").read())'" '[]'
+te "/dev/null and a closing paren are no target" 'x=$(ls a 2>/dev/null)' '[]'
+# Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
+SS="$(dirname "$0")/../helpers/shell-segments.cjs"
+got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")
+[ "$got" = "D:/w/l.md true /d/w/l.md" ] && ok "fromShellPath: /d/... and /tmp map on win32 only" || bad "fromShellPath: got $got"
 echo
 [ "$fail" -eq 0 ] && echo "shell-segments: all cases pass" || { echo "shell-segments: FAILURE"; exit 1; }

@@ -94,12 +94,15 @@ check "push, then a loaded skill's text" "$T/t2s.jsonl" block "$R"
 mkdir -p "$R/.claude-state"; echo 999999 > "$R/.claude-state/shared-memory-watch.pid"
 check "lock with a dead pid (expired watch)" "$T/t1.jsonl" block "$R"
 
-# --- must allow
+# a plain shared-memory watcher sees no GitHub reply (operator 2026-12-07: a train check came as a PR comment)
 live_lock "$R/.claude-state/shared-memory-watch.pid"
-check "live shared-memory watcher" "$T/t1.jsonl" allow "$R"
+check "only a plain shared-memory watcher, GitHub unwatched" "$T/t1.jsonl" block "$R"
 rm -f "$R/.claude-state/shared-memory-watch.pid"
+
+# --- must allow
 live_lock "$R/.claude-state/collab-watch/shared-memory-watch.pid"
-check "live watcher inside collab-watch" "$T/t1.jsonl" allow "$R"
+live_lock "$R/.claude-state/collab-watch/repo-activity-o.pid"
+check "live collab-watch (shared memory and GitHub)" "$T/t1.jsonl" allow "$R"
 rm -rf "$R/.claude-state"
 
 check "re-issue (stop_hook_active)" "$T/t1.jsonl" allow "$R" true
@@ -154,8 +157,9 @@ check "LOG entry from another instance" "$T/t1.jsonl" allow "$R"
 fresh; logentry "ws — status line without an addressee"
 check "LOG heading without AN is no message" "$T/t1.jsonl" allow "$R"
 fresh; logentry "ws — AN mac: please run the fixture"
-live_lock "$R/.claude-state/shared-memory-watch.pid"
-check "LOG request with a live watcher" "$T/t1.jsonl" allow "$R"
+live_lock "$R/.claude-state/collab-watch/shared-memory-watch.pid"
+live_lock "$R/.claude-state/collab-watch/repo-activity-o.pid"
+check "LOG request with a live collab watch" "$T/t1.jsonl" allow "$R"
 rm -rf "$R/.claude-state"
 
 # --- a further shared-memory channel (shared_channels.py, 2026-10-24): case (a) holds for a push
@@ -184,6 +188,18 @@ check "PR created, watch-pr armed in the turn" "$T/p2.jsonl" allow "$R"
 live_lock "$R/.claude-state/collab-watch/repo-activity-o.pid"
 check "PR created, collab-watch repo watch lives" "$T/p1.jsonl" allow "$R"
 rm -rf "$R/.claude-state"
+
+# --- review-mirror (operator 2026-12-07): a review act on GitHub is mirrored into the shared memory in the same turn
+{ user "review it"; tool Bash "gh pr review 5 -R o/r --comment --body-file b.md"; asst "reviewed"; } > "$T/rm1.jsonl"
+check "review on GitHub without a shared-memory entry" "$T/rm1.jsonl" block "$R"
+{ user "review it"; tool Bash "gh pr review 5 -R o/r --comment --body-file b.md"; tool Bash "python3 core/scripts/shared-memory-post.py note --area core --to x --title 'review of o/r#5' --body-file m.md"; } > "$T/rm2.jsonl"
+check "review mirrored by shared-memory-post in the turn" "$T/rm2.jsonl" allow "$R"
+{ user "merge"; tool Bash "gh pr merge 5 -R o/r --merge"; } > "$T/rm3.jsonl"
+check "a merge without a mirror" "$T/rm3.jsonl" block "$R"
+{ user "read"; tool Bash "gh api repos/o/r/issues/5/comments --jq '.[].body'"; tool Bash "gh pr view 5 -R o/r"; } > "$T/rm4.jsonl"
+check "reading comments through the API is no review act (control)" "$T/rm4.jsonl" allow "$R"
+{ user "comment"; tool Bash "gh api repos/o/r/issues/5/comments -f body=ok"; } > "$T/rm5.jsonl"
+check "a comment posted through the API without a mirror" "$T/rm5.jsonl" block "$R"
 # a collab-watch with its own COLLAB_WATCH_STATE (measured 2026-10-15, Windows instance): the
 # variable lives on the Monitor command, so the gate finds the dir only through the registry
 OWN="$T/own-state"
@@ -299,7 +315,7 @@ rm -rf "$R/.claude-state"
 { user "merge"; tool Bash "gh pr merge 5 --repo o/r --squash"; } > "$T/m1.jsonl"
 check "merge names a repo, nothing watches the base branch" "$T/m1.jsonl" block "$R"
 { user "merge"; tool Bash "gh pr merge 5 --repo o/r --squash"; tool Bash "bash core/scripts/ci-watch.sh ref o/r main" bg; } > "$T/m2.jsonl"
-check "merge, ci-watch ref armed" "$T/m2.jsonl" allow "$R"
+GA=(--skip review-mirror); check "merge, ci-watch ref armed" "$T/m2.jsonl" allow "$R"; GA=()
 { user "pr"; tool Bash "gh pr create --repo o/r --title x"; tool Monitor "bash core/scripts/watch-pr.sh o/r 1 60"; } > "$T/p3.jsonl"
 check "PR created with the repo named, reaction watch but no CI watch" "$T/p3.jsonl" block "$R"
 { user "pr"; tool Bash "gh pr create --repo o/r --title x"; tool Bash "bash core/scripts/ci-watch.sh pr o/r 1" bg; } > "$T/p4.jsonl"
@@ -307,9 +323,9 @@ check "PR created, ci-watch armed (also a PR-side watch)" "$T/p4.jsonl" allow "$
 # A named repo without workflows starts no run (measured 2026-10-16 on macOS and Windows: a
 # merge into a private repo without CI blocked the turn end with every watcher alive).
 { user "merge"; tool Bash "gh pr merge 2 -R o/plain --merge"; } > "$T/m3.jsonl"
-check "merge names a repo without workflows (API 404)" "$T/m3.jsonl" allow "$R"
+GA=(--skip review-mirror); check "merge names a repo without workflows (API 404)" "$T/m3.jsonl" allow "$R"; GA=()
 { user "merge"; tool Bash "gh pr merge 2 -R o/plain --merge"; } > "$T/m4.jsonl"
-check "merge names a repo whose local checkout has no workflows" "$T/m4.jsonl" allow "$PLAIN"
+GA=(--skip review-mirror); check "merge names a repo whose local checkout has no workflows" "$T/m4.jsonl" allow "$PLAIN"; GA=()
 { user "merge"; tool Bash "gh pr merge 2 -R o/r --merge"; } > "$T/m5.jsonl"
 check "negative control: local checkout of the named repo has workflows" "$T/m5.jsonl" block "$CI"
 { user "merge"; tool Bash "gh pr merge 2 -R o/down --merge"; } > "$T/m6.jsonl"
@@ -429,7 +445,7 @@ check "issue created, no repo watch" "$T/i1.jsonl" block "$R"
 { user "ask"; tool Bash "gh pr comment 7 -R o/r --body 'Which head did you test, please?'"; asst "Asked."; } > "$T/i2.jsonl"
 check "question posted as a comment, no repo watch" "$T/i2.jsonl" block "$R"
 { user "report"; tool Bash "gh pr comment 7 -R o/r --body 'macOS check at abc: 50 pass, 0 fail.'"; asst "Reported."; } > "$T/i3.jsonl"
-check "a comment that only reports" "$T/i3.jsonl" allow "$R"
+GA=(--skip review-mirror); check "a comment that only reports" "$T/i3.jsonl" allow "$R"; GA=()
 live_lock "$R/.claude-state/collab-watch/repo-activity-o.pid"
 check "issue created, collab-watch repo watch lives" "$T/i1.jsonl" allow "$R"
 rm -rf "$R/.claude-state"

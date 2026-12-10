@@ -74,11 +74,19 @@ Carrier: the version in `plugin.json` stays until the operator signs.
 
 ## 2026-10-20 — Merge with the rule quoted whole
 
-Carrier: `permissions.allow` carries `Bash(gh pr merge * --match-head-commit *)`.
+Carrier: `permissions.ask` carries `Bash(gh pr merge * --match-head-commit *)`.
 
 ## 2026-10-20 — Merge only the reviewed head
 
 Carrier: permission rule `--match-head-commit` in the settings.
+
+## 2026-11-29 — An allow rule binds nothing
+
+Carrier: `git commit *` is allowed, I will remember to look before every commit.
+
+## 2026-11-29 — Prose that names a helper later
+
+Carrier: prose for now; maybe later something next to `mechanism-guard.cjs`.
 
 ## 2026-10-28 — A rule written as prose is caught at the write
 
@@ -108,7 +116,7 @@ def build_brain(root):
     with open(os.path.join(root, "core", "plugin.json"), "w", encoding="utf-8") as f:
         f.write('{"version": "1.0.0"}')
     with open(os.path.join(root, ".claude", "settings.json"), "w", encoding="utf-8") as f:
-        json.dump({"permissions": {"allow": ["Bash(gh pr merge * --match-head-commit *)"]}}, f)
+        json.dump({"permissions": {"ask": ["Bash(gh pr merge * --match-head-commit *)"], "allow": ["Bash(git commit *)"]}}, f)
     # wired: stop-dispatcher (reads stop-checks.json) and mechanism-guard (reads mechanism-rules.json)
     with open(os.path.join(root, "core", "hooks", "hooks.json"), "w", encoding="utf-8") as f:
         json.dump({"hooks": {"Stop": [{"hooks": [{"command": "node \"${CLAUDE_PLUGIN_ROOT}/helpers/stop-dispatcher.cjs\""}]}],
@@ -166,6 +174,10 @@ with tempfile.TemporaryDirectory() as d:
     check(cls("No release without the operato") != "GATE", "a manifest (plugin.json) a wired helper reads is no gate (Windows review)")
     check(cls("Merge with the rule quoted who") == "GATE", "a permission rule quoted whole, spaces included, binds (Windows re-check)")
     check(cls("Merge only the reviewed head") == "GATE", "a permission rule in the settings binds (Windows review)")
+    # weak-checks run 2026-11-29 (S6): an allow rule spares a dialog and binds nothing; a carrier that declares itself
+    # prose stays prose whatever helper it names after
+    check(cls("An allow rule binds nothing") != "GATE", "a backticked part of an ALLOW rule does not bind")
+    check(cls("Prose that names a helper lat") == "PROSE", "'prose for now' naming a wired helper later is PROSE")
     check(cls("Instance keys end a carrier b") == "PROSE", "an instance key from other_keys ends the carrier block")
     check(cls("Shops for shopping lists") == "OPERATOR-OK", "prose with the operator's quoted ok is an accepted decision")
 

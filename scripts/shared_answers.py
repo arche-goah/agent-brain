@@ -106,7 +106,31 @@ def own_open_requests(repo=None):
         for name, first, more in REQ_PR.findall(field("description")):
             for n in [first] + re.findall(r"\d+", more):
                 out[f"{name.rsplit('/', 1)[-1]}#{n}"] = (field("next") or "?", field("date"))
+        # A request in an area whose repo is known names its PRs the way people write them - `#862`, `PRs 862-867`,
+        # `core 832` - in the description AND the body (2026-12-08, measured on the macOS instance: two open content-
+        # review requests to the other party named eight core PRs only so, and open-items listed every one of them as
+        # our move, "review or merge is agent work"). Same mention rule as own_named_numbers (pr-ball.py).
+        area = f.parent.parent.parent.name if f.parent.parent.name == "archive" else f.parent.name
+        if area in AREA_REPO:
+            # Body = everything after the closing front-matter line; a horizontal rule in the body keeps the rest.
+            said = field("description") + "\n" + text.split("\n---", 1)[-1]
+            for m in _pr_numbers(area).finditer(said):
+                # `grandma3-suite #260`, `org/repo#5`, `issue #930`: a number behind another repo's name or behind
+                # "issue" is no core PR (Windows review 2026-12-08: a wrong hit hides own work as "waiting").
+                before = re.search(r"([\w./-]+)\s*$", said[max(0, m.start() - 80):m.start()])
+                word = before.group(1).lower() if before else ""
+                if re.fullmatch(r"issues?", word) or (re.search(r"[a-z]", word) and re.search(r"[-/]", word)
+                                                         and not word.endswith("agent-brain")):
+                    continue
+                a_, b_ = m.groups()
+                lo, hi = int(a_), int(b_ or a_)
+                for n in (range(lo, hi + 1) if 0 <= hi - lo <= 50 else (lo, hi)):
+                    out.setdefault(f"{AREA_REPO[area]}#{n}", (field("next") or "?", field("date")))
     return out
+
+
+# The shared-memory area whose PR numbers name one repo (the core's area is `core`, see own_named_numbers).
+AREA_REPO = {"core": "agent-brain"}
 
 
 def _pr_numbers(area):
@@ -120,7 +144,7 @@ def _pr_numbers(area):
 
 
 def own_named_numbers(repo=None, area=None):
-    """The PR numbers our own fact files (front matter `von: <self>`) under the area folder of the
+    """The PR numbers our own REQUEST files (front matter `von: <self>`, name `request-*`) under the area folder of the
     review repo name PR-shaped — in the file name, front matter or body — a range `561-568`
     expanded (span up to 50). pr-ball.py reads it as "a review of PR N was asked for". The area is
     the shared-memory topic of the repo (`core` for the core, PR_BALL_ASK_AREA replaces it):
@@ -139,6 +163,10 @@ def own_named_numbers(repo=None, area=None):
         except OSError:
             continue
         if f.name == "LOG.md" or not (text.startswith("---") and von.search(text.split("\n---", 2)[0])):
+            continue
+        # A review is "asked" by a REQUEST, never by a mention in a note or a reply (design review of the weekly core
+        # check, 2026-12-03: own notes naming #716, #723, #724 hid that no review had ever been asked for them).
+        if not f.stem.startswith("request-"):
             continue
         for a, b in rx.findall(f.stem + "\n" + text):
             lo, hi = int(a), int(b or a)

@@ -310,6 +310,11 @@ function gate(input, script) {
   const read = [];
   const unread = [];
   const pub = require('./published-text.cjs').publishedText(cmd, ps);
+  // A relative --body-file is read where the gh call runs: after `cd <dir> &&` or `env -C <dir>`, not in the hook's
+  // cwd (measured 2026-12-06 on the macOS instance: `cd <worktree> && gh pr create ... --body-file ../body.md` was
+  // held as 'no instance key' although the file carried it; the absolute path passed).
+  const calls = require('./pr-repo.cjs').prCalls(cmd, cwd, ps, ['create', 'comment', 'edit', 'review', 'merge', 'close', 'reopen', 'ready']) || [];
+  const base = calls.length ? calls[0].dir : cwd;
   for (const f of pub ? pub.files : handedFiles(cmd)) {
     // `~` expands as the shell does it: a `--body-file ~/<file>` that stays unread hides its key (2026-10-18).
     // A Git Bash path (`/c/...`, `/tmp/...`) is what the shell sees; node on Windows cannot open it, so
@@ -318,12 +323,24 @@ function gate(input, script) {
     const v = require('./published-text.cjs').expandVars(f, cmd);
     if (v === null) { unread.push(f); continue; }
     const p = require('./public-text-guard.cjs').nativePath(v.replace(/^~(?=$|[\\/])/, require('os').homedir()));
-    try { read.push(fs.readFileSync(path.resolve(cwd, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
+    try { read.push(fs.readFileSync(path.resolve(base, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
   }
   text += read.map((t) => '\n' + t).join('');
   if (!key) {
     console.error('instance-key-gate: SHARED_MEMORY_SELF unset - this instance has no key, key not checked');
     return shaVerdict(cmd, ps, cwd, read, pub);
+  }
+  // A key of another instance in our own text (measured 2026-12-07, macOS instance on grandma3-suite #260: a review
+  // drafted with the Windows instance's key, copied from its comment; with our key added it would have passed, and the
+  // readers would have counted the text for whichever key they met first). A post carries this instance's key only.
+  const foreign = [...new Set([...text.matchAll(/<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/gi)].map((m) => m[1].toLowerCase()))]
+    .filter((k) => k !== key);
+  if (foreign.length) {
+    console.error(`BLOCKED (instance-key-gate): this GitHub text carries the instance key of another instance (${foreign.join(', ')}).\n` +
+      `This instance's key is ${key}; a post carries only that one:\n  ${mark}\n` +
+      'A key copied from someone else\'s comment makes the readers (pr-ball.py, open-items.py) count your text as theirs.\n' +
+      'Remove the other key - quote their words without it.');
+    return 2;
   }
   if (new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(text)) return shaVerdict(cmd, ps, cwd, read, pub);
   if (script && pub && (unread.length || pub.spans.some(([s, e]) => /\$/.test(cmd.slice(s, e).replace(/^--?[\w-]+=/, '').replace(/^'[\s\S]*'$/, ''))))) {

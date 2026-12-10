@@ -111,6 +111,7 @@ with tempfile.TemporaryDirectory() as td:
 
     record(root, "s1", body(AI1.replace("3", "4"), OP1))
     ok(state(root)["findings"][k_ai]["sessions_seen"] == 1, "a resume of the same session counts nothing")
+    record(root, "s1", body(AI1, OP1))  # the mark below is taken on this content (a count is content since the review)
 
     rc, _ = run(root, ["handled", k_ai, "--how", "filled the data file"])
     ok(rc == 0 and state(root)["findings"][k_ai].get("handled_at"), "handled marks the entry")
@@ -122,15 +123,20 @@ with tempfile.TemporaryDirectory() as td:
     out = record(root, "s1b", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
     ok(e["sessions_seen"] == 2 and e["days_seen"] == 1, "a second session on the same day counts a session, not a day")
-    ok(not e.get("handled_at") and e.get("reopened") == 1, "handled but back at a later start: reopened, handled cleared")
+    # 2026-12-05: the same measured content at a later start is no new finding - the mark stays (it was reopened at
+    # every start of any session before, measured: 36e8a9eb six times in one day)
+    ok(e.get("handled_at") and not e.get("reopened"), "handled, back unchanged at a later start: stays handled")
+    out = record(root, "s1c", body(AI1 + "\n    a new item in it", OP1))
+    e = state(root)["findings"][k_ai]
+    ok(not e.get("handled_at") and e.get("reopened") == 1, "handled, back with changed content: reopened, handled cleared")
 
     out = record(root, "s2", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
-    ok(e["sessions_seen"] == 3 and e["days_seen"] == 2, "a new day counts a day")
+    ok(e["sessions_seen"] == 4 and e["days_seen"] == 2, "a new day counts a day")
     ok("[finding|loud]" not in out, "two days are below the loud mark (data: 3 days)")
 
     out = record(root, "s3", body(AI1, OP1, PROOF))
-    ok(f"[finding|loud] {k_ai} seen on 3 days (4 sessions), not handled:" in out, "loud after N (data: 3) days")
+    ok(f"[finding|loud] {k_ai} seen on 3 days (5 sessions), not handled:" in out, "loud after N (data: 3) days")
     ok(f"[finding|operator+loud] {k_op}" in out, "an operator item that is loud carries both tags")
     ok(PROOF in out, "the proof line session-audit reads stays verbatim")
     ok("!! session-start findings: 3 " in out, "the proof line is counted too")
@@ -141,7 +147,7 @@ with tempfile.TemporaryDirectory() as td:
     ok(k_ai not in out, "a closed finding is not in the brief")
     record(root, "s5", body(AI1, OP1))
     e = state(root)["findings"][k_ai]
-    ok(not e.get("closed_at") and e["sessions_seen"] == 5 and e["days_seen"] == 4, "a closed finding that returns is reopened and counts on")
+    ok(not e.get("closed_at") and e["sessions_seen"] == 6 and e["days_seen"] == 4, "a closed finding that returns is reopened and counts on")
 
     out = record(root, "s6", body(AI1, OP1), env={"BOOTUP_FULL_FINDINGS": "1"})
     ok(AI1 in out and "session-start findings:" not in out, "BOOTUP_FULL_FINDINGS=1 keeps every line")
@@ -181,6 +187,69 @@ with tempfile.TemporaryDirectory() as td:
     os.utime(lock, (0, 0))
     rc, _ = run(root, ["handled", ids[0], "--how", "after a crashed holder"])
     ok(rc == 0 and not lock.exists(), "a stale lock (crashed holder) is taken over")
+
+with tempfile.TemporaryDirectory() as td:
+    # two findings that share an id (they differ only in a one-word tail or a number) both stay visible
+    root = Path(td)
+    record(root, "x1", body("!! selftest: red fixture: test-secret-guard.sh\n!! selftest: red fixture: test-network-drive-gate.sh"))
+    _, lst = run(root, ["list"])
+    ok("test-secret-guard.sh" in lst and "test-network-drive-gate.sh" in lst, "a second finding with the same id is kept, not dropped")
+
+with tempfile.TemporaryDirectory() as td:
+    # review of #729: the operator's line of a shared id makes the finding theirs, and the brief shows both lines
+    root = Path(td)
+    record(root, "x1", body("!! pending items: alpha-one, beta-two", "!! pending items: needs the operator, gamma-three"))
+    _, b = run(root, ["brief"])
+    ok("[finding|operator]" in b and "also:" in b and "alpha-one" in b and "gamma-three" in b,
+       "an operator line sharing an id: the finding is the operator's and the brief carries both lines")
+
+with tempfile.TemporaryDirectory() as td:
+    # waiting (2026-12-05): a finding that waits on another party leaves the open count, has its own list, and is open
+    # again when its date passes or its measured content changes
+    root = Path(td)
+    record(root, "s1", body(AI1, OP1))
+    k_ai = sf.fid(AI1)
+    rc, _ = run(root, ["wait", k_ai, "--on", "main-session", "--why", "its ledger entries", "--until", "2026-11-03"])
+    e = state(root)["findings"][k_ai]
+    ok(rc == 0 and sf.state_of(e, "2026-11-01") == "waiting", "wait: the finding waits")
+    _, wl = run(root, ["waiting"], env={"START_FINDINGS_TODAY": "2026-11-01"})
+    ok("waiting on main-session:" in wl and k_ai in wl, "waiting: its own list, grouped by whom it waits on")
+    out = record(root, "s2", body(AI1, OP1))
+    e = state(root)["findings"][k_ai]
+    ok(sf.state_of(e, "2026-11-02") == "waiting" and "1 waiting" in out, "a later start with the same content keeps the wait")
+    record(root, "s4", body(AI1, OP1))
+    e = state(root)["findings"][k_ai]
+    ok(not e.get("waiting") and e.get("wait_ended", {}).get("why") == "its date passed", "the wait ends when its date passed")
+    run(root, ["wait", k_ai, "--on", "operator", "--why", "his hand step"])
+    record(root, "s5", body(AI1 + "\n    a new item", OP1))
+    e = state(root)["findings"][k_ai]
+    ok(not e.get("waiting") and e.get("wait_ended", {}).get("why") == "the measured content changed", "the wait ends when the content changes")
+    rc, _ = run(root, ["wait", k_ai, "--on", "x", "--why", "y", "--until", "soon"])
+    ok(rc == 2, "--until takes a date only")
+    # Windows review of this PR: an empty party or reason and an impossible date were accepted
+    for args, name in ((["--on", "", "--why", "y"], "an empty --on"), (["--on", "x", "--why", "  "], "a blank --why"),
+                       (["--on", "x", "--why", "y", "--until", "2026-99-99"], "--until 2026-99-99"),
+                       (["--on", "x", "--why", "y", "--until", "2026-02-30"], "--until 2026-02-30")):
+        rc, _ = run(root, ["wait", k_ai, *args])
+        ok(rc == 2, f"wait refuses {name}")
+
+with tempfile.TemporaryDirectory() as td:
+    # Windows review of this PR: the fingerprint replaced every number, so a handled finding whose COUNT grew stayed
+    # done. A count is content; an age (days, hours, minutes) is not.
+    root = Path(td)
+    CNT = "!! local machinery: 1 alpha past its date"
+    AGE = "!! brain-scan: last run 15 days ago"
+    record(root, "s1", body(CNT, AGE))
+    k_cnt, k_age = sf.fid(CNT), sf.fid(AGE)
+    run(root, ["handled", k_cnt, "--how", "extended"])
+    run(root, ["handled", k_age, "--how", "asked"])
+    record(root, "s2", body(CNT.replace("1 alpha", "3 alpha"), AGE.replace("15 days", "16 days")))
+    st = state(root)["findings"]
+    ok(not st[k_cnt].get("handled_at") and st[k_cnt].get("reopened") == 1, "handled, back with a grown count: reopened")
+    ok(st[k_age].get("handled_at") and not st[k_age].get("reopened"), "handled, back with a grown age only: stays handled")
+    ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
+    ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
+       "an age in hours, days or minutes is not")
 
 print("start-findings: all cases pass" if not fails else f"start-findings: {fails} FAILURES")
 sys.exit(1 if fails else 0)
