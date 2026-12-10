@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do case "$1" in --until) UNTIL="${2:-}"; shift 2 ;; *) die "
 read -r REMOTE NEXT < <(SUITE="$SUITE" ECO="$(native "$BRAIN/config/ecosystem.json")" "$PY" -c '
 import json, os
 r = (json.load(open(os.environ["ECO"], encoding="utf-8")).get("repos") or {}).get(os.environ["SUITE"]) or {}
-print(r.get("remote") or "-", r.get("consumer_plugin") or "-")' 2>/dev/null) || die "config/ecosystem.json not readable"
+print(r.get("remote") or "-", r.get("consumer_plugin") or "-")' 2>/dev/null | tr -d '\r') || die "config/ecosystem.json not readable"   # native Python on Windows ends the line with \r\n; read strips only \n (OS trap: CR from a native process read by bash)
 [ "${REMOTE:--}" != - ] || die "$SUITE has no remote in config/ecosystem.json"
 [ "${NEXT:--}" != - ] || die "$SUITE has no consumer_plugin in config/ecosystem.json (the marketplace plugin it replaces)"
 BASE="${NEXT%%@*}"; BASE="${BASE%-next}"

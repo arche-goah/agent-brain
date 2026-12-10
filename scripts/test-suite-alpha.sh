@@ -33,7 +33,8 @@ echo "$*" >> "$FAKE_LOG"
 if [ "$1 $2 $3" = "plugin marketplace list" ]; then cat "$FAKE_MKTS" 2>/dev/null; exit 0; fi
 if [ "$1 $2 $3" = "plugin marketplace add" ]; then echo suite-alpha >> "$FAKE_MKTS"; exit 0; fi
 case "$2" in install|enable) v=true ;; disable) v=false ;; uninstall) v=drop ;; *) exit 0 ;; esac
-ID="$3" V="$v" L="$FAKE_LOCAL" python3 -c '
+P=python3; $P -c "import sys" >/dev/null 2>&1 || P=python   # a Windows python3 can be the Store alias (the script itself falls back the same way)
+ID="$3" V="$v" L="$FAKE_LOCAL" $P -c '
 import json, os
 p = os.environ["L"]
 try: d = json.load(open(p))
@@ -76,6 +77,14 @@ g -C "$T/alpha/demo-suite" reset -q --hard origin/main
 
 out=$(run bare-suite on); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"no consumer_plugin"*) true ;; *) false ;; esac && ok "a suite without a consumer plugin is refused" || bad "bare suite: rc=$rc $out"
+
+# Release review 2.1.13 (Windows instance, finding on #831): native Python there ends a printed line with \r\n and `read`
+# strips only \n, so the field after the last space kept a \r and the "no consumer_plugin" guard never fired. Emulated here
+# with a python on the PATH that prints CRLF: the refusal must stand, and no call may carry a \r.
+mkdir -p "$T/crbin"; REALPY=$(command -v python3 || command -v python)
+for n in python3 python; do printf '#!/usr/bin/env bash\n"%s" "$@" | awk '"'"'{printf "%%s\\r\\n", $0}'"'"'; exit "${PIPESTATUS[0]}"\n' "$REALPY" > "$T/crbin/$n"; chmod +x "$T/crbin/$n"; done
+out=$(PATH="$T/crbin:$PATH" run bare-suite on); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"no consumer_plugin"*) true ;; *) false ;; esac && ok "with a CRLF-printing python the missing consumer_plugin is still refused" || bad "bare suite under CRLF python: rc=$rc $out"
 
 out=$(run demo-suite off); rc=$?
 [ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@example-mkt --scope local$' "$FAKE_LOG" \
