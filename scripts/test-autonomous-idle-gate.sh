@@ -300,6 +300,15 @@ f="$T/wt10.jsonl"; { user "status?"; askq q8 "$GQ" "Yes, work through all of the
 check "work-through: the measured shape, the scope word from instance data, releases the core entry" "$f" block "$WT"
 f="$T/wt11.jsonl"; { user "status?"; askq q8 "$GQ" "Yes, work through all of them (Recommended)"; ansq q8 "$GQ" "$GA"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
 check "work-through: the same, the tool-suite entry left out of the scope (control)" "$f" allow "$WT"
+# A yes to one step is no work-through order (2026-12-10, macOS instance: a yes to "shall I enter this line?" and to
+# "shall I wire these three fixes?" each released every own entry; seven held turn ends in a row).
+f="$T/wt12.jsonl"; { user "status?"; askq q9 "Shall I enter the option line in the shell profile?" "Yes, enter it (Recommended)"; ansq q9 "Shall I enter the option line in the shell profile?" "Yes, enter it (Recommended)"; asst "Done. Next: core-a."; } > "$f"
+check "work-through: a yes to one named step releases no list (control)" "$f" allow "$WT"
+f="$T/wt13.jsonl"; { asst "Only the three measured fixes. Shall I wire them one by one?"; user "yes, as said several times"; asst "Wired. Next: core-a."; } > "$f"
+check "work-through: a typed yes to an offer of a few named fixes releases no list (control)" "$f" allow "$WT"
+printf -- '- [ ] Release cut\n  id: release-cut-now\n  exit: ai-does-it 2026-12-10 — main session\n' >> "$WT/docs/ledger.md"
+f="$T/wt14.jsonl"; { asst "The release-cut-now entry is ready. Shall I do it?"; user "yes"; asst "Next: core-a."; } > "$f"
+check "work-through: a yes to an offer naming an entry by id releases that entry" "$f" block "$WT"
 # The loop watchdog follows the mode (2026-11-03: a list run worked over an hour unarmed). No turn is held for it.
 W="$T/wd"; mkdir -p "$W/.claude"
 wdst() { sed -n 1p "$W/.claude-state/loop-watchdog.state" 2>/dev/null; }
