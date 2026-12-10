@@ -85,6 +85,11 @@ if [ "$FAST" -eq 1 ]; then
   out="$(cd "$DIR" && bash scripts/ci-lint-local.sh leaks lint shellcheck 2>&1)"; rc=$?
   summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
   base="$(git -C "$DIR" merge-base HEAD origin/main 2>/dev/null)"
+  # A branch for train/next owes the fixtures of ITS change, not of everything train/next carries beyond main: the
+  # nearer of the two bases counts (2026-12-10, measured on the macOS instance: one-file fixes for train/next ran 39-41
+  # touched fixtures each, the queue held 29 runs; the PR CI and train/next's push matrix run the rest anyway).
+  tn="$(git -C "$DIR" merge-base HEAD origin/train/next 2>/dev/null)"
+  if [ -n "$tn" ] && { [ -z "$base" ] || git -C "$DIR" merge-base --is-ancestor "$base" "$tn" 2>/dev/null; }; then base="$tn"; fi
   # A release-only commit (helpers/release-only.cjs) on a commit stamped in the last two days owes no touched fixture:
   # its diff is changelog text and a version line, no reader of code (2026-12-09, release 2.1.10: the wagon on a stamped
   # train head cost ~15 min of fixtures for identical code). The leak scan, lint and commit scan above still run - the
