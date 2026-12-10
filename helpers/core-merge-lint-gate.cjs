@@ -116,6 +116,24 @@ function headOf(dir, args) {
   return git(['-C', dir, 'rev-parse', '--verify', '-q', rev]).trim();
 }
 
+/**
+ * FAST MODE (operator 2026-12-10, question tool: "Ja, sofort so (Recommended)"; analysis
+ * docs/research/zug-kritischer-pfad_v1_2026-12-10.md in the macOS brain): a branch built on the release branch is a
+ * train member. Its PR CI judges it before it can be merged, and the full run at the train head judges the train, so a
+ * red member branch reaches nobody - while the local stamp ran one at a time per machine (measured 3-10 min per member,
+ * 16 members = 1-2.5 h in a row, the critical path of release 2.1.13). A push to main or to the release branch itself
+ * keeps the stamp.
+ */
+function releaseMember(dir, head, args) {
+  const words = String(args || '').trim().split(/\s+/).filter((w) => w && !w.startsWith('-'));
+  let dst = words.length >= 2 ? words[1].replace(/^\+/, '').split(':').pop() : '';
+  if (!dst || dst === 'HEAD') { try { dst = git(['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD']).trim(); } catch (e) { return false; } }  // CHECK-OK: unreadable branch = no exemption (strict side)
+  dst = dst.replace(/^refs\/heads\//, '');
+  if (!dst || dst === 'HEAD' || dst === 'main' || dst === RELEASE_BRANCH) return false;
+  try { git(['-C', dir, 'merge-base', '--is-ancestor', `origin/${RELEASE_BRANCH}`, head]); return true; }
+  catch (e) { return false; }  // CHECK-OK: not built on the release branch (or no such ref) = the stamp is owed
+}
+
 function judgePush(cmd, repo, root, ps) {
   const t = pushTarget(cmd, repo, root, ps);
   if (!t) return null;
@@ -128,6 +146,10 @@ function judgePush(cmd, repo, root, ps) {
   try { head = headOf(dir, t.args); } catch (e) { return null; }
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
+  if (releaseMember(dir, head, t.args)) {
+    console.error(`core-push-lint-gate: ${head.slice(0, 7)} is built on ${RELEASE_BRANCH} - a member; its PR CI is its check`);
+    return null;
+  }
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-push-lint.sh --fast ${dir}\` detached (seconds; the full run belongs to a merge ` +
     'train head only), read its GREEN line, then push. Pushed on fixtures alone, the CI lint went red minutes later ' +
