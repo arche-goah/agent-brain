@@ -518,12 +518,15 @@ check "an answered question in a turn whose own text finds a mishap: a finding" 
 # (P5, P6, P8 and P10 were described, not quoted: rebuilt to the description).
 DQ2="$T/cwd-dq2"; mkdir -p "$DQ2/.claude/rules"
 printf '%s\n' '{"cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "question_patterns": ["\\b(warum|wieso|weshalb|woran liegt)\\b"], "own_action_patterns": ["\\b(ich|wir|mein\\w*|unser\\w*|skript\\w*|einstellung\\w*)\\b"], "stopword_patterns": ["^(?:offen|ursache|sobald|warum|wieso|seit)$"]}' > "$DQ2/.claude/rules/root-cause-patterns.json"
-{ user "why does the build fail?"; asst "Cause: the build fails because commit 4f2a1c9 dropped a bracket in the dispatcher."; } > "$T/rp1.jsonl"
-check "P1 a cause about a commit of ours (sha, build) stays a finding" "$T/rp1.jsonl" block "$CWD"
+# P1 and P3 since 2026-12-10 (second review): "of ours" is measured - the session made the commit / the merge in an earlier turn
+{ user "close the dispatcher bracket"; bcmd p1c "git commit -am 'dispatcher: close the bracket'"; asst "done"
+  user "why does the build fail?"; asst "Cause: the build fails because commit 4f2a1c9 dropped a bracket in the dispatcher."; } > "$T/rp1.jsonl"
+check "P1 a cause about a commit of ours (the session committed it) stays a finding" "$T/rp1.jsonl" block "$CWD"
 { user "why does the dispatcher deny every call?"; asst "Cause: pretool-dispatcher denies every call since its matcher list became empty."; } > "$T/rp2.jsonl"
 check "P2 a bare tool name of ours stays a finding" "$T/rp2.jsonl" block "$CWD"
-{ user "why is the release tag missing?"; asst "Cause: the release tag was never pushed after the merge."; } > "$T/rp3.jsonl"
-check "P3 a passive own omission (tag never pushed) stays a finding" "$T/rp3.jsonl" block "$CWD"
+{ user "merge the feature and tag it"; bcmd p3c "git merge feat/x && git tag v2.1.0"; asst "merged"
+  user "why is the release tag missing?"; asst "Cause: the release tag was never pushed after the merge."; } > "$T/rp3.jsonl"
+check "P3 a passive own omission (the session merged and tagged) stays a finding" "$T/rp3.jsonl" block "$CWD"
 { user "see https://x.test/a?b=1 - the lint is red"; asst "Cause: the lint is red because a fixture name changed."; } > "$T/rp4.jsonl"
 check "P4 a ? inside a URL asks nothing" "$T/rp4.jsonl" block "$CWD"
 { user "why does the game stutter? The battery is at 20 percent."; asst "Cause not measured: Windows throttles the CPU on battery."; } > "$T/rp5.jsonl"
@@ -544,6 +547,24 @@ check "a cause naming a file this turn wrote (without its extension) stays a fin
 check "a ? inside a URL of the answer does not undo a real question (control)" "$T/rp12.jsonl" allow "$CWD"
 { user "warum ruckelt das spiel im akku?"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt."; } > "$T/aq9.jsonl"
 check "an instance with own cause words but no own-action words gets no pass (its first person is invisible)" "$T/aq9.jsonl" block "$DE"
+# second content review of #908 (macOS instance, 2026-12-10): the impersonal "why is X empty/broken/black?" answered by our
+# own earlier change passed every word list. "Our work" is now what the SESSION touched - written paths, commands, MCP
+# inputs, this turn and earlier ones: each probe is held once the session acted on the object its cause line names.
+mcpc() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"%s","input":{"code":%s}}]}}\n' "$1" "$2" "$(js "$3")"; }
+{ user "export the renders as jpg"; bcmd q1 "sed -i 's/png/jpg/' config/export-filter.ini"; asst "set"
+  user "why is the output folder empty now?"; asst "Cause: the output folder is empty because the export filter was set to the wrong extension."; } > "$T/tq1.jsonl"
+check "probe 1: empty output folder, the cause names the export filter the session changed (a command)" "$T/tq1.jsonl" block "$CWD"
+{ user "move the css"; write "site/stylesheet.css" "body{}"; asst "moved"
+  user "why does the page look broken?"; asst "Cause: the page looks broken because the stylesheet link points at the old folder."; } > "$T/tq2.jsonl"
+check "probe 2: broken page, the cause names the stylesheet the session wrote (an earlier turn)" "$T/tq2.jsonl" block "$CWD"
+{ user "frame the facade"; mcpc q3 mcp__blender__execute_blender_code "bpy.data.objects['Camera'].location = (0, 2, 1)"; asst "placed"
+  user "why is the render black?"; asst "Cause: the render is black because the camera was placed inside the wall."; } > "$T/tq3.jsonl"
+check "probe 3: black render, the cause names the camera the session moved (an MCP call)" "$T/tq3.jsonl" block "$CWD"
+{ user "update the stylesheet"; write "site/stylesheet.css" "body{}"; asst "updated"
+  user "why does the projector flicker?"; asst "Cause not measured: the projector flickers because its refresh runs at 50 Hz against the 60 Hz mains."; } > "$T/tq4.jsonl"
+check "control: projector flicker with an outside 50/60 Hz cause, the session touched something else" "$T/tq4.jsonl" allow "$CWD"
+{ user "why is the output folder empty now?"; asst "Cause: the output folder is empty because the export filter was set to the wrong extension."; } > "$T/tq5.jsonl"
+check "control: the same cause line in a session that touched nothing it names (an outside cause by measurement)" "$T/tq5.jsonl" allow "$CWD"
 # --- 2026-12-02 (macOS instance, 85 transcripts / 21 days: 5 of 5): a correction about the agent's conduct answered with a
 # technical cause only - the line says why a check did not stop the agent, never why the agent did it
 { user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders, so every edit there asks."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc1.jsonl"

@@ -151,26 +151,42 @@ const BUILTIN_NOCARRIER = [
 // the OBJECT, not by a trigger (design from the macOS instance, shared memory core/reply-899-after-the-tag-root-cause-by-
 // object-2026-12-09): the 2026-10-28 class - a self-found cause with no correction - stays held. It passes only when the
 // operator's own message of the turn ASKED (question_patterns), every cause line shares a content word with that question
-// (stopword_patterns left out, simple inflection folded), no cause line names an own action or a brain tool
-// (own_action_patterns), the turn is no correction and the agent's own text finds no mishap. Other languages: the three
-// keys in root-cause-patterns.json.
+// (stopword_patterns left out, simple inflection folded), no cause line shares a content word with an object the SESSION
+// touched (touchedWords below) or names the brain's own machinery (own_action_patterns), the turn is no correction and the
+// agent's own text finds no mishap. Other languages: the three keys in root-cause-patterns.json.
 // A "?" asks only where it ends a sentence (content review of #908, probe P4: the "?" of a URL query counted as a question).
 const BUILTIN_QUESTION = ['\\?(?=[\\s)"\'\\]]|$)', '\\bwhy\\b', '\\bwhat causes\\b', '\\bhow come\\b'];
-// Our work in impersonal or passive form is our work too (same review, probes P1-P3, P9: a commit, a sha, a release tag
-// "never pushed", a bare tool name, a setting "set earlier in this run" passed with no first-person word): the artefact
-// words of our own output, a hex sha, a tool-shaped name, and "this run/turn/session" count as an own action. The core's
-// own helper and script names and the files written in the turn are added in answersQuestion.
+// What names OUR work by itself, whatever this session touched: the first person, the brain's own folders, a tool-shaped
+// name, "this run/session/agent" (probes P2, P8, P9 of the first review). The rest of "our work" is MEASURED, not read
+// from words (second content review of #908, macOS instance, 2026-12-10: the impersonal "why is X empty/broken/black?"
+// answered by our own earlier change passed every word list): the objects the session acted on - see touchedWords. The
+// artefact-word list (commit/push/merge/tag/release/branch/PR/fixture/lint/build), the hex sha, the script-file shape and the
+// turn's own written basenames went out with it; an object the session touched covers them, from this turn and earlier ones.
 const BUILTIN_OWN_ACTION = [
   '\\b(?:i(?!\\.e\\.)|we|my|our|me|us)\\b',
   '(?:^|[^\\w])(?:helpers|scripts|hooks|skills|workflows|rules)[\\\\/]',
   '\\.claude[\\\\/]',
-  '\\b[\\w-]+\\.(?:cjs|mjs|js|py|sh|ps1)\\b',
   '\\b[a-z]+(?:-[a-z]+)*-(?:gate|guard|hook|dispatcher|watcher|watch|checker|check|lint|sync|recorder|runner)\\b',
   '\\b(?:this|the|our|a|current) (?:session|agent|brain|gate|hook|skill|helper|run|turn)s?\\b',
-  '\\b(?:commit(?:s|ted)?|push(?:es|ed)?|merge[sd]?|tag(?:s|ged)?|release[sd]?|branch(?:es)?|PRs?|pull requests?'
-    + '|fixtures?|lint(?:s|ed)?|builds?|built)\\b',
-  '\\b(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b',
 ];
+// The objects the session acted on, as content words: the paths it wrote (Write, Edit, MultiEdit, NotebookEdit), the
+// commands it ran (Bash, PowerShell, Monitor - their targets stand in the command) and the MCP calls it made (tool name and
+// every string of the input), in this turn AND the earlier turns of the transcript the gate reads (its 4 MB tail). Reads
+// and searches touch nothing.
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+function touchedWords(turns, stopRx) {
+  const parts = [];
+  const strings = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
+  for (const t of turns || []) {
+    for (const c of t.calls || []) {
+      const inp = c.input || {};
+      if (WRITE_TOOLS.has(c.name)) parts.push(String(inp.file_path || inp.notebook_path || ''));
+      else if (typeof inp.command === 'string') parts.push(inp.command);
+      else if (/^mcp__/.test(String(c.name || ''))) parts.push(String(c.name).replace(/^mcp__/, ''), ...strings(inp));
+    }
+  }
+  return [...new Set(contentWords(parts.join('\n'), stopRx))];
+}
 // The core's own helper and script names (hyphenated basenames), read once: a bare "stop-dispatcher" is our tool.
 let CORE_TOOL_NAMES = null;
 function coreToolNames() {
@@ -205,7 +221,7 @@ function sameWord(a, b) {
   return n >= 4 && n >= Math.min(a.length, b.length) - 2 && Math.abs(a.length - b.length) <= 3;
 }
 /** The cause line that answers the operator's own question of the turn, or null (see BUILTIN_QUESTION above). */
-function answersQuestion(group, texts, causeRx, cwd, writes) {
+function answersQuestion(group, texts, causeRx, cwd, session) {
   // An instance that names its cause lines in another language but not its first-person words gets no pass: the English
   // own-action built-ins cannot see "ich habe ..." (replay 2026-12-09 over 213 transcripts of a German instance: 10 passes
   // with the built-ins alone, 4 of them a first-person cause about the agent's own change).
@@ -223,17 +239,16 @@ function answersQuestion(group, texts, causeRx, cwd, writes) {
   const askWords = contentWords(asked.join(' '), stopRx);
   const lines = texts.flatMap((t) => stripQuoted(t).split('\n')).filter((l) => causeRx.test(l));
   if (!lines.length) return null;
-  // the files this turn wrote and the core's own tools, by basename with and without extension
-  const names = new Set(coreToolNames());
-  for (const w of writes || []) {
-    const b = path.basename(String(w).replace(/\\/g, '/')).toLowerCase();
-    if (b.length >= 4) { names.add(b); names.add(b.replace(/\.[^.]+$/, '')); }
-  }
-  const named = [...names].filter((n) => n.length >= 4).map(escRx);
+  // the core's own tools, by name: ours whether or not this session touched them
+  const named = [...coreToolNames()].filter((n) => n.length >= 4).map(escRx);
   const toolRx = named.length ? new RegExp(`(?:^|[^\\w-])(?:${named.join('|')})(?![\\w-])`, 'iu') : null;
+  const touched = touchedWords(session, stopRx);
   for (const l of lines) {
     if (ownRx.test(l) || (toolRx && toolRx.test(l))) return null;
-    if (!contentWords(l, stopRx).some((w) => askWords.some((a) => sameWord(a, w)))) return null;
+    const words = contentWords(l, stopRx);
+    // a cause about an object this session acted on is about our work, however impersonal its words
+    if (words.some((w) => touched.some((o) => sameWord(o, w)))) return null;
+    if (!words.some((w) => askWords.some((a) => sameWord(a, w)))) return null;
   }
   return lines[0];
 }
@@ -1032,7 +1047,7 @@ function gate(input) {
     const own = !corrected || ownCauseIn(texts, causeRx, loadPatterns(cwd, 'own_cause_patterns', BUILTIN_OWN_CAUSE, 'imu'));
     if (mech && registered && !gaps.length && own) return;
     // the answer to the operator's own question about a thing outside our work owes neither carrier nor entry
-    if (!fired && !corrected && !registered && answersQuestion(group, texts, causeRx, cwd, writes)
+    if (!fired && !corrected && !registered && answersQuestion(group, texts, causeRx, cwd, turns)
       && !selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'))) return;
     const missing = [!own && 'the cause names no own conduct (a correction is two findings: the thing, and what YOU read, '
       + 'skipped or assumed that produced it - a cause line in the first person with the fault, e.g. "Cause: I took the '
@@ -1180,7 +1195,7 @@ function review(args) {
         if (!t.writes.some(isMechanismWrite) && !causeIn(t.texts, rxN)) {
           causeNoMech++;
           // the answer to the operator's own question (the live gate's pass, 2026-12-09), marked so it can be judged by hand
-          const ans = correctionIn(t.prompt, rxC) || selfSurprise(t.texts, rxS) ? null : answersQuestion([t], t.texts, rxZ, cwd, t.writes);
+          const ans = correctionIn(t.prompt, rxC) || selfSurprise(t.texts, rxS) ? null : answersQuestion([t], t.texts, rxZ, cwd, turns.slice(0, i + 1));
           const answer = Boolean(ans);
           if (answer) { causeAnswer++; answerList.push(`${t.when.slice(0, 10)} ${path.basename(f, '.jsonl').slice(0, 8)}: "${t.prompt.replace(/\s+/g, ' ').slice(0, 100)}" -> "${ans.trim().slice(0, 140)}"`); }
           causeNoMechList.push(`${t.when.slice(0, 10)} ${path.basename(f, '.jsonl').slice(0, 8)}: "${t.prompt.replace(/\s+/g, ' ').slice(0, 100)}"${answer ? ' (answers the operator\'s question)' : ''}`);
