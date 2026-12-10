@@ -90,6 +90,26 @@ mkdir -p "$T/hm"; ln -s "$T/proj" "$T/hm/proj" 2>/dev/null || cp -R "$T/proj" "$
 out=$(HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")" node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C ~/proj commit -m t -- firmware/main.c"}})))' "$G" "$B")
 has "a ~ path in -C is the home folder" "$out" "proj/firmware"
 lacks "a ~ path in -C does not land in the cwd" "$out" "brain/firmware"
+# 2026-12-06 (MA3 session record): `W=<scratch worktree>; git -C $W commit -- mcp/scripts/x.sh` from the brain was
+# recorded as <brain>/mcp/scripts, a folder that does not exist
+mkdir -p "$T/wt/.git" "$T/wt/mcp/scripts"; WT="$(native "$T/wt")"
+out=$(node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"W="+process.argv[3]+"; git -C $W commit -q -m x -- mcp/scripts/onpc-watch.sh"}})))' "$G" "$B" "$WT")
+has "a -C through a variable set in the same command lands in its folder" "$out" "wt/mcp/scripts"
+lacks "a -C through a variable set in the same command never lands in the cwd" "$out" "brain/mcp"
+out=$(node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C $NOT_SET_HERE commit -q -m x -- mcp/scripts/onpc-watch.sh"}})))' "$G" "$B")
+[ "$out" = "[]" ] && ok "a -C through a variable the command does not set records no area" || bad "unset variable: '$out'"
+# 2026-12-06: a peer with file claims (scripts/onpc-watch*.sh) wrote scripts/onpc-watch.sh; the other session wrote
+# scripts/hooks/x.cjs - "both write scripts/hooks" came every few minutes. Against a file-claim holder, only a common file meets.
+fl=$(node -e '
+const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
+const claimAt=new Date(now-36e5).toISOString();
+const ma3={id:"m",name:"ma3",claims:[{path:r+"/scripts/onpc-watch.sh",file:true,at:claimAt}],areas:{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/onpc-watch.sh"]}}};
+const core=(f)=>({id:"c",name:"core",claims:[],areas:{[r+"/scripts/hooks"]:{at,root:r,files:[f]}}});
+const a=overlaps(core(r+"/scripts/hooks/x.cjs"),[ma3],now).map(o=>o.why+" "+o.path);
+const b=overlaps({...ma3,areas:{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}}},[core(r+"/scripts/hooks/x.cjs")],now).map(o=>o.why+" "+o.path);
+process.stdout.write(JSON.stringify({a,b}));' "$G" "$B")
+case "$fl" in *'"a":[]'*) ok "against a file-claim holder, folders that contain each other are no overlap" ;; *) bad "file-level: $fl" ;; esac
+case "$fl" in *'"b":["both write'*) ok "control: the same file written by both is still an overlap" ;; *) bad "file-level control: $fl" ;; esac
 
 out=$(ask s-b "check what the other session is doing")
 has "the operator's prompt about other sessions injects the map" "$out" "<session-map>"

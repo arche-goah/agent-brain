@@ -25,7 +25,7 @@ const { execFileSync } = require('child_process');
 function members(dir, base, head) {
   const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const isAncestor = (a, b) => {
-    try { git('merge-base', '--is-ancestor', a, b); return true; } catch (e) { return false; }
+    try { git('merge-base', '--is-ancestor', a, b); return true; } catch (e) { return false; }  // CHECK-OK: not an ancestor or git failed - the commit is then judged as a plain commit, never passed
   };
   // %P and `rev-parse sha^2` are useless here: --first-parent rewrites the parents %P prints, and a shallow clone (the
   // brain's core submodule) grafts a merge to one parent - measured 2026-12-10 on b42b3481. The commit object itself
