@@ -81,6 +81,8 @@ local_context() { # $1 = variable name -> prints its local value, rc 1 when ther
     HEAD) git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null ;;
     # The fixture step (2026-12-06): its counts compare against main, and they are kept per OS under runner.os's names.
     COUNTS_BASE) [[ -n "$main" ]] && echo origin/main ;;
+    # The CI splits the suites into shards per OS (2026-12-10); a local run is the one shard holding every suite.
+    SHARD) echo 1/1 ;;
     FIXTURE_OS) case "$(uname -s)" in Darwin) echo macOS ;; Linux) echo Linux ;; MINGW*|MSYS*|CYGWIN*) echo Windows ;; *) return 1 ;; esac ;;
     *) return 1 ;;
   esac
