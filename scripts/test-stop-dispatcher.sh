@@ -563,6 +563,19 @@ case "$OUT8" in *'"decision":"block"'*) bad "a subagent stop blocked (rows run a
 case "$(cat "$CFG8/.claude-state/sub-probe.jsonl" 2>/dev/null)" in *'would_block'*) ok "the subagent row ran and recorded";; *) bad "the subagent row did not record";; esac
 [ -f "$CFG8/.claude-state/main-probe.jsonl" ] && bad "a row without subagent:true ran on a subagent stop" || ok "a row without subagent:true sits a subagent stop out"
 case "$(feed8 Stop)" in *'MAINROW'*) ok "the main Stop still runs every row (control)";; *) bad "main Stop lost its rows";; esac
+# An agent that reports through the SubagentHandback tool (Claude Code v2.1.271+, measured 2026-12-06 on a macOS
+# instance: 2 of 2 agent transcripts carried their report only there, the last text block was closing text or empty):
+# the rows must read the REPORT, not the closing text.
+SEEN="$T/seen-probe.cjs"
+printf '%s\n' "const fs=require('fs');let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const i=JSON.parse(d);let last='';for(const l of fs.readFileSync(i.transcript_path,'utf8').split('\n')){if(!l)continue;const r=JSON.parse(l);const c=(r.message||{}).content;if(r.message&&r.message.role==='assistant'&&Array.isArray(c))for(const b of c)if(b.type==='text')last=b.text;}fs.writeFileSync(process.env.CLAUDE_PROJECT_DIR+'/.claude-state/seen.txt',last);});" > "$SEEN"
+printf '{"checks":[{"label":"SEENROW","marker":"SEEN-PROBE","cmd":"%s","mode":"record","subagent":true}]}' "$(inprobe "$CFG8" "$SEEN")" > "$CFG8/.claude/rules/stop-checks.json"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"h1","name":"SubagentHandback","input":{"message":"REPORT: 12 of 12 measured"}}]}}' \
+  '{"message":{"role":"assistant","content":[{"type":"text","text":"closing words"}]}}' > "$AGT"
+feed8 SubagentStop > /dev/null
+case "$(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)" in *'REPORT: 12 of 12 measured'*) ok "a handed-back report is what the agent rows read";; *) bad "the rows read the closing text, not the handed-back report: $(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)";; esac
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"plain final text"}]}}' > "$AGT"
+feed8 SubagentStop > /dev/null
+case "$(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)" in 'plain final text') ok "an agent without a handback is read as it stands (control)";; *) bad "plain agent transcript changed: $(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)";; esac
 rm -rf "$CFG8"
 
 echo

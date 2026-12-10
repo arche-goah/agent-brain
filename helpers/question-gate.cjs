@@ -511,6 +511,15 @@ function preTool(input) {
     }));
     return;
   }
+  // Kind and matter in plain words (rules/intelligence.md): a code is a lookup handle, at most the trailing reference
+  // in parentheses. Ported 2026-12-09 from the Windows instance (operator 2026-10-26, translated: "no idea what you
+  // mean - I do not have the context you have"); the reader is question-codes.cjs. A RECORD, not a refusal (macOS
+  // content review under "Fewest holds", #918, 2026-12-10): the question goes on, `list` counts it at the session start.
+  try {
+    const qc = require('./question-codes.cjs');
+    const codes = qc.findings(input.tool_input, root(input.cwd));
+    if (codes.length) qc.record(root(input.cwd), input.session_id, codes);
+  } catch (e) { /* the other question checks still run */ }  // CHECK-OK: a reader that cannot load records nothing; it never held a question
   const state = load(root(input.cwd));
   const hits = [];
   for (const q of qs) {
@@ -631,6 +640,13 @@ function cli(args) {
     return 0;
   }
   if (args[0] === 'list') {
+    // The count of the question-codes record (question-codes.cjs): silent at zero, like every clean check.
+    let rec = { n: 0 };
+    try { rec = require('./question-codes.cjs').count(r); } catch (e) { rec = { n: 0 }; }  // CHECK-OK: no reader, no count line; the open questions still list
+    if (rec.n) {
+      console.log(`questions that carried an internal code as their main word: ${rec.n} in 14 days, ${rec.sessions} session(s) - `
+        + 'say what it is in plain words, the code only in parentheses at the end (record .claude-state/question-codes.jsonl)');
+    }
     const open = Object.entries(state).filter(([, v]) => ['open', 'deferred', 'unanswered'].includes(v.status));
     if (!open.length) return 0;
     console.log(`open questions to the operator: ${open.length}`);

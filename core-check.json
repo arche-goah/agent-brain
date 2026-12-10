@@ -12,13 +12,13 @@
     "review_request": 48,
     "blocking_finding": 24,
     "incoming_request": 24,
-    "derived_ledger_todo": 336
-  },
-  "_due_hours_proposed": "PROPOSED, not decided: the operator decides them (design section 6, D4). The judge measures rows against them and lists the ones past due on their own line; they never make C4 red until they move into due_hours.",
-  "due_hours_proposed": {
+    "derived_ledger_todo": 336,
     "red_check": 24,
     "own_ledger_row": 168
   },
+  "_due_hours_decided_2026_12_06": "red_check 24 h and own_ledger_row 168 h moved from proposed into due_hours: the operator decided D4 on 2026-12-05 (question tool, 'as proposed'). due_hours_proposed stays as the place for the next proposal.",
+  "_due_hours_proposed": "PROPOSED, not decided: the operator decides them (design section 6, D4). The judge measures rows against them and lists the ones past due on their own line; they never make C4 red until they move into due_hours.",
+  "due_hours_proposed": {},
   "_due_hours_not_built": "red check on main (4 h) and train with all-but-one condition met (24 h): main's check runs are not collected; the train state is C5's 'met except own step' row, which is red at once.",
   "_session_owner_patterns": "C3: an exit line whose owner is ONE session (it ends; nothing of the party reads its promise). 'the next session' is party-level and must not match. English only - an instance whose ledgers use another language adds its forms in the table's config.",
   "session_owner_patterns": [
