@@ -664,8 +664,10 @@ function promptModes(transcriptPath, cwd) {
       off = w.off.test(own);
       on = !off && !asks && ordersOn(w.on, own);
     }
-    // Presence words open the asking window and switch nothing - no mode question (BUILTIN_PRESENT).
-    if (w.present && w.present.test(own)) { asks = true; off = false; on = false; }
+    // Presence words open the asking window and switch nothing ON - no mode question (BUILTIN_PRESENT). They never cancel an
+    // off-word read in the same prompt, by words or by record (release review 2.1.13, finding on #728: "I am back, stop the
+    // autonomous mode" stayed autonomous - the operator's switch OFF was dropped by the word an operator uses to take over).
+    if (w.present && w.present.test(own)) { asks = true; on = false; }
     // A mode word that would CHANGE the mode waits for the mode-confirm answer; one that names the mode already in force
     // changes nothing and asks nothing (an order after this session's close counts as a change).
     const at = Date.parse(d.timestamp) || null;
