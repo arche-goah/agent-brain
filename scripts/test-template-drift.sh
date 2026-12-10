@@ -90,6 +90,9 @@ runv() { "$PY" "$S" --repo "$(native "$T/$1")" --template "$(native "$TPLV")" --
 brain v1 '{"permissions":{"allow":["Bash(git status*)"]}}'
 out="$(runv v1)"
 case "$out" in *'note: settings: 1 setting(s)'*'"viewMode": "focus"'*) case "$out" in *_viewMode*|*'!!'*) bad "comment key named or line loud: '$out'";; *) ok "an unset template setting is named, as a note";; esac;; *) bad "unset viewMode not named: '$out'";; esac
+# Windows review of #685, round two: the note named only settings.json, while a per-person value in settings.local.json
+# also counts as the brain's choice - the note names that way out.
+case "$out" in *'settings.local.json'*) ok "the note names settings.local.json for a per-person value";; *) bad "the note does not name settings.local.json: '$out'";; esac
 brain v2 '{"viewMode":"default","permissions":{"allow":["Bash(git status*)"]}}'
 out="$(runv v2)"
 [ -z "$out" ] && ok "a brain that sets its own view is silent" || bad "own value reported: '$out'"

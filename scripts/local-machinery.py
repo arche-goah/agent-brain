@@ -69,6 +69,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 # The session start reads this output through a pipe; unpinned, Windows Python emits the
 # em dashes in the cp1252 codepage and ends lines CRLF (core register docs/os-traps.md OS-9).
 try:
@@ -128,12 +131,13 @@ def review_due(decl, today, review_all=False, since_core=None, touched=None):
                       else f"{key} ({sec}, reviewed {rev or 'never'}, cadence {days} days)" for rev, sec, key, days in due[:batch]]
 
 
+UNREADABLE = []  # one line per present file that cannot be read; main() prints them
+
+
 def load(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+    """None for a missing file, as before; a present file that cannot be read is None too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json or local-machinery.json was read as absent)."""
+    return json_file.load(path, None, UNREADABLE)
 
 
 def read(path, cap=262144):
@@ -1084,7 +1088,12 @@ def alpha_records(decl, repo, home, today):
                         dirs[:] = []
                     times += [(pathlib.Path(top) / f).stat().st_mtime for f in files if f not in OS_METADATA]
                 if not times:
-                    continue   # an empty folder counts as armed, like an empty file
+                    # an empty folder counts as armed only for `record_days` after it was made (weak-checks run
+                    # 2026-11-29, S16: an empty folder passed for good, an instrument that never wrote stayed "armed")
+                    age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+                    if age > days:
+                        out.append(f"{key} (record {r} is an empty folder, made {age} d ago - nothing ever written)")
+                    continue
                 age = (now - datetime.date.fromtimestamp(max(times))).days
                 if age > days:
                     out.append(f"{key} (record {r} not written for {age} d)")
@@ -1211,6 +1220,8 @@ def main(argv):
             if not decl.get("identity_tokens"):
                 c += " [no identity_tokens declared: general items cannot be told apart]"
         print(MESSAGES[cls].format(n=len(xs), x=short(xs), c=c))
+    for n in dict.fromkeys(UNREADABLE):
+        print(f"!! local machinery: unreadable: {n}")
     if any(found[c] for c in CLASSES) or C.unchecked:
         counts = " ".join(f"{c}={n_due if c == 'review' else len(uniq(found[c]))}" for c in CLASSES)
         un = f" unchecked={','.join(C.unchecked)}" if C.unchecked else ""

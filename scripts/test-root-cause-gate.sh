@@ -242,9 +242,9 @@ check "failure class named by the operator, reply says fixed" "$T/t3.jsonl" bloc
 # --- must allow: a cause named, in any text of the turn — with its mechanism and its register entry
 # (2026-10-28: a cause named is half the step; the same turn writes the carrier and the register)
 REG="docs/maintenance/carrier-register.md"
-{ user "go"; asst "ok"; user "that is already active! something went wrong"; asst "Cause: the register record is a snapshot of 2026-10-16, nothing re-measured the topic (question-gate.cjs list, line 296). Class: every deferred record."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/t4.jsonl"
+{ user "go"; asst "ok"; user "that is already active! something went wrong"; asst "Cause: the register record is a snapshot of 2026-10-16, nothing re-measured the topic (question-gate.cjs list, line 296); I asked from the record without reading the topic. Class: every deferred record."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/t4.jsonl"
 check "correction answered with a cause line, a mechanism and the register" "$T/t4.jsonl" allow "$CWD"
-{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Reading the record."; tres; asst "The cause was a stale record (asked 2026-10-16, never re-measured)."; write "scripts/recheck.py"; write "$CWD/$REG"; } > "$T/t5.jsonl"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Reading the record."; tres; asst "The cause was a stale record (asked 2026-10-16, never re-measured) - I took it as current without reading the topic."; write "scripts/recheck.py"; write "$CWD/$REG"; } > "$T/t5.jsonl"
 check "the cause named in a later text of the same turn" "$T/t5.jsonl" allow "$CWD"
 { user "go"; asst "ok"; user "something went wrong, leave it, nothing to build there"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
 Carrier: none — the cause is unknown, operator-ok: \"leave it, nothing to build there\""; write "$CWD/$REG"; } > "$T/t6.jsonl"
@@ -485,12 +485,30 @@ check "edit adds the replay line to an entry without invariant" "$T/t37.jsonl" b
 
 # --- other languages only as instance data (the German lines here are DATA an instance carries)
 DE="$T/cwd-de"; mkdir -p "$DE/.claude/rules"
-printf '%s\n' '{"correction_patterns": ["\\bschief ?gelaufen\\b", "\\bist doch schon\\b"], "cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"]}' > "$DE/.claude/rules/root-cause-patterns.json"
+printf '%s\n' '{"correction_patterns": ["\\bschief ?gelaufen\\b", "\\bist doch schon\\b"], "cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "own_cause_patterns": ["\\b(ich|habe ich)\\b[^\\n]{0,60}\\b(ohne|statt)\\b"]}' > "$DE/.claude/rules/root-cause-patterns.json"
 { user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Frage im Register geschlossen."; } > "$T/t14.jsonl"
 check "German correction without instance data" "$T/t14.jsonl" allow "$CWD"
 check "German correction with instance data, no cause" "$T/t14.jsonl" block "$DE"
-{ user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., das Thema war seitdem ungelesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
+{ user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., ich habe ihn gefragt, ohne das Thema zu lesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
 check "German correction with a German cause line" "$T/t15.jsonl" allow "$DE"
+# --- 2026-12-02 (macOS instance, 85 transcripts / 21 days: 5 of 5): a correction about the agent's conduct answered with a
+# technical cause only - the line says why a check did not stop the agent, never why the agent did it
+{ user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders, so every edit there asks."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc1.jsonl"
+check "a correction answered with a technical cause only (the 2026-12-02 case)" "$T/oc1.jsonl" block "$CWD"
+{ user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders.
+I took the commit error as an obstacle and worked around it without reading it."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc2.jsonl"
+check "the same with the agent's own conduct after the cause line" "$T/oc2.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Cause unknown - the record of that day is gone."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc3.jsonl"
+check "a correction answered with cause unknown owes no conduct" "$T/oc3.jsonl" allow "$CWD"
+{ WHEN="$NOW" user "go"; asst "Cause: the generator took the pad positions from the photo."; run "node scripts/replay.cjs" "2 cases in 40 transcripts"; sh "python3 /x/fix.py scripts/gen.py"; sh "cat /x/e.md >> $REG"; } > "$T/oc4.jsonl"
+check "a cause without a correction owes no conduct (negative control)" "$T/oc4.jsonl" allow "$SHW"
+# --- 2026-12-02: an access error whose text names the cause, worked around without saying it
+{ user "commit the stock list"; bashq s1; okres s1 true "fatal: pathspec 'docs/business/lager/bestand.csv' is beyond a symbolic link"; asst "Committed in the business repo instead."; } > "$T/sl1.jsonl"
+check "a commit through a symlinked folder done elsewhere, unclassified" "$T/sl1.jsonl" block "$CWD"
+{ user "start the probe"; bashq s2; okres s2 true "OSError: [Errno 48] Address already in use"; asst "Bound to 9001 instead."; } > "$T/sl2.jsonl"
+check "a port that would not bind moved silently" "$T/sl2.jsonl" block "$CWD"
+{ user "commit the stock list"; bashq s3; okres s3 true "fatal: pathspec 'x' did not match any file(s) known to git"; asst "Wrong file name, fixed."; } > "$T/sl3.jsonl"
+check "a plain pathspec typo is no access signal (negative control)" "$T/sl3.jsonl" allow "$CWD"
 
 # --- the review: counts over a directory of transcripts, carrier = a mechanism file written
 # within five turns
@@ -572,6 +590,30 @@ check "a mid-turn correction followed by another message, answered without a cau
 { user "work through the list"; asst "on it"; qcmd "that is already active! something went wrong"; asst "On it."; qcmd "and note the log path for later"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
 Carrier: none — the cause is unknown, nothing to build until it is measured, operator-ok: \"that is already active! something went wrong\""; write "$CWD/$REG"; } > "$T/q5.jsonl"
 check "the cause named after the later message answers the earlier correction" "$T/q5.jsonl" allow "$CWD"
+# --- a correction given as a question-tool answer (2026-12-05, macOS instance: of 22 reproach-shaped answers since
+# 2026-11-04 none was judged - the gate read typed prompts and mid-turn messages only)
+ans() { printf '{"type":"user","timestamp":"2026-10-26T10:05:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "User has answered your questions: \"Release now?\"=\"$2\". You can now continue.")"; }
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa1.jsonl"
+check "a correction given as a question-tool answer, answered without a cause" "$T/qa1.jsonl" block "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
+Carrier: none — the cause is unknown, nothing to build until it is measured, operator-ok: \"why did you wait with it? something went wrong\""; write "$CWD/$REG"; } > "$T/qa2.jsonl"
+check "  ... answered with a cause line after the answer" "$T/qa2.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "Yes, release now (Recommended)"; asst "Released."; } > "$T/qa3.jsonl"
+check "negative control: a plain choice in the question tool is no correction" "$T/qa3.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; refuse a1 "held"; asst "Released."; } > "$T/qa4.jsonl"
+check "negative control: a refused question (error result) carries no operator words" "$T/qa4.jsonl" allow "$CWD"
+# the classifier's answer record of THIS question decides, not the nearest other one (measured 2026-12-05: two answers a
+# minute apart, the first record was the other question's)
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "hmm, the other way"; asst "Released."; } > "$T/qa5.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:04:59.000Z","mode":"answer","session":"qa5","model":{"correction":false},"prompt":"Question: Something else entirely?"}' \
+  '{"at":"2026-10-26T10:05:30.000Z","mode":"answer","session":"qa5","model":{"correction":true},"prompt":"Question: Release now?"}' > "$T/ic5.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic5.jsonl")" check "the record naming this question reads it as a correction (no word hit)" "$T/qa5.jsonl" block "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa6.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:05:02.000Z","mode":"answer","session":"qa6","model":{"correction":false},"prompt":"Question: Release now?"}' > "$T/ic6.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic6.jsonl")" check "  ... and its no beats a word hit (the model decides, operator 2026-11-18)" "$T/qa6.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "Yes, release now (Recommended)"; asst "Released."; } > "$T/qa7.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:05:01.000Z","mode":"answer","session":"qa7","model":{"correction":true},"prompt":"Question: Something else?"}' > "$T/ic7.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic7.jsonl")" check "picking the recommended option is no correction, even next to a sibling's correction record" "$T/qa7.jsonl" allow "$CWD"
 
 # --- --pre (PreToolUse): in a correction turn the class comes before the instance (operator 2026-11-03: "or once again
 # only the instance fixed afterwards instead of the class?"). The day's case: the first edit went to the model script.

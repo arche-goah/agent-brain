@@ -1,0 +1,12 @@
+{
+  "_doc": "Exception classes for a run or rebuild above a release's default plan (one review and one hand check per OS at the frozen train head). A run in a class is allowed and recorded; an instance may add classes, never remove one. Readers: helpers/train-freeze.cjs (merge-train.sh --class).",
+  "classes": {
+    "behaviour-after-review": "a blocking finding fixed, or a member's code changed after the frozen review - the changed behaviour is checked again",
+    "ci-red": "a red or flaky job at the head - whether the red is real (rerun) or the fix (new head)",
+    "security": "a member touches a gate, a guard, secrets, publication or push paths after the review - the safety boundary itself",
+    "machinery-late": "a gate or release-machinery fix that cannot wait for the next machinery train - the gate that judges this train",
+    "operator-word": "the operator orders a member in after the freeze (quoted, dated in --why)",
+    "platform-specific": "a change that only shows on one OS (path, shell, encoding)",
+    "unclassified": "none of the above - allowed, never refused for budget, and itself a finding"
+  }
+}

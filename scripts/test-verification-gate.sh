@@ -12,11 +12,10 @@ native() {
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-G="$ROOT/helpers/verification-gate.cjs"
-[ -f "$G" ] || G="$ROOT/core/helpers/verification-gate.cjs"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad, the subject and the decision come from the shared fixture library.
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/verification-gate.cjs
 
 # Instance language for the done claim lives in watch-gate.json (one place, done-claim.cjs).
 mkdir -p "$T/de/.claude/rules" "$T/empty"
@@ -32,13 +31,9 @@ meta()  { printf '{"isMeta":true,"sourceToolUseID":"toolu_x","message":{"role":"
 # $1 name, $2 block|allow, $3 cwd, $4 extra payload fields (json, optional)
 run_case() {
   local name="$1" want="$2" cwd="${3:-$T/empty}" extra="${4:-}"
-  local out
-  out="$(printf '{"transcript_path":"%s","cwd":"%s"%s}' "$(native "$T/$name.jsonl")" "$(native "$cwd")" "$extra" | node "$G" 2>&1)"
-  if [ "$want" = block ]; then
-    case "$out" in *VERIFICATION-GATE*) ok "$name blocks";; *) bad "$name did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$name allows" || bad "$name blocked wrongly: '$out'"
-  fi
+  local out rc
+  out="$(printf '{"transcript_path":"%s","cwd":"%s"%s}' "$(native "$T/$name.jsonl")" "$(native "$cwd")" "$extra" | node "$G" 2>&1)"; rc=$?
+  if [ "$want" = block ]; then assert_block "$name" "$out" "$rc"; else assert_silent "$name" "$out" "$rc"; fi
 }
 
 # --- the case: code edited, "all done", skill never loaded
@@ -74,5 +69,4 @@ out="$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$T/missing.jsonl"
 [ -z "$out" ] && ok "missing transcript allows (fail-open)" || bad "missing transcript: '$out'"
 
 echo
-[ "$fail" -eq 0 ] && echo "verification-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

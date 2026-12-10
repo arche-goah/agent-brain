@@ -23,8 +23,9 @@ cd "$ROOT" || exit 1
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad, the subject and the decision come from the shared fixture library (a missing gate is a FAIL in the core
+# repo, not "another layout"; a block is the decision field, never the gate name in the text).
+. "$(dirname "$0")/fixture-lib.sh"
 # A path that travels INSIDE data (a JSON field, an env var read by a native process) is
 # not translated by the shell — on Git Bash node would receive /tmp/... and resolve nothing,
 # so every must-block case read an empty transcript and "passed" by staying silent. Measured
@@ -33,21 +34,20 @@ bad() { echo "  FAIL $1"; fail=1; }
 native() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi
 }
-resolve() { for c in "core/$1" "$1"; do [ -f "$c" ] && { printf '%s' "$c"; return 0; }; done; return 1; }
-HOOK=$(resolve helpers/recall-gate.cjs) || { echo "  --  recall-gate not in this layout"; exit 0; }
+need_subject HOOK helpers/recall-gate.cjs
 
 # $1 name, $2 transcript, $3 block|allow, $4 cwd (config root), $5.. extra args
 run_hook() {
   local name="$1" tr="$2" want="$3" cwd="$4"; shift 4
-  local out
+  local out rc
   out=$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$cwd")" \
-        | CLAUDE_PROJECT_DIR="$(native "$cwd")" node "$HOOK" "$@" 2>&1)
+        | CLAUDE_PROJECT_DIR="$(native "$cwd")" node "$HOOK" "$@" 2>&1); rc=$?
   if [ "$want" = "block" ]; then
-    case "$out" in *RECALL-GATE*) ok "$name blocks";; *) bad "$name did not block: ${out:0:140}";; esac
+    assert_block "$name" "$out" "$rc"
   elif [ "$want" = "record" ]; then
     case "$out" in *'"record"'*'"would_block":true'*) ok "$name records";; *) bad "$name no record: ${out:0:140}";; esac
   else
-    [ -z "$out" ] && ok "$name allows" || bad "$name blocked wrongly: ${out:0:140}"
+    assert_silent "$name" "$out" "$rc"
   fi
 }
 
@@ -112,4 +112,4 @@ mkdir -p "$T/cfg2/.claude/rules"
 printf '{"verifyVerbs": ["zzzz-no-such-word"]}\n' > "$T/cfg2/.claude/rules/recall-tools.json"
 run_hook "13 instance replaces the word list" "$T/c8.jsonl" allow "$T/cfg2"
 
-exit $fail
+fixture_end

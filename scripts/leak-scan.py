@@ -148,7 +148,9 @@ def add_instance_checks(root):
                        re.compile("|".join(rf"\b{re.escape(n)}s?\b" for n in names), re.I)))
     if instances:
         CHECKS.append(("instance",
-                       re.compile("|".join(re.escape(i) for i in instances), re.I)))
+                       # left boundary only: a German compound starting with the name is still the name
+                       # ("Quellhofparty"), a run of letters inside an encoded blob is not
+                       re.compile("|".join(rf"(?<![A-Za-z0-9+/]){re.escape(i)}" for i in instances), re.I)))
 
 
 def files(only=None):

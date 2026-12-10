@@ -90,6 +90,31 @@ dup="$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")
 [ -z "$dup" ] && ok "template matters and retired ids are disjoint" || bad "template matters and retired ids are disjoint" "both: $dup"
 cp "$HERE/../templates/rules-instance/operator-only.json" "$B/.claude/rules/operator-only.json"
 
+# 5d — guards that demand the operator's word name a matter of the list (coherence register 2026-12-05 §P0-2, macOS
+# instance: a download guard and a bench guard demanded the word for matters the list did not name)
+# The template maps exactly the core's own word-guards (a new core guard without a mapping turns this red):
+cp "$HERE/../mechanism-rules.json" "$B/core/mechanism-rules.json"
+out="$(run)"
+hasnt "the template's guards map exactly the core's needs_operator_word rules" "guard" "$out"
+printf '[{"id":"download","needs_operator_word":true},{"id":"free"}]\n' > "$B/.claude/rules/mechanism-rules.json"
+printf '{"rules":[{"was":"a destructive push in a form no","needs_operator_word":"True"},{"was":"x"}]}\n' > "$B/core/mechanism-rules.json"
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); d.pop("guards",None); json.dump(d,open(sys.argv[1],"w"))' "$(native "$B/.claude/rules/operator-only.json")"
+out="$(run)"
+hasnt "no guards key: the mapping is not judged yet" "demands the operator's word" "$out"
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); d["guards"]={"download":"money"}; json.dump(d,open(sys.argv[1],"w"))' "$(native "$B/.claude/rules/operator-only.json")"
+out="$(run)"
+has "an unmapped core guard is named" "guard core:a destructive push in a form demands" "$out"
+hasnt "the mapped instance guard is not named" "guard download demands" "$out"
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); d["guards"]={"download":"nosuch","core:a destructive push in a form":"release","gone":"release"}; json.dump(d,open(sys.argv[1],"w"))' "$(native "$B/.claude/rules/operator-only.json")"
+out="$(run)"
+has "a mapping to an unknown matter is named" "maps to 'nosuch'" "$out"
+has "a stale mapping is named" "names gone, which no guard" "$out"
+"$PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); d["guards"]={"download":"money","core:a destructive push in a form":"release"}; json.dump(d,open(sys.argv[1],"w"))' "$(native "$B/.claude/rules/operator-only.json")"
+out="$(run)"
+hasnt "every guard mapped to a matter: silent on guards" "guard" "$out"
+rm -f "$B/.claude/rules/mechanism-rules.json" "$B/core/mechanism-rules.json"
+cp "$HERE/../templates/rules-instance/operator-only.json" "$B/.claude/rules/operator-only.json"
+
 # 6 — an empty list is a finding
 printf '{"matters":[]}\n' > "$B/.claude/rules/operator-only.json"
 out="$(run)"

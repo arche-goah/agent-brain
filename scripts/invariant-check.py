@@ -170,6 +170,7 @@ def counts(root, pattern, paths):
 
     out = {}
     rootp = Path(root)
+    read = 0
     for target in targets or ["."]:
         tp = (rootp / target).resolve()
         files = []
@@ -181,10 +182,15 @@ def counts(root, pattern, paths):
                 files.extend(Path(dirpath) / f for f in filenames if wanted(f))
         else:
             raise RuntimeError(f"path not found: {target}")
+        read += len(files)
         for p in files:
             n = count_file(p)
             if n > 0:
                 out[p.relative_to(rootp.resolve()).as_posix()] = n
+    # A search that read no file measured nothing: "0 hits" there is no green (weak-checks audit 2026-11-29: a
+    # paths filter with a typo, --include=*.bash, read 0 files and reported ok while a real hit stood in a .sh file).
+    if read == 0:
+        raise RuntimeError("search spans nothing: the paths/--include filter matched 0 files")
     return out
 
 

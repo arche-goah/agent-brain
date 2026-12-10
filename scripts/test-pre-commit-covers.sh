@@ -94,6 +94,21 @@ echo on > "$R/env-probe.txt"; gq -C "$R" add env-probe.txt scripts/test-env-prob
 o=$(cd "$R" && GIT_INDEX_FILE="$R/.git/index" bash "$HOOK" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && ok "a fixture runs without the commit's GIT_INDEX_FILE" || bad "git env reached the fixture" "rc=$rc out: $o"
 
+gq -C "$R" reset -q
+# a Python fixture named test-<name>.py takes part too (2026-12-05: it could not opt in and ran only at the next start)
+echo '{"on": false}' > "$R/.claude/rules/py-rules.json"
+printf '%s\n' '# covers: py-rules' '# pre-commit: covers' 'import sys' \
+  'ok = "\"on\": true" in open(".claude/rules/py-rules.json", encoding="utf-8").read()' \
+  'print("py-rules: pass" if ok else "py-rules: FAIL"); sys.exit(0 if ok else 1)' > "$R/scripts/test-py-rules.py"
+gq -C "$R" add scripts/test-py-rules.py .claude/rules/py-rules.json
+o=$(hook "$R"); rc=$?
+[[ $rc -ne 0 && "$o" == *"test-py-rules.py BLOCKS"* && "$o" == *"py-rules: FAIL"* ]] \
+  && ok "a test-<name>.py fixture runs and blocks when red" || bad "test-*.py fixture not run" "rc=$rc out: $o"
+echo '{"on": true}' > "$R/.claude/rules/py-rules.json"; gq -C "$R" add .claude/rules/py-rules.json
+o=$(hook "$R"); rc=$?
+[[ $rc -eq 0 ]] && ok "a green test-<name>.py fixture lets the commit pass" || bad "green py fixture blocked" "rc=$rc out: $o"
+
+
 echo ""
 [ "$fails" -eq 0 ] && echo "pre-commit covers: all $checks checks pass" || echo "pre-commit covers: $fails of $checks FAILED"
 exit "$fails"

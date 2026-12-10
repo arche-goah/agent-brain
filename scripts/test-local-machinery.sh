@@ -101,8 +101,15 @@ mk "$(H "$(C 'bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/wrap.sh\" x python3 \"$CL
 mkdir -p "$T/b/scripts/hooks"; printf '# y of plotter-7\n' > "$T/b/scripts/y.py"; printf '# wrap\n' > "$T/b/scripts/hooks/wrap.sh"
 decl '{"instance":{"scripts/y.py":{"why":"w","evidence":"plotter-7"}},"alpha":{"scripts/hooks/wrap.sh":{"until":"2026-10-20","why":"a"}}}'
 out=$(run); ! grep -q 'contradicting' <<< "$out" && ok "wrapper-in-command-no-contradiction" || bad "wrapper-in-command-no-contradiction: $out"
+# A broken settings.json is NAMED, still exit 0 (never blocks a start). Before 2026-11-29 this case asserted silence:
+# the file was read as absent and its hooks fell out of the inventory without a word (weak-checks audit).
 out=$(mk '{' '' ''); rc=$?
-[[ $rc -eq 0 && -z "$out" ]] && ok "broken-settings-silent-exit0" || bad "broken-settings-silent-exit0 rc=$rc: $out"
+[[ $rc -eq 0 ]] && grep -q '^!! local machinery: unreadable: .*settings.json: present but cannot be read as JSON' <<< "$out" \
+  && ok "broken-settings-named-exit0" || bad "broken-settings-named-exit0 rc=$rc: $out"
+# A UTF-8 BOM (PowerShell 5.1 Out-File -Encoding utf8) is no break: the stop check behind it is inventoried.
+out=$(mk "$CORE_HOOK" "$(printf '\357\273\277')"'[{"cmd":"scripts/hooks/g.cjs"}]' '')
+grep -q 'g.cjs' <<< "$out" && ! grep -q 'unreadable' <<< "$out" \
+  && ok "bom-stop-checks-read" || bad "bom-stop-checks-read: $out"
 
 # --- edited core -------------------------------------------------------------------------
 mk "$CORE_HOOK" '' '' >/dev/null
@@ -187,6 +194,13 @@ out=$(run); grep -q 'no living record: scripts/rig-check.sh (record .claude-stat
 : > "$T/b/.claude-state/runs/desktop.ini"; touch -t 202610070000 "$T/b/.claude-state/runs/desktop.ini"
 out=$(run); grep -q 'record .claude-state/runs not written for 37 d' <<< "$out" \
   && ok "test-alpha-record-metadata-file-is-no-write" || bad "test-alpha-record-metadata-file-is-no-write: $out"
+rm -rf "$T/b/.claude-state/runs"
+# weak-checks run 2026-11-29 (S16): an EMPTY folder counted as armed for good; now only for record_days after it was made
+mkdir -p "$T/b/.claude-state/runs"; touch -t 202609010000 "$T/b/.claude-state/runs"
+out=$(run); grep -q 'record .claude-state/runs is an empty folder, made 37 d ago' <<< "$out" \
+  && ok "test-alpha-record-empty-folder-old-loud" || bad "test-alpha-record-empty-folder-old-loud: $out"
+touch -t 202610070000 "$T/b/.claude-state/runs"
+out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-empty-folder-new-silent" || bad "test-alpha-record-empty-folder-new-silent: $out"
 rm -rf "$T/b/.claude-state/runs"
 # Windows-only forms (`~\` and a Git Bash drive path): run where they mean something
 if [ "${OS:-}" = Windows_NT ]; then
