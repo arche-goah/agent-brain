@@ -27,7 +27,9 @@
  *   - instance data .claude/rules/question-codes.json: `names` (exact, any case) and `name_patterns` (regexes on the
  *     whole token, e.g. the session names the harness shows) - template templates/rules-instance/question-codes.json.
  *
- * Read by helpers/question-gate.cjs (PreToolUse on AskUserQuestion, one process for all question checks).
+ * Read by helpers/question-gate.cjs (PreToolUse on AskUserQuestion, one process for all question checks) as a
+ * RECORD: a question with a code goes through and leaves one line in .claude-state/question-codes.jsonl; the session
+ * start counts the last 14 days (question-gate.cjs list). Why not a refusal: see RECORD below.
  * Replay over transcripts: node core/helpers/question-codes.cjs --replay <dir with *.jsonl> [--root <brain>] - counts
  * the question calls and lists the ones that would be held, with that brain's names. Fixture:
  * scripts/test-question-codes.sh.
@@ -110,12 +112,39 @@ function findings(toolInput, root) {
   return out;
 }
 
-/** The hold text for a list of findings. */
+/** The text for a list of findings (a replay line, a report). */
 function reason(found) {
   const list = found.slice(0, 6).map((f) => `"${f.code}" (${f.kind})`).join(', ');
-  return `QUESTION-GATE: the question carries internal codes the operator cannot read without your context: ${list}. `
+  return `QUESTION-CODES: the question carries internal codes the operator cannot read without your context: ${list}. `
     + 'Say WHAT it is and what they see (the place in the tool, the button, their own word from the order); a code may '
     + 'stand only in parentheses at the end, as the reference (rules/intelligence.md, "Kind and matter in plain words").';
+}
+
+// A RECORD, not a refusal (macOS content review of #906 under "Fewest holds", #918, 2026-12-10): the reader judges
+// the SPELLING of a code, not whether the operator understands the question - "merge #894" was held, "merge PR 894"
+// passed, the plain "take option #2" was held; a hold on about 30 % of one side's questions would teach a cosmetic
+// rewrite, not plain words. So the question goes through, one line lands here, and the session start counts it
+// (question-gate.cjs list) - until a question built from fields, or a better test of understandability, exists.
+const RECORD = ['.claude-state', 'question-codes.jsonl'];
+function record(root, session, found) {
+  try {
+    const p = path.join(root, ...RECORD);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.appendFileSync(p, `${JSON.stringify({ at: new Date().toISOString(), session: session || '', codes: found.map((f) => f.code),
+      kinds: [...new Set(found.map((f) => f.kind))], would_block: true })}\n`);
+  } catch (_) { /* a record that cannot be written changes nothing for the question */ }  // CHECK-OK: a record, never a verdict
+}
+
+/** {n, sessions} of the recorded questions inside the last `days` days. */
+function count(root, days = 14, today = new Date().toISOString().slice(0, 10)) {
+  const since = new Date(Date.parse(`${today}T00:00:00Z`) - days * 864e5).toISOString().slice(0, 10);
+  let raw = '';
+  try { raw = fs.readFileSync(path.join(root, ...RECORD), 'utf8'); } catch (_) { return { n: 0, sessions: 0 }; }  // CHECK-OK: no record yet = nothing recorded
+  const rows = [];
+  for (const line of raw.split('\n')) {
+    try { const d = JSON.parse(line); if (String(d.at || '').slice(0, 10) >= since) rows.push(d); } catch (_) { /* a torn line */ }  // CHECK-OK: one broken line is skipped, the rest still counts
+  }
+  return { n: rows.length, sessions: new Set(rows.map((d) => d.session)).size };
 }
 
 function replay(dir, root) {
@@ -149,4 +178,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { findings, carrying, reason, phrase, knownNames };
+module.exports = { findings, carrying, reason, phrase, knownNames, record, count };
