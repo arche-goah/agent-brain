@@ -101,15 +101,79 @@ if [ "$FAST" -eq 1 ]; then
     node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
   done
   n=0
+  # Each touched suite's output is kept as the CI fixture step keeps it, and the CI's count comparison runs on them
+  # (2026-12-08, agent-brain#876: a new suite without its RESULT line was GREEN here and red in CI - the comparison
+  # ran only there). Suites that did not run are not judged (--partial).
+  FLOGS="$(mktemp -d)"
   [ -z "$inh" ] && while IFS= read -r f; do
     [ -n "$f" ] || continue
     n=$((n + 1))
-    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
+    log="$FLOGS/$(basename "$f").log"
+    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >"$log" 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >"$log" 2>&1) ;; *) (cd "$DIR" && bash "$f" >"$log" 2>&1) ;; esac
     [ $? -eq 0 ] || { rc=1; out="$out
   FAIL touched fixture $f"; }
   done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
+  if [ "$n" -gt 0 ] && [ -f "$DIR/scripts/fixture-counts.py" ]; then
+    case "$(uname -s)" in Darwin) fos=macOS ;; Linux) fos=Linux ;; *) fos=Windows ;; esac
+    if ! fc="$(cd "$DIR" && "$PY" scripts/fixture-counts.py --logs "$FLOGS" --os "$fos" --main-ref origin/main --partial 2>&1)"; then
+      rc=1; out="$out
+$(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/FAIL fixture-counts: FAIL /FAIL fixture-counts: /')"
+    fi
+  fi
+  rm -rf "$FLOGS"
+  # Three cheap CI steps the fast path left out (measured 2026-12-08 against ci.yml, each well under a second): the
+  # contract job (suite-check against itself), the workflow module parse of the release-tag job, and the `--selftest`
+  # entry points CI runs - only those the branch changed. python-floor and the portability smoke stay with CI.
+  extra=0
+  if [ -f "$DIR/scripts/suite-check.py" ]; then
+    extra=$((extra + 1))
+    (cd "$DIR" && "$PY" scripts/suite-check.py . >/dev/null 2>&1) || { rc=1; out="$out
+  FAIL contract / suite-check against itself"; }
+  fi
+  if [ -f "$DIR/scripts/workflow-parse-check.sh" ]; then
+    extra=$((extra + 1))
+    (cd "$DIR" && bash scripts/workflow-parse-check.sh >/dev/null 2>&1) || { rc=1; out="$out
+  FAIL release-tag / workflows parse"; }
+  fi
+  if [ -f "$DIR/scripts/fixture-counts.py" ]; then
+    changed="$(git -C "$DIR" diff --name-only "${base:-HEAD~1}" HEAD 2>/dev/null)"
+    while IFS= read -r f; do
+      # Windows Python prints CRLF: an `f` ending in \r never matched the changed list, so no selftest ran there
+      # (Windows review of agent-brain#884). fixture-counts.py pins LF too; the strip holds for any other reader.
+      f=${f%$'\r'}
+      [ -n "$f" ] && printf '%s\n' "$changed" | grep -aqxF "$f" || continue
+      extra=$((extra + 1))
+      case "$f" in *.py) (cd "$DIR" && "$PY" "$f" --selftest >/dev/null 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" --selftest >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" --selftest >/dev/null 2>&1) ;; esac
+      [ $? -eq 0 ] || { rc=1; out="$out
+  FAIL selftest $f"; }
+    done < <(cd "$DIR" && "$PY" scripts/fixture-counts.py --selftests 2>/dev/null)
+  fi
+  # The OS-trap register's mechanized checks read the WHOLE tree (every shell file, every .py), so no changed file names
+  # them and the reader-fixture rule never picks them; they run every time, each about a second on macOS (measured 2026-12-08;
+  # on Windows 12.4 s, 41.2 s and 1.5 s, an upper bound under parallel load - Windows review of agent-brain#884).
+  # agent-brain#885: a new suite chose python3 without its run probe, the push lint stamped GREEN, CI went red on
+  # scripts/test-python-probe.sh. The list is the register's own `check:` lines - one source.
+  # A `check:` naming a script in another form is not run here, and says so (never skipped in silence).
+  if [ -f "$DIR/docs/os-traps.md" ]; then
+    notrun=""
+    while IFS= read -r f; do
+      f=${f%$'\r'}
+      [ -n "$f" ] || continue
+      case "$f" in
+        scripts/test-*.sh|scripts/*-test.py) ;;
+        *) case " $notrun " in *" $f "*) ;; *) notrun="${notrun:+$notrun }$f" ;; esac; continue ;;
+      esac
+      [ -f "$DIR/$f" ] || { notrun="${notrun:+$notrun }$f(missing)"; continue; }
+      extra=$((extra + 1))
+      case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >/dev/null 2>&1) ;; *) (cd "$DIR" && bash "$f" >/dev/null 2>&1) ;; esac
+      [ $? -eq 0 ] || { rc=1; out="$out
+  FAIL os-trap check $f"; }
+    done < <(grep -aE '^check:' "$DIR/docs/os-traps.md" | grep -aoE 'scripts/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+' | sort -u)
+    [ -z "$notrun" ] || echo "core-push-lint: note - os-trap check(s) not run by --fast (not a scripts/test-*.sh or scripts/*-test.py, or missing): $notrun"
+  fi
   if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
   else summary="$summary; $n touched fixture(s)"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
+  summary="$summary, $extra contract/workflow/selftest/os-trap check(s)"
   stamp="$STAMPS/$head.fast.ok"
 else
   # The fixture suites (job portability) run too: 2026-10-30 a branch stamped green on leaks/lint/shellcheck went red
