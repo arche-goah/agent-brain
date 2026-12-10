@@ -73,6 +73,8 @@ spr 'feat: x' '["Windows content review at abc1234: approve", "macOS OK at head 
 sprobe "suite, the Windows content review says approve at the head (#968)" "$M" allow "$D"
 spr 'feat: x' '["Windows content review at abc1234: changes requested", "macOS OK at head `abc1234`"]'
 sprobe "control: a Windows review asking for changes is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows: please review and approve at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: a request that says approve is no OK (review of #952)" "$M" block "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`; macOS check wanted, macOS unchecked"]'
 sprobe "suite, macOS named only as open" "$M" block "$D"
 # 2026-11-13 (grandma3-suite #253): an OS named in the evidence of ANOTHER system's OK is no verdict for it.
