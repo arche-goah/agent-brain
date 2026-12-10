@@ -133,7 +133,7 @@ function compile(list, source) {
     .filter((r) => r && r.pattern && r.was && (r.stattdessen || r.instead))
     .map((r) => {
       try {
-        return { re: new RegExp(r.pattern), was: r.was, instead: r.stattdessen || r.instead,
+        return { re: toRegExp(String(r.pattern)), was: r.was, instead: r.stattdessen || r.instead,
                  // 'raw': the command with its message text left in — for a rule about the FORM of
                  // that text (multi-line text belongs in a file), which the cut below would hide.
                  target: r.target === 'path' ? 'path' : r.target === 'raw' ? 'raw' : 'command', source,
@@ -143,7 +143,8 @@ function compile(list, source) {
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null };
       } catch (e) {
-        return retryPython(r, source, e);
+        broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
+        return null;
       }
     })
     .filter(Boolean);
@@ -153,20 +154,16 @@ function compile(list, source) {
 // instance, a rule written with Python's leading inline flag `(?s)` had guarded nothing for two days, and nobody
 // knew. Two answers: a LEADING inline flag group (`(?s)`, `(?i)`, `(?si)` - the form Python and PCRE writers use)
 // becomes the JS flags it means, and the rule works; any other pattern that does not compile is recorded in
-// `broken` and named - the guard holds shell commands while a rule of the instance or the core is broken
-// (see the stdin handler), a tool's broken rule is only named.
+// `broken`, written to the log once per rule and day, and named at the session start (`--check`, run by
+// helpers/session-bootup.sh). It holds nothing: the translation closes the measured case, the rest is an edge
+// case whose visibility is enough (core PR #918, "Fewest holds"; macOS review of #895, 2026-12-10).
 const broken = [];
-function retryPython(r, source, err) {
-  const m = /^\(\?([imsu]+)\)/.exec(String(r.pattern));
-  if (m) {
-    try {
-      const flags = [...new Set(m[1] + (r.target === 'path' || r.case === 'i' ? 'i' : ''))].join('');
-      const re = new RegExp(String(r.pattern).slice(m[0].length), flags);
-      return compile([Object.assign({}, r, { pattern: '(?:)' })], source).map((c) => Object.assign(c, { re }))[0] || null;
-    } catch (_) { /* falls through to broken */ }
+function toRegExp(pattern) {
+  try { return new RegExp(pattern); } catch (e) {
+    const m = /^\(\?([imsu]+)\)/.exec(pattern);
+    if (!m) throw e;
+    return new RegExp(pattern.slice(m[0].length), [...new Set(m[1])].join(''));
   }
-  broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(err && err.message || err).slice(0, 160) });
-  return null;
 }
 
 function walkUpFor(start, name, maxUp) {
@@ -368,6 +365,33 @@ function operatorWordMissing(justification, project, transcript) {
   return missing;
 }
 
+// One `BROKEN RULE` line per rule and day: the log is read only while a rule is broken, so a clean rules file costs
+// nothing here.
+function logBroken(project) {
+  const file = `${project}/.claude-state/mechanism-guard.log`;
+  const day = new Date().toISOString().slice(0, 10);
+  let seen = '';
+  // CHECK-OK: no log yet means nothing was logged today - the line is written, nothing is allowed here
+  try { seen = fs.readFileSync(file, 'utf8'); } catch (_) {}
+  const fresh = broken.filter((b) => !seen.split('\n').some((l) => l.startsWith(day)
+    && l.includes(` BROKEN RULE (${b.source}) ${b.id}: `)));
+  if (!fresh.length) return;
+  try {
+    fs.appendFileSync(file, fresh.map((b) => `${new Date().toISOString()} BROKEN RULE (${b.source}) ${b.id}: ${b.error}\n`).join(''));
+  } catch (_) {}
+}
+
+// `--check`: the session start names every rule that does not compile (helpers/session-bootup.sh), one line each;
+// silent when every rule compiles.
+if (process.argv[2] === '--check') {
+  loadRules();
+  for (const b of broken) {
+    console.log(`!! mechanism-guard: rule ${b.id} (${b.source}) does not compile in JavaScript and guards nothing: ${b.error}`
+      + ' - fix its pattern in the rules file (a leading (?s)/(?i) is translated, other Python-only syntax is not)');
+  }
+  hookExit(0);
+}
+
 let input = '';
 process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', () => {
@@ -397,27 +421,9 @@ process.stdin.on('end', () => {
   const marker = /MECHANISM-OK:([\s\S]*)$/.exec(cmd);
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
   const rules = loadRules();
-  // A broken rule of the INSTANCE guards nothing; while it stands, a shell command is held and the rule named (a
-  // Write/Edit of the rules file is the way out and is never held here). A broken rule of the core or a tool is named
-  // in the log only: the instance cannot edit a plugin's file, and one bad pattern in a release would hold every shell
-  // command on every machine (review 2026-12-09, macOS instance). The core's own file is compile-checked in CI
-  // instead (scripts/test-guards.sh). The marker passes, as for any rule.
-  const own = broken.filter((b) => b.source === 'this instance');
-  if (broken.length) {
-    try {
-      fs.appendFileSync(`${project}/.claude-state/mechanism-guard.log`,
-        broken.map((b) => `${new Date().toISOString()} BROKEN RULE (${b.source}) ${b.id}: ${b.error}\n`).join(''));
-    } catch (_) {}
-  }
-  if (own.length && !marker && (isShell(hinTool) || hinTool === 'Monitor')) {
-    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
-      permissionDecisionReason: 'MECHANISM CHECK (agent-brain): a rule does not compile in JavaScript and guards nothing:\n'
-        + own.map((b) => `  - ${b.id} (${b.source}): ${b.error}`).join('\n')
-        + '\nDocumented path: fix the pattern in its rules file with Edit (a leading (?s)/(?i) is translated; other '
-        + 'Python-only syntax is not), then repeat the command. Only if that cannot wait: the command with '
-        + '"# MECHANISM-OK: <why>".' } }));
-    hookExit(0);
-  }
+  // A broken rule guards nothing. It is named, never held on (Fewest holds, #918): one log line per rule and day -
+  // not one per tool call - and one start line per session (`--check` below, run by the session start).
+  if (broken.length) logBroken(project);
   if (marker && !rules.some((r) => r.needsOperatorWord)) hookExit(0);
 
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the

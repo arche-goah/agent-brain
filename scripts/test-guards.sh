@@ -114,23 +114,39 @@ mg_probe "mechanism-guard/plain command" "git status --short" allow
 # shortcut would be unreachable and the guard would be switched off within a day.
 mg_probe "mechanism-guard/MECHANISM-OK marker" "fixture-shortcut --now  # MECHANISM-OK: proving the escape hatch" allow
 # A pattern JavaScript cannot compile dropped its rule in silence (2026-12-09: a Python `(?s)` rule guarded nothing
-# for two days). A leading inline flag is translated and the rule works; any other broken pattern holds the shell
-# until the rules file is fixed. Own fixture dir, so the cases around keep their clean rules file.
+# for two days). A leading inline flag is translated and the rule works; any other broken pattern holds NOTHING (Fewest
+# holds, #918): it is logged once per rule and day and named at the session start (`--check`). Own fixture dir, so the
+# cases around keep their clean rules file.
 MG_KEEP=$MG
 MG="$MG_KEEP/broken-rules"; mkdir -p "$MG/.claude/rules" "$MG/.claude-state"
-printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"the documented path"}]' \
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"the documented path"},{"id":"py-case","pattern":"(?i)fixture-up","was":"fixture","stattdessen":"the documented path"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 mg_probe "mechanism-guard/leading (?s) translated: dot crosses the line" 'fixture-a\nfixture-b' block
-mg_probe "mechanism-guard/leading (?s) translated: unrelated command" "git status --short" allow
-printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?P<py>b)","was":"fixture","stattdessen":"x"}]' \
+mg_probe "mechanism-guard/leading (?i) translated: case ignored" "FIXTURE-UP now" block
+mg_probe "mechanism-guard/leading flags translated: unrelated command" "git status --short" allow
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?x) fixture  -up","was":"fixture","stattdessen":"x"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
-mg_probe "mechanism-guard/broken rule holds the shell" "git status --short" block
-mg_probe "mechanism-guard/broken rule: marker passes" "git status --short  # MECHANISM-OK: fixing the rule file next" allow
-if grep -q 'BROKEN RULE (this instance) broken-one' "$MG/.claude-state/mechanism-guard.log" 2>/dev/null; then
-  ok "mechanism-guard/broken rule is named in the log"
-else
-  bad "mechanism-guard/broken rule is not in the log"
-fi
+mg_probe "mechanism-guard/broken rule holds nothing: ls" "ls" allow
+mg_probe "mechanism-guard/broken rule holds nothing: Monitor" "tail -f build.log" allow Monitor
+mg_probe "mechanism-guard/broken rule: the good rule beside it still holds" 'fixture-a\nfixture-b' block
+n_log=$(grep -c 'BROKEN RULE (this instance) broken-one' "$MG/.claude-state/mechanism-guard.log" 2>/dev/null)
+[ "${n_log:-0}" -eq 1 ] && ok "mechanism-guard/broken rule logged once over three calls" \
+  || bad "mechanism-guard/broken rule logged ${n_log:-0} times over three calls (want 1)"
+mg_helper=$(resolve helpers/mechanism-guard.cjs)
+start_out=$(HOME="$MG" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; then cygpath -m "$MG"; else printf '%s' "$MG"; fi)" \
+  CLAUDE_PROJECT_DIR="$MG" node "$mg_helper" --check < /dev/null 2>&1)
+case "$start_out" in
+  *"rule broken-one (this instance) does not compile"*) ok "mechanism-guard/session-start check names the broken rule" ;;
+  *) bad "mechanism-guard/session-start check does not name the broken rule: ${start_out:0:120}" ;;
+esac
+bootup=$(resolve helpers/session-bootup.sh) && grep -q 'mechanism-guard.cjs" --check' "$bootup" \
+  && ok "mechanism-guard/session start runs the check" || bad "mechanism-guard/session start does not run --check"
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+start_out=$(HOME="$MG" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; then cygpath -m "$MG"; else printf '%s' "$MG"; fi)" \
+  CLAUDE_PROJECT_DIR="$MG" node "$mg_helper" --check < /dev/null 2>&1)
+[ -z "$start_out" ] && ok "mechanism-guard/session-start check silent when every rule compiles" \
+  || bad "mechanism-guard/session-start check not silent: ${start_out:0:120}"
 rm -rf "$MG"; MG=$MG_KEEP
 # The core's own rules never hold the shell (an instance cannot fix the plugin's file); they are compile-checked here,
 # so a pattern JavaScript rejects never reaches a release (review 2026-12-09, macOS instance).

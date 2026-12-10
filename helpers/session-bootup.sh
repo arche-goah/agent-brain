@@ -541,6 +541,12 @@ if command -v node >/dev/null 2>&1 && [[ -f "$HERE/question-gate.cjs" ]]; then
   CLAUDE_PROJECT_DIR="$R" node "$HERE/question-gate.cjs" list 2>/dev/null
 fi
 
+# A guard rule JavaScript cannot compile guards nothing (2026-12-09: a Python `(?s)` rule, silent for two days): named
+# here, one line per rule, silent when all compile - visibility instead of a hold (core PR #918, "Fewest holds").
+if command -v node >/dev/null 2>&1 && [[ -f "$HERE/mechanism-guard.cjs" ]]; then
+  CLAUDE_PROJECT_DIR="$R" node "$HERE/mechanism-guard.cjs" --check < /dev/null 2>/dev/null
+fi
+
 # Start mode guard (autonomous-mode.cjs initialState, operator 2026-11-02): an autonomous start the brain
 # could not end in the operator's language is refused - said here, loud, with the way to fix it.
 if command -v node >/dev/null 2>&1 && [[ -f "$HERE/autonomous-mode.cjs" ]]; then
