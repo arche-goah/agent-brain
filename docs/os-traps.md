@@ -121,7 +121,7 @@ known:     scripts/test-suite-plugin-linkage.sh=2
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
 known:     scripts/check-idiom-lint.py=10
-known:     scripts/fixture-counts.py=4
+known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=10
 known:     scripts/test-mutation-probe.sh=1
 instances: 5

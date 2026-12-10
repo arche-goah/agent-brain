@@ -36,4 +36,39 @@ out="$(R tag 1.0.1)"; rc=$?
 if [ $rc -eq 0 ] && [[ "$out" == *"PIN-CHECK GREEN"* ]]; then ok "tag + pin check green after the merge"; else bad "tag rc=$rc: $out"; fi
 if [ "$(git -C "$T/origin.git" rev-parse -q --verify 'refs/tags/v1.0.1^{commit}')" = "$merge" ]; then ok "the tag sits on the train's merge, not on the later commit"; else bad "tag not on the train's merge"; fi
 if out="$(R check 1.0.2)"; then bad "check green for 1.0.2: $out"; else ok "check of an unreleased version is red"; fi
+
+# train/next (2026-12-10): the wagon needs a green FULL run (workflow_dispatch, all three portability checks) on the
+# head it is cut on; a push run there is ubuntu only. gh is a stub: GH_RUN = the run id the list query returns,
+# GH_RAN = the count of green portability checks the view query returns; every call lands in $T/gh.log.
+mkdir -p "$T/bin"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' \
+  'case "$1 $2" in "run list") printf "%s\n" "${GH_RUN:-}" ;; "run view") printf "%s\n" "${GH_RAN:-0}" ;; esac' > "$T/bin/gh"
+chmod +x "$T/bin/gh"
+G checkout -q -b train/next main
+printf 'import sys\nsys.exit(0)\n' > "$T/w/scripts/release-scope.py"
+printf -- '- **b fix** (test: T0)\n' > "$T/w/changelog.d/fix-b.md"; G add -A; G commit -q -m "fix: b"
+base="$(G rev-parse HEAD)"
+W() { PATH="$T/bin:$PATH" GH_LOG="$T/gh.log" R wagon 1.0.2; }
+: > "$T/gh.log"
+out="$(GH_RUN="" W)"; rc=$?
+if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [[ "$out" == *"gh workflow run CI --ref train/next"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
+  ok "train/next without a green full run: refused, names the command that starts it, nothing committed"
+else bad "no full run rc=$rc head moved=$([ "$(G rev-parse HEAD)" = "$base" ] || echo yes): $out"; fi
+if grep -q -- "--event workflow_dispatch" "$T/gh.log" && grep -q -- "--commit $base" "$T/gh.log" && ! grep -q -- "--event push" "$T/gh.log"; then
+  ok "the wagon asks for a workflow_dispatch run on the cut head, not a push run"
+else bad "gh calls: $(cat "$T/gh.log")"; fi
+out="$(GH_RUN=77 GH_RAN=2 W)"; rc=$?
+if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
+  ok "a full run with only two portability checks green is refused"
+else bad "two of three rc=$rc: $out"; fi
+out="$(GH_RUN=77 GH_RAN=garbage W)"; rc=$?
+if [ $rc -ne 0 ] && [ "$(G rev-parse HEAD)" = "$base" ]; then ok "an unreadable job count is refused, never read as green"; else bad "garbage count rc=$rc: $out"; fi
+: > "$T/gh.log"
+out="$(GH_RUN=77 GH_RAN=3 W)"; rc=$?
+if [ $rc -eq 0 ] && [ "$(G rev-parse HEAD^)" = "$base" ] && grep -q '"version": "1.0.2"' "$T/w/.claude-plugin/plugin.json"; then
+  ok "a green full run with all three portability checks: the wagon rides on the cut head"
+else bad "green full run rc=$rc: $out"; fi
+if grep -q "run view 77" "$T/gh.log" && grep -q 'portability (windows-latest)' "$T/gh.log" && grep -q 'portability (macos-latest)' "$T/gh.log" && grep -q 'portability (ubuntu-latest)' "$T/gh.log"; then
+  ok "the job count reads the three exact required check names of that run"
+else bad "gh calls: $(cat "$T/gh.log")"; fi
 fixture_end
