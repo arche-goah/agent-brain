@@ -574,6 +574,22 @@ I took the commit error as an obstacle and worked around it without reading it."
 check "the same with the agent's own conduct after the cause line" "$T/oc2.jsonl" allow "$CWD"
 { user "go"; asst "ok"; user "why did you ask that again?"; asst "Cause unknown - the record of that day is gone."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc3.jsonl"
 check "a correction answered with cause unknown owes no conduct" "$T/oc3.jsonl" allow "$CWD"
+# --- 2026-12-10 (Windows instance): a typed /goal leaves a command-frame record and its expansion as an isMeta record;
+# the order text was judged as a correction. Neither is the operator correcting.
+cmdrec() { printf '{"type":"user","timestamp":"2026-12-10T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "<command-message>$1</command-message>
+<command-name>/$1</command-name>
+<command-args>$2</command-args>")"; }
+metarec() { printf '{"type":"user","isMeta":true,"timestamp":"2026-12-10T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":%s}]}}\n' "$(js "$1")"; }
+{ user "go"; asst "ok"; cmdrec goal "finish the release"; metarec "Goal: finish the release. Why did you not finish it yet? Something went wrong before - keep going until it is done."; asst "Working on the release."; } > "$T/sl1.jsonl"
+check "an isMeta /goal expansion with correction words is no correction (the 2026-12-10 case)" "$T/sl1.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; cmdrec goal "why did you not finish? something went wrong"; asst "Working on it."; } > "$T/sl2.jsonl"
+check "a turn opened by a typed slash command is not judged as a correction" "$T/sl2.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "Why did you not finish it yet? Something went wrong before - keep going until it is done."; asst "Working on the release."; } > "$T/sl3.jsonl"
+check "the same words typed by the operator still read as a correction (control)" "$T/sl3.jsonl" block "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Why it did not work: the record was a snapshot of 2026-10-16 - I asked from it without reading the topic."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/sl4.jsonl"
+check "a reply 'why it did not work: ...' counts as a named cause" "$T/sl4.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "What was wrong: I asked from the record without reading the topic."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/sl5.jsonl"
+check "a reply 'what was wrong: ...' counts as a named cause" "$T/sl5.jsonl" allow "$CWD"
 { WHEN="$NOW" user "go"; asst "Cause: the generator took the pad positions from the photo."; run "node scripts/replay.cjs" "2 cases in 40 transcripts"; sh "python3 /x/fix.py scripts/gen.py"; sh "cat /x/e.md >> $REG"; } > "$T/oc4.jsonl"
 check "a cause without a correction owes no conduct (negative control)" "$T/oc4.jsonl" allow "$SHW"
 # --- 2026-12-02: an access error whose text names the cause, worked around without saying it

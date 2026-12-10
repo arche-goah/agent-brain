@@ -128,6 +128,35 @@ git -C "$P" init -q; git -C "$P" add -A; git -C "$P" -c user.name=t -c user.emai
 (cd "$P" && "$PY" scripts/fixture-counts.py --logs logs --os macOS --main-ref HEAD --partial) > "$T/fp" 2>&1; rp=$?
 [ "$rp" -eq 1 ] && grep -q "test-x.sh: main counts 2 case(s), this run printed no RESULT line" "$T/fp" \
   && ok "--partial: a counted suite with an empty log is red" || bad "--partial empty log: rc=$rp $(cat "$T/fp")"
+# First come, first served (2026-12-08: 16 runs queued, the lock went to whichever waiter polled first). Three runs on
+# three commits arrive 0.3 s apart while a holder keeps the lock; the holder is released just after the LAST arrival's
+# phase, so a poll race would let the last one in first. They must lint in arrival order.
+rm -rf "$CORE_PUSH_LINT_LOCK" "$CORE_PUSH_LINT_LOCK.queue"
+for n in a b c; do
+  mkdir -p "$T/q$n/scripts"
+  printf '%s\n' '#!/usr/bin/env bash' "echo \"start $n\" >> \"\$QLOG\"; sleep 1; echo \"ci-lint-local: 1 of 1 ok\"" > "$T/q$n/scripts/ci-lint-local.sh"
+  git -C "$T/q$n" init -q; git -C "$T/q$n" add -A; git -C "$T/q$n" -c user.name=t -c user.email=t@t commit -qm "$n"
+done
+export QLOG="$T/qlog"; : > "$QLOG"
+mkdir -p "$CORE_PUSH_LINT_LOCK"; sleep 60 & holder=$!; echo "$holder" > "$CORE_PUSH_LINT_LOCK/pid"
+bash "$S" "$T/qa" > "$T/qa.out" 2>&1 & q1=$!; sleep 0.3
+bash "$S" "$T/qb" > "$T/qb.out" 2>&1 & q2=$!; sleep 0.3
+bash "$S" "$T/qc" > "$T/qc.out" 2>&1 & q3=$!
+sleep 4.8; kill "$holder" 2>/dev/null
+wait "$q1" "$q2" "$q3"
+order="$(tr '\n' ' ' < "$QLOG")"
+[ "$order" = "start a start b start c " ] && ok "three queued runs lint in arrival order" || bad "arrival order not kept: $order"
+grep -q "queued at position 3 of 3" "$T/qc.out" && grep -q "first in line: pid" "$T/qc.out" \
+  && ok "the queue line names the position and who is first" || bad "queue line: $(cat "$T/qc.out")"
+# A ticket whose run died never blocks the queue.
+# a changed tree: a commit with an already green tree inherits its stamp before it ever reaches the queue
+echo dead > "$T/qa/dead.txt"; git -C "$T/qa" add dead.txt
+git -C "$T/qa" -c user.name=t -c user.email=t@t commit -q -m dead
+mkdir -p "$CORE_PUSH_LINT_LOCK.queue"; echo "ghost 0000000" > "$CORE_PUSH_LINT_LOCK.queue/00000000000000000001-999999"
+CORE_PUSH_LINT_POLL=1 bash "$S" "$T/qa" > "$T/qdead.out" 2>&1; rdead=$?
+[ "$rdead" -eq 0 ] && [ ! -e "$CORE_PUSH_LINT_LOCK.queue/00000000000000000001-999999" ] \
+  && ok "a dead ticket ahead is skipped and removed" || bad "dead ticket: rc=$rdead $(cat "$T/qdead.out")"
+[ -z "$(ls -A "$CORE_PUSH_LINT_LOCK.queue" 2>/dev/null)" ] && ok "no ticket is left behind" || bad "tickets left: $(ls "$CORE_PUSH_LINT_LOCK.queue")"
 echo
 [ "$fail" -eq 0 ] && echo "core-push-lint queue: all cases pass" || echo "core-push-lint queue: FAILURES"
 exit "$fail"

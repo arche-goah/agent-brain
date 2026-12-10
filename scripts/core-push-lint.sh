@@ -57,20 +57,46 @@ if [ "$FAST" -eq 0 ] && [ -f "$STAMPS/tree-$tree.ok" ]; then
   exit 0
 fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
+# First come, first served (2026-12-08, measured: 16 runs from three sessions queued on the lock, the oldest 1:59 h; the
+# lock was taken by whichever waiter polled first, so arrival order meant nothing). Every run draws a ticket - a file
+# named by its arrival time in ns and its pid - in "$LOCK.queue"; only the oldest LIVE ticket may take the lock.
+# A ticket whose pid is gone is removed by whoever sees it, so a killed run never blocks the queue.
+QUEUE="$LOCK.queue"
+"$PY" -c 'import os, sys; os.makedirs(sys.argv[1], exist_ok=True)' "$QUEUE"   # not the mkdir tool (OS-26)
+ticket="$QUEUE/$("$PY" -c 'import time; print("%020d" % time.time_ns())')-$$"
+printf '%s\n' "$(basename "$DIR") ${head:0:7}" > "$ticket"
+trap 'rm -f "$ticket"' EXIT
+# Prints "<position> <count> <first ticket>" over the live tickets, dead ones removed on the way.
+queue_state() {
+  local pos=0 n=0 first="" t p
+  for t in "$QUEUE"/*; do
+    [ -f "$t" ] || continue
+    p="${t##*-}"
+    if ! kill -0 "$p" 2>/dev/null; then rm -f "$t"; continue; fi
+    n=$((n + 1)); [ -z "$first" ] && first="$t"
+    [ "$t" = "$ticket" ] && pos=$n
+  done
+  echo "$pos $n $first"
+}
 waited=0
-until "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; do   # not the mkdir tool (OS-26)
+while :; do
+  read -r pos count first < <(queue_state)
+  if [ "$pos" -eq 1 ] && "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$LOCK" 2>/dev/null; then break; fi
   # A lock whose owner died is taken over (its pid file names a process that is gone).
   owner="$(cat "$LOCK/pid" 2>/dev/null)"
   if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
-  [ "$waited" -eq 0 ] && echo "core-push-lint: queued behind pid ${owner:-?} (one run per machine)"
-  waited=$((waited + 1)); sleep 5
+  if [ "$waited" -eq 0 ]; then
+    ahead="$(cat "$first" 2>/dev/null)"
+    echo "core-push-lint: queued at position $pos of $count, first in line: pid ${first##*-} (${ahead:-?}); running now: pid ${owner:-none} (one run per machine)"
+  fi
+  waited=$((waited + 1)); sleep "${CORE_PUSH_LINT_POLL:-5}"
   # Waiting for another run of the same commit: its stamp ends the wait.
   if [ -f "$want" ]; then echo "core-push-lint: GREEN ${head:0:7} — stamped by the run ahead"; exit 0; fi
 done
 echo $$ > "$LOCK/pid"
 # The tree is busy while the lint reads it: the guard holds a branch switch or reset there meanwhile (2026-11-23).
 . "$HERE/busy-tree.sh"
-trap 'rm -rf "$LOCK"; busy_tree_clear' EXIT
+trap 'rm -f "$ticket"; rm -rf "$LOCK"; busy_tree_clear' EXIT
 busy_tree_mark "$DIR" "core-push-lint ${head:0:7}"
 # The stamp names the commit read at the start, the lint reads the files at run time (2026-11-03, measured: a run queued
 # 20 min while two commits landed in its worktree — it would have stamped the old sha for the new files).
