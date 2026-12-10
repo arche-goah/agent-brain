@@ -391,6 +391,7 @@ function intentFor(list, ts, text) {
 // prompt under 160 characters, whose stored text is then complete (two prompts sharing their first 160 characters were
 // one prompt to it).
 const KEPT = 160;
+const INTENT_LEAD_MS = 10 * 1000;
 function intentExact(list, ts, text) {
   const t = Date.parse(ts || '');
   const fold = (x) => String(x || '').replace(/\s+/g, ' ').trim();
@@ -398,7 +399,7 @@ function intentExact(list, ts, text) {
   const want = whole.slice(0, KEPT);
   if (Number.isNaN(t) || !want) return null;
   const same = (r) => r.prompt !== null && r.model && fold(r.prompt).slice(0, KEPT) === want;
-  const hit = list.find((r) => r.at >= t && r.at - t <= INTENT_WINDOW_MS && same(r))
+  const hit = list.find((r) => r.at >= t - INTENT_LEAD_MS && r.at - t <= INTENT_WINDOW_MS && same(r))
     || (whole.length < KEPT ? list.filter((r) => r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop() : null);
   return hit ? hit.model : null;
 }
@@ -494,7 +495,19 @@ function promptModes(transcriptPath, cwd) {
           // The mode-confirm answer: the one place a mode word's switch takes effect.
           if (pending) { pending.window = false; pending = null; }
           const asked = confirmQs.get(key);
-          state = confirmChoice(w, asked.labels, a, asked.direction);
+          // A chosen option is read by its position (confirmChoice). A FREE-TEXT answer is read by the classifier's
+          // record of this answer when there is one (operator 2026-12-10, translated: "the answer to question-tool questions must be
+          // read by the classifier too"): measured that day on the macOS instance, after "continue autonomously" the
+          // free-text scope "from now on only the main session's orders" carried no on-word, the word
+          // rule kept the session interactive for three hours - while the record of that answer said mode_on. The
+          // 2026-11-17 rule (the model alone never switches on) stands for answers to other questions; here the
+          // operator asked for the mode first and the question only confirms it. Free text that names interactive or an
+          // off-word stays interactive whatever the record says; no record yet (the classifier is async) = the words.
+          const opt = (asked.labels || []).some((l) => String(l || '').trim() === String(a || '').trim());
+          const ia = opt ? null : intentFor(knownAnswers, d.timestamp, `Question: ${q}`);
+          if (ia && typeof ia.mode_on === 'boolean' && !(w.off.test(a) || INTER.test(a))) {
+            state = ia.mode_change !== false && ia.mode_on === true && ia.mode_off !== true;
+          } else state = confirmChoice(w, asked.labels, a, asked.direction);
           if (state) lastOn = Date.parse(d.timestamp) || null;
           confirm = null;
           out.push({ text: a, autonomous: state, queued: false, asks: false, answer: true, ordered: state, confirmed: true,
@@ -704,7 +717,9 @@ function modeReason(transcriptPath, cwd) {
 /** The time (ms) of this session's close stamp, or null (no stamp, or another session's). */
 function closeStampAt(transcriptPath, cwd) {
   const dir = cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const stamp = path.join(dir, '.claude-state', 'session-close.stamp');
+  // the session's own stamp first: the shared one is overwritten by a parallel close (2026-12-05)
+  const own = path.join(dir, '.claude-state', `session-close.${path.basename(String(transcriptPath || ''), '.jsonl')}.stamp`);
+  const stamp = transcriptPath && fs.existsSync(own) ? own : path.join(dir, '.claude-state', 'session-close.stamp');
   let st;
   let sid;
   try { st = fs.statSync(stamp); sid = (fs.readFileSync(stamp, 'utf8').split(/\r?\n/)[0] || '').trim(); } catch (e) { return null; }

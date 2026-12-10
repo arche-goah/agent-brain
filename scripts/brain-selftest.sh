@@ -372,9 +372,17 @@ if [ -f "$SELFDIR/pattern-cases.py" ]; then
   fi
 fi
 if [ -f core/scripts/invariant-check.py ] && [ -f docs/maintenance/invariants.md ]; then
-  ic=$("$PY" core/scripts/invariant-check.py docs/maintenance/invariants.md 2>&1)
+  ic=$("$PY" core/scripts/invariant-check.py docs/maintenance/invariants.md 2>&1); ic_rc=$?
   drift=$(printf '%s' "$ic" | grep -ac 'NEW site' || true)
-  echo "  ok  invariant-check ran ($drift new sites — open classes are normal)"
+  # Its exit code is read (weak-checks audit 2026-11-29: a register path that did not exist ended rc 1 "search failed"
+  # and this line still printed "ok ... ran"). rc 1 with new sites is the normal open-class state; a failed search,
+  # a search over nothing, or any other rc is no run.
+  if printf '%s' "$ic" | grep -aqiE 'search failed|search spans nothing|Traceback' || { [ "$ic_rc" -ne 0 ] && [ "$drift" -eq 0 ]; }; then
+    echo "  !!  invariant-check did not run cleanly (rc=$ic_rc): $(printf '%s\n' "$ic" | grep -aiE 'search failed|search spans nothing|error' | head -1)"
+    fail=1
+  else
+    echo "  ok  invariant-check ran ($drift new sites — open classes are normal)"
+  fi
 fi
 echo
 

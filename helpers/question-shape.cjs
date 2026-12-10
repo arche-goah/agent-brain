@@ -25,4 +25,15 @@ const YOU_QUESTION = [
   `${START}${WH}\\b[^?.\\n]{0,60}\\b${AUX} you\\b[^?\\n]{0,160}\\?`,
 ];
 
-module.exports = { YOU_QUESTION };
+// WHERE a question collected in an autonomous run goes, said the same way by every gate that refuses the question
+// tool (autonomous-gate, stoppen-gate) - ONE text (2026-12-03, macOS instance: the refusals named only "the question
+// ledger"; the agent told the operator there was none and wrote a question as an imperative, never recorded; an outside
+// review then showed that a "?" alone is not enough - question-gate records a sentence that ends in "?" AND matches its
+// question patterns, so "Release now?" was lost). The sure way is the direct record (`add`).
+const LEDGER_HOW = 'The question ledger is .claude-state/open-questions.json (list: node core/helpers/question-gate.cjs list). ' +
+  'Record each question there directly: node core/helpers/question-gate.cjs add "<the question>" --about "<context, your ' +
+  'recommendation>" - then name it in the prose report with one visible line starting "⚙ autonomous:" that names that ' +
+  'file. A question sentence in the report alone is recorded only when it ends in "?" and has a question shape ' +
+  '("Shall I …?", "Do you want …?", or the instance\'s own patterns); an imperative or a bare "Release now?" is not.';
+
+module.exports = { YOU_QUESTION, LEDGER_HOW };

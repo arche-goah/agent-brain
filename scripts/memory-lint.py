@@ -38,6 +38,21 @@ CHECKS (all read-only, no writes, stdlib only):
                     (coherence register 2026-09-18, finding "layering inverted"). The
                     memory stays the lesson, the rule file is its home; the producer of
                     the memory writes the field, the linter never guesses it.
+  8. dead-paths     a backticked repo path in an index entry or an always-loaded rule file
+                    (<root>/.claude/rules/*.md) must exist under the instance root or its
+                    core/ checkout. A reader followed such a pointer to a removed guard, a
+                    closed ledger or a superseded plan (an instance, three rounds 2026-11-02,
+                    11-16, 12-05). Placeholders (<...>, *, {}, ...) are skipped; a path right
+                    after "<repo>:" belongs to another repo and is skipped.
+  9. hard-weight    "HARD" in an index entry or a rule file names its carrier: a backticked
+                    script, gate or data file, an upper-case gate marker (FOO-GATE), or
+                    `needs_operator_word`. The core reserves HARD for a rule WITH a mechanical
+                    check (rules/thinking-protocol.md, Priority Hierarchy); as a weight word a
+                    recalled HARD outranked rules it never had a check for.
+                    Instance vocabulary (its own words for a carrier, a line ABOUT the word,
+                    a folder created later, other repos' names): optional
+                    <root>/.claude/rules/memory-lint.json {"carrier_words": [], "skip_words": [],
+                    "not_yet_words": [], "foreign_repos": []}.
 
 Usage: memory-lint.py [--memory DIR] [--snapshot DIR] [--root DIR] [--json]
 Exit 0 = clean, 1 = findings, 2 = unreadable.
@@ -65,6 +80,8 @@ except (AttributeError, ValueError):  # a stream that cannot be reconfigured
 # (cwd or BRAIN_DIR), NOT from this script's own checkout: that sits as a submodule
 # under <instance>/core and would mint the wrong folder. --mem overrides.
 import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 _INSTANCE = Path(os.environ.get("BRAIN_DIR", Path.cwd())).resolve()
 # Claude Code replaces EVERY character except [A-Za-z0-9] with '-', not just '/'. On
 # POSIX the difference does not show; on Windows the path is `C:\Users\...\brain`, `/`
@@ -90,6 +107,54 @@ MAX_INDEX_LINE = 400   # checklist §5; applies ONLY to entry lines ("- [Title](
 BINDING = re.compile(r"\bHARD\b")   # the word the memory itself uses to say it binds
 WIKILINK = re.compile(r"\[\[([^\]|#]+)")
 INDEX_LINK = re.compile(r"\[[^\]]*\]\(([^)]+\.md)\)")
+REPO_PATH = re.compile(r"`((?:scripts|core|docs|config|helpers|hooks|rules|skills|\.claude)/[^`\s:]+?)(?::\d+(?:-\d+)?)?`")
+PLACEHOLDER = re.compile(r"[<>*{}]|\.\.\.|…")
+CARRIER = re.compile(r"`[^`]*\.(?:cjs|js|mjs|py|sh|ps1|json)\b[^`]*`|\b[\w-]+\.(?:cjs|py|sh)\b"
+                     r"|\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*-GATE\b|needs_operator_word|`relay\(\)`")
+SKIP_HARD = re.compile(r"HARD itself|HARD is reserved|HARD label|\b[Nn]ot HARD\b")   # lines ABOUT the word
+OTHER_REPO = re.compile(r"\b[\w-]+-suite:|\bagent-brain:")
+
+
+def vocab(root: Path) -> dict:
+    """The instance's own words (optional .claude/rules/memory-lint.json); none without it."""
+    notes = []
+    d = json_file.load(root / ".claude/rules/memory-lint.json", {}, notes=notes)
+    for n in notes:
+        print(f"memory-lint: {n}", file=sys.stderr)
+
+    def rx(key, fmt="{}"):
+        words = d.get(key) or []
+        return re.compile(fmt.format("|".join(map(re.escape, words)))) if words else None
+    return {"carrier": rx("carrier_words"), "skip": rx("skip_words"), "not_yet": rx("not_yet_words"),
+            "foreign": rx("foreign_repos", r"\b(?:{}):")}
+
+
+def dead_paths(text: str, root: Path, v: dict) -> list:
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if v["not_yet"] and v["not_yet"].search(line):
+            continue
+        for m in REPO_PATH.finditer(line):
+            path = m.group(1).rstrip("/.,;)")
+            if PLACEHOLDER.search(path):
+                continue
+            before = line[max(0, m.start() - 80):m.start()]
+            if OTHER_REPO.search(before) or (v["foreign"] and v["foreign"].search(before)):
+                continue   # a path in another repo, named just before it
+            if not ((root / path).exists() or (root / "core" / path).exists()):
+                out.append((n, path))
+    return out
+
+
+def hard_weight(text: str, v: dict) -> list:
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not BINDING.search(line) or SKIP_HARD.search(line) or (v["skip"] and v["skip"].search(line)):
+            continue
+        if CARRIER.search(line) or (v["carrier"] and v["carrier"].search(line)):
+            continue
+        out.append((n, line.strip()[:140]))
+    return out
 
 
 def frontmatter(text: str) -> dict | None:
@@ -144,7 +209,7 @@ def rule_home(name: str, fm: dict, root: Path) -> dict | None:
 def lint(mem: Path, snap: Path | None, root: Path = _INSTANCE) -> dict:
     f: dict[str, list] = {k: [] for k in (
         "index_drift", "frontmatter", "name_mismatch",
-        "dead_links", "limits", "snapshot_drift", "rule_home")}
+        "dead_links", "limits", "snapshot_drift", "rule_home", "dead_paths", "hard_weight")}
 
     index_path = mem / INDEX
     if not index_path.is_file():
@@ -186,6 +251,17 @@ def lint(mem: Path, snap: Path | None, root: Path = _INSTANCE) -> dict:
                 f["limits"].append({"issue": "index entry too long", "index": src, "line": i,
                                     "chars": len(raw), "max": MAX_INDEX_LINE,
                                     "entry": raw[:60] + "…"})
+
+    # 8. + 9. the always-loaded text: index entries and the instance's rule files
+    v = vocab(root)
+    loaded = [(INDEX, index_text)] + [(s + ".md", t) for s, t in sub_texts.items()]
+    loaded += [(rp.relative_to(root).as_posix(), rp.read_text(encoding="utf-8", errors="replace"))
+               for rp in sorted((root / ".claude/rules").glob("*.md"))]
+    for src, text_ in loaded:
+        for n, path in dead_paths(text_, root, v):
+            f["dead_paths"].append({"file": src, "line": n, "path": path})
+        for n, line in hard_weight(text_, v):
+            f["hard_weight"].append({"file": src, "line": n, "text": line})
 
     for p in files:
         text = p.read_text(encoding="utf-8", errors="replace")

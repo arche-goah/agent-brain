@@ -175,10 +175,18 @@ def main():
     a = ap.parse_args()
     now = ts(a.now) if a.now else datetime.now(timezone.utc)
     sys.stdin.reconfigure(encoding="utf-8")  # gh writes UTF-8; Windows would decode cp1252 (OS-23)
+    # A failed or empty gh answer is said, never silence: silence reads as "nothing waits on you" (design review
+    # 2026-12-03: the bootup's PR query answered HTTP 502 on 2 of 3 tries and the start said nothing).
+    raw = sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
-    except Exception:
-        # The bootup reports a failed gh call itself; here no JSON stays silence.
+        data = json.loads(raw)
+    except ValueError:
+        print("!! PR moves NOT checked: gh gave no readable answer (offline, a 5xx, or a timeout) - rerun the start or "
+              "`python scripts/pr-ball.py` with the bootup's query")
+        return 0
+    if not isinstance(data, dict) or data.get("errors") or not ((data.get("data") or {}).get("search")):
+        err = (data.get("errors") or [{}])[0].get("message", "no search in the answer") if isinstance(data, dict) else "no object"
+        print(f"!! PR moves NOT checked: {str(err)[:120]}")
         return 0
     found = moves(data, now, self_key(), own_shared_shas(), own_named_numbers())
     # A cut search is said, never read as the whole list (measured 2026-11-03: 59 open PRs
@@ -191,7 +199,10 @@ def main():
         # ASCII only: Python prints through the console code page on Windows, and a dash
         # or middle dot arrived there as a replacement character (Windows runner, 2026-09-15).
         loud = "!! " if found[0][0] >= a.stall_hours else ""
-        print(loud + "PR waiting on you: " + " | ".join(text for _, text in found[:6]))
+        # a cut list says how much it cut (design review 2026-12-03: 33 moves, 6 printed, no count)
+        cut = f" ({min(6, len(found))} of {len(found)}, oldest first - the rest: `python scripts/open-items.py`)" \
+            if len(found) > 6 else ""
+        print(loud + f"PR waiting on you{cut}: " + " | ".join(text for _, text in found[:6]))
     return 0
 
 

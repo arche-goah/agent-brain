@@ -302,6 +302,11 @@ ask2() { # $1 name, $2 first question, $3 second question, $4 deny|allow, $5 roo
 R="$T/r-mode"; fresh "$R"
 ask2 "a decision bundled with 'continue autonomously?'" "Change the rule file now?" "Continue autonomously?" deny "$R"
 ask2 "two decisions without a mode question" "Change the rule file now?" "Merge PR 5 now?" allow "$R"
+# 2026-12-03 (macOS instance): a mode question in free wording ("Keep going on the list?") with the mode-confirm header,
+# bundled with decisions, passed - no on-word sentence matched. The header alone makes it the mode question.
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Change the rule file now?","header":"a","options":[{"label":"yes","description":"y"},{"label":"no","description":"n"}]},{"question":"Keep going on the list?","header":"mode-confirm","options":[{"label":"yes","description":"y"},{"label":"stay interactive","description":"n"}]}]}}' \
+  | CLAUDE_PROJECT_DIR="$(native "$R")" node "${GATE:-$G}" 2>&1)"
+case "$out" in *'"permissionDecision":"deny"'*'mode question'*) ok "a mode-confirm header bundled with a decision is refused, in any wording";; *) bad "a mode-confirm header bundled with a decision passed: '$out'";; esac
 ask2 "a question ABOUT autonomy that is not the last one" "How autonomous should the loop be at the desk?" "Merge PR 5 now?" allow "$R"
 ask "'continue autonomously?' asked alone" "Continue autonomously?" allow "$R"
 ask2 "a last decision that only mentions the autonomous gate in its context (2026-10-31)" "Merge PR 5 now?" "The autonomous gate held the edit back; the patch is in a file. Shall I apply it now?" allow "$R"
@@ -378,5 +383,32 @@ else
   echo "  SKIP ledger-check cases: no python interpreter"
 fi
 
+
+# 2026-12-03 (outside review of the autonomous refusal): a question reached the ledger only by the regex of a reply
+# sentence, and only from the LAST text block of a turn. `add` records it directly; every text block of a turn counts.
+R="$T/add"; fresh "$R"
+out="$(cli "$R" add "Release now?" --about "PR 748, recommend yes")"
+case "$out" in *' open: Release now?'*) ok "add records a question the sentence patterns miss";; *) bad "add did not record: $out";; esac
+case "$(cli "$R" list)" in *'Release now?'*) ok "the added question is listed";; *) bad "added question not listed";; esac
+out2="$(cli "$R" add "Release now?")"
+[ "$(printf '%s' "$out" | cut -c1-8)" = "$(printf '%s' "$out2" | cut -c1-8)" ] && ok "adding the same question twice keeps one record" || bad "a second add made a new id"
+cli "$R" add >/dev/null 2>&1; [ $? = 2 ] && ok "add without a question is refused" || bad "add without a question passed"
+R="$T/midturn"; fresh "$R"; TP="$R/t.jsonl"
+{ user "work through the list"
+  printf '{"message":{"role":"assistant","content":[{"type":"text","text":"Shall I merge the PR now?"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}\n'
+  tres
+  asst "Weiter mit dem naechsten Punkt."; } > "$TP"
+check "a question written between tool calls" "$TP" allow "$R" >/dev/null
+case "$(cli "$R" list)" in *'Shall I merge the PR now?'*) ok "a question in an earlier text block of the turn is recorded";; *) bad "a mid-turn question was not recorded";; esac
+
+# Second review 2026-12-03: an `add` record must hold a later turn of its session and be deferrable by the operator's words.
+R="$T/addheld"; fresh "$R"; mkdir -p "$T/cfgq/projects/p"; SIDQ="aaaaaaaa-1111-2222-3333-444444444444"; TQ="$T/cfgq/projects/p/$SIDQ.jsonl"
+user "work through the list" > "$TQ"
+CLAUDE_CONFIG_DIR="$(native "$T/cfgq")" CLAUDE_CODE_SESSION_ID="$SIDQ" cli "$R" add "Release now?" --about "tag 2.1.8" >/dev/null
+sleep 1
+{ printf '{"timestamp":"%s","message":{"role":"user","content":"later, not now"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"; asst "ok"; } >> "$TQ"
+SID="$SIDQ" check "an added question of this session holds after the operator's next prompt" "$TQ" block "$R"
+idq="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) Release now?.*/\1/p')"
+case "$(cli "$R" resolve "$idq=deferred:later, not now")" in *'-> deferred'*) ok "an added question can be deferred with the operator's words";; *) bad "an added question could not be deferred";; esac
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
 exit "$fail"

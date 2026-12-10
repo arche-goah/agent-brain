@@ -202,6 +202,9 @@ mk_brain() { # $1 name, $2 committed core tag, $3 installed plugin version, $4 m
 }
 run_brain() { # $1 name, $2 the GitHub repo redirected to the local origin -> the run's output
   local d="$SB/$1"; command -v cygpath >/dev/null 2>&1 && d="$(cygpath -w "$d")"
+  # an identity for the pin commit: a CI runner has none (measured 2026-12-06 on ubuntu-latest: "empty ident name",
+  # the pin commit failed and the alpha cases went red while macOS, with a global identity, stayed green)
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
   PATH="$STUB:$PATH" CLAUDE_CONFIG_DIR="$SB/$1.cfg" BRAIN_UPDATE_ROOT="$d" GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0="url.$ORIG.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/${2:-none/none}.git" bash "$UPD" 2>&1
 }
@@ -349,8 +352,44 @@ case "$out" in
   *"FAIL core/ moved but the pin was NOT committed"*) [ "$rc" -ne 0 ] && ok "a failed pin commit is FAIL with rc $rc" || bad "a failed pin commit: FAIL line but rc 0" ;;
   *) bad "a failed pin commit was not reported: $(printf %s "$out" | grep -a -m2 -E 'pin|DONE')" ;;
 esac
+# 10. an alpha on core/ (operator 2026-12-06: "always update, the alphas come on top"): the PIN moves to the
+#     tag, the CHECKOUT goes back on top - merged with the tag when it lacks it ...
+mk_brain alpha v1.0.0 2.0.0 "mk" ""
+git -C "$SB/alpha/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m alpha-change
+A=$(git -C "$SB/alpha/core" rev-parse HEAD)
+out=$(run_brain alpha)
+at=$(git -C "$SB/alpha/core" rev-parse HEAD)
+[ "$(git -C "$SB/alpha" rev-parse HEAD:core)" = "$V2" ] && ok "alpha: the pin commit names the tag, not the alpha" \
+  || bad "alpha: pin is $(git -C "$SB/alpha" rev-parse HEAD:core), not v2.0.0 ($V2); last commit: $(git -C "$SB/alpha" log -1 --format=%s); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-1500)"
+if git -C "$SB/alpha/core" merge-base --is-ancestor "$A" "$at" && git -C "$SB/alpha/core" merge-base --is-ancestor "$V2" "$at"; then
+  ok "alpha lacking the tag: checkout carries the alpha AND v2.0.0 (stacked)"
+else bad "alpha lacking the tag: checkout $at does not carry both: $(printf %s "$out" | grep -a -m3 core)"; fi
+# ... and kept as it is when it already carries the tag.
+mk_brain alpha2 v1.0.0 2.0.0 "mk" ""
+git -C "$SB/alpha2/core" checkout -q tags/v2.0.0
+git -C "$SB/alpha2/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m alpha-on-v2
+A2=$(git -C "$SB/alpha2/core" rev-parse HEAD)
+out=$(run_brain alpha2)
+[ "$(git -C "$SB/alpha2/core" rev-parse HEAD)" = "$A2" ] && [ "$(git -C "$SB/alpha2" rev-parse HEAD:core)" = "$V2" ] \
+  && ok "alpha carrying the tag: checkout unchanged, pin v2.0.0" \
+  || bad "alpha carrying the tag: checkout or pin wrong (HEAD:core $(git -C "$SB/alpha2" rev-parse HEAD:core), want $V2; last commit: $(git -C "$SB/alpha2" log -1 --format=%s)); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-1500)"
+# 11. a run interrupted between the tag checkout and step 5b (train review 2026-12-06, note 6): core/ is left on the
+# bare tag, the marker names the alpha, and the next run resumes it - never silent.
+mk_brain alpha3 v1.0.0 2.0.0 "mk" ""
+git -C "$SB/alpha3/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m alpha-change
+out=$(BRAIN_UPDATE_STOP_BEFORE_5B=1 run_brain alpha3)
+m3=$(head -n 1 "$SB/alpha3/.claude-state/core-alpha-restack" 2>/dev/null)
+if [ -n "$m3" ] && [ "$(git -C "$SB/alpha3/core" rev-parse HEAD)" = "$V2" ]; then
+  ok "interrupted before 5b: core/ on the bare tag, the marker names the alpha"
+else bad "interrupted before 5b: marker '$m3', core/ at $(git -C "$SB/alpha3/core" rev-parse HEAD); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-600)"; fi
+out=$(run_brain alpha3)
+if [ -n "$m3" ] && [ "$(git -C "$SB/alpha3/core" rev-parse HEAD)" = "$m3" ] && [ ! -e "$SB/alpha3/.claude-state/core-alpha-restack" ] \
+   && printf %s "$out" | grep -aq "restack RESUMED"; then
+  ok "the next run resumes the restack: core/ back on the alpha, said, marker gone"
+else bad "next run did not resume: core/ at $(git -C "$SB/alpha3/core" rev-parse HEAD), marker '$m3'; run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-600)"; fi
+
 rm -rf "$SB"
 
 echo
 if (( fails )); then echo "brain-update-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-update-test: all 18 checks passed"
+echo "brain-update-test: all 23 checks passed"

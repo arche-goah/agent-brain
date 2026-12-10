@@ -42,6 +42,10 @@ Gaps:   <answer>
 - What does it add to always-loaded context, to a run's tokens, to a session's wait?
 - A new gate: what is its frequency design, its escape, and which existing check does it weaken or make
   ritual (a gate that fires on every hit with no quiet period trains people to override it)?
+- A new hold at all (operator 2026-12-10, `rules/thinking-protocol.md` "Fewest holds")? Which existing part could
+  carry it by a change, and what does the PR remove? A hold for an edge case, or one that closes the bypass of a hold
+  the same PR adds, is a finding unless the review shows the hold is needed at all: what does it catch that CI or an
+  existing hold does not (proposal of the Windows instance, 2026-12-09)? The levels and the hold budget: `docs/mechanism-without-locking.md`.
 
 ## Gaps — what did you try in order to break it?
 
@@ -64,7 +68,7 @@ the reviews they have.
 
 The merge also reads the review's conclusion: its LAST `Verdict:` line outside code fences (CommonMark rules; a fence
 left open to the end is read anyway) and `>` quotes (so end the review with it; a quoted earlier verdict or a probe input listed above it is not read). A verdict that
-opens with not OK, changes needed / requested / required, request(ed) changes or blocked holds the merge. Per
+opens with not OK, changes needed / requested / required, request(ed) changes or blocked holds the merge (the two words joined by a space, a hyphen or an underscore). Per
 instance key the latest review counts; across keys the newer side wins — a negative verdict newer than every
 counting OK holds, an OK posted after it lifts it. A review with no `Verdict:` line counts as before.
 
@@ -72,11 +76,31 @@ An answer may be short; it may not be empty. "Nothing found" is an answer when i
 
 ## Merge trains — one review at the train head
 
-A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and each member
-still needs its own content review by another instance — a member never reviewed at any head is held. A member counts
-at its own head when one of its counting reviews names its head sha. A member that moved after its review (a fix
-pushed after the review, also for a non-blocking finding) is covered by ONE review on the train PR instead of a
-re-review in its own thread, when that review:
+**The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
+"no loose features, the review traceable").** A PR into `train/next` merges on the author's fast lint and its
+automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
+Before the cut, ONE content review by the other instance judges the `train/next` head, and ONE full 3-OS run
+proves it. Findings from that round are fixed as PRs into `train/next` and re-checked only in their delta. The
+release PR `train/next -> main` (a `## Merge train` manifest) is where the gate demands it: one content review by an
+instance other than the release PR's author that signs the current `train/next` head sha (the sha reading below),
+on a model the risk allows, with a `Verdict:` that is not negative, and one line per manifest member:
+
+```
+- #<n>: approve - <reason, 10+ characters>
+- #<n>: changes-requested - <what holds it>
+```
+
+The newest such review decides. A member without its line, or with `changes-requested`, holds the release merge; a
+member's own review does not stand in for its line. The reviewer may be a member's author: one review round of the
+whole train, by the side that did not cut it, is the operator's picture. The rest of this section is the older
+train form (a train branch built by `merge-train.sh`) and holds for it unchanged.
+
+A merge train (`scripts/merge-train.sh`, body opening with `## Merge train`) is checked per member, and one review
+round covers the whole train (operator 2026-12-08, translated: "a review of the whole train by the second side ... at best only one
+review round"). A member counts at its own head when one of its counting reviews names its head sha. A member
+that moved after its review (a fix pushed after the review, also for a non-blocking finding) and a member with no
+review of its own are both covered by ONE review on the train PR instead of a review in their own thread, when that
+review:
 
 - is a content review (the four lines and `Model:`) by an instance other than the member's author, on a model the
   member's risk allows;
@@ -94,7 +118,9 @@ says it was not read ("moved to <sha> since, which I have not read"). Write the 
 `Verdict:` line.
 
 Limit: a member whose body carries no instance key has no known author, so a train-head review by its real author
-counts for it — the same limit the single-PR reading has. Every PR body the core's tools write carries the key.
+counts for it — the same limit the single-PR reading has, and only for a member that moved after a review of its own.
+A keyless member with NO review of its own is not covered by the train-head review and stays held: its author is
+unknown, so that review may be its own. Every PR body the core's tools write carries the key.
 
 The gate reads the train branch in the clone the merge is called from, so merge from a clone that has fetched it. A
 sha, never a clock: a rebased or cherry-picked fix keeps an old author date, and machine clocks differ. A train
@@ -104,6 +130,20 @@ The procedure that follows from it: once a train is built, findings are fixed on
 rebuilt, and one review is asked for at the new train head — never one per member. A single PR outside a train is
 read as before. Design agreed between the macOS and the Windows instance in shared memory
 (`core/reply-train-head-review-design-yes-but-name-the-train-he-2026-11-29`).
+
+From the cut on, a train is frozen (`helpers/train-freeze.cjs`, called by `merge-train.sh`): the first real build
+of a train name is the cut and writes the frozen manifest, before the train PR exists (`--probe` builds freeze
+nothing; an accidental cut is undone by deleting the frozen file the refusal names). A rebuild that adds a member
+or moves a head needs a review at the head whose `Verdict:` is not OK (a blocking fix) or a named
+exception class (`--class`/`--why`, `helpers/release-exceptions.json`). A fix for a non-blocking finding rides the
+next train.
+
+Reviews read at build: `merge-train.sh` writes each member's review state as read when the train was built, under
+`Reviews read at build (train head <sha>):` (`helpers/member-verdicts.cjs`). At the merge every member is still
+read live and judged as above; only a member the gate cannot read in its time budget counts on an `ok` line of that
+record - and only when the record names the train PR's current head and the member's manifest sha. That is said on
+stderr as a malfunction; it is no longer a hold that needs a marker. An `open` or `unread` line, a record for an
+older head, or no record keeps the hold.
 
 ## Risk — and the model that may build and review it
 

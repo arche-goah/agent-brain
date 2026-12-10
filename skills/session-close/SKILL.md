@@ -29,7 +29,7 @@ then an explicit release follows.
 1. **Secure open work (semantic — no script can do this):**
    - **The instance's own close steps run first (2026-11-23):** the instance rules file
      (`.claude/rules/working-rules-instance.md`) and the instance's feedback rules
-     (`.claude/rules/feedback.md`) may each carry steps for the session close - under a heading
+     (`.claude/rules/feedback.md` or the instance's equivalent) may each carry steps for the session close - under a heading
      or as a single bullet; every line that names the close ("session close", "close report", or
      the instance language's word for it) counts (Windows reviews of 2026-11-24 and 2026-11-26: an
      instance keeps its close rules as bullets in feedback.md, and a heading test missed them).
@@ -42,7 +42,7 @@ then an explicit release follows.
    - Unfinished orders and intermediate STATES go into the list that owns them — the
      domain ledger or order list (Project Work Ledgers rule) — not into memory. Memory
      gets the FACTS this session found (observe the auto-memory rules and the MEMORY.md
-     index) plus a pointer to where the state lives; a LESSON goes to its strongest carrier
+     index) plus a pointer to where the state lives; a LESSON goes to its carrier (Knowledge Carriers #2)
      (gate, skill step, rule — Knowledge Carriers in `rules/intelligence.md`), memory keeps
      at most the pointer to it. A state written to both
      becomes two hand-kept copies; the next session updates the ledger, and the memory
@@ -305,7 +305,8 @@ then an explicit release follows.
 5. **Close report to the operator — a fixed skeleton, not a line count.** The duty lines are
    never cut for brevity; prose around them is at most three lines (why: Evidence, 2026-12-05). In this order, a line only when it has content:
    - the release line, alone: "Persisted — you can shut down." or "Not yet, because <X>." (first
-     or last line, never inside a sentence);
+     or last line, never inside a sentence in the middle - operator correction 2026-12-03; Stop check
+     CLOSE-POSITION, `helpers/close-release-position-gate.cjs`);
    - persisted: the close commit(s) and where;
    - open: each own item still open, with its location; someone else's move only as data (below);
    - uncommitted or unpushed, each with its reason;
