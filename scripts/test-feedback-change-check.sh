@@ -28,6 +28,22 @@ case_ "a rule removed under a maintenance line is held" 1 "$(run)"
 g reset -q --hard
 printf 'x\n' > "$T/other.md"; g add other.md
 case_ "a commit that does not touch feedback.md passes (control)" 0 "$(run)"
+# Release review 2.1.13 (Windows instance, finding on #827): a brain that keeps its dated operator quotes in feedback.md
+# itself declares that file as its protocol (lesson-carriers.json); the check ignored the setting, looked for the default
+# file and held EVERY feedback.md commit of such a brain. The declared file wins; its added lines are the protocol addition.
+T2="$T/second"; mkdir -p "$T2"
+g2() { git -C "$T2" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null "$@" >/dev/null 2>&1; }
+run2() { (cd "$T2" && env -u GIT_INDEX_FILE -u GIT_DIR "$py" "$(native "$chk")" >/dev/null 2>&1); echo $?; }
+g2 init -q
+mkdir -p "$T2/.claude/rules"
+printf '{"protocol": ".claude/rules/feedback.md"}\n' > "$T2/.claude/rules/lesson-carriers.json"
+printf '# Feedback\n- **A rule** (2026-12-01): x\n' > "$T2/.claude/rules/feedback.md"
+g2 add -A; g2 commit -q -m base
+printf -- '- **New rule** (2026-12-06): y, as the operator said: "no pause without a reason"\n' >> "$T2/.claude/rules/feedback.md"; g2 add .claude/rules/feedback.md
+case_ "a declared protocol that IS feedback.md: an added rule line with date and quotation passes" 0 "$(run2)"
+g2 reset -q --hard
+printf -- '- **New rule** (2026-12-06): y, paraphrased\n' >> "$T2/.claude/rules/feedback.md"; g2 add .claude/rules/feedback.md
+case_ "the same brain, an added rule line without the operator's quotation is held (control)" 1 "$(run2)"
 out=$("$py" "$(native "$chk")" --selftest 2>&1); rc=$?
 case_ "the logic selftest is green" 0 "$rc"
 echo "RESULT $p/$n"
