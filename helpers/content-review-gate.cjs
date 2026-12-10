@@ -198,7 +198,9 @@ function latestByKey(pr) {
       // labels' purpose - one full content review with probes per reviewer - is met once; a later review by the same
       // key needs only its Verdict line.
       if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos }; }
-      else if (full[key] && verdictLine(t)) latest[key] = { t, pos };
+      // ... and the delta names the head it covers (Windows review of #938, N5: without it a verdict-only approve counted
+      // for whatever the PR had grown into since the full review)
+      else if (full[key] && /\b[0-9a-f]{7,40}\b/i.test(verdictLine(t) || '')) latest[key] = { t, pos };
     });
   return latest;
 }
@@ -665,6 +667,23 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
     `naming the head sha, and per member a line \`- #<n>: approve|changes-requested - <reason>\` (${DOC}, "Merge trains")`;
   if (!head || !commits) return block(`${t.repo}#${t.nr} - the release head ${head.slice(0, 7) || '(unreadable)'} is not readable in ${dir} ` +
     `(fetch ${RELEASE_BRANCH} there), so its review cannot be read.`);
+  // The members come from the branch, not from the body (Windows review of #938, N2: a body listing #7 while the train
+  // carried #8 passed). helpers/train-members.cjs reads every PR merge on the first-parent line since main; the release
+  // wagon (`chore: release X.Y.Z`) is the one plain commit allowed on top; any other plain commit is a member nobody
+  // reviewed. The body's list must equal the branch's.
+  let fromGit;
+  try { fromGit = require('./train-members.cjs').members(dir, 'origin/main', head); }
+  catch (e) { return block(`${t.repo}#${t.nr} - the members of ${head.slice(0, 7)} are not readable from git in ${dir} (fetch main and ${RELEASE_BRANCH} there).`); }  // CHECK-OK: fail-closed - an unreadable member list holds the merge
+  const plain = fromGit.other.filter((o) => !/^[0-9a-f]{7} chore: release \d+\.\d+\.\d+\b/.test(o));
+  if (plain.length) return block(`${t.repo}#${t.nr} - ${RELEASE_BRANCH} carries commits that came in without a PR merge, so no review covers them:\n  ${plain.join('\n  ')}`);
+  const git = fromGit.out.map((l) => (/^- #(\d+)/.exec(l) || [])[1]).filter(Boolean);
+  const notInBody = git.filter((n) => !members.includes(n)), notInGit = members.filter((n) => !git.includes(n));
+  if (notInBody.length || notInGit.length) {
+    return block(`${t.repo}#${t.nr} - the body's member list is not the branch's:` +
+      (notInBody.length ? ` on the branch, missing in the body: ${notInBody.map((n) => '#' + n).join(', ')};` : '') +
+      (notInGit.length ? ` in the body, not on the branch: ${notInGit.map((n) => '#' + n).join(', ')};` : '') +
+      ` write the list release.sh prints (helpers/train-members.cjs).`);
+  }
   const author = ((KEY_RX.exec(String(pr.body || '')) || [])[1] || '').toLowerCase();
   const at = trainReviews(pr, head, commits).filter((r) => r.key !== author && r.head);
   if (!at.length) return block(`${t.repo}#${t.nr} - the release PR needs ${form}; none names the head ${head.slice(0, 7)}.`);
@@ -696,7 +715,10 @@ function checkMerge(cmd, ps, cwd) {
     console.error(`content-review-gate: ${t.repo}#${t.nr} goes into ${RELEASE_BRANCH} - no review of its own; the release PR's review judges it`);
     return 0;
   }
-  const train = /^\s*##\s*Merge train\b/.test(String(pr.body || ''));
+  // The release PR is recognised by its branches, never by its body's first line (Windows review of #938, N1: one line
+  // above the manifest heading sent it to the single-PR path, which asks for no member line).
+  const release = String(pr.headRefName || '') === RELEASE_BRANCH && String(pr.baseRefName || '') === 'main';
+  const train = release || /^\s*##\s*Merge train\b/m.test(String(pr.body || ''));
   // members are manifest lines (`- #N <branch> <sha>`), never a note line "- #N: …" or a left-out "- #N (conflicts …)" (merge
   // train 2.1.6: release-preflight read train #510's notes as members; this reader had the same loose form)
   // ONE pattern with release-preflight.sh (#574 review): the form merge-train.sh writes, `- #N <branch> <sha>` with 7-40
@@ -709,7 +731,7 @@ function checkMerge(cmd, ps, cwd) {
     return block(`${t.repo}#${t.nr} - a merge train whose body names no member in the form \`- #N <branch> <sha>\` (7-40 hex), ` +
       'so no member review could be read. Write the members as merge-train.sh writes them, or add `# CONTENT-REVIEW-OK: <why>`.');
   }
-  if (train && String(pr.headRefName || '') === RELEASE_BRANCH) return checkRelease(t, pr, members, cmd, ps, cwd);
+  if (release) return checkRelease(t, pr, members, cmd, ps, cwd);
   const open = [], held = [], moved = [];
   const read = train ? readPrs(t.repo, members) : {};
   // REVIEWS READ AT BUILD (2026-12-07): merge-train.sh writes each member's review as read at build time

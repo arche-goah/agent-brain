@@ -286,9 +286,9 @@ probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer 
 # DELTA REVIEW (2026-12-10, #935): a later review by the same key with only a Verdict counts on its earlier full review
 printf 'Fit: the change belongs here and replaces the old reader in one place.\nDesign: fixed at the writer, the level is right.\nCost: one more read per merge, measured under a second.\nGaps: fed the other OS form and a look-alike name, both held as they should.\nVerdict: changes-requested at abc1234\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-full-neg.md"
 printf 'Delta at def5678: the fix closes the finding.\nVerdict: approve at def5678\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-delta.md"
-pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-full-neg.md@2026-12-10T10:00:00Z,$T/c-delta.md@2026-12-10T12:00:00Z"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-full-neg.md")@2026-12-10T10:00:00Z,$(native "$T/c-delta.md")@2026-12-10T12:00:00Z"
 probe "a delta approve by the same reviewer after its full review counts" "$M" allow
-pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-delta.md@2026-12-10T12:00:00Z"
+pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$(native "$T/c-delta.md")@2026-12-10T12:00:00Z"
 probe "control: a verdict-only review without an earlier full review of that key is held" "$M" block
 # RELEASE-ONLY (2026-12-03, release 2.1.8): a release commit (changelog text, the version line) inherits the reviews of the
 # head it sits on - no review of identical code; a diff that touches anything else is held as before
@@ -454,10 +454,11 @@ gc commit -q --allow-empty -m base; base=$(git -C "$G" rev-parse HEAD)
 gc checkout -q -b m7; gc commit -q --allow-empty -m a1; a1=$(git -C "$G" rev-parse HEAD)
 gc commit -q --allow-empty -m a2; a2=$(git -C "$G" rev-parse HEAD)
 gc checkout -q -b m8 "$base"; gc commit -q --allow-empty -m b1; b1=$(git -C "$G" rev-parse HEAD)
-gc checkout -q -b train "$base"; gc merge -q --no-ff -m "train: #7" "$a2"; gc merge -q --no-ff -m "train: #8" "$b1"
+gc checkout -q -b train "$base"; gc merge -q --no-ff -m "Merge pull request #7 from o/m7" "$a2"; gc merge -q --no-ff -m "Merge pull request #8 from o/m8" "$b1"
 H1=$(git -C "$G" rev-parse HEAD)
+gc update-ref refs/remotes/origin/main "$base"   # the release check reads the members from git since main
 gc checkout -q m7; gc commit -q --allow-empty -m a3; a3=$(git -C "$G" rev-parse HEAD)
-gc checkout -q train; gc merge -q --no-ff -m "train: #7 late fix" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train; gc merge -q --no-ff -m "Merge pull request #7 from o/m7" "$a3"; H2=$(git -C "$G" rev-parse HEAD)
 # a member PR: $1 nr, $2 head, $3 comma list of review files (key B unless the file says otherwise)
 mpr() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: "Risk: high - gate <!-- instance-key: '"$A"' -->", headRefOid: process.argv[1], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[2]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$2" "${3-}" > "$T/pr-$1.json"; }
 # a review: $1 file, $2 the sha text, $3 verdict, [$4 key, default B], [$5 model, default opus]
@@ -609,6 +610,14 @@ rel "$REL" main train/next "$H1" "$T/rel-neg.md"
 PCWD="$G" probe "release PR: an overall negative Verdict holds" "$TH" block
 rel "$REL" main train/next "$H2" "$T/rel-all.md"
 PCWD="$G" probe "release PR: the head moved after the review holds" "$TH" block
+# Windows review of #938: N1 - a line above the manifest heading must not skip the member check
+rel "Release notes first.
+$REL" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: a line above the manifest heading still needs every member line (N1)" "$TH" block
+# N2 - the body lists #7 only while the branch carries #7 and #8: the branch's list counts, not the text
+rel "## Merge train train/next <!-- instance-key: $A -->
+- #7 m7 $a2" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: a body that drops a member the branch carries holds (N2)" "$TH" block
 mpr 7 "$a2" "$T/th-m7-a2.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
 rel "$REL" main train/next "$H1" ""
 PCWD="$G" probe "release PR: members' own reviews do not stand in for the release review" "$TH" block
