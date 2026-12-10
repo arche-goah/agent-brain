@@ -90,8 +90,9 @@
     fixture suite over a repo), a workflow, a clone, an update — started with the tool's
     own background flag or a Monitor, the result read before anything is claimed, the
     foreground work going on meanwhile. A run the operator has to push to the background
-    by hand is a finding against this rule: the command joins the `foreground_only` rules
-    of `mechanism-rules.json` (core or suite) with its measured duration. Not detached: a
+    by hand is a finding against this rule: first the tool's own default or background
+    flag changes; only where that cannot carry it does the command join the `foreground_only`
+    rules of `mechanism-rules.json` (core or suite) with its measured duration (Fewest holds). Not detached: a
     command whose result the very next step needs and that ends within seconds, and the
     operator's own hand steps (a dialog, an interactive login). **The push and merge lints
     mark the checkout they read busy** (incident 2026-11-23, `core/scripts/busy-tree.sh`):
@@ -243,7 +244,8 @@ only with the continuation armed (`ScheduleWakeup` or a watcher).
 **Mechanically secured:** `core/helpers/mechanism-guard.cjs` blocks shortcuts with a
 documented path unless a `# MECHANISM-OK: <reason>` marker is given; rules from the
 instance (`.claude/rules/mechanism-rules.json`) and each tool's own `mechanism-rules.json`;
-every new shortcut gets added there. `needs_operator_word: true` demands the operator
+a new shortcut gets a rule there only when no existing part - a tool, a default, one
+reader - can keep it from arising (`thinking-protocol.md`, Fewest holds). `needs_operator_word: true` demands the operator
 quoted (words plus date, or a record `path[:line]`) — a paraphrase is not a quotation.
 **A request to another machine names the defined path AS IT EXISTS THERE.**
 
