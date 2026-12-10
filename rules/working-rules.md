@@ -42,7 +42,8 @@
     text, memory or a feedback entry is prose and does not carry it; prose only with the
     operator's quoted ok. Carriers: `core/helpers/commitment-carrier-gate.cjs` (turn end),
     `core/scripts/carrier-audit.py` (pre-commit on new lessons, report on old ones),
-    `core/scripts/commitments.py` (session report, prose counted as not carried).
+    `core/scripts/commitments.py` (session report, prose counted as not carried). Which kind of mechanism
+    - shape the path, record, or hold - and its budget: `core/docs/mechanism-without-locking.md`.
 11. **Core PRs are normal PRs: the review decides, not a prior word** (2026-10-09;
     operator corrections 2026-11-24 and 2026-11-25). NEW functionality (a new gate, hook,
     script, skill or rule) waits for no word: built (best as a local alpha that has shown

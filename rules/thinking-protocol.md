@@ -79,7 +79,7 @@ REMOVES the part that produced the class - a tool, a writer, a default, one read
 path does not arise; a new hold (gate, guard, stop check) only where no such part can carry it,
 naming what it replaces; none for an edge case or for the bypass of a
 new hold. A hold mostly passed by its marker or with no true catch in 30 days
-(`core/scripts/gate-health.py`) is removed or defused, never sealed. A wrongly kept ledger state is a defect of its own
+(`core/scripts/gate-health.py`) is removed or defused, never sealed. Guideline: `core/docs/mechanism-without-locking.md`. A wrongly kept ledger state is a defect of its own
 (2026-10-19) — fix its cause; entries name their `check:`, run by
 `core/scripts/ledger-reconcile.py`. Not the procedure-class question (`intelligence.md`).
 **Two ways to the class** (operator 2026-10-26): the direct one — the connection between
