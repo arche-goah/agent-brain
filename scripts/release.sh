@@ -67,6 +67,17 @@ case "$CMD" in
       # all three portability checks RAN green in it - the same count job `proven` takes from the run
       [ -n "$run" ] && ran=$(gh run view "$run" --json jobs \
         -q '[.jobs[] | select((.name == "portability (ubuntu-latest)" or .name == "portability (macos-latest)" or .name == "portability (windows-latest)") and .conclusion == "success")] | length' 2>/dev/null)
+      # The cheap push run (ubuntu, minutes) reads the merged state first (2026-12-10, release 2.1.12: the push run on
+      # 3986c30 went red at 14:57, the 25-min full run was started at 15:02 anyway and went red on the same case). A
+      # red or running push run on the head is said before the full run is asked for.
+      if [ "${ran:-0}" -lt 3 ] 2>/dev/null; then
+        push=$(gh run list --workflow CI --branch train/next --event push --commit "$base" \
+          --json conclusion,status,url -q '.[0] | "\(.status) \(.conclusion) \(.url)"' 2>/dev/null)
+        case "$push" in
+          "completed failure "*) die "train/next head ${base:0:7}: its push run is RED (${push##* }) - fix the merged state first, a full run on it fails the same way" ;;
+          "in_progress "*|"queued "*) die "train/next head ${base:0:7}: its push run still runs (${push##* }) - wait for it green, then start the full run" ;;
+        esac
+      fi
       [ "${ran:-0}" -ge 3 ] 2>/dev/null || die "train/next head ${base:0:7} has no green full run (all three portability checks) - push this head, then start it: gh workflow run CI --ref train/next  (~25 min; it runs on the head origin/train/next has then - it must be ${base:0:7}). Then run the wagon again."
     fi
     # train/next: the release PR's member list comes from the branch, never typed (helpers/train-members.cjs; release
