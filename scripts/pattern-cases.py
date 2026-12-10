@@ -39,7 +39,8 @@ reader must reach on it:
       relative time reference or an estimated duration.
   diagnose-patterns.json (diagnose-gate.cjs): text = a tool result in the turn, "command" (default
       "probe-device") = the shell call that produced it, "log_read" (optional) = an earlier call of
-      the same turn. "block" = a reported failure and no log read.
+      the same turn, "reply" (default: a reply claiming a state from the failure). "block" = a reported
+      failure, a cause or state claimed from it, and no log read.
   secret-patterns.json (secret-guard.cjs): text = a shell command, or a path with "tool": "Read"
       (or "Edit"/"Write"). "block" = denied (or asked).
   start-report-patterns.json (start-report-gate.cjs): text = the operator's FIRST message, "command" (default
@@ -177,7 +178,8 @@ def scenario(kind, case):
                 {"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": cmd}}]}})
             recs.append({"type": "user", "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": tid, "content": text if tid == "toolu_pc4" else "ok"}]}})
-        recs.append(asst(case.get("reply", "Done.")))
+        # diagnose-gate v3 judges a CLAIM in the reply: the default reply claims a state from the failure
+        recs.append(asst(case.get("reply", "The device is down because of this failure.")))
         return recs, {"stop_hook_active": False}
     if kind == "first-turn":
         return [user(text)], {"tool_name": "Bash", "tool_input": {"command": case.get("command", "gh pr merge 1 -R o/r")}}
@@ -198,7 +200,9 @@ def run_case(reader, kind, case, brain, work, n, env):
         if kind == "mode":
             # A case tests the WORDS, not the brain's ledger: whether an ask leaves the run depends on whether something
             # is open for the operator (2026-11-03), so the case says it - default one open item, `"open": 0` for none.
-            menv = dict(env or os.environ, AUTONOMOUS_OPEN_FOR_OPERATOR=str(case.get("open", 1)))
+            # MODE_READING=words: the reading BEFORE the mode-confirm answer (since 2026-11-25 a mode word only opens
+            # that question; autonomous-mode.cjs CONFIRM_HEADER) - a case tests how the words are read.
+            menv = dict(env or os.environ, AUTONOMOUS_OPEN_FOR_OPERATOR=str(case.get("open", 1)), MODE_READING="words")
             p = subprocess.run(["node", script, str(tp), str(brain)], capture_output=True,
                                text=True, encoding="utf-8", timeout=30, env=menv)
             got = p.stdout.strip()

@@ -18,7 +18,8 @@
  * Ported 2026-11-17 from an instance alpha (in use since 2026-10-28, 129 sessions). THE CORE REPO is data, never a
  * name in this file: CORE_LINT_REPO=<owner/name>, else the origin of the core checkout this helper lives in (in a
  * brain: its core/ submodule). No readable repo = inert. A network read that fails = allow (the merge itself and
- * merge-request-gate still hold). Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_STAMPS,
+ * merge-request-gate still hold). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
+ * needs no stamp. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.
  */
@@ -26,6 +27,8 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { gitCalls } = require('./git-target.cjs');
+const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
 
 function git(args, timeout = 5000) {
   return execFileSync('git', args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -70,14 +73,38 @@ function pushUrl(dir, args) {
   try { return git(['-C', dir, 'remote', 'get-url', '--push', remote]); } catch (e) { return ''; }
 }
 
+// Fallback reader for a command the shell-word reader cannot read (a heredoc): an absolute `git -C <dir> push` only.
 const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/;
 
-/** The worktree of a core push, or null. */
-function pushTarget(cmd, repo) {
-  const m = PUSH_RX.exec(cmd);
-  if (!m) return null;
-  const dir = m[1].replace(/^["']|["']$/g, '');
-  return slug(pushUrl(dir, m[2])) === repo ? dir : null;
+/** { dir, args } of a core push, null for no core push, or { unresolved } for a worktree the same command creates.
+ *  Where the push runs comes from the one shared reader (git-target.cjs): `cd`/`pushd`, PowerShell Set-Location and
+ *  kin, every `-C` relative to the last, the Git Bash drive and MSYS forms made native (2026-11-28: `cd <scratch> &&
+ *  git clone … ab-mine && … git -C ab-mine push origin <branch>` - the gate read `ab-mine` against the hook's cwd, found
+ *  no remote and let three unlinted commits with a personal author through). A worktree that does not exist is held
+ *  only when an earlier call of the same command creates it (clone, worktree add); any other unreadable path passes as
+ *  before, so a spelling the reader does not know is no hold on pushes to every repo (Windows train review
+ *  2026-11-29: `cd /tmp/...` in Git Bash and PowerShell Set-Location were held). */
+function pushTarget(cmd, repo, root, ps) {
+  const calls = gitCalls(cmd, root || process.cwd(), ps);
+  if (!calls) {
+    const m = PUSH_RX.exec(cmd);
+    if (!m) return null;
+    const dir = m[1].replace(/^["']|["']$/g, '');
+    return slug(pushUrl(dir, m[2])) === repo ? { dir, args: m[2] } : null;
+  }
+  for (let i = 0; i < calls.length; i++) {
+    if (calls[i].sub !== 'push') continue;
+    const { dir } = calls[i];
+    const args = calls[i].args.join(' ');
+    const url = pushUrl(dir, args);
+    if (!url && !fs.existsSync(dir)) {
+      const made = calls.slice(0, i).some((c) => c.sub === 'clone' || (c.sub === 'worktree' && c.args[0] === 'add'));
+      if (made) return { unresolved: dir };
+      continue;
+    }
+    if (slug(url) === repo) return { dir, args };
+  }
+  return null;
 }
 
 /** The commit a push sends: the source of its first refspec, else HEAD. */
@@ -89,11 +116,16 @@ function headOf(dir, args) {
   return git(['-C', dir, 'rev-parse', '--verify', '-q', rev]).trim();
 }
 
-function judgePush(cmd, repo, root) {
-  const dir = pushTarget(cmd, repo);
-  if (!dir) return null;
+function judgePush(cmd, repo, root, ps) {
+  const t = pushTarget(cmd, repo, root, ps);
+  if (!t) return null;
+  if (t.unresolved) {
+    return `CORE-PUSH-LINT: the push names a worktree the same command creates (${t.unresolved}), so its remote and ` +
+      'commit cannot be read. Create the clone in one call, run core-push-lint.sh --fast on it, then push in its own call.';
+  }
+  const { dir } = t;
   let head;
-  try { head = headOf(dir, PUSH_RX.exec(cmd)[2]); } catch (e) { return null; }
+  try { head = headOf(dir, t.args); } catch (e) { return null; }
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
@@ -102,14 +134,15 @@ function judgePush(cmd, repo, root) {
     '(2026-10-21, 2026-10-26 three times, 2026-10-30).';
 }
 
-/** refs/heads/<branch> of a same-repo PR, or a ref that resolves to nothing. */
-function branchRef(pr, repo) {
-  if (process.env.CORE_MERGE_LINT_REFS) return `branch-of-${pr}`;
+/** { ref, base } of a PR: refs/heads/<branch> of a same-repo PR (or a ref that resolves to nothing) and its base
+ * branch ('' when unreadable - the stamp is then still demanded). Seam: CORE_MERGE_LINT_BASE. */
+function prRefs(pr, repo) {
+  if (process.env.CORE_MERGE_LINT_REFS) return { ref: `branch-of-${pr}`, base: process.env.CORE_MERGE_LINT_BASE || 'main' };
   try {
-    const name = execFileSync('gh', ['pr', 'view', pr, '-R', repo, '--json', 'headRefName,isCrossRepository', '-q',
-      'select(.isCrossRepository|not) | .headRefName'], { encoding: 'utf8', timeout: 15000 }).trim();
-    return name ? `refs/heads/${name}` : 'refs/heads/-none-';
-  } catch (e) { return 'refs/heads/-none-'; }
+    const j = JSON.parse(execFileSync('gh', ['pr', 'view', pr, '-R', repo, '--json', 'headRefName,isCrossRepository,baseRefName'],
+      { encoding: 'utf8', timeout: 15000 }));
+    return { ref: !j.isCrossRepository && j.headRefName ? `refs/heads/${j.headRefName}` : 'refs/heads/-none-', base: j.baseRefName || '' };
+  } catch (e) { return { ref: 'refs/heads/-none-', base: '' }; }
 }
 
 function lsRemote(ref, repo) {
@@ -118,24 +151,40 @@ function lsRemote(ref, repo) {
   return (out.split(/\s/)[0] || '').trim() || null;
 }
 
+/** Is main an ancestor of head (GitHub compare: head is 0 commits behind main)? Unreadable = false (strict side). */
+function mainInHead(repo, main, head) {
+  if (process.env.CORE_MERGE_LINT_BEHIND !== undefined) return process.env.CORE_MERGE_LINT_BEHIND === '0';
+  try {
+    return execFileSync('gh', ['api', `repos/${repo}/compare/${main}...${head}`, '--jq', '.behind_by'],
+      { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() === '0';
+  } catch (e) { return false; } // CHECK-OK: unread keeps the stamp demand (strict side)
+}
+
 function judge(input) {
   // PowerShell too (Windows review 2026-11-17): the hook group is registered for both, but a Bash-only check here let a
   // merge or a push through the PowerShell tool on Windows pass unseen.
   if (!input || (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell')) return null;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (!/\bgh\s+pr\s+merge\b|\bgit\s+-C\b[^\n]*\bpush\b/.test(cmd)) return null;
+  if (!/\bgh\s+pr\s+merge\b|\bgit\b[^\n]*\bpush\b/.test(cmd)) return null;
   const repo = coreRepo();
   if (!repo) return null;
   const root = projectDir(input);
-  const push = judgePush(cmd, repo, root);
+  const push = judgePush(cmd, repo, root, input.tool_name === 'PowerShell');
   if (push) return push;
   const pr = target(cmd, repo);
   if (!pr) return null;
+  const info = prRefs(pr, repo);
+  // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
+  // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
+  if (info.base === RELEASE_BRANCH) return null;
   let head, main;
-  try { head = lsRemote(branchRef(pr, repo), repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
+  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
   if (!head || !main) return null;
   const stamps = process.env.CORE_MERGE_LINT_STAMPS || path.join(root, '.claude-state', 'core-merge-lint');
   if (fs.existsSync(path.join(stamps, `${head}-${main}.ok`))) return null;
+  // main already in the head: the merged tree IS the head's and the CI at the head judged it; core-merge-lint.sh
+  // stamps green without a run in this case, so demanding the run only costs a round (measured 2026-12-09, pin #909).
+  if (mainInHead(repo, main, head)) return null;
   return `CORE-MERGE-LINT: core PR #${pr} has no green lint stamp for head ${head.slice(0, 7)} merged with main ${main.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-merge-lint.sh ${pr}\` detached, read its GREEN line, then merge. ` +
     'The ruleset does not demand an up-to-date branch; this lint on the merged state carries what that rule caught.';

@@ -10,6 +10,7 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 TN="$(native "$T")"
 export CORE_LINT_REPO="example-org/core"
 export CLAUDE_PROJECT_DIR="$TN"
+export CORE_MERGE_LINT_BEHIND=1  # main moved past the head unless a probe says 0
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -28,6 +29,12 @@ probe "core merge with a stamp for head + main" "gh pr merge 7 -R example-org/co
 probe "the --repo spelling with a stamp" "gh pr merge 7 --repo example-org/core --squash" allow
 REFS='{"refs/pull/7/head":"aaaa111","refs/heads/main":"cccc333"}'
 probe "same stamp, main moved" "gh pr merge 7 -R example-org/core --squash" block
+# 2026-12-09 (pin #909): main already in the head - the merged tree is the head's, no stamp needed
+verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BEHIND=0 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+# One review round (operator 2026-12-10): a PR into train/next merges on its PR CI, no stamp; a merge into main keeps it
+verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
+verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 probe "another repo is not gated" "gh pr merge 7 -R example-org/other --squash" allow
 probe "the name as an argument is no merge" "grep -n 'gh pr merge 7 -R example-org/core' notes.md" allow
 # The head is the branch, not the pull ref (2026-10-31: refs/pull/N/head one push behind the branch).
@@ -67,7 +74,7 @@ rm "$PS/dddd444.fast.ok"
 export CORE_PUSH_REMOTE_URL="https://github.com/example-org/core-shared.git"
 pprobe "a push to a repo whose name starts like the core's is not gated" "git -C /tmp/wt push origin main" allow
 export CORE_PUSH_REMOTE_URL=""
-pprobe "an unknown remote is not gated" "git -C /tmp/wt push nowhere x" allow
+pprobe "an unknown remote is not gated" "git -C $PSN push nowhere x" allow
 unset CORE_PUSH_REMOTE_URL
 # The pushed branch, not HEAD (2026-11-02: a clone standing on main pushed another branch on main's stamp).
 W="$T/wt"; git init -q -b main "$W"; WN="$(native "$W")"
@@ -81,5 +88,38 @@ rprobe "a named branch other than HEAD, only HEAD stamped" "git -C $WN push -u o
 rprobe "the same push of HEAD itself" "git -C $WN push -u origin HEAD:refs/heads/main" allow
 : > "$PS/$FEAT.fast.ok"
 rprobe "the named branch stamped" "git -C $WN push -u origin feat/x" allow
+# A relative -C path (2026-11-28: `cd <scratch> && git clone … ab-mine && … git -C ab-mine push origin <branch>` went out
+# unlinted - the gate read `ab-mine` against the hook's cwd and found no remote). No CORE_PUSH_REMOTE_URL: real remotes.
+R="$T/rel"; git init -q -b main "$R"; git -C "$R" remote add origin "https://github.com/example-org/core.git"
+git -C "$R" -c user.email=t@t -c user.name=t commit -q --allow-empty -m rel-core; RH=$(git -C "$R" rev-parse HEAD)
+O2="$T/relother"; git init -q -b main "$O2"; git -C "$O2" remote add origin "https://github.com/example-org/other.git"
+git -C "$O2" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+cprobe() { verdict "$1" "$(hook "$2" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+cprobe "the incident: clone and push of a relative path in one command" "cd $TN && git clone -q https://github.com/example-org/core.git newclone && git -C newclone push -q origin fix/x" block
+cprobe "a relative path after cd to a core clone, no stamp" "cd $TN && git -C rel push -q origin HEAD" block
+cprobe "a relative path after cd to another repo" "cd $TN && git -C relother push -q origin HEAD" allow
+: > "$PS/$RH.fast.ok"
+cprobe "a relative path after cd to a core clone, stamped" "cd $TN && git -C rel push -q origin HEAD" allow
+cprobe "a relative path read against the project dir" "git -C rel push -q origin HEAD" allow
+rm "$PS/$RH.fast.ok"
+cprobe "a relative path read against the project dir, no stamp" "git -C rel push -q origin HEAD" block
+cprobe "a push without -C after cd to a core clone, no stamp" "cd $TN/rel && git push -q origin HEAD" block
+cprobe "a push without -C after cd to another repo" "cd $TN/relother && git push -q origin HEAD" allow
+cprobe "a git word in a message is no push" "echo 'git push later' > notes.md" allow
+# Windows train review 2026-11-29: a path the reader cannot resolve held pushes to every repo. Shell spellings go through
+# the shared reader (git-target.cjs); an unreadable worktree holds only when the same command creates it.
+msys() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '%s' "$1"; fi; }
+TU="$(msys "$T")"
+# The project dir is a folder without these repos, so only a `cd`/Set-Location that was read reaches them.
+xprobe() { verdict "$1" "$(hook "$2" | CLAUDE_PROJECT_DIR="$PSN" CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+xprobe "a Git Bash path cd to a core clone, no stamp" "cd $TU && git -C rel push -q origin HEAD" block
+xprobe "a Git Bash path cd to another repo" "cd $TU && git -C relother push -q origin HEAD" allow
+cprobe "a cd the reader cannot resolve, push to a missing worktree" "cd /no-such-mount/x && git -C relother push -q origin HEAD" allow
+cprobe "a relative cd to a core clone, no stamp" "cd rel && git push -q origin HEAD" block
+cprobe "a worktree added and pushed in one command" "git -C rel worktree add ../newwt && git -C newwt push -q origin HEAD" block
+psprobe() { verdict "$1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:"PowerShell",tool_input:{command:process.argv[1]}}))' "$2" | CLAUDE_PROJECT_DIR="$PSN" CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+psprobe "PowerShell Set-Location to a core clone, no stamp" "Set-Location '$TN'; git -C rel push -q origin HEAD" block
+psprobe "PowerShell Set-Location to another repo" "Set-Location '$TN'; git -C relother push -q origin HEAD" allow
+psprobe "PowerShell Set-Location -Path to a core clone, no stamp" "Set-Location -Path '$TN/rel'; git push -q origin HEAD" block
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail

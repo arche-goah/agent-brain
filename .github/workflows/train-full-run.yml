@@ -1,0 +1,66 @@
+# The one full 3-OS run of train/next, started without a session (operator 2026-12-10: schedule and automate the CI
+# runs so they run in the background).
+#
+# Measured the same day, release 2.1.12: the full run (~25 min) was started by hand only after the cut word, so the cut
+# waited on it; and one attempt went red because a macOS shard got no runner ("The job was not acquired by Runner of type
+# hosted even after multiple attempts") - nothing in our code, a manual rerun of the failed jobs fixed it.
+#
+# Two jobs, both on GitHub's side, no session needed:
+#   full-run     every 6 h: if train/next moved, its push run is green and the head has no full run yet (green or
+#                running), start CI by workflow_dispatch on it. A cut then finds the full run already green. Not per
+#                merge: a merge burst would start a full run each (the operator's "not the whole state on every merge").
+#   retry-infra  when a full run on train/next fails ONLY because a job got no runner, rerun its failed jobs once.
+name: train-full-run
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  full-run:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - name: start the full run on train/next when it is due
+        run: |
+          head=$(gh api "repos/$R/commits/train/next" -q .sha) || { echo "::error::train/next unreadable"; exit 1; }
+          push=$(gh run list -R "$R" --workflow CI --branch train/next --event push --commit "$head" --json conclusion -q '.[0].conclusion')
+          full=$(gh run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch --commit "$head" --json status,conclusion -q '[.[] | select(.status != "completed" or .conclusion == "success")] | length')
+          echo "head ${head:0:7}: push run '${push:-none}', full runs green or running: ${full:-0}"
+          if [ "$push" != "success" ]; then echo "push run not green - no full run on a red or unfinished head"; exit 0; fi
+          if [ "${full:-0}" -gt 0 ]; then echo "full run already there"; exit 0; fi
+          gh workflow run CI -R "$R" --ref train/next && echo "full run started on ${head:0:7}"
+  retry-infra:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch == 'train/next' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: rerun the failed jobs once when a job got no runner, nothing else
+        run: |
+          jobs=$(gh api "repos/$R/actions/runs/$RUN/jobs?per_page=100" -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+          infra=0; code=0
+          for j in $jobs; do
+            msg=$(gh api "repos/$R/check-runs/$j/annotations" -q '.[].message' 2>/dev/null)
+            name=$(gh api "repos/$R/actions/jobs/$j" -q .name)
+            if printf '%s' "$msg" | grep -q "not acquired by Runner"; then infra=$((infra+1)); echo "no runner: $name"
+            elif printf '%s' "$name" | grep -q '^portability ('; then :   # the summary jobs fail after a missing shard
+            else code=$((code+1)); echo "real failure: $name"; fi
+          done
+          if [ "$infra" -gt 0 ] && [ "$code" -eq 0 ]; then gh run rerun "$RUN" -R "$R" --failed && echo "rerun of the failed jobs started"
+          else echo "no rerun: $infra job(s) without a runner, $code real failure(s)"; fi

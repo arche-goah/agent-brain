@@ -8,6 +8,7 @@
 
 Usage: python3 scripts/recorder-report-test.py   (exit 0 = all fixtures pass)
 """
+import datetime
 import json
 import os
 import shutil
@@ -152,7 +153,72 @@ with tempfile.TemporaryDirectory() as td:
        res.returncode == 0 and line_in(res.stdout, "recorder report:").startswith("!! ")
        and "NOT countable" in res.stdout and "0 recorder(s)" not in res.stdout, res.stdout)
 
+# Windows review of #693 (2026-11-26): the dispatcher touches the log on every clean run, so the mtime is the
+# last run. A log touched today and one last touched in 2020 must not print the same line.
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    (root / ".claude/rules").mkdir(parents=True)
+    (root / ".claude-state").mkdir()
+    (root / "core/helpers").mkdir(parents=True)
+    for helper in ("stop-dispatcher.cjs", "turn-kind.cjs", "hook-exit.cjs"):
+        shutil.copy(HELPERS / helper, root / "core/helpers" / helper)
+    (root / ".claude/rules/stop-checks.json").write_text(json.dumps({"checks": [
+        {"label": "FRESH", "marker": "FRESH-GATE", "cmd": "core/helpers/fresh.cjs", "mode": "record"},
+        {"label": "STALE", "marker": "STALE-GATE", "cmd": "core/helpers/stale.cjs", "mode": "record"},
+        {"label": "NEVER", "marker": "NEVER-GATE", "cmd": "core/helpers/never.cjs", "mode": "record"},
+    ]}), encoding="utf-8")
+    st = root / ".claude-state"
+    (st / "fresh-gate.jsonl").write_text("", encoding="utf-8")
+    (st / "stale-gate.jsonl").write_text("", encoding="utf-8")
+    old = 1577836800  # 2020-01-01T00:00:00Z
+    os.utime(st / "stale-gate.jsonl", (old, old))
+    today = datetime.date.today().isoformat()
+    out = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", today],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("an empty log written today: 0 entries, its last run named, nothing due",
+       not line_in(out, "FRESH:").startswith("!!") and "0 entries" in line_in(out, "FRESH:")
+       and f"last run {today}" in line_in(out, "FRESH:"), line_in(out, "FRESH:"))
+    ok("a log last written before the window is a decision due, with its date",
+       line_in(out, "STALE:").startswith("!! ") and "last written 2020-01-0" in line_in(out, "STALE:"),
+       line_in(out, "STALE:"))
+    ok("no log says the recorder never ran clean, not 'never fired'",
+       "never ran clean" in line_in(out, "NEVER:") and "never fired" not in out, line_in(out, "NEVER:"))
+    ok("summary counts the stale log as due", "3 recorder(s), 1 with a decision due" in out, out)
+
+# 2026-12-05 (operator decision 2026-12-04, macOS instance): a decision on record silences the report until its
+# date; past the date it is due again. Both directions, and a decision without a date counts as none.
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    (root / ".claude/rules").mkdir(parents=True)
+    (root / ".claude-state").mkdir()
+    (root / "core/helpers").mkdir(parents=True)
+    for helper in ("stop-dispatcher.cjs", "turn-kind.cjs", "hook-exit.cjs"):
+        shutil.copy(HELPERS / helper, root / "core/helpers" / helper)
+    dec = {"on": "2026-12-04", "state": "keep recording", "until": "2026-12-31", "why": "sample 1 of 8"}
+    (root / ".claude/rules/stop-checks.json").write_text(json.dumps({"checks": [
+        {"label": "KEPT", "marker": "KEPT-GATE", "cmd": "core/helpers/k.cjs", "mode": "record", "decided": dec},
+        {"label": "LAPSED", "marker": "LAPSED-GATE", "cmd": "core/helpers/l.cjs", "mode": "record",
+         "decided": dict(dec, until="2026-12-10")},
+        {"label": "NODATE", "marker": "NODATE-GATE", "cmd": "core/helpers/n.cjs", "mode": "record",
+         "decided": {"on": "2026-12-04", "state": "keep recording"}},
+    ]}), encoding="utf-8")
+    st = root / ".claude-state"
+    for m in ("kept-gate", "lapsed-gate", "nodate-gate"):
+        (st / f"{m}.jsonl").write_text(jl([{"at": "2026-12-14T10:00:00Z", "session": "a", "would_block": True}]),
+                                       encoding="utf-8")
+    out = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("a decision on record before its date: plain line, named, nothing due",
+       not line_in(out, "KEPT:").startswith("!!") and "decided 2026-12-04: keep recording, next look 2026-12-31"
+       in line_in(out, "KEPT:"), line_in(out, "KEPT:"))
+    ok("a decision past its date is due again, with the date",
+       line_in(out, "LAPSED:").startswith("!! ") and "expired 2026-12-10: decide again" in line_in(out, "LAPSED:"),
+       line_in(out, "LAPSED:"))
+    ok("a decision without a date counts as none", line_in(out, "NODATE:").startswith("!! ")
+       and "decide: block" in line_in(out, "NODATE:"), line_in(out, "NODATE:"))
+    ok("summary counts the lapsed and the undated one", "3 recorder(s), 2 with a decision due" in out, out)
+
 if fails:
     print(f"recorder-report-test: {len(fails)} FAILURE(S)")
     sys.exit(1)
-print("recorder-report-test: all 14 fixtures passed")
+print("recorder-report-test: all 22 fixtures passed")

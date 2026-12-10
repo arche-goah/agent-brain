@@ -43,9 +43,17 @@ const { invocations } = require('./published-text.cjs');
 // the end (heredoc, unbalanced quote): unsure means stricter.
 const WRITE_RX = /(^|[;&|(]\s*|\s)gh\s+(pr\s+(create|comment|review)|issue\s+(create|comment))\b/;
 const CREATE_RX = /(^|[;&|(]\s*|\s)gh\s+pr\s+create\b/;
+// A text the parser cannot read whole is read line by line, the regex only on a line that stays unreadable (measured
+// 2026-11-25, macOS instance: one heredoc made a whole core fixture, scripts/test-template-drift.sh, unreadable, and
+// its JSON data `"Bash(gh pr create*)"` read as a post - six refused hand runs in 150 transcripts).
 function runs(cmd, ps, subs, verbs, rx) {
   const hit = invocations(cmd, ps, 'gh', subs, verbs);
-  return hit === null ? rx.test(cmd) : hit.length > 0;
+  if (hit !== null) return hit.length > 0;
+  // a continued line (`gh \` + `pr comment …`) is one command line here too (review of #680, 2026-11-26)
+  return (ps ? String(cmd) : String(cmd).replace(/\\\r?\n/g, ' ')).split('\n').some((l) => {
+    const h = invocations(l, ps, 'gh', subs, verbs);
+    return h === null ? rx.test(l) : h.length > 0;
+  });
 }
 const posts = (cmd, ps) => runs(cmd, ps, ['pr'], ['create', 'comment', 'review'], WRITE_RX)
   || runs(cmd, ps, ['issue'], ['create', 'comment'], WRITE_RX);
@@ -271,13 +279,20 @@ function gate(input, script) {
   if (!script) {
     const { scriptBodies } = require('./published-text.cjs');
     for (const s of scriptBodies(cmd, ps, input.cwd || process.cwd())) {
+      // the core's own guard fixtures post only to throw-away repos through a fake gh - the one exception
+      // public-text-guard makes (#614), read from there (measured 2026-11-25, macOS instance: a hand run of
+      // scripts/test-public-text-guard.sh passed that guard and was refused here)
+      if (require('./public-text-guard.cjs').ownGuardFixture(s.file, input.cwd || process.cwd())) continue;
       // a .ps1 is read as PowerShell (published-text.cjs, `ps`)
       const rc = s.text === null ? 0 : gate(Object.assign({}, input, { tool_input: { command: s.text } },
         s.ps ? { tool_name: 'PowerShell' } : {}), s.file);
       if (rc) return rc;
     }
   }
-  if (!posts(cmd, ps)) return 0;
+  // a script's own comment lines are no commands, as public-text-guard reads them (review of #680, 2026-11-26, Windows:
+  // scripts/test-content-review-gate.sh was refused by hand - a backticked `env -C <clone> gh pr create` in a comment
+  // read as a command substitution)
+  if (!posts(script ? cmd.replace(/^[ \t]*#.*$/gm, '') : cmd, ps)) return 0;
   const lv = script ? [] : levelFindings(cmd, input.cwd || process.cwd(), ps);
   if (lv.length) {
     console.error('BLOCKED (instance-key-gate, change level): a changelog fragment of this PR does not declare its level.\n' +
@@ -295,6 +310,11 @@ function gate(input, script) {
   const read = [];
   const unread = [];
   const pub = require('./published-text.cjs').publishedText(cmd, ps);
+  // A relative --body-file is read where the gh call runs: after `cd <dir> &&` or `env -C <dir>`, not in the hook's
+  // cwd (measured 2026-12-06 on the macOS instance: `cd <worktree> && gh pr create ... --body-file ../body.md` was
+  // held as 'no instance key' although the file carried it; the absolute path passed).
+  const calls = require('./pr-repo.cjs').prCalls(cmd, cwd, ps, ['create', 'comment', 'edit', 'review', 'merge', 'close', 'reopen', 'ready']) || [];
+  const base = calls.length ? calls[0].dir : cwd;
   for (const f of pub ? pub.files : handedFiles(cmd)) {
     // `~` expands as the shell does it: a `--body-file ~/<file>` that stays unread hides its key (2026-10-18).
     // A Git Bash path (`/c/...`, `/tmp/...`) is what the shell sees; node on Windows cannot open it, so
@@ -303,12 +323,24 @@ function gate(input, script) {
     const v = require('./published-text.cjs').expandVars(f, cmd);
     if (v === null) { unread.push(f); continue; }
     const p = require('./public-text-guard.cjs').nativePath(v.replace(/^~(?=$|[\\/])/, require('os').homedir()));
-    try { read.push(fs.readFileSync(path.resolve(cwd, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
+    try { read.push(fs.readFileSync(path.resolve(base, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
   }
   text += read.map((t) => '\n' + t).join('');
   if (!key) {
     console.error('instance-key-gate: SHARED_MEMORY_SELF unset - this instance has no key, key not checked');
     return shaVerdict(cmd, ps, cwd, read, pub);
+  }
+  // A key of another instance in our own text (measured 2026-12-07, macOS instance on grandma3-suite #260: a review
+  // drafted with the Windows instance's key, copied from its comment; with our key added it would have passed, and the
+  // readers would have counted the text for whichever key they met first). A post carries this instance's key only.
+  const foreign = [...new Set([...text.matchAll(/<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/gi)].map((m) => m[1].toLowerCase()))]
+    .filter((k) => k !== key);
+  if (foreign.length) {
+    console.error(`BLOCKED (instance-key-gate): this GitHub text carries the instance key of another instance (${foreign.join(', ')}).\n` +
+      `This instance's key is ${key}; a post carries only that one:\n  ${mark}\n` +
+      'A key copied from someone else\'s comment makes the readers (pr-ball.py, open-items.py) count your text as theirs.\n' +
+      'Remove the other key - quote their words without it.');
+    return 2;
   }
   if (new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(text)) return shaVerdict(cmd, ps, cwd, read, pub);
   if (script && pub && (unread.length || pub.spans.some(([s, e]) => /\$/.test(cmd.slice(s, e).replace(/^--?[\w-]+=/, '').replace(/^'[\s\S]*'$/, ''))))) {

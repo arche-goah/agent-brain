@@ -29,7 +29,9 @@ The invariants:
      reached an older brain, so a German order never switched the autonomous mode on there);
   4. every stop check of `core/templates/rules-instance/stop-checks.json` that is not `required` is in
      the brain's `.claude/rules/stop-checks.json`, or switched off there in `"disabled"` with a reason
-     (Windows instance 2026-11-05: MODE-LOG was missing and nothing said so) - a note, not a `!!`.
+     (Windows instance 2026-11-05: MODE-LOG was missing and nothing said so) - a note, not a `!!`;
+  5. every top-level setting of `core/templates/settings.json` with a plain value (`viewMode`) is set in the brain's
+     project settings, to the template's value or its own (operator 2026-11-26: focus view as the core default) - a note.
 Anything else is named at every session start, loudly, as long as it stands.
 
 Usage:
@@ -53,6 +55,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import template_deviation  # noqa: E402 - the one reader of permissions._template_deviations
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -66,11 +69,13 @@ SHOWN = 5
 TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 
 
+UNREADABLE = []  # one line per present file that cannot be read; main() prints them
+
+
 def load(path):
-    try:
-        return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    """None for a missing file, as before; a present file that cannot be read is None too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json was read as "no instance file", so no drift was named)."""
+    return json_file.load(path, None, UNREADABLE)
 
 
 def py_name():
@@ -145,6 +150,24 @@ def project_drift(repo, template):
             f"limit. Take them over, or declare why in permissions._template_deviations "
             f"(full list: {py_name()} core/scripts/autonomy-diagnose.py, section 4)")
     return "!! settings: " + " | ".join(msgs)
+
+
+def key_drift(repo, template):
+    """Invariant 5: a top-level setting of the template with a plain value (string, number, bool - `viewMode`) that the
+    brain's .claude/settings.json does not set at all. A brain that sets its own value is not behind; it chose."""
+    tpl = load(template) or {}
+    here = load(pathlib.Path(repo) / ".claude" / "settings.json")
+    if here is None:
+        return None   # project_drift names a missing or broken file already
+    # A person's own value in settings.local.json is a choice too (Windows review of #685, 2026-11-26)
+    local = load(pathlib.Path(repo) / ".claude" / "settings.local.json") or {}
+    gone = [f'"{k}": {json.dumps(v)}' for k, v in tpl.items()
+            if not k.startswith("_") and isinstance(v, (str, int, float, bool)) and k not in here and k not in local]
+    if not gone:
+        return None
+    return (f"note: settings: {len(gone)} setting(s) of the core template are not in this brain's .claude/settings.json "
+            f"- {', '.join(gone)}. Take them over (a settings edit is the operator's), or set the brain's own value; "
+            f"a per-person value goes into .claude/settings.local.json and counts as that choice")
 
 
 def wanted_auto(user_template, org, key="autoMode"):
@@ -292,6 +315,7 @@ def main():
     if args.copy_data:
         return copy_data(args.repo, args.rules_template, args.helpers)
     for line in (project_drift(args.repo, args.template),
+                 key_drift(args.repo, args.template),
                  data_drift(args.repo, args.rules_template, args.helpers),
                  stop_check_drift(args.repo, args.rules_template)):
         if line:
@@ -302,6 +326,8 @@ def main():
         uline, _, _ = user_drift(user, args.user_template, org)
         if uline:
             print(uline)
+    for n in dict.fromkeys(UNREADABLE):
+        print(f"!! settings: unreadable: {n}")
     return 0
 
 

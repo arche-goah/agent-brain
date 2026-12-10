@@ -12,9 +12,9 @@ native() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 if [ $# -ge 1 ]; then GATE="$1"; else
-  GATE=$(resolve helpers/skill-gate.cjs) || { echo "  --  skill-gate not in this layout"; exit 0; }
+  need_subject GATE helpers/skill-gate.cjs
 fi
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -22,8 +22,6 @@ NT=$(native "$T")
 fail=0
 must_block=0
 flipped=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 STUB="$T/always-allow.cjs"
 printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));" > "$STUB"
@@ -140,6 +138,8 @@ cmdrun() { # tool command transcript
 }
 [ "$(cmdrun Bash 'python3 osc-router.py --listen 9000' empty.jsonl)" = block ] && ok "a Bash command matching load-before-commands needs the skill" || bad "Bash command not gated"
 [ "$(cmdrun Monitor 'bash artnet-probe.sh' empty.jsonl)" = block ] && ok "a Monitor command is gated the same way" || bad "Monitor command not gated"
+# Windows review of #691: the same command through the PowerShell tool (the Windows main shell) loads the skill too
+[ "$(cmdrun PowerShell 'bash artnet-probe.sh' empty.jsonl)" = block ] && ok "a PowerShell command is gated the same way" || bad "PowerShell command not gated"
 [ "$(cmdrun Bash 'python3 osc-router.py --listen 9000' loaded-probe.jsonl)" = allow ] && ok "with the skill loaded the command passes" || bad "loaded skill still blocks"
 [ "$(cmdrun Bash 'ls -la' empty.jsonl)" = allow ] && ok "negative control: an unrelated command passes" || bad "unrelated command blocked"
 [ "$(run "$GATE" mcp__rig__read empty.jsonl)" = block ] && ok "the same skill still gates its MCP tools" || bad "tools rule lost"
@@ -152,5 +152,4 @@ got=$(printf '{"tool_name":"mcp__td__x","tool_input":{},"transcript_path":"%s"}'
 
 [ "$flipped" = "$must_block" ] && ok "negative control: all $must_block blocking cases allow under the stub" \
   || bad "negative control: only $flipped of $must_block blocking cases flip under the stub"
-[ $fail = 0 ] && echo "skill-gate: all fixtures pass" || echo "skill-gate: FAILURES"
-exit $fail
+fixture_end

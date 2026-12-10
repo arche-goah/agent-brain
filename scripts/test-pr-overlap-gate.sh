@@ -6,10 +6,9 @@
 # Usage: bash scripts/test-pr-overlap-gate.sh   (exit 0 = pass)
 set -u
 _D="$(cd "$(dirname "$0")" && pwd)"
-G="$_D/../helpers/pr-overlap-gate.cjs"
-fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+ROOT="$(cd "$_D/.." && pwd)"
+. "$_D/fixture-lib.sh"
+need_subject G helpers/pr-overlap-gate.cjs
 js() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$1"; }
 FIX='{"files":["scripts/pattern-cases.py","scripts/test-pattern-cases.sh"],"prs":[{"number":194,"title":"fix(pattern-cases)","headRefName":"fix/pattern-cases-answer","files":[{"path":"scripts/pattern-cases.py"}]},{"number":199,"title":"feat(device-status)","headRefName":"feat/device-status","files":[{"path":"scripts/device-status.py"}]}]}'
 check() { # $1 label, $2 command, $3 block|allow, [$4 fixture]
@@ -30,9 +29,10 @@ case "$out" in *"#199"*) bad "a PR without shared files was named";; *) ok "a PR
 # Windows review 2026-11-17: the same call through the PowerShell tool is held too (Bash-only let it pass on Windows)
 out=$(printf '{"tool_name":"PowerShell","tool_input":{"command":%s}}' "$(js "$C")" | PR_OVERLAP_FIXTURE="$FIX" node "$G")
 case "$out" in *'"permissionDecision":"deny"'*) ok "the PowerShell tool is held as well";; *) bad "PowerShell passed: ${out:0:200}";; esac
-grep -aq '"matcher": "Bash|PowerShell"' "$(dirname "$G")/../hooks/hooks.json" && node -e '
-const d=require(process.argv[1]);process.exit(d.hooks.PreToolUse.some(g=>/PowerShell/.test(g.matcher)&&g.hooks.some(h=>/pr-overlap-gate/.test(h.command)))?0:1)' "$(cd "$(dirname "$G")/.." && pwd)/hooks/hooks.json" \
-  && ok "hooks.json registers it for Bash and PowerShell" || bad "hooks.json: not registered for PowerShell"
+# the PreToolUse gates are rows of hooks/pretool-gates.json since 2026-12-09 (helpers/pretool-dispatcher.cjs runs them)
+grep -aq '"matcher": "Bash|PowerShell"' "$(dirname "$G")/../hooks/pretool-gates.json" && node -e '
+const d=require(process.argv[1]);process.exit(d.hooks.PreToolUse.some(g=>/PowerShell/.test(g.matcher)&&g.hooks.some(h=>/pr-overlap-gate/.test(h.command)))?0:1)' "$(cd "$(dirname "$G")/.." && pwd)/hooks/pretool-gates.json" \
+  && ok "pretool-gates.json registers it for Bash and PowerShell" || bad "pretool-gates.json: not registered for PowerShell"
 # Short (2026-10-31): a stacked branch overlapped ~45 PRs and the block listed every file (~5000 characters).
 BIG=$(node -e 'const f=["a","b","c","d","e"];const prs=[];for(let i=1;i<=8;i++)prs.push({number:i,title:"pr "+i,headRefName:"h"+i,files:f.slice(0,i>5?1:5).map(p=>({path:p}))});process.stdout.write(JSON.stringify({files:f,prs}))')
 out=$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(js "$C")" | PR_OVERLAP_FIXTURE="$BIG" node "$G")
@@ -43,6 +43,18 @@ check "a marker with a reason passes" "$C # OVERLAP-OK: #194 lacks the instance 
 check "a marker without a reason does not pass" "$C # OVERLAP-OK:" block
 check "no overlap passes" "$C" allow '{"files":["helpers/x.cjs"],"prs":[{"number":194,"title":"t","headRefName":"b","files":[{"path":"scripts/pattern-cases.py"}]}]}'
 check "the branch's own PR (same head) does not count" "$C" allow '{"files":["a.py"],"prs":[{"number":9,"title":"t","headRefName":"feat/pattern-cases-commitments","files":[{"path":"a.py"}]}]}'
+# release path train/next (2026-12-09): PRs whose base is the proposed branch ride inside it - no overlap; the same files
+# in a PR on another base still are one (negative control).
+TN="gh pr create -R arche-goah/agent-brain --head train/next --base main --title x --body-file b.md"
+check "train/next -> main: a feature PR based on train/next is no overlap" "$TN" allow '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]}]}'
+check "train/next -> main: a PR on main with the same file still overlaps" "$TN" block '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]},{"number":6,"title":"fix(a)","headRefName":"fix/a","baseRefName":"main","files":[{"path":"a.py"}]}]}'
+check "a feature PR into train/next still sees a sibling on train/next" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" block '{"files":["a.py"],"prs":[{"number":5,"title":"feat(a)","headRefName":"feat/a","baseRefName":"train/next","files":[{"path":"a.py"}]}]}'
+# N2 (#914 review): the mirror - the open release PR train/next -> main is the base of a new feature PR, which rides in it
+REL='{"files":["a.py"],"prs":[{"number":914,"title":"release","headRefName":"train/next","baseRefName":"main","files":[{"path":"a.py"}]}]}'
+check "a feature PR into train/next while the release PR is open is no overlap" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" allow "$REL"
+check "the same with --base=train/next" "gh pr create -R arche-goah/agent-brain --head feat/b --base=train/next -t x -b y" allow "$REL"
+check "a feature PR into main still overlaps the release PR" "gh pr create -R arche-goah/agent-brain --head feat/b --base main -t x -b y" block "$REL"
+check "into train/next, a PR on main with the same file still overlaps" "gh pr create -R arche-goah/agent-brain --head feat/b --base train/next -t x -b y" block '{"files":["a.py"],"prs":[{"number":914,"title":"release","headRefName":"train/next","baseRefName":"main","files":[{"path":"a.py"}]},{"number":6,"title":"fix(a)","headRefName":"fix/a","baseRefName":"main","files":[{"path":"a.py"}]}]}'
 check "not a create call (gh pr list)" "gh pr list -R arche-goah/agent-brain" allow
 check "create without --head or repo fails open" "gh pr create --title x" allow
 check "unreadable data fails open" "$C" allow 'not json'
@@ -52,6 +64,8 @@ W="git -C /x/grandma3-suite worktree add -b chore/english-sweep-reference /tmp/w
 check "the incident: a worktree branch in a repo with open PRs" "$W" block "$SF"
 out=$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(js "$W")" | PR_OVERLAP_FIXTURE="$SF" node "$G")
 case "$out" in *"#232"*"already uses the branch name"*) ok "the block lists the PRs and the same branch name";; *) bad "list or name missing: ${out:0:300}";; esac
+# 2026-11-23: #645 fixed what the open #618 had fixed - a title does not say which lines change, the diff search does
+case "$out" in *"pr-diff-search.py"*"-R arche-goah/grandma3-suite"*) ok "the block names the diff search for that repo";; *) bad "diff search not named: ${out:0:400}";; esac
 check "checkout -b is a branch start too" "git checkout -b feat/x" block "$SF"
 check "switch -c is a branch start too" "git -C /x/r switch -c feat/x" block "$SF"
 # one reader with release-freeze-gate (branch-start.cjs, 2026-11-17): forms the old regex missed
@@ -63,5 +77,4 @@ check "a PRS-READ marker without a reason does not pass" "$W # PRS-READ:" block 
 check "a repo without open PRs passes" "$W" allow '{"repo":"a/b","prs":[]}'
 check "a worktree on an existing branch is no start" "git -C /x/r worktree add /tmp/w origin/main" allow "$SF"
 check "git checkout of a file is no start" "git checkout -- a.py" allow "$SF"
-echo
-[ "$fail" -eq 0 ] && echo "pr-overlap-gate: all cases pass" || { echo "pr-overlap-gate: FAILURE"; exit 1; }
+fixture_end

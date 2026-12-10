@@ -58,6 +58,12 @@ function shellSegments(cmd, ps) {
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") { if (c === "'") q = ''; else word += c; continue; }
+    // a backslash before a newline is a line continuation: the shell removes both (review of agent-brain #680,
+    // 2026-11-26, Windows: `gh \` + `pr comment 5 --body x` on the next line read as the word "\npr", no gh post)
+    if (c === '\\' && !ps && (cmd[i + 1] === '\n' || (cmd[i + 1] === '\r' && cmd[i + 2] === '\n'))) {
+      i += cmd[i + 1] === '\r' ? 2 : 1;
+      continue;
+    }
     if (c === '\\' && !ps && (!q || /[$`"\\\n]/.test(cmd[i + 1] || ''))) {
       begin(i);
       word += cmd[i + 1] || '';
@@ -306,7 +312,7 @@ function withoutPublished(cmd, ps) {
     const literal = /^'[\s\S]*'$/.test(raw.replace(/^--?[\w-]+=/, ''));
     // PowerShell has no backslash escape (its escape is the backquote itself): there it stays.
     if (/\$\(|`/.test(ps ? raw : raw.replace(/\\[\s\S]/g, '')) && !literal) continue;
-    out = out.slice(0, a) + '<MESSAGE-STRIPPED>' + out.slice(b);
+    out = out.slice(0, a) + 'MESSAGE-STRIPPED' + out.slice(b);
   }
   return out;
 }
@@ -370,6 +376,10 @@ function scriptBodies(cmd, ps, cwd) {
     let text;
     try { text = fs.readFileSync(p, 'utf8'); } catch (e) { out.push({ file, text: null, why: e.code || 'cannot be read' }); continue; }
     if (direct && !/^#!\s*\S*?(?:\/env\s+)?(?:ba|z|da|k)?sh\b/.test(text)) continue;
+    // A gate fixture feeds post commands to a gate as test strings and posts nothing (2026-11-28: test-guards.sh and
+    // test-public-text-guard.sh refused by instance-key-gate on both instances, three times in one day). A fixture by
+    // the core's convention: named test-*.sh / test_*.py / *-test.py AND declaring `covers:` in its first lines.
+    if (/^(?:test-.+\.sh|test_.+\.py|.+-test\.py)$/.test(path.basename(p)) && /^\W*covers:/m.test(text.split('\n').slice(0, 6).join('\n'))) continue;
     out.push(psFile ? { file, text, why: '', ps: true } : { file, text, why: '' });
   }
   return out;

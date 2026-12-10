@@ -16,15 +16,11 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-resolve() {
-  for cand in "core/$1" "$1"; do [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }; done
-  return 1
-}
-G="$ROOT/$(cd "$ROOT" && resolve helpers/conditional-order-gate.cjs)" || {
-  echo "  -- conditional-order-gate.cjs not in this layout"; exit 1; }
+# ok/bad, the subject and the decision come from the shared fixture library: a block is
+# `"permissionDecision": "deny"`, never the gate name (measured 2026-11-29: the gate answering `allow` with its full
+# reason text passed all block cases that read the name).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/conditional-order-gate.cjs
 
 # The fixture brings its OWN language data: the engine keeps English built-ins only, and
 # the incident was German ("dann"). Same contract as test-promise-gate.sh.
@@ -58,14 +54,15 @@ mk() {
 # $1 name, $2 block|allow, $3 tool name, $4 tool_input json, $5 cwd; transcript is $T/$1.jsonl
 run_case() {
   local name="$1" want="$2" tool="$3" ti="$4" cwd="${5:-$T}"
-  local out
+  local out rc
   # JSON built by node from argv (escaping; a printf-built input broke on a double quote, 2026-11-02)
   out="$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:a[1],tool_input:JSON.parse(a[2]),transcript_path:a[3],cwd:a[4]}))' \
-    "$tool" "$ti" "$(native "$T/$name.jsonl")" "$(native "$cwd")" | node "$G" 2>&1)"
+    "$tool" "$ti" "$(native "$T/$name.jsonl")" "$(native "$cwd")" | node "$G" 2>&1)"; rc=$?
   if [ "$want" = block ]; then
-    case "$out" in *CONDITIONAL-ORDER-GATE*) ok "$name blocks";; *) bad "$name did not block: '$out'";; esac
+    assert_block "$name" "$out" "$rc"
+    case "$out" in *CONDITIONAL-ORDER-GATE*) ok "$name names the gate";; *) bad "$name names no gate: '$out'";; esac
   else
-    [ -z "$out" ] && ok "$name allows" || bad "$name blocked wrongly: '$out'"
+    assert_silent "$name" "$out" "$rc"
   fi
 }
 
@@ -95,10 +92,73 @@ mk "$T/push-via-C.jsonl" '"after the mac answers, push it"' 0 ''
 run_case push-via-C block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
 mk "$T/merge-delegated.jsonl" '"clear it with Alex first, and merge once he answers"' 0 ''
 run_case merge-delegated block Bash '{"command":"gh pr merge 12 -R o/r --merge"}'
+# 2026-11-26 (macOS, fallback run): a push was held while `gh pr edit … --body-file` in the same message went through -
+# editing a PR's public text, marking it ready, closing it and a release are as external as a comment
+mk "$T/pr-edit.jsonl" '"after the mac answers, update the PR text"' 0 ''
+run_case pr-edit block Bash '{"command":"gh pr edit 681 -R o/r --body-file b.md"}'
+mk "$T/pr-ready.jsonl" '"once the CI is green, mark it ready"' 0 ''
+run_case pr-ready block Bash '{"command":"gh pr ready 12 -R o/r"}'
+mk "$T/release.jsonl" '"after the review, cut the release"' 0 ''
+run_case release block Bash '{"command":"gh release create v1.2.3 -R o/r --notes-file n.md"}'
+# 2026-12-05 (macOS, replay of 176 holds): the condition names an action of another class than the held call -
+# "once the pin is due, we collect" bound the release, not a branch push. A sentence naming the call's own class, or
+# naming no action at all, still holds.
+mk "$T/other-class.jsonl" '"once a pin is due, cut the release"' 0 ''
+run_case other-class allow Bash '{"command":"git -C /x/y push -q origin feat/x"}'
+mk "$T/same-class.jsonl" '"once a pin is due, push the branch"' 0 ''
+run_case same-class block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
+mk "$T/no-class.jsonl" '"then it holds"' 0 ''
+run_case no-class block Bash '{"command":"git push origin feat/x"}'
+mk "$T/pr-view.jsonl" '"after the mac answers, update the PR text"' 0 ''
+run_case pr-view allow Bash '{"command":"gh pr view 681 -R o/r --json body"}'
+# 2026-11-28, review of #686 (Windows): the forms the regex missed, now read through the shared gh parser
+for c in ghexe-ready:PowerShell:'gh.exe pr ready 12' \
+         ghpath-edit:PowerShell:'& \"C:\\Program Files\\GitHub CLI\\gh.exe\" pr edit 681 --body-file b.md' \
+         bash-c-edit:Bash:"bash -c 'gh pr edit 681 --body x'" \
+         repo-first:Bash:'gh -R o/r pr edit 681 --body x' \
+         api-field:Bash:'gh api repos/o/r/pulls/681 -f body=x' \
+         api-patch:Bash:'gh api repos/o/r/pulls/681 --method PATCH --input b.json' \
+         api-method-eq:Bash:'gh api repos/o/r/issues/1 --method=DELETE' \
+         release-upload:Bash:'gh release upload v1 a.zip -R o/r' \
+         issue-delete:Bash:'gh issue delete 7 -R o/r --yes' \
+         update-branch:Bash:'gh pr update-branch 12 -R o/r' \
+         repo-edit:Bash:'gh repo edit o/r --description x' \
+         gql-mutation:Bash:'gh api graphql -f query=mutation{addComment}' \
+         gql-file:Bash:'gh api graphql -F query=@q.graphql' \
+         get-then-post:Bash:'gh api repos/o/r/issues -X GET -X POST -f title=x' \
+         workflow-run:Bash:'gh workflow run ci.yml -R o/r' \
+         secret-set:Bash:'gh secret set TOKEN -R o/r' \
+         label-create:Bash:'gh label create bug -R o/r'; do
+  n="${c%%:*}"; rest="${c#*:}"; tool="${rest%%:*}"; cmd="${rest#*:}"
+  mk "$T/$n.jsonl" '"after the mac answers, update the PR text"' 0 ''
+  run_case "$n" block "$tool" "{\"command\":\"$cmd\"}"
+done
+# reads stay free through the parser too: a GET by default, an explicit GET, a quoted gh call that is data
+for c in api-get:'gh api repos/o/r/pulls/681' api-get-x:'gh api repos/o/r/pulls --method GET' \
+         release-list:'gh release list -R o/r' echo-data:'echo \"gh pr edit 681 is the next step\"' \
+         gql-read:'gh api graphql -f query=\"{ viewer { login } }\"' \
+         get-fields:'gh api --method GET search/issues -f q=repo:o/r' \
+         x-get-fields:'gh api -X GET repos/o/r/pulls -f per_page=100' run-rerun:'gh run rerun 5 -R o/r'; do
+  n="${c%%:*}"; cmd="${c#*:}"
+  mk "$T/$n.jsonl" '"after the mac answers, update the PR text"' 0 ''
+  run_case "$n" allow Bash "{\"command\":\"$cmd\"}"
+done
 mk "$T/decides-ps.jsonl" '"Alex decides this one; then publish the comment"' 0 ''
 run_case decides-ps block PowerShell '{"command":"gh pr comment 12 -R o/r --body-file n.md"}'
 mk "$T/claude-p.jsonl" '"wait for the CI, then run the headless check"' 0 ''
 run_case claude-p block Bash '{"command":"claude -p --safe-mode < brief.md > out.md"}'
+
+# --- the operator's `!` command (turn-kind.cjs operatorWords / isNotification). The incident 2026-11-25 (macOS, one
+# record): the script's output "after the pin move" held a push. The Windows form writes input and output as two user
+# records (Windows review 2026-11-26): the output record opens no turn, so the typed command stays the operator's word.
+mk "$T/bang-one-record.jsonl" '"<bash-input>bash core/scripts/brain-update.sh</bash-input><bash-stdout>OK   ledger reconcile after the pin move</bash-stdout><bash-stderr></bash-stderr>"' 0 ''
+run_case bang-one-record allow Bash '{"command":"git push origin feat/x"}'
+mk "$T/bang-two-records.jsonl" '"<bash-input>bash core/scripts/brain-update.sh</bash-input>"' 0 '' '"<bash-stdout>OK   ledger reconcile after the pin move</bash-stdout><bash-stderr></bash-stderr>"'
+run_case bang-two-records allow Bash '{"command":"git push origin feat/x"}'
+mk "$T/bang-two-typed.jsonl" '"<bash-input>echo push it once CI is green</bash-input>"' 0 '' '"<bash-stdout>done</bash-stdout><bash-stderr></bash-stderr>"'
+run_case bang-two-typed block Bash '{"command":"git push origin feat/x"}'
+mk "$T/bang-one-typed.jsonl" '"<bash-input>echo push it once CI is green</bash-input><bash-stdout>done</bash-stdout>"' 0 ''
+run_case bang-one-typed block Bash '{"command":"git push origin feat/x"}'
 
 # --- the markers release the call
 mk "$T/met.jsonl" '"after the mac answers, push it"' 0 '"CONDITION-MET: after the mac answers — answered 16:19 in core/LOG.md (commit b757532)."'
@@ -152,10 +212,26 @@ run_case skill-text allow Bash '{"command":"git push origin feat/x"}'
 mk "$T/cond-then-skill.jsonl" '"after the mac answers, push it"' 0 ''
 printf '{"isMeta":true,"sourceToolUseID":"toolu_x","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: x"}]}}\n' >> "$T/cond-then-skill.jsonl"
 run_case cond-then-skill block Bash '{"command":"git push origin feat/x"}'
-# ... and a message the operator sends mid-turn (isMeta, no sourceToolUseID) still counts
-mk "$T/midturn-operator.jsonl" '"run the scan"' 0 ''
-printf '{"isMeta":true,"message":{"role":"user","content":"after the mac answers, push it"}}\n' >> "$T/midturn-operator.jsonl"
-run_case midturn-operator block Bash '{"command":"git push origin feat/x"}'
+# ... a user record with isMeta and no human origin is the harness's text, not a message typed mid-turn (that arrives as
+# a queued_command, case queued-human below). Measured 2026-12-08 on the macOS instance: 9422 such records in 1360
+# transcripts, 0 with a text the operator typed. The /goal instruction is one of them and held every push of two
+# sessions (2026-11-27/28): red before.
+mk "$T/goal-harness.jsonl" '"build the stand"' 0 ''
+printf '{"type":"user","isMeta":true,"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: \\"x\\". Briefly acknowledge the goal, then immediately start (or continue) working toward it."}}\n' >> "$T/goal-harness.jsonl"
+run_case goal-harness allow Bash '{"command":"git push origin feat/x"}'
+# ... but only the harness's own record: a peer hand-back or a loaded skill whose text begins with the same sentence
+# ends no typed condition (train review 2026-12-09: red at 0b53c01, it passed)
+mk "$T/goal-peer.jsonl" '"after the mac answers, push it"' 0 ''
+printf '{"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: x"}}\n' >> "$T/goal-peer.jsonl"
+run_case goal-peer block Bash '{"command":"git push origin feat/x"}'
+mk "$T/goal-skill.jsonl" '"after the mac answers, push it"' 0 ''
+printf '{"type":"user","isMeta":true,"sourceToolUseID":"toolu_1","message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: x"}}\n' >> "$T/goal-skill.jsonl"
+run_case goal-skill block Bash '{"command":"git push origin feat/x"}'
+# ... and such a record does not replace the operator's own condition (an image note after a typed prompt: before, the
+# note became the operator's last word and the condition was lost)
+mk "$T/cond-then-image-note.jsonl" '"after the mac answers, push it"' 0 ''
+printf '{"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"[Image: original 1800x2350, displayed at 1680x2193.]"}]}}\n' >> "$T/cond-then-image-note.jsonl"
+run_case cond-then-image-note block Bash '{"command":"git push origin feat/x"}'
 
 # --- discriminator: the German hit must come from the DATA — same transcript, cwd without
 # --- the pattern file, the gate has to fall silent
@@ -287,6 +363,136 @@ run_case cls-cond allow Workflow '{"name":"x"}' "$CIC"
 printf '{"at":"2026-10-30T19:00:04.000Z","session":"other","mode":"hook","model":{"condition":true}}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-cond allow Workflow '{"name":"x"}' "$CIC"
 
+# --- the record decides in BOTH directions (operator decision 2026-11-26): a word hit the model reads as no
+# condition passes; without a record of this prompt the words still hold
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-11-26T09:00:00.000Z","message":{"role":"user","content":"Fine, then the core needs a fix."}}\n'
+} > "$T/cls-then.jsonl"
+rm -f "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"hook","model":{"condition":false},"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then allow Workflow '{"name":"x"}' "$CIC"
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"hook","model":{"condition":true},"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+# a record of ANOTHER prompt (different text) does not waive the word hit
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"hook","model":{"condition":false},"prompt":"something else entirely"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+# a failed classifier call (model null) leaves the words in charge
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"hook","model":null,"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+# Windows content review 2026-11-26, case (4): the prompt's own call failed and an EARLIER short prompt ("ok", a
+# prefix of nothing here but matched by the 40-character prefix rule before) was read as no condition - no waive
+printf '{"at":"2026-11-26T08:40:00.000Z","session":"cls-then","mode":"hook","model":{"condition":false},"prompt":"Fine"}\n{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"hook","model":null,"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+# case (1): no own record yet, an earlier record of a prompt with the same first 40 characters waived the hold
+printf '{"at":"2026-11-26T08:58:00.000Z","session":"cls-then","mode":"hook","model":{"condition":false},"prompt":"Fine, then the core needs a fix. Nothing else."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+# the record written at submit, BEFORE the transcript holds the prompt (queued), with the same text still waives
+printf '{"at":"2026-11-26T08:59:50.000Z","session":"cls-then","mode":"hook","model":{"condition":false},"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then allow Workflow '{"name":"x"}' "$CIC"
+# Windows content review round two (2026-11-27), probe P9: the same text typed twice - an older record (false) must not
+# overrule the prompt's OWN record (true, +3 s); the own record decides
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-11-26T09:00:00.000Z","message":{"role":"user","content":"then push after CI is green"}}\n'
+} > "$T/cls-twice.jsonl"
+printf '{"at":"2026-11-26T08:50:00.000Z","session":"cls-twice","mode":"hook","model":{"condition":false},"prompt":"then push after CI is green"}\n{"at":"2026-11-26T09:00:03.000Z","session":"cls-twice","mode":"hook","model":{"condition":true},"prompt":"then push after CI is green"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-twice block Workflow '{"name":"x"}' "$CIC"
+# probe P8: a prompt over 160 characters whose condition stands after character 160, no own record yet, and an older
+# record (false) of a prompt with the same first 160 characters: the stored text is truncated, so it does not waive ...
+LONGHEAD="Here is the log of the last run, read it before you do anything: three warnings from the linter, one stale cache entry in the runner, two retries of the network step"
+[ "${#LONGHEAD}" -ge 160 ] || bad "fixture: the long prompt's head must reach 160 characters (${#LONGHEAD})"
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-11-26T09:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$LONGHEAD and then push after CI is green")"
+} > "$T/cls-long.jsonl"
+printf '{"at":"2026-11-26T08:55:00.000Z","session":"cls-long","mode":"hook","model":{"condition":false},"prompt":%s}\n' "$(js "${LONGHEAD:0:160}")" > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-long block Workflow '{"name":"x"}' "$CIC"
+# ... control: the prompt's own record (forward window, +3 s, the same truncated text) still decides for a long prompt
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-long","mode":"hook","model":{"condition":false},"prompt":%s}\n' "$(js "${LONGHEAD:0:160}")" > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-long allow Workflow '{"name":"x"}' "$CIC"
+
+# --- a question-tool answer is decided by the classifier's record OF THE ANSWER (mode "answer", written on PostToolUse
+# in the classifier's "Question: … Answer: …" form), like a typed prompt by its own record. Before (macOS instance
+# 2026-12-06), an answer was looked up among the prompt records only, never found its own, and the words decided:
+# 12 of 55 replayed holds of 14 days were answers whose own record read no condition.
+qa_rec() { # $1 file, $2 answer text: the question tool's call, its result and the harness's toolUseResult
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q2","name":"AskUserQuestion","input":{}}]}}\n' >> "$1"
+  printf '{"timestamp":"2026-12-06T21:11:09.000Z","toolUseResult":{"questions":[{"question":"Push to main?"}],"answers":{"Push to main?":"%s"},"annotations":{}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_q2","content":"The user answered: \\"Push to main?\\"=\\"%s\\"."}]}}\n' "$2" "$2" >> "$1"
+}
+mk "$T/cls-answer.jsonl" '"run the scan"' 0 ''
+qa_rec "$T/cls-answer.jsonl" "fine, then push it"
+rm -f "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"answer","model":{"condition":false},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer allow Bash '{"command":"git push origin feat/x"}' "$CIC"
+# ... the answer's record reading a condition holds (the measured 2026-12-06 answer: "if it holds for every user, then
+# main; if it needs the other side's feedback, then a PR" - model and words agreed)
+printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"answer","model":{"condition":true},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+# ... a PROMPT record with the same text does not waive an answer, and an answer record does not waive a typed prompt
+printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"hook","model":{"condition":false},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+printf '{"at":"2026-11-26T09:00:03.000Z","session":"cls-then","mode":"answer","model":{"condition":false},"prompt":"Fine, then the core needs a fix."}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-then block Workflow '{"name":"x"}' "$CIC"
+# Fixture cases for core/scripts/test-conditional-order-gate.sh (insert before the final `echo` summary).
+# Draft from docs/research/conditional-order-holds-2026-12-04 (replay of 24 holds 2026-11-27..12-03).
+
+# --- a marker written as a comment IN an earlier call of the same turn counts for the turn (replay: 5 of 14 holds of
+# the current gate were repeats on a prompt whose marker the agent had already written into an earlier command)
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"message":{"role":"user","content":"keine app tests mehr heute, tests auf morgen verschieben, dann weiter"}}\n'
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git push # CONDITION-NONE: the condition binds the tests only, not this push"}}]}}\n'
+  printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n'
+} > "$T/marker-earlier-call.jsonl"
+run_case marker-earlier-call allow Bash '{"command":"git push"}'
+# negative control: the same turn without the earlier marker still holds
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"message":{"role":"user","content":"keine app tests mehr heute, tests auf morgen verschieben, dann weiter"}}\n'
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status"}}]}}\n'
+  printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n'
+} > "$T/marker-none-earlier.jsonl"
+run_case marker-none-earlier block Bash '{"command":"git push"}'
+# a marker of the PREVIOUS turn does not carry into a new operator message
+{
+  printf '{"message":{"role":"user","content":"dann push"}}\n'
+  printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git push # CONDITION-NONE: dann is a conclusion here, no event"}}]}}\n'
+  printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n'
+  printf '{"message":{"role":"user","content":"erst CI gruen, dann mergen"}}\n'
+} > "$T/marker-old-turn.jsonl"
+run_case marker-old-turn block Bash '{"command":"gh pr merge 5"}'
+
+# --- the harness frame of /goal is no operator order (replay: 2 holds on "then" of "Briefly acknowledge the goal, then
+# immediately start"); it opens a turn and names no condition
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"isMeta":true,"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: \\"build the case\\". Briefly acknowledge the goal, then immediately start (or continue) working toward it."}}\n'
+} > "$T/goal-frame.jsonl"
+run_case goal-frame allow Bash '{"command":"git push"}'
+# control: an operator prompt with a condition after the frame still holds
+{
+  printf '{"isMeta":true,"message":{"role":"user","content":"A session-scoped Stop hook is now active with condition: \\"build the case\\". Briefly acknowledge the goal, then immediately start."}}\n'
+  printf '{"message":{"role":"user","content":"erst CI gruen, dann mergen"}}\n'
+} > "$T/goal-frame-then-prompt.jsonl"
+run_case goal-frame-then-prompt block Bash '{"command":"gh pr merge 5"}'
+
+# --- the prompt's own record written a moment BEFORE the transcript's user record (replay 2026-12-03 17:26: record
+# 0.8 s earlier, prompt over 160 characters - intentExact's forward window missed it, the backward one is only for
+# prompts under 160 characters)
+# (English: the classifier fixture dir carries no instance language data)
+LONGDANN="also make sure the scope of a session may change midway when there is real need; the AI may propose it. then the proposal should come to switch the mode or to start an additional session"
+{
+  printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-03T16:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$LONGDANN")"
+} > "$T/cls-lead.jsonl"
+printf '{"at":"2026-12-03T15:59:59.200Z","session":"cls-lead","mode":"hook","model":{"condition":false},"prompt":%s}\n' "$(js "${LONGDANN:0:160}")" > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-lead allow Workflow '{"name":"x"}' "$CIC"
+# control: the same record 20 s earlier is outside the lead and does not waive (P8 stays closed)
+printf '{"at":"2026-12-03T15:59:40.000Z","session":"cls-lead","mode":"hook","model":{"condition":false},"prompt":%s}\n' "$(js "${LONGDANN:0:160}")" > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-lead block Workflow '{"name":"x"}' "$CIC"
+
 echo
-[ "$fail" -eq 0 ] && echo "conditional-order-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

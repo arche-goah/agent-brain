@@ -69,6 +69,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 # The session start reads this output through a pipe; unpinned, Windows Python emits the
 # em dashes in the cp1252 codepage and ends lines CRLF (core register docs/os-traps.md OS-9).
 try:
@@ -81,7 +84,7 @@ SCRIPT_EXT = (".sh", ".py", ".cjs", ".js", ".mjs", ".ps1")
 TEXT_EXT = SCRIPT_EXT + (".md", ".json", ".txt", ".toml", ".yaml", ".yml", ".plist", ".xml", ".ts")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "site-packages", ".claude-state"}
 CORE_PLUGIN_PREFIXES = ("brain-core@", "brain-core-next@")  # same as plugin-scope-check.py
-LOUD = ("missing", "shadow", "wrapper", "contradiction", "outside", "expired", "offmain", "clone", "edited", "general", "noevidence", "badevidence", "channels", "caughtup", "alphakind", "alpharecord")
+LOUD = ("missing", "shadow", "wrapper", "contradiction", "outside", "expired", "offmain", "clone", "edited", "general", "noevidence", "badevidence", "channels", "caughtup", "alphakind", "alpharecord", "deadid")
 CLASSES = LOUD + ("duplicate", "undeclared", "review")
 # A deviation is not justified once and for all (operator order 2026-10-29: a local deviation must not
 # stay justified once and never questioned again; past exceptions need routine review). Measured the same day on the macOS
@@ -128,12 +131,13 @@ def review_due(decl, today, review_all=False, since_core=None, touched=None):
                       else f"{key} ({sec}, reviewed {rev or 'never'}, cadence {days} days)" for rev, sec, key, days in due[:batch]]
 
 
+UNREADABLE = []  # one line per present file that cannot be read; main() prints them
+
+
 def load(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+    """None for a missing file, as before; a present file that cannot be read is None too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json or local-machinery.json was read as absent)."""
+    return json_file.load(path, None, UNREADABLE)
 
 
 def read(path, cap=262144):
@@ -558,6 +562,13 @@ def scan_rules(C):
     return out
 
 
+def rule_key(r, i):
+    """What a rule in a rule list is called: its `id`, else its list position. The one source for the inventory
+    (scan_guard_rules) and the dead-declaration reader (dead_rule_ids) - Windows review of PR 883: a second copy
+    without the position fallback reported six positional declarations of existing rules as dead."""
+    return str(r.get("id") or i)
+
+
 def scan_guard_rules(C):
     """Guard rules of the instance (`.claude/rules/mechanism-rules.json`), one item per rule:
     a rule refuses or allows a command in this brain only, so a general one is a deviation
@@ -576,7 +587,7 @@ def scan_guard_rules(C):
     for i, r in enumerate(rules or []):
         if not isinstance(r, dict) or not r.get("pattern"):
             continue
-        rid = f".claude/rules/mechanism-rules.json#{r.get('id') or i}"
+        rid = f".claude/rules/mechanism-rules.json#{rule_key(r, i)}"
         if r["pattern"] in known:
             C.core_hooks.append(("guard-rule", f"{rid} (core)"))
             continue
@@ -1023,6 +1034,40 @@ def alpha_kinds(decl):
 
 
 RECORD_DAYS = 7
+OS_METADATA = {".DS_Store", "desktop.ini", "Thumbs.db"}
+WEB_NO_SCHEME = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|app)/\S*$", re.I)
+
+
+def dead_rule_ids(decl, repo):
+    """A declaration `<rule file>.json#<id>` whose id the rule file no longer carries (2026-12-08, macOS instance: `#tag`
+    and `#core_tag_pin_review` stood in local-machinery.json, the latter dead since 2026-11-29 - a declaration that
+    covers nothing keeps a deviation alive in the list and hides that the rule went). Read: JSON files with a `rules`
+    list (or a top-level list) of rule objects; a rule is named by rule_key() (its id, else its list position - the
+    name the inventory gives it, so a positional declaration `#4` of an existing rule stays silent); a key whose id
+    is a word-bounded prefix of a live id counts (covers()). A file that cannot be read is named too."""
+    out = []
+    for sec in ("instance", "external", "alpha"):
+        for key in (decl.get(sec) or {}):
+            k = str(key)
+            if "#" not in k:
+                continue
+            rel, frag = k.split("#", 1)
+            if not rel.endswith(".json") or not frag:
+                continue
+            f = os.path.join(repo, rel)
+            data = json_file.load(f, None, [])
+            if data is None:
+                out.append(f"{k} ({sec}: {rel} unreadable or gone)")
+                continue
+            items = data.get("rules") if isinstance(data, dict) else data
+            if not isinstance(items, list):
+                continue  # no rule list (ids under another key): not this reader's shape
+            ids = [rule_key(r, i) for i, r in enumerate(items) if isinstance(r, dict)]
+            if not ids:
+                continue  # a list without rule objects: not this reader's shape
+            if not any(covers(f"{rel}#{frag}", f"{rel}#{i}") for i in ids):
+                out.append(f"{k} ({sec}: no rule with id `{frag}` in {rel} any more)")
+    return out
 
 
 def alpha_records(decl, repo, home, today):
@@ -1037,8 +1082,12 @@ def alpha_records(decl, repo, home, today):
     first run (measured the same evening: a `touch` by the declaring session was refused by the
     permission layer, so a record that waits for a hand may never appear), empty counts as armed -
     and must have been written within `record_days` (per alpha, else the file's
-    top-level value, else 7): a record nobody wrote for a week measures nothing or the thing it
-    waits for does not happen, and either is the question the review asks."""
+    top-level value, else 7): a record nobody wrote for a week means the instrument stopped running.
+    What this check can see is the file's mtime and nothing else: a stop-dispatcher recorder touches
+    its log on every clean run, hit or not (core #693), so an idle recorder stays fresh and "the
+    thing it waits for does not happen" is no longer visible here - that question belongs to the
+    counts in `recorder-report.py` (entries and would-block per window), not to this freshness
+    check. An instrument that writes only on a hit still goes stale while idle."""
     out = []
     try:
         now = datetime.date.fromisoformat(today)
@@ -1058,15 +1107,49 @@ def alpha_records(decl, repo, home, today):
         except (TypeError, ValueError):
             days = RECORD_DAYS
         for r in recs:
+            # A URL without its scheme (github.com/...) is a place, not a path (Windows review of #650, 2026-11-24)
             if re.match(r"https?://\S+$", r) or CORE_PR.fullmatch(r):
                 continue
-            # OS-1: the joined path only opens the file; the finding prints `r`, the declared text
-            p = os.path.join(home, r[2:]) if r.startswith("~/") else r
+            # OS-1: the joined path only opens the file; the finding prints `r`, the declared text.
+            # `~\` and a Git Bash drive path (`/c/<dir>/...`) were read as missing on Windows (same review).
+            p = os.path.join(home, r[2:]) if r[:2] in ("~/", "~\\") else r
+            m = re.match(r"^/([a-zA-Z])/(.*)$", p)
+            if m and os.name == "nt":
+                p = f"{m.group(1).upper()}:/{m.group(2)}"
             p = p if os.path.isabs(p) else os.path.join(repo, p)
-            if not os.path.isfile(p):
-                out.append(f"{key} (record {r} does not exist)")
+            if os.path.isdir(p):
+                # A folder of runs: its freshest file is the record's last write, not the folder's own mtime
+                # (that moves only when an entry is added or removed - same review). Two levels deep (a folder of
+                # per-run folders), OS metadata files are no write (Windows review of #688, 2026-11-26).
+                times = []
+                for top, dirs, files in os.walk(p):
+                    if top[len(p):].count(os.sep) >= 2:
+                        dirs[:] = []
+                    times += [(pathlib.Path(top) / f).stat().st_mtime for f in files if f not in OS_METADATA]
+                if not times:
+                    # an empty folder counts as armed only for `record_days` after it was made (weak-checks run
+                    # 2026-11-29, S16: an empty folder passed for good, an instrument that never wrote stayed "armed")
+                    age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+                    if age > days:
+                        out.append(f"{key} (record {r} is an empty folder, made {age} d ago - nothing ever written)")
+                    continue
+                age = (now - datetime.date.fromtimestamp(max(times))).days
+                if age > days:
+                    out.append(f"{key} (record {r} not written for {age} d)")
                 continue
-            age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+            # A blocking stop check traces to `<marker>.runs.jsonl` beside the recorders' `<marker>.jsonl` (core #730, after
+            # its Windows review); a declaration naming `<marker>.jsonl` is read with that sibling, the fresher write
+            # counts (round-2 review of the 2026-12-06 train: the trace had no reader, and a test alpha of a blocking
+            # check measured nothing again).
+            runs = p[:-len(".jsonl")] + ".runs.jsonl" if p.endswith(".jsonl") and not p.endswith(".runs.jsonl") else None
+            found = [f for f in (p, runs) if f and os.path.isfile(f)]
+            if not found:
+                # A URL written without its scheme (github.com/...) is a place, not a path - checked only after the
+                # path test, so a relative path that happens to look like a domain is still read as a path.
+                if not WEB_NO_SCHEME.match(r):
+                    out.append(f"{key} (record {r} does not exist)")
+                continue
+            age = (now - datetime.date.fromtimestamp(max(os.path.getmtime(f) for f in found))).days
             if age > days:
                 out.append(f"{key} (record {r} not written for {age} d)")
     return out
@@ -1083,6 +1166,7 @@ MESSAGES = {
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired: {x} — unwire the copy and its wiring now (the core carries it)",
     "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
+    "deadid": "!! local machinery: {n} declaration(s) naming a rule id their rule file no longer carries: {x} — the rule went or was renamed; delete the declaration or point it at the rule that carries the deviation now",
     "alpharecord": "!! local machinery: {n} test alpha(s) whose measurement has no living record: {x} — a test names \"record\": the file it writes its measurement to (the instrument creates it on its first run) or the URL / owner/repo#n where its result stands; a missing or silent record means the test measures nothing: make it write, or decide now (port, unwire) instead of at the date",
     "outside": "!! local machinery: {n} item(s) run from outside this brain and outside the core, undeclared: {x} — for the AI: classify each (why local, sensible, core-worthy?) and declare it as alpha with a date in .claude/rules/local-machinery.json, or open the core PR",
     "general": "!! local machinery: {n} undeclared item(s) contain none of this brain's identity tokens, presumably general: {x} — for the AI: core (or suite) PR, or declare as instance with the token it relies on as evidence",
@@ -1121,6 +1205,7 @@ def main(argv):
     found["channels"] = both_channels(C)
     found["alphakind"] = alpha_kinds(decl)
     found["alpharecord"] = alpha_records(decl, a.repo, a.home, a.today)
+    found["deadid"] = dead_rule_ids(decl, a.repo)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
         import template_deviation  # the one reader of the brain's last core update
@@ -1164,7 +1249,7 @@ def main(argv):
         for it in items:
             print(f"{it['class']:11} {it['carrier']:12} {it['id']}")
 
-    for cls in ("missing", "edited", "channels", "offmain", "clone", "shadow", "wrapper", "contradiction", "caughtup", "expired", "alphakind", "alpharecord", "outside", "general",
+    for cls in ("missing", "edited", "channels", "offmain", "clone", "shadow", "wrapper", "contradiction", "caughtup", "expired", "alphakind", "alpharecord", "deadid", "outside", "general",
                 "noevidence", "badevidence", "duplicate", "undeclared", "review"):
         xs = uniq(found[cls])
         if not xs:
@@ -1182,6 +1267,8 @@ def main(argv):
             if not decl.get("identity_tokens"):
                 c += " [no identity_tokens declared: general items cannot be told apart]"
         print(MESSAGES[cls].format(n=len(xs), x=short(xs), c=c))
+    for n in dict.fromkeys(UNREADABLE):
+        print(f"!! local machinery: unreadable: {n}")
     if any(found[c] for c in CLASSES) or C.unchecked:
         counts = " ".join(f"{c}={n_due if c == 'review' else len(uniq(found[c]))}" for c in CLASSES)
         un = f" unchecked={','.join(C.unchecked)}" if C.unchecked else ""

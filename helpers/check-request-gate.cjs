@@ -162,7 +162,7 @@ function gate(input) {
     `shared-memory request names ${pr ? 'PR #' + pr : 'this PR (no PR number in the command)'}` +
     `${shas.length ? ' and the head it names (' + shas.join(', ') + ')' : ''}.\n` +
     'Write the request first, then post:\n' +
-    '  python3 scripts/shared-memory-post.py request --to os:<os> --area <topic> --title "<what, PR #n, head>" --body-file <file>\n' +
+    '  python3 scripts/shared-memory-post.py request --to os:<os> --area <topic> --title "<what, PR #n, head>" --body-file <file> (or `python`)\n' +
     'commit and push it, then post the comment - with `request: <id>` (the file stem) in it, or naming the PR so the\n' +
     'open request is found. A PR comment is a pointer, not the request: the other instance reads its shared-memory\n' +
     'inbox, not PR threads (operator 2026-11-12). The local clone is read; pull it if the request came from elsewhere.');

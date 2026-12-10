@@ -15,6 +15,10 @@
  * files. Pass: the same command with `# OVERLAP-OK: <why>` (read the other PR first), or no overlap.
  * Fails open: no repo/head in the command, network or parse error, no gh. Test fixture via
  * PR_OVERLAP_FIXTURE (JSON {files:[…], prs:[{number,title,headRefName,files:[{path}]}]}).
+ * A PR whose BASE is the branch being proposed is no overlap (2026-12-09, release path train/next): it rides INSIDE
+ * that branch - feature PRs into train/next share every file with the PR train/next -> main by construction, and the
+ * release probe run held that PR three times (markers 4-6 of docs/research/release-weg-probelauf_v1.md). The mirror
+ * holds too: an open PR whose HEAD is the base of the proposed one (the release PR, while feature PRs go into it).
  * Test: scripts/test-pr-overlap-gate.sh. Sibling of merge-request-gate.cjs; ran as an instance alpha
  * 2026-10-28 to 2026-11-17 (in use in 27 sessions) before this port.
  */
@@ -68,6 +72,9 @@ function judgeStart(cmd, ps, cwd) {
   return `PRS-FIRST: ${repo} has ${prs.length} open PR(s) — read them before building on a new branch: ${list}` +
     (prs.length > 8 ? ` · (+${prs.length - 8})` : '') +
     (same.length ? `. An open PR already uses the branch name ${s.branch}: #${same[0].number}.` : '.') +
+    // A title does not say which lines a PR changes (2026-11-23: #645 fixed what the open #618 had fixed): the class
+    // search runs over the open diffs too.
+    ` Search their diffs for the pattern of the fix: \`python3 core/scripts/pr-diff-search.py '<regex>' -R ${repo}\` (or \`python\`).` +
     ' Third case of the class 2026-10-29 (#210/#194, #297/#294, grandma3 #232 rebuilt). Pass: the same command with ' +
     '`# PRS-READ: <the closest PR, or none>`.';
 }
@@ -80,7 +87,7 @@ function read(t) {
   if (process.env.PR_OVERLAP_FIXTURE) return JSON.parse(process.env.PR_OVERLAP_FIXTURE);
   const files = gh(['api', `repos/${t.repo}/compare/${t.base}...${t.head}`, '--jq', '[.files[].filename]']);
   const prs = gh(['pr', 'list', '-R', t.repo, '--state', 'open', '--limit', '100',
-    '--json', 'number,title,headRefName,files']);
+    '--json', 'number,title,headRefName,baseRefName,files']);
   return { files: JSON.parse(files), prs: JSON.parse(prs) };
 }
 
@@ -103,6 +110,11 @@ function judge(input) {
   const found = [];
   for (const pr of data.prs || []) {
     if (pr.headRefName === t.head) continue;
+    // it targets this branch, so it rides inside it (train/next -> main and the feature PRs into train/next)
+    if (pr.baseRefName && pr.baseRefName === t.head) continue;
+    // the mirror (N2, #914 review): the open PR IS the branch this one targets (the release PR train/next -> main while
+    // a feature PR into train/next is opened) - this one will ride inside it
+    if (pr.headRefName === t.base) continue;
     const shared = (pr.files || []).map((f) => f.path).filter((p) => mine.has(p));
     if (shared.length) found.push({ pr, shared });
   }

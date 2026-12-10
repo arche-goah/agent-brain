@@ -44,7 +44,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 // A harness notification (task done, watcher event) is not an operator turn — it must not
 // count down this gate's cooldown (2026-10-07; one definition: turn-kind.cjs).
-const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers } = require('./turn-kind.cjs');
+const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows } = require('./turn-kind.cjs');
 
 // stdin is read to its END, never on a timer. Measured 2026-08-20 while building
 // this gate: with `setTimeout(..., 0)` the same input on the same file blocked once
@@ -81,10 +81,16 @@ const BUILTIN_GENERALISATION = [
   '\\bin\\s+(every|each|all)\\s+(case|cases|situation|situations)\\b',
   '\\bevery\\s+time\\b',
   '\\bwithout\\s+exception\\b',
-  '\\bthe\\s+rule\\s+is\\b',
+  '\\bthe\\s+rule\\s+is\\s*(?::|that\\b)',   // 'the rule is fixed' is a report, not a rule (replay 2026-12-05)
   '\\bas\\s+a\\s+rule\\b',
   '\\bwhoever\\s+\\w+\\s+(wins|loses)\\b',
+  // hedged universals carry an action as often (2026-12-05 replay: "that is almost always the cable: 1. ..." missed)
+  '\\b(almost|nearly)\\s+always\\b',
+  '\\bin\\s+most\\s+cases\\b',
 ];
+// A sentence that DESCRIBES what was just built or changed is no premise (2026-12-05 replay, 471 record-mode hits, 0 of
+// 7 sampled real: "the gate now ends with 0 every time", "it never switches"). The instance adds its words.
+const BUILTIN_DESCRIBES = ['\\bnow\\b', '\\b(?:was|were|had|has been|have been)\\b', '\\bfrom\\s+now\\s+on\\b', '\\bsince\\s+the\\s+(fix|change)\\b', '\\bby\\s+design\\b'];
 
 // (b) an instruction handed to the operator — the cheap textual half of "an
 // action rests on it". The expensive half (files written, decision asked) comes
@@ -145,9 +151,10 @@ function analyze(transcriptPath) {
     if (!line.trim()) continue;
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
+    if (isTurnEnd(d)) { events.push({ turnEnd: true }); continue; }
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
-    if (questionAnswered(d)) { events.push({ boundary: true }); continue; }
+    if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
       if (HOOK_ECHO.test(msg.content)) {
         if (OWN_ECHO.test(msg.content)) events.push({ gate: true });
@@ -164,15 +171,21 @@ function analyze(transcriptPath) {
     }
   }
 
-  let last = events.length;
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].boundary) { last = i; break; }
-  }
+  // the premises from the newest operator word, the actions that answer them from the start of the turn (turnWindows);
+  // no boundary at all = nothing, as before. Unlike the other claim gates, a premise put to the operator BEFORE an
+  // answer is not judged after it: the decision it carried is made, a late hold changes nothing and costs a turn
+  // (replay 2026-11-28, macOS instance, 548 stops with an answer in the turn: claims from the turn start held 9 more,
+  // none of them still open). Its right place is the question tool's PreToolUse - named debt, not built here.
+  const win = turnWindows(events);
+  const fromWords = win.words < 0 ? events.length : win.words;
+  const fromStart = win.start < 0 ? fromWords : win.start;
   const texts = [];
   const actions = [];
-  for (let i = last; i < events.length; i++) {
-    if (events[i].text) texts.push(events[i].text);
-    if (events[i].action) actions.push(events[i].action);
+  // each text keeps the actions that come AFTER it: only those can rest on what it says (2026-12-05 replay: a rule
+  // word in an early text plus any write anywhere in the turn made 0 of 7 sampled holds real)
+  for (let i = fromStart; i < events.length; i++) {
+    if (events[i].text && i >= fromWords) texts.push({ text: events[i].text, at: i });
+    if (events[i].action) actions.push({ name: events[i].action, at: i });
   }
 
   let lastGate = -1;
@@ -201,23 +214,27 @@ process.stdin.on('end', () => {
     const seen = analyze(input.transcript_path);
     if (seen.quiet) return allow();
     const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-    const clean = stripQuoted(seen.texts.join('\n'));
-
-    const found = clean.match(buildRegex(BUILTIN_GENERALISATION,
-      'generalisation_patterns', cwd, 'giu')) || [];
-    for (const h of found) {
-      const norm = h.toLowerCase().replace(/\s+/g, ' ').trim();
-      if (!hits.includes(norm)) hits.push(norm);
+    const gen = buildRegex(BUILTIN_GENERALISATION, 'generalisation_patterns', cwd, 'iu');
+    const describes = buildRegex(BUILTIN_DESCRIBES, 'describes_patterns', cwd, 'iu');
+    const instr = buildRegex(BUILTIN_INSTRUCTION, 'instruction_patterns', cwd, 'imu');
+    for (const t of seen.texts) {
+      const clean = stripQuoted(t.text);
+      const sents = clean.split(/(?<=[.!?:])\s+|\n+/).filter((x) => gen.test(x) && !describes.test(x));
+      if (!sents.length) continue;
+      const later = seen.actions.filter((a) => a.at > t.at).map((a) => a.name);
+      let why = null;
+      if (later.includes('AskUserQuestion')) why = 'a decision put to the operator';
+      else if (later.length) why = 'files written after it';
+      else if (instr.test(clean)) why = 'an instruction handed to the operator';
+      if (!why) continue;
+      carries = carries || why;
+      for (const x of sents) {
+        const m = x.match(gen);
+        const norm = (m ? m[0] : x).toLowerCase().replace(/\s+/g, ' ').trim();
+        if (!hits.includes(norm)) hits.push(norm);
+      }
     }
     if (hits.length === 0) return allow();
-
-    if (seen.actions.length > 0) {
-      carries = seen.actions.includes('AskUserQuestion')
-        ? 'a decision put to the operator' : 'files written this turn';
-    } else if (buildRegex(BUILTIN_INSTRUCTION, 'instruction_patterns', cwd, 'gimu')
-      .test(clean)) {
-      carries = 'an instruction handed to the operator';
-    }
   } catch (e) {
     return allow(); // transcript unreadable — never block because of that
   }
@@ -228,7 +245,7 @@ process.stdin.on('end', () => {
   // the transcript; operator, question tool: "Protokollieren + Satz loggen (Recommended)").
   let sentence = '';
   try {
-    const clean = stripQuoted(analyze(input.transcript_path).texts.join('\n'));
+    const clean = stripQuoted(analyze(input.transcript_path).texts.map((t) => t.text).join('\n'));
     const first = hits[0];
     sentence = (clean.split(/(?<=[.!?])\s+|\n+/).find((s) => s.toLowerCase().replace(/\s+/g, ' ').includes(first)) || '')
       .replace(/\s+/g, ' ').trim().slice(0, 160);

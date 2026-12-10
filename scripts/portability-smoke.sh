@@ -146,11 +146,13 @@ esac
 # 4b) stale armed watchdog at session start (2026-10-12): a crashed run leaves the state file
 #     armed; the bootup names it ONCE (via `status --brief`) with the disarm command. State
 #     lines: name, max-silence-min, last-beat, start, deadline (0 = open), core-done.
+#     The beat is 5400 s old when written; the bootup computes its minute later, under a full lint more than 60 s
+#     later on Windows (train review 2026-11-29: "91 min ago"), so 90-92 count.
 _wds="$T/.claude-state/loop-watchdog.state"; mkdir -p "$T/.claude-state"; _now=$(date +%s)
 printf '%s\n' smoke-stale 30 "$(( _now - 5400 ))" "$(( _now - 7200 ))" 0 0 > "$_wds"
 out="$(CLAUDE_PROJECT_DIR="$T" bash "$CORE/helpers/session-bootup.sh" 2>&1)" || true
 case "$out" in
-  *"!! loop-watchdog still armed: 'smoke-stale', last beat 90 min ago (limit 30 min), no deadline"*"loop-watchdog.sh disarm"*) ok "bootup names a stale armed watchdog with the disarm command";;
+  *"!! loop-watchdog still armed: 'smoke-stale', last beat "9[0-2]" min ago (limit 30 min), no deadline"*"loop-watchdog.sh disarm"*) ok "bootup names a stale armed watchdog with the disarm command";;
   *) bad "bootup stale-watchdog line missing: $(printf '%s' "$out" | grep -a 'loop-watchdog' | tail -1)";;
 esac
 # Deadline passed + core reported done + fresh beat: the script's second alarm class.
@@ -430,6 +432,8 @@ printf '{"domains": [], "inert_ok": "fixture brain, no live systems"}\n' > "$T/h
 printf '{"suites": [], "inert_ok": "fixture brain, no live systems"}\n' > "$T/hookbrain/.claude/rules/live-watchdog.json"
 cp "$CORE/templates/settings.json" "$T/hookbrain/core/templates/"
 [ -f "$CORE/hooks/hooks.json" ] && cp "$CORE/hooks/hooks.json" "$T/hookbrain/core/hooks/"
+[ -f "$CORE/hooks/pretool-gates.json" ] && cp "$CORE/hooks/pretool-gates.json" "$T/hookbrain/core/hooks/"   # the gates the dispatcher runs
+cp "$CORE"/hooks/*.cjs "$T/hookbrain/core/hooks/" 2>/dev/null   # the preload the hook commands name (#683)
 cp "$CORE"/helpers/*.cjs "$CORE"/helpers/*.sh "$T/hookbrain/core/helpers/" 2>/dev/null
 # the brain's settings as a brain without the plugin wires them: template + core hooks
 wire_hookbrain() {
@@ -483,17 +487,18 @@ esac
 wire_hookbrain
 #     A gate wired WITHOUT the template's "onFailure": "block" fails open on a crash or a
 #     timeout (Claude Code >= 2.1.295); hook-coverage names it. Strip the field from the
-#     wired copy of mechanism-guard only - the other gates stay silent.
+#     wired PreToolUse dispatcher only (it runs the gates since 2026-12-09) - the gates keep
+#     theirs in core/hooks/pretool-gates.json and stay silent.
 "$PY" -c 'import json,sys
 p=sys.argv[1]; d=json.load(open(p,encoding="utf-8"))
 for gs in d["hooks"].values():
     for g in gs:
         for h in g["hooks"]:
-            if "mechanism-guard" in h.get("command",""): h.pop("onFailure",None)
+            if "pretool-dispatcher" in h.get("command",""): h.pop("onFailure",None)
 json.dump(d,open(p,"w",encoding="utf-8"),indent=2)' "$T/hookbrain/.claude/settings.json"
 _hc="$(CLAUDE_CONFIG_DIR="$T/nocfg" "$PY" "$CORE/scripts/hook-coverage.py" "$T/hookbrain" 2>&1)"; _rc=$?
 case "$_rc:$_hc" in
-  1:*"PreToolUse: mechanism-guard.cjs fails open"*)
+  1:*"PreToolUse: pretool-dispatcher.cjs fails open"*)
     case "$_hc" in *file-guard*) bad "hook-coverage fail-open names a gate that carries the field";;
       *) ok "hook-coverage flags a gate wired without onFailure: block";; esac;;
   *) bad "hook-coverage fail-open case: rc=$_rc out='$(printf '%s' "$_hc" | head -1)'";;

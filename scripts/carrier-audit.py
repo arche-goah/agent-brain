@@ -41,6 +41,17 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
+UNREADABLE = []  # one line per present instance file that cannot be read; main() prints them
+
+
+def load(path):
+    """None for a missing file, as before; a present file that cannot be read is None too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd settings or stop-checks.json was read as absent, without a word)."""
+    return json_file.load(path, None, UNREADABLE)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -62,14 +73,10 @@ OPERATOR_OK = re.compile(r"operator-ok\s*:\s*[\"“„].{6,}[\"”“]", re.I)
 
 def load_config(repo):
     cfg = dict(DEFAULTS)
-    try:
-        with open(os.path.join(repo, ".claude", "rules", "lesson-carriers.json"), encoding="utf-8") as f:
-            d = json.load(f)
-        for k in DEFAULTS:
-            if d.get(k):
-                cfg[k] = d[k]
-    except (OSError, ValueError):
-        pass
+    d = load(os.path.join(repo, ".claude", "rules", "lesson-carriers.json"))
+    for k in DEFAULTS:
+        if isinstance(d, dict) and d.get(k):
+            cfg[k] = d[k]
     return cfg
 
 
@@ -113,14 +120,13 @@ def carrier_text(body, keys, other_keys=DEFAULTS["other_keys"]):
 def hook_commands(repo, core):
     """Every command string wired as a hook: plugin hooks.json + the brain's settings files."""
     cmds = []
-    files = ([os.path.join(core, "hooks", "hooks.json")]
+    files = ([os.path.join(core, "hooks", "hooks.json"),
+              os.path.join(core, "hooks", "pretool-gates.json")]   # the gates helpers/pretool-dispatcher.cjs runs (2026-12-09)
              + [os.path.join(repo, ".claude", n) for n in ("settings.json", "settings.local.json")]
              + [os.path.join(os.path.expanduser("~"), ".claude", "settings.json")])   # user scope wires gates too
     for fp in files:
-        try:
-            with open(fp, encoding="utf-8") as f:
-                d = json.load(f)
-        except (OSError, ValueError):
+        d = load(fp)
+        if not isinstance(d, dict):
             continue
         for ev in (d.get("hooks") or {}).values():
             for m in ev:
@@ -131,26 +137,24 @@ def hook_commands(repo, core):
     # those checks are wired just as much. Measured 2026-10-28 on the macOS instance: a Stop check
     # wired only there was called "report only", and the pre-commit refused a protocol entry
     # naming it as its carrier.
-    try:
-        with open(os.path.join(repo, ".claude", "rules", "stop-checks.json"), encoding="utf-8") as f:
-            rows = (json.load(f) or {}).get("checks") or []
-    except (OSError, ValueError, AttributeError):
-        rows = []
+    d = load(os.path.join(repo, ".claude", "rules", "stop-checks.json"))
+    rows = (d.get("checks") or []) if isinstance(d, dict) else []
     cmds += [r["cmd"] for r in rows if isinstance(r, dict) and isinstance(r.get("cmd"), str)]
     return cmds
 
 
 def permission_rules(repo):
-    """Every permission rule string (allow/ask/deny) in the brain's and the user's settings."""
+    """Every ask and deny rule string in the brain's and the user's settings. An allow rule binds nothing: it only
+    spares a dialog, the same command without it still runs (weak-checks run 2026-11-29, S6: a lesson quoting a backticked
+    part of `Bash(git commit *)` in allow was classed GATE)."""
     rules = []
     for fp in ([os.path.join(repo, ".claude", n) for n in ("settings.json", "settings.local.json")]
                + [os.path.join(os.path.expanduser("~"), ".claude", "settings.json")]):
-        try:
-            with open(fp, encoding="utf-8") as f:
-                perms = json.load(f).get("permissions") or {}
-        except (OSError, ValueError, AttributeError):
+        d = load(fp)
+        if not isinstance(d, dict):
             continue
-        for k in ("allow", "ask", "deny"):
+        perms = d.get("permissions") or {}
+        for k in ("ask", "deny"):
             rules += [r for r in perms.get(k) or [] if isinstance(r, str)]
     return rules
 
@@ -180,10 +184,8 @@ def helper_sources(repo, core, wired):
 def mechanism_rule_ids(repo, core):
     ids = set()
     for fp in (os.path.join(repo, ".claude", "rules", "mechanism-rules.json"), os.path.join(core, "mechanism-rules.json")):
-        try:
-            with open(fp, encoding="utf-8") as f:
-                d = json.load(f)
-        except (OSError, ValueError):
+        d = load(fp)
+        if d is None:
             continue
         rules = d.get("rules", d) if isinstance(d, dict) else d
         for r in rules if isinstance(rules, list) else []:
@@ -229,6 +231,10 @@ def classify(ctext, ctx):
         return "NONE", []
     if OPERATOR_OK.search(ctext):
         return "OPERATOR-OK", []
+    # The carrier field that DECLARES itself prose or none is prose, whatever it names after (S6: "Carrier: prose for
+    # now; maybe later something next to `mechanism-guard.cjs`" was classed GATE on the helper's name).
+    if re.match(r"""[^:\n]{0,40}:\s*["'`*_]*(?:prose|none)\b""", ctext, re.I):
+        return "PROSE", []
     found, cls = [], None
     tokens = set(MECH_EXT.findall(ctext))
     for tok in tokens:
@@ -335,6 +341,8 @@ def main():
     for r in rows:
         counts[r["class"]] = counts.get(r["class"], 0) + 1
     bad = [r for r in rows if r["class"] not in ("GATE", "PENDING", "OPERATOR-OK")]
+    for n in dict.fromkeys(UNREADABLE):  # on stderr in --json mode, so the JSON on stdout stays parseable
+        print(f"carrier-audit: unreadable: {n}", file=sys.stderr if a.json else sys.stdout)
     if a.json:
         print(json.dumps({"entries": rows, "counts": counts}, ensure_ascii=False, indent=1))
     else:

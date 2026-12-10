@@ -21,6 +21,9 @@ Output, one line per recorder, then one summary line:
   `!! <LABEL>: <n> entr(y|ies) in <d> days, <s> session(s), <b> would have blocked - decide: block, keep recording, or unwire`
       when at least one entry in the window would have blocked (the measurement exists);
   `   <LABEL>: ...` otherwise (recording, nothing that would have blocked, or no log yet);
+  `   <LABEL>: ... - decided <on>: <state>, next look <until>` when the check's row carries
+      `"decided": {"on", "state", "until", "why"}` and today is not past `until` (no decision due);
+      past it, the same line with `!!` and "expired <until>: decide again";
   `recorder report summary: <k> recorder(s), <m> with a decision due`.
 When the dispatcher cannot name its list: one `!! recorder report: ...` line and
   `recorder report summary: recorders NOT countable` - never a zero.
@@ -124,10 +127,22 @@ def main(argv=None):
         if logs and logs != [own]:
             label += f" (logs {', '.join(logs)})"
         if not logs:
-            print(f"   {label}: no log yet - the recorder has never fired")
+            # The dispatcher leaves the file on every clean run (core #693): no file = it never ran clean.
+            print(f"   {label}: no log yet - the recorder never ran clean (not wired, never ran, or every run errored)")
+            continue
+        # The mtime is the last clean run or hit (core #693); a log untouched since before the window
+        # prints the same counts as an idle one - say when it was last written (Windows review of #693).
+        last = max((state / n).stat().st_mtime for n in [*logs, *[x[:-len(".jsonl")] + ".1.jsonl" for x in logs]]
+                   if (state / n).exists())
+        last_day = datetime.datetime.fromtimestamp(last).date().isoformat()
+        if last_day < since:
+            due += 1
+            print(f"!! {label}: last written {last_day}, before the {a.days}-day window - the recorder no longer "
+                  "runs clean; check its row and its errors")
             continue
         sessions = len({e.get("session") for e in rows})
-        head = f"{label}: {len(rows)} entr{'y' if len(rows) == 1 else 'ies'} in {a.days} days, {sessions} session(s), "
+        head = (f"{label}: {len(rows)} entr{'y' if len(rows) == 1 else 'ies'} in {a.days} days, {sessions} session(s), "
+                f"last run {last_day}, ")
         # A log whose entries carry no would_block field cannot say "0 would have blocked" - that zero
         # was one symbol for two states (audit-audit 2026-11-02: time-gate writes `anchored`, the closing
         # classifier `model.*`; both printed 0). Say it cannot count; never a quiet zero.
@@ -142,6 +157,19 @@ def main(argv=None):
             continue
         blocked = sum(1 for e in rows if e.get("would_block") is True)
         line = head + f"{blocked} would have blocked"
+        # A decision already taken is not due again every scan (operator decision 2026-12-04, macOS instance:
+        # eleven recorders printed "decide" in every brain-scan after their decision was on record). The row
+        # carries it as data - "decided": {"on", "state", "until", "why"} - and the report stays quiet until
+        # `until`; past it, the decision is due again, with its date.
+        dec = c.get("decided") if isinstance(c.get("decided"), dict) else {}
+        if dec.get("on") and dec.get("until"):
+            said = f"decided {dec['on']}: {dec.get('state', '?')}"
+            if a.today <= str(dec["until"]):
+                print(f"   {line} - {said}, next look {dec['until']}")
+                continue
+            due += 1
+            print(f"!! {line} - {said}, expired {dec['until']}: decide again")
+            continue
         if blocked:
             due += 1
             print(f"!! {line} - decide: block, keep recording, or unwire")

@@ -18,13 +18,22 @@ then an explicit release follows.
    The `memory-sync.cjs prune` of step 2 is NOT one of them: it drops only the snapshot copies
    of memory files this session deleted, merged or renamed, and git keeps them — it runs
    without asking, as step 2 says. The close prompt itself ends the mode where the instance's off-patterns carry
-   the close words; otherwise say in the first close line that the run ends here.
+   the close words; otherwise say in the first close line that the run ends here. **The switch takes no question**
+   (operator decision 2026-11-25): a close word is no mode change to confirm - a close stuck in the autonomous mode
+   cannot finish. **And the close asks only when a clean close is impossible without it** (same decision): what
+   the agent can settle itself (a commit its instance rule allows, a ledger state, a log line, a memory pointer)
+   it does and reports; a question is put only for a step that needs the operator's word (a gated push or release,
+   an instance with no written commit rule - step 4), one question per such step; a step only their hand can take
+   is no question - it is written out as step 5 says.
 
 1. **Secure open work (semantic — no script can do this):**
    - **The instance's own close steps run first (2026-11-23):** the instance rules file
-     (`.claude/rules/working-rules-instance.md`) may carry a section about the session close
-     (a heading that names the close — "Session close", or the instance language's word for
-     it). Read it now, in the file, and run every step it names; a step that is skipped is
+     (`.claude/rules/working-rules-instance.md`) and the instance's feedback rules
+     (`.claude/rules/feedback.md` or the instance's equivalent) may each carry steps for the session close - under a heading
+     or as a single bullet; every line that names the close ("session close", "close report", or
+     the instance language's word for it) counts (Windows reviews of 2026-11-24 and 2026-11-26: an
+     instance keeps its close rules as bullets in feedback.md, and a heading test missed them).
+     Read both files now, search them for those lines, and run every step they name; a step that is skipped is
      named with its reason in the close report (step 5). Before this bullet, only the
      live-verify path was looked up there (below), so any other step an instance wrote into
      that section had no trigger — measured on a macOS instance the day a per-session audit
@@ -33,7 +42,7 @@ then an explicit release follows.
    - Unfinished orders and intermediate STATES go into the list that owns them — the
      domain ledger or order list (Project Work Ledgers rule) — not into memory. Memory
      gets the FACTS this session found (observe the auto-memory rules and the MEMORY.md
-     index) plus a pointer to where the state lives; a LESSON goes to its strongest carrier
+     index) plus a pointer to where the state lives; a LESSON goes to its carrier (Knowledge Carriers #2)
      (gate, skill step, rule — Knowledge Carriers in `rules/intelligence.md`), memory keeps
      at most the pointer to it. A state written to both
      becomes two hand-kept copies; the next session updates the ledger, and the memory
@@ -239,9 +248,34 @@ then an explicit release follows.
      changes go to suite repos next to the brain; a suite patch left uncommitted passes a
      close that only looked at the brain's tree (coherence-scan 2026-09-18). For each
      `FAIL neighbour repo` / `FAIL shared-memory` line from step 2: commit and push under
-     that repo's own rules, or name it in the close report with a reason (another
-     session's work counts as a reason — say so). A repo this session wrote to that
-     `config/ecosystem.json` does not list is checked by hand (`git status`) and named.
+     that repo's own rules, or name it in the close report with a reason. The goal the
+     report answers for every such repo: **no work of this session lives on one disk
+     only** (measured 2026-11-28 on one instance: a lab repo's work of three days stood
+     only in the working copy after a close that named "files of other sessions" as its
+     reason; the same repo held a second such deferral from 17 days earlier).
+     - **Another session's work** is a reason only when that session may be alive. It counts
+       as gone only on one of two records: the peer's own close in the session log, or no
+       other session on the machine at all - `bash core/scripts/parallel-sessions.sh` run on
+       the BRAIN's path giving exit 0 (sessions start in the brain folder and write a
+       neighbour repo by absolute path, so the neighbour repo's own exit 0 does not see them;
+       review of 2026-11-28). Its leftovers are then this brain's, committed by path like the
+       own. Everything else - a repo-exact exit 0 for the neighbour repo alone, exit 1, exit 2 -
+       means "peer status not measurable": treat the peer as alive, commit none of its paths,
+       and name them in the report as such. Files of several sessions mixed in one tree are no
+       reason by themselves: commit by path (working rule #12).
+     - **This session's own work that stays uncommitted** on the repo's main line (a repo
+       that takes only PRs, a PR not ready) goes to a backup branch without touching the
+       shared working copy - no switch, no stash, no reset (working rule #12): a worktree
+       under the scratchpad (`git worktree add <scratch>/wip <base>`), this session's paths
+       carried over with their deletions and renames (`git -C <repo> diff <base> -- <own paths>
+       | git -C <scratch>/wip apply`, plus own new files copied), committed there and pushed as
+       `wip/<date>-<topic>`, then `git -C <repo> worktree remove <scratch>/wip` - a scratchpad
+       a reboot clears would leave the shared repo a dangling worktree entry. The push follows the
+       instance's push rule: where that rule gates it, the close asks the same question
+       as above and names the branch it would push. Secrets, `.env` and paths the instance
+       keeps local never go into it.
+     A repo this session wrote to that `config/ecosystem.json` does not list is checked by
+     hand (`git status`) and named.
      **A closing session starts no watch it cannot see through.** A push here is a commit
      reaching its remote; it does not open new duties. Where a push would expect a reaction
      — a new PR whose CI has to be read, a shared-memory request awaiting an answer — the
@@ -266,7 +300,10 @@ then an explicit release follows.
      changed after step 2 — export and commit it with the close), working tree clean or
      the remainder justified.
 5. **Close report to the operator:** 3-5 lines — what was persisted, what stays open
-   (with its location), then explicitly: "Persisted — you can shut down." What stays open
+   (with its location), then explicitly: "Persisted — you can shut down." The release, or
+   "Not yet, because X.", stands ALONE as the first or the last line of the report, never inside
+   a sentence in the middle (operator correction 2026-12-03; Stop check CLOSE-POSITION,
+   `helpers/close-release-position-gate.cjs`). What stays open
    names every item the session start listed as ours and still open, said as OURS; one is
    someone else's move only once that is on record as data (`waiting` map, `waiting-until:`,
    a fresh `open-items.py` run) — never in prose alone (`helpers/open-items-gate.cjs`). Only after
@@ -281,8 +318,10 @@ then an explicit release follows.
      through the question tool ("Shall I run X now?", recommended option first); on yes the agent
      runs it and measures the effect (operator, same day: "I would rather have that interactively
      than a nested instruction 'type ! and then something'");
-   - a step only the operator's HAND can take (a device, a click outside the session) is the FIRST
-     line of the report, alone, with what to do in one sentence — never a bullet below the release;
+   - a step only the operator's HAND can take (a device, a click outside the session) is written out
+     as the command block that ends the reply, one block per device (`rules/intelligence.md`,
+     "Presenting to the Operator", one form since 2026-11-03; the earlier "FIRST line of the report"
+     form is superseded), named in the report's first line - never a bullet below the release;
    - while it is open, the report gives NO release: it says what is awaited, arms a watcher on
      the step's measurable effect, and gives the release only after the measurement — or after
      the operator defers the step in their own words;

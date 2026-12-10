@@ -76,7 +76,7 @@ def main() -> int:
     if failed:
         print(f"\n!! failed: {', '.join(failed)}")
         return 1
-    print("\ndone. cross-check: python3 scripts/dep-lint.py")
+    print("\ndone. cross-check: python3 scripts/dep-lint.py (or `python`)")
     return 0
 
 
