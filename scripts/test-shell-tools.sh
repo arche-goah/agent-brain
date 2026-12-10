@@ -9,9 +9,8 @@
 # Usage: bash scripts/test-shell-tools.sh   (exit 0 = pass)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject _ST helpers/shell-tools.cjs
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
@@ -79,4 +78,4 @@ case "$out" in *"c.cjs"*|*"d.cjs"*) bad "a PowerShell or bash-only line was flag
 # Behaviour per gate lives in the gate fixtures: a PowerShell case each in test-review-claim-gate.sh,
 # test-stoppen-gate.sh and test-foreign-entry-gate.sh.
 
-[ "$fail" -eq 0 ] && echo "shell-tools: all cases pass" || { echo "shell-tools: FAILURES"; exit 1; }
+fixture_end

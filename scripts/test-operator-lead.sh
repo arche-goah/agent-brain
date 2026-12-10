@@ -11,9 +11,9 @@ _D="$(cd "$(dirname "$0")" && pwd)"
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 OL="$(native "$_D/../hooks/operator-lead.cjs")"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+ROOT="$(cd "$_D/.." && pwd)"
+. "$_D/fixture-lib.sh"
+need_subject _OL hooks/operator-lead.cjs
 
 mkdir -p "$T/b/.claude/rules"
 printf '{"lines":{"MECHANISM CHECK":"Stopped: there is a defined path for this. Nothing for you to do.","STOPPEN-GATE":"Stopped: a question to you belongs in the question tool."}}\n' \
@@ -134,5 +134,4 @@ for F in "$(printf 'Some third-party hook says no.\nNOTE: retry later')" "$(prin
 done
 
 echo
-[ "$fail" -eq 0 ] && echo "operator-lead fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

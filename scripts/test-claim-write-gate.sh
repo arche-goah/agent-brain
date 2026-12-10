@@ -6,9 +6,10 @@
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 GATE="$(native "$HERE/../helpers/claim-write-gate.cjs")"
-T="$(native "$(mktemp -d)")"; fail=0
-ok() { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+ROOT="$(cd "$HERE/.." && pwd)"
+. "$HERE/fixture-lib.sh"
+need_subject _G helpers/claim-write-gate.cjs
+T="$(native "$(mktemp -d)")"
 ROOT="$T/brain"; mkdir -p "$ROOT/.claude-state/session-areas" "$T/cfg/sessions"
 export CLAUDE_CONFIG_DIR="$T/cfg" CLAUDE_PROJECT_DIR="$ROOT"
 reg() { printf '{"pid":%s,"sessionId":"%s","cwd":"%s","name":"%s","status":"busy"}\n' "$1" "$2" "$3" "$4" > "$T/cfg/sessions/$2.json"; }
@@ -47,4 +48,4 @@ HJ="$(native "$HERE/../hooks/pretool-gates.json")"
 w="$(node -e 'const d=require(process.argv[1]);const g=d.hooks.PreToolUse;const has=(n)=>g.filter((m)=>m.hooks.some((h)=>h.command.includes(n))).map((m)=>m.matcher);const c=has("claim-write-gate.cjs"),r=g.filter((m)=>m.hooks.some((h)=>h.command.includes("root-cause-gate.cjs")&&h.command.includes("--pre"))).map((m)=>m.matcher);process.stdout.write(String(c.some((m)=>m.split("|").includes("Bash")))+" "+String(r.some((m)=>m.split("|").includes("Bash"))))' "$HJ")"
 [ "$w" = "true false" ] && ok "pretool-gates.json wires claim-write-gate on Bash, not the root-cause pre check" || bad "pretool-gates.json wiring: $w"
 rm -rf "$T"
-[ "$fail" = 0 ] && echo "claim-write-gate: all pass" || { echo "claim-write-gate: FAILURES"; exit 1; }
+fixture_end
