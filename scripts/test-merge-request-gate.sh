@@ -75,6 +75,16 @@ spr 'feat: x' '["Windows content review at abc1234: changes requested", "macOS O
 sprobe "control: a Windows review asking for changes is no OK" "$M" block "$D"
 spr 'feat: x' '["Windows: please review and approve at abc1234", "macOS OK at head `abc1234`"]'
 sprobe "control: a request that says approve is no OK (review of #952)" "$M" block "$D"
+spr 'feat: x' '["Windows: approve at abc1234?", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 1 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows instance - approve at abc1234 please", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 2 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Asking the Windows instance: approve at abc1234, or name what holds it.", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 3 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Please, Windows instance: approve at abc1234 when you have run it", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 4 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows review requested: approve or request changes at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 5 of the review of #970 is no OK" "$M" block "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`; macOS check wanted, macOS unchecked"]'
 sprobe "suite, macOS named only as open" "$M" block "$D"
 # 2026-11-13 (grandma3-suite #253): an OS named in the evidence of ANOTHER system's OK is no verdict for it.
