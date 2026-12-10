@@ -78,8 +78,8 @@ function patterns(root, key, builtin) {
 function listOf(root, key) {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
-    return ((d && d[key]) || []).filter((x) => { try { new RegExp(x, 'iu'); return true; } catch (e) { return false; } });
-  } catch (e) { return []; }
+    return ((d && d[key]) || []).filter((x) => { try { new RegExp(x, 'iu'); return true; } catch (e) { return false; } });  // CHECK-OK: like patterns() above, a broken instance regex is skipped - one bad entry must not disable the list
+  } catch (e) { return []; }  // CHECK-OK: no instance data = an empty list, the built-in words alone read the answer (as in patterns() above)
 }
 function mainName(root) {
   try {
