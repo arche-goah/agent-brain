@@ -287,6 +287,53 @@ f="$T/i12.jsonl"; { user "go ahead with the plan"; asst "Next: package A."; } > 
 check "interactive: a released clause under another exit is no release" "$f" allow "$R"
 f="$T/i13.jsonl"; { user "go ahead with the plan"; asst "Next: package A."; } > "$f"
 check "interactive: no ledger registry, no released entry" "$f" allow
+# WORK-THROUGH ORDERS (2026-12-07, macOS instance): the operator answered the offer to work the own items ("only core
+# things, ...") and nothing wrote `released:`; three turns ended on a list of own doable items. The answer to an offer
+# (question tool, or a typed reply to an offer text) now releases the ai-does-it entries of its part.
+WT="$T/wt"; mkdir -p "$WT/.claude/rules" "$WT/docs"
+printf '%s\n' '{"ledgers": ["docs/ledger.md"]}' > "$WT/.claude/rules/ledgers.json"
+printf -- '- [ ] Gate fix\n  id: core-a\n  reach: shared (core)\n  exit: ai-does-it 2026-12-07 — main session\n- [ ] Viewer review\n  id: tool-b\n  reach: tool suite\n  exit: ai-does-it 2026-12-07 — topic session\n- [ ] Peer carrier\n  id: peer-c\n  exit: other-side 2026-12-07\n' > "$WT/docs/ledger.md"
+askq() { # $1 id, $2 question, $3 first option label
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":%s,"options":[{"label":%s},{"label":"Not now"}]}]}}]}}\n' "$1" "$(js "$2")" "$(js "$3")"; }
+ansq() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "The user answered: \"$2\"=\"$3\". Read the answers carefully.")"; }
+OQ="2 own open points: the gate fix and the viewer review. Shall I work through them?"
+f="$T/wt1.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "Yes, work through them (Recommended)"; asst "Next: core-a, then tool-b."; } > "$f"
+check "work-through: the offer answered yes in the question tool, the turn ends on a next list (the 2026-12-07 class)" "$f" block "$WT"
+f="$T/wt2.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "Yes, work through them (Recommended)"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
+check "work-through: an unscoped yes releases every own entry, one named BLOCKED is not enough" "$f" block "$WT"
+f="$T/wt3.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "only core items, the viewer gets its own session"; asst "Next: core-a."; } > "$f"
+check "work-through: a scoped answer (only core) releases the core entry" "$f" block "$WT"
+f="$T/wt4.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "only core items, the viewer gets its own session"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
+check "work-through: the scope leaves the other entry out, core named BLOCKED ends the turn (control)" "$f" allow "$WT"
+f="$T/wt5.jsonl"; { asst "State is clean. 2 items are mine - shall I work through them?"; user "go ahead"; asst "PR is open. Next: core-a."; } > "$f"
+check "work-through: a typed go-ahead to an offer text releases" "$f" block "$WT"
+f="$T/wt6.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "Not now"; asst "Ok, they stay open. Next time: core-a."; } > "$f"
+check "work-through: the offer declined releases nothing (control)" "$f" allow "$WT"
+f="$T/wt7.jsonl"; { user "go ahead"; asst "Next: core-a."; } > "$f"
+check "work-through: a go-ahead with no offer before it releases nothing (control)" "$f" allow "$WT"
+f="$T/wt8.jsonl"; { user "status?"; askq q7 "Which colour for the label?" "Blue"; ansq q7 "Which colour for the label?" "go ahead with blue"; asst "Next: core-a."; } > "$f"
+check "work-through: a go-ahead to a question that offers no own work releases nothing (control)" "$f" allow "$WT"
+f="$T/wt9.jsonl"; { asst "2 items are mine - shall I work through them?"; user "go ahead"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: core-a."; } > "$f"
+check "work-through: a later message on another topic supersedes the order (control)" "$f" allow "$WT"
+# The measured shape (2026-12-07): the question text carries no offer, its first option is a go-ahead, and the answer is
+# free text that names a part. The instance's own words come as data (open-items.json `scope_patterns`); a neutral
+# word stands in for the instance's language here, the core repo being English-only.
+printf '%s\n' '{"scope_patterns": ["^\\s*merely\\s+(?=\\S)"]}' > "$WT/.claude/rules/open-items.json"
+GQ="31 own open points, in this order: the gate fix, the viewer review, the rest. Is this the goal of the session?"
+GA="merely core things, the viewer and the modeller are tool suite work, they get a session of their own"
+f="$T/wt10.jsonl"; { user "status?"; askq q8 "$GQ" "Yes, work through all of them (Recommended)"; ansq q8 "$GQ" "$GA"; asst "Next: core-a."; } > "$f"
+check "work-through: the measured shape, the scope word from instance data, releases the core entry" "$f" block "$WT"
+f="$T/wt11.jsonl"; { user "status?"; askq q8 "$GQ" "Yes, work through all of them (Recommended)"; ansq q8 "$GQ" "$GA"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
+check "work-through: the same, the tool-suite entry left out of the scope (control)" "$f" allow "$WT"
+# A yes to one step is no work-through order (2026-12-10, macOS instance: a yes to "shall I enter this line?" and to
+# "shall I wire these three fixes?" each released every own entry; seven held turn ends in a row).
+f="$T/wt12.jsonl"; { user "status?"; askq q9 "Shall I enter the option line in the shell profile?" "Yes, enter it (Recommended)"; ansq q9 "Shall I enter the option line in the shell profile?" "Yes, enter it (Recommended)"; asst "Done. Next: core-a."; } > "$f"
+check "work-through: a yes to one named step releases no list (control)" "$f" allow "$WT"
+f="$T/wt13.jsonl"; { asst "Only the three measured fixes. Shall I wire them one by one?"; user "yes, as said several times"; asst "Wired. Next: core-a."; } > "$f"
+check "work-through: a typed yes to an offer of a few named fixes releases no list (control)" "$f" allow "$WT"
+printf -- '- [ ] Release cut\n  id: release-cut-now\n  exit: ai-does-it 2026-12-10 — main session\n' >> "$WT/docs/ledger.md"
+f="$T/wt14.jsonl"; { asst "The release-cut-now entry is ready. Shall I do it?"; user "yes"; asst "Next: core-a."; } > "$f"
+check "work-through: a yes to an offer naming an entry by id releases that entry" "$f" block "$WT"
 # The loop watchdog follows the mode (2026-11-03: a list run worked over an hour unarmed). No turn is held for it.
 W="$T/wd"; mkdir -p "$W/.claude"
 wdst() { sed -n 1p "$W/.claude-state/loop-watchdog.state" 2>/dev/null; }
