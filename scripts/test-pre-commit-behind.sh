@@ -58,6 +58,35 @@ passes "switched off for this repo (while behind)" "$T/a"
 gq -C "$T/a" config --unset brain.preCommitFetch
 refuses "  ... and on again, behind is refused" "$T/a" "is behind origin/main"
 
+echo "a work branch that tracks the default branch (2026-12-08: a branch made from origin/main)"
+gq -C "$T/a" checkout -q -b feat/x; gq -C "$T/a" branch -q --set-upstream-to=origin/main   # made from local main, which is behind
+passes "a work branch tracking origin/main while main moved on" "$T/a"
+gq -C "$T/a" checkout -q main
+refuses "  ... while main itself, behind, is still refused (control)" "$T/a" "is behind origin/main"
+
+echo "a branch that tracks a FEATURE branch is still judged (Windows review of the 2026-12-08 fix: the skip keyed on 'same name')"
+# Own sandbox, seeded before the clones so origin/HEAD exists.
+gq init -q --bare "$T/r2.git"
+gq clone -q "$T/r2.git" "$T/s1"
+echo seed > "$T/s1/f.txt"; gq -C "$T/s1" add -A; gq -C "$T/s1" commit -qm seed; gq -C "$T/s1" push -q -u origin HEAD:main
+gq -C "$T/s1" checkout -q -b feat/y; echo y > "$T/s1/y.txt"; gq -C "$T/s1" add -A; gq -C "$T/s1" commit -qm y; gq -C "$T/s1" push -q -u origin feat/y
+gq clone -q "$T/r2.git" "$T/s2"; gq -C "$T/s2" checkout -q feat/y
+echo y2 > "$T/s2/y2.txt"; gq -C "$T/s2" add -A; gq -C "$T/s2" commit -qm "feature pushed elsewhere"; gq -C "$T/s2" push -q origin feat/y
+echo l1 > "$T/s1/l1.txt"; gq -C "$T/s1" add l1.txt
+refuses "(1) feat/y behind origin/feat/y is refused" "$T/s1" "is behind origin/feat/y"
+gq -C "$T/s1" pull -q --ff-only
+gq -C "$T/s1" branch -q -m feat/renamed   # still tracks origin/feat/y
+echo y3 > "$T/s2/y3.txt"; gq -C "$T/s2" add -A; gq -C "$T/s2" commit -qm "feature pushed again"; gq -C "$T/s2" push -q origin feat/y
+refuses "(2) a branch under another name tracking origin/feat/y, which moved, is refused" "$T/s1" "is behind origin/feat/y"
+gq -C "$T/s1" config branch.feat/renamed.merge feat/y   # short form: git resolves no upstream from it
+passes "(3) branch.<b>.merge in short form - no upstream git can resolve, as before" "$T/s1"
+gq -C "$T/s1" config branch.feat/renamed.merge refs/heads/feat/y
+echo m > "$T/s2/m.txt"; gq -C "$T/s2" checkout -q main; gq -C "$T/s2" add -A; gq -C "$T/s2" commit -qm "main pushed elsewhere"; gq -C "$T/s2" push -q origin main
+gq -C "$T/s1" stash -q; gq -C "$T/s1" checkout -q main; gq -C "$T/s1" stash pop -q
+refuses "(4) main itself behind origin/main is refused" "$T/s1" "is behind origin/main"
+gq -C "$T/s1" stash -q; gq -C "$T/s1" checkout -q -b work/z; gq -C "$T/s1" branch -q --set-upstream-to=origin/main; gq -C "$T/s1" stash pop -q
+passes "(5) a work branch tracking the default branch, behind it, passes (the incident)" "$T/s1"
+
 echo "a merge being concluded"
 gq -C "$T/a" reset -q --hard
 echo mine > "$T/a/g.txt"; gq -C "$T/a" add -A; gq -C "$T/a" commit -qm "conflicting local"

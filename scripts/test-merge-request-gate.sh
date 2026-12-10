@@ -68,6 +68,23 @@ spr 'feat: x' '["Windows OK at head `abc1234`", "macOS: ci-lint-local rc 0 at he
 sprobe "suite, both systems OK at the head" "$M" allow "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`", "macOS: tests pass at head `9999999`"]'
 sprobe "suite, macOS OK only at an OLDER head" "$M" block "$D"
+# 2026-12-10 (#968): a content review's verdict "approve" at the head is that OS's OK
+spr 'feat: x' '["Windows content review at abc1234: approve", "macOS OK at head `abc1234`"]'
+sprobe "suite, the Windows content review says approve at the head (#968)" "$M" allow "$D"
+spr 'feat: x' '["Windows content review at abc1234: changes requested", "macOS OK at head `abc1234`"]'
+sprobe "control: a Windows review asking for changes is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows: please review and approve at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: a request that says approve is no OK (review of #952)" "$M" block "$D"
+spr 'feat: x' '["Windows: approve at abc1234?", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 1 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows instance - approve at abc1234 please", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 2 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Asking the Windows instance: approve at abc1234, or name what holds it.", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 3 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Please, Windows instance: approve at abc1234 when you have run it", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 4 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows review requested: approve or request changes at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 5 of the review of #970 is no OK" "$M" block "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`; macOS check wanted, macOS unchecked"]'
 sprobe "suite, macOS named only as open" "$M" block "$D"
 # 2026-11-13 (grandma3-suite #253): an OS named in the evidence of ANOTHER system's OK is no verdict for it.
@@ -77,6 +94,14 @@ spr 'feat: x' '["Windows OK at head `abc1234` - npm test rc 0.", "macOS: tests p
 sprobe "control: the same Windows OK plus a macOS line of its own" "$M" allow "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`, macOS: all 256 pass at head `abc1234`"]'
 sprobe "a labelled second verdict in the same line (macOS:) stays a macOS OK" "$M" allow "$D"
+# One review round (operator 2026-12-10): a PR into train/next needs no hand OS check at its head; into main it does.
+bpr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", baseRefName: process.argv[1], body: "feat: x", comments: []}))' "$1" > "$T/pr.json"; }
+bpr train/next
+sprobe "a PR into train/next without hand OS checks" "$M" allow "$D"
+bpr main
+sprobe "control: the same PR into main without hand OS checks" "$M" block "$D"
+bpr train/next-old
+sprobe "control: a base that only starts like train/next" "$M" block "$D"
 # 2026-12-09 (release 2.1.9, #902/#909): a release-only diff inherits the OS checks of its head.
 printf 'const f=process.env.REL_DIFF;process.stdout.write(f?require("fs").readFileSync(f,"utf8"):"")\n' > "$T/rel.js"
 printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 9.9.9\ndiff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n-  "version": "9.9.8",\n+  "version": "9.9.9",\n' > "$T/rel.diff"
@@ -187,6 +212,8 @@ probe "CI red" "$M" block
 probe "CI red, marker says why" "$M # CI-RED-OK: flaky runner, rerun green on main" allow
 rpr '[{"name":"lint","status":"IN_PROGRESS","conclusion":""}]' '[]'
 probe "CI still running" "$M" block
+rpr '[{"name":"dependency-review","status":"IN_PROGRESS","conclusion":"SUCCESS"}]' '[]'
+probe "a check with conclusion SUCCESS but a stale IN_PROGRESS status counts as green (#968)" "$M" allow
 rpr '[{"context":"ci/legacy","state":"FAILURE"}]' '[]'
 probe "a failed commit status" "$M" block
 rpr '[]' "[\"**Finding:** the guard misses \`x\` <!-- instance-key: $KEY -->\"]"

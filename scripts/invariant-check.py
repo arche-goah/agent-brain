@@ -219,7 +219,34 @@ def hand_carrier(b):
     return m.group(1).strip() if m else ""
 
 
-def verdict(b):
+_TOOL_PATH_RE = re.compile(r"(?:^|[\s`(])(~?[\w./-]+\.(?:sh|py|cjs|js|mjs))\b")
+
+
+def tool_carrier(b, rootp):
+    """`mechanizable: tool — <path> …`: the named tool file, and whether it exists under the register's root.
+
+    Returns (path, exists) or ("", False) when no file is named. A tool named by a verb only (an MCP call, "the
+    statefile-readers report") has no file to measure and stays as before. Measured 2026-12-06 on the macOS instance:
+    17 classes said "MECHANISM due" although 11 of them named a tool file that exists - only a `carrier since` line
+    counted, so the register asked for a build that was already there.
+    """
+    why = (b.get("mechanizable", "") or "").strip()
+    if not why.lower().startswith("tool") or rootp is None:
+        return "", False
+    # The tool line often names the tool in prose and the runnable file in `check:` - read both, the tool line first.
+    m = _TOOL_PATH_RE.search(why) or _TOOL_PATH_RE.search(b.get("check", "") or "")
+    if not m:
+        return "", False
+    rel = m.group(1)
+    root = Path(rootp)
+    # A bare script name lives in the instance's scripts/ or the core's scripts/ (`core/scripts/` in a brain).
+    tries = [Path(rel).expanduser()] if rel.startswith("~") else [root / rel]
+    if "/" not in rel:
+        tries += [root / "scripts" / rel, root / "core" / "scripts" / rel]
+    return rel, any(c.is_file() for c in tries)
+
+
+def verdict(b, rootp=None):
     """Build threshold — the search is mandatory, the build is not.
 
     `instances` is written by hand and is prose as often as it is a number
@@ -233,6 +260,11 @@ def verdict(b):
     carrier = hand_carrier(b)
     if carrier and not b.get("pattern"):
         return f"carried by a hand check: {carrier} — no build due"
+    tool, present = tool_carrier(b, rootp) if not b.get("pattern") else ("", False)
+    if tool and present:
+        return f"carried by a tool: {tool} (file present; its effect is not measured here) — no build due"
+    if tool:
+        return f"MECHANISM due - the named tool {tool} is not there (under {rootp})"
     if b.get("repeat", "no") == "yes" or n >= 3:
         return "MECHANISM due (>=3 sites or repeat after a fix)"
     if n == 2:
@@ -315,7 +347,7 @@ def main(argv):
                           f"or record `mechanizable: no — <why>`")
                 print(f"      check: {b.get('check', '(no check on file)')}")
                 if says_open(b.get("status", "")):
-                    print(f"      -> {verdict(b)}")
+                    print(f"      -> {verdict(b, rootp)}")
                 if says_closed(b.get("status", "")) and kind != "tool":
                     # Closed, and nothing here could ever re-open it: no pattern to re-run
                     # and no tool named. That is a verdict, not a measurement.
@@ -344,7 +376,7 @@ def main(argv):
             else:
                 print(f"  ok  {head}  ({sum(now.values())} hits in {len(now)} files)")
             if says_open(b.get("status", "")):
-                print(f"      -> {verdict(b)}")
+                print(f"      -> {verdict(b, rootp)}")
         if write and rewrite:
             write_baselines(regp, rewrite)
             print(f"\n  baseline written: {len(rewrite)} block(s) of {regp.name} now hold today's counts "

@@ -25,6 +25,9 @@ Env from the caller:
   REPO_ACTIVITY_LIMIT=N  `merged`, `runs`, `reviews`: the newest-first list size asked for. A
                          full list whose OLDEST item is still newer than <since> has a gap behind
                          it; that is said as a WATCH-ERROR line instead of passing in silence.
+  REPO_ACTIVITY_SEEN=F   `reviews` only: review URLs already said while the cursor was held; skipped.
+  REPO_ACTIVITY_HOLD=1   `reviews` only: the caller's pages did not reach the cursor (page cap, empty
+                         page): no CURSOR line, and the URLs said are appended to F.
 
 WHY PYTHON AND NOT `gh --jq`: the filter is the one place a watch can look armed and be
 blind, so it needs a fixture on every OS -- and a fixture can fake `gh` (it is just a
@@ -165,21 +168,25 @@ def documents(raw: str) -> list:
 
 
 def review_items(docs: list, repo: str, since: str, limit: int) -> list:
-    """Flatten the GraphQL answer to one dict per review; say a gap where the answer is cut."""
-    items = []
-    for doc in docs:
-        prs = doc["data"]["repository"]["pullRequests"]["nodes"]
-        if limit and len(prs) >= limit and min(p.get("updatedAt") or "" for p in prs) > since:
-            print(f"WATCH-ERROR {repo} reviews: all {len(prs)} pull requests asked for changed since {since} - "
-                  f"reviews on older-changed ones are NOT read")
-        for pr in prs:
-            conn = pr.get("reviews") or {}
-            nodes = [r for r in conn.get("nodes") or [] if r]
-            stamps = [r.get("submittedAt") or "" for r in nodes]
-            if (conn.get("totalCount") or 0) > len(nodes) and stamps and min(stamps) > since:
-                print(f"WATCH-ERROR {repo} reviews: #{pr.get('number')} has more reviews since {since} "
-                      f"than the {len(nodes)} read - the older ones are NOT read")
-            items += nodes
+    """Flatten the GraphQL answer (one document per page, the caller pages down to the cursor and says
+    a cut at its page cap) to one dict per review; a PR that moved up between two page calls comes
+    twice and counts once. REPO_ACTIVITY_LIMIT still says a single unpaged answer that is cut."""
+    items, seen = [], set()
+    prs_all = [pr for doc in docs for pr in doc["data"]["repository"]["pullRequests"]["nodes"]]
+    if limit and len(prs_all) >= limit and min(p.get("updatedAt") or "" for p in prs_all) > since:
+        print(f"WATCH-ERROR {repo} reviews: all {len(prs_all)} pull requests asked for changed since {since} - "
+              f"reviews on older-changed ones are NOT read")
+    for pr in prs_all:
+        if pr.get("number") in seen:
+            continue
+        seen.add(pr.get("number"))
+        conn = pr.get("reviews") or {}
+        nodes = [r for r in conn.get("nodes") or [] if r]
+        stamps = [r.get("submittedAt") or "" for r in nodes]
+        if (conn.get("totalCount") or 0) > len(nodes) and stamps and min(stamps) > since:
+            print(f"WATCH-ERROR {repo} reviews: #{pr.get('number')} has more reviews since {since} "
+                  f"than the {len(nodes)} read - the older ones are NOT read")
+        items += nodes
     return items
 
 
@@ -243,10 +250,23 @@ def main(argv: list) -> int:
     if mode == "runs":
         red_runs(items, repo, since)
         items = [it for it in items if it.get("status") == "completed"]  # a running run moves its stamp again
+    seen_file = os.environ.get("REPO_ACTIVITY_SEEN") if mode == "reviews" else None
+    hold = mode == "reviews" and os.environ.get("REPO_ACTIVITY_HOLD") == "1"
+    seen = set()
+    if seen_file and os.path.exists(seen_file):
+        with open(seen_file, encoding="utf-8") as fh:
+            seen = {ln.strip() for ln in fh if ln.strip()}
+    said = []
     for it in items:
         ts = it.get(key) or ""
         if ts <= since or mode == "runs":
             continue
+        if mode == "reviews":
+            url = it.get("url") or ""
+            if url in seen:
+                continue  # said in an earlier round that held the cursor
+            seen.add(url)
+            said.append(url)
         if mode == "comments":
             who = login(it.get("user"))
         elif mode in ("open", "reviews"):
@@ -268,6 +288,13 @@ def main(argv: list) -> int:
             print(f"{it.get('headRefName', '')}\tMERGED {repo} #{it.get('number')}: "
                   f"{it.get('title', '')} (merged by {who})")
 
+    if hold:
+        # The caller's pages did not reach the cursor: what lies behind them may be older than every
+        # review read here, so the cursor stays and what was said is remembered instead.
+        if seen_file and said:
+            with open(seen_file, "a", encoding="utf-8") as fh:
+                fh.write("".join(u + "\n" for u in said))
+        return 0
     newest = max((it.get(key) or "" for it in items), default="")
     if newest:
         print(f"CURSOR {newest}")

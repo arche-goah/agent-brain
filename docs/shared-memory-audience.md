@@ -13,11 +13,16 @@ heading, take a comma-separated mix of:
 | `<device-id>` | exactly that device (`<person>-<machine>`, as before) |
 | `person:<person>` | every device of that person |
 | `os:macos` · `os:windows` · `os:linux` | every device with that OS |
+| `group:<name>` | every device of the group's members (`parties.json` `"groups": {"<name>": ["person:<p>", "<device-id>", "os:<o>"]}`) |
 | `alle-collaborator` (also `alle`, `all`, `everyone`) | everyone |
 
 Example: a check that any Windows machine can run goes to `audience: os:windows` — not to
 the one Windows machine the writer happens to remember (measured 2026-10-11: such a request
 went to a machine that was switched off while another party's Windows machines were on).
+A core check (area `core`, or a train / pin / agent-brain check) goes to `group:core-contributors` when
+`parties.json` names that group (operator order 2026-12-06): `os:windows` would reach every Windows machine,
+including parties who do not take core topics. A group that holds a device of the asked OS satisfies the OS rule.
+Without the group, the OS rule above holds.
 
 ### Leaving parties out: `except`
 

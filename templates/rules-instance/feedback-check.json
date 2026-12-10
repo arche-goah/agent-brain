@@ -1,0 +1,5 @@
+{
+  "_comment": "Instance data for scripts/feedback-change-check.py (core pre-commit): words in the instance's language, as regex parts, that the check reads besides the English built-ins. maintenance_words: a protocol line anchored to an existing entry's date that marks a maintenance edit of feedback.md. drop_words: a protocol addition that says a removed rule was replaced or dropped.",
+  "maintenance_words": [],
+  "drop_words": []
+}

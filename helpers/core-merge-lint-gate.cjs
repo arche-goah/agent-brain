@@ -18,7 +18,8 @@
  * Ported 2026-11-17 from an instance alpha (in use since 2026-10-28, 129 sessions). THE CORE REPO is data, never a
  * name in this file: CORE_LINT_REPO=<owner/name>, else the origin of the core checkout this helper lives in (in a
  * brain: its core/ submodule). No readable repo = inert. A network read that fails = allow (the merge itself and
- * merge-request-gate still hold). Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_STAMPS,
+ * merge-request-gate still hold). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
+ * needs no stamp. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.
  */
@@ -27,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { gitCalls } = require('./git-target.cjs');
+const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
 
 function git(args, timeout = 5000) {
   return execFileSync('git', args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -114,6 +116,29 @@ function headOf(dir, args) {
   return git(['-C', dir, 'rev-parse', '--verify', '-q', rev]).trim();
 }
 
+/**
+ * FAST MODE (operator 2026-12-10, question tool: "Ja, sofort so (Recommended)"; analysis
+ * docs/research/zug-kritischer-pfad_v1_2026-12-10.md in the macOS brain): a branch built on the release branch is a
+ * train member. Its PR CI judges it before it can be merged, and the full run at the train head judges the train, so a
+ * red member branch reaches nobody - while the local stamp ran one at a time per machine (measured 3-10 min per member,
+ * 16 members = 1-2.5 h in a row, the critical path of release 2.1.13). A push to main or to the release branch itself
+ * keeps the stamp.
+ */
+function releaseMember(dir, head, args) {
+  const words = String(args || '').trim().split(/\s+/).filter((w) => w && !w.startsWith('-'));
+  let dst = words.length >= 2 ? words[1].replace(/^\+/, '').split(':').pop() : '';
+  if (!dst || dst === 'HEAD') { try { dst = git(['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD']).trim(); } catch (e) { return false; } }  // CHECK-OK: unreadable branch = no exemption (strict side)
+  dst = dst.replace(/^refs\/heads\//, '');
+  if (!dst || dst === 'HEAD' || dst === 'main' || dst === RELEASE_BRANCH) return false;
+  // Built on the release branch = it carries at least one release-branch commit that main does not have. Not "the
+  // current tip is an ancestor": the tip moves with every member merge, and a branch cut a few merges back is still a
+  // member (2026-12-10, release 2.1.13: the tip test held such a push for a stamp).
+  try {
+    const base = git(['-C', dir, 'merge-base', head, `origin/${RELEASE_BRANCH}`]).trim();
+    return Boolean(base) && Number(git(['-C', dir, 'rev-list', '--count', `origin/main..${base}`]).trim()) > 0;
+  } catch (e) { return false; }  // CHECK-OK: not built on the release branch (or no such ref) = the stamp is owed
+}
+
 function judgePush(cmd, repo, root, ps) {
   const t = pushTarget(cmd, repo, root, ps);
   if (!t) return null;
@@ -126,20 +151,25 @@ function judgePush(cmd, repo, root, ps) {
   try { head = headOf(dir, t.args); } catch (e) { return null; }
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
+  if (releaseMember(dir, head, t.args)) {
+    console.error(`core-push-lint-gate: ${head.slice(0, 7)} is built on ${RELEASE_BRANCH} - a member; its PR CI is its check`);
+    return null;
+  }
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-push-lint.sh --fast ${dir}\` detached (seconds; the full run belongs to a merge ` +
     'train head only), read its GREEN line, then push. Pushed on fixtures alone, the CI lint went red minutes later ' +
     '(2026-10-21, 2026-10-26 three times, 2026-10-30).';
 }
 
-/** refs/heads/<branch> of a same-repo PR, or a ref that resolves to nothing. */
-function branchRef(pr, repo) {
-  if (process.env.CORE_MERGE_LINT_REFS) return `branch-of-${pr}`;
+/** { ref, base } of a PR: refs/heads/<branch> of a same-repo PR (or a ref that resolves to nothing) and its base
+ * branch ('' when unreadable - the stamp is then still demanded). Seam: CORE_MERGE_LINT_BASE. */
+function prRefs(pr, repo) {
+  if (process.env.CORE_MERGE_LINT_REFS) return { ref: `branch-of-${pr}`, base: process.env.CORE_MERGE_LINT_BASE || 'main' };
   try {
-    const name = execFileSync('gh', ['pr', 'view', pr, '-R', repo, '--json', 'headRefName,isCrossRepository', '-q',
-      'select(.isCrossRepository|not) | .headRefName'], { encoding: 'utf8', timeout: 15000 }).trim();
-    return name ? `refs/heads/${name}` : 'refs/heads/-none-';
-  } catch (e) { return 'refs/heads/-none-'; }
+    const j = JSON.parse(execFileSync('gh', ['pr', 'view', pr, '-R', repo, '--json', 'headRefName,isCrossRepository,baseRefName'],
+      { encoding: 'utf8', timeout: 15000 }));
+    return { ref: !j.isCrossRepository && j.headRefName ? `refs/heads/${j.headRefName}` : 'refs/heads/-none-', base: j.baseRefName || '' };
+  } catch (e) { return { ref: 'refs/heads/-none-', base: '' }; }
 }
 
 function lsRemote(ref, repo) {
@@ -170,8 +200,12 @@ function judge(input) {
   if (push) return push;
   const pr = target(cmd, repo);
   if (!pr) return null;
+  const info = prRefs(pr, repo);
+  // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
+  // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
+  if (info.base === RELEASE_BRANCH) return null;
   let head, main;
-  try { head = lsRemote(branchRef(pr, repo), repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
+  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
   if (!head || !main) return null;
   const stamps = process.env.CORE_MERGE_LINT_STAMPS || path.join(root, '.claude-state', 'core-merge-lint');
   if (fs.existsSync(path.join(stamps, `${head}-${main}.ok`))) return null;

@@ -15,6 +15,9 @@ line before the turn ends), and this review runs regularly and targeted, like th
 scan — it reads what the Stop check could not see: the corrections of the past, whether a
 cause was named, whether anything was built, and which of them are the same class.
 
+A carrier proposed here takes the lowest level that holds - shape the path, record, hold - per
+`docs/mechanism-without-locking.md` (the operator 2026-12-10); a new hold is the exception.
+
 ## When
 
 - With the brain-scan (every two weeks, on the operator's OK); the scan names it as due.

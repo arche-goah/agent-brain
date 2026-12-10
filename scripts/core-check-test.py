@@ -91,8 +91,15 @@ def req(path, prs, nxt, von="alpha-mac", created_h=20, log_answers=(), audience=
             "log_answers": list(log_answers), "audience": audience}
 
 
-def run(rows, **kw):
-    return cc.judge(table(rows, **kw), CFG, NOW)
+def run(rows, cfg=None, **kw):
+    return cc.judge(table(rows, **kw), cfg or CFG, NOW)
+
+
+# The proposed-class semantics (measured, never red) stay under test with a config that still proposes them; the
+# shipped config holds the operator's decision of 2026-12-05 (red_check 24 h, own_ledger_row 168 h decided).
+_DECIDED = ("red_check", "own_ledger_row")
+CFG_PROP = dict(CFG, due_hours={k: v for k, v in (CFG.get("due_hours") or {}).items() if k not in _DECIDED},
+                due_hours_proposed={"red_check": 24, "own_ledger_row": 168})
 
 
 def c1_ids(res):
@@ -258,21 +265,26 @@ check(not [x for x in res["rows"] if x["kind"] == "finding"], "must NOT flag: a 
 led = lambda i, days, origin="derived": {"kind": "ledger", "id": f"ledger:{i}", "path": "docs/x.md", "title": "t",  # noqa: E731
                                          "created": (NOW - timedelta(days=days)).strftime("%Y-%m-%d"), "origin": origin,
                                          "class": "todo", "exit": "ai-does-it", "exit_date": None, "prs": [], "requests": []}
-res = run([led("a", 20), led("b", 60), led("c", 60, origin="operator")])
+res = run([led("a", 20), led("b", 60), led("c", 60, origin="operator")], cfg=CFG_PROP)
 st = {x["id"]: x["stage"] for x in res["checks"]["C4"]["rows"]}
 check(st == {"ledger:a": 1, "ledger:b": 3}, "second case: derived ledger todos 20 d -> stage 1, 60 d -> stage 3; an operator one is not red")
 prop = {x["id"]: x for x in res["checks"]["C4"]["past_proposed_due"]}
 check("ledger:c" in prop and prop["ledger:c"]["due_class"] == "own_ledger_row" and prop["ledger:c"]["stage"] == 3,
       "an operator ledger todo 60 d is measured against the PROPOSED 7 d class: listed, stage 3, never red")
-res = run([led("d", 3, origin="operator")])
+res = run([led("d", 3, origin="operator")], cfg=CFG_PROP)
 check(not res["checks"]["C4"]["past_proposed_due"], "must NOT flag: an operator ledger todo 3 d is inside the proposed 7 d")
-res = run([pr(CORE, 33, checks="FAILURE", head_h=30)])
+res = run([pr(CORE, 33, checks="FAILURE", head_h=30)], cfg=CFG_PROP)
 prop = [x for x in res["checks"]["C4"]["past_proposed_due"] if x["due_class"] == "red_check"]
 check(len(prop) == 1 and not res["checks"]["C4"]["rows"], "a red check 30 h at an open head: past the proposed 24 h, listed, not red")
-cfg_no = dict(CFG, due_hours_proposed={})
+cfg_no = dict(CFG_PROP, due_hours_proposed={})
 res = cc.judge(table([pr(CORE, 34, checks="FAILURE", head_h=30)]), cfg_no, NOW)
 check(any(i == "pr:o/agent-brain#34" for i in res["checks"]["C4"]["no_due_class"]),
       "without the proposed class a red check has no due class and is listed as such, never as in due")
+# 2026-12-06: the shipped config holds the decision - a red check 30 h and an operator ledger todo 8 d are past due (red)
+res = run([pr(CORE, 35, checks="FAILURE", head_h=30), led("e", 8, origin="operator")])
+cls = sorted(x["due_class"] for x in res["checks"]["C4"]["rows"])
+check(cls == ["own_ledger_row", "red_check"] and not res["checks"]["C4"]["past_proposed_due"],
+      "shipped config: a red check 30 h and an operator ledger todo 8 d are past their decided due (24 h, 7 d)")
 waiting = dict(led("w", 60), exit="later-at-system")
 res = run([waiting])
 check(not res["checks"]["C4"]["rows"], "must NOT flag: an entry waiting for an event (later-at-system) is not past a time due")

@@ -58,6 +58,9 @@ Exit 0 and silent when covered; exit 1 when something is missing.
 Callers: helpers/session-bootup.sh (!! line each session) and
 scripts/brain-update.sh (WARN in the release catch-up).
 
+       hook-coverage.py --table [brain-root]
+Every core hook, one row each (event, hook, matcher, blocks on crash: yes|no) and the count of those that let a call
+through when they crash, time out or are missing. Report only; exit 1 when no core hook is found.
        hook-coverage.py --runs <event> <helper file> [brain-root]
 Where one core helper runs on <event> in this brain: one line per settings scope that wires it
 and one for the enabled brain-core plugin that ships it. Exit 0 when it runs, 1 when nowhere.
@@ -92,6 +95,29 @@ def load(path):
     (weak-checks audit 2026-11-29: a BOM'd stop-checks.json was read as absent, without a word)."""
     v = json_file.load(path, {}, UNREADABLE)
     return {} if v is None else v
+
+
+DISPATCHER = "pretool-dispatcher.cjs"
+
+
+def with_dispatched(settings, root):
+    """The gates helpers/pretool-dispatcher.cjs runs (core/hooks/pretool-gates.json, 2026-12-09) are wired wherever the
+    dispatcher is: a hooks file that wires it gets those rows added to its PreToolUse list, each with its own matcher,
+    timeout and onFailure - the dispatcher keeps all three per gate. Without this, every gate moved into the dispatcher
+    read as unwired here, and a settings copy of one of them as no duplicate. The dispatcher's command names
+    $CLAUDE_PROJECT_DIR/core, so the rows come from the brain's core/hooks/, whoever ships the dispatcher row."""
+    groups = ((settings or {}).get("hooks") or {}).get("PreToolUse") or []
+    if not any(DISPATCHER in str(h.get("command") or "") for g in groups if isinstance(g, dict)
+               for h in (g.get("hooks") or []) if isinstance(h, dict)):
+        return settings
+    gates = load(os.path.join(root, "core", "hooks", "pretool-gates.json"))
+    extra = [g for g in ((gates.get("hooks") or {}).get("PreToolUse") or []) if isinstance(g, dict)]
+    if not extra:
+        return settings
+    out = dict(settings)
+    out["hooks"] = dict(out.get("hooks") or {})
+    out["hooks"]["PreToolUse"] = list(groups) + extra
+    return out
 
 
 def commands_by_event(settings):
@@ -289,7 +315,7 @@ def demanded_hooks(root, template):
     2.0.4, and fixtures that build their own template). Same shape as a settings file, so the
     readers above apply."""
     merged = {}
-    for src in (load(os.path.join(root, "core", "hooks", "hooks.json")), template):
+    for src in (with_dispatched(load(os.path.join(root, "core", "hooks", "hooks.json")), root), with_dispatched(template, root)):
         for event, groups in (src.get("hooks") or {}).items():
             merged.setdefault(event, []).extend(g for g in (groups or []) if isinstance(g, dict))
     return {"hooks": merged}
@@ -318,7 +344,7 @@ def plugin_shipped_hooks(root, cfg):
             pp = rec.get("projectPath")
             if pp and os.path.realpath(pp) != os.path.realpath(root):
                 continue  # a project-scope record of another project does not load here
-            shipped = load(os.path.join(rec.get("installPath") or "", "hooks", "hooks.json"))
+            shipped = with_dispatched(load(os.path.join(rec.get("installPath") or "", "hooks", "hooks.json")), root)
             if shipped.get("hooks"):
                 return pid, shipped
     return None, {}
@@ -342,11 +368,38 @@ def runs_where(root, cfg, event, helper):
     core_file = next((p for p in (os.path.join(root, "core", s, helper) for s in ("helpers", "scripts"))
                       if os.path.isfile(p)), os.path.join(root, "core", "helpers", helper))
     where = [label for p, label in settings_scopes(root, cfg)
-             if any(runs_file(c, core_file, root, missing=False) for _m, c, _f in commands_by_event(load(p)).get(event, []))]
+             if any(runs_file(c, core_file, root, missing=False) for _m, c, _f in commands_by_event(with_dispatched(load(p), root)).get(event, []))]
     plugin_id, shipped = plugin_shipped_hooks(root, cfg)
     if any(runs_file(c, core_file, root, missing=False) for _m, c, _f in commands_by_event(shipped).get(event, [])):
         where.append("the plugin %s (hooks/hooks.json)" % plugin_id)
     return where
+
+
+def table(root):
+    """Every core hook the brain must run, one row each, with its `blocks on crash` column: `yes` when the core wires
+    it with "onFailure": "block" (a crash, a timeout or a missing script refuses the call), `no` when a crash lets the
+    call through. Weak-checks run 2026-11-29 (G26): which gates fail open was nowhere visible. The column shows the
+    state; which gate SHOULD block is a decision per gate, not this report's (it changes behaviour in every brain)."""
+    template = load(os.path.join(root, "core", "templates", "settings.json"))
+    rows = []
+    for event, pairs in commands_by_event(demanded_hooks(root, template)).items():
+        for matcher, cmd, on_failure in pairs:
+            m = re.search(r"core/(?:helpers|scripts)/([\w.-]+)((?:\"?\s+[\w-]+)?)", cmd)
+            if m:
+                arg = m.group(2).strip('" ')   # `memory-sync.cjs import` and `... export` are two hooks
+                rows.append((event, m.group(1) + (" " + arg if arg else ""), matcher or "*",
+                             "yes" if on_failure == "block" else "no"))
+    for n in dict.fromkeys(UNREADABLE):
+        print("unreadable: %s" % n)
+    if not rows:
+        print("hook-coverage --table: no core hooks found under %s/core" % root)
+        return 1
+    print("event\thook\tmatcher\tblocks on crash")
+    for r in rows:
+        print("\t".join(r))
+    print("blocks on crash: %d of %d core hooks; the other %d let the call through when they crash, time out or are "
+          "missing" % (sum(r[3] == "yes" for r in rows), len(rows), sum(r[3] == "no" for r in rows)))
+    return 1 if UNREADABLE else 0
 
 
 def main():
@@ -358,6 +411,8 @@ def main():
         for line in where:
             print(line)
         return 0 if where else 1
+    if len(sys.argv) > 1 and sys.argv[1] == "--table":
+        return table(sys.argv[2] if len(sys.argv) > 2 else ".")
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     template = load(os.path.join(root, "core", "templates", "settings.json"))
     if not template:
@@ -373,7 +428,7 @@ def main():
     have_timeout = {}
     scopes = {}  # (event, command) -> the settings scope that wires it, as a fixed forward-slashed label
     for p, label in settings_scopes(root, cfg):
-        s = load(p)
+        s = with_dispatched(load(p), root)
         for event, pairs in commands_by_event(s).items():
             wired.setdefault(event, []).extend(pairs)
             for _m, c, _f in pairs:
