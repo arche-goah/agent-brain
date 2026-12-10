@@ -1055,10 +1055,8 @@ def dead_rule_ids(decl, repo):
             if not rel.endswith(".json") or not frag:
                 continue
             f = os.path.join(repo, rel)
-            try:
-                with open(f, encoding="utf-8") as fh:
-                    data = json.load(fh)
-            except (OSError, ValueError):
+            data = json_file.load(f, None, [])
+            if data is None:
                 out.append(f"{k} ({sec}: {rel} unreadable or gone)")
                 continue
             items = data.get("rules") if isinstance(data, dict) else data
