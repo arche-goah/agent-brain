@@ -1,6 +1,6 @@
 # Mechanism without locking up
 
-> Current guideline for every rule a brain wants followed (operator 2026-12-10); the third thought of `docs/alignment.md`. Canonical here; the rules point at it:
+> Current guideline for every rule a brain wants followed (operator 2026-12-10); the third thought of `docs/manifest.md`. Canonical here; the rules point at it:
 > `rules/thinking-protocol.md` (Class Discipline, "Fewest holds"), `rules/working-rules.md` #10 (a commitment becomes a
 > mechanism), `docs/content-review.md` (Cost), skill `root-cause-review`.
 
