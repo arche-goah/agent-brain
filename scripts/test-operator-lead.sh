@@ -67,9 +67,9 @@ gone="$(node -e '
 const out=[];
 for (const f of process.argv.slice(1)) { const h=require(f).hooks;
 for (const ev of Object.values(h)) for (const m of ev) for (const k of m.hooks||[])
-  if (/^node\s/.test(k.command||"") && !/operator-lead\.cjs/.test(k.command)) out.push(k.command); }
+  if (/^node\s/.test(k.command||"") && !/operator-lead\.cjs|pin-guard\.cjs/.test(k.command)) out.push(k.command); }
 process.stdout.write(out.join("\n"));' "$(native "$_D/../hooks/hooks.json")" "$(native "$_D/../hooks/pretool-gates.json")")"
-[ -z "$gone" ] && ok "every node hook in hooks/hooks.json and hooks/pretool-gates.json carries the operator-lead preload" || bad "node hooks without the preload: $gone"
+[ -z "$gone" ] && ok "every node hook in hooks/hooks.json and hooks/pretool-gates.json carries the operator-lead preload (directly, or through hooks/pin-guard.cjs, which loads it)" || bad "node hooks without the preload: $gone"
 
 # --- Windows review of #683 (2026-11-26), the four before-merge points ---------------------------------------------
 LEAD="$(native "$_D/../hooks/operator-lead.cjs")"
