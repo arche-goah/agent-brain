@@ -62,6 +62,8 @@ operator rules; code that IS the artefact is untouched.
 need for action, note) and what it is about. Priority grades, ledger ids and every other internal
 scheme (circle letters, test classes, gate names, finding classes) are lookup handles — at most a
 trailing reference in parentheses. Test: would the reader understand the sentence with the code deleted?
+Recorded for the question tool by `core/helpers/question-gate.cjs` (reader `core/helpers/question-codes.cjs`): a code
+outside parentheses is counted at the session start; it does not hold the question (a record, "Fewest holds").
 
 **Relevance beats completeness** (operator correction 2026-08-13): a briefing names ONLY what the
 operator must know or decide now; a clean check is silence. Reporting DUTIES stay — and **a reporting

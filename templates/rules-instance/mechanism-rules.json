@@ -18,6 +18,13 @@
     "stattdessen": "Addresses and VLANs come from the network setup — use the instance's documented path; record here where it lives."
   },
   {
+    "_comment": "Example rule 1d (generic, keep or adapt): the DEVICE side of rules 1-1c - a switch or other rig device configured over its own command line (ssh, plink, putty, telnet with a configuration word: switchport, vlan <n>, configure terminal / conf t, interface <port>, write memory, copy running-config startup-config, set ip/vlan/port). Rules 1-1c only know host-OS commands. Ported 2026-12-09 from the Windows instance (its rig gate, coherence register 2026-10-25: the switch CLI half was unchecked); sharpened here: a read (`show vlan 10`, `show interfaces switchport`, `display interface ge0/1`) passes, the instance's form held those too. needs_operator_word: a write to a device is the operator's call, a MECHANISM-OK with an own reason does not open it. Limits: an interactive session without a command in the line (ssh admin@switch) and a device's web interface (curl, a browser tool) are not seen; a pattern for HTTP needs the instance's list of rig addresses.",
+    "pattern": "\\b(?:ssh|plink|putty|telnet)(?:\\.exe)?\\b[^\\n]*(?:(?<!\\b(?:show|sh|display|dis)\\s[^;\\n'\\\"]*)\\bswitchport\\b|(?<!\\b(?:show|sh|display|dis)\\s[^;\\n'\\\"]*)\\bvlan\\s+\\d+|\\bconf(?:igure)?\\s+t(?:erminal)?\\b|(?<!\\b(?:show|sh|display|dis)\\s[^;\\n'\\\"]*)\\binterface\\s+(?:gi|fa|te|ge|eth|port|lag|trk)\\S*|\\bwrite\\s+mem(?:ory)?\\b|\\bcopy\\s+run\\S*\\s+start\\S*|\\bset\\s+(?:ip|vlan|port)\\b)",
+    "was": "a switch or rig device reconfigured over its command line (ssh/telnet with a configuration command)",
+    "stattdessen": "Every write to the rig, the network or hardware needs the operator's word naming device and value first - record here where the instance keeps that gate. Reading is free (show vlan, show interface status, show running-config). Without the word: do not set it, say in one sentence which device should get which value.",
+    "needs_operator_word": true
+  },
+  {
     "_comment": "Example rule 2 (generic, fine to keep): waiting for CI with a hand-built poll loop. scripts/ci-watch.sh enumerates every terminal state and knows that `gh pr checks` exits 8 while checks are still pending; an ad-hoc loop reads that exit as an error, swallows it and ends silently, which looks exactly like still running. The negative lookahead lets a command through that calls ci-watch.sh itself, even in a compound with sleep.",
     "pattern": "^(?![\\s\\S]*ci-watch\\.sh)[\\s\\S]*?(?:while\\s+true|until\\s|for\\s*\\(\\(|\\bsleep\\s+\\d+)[\\s\\S]*\\bgh\\s+(?:pr\\s+checks|run\\s+(?:list|view|watch))\\b",
     "was": "waiting for CI with a hand-built poll loop",
@@ -35,5 +42,12 @@
     "pattern": "\\bgit\\b[^\\n;&|]*\\spush\\b[^\\n;&|]*\\s(?:\\S+\\s+)?(?:HEAD:)?(main|master)\\b(?![-/.\\w])",
     "was": "git push that names main/master - it hits the ask rule of the settings template and stops the session at a prompt",
     "stattdessen": "The upstream push without a branch name: 'git -C <abs-path-to-repo> push', on a checkout whose upstream is the intended branch. A push to main of a SHARED repo still needs the operator's OK in the chat (the instance's push policy)."
+  },
+  {
+    "_comment": "Example rule 5 (generic, switch it on when the operator wants it): a persistent environment variable for the user or the machine - a change to the operator's machine that every later session and program inherits. Came from the Windows instance's efficiency audit 2026-12-09 (a model-path variable set for good with SetEnvironmentVariable(..., 'User')); proposed as a core rule in agent-brain#905 and moved here after the macOS content review under \"Fewest holds\" (#918): one hit in 4783 shell commands over 15 days is an edge case, and a core rule runs on every shell call of every brain. Covers setx, SetEnvironmentVariable with the User or Machine target (string or [EnvironmentVariableTarget]::), a registry write under ...\\Environment (reg add, Set-/New-ItemProperty), and macOS `launchctl setenv`. A read (GetEnvironmentVariable, reg query), the Process target, `$env:X = ...` and `export X=...` pass. Limits: a line appended to a shell profile (~/.zshrc), `defaults write -g` and `sudo launchctl setenv` are not seen. needs_operator_word: map it in operator-only.json `guards` to the matter it guards.",
+    "pattern": "(?:^|[;&|(\\n{]\\s*|\\s-[Cc]ommand\\s+[\\\"']?|\\s/[Cc]\\s+)(?:setx(?:\\.exe)?\\b|reg(?:\\.exe)?\\s+add\\b[^\\n]*\\\\[Ee]nvironment\\b|(?:[Ss]et|[Nn]ew)-[Ii]tem[Pp]roperty\\b[^\\n]*\\\\[Ee]nvironment\\b|launchctl\\s+setenv\\b|(?:\\$\\w+\\s*=\\s*|\\[void\\]\\s*)?\\[(?:[Ss]ystem\\.)?[Ee]nvironment\\]::[Ss]et[Ee]nvironment[Vv]ariable\\s*\\([^)]*(?:[\\\"']|::)(?:[Uu]ser|[Mm]achine)\\b)",
+    "was": "a persistent environment variable for the user or the machine (setx, SetEnvironmentVariable User/Machine, a registry write under Environment, launchctl setenv) - every later session and program inherits it",
+    "stattdessen": "Set the variable for the one process only (`$env:NAME = ...` in PowerShell, `NAME=... <command>` in a shell). A lasting change to the operator's machine is the operator's decision: ask, then the same command with `# MECHANISM-OK: \"<their words>\" YYYY-MM-DD`.",
+    "needs_operator_word": true
   }
 ]
