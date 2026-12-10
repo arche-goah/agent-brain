@@ -74,12 +74,24 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ro=false
+          judge=""
+          # the release PR train/next -> main, and (2026-12-10) the push run of that same release commit on train/next:
+          # GitHub reads a required check by name on the commit, so the push run's full matrix (~55 min on release
+          # 2.1.11, run 48425271344) held the release PR although the PR's own run had skipped (root-cause review
+          # docs/research/release-weg-wurzel_v1 of the operator's brain, U3)
           if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REF" = "train/next" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            judge="$BASE_SHA"
+          elif [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = "refs/heads/train/next" ]; then
+            # a push to this repo's train/next: the PARENT's reader judges - the parent's own green push run is the
+            # condition below, so the reader comes from code that already ran green, never from the commit judged
+            judge=$(git rev-parse HEAD^)
+          fi
+          if [ -n "$judge" ]; then
             parent=$(git rev-parse HEAD^)
             # the BASE's reader judges, never the head's (Windows review of #914, B1: a head rewriting
             # helpers/release-only.cjs to exit 0 judged itself release-only); no reader on the base = no shortcut
             reader="$RUNNER_TEMP/release-only.cjs"
-            if git fetch -q --depth=1 origin "$BASE_SHA" && git show "$BASE_SHA:helpers/release-only.cjs" > "$reader" \
+            if git fetch -q --depth=1 origin "$judge" && git show "$judge:helpers/release-only.cjs" > "$reader" \
                && node "$reader" . "$parent" HEAD; then
               # the parent's newest green push run, and in it all three portability jobs RAN green - a run whose
               # portability was skipped (job `proven`, same tree) proves nothing here (review of #914, N3)
