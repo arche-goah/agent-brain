@@ -118,6 +118,23 @@ wait_for "$T/out6" "logged before tail is up" 50 && ok "a line logged before tai
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
 
+echo "7. a filtered follower that ends takes its tail with it, even when no further line comes (macOS 2026-12-10: two"
+echo "   tail -F on deleted fixture logs ran on for hours)"
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$T/state/collab-watch.pid"
+COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out7" 2>&1 & RUN=$!
+wait_for "$T/out7" "following its events" 50 || true  # CHECK-OK: a sync point only; the tail count below is the check
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
+mv "$T/state/events.log" "$T/state/events.gone"
+for _ in $(seq 1 10); do
+  left=$(ps -ef 2>/dev/null | grep -a "tail -c" | grep -aF "$T/state/events.log" | grep -av grep | wc -l | tr -d ' ')
+  [ "$left" -eq 0 ] && break; sleep 0.5
+done
+[ "$left" -eq 0 ] && ok "no tail survives the filtered follower" || bad "$left tail(s) left after the follower ended"
+pkill -f "tail -c .*$T/state/events.log" 2>/dev/null || true  # CHECK-OK: cleanup after the check, a red case must not leak
+mv "$T/state/events.gone" "$T/state/events.log"
+kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
 echo
 echo "$((checks - fails))/$checks passed"
 [[ $fails -eq 0 ]]
