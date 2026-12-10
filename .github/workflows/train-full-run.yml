@@ -6,14 +6,14 @@
 # hosted even after multiple attempts") - nothing in our code, a manual rerun of the failed jobs fixed it.
 #
 # Two jobs, both on GitHub's side, no session needed:
-#   full-run     every 6 h: if train/next moved, its push run is green and the head has no full run yet (green or
+#   full-run     every 3 h (operator 2026-12-10, question tool: "3h"): if train/next moved, its push run is green and the head has no full run yet (green or
 #                running), start CI by workflow_dispatch on it. A cut then finds the full run already green. Not per
 #                merge: a merge burst would start a full run each (the operator's "not the whole state on every merge").
 #   retry-infra  when a full run on train/next fails ONLY because a job got no runner, rerun its failed jobs once.
 name: train-full-run
 on:
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '23 */3 * * *'
   workflow_run:
     workflows: [CI]
     types: [completed]
