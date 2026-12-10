@@ -284,5 +284,12 @@ with tempfile.TemporaryDirectory() as td:
     ok(broken == [] and "operator-lines.json" in buf.getvalue(), "a broken operator-lines.json is named on stderr",
        buf.getvalue())
 
+# hold register: refusals of the permission layer count as holds (2026-12-10)
+cls = gh.PERMISSION.search("Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you")
+ok(cls and cls.group(1) == "Undermining Oversight", "a classifier refusal is a hold, labelled by its reason", str(cls))
+rule = gh.PERMISSION.search("Permission to use Bash with command git push --force origin x has been denied.")
+ok(rule and rule.group(1) is None, "a settings-rule refusal is a hold", str(rule))
+ok(gh.PERMISSION.search("Permission granted, command ran") is None, "control: a granted call is no hold", "")
+
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)
