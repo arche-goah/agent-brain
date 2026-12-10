@@ -81,10 +81,19 @@ out=$(run bare-suite on); rc=$?
 # Release review 2.1.13 (Windows instance, finding on #831): native Python there ends a printed line with \r\n and `read`
 # strips only \n, so the field after the last space kept a \r and the "no consumer_plugin" guard never fired. Emulated here
 # with a python on the PATH that prints CRLF: the refusal must stand, and no call may carry a \r.
-mkdir -p "$T/crbin"; REALPY=$(command -v python3 || command -v python)
-for n in python3 python; do printf '#!/usr/bin/env bash\n"%s" "$@" | awk '"'"'{printf "%%s\\r\\n", $0}'"'"'; exit "${PIPESTATUS[0]}"\n' "$REALPY" > "$T/crbin/$n"; chmod +x "$T/crbin/$n"; done
-out=$(PATH="$T/crbin:$PATH" run bare-suite on); rc=$?
-[ "$rc" = 2 ] && case "$out" in *"no consumer_plugin"*) true ;; *) false ;; esac && ok "with a CRLF-printing python the missing consumer_plugin is still refused" || bad "bare suite under CRLF python: rc=$rc $out"
+mkdir -p "$T/crbin"; PYP=python3; "$PYP" -c 'import sys' >/dev/null 2>&1 || PYP=python   # OS-17: the choice is probed, not only found
+# The shim must call the REAL interpreter by its ABSOLUTE path, resolved here BEFORE the shim dir is on the PATH: a shim that
+# calls its own name finds itself first (measured 2026-12-10: python3 -> shim -> python3 ..., 1942 bash and 1314 awk processes,
+# the machine's process limit). Two guards: no absolute path = the case is not run; and the shim exits 98 when it is entered
+# again from inside its own call (CRSHIM), so a mistake costs two processes, not a fork storm.
+REALPY="$(command -v "$PYP")"
+case "$REALPY" in
+  /*|[A-Za-z]:*)
+    for n in python3 python; do printf '#!/usr/bin/env bash\n[ -n "${CRSHIM:-}" ] && exit 98\nexport CRSHIM=1\n"%s" "$@" | awk '"'"'{printf "%%s\\r\\n", $0}'"'"'; exit "${PIPESTATUS[0]}"\n' "$REALPY" > "$T/crbin/$n"; chmod +x "$T/crbin/$n"; done
+    out=$(PATH="$T/crbin:$PATH" run bare-suite on); rc=$?
+    [ "$rc" = 2 ] && case "$out" in *"no consumer_plugin"*) true ;; *) false ;; esac && ok "with a CRLF-printing python the missing consumer_plugin is still refused" || bad "bare suite under CRLF python: rc=$rc $out" ;;
+  *) bad "CRLF case not run: the interpreter has no absolute path ($REALPY)" ;;
+esac
 
 out=$(run demo-suite off); rc=$?
 [ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@example-mkt --scope local$' "$FAKE_LOG" \
