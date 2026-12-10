@@ -227,8 +227,9 @@ except Exception:
 # Measured 2026-12-10 on the macOS instance: with ONE page of 50 more than 50 PRs of the core repo
 # had changed since the reviews cursor (it moves only on a new review), so every round said the cut
 # (9 times in one day) and never read reviews on the rest. Cost ~1 GraphQL point a page (1 + 100
-# connections / 100), at most WATCH_REVIEW_MAX_PAGES pages a round; only a cut at that cap is said,
-# once until a round reads down to the cursor again. A failure on any page leaves the cursor.
+# connections / 100), at most WATCH_REVIEW_MAX_PAGES pages a round; a cut at that cap (or an empty
+# page with a next one) holds the cursor and is said once until a round reads down to the cursor
+# again. A failure on any page leaves the cursor.
 REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: $n, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
@@ -236,40 +237,56 @@ REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!, $after: String) {
       nodes { number updatedAt
         reviews(last: 30) { totalCount nodes { url state submittedAt body author { login } } } } } } }'
 
+# A round that did NOT reach the cursor (the page cap, or an empty page that still has a next one)
+# HOLDS the cursor at `since`: a review behind the cut can be older than every review read, so moving
+# the cursor to the newest one read would bury it for good (Windows review of #933, probe: reviews on
+# #1 and #60, one page of 50 - rv-060 never arrived). What a held round said is kept by URL in
+# <repo>.reviews.seen and not said again; the first round that reaches the cursor moves it and
+# clears the file.
 poll_reviews() {  # <clone> <repo>
-  local clone="$1" full="$2" since p=1 all="" info more=0 cut
+  local clone="$1" full="$2" since p=1 all="" info state held=0 cut seen
   local -a after=()
   since=$(since_of "$full" reviews)
   cut="$KDIR/${full/\//__}.reviews.cut"
+  seen="$KDIR/${full/\//__}.reviews.seen"
   while :; do
     call "$full" reviews "$since" gh api graphql -f query="$REVIEW_QUERY" \
         -f owner="${full%%/*}" -f name="${full#*/}" -F n="$RPAGE" ${after[@]+"${after[@]}"} || return 0
     all="$all$GH_OUT"$'\n'
-    # "<more> <endCursor>": more=1 while a next page exists AND this page's oldest PR changed after since
+    # "<state> <endCursor>": more = a next page exists and this page's oldest PR changed after since;
+    # empty = a next page exists but this page holds no PR (nothing to judge the cursor by); done.
     info=$(printf '%s' "$GH_OUT" | "$PY" -c 'import json, sys
 try:
     c = json.load(sys.stdin)["data"]["repository"]["pullRequests"]
     pi, nodes = c.get("pageInfo") or {}, c.get("nodes") or []
+    nxt = bool(pi.get("hasNextPage") and pi.get("endCursor"))
     old = min((n.get("updatedAt") or "" for n in nodes), default="")
-    print(1 if pi.get("hasNextPage") and pi.get("endCursor") and old > sys.argv[1] else 0, pi.get("endCursor") or "-")
+    st = "empty" if nxt and not nodes else "more" if nxt and old > sys.argv[1] else "done"
+    print(st, pi.get("endCursor") or "-")
 except Exception:
-    print(0, "-")' "$since")
-    more=${info%% *}
-    [[ "$more" == 1 ]] || break
+    print("done -")' "$since")
+    state=${info%% *}
+    [[ "$state" == done ]] && break
+    if [[ "$state" == empty ]]; then
+      [[ -f "$cut" ]] || echo "WATCH-ERROR $full reviews: page $p came back empty while GitHub names a next one - reviews behind it are NOT read; the cursor stays at $since (said once until a round reads down to the cursor)"
+      : > "$cut"; held=1
+      break
+    fi
     if [[ "$p" -ge "$RMAX" ]]; then
-      [[ -f "$cut" ]] || echo "WATCH-ERROR $full reviews: more than $((RPAGE * RMAX)) pull requests changed since $since ($RMAX pages of $RPAGE read) - reviews on older-changed ones are NOT read; raise WATCH_REVIEW_MAX_PAGES (said once until a round reads down to the cursor)"
-      : > "$cut"
+      [[ -f "$cut" ]] || echo "WATCH-ERROR $full reviews: more than $((RPAGE * RMAX)) pull requests changed since $since ($RMAX pages of $RPAGE read) - reviews on older-changed ones are NOT read; the cursor stays at $since, raise WATCH_REVIEW_MAX_PAGES (said once until a round reads down to the cursor)"
+      : > "$cut"; held=1
       break
     fi
     after=(-f "after=${info#* }")
     p=$((p + 1))
   done
-  if [[ "$more" != 1 && -f "$cut" ]]; then
+  if [[ $held -eq 0 && -f "$cut" ]]; then
     rm -f "$cut"
     echo "NOTE: $full reviews read down to the cursor again"
   fi
   GH_OUT="$all"
-  feed "$clone" "$full" reviews reviews "$since"
+  feed "$clone" "$full" reviews reviews "$since" REPO_ACTIVITY_SEEN="$seen" REPO_ACTIVITY_HOLD="$held"
+  [[ $held -eq 1 ]] || rm -f "$seen"
 }
 
 # Budget guard. Every machine of the operator polls under ONE account, and the API allows

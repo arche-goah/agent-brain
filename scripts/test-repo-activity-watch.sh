@@ -71,9 +71,9 @@ d = json.load(sys.stdin)
 c = d["data"]["repository"]["pullRequests"]
 nodes, n = c["nodes"], int(sys.argv[1])
 start = int(sys.argv[2]) if sys.argv[2] else 0
-c["nodes"] = nodes[start:start + n]
+c["nodes"] = nodes[start:start + n] if sys.argv[3] != str(start) else []
 c["pageInfo"] = {"hasNextPage": start + n < len(nodes), "endCursor": str(start + n)}
-print(json.dumps(d))' "$gn" "$gafter" < "$f"
+print(json.dumps(d))' "$gn" "$gafter" "${FAKE_EMPTY_AT:-}" < "$f"
   exit 0
 fi
 if [ -n "$query" ] && [ -f "$f" ]; then
@@ -317,6 +317,40 @@ has   "with pages enough the waiting review arrives" "REVIEW acme/revcut rv-060 
 has   "the end of the cut is said" "NOTE: acme/revcut reviews read down to the cursor again" "$out"
 out=$(run rc "acme/revcut" WATCH_REVIEW_PAGE_SIZE=50)
 hasnt "NEGATIVE: a quiet round after recovery says nothing" "acme/revcut" "$out"
+
+echo "a cut with a review on the read page AND one behind the cap: both arrive, none twice (Windows review of #933)"
+genpr 1,60 > "$D/revhold.reviews.json"
+KR="$T/state/repo-activity-rh-cursors/acme__revhold.reviews.txt"
+seed rh; out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50 WATCH_REVIEW_MAX_PAGES=1)
+has   "the review on the read page is said" "REVIEW acme/revhold rv-001 [peer]" "$out"
+has   "the cut is said" "WATCH-ERROR acme/revhold reviews: more than 50" "$out"
+cur=$(tr -d '\r\n' < "$KR" 2>/dev/null)
+[[ "$cur" == "2026-01-01T00:00:00Z" ]] && ok || bad "a cut holds the reviews cursor" "got '$cur'"
+out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50 WATCH_REVIEW_MAX_PAGES=1)
+hasnt "a held round does not say the same review again" "rv-001" "$out"
+hasnt "a held round does not claim it reached the cursor" "read down to the cursor" "$out"
+out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50)
+has   "the review behind the cap arrives once the pages reach the cursor" "REVIEW acme/revhold rv-060 [peer]" "$out"
+hasnt "and the one said while held does not come again" "rv-001" "$out"
+cur=$(tr -d '\r\n' < "$KR" 2>/dev/null)
+[[ "$cur" > "2026-01-01T00:00:00Z" ]] && ok || bad "the cursor moves once the pages reach it" "got '$cur'"
+out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50)
+hasnt "NEGATIVE: nothing again after recovery" "REVIEW" "$out"
+
+echo "an empty page that still names a next one holds the cursor and is said once"
+genpr 1,60 > "$D/revempty.reviews.json"
+KR="$T/state/repo-activity-re-cursors/acme__revempty.reviews.txt"
+seed re; out=$(run re "acme/revempty" WATCH_REVIEW_PAGE_SIZE=50 FAKE_EMPTY_AT=50)
+has   "the empty page is said" "WATCH-ERROR acme/revempty reviews: page 2 came back empty" "$out"
+has   "the review on the first page is said" "rv-001" "$out"
+cur=$(tr -d '\r\n' < "$KR" 2>/dev/null)
+[[ "$cur" == "2026-01-01T00:00:00Z" ]] && ok || bad "an empty page holds the reviews cursor" "got '$cur'"
+out=$(run re "acme/revempty" WATCH_REVIEW_PAGE_SIZE=50 FAKE_EMPTY_AT=50)
+hasnt "the same empty page is said once" "WATCH-ERROR" "$out"
+out=$(run re "acme/revempty" WATCH_REVIEW_PAGE_SIZE=50)
+has   "the review behind the empty page arrives when it reads again" "REVIEW acme/revempty rv-060 [peer]" "$out"
+has   "the end is said" "NOTE: acme/revempty reviews read down to the cursor again" "$out"
+hasnt "no review twice" "rv-001" "$out"
 
 echo "a newest-first list that comes back full with nothing near the cursor says its gap"
 m2='[{"number":2,"title":"b","mergedBy":{"login":"peer"},"mergedAt":"2026-01-02T00:00:00Z","headRefName":"b"},
