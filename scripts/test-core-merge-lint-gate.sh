@@ -10,6 +10,7 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 TN="$(native "$T")"
 export CORE_LINT_REPO="example-org/core"
 export CLAUDE_PROJECT_DIR="$TN"
+export CORE_MERGE_LINT_BEHIND=1  # main moved past the head unless a probe says 0
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -28,6 +29,12 @@ probe "core merge with a stamp for head + main" "gh pr merge 7 -R example-org/co
 probe "the --repo spelling with a stamp" "gh pr merge 7 --repo example-org/core --squash" allow
 REFS='{"refs/pull/7/head":"aaaa111","refs/heads/main":"cccc333"}'
 probe "same stamp, main moved" "gh pr merge 7 -R example-org/core --squash" block
+# 2026-12-09 (pin #909): main already in the head - the merged tree is the head's, no stamp needed
+verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BEHIND=0 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+# One review round (operator 2026-12-10): a PR into train/next merges on its PR CI, no stamp; a merge into main keeps it
+verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
+verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 probe "another repo is not gated" "gh pr merge 7 -R example-org/other --squash" allow
 probe "the name as an argument is no merge" "grep -n 'gh pr merge 7 -R example-org/core' notes.md" allow
 # The head is the branch, not the pull ref (2026-10-31: refs/pull/N/head one push behind the branch).
@@ -114,5 +121,21 @@ psprobe() { verdict "$1" "$(node -e 'process.stdout.write(JSON.stringify({tool_n
 psprobe "PowerShell Set-Location to a core clone, no stamp" "Set-Location '$TN'; git -C rel push -q origin HEAD" block
 psprobe "PowerShell Set-Location to another repo" "Set-Location '$TN'; git -C relother push -q origin HEAD" allow
 psprobe "PowerShell Set-Location -Path to a core clone, no stamp" "Set-Location -Path '$TN/rel'; git push -q origin HEAD" block
+# FAST MODE (operator 2026-12-10): a branch built on train/next is a member; its PR CI is its check, no stamp owed.
+# A branch not built on it, and a push to train/next or main itself, still owe the stamp.
+R="$T/member"; git init -q -b main "$R"; RN="$(native "$R")"
+rg() { git -C "$R" -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
+rg commit -q --allow-empty -m main0; rg update-ref refs/remotes/origin/main HEAD
+rg commit -q --allow-empty -m tn; rg update-ref refs/remotes/origin/train/next HEAD
+rg checkout -q -b fix/m; rg commit -q --allow-empty -m member
+# the release branch moves on after the member was cut: still a member (2026-12-10)
+rg checkout -q -b tn-later origin/train/next; rg commit -q --allow-empty -m later; rg update-ref refs/remotes/origin/train/next HEAD; rg checkout -q fix/m
+rg checkout -q -b fix/frommain origin/main; rg commit -q --allow-empty -m from-main
+rg checkout -q --orphan fix/old; rg commit -q --allow-empty -m old-root
+mprobe() { verdict "$1" "$(hook "$2" | CORE_PUSH_LINT_STAMPS="$PSN" CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN" node "$G")" "$3"; }
+mprobe "a member built on train/next pushes without a stamp" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" allow
+mprobe "control: a branch cut from main (no train/next commit) still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/frommain:fix/frommain" block
+mprobe "control: a branch not built on train/next still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/old:fix/old" block
+mprobe "control: a push to train/next itself still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/m:train/next" block
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail

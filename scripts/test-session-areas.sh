@@ -90,6 +90,26 @@ mkdir -p "$T/hm"; ln -s "$T/proj" "$T/hm/proj" 2>/dev/null || cp -R "$T/proj" "$
 out=$(HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")" node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C ~/proj commit -m t -- firmware/main.c"}})))' "$G" "$B")
 has "a ~ path in -C is the home folder" "$out" "proj/firmware"
 lacks "a ~ path in -C does not land in the cwd" "$out" "brain/firmware"
+# 2026-12-06 (MA3 session record): `W=<scratch worktree>; git -C $W commit -- mcp/scripts/x.sh` from the brain was
+# recorded as <brain>/mcp/scripts, a folder that does not exist
+mkdir -p "$T/wt/.git" "$T/wt/mcp/scripts"; WT="$(native "$T/wt")"
+out=$(node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"W="+process.argv[3]+"; git -C $W commit -q -m x -- mcp/scripts/onpc-watch.sh"}})))' "$G" "$B" "$WT")
+has "a -C through a variable set in the same command lands in its folder" "$out" "wt/mcp/scripts"
+lacks "a -C through a variable set in the same command never lands in the cwd" "$out" "brain/mcp"
+out=$(node -e 'const {areasFromCall}=require(process.argv[1]);process.stdout.write(JSON.stringify(areasFromCall({cwd:process.argv[2],tool_name:"Bash",tool_input:{command:"git -C $NOT_SET_HERE commit -q -m x -- mcp/scripts/onpc-watch.sh"}})))' "$G" "$B")
+[ "$out" = "[]" ] && ok "a -C through a variable the command does not set records no area" || bad "unset variable: '$out'"
+# 2026-12-06: a peer with file claims (scripts/onpc-watch*.sh) wrote scripts/onpc-watch.sh; the other session wrote
+# scripts/hooks/x.cjs - "both write scripts/hooks" came every few minutes. Against a file-claim holder, only a common file meets.
+fl=$(node -e '
+const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
+const claimAt=new Date(now-36e5).toISOString();
+const ma3={id:"m",name:"ma3",claims:[{path:r+"/scripts/onpc-watch.sh",file:true,at:claimAt}],areas:{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/onpc-watch.sh"]}}};
+const core=(f)=>({id:"c",name:"core",claims:[],areas:{[r+"/scripts/hooks"]:{at,root:r,files:[f]}}});
+const a=overlaps(core(r+"/scripts/hooks/x.cjs"),[ma3],now).map(o=>o.why+" "+o.path);
+const b=overlaps({...ma3,areas:{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}}},[core(r+"/scripts/hooks/x.cjs")],now).map(o=>o.why+" "+o.path);
+process.stdout.write(JSON.stringify({a,b}));' "$G" "$B")
+case "$fl" in *'"a":[]'*) ok "against a file-claim holder, folders that contain each other are no overlap" ;; *) bad "file-level: $fl" ;; esac
+case "$fl" in *'"b":["both write'*) ok "control: the same file written by both is still an overlap" ;; *) bad "file-level control: $fl" ;; esac
 
 out=$(ask s-b "check what the other session is doing")
 has "the operator's prompt about other sessions injects the map" "$out" "<session-map>"
@@ -111,6 +131,7 @@ out=$(ask s-b "the report says parallel sessions overlap — coordinate with the
 mkdir -p "$T/mut/helpers"; cp "$_D/../session-areas.json" "$T/mut/"   # the mutant reads the core's word list beside it
 cp "$_D/../helpers/published-text.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/published-text.cjs" "$T/"   # and its parser
 cp "$_D/../helpers/git-target.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/git-target.cjs" "$T/"   # and the shared git-target reader
+cp "$_D/../helpers/turn-kind.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/turn-kind.cjs" "$T/"   # and the transcript-folder rule
 sed -e 's/ || PEER_TEXT\.test(text)//' -e 's/|<agent-message|/|/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas.cjs"
 out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process.argv[1],prompt:process.argv[2]}))' "$B" "$HB" | node "$(native "$T/mut/helpers/session-areas.cjs")" prompt 2>&1)
 has "control: without the peer filter the hand-back fires the map (the finding)" "$out" "<session-map>"
@@ -145,6 +166,33 @@ out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process
 has "control: without the guard the repo-root commit is reported as a write into the claim" "$out" "claimed by brain-aa"
 node "$G" release --session s-a >/dev/null
 
+# 2026-12-07 (macOS instance): one session wrote only scripts/awake-time.py (record: scripts), the other wrote
+# scripts/hooks/*.cjs - "both write scripts/hooks" on every watch re-arm. A file directly in a parent folder is no
+# write into its sub folder; same folder, a file cut into the parent, a folder pathspec and a folder claim still meet.
+NEST='
+const {overlaps}=require(process.argv[1]); const r=process.argv[2]; const now=Date.now(); const at=new Date(now-6e4).toISOString();
+const s=(id,areas,claims)=>({id,name:id,claims:claims||[],areas});
+const par=s("par",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/awake-time.py"]}});
+const sub=s("sub",{[r+"/scripts/hooks"]:{at,root:r,files:[r+"/scripts/hooks/x.cjs"]}});
+const f=(me,p)=>overlaps(me,[p],now).map(o=>o.why+" "+o.path.slice(r.length));
+process.stdout.write(JSON.stringify({
+  nest:f(par,sub), nestRev:f(sub,par),
+  same:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/y.py"]}}),par),
+  cut:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/deep/z.cjs"]}}),sub),
+  spec:f(s("x",{[r+"/scripts"]:{at,root:r,files:[]}}),sub),
+  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub)}));'
+out=$(node -e "$NEST" "$G" "$B")
+has "a file in the parent folder is no overlap with the peer's sub folder (2026-12-07)" "$out" '"nest":[]'
+has "the same from the other side" "$out" '"nestRev":[]'
+has "two sessions writing the same folder still overlap" "$out" '"same":["both write /scripts"]'
+has "a parent record whose file lies in the sub folder still overlaps it" "$out" '"cut":["both write /scripts/hooks"]'
+has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"spec":["both write /scripts/hooks"]'
+has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
+sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
+grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
+cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"
+out=$(node -e "$NEST" "$(native "$T/mut-nest.cjs")" "$B")
+has "control: without the rule the parent-folder write is reported again" "$out" '"nest":["both write /scripts/hooks"]'
 # 2026-11-23, told once for real: (1) the told list was a fixed tail of 50 keys - with more live overlaps the
 # oldest fell out and were told again on EVERY write; (2) two record calls of one session at the same time
 # (parallel tool calls) both told the same overlap; (3) a claim on a FILE met every write in its folder.
@@ -152,8 +200,11 @@ B3="$(native "$T/brain3")"; mkdir -p "$T/brain3/.git"
 for i in 1 2 3 4 5 6; do printf '{"pid":30%s,"sessionId":"t-%s","cwd":"%s","name":"brain-t%s"}' $i $i "$B3" $i > "$T/cfg/sessions/30$i.json"; done
 ed3() { printf '{"session_id":"%s","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1" "$B3" "$2" | CLAUDE_PROJECT_DIR="$B3" SESSION_AREAS_ALIVE="301,302,303,304,305,306" node "$G" record 2>&1; }
 for s in 2 3 4 5 6; do for i in 1 2 3 4 5 6 7 8 9 10 11 12; do mkdir -p "$T/brain3/docs/p$s-$i"; ed3 t-$s "$B3/docs/p$s-$i/f.md" >/dev/null; done; done
-out=$(ed3 t-1 "$B3/docs/a.md"); [ "$(grep -o 'OVERLAP:' <<<"$out" | wc -l | tr -d ' ')" = 60 ] && ok "60 live overlaps are told at the first write" || bad "first tell: $(grep -o 'OVERLAP:' <<<"$out" | wc -l)"
-out=$(ed3 t-1 "$B3/docs/b.md"); [ -z "$out" ] && ok "more than 50 live overlaps are still told once" || bad "told again: $(grep -o 'OVERLAP:' <<<"$out" | wc -l) lines"
+# t-1 commits the whole folder (files unknown, so it reaches into every sub folder - a file written directly in docs/
+# would not, 2026-12-07)
+bc3() { node -e 'process.stdout.write(JSON.stringify({session_id:process.argv[1],cwd:process.argv[2],tool_name:"Bash",tool_input:{command:process.argv[3]}}))' "$1" "$B3" "$2" | CLAUDE_PROJECT_DIR="$B3" SESSION_AREAS_ALIVE="301,302,303,304,305,306" node "$G" record 2>&1; }
+out=$(bc3 t-1 "git -C $B3 commit -m a -- docs"); [ "$(grep -o 'OVERLAP:' <<<"$out" | wc -l | tr -d ' ')" = 60 ] && ok "60 live overlaps are told at the first write" || bad "first tell: $(grep -o 'OVERLAP:' <<<"$out" | wc -l)"
+out=$(bc3 t-1 "git -C $B3 commit -m b -- docs"); [ -z "$out" ] && ok "more than 50 live overlaps are still told once" || bad "told again: $(grep -o 'OVERLAP:' <<<"$out" | wc -l) lines"
 mkdir -p "$T/brain3/par/q"; ed3 t-2 "$B3/par/q/a.md" >/dev/null
 told=0; for r in 1 2 3 4 5 6; do
   rm -f "$T/brain3/.claude-state/session-areas/t-3.json"
@@ -202,6 +253,20 @@ sed -e '/if (!Number.isNaN(claimed) \&\& !Number.isNaN(wrote) \&\& wrote < claim
 grep -q 'wrote < claimed' "$T/mut/helpers/session-areas-time.cjs" && bad "control: the time mutation did not apply" || ok "control: the mutation removed the time rule"
 out=$(V4 node "$(native "$T/mut/helpers/session-areas-time.cjs")" show --session v-2); has "control: without the time rule the claimant is told of the stale write" "$out" "written by brain-v1"
 out=$(ed4 v-1 "$B4/work/b.md"); has "a write after the claim still meets it" "$out" "claimed by brain-v2 (rework)"
+# 2026-12-03 (macOS instance): a FILE claim was met by the FOLDER's time - the peer wrote the claimed file before the
+# claim and another file of the folder after it. The file's own time counts.
+mkdir -p "$T/brain4/fold"
+ed4 v-1 "$B4/fold/claimed.md" >/dev/null
+sleep 1
+V4 node "$G" claim "$B4/fold/claimed.md" --note "one file" --session v-2 >/dev/null
+sleep 1
+ed4 v-1 "$B4/fold/other.md" >/dev/null
+out=$(V4 node "$G" show --session v-2); lacks "a file claim is not met by a later write of another file in its folder" "$out" "(one file), written by brain-v1"
+sed -e 's/const t = c.file \&\& v.fileAt \&\& v.fileAt\[c.path\] ? v.fileAt\[c.path\] : v.at;/const t = v.at;/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas-fileat.cjs"
+grep -q 'v.fileAt\[c.path\]' "$T/mut/helpers/session-areas-fileat.cjs" && bad "control: the file-time mutation did not apply" || ok "control: the mutation removed the file time"
+out=$(V4 node "$(native "$T/mut/helpers/session-areas-fileat.cjs")" show --session v-2); has "control: with the folder time the stale file write is reported" "$out" "(one file), written by brain-v1"
+out=$(ed4 v-1 "$B4/fold/claimed.md"); has "the claimed file written after the claim still meets it" "$out" "claimed by brain-v2 (one file)"
+V4 node "$G" release "$B4/fold/claimed.md" --session v-2 >/dev/null
 # Review 2026-11-28: a re-claim of the same path (a new note) reset the claim time and hid the write made into the
 # earlier claim. The re-claim keeps the first time; a release followed by a new claim starts a new one.
 V4 node "$G" claim "$B4/work" --note "rework two" --session v-2 >/dev/null
@@ -213,6 +278,28 @@ out=$(V4 node "$G" show --session v-2); lacks "release then claim starts a new t
 SESSION_AREAS_ALIVE="102" node "$G" show --session s-b >/dev/null
 [ ! -f "$T/brain/.claude-state/session-areas/s-a.json" ] && ok "a dead peer's record is deleted" || bad "dead record kept"
 out=$(SESSION_AREAS_ALIVE="102" node "$G" show --session s-b --peers-only); [ -z "$out" ] && ok "no live peer: --peers-only is silent" || bad "peers-only: '$out'"
+# Incident 2026-12-09: /clear keeps the process, the registry names the same pid with a new session id; the old
+# record's claim stayed until the process ended. Control: a record of a live pid the registry does not name stays.
+D1="$T/brain/.claude-state/session-areas"
+printf '{"id":"s-old","pid":102,"name":"brain-bb","areas":{},"claims":[{"path":"%s/x.json","file":true,"note":"old claim","at":"2026-12-07T00:00:00Z"}]}' "$B" > "$D1/s-old.json"
+printf '{"id":"s-free","pid":103,"name":"brain-ff","areas":{},"claims":[]}' > "$D1/s-free.json"
+out=$(SESSION_AREAS_ALIVE="102,103" node "$G" show --session s-b)
+lacks "a cleared session's claim (same pid, new session id) is gone" "$out" "old claim"
+[ ! -f "$D1/s-old.json" ] && ok "a cleared session's record is deleted" || bad "cleared record kept"
+[ -f "$D1/s-free.json" ] && ok "control: a live pid the registry does not name keeps its record" || bad "unregistered live record deleted"
+rm -f "$D1/s-free.json"
+# Second symptom 2026-12-09: "OVERLAP: brain-fe and brain-fe" - two records of one process. Where the registry does not
+# name that pid, the cleared-session rule cannot tell them apart; a process is still never its own peer.
+NOW="$(node -e 'console.log(new Date().toISOString())')"
+for s in s-dup1 s-dup2; do
+  printf '{"id":"%s","pid":104,"name":"brain-dd","areas":{"%s/dup":{"at":"%s","root":null,"files":["%s/dup/a.md"]}},"claims":[]}' "$s" "$P" "$NOW" "$P" > "$D1/$s.json"
+done
+out=$(SESSION_AREAS_ALIVE="102,104" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
+lacks "same pid, two records -> no OVERLAP line" "$out" "brain-dd and brain-dd"
+node -e 'const f=process.argv[1],fs=require("fs");fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("\"pid\":104","\"pid\":105"))' "$(native "$D1/s-dup2.json")"
+out=$(SESSION_AREAS_ALIVE="102,104,105" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
+has "control: two processes in the same folder still overlap" "$out" "OVERLAP: brain-dd and brain-dd"
+rm -f "$D1/s-dup1.json" "$D1/s-dup2.json"
 
 # Negative control: what the session list knew before this helper — pid and cwd per session, never an area.
 ctl=$(for f in "$T"/cfg/sessions/*.json; do node -e 'const r=require(process.argv[1]);console.log(`claude-session pid=${r.pid} cwd=${r.cwd}`)' "$(native "$f")"; done)
@@ -223,5 +310,41 @@ printf '{"pid":201,"sessionId":"s-c","cwd":"%s","name":"brain-cc","status":"busy
 out=$(CLAUDE_PROJECT_DIR="$B2" SESSION_AREAS_ALIVE="201" node "$G" show --session s-x)
 has "control: without recorded writes the map says so" "$out" "nothing recorded yet"
 lacks "control: without recorded writes there is no OVERLAP" "$out" "OVERLAP"
+
+# 2026-12-08: the map read no talk - two sessions that agreed by
+# SendMessage still got "both write" lines from `show`/`overlaps` (the watch prints them on every re-arm)
+B5="$(native "$T/brain5")"; mkdir -p "$T/brain5/.git" "$T/proj5/.git" "$T/proj5/lib"
+printf '{"pid":501,"sessionId":"s-t1","cwd":"%s","name":"brain-t1","status":"busy"}' "$B5" > "$T/cfg/sessions/501.json"
+printf '{"pid":502,"sessionId":"s-t2","cwd":"%s","name":"brain-t2","status":"busy"}' "$B5" > "$T/cfg/sessions/502.json"
+V5() { CLAUDE_PROJECT_DIR="$B5" SESSION_AREAS_ALIVE="501,502" "$@"; }
+for sid in s-t1 s-t2; do printf '{"session_id":"%s","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$sid" "$B5" "$(native "$T/proj5/lib/$sid.c")" | V5 node "$G" record >/dev/null 2>&1; done
+out=$(V5 node "$G" overlaps --session s-t1); has "talk: two sessions writing one folder are an OVERLAP before they talked" "$out" "OVERLAP"
+TD="$T/cfg/projects/$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]).replace(/[^A-Za-z0-9]/g,"-"))' "$B5")"; mkdir -p "$TD"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"m5","name":"SendMessage","input":{"to":"brain-t1","message":"I take lib/s-t2.c"}}]}}\n' > "$TD/s-t2.jsonl"
+out=$(V5 node "$G" overlaps --session s-t1); lacks "talk: after the PEER messaged, the map prints no 'both write' line" "$out" "both write"
+out=$(V5 node "$G" overlaps); lacks "talk: the whole-brain overlap list reads the talk too" "$out" "both write"
+# a page the shared-memory tool regenerates (INDEX.md, LOG.md, <topic>/OPEN.md) is no write into that folder
+SM="$T/shm"; mkdir -p "$SM/core" "$SM/grandma3"; git -C "$SM" init -q; printf '{}\n' > "$SM/parties.json"
+printf 'x\n' > "$SM/core/OPEN.md"; printf 'y\n' > "$SM/grandma3/entry.md"; printf 'z\n' > "$SM/INDEX.md"
+git -C "$SM" add -A; git -C "$SM" -c user.name=t -c user.email=t@t commit -q -m post; sha=$(git -C "$SM" rev-parse --short HEAD)
+node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv[1],tool_name:"Bash",tool_input:{command:"git -C "+process.argv[2]+" commit -m post"},tool_response:{stdout:"[main "+process.argv[3]+"] post"}}))' "$B5" "$(native "$SM")" "$sha" \
+  | V5 node "$G" record >/dev/null 2>&1
+out=$(V5 node "$G" show --session s-t1)
+has "generated pages: the topic entry is recorded" "$out" "shm/grandma3"
+lacks "generated pages: a regenerated core/OPEN.md is no write into core/" "$out" "shm/core"
+# only the documented layout is generated (Windows review of #881): LOG.md below the top and OPEN.md two levels down are
+# hand-written pages and count as writes
+mkdir -p "$SM/notes" "$SM/deep/topic"; printf 'l\n' > "$SM/notes/LOG.md"; printf 'o\n' > "$SM/deep/topic/OPEN.md"
+git -C "$SM" add -A; git -C "$SM" -c user.name=t -c user.email=t@t commit -q -m hand; sha=$(git -C "$SM" rev-parse --short HEAD)
+node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv[1],tool_name:"Bash",tool_input:{command:"git -C "+process.argv[2]+" commit -m hand"},tool_response:{stdout:"[main "+process.argv[3]+"] hand"}}))' "$B5" "$(native "$SM")" "$sha" \
+  | V5 node "$G" record >/dev/null 2>&1
+out=$(V5 node "$G" show --session s-t1)
+has "generated pages: a LOG.md below the top is a write" "$out" "shm/notes"
+has "generated pages: an OPEN.md two levels down is a write" "$out" "shm/deep/topic"
+# the transcript folder has one home (turn-kind.cjs projectTranscriptDir) and it honours CLAUDE_CONFIG_DIR
+tk="$(dirname "$G")/turn-kind.cjs"
+got=$(CLAUDE_CONFIG_DIR="$(native "$T/cfgx")" node -e 'process.stdout.write(require(process.argv[1]).projectTranscriptDir(process.argv[2]))' "$(native "$tk")" "$(native "$B5")")
+case "$got" in *cfgx*projects*) ok "transcript folder: projectTranscriptDir honours CLAUDE_CONFIG_DIR";; *) bad "transcript folder ignores CLAUDE_CONFIG_DIR: $got";; esac
+grep -qF 'A-Za-z0-9' "$G" && bad "session-areas.cjs still carries its own copy of the transcript-folder rule" || ok "session-areas.cjs uses the one transcript-folder rule"
 
 [ "$fail" = 0 ] && echo "test-session-areas: all checks passed" || { echo "test-session-areas: FAILED"; exit 1; }

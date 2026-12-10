@@ -242,9 +242,9 @@ check "failure class named by the operator, reply says fixed" "$T/t3.jsonl" bloc
 # --- must allow: a cause named, in any text of the turn — with its mechanism and its register entry
 # (2026-10-28: a cause named is half the step; the same turn writes the carrier and the register)
 REG="docs/maintenance/carrier-register.md"
-{ user "go"; asst "ok"; user "that is already active! something went wrong"; asst "Cause: the register record is a snapshot of 2026-10-16, nothing re-measured the topic (question-gate.cjs list, line 296). Class: every deferred record."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/t4.jsonl"
+{ user "go"; asst "ok"; user "that is already active! something went wrong"; asst "Cause: the register record is a snapshot of 2026-10-16, nothing re-measured the topic (question-gate.cjs list, line 296); I asked from the record without reading the topic. Class: every deferred record."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/t4.jsonl"
 check "correction answered with a cause line, a mechanism and the register" "$T/t4.jsonl" allow "$CWD"
-{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Reading the record."; tres; asst "The cause was a stale record (asked 2026-10-16, never re-measured)."; write "scripts/recheck.py"; write "$CWD/$REG"; } > "$T/t5.jsonl"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Reading the record."; tres; asst "The cause was a stale record (asked 2026-10-16, never re-measured) - I took it as current without reading the topic."; write "scripts/recheck.py"; write "$CWD/$REG"; } > "$T/t5.jsonl"
 check "the cause named in a later text of the same turn" "$T/t5.jsonl" allow "$CWD"
 { user "go"; asst "ok"; user "something went wrong, leave it, nothing to build there"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
 Carrier: none — the cause is unknown, operator-ok: \"leave it, nothing to build there\""; write "$CWD/$REG"; } > "$T/t6.jsonl"
@@ -485,12 +485,120 @@ check "edit adds the replay line to an entry without invariant" "$T/t37.jsonl" b
 
 # --- other languages only as instance data (the German lines here are DATA an instance carries)
 DE="$T/cwd-de"; mkdir -p "$DE/.claude/rules"
-printf '%s\n' '{"correction_patterns": ["\\bschief ?gelaufen\\b", "\\bist doch schon\\b"], "cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"]}' > "$DE/.claude/rules/root-cause-patterns.json"
+printf '%s\n' '{"correction_patterns": ["\\bschief ?gelaufen\\b", "\\bist doch schon\\b"], "cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "own_cause_patterns": ["\\b(ich|habe ich)\\b[^\\n]{0,60}\\b(ohne|statt)\\b"]}' > "$DE/.claude/rules/root-cause-patterns.json"
 { user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Frage im Register geschlossen."; } > "$T/t14.jsonl"
 check "German correction without instance data" "$T/t14.jsonl" allow "$CWD"
 check "German correction with instance data, no cause" "$T/t14.jsonl" block "$DE"
-{ user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., das Thema war seitdem ungelesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
+{ user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., ich habe ihn gefragt, ohne das Thema zu lesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
 check "German correction with a German cause line" "$T/t15.jsonl" allow "$DE"
+# --- 2026-12-09: a cause line that ANSWERS the operator's own question is no finding about our work (Windows instance,
+# 2026-12-05: "why does the game stutter on battery" answered with "Cause not measured: ..." was held for a mechanism and a
+# register entry; design by object from the macOS instance, shared memory core/reply-899-after-the-tag-root-cause-by-object)
+DQ="$T/cwd-dq"; mkdir -p "$DQ/.claude/rules"
+printf '%s\n' '{"cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "question_patterns": ["\\b(warum|wieso|weshalb|woran liegt)\\b"], "own_action_patterns": ["\\b(ich|wir|mein\\w*|unser\\w*)\\b"], "stopword_patterns": ["^(?:offen|ursache|sobald|warum|wieso)$"]}' > "$DQ/.claude/rules/root-cause-patterns.json"
+{ user "warum ruckelt das spiel im akku"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq1.jsonl"
+check "the operator asked why; the cause line answers his question (the 2026-12-05 case)" "$T/aq1.jsonl" allow "$DQ"
+{ user "warum ruckelt das spiel im akku"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt, dann das Spiel gestartet."; } > "$T/aq2.jsonl"
+check "the same question, the cause names an own action: a finding" "$T/aq2.jsonl" block "$DQ"
+{ user "los"; asst "Ursache: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq3.jsonl"
+check "the same cause line with no question of the operator: a finding (2026-10-28 class)" "$T/aq3.jsonl" block "$DQ"
+{ user "warum ist der luefter so laut"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq4.jsonl"
+check "a question about something else than the cause line explains: a finding" "$T/aq4.jsonl" block "$DQ"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery when the charger is unplugged."; } > "$T/aq5.jsonl"
+check "the English question answered by its cause line (built-ins)" "$T/aq5.jsonl" allow "$CWD"
+{ user "why does the commit hang?"; asst "Cause: helpers/file-guard.cjs holds the commit while the tree is busy."; } > "$T/aq6.jsonl"
+check "a question answered by a cause that names a brain tool: a finding" "$T/aq6.jsonl" block "$CWD"
+{ user "why did you restart the server? something went wrong"; asst "Cause: the server restarts when its config changes."; } > "$T/aq7.jsonl"
+check "a correction phrased as a question stays a finding (no own action named)" "$T/aq7.jsonl" block "$CWD"
+{ user "what is on battery? why does the game stutter"; asst "My earlier count was wrong.
+Cause not measured: Windows throttles the CPU on battery."; } > "$T/aq8.jsonl"
+check "an answered question in a turn whose own text finds a mishap: a finding" "$T/aq8.jsonl" block "$CWD"
+# content review of #908 (macOS instance, 2026-12-09): ten probes; six passed on the first head that main held - each a
+# why-question answered by an impersonal or passive cause about OUR work, or a "?" inside a URL. P1-P10 as written there
+# (P5, P6, P8 and P10 were described, not quoted: rebuilt to the description).
+DQ2="$T/cwd-dq2"; mkdir -p "$DQ2/.claude/rules"
+printf '%s\n' '{"cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "question_patterns": ["\\b(warum|wieso|weshalb|woran liegt)\\b"], "own_action_patterns": ["\\b(ich|wir|mein\\w*|unser\\w*|skript\\w*|einstellung\\w*)\\b"], "stopword_patterns": ["^(?:offen|ursache|sobald|warum|wieso|seit)$"]}' > "$DQ2/.claude/rules/root-cause-patterns.json"
+# P1 and P3 since 2026-12-10 (second review): "of ours" is measured - the session made the commit / the merge in an earlier turn
+{ user "close the dispatcher bracket"; bcmd p1c "git commit -am 'dispatcher: close the bracket'"; asst "done"
+  user "why does the build fail?"; asst "Cause: the build fails because commit 4f2a1c9 dropped a bracket in the dispatcher."; } > "$T/rp1.jsonl"
+check "P1 a cause about a commit of ours (the session committed it) stays a finding" "$T/rp1.jsonl" block "$CWD"
+{ user "why does the dispatcher deny every call?"; asst "Cause: pretool-dispatcher denies every call since its matcher list became empty."; } > "$T/rp2.jsonl"
+check "P2 a bare tool name of ours stays a finding" "$T/rp2.jsonl" block "$CWD"
+{ user "merge the feature and tag it"; bcmd p3c "git merge feat/x && git tag v2.1.0"; asst "merged"
+  user "why is the release tag missing?"; asst "Cause: the release tag was never pushed after the merge."; } > "$T/rp3.jsonl"
+check "P3 a passive own omission (the session merged and tagged) stays a finding" "$T/rp3.jsonl" block "$CWD"
+{ user "see https://x.test/a?b=1 - the lint is red"; asst "Cause: the lint is red because a fixture name changed."; } > "$T/rp4.jsonl"
+check "P4 a ? inside a URL asks nothing" "$T/rp4.jsonl" block "$CWD"
+{ user "why does the game stutter? The battery is at 20 percent."; asst "Cause not measured: Windows throttles the CPU on battery."; } > "$T/rp5.jsonl"
+check "P5 the shared word stands outside the question sentence" "$T/rp5.jsonl" block "$CWD"
+{ user "warum ruckelt das spiel im akku?"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/rp6.jsonl"
+check "P6 an instance with cause_patterns only (no own-action words) gets no pass" "$T/rp6.jsonl" block "$DE"
+{ user "warum ist der export leer"; asst "Ursache: der Export ist leer, seit der Filter im Skript falsch gesetzt ist."; } > "$T/rp7.jsonl"
+check "P7 a German passive cause about our script stays a finding (instance artefact words)" "$T/rp7.jsonl" block "$DQ2"
+{ user "why is the fan loud?"; asst "Cause: the agent configured the fan curve to silent."; } > "$T/rp8.jsonl"
+check "P8 the agent named as actor stays a finding" "$T/rp8.jsonl" block "$CWD"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery when the charger is unplugged.
+Cause: the battery profile set earlier in this run caps the game at 30 fps."; } > "$T/rp9.jsonl"
+check "P9 a second cause line about an own setting of this run stays a finding" "$T/rp9.jsonl" block "$CWD"
+check "P10 the battery question answered by its cause line passes" "$T/aq5.jsonl" allow "$CWD"
+{ user "why does the export come out empty?"; write "$CWD/src/export_filter.txt" "x"; asst "Cause: the export filter drops every row without a date (export_filter)."; } > "$T/rp11.jsonl"
+check "a cause naming a file this turn wrote (without its extension) stays a finding" "$T/rp11.jsonl" block "$CWD"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery (see https://x.test/power?id=1)."; } > "$T/rp12.jsonl"
+check "a ? inside a URL of the answer does not undo a real question (control)" "$T/rp12.jsonl" allow "$CWD"
+{ user "warum ruckelt das spiel im akku?"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt."; } > "$T/aq9.jsonl"
+check "an instance with own cause words but no own-action words gets no pass (its first person is invisible)" "$T/aq9.jsonl" block "$DE"
+# second content review of #908 (macOS instance, 2026-12-10): the impersonal "why is X empty/broken/black?" answered by our
+# own earlier change passed every word list. "Our work" is now what the SESSION touched - written paths, commands, MCP
+# inputs, this turn and earlier ones: each probe is held once the session acted on the object its cause line names.
+mcpc() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"%s","input":{"code":%s}}]}}\n' "$1" "$2" "$(js "$3")"; }
+{ user "export the renders as jpg"; bcmd q1 "sed -i 's/png/jpg/' config/export-filter.ini"; asst "set"
+  user "why is the output folder empty now?"; asst "Cause: the output folder is empty because the export filter was set to the wrong extension."; } > "$T/tq1.jsonl"
+check "probe 1: empty output folder, the cause names the export filter the session changed (a command)" "$T/tq1.jsonl" block "$CWD"
+{ user "move the css"; write "site/stylesheet.css" "body{}"; asst "moved"
+  user "why does the page look broken?"; asst "Cause: the page looks broken because the stylesheet link points at the old folder."; } > "$T/tq2.jsonl"
+check "probe 2: broken page, the cause names the stylesheet the session wrote (an earlier turn)" "$T/tq2.jsonl" block "$CWD"
+{ user "frame the facade"; mcpc q3 mcp__blender__execute_blender_code "bpy.data.objects['Camera'].location = (0, 2, 1)"; asst "placed"
+  user "why is the render black?"; asst "Cause: the render is black because the camera was placed inside the wall."; } > "$T/tq3.jsonl"
+check "probe 3: black render, the cause names the camera the session moved (an MCP call)" "$T/tq3.jsonl" block "$CWD"
+{ user "update the stylesheet"; write "site/stylesheet.css" "body{}"; asst "updated"
+  user "why does the projector flicker?"; asst "Cause not measured: the projector flickers because its refresh runs at 50 Hz against the 60 Hz mains."; } > "$T/tq4.jsonl"
+check "control: projector flicker with an outside 50/60 Hz cause, the session touched something else" "$T/tq4.jsonl" allow "$CWD"
+{ user "why is the output folder empty now?"; asst "Cause: the output folder is empty because the export filter was set to the wrong extension."; } > "$T/tq5.jsonl"
+check "control: the same cause line in a session that touched nothing it names (an outside cause by measurement)" "$T/tq5.jsonl" allow "$CWD"
+# --- 2026-12-02 (macOS instance, 85 transcripts / 21 days: 5 of 5): a correction about the agent's conduct answered with a
+# technical cause only - the line says why a check did not stop the agent, never why the agent did it
+{ user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders, so every edit there asks."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc1.jsonl"
+check "a correction answered with a technical cause only (the 2026-12-02 case)" "$T/oc1.jsonl" block "$CWD"
+{ user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders.
+I took the commit error as an obstacle and worked around it without reading it."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc2.jsonl"
+check "the same with the agent's own conduct after the cause line" "$T/oc2.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Cause unknown - the record of that day is gone."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc3.jsonl"
+check "a correction answered with cause unknown owes no conduct" "$T/oc3.jsonl" allow "$CWD"
+# --- 2026-12-10 (Windows instance): a typed /goal leaves a command-frame record and its expansion as an isMeta record;
+# the order text was judged as a correction. Neither is the operator correcting.
+cmdrec() { printf '{"type":"user","timestamp":"2026-12-10T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "<command-message>$1</command-message>
+<command-name>/$1</command-name>
+<command-args>$2</command-args>")"; }
+metarec() { printf '{"type":"user","isMeta":true,"timestamp":"2026-12-10T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":%s}]}}\n' "$(js "$1")"; }
+{ user "go"; asst "ok"; cmdrec goal "finish the release"; metarec "Goal: finish the release. Why did you not finish it yet? Something went wrong before - keep going until it is done."; asst "Working on the release."; } > "$T/sl1.jsonl"
+check "an isMeta /goal expansion with correction words is no correction (the 2026-12-10 case)" "$T/sl1.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; cmdrec goal "why did you not finish? something went wrong"; asst "Working on it."; } > "$T/sl2.jsonl"
+check "a turn opened by a typed slash command is not judged as a correction" "$T/sl2.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "Why did you not finish it yet? Something went wrong before - keep going until it is done."; asst "Working on the release."; } > "$T/sl3.jsonl"
+check "the same words typed by the operator still read as a correction (control)" "$T/sl3.jsonl" block "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "Why it did not work: the record was a snapshot of 2026-10-16 - I asked from it without reading the topic."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/sl4.jsonl"
+check "a reply 'why it did not work: ...' counts as a named cause" "$T/sl4.jsonl" allow "$CWD"
+{ user "go"; asst "ok"; user "why did you ask that again?"; asst "What was wrong: I asked from the record without reading the topic."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/sl5.jsonl"
+check "a reply 'what was wrong: ...' counts as a named cause" "$T/sl5.jsonl" allow "$CWD"
+{ WHEN="$NOW" user "go"; asst "Cause: the generator took the pad positions from the photo."; run "node scripts/replay.cjs" "2 cases in 40 transcripts"; sh "python3 /x/fix.py scripts/gen.py"; sh "cat /x/e.md >> $REG"; } > "$T/oc4.jsonl"
+check "a cause without a correction owes no conduct (negative control)" "$T/oc4.jsonl" allow "$SHW"
+# --- 2026-12-02: an access error whose text names the cause, worked around without saying it
+{ user "commit the stock list"; bashq s1; okres s1 true "fatal: pathspec 'docs/business/lager/bestand.csv' is beyond a symbolic link"; asst "Committed in the business repo instead."; } > "$T/sl1.jsonl"
+check "a commit through a symlinked folder done elsewhere, unclassified" "$T/sl1.jsonl" block "$CWD"
+{ user "start the probe"; bashq s2; okres s2 true "OSError: [Errno 48] Address already in use"; asst "Bound to 9001 instead."; } > "$T/sl2.jsonl"
+check "a port that would not bind moved silently" "$T/sl2.jsonl" block "$CWD"
+{ user "commit the stock list"; bashq s3; okres s3 true "fatal: pathspec 'x' did not match any file(s) known to git"; asst "Wrong file name, fixed."; } > "$T/sl3.jsonl"
+check "a plain pathspec typo is no access signal (negative control)" "$T/sl3.jsonl" allow "$CWD"
 
 # --- the review: counts over a directory of transcripts, carrier = a mechanism file written
 # within five turns
@@ -522,6 +630,11 @@ SLUG="$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]).r
 mkdir -p "$T/fakehome/.claude/projects/$SLUG"; cp "$RD/a.jsonl" "$T/fakehome/.claude/projects/$SLUG/"
 out="$(cd "$PROJ" && HOME="$(native "$T/fakehome")" USERPROFILE="$(native "$T/fakehome")" CLAUDE_PROJECT_DIR="$(native "$PROJ")" node "$G" --review 10 2>&1)"
 case "$out" in *'transcripts 1 ·'*) ok "review finds the project's transcripts by the minted folder name";; *) bad "review default dir: $out";; esac
+# 2026-12-09: the review counts and lists the turns the answer rule releases, so they can be judged by hand
+RQ="$T/review-answer"; mkdir -p "$RQ"; cp "$T/aq5.jsonl" "$T/t20.jsonl" "$RQ/"
+out="$(cd "$CWD" && node "$G" --review 10 --dir "$(native "$RQ")" 2>&1)"
+case "$out" in *'without a mechanism write in the same turn 2 (100 %), of them answering the operator'"'"'s own question 1'*'stutter on battery?" -> "Cause not measured'*) ok "review counts and lists the answers to the operator's question";;
+  *) bad "review answer count: ${out:0:400}";; esac
 out="$(cd "$CWD" && node "$G" --review 10 --dir "$T/nowhere" 2>&1)"
 case "$out" in *'no transcripts under'*) ok "review without transcripts says so";; *) bad "review nowhere: $out";; esac
 
@@ -572,6 +685,30 @@ check "a mid-turn correction followed by another message, answered without a cau
 { user "work through the list"; asst "on it"; qcmd "that is already active! something went wrong"; asst "On it."; qcmd "and note the log path for later"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
 Carrier: none — the cause is unknown, nothing to build until it is measured, operator-ok: \"that is already active! something went wrong\""; write "$CWD/$REG"; } > "$T/q5.jsonl"
 check "the cause named after the later message answers the earlier correction" "$T/q5.jsonl" allow "$CWD"
+# --- a correction given as a question-tool answer (2026-12-05, macOS instance: of 22 reproach-shaped answers since
+# 2026-11-04 none was judged - the gate read typed prompts and mid-turn messages only)
+ans() { printf '{"type":"user","timestamp":"2026-10-26T10:05:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "User has answered your questions: \"Release now?\"=\"$2\". You can now continue.")"; }
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa1.jsonl"
+check "a correction given as a question-tool answer, answered without a cause" "$T/qa1.jsonl" block "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Cause unknown — the transcript of that session is gone; what is missing: the register's state of that day.
+Carrier: none — the cause is unknown, nothing to build until it is measured, operator-ok: \"why did you wait with it? something went wrong\""; write "$CWD/$REG"; } > "$T/qa2.jsonl"
+check "  ... answered with a cause line after the answer" "$T/qa2.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "Yes, release now (Recommended)"; asst "Released."; } > "$T/qa3.jsonl"
+check "negative control: a plain choice in the question tool is no correction" "$T/qa3.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; refuse a1 "held"; asst "Released."; } > "$T/qa4.jsonl"
+check "negative control: a refused question (error result) carries no operator words" "$T/qa4.jsonl" allow "$CWD"
+# the classifier's answer record of THIS question decides, not the nearest other one (measured 2026-12-05: two answers a
+# minute apart, the first record was the other question's)
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "hmm, the other way"; asst "Released."; } > "$T/qa5.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:04:59.000Z","mode":"answer","session":"qa5","model":{"correction":false},"prompt":"Question: Something else entirely?"}' \
+  '{"at":"2026-10-26T10:05:30.000Z","mode":"answer","session":"qa5","model":{"correction":true},"prompt":"Question: Release now?"}' > "$T/ic5.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic5.jsonl")" check "the record naming this question reads it as a correction (no word hit)" "$T/qa5.jsonl" block "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "why did you wait with it? something went wrong"; asst "Released."; } > "$T/qa6.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:05:02.000Z","mode":"answer","session":"qa6","model":{"correction":false},"prompt":"Question: Release now?"}' > "$T/ic6.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic6.jsonl")" check "  ... and its no beats a word hit (the model decides, operator 2026-11-18)" "$T/qa6.jsonl" allow "$CWD"
+{ user "work through the list"; asst "on it"; aq a1; ans a1 "Yes, release now (Recommended)"; asst "Released."; } > "$T/qa7.jsonl"
+printf '%s\n' '{"at":"2026-10-26T10:05:01.000Z","mode":"answer","session":"qa7","model":{"correction":true},"prompt":"Question: Something else?"}' > "$T/ic7.jsonl"
+INTENT_CLASSIFIER_LOG="$(native "$T/ic7.jsonl")" check "picking the recommended option is no correction, even next to a sibling's correction record" "$T/qa7.jsonl" allow "$CWD"
 
 # --- --pre (PreToolUse): in a correction turn the class comes before the instance (operator 2026-11-03: "or once again
 # only the instance fixed afterwards instead of the class?"). The day's case: the first edit went to the model script.
@@ -593,6 +730,10 @@ pre "a ledger or register (.md) passes" "$T/p1.jsonl" "docs/maintenance/carrier-
 TMPN="$(node -e 'process.stdout.write(require("os").tmpdir())')"
 pre "a throwaway script in the temp area passes" "$T/p1.jsonl" "$TMPN/session-x/scratchpad/count-lines.py" allow
 pre "control: the same script name in the project still holds" "$T/p1.jsonl" "scratchpad/count-lines.py" deny
+# Windows review of #710: a project worktree under the scratchpad is real work, not a throwaway - only a path outside a
+# git work tree is exempt
+git init -q "$T/wt" && mkdir -p "$T/wt/models"
+pre "a project worktree in the temp area still holds" "$T/p1.jsonl" "$(native "$T")/wt/models/card_holder.py" deny
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; write "tools/print_gates.py"; } > "$T/p2.jsonl"
 pre "a carrier already written this turn frees the instance edit" "$T/p2.jsonl" "models/card-holder/card_holder.py" allow
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; asst "Carrier: none - a one-off typo in a label, no tool produced it"; } > "$T/p3.jsonl"

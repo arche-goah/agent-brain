@@ -78,6 +78,17 @@ printf '{"register":"reg.jsonl","recurring_patterns":["\\\\bcarry on alone\\\\b"
 out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' pre s-new5 'Tools for the field nodes: carry on alone?')"
 case "$out" in *'"deny"'*) bad "instance recurring pattern ignored";; *) ok "instance recurring pattern passes";; esac
 printf '{"register":"reg.jsonl"}' > "$P/.claude/rules/decision-register.json"
+# 10d. a question asked anew every session by design is exempt by its header (macOS 2026-12-03: the session-mode
+#      question went through the model judgement and reached the operator after 2 min 18 s)
+hpre() { printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"%s","tool_input":{"questions":[{"question":"%s","header":"%s"}]}}' "$1" "$2" "$3" | run; }
+out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' hpre s-new6 "$NEWQ" 'mode-confirm')"
+case "$out" in *'"deny"'*|*additionalContext*) bad "mode-confirm header was judged: $out";; *) ok "mode-confirm header is exempt";; esac
+printf '{"register":"reg.jsonl","exempt_headers":["Session mode"]}' > "$P/.claude/rules/decision-register.json"
+out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' hpre s-new7 "$NEWQ" 'Session mode')"
+case "$out" in *'"deny"'*|*additionalContext*) bad "instance exempt header was judged: $out";; *) ok "instance exempt_headers pass";; esac
+out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' hpre s-new8 "$NEWQ" 'Tools')"
+case "$out" in *'"permissionDecision":"deny"'*) ok "negative control: another header is still judged";; *) bad "another header passed: $out";; esac
+printf '{"register":"reg.jsonl"}' > "$P/.claude/rules/decision-register.json"
 # 10d. the model names an object that does not stand in both questions -> no deny
 out="$(STUB_OUT='{"same":[{"n":1,"object":"budget"}]}' pre s-new6 "$NEWQ")"
 case "$out" in *'"deny"'*) bad "unanchored object denied";; *) ok "unanchored object passes";; esac
@@ -123,6 +134,33 @@ o3="$(HOME="$(native "$FH")" USERPROFILE="$(native "$FH")" CLAUDE_PROJECT_DIR="$
 case "$rc3 $o3" in "0 "*"1 answers added"*) ok "default dir found for a path with a space";; *) bad "default dir with a space: rc=$rc3 $o3";; esac
 o4="$(HOME="$(native "$T/nohome")" USERPROFILE="$(native "$T/nohome")" CLAUDE_PROJECT_DIR="$(native "$SP")" node "$H" --backfill 2>&1)"; rc4=$?
 case "$rc4" in 0) ok "missing transcript dir is no crash";; *) bad "missing transcript dir crashed: rc=$rc4 $o4";; esac
+
+# 14. strip_patterns (2026-12-06): a fixed tail on every question is form, not matter - its words leave the prefilter
+#     (incident: a re-asked purchase question scored 0.20 < 0.22 because the tail diluted the share); without the
+#     pattern the tail's words stay (control)
+ST="$T/strip"; mkdir -p "$ST/.claude/rules"; printf '{"register":"reg.jsonl","strip_patterns":["Decision:[^\\\\n]*$"]}' > "$ST/.claude/rules/decision-register.json"
+W='Order the splitter now? Decision: goal - not measurable'
+o7="$(CLAUDE_PROJECT_DIR="$(native "$ST")" node -e 'console.log(require(process.argv[1]).words(process.argv[2]).join(","))' "$(native "$H")" "$W")"
+case ",$o7," in *",measura,"*) bad "strip_patterns kept the tail: $o7";; *",splitte,"*) ok "strip_patterns drops the fixed tail, keeps the matter";; *) bad "strip_patterns lost the matter: $o7";; esac
+o8="$(CLAUDE_PROJECT_DIR="$(native "$P")" node -e 'console.log(require(process.argv[1]).words(process.argv[2]).join(","))' "$(native "$H")" "$W")"
+case ",$o8," in *",measura,"*) ok "without strip_patterns the tail words stay (control)";; *) bad "tail words gone without a pattern: $o8";; esac
+# 13. --proposals (2026-12-05, macOS instance): a root-cause review proposed a window lock in the bench app two days
+#     after the operator had removed exactly that lock ("gone entirely, the narrow one stays", in the register); the review never
+#     read the register. The incident is a hit, an unrelated proposal is none, and a dated protocol heading counts too.
+PR="$T/prop"; mkdir -p "$PR/.claude/rules"; printf '{"register":"reg.jsonl","protocol":"proto.md"}' > "$PR/.claude/rules/decision-register.json"
+printf '%s\n' '{"date":"2026-12-03","session":"s9","question":"The window lock counted every Python run that opens a window or starts a program, and blocked the plan editor too. Only what occupies your screen for minutes should be locked: the full app platform run. For that there is the narrow guard full_platform_check_blocks_screen (mini run with --pages free). The window lock is off since now.","answer":"Gone entirely, the narrow one stays"}' \
+  '{"date":"2026-11-20","session":"s8","question":"Router firmware: update now or at the next maintenance window?","answer":"next window"}' > "$PR/reg.jsonl"
+printf '%s\n' '# protocol' '' '## 2026-11-30 — shopping lists: one shop where possible' 'Bundle positions; a foreign shop only with a reason.' > "$PR/proto.md"
+printf '%s\n' 'Class D: the guard full_platform_check_blocks_screen knows only platform_check.py; the windows came from scratchpad scripts (window_batch.py, tab_ab.py). Proposal: a window lock in the bench app itself - no window without the state screen free.' \
+  '' 'Class E: the CI cache key misses the lockfile hash; proposal: add the hash to the cache key so a dependency bump invalidates it.' \
+  '' 'Class F: shopping lists spread over many shops; proposal: bundle positions into one shop where possible.' > "$T/report.md"
+o5="$(CLAUDE_PROJECT_DIR="$(native "$PR")" node "$H" --proposals "$(native "$T/report.md")")"; rc5=$?
+case "$o5" in *"vs DECISION 2026-12-03"*"Gone entirely, the narrow one stays"*) ok "a proposal against a newer operator decision is named (the incident)";; *) bad "incident missed: $o5";; esac
+case "$o5" in *"cache key"*) bad "an unrelated proposal was named: $o5";; *) ok "an unrelated proposal is not named";; esac
+case "$o5" in *"vs DECISION 2026-11-30"*) ok "a dated protocol heading counts as a decision";; *) bad "protocol entry missed: $o5";; esac
+[ "$rc5" = 1 ] && ok "a hit exits 1" || bad "exit on a hit: $rc5"
+printf 'Class E: the CI cache key misses the lockfile hash; proposal: add the hash to the cache key.\n' > "$T/clean.md"
+CLAUDE_PROJECT_DIR="$(native "$PR")" node "$H" --proposals "$(native "$T/clean.md")" >/dev/null; [ $? = 0 ] && ok "no hit exits 0" || bad "clean report exit"
 
 [ "$fail" = 0 ] && echo "test-decision-register: all passed" || echo "test-decision-register: FAILURES"
 exit "$fail"

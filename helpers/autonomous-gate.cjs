@@ -3,7 +3,7 @@
  * PreToolUse hook: while the operator's autonomous order runs, no call may stop on the operator —
  * neither a question through the question tool nor a call that a permission `ask` rule turns into a
  * dialog. Both are refused here, before the harness can show anything, with the instruction to file
- * the step in the instance's operator-question ledger and go on with what is safely doable.
+ * the step in the question ledger (.claude-state/open-questions.json, question-shape.cjs LEDGER_HOW) and go on.
  *
  * WHY (measured 2026-10-26 on the Windows instance, in an autonomous run the operator had ordered in
  * words): an edit of `.claude/settings.json` (ask rule of the core template) raised a dialog, and the
@@ -202,6 +202,9 @@ function hitRule(rules, tool, input, root) {
 // everything, interactive asks directly"). Rebuilding the allow list here would be the error-prone
 // half (globs, MCP names, three settings layers); instead the gate says it ONCE per session, on the
 // first call of the run: switch to auto, or dialogs will come. Marker: .claude-state/, per session.
+// WHERE a collected question goes: one text for every gate that refuses the question tool (question-shape.cjs).
+const { LEDGER_HOW } = require('./question-shape.cjs');
+
 function defaultModeNotice(input, root) {
   if (input.permission_mode !== 'default') return null;
   if (!autonomousMode(input.transcript_path || '', root)) return null;
@@ -213,7 +216,36 @@ function defaultModeNotice(input, root) {
   return 'AUTONOMOUS-GATE: the run is autonomous, but this session runs in permission mode `default` - every call that ' +
     'no allow rule covers opens a harness dialog that stops the run until someone clicks it, before any hook can collect it. ' +
     'Not issued, once per session: tell the operator NOW, as a hand step, to switch the session to auto mode (Shift+Tab) ' +
-    'or to stay at the machine; file it in the operator-question ledger as well. Then repeat this call - it passes.';
+    `or to stay at the machine. ${LEDGER_HOW} Then repeat this call - it passes.`;
+}
+
+/** true once for a "dialog now" grant whose rule is this call's; the pass is recorded so the next call is held again. */
+function dialogNowPass(transcriptPath, root, rule) {
+  let g = null;
+  // CHECK-OK: fail-closed - false means no grant, so the caller holds the call
+  try { g = require('./autonomous-mode.cjs').dialogGrant(transcriptPath, root); } catch (e) { return false; }
+  if (!g || g.rule !== rule) return false;
+  const mark = path.join(root, '.claude-state', `autonomous-dialog-now-${String(g.id).replace(/[^\w-]/g, '')}`);
+  try { fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, `${rule}\n`, { flag: 'wx' }); return true; }
+  // CHECK-OK: fail-closed - an unwritable or already used marker passes nothing, the call stays held
+  catch (e) { return false; }
+}
+
+// HELD DIALOGS (operator 2026-12-05, translated: "not a few questions and then you ask the closing question again, and after
+// that you still wanted to do something. All interactive things must come in one block, then the closing question"). Every
+// dialog call this gate holds is recorded by its rule, per session; a call under the same rule that passes inside the
+// asking window marks it done. While one is open, the closing mode question of that window is held: the dialogs first.
+function heldFile(root) { return path.join(root, '.claude-state', 'held-dialogs.json'); }
+function heldMark(root, sid, rule, done) {
+  if (!rule) return;
+  let st = {};
+  try { st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {}; } catch (e) { st = {}; }
+  const s = st[sid] || (st[sid] = {});
+  if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done) s[rule] = { at: new Date().toISOString() };
+  try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }  // CHECK-OK: the held-dialogs record only decides whether the closing mode question waits; unwritable, it asks as before this record existed, no dialog is blocked or passed by it
+}
+function heldOpen(root, sid) {
+  try { const s = (JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {})[sid] || {}; return Object.keys(s).filter((k) => !s[k].done); } catch (e) { return []; }  // CHECK-OK: an unreadable record names no held dialog, so the closing mode question is asked as before; holding it needs a readable record
 }
 
 function judge(input) {
@@ -225,13 +257,31 @@ function judge(input) {
   try { const owed = require('./mode-owed.cjs').pre(input, root); if (owed) return owed; } catch (e) { /* fail open */ }
   // A mode word waiting for its mode-confirm answer holds the work until the question is asked (mode-confirm.cjs,
   // operator order 2026-11-25) - in both modes: the switch it would make is exactly what is not yet decided.
-  try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }
+  try { const mc = require('./mode-confirm.cjs').pre(input, root); if (mc) return mc; } catch (e) { /* fail open */ }  // CHECK-OK: a broken mode-confirm module must not hold every tool call; same fail-open as mode-owed above
   const notice = defaultModeNotice(input, root);
   if (notice) return notice;
   const isQuestion = tool === 'AskUserQuestion';
-  if (isQuestion && onlyModeQuestion(input.tool_input, root)) return null;
+  const sid = String(input.session_id || 'no-session').replace(/[^\w-]/g, '');
+  if (isQuestion && onlyModeQuestion(input.tool_input, root)) {
+    // the closing mode question waits while dialogs held earlier in this session are still open and the operator is here
+    const open = heldOpen(root, sid);
+    if (open.length && askWindow(input.transcript_path || '', root) === 'turn') {
+      return `AUTONOMOUS-GATE: the closing mode question comes after every dialog - ${open.length} held earlier in this session ` +
+        `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it.`;
+    }
+    return null;
+  }
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
-  const held = isQuestion || rule ? null : hitRule(CLASSIFIER_HELD, tool, input.tool_input || {}, root);
+  // The held data is the project's own live hook and permission data. A file outside the project root (a scratch worktree
+  // of the core on a branch, measured 2026-12-05 on a macOS instance: `Edit(**/hooks/hooks.json)` held an edit of a PR
+  // branch's hooks/hooks.json under the session scratchpad) is not what the classifier guards for the operator.
+  const ti0 = input.tool_input || {};
+  const target = ti0.file_path || ti0.notebook_path;
+  // On Windows a target on another drive than the root gets an absolute path back from path.relative, never '../'
+  // (CI 2026-12-06: root under the runner's temp folder, `/tmp/...` resolved on the workspace drive) - outside too.
+  const rel = target && path.isAbsolute(String(target)) ? path.relative(root, String(target)) : '';
+  const outside = !!rel && (norm(rel).startsWith('../') || path.isAbsolute(rel));
+  const held = isQuestion || rule || outside ? null : hitRule(CLASSIFIER_HELD, tool, ti0, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
   if (!isQuestion && !rule && !held && !own) return null;
   if (!autonomousMode(input.transcript_path || '', root)) return null;
@@ -241,13 +291,25 @@ function judge(input) {
   // the question tool refused, 15 a dialog edit, 3 a dialog command). The gate's own words stay locked (below), and a
   // later turn the operator did not open is outside the window (autonomous-mode.cjs).
   const win = own ? false : askWindow(input.transcript_path || '', root);
-  if (win === 'turn' || (win === 'deferred' && isQuestion)) return null;
+  if (win === 'turn' || (win === 'deferred' && isQuestion)) { if (win === 'turn') heldMark(root, sid, rule || held, true); return null; }
   if (own && wayOut(tool, input.tool_input || {}, root, input.transcript_path || '')) return null;
+  // The operator answered the mode-confirm question "autonomous, only this dialog now" after this very call was held
+  // (autonomous-mode.cjs BUILTIN_DIALOG_NOW, 2026-11-29): the call under the same rule goes to the harness dialog ONCE,
+  // in that turn. One pass per answer, kept in .claude-state/; an unwritable marker passes nothing (holding is the safe side).
+  // The operator's newest prompt asks about one item ("what about the 0.2 GB?") and this question-tool call is about that
+  // item (a shared number or long word, autonomous-mode.cjs answersOwnQuestion, 2026-11-29): it passes - the question
+  // tool only, in that turn; dialogs stay held.
+  if (isQuestion) {
+    // CHECK-OK: fail-closed - a crash skips the pass and the hold below runs
+    try { if (require('./autonomous-mode.cjs').answersOwnQuestion(input.transcript_path || '', root, input.tool_input)) return null; } catch (e) { /* hold */ }
+  }
+  if (!own && (rule || held) && dialogNowPass(input.transcript_path || '', root, rule || held)) return null;
   if (own) {
     return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
-      'File the change with its reason in the operator-question ledger (a patch file beside it); it is made in the conversation.';
+      `Write the change into a pending-edits file in the instance's maintenance docs (never under .claude-state/, which the settings template denies to Edit) and name that path in the question: ${LEDGER_HOW} It is made in the conversation.`;
   }
+  heldMark(root, sid, rule || held, false);
   const what = isQuestion ? 'a question through the question tool'
     : rule ? `a call that the permission rule \`${rule}\` (ask) turns into a dialog`
       : `an edit of hook or permission data (\`${held}\`) that the auto-mode classifier holds for the operator`;
@@ -257,9 +319,8 @@ function judge(input) {
   try { why = require('./autonomous-mode.cjs').modeReason(input.transcript_path || '', root); } catch (e) { why = ''; }
   return `AUTONOMOUS-GATE: the operator ordered this run autonomous, and this is ${what} - it would stop the run on the operator. ` +
     (why ? `Still autonomous because ${why}. ` : '') +
-    'Not issued. File it with a recommendation in the instance\'s operator-question ledger (the open questions file the ' +
-    'session start lists; an edit as a patch file beside it), name it in the next prose report, and go on with everything ' +
-    'safely doable. The mode ends when the operator asks what is open or says an off-word.';
+    `Not issued. ${LEDGER_HOW} An edit goes into a pending-edits file in the instance's maintenance docs (never under .claude-state/, denied to Edit), its path named in the question. Go on with ` +
+    'everything safely doable. The mode ends when the operator asks what is open or says an off-word.';
 }
 
 if (require.main === module) {

@@ -12,13 +12,29 @@ State: <brain>/.claude-state/start-findings.json (instance state, never committe
   id             8 hex of the line with dates, shas and numbers normalised — the same finding keeps its id when
                  a count or an age in it changes; a line ending in a list (`…: a, b`) is keyed by its head
   text, detail   the latest line (without `!!`) and its indented sub-lines
+  also           the other lines of this start that share the id (they differ only in a count or a one-word tail);
+                 shown after the text, never dropped
   first_seen, last_seen, sessions_seen (one per distinct session id that saw it, information),
   days_seen, last_day (one per distinct local date that saw it)
-  owner          "ai", or "operator" when the line matches an operator pattern (built-ins below, plus the
+  owner          "ai", or "operator" when any of its lines matches an operator pattern (built-ins below, plus the
                  instance's `operator_patterns` in .claude/rules/start-findings.json)
-  handled_at, handled_by, handled_how, handled_session   set by `handled`; cleared (and `reopened` counted) when
-                 the finding is back at a later session start — a fix that did not hold is not a fix
+  fp             8 hex of the WHOLE measured content (line with its list, and its sub-lines; dates, shas and ages
+                 normalised, counts kept) - the id
+                 stays the key, fp says whether what the start measures changed
+  handled_at, handled_by, handled_how, handled_session, handled_fp   set by `handled`; cleared (and `reopened`
+                 counted) when the finding is back at a later session start WITH A CHANGED fp - a fix that did not hold
+                 is not a fix, but the same measurement re-printed is no new finding (2026-12-05, below)
+  waiting        {on, why, until, fp, at} set by `wait`: the finding waits on another party or a date and is neither
+                 workable now nor done; it ends (and the finding is open again, `wait_ended` says why) when `until` has
+                 passed or the measured content changes
   closed_at      set when a session start no longer prints it; cleared if it returns
+State of a finding, the ONE label every reader takes from here: done (handled) · waiting · open.
+WHY fp and waiting (operator 2026-12-05, translated: "when something has been worked on it should no longer be acutely
+open … clear labels for what is really open and workable, what is waiting right now and for which reason … a task that
+cannot be done right now must not block again and again … when it waits on someone else, that is a list of its own"):
+measured the same day, a handled finding came back at the next session start of ANY session although nothing in it had
+changed (36e8a9eb six times), and a helper session re-issued the same 10-14 BLOCKED lines at almost every turn end for
+findings that waited on the operator or on another session.
 Loud = days_seen >= loud_after_days (data, default 3) and not handled.
 
 Usage:
@@ -27,6 +43,8 @@ Usage:
                      (no session id), --full or BOOTUP_FULL_FINDINGS=1 print the body unchanged and a hand run writes nothing
   start-findings.py list [--root R] [--owner ai|operator] [--all]   every open finding in full (--all: closed ones too)
   start-findings.py handled <id> --how "<text>" [--by ai|operator] [--root R]
+  start-findings.py wait <id> --on <party> --why "<text>" [--until YYYY-MM-DD] [--root R]
+  start-findings.py waiting [--root R]                                 the waiting findings, grouped by whom they wait on
   start-findings.py --brief | brief [--root R]                       the brief view of the current state
 Stdlib only; python3 or python. Exit 0 except on a usage error or an unknown id.
 """
@@ -36,7 +54,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 try:  # OS-9: the bootup and open-items-gate.cjs parse this output
@@ -84,6 +102,32 @@ def fid(line):
     return hashlib.sha1(key_text(line).encode("utf-8")).hexdigest()[:8]
 
 
+# An age: a number with a time unit. It grows by itself and is no change of content; every other number is a count.
+AGE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:s|sec|secs|seconds?|m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b",
+                 re.I)
+
+
+def fingerprint(line, sub):
+    """The whole measured content: the line WITH its list and every sub-line, with dates, shas and ages normalised.
+    A count stays in it (Windows review of this PR: "1 alpha past its date" marked handled, then "3 alpha", stayed
+    done); an age that grows is no change of content; an item added to the list is."""
+    s = re.sub(r"^!!\s*", "", line.strip()) + "\n" + "\n".join(x.strip() for x in sub)
+    s = re.sub(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?", "<date>", s)
+    s = re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "<sha>", s)
+    s = AGE.sub("<age>", s)
+    return hashlib.sha1(re.sub(r"\s+", " ", s).strip().lower().encode("utf-8")).hexdigest()[:8]
+
+
+def state_of(e, day=None):
+    """done · waiting · open - the one label; a wait whose date has passed is open again."""
+    if e.get("handled_at"):
+        return "done"
+    w = e.get("waiting")
+    if w and not (w.get("until") and w["until"] < (day or today())):
+        return "waiting"
+    return "open"
+
+
 def load(p):
     try:
         with open(p, encoding="utf-8") as f:
@@ -114,12 +158,57 @@ def state_path(root):
 
 
 def save(root, st):
+    # The temp name is per process: two sessions saving at once shared one fixed ".tmp" name, and the first
+    # os.replace pulled the file from under the second (FileNotFoundError, its change lost; measured 2026-12-05).
     p = state_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:  # OS-2 / OS-13: pinned, 3.9-safe
         f.write(json.dumps(st, indent=1, ensure_ascii=False) + "\n")
     os.replace(tmp, p)
+
+
+class locked:
+    """Read-change-write of the state under one lock file, so two sessions marking findings at once do not lose
+    one of the two changes. O_EXCL works on every OS (no fcntl on Windows); a lock older than STALE seconds is
+    a crashed holder's and is taken over; after WAIT seconds the change goes ahead unlocked rather than block a
+    start (the per-process temp name above still keeps the file whole)."""
+
+    WAIT, STALE = 5.0, 30.0
+
+    def __init__(self, root):
+        self.p = state_path(root).with_name("start-findings.lock")
+        self.held = False
+
+    def __enter__(self):
+        import time
+        self.p.parent.mkdir(parents=True, exist_ok=True)
+        end = time.time() + self.WAIT
+        while True:
+            try:
+                os.close(os.open(self.p, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                self.held = True
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.p.stat().st_mtime > self.STALE:
+                        self.p.unlink()
+                        continue
+                except OSError:  # CHECK-OK: the lock file vanished between the failed create and the stat (its holder released it) - the loop retries the create
+                    continue
+                if time.time() > end:
+                    return self
+                time.sleep(0.05)
+            except OSError:
+                return self
+
+    def __exit__(self, *exc):
+        if self.held:
+            try:
+                self.p.unlink()
+            except OSError:  # CHECK-OK: releasing is best effort - a lock that stays is a crashed holder's and the next run takes it over after STALE seconds
+                pass
+        return False
 
 
 def now():
@@ -166,21 +255,39 @@ def update(st, found, session, op_rx, day=None):
     seen = set()
     for _, _, line, sub in found:
         k = fid(line)
+        txt = re.sub(r"^!!\s*", "", line.strip())
         if k in seen:
+            # Two lines that differ only in a count or a one-word tail share an id (key_text). Both are kept: the
+            # second one's text goes along, never dropped (a red fixture vanished from the first reply this way -
+            # two `selftest: red fixture: <name>` lines became one finding, the second name gone).
+            if txt != fs[k]["text"] and txt not in fs[k]["also"]:
+                fs[k]["also"].append(txt)
+            if op_rx.search(line):
+                fs[k]["owner"] = "operator"   # any line of the id that is the operator's makes the finding theirs
             continue
         seen.add(k)
         e = fs.get(k)
         fresh = e is None
         if fresh:
             e = fs[k] = {"id": k, "first_seen": t, "sessions_seen": 0}
-        e["text"] = re.sub(r"^!!\s*", "", line.strip())
+        e["text"] = txt
+        e["also"] = []
         e["detail"] = [s.strip() for s in sub]
         e["owner"] = "operator" if op_rx.search(line) else "ai"
+        e["fp"] = fingerprint(line, sub)
         if fresh or new_session:
             e["sessions_seen"] = int(e.get("sessions_seen", 0)) + 1
-            if e.get("handled_at") and e.get("handled_session") != session:
+            # handled stays handled while the start measures the same content; a change reopens it. An old mark
+            # without handled_fp keeps the old rule (reopen), once.
+            if e.get("handled_at") and e.get("handled_session") != session and e.get("handled_fp") != e["fp"]:
                 e["reopened"] = int(e.get("reopened", 0)) + 1
-                e["last_handled"] = {x: e.pop(x) for x in ("handled_at", "handled_by", "handled_how", "handled_session") if x in e}
+                e["last_handled"] = {x: e.pop(x) for x in ("handled_at", "handled_by", "handled_how", "handled_session", "handled_fp") if x in e}
+        w = e.get("waiting")
+        if w:
+            ended = "its date passed" if w.get("until") and w["until"] < day else (
+                "the measured content changed" if w.get("fp") and w["fp"] != e["fp"] else None)
+            if ended:
+                e["wait_ended"] = {"why": ended, "at": t, "was": e.pop("waiting")}
         if e.get("last_day") != day:
             e["days_seen"] = int(e.get("days_seen", 0)) + 1
             e["last_day"] = day
@@ -199,20 +306,26 @@ def open_items(st):
     return [e for e in st.get("findings", {}).values() if not e.get("closed_at")]
 
 
+def shown_text(e):
+    also = e.get("also") or []
+    return e.get("text", "") + (f" | also: {' | '.join(also)}" if also else "")
+
+
 def brief(st, loud_after, current=None):
     """The count line, up to three operator items, and every loud one."""
     items = [e for e in open_items(st) if current is None or e["id"] in current]
     if not items:
         return []
-    loud = [e for e in items if not e.get("handled_at") and int(e.get("days_seen", 0)) >= loud_after]
-    oper = [e for e in items if e.get("owner") == "operator" and not e.get("handled_at")]
+    loud = [e for e in items if state_of(e) == "open" and int(e.get("days_seen", 0)) >= loud_after]
+    oper = [e for e in items if e.get("owner") == "operator" and state_of(e) == "open"]
+    waiting = [e for e in items if state_of(e) == "waiting"]
     key = lambda e: (-int(e.get("days_seen", 0)), -int(e.get("sessions_seen", 0)), e["id"])
     oper.sort(key=key)
     loud.sort(key=key)
     shown_op = oper[:BRIEF_MAX]
     n = len(items)
     head = (f"!! session-start findings: {n} — {len(oper)} need the operator, {len(loud)} back on {loud_after}+ days"
-            f" unhandled; the rest are tracked in .claude-state/start-findings.json (say \"{n} session-start findings\";"
+            f" unhandled, {len(waiting)} waiting (start-findings.py waiting); the rest are tracked in .claude-state/start-findings.json (say \"{n} session-start findings\";"
             f" all of them: python3 core/scripts/start-findings.py list (or `python`);"
             f" mark one: python3 core/scripts/start-findings.py handled <id> --how \"...\" (or `python`))")
     out = [head]
@@ -224,7 +337,7 @@ def brief(st, loud_after, current=None):
         tags = "+".join(t for t, on in (("operator", e in shown_op), ("loud", e in loud)) if on)
         rep = (f"seen on {e.get('days_seen', 0)} days ({e.get('sessions_seen', 0)} sessions), not handled: "
                if e in loud else "")
-        out.append(f"!! [finding|{tags}] {e['id']} {rep}{e['text']}")
+        out.append(f"!! [finding|{tags}] {e['id']} {rep}{shown_text(e)}")
     if len(oper) > BRIEF_MAX:
         out.append(f"!! [finding|operator] {len(oper) - BRIEF_MAX} more need the operator: python3 core/scripts/start-findings.py list --owner operator (or `python`)")
     return out
@@ -235,13 +348,14 @@ def cmd_record(a, root):
     op_rx, loud_after = config(root)
     lines, found = parse(body)
     session = session_of(a.hook_input)
-    st = load(state_path(root))
-    current = update(st, found, session, op_rx)
-    if session:
-        try:
-            save(root, st)
-        except Exception:
-            pass  # an unwritable state must not cost the start its lines
+    with locked(root):
+        st = load(state_path(root))
+        current = update(st, found, session, op_rx)
+        if session:
+            try:
+                save(root, st)
+            except Exception:
+                pass  # an unwritable state must not cost the start its lines
     # A hand run (no session id) is a person at the terminal who wants every line, as brain-check gives it.
     if a.full or os.environ.get("BOOTUP_FULL_FINDINGS") == "1" or not found or not session:
         sys.stdout.write(body)
@@ -267,14 +381,17 @@ def cmd_list(a, root):
     if a.owner:
         items = [e for e in items if e.get("owner") == a.owner]
     for e in sorted(items, key=lambda e: (-int(e.get("sessions_seen", 0)), e["id"])):
-        flags = [e.get("owner", "ai"), f"seen on {e.get('days_seen', 0)} days, {e.get('sessions_seen', 0)} sessions"]
+        flags = [state_of(e), e.get("owner", "ai"), f"seen on {e.get('days_seen', 0)} days, {e.get('sessions_seen', 0)} sessions"]
+        if state_of(e) == "waiting":
+            w = e["waiting"]
+            flags.append(f"waits on {w.get('on', '?')}{' until ' + w['until'] if w.get('until') else ''}: {w.get('why', '')}")
         if e.get("handled_at"):
             flags.append(f"handled {e['handled_at'][:10]} by {e.get('handled_by', '?')}: {e.get('handled_how', '')}")
         if e.get("reopened"):
             flags.append(f"back {e['reopened']}x after handled")
         if e.get("closed_at"):
             flags.append(f"closed {e['closed_at'][:10]}")
-        print(f"{e['id']} [{' · '.join(flags)}] {e.get('text', '')}")
+        print(f"{e['id']} [{' · '.join(flags)}] {shown_text(e)}")
         for s in e.get("detail") or []:
             print(f"    {s}")
     if not items:
@@ -283,14 +400,57 @@ def cmd_list(a, root):
 
 
 def cmd_handled(a, root):
+    with locked(root):
+        st = load(state_path(root))
+        e = st.get("findings", {}).get(a.id)
+        if not e:
+            print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
+            return 1
+        e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""),
+                 handled_fp=e.get("fp", ""))
+        e.pop("waiting", None)
+        save(root, st)
+    print(f"{a.id} handled: {a.how}")
+    return 0
+
+
+def cmd_wait(a, root):
+    """The finding waits on another party or a date: out of the open count, into the waiting list, back to open when
+    the date passes or the measured content changes."""
     st = load(state_path(root))
     e = st.get("findings", {}).get(a.id)
     if not e:
         print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
         return 1
-    e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""))
+    a.on, a.why = a.on.strip(), a.why.strip()
+    if not a.on or not a.why:
+        print("wait needs a party (--on) and a reason (--why), both non-empty", file=sys.stderr)
+        return 2
+    try:  # a real calendar date: 2026-99-99 and 2026-02-30 are refused (Windows review of this PR)
+        if a.until and (not re.match(r"^\d{4}-\d{2}-\d{2}$", a.until) or not date.fromisoformat(a.until)):
+            raise ValueError
+    except ValueError:
+        print("--until takes a real date YYYY-MM-DD", file=sys.stderr)
+        return 2
+    e["waiting"] = {"on": a.on, "why": a.why, "until": a.until or "", "fp": e.get("fp", ""), "at": now()}
     save(root, st)
-    print(f"{a.id} handled: {a.how}")
+    print(f"{a.id} waits on {a.on}{' until ' + a.until if a.until else ''}: {a.why}")
+    return 0
+
+
+def cmd_waiting(a, root):
+    st = load(state_path(root))
+    items = [e for e in open_items(st) if state_of(e) == "waiting"]
+    by = {}
+    for e in items:
+        by.setdefault(e["waiting"].get("on", "?"), []).append(e)
+    for on in sorted(by):
+        print(f"waiting on {on}:")
+        for e in by[on]:
+            w = e["waiting"]
+            print(f"  {e['id']}{' until ' + w['until'] if w.get('until') else ''} — {w.get('why', '')} — {e.get('text', '')[:100]}")
+    if not items:
+        print("no session-start finding waits")
     return 0
 
 
@@ -299,13 +459,14 @@ def cmd_release(a, root):
     ends are then held for them like for released ledger work (autonomous-idle-gate). The gate checks the words in
     the operator's messages, so a release nobody said does not count. Operator 2026-11-18: own start findings hold a
     turn end "only autonomous or released"."""
-    st = load(state_path(root))
     words = (a.words or "").strip()
     if len(words) < 4:
         print("release needs the operator's words (--words '<as said>')", file=sys.stderr)
         return 1
-    st["released"] = {"words": words, "at": now(), "session": st.get("last_session", "")}
-    save(root, st)
+    with locked(root):
+        st = load(state_path(root))
+        st["released"] = {"words": words, "at": now(), "session": st.get("last_session", "")}
+        save(root, st)
     print(f"start findings released for this session: \"{words}\"")
     return 0
 
@@ -335,14 +496,20 @@ def main(argv=None):
     b = sub.add_parser("brief")
     rl = sub.add_parser("release")
     rl.add_argument("--words", required=True)
-    for s in (r, l, h, b, rl):
+    w = sub.add_parser("wait")
+    w.add_argument("id")
+    w.add_argument("--on", required=True)
+    w.add_argument("--why", required=True)
+    w.add_argument("--until", default="")
+    wl = sub.add_parser("waiting")
+    for s in (r, l, h, b, rl, w, wl):
         s.add_argument("--root", default=argparse.SUPPRESS)
     a = p.parse_args(argv)
     root = Path(a.root)
     if a.brief or not a.cmd:
         return cmd_brief(a, root)
     return {"record": cmd_record, "list": cmd_list, "handled": cmd_handled, "brief": cmd_brief,
-            "release": cmd_release}[a.cmd](a, root)
+            "release": cmd_release, "wait": cmd_wait, "waiting": cmd_waiting}[a.cmd](a, root)
 
 
 if __name__ == "__main__":

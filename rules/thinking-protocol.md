@@ -10,7 +10,7 @@ misunderstanding (operator decision 2026-10-05): stop, mirror the current functi
 presumed expectation in one sentence, get the yes, then continue. In an autonomous run (no
 question, no blocking turn end — `intelligence.md`, run modes) the same remark is mirrored in
 prose, the artifact is parked (not touched or re-released until the yes), the question goes to
-the instance's question ledger, and the run goes on with other items (operator decision
+the question ledger (`.claude-state/open-questions.json`, written by `core/helpers/question-gate.cjs add`), and the run goes on with other items (operator decision
 2026-11-03).
 **A mishap, a surprise or an operator correction opens the root-cause inquiry by itself**
 (operator order 2026-10-26: "find the cause and fix it generically at the root … always, up to
@@ -72,7 +72,14 @@ A defect is done only when its FINDING CLASS is addressed: name the invariant, e
 SEARCH, close or register every site. Goal before class (2026-08-06): is this the right
 object, and which axis does a new carrier weaken? Build threshold (2026-08-06): search
 always · 1 site = done · 2 = fix both · >=3 or a repeat = a mechanism for the CLASS; outside
-the order list, but do what is in reach. A wrongly kept ledger state is a defect of its own
+the order list, but do what is in reach. **Fewest holds** (operator 2026-12-10: rule text alone
+does not hold, what matters needs a mechanism - yet no ever more holds for edge cases, nothing that
+locks up to inability; to the root, with as few rules as possible): the mechanism first CHANGES or
+REMOVES the part that produced the class - a tool, a writer, a default, one reader - so the wrong
+path does not arise; a new hold (gate, guard, stop check) only where no such part can carry it,
+naming what it replaces; none for an edge case or for the bypass of a
+new hold. A hold mostly passed by its marker or with no true catch in 30 days
+(`core/scripts/gate-health.py`) is removed or defused, never sealed. Guideline: `core/docs/mechanism-without-locking.md`. A wrongly kept ledger state is a defect of its own
 (2026-10-19) — fix its cause; entries name their `check:`, run by
 `core/scripts/ledger-reconcile.py`. Not the procedure-class question (`intelligence.md`).
 **Two ways to the class** (operator 2026-10-26): the direct one — the connection between
@@ -81,7 +88,9 @@ replayed over the history (the transcripts, the ledgers, the logs) shows the fur
 instances it would have caught; those ARE the class. A root-cause fix therefore ships with
 its replay and the count (skill `root-cause-review`, `root-cause-gate.cjs --review`).
 Mechanics: skill `verification-before-completion` (`references/class-gate.md`),
-`core/scripts/invariant-check.py`.
+`core/scripts/invariant-check.py`. **A check has weakness classes of its own** (2026-11-29): before one is
+trusted or built, ask which input turns it green although what it protects is wrong — W1-W10 in
+`core/docs/check-weakness-classes.md`, measured by `core/scripts/mutation-probe.py`.
 
 History: core/docs/rule-history.md, "Class Discipline (pointer — the mechanism lives elsewhere)".
 

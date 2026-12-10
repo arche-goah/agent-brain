@@ -38,6 +38,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 FETCH_TIMEOUT = 5
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers", "shared-working-copy-guard.cjs")
 
@@ -109,7 +112,7 @@ def guard_denies(repo, core, tip, marker):
     for line in (r.stdout or "").splitlines():
         try:
             out = json.loads(line).get("hookSpecificOutput") or {}
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError):  # CHECK-OK: a line of the guard that is no JSON object is its prose, not a verdict - a deny is always the JSON hookSpecificOutput form
             continue
         if out.get("permissionDecision") == "deny":
             return out.get("permissionDecisionReason") or "denied"
@@ -117,11 +120,13 @@ def guard_denies(repo, core, tip, marker):
 
 
 def load(repo):
-    try:
-        with open(os.path.join(repo, ".claude", "rules", "local-machinery.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    """The brain's local-machinery declarations; absent -> {}. A present file that cannot be read is said on stderr,
+    never read as "no alpha" (json_file, the one reader)."""
+    notes = []
+    d = json_file.load(os.path.join(repo, ".claude", "rules", "local-machinery.json"), {}, notes)
+    for n in notes:
+        print(f"alpha_catch_up: {n}", file=sys.stderr)
+    return d if isinstance(d, dict) else {}
 
 
 def main(argv):

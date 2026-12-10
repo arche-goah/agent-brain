@@ -72,6 +72,7 @@
     {
       "label": "PREMISE",
       "marker": "PREMISE-GATE",
+      "subagent": true,
       "cmd": "core/helpers/premise-gate.cjs",
       "mode": "record"
     },
@@ -112,6 +113,7 @@
     {
       "label": "DIAGNOSE",
       "marker": "DIAGNOSE-GATE",
+      "subagent": true,
       "cmd": "core/helpers/diagnose-gate.cjs",
       "mode": "record",
       "required": true,
@@ -123,6 +125,7 @@
     {
       "label": "MODE LOG",
       "marker": "MODE-LOG",
+      "keep_history": true,
       "cmd": "core/helpers/mode-log.cjs",
       "mode": "record",
       "counts_blocks": false,
@@ -149,6 +152,7 @@
     {
       "label": "ABSENCE",
       "marker": "ABSENCE-GATE",
+      "subagent": true,
       "cmd": "core/helpers/absence-gate.cjs",
       "mode": "record",
       "args": [
@@ -158,6 +162,7 @@
     {
       "label": "UNREAD",
       "marker": "DELIVERED-READ",
+      "subagent": true,
       "cmd": "core/helpers/delivered-read-gate.cjs",
       "mode": "block"
     },
@@ -176,7 +181,7 @@
       "cmd": "core/helpers/commitment-carrier-gate.cjs",
       "mode": "block",
       "extract": "without a mechanism written this turn:\\s*([\\s\\S]+?)\\nBuild",
-      "template": "A promise about future conduct without a mechanism built this turn: {1} - build the gate now or take the promise back",
+      "template": "A promise about future conduct without a mechanism built this turn: {1} - build its carrier now (lowest level that holds) or take the promise back",
       "maxLength": 240,
       "onReissue": "run",
       "required": true
@@ -223,6 +228,17 @@
       "extract": "Open:\\s*([^\\n]+)",
       "template": "The reply releases the operator while something can still be lost: {1} - finish it or withhold the release",
       "maxLength": 240,
+      "onReissue": "run",
+      "required": true
+    },
+    {
+      "label": "CLOSE-POSITION",
+      "marker": "CLOSE-POSITION",
+      "cmd": "core/helpers/close-release-position-gate.cjs",
+      "mode": "block",
+      "extract": "release stands in line (\\d+ of \\d+)",
+      "template": "The release stands in line {1} - write it alone as the first or the last line (\"You can shut down.\" or \"Not yet, because X.\")",
+      "maxLength": 200,
       "onReissue": "run",
       "required": true
     },
@@ -274,6 +290,15 @@
   ],
   "_optional_checks_comment": "Opt-in per instance, decided with the operator: move an entry into \"checks\" to switch it on. The dispatcher reads only \"checks\".",
   "_optional_checks": [
+    {
+      "label": "PATH",
+      "marker": "PATH-COPY-GATE",
+      "cmd": "core/helpers/path-copy-gate.cjs",
+      "mode": "block",
+      "extract": "cannot be copied in one piece \\(([^)]+)\\)",
+      "template": "Path not copyable ({1}) - whole, absolute, own line or code block",
+      "maxLength": 160
+    },
     {
       "label": "LANGUAGE",
       "marker": "REPLY-LANGUAGE-GATE",

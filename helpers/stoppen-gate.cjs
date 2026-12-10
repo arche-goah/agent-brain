@@ -53,7 +53,7 @@
  * #481 so the shapes share one reader, one cooldown and one first-turn exemption): a reply that ends on a bare
  * list of the AI's own open items ("still open on my side: …") in the INTERACTIVE mode. Evaluated 2026-11-10
  * over 44 real alpha blocks (17 right, 25 noise, 2 unclear); the port carries what the noise asked for: the
- * autonomous mode is left to autonomous-idle-gate, a named end line (`BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` /
+ * autonomous mode is left to autonomous-idle-gate, a named end line (`BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` / `RUNNING:` /
  * `HAND STEP:`) or a hand step passes, a hit negated before or after ("nothing open on my side", "my open
  * items: none") is none, a waiter excuses only the item whose own sentence names its condition. Data keys
  * `own_open_patterns`, `own_open_negation_patterns`; fixture scripts/test-own-open-gate.sh.
@@ -89,7 +89,7 @@ const AUTONOMOUS_LINE = /^[ \t>*_`-]*⚙️?\s*autonomous:/imu;
 const { autonomousMode } = require('./autonomous-mode.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const MAX_TOOL_BLOCKS = 2; // blocks per turn before a prose decision question is let through
-const { YOU_QUESTION } = require('./question-shape.cjs');
+const { YOU_QUESTION, LEDGER_HOW } = require('./question-shape.cjs');
 
 // Permission-handback questions. Deliberately NOT matched: bare "GO?" (release
 // gate), option questions without a first-person handback ("which channel?"). A turn
@@ -175,7 +175,7 @@ const BUILTIN_OWN_OPEN = [
 const BUILTIN_OWN_NEGATION = ['^\\W{0,4}(none|nothing|no more|no open)\\b'];
 const NEGATION_BEFORE = /\b(nothing|no|none|not)\b[^.\n]{0,12}$/i;
 // The named turn ends autonomous-idle-gate reads.
-const NAMED_END = /^[ \t>*_`-]*(?:\*\*)?(BLOCKED|POOL EMPTY|LIST EMPTY|HAND STEP)(?:\*\*)?:\s*\S/m;
+const NAMED_END = /^[ \t>*_`-]*(?:\*\*)?(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING|HAND STEP)(?:\*\*)?:\s*\S/m;
 const BUILTIN_CONDITION = [
   '\\b(once|when|after|as soon as|until|if)\\b',
 ];
@@ -238,7 +238,7 @@ function stripQuoted(text) {
   return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]*`/g, ' ')
-    .replace(/„[^“”]*[“”]/g, ' ')
+    .replace(/„[^“”"]*[“”"]/g, ' ')   // „…" (typed German closer) is a quote as much as „…“
     .replace(/“[^”]*”/g, ' ')
     .replace(/"[^"\n]*"/g, ' ')
     .replace(/‹[^›]*›|«[^»]*»/g, ' ')
@@ -439,10 +439,8 @@ process.stdin.on('end', () => {
   } catch (e) { /* no sibling gate — judge as before */ }
 
   const how = autonomousMode(input.transcript_path, input.cwd || process.env.CLAUDE_PROJECT_DIR)
-    ? `file it in the instance's question ledger — the operator ordered this run autonomous, so ` +
-      `NOT through ${QUESTION_TOOL} — keep working on what is safely doable, and say it in the ` +
-      'prose report with one visible line starting "⚙ autonomous:" that names where the questions ' +
-      'are filed.'
+    ? `the operator ordered this run autonomous, so NOT through ${QUESTION_TOOL}; keep working on what ` +
+      `is safely doable. ${LEDGER_HOW}`
     : `put it to the operator through the question tool (${QUESTION_TOOL}): one question ` +
       'per decision, the recommended option first and marked "(Recommended)", options in plain ' +
       'words; several decisions in one call. If this harness has no such tool, say so in one ' +

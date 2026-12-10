@@ -88,27 +88,28 @@ pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
 known:     scripts/alpha_catch_up.py=6
+known:     scripts/feedback-change-check.py=1
 known:     scripts/always-loaded.py=4
-known:     scripts/autonomy-diagnose.py=23
+known:     scripts/autonomy-diagnose.py=24
 known:     scripts/backprop-report.py=5
 known:     scripts/brain-friction.py=1
 known:     scripts/brain-selftest.sh=3
 known:     scripts/brain-update.sh=7
 known:     scripts/carrier-audit-test.py=22
-known:     scripts/carrier-audit.py=13
+known:     scripts/carrier-audit.py=14
 known:     scripts/caveman-armed.py=6
-known:     scripts/check-catalog-test.py=15
-known:     scripts/check-catalog.py=16
+known:     scripts/check-catalog-test.py=16
+known:     scripts/check-catalog.py=25
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
-known:     scripts/hook-coverage.py=28
+known:     scripts/hook-coverage.py=30
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
 known:     scripts/lesson-carriers.py=5
 known:     scripts/live-doc-lint-test.py=2
 known:     scripts/live-doc-lint.py=3
-known:     scripts/local-machinery.py=3
+known:     scripts/local-machinery.py=4
 known:     scripts/memory-lint-test.py=6
 known:     scripts/orphan-check-test.py=7
 known:     scripts/orphan-check.py=1
@@ -121,6 +122,10 @@ known:     scripts/test-open-items.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=2
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
+known:     scripts/check-idiom-lint.py=10
+known:     scripts/fixture-counts.py=5
+known:     scripts/mutation-probe.py=10
+known:     scripts/test-mutation-probe.sh=1
 instances: 5
 repeat:    yes
 status:    closed
@@ -213,6 +218,12 @@ wired command text, never with a joined path.
 one join builds the path of the sibling `local-machinery.py`, which is only loaded as a module, the other the
 path of `.claude/rules/local-machinery.json`, which is only opened; the key comparison moved to
 `local-machinery.py` (`declared_live()`), which compares forward-slashed ids (`rel_id`), never a joined path.
+2026-11-29, check-idiom-lint.py, fixture-counts.py, mutation-probe.py and test-mutation-probe.sh baselined after
+the review: every os.path.join builds a path that is only opened; every path the programs REPORT or compare
+is built with "/" (`d + "/" + f`), never with the platform separator.
+2026-12-07, hook-coverage.py 28 -> 29 (`table()`, weak-checks G26): the new join builds the path of the core's
+`templates/settings.json`, which is only opened; the rows it prints name the helper's FILE NAME, taken from the hook
+command after the `core/<sub>/` match, never a joined path.
 
 ## OS-2 — a generator writes a git-tracked text file without pinning the line ending
 
@@ -227,14 +238,16 @@ paths:     --include=*.py --exclude=*-test.py scripts helpers
 known:     scripts/always-loaded.py=1
 known:     scripts/autonomy-diagnose.py=1
 known:     scripts/brain-scan-prep.py=4
+known:     scripts/branch-leak-scan.py=1
 known:     scripts/changelog-assemble.py=1
 known:     scripts/ci-lint-local-parse.py=1
+known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
 known:     scripts/english-only.py=1
-known:     scripts/gate-health.py=1
+known:     scripts/gate-health.py=2
 known:     scripts/invariant-check.py=1
 known:     scripts/invariant-index.py=1
 known:     scripts/ledger-one-exit.py=1
@@ -251,6 +264,9 @@ known:     scripts/shared-memory-log-rotate.py=1
 known:     scripts/shared-memory-post.py=2
 known:     scripts/start-findings.py=1
 known:     scripts/template-drift.py=1
+known:     scripts/check-idiom-lint.py=1
+known:     scripts/fixture-counts.py=1
+known:     scripts/mutation-probe.py=2
 instances: 3
 repeat:    yes
 status:    closed
@@ -286,6 +302,11 @@ git-tracked, read by node in release-freeze-gate.cjs) opens with `newline="\n"`;
 git-tracked) opens with `newline="\n"`.
 2026-11-16, scripts/brain-scan-prep.py 3 -> 4: the fourth write is `suppressed.json` in the scan's scratch dir (the
 active suppression list for the scan agents, not git-tracked); it opens with `newline="\n"` like the other three.
+2026-11-29, check-idiom-lint.py, fixture-counts.py and mutation-probe.py baselined after the review: the
+baseline and counts files (`--write`), the stub and the JSON report all open with `newline="\n"`; the
+restore of a mutated subject writes its saved bytes back in binary mode.
+2026-12-06, scripts/branch-leak-scan.py baselined: its one write (the joint commit log of every branch in a temp dir,
+not git-tracked, handed to `leak-scan.py --text` and deleted with the dir) opens with `newline="\n"`.
 
 ## OS-3 — a fixture hands a shell path to a native process
 
@@ -298,6 +319,7 @@ BLOCK stays silent, which the fixture cannot distinguish from a gate working cor
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-alpha-catch-up.sh=1
+known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
 known:     scripts/test-always-loaded.sh=1
 known:     scripts/test-auto-fire-coverage.sh=1
@@ -314,13 +336,16 @@ known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+known:     scripts/test-bootup-manifest-import.sh=1
 known:     scripts/test-brain-check-brief.sh=1
 known:     scripts/test-brain-scan-files.sh=1
+known:     scripts/test-branch-leak-scan.sh=1
 known:     scripts/test-caveman-armed.sh=1
 known:     scripts/test-change-level.sh=1
 known:     scripts/test-check-request-gate.sh=1
 known:     scripts/test-ci-lint-local.sh=1
 known:     scripts/test-close-loss-gate.sh=1
+known:     scripts/test-close-release-position-gate.sh=1
 known:     scripts/test-code-scanning-alerts.sh=1
 known:     scripts/test-coherence-scan-files.sh=1
 known:     scripts/test-collab-watch-follow.sh=1
@@ -339,6 +364,7 @@ known:     scripts/test-diagnose-gate.sh=1
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-ecosystem-sync.sh=1
 known:     scripts/test-effect-check-e3.sh=1
+known:     scripts/test-fixture-lib.sh=1
 known:     scripts/test-fixture-own-home.sh=1
 known:     scripts/test-effect-check-e5.sh=1
 known:     scripts/test-foreign-entry-gate.sh=1
@@ -349,6 +375,7 @@ known:     scripts/test-guards.sh=6
 known:     scripts/test-headless-browser-gate.sh=1
 known:     scripts/test-hook-coverage.sh=1
 known:     scripts/test-hook-exit.sh=1
+known:     scripts/test-hook-form-readers.sh=1
 known:     scripts/test-install-git-hooks.sh=1
 known:     scripts/test-instance-key-gate.sh=1
 known:     scripts/test-instrument-watch.sh=1
@@ -372,6 +399,8 @@ known:     scripts/test-open-items-gate.sh=1
 known:     scripts/test-open-items-wake.sh=1
 known:     scripts/test-open-items.sh=1
 known:     scripts/test-operator-lead.sh=1
+known:     scripts/test-hook-timing.sh=1
+known:     scripts/test-pretool-dispatcher.sh=1
 known:     scripts/test-order-list-reader.sh=1
 known:     scripts/test-os-ok-form.sh=1
 known:     scripts/test-own-open-gate.sh=1
@@ -387,20 +416,25 @@ known:     scripts/test-pre-commit-os-traps.sh=1
 known:     scripts/test-pre-commit-backprop.sh=1
 known:     scripts/test-pre-commit-covers.sh=1
 known:     scripts/test-pre-commit-hardcode.sh=1
+known:     scripts/test-pre-commit-names.sh=1  # python gets the root from git rev-parse in the hook (native); the shell only copies; 2026-12-06
 known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
 known:     scripts/test-promise-gate.sh=1
 known:     scripts/test-public-text-guard.sh=1
 known:     scripts/test-python-probe.sh=1
+known:     scripts/test-question-codes.sh=1
 known:     scripts/test-question-gate.sh=1
 known:     scripts/test-reader-break-check.sh=1
 known:     scripts/test-reader-fixtures.sh=1
 known:     scripts/test-recall-gate.sh=1
 known:     scripts/test-release-freeze-gate.sh=1
+known:     scripts/test-release.sh=1
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
 known:     scripts/test-root-cause-gate.sh=1
 known:     scripts/test-root-files-gate.sh=1
+known:     scripts/test-run-keeper.sh=1
+known:     scripts/test-secret-guard.sh=1
 known:     scripts/test-session-areas.sh=1
 known:     scripts/test-session-scope.sh=1
 known:     scripts/test-claim-write-gate.sh=1
@@ -409,6 +443,8 @@ known:     scripts/test-core-branch.sh=1
 known:     scripts/test-core-merge-lint-gate.sh=1
 known:     scripts/test-core-push-lint-identity.sh=1
 known:     scripts/test-core-push-lint-queue.sh=1
+known:     scripts/test-core-push-lint-release-only.sh=1
+known:     scripts/test-release-only.sh=1
 known:     scripts/test-session-helpers.sh=1
 known:     scripts/test-session-order.sh=1
 known:     scripts/test-session-pull.sh=1
@@ -423,10 +459,12 @@ known:     scripts/test-stop-checks.sh=1
 known:     scripts/test-stop-dispatcher.sh=5
 known:     scripts/test-stoppen-gate.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=3
+known:     scripts/test-suite-alpha.sh=1  # every path a native python opens goes through native() (cygpath -m); 2026-12-06
 known:     scripts/test-template-drift.sh=1
 known:     scripts/test-text-leaks-notice.sh=1
 known:     scripts/test-time-gate.sh=1
 known:     scripts/test-topic-sources.sh=1
+known:     scripts/test-session-kind.sh=1
 known:     scripts/test-transcript-archive.sh=1
 known:     scripts/test-turn-kind.sh=1
 known:     scripts/test-verification-gate.sh=1
@@ -437,6 +475,10 @@ known:     scripts/test-watch-readiness.sh=1
 known:     scripts/test-watch-supervisor.sh=1
 known:     scripts/test-workflow-path-args.sh=1
 known:     scripts/test-loop-watchdog-alarm.sh=1
+known:     scripts/test-check-idiom-lint.sh=1
+known:     scripts/test-fixture-counts.sh=1
+known:     scripts/test-mutation-probe.sh=1
+known:     scripts/test-train-members.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -633,6 +675,13 @@ node or python as data.
 2026-11-11, test-decision-register.sh and test-topic-sources.sh baselined after the same review: the brain
 dir (`CLAUDE_PROJECT_DIR`), the model stub (`DECISION_REGISTER_BIN`) and the backfill transcript dir cross
 into node only through `native()`; the register and the source files are read back by bash (`grep`).
+2026-11-29, test-fixture-lib.sh baselined after the same review: the temp dir reaches only bash - each child suite is a
+bash script in it, and the library it sources hands paths to nothing native. No native process opens a temp path.
+2026-11-29, test-check-idiom-lint.sh, test-fixture-counts.sh and test-mutation-probe.sh baselined after the
+review: the repo and log paths reach python as ARGUMENTS through `nat()` (cygpath -m) or argv, which Git Bash
+converts; no temp path crosses into a native process as data.
+2026-12-10, test-train-members.sh baselined: the temp repo path reaches node only as an ARGUMENT through `native()`
+(cygpath -m); no temp path is passed as data.
 
 ## OS-5 — grep swallows a report line by calling the stream binary
 
@@ -857,7 +906,7 @@ known:     scripts/session-audit.py=3
 known:     scripts/shared-memory-index.py=4
 known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=6
-known:     scripts/start-findings.py=2
+known:     scripts/start-findings.py=4
 known:     scripts/transcript-recall.py=1
 check:     the stderr half — scripts/text-encoding-test.py (AST scan of every git-tracked .py file): a script
 that calls `sys.stdout.reconfigure` must also call `sys.stderr.reconfigure`; negative control inside.
@@ -898,6 +947,8 @@ as long as that answer stays no. 2026-10-25, scripts/live-doc-lint.py (2): the q
 yes — its `--json` is parsed by the fixture and the text report is read by a CI log and a reviewer —
 so stdout is pinned at import, like the others. 2026-11-12, scripts/start-findings.py (2): yes — the session
 start prints its output and open-items-gate.cjs parses the count line and the items — so stdout is pinned at import.
+2026-12-05, scripts/start-findings.py 2 -> 4 after the same question: the new sites are the `wait` confirmation and the
+`waiting` list lines (an em dash between id, reason and text); the stdout pin at import from 2026-11-12 carries them.
 
 2026-10-25, lesson-carriers.py baselined after the review: its two report lines carry an em dash and are
 parsed by brain-scan-prep.py and the session-close step; stdout is pinned at the top of the script.
@@ -1056,6 +1107,7 @@ script runs in a shell fixture (bash calls bash), or the Python side runs the lo
 pattern:   ["']bash["']\s*,|\[\s*["']bash["']
 paths:     --include=*.py scripts helpers skills
 known:
+known:     scripts/mutation-probe.py=1
 instances: 1
 repeat:    no
 status:    closed
@@ -1064,6 +1116,8 @@ note:      Measured 2026-10-11 in CI (windows-latest): `changelog-assemble-test.
 with a different PATH order was green — the runner, not the machine, showed it. The round trip
 moved into `release-preflight-test.sh`; the pattern then has zero hits in scripts, helpers and
 skills.
+2026-11-29, mutation-probe.py baselined after the review: it starts bash to run shell suites, and on Windows
+(`os.name == "nt"`) it refuses with exit 2 before any run - its CI job runs on Linux only.
 
 ## OS-15 — a hook calls an MSYS tool by bare name, and the hook's PATH has no Git\usr\bin
 
@@ -1364,7 +1418,7 @@ since its bootup texts. A default Windows install has no `python3` (or only the 
 OS-17), so an agent that follows the text word for word runs nothing there and reads the error as
 the gate's answer. Only the TEXT is meant: how a gate itself starts Python is OS-17's probe; a
 code comment (a line opening with `*`, `//` or `#`) is no text an agent is shown.
-pattern:   ^(?!\s*(?:\*|//|#|"was"\s*:)).*?\bpython3 (?:"?[^\s"'\x60]+\.py\b|-[cm]\b|"\$)(?:(?!python3\b|\(or \\?\x60python\\?\x60\))[^;])*(?:;|$|(?=python3\b))
+pattern:   ^(?!\s*(?:\*|//|#|"was"\s*:|"_[\w-]*"\s*:)).*?\bpython3 (?:-[XW] \S+ |-[A-Za-z]+ )*(?:\\?["']?[^\s"'\x60]+\.py\b|-[cm]\b|"\$|- <)(?:(?!python3\b|\(or \\?\x60python\\?\x60\))[^;])*(?:;|$|(?=python3\b))
 paths:     --include=*.cjs --include=*.json --include=*.sh helpers mechanism-rules.json scripts/start-findings.py scripts/release-preflight.sh scripts/dep-install.py
 known:
 instances: 15
@@ -1390,6 +1444,12 @@ bare lines and flags a comment; the new one finds the 6 and none of the 8 contro
 named: usage lines in script docstrings and `--help` texts, skill texts (`skills/*/SKILL.md`), and
 templates - instructions to a reader who picks the interpreter from OS-17, not a gate's word; a new
 hook-run script that prints a command joins `paths` by hand.
+Widened 2026-12-03 on the Windows instance's review of #714: the pattern did not read
+`python3 -u x.py`, `python3 -X utf8 x.py`, `python3 'x.py'` or `python3 - < x.py`. It now reads
+options before the script (`-X`/`-W` with their argument, any other single-dash flag), a
+single-quoted path, and the stdin form. 0 hits on the tree (none of these forms is there); over 12
+probe lines the old pattern finds 2 of the 6 bare forms, the new one 6, and neither flags the 6
+controls (each form with ``(or `python`)``, a comment, `execFileSync('python3', …)`).
 
 ## OS-26 — a lock is taken with the `mkdir` tool, and uutils coreutils says "created" for a directory that already exists
 

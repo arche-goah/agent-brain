@@ -26,7 +26,10 @@
  *                no verdict: allow, candidates added as context. Fails open on every error.
  *   CLI          `--backfill [dir]` fills the register from transcripts; `--replay [dir] [--last N]
  *                [--no-model]` runs the matcher over history (each question against answers of
- *                OTHER sessions before it); `--check "<question>"` matches one question.
+ *                OTHER sessions before it); `--check "<question>"` matches one question;
+ *                `--proposals <report> [--protocol <md>] [--min 0.35]` lists every proposal of a review report that
+ *                touches an earlier operator decision (register, plus the instance's dated protocol `protocol`),
+ *                exit 1 on a hit - the skills root-cause-review and coherence-scan run it before they report.
  *
  *   Same session: an answer that DEFERS a matter ("later", "next time", the operator's words as `deferral_patterns`)
  *                holds a new question of the same session that the rare-word prefilter (`candidates`, weights over
@@ -62,9 +65,18 @@ function config() {
     bin: process.env.DECISION_REGISTER_BIN || d.bin || 'claude',
     minScore: typeof d.min_score === 'number' ? d.min_score : 0.22,
     enabled: d.enabled !== false,
+    // the instance's protocol of operator corrections (markdown, dated headings) - read by --proposals next to the register
+    protocol: d.protocol || '',
+    // the instance's language for 'proposal' (English built in), one regex per entry
+    proposalMarkers: (d.proposal_markers || []).filter((x) => { try { new RegExp(x); return true; } catch (e) { return false; } }),  // CHECK-OK: a broken instance regex is dropped; the built-in English markers still apply
     state: path.join(ROOT, '.claude-state', 'decision-register-denied.json'),
     recurring: [...RECURRING, ...(d.recurring_patterns || [])].map((p) => { try { return new RegExp(p, 'iu'); } catch (e) { return null; } }).filter(Boolean),
     deferral: [...DEFERRAL, ...(d.deferral_patterns || [])].map((p) => { try { return new RegExp(p, 'giu'); } catch (e) { return null; } }).filter(Boolean),
+    // A question asked anew in every session by design is never matched against an earlier answer: its header names it
+    // (measured 2026-12-03 on the macOS instance, session ebcdf2ca: the session-mode question went through the register's
+    // model judgement and reached the operator after 2 min 18 s; an earlier session's mode answer is no answer for this
+    // one). `mode-confirm` is built in - the core's own run-mode question; instances add theirs as `exempt_headers`.
+    exempt: new Set(['mode-confirm', ...(d.exempt_headers || [])].map((h) => String(h).trim().toLowerCase())),
   };
 }
 
@@ -150,11 +162,17 @@ function answerPairs(questions, response, opts = {}) {
 // English built in; other languages as instance data `stop_words` (decision-register.json)
 const STOP = new Set(('the a an to of for and or is are be it this that with on in at by from as not now what which when should ' +
   'shall can will have has your you our we they them their there here into than then does still also only just').split(' '));
-for (const w of (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'rules', 'decision-register.json'), 'utf8')).stop_words || []; } catch (e) { return []; } })()) STOP.add(String(w).toLowerCase());
+const DATA = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'rules', 'decision-register.json'), 'utf8')); } catch (e) { return {}; } })();  // CHECK-OK: the instance data file is optional - without it nothing is stripped, the prefilter reads the whole question as before this setting
+for (const w of DATA.stop_words || []) STOP.add(String(w).toLowerCase());
+// A fixed tail the instance puts on every question (e.g. a "Decision: <kind> - <why>" line) is form, not matter: its
+// words share the score's denominator and pull a long re-asked question under min_score (measured 2026-12-05 on a
+// macOS instance: a re-asked purchase question ranked its earlier answer first at 0.20 < 0.22; tail stripped 0.27,
+// and over 878 answered questions the judge load moved 346 -> 348). Instance data `strip_patterns` (regexes, i, s).
+const STRIP = (DATA.strip_patterns || []).map((p) => { try { return new RegExp(p, 'gis'); } catch (e) { return null; } }).filter(Boolean);  // CHECK-OK: like recurring_patterns and deferral_patterns above, an invalid instance regex is dropped - one bad pattern must not disable the register
 function words(t) {
   // compounds split at hyphens ("19-inch-case"), a crude stem (first 7 letters) so plural and
   // case endings meet ("enclosure"/"enclosures") — the model, not the prefilter, judges meaning
-  const all = String(t).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
+  const all = STRIP.reduce((s, re) => s.replace(re, ' '), String(t)).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
   return [...new Set(all.filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => (w.length > 7 ? w.slice(0, 7) : w)))];
 }
 function candidates(question, entries, minScore, limit = 3) {
@@ -256,6 +274,7 @@ function post(input, cfg) {
 function pre(input, cfg) {
   if (process.env.DECISION_REGISTER_CHILD) return null;
   const qs = (((input.tool_input || {}).questions) || []).filter((q) => q && q.question)
+    .filter((q) => !cfg.exempt.has(String(q.header || '').trim().toLowerCase()))
     .map((q) => q.question + optText((q.options || []).map((o) => o.label).filter(Boolean)));
   const all = load(cfg.register);
   const entries = all.filter((e) => e.session !== input.session_id || e.date < new Date().toISOString().slice(0, 10));
@@ -333,6 +352,21 @@ function transcripts(dir) {
   }
 }
 
+/** The proposals of a report: its paragraphs and list items of at least 40 characters. */
+function proposals(text) {
+  return String(text).split(/\n\s*\n|\n(?=\s*[-*] |\s*\d+\. )/).map((s) => s.trim()).filter((s) => s.length >= 40);
+}
+/** An operator protocol (markdown) as register entries: every heading that carries a date opens one entry. */
+function protocolEntries(file) {
+  let t = ''; try { t = fs.readFileSync(file, 'utf8'); } catch (e) { return []; }  // CHECK-OK: the protocol is an optional second source of the --proposals report; the register itself is read by load()
+  const out = [];
+  for (const sec of t.split(/\n(?=#{2,4} )/)) {
+    const m = /^#{2,4} [^\n]*?(\d{4}-\d{2}-\d{2})[^\n]*/.exec(sec);
+    if (m) out.push({ date: m[1], session: 'protocol', question: m[0].replace(/^#+\s*/, ''), answer: sec.slice(m[0].length).trim().slice(0, 600) });
+  }
+  return out;
+}
+
 function cli(argv) {
   const cfg = config();
   const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
@@ -353,6 +387,30 @@ function cli(argv) {
     const r = match(arg('--check'), load(cfg.register), cfg, !argv.includes('--no-model'));
     console.log(JSON.stringify({ same: r.same.map((h) => h.question), cands: r.cands.map((h) => [h.score, h.question]) }));
     return r.same.length ? 1 : 0;
+  }
+  if (argv.includes('--proposals')) {
+    // A review's proposals against the operator's earlier decisions (2026-12-05, macOS instance: a root-cause review
+    // proposed a window lock in the bench app; the operator had removed exactly that lock two days earlier, answer
+    // "gone entirely, the narrow one stays" in this register - the review never read it). Deterministic: the rare-word prefilter
+    // only, no model; every hit is marked in the report as "against decision <date>" or answered with what changed.
+    const report = fs.readFileSync(arg('--proposals'), 'utf8');
+    const proto = arg('--protocol') || cfg.protocol;
+    const entries = load(cfg.register).concat(proto ? protocolEntries(path.resolve(ROOT, proto)) : []);
+    const min = Number(arg('--min') || cfg.minScore);   // the register gate's own threshold: measured 5 hits on the 2026-12-05 review, the incident among them
+    // only what PROPOSES something: a review report also quotes the incidents themselves, and those match the very
+    // protocol entries they came from (measured on the 2026-12-05 report: 64 hits at 0.3 without the filter)
+    // no regex from the command line (CodeQL, 2026-12-05): English built in, the instance's words as data
+    const marker = new RegExp(['\\b(propos|suggest|recommend)', ...cfg.proposalMarkers].join('|'), 'iu');
+    let hits = 0;
+    for (const p of proposals(report).filter((x) => marker.test(x))) {
+      const cs = candidates(p, entries, min, 2);   // two: the prefilter often ranks the deciding answer second
+      if (!cs.length) continue;
+      hits++;
+      console.log(`PROPOSAL: "${p.slice(0, 120)}"`);
+      for (const c of cs) console.log(`    vs DECISION ${c.date} (score ${c.score}): "${String(c.question).slice(0, 140)}" -> "${String(c.answer).slice(0, 120)}"`);
+    }
+    console.log(`proposals: ${hits} touch an earlier operator decision - mark each in the report or say what changed`);
+    return hits ? 1 : 0;
   }
   if (argv.includes('--replay')) {
     let all = [];
@@ -377,7 +435,7 @@ function cli(argv) {
   return 0;
 }
 
-module.exports = { answerPairs, candidates, match, words, transcriptAnswers, deferrals, config };
+module.exports = { answerPairs, candidates, match, words, transcriptAnswers, deferrals, config, proposals, protocolEntries };
 
 if (require.main === module) {
   if (process.argv.slice(2).some((a) => a.startsWith('--'))) hookExit(cli(process.argv.slice(1)));

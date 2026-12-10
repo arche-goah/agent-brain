@@ -66,6 +66,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # OS-9: cp1252 + CRLF on Windows
     sys.stderr.reconfigure(encoding="utf-8")
@@ -396,13 +399,15 @@ def unread_logs(repo, core):
                         pass
     # The dispatcher names a recorder's log after its marker (<marker>.jsonl); recorder-report reads every one.
     read_by_report = set()
-    try:
-        for c in json.loads((repo / ".claude/rules/stop-checks.json").read_text(encoding="utf-8")).get("checks", []):
-            if c.get("mode") == "record" and c.get("marker"):
-                read_by_report.add(c["marker"].lower() + ".jsonl")
-    except (OSError, ValueError):
-        pass
     out = []
+    try:
+        cfg = json_file.load(repo / ".claude/rules/stop-checks.json", {})
+    except json_file.Unreadable as e:  # said, not read as "no recorders" (weak-checks audit 2026-11-29)
+        out.append(F("P2", f"{e} - its recorders' logs are judged below as if none were registered; fix the file"))
+        cfg = {}
+    for c in (cfg.get("checks") or []) if isinstance(cfg, dict) else []:
+        if isinstance(c, dict) and c.get("mode") == "record" and c.get("marker"):
+            read_by_report.add(c["marker"].lower() + ".jsonl")
     for log in sorted(state.glob("*.jsonl")) + sorted(state.glob("*.log")):
         if log.stat().st_size == 0 or re.search(r"\.\d+\.jsonl$", log.name) or log.name in read_by_report:
             continue

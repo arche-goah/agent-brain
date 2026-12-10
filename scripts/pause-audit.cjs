@@ -17,7 +17,7 @@
  *   interactive            written mode interactive: a turn end is the normal hand-over, not judged
  *   unknown                no mode written near the stop (before mode-log, or a stop it missed)
  *   confirmed-unnecessary  autonomous, and the operator's restart asks why it stopped
- *   stated-block           autonomous, the closing text carries a BLOCKED / POOL EMPTY / LIST EMPTY line
+ *   stated-block           autonomous, the closing text carries a BLOCKED / POOL EMPTY / LIST EMPTY / RUNNING line
  *   suspect                autonomous, anything else — the review decides
  *
  * Usage: node scripts/pause-audit.cjs [--since YYYY-MM-DD] [--min-s N] [--out FILE] [FILE.jsonl ...]
@@ -102,7 +102,11 @@ function loadModeLog() {
   // 2026-11-10: after a rotation at 16:41 the current file held 7 lines of one session, and 846 of 847 pauses since
   // 2026-11-02 read as "no written mode" (the alpha recomputed them silently instead).
   let raw = '';
-  for (const f of [MODE_LOG.replace(/\.jsonl$/, '.1.jsonl'), MODE_LOG]) {
+  // and every dated generation a keep_history recorder writes (`mode-log.<stamp>.jsonl`, 2026-12-05)
+  const dir = path.dirname(MODE_LOG), base = path.basename(MODE_LOG, '.jsonl');
+  let dated = [];
+  try { dated = fs.readdirSync(dir).filter((n) => n.startsWith(`${base}.`) && /\.\d{8}T\d{6}\.jsonl$/.test(n)).sort().map((n) => path.join(dir, n)); } catch (e) { /* none */ }
+  for (const f of [...dated, MODE_LOG.replace(/\.jsonl$/, '.1.jsonl'), MODE_LOG]) {
     try { raw += fs.readFileSync(f, 'utf8') + '\n'; } catch (e) { /* missing generation */ }
   }
   if (!raw) return by;

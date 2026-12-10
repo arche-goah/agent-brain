@@ -68,10 +68,41 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: an audit skill is a deep check", "`skill fake-audit`" in out)
     check("fake core: a non-check skill stays out", "fake-writer" not in out)
     check("fake core: a pre-push script is listed", "`scripts/push-check.py` | git pre-push | Checks a push." in out)
-    check("fake core: a commented script in a git hook stays out", "not-run.py" not in out)
+    check("fake core: a commented script in a git hook is no row", "| `scripts/not-run.py` |" not in out)
     check("fake core: a CI step is listed", "CI step: fake lint" in out)
     check("fake core: bootup comments and advice texts are no sections", "commented.cjs" not in out and "advice.sh" not in out)
     check("fake core: the self-test is counted", "## Self-tests (1)" in out and "`test-fake.sh`" in out)
+    # audit of the checks 2026-11-30: a check only ANOTHER check runs was in no level (43 on the real core), and a
+    # brain's own script the pre-commit hook runs where it exists read as "(missing file)"
+    w = lambda rel, text: open(os.path.join(t, rel), "w", encoding="utf-8", newline="\n").write(text)
+    w("scripts/stage-part.py", '"""Counts the stage."""\n')
+    w("scripts/stage.py", '"""Runs the stage."""\nimport subprocess\nsubprocess.run(["python3", "scripts/stage-part.py"])\nimport stage_lib\n')
+    w("scripts/stage_lib.py", '"""Reads for the stage."""\n')
+    w("scripts/lonely.py", '"""Nobody runs this."""\n')
+    os.makedirs(t + "/docs", exist_ok=True)   # OS-1: no new os.path.join site
+    w("scripts/listed-only.py", '"""Only a register lists it."""\n')
+    w("docs/register.md", "known: scripts/listed-only.py=1\n")
+    w("scripts/test-lonely.sh", "#!/usr/bin/env bash\npython3 scripts/lonely.py\n")
+    w("scripts/my-lonely.py-notes.sh", "#!/usr/bin/env bash\n# about my-lonely.py only\n")
+    w("skills/fake-audit/SKILL.md", "---\nname: fake-audit\ndescription: Audit of fakes. Use rarely.\n---\nRun `python3 scripts/stage.py`.\n")
+    w("helpers/git-hooks/pre-commit", '#!/bin/sh\n# The commit hook.\n[ -f "$root/scripts/brain-only.py" ] && python3 "$root/scripts/brain-only.py"\npython3 "$core/scripts/gone.py"\n')
+    rc, out = run(t)
+    called = out.split("## Run by another check", 1)[-1].split("## Self-tests", 1)[0]
+    check("fake core: a script only another script runs is listed with its caller",
+          "| `scripts/stage-part.py` | named by scripts/stage.py | Counts the stage. |" in called)
+    check("fake core: a script only a skill names is listed with the skill",
+          "| `scripts/stage.py` | named by skills/fake-audit/SKILL.md | Runs the stage. |" in called)
+    check("fake core: a module is named by its import", "| `scripts/stage_lib.py` | named by scripts/stage.py |" in called)
+    check("fake core: a script only its own suite runs has no caller - a test triggers nothing",
+          "| `scripts/lonely.py` | nothing in the core names it | Nobody runs this. |" in called)
+    check("fake core: a script only a doc or register names is said as mentioned, not run (Windows review of #733)",
+          "| `scripts/listed-only.py` | only mentioned in docs/register.md - nothing runs it |" in called)
+    check("fake core: a file wired above is not listed a second time", "new-gate.cjs" not in called and "push-check.py" not in called)
+    check("fake core: the git hook itself is a row", "| `helpers/git-hooks/pre-commit` | git hook" in out)
+    check("fake core: a $root script the core does not ship is the committing repo's file, not a missing one",
+          "| `scripts/brain-only.py` | git pre-commit | (a file of the repo that commits" in out)
+    check("fake core: a $core script that is gone IS a missing file", "| `scripts/gone.py` | git pre-commit | (missing file) |" in out)
+    check("fake core: the opening line counts the called files apart", "more scripts and helpers that another check" in out)
 
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)
