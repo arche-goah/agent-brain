@@ -86,7 +86,7 @@ const GIT_READ = /^(?:grep|log|show|diff|status|blame|ls-files)$/i;
 function readsOnly(cmd) {
   const bare = cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
   if (/\$\(|`|<\(|[<>]/.test(bare) || /(?:^|[\s;&|])\$?[A-Za-z_]\w*\s*=/.test(bare)) return false;
-  return bare.split(/&&|\|\||[;|\n]/).every((seg) => {
+  return bare.split(/&&|\|\||[;|&\n]/).every((seg) => {
     const t = seg.trim().split(/\s+/).filter(Boolean);
     if (!t.length) return true;
     // A reader with a flag that starts a program is no reader (macOS content review of #901: `rg --pre <prog>`
