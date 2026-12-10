@@ -231,7 +231,7 @@ for s in s-dup1 s-dup2; do
 done
 out=$(SESSION_AREAS_ALIVE="102,104" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
 lacks "same pid, two records -> no OVERLAP line" "$out" "brain-dd and brain-dd"
-sed -i 's/"pid":104/"pid":105/' "$D1/s-dup2.json"
+node -e 'const f=process.argv[1],fs=require("fs");fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("\"pid\":104","\"pid\":105"))' "$(native "$D1/s-dup2.json")"
 out=$(SESSION_AREAS_ALIVE="102,104,105" CLAUDE_CODE_SESSION_ID= node "$G" overlaps)
 has "control: two processes in the same folder still overlap" "$out" "OVERLAP: brain-dd and brain-dd"
 rm -f "$D1/s-dup1.json" "$D1/s-dup2.json"
