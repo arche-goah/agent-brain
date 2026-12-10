@@ -42,7 +42,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 HERE = Path(__file__).resolve().parent
-LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:\[node "[^"]*?([\w.-]+)\.cjs"\]:\s*)?'
+LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
+                   r'''\[(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
+                   r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8

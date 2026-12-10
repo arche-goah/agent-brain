@@ -74,6 +74,20 @@ with tempfile.TemporaryDirectory() as d:
                          capture_output=True, text=True, encoding="utf-8").stdout
     ok(out == "", "all quiet (a transcript without a malfunction): silent", out)
 
+# --- 2026-12-08: since 2026-11-26 every hook command carries the operator-lead preload (`node -r "<lead>" "<gate>"`);
+# the gate form read only `[node "<gate>"]`, so every malfunction since was named "a hook" (macOS instance: a
+# conditional-order-gate timeout of that day stood in the 14-day report as "a hook timed out 1x")
+PRELOAD = ('PreToolUse:Bash hook error: [node -r "$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs" '
+           '"$CLAUDE_PROJECT_DIR/core/helpers/slow-gate.cjs"]: timed out; blocking because onFailure is "block"')
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    (d / "p1.jsonl").write_text(result(PRELOAD), encoding="utf-8")
+    (d / "p2.jsonl").write_text(result(PRELOAD), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("slow-gate timed out 2x in 2 session(s)" in out, "a gate run with the operator-lead preload is named, not 'a hook'", out)
+    ok("operator-lead" not in out, "the preload is not taken for the gate", out)
+
 # --- marker rate per gate (operator 2026-11-23: "a gate that errs is a finding"): >= 20 refusals, > 50 % by marker
 def use(i, cmd):
     return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
