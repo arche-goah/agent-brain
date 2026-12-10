@@ -491,6 +491,80 @@ check "German correction without instance data" "$T/t14.jsonl" allow "$CWD"
 check "German correction with instance data, no cause" "$T/t14.jsonl" block "$DE"
 { user "los"; asst "ok"; user "ist doch schon aktiv! da ist was schief gelaufen"; asst "Ursache: der Eintrag ist ein Schnappschuss vom 16.10., ich habe ihn gefragt, ohne das Thema zu lesen."; write "core/helpers/question-gate.cjs"; write "$DE/$REG"; } > "$T/t15.jsonl"
 check "German correction with a German cause line" "$T/t15.jsonl" allow "$DE"
+# --- 2026-12-09: a cause line that ANSWERS the operator's own question is no finding about our work (Windows instance,
+# 2026-12-05: "why does the game stutter on battery" answered with "Cause not measured: ..." was held for a mechanism and a
+# register entry; design by object from the macOS instance, shared memory core/reply-899-after-the-tag-root-cause-by-object)
+DQ="$T/cwd-dq"; mkdir -p "$DQ/.claude/rules"
+printf '%s\n' '{"cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "question_patterns": ["\\b(warum|wieso|weshalb|woran liegt)\\b"], "own_action_patterns": ["\\b(ich|wir|mein\\w*|unser\\w*)\\b"], "stopword_patterns": ["^(?:offen|ursache|sobald|warum|wieso)$"]}' > "$DQ/.claude/rules/root-cause-patterns.json"
+{ user "warum ruckelt das spiel im akku"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq1.jsonl"
+check "the operator asked why; the cause line answers his question (the 2026-12-05 case)" "$T/aq1.jsonl" allow "$DQ"
+{ user "warum ruckelt das spiel im akku"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt, dann das Spiel gestartet."; } > "$T/aq2.jsonl"
+check "the same question, the cause names an own action: a finding" "$T/aq2.jsonl" block "$DQ"
+{ user "los"; asst "Ursache: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq3.jsonl"
+check "the same cause line with no question of the operator: a finding (2026-10-28 class)" "$T/aq3.jsonl" block "$DQ"
+{ user "warum ist der luefter so laut"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/aq4.jsonl"
+check "a question about something else than the cause line explains: a finding" "$T/aq4.jsonl" block "$DQ"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery when the charger is unplugged."; } > "$T/aq5.jsonl"
+check "the English question answered by its cause line (built-ins)" "$T/aq5.jsonl" allow "$CWD"
+{ user "why does the commit hang?"; asst "Cause: helpers/file-guard.cjs holds the commit while the tree is busy."; } > "$T/aq6.jsonl"
+check "a question answered by a cause that names a brain tool: a finding" "$T/aq6.jsonl" block "$CWD"
+{ user "why did you restart the server? something went wrong"; asst "Cause: the server restarts when its config changes."; } > "$T/aq7.jsonl"
+check "a correction phrased as a question stays a finding (no own action named)" "$T/aq7.jsonl" block "$CWD"
+{ user "what is on battery? why does the game stutter"; asst "My earlier count was wrong.
+Cause not measured: Windows throttles the CPU on battery."; } > "$T/aq8.jsonl"
+check "an answered question in a turn whose own text finds a mishap: a finding" "$T/aq8.jsonl" block "$CWD"
+# content review of #908 (macOS instance, 2026-12-09): ten probes; six passed on the first head that main held - each a
+# why-question answered by an impersonal or passive cause about OUR work, or a "?" inside a URL. P1-P10 as written there
+# (P5, P6, P8 and P10 were described, not quoted: rebuilt to the description).
+DQ2="$T/cwd-dq2"; mkdir -p "$DQ2/.claude/rules"
+printf '%s\n' '{"cause_patterns": ["^[ \\t>*_-]*ursache\\b[^\\n]{0,24}:"], "question_patterns": ["\\b(warum|wieso|weshalb|woran liegt)\\b"], "own_action_patterns": ["\\b(ich|wir|mein\\w*|unser\\w*|skript\\w*|einstellung\\w*)\\b"], "stopword_patterns": ["^(?:offen|ursache|sobald|warum|wieso|seit)$"]}' > "$DQ2/.claude/rules/root-cause-patterns.json"
+# P1 and P3 since 2026-12-10 (second review): "of ours" is measured - the session made the commit / the merge in an earlier turn
+{ user "close the dispatcher bracket"; bcmd p1c "git commit -am 'dispatcher: close the bracket'"; asst "done"
+  user "why does the build fail?"; asst "Cause: the build fails because commit 4f2a1c9 dropped a bracket in the dispatcher."; } > "$T/rp1.jsonl"
+check "P1 a cause about a commit of ours (the session committed it) stays a finding" "$T/rp1.jsonl" block "$CWD"
+{ user "why does the dispatcher deny every call?"; asst "Cause: pretool-dispatcher denies every call since its matcher list became empty."; } > "$T/rp2.jsonl"
+check "P2 a bare tool name of ours stays a finding" "$T/rp2.jsonl" block "$CWD"
+{ user "merge the feature and tag it"; bcmd p3c "git merge feat/x && git tag v2.1.0"; asst "merged"
+  user "why is the release tag missing?"; asst "Cause: the release tag was never pushed after the merge."; } > "$T/rp3.jsonl"
+check "P3 a passive own omission (the session merged and tagged) stays a finding" "$T/rp3.jsonl" block "$CWD"
+{ user "see https://x.test/a?b=1 - the lint is red"; asst "Cause: the lint is red because a fixture name changed."; } > "$T/rp4.jsonl"
+check "P4 a ? inside a URL asks nothing" "$T/rp4.jsonl" block "$CWD"
+{ user "why does the game stutter? The battery is at 20 percent."; asst "Cause not measured: Windows throttles the CPU on battery."; } > "$T/rp5.jsonl"
+check "P5 the shared word stands outside the question sentence" "$T/rp5.jsonl" block "$CWD"
+{ user "warum ruckelt das spiel im akku?"; asst "Ursache offen: Windows drosselt die CPU am Akku, sobald das Netzteil fehlt."; } > "$T/rp6.jsonl"
+check "P6 an instance with cause_patterns only (no own-action words) gets no pass" "$T/rp6.jsonl" block "$DE"
+{ user "warum ist der export leer"; asst "Ursache: der Export ist leer, seit der Filter im Skript falsch gesetzt ist."; } > "$T/rp7.jsonl"
+check "P7 a German passive cause about our script stays a finding (instance artefact words)" "$T/rp7.jsonl" block "$DQ2"
+{ user "why is the fan loud?"; asst "Cause: the agent configured the fan curve to silent."; } > "$T/rp8.jsonl"
+check "P8 the agent named as actor stays a finding" "$T/rp8.jsonl" block "$CWD"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery when the charger is unplugged.
+Cause: the battery profile set earlier in this run caps the game at 30 fps."; } > "$T/rp9.jsonl"
+check "P9 a second cause line about an own setting of this run stays a finding" "$T/rp9.jsonl" block "$CWD"
+check "P10 the battery question answered by its cause line passes" "$T/aq5.jsonl" allow "$CWD"
+{ user "why does the export come out empty?"; write "$CWD/src/export_filter.txt" "x"; asst "Cause: the export filter drops every row without a date (export_filter)."; } > "$T/rp11.jsonl"
+check "a cause naming a file this turn wrote (without its extension) stays a finding" "$T/rp11.jsonl" block "$CWD"
+{ user "why does the game stutter on battery?"; asst "Cause not measured: Windows throttles the CPU on battery (see https://x.test/power?id=1)."; } > "$T/rp12.jsonl"
+check "a ? inside a URL of the answer does not undo a real question (control)" "$T/rp12.jsonl" allow "$CWD"
+{ user "warum ruckelt das spiel im akku?"; asst "Ursache: ich habe vorhin den Energiesparplan auf Akku gestellt."; } > "$T/aq9.jsonl"
+check "an instance with own cause words but no own-action words gets no pass (its first person is invisible)" "$T/aq9.jsonl" block "$DE"
+# second content review of #908 (macOS instance, 2026-12-10): the impersonal "why is X empty/broken/black?" answered by our
+# own earlier change passed every word list. "Our work" is now what the SESSION touched - written paths, commands, MCP
+# inputs, this turn and earlier ones: each probe is held once the session acted on the object its cause line names.
+mcpc() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"%s","input":{"code":%s}}]}}\n' "$1" "$2" "$(js "$3")"; }
+{ user "export the renders as jpg"; bcmd q1 "sed -i 's/png/jpg/' config/export-filter.ini"; asst "set"
+  user "why is the output folder empty now?"; asst "Cause: the output folder is empty because the export filter was set to the wrong extension."; } > "$T/tq1.jsonl"
+check "probe 1: empty output folder, the cause names the export filter the session changed (a command)" "$T/tq1.jsonl" block "$CWD"
+{ user "move the css"; write "site/stylesheet.css" "body{}"; asst "moved"
+  user "why does the page look broken?"; asst "Cause: the page looks broken because the stylesheet link points at the old folder."; } > "$T/tq2.jsonl"
+check "probe 2: broken page, the cause names the stylesheet the session wrote (an earlier turn)" "$T/tq2.jsonl" block "$CWD"
+{ user "frame the facade"; mcpc q3 mcp__blender__execute_blender_code "bpy.data.objects['Camera'].location = (0, 2, 1)"; asst "placed"
+  user "why is the render black?"; asst "Cause: the render is black because the camera was placed inside the wall."; } > "$T/tq3.jsonl"
+check "probe 3: black render, the cause names the camera the session moved (an MCP call)" "$T/tq3.jsonl" block "$CWD"
+{ user "update the stylesheet"; write "site/stylesheet.css" "body{}"; asst "updated"
+  user "why does the projector flicker?"; asst "Cause not measured: the projector flickers because its refresh runs at 50 Hz against the 60 Hz mains."; } > "$T/tq4.jsonl"
+check "control: projector flicker with an outside 50/60 Hz cause, the session touched something else" "$T/tq4.jsonl" allow "$CWD"
+{ user "why is the output folder empty now?"; asst "Cause: the output folder is empty because the export filter was set to the wrong extension."; } > "$T/tq5.jsonl"
+check "control: the same cause line in a session that touched nothing it names (an outside cause by measurement)" "$T/tq5.jsonl" allow "$CWD"
 # --- 2026-12-02 (macOS instance, 85 transcripts / 21 days: 5 of 5): a correction about the agent's conduct answered with a
 # technical cause only - the line says why a check did not stop the agent, never why the agent did it
 { user "go"; asst "ok"; user "why did you add one file to the allow list? that is superficial, something went wrong"; asst "Cause: docs/business is a symlink to a repo outside the allowed folders, so every edit there asks."; write "core/helpers/question-gate.cjs"; write "$CWD/$REG"; } > "$T/oc1.jsonl"
@@ -556,6 +630,11 @@ SLUG="$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]).r
 mkdir -p "$T/fakehome/.claude/projects/$SLUG"; cp "$RD/a.jsonl" "$T/fakehome/.claude/projects/$SLUG/"
 out="$(cd "$PROJ" && HOME="$(native "$T/fakehome")" USERPROFILE="$(native "$T/fakehome")" CLAUDE_PROJECT_DIR="$(native "$PROJ")" node "$G" --review 10 2>&1)"
 case "$out" in *'transcripts 1 ·'*) ok "review finds the project's transcripts by the minted folder name";; *) bad "review default dir: $out";; esac
+# 2026-12-09: the review counts and lists the turns the answer rule releases, so they can be judged by hand
+RQ="$T/review-answer"; mkdir -p "$RQ"; cp "$T/aq5.jsonl" "$T/t20.jsonl" "$RQ/"
+out="$(cd "$CWD" && node "$G" --review 10 --dir "$(native "$RQ")" 2>&1)"
+case "$out" in *'without a mechanism write in the same turn 2 (100 %), of them answering the operator'"'"'s own question 1'*'stutter on battery?" -> "Cause not measured'*) ok "review counts and lists the answers to the operator's question";;
+  *) bad "review answer count: ${out:0:400}";; esac
 out="$(cd "$CWD" && node "$G" --review 10 --dir "$T/nowhere" 2>&1)"
 case "$out" in *'no transcripts under'*) ok "review without transcripts says so";; *) bad "review nowhere: $out";; esac
 
@@ -651,6 +730,10 @@ pre "a ledger or register (.md) passes" "$T/p1.jsonl" "docs/maintenance/carrier-
 TMPN="$(node -e 'process.stdout.write(require("os").tmpdir())')"
 pre "a throwaway script in the temp area passes" "$T/p1.jsonl" "$TMPN/session-x/scratchpad/count-lines.py" allow
 pre "control: the same script name in the project still holds" "$T/p1.jsonl" "scratchpad/count-lines.py" deny
+# Windows review of #710: a project worktree under the scratchpad is real work, not a throwaway - only a path outside a
+# git work tree is exempt
+git init -q "$T/wt" && mkdir -p "$T/wt/models"
+pre "a project worktree in the temp area still holds" "$T/p1.jsonl" "$(native "$T")/wt/models/card_holder.py" deny
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; write "tools/print_gates.py"; } > "$T/p2.jsonl"
 pre "a carrier already written this turn frees the instance edit" "$T/p2.jsonl" "models/card-holder/card_holder.py" allow
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; asst "Carrier: none - a one-off typo in a label, no tool produced it"; } > "$T/p3.jsonl"

@@ -22,7 +22,8 @@
  * carries `dependencies.json` (a suite, or the core), the thread needs, per required OS, a line
  * that names the OS and says OK / pass / green / rc 0, in a text that names the head's short
  * sha. Required OS: `required_os` in that file, default macOS + Windows. Otherwise the merge
- * names itself a beta: `# BETA-MERGE: <system checked>, <other> open` in the call.
+ * names itself a beta: `# BETA-MERGE: <system checked>, <other> open` in the call. A PR whose base is the release
+ * branch (train/next) needs none (2026-12-10): the cut's full 3-OS run and the one release review carry it.
  *
  * THIRD CHECK — CI green at the head (`# CI-RED-OK: <why>` overrides); FOURTH CHECK — no own
  * finding left open in the thread (`# FINDING-CLOSED: <where>` overrides). Both read merge-table
@@ -57,7 +58,7 @@ function target(cmd) {
 
 function readPr(t) {
   const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles'];
+  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
   const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(out);
@@ -152,6 +153,14 @@ function dataOnly(pr, deps) {
 
 function uncovered(pr, deps, repo, nr) {
   if (!deps) return [];
+  // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch needs no hand OS check at its head - the one
+  // full 3-OS run at the cut and the one review round at the release head carry it (content-review-gate.cjs
+  // checkRelease). A merge into main keeps this check.
+  const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
+  if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
+    console.error(`merge-request-gate: ${repo}#${nr} goes into ${RELEASE_BRANCH} - no hand OS check at its head; the cut's 3-OS run and the release review carry it`);
+    return [];
+  }
   if (dataOnly(pr, deps)) {
     console.error('merge-request-gate: every file is under the suite\'s data_paths - a data change, no OS OK required');
     return [];

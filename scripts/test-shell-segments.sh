@@ -28,5 +28,9 @@ te "a grep pattern that looks like a path is no target" 'grep -n "docs/maintenan
 te "a > inside quotes is no target" 'echo "a > b.txt"; git commit -m "x > c.md" -- d.md' '[]'
 te "python -c that only reads is no target" "python3 -c 'print(open(\"docs/r.md\").read())'" '[]'
 te "/dev/null and a closing paren are no target" 'x=$(ls a 2>/dev/null)' '[]'
+# Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
+SS="$(dirname "$0")/../helpers/shell-segments.cjs"
+got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")
+[ "$got" = "D:/w/l.md true /d/w/l.md" ] && ok "fromShellPath: /d/... and /tmp map on win32 only" || bad "fromShellPath: got $got"
 echo
 [ "$fail" -eq 0 ] && echo "shell-segments: all cases pass" || { echo "shell-segments: FAILURE"; exit 1; }

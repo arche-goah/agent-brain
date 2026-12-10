@@ -37,6 +37,9 @@ function start() {
   if (process.env.BRAIN_HOOK_TIMING === '0') return;
   const script = process.argv[1] || '';
   if (path.basename(script) === 'hook-timing.cjs') return; // the report itself is no hook
+  // A gate in a worker thread of helpers/pretool-dispatcher.cjs: the dispatcher writes its lines (uptime here is the
+  // process's, not the gate's).
+  if (!require('worker_threads').isMainThread) return;
   const file = logFile();
   const id = `${process.pid}-${Date.now()}`;
   const hook = path.basename(script);
@@ -68,8 +71,11 @@ function report(files) {
   const by = {};
   for (const [id, s] of starts) {
     const b = (by[s.hook] = by[s.hook] || { runs: 0, unfinished: [], ms: [], boot: [] });
-    b.runs++; b.boot.push(s.boot_ms);
+    b.runs++;
     const e = ends.get(id);
+    // the dispatcher knows a gate's boot only at its end (helpers/pretool-dispatcher.cjs)
+    const boot = Number.isFinite(s.boot_ms) ? s.boot_ms : e && Number.isFinite(e.boot_ms) ? e.boot_ms : null;
+    if (boot !== null) b.boot.push(boot);
     if (e) b.ms.push(e.ms); else b.unfinished.push(s.t);
   }
   const out = [];
@@ -90,4 +96,4 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { report, logFile };
+module.exports = { report, logFile, append };
