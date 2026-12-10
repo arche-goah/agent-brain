@@ -133,7 +133,7 @@ if (require.main === module) {
         const dir = path.join(root, '.claude-state');
         fs.mkdirSync(dir, { recursive: true });
         fs.appendFileSync(path.join(dir, 'path-copy.jsonl'), JSON.stringify({ at: new Date().toISOString(), found: r }) + '\n');
-      } catch (e) { /* a recorder never fails the turn */ }
+      } catch (e) { /* a recorder never fails the turn */ }  // CHECK-OK: a record that cannot be written changes no verdict
       exit(0);
     }
     if (r.length) {
