@@ -149,7 +149,9 @@ order="$(tr '\n' ' ' < "$QLOG")"
 grep -q "queued at position 3 of 3" "$T/qc.out" && grep -q "first in line: pid" "$T/qc.out" \
   && ok "the queue line names the position and who is first" || bad "queue line: $(cat "$T/qc.out")"
 # A ticket whose run died never blocks the queue.
-git -C "$T/qa" -c user.name=t -c user.email=t@t commit -q --allow-empty -m dead
+# a changed tree: a commit with an already green tree inherits its stamp before it ever reaches the queue
+echo dead > "$T/qa/dead.txt"; git -C "$T/qa" add dead.txt
+git -C "$T/qa" -c user.name=t -c user.email=t@t commit -q -m dead
 mkdir -p "$CORE_PUSH_LINT_LOCK.queue"; echo "ghost 0000000" > "$CORE_PUSH_LINT_LOCK.queue/00000000000000000001-999999"
 CORE_PUSH_LINT_POLL=1 bash "$S" "$T/qa" > "$T/qdead.out" 2>&1; rdead=$?
 [ "$rdead" -eq 0 ] && [ ! -e "$CORE_PUSH_LINT_LOCK.queue/00000000000000000001-999999" ] \
