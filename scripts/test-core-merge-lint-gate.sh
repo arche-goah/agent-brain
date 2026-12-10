@@ -31,6 +31,10 @@ REFS='{"refs/pull/7/head":"aaaa111","refs/heads/main":"cccc333"}'
 probe "same stamp, main moved" "gh pr merge 7 -R example-org/core --squash" block
 # 2026-12-09 (pin #909): main already in the head - the merged tree is the head's, no stamp needed
 verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BEHIND=0 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+# One review round (operator 2026-12-10): a PR into train/next merges on its PR CI, no stamp; a merge into main keeps it
+verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
+verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 probe "another repo is not gated" "gh pr merge 7 -R example-org/other --squash" allow
 probe "the name as an argument is no merge" "grep -n 'gh pr merge 7 -R example-org/core' notes.md" allow
 # The head is the branch, not the pull ref (2026-10-31: refs/pull/N/head one push behind the branch).

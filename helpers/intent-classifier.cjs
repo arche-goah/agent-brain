@@ -133,7 +133,13 @@ function resolveBin(bin, platform = process.platform, pathEnv = process.env.PATH
 }
 
 function modelVerdict(text) {
-  const args = ['-p', '--model', MODEL, '--settings', '{"disableAllHooks": true}'];
+  // LEAN call (measured 2026-12-07 on the macOS instance, cwd = the temp folder as below): the plain form loaded the default
+  // system prompt, every tool and MCP server - 29 092 tokens, 0.070 USD cold / 0.003 USD warm; with an own system prompt, no
+  // tools and no MCP: 2 993 tokens, 0.012 USD cold / 0.0004 USD warm, same 0.9-1.3 s. `--bare` is no option: it skips the
+  // keychain login ("Not logged in").
+  const args = ['-p', '--model', MODEL, '--settings', '{"disableAllHooks": true}',
+    '--system-prompt', 'You classify text for a monitoring tool and answer with exactly one line of JSON.',
+    '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
   // a .cjs/.js stub runs through node - the fixture's stand-in for the model on every OS (no shebang on Windows)
   const [cmd, pre] = resolveBin(BIN);
   if (!cmd) { modelVerdict.why = `no ${BIN} binary found on PATH (win32: .exe, or the npm shim's target)`; return null; }

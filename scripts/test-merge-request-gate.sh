@@ -77,6 +77,14 @@ spr 'feat: x' '["Windows OK at head `abc1234` - npm test rc 0.", "macOS: tests p
 sprobe "control: the same Windows OK plus a macOS line of its own" "$M" allow "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`, macOS: all 256 pass at head `abc1234`"]'
 sprobe "a labelled second verdict in the same line (macOS:) stays a macOS OK" "$M" allow "$D"
+# One review round (operator 2026-12-10): a PR into train/next needs no hand OS check at its head; into main it does.
+bpr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", baseRefName: process.argv[1], body: "feat: x", comments: []}))' "$1" > "$T/pr.json"; }
+bpr train/next
+sprobe "a PR into train/next without hand OS checks" "$M" allow "$D"
+bpr main
+sprobe "control: the same PR into main without hand OS checks" "$M" block "$D"
+bpr train/next-old
+sprobe "control: a base that only starts like train/next" "$M" block "$D"
 # 2026-12-09 (release 2.1.9, #902/#909): a release-only diff inherits the OS checks of its head.
 printf 'const f=process.env.REL_DIFF;process.stdout.write(f?require("fs").readFileSync(f,"utf8"):"")\n' > "$T/rel.js"
 printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 9.9.9\ndiff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n-  "version": "9.9.8",\n+  "version": "9.9.9",\n' > "$T/rel.diff"

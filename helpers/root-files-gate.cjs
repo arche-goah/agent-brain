@@ -39,15 +39,23 @@ function allowed(root) {
   return new Set([...CORE, ...own]);
 }
 
-/** Untracked, not ignored files directly in `root` that are not on the list. */
+/** Untracked or newly staged (added, renamed or copied into place), not ignored files directly in `root` that are
+ * not on the list. A staged new file is still new to the root (weak-checks run 2026-11-29, G22: `git add` of a stray
+ * file made it invisible here). */
 function stray(root) {
   const out = execFileSync('git', ['-C', root, 'status', '--porcelain', '-z', '--untracked-files=normal'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const ok = allowed(root);
-  return out.split('\0')
-    .filter((e) => e.startsWith('?? '))
-    .map((e) => e.slice(3))
-    .filter((p) => !p.includes('/') && !ok.has(p)); // an untracked folder ends in "/"
+  const fresh = [];
+  const parts = out.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i];
+    if (e.length < 4) continue;
+    const x = e[0];
+    if (x === 'R' || x === 'C') i++; // -z: the source path follows as its own field
+    if (e.startsWith('?? ') || 'ARC'.includes(x)) fresh.push(e.slice(3));
+  }
+  return fresh.filter((p) => !p.includes('/') && !ok.has(p)); // an untracked folder ends in "/"
 }
 
 module.exports = { stray, CORE };

@@ -67,6 +67,10 @@ if [ -f "$root/scripts/leak-scan.py" ]; then
     LEAK_NAMES_JSON="$(cat "$brain/.claude/rules/leak-names.json")" run_check "leak-scan" "$py" "$root/scripts/leak-scan.py" ${ls_args[@]+"${ls_args[@]}"}
   else
     run_check "leak-scan" "$py" "$root/scripts/leak-scan.py" ${ls_args[@]+"${ls_args[@]}"}
+    # Said, not silent (2026-12-06): this hook finds the brain as the folder above the core it runs from; where none
+    # carries a watch list, person names are not checked in this commit. A brain's own repo has its own list.
+    [ -f "$root/.claude/rules/leak-names.json" ] || [ -n "${LEAK_NAMES_JSON:-}" ] || \
+      echo "pre-commit: note - person names not checked: no brain watch list at $brain/.claude/rules/leak-names.json" >&2
   fi
 fi
 
@@ -163,6 +167,19 @@ behind_check() {
   br=$(git symbolic-ref --short HEAD 2>/dev/null) || return 0
   remote=$(git config "branch.$br.remote" 2>/dev/null)
   [ -n "$remote" ] && [ "$remote" != "." ] || return 0
+  # A work branch that tracks the remote's DEFAULT branch is not "behind" when main moves (2026-12-08, measured on the
+  # macOS instance): `git worktree add -b <branch> origin/main` sets origin/main as its upstream, and every merge into
+  # main refused its commits - a branch stacked on an open PR was then committed with --no-verify twice. Its base is
+  # judged by its own PR. Only that case is skipped (Windows review of the fix: keying on "same name" let a branch
+  # tracking a FEATURE branch under another name through, the very "pushed past this checkout" case): the upstream is
+  # refs/heads/main or the branch <remote>/HEAD names, and the local branch is not that branch.
+  local merge def
+  merge=$(git config "branch.$br.merge" 2>/dev/null)
+  def=$(git symbolic-ref -q --short "refs/remotes/$remote/HEAD" 2>/dev/null); def=${def#"$remote"/}
+  case "$merge" in
+    refs/heads/main) [ "$br" != main ] && return 0 ;;
+    "refs/heads/$def") [ -n "$def" ] && [ "$br" != "$def" ] && return 0 ;;
+  esac
   # A watched background fetch, not `timeout` (stock macOS has none, os-traps OS-16).
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true git fetch -q --no-write-fetch-head "$remote" >/dev/null 2>&1 &
   fpid=$!
@@ -293,6 +310,15 @@ covers_check() {
   done
 }
 covers_check
+
+# A change to the operator's rule file carries the operator's word in the protocol (operator decision 2026-12-06 on the
+# macOS instance: the AI rewrites .claude/rules/feedback.md without a permission dialog, under the same rules - a pointer
+# and the operator's wording). The dialog went from templates/settings.json; this check holds what it guarded: a staged
+# feedback.md change needs a staged protocol addition with a dated quotation (or an anchored maintenance line), and a
+# removed rule needs the operator's quoted word that replaces it. Only in a brain (the file is staged), in seconds.
+if [ -f "$core/scripts/feedback-change-check.py" ] && git diff --cached --name-only | grep -qx '.claude/rules/feedback.md'; then
+  run_check "feedback rules carry the operator's word (feedback-change-check)" "$py" "$core/scripts/feedback-change-check.py"
+fi
 
 # The content guard (malicious-content classes: invisible characters, bidi controls), where the repo ships it. Measured
 # 2026-11-12 on the macOS instance: an agent's fixture carried a literal U+FEFF, its commits passed leak-scan, and only

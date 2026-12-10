@@ -91,6 +91,26 @@ pr "$TRAIN" "$(cmt "$(review "$TWIN" "${OLD:0:7}")")"
 run; expect "a content review at an older head does not" "$([ "$RC" = 3 ] && grep -q '^OWED' <<<"$OUT" && launched; echo $?)"
 brain '{"enabled": true}'; pr "$TRAIN" "$(cmt "$(review "$PEER" "${HEAD:0:7}")")"
 run; expect "the peer's own review at the head does not pay this side's" "$([ "$RC" = 3 ] && grep -q '^OWED' <<<"$OUT"; echo $?)"
+# The real form (#946, 2026-12-10T17:23:52Z, the Windows review): full 40-hex sha on the head and Verdict lines, `Model:`
+# as a model id, a short `Gaps:` lead line - the dry run that evening named #946 owed only because it ran before this.
+cat > "$T/rev946.txt" <<'EOF'
+Windows content review at train head 224bd98b399b8f989797f35addeadd7a05de5c79: approve
+Windows: OK at 224bd98 - core-merge-lint: GREEN PR #946 head 224bd98 + main 1198cee - ci-lint-local: all 16 step(s) passed (0 skipped on request, 0 NOT checked); 23 neighbour fixture(s), 0 failed
+
+Fit: The train is what the body says it is and nothing more. `git log --first-parent origin/main..224bd98b` holds exactly 19 PR merges plus the wagon.
+Design: Every blocking finding this instance raised on a member is closed in the merged state, measured, not taken from the answers.
+Cost: The release costs one more merge into main of a train whose full 3-OS run was already green on cc5a18a.
+Gaps: What I fed it to break it, and what came out:
+- a direct commit on train/next with a green full run: refused, branch untouched.
+Model: claude-opus-5-5
+Verdict: approve at 224bd98b399b8f989797f35addeadd7a05de5c79
+<!-- instance-key: KEY -->
+EOF
+node -e 'const fs = require("fs"); const t = fs.readFileSync(process.argv[1], "utf8").replace("KEY", process.argv[2]);
+  process.stdout.write(JSON.stringify([{ body: t, createdAt: "2026-12-10T17:23:52Z" }]))' "$(native "$T/rev946.txt")" "$TWIN" > "$T/c946.json"
+brain '{"enabled": true}'
+HEAD_SAVE=$HEAD; HEAD=224bd98b399b8f989797f35addeadd7a05de5c79; pr "$TRAIN" "$(cat "$T/c946.json")"; HEAD=$HEAD_SAVE
+run; expect "the real Windows review form of #946 (full sha, model id) pays it" "$([ "$RC" = 0 ] && ! launched && ! grep -q OWED <<<"$OUT"; echo $?)"
 
 # 4. a live session on this machine gets grace; past the grace the run starts anyway
 brain '{"enabled": true, "grace_minutes": 30}'; pr "$TRAIN" '[]'; SESSIONS=1

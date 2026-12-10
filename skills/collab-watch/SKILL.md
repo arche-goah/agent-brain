@@ -101,6 +101,13 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
 Arming IS the order. Observation mode ("only report", "do not merge") is the explicit
 opt-out and holds for that session only.
 
+0. **A PR into `train/next` is not reviewed on its own** (operator 2026-12-08/12-10, one review round per
+   release): once the author's fast lint is done and its PR CI is green (`ci-watch.sh`, exit 0), the watch merges
+   it into `train/next` — no content review, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`, `merge-request-gate.cjs`
+   pass it). The one content review round happens at the `train/next` head before the cut, on the release PR
+   `train/next -> main`, with a verdict line per member (`docs/content-review.md`, "Merge trains"); its findings
+   come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to every other PR
+   and to that release review.
 1. **Review with evidence chain.** Read diff, PR text and the WHOLE thread (comments carry
    the history, not only `reviews`). **Judge the content, not only the function** (operator
    order 2026-11-10): how is it built, does it fit the whole, does something already do it —
