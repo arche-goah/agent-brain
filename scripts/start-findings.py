@@ -194,7 +194,7 @@ class locked:
                     if time.time() - self.p.stat().st_mtime > self.STALE:
                         self.p.unlink()
                         continue
-                except OSError:
+                except OSError:  # CHECK-OK: the lock file vanished between the failed create and the stat (its holder released it) - the loop retries the create
                     continue
                 if time.time() > end:
                     return self
@@ -206,7 +206,7 @@ class locked:
         if self.held:
             try:
                 self.p.unlink()
-            except OSError:
+            except OSError:  # CHECK-OK: releasing is best effort - a lock that stays is a crashed holder's and the next run takes it over after STALE seconds
                 pass
         return False
 
