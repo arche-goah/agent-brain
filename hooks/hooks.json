@@ -242,7 +242,7 @@
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/no-input-control.cjs\"",
-            "timeout": 5,
+            "timeout": 10,
             "onFailure": "block"
           }
         ]
@@ -402,6 +402,11 @@
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/topic-sources.cjs\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/inbox-hint.cjs\"",
             "timeout": 5
           }
         ]
