@@ -232,34 +232,48 @@ const HEX_RX = /\b[0-9a-f]{7,40}\b/gi;
 const HEAD_LINE_RX = /\b(?:head\s+(?:reviewed|read|checked)|reviewed\s+(?:at|head)|review\s+(?:at|of))\b/i;
 /** A line that names a sha the reviewer says it did NOT read ("moved to <sha> since, which I have not read"). */
 const UNREAD_RX = /\bnot\s+(?:yet\s+)?(?:read|reviewed|checked|looked\s+at)\b|\bunread\b/i;
-/** The review's lines outside fenced code blocks and `>` quotes (the prose the reviewer signs). */
+/** The review's lines outside fenced code blocks, indented (four-space or tab) code blocks and `>` quotes (the prose the
+ * reviewer signs). An indented block starts only after a blank line, as in Markdown, where it cannot interrupt a
+ * paragraph (Windows review of #713: a head sha in an indented block counted as signed). */
 function proseLines(text) {
   const out = [];
   let fence = null;
+  let blank = true;
+  let indented = false;
   for (const raw of String(text || '').split(/\r?\n/)) {
     if (fence) {
       const c = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
       if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
       continue;
     }
+    if (!raw.trim()) { blank = true; continue; }
+    const code = /^(?: {4}|\t)/.test(raw) && (blank || indented);
+    blank = false;
+    indented = code;
+    if (code) continue;
     const o = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/.exec(raw);
     if (o) { fence = o[1] || o[2]; continue; }
     if (!/^\s*>/.test(raw)) out.push(raw);
   }
   return out;
 }
+/** A range `<old>..<head>` (or `...`): it signs its RIGHT end (Windows review of #713: "Verdict: OK for the delta
+ * <old>..<head>" signed the old end and held the train). */
+const RANGE_RX = /\b([0-9a-f]{7,40})\.{2,3}([0-9a-f]{7,40})\b/gi;
+const rightEnds = (line) => String(line || '').replace(RANGE_RX, '$2');
 /** The sha(s) a review signs (lowercase hex tokens), read in this order (Windows train review at d06e26e, 2026-11-29:
  * a sha anywhere - in a fence, in "moved to <sha> since, not read" - counted as "reviewed at"): (1) the first sha on the
  * `Verdict:` line; (2) else the first sha on each head line ("Train head reviewed: <sha>", "Reviewed at <sha>"); (3) else
- * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. */
+ * every sha in the prose outside fences and quotes, except on a line that says the sha was not read. A range reads as
+ * its right end everywhere. */
 function signedShas(text) {
-  const first = (line) => ((String(line || '').match(HEX_RX) || [])[0] || '').toLowerCase();
+  const first = (line) => ((rightEnds(line).match(HEX_RX) || [])[0] || '').toLowerCase();
   const v = first(verdictLine(text));
   if (v) return [v];
   const lines = proseLines(text);
   const heads = lines.filter((l) => HEAD_LINE_RX.test(l)).map(first).filter(Boolean);
   if (heads.length) return [...new Set(heads)];
-  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (l.match(HEX_RX) || []).map((x) => x.toLowerCase())))];
+  return [...new Set(lines.filter((l) => !UNREAD_RX.test(l)).flatMap((l) => (rightEnds(l).match(HEX_RX) || []).map((x) => x.toLowerCase())))];
 }
 /** Does `text` sign `sha` (a 7-40 hex prefix of it, as a word, read by signedShas())? */
 const namesSha = (text, sha) => !!sha && signedShas(text).some((x) => sha.startsWith(x));
