@@ -317,7 +317,60 @@ def addressees(title: str) -> str | None:
 # language the repo is written in. Constant on purpose — the lint has no instance-data hook,
 # and a request phrased otherwise is a miss in the safe direction (no finding).
 CHECK_PART = r"(?:check|run|test|verif|lauf|pr(?:\xfc|ue)f|pruef)"
-WINDOWS_CHECK = re.compile(r"(?=.*\bwin(?:dows)?\b)(?=.*" + CHECK_PART + ")", re.I | re.S)
+# The OS and the check word must stand in ONE sentence, the check word as a word start ("latest", "truncate" are no
+# test/run), and a name is no request: an entry id, a URL or a code span is taken out first. A question asks a check
+# only with a request form ("could you", "please"). Measured 2026-11-29 on the macOS instance, three false holds: a
+# reply that named the id `note-windows-train-711-...` (twice) and a design question "Anything on Windows (path,
+# shell) that would make the probe report false greens?" - Windows in one sentence, "check" in another.
+WINDOWS_WORD = re.compile(r"\bwin(?:dows)?\b", re.I)
+CHECK_WORD = re.compile(r"\b(?:re-?|gegen)?" + CHECK_PART, re.I)
+ENTRY_ID = (r"\b\w+/LOG@\S+|\b(?:request|reply|note|claim|info|decision|lesson)-[\w.-]+"
+            r"|\b[\w.-]+-20\d\d-\d\d-\d\d\b")
+ENTRY_IDS = re.compile(ENTRY_ID, re.I)
+NAMES = re.compile(r"https?://\S+|" + ENTRY_ID, re.I)
+QUESTION_ASK = re.compile(r"\b(?:please|bitte|(?:could|can|would|will) you|k(?:\xf6|oe)nntest du|kannst du)\b", re.I)
+# "Please, on Windows, at this head: ..." and "Ask: fixtures green on Windows" ask with the OS as the place of the run,
+# though the clause holds no check word or reads as a report ("green").
+ASK_ON_WINDOWS = re.compile(r"(?=.*(?:\bplease\b|\bbitte\b|\bask:|\bwanted\b|\bneeded\b))"
+                            r"(?=.*\b(?:on|auf|unter)\s+windows\b)", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+WINDOWS_LEAD_IN = re.compile(r"^[^\n]*\bwin(?:dows)?\b[^\n:]*:\s*(?:\*\*)?\s*$", re.I | re.M)
+ASK_OS_OK = re.compile(r"\b(?:post|give|send)\b[^.\n]{0,40}\bwin(?:dows)?\s+(?:hand[- ])?ok\b", re.I)
+
+
+def windows_check_asked(text: str, request: bool = False, ok_line: bool = True) -> bool:
+    """True when `text` asks for a check on Windows: one sentence names Windows and a check word (outside its report
+    clauses), or the title (first line) or an address line (`AN ...` / `TO ...`) names Windows and a sentence asks.
+    A request or reply (`request=True`) asks for work: there Windows and a check word anywhere in its non-question,
+    non-report text count, as before - a list under "What only Windows can answer:" or "Also from Windows:" asks a
+    Windows run without both in one sentence (replay 2026-11-29: 10 such requests to os:windows), and with `ok_line`
+    "post the Windows OK" asks for the OK. Ids, URLs and plain questions are out in every mode."""
+    plain = NAMES.sub(" ", text or "")
+    lines = plain.split("\n")
+    head = " ".join([lines[0]] + [ln for ln in lines[1:] if re.match(r"\s*(?:\*\*)?(?:AN|TO)\b", ln)])
+    head_win = bool(WINDOWS_WORD.search(" ".join(non_report_clauses(head, CHECK_WORD.search))))
+    kept = []
+    for s in SENTENCE.split(plain):
+        if s.rstrip().endswith("?") and not QUESTION_ASK.search(s):
+            # a plain question is no ask - unless a request's title or address names Windows: then its questions with
+            # a check word ask the Windows run (Windows review of #727, 2026-12-02: "Two questions for the Windows
+            # box" / "Does bash scripts/test-x.sh pass at head ...?" went unheld). A question that names Windows only
+            # inside itself stays a design question.
+            if request and head_win and CHECK_WORD.search(" ".join(non_report_clauses(s, CHECK_WORD.search))):
+                return True
+            continue
+        if ASK_ON_WINDOWS.search(s):
+            return True
+        c = " ".join(non_report_clauses(s, CHECK_WORD.search))
+        if CHECK_WORD.search(c) and (head_win or WINDOWS_WORD.search(c)):
+            return True
+        kept.append(c)
+    rest = " ".join(kept)
+    # "post the structured Windows OK" asks for the OK: its "OK" is the thing asked, no report (608, 2026-11-18)
+    # a lead-in line naming Windows ("**What only Windows can answer:**", "Also from Windows:") opens a list of asks,
+    # questions included (632/633, 2026-11-23: its asks were plain questions under that line)
+    return request and (bool(WINDOWS_WORD.search(rest) and CHECK_WORD.search(rest))
+                        or bool(WINDOWS_LEAD_IN.search(plain)) or (ok_line and bool(ASK_OS_OK.search(plain))))
 
 # A clause that reports a state already reached and carries no check word is a report: an OS named in it is
 # not asked (2026-11-06 on the macOS instance: "Windows check at head, please, ... (macOS OK is posted on both,
@@ -393,7 +446,8 @@ def one_machine_target_finding(reason: str, audience: str, parties: dict) -> tup
     return f"one-machine reason does not name its target {dev} - it says nothing about that machine", fix
 
 
-def windows_check_to_one_device(text: str, audience: str, parties: dict) -> str | None:
+def windows_check_to_one_device(text: str, audience: str, parties: dict, request: bool = False,
+                                ok_line: bool = True) -> str | None:
     """The single Windows device a Windows check is sent to, when it should go to
     `os:windows` instead; None when the message is fine (or is no Windows check).
     Device ids are taken out of the text first: a LOG heading carries its addressees, and an id
@@ -405,8 +459,7 @@ def windows_check_to_one_device(text: str, audience: str, parties: dict) -> str 
         plain = re.sub(r"(?<![\w-])" + re.escape(dev) + r"(?![\w-])", " ", plain, flags=re.I)
     if ONE_MACHINE.search(plain):
         return None
-    plain = " ".join(non_report_clauses(plain, lambda c: re.search(CHECK_PART, c, re.I)))
-    if not parties or not WINDOWS_CHECK.search(plain):
+    if not parties or not windows_check_asked(plain, request, ok_line):
         return None
     aud = tokens(audience)
     if any(is_category(t) for t in aud):

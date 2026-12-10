@@ -77,6 +77,12 @@ def files(repo: Path) -> set[str]:
 
 
 def main() -> int:
+    # Windows review of #727 (2026-12-02): a handover area's name never binds as a repo of its own.
+    smp = import_module("shared-memory-post")
+    got = smp.asked_prs(["Windows check of core #5 at its head."], "o/agent-brain", "core", "Windows check of core #5.")
+    check("'core #5' in the core area binds to the default repo, not <owner>/core", got == [("o/agent-brain", "5")], str(got))
+    got = smp.asked_prs(["Windows check of heavy-metal #5."], "o/agent-brain", "heavy-metal", "Windows check of heavy-metal #5.")
+    check("control: a project area still binds to its own repo", got == [("o/heavy-metal", "5")], str(got))
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
@@ -307,6 +313,46 @@ def main() -> int:
                  me="alex-win")
         check("control: a reply that reports a Windows check to the macOS sender passes", r.returncode == 0,
               r.stdout + r.stderr)
+        # 2026-11-29 (macOS instance), three false holds: a reply that only NAMED an entry id holding "windows" (held
+        # twice), and a design question that named Windows in one sentence while "check" / "run" stood in others.
+        wid = f"note-windows-train-9-reviewed-at-abc1234-def5678-nex-{STATE}"
+        for kind, title, body, want, label in (
+            ("reply", "train 9: B1 and B2 being fixed now",
+             f"Re {wid}: thanks. Please finish your review as running, then check only the fix delta at the new head.",
+             0, "a reply naming an entry id with 'windows' in it is no Windows check"),
+            ("reply", "train 9: fix delta named",
+             f"Answers {wid}; please check only the fix delta at the new head.",
+             0, "the id and the check word in one sentence: the id is still no Windows"),
+            ("request", "design feedback: generic robust-check carrier",
+             "Is a full mutation run cheap enough for every train? Anything on Windows (path, shell) that would make "
+             "the probe report false greens? Same form as last time, as a reply here.",
+             0, "a design question naming Windows only inside a question is no Windows check"),
+            ("request", "Two questions for the Windows box",
+             "Does bash scripts/test-x.sh pass at head abc1234? Does a path with a space survive?",
+             2, "plain questions with a check word under a title naming Windows ask the run (review of #727, 2026-12-02)"),
+            ("request", "Windows check at the new head",
+             f"Re {wid}: please run the fixture at the new head abc1234.",
+             2, "NEGATIVE: a real Windows check request to one device is still refused (id named next to it)"),
+            ("request", "train 9 follow-up",
+             "Could you run the Windows check at head abc1234?",
+             2, "NEGATIVE: a question in request form ('could you') asking a Windows check is still refused"),
+            # replay 2026-11-29: requests whose Windows and check word stand in different sentences (632/633, 608)
+            ("request", "Content review: #632 and #633",
+             "Hooks end without process.exit.\n**What only Windows can answer:**\n1. Do the 37 fixtures pass with "
+             "your Node?\n2. The hang count of the content-review gate on a large transcript, if you can measure it.",
+             2, "NEGATIVE: a request listing its Windows questions under a lead-in line is still refused"),
+            ("request", "Review core 608",
+             "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
+             2, "NEGATIVE: a request asking to post the Windows OK is still refused"),
+            ("reply", "608 reviewed",
+             "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
+             2, "NEGATIVE: the same demand inside a reply is still refused (the 2026-10-28 class)"),
+        ):
+            extra = ("--answers", req.stem) if kind == "reply" else ()
+            r = post(repo, kind, "--area", "core", "--to", "alex-win", "--title", title, "--body", body, *extra,
+                     me="alex-mac")
+            check(f"Windows mention: {label}", r.returncode == want and (want == 0 or "REFUSED" in r.stdout),
+                  r.stdout + r.stderr)
         r = post(repo, "note", "--area", "core", "--to", "sam-win", "--title", "Core 2.1 is out")
         check("control: a note to the handing-over party passes", r.returncode == 0, r.stdout + r.stderr)
         r = post(repo, "request", "--area", "core", "--to", "sam-win", "--title", "Confirm the USB prompt",
@@ -511,6 +557,29 @@ def main() -> int:
                              me="alex-mac", brain=cip)
                     os.environ.pop("GH_STUB_NOREPO", None)
                     check(f"hand check: {label}", r.returncode == want and text in r.stdout, r.stdout + r.stderr)
+                # 2026-11-29 (macOS instance): "Windows platform check for heavy-metal PR #134" (area heavy-metal, the
+                # PR URL in the body) was read as the default repo's #134 and refused as a single core PR.
+                (repo / "heavy-metal").mkdir(exist_ok=True)
+                (repo / "heavy-metal" / "LOG.md").write_text("# Log\n", encoding="utf-8")
+                for area, title, body, want, word, label in (
+                    ("heavy-metal", "Windows platform check for heavy-metal PR #1 at head abc1234",
+                     "PR https://github.com/o/heavy-metal/pull/1 has a new head. Asked: the Windows platform check.", 0,
+                     "", "the measured case: 'heavy-metal PR #n' with its URL is that repo's PR, not the default's"),
+                    ("heavy-metal", "Windows check of heavy-metal#1 at head abc1234", "Please run it on Windows.", 0,
+                     "", "'<area>#n' without a URL binds to the area's repo"),
+                    ("heavy-metal", "Windows check for PR #1 at head abc1234", "Please run it on Windows.", 0,
+                     "", "a bare number in another area takes no core default"),
+                    ("heavy-metal", "Windows platform check for heavy-metal PR #2 at head abc1234",
+                     "Please run the fixtures on Windows at the head of heavy-metal PR #2.", 2,
+                     "CI at the head is not green", "NEGATIVE: that repo's red CI is still refused"),
+                    ("core", "Windows check for PR #1 at head abc1234", "Please run it on Windows.", 2,
+                     "o/core#1 carries no release commit", "NEGATIVE: a bare number in the core area is still the default repo's PR"),
+                    ("core", "Windows check of core #1 at head abc1234", "Please run it on Windows.", 2,
+                     "o/core#1 carries no release commit", "NEGATIVE: 'core #n' in the core area is the default repo's PR, no <owner>/core (review of #727)"),
+                ):
+                    r = post(repo, "request", "--area", area, "--to", "os:windows", "--title", title, "--body", body,
+                             me="alex-mac", brain=cip)
+                    check(f"PR repo: {label}", r.returncode == want and word in r.stdout, r.stdout + r.stderr)
             finally:
                 shutil.rmtree(cip, True)
         finally:
