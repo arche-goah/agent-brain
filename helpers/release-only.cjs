@@ -28,24 +28,34 @@ const TEXT_FILE = /^(CHANGELOG\.md|changelog\.d\/.+)$/;
 // The JSON files and the one line each may change.
 const ONLY_LINE = {
   '.claude-plugin/plugin.json': /^\s*"version"\s*:\s*"[^"]*"\s*,?\s*$/,
-  '.claude-plugin/marketplace.json': /^\s*"ref"\s*:\s*"[^"]*"\s*,?\s*$/,
+  // a release tag only: a ref to a branch or a bare sha names code no release checked (Windows review 2026-12-09, S1)
+  '.claude-plugin/marketplace.json': /^\s*"ref"\s*:\s*"v\d+\.\d+\.\d+"\s*,?\s*$/,
 };
 
 /** Judge a unified diff: { ok: true|false, why }. */
 function judgeDiff(diff) {
   if (!diff || !diff.trim()) return { ok: false, why: 'empty diff' };
   let file = null;
+  let hunk = false;  // file headers (+++/---) stand only before a file's first @@ (Windows review 2026-12-09, N3)
   const files = new Set();
   for (const line of diff.split(/\r?\n/)) {
+    // a binary diff shows no +/- line to refuse (Windows review of #913, G2: plugin.json with a NUL byte, or `*.json
+    // binary` in an attributes file, passed): never release-only
+    if (/^Binary files .* differ$/.test(line) || line.startsWith('GIT binary patch')) return { ok: false, why: `binary diff: ${line.slice(0, 80)}` };
     const h = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    // git quotes a path with a non-ASCII character, `"` or `\` ("a/..." "b/..."): a header this reader cannot parse is
+    // never release-only (macOS train review 2026-12-09: CHANGELOG.md plus a quoted new skills/<x>/SKILL.md passed).
+    if (!h && line.startsWith('diff --git ')) return { ok: false, why: `unreadable file header: ${line.slice(0, 80)}` };
     if (h) {
       if (h[1] !== h[2]) return { ok: false, why: `renamed: ${h[1]} -> ${h[2]}` };
       file = h[2];
+      hunk = false;
       files.add(file);
       if (!ONLY_LINE[file] && !TEXT_FILE.test(file)) return { ok: false, why: `changes ${file}` };
       continue;
     }
-    if (!ONLY_LINE[file] || line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('@@')) { hunk = true; continue; }
+    if (!ONLY_LINE[file] || (!hunk && (line.startsWith('+++') || line.startsWith('---')))) continue;
     if ((line.startsWith('+') || line.startsWith('-')) && !ONLY_LINE[file].test(line.slice(1))) {
       return { ok: false, why: `${file} changes more than its allowed line: ${line.slice(0, 80)}` };
     }
@@ -55,6 +65,8 @@ function judgeDiff(diff) {
 }
 
 function run(cmd, args) {
+  // a .js/.cjs seam runs under this node: Windows refuses a .cmd shim through spawn (Windows review 2026-12-09, B3)
+  if (/\.c?js$/.test(cmd)) { args = [cmd, ...args]; cmd = process.execPath; }
   const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   return r.status === 0 ? r.stdout : null;
 }
@@ -65,7 +77,8 @@ function releaseOnlyPr(n, repo) {
 }
 
 function releaseOnlyRange(dir, base, head) {
-  const d = run('git', ['-C', dir, 'diff', '--no-color', '--no-renames', base, head]);
+  // --text: a file git or an attributes line calls binary still shows its lines (Windows review of #913, G2)
+  const d = run('git', ['-C', dir, 'diff', '--no-color', '--no-renames', '--text', '--no-ext-diff', '--no-textconv', base, head]);
   return d === null ? { ok: null, why: `git diff ${base} ${head}: unreadable` } : judgeDiff(d);
 }
 

@@ -112,6 +112,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("open another version while one is open is refused", r.returncode == 1 and "close it first" in r.stdout,
           r.stdout)
 
+    # the cut (release path train/next, 2026-12-09): a full sha only, written with its branch
+    r = scope("cut", "abc123")
+    check("cut with a short sha is refused", r.returncode == 2 and "full 40-hex" in r.stdout, r.stdout)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    r = scope("cut", sha)
+    state = json.loads((brain / ".claude-state" / "release-scope.json").read_text(encoding="utf-8"))
+    check("cut writes head and branch (default train/next)", r.returncode == 0 and state.get("head") == sha
+          and state.get("branch") == "train/next", str(state))
+    check("show names the cut", sha in scope("show").stdout)
+    state.pop("head"), state.pop("branch")
+    (brain / ".claude-state" / "release-scope.json").write_text(json.dumps(state), encoding="utf-8")
+
     r = gate("--version", "2.1.4")
     out = r.stdout
     check("check is red with open items", r.returncode == 1, out)

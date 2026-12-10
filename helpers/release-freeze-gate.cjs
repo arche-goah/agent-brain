@@ -20,13 +20,21 @@
  * NORMAL state: until a pin is due the train collects everything (operator 2026-11-12). Fails open: no scope, a
  * closed scope, a scope without the operator's word (`operator_word`, written by `open --operator-word`), an
  * unreadable state file, a command it cannot read to the end, or a target repo it cannot name.
+ *
+ * RELEASE PATH train/next (2026-12-09; markers and inventory #7 of docs/research/release-weg-probelauf_v1.md: the scope
+ * was hand-extended three times for new branches that never touched the release). Once the scope records the cut -
+ * `head` (the release commit's full sha) and `branch` (train/next), written by `release-scope.py cut` - new work
+ * targets the collecting branch and cannot move the release: branch starts and `gh pr create` are no longer held. What
+ * is held is a `git push` to that branch between cut and tag, unless what it pushes IS the cut (the release commit
+ * itself), a delete of that branch, and a `gh pr merge` whose PR's base is that branch (an unreadable base holds).
+ * Without `head` the scope behaves as before (the train/* flow).
  * Exit 2 = block. Input is read to its end.
  */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { invocations } = require('./published-text.cjs');
-const { gitStarts, value } = require('./branch-start.cjs');
+const { gitStarts, value, nativeDir } = require('./branch-start.cjs');
 
 const QUOTE_RE = /"[^"\n]{3,}"|„[^“”"\n]{3,}[“”"]|“[^”\n]{3,}”/;   // as mechanism-guard reads the operator's word
 const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/;
@@ -61,6 +69,71 @@ function starts(cmd, ps, cwd) {
   return out;
 }
 
+// Every `git push` of the command: [{ dir, dst, src }] - dst is the remote branch, src what is pushed (a ref, or HEAD).
+// `git push` with no refspec pushes the current branch to its namesake (push.default simple/current).
+function pushes(cmd, ps, cwd) {
+  const gits = invocations(cmd, ps, 'git');
+  if (gits === null) return null;
+  const out = [];
+  for (const w of gits) {
+    let i = 1;
+    let dir = cwd;
+    while (i < w.length && w[i].startsWith('-')) {
+      if (w[i] === '-C') { dir = path.resolve(dir, nativeDir(w[i + 1] || '')); i += 2; } else if (w[i] === '-c') i += 2; else i++;
+    }
+    if (w[i] !== 'push') continue;
+    const del = w.slice(i + 1).some((a) => a === '--delete' || a === '-d');
+    const args = w.slice(i + 1).filter((a) => !a.startsWith('-'));   // ponytail: option values (-o x) read as words
+    const specs = args.slice(1);
+    if (!specs.length) {
+      const cur = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
+      if (cur) out.push({ dir, dst: cur, src: 'HEAD' });
+      continue;
+    }
+    for (const r of specs) {
+      const [a, b] = r.replace(/^\+/, '').split(':');
+      const strip = (x) => String(x || '').replace(/^refs\/heads\//, '');
+      // a delete (`--delete`/`-d`, or the empty source of `:branch`) moves the branch whatever is local (N4, #914 review)
+      out.push({ dir, dst: strip(b === undefined ? a : b), src: a || '', del: del || (b !== undefined && !a) });
+    }
+  }
+  return out;
+}
+
+// Every `gh pr merge` of the command whose PR's base is `branch`: [{ branch, dir, repo, full }] (B2, #914 review: after
+// the cut, a server-side merge into train/next moves the release as a push does). The base is read with one
+// `gh pr view <n> --json baseRefName`; an unreadable base holds (the strict side). RELEASE_FREEZE_PR_BASE (JSON
+// {"<n>": "<base>"}) stands in for gh in the fixture; a PR missing from it is unreadable.
+function merges(cmd, ps, cwd, branch) {
+  const ghs = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
+  if (ghs === null) return null;
+  const out = [];
+  for (const w of ghs) {
+    let pr = '';
+    let repo = '';
+    for (let j = 3; j < w.length; j++) {
+      const r = value(w, j, ['--repo', '-R']);
+      if (r !== null) { repo = r; if (!w[j].includes('=')) j++; continue; }
+      if (!pr && !w[j].startsWith('-')) pr = w[j];
+    }
+    // a PR given as a URL names its repo itself, never the hook's cwd (Windows review of #914, B2b)
+    const u = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(pr);
+    if (u) { if (!repo) repo = u[1]; pr = u[2]; }
+    let base = null;
+    try {
+      if (process.env.RELEASE_FREEZE_PR_BASE) base = JSON.parse(process.env.RELEASE_FREEZE_PR_BASE)[pr] || null;
+      else {
+        base = execFileSync('gh', ['pr', 'view', ...(pr ? [pr] : []), ...(repo ? ['-R', repo] : []), '--json', 'baseRefName',
+          '--jq', '.baseRefName'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 }).trim() || null;
+      }
+    } catch (e) { base = null; }
+    if (base !== null && base !== branch) continue;
+    out.push({ branch: base || `${branch} (base of PR ${pr || 'of this branch'} unreadable)`, dir: cwd,
+      repo: repo ? repoName(repo) : '', full: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : '' });
+  }
+  return out;
+}
+
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
@@ -75,8 +148,15 @@ function gate(input) {
   // nothing (measured 2026-11-12 on the macOS instance: scope 2.1.6, opened right after a train merge, closed the train).
   if (!String(scope.operator_word || '').trim()) return 0;
   const want = String(scope.repo || 'agent-brain');
+  const cut = /^[0-9a-f]{40}$/.test(String(scope.head || '')) ? { head: scope.head, branch: String(scope.branch || 'train/next') } : null;
   const listed = new Set([...(scope.items || []), ...Object.keys(scope.excluded || {})].map(String));
-  const found = starts(cmd, input.tool_name === 'PowerShell', input.cwd || process.cwd());
+  const ps = input.tool_name === 'PowerShell';
+  // After the cut only a push to the cut branch can move the release; a new branch or PR elsewhere cannot.
+  const cwd = input.cwd || process.cwd();
+  const found = cut ? [...(pushes(cmd, ps, cwd) || [])
+    .filter((p) => p.dst === cut.branch && (p.del || git(p.dir, ['rev-parse', '--verify', '-q', `${p.src || 'HEAD'}^{commit}`]) !== cut.head))
+    .map((p) => ({ branch: p.dst, dir: p.dir, repo: '' })), ...(merges(cmd, ps, cwd, cut.branch) || [])]
+    : starts(cmd, ps, cwd);
   if (!found) return 0;
   // A scope whose version tag already stands is a release that has shipped: read it as closed (measured 2026-11-08 on
   // the macOS instance: scope 2.1.4 stayed `open` after tag v2.1.4 and held every new core branch for a day).
@@ -92,12 +172,18 @@ function gate(input) {
   };
   const held = found.filter((s) => {
     const repo = s.repo || repoName(git(s.dir, ['config', '--get', 'remote.origin.url']));
-    return repo === want && !listed.has(s.branch) && !tagged(s.dir) && !remoteTagged(s);
+    return repo === want && (cut || !listed.has(s.branch)) && !tagged(s.dir) && !remoteTagged(s);
   });
   if (!held.length) return 0;
   const marker = /#\s*SCOPE-OK:([^\n]*)/.exec(cmd);
   if (marker && QUOTE_RE.test(marker[1]) && DATE_RE.test(marker[1])) return 0;
   const names = held.map((s) => s.branch).join(', ');
+  if (cut) {
+    console.error(`BLOCKED (release-freeze-gate): release ${scope.version} is cut on ${cut.branch} at ${cut.head.slice(0, 12)} ` +
+      '(.claude-state/release-scope.json), and this push, delete or merge would move it before the tag.\n' +
+      `Merge it after the tag (release-scope.py close), or with the operator's word: # SCOPE-OK: "<the operator's words>" <YYYY-MM-DD>`);
+    return 2;
+  }
   console.error(`BLOCKED (release-freeze-gate): release scope ${scope.version} of ${want} is open ` +
     `(.claude-state/release-scope.json), and ${names} is not in it.\n` +
     'While a release is being collected, new work on its repo starts only inside its scope (operator 2026-11-06).\n' +
@@ -120,4 +206,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, starts };
+module.exports = { gate, starts, pushes, merges };

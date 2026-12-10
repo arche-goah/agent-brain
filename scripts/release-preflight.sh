@@ -112,6 +112,22 @@ else
   bad "plugin.json says '${MV:-unreadable}', tag says '$VER' — a consumer's plugin cache keys on this string and would keep stale content that looks current"
 fi
 
+# 1b. the beta pin rides in the release commit (operator 2026-12-05, question tool, translated: "yes, pin and release into the train";
+# measured the same day: 2.1.4 and 2.1.5 carried the pin in the release commit and took 1.9 h and 1.5 h from the train
+# head's Windows + macOS review to the pin; from 2.1.6 the pin was its own PR with its own review round and CI, and
+# 2.1.8 took more than 54 h). The beta channel names this tag before the tag exists; the merge and the tag follow
+# each other in one step. RELEASE_CHANNEL names the beta plugin (default brain-core-next).
+MP="$ROOT/.claude-plugin/marketplace.json"
+CH="${RELEASE_CHANNEL:-brain-core-next}"
+PREF="$("$PY" -c "import json,sys;d=json.load(open(sys.argv[1]));print(next((p.get('source') or {}).get('ref','') for p in d['plugins'] if p['name']==sys.argv[2]))" "$MP" "$CH" 2>/dev/null || true)"  # CHECK-OK: unreadable leaves PREF empty, which the branch below reports as bad (red)
+if [ ! -f "$MP" ]; then
+  ok "no marketplace in this repo - the pin is not part of this release commit"
+elif [ "$PREF" = "$TAG" ]; then
+  ok "the $CH pin in the release commit names $TAG (one train, one review round, then merge and tag)"
+else
+  bad "the $CH pin says '${PREF:-unreadable}', not $TAG - move it in the release commit, inside the train, before its one review round; a pin PR after the tag is a second round"
+fi
+
 # 2. CHANGELOG section — an untagged change reaches nobody, an unlogged one surprises everybody
 if grep -qE "^## ${VER//./\\.}( |$)" "$ROOT/CHANGELOG.md" 2>/dev/null; then
   ok "CHANGELOG.md carries a '## $VER' section"
@@ -155,10 +171,11 @@ if [ "$MODE" = "local" ] || [ "$MODE" = strand ]; then
   # gh resolves the repo from its working directory, not from $ROOT — run it IN $ROOT,
   # or a preflight started from another checkout (brain -> suite) asks the wrong repo
   # and reports that repo's green as this one's (measured 2026-09-23: agent-brain
-  # answered for touchdesigner-suite).
+  # answered for touchdesigner-suite). Releases ride as `train/release-*` since 2.1.8 (#902 was one); the
+  # `release/*` pattern alone never saw them (inventory 2026-12-09, contradiction 8).
   if command -v gh >/dev/null 2>&1; then
     OPEN="$(cd "$ROOT" && gh pr list --state open --limit 1000 --json headRefName,title \
-      --jq '[.[] | select((.headRefName | startswith("release/")) or (.title | startswith("chore: release")))] | length' 2>/dev/null || echo "?")"
+      --jq '[.[] | select((.headRefName | startswith("release/")) or (.headRefName | startswith("train/release-")) or (.title | startswith("chore: release")))] | length' 2>/dev/null || echo "?")"
     if [ "$OPEN" = "0" ]; then
       ok "no competing open release PR"
     elif [ "$OPEN" = "?" ]; then
