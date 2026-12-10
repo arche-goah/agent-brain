@@ -46,7 +46,7 @@
  * Language: a PR is named by `#<n>`, a count as digits; a request by its date, its topic
  * words (file slug), or its age in days. The phrase patterns are English built-ins; an
  * instance adds its own language as DATA in .claude/rules/open-items.json (`<key>_patterns`,
- * lists of regexes; keys: nothing, failed, parked, offer, repeat, age_unit, goahead, handled,
+ * lists of regexes; keys: nothing, failed, parked, offer, repeat, age_unit, goahead, scope, handled,
  * ask, wait, ours).
  * Items printed `[...|wait]` (the move is someone else's, or a dated wait) need no relay.
  *
@@ -78,6 +78,8 @@ const BUILTIN = {
   finding_unit: ['session-start findings?\\b', 'start(?:up)? findings?\\b', 'findings? (?:of|from) the session start\\b'],
   // an operator prompt that already orders the work: no shall-I question needed
   goahead: ['\\bgo ahead\\b', '\\b(handle|do|finish|work through) (it all|them all|all of (it|them)|everything)\\b'],
+  // a go-ahead limited to a part, as the answer to an offer (autonomous-idle-gate: the words after it name the part)
+  scope: ['^\\s*(?:yes,?\\s+)?(?:only|just)\\s+(?=\\S)'],
   // items under a standing approval: reported as done or under way
   handled: ['\\b(handled|handling|answered|answering|done|in progress|under ?way|working on|taken care of|taking care of)\\b'],
   // an item said to be someone else's move (the relabel check below)

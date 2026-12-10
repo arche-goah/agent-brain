@@ -139,6 +139,9 @@ def main(argv=None):
     ap.add_argument("--root", default=root_dir())
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--selftests", action="store_true")
+    # --partial (2026-12-08): only the suites with a log are judged - the local fast push lint runs the touched suites
+    # alone, and "counted on main, but no log" would name every suite it did not run.
+    ap.add_argument("--partial", action="store_true")
     ap.add_argument("--suites", action="store_true")
     ap.add_argument("--shard", default="1/1")
     a = ap.parse_args(argv)
@@ -215,7 +218,7 @@ def main(argv=None):
     for suite in sorted(m_counts):
         if shard_of(suite, listed, shard[1]) != shard[0]:
             continue  # another shard's job runs it and holds its log
-        if suite not in got and floor_for(m_counts[suite], a.os_name) is not None:
+        if not a.partial and suite not in got and floor_for(m_counts[suite], a.os_name) is not None:
             bad.append(f"{suite}: counted on main, but no log - the suite did not run")
     for b in bad:
         print(f"  FAIL {b}")

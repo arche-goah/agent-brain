@@ -170,6 +170,25 @@ with tempfile.TemporaryDirectory() as td:
     ok(b1 == b2 and "session-start findings: 1" in b1, "--brief prints the brief view of the state")
 
 with tempfile.TemporaryDirectory() as td:
+    # two sessions marking findings at once (2026-12-05: a shared ".tmp" name broke one of two runs and lost its
+    # change): every run ends 0 and every mark is kept
+    root = Path(td)
+    words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]  # numbers fold into one id
+    record(root, "c1", body(*[f"!! [finding] concurrency case {w} needs a look" for w in words]))
+    ids = sorted(state(root)["findings"])
+    procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(root), "handled", i, "--how", "parallel"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for i in ids]
+    rcs = [p.wait() for p in procs]
+    marked = [i for i in ids if state(root)["findings"][i].get("handled_at")]
+    ok(len(ids) == 8 and rcs == [0] * 8 and len(marked) == 8, "parallel handled runs: all end 0, every mark kept")
+    ok(not (root / ".claude-state" / "start-findings.lock").exists(), "the lock is gone after the runs")
+    lock = root / ".claude-state" / "start-findings.lock"
+    lock.write_text("", encoding="utf-8")
+    os.utime(lock, (0, 0))
+    rc, _ = run(root, ["handled", ids[0], "--how", "after a crashed holder"])
+    ok(rc == 0 and not lock.exists(), "a stale lock (crashed holder) is taken over")
+
+with tempfile.TemporaryDirectory() as td:
     # two findings that share an id (they differ only in a one-word tail or a number) both stay visible
     root = Path(td)
     record(root, "x1", body("!! selftest: red fixture: test-secret-guard.sh\n!! selftest: red fixture: test-network-drive-gate.sh"))

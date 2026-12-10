@@ -506,7 +506,10 @@ rm -rf "$R/.claude-state" "$R/docs"
 # find Git's ps.exe itself. Run it with exactly that PATH: node's dir + Git\cmd.
 if command -v cygpath >/dev/null 2>&1 && [ -d "/c/Program Files/Git/cmd" ]; then
   NODE_DIR="$(dirname "$(command -v node)")"
-  live_lock "$R/.claude-state/shared-memory-watch.pid"
+  # the pair an awaited answer needs since #852 (a plain shared-memory watcher alone is held - see the case above); the case
+  # keeps its point: Git's ps.exe is found under the Git\cmd-only hook PATH for BOTH locks (Windows review of 2.1.13, finding on #852)
+  live_lock "$R/.claude-state/collab-watch/shared-memory-watch.pid"
+  live_lock "$R/.claude-state/collab-watch/repo-activity-o.pid"
   fresh; entry answer2.md ws mac
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false}' "$(native "$T/t1.jsonl")" \
     | PATH="$NODE_DIR:/c/Program Files/Git/cmd" CLAUDE_PROJECT_DIR="$(native "$R")" SHARED_MEMORY_REPO="$(native "$SM")" \

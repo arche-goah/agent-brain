@@ -578,5 +578,62 @@ feed8 SubagentStop > /dev/null
 case "$(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)" in 'plain final text') ok "an agent without a handback is read as it stands (control)";; *) bad "plain agent transcript changed: $(cat "$CFG8/.claude-state/seen.txt" 2>/dev/null)";; esac
 rm -rf "$CFG8"
 
+# --- scope (2026-12-05, operator: gates only where they are needed) - both directions ------------
+# A probe that always blocks, declared with a scope: it runs only where the session used its tools or wrote in its
+# paths; no scope, an unreadable scope or no evidence-reading possible = it runs.
+CFG8="$T/cfg8"; mkdir -p "$CFG8/.claude/rules" "$CFG8/werk"
+SPROBE="$T/scope-probe.cjs"
+printf '%s\n' "console.log(JSON.stringify({decision:'block',reason:'scope probe fired'}))" > "$SPROBE"
+SP="$(inprobe "$CFG8" "$SPROBE")"
+scfg() { printf '{"checks":[{"label":"SCOPED","marker":"SCOPED-PROBE","cmd":"%s","mode":"block","scope":%s}]}' "$SP" "$1" > "$CFG8/.claude/rules/stop-checks.json"; }
+feed8() { printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$1")" "$(native "$CFG8")" \
+  | CLAUDE_PROJECT_DIR="$(native "$CFG8")" node "$D" 2>/dev/null; }
+TRN="$T/no-td.jsonl"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"talking about TouchDesigner only"},{"type":"tool_use","name":"Read","id":"r1","input":{"file_path":"notes.md"}}]}}' > "$TRN"
+TRY="$T/td.jsonl"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__touchdesigner__execute_python_script","id":"t1","input":{"script":"x"}}]}}' > "$TRY"
+TRP="$T/werk.jsonl"
+printf '{"cwd":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"%s/werk/a.md"}}]}}\n' "$(native "$CFG8")" "$(native "$CFG8")" > "$TRP"
+scfg '{"tools":"mcp__touchdesigner.*"}'
+[ -z "$(feed8 "$TRN")" ] && ok "scope: no tool of the domain, only words about it - the check sits out" || bad "scope: fired without evidence"
+case "$(feed8 "$TRY")" in *'scope probe fired'*) ok "scope: a tool of the domain was used - the check runs";; *) bad "scope: evidence ignored";; esac
+scfg '{"paths":["werk"]}'
+case "$(feed8 "$TRP")" in *'scope probe fired'*) ok "scope: a write into the domain path - the check runs";; *) bad "scope: path write ignored";; esac
+[ -z "$(feed8 "$TRN")" ] && ok "scope: no write into the domain path - the check sits out" || bad "scope: path scope fired without a write"
+scfg '{"tools":"(unclosed"}'
+case "$(feed8 "$TRN")" in *'scope probe fired'*) ok "scope: an unreadable scope runs the check (in doubt it runs)";; *) bad "scope: a broken scope switched the check off";; esac
+scfg '"not an object"'
+case "$(feed8 "$TRN")" in *'scope probe fired'*) ok "scope: a scope of the wrong type runs the check";; *) bad "scope: wrong type switched it off";; esac
+# Windows review of this PR: an empty or non-string `tools` sat out against "wrong type runs"
+scfg '{"tools":""}'
+case "$(feed8 "$TRN")" in *'scope probe fired'*) ok "scope: an empty tools value runs the check";; *) bad "scope: an empty tools value switched it off";; esac
+scfg '{"tools":5}'
+case "$(feed8 "$TRN")" in *'scope probe fired'*) ok "scope: a non-string tools value runs the check";; *) bad "scope: a numeric tools value switched it off";; esac
+# Windows review: a write made only by a sub-agent (its own transcript under <session>/subagents/) is evidence too
+TRS="$T/sub.jsonl"; mkdir -p "$T/sub/subagents"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Agent","id":"a1","input":{"prompt":"edit it"}}]}}' > "$TRS"
+printf '{"cwd":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"e2","input":{"file_path":"%s/werk/b.md"}}]}}\n' "$(native "$CFG8")" "$(native "$CFG8")" > "$T/sub/subagents/agent-x.jsonl"
+scfg '{"paths":["werk"]}'
+case "$(feed8 "$TRS")" in *'scope probe fired'*) ok "scope: a write by a sub-agent into the domain path - the check runs";; *) bad "scope: a sub-agent's write was not read";; esac
+# Windows review: the folder test folded no case, so a lower-case drive letter or a Git Bash /d/... path sat out.
+# The path rule is one function (check-scope.cjs pathInside), the dispatcher's allowed-folder test uses it too;
+# its win32 branch is tested here on every OS, the end-to-end form below where the root has a drive letter.
+CS="$(native "$(dirname "$D")/check-scope.cjs")"
+pin() { node -e 'const {pathInside}=require(process.argv[1]);process.stdout.write(String(pathInside(process.argv[2],process.argv[3],process.argv[4])))' "$CS" "$@"; }
+[ "$(pin 'd:/Brain/werk/a.md' 'D:/Brain/werk' win32)" = true ] && ok "pathInside win32: a lower-case drive letter is inside" || bad "pathInside win32: lower-case drive letter"
+[ "$(pin 'D:/BRAIN/WERK/a.md' 'D:/Brain/werk' win32)" = true ] && ok "pathInside win32: an upper-cased path is inside" || bad "pathInside win32: upper-cased path"
+[ "$(pin '/d/Brain/werk/a.md' 'D:/Brain/werk' win32)" = true ] && ok "pathInside win32: a Git Bash /d/... path is inside" || bad "pathInside win32: Git Bash form"
+[ "$(pin 'D:\Brain\werk\a.md' 'D:/Brain/werk' win32)" = true ] && ok "pathInside win32: a backslash path is inside" || bad "pathInside win32: backslash form"
+[ "$(pin 'D:/Brain/werkstatt/a.md' 'D:/Brain/werk' win32)" = false ] && ok "pathInside win32: a sibling with the same prefix is outside" || bad "pathInside win32: prefix sibling counted inside"
+[ "$(pin '/x/Werk/a.md' '/x/werk' linux)" = false ] && ok "pathInside posix: case still counts (control)" || bad "pathInside posix: folded case"
+[ "$(pin '/d/x/a.md' '/d/x' linux)" = true ] && ok "pathInside posix: /d/... is a plain path there (control)" || bad "pathInside posix: /d/ rewritten"
+NR="$(native "$CFG8")"
+case "$NR" in [A-Za-z]:*)
+  LOW="$(printf %s "${NR:0:1}" | tr 'A-Z' 'a-z')${NR:1}"
+  printf '{"cwd":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"e3","input":{"file_path":"%s/werk/c.md"}}]}}\n' "$LOW" "$LOW" > "$T/low.jsonl"
+  case "$(feed8 "$T/low.jsonl")" in *'scope probe fired'*) ok "scope: a write with a lower-case drive letter runs the check";; *) bad "scope: lower-case drive letter sat out";; esac;;
+esac
+rm -rf "$CFG8"
+
 echo
 fixture_end

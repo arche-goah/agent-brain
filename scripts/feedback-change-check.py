@@ -17,14 +17,19 @@ check carries what it guarded, at the commit:
      says it was replaced or dropped (replaces / supersedes / removed / dropped, or an instance word) - a rule never
      disappears silently.
 
-The protocol is the file feedback.md's header names (the first backticked path in its first 12 lines containing
-"protocol" or "protokoll"); else docs/maintenance/feedback-protocol.md. Reads the git index only; writes nothing.
+The protocol is the one the instance declared (`.claude/rules/lesson-carriers.json` "protocol", the setting the lesson
+audit reads); else the file feedback.md's header names (the first backticked path in its first 12 lines containing
+"protocol" or "protokoll"); else docs/maintenance/feedback-protocol.md. A brain that keeps its dated operator quotes in
+feedback.md itself declares `.claude/rules/feedback.md`: the ADDED lines of feedback.md are then the protocol addition.
+Reads the git index only; writes nothing.
 
     python3 scripts/feedback-change-check.py            # in the brain's root, as the pre-commit hook runs it
     python3 scripts/feedback-change-check.py --selftest
 """
+import importlib.util
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -60,7 +65,24 @@ def git(root, *args):
     return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, encoding="utf-8").stdout
 
 
-def protocol_path(header):
+def declared_protocol(root):
+    """The protocol the instance DECLARED: `.claude/rules/lesson-carriers.json` "protocol", the one setting the lesson
+    audit (scripts/lesson-carriers.py) reads - through that script's own loader, so both resolve the file one way. None
+    while it is the default (then the header's path may still name another)."""
+    try:
+        spec = importlib.util.spec_from_file_location("lesson_carriers", str(pathlib.Path(__file__).resolve().with_name("lesson-carriers.py")))
+        lc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lc)
+        p = lc.load_config(root).get("protocol")
+        return p if p and p != lc.DEFAULTS["protocol"] else None
+    except Exception:  # CHECK-OK: no loader or unreadable data = no declared protocol; the header and the default still resolve it
+        return None
+
+
+def protocol_path(header, declared=None):
+    """The instance's setting first, then the header's backticked path, then the default."""
+    if declared:
+        return declared
     for ln in header.splitlines()[:12]:
         for m in re.finditer(r"`([^`]+\.md)`", ln):
             if re.search(r"protocol|protokoll", m.group(1), re.I):
@@ -103,11 +125,12 @@ def main(argv):
     if not fb_diff.strip():
         return 0
     header = git(root, "show", f":{FEEDBACK}")
-    proto = protocol_path(header)
-    proto_diff = git(root, "diff", "--cached", "--unified=0", "--", proto)
+    proto = protocol_path(header, declared_protocol(root))
+    # a brain whose dated operator quotes live in feedback.md itself: its added lines are the protocol addition
+    proto_diff = fb_diff if proto == FEEDBACK else git(root, "diff", "--cached", "--unified=0", "--", proto)
     added = "\n".join(l[1:] for l in proto_diff.splitlines() if l.startswith("+") and not l.startswith("+++"))
     before = git(root, "show", f"HEAD:{proto}")
-    known = re.findall(r"^#+\s*(20\d\d-\d\d-\d\d)", before, re.M)
+    known = DATE.findall(before) if proto == FEEDBACK else re.findall(r"^#+\s*(20\d\d-\d\d-\d\d)", before, re.M)
     mw, dw = instance_words(root)
     reason = judge(fb_diff, added, proto, known, words_re(MAINT_WORDS, mw), words_re(DROP_WORDS, dw))
     if reason:
@@ -138,6 +161,7 @@ def selftest():
          "never by maintenance" in (judge("@@ -1 +0,0 @@\n-- **Gone rule** (2026-10-01): x\n", "maintenance for 2026-12-03 replaces", "p.md", ["2026-12-03"]) or "")),
         ("the header's protocol path is read", protocol_path("> x `docs/maintenance/feedback-protocol-log.md` (append-only)") == "docs/maintenance/feedback-protocol-log.md"),
         ("the default protocol path without a header", protocol_path("# Feedback") == DEFAULT_PROTOCOL),
+        ("the instance's declared protocol wins over the header's", protocol_path("> `docs/x-protocol.md`", "docs/own.md") == "docs/own.md"),
     ]
     bad = [n for n, ok in cases if not ok]
     for n, ok in cases:
