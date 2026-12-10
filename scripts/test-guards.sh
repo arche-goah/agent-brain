@@ -601,6 +601,10 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: while true inside a grep string (control)" Bash command 'grep -rn \"while true; do\" scripts/' allow
   tr_probe "mechanism-guard/core rule: while read loop is bounded by its input (control)" Bash-bg command "while read line; do echo \"\$line\"; sleep 1; done < list.txt" allow
   tr_probe "mechanism-guard/core rule: unbounded loop with the bound named in the marker" Bash-bg command "until nc -z h 1; do sleep 5; done  # MECHANISM-OK: the caller kills it after 60 s" allow
+  # 2026-12-10 (macOS self-review of release 2.1.12): the multi-line form, line breaks instead of `;`, passed both rules
+  tr_probe "mechanism-guard/core rule: multi-line until loop detached" Bash-bg command "until [ -f x ]\ndo\n  sleep 5\ndone" block
+  tr_probe "mechanism-guard/core rule: multi-line until loop in the foreground" Bash command "until [ -f x ]\ndo\n  sleep 5\ndone" block
+  tr_probe "mechanism-guard/core rule: multi-line counted for loop detached (control)" Bash-bg command "for i in \$(seq 1 60)\ndo\n  [ -f x ] && break\n  sleep 5\ndone\necho state" allow
   # 2026-12-10: the persistent-environment-variable rule moved to the template (example rule 5, probed there)
   tr_probe "mechanism-guard/core rule: setx is no core rule any more (template example 5)" Bash command "setx X y" allow
   # a Monitor stream through a buffered grep delivers late or never (monitor_only, 2026-10-28)

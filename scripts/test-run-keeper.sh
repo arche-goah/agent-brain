@@ -18,4 +18,18 @@ if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -aq 'selftest ok'; then
 else
   bad "run-keeper selftest: rc=$rc"
 fi
+# An unknown argument is the usage and exit 2, never a live pass (2026-12-10: `--help` ran one). Run in an empty
+# brain so a live pass, if it happened, would leave its log there.
+E="$(mktemp -d)"; mkdir -p "$E/scripts"; cp "$(dirname "$0")/run-keeper.py" "$E/scripts/"
+cp "$(dirname "$0")"/json_file.py "$E/scripts/" 2>/dev/null
+for arg in --help -h --dryy; do
+  out=$(cd "$E" && "$PY" -I scripts/run-keeper.py "$arg" 2>&1); rc=$?
+  if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -aq 'Usage:'; then ok "run-keeper $arg: usage, exit 2"
+  else bad "run-keeper $arg: rc=$rc, wanted 2 with the usage: ${out:0:120}"; fi
+done
+if ls "$E/.claude-state" >/dev/null 2>&1; then bad "run-keeper: an unknown argument left a .claude-state (a live pass ran)"
+else ok "run-keeper: an unknown argument runs no pass (no .claude-state written)"; fi
+out=$(cd "$E" && "$PY" -I scripts/run-keeper.py --dry 2>&1); rc=$?
+[ "$rc" -eq 0 ] && ok "run-keeper --dry still runs (control)" || bad "run-keeper --dry: rc=$rc ${out:0:120}"
+rm -rf "$E"
 fixture_end
