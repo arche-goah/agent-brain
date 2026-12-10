@@ -250,7 +250,9 @@ function ciNotGreen(pr, t, cmd) {
   if (/#\s*CI-RED-OK:\s*\S/.test(cmd)) return 0;
   const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
   const bad = checks.filter((c) => RED.has(String(c.conclusion || c.state || '').toUpperCase()) ||
-    (c.status ? String(c.status).toUpperCase() !== 'COMPLETED' : ['PENDING', 'EXPECTED'].includes(String(c.state || '').toUpperCase())));
+    (c.status ? (String(c.status).toUpperCase() !== 'COMPLETED' && !c.conclusion) : ['PENDING', 'EXPECTED'].includes(String(c.state || '').toUpperCase())));
+  // ^ a conclusion counts over a stale status: GitHub left dependency-review IN_PROGRESS with conclusion SUCCESS on #968
+  //   (2026-12-10) and the merge was held as "not green" - ci-watch already counts such a check by its conclusion
   if (!bad.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - CI is not green at the head: ` +
