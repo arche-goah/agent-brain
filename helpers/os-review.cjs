@@ -44,7 +44,9 @@
  * Stdlib only.
  */
 const NAME_RX = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blinux\b/i };
-const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b/i;
+// "approve" counts: a content review's verdict at the head is that OS's OK (2026-12-10: "Windows content review at
+// c50399736: approve" on #968 was not read, and the main merge waited on a second line saying the same).
+const OK_RX = /\b(ok|approved?|approves|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b/i;
 // whole words: a hyphen or a word character on either side makes a compound, not a verdict
 const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/i;
