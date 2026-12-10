@@ -10,6 +10,7 @@
 The core rules are loaded here via @-import (Claude Code memory imports —
 do NOT delete them, otherwise the rules only sit on disk instead of in context):
 
+@core/rules/alignment.md
 @core/rules/thinking-protocol.md
 @core/rules/techniques.md
 @core/rules/working-rules.md
