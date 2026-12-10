@@ -89,7 +89,7 @@ const AUTONOMOUS_LINE = /^[ \t>*_`-]*⚙️?\s*autonomous:/imu;
 const { autonomousMode } = require('./autonomous-mode.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const MAX_TOOL_BLOCKS = 2; // blocks per turn before a prose decision question is let through
-const { YOU_QUESTION } = require('./question-shape.cjs');
+const { YOU_QUESTION, LEDGER_HOW } = require('./question-shape.cjs');
 
 // Permission-handback questions. Deliberately NOT matched: bare "GO?" (release
 // gate), option questions without a first-person handback ("which channel?"). A turn
@@ -439,10 +439,8 @@ process.stdin.on('end', () => {
   } catch (e) { /* no sibling gate — judge as before */ }
 
   const how = autonomousMode(input.transcript_path, input.cwd || process.env.CLAUDE_PROJECT_DIR)
-    ? `file it in the instance's question ledger — the operator ordered this run autonomous, so ` +
-      `NOT through ${QUESTION_TOOL} — keep working on what is safely doable, and say it in the ` +
-      'prose report with one visible line starting "⚙ autonomous:" that names where the questions ' +
-      'are filed.'
+    ? `the operator ordered this run autonomous, so NOT through ${QUESTION_TOOL}; keep working on what ` +
+      `is safely doable. ${LEDGER_HOW}`
     : `put it to the operator through the question tool (${QUESTION_TOOL}): one question ` +
       'per decision, the recommended option first and marked "(Recommended)", options in plain ' +
       'words; several decisions in one call. If this harness has no such tool, say so in one ' +

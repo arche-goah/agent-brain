@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# covers: release
+# Fixture for scripts/release.sh: the wagon on a train branch is one release-only commit; refused off a train;
+# tag + pin check against a local bare "origin"; the tag sits on the train's merge even when main moved on. No network.
+set -u
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, RESULT line (fixture-lib.sh)
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+G() { git -C "$T/w" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git init -q --bare "$T/origin.git"
+git init -q -b main "$T/w"
+mkdir -p "$T/w/.claude-plugin" "$T/w/changelog.d" "$T/w/scripts" "$T/w/helpers"
+cp "$SRC/scripts/release.sh" "$SRC/scripts/changelog-assemble.py" "$T/w/scripts/"
+cp "$SRC/helpers/release-only.cjs" "$T/w/helpers/"
+printf '{\n  "name": "x",\n  "version": "1.0.0"\n}\n' > "$T/w/.claude-plugin/plugin.json"
+printf '{\n  "plugins": [\n    {\n      "name": "brain-core",\n      "source": {\n        "source": "url",\n        "ref": "v1.0.0"\n      }\n    },\n    {\n      "name": "brain-core-next",\n      "source": {\n        "source": "url",\n        "ref": "v1.0.0"\n      }\n    }\n  ]\n}\n' > "$T/w/.claude-plugin/marketplace.json"
+printf '# Changelog\n\n## 1.0.0 — 2026-01-01\n\n- first\n' > "$T/w/CHANGELOG.md"
+printf 'readme\n' > "$T/w/changelog.d/README.md"
+G add -A; G commit -q -m init; G remote add origin "$T/origin.git"; G push -q origin main
+G tag -a v1.0.0 -m v1.0.0; G push -q origin v1.0.0
+printf -- '- **a fix** (test: T0)\n' > "$T/w/changelog.d/fix-a.md"; G add -A; G commit -q -m "fix: a"
+R() { (cd "$T/w" && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid bash scripts/release.sh "$@" 2>&1); }
+
+if out="$(R wagon 1.0.1)"; then bad "wagon off a train ran: $out"; else ok "wagon off a train branch is refused"; fi
+if out="$(R wagon 1.0.1 brain-core)"; then bad "a channel argument ran: $out"; else ok "a channel argument (the stable pin) is refused"; fi
+G checkout -q -b train/release-1-0-1
+if out="$(R wagon 1.0.1)"; then ok "wagon on a train branch"; else bad "wagon failed: $out"; fi
+if grep -q '"version": "1.0.1"' "$T/w/.claude-plugin/plugin.json"; then ok "version line set"; else bad "version not set"; fi
+if [ "$(grep -c '"ref": "v1.0.1"' "$T/w/.claude-plugin/marketplace.json")" = 1 ]; then ok "only the beta channel pinned"; else bad "pin lines wrong"; fi
+if grep -q '^## 1.0.1' "$T/w/CHANGELOG.md" && [ ! -f "$T/w/changelog.d/fix-a.md" ]; then ok "changelog assembled"; else bad "changelog not assembled"; fi
+if out="$(R tag 1.0.1)"; then bad "tag before merge ran: $out"; else ok "tag before the merge is refused"; fi
+G checkout -q main; G merge -q --no-ff -m "Merge train" train/release-1-0-1
+merge="$(G rev-parse HEAD)"
+printf 'late\n' > "$T/w/late.txt"; G add late.txt; G commit -q -m "a PR merged after the train"; G push -q origin main
+out="$(R tag 1.0.1)"; rc=$?
+if [ $rc -eq 0 ] && [[ "$out" == *"PIN-CHECK GREEN"* ]]; then ok "tag + pin check green after the merge"; else bad "tag rc=$rc: $out"; fi
+if [ "$(git -C "$T/origin.git" rev-parse -q --verify 'refs/tags/v1.0.1^{commit}')" = "$merge" ]; then ok "the tag sits on the train's merge, not on the later commit"; else bad "tag not on the train's merge"; fi
+if out="$(R check 1.0.2)"; then bad "check green for 1.0.2: $out"; else ok "check of an unreleased version is red"; fi
+fixture_end

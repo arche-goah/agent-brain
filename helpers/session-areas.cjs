@@ -23,8 +23,9 @@
  * Who a session is (name as ListAgents shows it, pid, status) is read from the harness's own session
  * registry `<config dir>/sessions/<pid>.json`, never rebuilt. A record whose pid is gone is deleted.
  * An area is the written file's folder, cut to AREA_DEPTH levels below its repo root; two areas
- * overlap when equal or one contains the other — a repo root alone (a commit without paths) is
- * shown, never an overlap, since every session commits in the brain. Fails open: a hook error is
+ * overlap when equal, or when one contains the other AND the outer one's writes reach into the inner
+ * one (`reachesInto`) — a repo root alone (a commit without paths) is shown, never an overlap, since
+ * every session commits in the brain. Fails open: a hook error is
  * silence. Fixture: scripts/test-session-areas.sh.
  */
 'use strict';
@@ -81,6 +82,15 @@ function repoRoot(dir) {
 
 /** A written path -> {area, root, file}. A folder path (commit pathspec) counts as itself; `file` is the
  *  written file itself (null for a folder), so a claim on a FILE can be compared against files. */
+/** A page a shared tool regenerates on every post (the shared-memory repo, the one with parties.json at its top:
+ *  INDEX.md, LOG.md and each topic's OPEN.md) is no write into that folder (2026-12-08, macOS instance: a post under
+ *  grandma3/ regenerated core/OPEN.md and counted as a write
+ *  into the main core session's claim on core/). */
+const GENERATED_PAGE = /^(?:(?:INDEX|LOG)\.md|[^/]+\/OPEN\.md)$/;   // only this layout (Windows review of #881)
+function generatedPage(root, rel) {
+  return GENERATED_PAGE.test(String(rel)) && fs.existsSync(path.join(root, 'parties.json'));
+}
+
 function areaOf(p, isDir) {
   const abs = norm(p);
   const dir = isDir ? abs : norm(path.dirname(abs));
@@ -143,7 +153,9 @@ function areasFromCall(input) {
       const r = repoRoot(norm(base));
       if (!r) continue;
       const files = committedFiles(r, input.tool_response);
-      if (files.length) for (const f of files) out.push(areaOf(path.join(r, f), false));
+      const own = files.filter((f) => !generatedPage(r, f));
+      if (own.length) for (const f of own) out.push(areaOf(path.join(r, f), false));
+      else if (files.length) continue;   // only regenerated index pages: no area
       else out.push({ area: r, root: r, file: null });
       continue;
     }
@@ -191,13 +203,28 @@ function recent(s, now) {
  *  only thing compared); a claim on a folder meets every area inside it or containing it. A write whose last time
  *  (`v.at`) is older than the claim (`c.at`) does not meet it (measured 2026-11-28, macOS instance: the OVERLAP line
  *  "claimed by A, written by B" came back on every re-arm although B's last write into the folder was older than A's
- *  claim - only the paths were compared). A claim or write without a readable time keeps the path rule. */
+ *  claim - only the paths were compared). A claim or write without a readable time keeps the path rule.
+ *  A claim on a FILE compares that file's own time (`v.fileAt`), not the folder's (measured 2026-12-03, macOS
+ *  instance: a peer wrote file B before the claim on B and file A of the same folder after it; the folder time moved
+ *  with A, and B, still in the folder's file list, read as written after the claim). */
 function claimMeets(c, area, v, intoOnly) {
   if (v.root === area) return false;   // a write known only as a repo root is no evidence against a claim
-  const claimed = Date.parse(c.at || ''); const wrote = Date.parse(v.at || '');
+  const t = c.file && v.fileAt && v.fileAt[c.path] ? v.fileAt[c.path] : v.at;
+  const claimed = Date.parse(c.at || ''); const wrote = Date.parse(t || '');
   if (!Number.isNaN(claimed) && !Number.isNaN(wrote) && wrote < claimed) return false;
   if (c.file) return (v.files || []).includes(c.path);
   return inside(area, c.path) || (!intoOnly && inside(c.path, area));
+}
+
+/** Does a write record of folder `outer` reach into the folder `inner` it contains? Only when one of its written
+ *  files lies in `inner` (a file cut to AREA_DEPTH), or when its files are unknown (a folder pathspec): a file
+ *  written directly in a parent folder is no write into a sub folder (measured 2026-12-07, macOS instance: a
+ *  session that wrote only `scripts/awake-time.py` - record `scripts` - was reported as "both write scripts/hooks"
+ *  against a session writing `scripts/hooks/*.cjs`, on every watch re-arm; the same for `docs/maintenance`). */
+function reachesInto(outer, vo, inner) {
+  if (outer === inner) return true;
+  const files = vo.files || [];
+  return !files.length || files.some((f) => inside(norm(f), inner));
 }
 
 /** The ListAgents names (and reply addresses) this session sent a SendMessage to, read from its transcript.
@@ -248,6 +275,8 @@ function overlaps(me, peers, now, talked) {
     }
     for (const [a, va] of mine) {
       for (const [b, vb] of theirs) {
+        // nested folders meet only where the outer record's writes reach into the inner folder (reachesInto)
+        if (a !== b && (inside(b, a) ? !reachesInto(a, va, b) : inside(a, b) && !reachesInto(b, vb, a))) continue;
         const aRepo = va.root === a; const bRepo = vb.root === b;
         if (a === b ? aRepo : !((inside(a, b) && !bRepo) || (inside(b, a) && !aRepo))) continue;
         const at = a.length >= b.length ? a : b;
@@ -282,11 +311,26 @@ function overlapLine(me, o) {
   return `OVERLAP: ${me.name} and ${o.peer.name} — ${o.why} ${tilde(o.path)}. Coordinate now: SendMessage to ${o.peer.name} (its ListAgents name), agree who owns which area, then record it with \`${claimCmd()}\`.`;
 }
 
+/** The transcript of session `id` in this brain; the folder rule has one home, turn-kind.cjs projectTranscriptDir. */
+function transcriptOf(root, id) {
+  const f = path.join(require('./turn-kind.cjs').projectTranscriptDir(root), `${id}.jsonl`);
+  return fs.existsSync(f) ? f : null;
+}
+/** Who `me` talked with, in either direction: the names it messaged, plus every peer whose transcript messaged it
+ *  (2026-12-08: the map and the watch printed OVERLAP lines for pairs that had agreed by SendMessage - record() read
+ *  the talks, map() did not). */
+function talksOf(root, me, peers) {
+  const t = talkedTo(transcriptOf(root, me.id));
+  for (const p of peers) if (talkedWith(talkedTo(transcriptOf(root, p.id)), me)) t.add(p.name);
+  return t;
+}
+
 /** Every pair's overlaps, each once (no session of its own: a watch, a hand run). */
-function allOverlapLines(all, now) {
+function allOverlapLines(all, now, root) {
   const seen = new Set(); const lines = [];
   for (const s of all) {
-    for (const o of overlaps(s, all.filter((x) => x.id !== s.id), now)) {
+    const others = all.filter((x) => x.id !== s.id);
+    for (const o of overlaps(s, others, now, root ? talksOf(root, s, others) : undefined)) {
       const k = [s.id, o.peer.id].sort().join('|') + o.path;
       if (!seen.has(k)) { seen.add(k); lines.push(overlapLine(s, o)); }
     }
@@ -308,7 +352,8 @@ function map(root, selfId, now, opts) {
     lines.push(`- ${s.name}${s.id === selfId ? ' (this session)' : ''}${s.pid ? ` pid ${s.pid}` : ''}${s.status ? ` ${s.status}` : ''}: `
       + `writes ${w.length ? w.join(', ') : 'nothing recorded yet'}; owns ${c.length ? c.join(', ') : 'nothing claimed'}`);
   }
-  return lines.concat(selfId ? overlaps(me, peers, now).map((o) => overlapLine(me, o)) : allOverlapLines(all, now));
+  return lines.concat(selfId ? overlaps(me, peers, now, talksOf(root, me, peers)).map((o) => overlapLine(me, o))
+    : allOverlapLines(all, now, root));
 }
 
 function writeRecord(root, rec) {
@@ -371,7 +416,9 @@ function record(input, now) {
     for (const f of found) {
       const prev = rec.areas[f.area] || {};
       const files = f.file ? [f.file, ...(prev.files || []).filter((x) => x !== f.file)].slice(0, MAX_FILES) : (prev.files || []);
-      rec.areas[f.area] = { at, root: f.root, files };
+      // when each file was last written: the folder's `at` moves with any file in it, a file claim needs its own time
+      const fileAt = Object.fromEntries(files.map((x) => [x, x === f.file ? at : (prev.fileAt || {})[x]]).filter(([, t]) => t));
+      rec.areas[f.area] = { at, root: f.root, files, fileAt };
     }
     rec.areas = Object.fromEntries(Object.entries(rec.areas).sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at)).slice(0, MAX_AREAS));
     rec.updated = at;

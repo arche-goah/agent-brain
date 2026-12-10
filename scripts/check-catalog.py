@@ -5,7 +5,9 @@ WHY (audit-audit run on the Windows instance, 2026-11-10; released by the operat
 found 173 checks (154 core, 19 instance) while the rules name six, and a fresh AI could not find, from its loaded
 context, any level above the full audit. A hand-kept list drifts the day a hook is added; this one is read from the
 places that wire the checks: hooks/hooks.json, the stop-check template, the session start script, the git hooks
-and the CI workflow, the workflows, the deep-check skills the rule names and the self-tests. Windows review of #479:
+and the CI workflow, the workflows, the deep-check skills the rule names and the self-tests - and, since the audit of
+the checks 2026-11-30 found 43 core checks in no level (the scripts only another check runs), every remaining file of
+scripts/ and helpers/ with the files that name it. Windows review of #479:
 the commit/push moment was missing, comments and advice texts in the session start script counted as sections, a
 keyword picked the skills (code-audit in, memory-dream out), and checks and self-tests were added into one number. It is printed, never committed: a stored copy would need regenerating in every
 PR that adds a hook, skill or test, and those PRs would collide in that one file at every merge train.
@@ -17,10 +19,12 @@ What it checks comes from each file's own first header sentence; a file without 
 a finding about the file, not about the catalog.
 """
 import argparse
-import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 LEVELS = [
     ("tool", "Every tool call", "PreToolUse / PostToolUse hook", "blocks the call (exit 2, reason on stderr) or a note"),
@@ -31,6 +35,8 @@ LEVELS = [
     ("end", "Session end / compaction", "SessionEnd / PreCompact hook", "memory export, closing report"),
     ("demand", "On the operator's OK (deep checks)", "workflow or skill, proposed by the AI with its price, never started alone", "a report file named by the skill"),
     ("other", "Other hooks (no check)", "Notification hook", "a notice to the operator"),
+    ("called", "Run by another check, a skill, a release step or by hand - and the libraries they load",
+     "the file named in the second column", "whatever its caller does with it; a file nothing names has no trigger"),
     ("selftest", "Self-tests", "CI (all fixture suites, three OS) and scripts/brain-check.sh", "CI verdict, brain-check line in the session start"),
 ]
 
@@ -64,7 +70,7 @@ def first_sentence(path):
 
 
 def rows_hooks(root):
-    data = json.load(open(os.path.join(root, "hooks", "hooks.json"), encoding="utf-8"))
+    data = json_file.load(os.path.join(root, "hooks", "hooks.json"), {})  # a broken file raises, never "no hooks"
     out = {"tool": [], "prompt": [], "start": [], "end": [], "turn": [], "other": []}
     lvl = {"PreToolUse": "tool", "PostToolUse": "tool", "UserPromptSubmit": "prompt", "SessionStart": "start",
            "SessionEnd": "end", "PreCompact": "end", "Notification": "other", "Stop": "turn"}
@@ -86,7 +92,7 @@ def rows_hooks(root):
 
 def rows_stop(root):
     p = os.path.join(root, "templates", "rules-instance", "stop-checks.json")
-    data = json.load(open(p, encoding="utf-8"))
+    data = json_file.load(p, {})  # a broken template raises, never "no stop checks"
     out = []
     for c in data.get("checks", []):
         cmd = str(c.get("cmd", "")).replace("core/", "", 1)
@@ -111,8 +117,17 @@ def rows_commit(root):
     for hook in sorted(os.listdir(gh)) if os.path.isdir(gh) else []:
         text = open(os.path.join(gh, hook), encoding="utf-8").read()
         run = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-        for n in sorted(set(re.findall(r"\$(?:root|core)/((?:scripts|helpers)/[a-z0-9_.-]+\.(?:py|sh|cjs))", run))):
-            out.append((n, f"git {hook}", first_sentence(os.path.join(root, n))))
+        out.append((f"helpers/git-hooks/{hook}", "git hook (core.hooksPath, scripts/install-git-hooks.sh)",
+                    first_sentence(os.path.join(gh, hook))))
+        for var, n in sorted(set(re.findall(r"\$(root|core)/((?:scripts|helpers)/[a-z0-9_.-]+\.(?:py|sh|cjs))", run))):
+            what = first_sentence(os.path.join(root, n))
+            # `$root` is the repo that commits - the core itself or a brain. A `$root/` script the core does not
+            # ship is the committing repo's own file, not a missing one (audit of the checks 2026-11-30: the catalog
+            # said "(missing file)" for a brain's lint the hook runs only where it exists).
+            if what == "(missing file)" and var == "root":
+                what = "(a file of the repo that commits - the core does not ship it; the hook runs it where it exists)"
+            if not any(r[0] == n and r[1] == f"git {hook}" for r in out):
+                out.append((n, f"git {hook}", what))
     ci = os.path.join(root, ".github", "workflows", "ci.yml")
     if os.path.isfile(ci):
         for m in re.finditer(r"^\s*-\s*name:\s*(.+)$", open(ci, encoding="utf-8").read(), re.M):
@@ -161,6 +176,76 @@ def rows_selftests(root):
     return names
 
 
+CODE = re.compile(r"^[A-Za-z0-9_.-]+\.(?:py|sh|cjs|js)$")
+SUITE = re.compile(r"^(test-.+\.(sh|cjs|py)|.+-test\.(py|sh|cjs))$")
+# Sources that only NAME a script (prose, registers, conventions): no caller. Skills stay callers - a skill's steps
+# are what the agent runs.
+DOC_ONLY = re.compile(r"^(?:docs/|rules/|templates/.+\.md$|(?:CONVENTIONS|AGENTS|CONTRIBUTING|ONBOARDING)\.md$)")
+
+
+def rows_called(root, listed):
+    """Every script and helper the core ships that no level above lists, with the files that name it.
+
+    The levels above are read from the wiring files, so a check that only ANOTHER check runs was in no level: the
+    whole brain-scan stage (the scripts brain-scan-prep.py calls), the parts of the self-test, the release chain,
+    the close steps, the analyses run by hand (audit of the checks 2026-11-30: 43 core checks were missing). This
+    level lists the rest of scripts/ and helpers/ by construction - checks and the libraries they load alike -
+    so "it is not in the catalog" means "the core does not ship it". Callers are the files that name the
+    basename (or import the module): scripts, helpers, git hooks, workflows, skills, rules, docs, templates, the
+    conventions and the CI workflows; a
+    fixture suite is no caller (a test triggers nothing)."""
+    files = []
+    for d in ("scripts", "helpers"):
+        p = os.path.join(root, d)
+        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
+            if CODE.match(f) and not SUITE.match(f) and os.path.isfile(os.path.join(p, f)) and f"{d}/{f}" not in listed:
+                files.append(f"{d}/{f}")
+    sources = {}
+    for d, pat in (("scripts", CODE), ("helpers", CODE), ("helpers/git-hooks", re.compile(r".+")),
+                   ("workflows", re.compile(r".+\.js$")), ("rules", re.compile(r".+\.md$")),
+                   (".github/workflows", re.compile(r".+\.ya?ml$")), ("hooks", re.compile(r".+\.json$")),
+                   ("", re.compile(r"^(?:CONVENTIONS|AGENTS|CONTRIBUTING|ONBOARDING)\.md$"))):
+        p = os.path.join(root, d)
+        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
+            full = os.path.join(p, f)
+            if pat.match(f) and os.path.isfile(full) and not SUITE.match(f):
+                sources[(d + "/" if d else "") + f] = full
+    for top, exts in (("skills", (".md",)), ("docs", (".md",)), ("templates", (".md", ".json", ".sh", ".cjs", ".py"))):
+        base = os.path.join(root, top)
+        for dp, _dirs, fs in os.walk(base) if os.path.isdir(base) else []:
+            for f in fs:
+                if f.endswith(exts):
+                    full = os.path.join(dp, f)
+                    sources[os.path.relpath(full, root).replace(os.sep, "/")] = full
+    texts = {}
+    for rel, full in sources.items():
+        try:
+            with open(full, encoding="utf-8", errors="replace") as fh:
+                texts[rel] = fh.read()
+        except OSError:
+            texts[rel] = ""
+    out = []
+    for rel in files:
+        base = os.path.basename(rel)
+        pat = r"(?<![\w.-])" + re.escape(base) + r"(?![\w-])"
+        stem = base[:-3]
+        if base.endswith(".py") and stem.isidentifier():   # a module is named by its import, without the extension
+            pat += r"|^\s*(?:import|from)\s+" + re.escape(stem) + r"\b"
+        rx = re.compile(pat, re.M)
+        callers = sorted(c for c, t in texts.items() if c != rel and rx.search(t))
+        # A doc, a rule text or a register only NAMES a script; nothing runs it from there (Windows review of #733,
+        # 2026-12-02: invariant-index.py read "named by docs/os-traps.md" - its line in a lint allow-list).
+        runners = [c for c in callers if not DOC_ONLY.match(c)]
+        if runners:
+            trig = "named by " + ", ".join(runners[:3]) + (f" (+{len(runners) - 3} more)" if len(runners) > 3 else "")
+        elif callers:
+            trig = "only mentioned in " + ", ".join(callers[:3]) + " - nothing runs it"
+        else:
+            trig = "nothing in the core names it"
+        out.append((rel, trig, first_sentence(os.path.join(root, rel))))
+    return out
+
+
 def render(root):
     h = rows_hooks(root)
     rows = {"tool": h["tool"], "prompt": h["prompt"], "turn": h["turn"] + rows_stop(root),
@@ -168,9 +253,18 @@ def render(root):
             "demand": rows_demand(root), "other": h["other"]}
     tests = rows_selftests(root)
     total = sum(len(v) for k, v in rows.items() if k != "other")
+    listed = set()
+    for items in rows.values():
+        for name, _trig, _what in items:
+            m = re.search(r"((?:scripts|helpers)/[\w.-]+\.(?:py|sh|cjs|js))", name)
+            if m:
+                listed.add(m.group(1))
+    rows["called"] = rows_called(root, listed)
     out = ["# Check catalog", "",
            "Generated now by `scripts/check-catalog.py` from the files that wire the checks.", "",
-           f"Every check the core ships, by the moment it runs: {total} checks, and {len(tests)} self-tests that test them. A brain adds its own in its instance "
+           f"Every check the core ships, by the moment it runs: {total} checks wired to a moment, {len(rows['called'])} more "
+           f"scripts and helpers that another check, a skill, a release step or a hand runs (or loads), and {len(tests)} "
+           "self-tests that test them. A brain adds its own in its instance "
            "files (`.claude/settings.json`, `.claude/rules/stop-checks.json`); those are not listed here.", ""]
     for key, title, trigger, result in LEVELS:
         if key == "selftest":

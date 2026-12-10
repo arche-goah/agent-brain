@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# release.sh — the core's release path as ONE script: the release wagon rides in the train, the tag follows the merge.
+#
+#   release.sh wagon X.Y.Z   in a train worktree (branch train/*): assemble the changelog, set the version line of
+#                            .claude-plugin/plugin.json and the BETA channel's ref (brain-core-next) in
+#                            .claude-plugin/marketplace.json to vX.Y.Z, one commit; refused unless that commit is
+#                            release-only (helpers/release-only.cjs) and its own pin check is green.
+#   release.sh tag X.Y.Z     after the train merged: tag the first-parent commit of main that brought version X.Y.Z
+#                            (the train's merge - never whatever main is later), push the tag, then the pin check.
+#   release.sh check X.Y.Z   the pin check alone (exit 0 = pinned).
+#
+# Only the beta channel: the stable pin moves on its own criteria (scripts of the operator's instance), never here.
+# `wagon` and `tag` carry the operator's word for this release: the core guard rule `release_sh_operator_word`
+# (mechanism-rules.json) holds both until the call quotes it - the same word the train was cut with.
+#
+# WHY (measured 2026-12-09, release 2.1.9; the operator's instance holds the inventory of 74 checks on the path): a
+# version line and a changelog hit 16 holds - a release PR on its own branch got no macOS/Windows CI the ruleset
+# demands, the pin rode a second PR with the same gap, and the steps lived as prose in skill pr-watchdog. The train
+# carries the full OS matrix and the one review round; the wagon on top is release-only and inherits both. The
+# self-pin (a ref equal to the version being cut) is already green in scripts/suite-check.py. Every security check
+# stays where it is: leak scan, name guard, CI on both systems, the other instance's content review, the operator's
+# word (guard rule above), tag = version = changelog (CI release-tag), pin = tag (here).
+#
+# Run from the core clone or worktree (cwd). Exit 0 done, 1 refused or check red, 2 usage.
+set -u
+die() { echo "release.sh: $*" >&2; exit 1; }
+[ $# -eq 2 ] || { sed -n 2,13p "$0" >&2; exit 2; }
+CMD="$1"; VER="${2#v}"; CHAN="brain-core-next"; TAG="v$VER"
+D="$(cd "$(dirname "$0")/.." && pwd)"
+# node and python on Windows cannot open a Git Bash path (docs/os-traps.md OS-3/OS-19): hand them the native form
+if command -v cygpath >/dev/null 2>&1; then DN="$(cygpath -m "$D")"; else DN="$D"; fi
+[[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release.sh: version X.Y.Z, got $VER" >&2; exit 2; }
+PY=python3
+"$PY" -c "import sys" >/dev/null 2>&1 || PY=python  # a run probe, not existence: python3 on Windows can be the Store stub (docs/os-traps.md OS-17)
+
+# `git show <rev>:<path>` with a slash before the colon is rewritten by Git Bash into a path list (Windows review
+# 2026-12-09: "ambiguous argument 'origin\main;.claude-plugin\plugin.json'"): resolve the rev to a sha first.
+show() { git show "$(git rev-parse "$1^{commit}" 2>/dev/null):$2" 2>/dev/null; }
+version_at() { show "$1" .claude-plugin/plugin.json | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("version",""))' 2>/dev/null; }
+ref_at() { show "$1" .claude-plugin/marketplace.json | "$PY" -c 'import json,sys
+c=sys.argv[1]
+print(next(((p.get("source") or {}).get("ref","") for p in json.load(sys.stdin)["plugins"] if p.get("name")==c), ""))' "$CHAN" 2>/dev/null; }
+
+pin_check() { # $1 = rev holding the marketplace
+  local v ref
+  v="$(version_at "$TAG")"
+  [ "$v" = "$VER" ] || { echo "PIN-CHECK RED: tag $TAG missing or its plugin.json says '$v'"; return 1; }
+  ref="$(ref_at "$1")"
+  [ "$ref" = "$TAG" ] || { echo "PIN-CHECK RED: $CHAN on $1 pins '$ref', not $TAG"; return 1; }
+  echo "PIN-CHECK GREEN: $TAG = plugin.json $VER, $CHAN on $1 pins $TAG"
+}
+
+case "$CMD" in
+  wagon)
+    case "$(git rev-parse --abbrev-ref HEAD)" in train/*) ;; *) die "the wagon rides on a train/* branch (full OS matrix), not on $(git rev-parse --abbrev-ref HEAD)";; esac
+    [ -z "$(git status --porcelain)" ] || die "worktree not clean"
+    git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG exists already"
+    base="$(git rev-parse HEAD)"
+    # train/next: the wagon goes on a head whose push run went green on all three OS - only then the release PR's
+    # matrix is skipped (ci.yml job `proven`, release_only); on any other head it runs again for ~1 h (2.1.10, #912)
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      green=$(gh run list --workflow CI --branch train/next --event push --commit "$base" --status success \
+        --json databaseId -q length 2>/dev/null || echo 0)
+      [ "${green:-0}" -gt 0 ] || die "train/next head ${base:0:7} has no green push run yet - wait for it, or cut at the last green head (gh run list --workflow CI --branch train/next --status success)"
+    fi
+    "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" || die "changelog-assemble refused"
+    RS_ROOT="$DN" RS_VER="$VER" RS_CHAN="$CHAN" "$PY" - <<'PYEOF' || die "version or pin line not written"
+import json, os, pathlib, re, sys
+# values come in the environment, never as argv after `-` (docs/os-traps.md OS-6)
+root, ver, chan = pathlib.Path(os.environ["RS_ROOT"]), os.environ["RS_VER"], os.environ["RS_CHAN"]
+p = root / ".claude-plugin" / "plugin.json"
+s = p.read_text(encoding="utf-8")
+s2, n = re.subn(r'("version"\s*:\s*")[^"]*(")', r'\g<1>' + ver + r'\g<2>', s, count=1)
+m = root / ".claude-plugin" / "marketplace.json"
+t = m.read_text(encoding="utf-8")
+# the channel's own entry, parsed as JSON - a missing ref there must never move the next plugin's ref (review N4a)
+entry = next((e for e in json.loads(t)["plugins"] if e.get("name") == chan), None)
+if not n or not entry or "ref" not in (entry.get("source") or {}):
+    sys.exit(1)
+i = t.find('"name": "%s"' % chan)
+j = t.find('"ref"', i)
+k = t.find('"name"', i + 1)
+if i < 0 or j < 0 or (0 <= k < j):
+    sys.exit(1)
+t2 = t[:j] + re.sub(r'("ref"\s*:\s*")[^"]*(")', r'\g<1>v' + ver + r'\g<2>', t[j:], count=1)
+p.write_text(s2, encoding="utf-8"); m.write_text(t2, encoding="utf-8")
+PYEOF
+    git add -A CHANGELOG.md changelog.d .claude-plugin/plugin.json .claude-plugin/marketplace.json
+    git commit -q -m "chore: release $VER" || die "commit failed"
+    node "$DN/helpers/release-only.cjs" "$DN" "$base" HEAD || die "the wagon is not release-only - reset it: git reset --hard $base"
+    [ "$(version_at HEAD)" = "$VER" ] && [ "$(ref_at HEAD)" = "$TAG" ] || die "the wagon does not carry version $VER and the $CHAN pin $TAG - reset it: git reset --hard $base"
+    # train/next: the cut is recorded by the script, never typed - release-freeze-gate then holds only pushes to train/next
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
+        || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
+    fi
+    echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
+    ;;
+  tag)
+    git fetch -q --tags origin main || die "fetch failed"
+    [ "$(version_at origin/main)" = "$VER" ] || die "origin/main does not carry version $VER - the train with the wagon is not merged"
+    # the first-parent commit of main that brought the version: the train's merge, so a PR merged after it never
+    # lands in the tag without its changelog line (Windows review 2026-12-09, N4b)
+    at="$(git rev-parse origin/main)"
+    for c in $(git rev-list --first-parent origin/main); do
+      [ "$(version_at "$c")" = "$VER" ] || break
+      at="$c"
+    done
+    if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+      [ "$(git rev-parse "$TAG^{commit}")" = "$at" ] || die "tag $TAG exists on another commit"
+    else
+      git tag -a "$TAG" -m "$TAG" "$at" || die "tag failed"
+      git push -q origin "refs/tags/$TAG" || die "tag push failed"
+    fi
+    pin_check "$at"
+    ;;
+  check) git fetch -q --tags origin main; pin_check origin/main ;;
+  *) sed -n 2,13p "$0" >&2; exit 2 ;;
+esac

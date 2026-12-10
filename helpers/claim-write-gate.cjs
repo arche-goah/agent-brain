@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * claim-write-gate.cjs — PreToolUse (Write|Edit|MultiEdit|NotebookEdit): a claim is exclusive. A session does not write
+ * claim-write-gate.cjs — PreToolUse (Write|Edit|MultiEdit|NotebookEdit|Bash): a claim is exclusive. A session does not write
  * into a path that another LIVE session of the same brain has claimed (`session-areas.cjs claim`).
  *
  * WHY (operator order 2026-11-09, translated): coordinating between sessions means splitting areas and responsibility —
@@ -23,6 +23,8 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { sessions } = require('./session-areas.cjs');
+const { writeTargets } = require('./shell-segments.cjs');
+const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
 const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
 const inside = (a, b) => a === b || a.startsWith(b + '/');
@@ -42,14 +44,20 @@ process.stdin.on('end', () => {
   try {
     const input = JSON.parse(raw);
     const ti = input.tool_input || {};
-    const file = ti.file_path || ti.notebook_path;
-    if (!file) hookExit(0);
     const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+    // A shell write is a write too (2026-12-05, macOS instance: a `python3 -c` write went into a ledger another session
+    // had claimed; this gate saw only Write/Edit). The targets come from the command's structure (shell-segments
+    // writeTargets): redirections, tee, cp/mv destinations, sed -i, inline code that writes - never a quoted pattern.
+    const targets = isShell(input.tool_name)
+      ? writeTargets(String(ti.command || ''), input.cwd || root)
+      : [ti.file_path || ti.notebook_path].filter(Boolean);
+    if (!targets.length) hookExit(0);
     const me = input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '';
-    const f = norm(file);
     const now = process.env.SESSION_AREAS_NOW ? Date.parse(process.env.SESSION_AREAS_NOW) : Date.now();
     const all = sessions(root, now);
     const mine = (all.find((s) => s.id === me) || { claims: [] }).claims || [];
+    for (const file of targets) {
+    const f = norm(file);
     const ownDepth = Math.max(-1, ...mine.filter((c) => inside(f, norm(c.path))).map((c) => norm(c.path).length));
     for (const p of all) {
       if (p.id === me) continue;
@@ -63,6 +71,7 @@ process.stdin.on('end', () => {
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
         hookExit(0);
       }
+    }
     }
   } catch (e) { /* fail open */ }
   hookExit(0);

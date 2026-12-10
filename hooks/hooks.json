@@ -20,7 +20,12 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/root-cause-gate.cjs\" --pre",
             "timeout": 10
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/claim-write-gate.cjs\"",
@@ -52,7 +57,7 @@
         ]
       },
       {
-        "matcher": "Read|Edit|Write|Bash|PowerShell|Monitor",
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Bash|PowerShell|Monitor",
         "hooks": [
           {
             "type": "command",
@@ -344,6 +349,17 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/memory-sync.cjs\" export",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/stop-dispatcher.cjs\"",
+            "timeout": 20
           }
         ]
       }

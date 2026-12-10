@@ -325,6 +325,18 @@ function gate(input, script) {
     console.error('instance-key-gate: SHARED_MEMORY_SELF unset - this instance has no key, key not checked');
     return shaVerdict(cmd, ps, cwd, read, pub);
   }
+  // A key of another instance in our own text (measured 2026-12-07, macOS instance on grandma3-suite #260: a review
+  // drafted with the Windows instance's key, copied from its comment; with our key added it would have passed, and the
+  // readers would have counted the text for whichever key they met first). A post carries this instance's key only.
+  const foreign = [...new Set([...text.matchAll(/<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/gi)].map((m) => m[1].toLowerCase()))]
+    .filter((k) => k !== key);
+  if (foreign.length) {
+    console.error(`BLOCKED (instance-key-gate): this GitHub text carries the instance key of another instance (${foreign.join(', ')}).\n` +
+      `This instance's key is ${key}; a post carries only that one:\n  ${mark}\n` +
+      'A key copied from someone else\'s comment makes the readers (pr-ball.py, open-items.py) count your text as theirs.\n' +
+      'Remove the other key - quote their words without it.');
+    return 2;
+  }
   if (new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(text)) return shaVerdict(cmd, ps, cwd, read, pub);
   if (script && pub && (unread.length || pub.spans.some(([s, e]) => /\$/.test(cmd.slice(s, e).replace(/^--?[\w-]+=/, '').replace(/^'[\s\S]*'$/, ''))))) {
     console.error(`instance-key-gate: the script ${script} composes its post at run time - the key is not checked there`);

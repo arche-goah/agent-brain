@@ -67,13 +67,13 @@ hooks come from the plugin - fresh-brain trial 2026-10-31).
 import datetime
 import difflib
 import importlib.util
-import json
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import template_deviation  # noqa: E402 - the one reader of permissions._template_deviations
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 # The session start parses this output; left to the platform, Windows' console code page
 # mangles the dashes in these lines (os-traps OS-9).
@@ -84,12 +84,14 @@ except (AttributeError, ValueError):  # a stream that cannot be reconfigured
     pass
 
 
+UNREADABLE = []  # one line per present file that cannot be read; main() reports them as findings
+
+
 def load(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    """{} for a missing file, as before; a present file that cannot be read is {} too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json was read as absent, without a word)."""
+    v = json_file.load(path, {}, UNREADABLE)
+    return {} if v is None else v
 
 
 def commands_by_event(settings):
@@ -196,6 +198,7 @@ def declared_copy(root):
         lm = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(lm)
         decl = lm.load(os.path.join(root, ".claude", "rules", "local-machinery.json"))
+        UNREADABLE.extend(getattr(lm, "UNREADABLE", []))
         ctx = lm.Ctx(root, os.path.expanduser("~"))
     except Exception:
         return lambda cmd: False
@@ -358,7 +361,9 @@ def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     template = load(os.path.join(root, "core", "templates", "settings.json"))
     if not template:
-        return 0  # no consumed template (not a brain, or pre-template core): nothing to demand
+        for n in UNREADABLE:  # a template that is there but broken is no "pre-template core"
+            print("unreadable: %s" % n)
+        return 1 if UNREADABLE else 0  # no consumed template (not a brain, or pre-template core): nothing to demand
     demand = demanded_hooks(root, template)
 
     cfg = config_dir()
@@ -558,7 +563,8 @@ def main():
                               "ship it - the dispatcher skips it without a word, so that check never runs"
                               % os.path.basename(cmd))
 
-    findings = duplicate + broken + missing + narrower + fail_open + shorter + inert + not_granted
+    unreadable = ["unreadable: %s" % n for n in dict.fromkeys(UNREADABLE)]
+    findings = unreadable + duplicate + broken + missing + narrower + fail_open + shorter + inert + not_granted
     for line in findings:
         print(line)
     return 1 if findings else 0

@@ -179,7 +179,9 @@ function scan(tp) {
     const msg = d.message; if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
-        if (b.type === 'text' && b.text) last = b.text;
+        // every text block of the turn, not only the last (outside review 2026-12-03: a question written between tool
+        // calls of a long autonomous turn was never recorded - only the final block was kept)
+        if (b.type === 'text' && b.text) last = last === null ? b.text : `${last}\n${b.text}`;
         if (b.type === 'tool_use') calls.push({ cmd: String((b.input || {}).command || '') });
       }
       continue;
@@ -216,6 +218,13 @@ function gate(input) {
       if (rep.prompt < operator && state[id].status === 'open' && !pending.includes(id)) pending.push(id);
     }
   }
+  // A question recorded by `add` in this session before the operator's latest prompt holds like a reply question
+  // (second review 2026-12-03: an `add` record was listed at the next start but held nothing in the session).
+  const sinceMs = Date.parse(since || '');
+  for (const [id, v] of Object.entries(state)) {
+    if (v.via === 'add' && v.status === 'open' && v.session && v.session === input.session_id
+      && !Number.isNaN(sinceMs) && Date.parse(v.asked || '') < sinceMs && !pending.includes(id)) pending.push(id);
+  }
   if (changed) { try { save(r, state); } catch (e) { /* state is best effort */ } }
   if (!pending.length || fired) return;
   // The close turn (close-stamp.cjs): a question its session-log entry lists as an open end —
@@ -239,14 +248,27 @@ function gate(input) {
  * The operator's prompts AFTER the reply that asked `q`, read from the record's transcript.
  * Returns null when the transcript cannot be read or the question is not found in it.
  */
-function operatorAfter(tp, q, rx) {
+/** The transcript of a session by its id: <config>/projects/<any>/<id>.jsonl; '' when none is found. */
+function transcriptOf(session) {
+  if (!/^[\w-]{8,}$/.test(session || '')) return '';
+  const base = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude'), 'projects');
+  let dirs = [];
+  try { dirs = fs.readdirSync(base); } catch (e) { return ''; }  // CHECK-OK: the transcript path is a record field, never a verdict; empty = not found
+  for (const d of dirs) { const p = path.join(base, d, `${session}.jsonl`); if (fs.existsSync(p)) return p; }
+  return '';
+}
+
+function operatorAfter(tp, q, rx, after) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
   const want = qid(q);
+  // A question recorded by `add` is not a reply sentence: it counts from the time it was recorded (`after`).
+  const since = after ? Date.parse(after) : NaN;
   let seen = false; const out = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    if (!seen && !Number.isNaN(since) && Date.parse(d.timestamp || '') >= since) seen = true;
     const msg = d.message; if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       if (!seen) {
@@ -414,18 +436,25 @@ function preTool(input) {
   if (qs.length > 1 || siblings.length) {
     let on = null;
     let asksMode = null;
+    let isConfirm = () => false;
     try {
       const am = require('./autonomous-mode.cjs');
       on = am.words(root(input.cwd)).on;
       asksMode = am.asksMode;
+      isConfirm = am.isConfirm;
     } catch (e) { on = null; }
     // Only the LAST question of a call counts: that is where the mode question stands by rule, and a
     // question ABOUT autonomy earlier in the call ("how autonomous should the loop be?") is a decision,
     // not the mode question (replayed over the history 2026-10-26: matching any question hit two such).
     // And within it only the question sentence (2026-10-31, the same reader as autonomous-mode.cjs): a
     // decision that merely mentions "the autonomous gate" in its context is no mode question.
+    // A question with the mode-confirm header IS the mode question in any wording (2026-12-03, macOS instance: "Weiter
+    // autonom an der Liste?" as the last of four questions matched no on-word sentence, the call passed, its answer made the
+    // run autonomous before the three dialog edits the same answers had released, and the mode question had to be asked
+    // twice). The header is language-independent; the wording test stays for a mode question without that header.
     const isMode = (set) => {
       const lastQ = set[set.length - 1] || {};
+      if (isConfirm(lastQ)) return lastQ;
       return on && asksMode && asksMode(on, String(lastQ.question || '')) ? lastQ : null;
     };
     const others = qs.length - 1 + siblings.reduce((n, s) => n + s.length, 0);
@@ -511,6 +540,24 @@ function cli(args) {
   const r = root();
   const state = load(r);
   const rx = questionRegex(r);
+  // Record a question directly (2026-12-03, outside review of the autonomous refusal: a collected question reached the
+  // ledger only by the regex of a reply sentence, and a bare "Release now?" or a question in a code span was lost).
+  if (args[0] === 'add') {
+    const q = String(args[1] || '').replace(/\s+/g, ' ').trim();
+    const ai = args.indexOf('--about', 2);
+    const about = ai > 1 ? String(args[ai + 1] || '').trim() : '';
+    if (!q || q.startsWith('--')) { console.log('usage: question-gate.cjs add "<the question>" [--about "<context>"]'); return 2; }
+    const id = qid(q);
+    if (!state[id]) {
+      // the asking session's transcript, so `deferred` can check the operator's words after it (second review 2026-12-03)
+      const session = process.env.CLAUDE_CODE_SESSION_ID || '';
+      state[id] = { q: q.slice(0, 240), about: about.slice(0, 400), asked: new Date().toISOString(),
+        session, status: 'open', transcript: transcriptOf(session), via: 'add' };
+      save(r, state);
+    }
+    console.log(`${id} ${state[id].status}: ${state[id].q}`);
+    return 0;
+  }
   if (args[0] === 'resolve') {
     let bad = 0;
     for (const a of args.slice(1)) {
@@ -524,7 +571,7 @@ function cli(args) {
         }
         // The words must be the OPERATOR's, after the question — checkable, so checked (#269 gap 4).
         // Text the operator pasted is not their words (turn-kind.cjs operatorWords, 2026-10-28).
-        const after = state[m[1]].transcript ? operatorAfter(state[m[1]].transcript, state[m[1]].q, rx) : undefined;
+        const after = state[m[1]].transcript ? operatorAfter(state[m[1]].transcript, state[m[1]].q, rx, state[m[1]].via === 'add' ? state[m[1]].asked : undefined) : undefined;
         if (after === undefined || after === null) {
           console.log(`${m[1]}: deferred cannot be checked — the asking transcript is not readable; `
             + "file it 'unanswered' and ask again, or quote the operator from a prompt of THIS session via adopt");
@@ -566,7 +613,7 @@ function cli(args) {
     const id = args[1] || '';
     const v = state[id];
     if (!v) { console.log(`unknown id: ${id}`); return 1; }
-    const after = v.transcript ? operatorAfter(v.transcript, v.q, rx) : null;
+    const after = v.transcript ? operatorAfter(v.transcript, v.q, rx, v.via === 'add' ? v.asked : undefined) : null;
     console.log(`${id} [${v.status}] ${v.q}`);
     if (v.about) console.log(`  about: ${v.about}`);
     if (after === null) {
@@ -607,7 +654,7 @@ function cli(args) {
     }
     return 0;
   }
-  console.log('usage: question-gate.cjs resolve <id>=answered|dropped|unanswered|deferred:<operator words> ... | recheck <id>=<measurement> | adopt <id> | list');
+  console.log('usage: question-gate.cjs add "<question>" [--about "<context>"] | resolve <id>=answered|dropped|unanswered|deferred:<operator words> ... | recheck <id>=<measurement> | adopt <id> | list');
   return 2;
 }
 

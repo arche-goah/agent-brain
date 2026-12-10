@@ -148,6 +148,15 @@ function lsRemote(ref, repo) {
   return (out.split(/\s/)[0] || '').trim() || null;
 }
 
+/** Is main an ancestor of head (GitHub compare: head is 0 commits behind main)? Unreadable = false (strict side). */
+function mainInHead(repo, main, head) {
+  if (process.env.CORE_MERGE_LINT_BEHIND !== undefined) return process.env.CORE_MERGE_LINT_BEHIND === '0';
+  try {
+    return execFileSync('gh', ['api', `repos/${repo}/compare/${main}...${head}`, '--jq', '.behind_by'],
+      { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() === '0';
+  } catch (e) { return false; } // CHECK-OK: unread keeps the stamp demand (strict side)
+}
+
 function judge(input) {
   // PowerShell too (Windows review 2026-11-17): the hook group is registered for both, but a Bash-only check here let a
   // merge or a push through the PowerShell tool on Windows pass unseen.
@@ -166,6 +175,9 @@ function judge(input) {
   if (!head || !main) return null;
   const stamps = process.env.CORE_MERGE_LINT_STAMPS || path.join(root, '.claude-state', 'core-merge-lint');
   if (fs.existsSync(path.join(stamps, `${head}-${main}.ok`))) return null;
+  // main already in the head: the merged tree IS the head's and the CI at the head judged it; core-merge-lint.sh
+  // stamps green without a run in this case, so demanding the run only costs a round (measured 2026-12-09, pin #909).
+  if (mainInHead(repo, main, head)) return null;
   return `CORE-MERGE-LINT: core PR #${pr} has no green lint stamp for head ${head.slice(0, 7)} merged with main ${main.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-merge-lint.sh ${pr}\` detached, read its GREEN line, then merge. ` +
     'The ruleset does not demand an up-to-date branch; this lint on the merged state carries what that rule caught.';

@@ -45,7 +45,9 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { isNotification, isSkillExpansion, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
+const { isNotification, isTranscriptRecord, isAgentOrigin, isSkillExpansion, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
+// The classifier's own form of a question-tool answer: its record of the answer is matched on this text.
+const { answerText: classifierAnswerText } = require('./intent-classifier.cjs');
 // A push is git's push SUBCOMMAND, not "git … push" anywhere in the line (git-push.cjs, 2026-10-26).
 const { isGitPush } = require('./git-push.cjs');
 const { answerHalves, invocations } = require('./published-text.cjs');
@@ -153,6 +155,56 @@ function buildRegex(cwd) {
   return new RegExp(patterns.join('|'), 'iu');
 }
 
+// The action a condition binds, by class (2026-12-05, macOS instance, replay of 176 holds in 30 days: 45 held a call
+// of another class than the one the sentence names - "once the pin is due, collect" held a branch push - and all 45
+// passed with CONDITION-NONE or with a CONDITION-MET about another action). When the condition sentence names an
+// action of some class and the held call belongs to none of the named classes, the condition is not about this call.
+// A sentence that names no action class still holds (the word alone decides, as before). English built-ins; the
+// instance adds its language as `action_patterns` {class: [regex]} in condition-patterns.json.
+const ACTION_WORDS = {
+  push: ['\\bpush\\w*', '\\bupload\\w*'],
+  merge: ['\\bmerg\\w*'],
+  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b'],
+  release: ['\\btag\\w*', '\\brelease\\w*', '\\bpin\\w*', '\\btrain\\b', '\\bbeta\\b', '\\bstable\\b', '\\bversion\\w*', '\\bcut\\b'],
+  post: ['\\bcomment\\w*', '\\bpost\\w*', '\\banswer\\w*', '\\brepl\\w*', '\\bissue\\w*'],
+  run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*', '\\brun\\b', '\\bstart\\w*'],
+};
+const CALL_CLASS = {
+  push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),
+  merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd),
+  pr: (tool, cmd) => /\bgh\s+pr\s+(?:create|edit|ready|close|reopen|comment|review)\b/.test(cmd),
+  release: (tool, cmd) => /\bgh\s+release\b/.test(cmd) || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--tags|\sv\d)/.test(cmd),
+  post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
+  run: (tool, cmd) => tool === 'Agent' || tool === 'Workflow' || /\bclaude\s+-p\b/.test(cmd),
+};
+
+function actionClasses(cwd) {
+  const words = {};
+  for (const [k, v] of Object.entries(ACTION_WORDS)) words[k] = [...v];
+  try {
+    const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
+    for (const [k, v] of Object.entries(extra.action_patterns || {})) {
+      if (!words[k] || !Array.isArray(v)) continue;
+      for (const s of v) { try { new RegExp(s); words[k].push(s); } catch (e) { /* skip broken regex */ } }  // CHECK-OK: a broken instance regex is dropped; the built-in condition words still hold
+    }
+  } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in words judge
+  const out = {};
+  for (const [k, v] of Object.entries(words)) out[k] = new RegExp(v.join('|'), 'iu');
+  return out;
+}
+
+/** True when the sentence names an action class and the call belongs to none of the named ones. */
+function otherAction(sentence, tool, cmd, cwd) {
+  const cls = actionClasses(cwd);
+  const named = Object.keys(cls).filter((k) => cls[k].test(sentence));
+  if (!named.length) return false;
+  // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
+  // GitHub class: never released on a guess (review fixtures of #686)
+  const gh = ['pr', 'merge', 'release', 'post'];
+  if (named.some((k) => gh.includes(k)) && ghExternal(cmd, tool === 'PowerShell')) return false;
+  return !named.some((k) => CALL_CLASS[k](tool, cmd));
+}
+
 // Talk ABOUT a condition quotes it; an order is given bare. Same stripper as promise-gate.
 function stripQuoted(text) {
   return text
@@ -167,14 +219,6 @@ function stripQuoted(text) {
 
 function sentences(text) {
   return text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-}
-
-/** The operator's text of a user record, or null when the record is no operator text. */
-function promptText(msg) {
-  if (typeof msg.content === 'string') return msg.content;
-  if (!Array.isArray(msg.content) || msg.content.some((b) => b && b.type === 'tool_result')) return null;
-  const t = msg.content.filter((b) => b && b.type === 'text').map((b) => b.text).join('\n');
-  return t || null;
 }
 
 /** The operator's half of a question-tool answer record (its tool_result content, string or text blocks): only the
@@ -203,6 +247,7 @@ function analyze(transcriptPath) {
   }
   let operator = null;
   let operatorAt = '';
+  let answerKey = null;   // set when the newest operator word is a question-tool answer
   let texts = [];
   let agents = 0;
   const answered = questionAnswers();
@@ -211,22 +256,39 @@ function analyze(transcriptPath) {
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
     const queued = queuedHumanPrompt(d);
-    if (queued !== null) { operator = queued; operatorAt = d.timestamp || ''; texts = []; agents = 0; continue; }
+    if (queued !== null) { operator = queued; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0; continue; }
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
     // The operator's answer in the question tool is the newest operator word too (measured 2026-11-07: the gate held
-    // a push on a condition from the FIRST prompt although an answer in the question tool came after it; promptText
-    // skips every tool_result). The answer text itself may carry a condition, so it becomes `operator`.
+    // a push on a condition from the FIRST prompt although an answer in the question tool came after it; a typed-prompt
+    // reader skips every tool_result). The answer text itself may carry a condition, so it becomes `operator`.
     if (answered(d)) {
       operator = answerText(msg); operatorAt = d.timestamp || ''; texts = []; agents = 0;
+      // The classifier's text of this answer (its record keeps the same "Question: … Answer: …" form), so the answer's
+      // own record can decide like a typed prompt's (below).
+      answerKey = d.toolUseResult && typeof d.toolUseResult === 'object' ? classifierAnswerText({ tool_response: d.toolUseResult }) : '';
       continue;
     }
     if (msg.role === 'user') {
-      // A loaded skill's text: no condition, no new turn (2026-10-19, "then" in session-close).
-      if (isSkillExpansion(d) || isAgentOrigin(d)) continue;
-      const t = promptText(msg);
+      // Only a prompt the operator typed is the operator's word (turn-kind.cjs operatorPrompt). A user record with
+      // isMeta is the harness's or another agent's text: a loaded skill (2026-10-19, "then" in session-close), a Stop
+      // hook's feedback, an image note, and the instruction /goal writes ("Briefly acknowledge the goal, then
+      // immediately start …"), which held every push of two sessions (macOS instance, 2026-11-27/28). Measured
+      // 2026-12-08 on the macOS instance over 1360 transcripts (Claude Code 2.1.205-2.1.339): 9422 isMeta user records
+      // without a source tool, a peer or a timer origin, 0 of them with a text the operator typed in the same
+      // transcript; a message typed mid-turn arrives as a queued_command (handled above).
+      // The /goal frame is harness text (never the operator's word, above), but it opens a turn that names no
+      // condition: an earlier typed condition does not carry past it. It arrives as an isMeta record, which
+      // operatorPrompt skips, so it is read from the record's own text before that filter - but only from a harness
+      // record (isMeta, no source tool, no peer or timer origin): a sub-agent hand-back or a loaded skill whose text
+      // begins with that sentence is not the frame and ends no condition (train review 2026-12-09).
+      const harness = d.isMeta === true && !isAgentOrigin(d) && !isSkillExpansion(d);
+      const raw = !harness ? '' : typeof msg.content === 'string' ? msg.content
+        : (Array.isArray(msg.content) ? msg.content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n') : '');
+      if (/^A session-scoped Stop hook is now active with condition:/.test(raw)) { operator = ''; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0; continue; }
+      const t = operatorPrompt(d);
       if (t === null || HOOK_ECHO.test(t) || isNotification(t)) continue;
-      operator = t; operatorAt = d.timestamp || ''; texts = []; agents = 0;   // a new turn starts here
+      operator = t; operatorAt = d.timestamp || ''; answerKey = null; texts = []; agents = 0;   // a new turn starts here
       continue;
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
@@ -234,10 +296,14 @@ function analyze(transcriptPath) {
         if (!b) continue;
         if (b.type === 'text' && b.text) texts.push(b.text);
         if (b.type === 'tool_use' && b.name === 'Agent') agents++;
+        if (b.type === 'tool_use' && b.input) {
+          const inner = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(inner) : []);
+          for (const s of inner(b.input)) if (/CONDITION-(?:MET|NONE):/.test(s)) texts.push(s);
+        }
       }
     }
   }
-  return { operator, operatorAt, texts, agents };
+  return { operator, operatorAt, answerKey, texts, agents };
 }
 
 function deny(hit, why) {
@@ -299,14 +365,21 @@ process.stdin.on('end', () => {
   // (2026-10-30: "after #217 and #195" in the operator's language passed the word list), and 82 of 115 holds in 14
   // days were passed by marker.
   // Waive only on the record of exactly this prompt (intentExact); a hold may come from the looser match (intentFor).
-  const list = intents(input.transcript_path, cwd);
-  const own = intentExact(list, seen.operatorAt, seen.operator);
+  // A question-tool answer is read against the classifier's answer records (mode "answer", the same model call on
+  // PostToolUse) and their text form; a typed prompt against the prompt records. Before (macOS instance 2026-12-06), an
+  // answer was matched against prompt records only and never found its own: the words alone decided it.
+  const answer = seen.answerKey !== null && seen.answerKey !== undefined;
+  const list = intents(input.transcript_path, cwd, answer ? 'answer' : 'hook');
+  const key = answer ? seen.answerKey : seen.operator;
+  const own = key ? intentExact(list, seen.operatorAt, key) : null;
   if (own && own.condition === false) return allow();
-  const intent = own || intentFor(list, seen.operatorAt, seen.operator);
+  const intent = own || (key ? intentFor(list, seen.operatorAt, key) : null);
   if (intent && intent.condition === true && !hit) {
     hit = { sentence: stripQuoted(seen.operator).replace(/\s+/g, ' ').trim(), word: 'the prompt classifier read a condition', classifier: true };
   }
   if (!hit) return allow();
+  // shell calls only: an agent run or a workflow is held as before (its cost is the model run, not the target)
+  if (!hit.classifier && (tool === 'Bash' || tool === 'PowerShell') && otherAction(hit.sentence, tool, String(ti.command), cwd)) return allow();
   // The line may also stand in the call itself (a `# CONDITION-NONE: …` comment in the command,
   // a line in an agent's prompt): the hook always sees its own input, while a text written in
   // the same response as the call reached the transcript as `thinking` (2.1.303, 2026-10-19) or

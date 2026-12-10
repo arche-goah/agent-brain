@@ -8,6 +8,23 @@ Called by scripts/repo-activity-watch.sh once per repo and channel, with the JSO
   gh pr list --json number,title,mergedBy,mergedAt,headRefName | ... merged <o>/<r> <since> <self> <only>
   gh run list --json workflowName,event,headBranch,status,conclusion,createdAt,updatedAt,url
                                                               | ... runs   <o>/<r> <since> <self> <only>
+  gh api graphql (pull requests by updatedAt, each with its last reviews)
+                                                              | ... reviews <o>/<r> <since> <self> <only>
+
+Each call has its OWN cursor in the caller (one per repo and kind, 2026-12-03): <since> is that
+kind's cursor, and the CURSOR line moves only that one. A shared cursor let a failed comments
+call ride on a succeeded runs call past comments nobody had read.
+
+Env from the caller:
+  REPO_ACTIVITY_MORE=1   `comments` only: the caller stopped paging at its page cap while the
+                         last page was still full. The cursor then moves only to the newest
+                         creation time strictly BELOW the newest one delivered, so the next round
+                         reads the rest (and the ties of that last second) - nothing skipped,
+                         nothing twice. The comment endpoints are asked `sort=created&direction=asc`,
+                         so every comment not yet delivered is created at or after that point.
+  REPO_ACTIVITY_LIMIT=N  `merged`, `runs`, `reviews`: the newest-first list size asked for. A
+                         full list whose OLDEST item is still newer than <since> has a gap behind
+                         it; that is said as a WATCH-ERROR line instead of passing in silence.
 
 WHY PYTHON AND NOT `gh --jq`: the filter is the one place a watch can look armed and be
 blind, so it needs a fixture on every OS -- and a fixture can fake `gh` (it is just a
@@ -24,6 +41,9 @@ Rules carried here, each one measured on the proving instance:
     request is the event wanted, and an author filter would drop it.
   * The CURSOR line covers every item GitHub returned, reported or filtered -- a filtered
     event is gone for good, also after the filter is lifted. That price is stated, not hidden.
+  * `reviews` reports review OBJECTS: an approval or a "changes requested" carries no inline
+    comment, so the comment endpoints never saw it. A COMMENTED review with an empty body is
+    only the container of inline comments, which arrive as COMMENT lines already - skipped.
   * `runs` reports RED runs only (CI-RED lines) and ignores the login filters: a red check
     on a watched repo is the finding whoever pushed. Its cursor is the newest `updatedAt`
     of a COMPLETED run -- a running run stamps itself again when it ends, so it re-enters.
@@ -44,7 +64,10 @@ sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # parsed by bash (OS-9)
 sys.stdin.reconfigure(encoding="utf-8")  # gh writes UTF-8; Windows would decode cp1252 (OS-23)
 sys.stderr.reconfigure(encoding="utf-8")
 
-TS = {"comments": "created_at", "open": "createdAt", "merged": "mergedAt", "runs": "updatedAt"}
+TS = {"comments": "created_at", "open": "createdAt", "merged": "mergedAt", "runs": "updatedAt",
+      "reviews": "submittedAt"}
+# A review in one of these states is a verdict and is reported even without a body.
+VERDICT = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 
 # Every terminal state of a workflow run that is not green. `cancelled` is in: a run whose
 # macOS job never got a runner ends as cancelled, not failed (measured 2026-10-13, core PR
@@ -129,25 +152,92 @@ def red_runs(items: list, repo: str, since: str) -> None:
               f"({it.get('event', '?')}, {concl}) {it.get('url', '')}")
 
 
+def documents(raw: str) -> list:
+    """Every JSON document in `raw`: the caller concatenates the pages of one paged call."""
+    dec, i, out = json.JSONDecoder(), 0, []
+    while i < len(raw):
+        if raw[i].isspace():
+            i += 1
+            continue
+        obj, i = dec.raw_decode(raw, i)
+        out.append(obj)
+    return out
+
+
+def review_items(docs: list, repo: str, since: str, limit: int) -> list:
+    """Flatten the GraphQL answer to one dict per review; say a gap where the answer is cut."""
+    items = []
+    for doc in docs:
+        prs = doc["data"]["repository"]["pullRequests"]["nodes"]
+        if limit and len(prs) >= limit and min(p.get("updatedAt") or "" for p in prs) > since:
+            print(f"WATCH-ERROR {repo} reviews: all {len(prs)} pull requests asked for changed since {since} - "
+                  f"reviews on older-changed ones are NOT read")
+        for pr in prs:
+            conn = pr.get("reviews") or {}
+            nodes = [r for r in conn.get("nodes") or [] if r]
+            stamps = [r.get("submittedAt") or "" for r in nodes]
+            if (conn.get("totalCount") or 0) > len(nodes) and stamps and min(stamps) > since:
+                print(f"WATCH-ERROR {repo} reviews: #{pr.get('number')} has more reviews since {since} "
+                      f"than the {len(nodes)} read - the older ones are NOT read")
+            items += nodes
+    return items
+
+
+def newest_first_gap(items: list, key: str, repo: str, mode: str, since: str, limit: int) -> None:
+    """A newest-first list that came back full and reaches nowhere near the cursor has a hole."""
+    stamps = [it.get(key) or "" for it in items]
+    if limit and len(items) >= limit and min(stamps) > since:
+        print(f"WATCH-ERROR {repo} {mode}: all {len(items)} asked for are newer than {since} - "
+              f"older ones down to the cursor are NOT read")
+
+
 def main(argv: list) -> int:
     if len(argv) != 6 or argv[1] not in TS:
-        print("usage: repo-activity-filter.py <comments|open|merged|runs> <owner/repo> <since> <self> <only>",
+        print("usage: repo-activity-filter.py <comments|open|merged|runs|reviews> <owner/repo> <since> <self> <only>",
               file=sys.stderr)
         return 64
     mode, repo, since, self_login, only = argv[1:]
     only_set = set(only.split()) - {"-"}
+    try:
+        limit = int(os.environ.get("REPO_ACTIVITY_LIMIT") or 0)
+    except ValueError:
+        limit = 0
     raw = sys.stdin.read().strip()
     if not raw:
-        return 0  # gh failed or answered nothing; reachability is probed by the caller
+        return 0  # gh failed or answered nothing; the caller says a failed call
     try:
-        items = json.loads(raw)
-        if not isinstance(items, list):
-            raise ValueError("not a list")
-    except ValueError:
-        print(f"WATCH-ERROR: unreadable answer for {repo} ({mode})")
+        docs = documents(raw)
+        if mode == "reviews":
+            items = review_items(docs, repo, since, limit)
+        else:
+            if not all(isinstance(d, list) for d in docs):
+                raise ValueError("not a list")
+            items = [it for d in docs for it in d]
+    except (ValueError, KeyError, TypeError):
+        print(f"WATCH-ERROR {repo} {mode}: unreadable answer - its cursor stays")
         return 0
 
     key = TS[mode]
+    if mode in ("merged", "runs"):
+        newest_first_gap(items, key, repo, mode, since, limit)
+    if mode == "comments":
+        # Pages of one round can overlap by one when a comment starts to match `since` between two page
+        # calls (an edit shifts the ascending offsets); the same comment twice is the same event once.
+        seen, uniq = set(), []
+        for it in items:
+            ident = it.get("id") or it.get("html_url")
+            if ident is None or ident not in seen:
+                seen.add(ident)
+                uniq.append(it)
+        items = uniq
+    cutoff = ""
+    if mode == "comments" and os.environ.get("REPO_ACTIVITY_MORE") == "1":
+        cutoff = max((it.get(key) or "" for it in items), default="")
+        items = [it for it in items if (it.get(key) or "") < cutoff]
+        if not any((it.get(key) or "") > since for it in items):
+            print(f"WATCH-ERROR {repo} comments: every page up to the cap holds nothing newer to move to "
+                  f"(edited old comments or one second's burst) - raise WATCH_MAX_PAGES; cursor stays at {since}")
+            return 0
     if mode == "open":
         pushes(items, repo, self_login, only_set)
     if mode == "runs":
@@ -159,15 +249,19 @@ def main(argv: list) -> int:
             continue
         if mode == "comments":
             who = login(it.get("user"))
-        elif mode == "open":
+        elif mode in ("open", "reviews"):
             who = login(it.get("author"))
         else:
             who = login(it.get("mergedBy"))
         if who == self_login or (only_set and who not in only_set):
             continue
+        body = " ".join((it.get("body") or "").split())[:160]
         if mode == "comments":
-            body = " ".join((it.get("body") or "").split())[:160]
             print(f"COMMENT {repo} {it.get('html_url', '')} [{who}] {ts} :: {body}")
+        elif mode == "reviews":
+            state = it.get("state") or "?"
+            if state in VERDICT or body:
+                print(f"REVIEW {repo} {it.get('url', '')} [{who}] {ts} :: {state} {body}".rstrip())
         elif mode == "open":
             print(f"{it.get('headRefName', '')}\tPR {repo} #{it.get('number')}: {it.get('title', '')} ({who})")
         else:

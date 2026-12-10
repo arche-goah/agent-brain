@@ -27,14 +27,24 @@ grep -q "queued behind\|stamped by the run ahead\|already stamped" "$T/b" && ok 
 # A stamped commit is not linted again.
 bash "$S" "$W" > "$T/c" 2>&1
 [ "$(grep -c '^start' "$LOG")" -eq 1 ] && grep -q "already stamped" "$T/c" && ok "a stamped commit is reused" || bad "re-linted: $(cat "$T/c")"
-# A lock left by a dead process is taken over.
-git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m y
+# A new commit with the same tree inherits the full stamp (2026-12-07: a rebuilt train, a merge commit, a same-head
+# release head); the old code linted it again.
+git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m same-tree
+bash "$S" "$W" > "$T/t1" 2>&1; rt=$?
+[ "$rt" -eq 0 ] && [ "$(grep -c '^start' "$LOG")" -eq 1 ] && grep -q "same tree" "$T/t1" && [ -f "$CORE_PUSH_LINT_STAMPS/$(git -C "$W" rev-parse HEAD).ok" ] \
+  && ok "a commit with an already green tree inherits the full stamp, no second lint" || bad "same tree: rc=$rt starts=$(grep -c '^start' "$LOG") $(cat "$T/t1")"
+# ... a fast run never inherits (its fixture list depends on the base, not the tree)
+git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m same-tree-fast
+bash "$S" --fast "$W" > "$T/t2" 2>&1
+[ "$(grep -c '^start' "$LOG")" -eq 2 ] && ! grep -q "same tree" "$T/t2" && ok "a fast run on the same tree lints (control)" || bad "fast inherited: $(cat "$T/t2")"
+# A lock left by a dead process is taken over (a changed tree, so nothing is inherited).
+echo y > "$W/y"; git -C "$W" add y; git -C "$W" -c user.name=t -c user.email=t@t commit -q -m y
 mkdir -p "$CORE_PUSH_LINT_LOCK"; echo 999999 > "$CORE_PUSH_LINT_LOCK/pid"
 bash "$S" "$W" > "$T/d" 2>&1; rd=$?
-[ "$rd" -eq 0 ] && [ "$(grep -c '^start' "$LOG")" -eq 2 ] && ok "a dead owner's lock is taken over" || bad "dead lock: rc=$rd $(cat "$T/d")"
+[ "$rd" -eq 0 ] && [ "$(grep -c '^start' "$LOG")" -eq 3 ] && ok "a dead owner's lock is taken over" || bad "dead lock: rc=$rd $(cat "$T/d")"
 [ ! -d "$CORE_PUSH_LINT_LOCK" ] && ok "the lock is released at the end" || bad "lock left behind"
 # A commit lands while the run waits for the lock (2026-11-03): no stamp for the old sha over the new files.
-git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m z
+echo z > "$W/z"; git -C "$W" add z; git -C "$W" -c user.name=t -c user.email=t@t commit -q -m z
 old="$(git -C "$W" rev-parse HEAD)"
 mkdir -p "$CORE_PUSH_LINT_LOCK"; sleep 30 & holder=$!; echo "$holder" > "$CORE_PUSH_LINT_LOCK/pid"
 bash "$S" "$W" > "$T/e" 2>&1 & pe=$!

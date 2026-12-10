@@ -78,5 +78,33 @@ with tempfile.TemporaryDirectory() as empty:
     check("a TTL typo falls back to 300 and says so, no ValueError",
           "ValueError" not in err and "not a whole number of seconds" in err, (err or out)[-300:])
 
+# STALE CACHE (2026-12-08, macOS instance: #866/#867 read as "no open PR any more" from a cache older than both):
+# stale_for() names an in-pr exit the cached list cannot know yet
+if hasattr(oi, "stale_for"):
+    cached = [{"ref": "o/agent-brain#860"}, {"ref": "o/agent-brain#864"}]
+    led = lambda line: [{"exit": "in-pr", "body": f"  {line}"}]
+    check("stale: a PR number above every cached one is read fresh",
+          oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#866"), cached))
+    check("control: a cached open PR is not stale", not oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#864"), cached))
+    oi.GH_CACHE["oldest"] = time.mktime((2026, 12, 7, 12, 0, 0, 0, 0, -1))
+    check("stale: a PR missing from a cache older than the exit date is read fresh",
+          oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#700"), cached))
+    oi.GH_CACHE["oldest"] = time.mktime((2026, 12, 9, 12, 0, 0, 0, 0, -1))
+    check("control: a PR missing from a cache newer than the exit date is gone (merged)",
+          not oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#700"), cached))
+    # numbers are compared per repo (Windows review of #882, gap 2): agent-brain#860 being cached says nothing about
+    # some-suite#860
+    check("stale: a PR of another repo whose number the cache holds for agent-brain is read fresh",
+          oi.stale_for(led("exit: in-pr 2026-12-08 o/some-suite#860"), cached))
+    check("control: the same number in the cached repo is not stale",
+          not oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#860"), cached))
+    # the same day (gap 1): a cache written in the morning cannot know a PR opened that afternoon below the top number
+    oi.GH_CACHE["oldest"] = time.mktime((2026, 12, 8, 8, 39, 0, 0, 0, -1))
+    check("stale: a PR missing from a cache written on the exit's own day is read fresh",
+          oi.stale_for(led("exit: in-pr 2026-12-08 o/agent-brain#862"), cached))
+    oi.GH_CACHE.pop("oldest", None)
+else:
+    check("stale: open-items.py reads a stale PR cache fresh (stale_for)", False, "no stale_for() in open-items.py")
+
 print("open-items-gh-cache: all cases pass" if not fails else f"open-items-gh-cache: {fails} FAILURES")
 sys.exit(1 if fails else 0)

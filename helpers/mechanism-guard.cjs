@@ -77,7 +77,7 @@ const MESSAGE_ARG = /(^|\s)(?:-m|--message|--body|--title|--subject)(?:\s+|=)("(
 
 function stripMessages(cmd) {
   return cmd.replace(MESSAGE_ARG, (match, lead, text) =>
-    text[0] === '"' && /\$\(|`/.test(text) ? match : `${lead}<MESSAGE-STRIPPED>`);
+    text[0] === '"' && /\$\(|`/.test(text) ? match : `${lead}MESSAGE-STRIPPED`);
 }
 
 // TOOL RULES (added 2026-10-11): a tool environment that is meant to be driven through its MCP
