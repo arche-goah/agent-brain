@@ -49,6 +49,8 @@
  *   after its review; it counts only when one content review on the TRAIN PR by another instance names the current
  *   train head sha with a verdict that is not negative, and the member's head is in that train head. A single PR
  *   outside a train is read as before.
+ *   ONE REVIEW ROUND (2026-12-10, see checkRelease()): a PR whose base is RELEASE_BRANCH needs no review of its own;
+ *   the release PR RELEASE_BRANCH -> main needs one review at its head with a verdict line per member.
  * Override, said in the call: `# CONTENT-REVIEW-OK: <why>` (a repo with no second reviewer, a pure data
  * PR) — it goes to the change log like every marker.
  *
@@ -357,7 +359,7 @@ function gh(args) {
   return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
-const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid';
+const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid,baseRefName,headRefName';
 /** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
 function releaseOnly(repo, nr) {
   try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }
@@ -624,6 +626,54 @@ function checkReviewComment(cmd, text) {
     + QUESTIONS + '\nWhy: 2026-11-12 - a review in another form was posted, counted nowhere, and found only at the train merge.');
 }
 
+/**
+ * ONE REVIEW ROUND (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
+ * "no loose features, the review traceable"). PRs merge into RELEASE_BRANCH on the author's lint and their CI, with no review
+ * of their own (checkMerge). The release PR RELEASE_BRANCH -> main is where the content is judged: ONE content review
+ * by an instance other than the release PR's author, signing the current head of the release branch (the sha reading
+ * of the train-head rule), whose model meets the release PR's risk, whose `Verdict:` is not negative, and which carries
+ * a line per manifest member: `- #<n>: approve|changes-requested - <reason>`. The newest such review decides. A member
+ * without its line, or with changes-requested, holds the merge; no member's own review stands in for it.
+ * Measured 2026-12-10: the per-PR demand cost every PR 2-3 Windows review rounds before it reached the train.
+ */
+const RELEASE_BRANCH = 'train/next';
+const MEMBER_VERDICT_RX = /^\s*(?:[-*]\s*)?(?:\*\*)?#(\d+)(?:\*\*)?\s*:\s*(?:\*\*)?(approve|changes[\s_-]*requested)(?:\*\*)?\s*[-–—:]\s*(.*)$/i;
+/** The member verdict lines of a review (prose only, the last per member wins): { <n>: { ok, line } }. A line whose
+ * reason is shorter than 10 characters is no verdict. */
+function memberVerdicts(text) {
+  const out = {};
+  for (const l of proseLines(text)) {
+    const m = MEMBER_VERDICT_RX.exec(l);
+    if (m && m[3].replace(/\*\*/g, '').trim().length >= 10) out[m[1]] = { ok: /^approve$/i.test(m[2]), line: l.trim() };
+  }
+  return out;
+}
+function checkRelease(t, pr, members, cmd, ps, cwd) {
+  const head = String(pr.headRefOid || '').toLowerCase();
+  const dir = callDir(cmd, ps, cwd, ['merge']);
+  const commits = head ? trainCommits(dir, head) : null;
+  const form = `one content review by another instance at the ${RELEASE_BRANCH} head: the four lines, \`Model:\`, a \`Verdict:\` ` +
+    `naming the head sha, and per member a line \`- #<n>: approve|changes-requested - <reason>\` (${DOC}, "Merge trains")`;
+  if (!head || !commits) return block(`${t.repo}#${t.nr} - the release head ${head.slice(0, 7) || '(unreadable)'} is not readable in ${dir} ` +
+    `(fetch ${RELEASE_BRANCH} there), so its review cannot be read.`);
+  const author = ((KEY_RX.exec(String(pr.body || '')) || [])[1] || '').toLowerCase();
+  const at = trainReviews(pr, head, commits).filter((r) => r.key !== author && r.head);
+  if (!at.length) return block(`${t.repo}#${t.nr} - the release PR needs ${form}; none names the head ${head.slice(0, 7)}.`);
+  const r = at.sort((a, b) => b.pos - a.pos)[0];
+  const least = need(RISKS[prRisk(pr)], 'review');
+  if (tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
+  if (negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
+  const v = memberVerdicts(r.t);
+  const gone = members.filter((n) => !v[n]);
+  const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
+  if (!gone.length && !no.length) return 0;
+  return block(`${t.repo}#${t.nr} - the review at the head by ${r.key} does not judge every member:\n` +
+    (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
+    (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
+    `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +
+    `head with a line for every member. Needed: ${form}.`);
+}
+
 function checkMerge(cmd, ps, cwd) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
   if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
@@ -631,6 +681,12 @@ function checkMerge(cmd, ps, cwd) {
   if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
   try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }
+  // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its
+  // CI only; its content is judged once, at the release PR (checkRelease below).
+  if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
+    console.error(`content-review-gate: ${t.repo}#${t.nr} goes into ${RELEASE_BRANCH} - no review of its own; the release PR's review judges it`);
+    return 0;
+  }
   const train = /^\s*##\s*Merge train\b/.test(String(pr.body || ''));
   // members are manifest lines (`- #N <branch> <sha>`), never a note line "- #N: …" or a left-out "- #N (conflicts …)" (merge
   // train 2.1.6: release-preflight read train #510's notes as members; this reader had the same loose form)
@@ -644,6 +700,7 @@ function checkMerge(cmd, ps, cwd) {
     return block(`${t.repo}#${t.nr} - a merge train whose body names no member in the form \`- #N <branch> <sha>\` (7-40 hex), ` +
       'so no member review could be read. Write the members as merge-train.sh writes them, or add `# CONTENT-REVIEW-OK: <why>`.');
   }
+  if (train && String(pr.headRefName || '') === RELEASE_BRANCH) return checkRelease(t, pr, members, cmd, ps, cwd);
   const open = [], held = [], moved = [];
   const read = train ? readPrs(t.repo, members) : {};
   // REVIEWS READ AT BUILD (2026-12-07): merge-train.sh writes each member's review as read at build time
@@ -742,4 +799,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, missing, reviewed, floor, declared, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX };

@@ -558,6 +558,54 @@ PCWD="$G" probe "control: a member whose review names its own head needs no trai
 mpr 7 "$a2" "$T/th-m7-a1.md"
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/th-m7-a1.md" "" "" "$a2"
 PCWD="$G" probe "control: a single PR outside a train whose review names an older sha merges as before" "$TH" allow
+
+# ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into train/next merges with no review of its own; the release PR
+# train/next -> main needs ONE review at its head by another instance with a verdict line per member.
+# $1 body, $2 base, $3 head branch, $4 head sha, $5 comma list of comment files
+rel() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$@" > "$T/pr.json"; }
+rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
+probe "a PR into train/next without a review of its own merges" "$M" allow
+rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
+probe "control: the same PR into main without a review is held" "$M" block
+rel "Risk: high - gate <!-- instance-key: $A -->" train/next-old feat/x "$a2" ""
+probe "control: a base that only starts like train/next is held" "$M" block
+REL="## Merge train train/next <!-- instance-key: $A -->
+- #7 m7 $a2
+- #8 m8 $b1"
+# a release review: $1 file, $2 member lines, [$3 key, default B], [$4 verdict, default OK]
+rr() { printf 'Train head reviewed: %s\n%s\n%s\nVerdict: %s at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${H1:0:7}" "$GOOD" "$2" "${4:-OK}" "${H1:0:7}" "${3:-$B}" > "$T/$1"; }
+rr rel-all.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - one regex, fixture covers both directions"
+rr rel-miss.md "- #7: approve - the late fix keeps the reader and the writer in one place"
+rr rel-cr.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: changes-requested - the fixture misses the PowerShell form"
+rr rel-short.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - ok"
+rr rel-self.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - one regex, fixture covers both directions" "$A"
+rr rel-neg.md "- #7: approve - the late fix keeps the reader and the writer in one place
+- #8: approve - one regex, fixture covers both directions" "$B" "changes requested"
+rel "$REL" main train/next "$H1" "$T/rel-all.md"
+PCWD="$G" probe "release PR: one review at the head with a line per member passes" "$TH" allow
+rel "$REL" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: one member without its verdict line holds" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"no verdict line: #8"*) ok "  ... the deny names #8";; *) bad "  ... deny text: ${out:0:300}";; esac
+rel "$REL" main train/next "$H1" "$T/rel-cr.md"
+PCWD="$G" probe "release PR: one member with changes-requested holds" "$TH" block
+rel "$REL" main train/next "$H1" "$T/rel-short.md"
+PCWD="$G" probe "release PR: a member line without a reason holds" "$TH" block
+rel "$REL" main train/next "$H1" "$T/rel-self.md"
+PCWD="$G" probe "release PR: the review by the release PR's own author does not count" "$TH" block
+rel "$REL" main train/next "$H1" "$T/rel-neg.md"
+PCWD="$G" probe "release PR: an overall negative Verdict holds" "$TH" block
+rel "$REL" main train/next "$H2" "$T/rel-all.md"
+PCWD="$G" probe "release PR: the head moved after the review holds" "$TH" block
+mpr 7 "$a2" "$T/th-m7-a2.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
+rel "$REL" main train/next "$H1" ""
+PCWD="$G" probe "release PR: members' own reviews do not stand in for the release review" "$TH" block
+rm -f "$T/pr-7.json" "$T/pr-8.json"
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # gap: ambiguous prefix - two train commits share the token; read in the resolver (a real 7-hex collision needs ~16k commits)
 amb=$(node -e 'const g=require(process.argv[1]); const c=["abc1234aaaa","abc1234bbbb","fff0000"]; process.stdout.write([JSON.stringify(g.resolveSha("abc1234",c)), g.resolveSha("abc1234a",c).sha, JSON.stringify(g.resolveSha("1234567",c))].join(" "))' "$(native "$GATE")")
