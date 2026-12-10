@@ -18,9 +18,9 @@
  *     the restorer not empty - since 2026-12-08, see bareBlocked), or
  *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do), or
  *   - with a line `RUNNING: <item> — <what runs, how its end arrives>` (the item is being worked right now by a
- *     background run THIS turn started: a Bash/PowerShell or Agent call with run_in_background, a Monitor, or a
- *     SendMessage that resumed an agent). It counts like BLOCKED, also for naming a released entry; without such a
- *     start in the turn it does not count. Why (2026-12-07, macOS instance): with no form of its own, running work
+ *     background run: one THIS turn started - a Bash/PowerShell or Agent call with run_in_background, a Monitor, or a
+ *     SendMessage that resumed an agent - or one an earlier turn started that has not reported its end (since
+ *     2026-12-10). It counts like BLOCKED, also for naming a released entry; with no live run it does not count. Why (2026-12-07, macOS instance): with no form of its own, running work
  *     was written as BLOCKED and the operator read a false state ("is it coming and running, or is it BLOCKED?").
  * The tokens are fixed and language-neutral; the text around them is the instance's language.
  * Neither a ScheduleWakeup nor a running waiter counts (since 2026-10-29, see judge()): a wakeup while own
@@ -50,7 +50,7 @@
  * superseded()). With such an entry open, the turn may end only:
  *   - with an AskUserQuestion call in this turn, or a line `HAND STEP: <what the operator does>`, or
  *   - when every released entry is named by its id in a `BLOCKED: <id> — <what restores it>` line (or a RUNNING line
- *     over a run the turn started), after
+ *     over a live background run), after
  *     measuring the list (as above). A running waiter is no end, even with its condition named (operator,
  *     2026-11-02: while a waiter waits 15 minutes there is always something to work on): it explains why ONE
  *     item waits, and that item then stands in its own BLOCKED line.
@@ -79,9 +79,9 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING):\s*\S/m;
 const RUNNING_LINE = /^[ \t>*_`-]*RUNNING:\s*\S/;
 const BLOCKED_LINE = /^[ \t>*_`-]*BLOCKED:\s*\S/;
-/** The text an end line is read from: a RUNNING line counts only when the turn started a background run. */
+/** The text an end line is read from: a RUNNING line counts only over a background run (this turn's, or one still alive). */
 const effective = (text, started) => (started ? text : String(text || '').split('\n').filter((l) => !RUNNING_LINE.test(l)).join('\n'));
-/** The lines that name an item as not workable now: BLOCKED, and RUNNING when the turn started a background run. */
+/** The lines that name an item as not workable now: BLOCKED, and RUNNING when a background run stands behind it. */
 const namingLines = (text, started) => String(text || '').split('\n').filter((l) => BLOCKED_LINE.test(l) || (started && RUNNING_LINE.test(l)));
 /** A tool call that starts work running past the turn: a background shell or agent, a Monitor, a resumed agent. */
 const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
@@ -538,7 +538,7 @@ function keepWatchdog(root, autonomous) {
  *    - a line `HAND STEP: <what the operator does>`;
  *    - a measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` / `RUNNING:` line - every released entry named in a BLOCKED
  *      or RUNNING line, and the own start findings worked on (a `start-findings.py handled` call) or each named; a
- *      RUNNING line counts only when this turn started a background run (startsRun);
+ *      RUNNING line counts only over a background run: one this turn started (startsRun), or an earlier one still alive;
  *    - the session close, a notification of only this instance's own events, an end line whose measurement still stands.
  *  A BLOCKED line that waits on a pin, beta tag or Windows check blocks the merge, not the building - in both modes. */
 function judge(input, now) {
@@ -573,8 +573,12 @@ function judge(input, now) {
   // instance: three turns in a row ended on a HAND STEP line while eleven own start findings were open and doable; the
   // operator: "warum hast du gestoppt, wenn bei dir was offen ist?". So with own start findings open, a HAND STEP line
   // counts only when each is handled in the turn or named in a BLOCKED line - the same test as the end lines below.
+  // What a RUNNING line stands on (2026-12-10, macOS instance: three holds in a row while a core push lint and two agents
+  // ran in the background - after the first hold the next turn had no start of its own, so every end line was refused):
+  // a background run this turn started, or one an earlier turn started that has not reported its end yet.
+  const running = t.started || t.waiting;
   if (HAND_STEP_LINE.test(t.text)) {
-    const named = namingLines(t.text, t.started);   // BLOCKED, and RUNNING over a run this turn started
+    const named = namingLines(t.text, running);   // BLOCKED, and RUNNING over a live background run
     const done = idsHandledIn(t.cmds);
     const left = own.filter((e) => !done.has(e.id) && !named.some((l) => l.includes(e.id)));
     if (!left.length) return null;
@@ -584,14 +588,15 @@ function judge(input, now) {
       + 'Missing: continuation on own start findings';
   }
   // A wakeup alone or a running waiter is no end (2026-10-29): only the forms above.
-  void t.wake; void t.waiting;
+  void t.wake;
   const m = measurers(root);
   // A helper's list is its orders, read here from the transcript - no own-items command measures it.
   const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now);
-  // RUNNING stands only on a background run this turn started; a RUNNING line over nothing started is no end line.
-  if (END_LINE.test(t.text) && !END_LINE.test(effective(t.text, t.started))) {
-    return 'IDLE: this turn ends on a RUNNING line, but it started no background run - no Bash/PowerShell or Agent call '
-      + 'with run_in_background, no Monitor, no SendMessage that resumed an agent. Start the run now, or, if the item waits '
+  // RUNNING stands only on a background run - started in this turn, or still alive from an earlier one.
+  if (END_LINE.test(t.text) && !END_LINE.test(effective(t.text, running))) {
+    return 'IDLE: this turn ends on a RUNNING line, but no background run stands behind it - this turn started none (no '
+      + 'Bash/PowerShell or Agent call with run_in_background, no Monitor, no SendMessage that resumed an agent) and every '
+      + 'earlier one has reported its end. Start the run now, or, if the item waits '
       + 'on something else, name it in a line `BLOCKED: <item> — <what restores it, who>`. '
       + 'Missing: the background start the RUNNING line stands on';
   }
@@ -617,7 +622,7 @@ function judge(input, now) {
       return false;
     };
     const blockedLines = t.text.split('\n').filter((l) => BLOCKED_LINE.test(l));
-    const named = namingLines(t.text, t.started);   // BLOCKED, and RUNNING over a run this turn started
+    const named = namingLines(t.text, running);   // BLOCKED, and RUNNING over a live background run
     const bare = blockedLines.filter(bareBlocked);
     if (bare.length) {
       return `IDLE: a BLOCKED line names no blocked object: "${bare[0].trim().slice(0, 140)}". The form is `
@@ -636,7 +641,7 @@ function judge(input, now) {
     if (unnamed.length) {
       return `IDLE: the operator released ${unnamed.slice(0, 5).join(', ')} in this session and the end line does not name `
         + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>` '
-        + '(`RUNNING: <id> — <what runs, how its end arrives>` when this turn started its background run). '
+        + '(`RUNNING: <id> — <what runs, how its end arrives>` while its background run is alive). '
         + 'Missing: continuation on released work';
     }
     if (!own.length) return null;
@@ -659,7 +664,7 @@ function judge(input, now) {
     + 'Do the next item now (tool calls in this turn), or end in one of the allowed forms: '
     + (autonomous ? '' : 'a question through the question tool, ')
     + 'a line `HAND STEP: <what the operator does>`, a line `BLOCKED: <item> — <what restores it, who>`, '
-    + 'a line `RUNNING: <item> — <what runs, how its end arrives>` for an item a background run started in this turn works, '
+    + 'a line `RUNNING: <item> — <what runs, how its end arrives>` for an item a live background run works on, '
     + '`POOL EMPTY: <how measured>`, or for an ordered list `LIST EMPTY: <the order, how measured>` — all after measuring '
     + 'the list in this turn. A wakeup alone is no continuation, and a running watcher continues only its own event. '
     + 'Missing: continuation (the next item now, or a BLOCKED / RUNNING / POOL EMPTY / LIST EMPTY line after measuring the list)';

@@ -108,8 +108,13 @@ out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$
 case "$out" in *'Missing: the background start the RUNNING line stands on'*) ok "the hold names the missing start";; *) bad "the hold does not name the missing start: ${out: -200}";; esac
 f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground command only is held (control)" "$f" block
-f="$T/run7.jsonl"; { user "work through the open points autonomously"; tool Bash; asst "$RUN"; user "<task-notification>CI green</task-notification>"; asst "$RUN"; } > "$f"
-check "a background start in an EARLIER turn does not carry a RUNNING line (control)" "$f" block
+# 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
+# after the first hold had no start of its own. A run an EARLIER turn started carries the line while it is alive.
+bgrun() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg1","name":"Bash","input":{"command":"x","run_in_background":true}}]}}\n'; }
+f="$T/run7.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bgrun; asst "$RUN"; user "schon wieder die stop hooks. alles gut?"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "the incident: a background run an EARLIER turn started, still alive, carries a RUNNING line" "$f" allow
+f="$T/run7b.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bgrun; asst "$RUN"; user "<task-notification><tool-use-id>toolu_bg1</tool-use-id><status>completed</status></task-notification>"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "an earlier run that reported its end carries no RUNNING line (control)" "$f" block
 f="$T/run8.jsonl"; { user "work through the open points autonomously"; tool Bash; asst "$RUN"; } > "$f"
 check "a RUNNING line without measuring the list is held like BLOCKED (control)" "$f" block
 f="$T/4m.jsonl"; { user "work through the open points autonomously"; asst "LIST EMPTY: all done"; } > "$f"

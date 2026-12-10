@@ -19,7 +19,7 @@ The two modes behave alike except in ONE thing: interactive asks a question for 
 autonomous COLLECTS it in the instance's ledger and goes on. Everything else is one law for both (2026-11-18), above
 all the turn end: while own work is open — the autonomous run itself, entries the operator released in the session,
 the AI's own open session-start findings — a turn ends only on a question (interactive only), a `HAND STEP:` line, or a
-measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` line, or `RUNNING:` for an item a background run started in the turn works (idle Stop check, `helpers/autonomous-idle-gate.cjs`). The
+measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` line, or `RUNNING:` for an item a live background run works on (idle Stop check, `helpers/autonomous-idle-gate.cjs`). The
 mode question: optional in interactive whenever useful (a plan, then "work it through autonomously or stay
 interactive?"); due only after a switch from autonomous to interactive, as the last question.
 
