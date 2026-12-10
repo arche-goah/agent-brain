@@ -150,12 +150,15 @@ process.stdout.write(out.join("\n"));' "$(native "$D")" "$(native "$GATES")" "$(
 
 # 13. plugin ahead of the pin (Windows instance 2026-12-10: plugin 2.1.12 over a v2.1.8 pin held EVERY tool call -
 # "Cannot find module .../pretool-dispatcher.cjs" with onFailure block): a brain whose core/ has no dispatcher gets
-# the call through and one stderr line naming brain-update.sh; a brain whose core/ has it still runs it.
+# reads and the core update through, every other call DENIED naming the update (Windows review of #959: not all guards silently off); a brain whose core/ has it still runs it.
 cmd13="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.PreToolUse[0].hooks[0].command)' "$(native "$HJ")")"
 mkdir -p "$T/oldpin/core/helpers"
-err13="$(printf '{"tool_name":"Read","tool_input":{}}' | CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/oldpin" bash -c "$cmd13" 2>&1 >/dev/null)"; rc13=$?
-[ "$rc13" = 0 ] && case "$err13" in *brain-update*) true ;; *) false ;; esac \
-  && ok "plugin ahead of the pin: the call passes and the stderr line names the brain-update script" || bad "old pin: rc=$rc13 $err13"
+p13() { printf "%s" "$1" | CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/oldpin" bash -c "$cmd13" 2>/dev/null; }
+o13="$(p13 '{"tool_name":"Read","tool_input":{}}')"; [ -z "$o13" ] && ok "old pin: a Read passes (no decision)" || bad "old pin Read: $o13"
+o13="$(p13 '{"tool_name":"Bash","tool_input":{"command":"bash core/scripts/brain-update.sh"}}')"; [ -z "$o13" ] && ok "old pin: the core update itself passes" || bad "old pin update: $o13"
+o13="$(p13 '{"tool_name":"Bash","tool_input":{"command":"rm -rf x"}}')"; rc13=$?
+assert_block "old pin: any other call is denied, the guards are not silently off (Windows review of #959)" "$o13" "$rc13"
+case "$o13" in *brain-update*) ok "  ... the deny names the core update" ;; *) bad "  ... deny text: $o13" ;; esac
 mkdir -p "$T/newpin/core/helpers" "$T/newpin/core/hooks"
 printf 'process.stdout.write("RAN");\n' > "$T/newpin/core/helpers/pretool-dispatcher.cjs"
 out13="$(printf '{}' | CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/newpin" bash -c "$cmd13" 2>/dev/null)"
