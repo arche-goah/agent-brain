@@ -55,7 +55,7 @@ function calls(transcriptPath) {
   if (cache.has(transcriptPath)) return cache.get(transcriptPath);
   const files = [transcriptPath];
   const subDir = path.join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents');
-  try { for (const f of fs.readdirSync(subDir)) if (f.endsWith('.jsonl')) files.push(path.join(subDir, f)); } catch (e) { /* none */ }
+  try { for (const f of fs.readdirSync(subDir)) if (f.endsWith('.jsonl')) files.push(path.join(subDir, f)); } catch (e) { /* none */ }   // CHECK-OK: a transcript without a subagents folder has no sub-agent files; the main transcript is read alone
   const out = [];
   for (const file of files) {
     for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -92,7 +92,7 @@ function inScope(scope, transcriptPath, root) {
       if (targets.some((t) => dirs.some((d) => pathInside(path.isAbsolute(t) || /^\/[a-zA-Z]\//.test(t) ? t : path.join(base, t), d)))) return true;
     }
     return false;
-  } catch (e) { return true; }                                                   // any error: runs
+  } catch (e) { return true; }   // CHECK-OK: a scope reader that cannot judge says "runs" - an error never makes a check sit out (the safe direction)
 }
 
 module.exports = { inScope, pathInside };

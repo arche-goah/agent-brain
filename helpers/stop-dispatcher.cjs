@@ -392,7 +392,7 @@ function allowedRoots() {
 // PR: a second, case-sensitive copy let a scoped check sit out on a lower-case drive letter). Loaded outside the
 // turn's path: a copy without the helper refuses every check by name below, never silently.
 let scopeLib = null;
-try { scopeLib = require('./check-scope.cjs'); } catch (e) { /* reported per check by insideAllowed */ }
+try { scopeLib = require('./check-scope.cjs'); } catch (e) { /* reported per check by insideAllowed */ }  // CHECK-OK: a missing scope helper is not silent - insideAllowed then refuses every check by name (the STOP-CHECK path message)
 // The same folder reached through a symlink is the same folder: the check path and the roots are also compared after
 // resolving links (measured 2026-12-04 on the macOS instance: from a shell in a symlinked project path every check of
 // the dispatcher's own core was refused as "outside", because OWN_CORE comes from __dirname - always the real path).
