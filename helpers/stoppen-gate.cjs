@@ -238,7 +238,7 @@ function stripQuoted(text) {
   return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]*`/g, ' ')
-    .replace(/„[^“”]*[“”]/g, ' ')
+    .replace(/„[^“”"]*[“”"]/g, ' ')   // „…" (typed German closer) is a quote as much as „…“
     .replace(/“[^”]*”/g, ' ')
     .replace(/"[^"\n]*"/g, ' ')
     .replace(/‹[^›]*›|«[^»]*»/g, ' ')
