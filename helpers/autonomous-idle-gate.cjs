@@ -277,15 +277,37 @@ function superseded(msgs, quotes, id, cont) {
 // A plain yes is a go-ahead only as the answer to an offer, so it lives here, not in the start report's `goahead` list
 // (there it would excuse a first reply from its offer). Other languages: the instance's goahead_patterns (e.g. `^\\s*ja\\b`).
 const AFFIRM = /^\s*yes\b/i;
+// An offer of the own list names a count of own or open items ("2 own open points ...", "31 own open points", "2 items are
+// mine"); the core's own words, an instance adds none here.
+const LIST_OFFER = /\b\d+\s+(?:\S+\s+){0,3}?(?:items?|points?|entries|tasks?)\b|\b(?:all|every)\s+(?:own|open)\b/i;
+// The instance's own words for a list offer (`.claude/rules/open-items.json` `list_offer_patterns`), e.g. its language.
+function listOfferInstance(root) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'open-items.json'), 'utf8'));
+    return (j.list_offer_patterns || []).map((x) => new RegExp(x, 'iu'));
+  } catch (e) { return []; }  // CHECK-OK: no instance words, the core's English ones still read
+}
+// A ledger id: lowercase words joined by hyphens, three or more parts (core-a in a fixture has two - the list offer names it).
+const LEDGER_ID = /\b[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}\b/g;
 function workThroughOrders(root, tp) {
   let offer, go, scope;
   try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); scope = oi.patterns(root, 'scope'); }
   catch (e) { return []; }  // CHECK-OK: [] = no order read; a written released: line still releases
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }  // CHECK-OK: unreadable transcript proves no order
-  const out = []; const offerAsks = new Set(); let pending = false;
-  const take = (raw) => {
+  const out = []; const offerAsks = new Map(); let pending = null;
+  const take = (raw, offerText) => {
     const s = squash(raw);
+    // Only an offer of the own LIST releases the list (2026-12-10, macOS instance: a yes to "shall I enter this line in
+    // ~/.zshrc?" and a typed "yes, as said several times" to "shall I wire these three fixes?" each released all 30
+    // own entries, and the idle hold asked the end line to name every one - seven held turn ends in a row; the operator said the
+    // agent took five minutes and still gave no normal answer). Any other offer releases only the
+    // entries it names by id; one that names none is a yes to that one step, no work-through order.
+    if (!LIST_OFFER.test(offerText) && !listOfferInstance(root).some((r) => r.test(offerText))) {
+      const ids = [...new Set((String(offerText).toLowerCase().match(LEDGER_ID) || []))];
+      if (ids.length && (go.test(squash(raw).replace(RECOMMENDED, '').trim()) || AFFIRM.test(squash(raw)))) out.push({ words: s, scope: ids });
+      return;
+    }
     const bare = s.replace(RECOMMENDED, '').trim();
     const m = scope.exec(bare);
     if (m) {
@@ -297,25 +319,31 @@ function workThroughOrders(root, tp) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
     const queued = queuedHumanPrompt(d);
-    if (queued) { if (pending) take(operatorWords(queued.replace(FRAMES, ' ').replace(LOCAL, ' '))); pending = false; continue; }
+    if (queued) { if (pending) take(operatorWords(queued.replace(FRAMES, ' ').replace(LOCAL, ' ')), pending); pending = null; continue; }
     if (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d) || !d.message) continue;
     const msg = d.message;
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
-        if (b && b.type === 'text' && offer.test(String(b.text || ''))) pending = true;
+        if (b && b.type === 'text' && offer.test(String(b.text || ''))) pending = String(b.text);
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') {
           const q = JSON.stringify((b.input && b.input.questions) || []);
-          if (offer.test(q) || go.test(q)) offerAsks.add(b.id);
+          if (offer.test(q) || go.test(q)) offerAsks.set(b.id, ((b.input && b.input.questions) || []).map((x) => String((x && x.question) || '')).join('\n'));
         }
       }
       continue;
     }
     if (msg.role !== 'user') continue;
-    if (offerAsks.size) for (const [, a] of answers(msg, offerAsks)) take(a);
+    if (offerAsks.size) {
+      for (const blk of (Array.isArray(msg.content) ? msg.content : [])) {
+        if (!blk || blk.type !== 'tool_result' || !offerAsks.has(blk.tool_use_id)) continue;
+        const one = new Set([blk.tool_use_id]);
+        for (const [, a] of answers({ content: [blk] }, one)) take(a, offerAsks.get(blk.tool_use_id));
+      }
+    }
     const t = promptText(msg);
     if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
-    if (pending) take(operatorWords(t.replace(FRAMES, ' ').replace(LOCAL, ' ')));
-    pending = false;
+    if (pending) take(operatorWords(t.replace(FRAMES, ' ').replace(LOCAL, ' ')), pending);
+    pending = null;
   }
   return out;
 }
