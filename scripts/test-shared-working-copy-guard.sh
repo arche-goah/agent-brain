@@ -167,10 +167,14 @@ rm -f "$GD/claude-op-owner"
 # owner; in a checkout private to THIS session it is this session's. A foreign owner, another session's scratchpad and
 # the shared checkout still hold.
 PSID="0f0e0d0c-0b0a-4908-8706-050403020100"   # the session id in $PRIV's scratchpad path
-PGD="$(git -C "$PRIV" rev-parse --git-dir)"
-case "$PGD" in /*) ;; *) PGD="$PRIV/$PGD";; esac
+# --absolute-git-dir: on Windows `--git-dir` prints a DRIVE path (C:/...), the old `case /*` took it for a relative one and
+# wrote MERGE_HEAD and the owner file under $PRIV/C:/... - the two "allow" cases passed vacuously, the two "block" cases failed
+# (Windows review of 2.1.13, finding on #856, 100/102)
+PGD="$(git -C "$PRIV" rev-parse --absolute-git-dir)"
 rm -f "$PGD/claude-op-owner"   # the earlier "private worktree, rebase" probe recorded an owner here
 git -C "$PRIV" rev-parse HEAD > "$PGD/MERGE_HEAD"
+# the setup of the four cases below is real: a merge IS open there (a setup that silently did not happen makes "allow" pass for nothing)
+git -C "$PRIV" rev-parse -q --verify MERGE_HEAD >/dev/null && ok "setup: a merge is open in the private worktree" || bad "setup: no merge is open in the private worktree ($PGD)"
 probe "own scratch clone, merge open, no owner: commit" "$TWO" "git -C $PRIV_N commit -m x"         allow "$PSID"
 probe "own scratch clone, merge open, no owner: add"    "$TWO" "git -C $PRIV_N add a.txt"           allow "$PSID"
 probe "another session's scratchpad, merge open"        "$TWO" "git -C $PRIV_N commit -m x"         block sess-B
