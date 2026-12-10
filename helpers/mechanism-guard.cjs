@@ -22,8 +22,12 @@
  * (Bash without run_in_background); the same command detached is the defined path.
  * `monitor_only: true` = the rule fires only for a Monitor command — a stream whose buffering decides
  * whether its events arrive at all (a background Bash reports once at its end; buffering is moot there).
+ * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
+ * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
+ * the harness bounds it (timeout_ms).
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
- * Every newly discovered shortcut gets added there as a rule — the system learns.
+ * A newly discovered shortcut gets a rule there only when no existing part - a tool, a default, one reader - can keep
+ * it from arising (rules/thinking-protocol.md, Fewest holds).
  *
  * OPERATOR'S WORD (added 2026-10-12): a rule whose documented path is "agree it with the
  * operator first" may set `needs_operator_word: true`. Then the marker alone does not open
@@ -133,18 +137,38 @@ function compile(list, source) {
     .filter((r) => r && r.pattern && r.was && (r.stattdessen || r.instead))
     .map((r) => {
       try {
-        return { re: new RegExp(r.pattern), was: r.was, instead: r.stattdessen || r.instead,
+        return { re: toRegExp(String(r.pattern)), was: r.was, instead: r.stattdessen || r.instead,
                  // 'raw': the command with its message text left in — for a rule about the FORM of
                  // that text (multi-line text belongs in a file), which the cut below would hide.
                  target: r.target === 'path' ? 'path' : r.target === 'raw' ? 'raw' : 'command', source,
                  needsOperatorWord: r.needs_operator_word === true,
                  foregroundOnly: r.foreground_only === true, monitorOnly: r.monitor_only === true,
+                 backgroundOnly: r.background_only === true,
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null };
-      } catch (_) { return null; }
+      } catch (e) {
+        broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
+        return null;
+      }
     })
     .filter(Boolean);
+}
+
+// A pattern JavaScript cannot compile used to drop its rule without a word: measured 2026-12-09 on a Windows
+// instance, a rule written with Python's leading inline flag `(?s)` had guarded nothing for two days, and nobody
+// knew. Two answers: a LEADING inline flag group (`(?s)`, `(?i)`, `(?si)` - the form Python and PCRE writers use)
+// becomes the JS flags it means, and the rule works; any other pattern that does not compile is recorded in
+// `broken`, written to the log once per rule and day, and named at the session start (`--check`, run by
+// helpers/session-bootup.sh). It holds nothing: the translation closes the measured case, the rest is an edge
+// case whose visibility is enough (core PR #918, "Fewest holds"; macOS review of #895, 2026-12-10).
+const broken = [];
+function toRegExp(pattern) {
+  try { return new RegExp(pattern); } catch (e) {
+    const m = /^\(\?([imsu]+)\)/.exec(pattern);
+    if (!m) throw e;
+    return new RegExp(pattern.slice(m[0].length), [...new Set(m[1])].join(''));
+  }
 }
 
 function walkUpFor(start, name, maxUp) {
@@ -346,6 +370,33 @@ function operatorWordMissing(justification, project, transcript) {
   return missing;
 }
 
+// One `BROKEN RULE` line per rule and day: the log is read only while a rule is broken, so a clean rules file costs
+// nothing here.
+function logBroken(project) {
+  const file = `${project}/.claude-state/mechanism-guard.log`;
+  const day = new Date().toISOString().slice(0, 10);
+  let seen = '';
+  // CHECK-OK: no log yet means nothing was logged today - the line is written, nothing is allowed here
+  try { seen = fs.readFileSync(file, 'utf8'); } catch (_) {}
+  const fresh = broken.filter((b) => !seen.split('\n').some((l) => l.startsWith(day)
+    && l.includes(` BROKEN RULE (${b.source}) ${b.id}: `)));
+  if (!fresh.length) return;
+  try {
+    fs.appendFileSync(file, fresh.map((b) => `${new Date().toISOString()} BROKEN RULE (${b.source}) ${b.id}: ${b.error}\n`).join(''));
+  } catch (_) {}
+}
+
+// `--check`: the session start names every rule that does not compile (helpers/session-bootup.sh), one line each;
+// silent when every rule compiles.
+if (process.argv[2] === '--check') {
+  loadRules();
+  for (const b of broken) {
+    console.log(`!! mechanism-guard: rule ${b.id} (${b.source}) does not compile in JavaScript and guards nothing: ${b.error}`
+      + ' - fix its pattern in the rules file (a leading (?s)/(?i) is translated, other Python-only syntax is not)');
+  }
+  hookExit(0);
+}
+
 let input = '';
 process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', () => {
@@ -375,6 +426,9 @@ process.stdin.on('end', () => {
   const marker = /MECHANISM-OK:([\s\S]*)$/.exec(cmd);
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
   const rules = loadRules();
+  // A broken rule guards nothing. It is named, never held on (Fewest holds, #918): one log line per rule and day -
+  // not one per tool call - and one start line per session (`--check` below, run by the session start).
+  if (broken.length) logBroken(project);
   if (marker && !rules.some((r) => r.needsOperatorWord)) hookExit(0);
 
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the
@@ -385,7 +439,8 @@ process.stdin.on('end', () => {
     const hit = r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
-    if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)) continue;
+    if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)
+        || (r.backgroundOnly && (!background || monitor))) continue;
     if (r.prRepos) {
       let targets = [];
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}

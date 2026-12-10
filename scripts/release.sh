@@ -56,12 +56,40 @@ case "$CMD" in
     [ -z "$(git status --porcelain)" ] || die "worktree not clean"
     git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG exists already"
     base="$(git rev-parse HEAD)"
-    # train/next: the wagon goes on a head whose push run went green on all three OS - only then the release PR's
-    # matrix is skipped (ci.yml job `proven`, release_only); on any other head it runs again for ~1 h (2.1.10, #912)
+    # train/next: the wagon goes on a head whose FULL run went green - the one run per release on all three OS, started
+    # by hand on the head to cut (ci.yml workflow_dispatch); only then the release PR's matrix is skipped (job `proven`,
+    # release_only). A push to train/next runs ubuntu only (2026-12-10: every merge started ~60 min on Windows, the
+    # next merge cancelled the pending one, and a head rarely got green while merges went on).
     if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
-      green=$(gh run list --workflow CI --branch train/next --event push --commit "$base" --status success \
-        --json databaseId -q length 2>/dev/null || echo 0)
-      [ "${green:-0}" -gt 0 ] || die "train/next head ${base:0:7} has no green push run yet - wait for it, or cut at the last green head (gh run list --workflow CI --branch train/next --status success)"
+      run=$(gh run list --workflow CI --branch train/next --event workflow_dispatch --commit "$base" --status success \
+        --json databaseId -q '.[0].databaseId' 2>/dev/null)
+      ran=0
+      # all three portability checks RAN green in it - the same count job `proven` takes from the run
+      [ -n "$run" ] && ran=$(gh run view "$run" --json jobs \
+        -q '[.jobs[] | select((.name == "portability (ubuntu-latest)" or .name == "portability (macos-latest)" or .name == "portability (windows-latest)") and .conclusion == "success")] | length' 2>/dev/null)
+      # The cheap push run (ubuntu, minutes) reads the merged state first (2026-12-10, release 2.1.12: the push run on
+      # 3986c30 went red at 14:57, the 25-min full run was started at 15:02 anyway and went red on the same case). A
+      # red or running push run on the head is said before the full run is asked for.
+      if [ "${ran:-0}" -lt 3 ] 2>/dev/null; then
+        push=$(gh run list --workflow CI --branch train/next --event push --commit "$base" \
+          --json conclusion,status,url -q '.[0] | "\(.status) \(.conclusion) \(.url)"' 2>/dev/null)
+        case "$push" in
+          "completed failure "*) die "train/next head ${base:0:7}: its push run is RED (${push##* }) - fix the merged state first, a full run on it fails the same way" ;;
+          "in_progress "*|"queued "*) die "train/next head ${base:0:7}: its push run still runs (${push##* }) - wait for it green, then start the full run" ;;
+        esac
+      fi
+      [ "${ran:-0}" -ge 3 ] 2>/dev/null || die "train/next head ${base:0:7} has no green full run (all three portability checks) - push this head, then start it: gh workflow run CI --ref train/next  (~25 min; it runs on the head origin/train/next has then - it must be ${base:0:7}). Then run the wagon again."
+    fi
+    # train/next: the release PR's member list comes from the branch, never typed (helpers/train-members.cjs; release
+    # 2.1.11 #915 needed it by hand, and a member left out of a typed list rides to main unread by every gate). Read
+    # BEFORE the wagon commit and the recorded cut (Windows review of #919, N1): a commit without a PR merge stops the
+    # wagon with the branch untouched, so the fix can still be pushed to train/next.
+    members=""
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      git fetch -q origin main || die "fetch of main failed - the member list needs origin/main"
+      list=$(node "$DN/helpers/train-members.cjs" "$DN" origin/main "$base") \
+        || die "train/next carries a commit without a PR merge (named above) - merge every PR into train/next with a merge commit; revert or re-land the commit through a PR, then cut again. Nothing was committed."
+      members=$(printf '## Merge train - release %s over train/next\n\nMembers (from git: every PR merged into train/next since main; each needs its own content review at that head):\n\n%s\n' "$VER" "$list")
     fi
     "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" || die "changelog-assemble refused"
     RS_ROOT="$DN" RS_VER="$VER" RS_CHAN="$CHAN" "$PY" - <<'PYEOF' || die "version or pin line not written"
@@ -94,6 +122,7 @@ PYEOF
       "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
         || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
+    [ -n "$members" ] && printf '%s\n' "$members"
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
   tag)

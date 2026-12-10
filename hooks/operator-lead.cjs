@@ -17,6 +17,8 @@
  * Fixture: scripts/test-operator-lead.sh. Lives in hooks/, not helpers/: readers of hooks.json take the first core/helpers/ path of a command as the hook (check-catalog.py, hook-coverage.py; CI python-floor 2026-11-26)
  */
 const path = require('path');
+// Every hook preloaded here also records its run time (start/end lines; an unmatched start is a timeout kill).
+try { require('./hook-timing.cjs'); } catch (e) { /* a record, never a reason for a hook to fail */ } // CHECK-OK: fails open by design
 // one reader of the data (BOM stripped; also read by the refusal readers, which take the sentence off again)
 const { lines } = require(path.join(__dirname, '..', 'helpers', 'operator-lines.cjs'));
 const table = () => lines();

@@ -88,20 +88,20 @@ pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
 known:     scripts/always-loaded.py=4
-known:     scripts/autonomy-diagnose.py=23
+known:     scripts/autonomy-diagnose.py=24
 known:     scripts/backprop-report.py=5
 known:     scripts/brain-friction.py=1
 known:     scripts/brain-selftest.sh=3
 known:     scripts/brain-update.sh=7
 known:     scripts/carrier-audit-test.py=22
-known:     scripts/carrier-audit.py=13
+known:     scripts/carrier-audit.py=14
 known:     scripts/caveman-armed.py=6
 known:     scripts/check-catalog-test.py=16
-known:     scripts/check-catalog.py=24
+known:     scripts/check-catalog.py=25
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
-known:     scripts/hook-coverage.py=28
+known:     scripts/hook-coverage.py=29
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
 known:     scripts/lesson-carriers.py=5
@@ -121,7 +121,7 @@ known:     scripts/test-suite-plugin-linkage.sh=2
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
 known:     scripts/check-idiom-lint.py=10
-known:     scripts/fixture-counts.py=4
+known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=10
 known:     scripts/test-mutation-probe.sh=1
 instances: 5
@@ -390,6 +390,8 @@ known:     scripts/test-open-items-gate.sh=1
 known:     scripts/test-open-items-wake.sh=1
 known:     scripts/test-open-items.sh=1
 known:     scripts/test-operator-lead.sh=1
+known:     scripts/test-hook-timing.sh=1
+known:     scripts/test-pretool-dispatcher.sh=1
 known:     scripts/test-order-list-reader.sh=1
 known:     scripts/test-os-ok-form.sh=1
 known:     scripts/test-own-open-gate.sh=1
@@ -410,6 +412,7 @@ known:     scripts/test-premise-gate.sh=1
 known:     scripts/test-promise-gate.sh=1
 known:     scripts/test-public-text-guard.sh=1
 known:     scripts/test-python-probe.sh=1
+known:     scripts/test-question-codes.sh=1
 known:     scripts/test-question-gate.sh=1
 known:     scripts/test-reader-break-check.sh=1
 known:     scripts/test-reader-fixtures.sh=1
@@ -462,6 +465,7 @@ known:     scripts/test-loop-watchdog-alarm.sh=1
 known:     scripts/test-check-idiom-lint.sh=1
 known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
+known:     scripts/test-train-members.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -663,6 +667,8 @@ bash script in it, and the library it sources hands paths to nothing native. No 
 2026-11-29, test-check-idiom-lint.sh, test-fixture-counts.sh and test-mutation-probe.sh baselined after the
 review: the repo and log paths reach python as ARGUMENTS through `nat()` (cygpath -m) or argv, which Git Bash
 converts; no temp path crosses into a native process as data.
+2026-12-10, test-train-members.sh baselined: the temp repo path reaches node only as an ARGUMENT through `native()`
+(cygpath -m); no temp path is passed as data.
 
 ## OS-5 — grep swallows a report line by calling the stream binary
 
