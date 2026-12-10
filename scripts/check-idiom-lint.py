@@ -72,7 +72,7 @@ RULES = {
     },
 }
 # check code by role (rule catch-allows): the files a wiring file starts, and what check code loads in-process
-WIRING = ("hooks/hooks.json", ".github/workflows/*.yml", "scripts/ci-lint-local.sh", "helpers/session-bootup.sh",
+WIRING = ("hooks/hooks.json", "hooks/pretool-gates.json", ".github/workflows/*.yml", "scripts/ci-lint-local.sh", "helpers/session-bootup.sh",
           "templates/rules-instance/stop-checks.json")
 CODE_DIRS = ("helpers", "scripts")
 CODE_EXT = (".cjs", ".js", ".py")
