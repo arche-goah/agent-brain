@@ -143,7 +143,7 @@ function handbackView(p) {
     fs.writeFileSync(view, raw.replace(/\n?$/, '\n') + JSON.stringify({ type: 'assistant', message: { role: 'assistant',
       content: [{ type: 'text', text: report }] } }) + '\n');
     return view;
-  } catch (e) { return p; }   // unreadable: the rows read what they read before
+  } catch (e) { return p; }   // CHECK-OK: unreadable - the rows read what they read before
 }
 
 function recordText(msg) {

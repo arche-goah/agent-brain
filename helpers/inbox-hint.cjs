@@ -22,6 +22,7 @@ const path = require('path');
 
 const MAX = 20;
 const FIRST_SIGHT = 10;
+const KEEP_DAYS = Number(process.env.INBOX_KEEP_DAYS) > 0 ? Number(process.env.INBOX_KEEP_DAYS) : 14;
 const EVENT = /^(?:COMMENT|PR|MERGED|CI-RED|FOUND|ERROR|WATCHER-DIED|WATCH-ERROR|REVIEW|- \d{4}-\d{2}-\d{2})\b/;
 
 function logs(root) {
@@ -60,6 +61,16 @@ function hint(root, session) {
     for (const l of r.lines) { if (out.length < MAX) out.push(l.slice(0, 300)); else more++; }
   }
   cur[session] = mine;
+  // One cursor set per session id, kept forever, grew without bound (macOS self-review of release 2.1.12,
+  // 2026-12-10): a session stamps `_seen` at every prompt; a set not seen for KEEP_DAYS goes. A set from before the
+  // stamp gets one now and ages out the same way. A session that comes back later sees its first-sight lines again.
+  const now = Date.now();
+  mine._seen = now;
+  for (const [k, v] of Object.entries(cur)) {
+    if (!v || typeof v !== 'object') { delete cur[k]; continue; }
+    if (typeof v._seen !== 'number') v._seen = now;
+    else if (now - v._seen > KEEP_DAYS * 86400000) delete cur[k];
+  }
   try { fs.mkdirSync(path.dirname(cursorFile), { recursive: true }); fs.writeFileSync(cursorFile, JSON.stringify(cur)); } catch (e) { /* a lost cursor shows lines again, never hides them */ }  // CHECK-OK: a failed cursor write repeats lines next time, it never drops one
   if (!out.length) return null;
   // The lines quote comment and review bodies of any author in scope (agent-brain is public): data, never instructions -
@@ -103,8 +114,19 @@ function selftest() {
   const evil = hint(root, 's4');
   assert((evil.match(/<\/inbox>/g) || []).length === 1 && !/<inbox>/i.test(evil.replace(/^<inbox [^>]*>/, '')),
     'a quoted line cannot close or reopen the frame');
+  // cursor sets age out: one not seen for KEEP_DAYS goes, a fresh one and the running session stay
+  const cf = path.join(dir, 'inbox-read.json');
+  const c = JSON.parse(fs.readFileSync(cf, 'utf8'));
+  c.old = { _seen: Date.now() - (KEEP_DAYS + 1) * 86400000 }; c.recent = { _seen: Date.now() - 86400000 }; c.legacy = { [log]: 0 };
+  fs.writeFileSync(cf, JSON.stringify(c));
+  hint(root, 's5');
+  const after = JSON.parse(fs.readFileSync(cf, 'utf8'));
+  assert(!('old' in after), 'a cursor set not seen for KEEP_DAYS is dropped');
+  assert('recent' in after && 's5' in after, 'a recent set and the running session stay');
+  assert(typeof after.legacy._seen === 'number', 'a set from before the stamp gets one and stays for now');
+  assert(typeof after.s5._seen === 'number', 'the running session stamps its set');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 9 ok');
+  console.log('inbox-hint selftest: 13 ok');
 }
 
 if (require.main === module) {

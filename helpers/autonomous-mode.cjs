@@ -495,7 +495,19 @@ function promptModes(transcriptPath, cwd) {
           // The mode-confirm answer: the one place a mode word's switch takes effect.
           if (pending) { pending.window = false; pending = null; }
           const asked = confirmQs.get(key);
-          state = confirmChoice(w, asked.labels, a, asked.direction);
+          // A chosen option is read by its position (confirmChoice). A FREE-TEXT answer is read by the classifier's
+          // record of this answer when there is one (operator 2026-12-10, translated: "the answer to question-tool questions must be
+          // read by the classifier too"): measured that day on the macOS instance, after "continue autonomously" the
+          // free-text scope "from now on only the main session's orders" carried no on-word, the word
+          // rule kept the session interactive for three hours - while the record of that answer said mode_on. The
+          // 2026-11-17 rule (the model alone never switches on) stands for answers to other questions; here the
+          // operator asked for the mode first and the question only confirms it. Free text that names interactive or an
+          // off-word stays interactive whatever the record says; no record yet (the classifier is async) = the words.
+          const opt = (asked.labels || []).some((l) => String(l || '').trim() === String(a || '').trim());
+          const ia = opt ? null : intentFor(knownAnswers, d.timestamp, `Question: ${q}`);
+          if (ia && typeof ia.mode_on === 'boolean' && !(w.off.test(a) || INTER.test(a))) {
+            state = ia.mode_change !== false && ia.mode_on === true && ia.mode_off !== true;
+          } else state = confirmChoice(w, asked.labels, a, asked.direction);
           if (state) lastOn = Date.parse(d.timestamp) || null;
           confirm = null;
           out.push({ text: a, autonomous: state, queued: false, asks: false, answer: true, ordered: state, confirmed: true,
