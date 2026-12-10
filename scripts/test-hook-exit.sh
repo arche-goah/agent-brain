@@ -12,9 +12,9 @@ PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: pyth
 HX="$(native "$_D/../helpers/hook-exit.cjs")"
 LINT="$_D/hook-exit-lint.py"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+ROOT="$(cd "$_D/.." && pwd)"
+. "$_D/fixture-lib.sh"
+need_subject _HX helpers/hook-exit.cjs
 
 node -e 'require(process.argv[1]).exit(2); console.log("after")' "$HX" > "$T/o1" 2>&1; rc=$?
 [ "$rc" = 2 ] && ok "exit(2) ends with code 2" || bad "exit(2) gave rc=$rc"
@@ -38,4 +38,4 @@ printf 'process.exit(0);\n' > "$T/r/helpers/b-tool.cjs"
 "$PY" "$LINT" >/dev/null; rc=$?
 [ "$rc" = 0 ] && ok "this repo's helpers are clean" || bad "this repo's helpers: rc=$rc"
 
-[ "$fail" = 0 ] && echo "test-hook-exit: all checks passed" || { echo "test-hook-exit: FAILED"; exit 1; }
+fixture_end

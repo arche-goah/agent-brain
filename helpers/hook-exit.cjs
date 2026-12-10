@@ -13,8 +13,8 @@
  * 'exit' listeners still run, once: `reallyExit` alone skips them, and hooks/hook-timing.cjs (#903) writes a hook's
  * `end` line from one - measured 2026-12-09 on the Windows instance: a hook ending here left a start without an end,
  * which the timing report counts as a timeout kill. The listeners are JS; the hang was in the platform teardown after.
- * (In a worker thread the same calls end the worker, not the process - relevant once a dispatcher runs gates in
- * workers.)
+ * In a worker thread (helpers/pretool-dispatcher.cjs runs each gate in one) the same calls end the worker, not the
+ * process.
  *
  * A transcript-reading hook in helpers/ calls this instead of `process.exit` - held by scripts/hook-exit-lint.py.
  * Fixture: scripts/test-hook-exit.sh
