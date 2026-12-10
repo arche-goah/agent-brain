@@ -689,6 +689,12 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: interpreter heredoc redirected into a file" Bash command "python3 - <<'X' > out.txt\nprint(1)\nX" block
   tr_probe "mechanism-guard/core rule: heredoc written to a file with cat" Bash command "cat <<'X' > notes.md\nhi\nX" block
   tr_probe "mechanism-guard/core rule: heredoc appended with tee" Bash command "tee -a notes.md <<'X'\nhi\nX" block
+  # 2026-12-10 (macOS instance, two holds measured): the start token and `<<` belong to ONE simple command - before, the
+  # pattern began at an earlier command (over a newline after a closing marker, or over ; and |) and judged the
+  # interpreter exception against the wrong command
+  tr_probe "mechanism-guard/core rule: two interpreter heredocs in a row" Bash command "node - <<'A'\nconsole.log(1)\nA\nnode - <<'B'\nconsole.log(2)\nB" allow
+  tr_probe "mechanism-guard/core rule: interpreter heredoc after a pipe and a ;" Bash command "bash t.sh 2>&1 | wc -l; sed -n 1p f; node - <<'X'\nconsole.log(1)\nX" allow
+  tr_probe "mechanism-guard/core rule: cat heredoc after a ; still holds" Bash command "ls; cat <<'X' > notes.md\nhi\nX" block
   tr_probe "mechanism-guard/core rule: here-string is no heredoc (control)" Bash command 'cat <<< "x"' allow
   tr_probe "mechanism-guard/core rule: commit message naming a heredoc (control)" Bash command 'git commit -m "no <<EOF here"' allow
   tr_probe "mechanism-guard/core rule: push through a cd chain" Bash command "cd /r && git push" block
