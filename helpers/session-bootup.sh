@@ -115,6 +115,13 @@ while read -r sm_line; do
   fi
   echo "!! submodule $sm_path off its committed pin (checkout ${sm_sha:0:7}, pin ${sm_pin:0:7}) — a parent commit now would sweep the checkout in as the new pin; restore: git -C $sm_path checkout ${sm_pin:0:7}"
 done < <(git submodule status 2>/dev/null)
+# An alpha restack an update left unfinished (brain-update.sh step 2b/5b, 2026-12-06): core/ sits on the bare pin while
+# its alpha waits in the marker - named here, so the session does not run without it unnoticed.
+if [[ -s .claude-state/core-alpha-restack ]]; then
+  rs=$(head -n 1 .claude-state/core-alpha-restack | tr -d '\r\n ')
+  [[ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" == "$rs" ]] \
+    || echo "!! core alpha restack unfinished: an update stopped before the alpha ${rs:0:12} went back on top — core/ runs without it; bash core/scripts/brain-update.sh resumes it"
+fi
 
 # Released-state check (operator order 2026-08-13): the human never has to ask
 # "is core current? is the plugin current?" — channels are an implementation detail.
