@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # covers: train-members
 # Fixture for helpers/train-members.cjs: the members of train/next come from git - a PR merge gives its second parent,
-# a squash commit gives itself, any other commit is named as no member; a shallow clone still finds the second parent.
+# a merge of main into train/next is skipped, any other commit (direct, squash) fails the read; a shallow clone still
+# finds the second parent.
 set -u
 . "$(dirname "$0")/fixture-lib.sh"   # ok/bad, RESULT line (fixture-lib.sh)
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,21 +17,27 @@ G checkout -q -b train/next
 G checkout -q -b feat/x; printf 'x\n' > "$T/w/x"; G add x; G commit -q -m "feat: x"
 x="$(G rev-parse HEAD)"
 G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #7 from o/feat/x" feat/x
-printf 'y\n' > "$T/w/y"; G add y; G commit -q -m "fix: y (#8)"
-y="$(G rev-parse HEAD)"
-printf 'v\n' > "$T/w/v"; G add v; G commit -q -m "chore: release 1.0.1"
+G checkout -q main; printf 'm\n' > "$T/w/m"; G add m; G commit -q -m "fix on main"
+G checkout -q train/next; G merge -q --no-ff -m "Merge branch 'main' into train/next" main
+clean="$(G rev-parse HEAD)"
 
-out="$(M "$T/w" main train/next 2>"$T/err")"; rc=$?
-[ $rc -eq 0 ] && ok "reader exits 0" || bad "reader rc=$rc"
-[ "$(printf '%s\n' "$out" | sed -n 1p)" = "- #7 feat/x $x" ] && ok "a PR merge is a member at its second parent" || bad "merge line: $out"
-[ "$(printf '%s\n' "$out" | sed -n 2p)" = "- #8 squash $y" ] && ok "a squash commit is a member at itself" || bad "squash line: $out"
-[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 2 ] && ok "the release commit is no member" || bad "member count: $out"
-grep -q "no member: .* chore: release 1.0.1" "$T/err" && ok "a commit that is no PR is named, never silent" || bad "stderr: $(cat "$T/err")"
+out="$(M "$T/w" main "$clean" 2>"$T/err")"; rc=$?
+[ $rc -eq 0 ] && ok "only PR merges and a main merge: exit 0" || bad "clean rc=$rc: $(cat "$T/err")"
+[ "$out" = "- #7 feat/x $x" ] && ok "a PR merge is a member at its second parent; the main merge is skipped" || bad "clean out: $out"
 printf '%s\n' "$out" | grep -aEq '^- #[0-9]+ [^ ]+ [0-9a-f]{40}$' && ok "lines carry the manifest form the gates read" || bad "form: $out"
 
-git clone -q --depth 4 --branch train/next "file://$T/w" "$T/s" 2>/dev/null
-out="$(M "$T/s" HEAD~3 HEAD 2>/dev/null)"
-case "$out" in *"- #7 feat/x $x"*"- #8 squash $y"*) ok "shallow clone (merge grafted to one parent): both members read";; *) bad "shallow: $out";; esac
+printf 'd\n' > "$T/w/d"; G add d; G commit -q -m "fix: direct on train/next"
+out="$(M "$T/w" main train/next 2>"$T/err")"; rc=$?
+[ $rc -eq 1 ] && ok "a direct commit fails the read (exit 1)" || bad "direct rc=$rc"
+grep -q "without a PR merge.*direct on train/next" "$T/err" && ok "the direct commit is named" || bad "direct err: $(cat "$T/err")"
+
+G reset -q --hard "$clean"
+printf 'y\n' > "$T/w/y"; G add y; G commit -q -m "fix: rides along (#101)"
+M "$T/w" main train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "a squash subject naming a PR is no member (exit 1)" || bad "squash passed"
+
+git clone -q --depth 3 --branch train/next "file://$T/w" "$T/s" 2>/dev/null
+out="$(M "$T/s" HEAD~1 HEAD 2>/dev/null)"; rc=$?
+[ $rc -eq 1 ] && ok "shallow clone: the squash commit still fails" || bad "shallow rc=$rc: $out"
 M "$T/w" main nosuchref >/dev/null 2>&1; [ $? -eq 1 ] && ok "an unknown ref fails (1), no empty list" || bad "unknown ref did not fail"
 node "$(native "$SRC/helpers/train-members.cjs")" >/dev/null 2>&1; [ $? -eq 2 ] && ok "usage (2)" || bad "usage rc"
 fixture_end
