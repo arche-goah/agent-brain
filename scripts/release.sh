@@ -63,6 +63,17 @@ case "$CMD" in
         --json databaseId -q length 2>/dev/null || echo 0)
       [ "${green:-0}" -gt 0 ] || die "train/next head ${base:0:7} has no green push run yet - wait for it, or cut at the last green head (gh run list --workflow CI --branch train/next --status success)"
     fi
+    # train/next: the release PR's member list comes from the branch, never typed (helpers/train-members.cjs; release
+    # 2.1.11 #915 needed it by hand, and a member left out of a typed list rides to main unread by every gate). Read
+    # BEFORE the wagon commit and the recorded cut (Windows review of #919, N1): a commit without a PR merge stops the
+    # wagon with the branch untouched, so the fix can still be pushed to train/next.
+    members=""
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+      git fetch -q origin main || die "fetch of main failed - the member list needs origin/main"
+      list=$(node "$DN/helpers/train-members.cjs" "$DN" origin/main "$base") \
+        || die "train/next carries a commit without a PR merge (named above) - merge every PR into train/next with a merge commit; revert or re-land the commit through a PR, then cut again. Nothing was committed."
+      members=$(printf '## Merge train - release %s over train/next\n\nMembers (from git: every PR merged into train/next since main; each needs its own content review at that head):\n\n%s\n' "$VER" "$list")
+    fi
     "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" || die "changelog-assemble refused"
     RS_ROOT="$DN" RS_VER="$VER" RS_CHAN="$CHAN" "$PY" - <<'PYEOF' || die "version or pin line not written"
 import json, os, pathlib, re, sys
@@ -94,17 +105,7 @@ PYEOF
       "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
         || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
-    # train/next: the release PR's member list comes from the branch, never typed (helpers/train-members.cjs; release
-    # 2.1.11 #915 needed it by hand, and a member left out of a typed list rides to main unread by every gate)
-    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
-      git fetch -q origin main || die "fetch of main failed - the member list needs origin/main"
-      echo "## Merge train - release $VER over train/next"
-      echo
-      echo "Members (from git: every PR merged into train/next since main; each needs its own content review at that head):"
-      echo
-      node "$DN/helpers/train-members.cjs" "$DN" origin/main "$base" || die "the member list of train/next could not be read"
-      echo
-    fi
+    [ -n "$members" ] && printf '%s\n' "$members"
     echo "WAGON: $(git rev-parse --short HEAD) chore: release $VER on $(git rev-parse --abbrev-ref HEAD) - push, one CI + review round at this head, merge, then: release.sh tag $VER"
     ;;
   tag)
