@@ -31,8 +31,9 @@ cat > "$T/bin/gh" <<'EOF'
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
 query=""
 if [ "$1" = api ] && [ "$2" = graphql ]; then
-  repo=""
-  for a in "$@"; do case "$a" in name=*) repo="${a#name=}" ;; esac; done
+  repo=""; gn=100; gafter=""
+  for a in "$@"; do case "$a" in name=*) repo="${a#name=}" ;; n=*) gn="${a#n=}" ;; after=*) gafter="${a#after=}" ;; esac; done
+  [ -n "${FAKE_CALLS:-}" ] && echo "graphql $repo ${gafter:-first}" >> "$FAKE_CALLS"
   chan=reviews
   f="$FAKE_DIR/$repo.reviews.json"
   [ -f "$f" ] || f=""
@@ -59,9 +60,22 @@ else
   exit 2
 fi
 case " ${FAKE_FAIL:-} " in
-  *" $repo.$chan "*) echo "HTTP 502: Bad Gateway (https://api.github.com/repos/acme/$repo)" >&2; exit 1 ;;
+  *" $repo.$chan "*) echo "${FAKE_FAIL_MSG:-HTTP 502: Bad Gateway} (https://api.github.com/repos/acme/$repo)" >&2; exit 1 ;;
 esac
 if [ "$chan" = reviews ] && [ -z "$f" ]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'; exit 0; fi
+# GraphQL pages like GitHub: `first: n` after the opaque cursor (here the index), with pageInfo.
+if [ "$chan" = reviews ]; then
+  "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+c = d["data"]["repository"]["pullRequests"]
+nodes, n = c["nodes"], int(sys.argv[1])
+start = int(sys.argv[2]) if sys.argv[2] else 0
+c["nodes"] = nodes[start:start + n] if sys.argv[3] != str(start) else []
+c["pageInfo"] = {"hasNextPage": start + n < len(nodes), "endCursor": str(start + n)}
+print(json.dumps(d))' "$gn" "$gafter" "${FAKE_EMPTY_AT:-}" < "$f"
+  exit 0
+fi
 if [ -n "$query" ] && [ -f "$f" ]; then
   "$PY" -c '
 import json, sys
@@ -196,7 +210,7 @@ printf '%s' '[{"created_at":"2026-01-02T00:00:00Z","user":{"login":"peer"},"html
 printf '%s' '[{"workflowName":"CI","event":"push","headBranch":"main","status":"completed","conclusion":"success","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:05:00Z","url":"runF"}]' > "$D/flaky.runs.json"
 KC="$T/state/repo-activity-fl-cursors/acme__flaky.issue-comments.txt"
 seed fl; out=$(run fl "acme/flaky" FAKE_FAIL="flaky.issues-comments")
-has   "the failed call is said, with gh's error" "WATCH-ERROR acme/flaky issue-comments: HTTP 502: Bad Gateway" "$out"
+has   "a GitHub-side failure is said as the outage, with the first channel and gh's error" "WATCH-ERROR GitHub unreachable or degraded — 1 channel(s) fail on GitHub's side (first: acme/flaky issue-comments: HTTP 502: Bad Gateway" "$out"
 hasnt "the unread comment is not reported" "u-flaky" "$out"
 cur=$(tr -d '\r\n' < "$KC" 2>/dev/null)
 [[ "$cur" == "2026-01-01T00:00:00Z" ]] && ok || bad "the comments cursor stays where it was" "got '$cur'"
@@ -206,10 +220,43 @@ out=$(run fl "acme/flaky" FAKE_FAIL="flaky.issues-comments")
 hasnt "the same outage is said once, not every round" "WATCH-ERROR" "$out"
 out=$(run fl "acme/flaky")
 [[ $(count "u-flaky" "$out") -eq 1 ]] && ok || bad "the comment arrives once the call reads again" "$out"
-has   "the recovery is said" "NOTE: acme/flaky issue-comments readable again" "$out"
+has   "the recovery is said once, for GitHub" "NOTE: GitHub readable again" "$out"
+hasnt "NEGATIVE: no per-channel recovery line for a GitHub-side failure" "issue-comments readable again" "$out"
 out=$(run fl "acme/flaky")
 hasnt "NEGATIVE: and it does not come twice" "u-flaky" "$out"
 hasnt "NEGATIVE: no error line on a quiet round" "WATCH-ERROR" "$out"
+
+# 2026-12-10 (macOS instance): one GitHub degradation printed 20 WATCH-ERROR and 19 "readable again" lines in minutes,
+# one per repo and channel. Now: one line for the outage, one when it reads again, however many channels and groups.
+echo "a GitHub outage over many channels and two watch groups: one line in, one line out"
+for r in o1 o2 o3; do printf '%s' '[]' > "$D/$r.issues-comments.json"; done
+FAILS="o1.issues-comments o1.pulls-comments o1.open o1.runs o2.issues-comments o2.open o3.runs o3.merged"
+seed og1; seed og2
+out1=$(run og1 "acme/o1 acme/o2" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="HTTP 503: 503 Service Unavailable")
+out2=$(run og2 "acme/o3" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="gh: We couldn't respond to your request in time. Sorry about that.")
+both="$out1"$'\n'"$out2"
+[[ $(count "WATCH-ERROR" "$both") -eq 1 ]] && ok || bad "one WATCH-ERROR line for the whole outage" "$both"
+has   "the outage line counts the channels of the group that opened it" "6 channel(s) fail on GitHub's side" "$out1"
+out1=$(run og1 "acme/o1 acme/o2" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="HTTP 503: 503 Service Unavailable")
+hasnt "the next round of the same outage says nothing" "WATCH-ERROR" "$out1"
+out1=$(run og1 "acme/o1 acme/o2")
+hasnt "one group reads again while the other still fails: no recovery line yet" "readable again" "$out1"
+out2=$(run og2 "acme/o3")
+both="$out1"$'\n'"$out2"
+[[ $(count "readable again" "$both") -eq 1 ]] && ok || bad "one recovery line once every group reads again" "$both"
+has   "the recovery line is the GitHub one" "NOTE: GitHub readable again" "$out2"
+# control: an error on OUR side (a 404, a renamed repo) stays per channel - it is no outage and must not be folded in
+seed og3
+out=$(run og3 "acme/o1" FAKE_FAIL="o1.open" FAKE_FAIL_MSG="HTTP 404: Not Found")
+has   "a 404 is said per channel (control)" "WATCH-ERROR acme/o1 open: HTTP 404: Not Found" "$out"
+hasnt "a 404 opens no outage (control)" "GitHub unreachable" "$out"
+out=$(run og3 "acme/o1")
+has   "its recovery is said per channel (control)" "NOTE: acme/o1 open readable again" "$out"
+# a watch that died during an outage leaves no state that silences the next one
+seed og4; mkdir -p "$T/state/github-outage.d"; echo 3 > "$T/state/github-outage.d/og4"
+out=$(run og4 "acme/o1" FAKE_FAIL="o1.open" FAKE_FAIL_MSG="HTTP 502: Bad Gateway")
+has   "a dead run's outage file does not silence the next outage" "WATCH-ERROR GitHub unreachable or degraded" "$out"
+out=$(run og4 "acme/o1")
 
 echo "120 comments across rounds with a page of 50: all of them, none twice"
 # 70 now, 50 more after the first round, a tie (two comments in one second) on the page boundary,
@@ -262,6 +309,81 @@ hasnt "a review of the own login under a self filter" "rv-changes" "$out"
 has   "a peer's review under the self filter (control)" "rv-approve" "$out"
 seed ro; out=$(run ro "acme/rev" GH_ONLY_LOGINS=peer)
 hasnt "a review outside the include filter" "[op]" "$out"
+
+echo "reviews page down to the cursor: more changed PRs than one page, nothing slips (2026-12-10)"
+# 150 PRs changed after the cursor, 10 before it; PR i changed at 2026-01-05 minus i minutes, a review
+# one minute before its PR's change. Measured: one page of 50 said the cut every round, read nothing behind it.
+genpr() { "$PY" -c '
+import json, sys
+from datetime import datetime, timedelta
+base, rv = datetime(2026, 1, 5), {int(x) for x in sys.argv[1].split(",")}
+st = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+out = []
+for i in range(1, 161):
+    up = base - timedelta(minutes=i) if i <= 150 else datetime(2025, 12, 1) - timedelta(minutes=i)
+    nodes = [{"url": "rv-%03d" % i, "state": "APPROVED", "submittedAt": st(up - timedelta(minutes=1)),
+              "body": "", "author": {"login": "peer"}}] if i in rv else []
+    out.append({"number": i, "updatedAt": st(up), "reviews": {"totalCount": len(nodes), "nodes": nodes}})
+print(json.dumps({"data": {"repository": {"pullRequests": {"nodes": out}}}}))' "$1"; }
+genpr 1,60,130,155 > "$D/revmany.reviews.json"
+CALLS="$T/calls.txt"; : > "$CALLS"
+seed rp; out=$(run rp "acme/revmany" WATCH_REVIEW_PAGE_SIZE=50 FAKE_CALLS="$CALLS")
+has   "a review on the 60th changed PR is read" "REVIEW acme/revmany rv-060 [peer]" "$out"
+has   "a review on the 130th changed PR is read (third page)" "REVIEW acme/revmany rv-130 [peer]" "$out"
+has   "the newest PR's review (control)" "REVIEW acme/revmany rv-001 [peer]" "$out"
+hasnt "a review older than the cursor stays silent" "rv-155" "$out"
+hasnt "NEGATIVE: paging down to the cursor says no cut" "WATCH-ERROR" "$out"
+[[ $(count "graphql revmany" "$(cat "$CALLS")") -eq 4 ]] && ok || bad "paging stops at the last page (4 pages of 50 for 160)" "$(cat "$CALLS")"
+: > "$CALLS"; out=$(run rp "acme/revmany" WATCH_REVIEW_PAGE_SIZE=50 FAKE_CALLS="$CALLS")
+hasnt "NEGATIVE: no review again on the next round" "REVIEW" "$out"
+[[ $(count "graphql revmany" "$(cat "$CALLS")") -eq 1 ]] && ok || bad "paging stops at the page that reaches the cursor" "$(cat "$CALLS")"
+
+echo "a cut at the page cap is said once per outage, and its end is said"
+genpr 60 > "$D/revcut.reviews.json"
+seed rc; out=$(run rc "acme/revcut" WATCH_REVIEW_PAGE_SIZE=50 WATCH_REVIEW_MAX_PAGES=1)
+has   "the cut at the cap is said" "WATCH-ERROR acme/revcut reviews: more than 50 pull requests changed since" "$out"
+hasnt "behind the cap nothing is invented" "rv-060" "$out"
+out=$(run rc "acme/revcut" WATCH_REVIEW_PAGE_SIZE=50 WATCH_REVIEW_MAX_PAGES=1)
+hasnt "the same cut is said once, not every round" "WATCH-ERROR" "$out"
+out=$(run rc "acme/revcut" WATCH_REVIEW_PAGE_SIZE=50)
+has   "with pages enough the waiting review arrives" "REVIEW acme/revcut rv-060 [peer]" "$out"
+has   "the end of the cut is said" "NOTE: acme/revcut reviews read down to the cursor again" "$out"
+out=$(run rc "acme/revcut" WATCH_REVIEW_PAGE_SIZE=50)
+hasnt "NEGATIVE: a quiet round after recovery says nothing" "acme/revcut" "$out"
+
+echo "a cut with a review on the read page AND one behind the cap: both arrive, none twice (Windows review of #933)"
+genpr 1,60 > "$D/revhold.reviews.json"
+KR="$T/state/repo-activity-rh-cursors/acme__revhold.reviews.txt"
+seed rh; out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50 WATCH_REVIEW_MAX_PAGES=1)
+has   "the review on the read page is said" "REVIEW acme/revhold rv-001 [peer]" "$out"
+has   "the cut is said" "WATCH-ERROR acme/revhold reviews: more than 50" "$out"
+cur=$(tr -d '\r\n' < "$KR" 2>/dev/null)
+[[ "$cur" == "2026-01-01T00:00:00Z" ]] && ok || bad "a cut holds the reviews cursor" "got '$cur'"
+out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50 WATCH_REVIEW_MAX_PAGES=1)
+hasnt "a held round does not say the same review again" "rv-001" "$out"
+hasnt "a held round does not claim it reached the cursor" "read down to the cursor" "$out"
+out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50)
+has   "the review behind the cap arrives once the pages reach the cursor" "REVIEW acme/revhold rv-060 [peer]" "$out"
+hasnt "and the one said while held does not come again" "rv-001" "$out"
+cur=$(tr -d '\r\n' < "$KR" 2>/dev/null)
+[[ "$cur" > "2026-01-01T00:00:00Z" ]] && ok || bad "the cursor moves once the pages reach it" "got '$cur'"
+out=$(run rh "acme/revhold" WATCH_REVIEW_PAGE_SIZE=50)
+hasnt "NEGATIVE: nothing again after recovery" "REVIEW" "$out"
+
+echo "an empty page that still names a next one holds the cursor and is said once"
+genpr 1,60 > "$D/revempty.reviews.json"
+KR="$T/state/repo-activity-re-cursors/acme__revempty.reviews.txt"
+seed re; out=$(run re "acme/revempty" WATCH_REVIEW_PAGE_SIZE=50 FAKE_EMPTY_AT=50)
+has   "the empty page is said" "WATCH-ERROR acme/revempty reviews: page 2 came back empty" "$out"
+has   "the review on the first page is said" "rv-001" "$out"
+cur=$(tr -d '\r\n' < "$KR" 2>/dev/null)
+[[ "$cur" == "2026-01-01T00:00:00Z" ]] && ok || bad "an empty page holds the reviews cursor" "got '$cur'"
+out=$(run re "acme/revempty" WATCH_REVIEW_PAGE_SIZE=50 FAKE_EMPTY_AT=50)
+hasnt "the same empty page is said once" "WATCH-ERROR" "$out"
+out=$(run re "acme/revempty" WATCH_REVIEW_PAGE_SIZE=50)
+has   "the review behind the empty page arrives when it reads again" "REVIEW acme/revempty rv-060 [peer]" "$out"
+has   "the end is said" "NOTE: acme/revempty reviews read down to the cursor again" "$out"
+hasnt "no review twice" "rv-001" "$out"
 
 echo "a newest-first list that comes back full with nothing near the cursor says its gap"
 m2='[{"number":2,"title":"b","mergedBy":{"login":"peer"},"mergedAt":"2026-01-02T00:00:00Z","headRefName":"b"},

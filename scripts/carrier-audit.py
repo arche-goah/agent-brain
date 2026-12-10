@@ -120,7 +120,8 @@ def carrier_text(body, keys, other_keys=DEFAULTS["other_keys"]):
 def hook_commands(repo, core):
     """Every command string wired as a hook: plugin hooks.json + the brain's settings files."""
     cmds = []
-    files = ([os.path.join(core, "hooks", "hooks.json")]
+    files = ([os.path.join(core, "hooks", "hooks.json"),
+              os.path.join(core, "hooks", "pretool-gates.json")]   # the gates helpers/pretool-dispatcher.cjs runs (2026-12-09)
              + [os.path.join(repo, ".claude", n) for n in ("settings.json", "settings.local.json")]
              + [os.path.join(os.path.expanduser("~"), ".claude", "settings.json")])   # user scope wires gates too
     for fp in files:

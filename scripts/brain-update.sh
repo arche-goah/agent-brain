@@ -213,6 +213,24 @@ for p in $plugs; do
   fi
 done
 
+# 2b) an alpha restack an earlier run left unfinished (stopped between the tag checkout of step 3 and step 5b: killed,
+#     timed out, the machine slept). Step 3 writes the alpha's commit to RESTACK before it moves core/ to the bare tag and
+#     5b removes it once the alpha is back; a RESTACK still there names an alpha left off - resumed here, never silent
+#     (train review of 2026-12-06, note 6: the alpha was reachable only through the sha printed in the terminal).
+RESTACK=".claude-state/core-alpha-restack"
+if [ -s "$RESTACK" ]; then
+  rs=$(head -n 1 "$RESTACK" | tr -d '\r\n ')
+  if [ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" = "$rs" ]; then
+    rm -f "$RESTACK"
+  elif [ -z "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ] && git -C core checkout -q "$rs" 2>/dev/null; then
+    echo "OK   core alpha restack RESUMED: an earlier run stopped before the alpha went back on top - checkout ${rs:0:12}"
+    rm -f "$RESTACK"
+  else
+    echo "FAIL core alpha restack unfinished: an earlier run left core/ off its alpha ${rs:0:12} and it cannot be checked out now (local changes?) - git -C core checkout $rs"
+    failed=1
+  fi
+fi
+
 # 3) core/ submodule onto the same released tag the plugin channel resolved.
 #    Convention: the core plugin and the core/ submodule are the SAME repo, same
 #    tag — and the MARKETPLACE PIN is the single source of truth for both: its
@@ -464,11 +482,13 @@ if [ -n "$core_plugin" ] && [ -d core ] && [ -e core/.git ]; then
         failed=1
       fi
       if [ -n "$alpha_stack" ]; then
+        # the alpha's place is written BEFORE core/ leaves it: an interruption from here to 5b is resumed by 2b
+        mkdir -p .claude-state && printf '%s\n' "$alpha_stack" > "$RESTACK"
         if git -C core checkout -q "tags/$tag" 2>/dev/null; then
           echo "OK   core pin $cur -> $tag; alpha ${alpha_stack:0:12} goes back on top after the pin commit"
           changed=1
         else
-          git -C core checkout -q "$alpha_stack" 2>/dev/null
+          git -C core checkout -q "$alpha_stack" 2>/dev/null && rm -f "$RESTACK"
           echo "FAIL core could not move to $tag (network? tag missing?) — alpha left on ${alpha_stack:0:12}"
           alpha_stack=""; failed=1
         fi
@@ -604,8 +624,10 @@ elif [ "$pin_dirty" -eq 1 ]; then
   fi
 fi
 # 5b) the alpha goes back on top of the committed pin (step 3, operator 2026-12-06).
+# Fixture seam: BRAIN_UPDATE_STOP_BEFORE_5B=1 ends the run here, the way a kill would (scripts/brain-update-test.sh).
+[ -n "$alpha_stack" ] && [ "${BRAIN_UPDATE_STOP_BEFORE_5B:-}" = 1 ] && { echo "STOP (fixture seam) before step 5b"; exit 3; }
 if [ -n "$alpha_stack" ]; then
-  if git -C core checkout -q "$alpha_stack" 2>/dev/null; then
+  if git -C core checkout -q "$alpha_stack" 2>/dev/null && rm -f "$RESTACK"; then
     echo "OK   core alpha back on top: checkout ${alpha_stack:0:12} over pin $(git rev-parse -q --verify HEAD:core 2>/dev/null | cut -c1-12)"
   else
     echo "FAIL core alpha ${alpha_stack:0:12} could not be checked out again — core/ sits on the bare pin: git -C core checkout $alpha_stack"

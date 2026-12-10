@@ -121,6 +121,30 @@ expect "negative control: the same doc handed to the interpreter still runs" den
 printf '@echo off\necho build done\n' > "$T/drive2.bat"
 expect "a batch file without input calls" allow "$(call Bash "{\"command\":$(js "cmd /c $(native "$T/drive2.bat")")}")"
 
+# --- 2026-12-09 (Windows instance): a command made only of readers searches FOR the names, it runs nothing.
+# Measured on v2.1.8 and main ca8053d3: grep, rg and git grep with an input-library name as the pattern were denied,
+# and so was the measuring command of this very fix (ledger gate-fp-review-agent-2026-11-28, part 2).
+PG="$(w py auto gui)"; printf 'import %s\n' "$PG" > "$T/drive3.py"
+expect "grep with an input-library name as the pattern is no run" allow "$(call Bash "{\"command\":$(js "grep -rn \"$PG\" src/")}")"
+expect "rg for a Win32 input call is no run" allow "$(call Bash "{\"command\":$(js "rg -n \"$(w Send Input)|$(w mouse _event)\" .")}")"
+expect "git grep for the name is no run" allow "$(call Bash "{\"command\":$(js "git grep -n $PG")}")"
+expect "Select-String for the name is no run" allow "$(call PowerShell "{\"command\":$(js "Select-String -Pattern $PG -Path *.py")}")"
+expect "grep over a script file that holds the import is no run" allow "$(call Bash "{\"command\":$(js "grep -n import $(native "$T/drive3.py")")}")"
+expect "  ... the same search piped into an interpreter still runs (control)" deny "$(call Bash "{\"command\":$(js "grep -h import $(native "$T/drive3.py") | $P3 -")}")"
+expect "  ... the same search written to a file still counts (control)" deny "$(call Bash "{\"command\":$(js "echo \"import $PG\" > k.py")}")"
+expect "  ... a reader segment next to a runner segment still checks the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f; $P3 -c \"import $PG\"")}")"
+expect "  ... a reader inside a command substitution still counts (control)" deny "$(call Bash "{\"command\":$(js "x=\$(grep -l $PG .); $P3 -c \"import $PG\"")}")"
+expect "  ... git with a verb that is not a reader still counts (control)" deny "$(call Bash "{\"command\":$(js "git commit -m \"$PG\" && $P3 -c \"import $PG\"")}")"
+# macOS content review of #901: a reader flag that starts a program makes the segment a run again.
+expect "  ... rg --pre runs a program on every file (control)" deny "$(call Bash "{\"command\":$(js "rg --pre ./run.py $PG .")}")"
+expect "  ... rg --pre=<prog> likewise (control)" deny "$(call Bash "{\"command\":$(js "rg --pre=./run.py $PG .")}")"
+expect "  ... git grep -O<prog> opens the hits with a program (control)" deny "$(call Bash "{\"command\":$(js "git grep -O./run.py $PG")}")"
+expect "  ... git -c core.pager=<prog> runs a program (control)" deny "$(call Bash "{\"command\":$(js "git -c core.pager=./run.py log -S $PG")}")"
+# Second macOS content review of #901: a single & (background) joins a reader and a runner into one segment.
+expect "  ... a reader backgrounded with & next to a runner still checks the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f & $P3 -c \"import $PG\"")}")"
+expect "  ... the same with & glued to the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f &$P3 -c \"import $PG\"")}")"
+expect "grep -c (count) with the name is still a search" allow "$(call Bash "{\"command\":$(js "grep -c $PG src/a.txt")}")"
+
 # --- instance data: a declared allow with a reason lifts one pattern; an empty reason does not
 mkdir -p "$T/brain/.claude/rules"
 printf '{"allow":{"py-gui-automation":"kiosk test rig, operator 2026-10-26"}}\n' > "$T/brain/.claude/rules/no-input-control.json"
