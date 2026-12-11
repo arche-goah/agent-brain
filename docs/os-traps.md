@@ -439,6 +439,7 @@ known:     scripts/test-root-files-gate.sh=1
 known:     scripts/test-run-keeper.sh=1
 known:     scripts/test-secret-guard.sh=1
 known:     scripts/test-session-areas.sh=1
+known:     scripts/test-session-bootup-bg.sh=1  # CLAUDE_PROJECT_DIR and the paths python reads go through native(); 2026-12-06
 known:     scripts/test-session-scope.sh=1
 known:     scripts/test-claim-write-gate.sh=1
 known:     scripts/test-session-closing.sh=1
