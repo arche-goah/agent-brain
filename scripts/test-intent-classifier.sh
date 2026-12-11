@@ -81,6 +81,11 @@ grep -q "Plan shown before the message" "$T/seen.txt" && grep -q "WRITE-PLAN: sw
 printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done, nothing planned"}]}}\n' > "$TP"
 printf '{"prompt":"ok","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
 grep -q "Plan shown before the message" "$T/seen.txt" && bad "a plan context was sent without a WRITE-PLAN line" || ok "no WRITE-PLAN line, no plan context (control)"
+# Windows review of #950: `$&` in the plan stays literal; a plan line FIRST in a long message is kept
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"WRITE-PLAN: sw-1:x run a $& b\\n%s"}]}}\n' "$(printf 'y%.0s' $(seq 1 3000))" > "$TP"
+printf '{"prompt":"go","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+grep -qF 'WRITE-PLAN: sw-1:x run a $& b' "$T/seen.txt" && ok "a plan line first in a long message is kept, with a literal \$&" || bad "plan first / \$& lost: $(head -c 300 "$T/seen.txt")"
+[ "$(grep -c "Classify" "$T/seen.txt")" = 1 ] && ok "the instruction appears once (no \$& expansion)" || bad "the instruction was spliced into the plan"
 
 # Windows review of #594 (2026-11-18): an npm install leaves claude.cmd, which spawnSync cannot start without a shell
 WB="$T/winbin"; mkdir -p "$WB/node_modules/@anthropic-ai/claude-code"; : > "$WB/claude.cmd"; : > "$WB/node_modules/@anthropic-ai/claude-code/cli.js"

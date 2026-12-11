@@ -178,7 +178,10 @@ function planContext(transcriptPath) {
     const t = typeof m.content === 'string' ? m.content
       : Array.isArray(m.content) ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n') : '';
     if (!t.trim()) continue;   // a tool-call-only turn: look further back for the words the operator read
-    return /WRITE-PLAN:/.test(t) ? t.slice(-1500) : '';
+    // from the WRITE-PLAN line on, not the message's tail: the plan line need not close the message (Windows review
+    // of #950: a 3000-character message with the plan first lost it to slice(-1500))
+    const at = t.search(/WRITE-PLAN:/);
+    return at < 0 ? '' : t.slice(at, at + 1500);
   }
   return '';
 }
@@ -195,7 +198,9 @@ function modelVerdict(text, context) {
   const [cmd, pre] = resolveBin(BIN);
   if (!cmd) { modelVerdict.why = `no ${BIN} binary found on PATH (win32: .exe, or the npm shim's target)`; return null; }
   const r = spawnSync(cmd, [...pre, ...args], {
-    input: (context ? INSTRUCTION.replace(/Message:\n$/, `Plan shown before the message (the assistant's last words):\n${context}\n\nMessage:\n`) : INSTRUCTION)
+    // a function replacer: the plan is the assistant's text and may hold `$&` or `$``, which a replacement STRING
+    // expands (Windows review of #950)
+    input: (context ? INSTRUCTION.replace(/Message:\n$/, () => `Plan shown before the message (the assistant's last words):\n${context}\n\nMessage:\n`) : INSTRUCTION)
       + text.slice(0, 4000), encoding: 'utf8', timeout: 60000, cwd: os.tmpdir(),
     env: { ...process.env, INTENT_CLASSIFIER_CHILD: '1' },
   });
