@@ -62,6 +62,10 @@ const { repeatIn, namesEarlier, entries: registerEntries } = require('./refusal-
 
 let OWN_ECHO = /ROOT-CAUSE-GATE/;
 const HOOK_ECHO = /^Stop hook feedback:/;
+// A typed slash command (`/goal …`) leaves a record of command frames, then its expansion as an isMeta record (measured
+// 2026-12-10 on the Windows instance: the order text of /goal was judged as a correction). The command opens a turn of
+// its own that is never judged as a correction; the expansion is harness text, no prompt.
+const SLASH_CMD = /<command-name>\s*\/[^<\s]+\s*<\/command-name>/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 // `tools/` is a mechanism folder too (2026-11-03, macOS instance: a 3D-print repo keeps its build kit and print gates there).
 const MECHANISM_PATH = /(^|[\\/])(helpers|scripts|hooks|rules|skills|workflows|tools)[\\/]|[\\/]\.claude[\\/]rules[\\/]|[\\/]\.claude[\\/]settings/;
@@ -120,6 +124,8 @@ const BUILTIN_CAUSE = [
   '\\b(the |its |my )?(root )?cause (is|was|lies|lay|sits|sat)\\b',
   '\\bcause unknown\\b',
   '\\bcaused by\\b',
+  // the reply forms "why it did not work: …" and "what was wrong: …" (measured 2026-12-10: a named cause read as none)
+  "^[ \\t>*_-]*(why it (did not|didn't) work|what was wrong)\\b[^\\n]{0,24}:",
 ];
 // A correction is two findings - the thing, and the agent's own conduct that produced it or let it pass (operator
 // 2026-12-02, translated: "why did you work superficially in the first place, why was it not caught, why did you not
@@ -540,6 +546,13 @@ function readTurns(tp, tail) {
       }
       continue;
     }
+    // isMeta = written by the harness (a slash command's expansion, a skill, a notice), never typed by the operator
+    if (d.isMeta === true) continue;
+    if (SLASH_CMD.test(t) && !isAgentOrigin(d)) {
+      cur = { prompt: t, when: d.timestamp || '', texts: [], writes: [], fired: false, queued: false, slash: true };
+      turns.push(cur);
+      continue;
+    }
     if (isNotification(t) || isAgentOrigin(d) || isSkillExpansion(d) || HARNESS_NOTICE.test(t)) continue;
     cur = { prompt: t, when: d.timestamp || '', texts: [], writes: [], fired: false, queued: false };
     turns.push(cur);
@@ -604,10 +617,10 @@ function firstCorrection(group, cwd, transcriptPath, rx, causeRx) {
   let knownAns = null;
   for (let i = 0; i < group.length; i += 1) {
     const seg = group[i];
-    let hit = correctionIn(seg.prompt, rx);
+    let hit = seg.slash ? null : correctionIn(seg.prompt, rx);
     if (!known) known = intents(transcriptPath, cwd);
     const intent = intentFor(known, seg.when, seg.prompt);
-    if (intent && typeof intent.correction === 'boolean') {
+    if (!seg.slash && intent && typeof intent.correction === 'boolean') {
       hit = intent.correction ? hit || sentenceAt(stripQuoted(seg.prompt), 0) : null;
     }
     if (hit && !(causeRx && causeIn(group.slice(i).flatMap((t) => t.texts), causeRx))) return hit;
@@ -962,7 +975,18 @@ function noCarrierAgreed(texts, rxNone, turns) {
 function inTempArea(p) {
   const n = path.resolve(p).split(path.sep).join('/').toLowerCase();
   const roots = [require('os').tmpdir(), '/tmp', '/private/tmp'].map((r) => path.resolve(r).split(path.sep).join('/').toLowerCase());
-  return roots.some((r) => n.startsWith(r + '/'));
+  return roots.some((r) => n.startsWith(r + '/')) && !inWorkTree(p);
+}
+/** Is `p` (or its nearest existing folder) inside a git work tree? A project worktree under the scratchpad (where core
+ *  working rule #12 sends branch work) or a project under a drive's `\tmp` is real work, not a throwaway (Windows review
+ *  of #710). Unreadable = not a work tree. */
+function inWorkTree(p) {
+  let d = path.dirname(path.resolve(p));
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  try {
+    return require('child_process').execFileSync('git', ['-C', d, 'rev-parse', '--is-inside-work-tree'],
+      { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
+  } catch (e) { return false; } // CHECK-OK: git unreadable keeps the temp-area rule as it stood before this check (documented above)
 }
 
 function preGate(input) {
@@ -1201,7 +1225,7 @@ function review(args) {
           causeNoMechList.push(`${t.when.slice(0, 10)} ${path.basename(f, '.jsonl').slice(0, 8)}: "${t.prompt.replace(/\s+/g, ' ').slice(0, 100)}"${answer ? ' (answers the operator\'s question)' : ''}`);
         }
       }
-      const hit = correctionIn(t.prompt, rxC);
+      const hit = t.slash ? null : correctionIn(t.prompt, rxC);
       if (!hit) return;
       const cause = causeIn(t.texts, rxZ);
       const later = turns.slice(i, i + CARRIER_TURNS + 1);

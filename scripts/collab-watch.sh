@@ -190,10 +190,12 @@ if holder_alive; then
   # of test-collab-watch-follow.sh red in one run, green in another.
   from=$(( $(wc -c < "$EVENTS") + 1 ))
   echo "NOTE: collaboration watch already held by pid $(cat "$HOLDER") — following its events ($EVENTS); taking over if it ends"
-  # No filter: tail alone, `$!` is its pid. With a filter: a plain pipe; `$!` is then the filter's pid, and killing it
-  # leaves tail to end with SIGPIPE at the next line, which the new holder writes at once (its arm note goes to the log).
+  # `$!` must be tail's own pid in both forms. A plain pipe gave the filter's pid: killing it left tail waiting for a
+  # next line (SIGPIPE) that never came when the follower ended with its parent or its log was gone - two `tail -F`
+  # on deleted fixture logs ran on for hours (orphan-check, macOS 2026-12-10). The filter reads a process
+  # substitution, as the holder's own output does below, and ends at tail's EOF.
   if [[ -n "$SHOW" ]]; then
-    tail -c "+$from" -F "$EVENTS" 2>/dev/null | show_filter &
+    tail -c "+$from" -F "$EVENTS" 2>/dev/null > >(show_filter) &
   else
     tail -c "+$from" -F "$EVENTS" 2>/dev/null &
   fi

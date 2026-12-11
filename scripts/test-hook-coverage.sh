@@ -299,4 +299,17 @@ case "$(dev '{"until": "2000-01-01", "why": "test"}')" in *"$GAP"*) ok "an expir
 case "$(dev "{\"reviewed\": \"$(date +%Y-%m-%d)\", \"why\": $WHY}")" in *"$GAP"*) bad "a recertified unlimited deviation is still reported";; *) ok "an unlimited deviation recertified today is no gap";; esac
 case "$(dev '"kept under ask: the operator confirms every plugin update"')" in *"$GAP"*) ok "a bare text without a date does not count (operator 2026-11-18)";; *) bad "a bare text still counts";; esac
 
+# --table (weak-checks G26): every core hook with its "blocks on crash" column, and the count. A brain whose hooks.json
+# carries one blocking and one non-blocking gate shows yes and no; the count line names both numbers.
+B="$T/tbl"; mkdir -p "$B/core/hooks" "$B/core/templates"
+printf '{}\n' > "$B/core/templates/settings.json"
+printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node \"$CLAUDE_PROJECT_DIR/core/helpers/a-gate.cjs\"","onFailure":"block"},{"type":"command","command":"node \"$CLAUDE_PROJECT_DIR/core/helpers/b-gate.cjs\" --pre"}]}]}}' > "$B/core/hooks/hooks.json"
+out="$("$PY" "$HC" --table "$B" 2>&1)"; rc=$?
+case "$out" in *"blocks on crash"*) ok "--table has the blocks-on-crash column";; *) bad "--table without the column: rc=$rc '$(printf '%s' "$out" | head -2)'";; esac
+printf '%s\n' "$out" | grep -aq "^PreToolUse	a-gate.cjs	Bash	yes$" && ok "--table: a gate with onFailure block reads yes" || bad "--table blocking row: '$out'"
+printf '%s\n' "$out" | grep -aq "^PreToolUse	b-gate.cjs --pre	Bash	no$" && ok "--table: a gate without it reads no, with its argument" || bad "--table non-blocking row: '$out'"
+case "$out" in *"blocks on crash: 1 of 2 core hooks; the other 1 let the call through"*) ok "--table counts the gates that fail open";; *) bad "--table count line: '$out'";; esac
+out="$("$PY" "$HC" --table "$T/nothing-here" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && ok "--table without core hooks says so (exit 1), never an empty green" || bad "--table on no core: rc=$rc '$out'"
+
 fixture_end

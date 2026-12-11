@@ -90,6 +90,33 @@ check "the same end line set as inline code ends the turn" "$f" allow
 # Class (2026-11-17): every marker-line reader in helpers/ allows the backtick among its markdown prefixes.
 old_prefix=$(grep -rlF '^[ \t>*_-]*' "$(dirname "$0")/../helpers" 2>/dev/null)
 if [ -z "$old_prefix" ]; then echo "  OK  no marker reader without the backtick prefix"; else echo "  FAIL marker reader without the backtick prefix: $old_prefix"; fail=1; fi
+# RUNNING (2026-12-07, macOS instance): work running right now had no end form of its own, so it was written as BLOCKED
+# and the operator read a false state. A RUNNING line counts like BLOCKED, but only over a background run THIS turn started.
+sendmsg() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"s1","name":"SendMessage","input":{"to":"agent-1","message":"go on"}}]}}\n'; }
+RUN="RUNNING: item C — the test suite runs in the background, its notification reports the end"
+f="$T/run1.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; tool Bash; asst "$RUN"; } > "$f"
+check "a RUNNING line over a background Bash run this turn started ends the turn" "$f" allow
+f="$T/run2.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; tool Agent; asst "$RUN"; } > "$f"
+check "a RUNNING line over a background agent this turn started ends the turn" "$f" allow
+f="$T/run3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; sendmsg; asst "$RUN"; } > "$f"
+check "a RUNNING line over an agent this turn resumed (SendMessage) ends the turn" "$f" allow
+f="$T/run4.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; tool Monitor; asst "$RUN"; } > "$f"
+check "a RUNNING line over a Monitor this turn armed ends the turn" "$f" allow
+f="$T/run5.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a RUNNING line with no background start in the turn is held" "$f" block
+out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
+case "$out" in *'Missing: the background start the RUNNING line stands on'*) ok "the hold names the missing start";; *) bad "the hold does not name the missing start: ${out: -200}";; esac
+f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
+check "a RUNNING line over a foreground command only is held (control)" "$f" block
+# 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
+# after the first hold had no start of its own. A run an EARLIER turn started carries the line while it is alive.
+bgrun() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg1","name":"Bash","input":{"command":"x","run_in_background":true}}]}}\n'; }
+f="$T/run7.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bgrun; asst "$RUN"; user "schon wieder die stop hooks. alles gut?"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "the incident: a background run an EARLIER turn started, still alive, carries a RUNNING line" "$f" allow
+f="$T/run7b.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bgrun; asst "$RUN"; user "<task-notification><tool-use-id>toolu_bg1</tool-use-id><status>completed</status></task-notification>"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "an earlier run that reported its end carries no RUNNING line (control)" "$f" block
+f="$T/run8.jsonl"; { user "work through the open points autonomously"; tool Bash; asst "$RUN"; } > "$f"
+check "a RUNNING line without measuring the list is held like BLOCKED (control)" "$f" block
 f="$T/4m.jsonl"; { user "work through the open points autonomously"; asst "LIST EMPTY: all done"; } > "$f"
 check "a LIST EMPTY line without a measurement in the turn is held" "$f" block
 # 2026-10-28 (macOS instance): "BLOCKED: waiting on the watchers, the peer, the operator" while the session
@@ -228,6 +255,37 @@ check "a HAND STEP after handling a start finding in the turn ends it" "$f" allo
 f="$T/i8j.jsonl"; { user "go ahead with the plan"; asst "BLOCKED: f1a2b3c4 — waits on the operator's router read-out
 HAND STEP: read the router log"; } > "$f"
 check "a HAND STEP with every own finding named BLOCKED ends it" "$f" allow "$R"
+f="$T/i8k.jsonl"; { user "go ahead with the plan"; tool Agent; asst "RUNNING: f1a2b3c4 — a background agent builds the fix, its notification reports the end
+HAND STEP: read the router log"; } > "$f"
+check "a HAND STEP with the own finding named RUNNING over a run this turn started ends it" "$f" allow "$R"
+f="$T/i8l.jsonl"; { user "go ahead with the plan"; asst "RUNNING: f1a2b3c4 — a background agent builds the fix
+HAND STEP: read the router log"; } > "$f"
+check "the same RUNNING line with no start in the turn names nothing (control)" "$f" block "$R"
+# 2026-12-05: one handled call ended the whole check, whatever else was open; now only the ids it names leave
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+check "one finding handled in the turn, a second own finding open: still held (the loophole)" "$T/i8c.jsonl" block "$R"
+f="$T/i8w.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; bash_cmd 'python3 core/scripts/start-findings.py handled f1a2b3c4 --how "unwired"'; bash_cmd 'python3 core/scripts/start-findings.py wait f5a6b7c8 --on operator --why "his router read-out"'; asst "BLOCKED: pkg-a — the peer's merge"; } > "$f"
+check "each own finding handled or set waiting in the turn: ends" "$f" allow "$R"
+# 2026-12-05: a waiting finding (start-findings.py wait) is not workable now - it does not hold, its date ends the wait
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"main-session","why":"its entries","until":"2999-01-01"}}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+check "a waiting own finding does not hold (it was re-issued as BLOCKED at every turn end)" "$T/i8b.jsonl" allow "$R"
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"operator","why":"x","until":"2000-01-01"}}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+check "a wait whose date passed counts again" "$T/i8b.jsonl" block "$R"
+# Windows review of this PR: the gate compared the wait's date with the UTC date, start-findings.py with the local one.
+# One of UTC+14 / UTC-12 always has a local date other than UTC's; on it the gate must judge like the producer.
+utcday=$(node -e 'process.stdout.write(new Date().toISOString().slice(0,10))')
+tzday=""; for z in Etc/GMT-14 Etc/GMT+12; do
+  d=$(TZ=$z node -e 'const n=new Date();process.stdout.write(n.getFullYear()+"-"+String(n.getMonth()+1).padStart(2,"0")+"-"+String(n.getDate()).padStart(2,"0"))')
+  [ "$d" != "$utcday" ] && { tzday=$d; tz=$z; break; }
+done
+if [ -n "$tzday" ]; then
+  # until = the earlier of the two dates: ended by the later one, still waiting by the earlier one
+  if [[ "$tzday" > "$utcday" ]]; then until=$utcday; want=block; else until=$tzday; want=allow; fi
+  printf '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one","waiting":{"on":"operator","why":"x","until":"%s"}}},"released":{"words":"go ahead with the plan"}}\n' "$until" > "$R/.claude-state/start-findings.json"
+  TZ=$tz check "a wait's end is judged on the local date like start-findings.py ($tz, local $tzday, UTC $utcday)" "$T/i8b.jsonl" "$want" "$R"
+else
+  echo "  SKIP local-date case: this node ignores TZ"
+fi
 printf '%s\n' '{"findings":{"f9e8d7c6":{"id":"f9e8d7c6","owner":"operator","text":"settings line"}}}' > "$R/.claude-state/start-findings.json"
 check "interactive: released BLOCKED, only operator findings open" "$T/i8b.jsonl" allow "$R"
 rm -f "$R/.claude-state/start-findings.json"
@@ -237,6 +295,12 @@ check "interactive: a waiter with its condition covers its item only, another re
 f="$T/i11.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — CI watcher, PR 12 green
 BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
 check "interactive: both released items named BLOCKED" "$f" allow "$R"
+f="$T/i11r.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: pkg-a — its test suite runs in the background, the notification reports the end
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "interactive: a released item named RUNNING over a run this turn started, the other BLOCKED" "$f" allow "$R"
+f="$T/i11s.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: pkg-a — its test suite runs in the background
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "interactive: the same RUNNING line with no start in the turn does not name pkg-a (control)" "$f" block "$R"
 # A release the operator left for a new topic is superseded (evaluation 2026-11-10: 28 of 36 interactive blocks in
 # one session, all on a release given hours before the operator moved on).
 f="$T/i11b.jsonl"; { user "go ahead with the plan"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: package A."; } > "$f"
@@ -262,6 +326,53 @@ f="$T/i12.jsonl"; { user "go ahead with the plan"; asst "Next: package A."; } > 
 check "interactive: a released clause under another exit is no release" "$f" allow "$R"
 f="$T/i13.jsonl"; { user "go ahead with the plan"; asst "Next: package A."; } > "$f"
 check "interactive: no ledger registry, no released entry" "$f" allow
+# WORK-THROUGH ORDERS (2026-12-07, macOS instance): the operator answered the offer to work the own items ("only core
+# things, ...") and nothing wrote `released:`; three turns ended on a list of own doable items. The answer to an offer
+# (question tool, or a typed reply to an offer text) now releases the ai-does-it entries of its part.
+WT="$T/wt"; mkdir -p "$WT/.claude/rules" "$WT/docs"
+printf '%s\n' '{"ledgers": ["docs/ledger.md"]}' > "$WT/.claude/rules/ledgers.json"
+printf -- '- [ ] Gate fix\n  id: core-a\n  reach: shared (core)\n  exit: ai-does-it 2026-12-07 — main session\n- [ ] Viewer review\n  id: tool-b\n  reach: tool suite\n  exit: ai-does-it 2026-12-07 — topic session\n- [ ] Peer carrier\n  id: peer-c\n  exit: other-side 2026-12-07\n' > "$WT/docs/ledger.md"
+askq() { # $1 id, $2 question, $3 first option label
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":%s,"options":[{"label":%s},{"label":"Not now"}]}]}}]}}\n' "$1" "$(js "$2")" "$(js "$3")"; }
+ansq() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "The user answered: \"$2\"=\"$3\". Read the answers carefully.")"; }
+OQ="2 own open points: the gate fix and the viewer review. Shall I work through them?"
+f="$T/wt1.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "Yes, work through them (Recommended)"; asst "Next: core-a, then tool-b."; } > "$f"
+check "work-through: the offer answered yes in the question tool, the turn ends on a next list (the 2026-12-07 class)" "$f" block "$WT"
+f="$T/wt2.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "Yes, work through them (Recommended)"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
+check "work-through: an unscoped yes releases every own entry, one named BLOCKED is not enough" "$f" block "$WT"
+f="$T/wt3.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "only core items, the viewer gets its own session"; asst "Next: core-a."; } > "$f"
+check "work-through: a scoped answer (only core) releases the core entry" "$f" block "$WT"
+f="$T/wt4.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "only core items, the viewer gets its own session"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
+check "work-through: the scope leaves the other entry out, core named BLOCKED ends the turn (control)" "$f" allow "$WT"
+f="$T/wt5.jsonl"; { asst "State is clean. 2 items are mine - shall I work through them?"; user "go ahead"; asst "PR is open. Next: core-a."; } > "$f"
+check "work-through: a typed go-ahead to an offer text releases" "$f" block "$WT"
+f="$T/wt6.jsonl"; { user "status?"; askq q7 "$OQ" "Yes, work through them (Recommended)"; ansq q7 "$OQ" "Not now"; asst "Ok, they stay open. Next time: core-a."; } > "$f"
+check "work-through: the offer declined releases nothing (control)" "$f" allow "$WT"
+f="$T/wt7.jsonl"; { user "go ahead"; asst "Next: core-a."; } > "$f"
+check "work-through: a go-ahead with no offer before it releases nothing (control)" "$f" allow "$WT"
+f="$T/wt8.jsonl"; { user "status?"; askq q7 "Which colour for the label?" "Blue"; ansq q7 "Which colour for the label?" "go ahead with blue"; asst "Next: core-a."; } > "$f"
+check "work-through: a go-ahead to a question that offers no own work releases nothing (control)" "$f" allow "$WT"
+f="$T/wt9.jsonl"; { asst "2 items are mine - shall I work through them?"; user "go ahead"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: core-a."; } > "$f"
+check "work-through: a later message on another topic supersedes the order (control)" "$f" allow "$WT"
+# The measured shape (2026-12-07): the question text carries no offer, its first option is a go-ahead, and the answer is
+# free text that names a part. The instance's own words come as data (open-items.json `scope_patterns`); a neutral
+# word stands in for the instance's language here, the core repo being English-only.
+printf '%s\n' '{"scope_patterns": ["^\\s*merely\\s+(?=\\S)"]}' > "$WT/.claude/rules/open-items.json"
+GQ="31 own open points, in this order: the gate fix, the viewer review, the rest. Is this the goal of the session?"
+GA="merely core things, the viewer and the modeller are tool suite work, they get a session of their own"
+f="$T/wt10.jsonl"; { user "status?"; askq q8 "$GQ" "Yes, work through all of them (Recommended)"; ansq q8 "$GQ" "$GA"; asst "Next: core-a."; } > "$f"
+check "work-through: the measured shape, the scope word from instance data, releases the core entry" "$f" block "$WT"
+f="$T/wt11.jsonl"; { user "status?"; askq q8 "$GQ" "Yes, work through all of them (Recommended)"; ansq q8 "$GQ" "$GA"; bash_cmd "$MEAS"; asst "BLOCKED: core-a — the peer's merge"; } > "$f"
+check "work-through: the same, the tool-suite entry left out of the scope (control)" "$f" allow "$WT"
+# A yes to one step is no work-through order (2026-12-10, macOS instance: a yes to "shall I enter this line?" and to
+# "shall I wire these three fixes?" each released every own entry; seven held turn ends in a row).
+f="$T/wt12.jsonl"; { user "status?"; askq q9 "Shall I enter the option line in the shell profile?" "Yes, enter it (Recommended)"; ansq q9 "Shall I enter the option line in the shell profile?" "Yes, enter it (Recommended)"; asst "Done. Next: core-a."; } > "$f"
+check "work-through: a yes to one named step releases no list (control)" "$f" allow "$WT"
+f="$T/wt13.jsonl"; { asst "Only the three measured fixes. Shall I wire them one by one?"; user "yes, as said several times"; asst "Wired. Next: core-a."; } > "$f"
+check "work-through: a typed yes to an offer of a few named fixes releases no list (control)" "$f" allow "$WT"
+printf -- '- [ ] Release cut\n  id: release-cut-now\n  exit: ai-does-it 2026-12-10 — main session\n' >> "$WT/docs/ledger.md"
+f="$T/wt14.jsonl"; { asst "The release-cut-now entry is ready. Shall I do it?"; user "yes"; asst "Next: core-a."; } > "$f"
+check "work-through: a yes to an offer naming an entry by id releases that entry" "$f" block "$WT"
 # The loop watchdog follows the mode (2026-11-03: a list run worked over an hour unarmed). No turn is held for it.
 W="$T/wd"; mkdir -p "$W/.claude"
 wdst() { sed -n 1p "$W/.claude-state/loop-watchdog.state" 2>/dev/null; }
@@ -301,7 +412,7 @@ out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$
 case "$out" in *'Missing: own-items measurement (open-items.py as a command of its own, no pipe after it)'*) ok "the Missing value names the form without a pipe";; *) bad "the Missing value does not name the form: ${out: -200}";; esac
 f="$T/2.jsonl"
 out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
-case "$out" in *'Missing: continuation (the next item now, or a BLOCKED / POOL EMPTY / LIST EMPTY line after measuring the list)'*) ok "the continuation Missing value names the end forms";; *) bad "the continuation Missing value names no end form: ${out: -200}";; esac
+case "$out" in *'Missing: continuation (the next item now, or a BLOCKED / RUNNING / POOL EMPTY / LIST EMPTY line after measuring the list)'*) ok "the continuation Missing value names the end forms";; *) bad "the continuation Missing value names no end form: ${out: -200}";; esac
 
 echo
 [ "$fail" -eq 0 ] && echo "autonomous-idle-gate: all cases pass" || echo "autonomous-idle-gate: FAILURES"

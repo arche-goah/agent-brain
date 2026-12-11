@@ -31,7 +31,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
-const { declare } = require('./stop-echo.cjs');
+const { declare, ownEcho } = require('./stop-echo.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -39,6 +39,12 @@ const BUILTIN = [/\bfrom now on\b/i, /\bgoing forward\b/i, /\bin future,? i(?:'l
   /\bi(?:'ll| will) always\b/i, /\bfrom here on\b/i, /\bhenceforth\b/i];
 const FIRST = [/\b(i|we)\b/i, /\bi'(ll|m)\b/i];
 const RETRACT = [/\bi take (that|it|this|the promise|the statement) back\b/i, /\bis not guaranteed\b/i, /\bi withdraw (that|it|the promise)\b/i];
+// A promise bounded by THIS session or run ("for the rest of this session", "in this run") is no promise about the
+// future: it ends with the session, so no mechanism that outlives it is owed (Working Rule #10 is about "from now on").
+// Measured 2026-12-05 on the macOS instance: a test-run sentence "I no longer report such attempts one by one" (valid
+// until the run ended) was held as a lasting promise; it took a retraction formula to pass. An instance adds its
+// language in commitments.json session_scope_patterns.
+const SESSION_SCOPE = [/\b(?:this|the current) (?:session|run|test run)\b/i, /\buntil (?:the )?(?:end of (?:the |this )?)?(?:session|run) (?:ends|is over|closes)?/i, /\bfor the rest of (?:this|the) (?:session|run)\b/i];
 const STOP = new Set(['which', 'every', 'their', 'there', 'these', 'those', 'about', 'after', 'before', 'where',
   'would', 'should', 'could', 'other', 'being', 'doing', 'start', 'starts', 'always', 'future', 'going', 'forward']);
 const MECH = /\/helpers\/[^/]+\.(?:c?js|mjs|sh)$|\/scripts\/[^/]+\.(?:py|sh|c?js|mjs|ps1)$|\/hooks\/|\/\.claude\/(?:settings(?:\.local)?\.json|rules\/[^/]+\.json)$|mechanism-rules\.json$|\/\.github\/workflows\//i;
@@ -92,8 +98,11 @@ function addedLines(old, neu) {
 }
 
 /** This turn: [{kind:'text', text}] and [{kind:'write', file, text, added}] since the last operator message. */
-function turnEvents(transcriptPath) {
+function turnEvents(transcriptPath, input = {}) {
   const events = [];
+  // only THIS gate's own hold drops the held draft: another check's hold may be answered by a fragment, and the
+  // operator has read the held draft (Windows review of #871, probes P1/P2/P4)
+  const own = ownEcho(input, /EMPTY PROMISE/);
   const questionAnswered = questionAnswers();   // the operator's question-tool answer ends the window too
   for (const line of readTail(transcriptPath)) {
     if (!line.trim()) continue;
@@ -104,7 +113,7 @@ function turnEvents(transcriptPath) {
     if (!msg || !isTranscriptRecord(d)) continue;
     if (questionAnswered(d)) { events.push({ boundary: true, byAnswer: true, answer: answerText(d) }); continue; }
     if (msg.role === 'user' && typeof msg.content === 'string') {
-      if (HOOK_ECHO.test(msg.content)) continue;
+      if (HOOK_ECHO.test(msg.content)) { if (own.test(msg.content)) events.push({ held: true }); continue; }
       if (!isNotification(msg.content) && !isAgentOrigin(d)) events.push({ boundary: true });
       continue;
     }
@@ -136,7 +145,13 @@ function turnEvents(transcriptPath) {
   const from = start < 0 ? words : start;
   // an offer the answer declined ("if you say yes, I will ..." + "no") or a promise "until you answer" is settled by
   // the answer and not judged again (turn-kind.cjs settleByAnswer, Windows review of #676 probe F2)
-  return settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write'));
+  const turn = settleByAnswer(events).filter((e, i) => i > from && (e.kind === 'text' || e.kind === 'write' || e.held));
+  // A reply a Stop check held is replaced by the re-issue the hold demands ("the whole closing message"): its text is
+  // no longer the reply, so only text after the last hold is judged; the turn's writes still carry. Measured 2026-12-07
+  // on the macOS instance: three holds quoted a promise that stood only in the earlier held draft of the same turn,
+  // each passed by adding a retraction sentence to a reply that no longer made the promise.
+  const lastHold = turn.map((e) => !!e.held).lastIndexOf(true);
+  return turn.filter((e, i) => !e.held && (e.kind === 'write' || i > lastHold));
 }
 
 function loadInstance(cwd) {
@@ -159,12 +174,14 @@ function looseCommitments(events, inst) {
   // way out the block message names. Measured 2026-10-28: the retraction was written, and the gate
   // read the earlier sentence again on every stop, a loop.
   const retract = RETRACT.concat((inst.retract_patterns || []).map((p) => new RegExp(p, 'iu')));
+  const scoped = SESSION_SCOPE.concat((inst.session_scope_patterns || []).map((p) => new RegExp(p, 'iu')));
   let out = [];
   for (const e of events.filter((x) => x.kind === 'text')) {
     if (retract.some((p) => p.test(e.text))) { out = []; continue; }
     for (const sent of e.text.split(/(?<=[.!?])\s+|\n+/)) {
       const bare = sent.replace(/„[^“”]*[“”]|"[^"]*"|`[^`]*`|'[^']{3,}'/g, ' ');
       if (!patterns.some((p) => p.test(bare)) || !first.some((p) => p.test(bare))) continue;
+      if (scoped.some((p) => p.test(bare))) continue;   // bounded by this session: no future promise
       const need = words(sent, stop);
       // A sentence that NAMES the mechanism file written this turn is carried by it, whatever language the prose is in
       // (measured 2026-11-06 on the macOS instance: a sentence in the operator's language naming "open-items-Gate" was held
@@ -241,7 +258,7 @@ if (require.main === module) {
     let loose = [], prose = [];
     try {
       const root = input.cwd || process.cwd();
-      const events = turnEvents(input.transcript_path), inst = loadInstance(root);
+      const events = turnEvents(input.transcript_path, input), inst = loadInstance(root);
       loose = looseCommitments(events, inst);
       prose = proseRules(events, inst, root);
     } catch (e) { return allow(); }   // unreadable transcript never blocks

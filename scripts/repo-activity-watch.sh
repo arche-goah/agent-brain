@@ -164,24 +164,56 @@ since_of() {
 # call <repo> <kind> <since> <command...>: one gh call, its answer in GH_OUT. A failed call is said
 # ONCE per outage of that (repo, kind) — the .down file carries it across rounds and re-arms — and a
 # NOTE says when it reads again. The caller then leaves that kind's cursor where it was.
+# A GitHub-side failure (5xx, "couldn't respond in time", a gateway or network timeout) is NOT said per channel:
+# measured 2026-12-10 on the macOS instance, one GitHub degradation printed 20 WATCH-ERROR and 19 "readable again"
+# lines within minutes, one per repo and channel. Such a channel's .down file says `github`; outage_round (end of
+# each round) says ONE line for the outage and ONE when every such channel reads again (outage_round).
+OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|unexpected EOF'
+OUT_FIRST=""
 call() {
   local full="$1" kind="$2" since="$3" down rc msg; shift 3
   down="$KDIR/${full/\//__}.$kind.down"
   GH_OUT=$("$@" 2>"$ERRF"); rc=$?
   if [[ $rc -eq 0 ]]; then
     if [[ -f "$down" ]]; then
+      [[ "$(cat "$down" 2>/dev/null)" == github ]] || echo "NOTE: $full $kind readable again — its events since $since follow"
       rm -f "$down"
-      echo "NOTE: $full $kind readable again — its events since $since follow"
     fi
     return 0
   fi
   if [[ ! -f "$down" ]]; then
     msg=$(head -c 400 "$ERRF" | tr '\r\n\t' '   ' | cut -c1-160)
     [[ -n "${msg// /}" ]] || msg="gh exited $rc"
-    echo "WATCH-ERROR $full $kind: $msg — its cursor stays at $since (said once until it reads again)"
-    : > "$down"
+    if grep -qiE "$OUTAGE_RE" <<<"$msg"; then
+      echo github > "$down"
+      [[ -n "$OUT_FIRST" ]] || OUT_FIRST="$full $kind: $msg"
+    else
+      echo "WATCH-ERROR $full $kind: $msg — its cursor stays at $since (said once until it reads again)"
+      : > "$down"
+    fi
   fi
   return 1
+}
+
+# outage_round: after each round. The outage is one state for every watch group of this machine (the groups run as
+# separate processes over one state dir): $OUT_DIR holds one file per group with a GitHub-side failure open. The
+# group that opens it says the one WATCH-ERROR line; the group that closes the last file says the one NOTE line.
+OUT_DIR="$STATE_DIR/github-outage.d"
+OUT_ME="$OUT_DIR/${REPO_ACTIVITY_TAG:-default}"
+outage_round() {
+  local n
+  n=$(grep -lx github "$KDIR"/*.down 2>/dev/null | grep -ac .)
+  if (( n > 0 )); then
+    if mkdir "$OUT_DIR" 2>/dev/null; then
+      echo "WATCH-ERROR GitHub unreachable or degraded — $n channel(s) fail on GitHub's side (first: ${OUT_FIRST:-?}); their cursors stay and their events follow when it answers again (one line per outage, not per channel)"
+    fi
+    echo "$n" > "$OUT_ME" 2>/dev/null
+  elif [[ -f "$OUT_ME" ]]; then
+    rm -f "$OUT_ME"
+    rmdir "$OUT_DIR" 2>/dev/null && echo "NOTE: GitHub readable again — every channel that failed on its side reads again; their events since the outage follow"
+  fi
+  OUT_FIRST=""
+  return 0
 }
 
 # feed <clone> <repo> <kind> <mode> <since> [VAR=value...]: GH_OUT through the filter; moves only
@@ -313,6 +345,9 @@ except Exception:
 
 PARENT=$PPID
 gh_down=0
+# A run that died mid-outage leaves its file; it stays only while this group still has a channel down on GitHub's
+# side (the outage goes on), else it goes - it must not silence the next outage.
+if [[ -f "$OUT_ME" ]] && ! grep -qlx github "$KDIR"/*.down 2>/dev/null; then rm -f "$OUT_ME"; rmdir "$OUT_DIR" 2>/dev/null; fi
 while true; do
   SINCE=$(tr -d '\r\n' < "$CURSOR")
   NEWEST="$SINCE"
@@ -347,6 +382,7 @@ while true; do
       poll_reviews "$clone" "$full"
     done
     [[ "$NEWEST" != "$SINCE" ]] && echo "$NEWEST" > "$CURSOR"
+    outage_round
     pct=$(budget_pct "$RL")
     if [[ -n "$pct" && "$pct" -lt "$FLOOR" ]]; then
       [[ $slow -eq 0 ]] && echo "NOTE: GitHub budget of this account at ${pct}% (floor ${FLOOR}%) — polling every $((INTERVAL * STRETCH)) s instead of ${INTERVAL} s until it recovers (repos: ${REPOS[*]})"

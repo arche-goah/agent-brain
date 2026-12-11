@@ -24,6 +24,9 @@
  * It checks that a choice was written down and agrees with the call. Whether the choice is RIGHT is a judgment;
  * the record is what a review reads for that. Class names come from pr-risk.json `tiers` (one list with the
  * content-review gate). Fails open on unreadable input.
+ * Not seen (Windows review of #653, derived from the hook matcher): a spawn the Workflow runtime makes (`agent()` in a
+ * workflow script) is no Agent tool call, so it never reaches this gate and leaves no record; a workflow names its
+ * model per stage in the script (`args.models`), which a review reads there.
  */
 'use strict';
 const fs = require('fs');
