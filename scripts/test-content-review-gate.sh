@@ -232,6 +232,22 @@ printf 'Content review at abc1234. One finding of the earlier round (B2) is fixe
 probe "an earlier finding the sentence calls fixed is no open one" "gh pr comment 5 -R o/r --body-file $N/rev-earlier-fixed.md" allow
 printf 'Content review at abc1234. One finding of the earlier round is fixed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-fixed-and-open.md"
 probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -R o/r --body-file $N/rev-fixed-and-open.md" block
+# a count the same review calls closed as a whole is no open count (Windows instance 2026-12-11, two held approves)
+printf 'Windows content review at abc1234: approve - both findings of the Windows review of #940 closed where they arose.\nFit: the follow-up of exactly our two findings, nothing else in the diff.\n' > "$N/rev-all-closed.md"
+probe "a count beside 'both findings ... closed' is no open finding (#974 text)" "gh pr comment 5 -R o/r --body-file $N/rev-all-closed.md" allow
+printf 'Content review at abc1234: approve - all three findings of the first round are fixed at this head.\nFit: the three findings were the whole round.\n' > "$N/rev-all-fixed.md"
+probe "a count beside 'all three findings ... fixed' is no open finding" "gh pr comment 5 -R o/r --body-file $N/rev-all-fixed.md" allow
+printf 'Content review at abc1234. Both findings of the first round are closed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-closed-and-new.md"
+probe "control: 'both closed' beside two findings that remain still holds" "gh pr comment 5 -R o/r --body-file $N/rev-closed-and-new.md" block
+printf 'Content review at abc1234. Both findings are not closed yet. Two findings, read from the code.\nFit: x\n' > "$N/rev-both-not-closed.md"
+probe "control: 'both findings are not closed' opens nothing" "gh pr comment 5 -R o/r --body-file $N/rev-both-not-closed.md" block
+# Windows review of #978: a fresh count beside a closing sentence about an earlier round stays open; a PR number is no count
+printf 'Content review at abc1234: approve - all findings of the earlier round are closed.\nTwo findings in this diff, read from the code.\nFit: x\n' > "$N/rev-closed-plus-fresh.md"
+probe "control: a fresh count beside 'all ... closed' about an earlier round still holds" "gh pr comment 5 -R o/r --body-file $N/rev-closed-plus-fresh.md" block
+printf 'Content review at abc1234: approve - both findings of the first round closed.\nThe diff has three findings: x, y, z.\nFit: x\n' > "$N/rev-closed-plus-three.md"
+probe "control: 'the diff has three findings' beside 'both ... closed' still holds" "gh pr comment 5 -R o/r --body-file $N/rev-closed-plus-three.md" block
+printf 'Content review at abc1234: approve - closes the #949 finding: the record is read first.\nFit: x\n' > "$N/rev-pr-number.md"
+probe "a PR number before 'finding' is no count (#949 text)" "gh pr comment 5 -R o/r --body-file $N/rev-pr-number.md" allow
 # "not fixed" is no fix (train review 2026-12-06: the negation was read as "fixed" and the open finding slipped)
 printf 'Content review at abc1234. Two blocking findings, not fixed yet.\nFit: x\n' > "$N/rev-not-fixed.md"
 probe "two findings 'not fixed yet' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-not-fixed.md" block
