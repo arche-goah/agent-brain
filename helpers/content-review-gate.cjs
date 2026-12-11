@@ -757,6 +757,16 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   }
   const author = ((KEY_RX.exec(String(pr.body || '')) || [])[1] || '').toLowerCase();
   const at = trainReviews(pr, head, commits).filter((r) => r.key !== author && r.head);
+  // A release-named commit is let through by its subject alone above; with no review at the head nothing else reads it
+  // (macOS release review of 2.1.14: a one-line gate change committed as `chore: release 2.1.15` passed). Its diff is
+  // judged by the one release-only reader; anything beyond text and version needs a review at the head.
+  if (!at.length) {
+    for (const o of fromGit.other) {
+      const sha = o.split(' ')[0];
+      const j = require('./release-only.cjs').releaseOnlyRange(dir, `${sha}^`, sha);
+      if (j.ok !== true) return block(`${t.repo}#${t.nr} - the release commit ${o} is not release-only (${j.why}), and no review at the head ${head.slice(0, 7)} saw it. A review at the head judges it, or the change goes in through its own PR.`);
+    }
+  }
   // The whole train reviewed by both sides, the way open (operator 2026-12-11, translated: "the complete train must simply
   // be reviewed in content by both sides; how exactly I do not want to fix rigidly - maybe a head review is one scenario;
   // you must make sure nothing slips through; a blunt head duty is not needed"). A review at the head is ONE way: when
@@ -774,7 +784,8 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   const v = r ? (r.block ? RB.memberVerdicts(r.block) : memberVerdicts(r.t)) : {};
   // ROLLING (operator 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands;
   // a member without a line in the head review is covered by its OWN review by another instance that names the head
-  // the member was merged with. The head review stays required (above) - it carries the whole and the delta.
+  // the member was merged with. A head review is one way, not a duty: without one, the release commit is judged
+  // release-only above and every member needs its own review.
   let gone = members.filter((n) => !v[n]);
   if (gone.length) {
     const read = readPrs(t.repo, gone);
