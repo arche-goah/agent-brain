@@ -126,7 +126,7 @@ known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
 known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
-known:     scripts/mutation-probe.py=11
+known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
 instances: 5
 repeat:    yes
@@ -269,7 +269,7 @@ known:     scripts/start-findings.py=1
 known:     scripts/template-drift.py=1
 known:     scripts/check-idiom-lint.py=1
 known:     scripts/fixture-counts.py=1
-known:     scripts/mutation-probe.py=2
+known:     scripts/mutation-probe.py=3
 instances: 3
 repeat:    yes
 status:    closed
