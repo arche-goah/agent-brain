@@ -93,6 +93,12 @@ gd=$(git -C "$T/b/core" rev-parse --absolute-git-dir)
 
 printf '{"alpha":{"k":{"kind":"test","core_branch":"feat/gone"}}}' > "$T/b/.claude/rules/local-machinery.json"
 out=$(ACU --check); [[ $out == *"feat/gone"*"not"* ]] && ok "a branch missing on origin is named" || bad "missing: $out"
+# Windows review of #864: the fetch reason is git's fatal line, not its last line
+out=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import alpha_catch_up as a; print(a.fetch_reason("fatal: unable to access x: Could not resolve host\nPlease make sure you have the correct access rights\nand the repository exists."))' "$(nat "$HERE")")
+[[ $out == "fatal: unable to access x: Could not resolve host" ]] && ok "a failed fetch names git's fatal line" || bad "fetch reason: $out"
+mv "$T/b/core/.git" "$T/b/core/.git-away"
+out=$(ACU --check); [[ $out == *"is not a git checkout"* ]] && ok "a core/ without .git is said so, not 'no alpha'" || bad "no checkout: $out"
+mv "$T/b/core/.git-away" "$T/b/core/.git"
 printf '{"alpha":{"k":{"kind":"test"}}}' > "$T/b/.claude/rules/local-machinery.json"
 out=$(ACU --check); [[ $out == *"no alpha names a core_branch"* ]] && ok "no core_branch: nothing to do" || bad "none: $out"
 
