@@ -735,26 +735,43 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   }
   const author = ((KEY_RX.exec(String(pr.body || '')) || [])[1] || '').toLowerCase();
   const at = trainReviews(pr, head, commits).filter((r) => r.key !== author && r.head);
-  if (!at.length) return block(`${t.repo}#${t.nr} - the release PR needs ${form}; none names the head ${head.slice(0, 7)}.`);
-  const r = at.sort((a, b) => b.pos - a.pos)[0];
+  // The whole train reviewed by both sides, the way open (operator 2026-12-11, translated: "the complete train must simply
+  // be reviewed in content by both sides; how exactly I do not want to fix rigidly - maybe a head review is one scenario;
+  // you must make sure nothing slips through; a blunt head duty is not needed"). A review at the head is ONE way: when
+  // there is one, its verdict and its member lines count; every member it does not judge needs its own review.
+  const r = at.length ? at.sort((a, b) => b.pos - a.pos)[0] : null;
   const least = need(RISKS[prRisk(pr)], 'review');
-  if (tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
-  if (negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
-  const v = memberVerdicts(r.t);
-  const gone = members.filter((n) => !v[n]);
+  if (r && tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
+  if (r && negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
+  const v = r ? memberVerdicts(r.t) : {};
+  // ROLLING (operator 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands;
+  // a member without a line in the head review is covered by its OWN review by another instance that names the head
+  // the member was merged with. The head review stays required (above) - it carries the whole and the delta.
+  let gone = members.filter((n) => !v[n]);
+  if (gone.length) {
+    const read = readPrs(t.repo, gone);
+    gone = gone.filter((n) => {
+      const p = read[n];
+      const mHead = String((p && p.headRefOid) || '').toLowerCase();
+      // a member is a PR INTO the release branch; anything else read here (the release PR itself) covers nothing
+      if (!p || !mHead || String(p.baseRefName || '') !== RELEASE_BRANCH) return true;
+      const own = reviewed(p);
+      return !(own.ok && own.oks.some((x) => namesSha(x, mHead)));
+    });
+  }
   const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
   if (!gone.length && !no.length) {
     // A merge that carries its own change is judged only when the release review names it (its sha, 7+ hex).
     let altered;
     try { altered = alteredMerges(dir, 'origin/main', head); }
     catch (e) { return block(`${t.repo}#${t.nr} - the merges of ${head.slice(0, 7)} are not readable in ${dir}, so a merge with changes of its own cannot be ruled out.`); }  // CHECK-OK: fail-closed
-    const unseen = altered.filter((m) => !new RegExp(`\\b${m.slice(0, 7)}`, 'i').test(r.t));
+    const unseen = altered.filter((m) => !r || !new RegExp(`\\b${m.slice(0, 7)}`, 'i').test(r.t));
     if (!unseen.length) return 0;
     return block(`${t.repo}#${t.nr} - ${unseen.length} merge(s) on ${RELEASE_BRANCH} carry changes of their own (a conflict ` +
       `resolution or an edit in the merge), which no member review saw:\n  ${unseen.map((m) => m.slice(0, 7)).join('\n  ')}\n` +
       `The release review names each such merge sha with its judgment, or the member is merged again cleanly.`);
   }
-  return block(`${t.repo}#${t.nr} - the review at the head by ${r.key} does not judge every member:\n` +
+  return block(`${t.repo}#${t.nr} - ${r ? `the review at the head by ${r.key} does not judge every member` : `no review at the head ${head.slice(0, 7)}, and not every member has its own review by another instance at the head it was merged with`}:\n` +
     (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
     (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
     `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +

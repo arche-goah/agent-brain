@@ -90,8 +90,12 @@ on a model the risk allows, with a `Verdict:` that is not negative, and one line
 - #<n>: changes-requested - <what holds it>
 ```
 
-The newest such review decides. A member without its line, or with `changes-requested`, holds the release merge; a
-member's own review does not stand in for its line. The reviewer may be a member's author: one review round of the
+The newest such review decides. A member with `changes-requested` holds the release merge. **Rolling** (operator
+2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands on `train/next`;
+a member without a line in the head review is covered by its OWN review by an instance other than its author that
+names the head it was merged with (a counting review: the four lines, a model the risk allows, not negative). A
+member with neither holds. The head review stays required - it judges the whole and the delta since the members'
+own reviews (late fixes, merges with changes of their own) - but it no longer re-reads every member. The reviewer may be a member's author: one review round of the
 whole train, by the side that did not cut it, is the operator's picture. The rest of this section is the older
 train form (a train branch built by `merge-train.sh`) and holds for it unchanged.
 
