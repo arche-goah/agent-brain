@@ -741,7 +741,21 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   if (tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
   if (negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
   const v = memberVerdicts(r.t);
-  const gone = members.filter((n) => !v[n]);
+  // ROLLING (operator 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands;
+  // a member without a line in the head review is covered by its OWN review by another instance that names the head
+  // the member was merged with. The head review stays required (above) - it carries the whole and the delta.
+  let gone = members.filter((n) => !v[n]);
+  if (gone.length) {
+    const read = readPrs(t.repo, gone);
+    gone = gone.filter((n) => {
+      const p = read[n];
+      const mHead = String((p && p.headRefOid) || '').toLowerCase();
+      // a member is a PR INTO the release branch; anything else read here (the release PR itself) covers nothing
+      if (!p || !mHead || String(p.baseRefName || '') !== RELEASE_BRANCH) return true;
+      const own = reviewed(p);
+      return !(own.ok && own.oks.some((x) => namesSha(x, mHead)));
+    });
+  }
   const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
   if (!gone.length && !no.length) {
     // A merge that carries its own change is judged only when the release review names it (its sha, 7+ hex).

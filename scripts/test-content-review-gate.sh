@@ -596,6 +596,7 @@ PCWD="$G" probe "control: a single PR outside a train whose review names an olde
 
 # ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into train/next merges with no review of its own; the release PR
 # train/next -> main needs ONE review at its head by another instance with a verdict line per member.
+rm -f "$T"/pr-[0-9]*.json   # members carry no own review here unless a case gives one (rolling, below)
 # $1 body, $2 base, $3 head branch, $4 head sha, $5 comma list of comment files
 rel() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$@" > "$T/pr.json"; }
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
@@ -648,6 +649,12 @@ PCWD="$G" probe "release PR: a body that drops a member the branch carries holds
 mpr 7 "$a2" "$T/th-m7-a2.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
 rel "$REL" main train/next "$H1" ""
 PCWD="$G" probe "release PR: members' own reviews do not stand in for the release review" "$TH" block
+# ROLLING (operator 2026-12-10): #8 has no line in the head review, but its own review by B names the head it was merged with
+mpr 8 "$b1" "$T/th-m8-b1.md"; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+rel "$REL" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: a member reviewed rolling at its own head needs no line in the head review" "$TH" allow
+mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+PCWD="$G" probe "control: the same member without an own review still needs its line" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # hole 4 (Windows review of the per-member verdict, 2026-12-10): a member merge whose tree is not the clean merge of its
 # parents carries a change no member review saw. H3 = H1 + member #9 merged with an extra file written in the merge.
