@@ -663,6 +663,15 @@ for n in 7 8; do
 done
 rel "$REL" main train/next "$H1" ""
 PCWD="$G" probe "release PR: every member reviewed rolling at its own head, no head review needed" "$TH" allow
+# macOS release review of 2.1.14: with no head review, a release-named commit was judged by its subject alone - a gate
+# change committed as `chore: release` passed. Its diff is read: text and version pass, code holds.
+gc checkout -q -b trainrc "$H1"; echo "- a line" > "$G/CHANGELOG.md"; gc add CHANGELOG.md; gc commit -q -m "chore: release 9.9.9"; HRT=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b trainrx "$H1"; mkdir -p "$G/helpers"; echo "x" > "$G/helpers/x-gate.cjs"; gc add helpers/x-gate.cjs; gc commit -q -m "chore: release 9.9.9"; HRX=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train
+rel "$REL" main train/next "$HRT" ""
+PCWD="$G" probe "release PR: no head review, a text-only release commit on top passes" "$TH" allow
+rel "$REL" main train/next "$HRX" ""
+PCWD="$G" probe "release PR: no head review, a release-named commit that changes code holds" "$TH" block
 mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 PCWD="$G" probe "control: no head review and one member without its own review holds" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
