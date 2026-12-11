@@ -68,11 +68,15 @@ function readPr(t) {
 // (two readers disagreed on the same threads, measured 2026-11-06 - see helpers/os-review.cjs).
 const { saysOk, saysNo, formSays, NAME_RX } = require('./os-review.cjs');
 
-/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs). */
-function textOk(x, os, shas) {
-  const form = formSays(x, os, shas);
+const RB = require('./review-block.cjs');
+
+/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs); with
+ * `ctx` ({ author, head }) a trusted review block counts as that form. `prose` false (a comment from the review-block
+ * cutoff on): only the forms count, never the words. */
+function textOk(x, os, shas, ctx, prose = true) {
+  const form = formSays(x, os, shas, ctx);
   if (form !== null) return form;
-  return !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
+  return prose && !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
 }
 
 /** The repo's `dependencies.json` as an object, null when it has none (not a suite). */
@@ -179,11 +183,13 @@ function uncovered(pr, deps, repo, nr) {
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   const shas = headShas(pr);
   if (!shas.length) return [];
-  const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || ''))]
-    .filter((x) => shas.some((s) => x.includes(s)));
+  const ctx = { author: RB.authorKey(pr.body), head: pr.headRefOid };
+  const texts = [{ x: String(pr.body || ''), prose: true },
+    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c) }))]
+    .filter(({ x }) => shas.some((s) => x.includes(s)));
   const byCi = ciProof(repo);
   return want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os))
-    && !texts.some((x) => textOk(x, os, shas)));
+    && !texts.some(({ x, prose }) => textOk(x, os, shas, ctx, prose)));
 }
 
 function gate(input) {
@@ -321,7 +327,10 @@ function findingOpen(pr, key, t, cmd) {
   for (const c of pr.comments || []) {
     const b = String(c.body || '');
     if (!mine.test(b)) continue;
-    const s = says(b);
+    // a review block at the head (helpers/review-block.cjs) says it in fields: blocking findings or changes-requested
+    // open, else it closes - no word of its prose is read
+    const blk = RB.trustedIn(b, pr);
+    const s = blk ? (blk.findings > 0 || blk.verdict === 'changes-requested' ? 'open' : 'close') : says(b);
     if (s === 'open') open = b;
     else if (s === 'close') open = null;
   }
@@ -355,12 +364,17 @@ function headFindingOpen(pr, key, t, cmd) {
   const mine = new RegExp(`instance-key:\\s*${key}\\b`, 'i');
   const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || '')),
     ...(pr.reviews || []).map((r) => String(r.body || ''))];
-  const hit = texts.find((b) => !mine.test(b) && HEAD_FINDING_RX.test(b)
-    && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase())));
+  const hit = texts.find((b) => {
+    if (mine.test(b)) return false;
+    // a review block at this head decides by its count of blocking open findings (helpers/review-block.cjs)
+    const blk = RB.trustedIn(b, pr);
+    if (blk) return blk.findings > 0;
+    return HEAD_FINDING_RX.test(b) && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase()));
+  });
   if (!hit) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - a review finding names the current head \`${head.slice(0, 7)}\`:\n` +
-    '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || (hit.match(/<!--\s*review:[^>]*-->/) || [''])[0]).trim().slice(0, 200) + '\n' +
     'Fix it with a new commit (the head moves, the finding gets its own look), or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: a finding at the head held the merge only in an instance alpha (2026-10-27); the core read only own findings.');
