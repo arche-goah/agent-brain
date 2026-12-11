@@ -624,12 +624,21 @@ function checkReviewComment(cmd, text) {
   const isReview = /\bcontent review\b/i.test(text) || /^\s*Fit:/m.test(text);
   // A count of zero ("0 finding(s)" quoted from a tool) and a finding the same sentence calls fixed, closed or resolved
   // are no open finding (Windows instance, 2026-12-02: two clean OK reviews and one heavy-metal comment held).
-  const counts = String(text).split(/(?<=[.!?;])\s+|\n+/).some((s) =>
-    /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s)
-    && !(/\b(?:fixed|closed|resolved)\b/i.test(s)
-      // a negation up to three words before the fix word is no fix: "not (yet) fixed", "have not been fixed",
-      // "aren't fixed", "never fixed", "neither of them fixed", "no longer closed" (train review 2026-12-06, note 3)
-      && !/(?:\b(?:not|never|neither|no\s+longer)\b|n't\b)(?:\s+[\w'-]+){0,3}?\s+(?:fixed|closed|resolved)\b/i.test(s)));
+  const sentences = String(text).split(/(?<=[.!?;])\s+|\n+/);
+  // a negation up to three words before the fix word is no fix: "not (yet) fixed", "have not been fixed",
+  // "aren't fixed", "never fixed", "neither of them fixed", "no longer closed" (train review 2026-12-06, note 3)
+  const fixedHere = (s) => /\b(?:fixed|closed|resolved)\b/i.test(s)
+    && !/(?:\b(?:not|never|neither|no\s+longer)\b|n't\b)(?:\s+[\w'-]+){0,3}?\s+(?:fixed|closed|resolved)\b/i.test(s);
+  // A review that says in one sentence that ALL its counted findings are closed ("both findings ... closed where they
+  // arose") counts closed findings everywhere else too (Windows instance, 2026-12-11, second case after "#949
+  // finding": "the follow-up of exactly our two findings, nothing else" held a clean approve on #974).
+  const allClosed = sentences.some((s) => fixedHere(s)
+    && /\b(?:both|all|each|every|the\s+(?:two|three|four|five|[1-9]\d*))\b(?:\s+[\w#'-]+){0,4}?\s+findings?\b/i.test(s));
+  // ... unless the counting sentence itself says some are still open or new ("both ... closed. Two findings remain.")
+  const stillOpen = (s) => /\b(?:remain(?:s|ing)?|open|new|still|left|further|another|more)\b/i.test(s);
+  const counts = sentences.some((s) =>
+    /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s) && !fixedHere(s)
+    && !(allClosed && !stillOpen(s)));
   if (isReview && counts && !FINDING_FORM_RX.test(text)) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '
