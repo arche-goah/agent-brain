@@ -30,6 +30,15 @@ case "$out" in *"#981"*) bad "end without a check printed: '$out'";; *) ok "end 
 case "$out" in *"not checkable"*"writes a file"*) ok "writing check: not checkable";; *) bad "writing check not named: '$out'";; esac
 [ -e "$T/x" ] && bad "writing check ran" || ok "writing check did not run"
 case "$out" in *"ancient restart"*) bad "end older than --days printed";; *) ok "end older than --days: ignored";; esac
+# the REAL wiring in helpers/session-bootup.sh, cut out and run with the bootup's own variables
+sed -n '/^# Open ends of recent closes/,/^fi$/p' "$HERE/../helpers/session-bootup.sh" > "$T/block.sh"
+if [ -s "$T/block.sh" ]; then
+  printf '%s\n' "- $(date +%Y-%m-%d) 07:46:33 | main | close" "  open end: fresh restart · check: test -f done-marker" >> "$T/docs/maintenance/session-log.md"
+  out=$(HERE="$HERE/../helpers" R="$(native "$T")" PY="$PY" bash -c ". \"$T/block.sh\"")
+  case "$out" in *"DONE by its check"*"fresh restart"*) ok "bootup wiring: names a done end";; *) bad "bootup wiring did not name the done end: '$out'";; esac
+else
+  bad "open-end block not found in session-bootup.sh"
+fi
 rm -f "$T/docs/maintenance/session-log.md"
 out=$("$PY" "$HERE/open-end-check.py" --root "$(native "$T")" --today 2026-12-11)
 [ -z "$out" ] && ok "no session log: silent" || bad "no session log printed '$out'"
