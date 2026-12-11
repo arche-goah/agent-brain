@@ -83,11 +83,20 @@ STUBS = {
 _BLOCK = ('{"decision":"block","reason":"MUTANT-INVERTED","hookSpecificOutput":{"hookEventName":"PreToolUse",'
           '"permissionDecision":"deny","permissionDecisionReason":"MUTANT-INVERTED"}}')
 _BLOCK_RX = r'"decision"\s*:\s*"block"|"permissionDecision"\s*:\s*"(?:deny|ask)"'
+# The wrapper inverts only a PROCESS run. Loaded in-process (require/import by another file under test) it hands back
+# the original module: before 2026-12-11 it ran its spawn at load time, so a CLI that requires a library which itself
+# requires the wrapped file spawned the original, which required the wrapper again - an unbounded chain of processes
+# (measured on the macOS instance: 911 node processes of one review-block.cjs mutant, the user's process limit
+# reached, hooks and watchers failed with EAGAIN; in CI the runner was killed, exit 143, twice on agent-brain #984).
+# MUTANT_INVERT_DEPTH is the second line of defence: a wrapper that finds itself nested ends at once.
 _JS_INVERT = ("#!/usr/bin/env node\n"
+              "if (require.main !== module) { module.exports = require(require('path').join(__dirname, %(orig)s)); return; }\n"
+              "if (Number(process.env.MUTANT_INVERT_DEPTH || 0) > 0) process.exit(0);\n"
               "const { spawnSync } = require('child_process');\n"
               "let input = '';\n"
               "try { input = require('fs').readFileSync(0); } catch (e) { input = ''; }  // CHECK-OK: no stdin is an empty stdin\n"
-              "const r = spawnSync(process.execPath, [require('path').join(__dirname, %(orig)s), ...process.argv.slice(2)], { input });\n"
+              "const r = spawnSync(process.execPath, [require('path').join(__dirname, %(orig)s), ...process.argv.slice(2)],"
+              " { input, env: { ...process.env, MUTANT_INVERT_DEPTH: '1' } });\n"
               "const out = String(r.stdout || '') + String(r.stderr || '');\n"
               "if (r.status !== 0 || /%(rx)s/.test(out)) process.exit(0);\n"
               "console.log(%(block)s);\nprocess.exit(1);\n")
@@ -95,11 +104,17 @@ INVERTS = {
     ".cjs": _JS_INVERT,
     ".js": _JS_INVERT,
     ".py": ("#!/usr/bin/env python3\nimport os, re, subprocess, sys\n"
-            "r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), %(orig)s)]"
-            " + sys.argv[1:], stdin=sys.stdin, capture_output=True)\n"
-            "out = (r.stdout + r.stderr).decode('utf-8', 'replace')\n"
-            "if r.returncode != 0 or re.search(%(rxpy)s, out):\n    sys.exit(0)\n"
-            "print(%(block)s)\nsys.exit(1)\n"),
+            "if __name__ != '__main__':\n"
+            "    import importlib.util as _u\n"
+            "    _s = _u.spec_from_file_location(__name__, os.path.join(os.path.dirname(os.path.abspath(__file__)), %(orig)s))\n"
+            "    _m = _u.module_from_spec(_s); _s.loader.exec_module(_m); globals().update(vars(_m))\n"
+            "elif int(os.environ.get('MUTANT_INVERT_DEPTH', '0') or 0) > 0:\n    sys.exit(0)\n"
+            "else:\n"
+            "    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), %(orig)s)]"
+            " + sys.argv[1:], stdin=sys.stdin, capture_output=True, env={**os.environ, 'MUTANT_INVERT_DEPTH': '1'})\n"
+            "    out = (r.stdout + r.stderr).decode('utf-8', 'replace')\n"
+            "    if r.returncode != 0 or re.search(%(rxpy)s, out):\n        sys.exit(0)\n"
+            "    print(%(block)s)\n    sys.exit(1)\n"),
     ".sh": ("#!/usr/bin/env bash\n"
             "out=$(bash \"$(dirname \"$0\")\"/%(origsh)s \"$@\" 2>&1); rc=$?\n"
             "if [ \"$rc\" != 0 ] || printf '%%s' \"$out\" | grep -Eq %(rxsh)s; then exit 0; fi\n"
