@@ -2,6 +2,7 @@
  "_comment": "Read by scripts/fixture-counts.py in the CI fixture step. counts: the floor of cases per suite (an int for every OS, or {\"Linux\": n, \"macOS\": n, \"Windows\": n}); a suite counted here that prints fewer cases or no `RESULT n/total` line is red, compared with the file on main. legacy: suites that print no RESULT line yet - the list only shrinks; a new suite uses scripts/fixture-lib.sh. lowered: {suite: reason} for a deliberate drop in a PR. Raise with --write after a CI run.",
  "counts": {
   "test-absence-gate.sh": 21,
+  "test-alpha-catch-up.sh": 19,
   "test-change-level.sh": 26,
   "test-check-idiom-lint.sh": 30,
   "test-conditional-order-gate.sh": 82,
@@ -23,8 +24,8 @@
   "test-promise-gate.sh": 18,
   "test-public-text-guard.sh": 106,
   "test-published-text.sh": 23,
-  "test-recall-gate.sh": 13,
   "test-question-codes.sh": 41,
+  "test-recall-gate.sh": 13,
   "test-release-freeze-gate.sh": 44,
   "test-release.sh": 16,
   "test-session-helpers.sh": 53,
