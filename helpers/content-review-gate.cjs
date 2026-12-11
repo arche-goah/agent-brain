@@ -634,11 +634,13 @@ function checkReviewComment(cmd, text) {
   // finding": "the follow-up of exactly our two findings, nothing else" held a clean approve on #974).
   const allClosed = sentences.some((s) => fixedHere(s)
     && /\b(?:both|all|each|every|the\s+(?:two|three|four|five|[1-9]\d*))\b(?:\s+[\w#'-]+){0,4}?\s+findings?\b/i.test(s));
-  // ... unless the counting sentence itself says some are still open or new ("both ... closed. Two findings remain.")
-  const stillOpen = (s) => /\b(?:remain(?:s|ing)?|open|new|still|left|further|another|more)\b/i.test(s);
+  // ... but only a count that REFERS BACK to them ("exactly our two findings", "those two findings") - a fresh count
+  // ("Two findings in this diff") beside a closing sentence about an earlier round is open (Windows review of #978).
+  const refersBack = (s) => /\b(?:our|those|these|the\s+same|both|said|them|the\s+(?:two|three|four|five|[1-9]\d*))\b/i.test(s);
+  // a PR or issue number before the word is no count: "closes the #949 finding" (Windows review of #978)
   const counts = sentences.some((s) =>
-    /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s) && !fixedHere(s)
-    && !(allClosed && !stillOpen(s)));
+    /\b(?:one|two|three|four|five|(?<!#)[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s) && !fixedHere(s)
+    && !(allClosed && refersBack(s)));
   if (isReview && counts && !FINDING_FORM_RX.test(text)) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '
