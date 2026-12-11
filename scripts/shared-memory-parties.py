@@ -374,7 +374,8 @@ def windows_check_asked(text: str, request: bool = False, ok_line: bool = True) 
 
 # A clause that reports a state already reached and carries no check word is a report: an OS named in it is
 # not asked (2026-11-06 on the macOS instance: "Windows check at head, please, ... (macOS OK is posted on both,
-# CI green on both):" to os:windows was refused as a macOS request). Shared by shared-memory-post.py.
+# CI green on both):" to os:windows was refused as a macOS request). Read by the lint (check 9);
+# shared-memory-post.py takes the OS declared (--check-on, 2026-12-10).
 CLAUSE = re.compile(r"[,;:()]")
 REPORT_WORDS = re.compile(r"\b(?:ok|okay|posted|done|passed|green|checked)\b|\bin the thread\b", re.I)
 
