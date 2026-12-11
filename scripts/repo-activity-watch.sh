@@ -50,6 +50,7 @@ TAG="${REPO_ACTIVITY_TAG:+-$REPO_ACTIVITY_TAG}"
 CURSOR="$STATE_DIR/repo-activity${TAG}-cursor.txt"
 KDIR="$STATE_DIR/repo-activity${TAG}-cursors"   # <owner>__<name>.<kind>.txt, and .down while its call fails
 ERRF="$STATE_DIR/repo-activity${TAG}-gh.err"
+ETAGS="$STATE_DIR/repo-activity${TAG}-etags"
 LOCK="$STATE_DIR/repo-activity${TAG}.pid"
 PAGE="${WATCH_PAGE_SIZE:-50}"
 MAX_PAGES="${WATCH_MAX_PAGES:-5}"
@@ -237,7 +238,8 @@ poll_comments() {  # <clone> <repo> <kind> <endpoint>
   local clone="$1" full="$2" kind="$3" ep="$4" since p=1 all="" n more=0
   since=$(since_of "$full" "$kind")
   while :; do
-    call "$full" "$kind" "$since" gh api "repos/$full/$ep?since=$since&sort=created&direction=asc&per_page=$PAGE&page=$p" || return 0
+    # conditional: a 304 costs no budget (scripts/gh-conditional.py, 2026-12-08); a quiet round asks the same URL again
+    call "$full" "$kind" "$since" "$PY" "$HERE/gh-conditional.py" "$ETAGS" "repos/$full/$ep?since=$since&sort=created&direction=asc&per_page=$PAGE&page=$p" || return 0
     all="$all$GH_OUT"$'\n'
     n=$(printf '%s' "$GH_OUT" | "$PY" -c 'import json, sys
 try:
