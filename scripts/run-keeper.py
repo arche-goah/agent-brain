@@ -294,6 +294,13 @@ def selftest():
 
 
 if __name__ == '__main__':
+    # An unknown argument is the usage, never a pass: `--help` ran a LIVE keeper pass (it can start a registered
+    # driver) - macOS self-review of release 2.1.12, 2026-12-10.
+    unknown = [a for a in sys.argv[1:] if a not in ('--selftest', '--dry')]
+    if unknown:
+        print(f'run-keeper: unknown argument(s) {" ".join(unknown)} - nothing done', file=sys.stderr)
+        print(next(x.strip() for x in __doc__.splitlines() if x.startswith('Usage:')), file=sys.stderr)
+        sys.exit(2)
     if '--selftest' in sys.argv:
         selftest(); sys.exit(0)
     dry = '--dry' in sys.argv

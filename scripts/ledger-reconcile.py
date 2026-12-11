@@ -39,6 +39,15 @@ The script runs every `check:` of the registered ledgers and reports:
               "waiting for the next pin"; the operator: merged work is done in the core, the pin is a
               release question, nothing waits on it. An open entry is reported as done (tick it), a
               ticked one is not REGRESSED; red on main as well stays red.
+  FORM-ONLY   an open entry whose exit says the work is the AI's own or rides on a PR (`exit: ai-does-it`,
+              `in-pr`) and whose check is made only of word and file probes (`grep`, `test`, `ls`, `wc`, `cat`,
+              `head`, `tail`, `diff`, `git grep`, `git ls-files`, `git cat-file`): refused as proof of delivery,
+              named and not run - the word stays when the delivery breaks (see FORM_HEADS below). A proof is a
+              run that fails without the delivery, or the merge (`git merge-base --is-ancestor`, `gh pr view … |
+              grep -q MERGED`). `form-ok: <why>` on the entry says the text IS the delivery. `--form-report`
+              counts such entries without running a check - the open ones, and the TICKED ones that claim a
+              delivery (exit ai-does-it, in-pr, done-already, done, or no exit line; an exit that hands the
+              entry elsewhere claims none) - and exits 1 while a ticked one exists, 2 when it could not count.
 A check that times out or cannot start is reported as such, never as done.
 
 Two bounds, because the checks run on their own at every session start:
@@ -218,9 +227,24 @@ CONTROL = re.compile(r"[;&<>()$`\n\r{}]")
 WRITING_OPTION = re.compile(r"^(--output|--ext-diff|--textconv|-O|--open-files-in-pager|--exec)")
 
 
+def strip_comment(cmd):
+    """The check without its trailing shell comment (` # ...` outside quotes). Measured 2026-12-07 on the macOS instance:
+    8 of 9 refused checks carried `(` or `;` only in that comment - it never runs, so it does not decide."""
+    q = None
+    for i, ch in enumerate(cmd):
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+        elif ch == "#" and (i == 0 or cmd[i - 1] in " \t"):
+            return cmd[:i].rstrip()
+    return cmd
+
+
 def permitted(cmd, allowed):
     """True when every part of the check is an allowed reading command and nothing can write."""
-    parts = SPLIT.split(cmd.strip())
+    parts = SPLIT.split(strip_comment(cmd).strip())
     if any(CONTROL.search(p) for p in parts):
         return False
     for part in parts:
@@ -243,6 +267,84 @@ def permitted(cmd, allowed):
     return True
 
 
+# A check made only of word and file probes reads a FORM: the word stays when the delivery breaks. Measured
+# 2026-11-30 on a macOS instance (audit of the checks): 221 of 305 command checks in 29 ledgers were such probes,
+# 173 ticked entries stood on one, and in 10 of 10 sampled ones the delivery could break with the check still green
+# (a comment line carrying the word, a hook file emptied while its settings line stays, a script unwired). For an
+# entry whose delivery is behaviour - its exit says the work is the AI's own or rides on a PR (OWN_WORK) - such a
+# check is refused as proof: an open entry is named and not run, and --form-report counts the ticked ones. Where
+# the text IS the delivery (a rule line, a document), the entry says so: `form-ok: <why>`.
+FORM_HEADS = {"test", "[", "grep", "ls", "wc", "head", "tail", "cat", "diff"}
+FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
+DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
+
+
+def form_only(cmd):
+    """True when every part of the check is a probe of a word or a file - nothing runs, no merge is read."""
+    for part in SPLIT.split(cmd.strip()):
+        words = part.strip().lstrip("!").split()
+        if not words:
+            return False
+        if len(words) > 3 and words[0] == "git" and words[1] == "-C":
+            words = ["git"] + words[3:]
+        if words[0] == "git":
+            # `git show <rev>:<path>` prints a file and `git rev-parse --verify <rev>:<path>` asks if it exists: a word
+            # or a file, asked of git (Windows review of #731, 2026-12-02: both passed as proof of delivery)
+            blob = any(":" in w and not w.startswith("-") for w in words[2:])
+            if len(words) < 2 or not (words[1] in FORM_GIT or (words[1] in ("show", "rev-parse") and blob)):
+                return False
+        elif words[0] == "gh":
+            # `gh pr view N --json title|body|comments` reads text the PR's author wrote, never a merge or a check
+            fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
+            if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
+                return False
+        elif words[0] not in FORM_HEADS:
+            return False
+    return True
+
+
+def form_proof(e, chk):
+    """A form-only check on an entry whose delivery is behaviour, with no `form-ok: <why>` on the entry."""
+    kinds = EXIT_KIND.findall(e["text"])
+    if e["done"]:
+        # a ticked entry claims the delivery: by its exit (own work, a PR, `done-already` = "tick it with the
+        # evidence"), or with no exit line at all. An exit that hands it elsewhere (drop, a decision, another
+        # side, later at a system) claims none.
+        claims = not kinds or kinds[-1] in OWN_WORK | DONE_KINDS
+    else:
+        claims = bool(kinds) and kinds[-1] in OWN_WORK
+    if not claims or NONE.match(chk) or not form_only(chk):
+        return False
+    return len(e["fields"].get("form-ok", "").strip()) < 3
+
+
+def form_report(root, ledgers):
+    """Exit 1 while a ticked behaviour entry stands on a form-only check. Runs no check - it reads their form."""
+    ticked, open_, declared = [], [], 0
+    for rel in ledgers:
+        try:
+            text = (pathlib.Path(root) / rel).read_text(encoding="utf-8-sig")
+        except OSError:
+            print(f"ledger form-report: {rel} cannot be read - NOT counted")
+            return 2
+        for e in entries(text):
+            chk = e["fields"].get("check", "")
+            if not chk or NONE.match(chk) or not form_only(chk):
+                continue
+            if form_proof(e, chk):
+                (ticked if e["done"] else open_).append(f"{rel}:{e['line']} {label(e, rel)} - check: {chk}")
+            elif len(e["fields"].get("form-ok", "").strip()) >= 3:
+                declared += 1
+    for row in ticked:
+        print(f"  ticked  {row}")
+    for row in open_:
+        print(f"  open    {row}")
+    print(f"ledger form-report: {len(ticked)} ticked entr(y/ies) that claim a delivery (exit ai-does-it, in-pr, "
+          f"done-already, done, or none) and {len(open_)} open one(s) (exit ai-does-it, in-pr) stand on a word or "
+          f"file probe alone; {declared} more declare `form-ok`; {len(ledgers)} ledger(s) read")
+    return 1 if ticked else 0
+
+
 def run_check(cmd, root, timeout, shell):
     """'pass' | 'fail' | 'timeout' | 'error'."""
     if not shell:
@@ -261,6 +363,37 @@ def run_check(cmd, root, timeout, shell):
     return "pass" if r.returncode == 0 else "fail"
 
 
+_PR_LIST = {}   # pin path -> {number: [shas]} read once per run, or None when the list could not be read
+
+
+_DEADLINE = []   # the running reconcile's monotonic deadline, set in _reconcile
+
+
+def pr_list(pin, timeout):
+    """Head and merge commit of the pin repo's PRs, read with ONE call per run (the newest 1000, any state).
+
+    Before, every PR an entry names was one `gh pr view` of about a second: measured 2026-11-30, 58 lookups in
+    one brain's ledgers, out of the budget of the checks."""
+    if pin not in _PR_LIST:
+        # bounded by what is left of the run's budget (Windows review of #734, 2026-12-02: the list took 12.7 s and
+        # could run ~10 s past budget_s); no time left = unreadable this run, never a wait past the budget
+        left = (_DEADLINE[0] - time.monotonic()) if _DEADLINE else None
+        cap = max(timeout * 3, 15) if left is None else min(max(timeout * 3, 15), left)
+        if cap < 1:
+            return None
+        try:
+            r = subprocess.run(["gh", "pr", "list", "--state", "all", "--limit", "1000", "--json",
+                                "number,headRefOid,mergeCommit"], cwd=pin, capture_output=True, text=True,
+                               encoding="utf-8", timeout=cap)
+            rows = json.loads(r.stdout) if r.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            rows = None   # CHECK-OK: None = "list unreadable", pr_commits() then asks per PR as before
+        _PR_LIST[pin] = None if not isinstance(rows, list) else {
+            str(d.get("number")): [s for s in (d.get("headRefOid"), (d.get("mergeCommit") or {}).get("oid")) if s]
+            for d in rows if isinstance(d, dict)}
+    return _PR_LIST[pin]
+
+
 def pr_commits(pin, n, timeout):
     """Head and merge commit of PR n of the pin repo, or None when unreadable.
     A PR in a merge train is closed, not merged: its head is in the pin, not a merge commit.
@@ -271,6 +404,10 @@ def pr_commits(pin, n, timeout):
             return json.loads(pathlib.Path(fake).read_text(encoding="utf-8")).get(str(n))
         except (OSError, ValueError):
             return None
+    listed = pr_list(pin, timeout)
+    if listed is not None and str(n) in listed:
+        return listed[str(n)] or None
+    # not in the list (older than its 1000, or the list could not be read): ask for this one PR
     try:
         r = subprocess.run(["gh", "pr", "view", str(n), "--json", "headRefOid,mergeCommit"], cwd=pin,
                            capture_output=True, text=True, encoding="utf-8", timeout=timeout)
@@ -483,7 +620,7 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
     `pin`: the pinned core checkout; open `check: none` entries waiting for its PRs are measured."""
     out = {"done_open": [], "regressed": [], "no_check": [], "broken": [], "missing": [],
            "refused": [], "not_run": [], "unproven": [], "pin_met": [], "parked": [], "multi_exit": [],
-           "own_unchecked": [], "merged_main": []}
+           "own_unchecked": [], "merged_main": [], "form_only": []}
     main = CoreMain(root, pin, timeout)
     try:
         return _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin)
@@ -491,10 +628,28 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
         main.close()
 
 
+NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
+NET_JOBS = 8   # network checks of one run that wait at the same time
+
+
+def is_network(cmd):
+    """A check that asks GitHub (`gh ...` in any part): its time is the network's, not the check's."""
+    return bool(NETWORK_PART.search(cmd))
+
+
 def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin):
+    """Local checks first, then the ones that ask the network, several at a time.
+
+    Measured 2026-11-30 on a macOS instance (audit of the checks): 237 local checks ran in 3.2 s together, while
+    60 `gh` checks and 58 pin lookups (about 1.2 s each, one after the other, the first ledger carrying 45 of
+    them) used up the 30 s budget - 105 checks were "not reached", most of them local ones standing behind.
+    A local check never waits for the network now; the network checks run NET_JOBS at a time, and the pin
+    lookups read the PR list once (pr_commits). The budget and "not reached is never done" hold as before."""
     pin_since = pin_date(pin, timeout) if pin else ""
     baseline = seen is not None and not seen
     deadline = time.monotonic() + budget
+    _DEADLINE[:] = [deadline]
+    local, network, pins = [], [], []
     for rel in ledgers:
         path = pathlib.Path(root) / rel
         try:
@@ -522,53 +677,75 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                 kinds = EXIT_KIND.findall(e["text"])
                 if not e["done"] and kinds and kinds[-1] in OWN_WORK:
                     out["own_unchecked"].append(label(e, rel))
-                if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
-                    out["pin_met"].append(label(e, rel))
+                pins.append((e, rel, text))
                 continue
             if not permitted(chk, allowed):
                 out["refused"].append(label(e, rel))
                 continue
-            # A check starts only while its full timeout still fits the budget, so a check that
-            # runs always gets its whole timeout — a slow one is "timeout", never cut short.
-            if deadline - time.monotonic() < timeout:
-                out["not_run"].append(label(e, rel))
+            if not e["done"] and form_proof(e, chk):
+                out["form_only"].append(label(e, rel))   # refused as proof of delivery, not run
                 continue
-            res = run_check(chk, root, timeout, shell)
-            # Red on the pin, but the check reads the pin: is the change merged on core main (2026-11-12)?
-            on_main = False
-            if res == "fail" and main.reads_pin(chk) and deadline - time.monotonic() >= timeout:
-                alt = main.rewrite(chk)
-                on_main = bool(alt) and permitted(alt, allowed) and run_check(alt, root, timeout, shell) == "pass"
-            # Negative control (operator 2026-10-28): a check that is green the first time it is
-            # seen on an open entry never showed it can be red — measured that day, two checks
-            # grepped a word that stood in the file before the work, one waited for a format the
-            # work never writes. Such an entry is UNPROVEN, not done, until its check is changed.
-            key = f"{label(e, rel)}\x1f{chk}"
-            first = None
-            # A brain's first run records "baseline": checks written before this rule are not judged.
-            if seen is not None and res in ("pass", "fail"):
-                first = seen.setdefault(key, "baseline" if baseline else res)
-            if res == "pass" and not e["done"] and first == "pass" and seen is not None:
-                m = NEG_CONTROL.search(e["text"])
-                if m and control_red(chk, root, m.group(1), timeout, shell):
-                    first = seen[key] = "fail"   # red at the named commit: proven, judged as seen red once
-            if res in ("timeout", "error"):
-                out["broken"].append(f"{label(e, rel)} ({res})")
-            elif res == "pass" and not e["done"] and first == "pass":
-                out["unproven"].append(label(e, rel))
-                out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
-            elif (res == "pass" or on_main) and not e["done"] and PARKED_EXIT.search(e["text"]):
-                pass   # parked: neither DONE-OPEN nor MERGED-MAIN (both feed the "tick it" rows; review of #671)
-            elif res == "pass" and not e["done"]:
-                out["done_open"].append(label(e, rel))
-                out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
-            elif on_main and not e["done"]:
-                # done in the core; open-items.py lists it with the DONE-OPEN rows ("check green - tick it")
-                out["merged_main"].append(label(e, rel))
-                out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
-                                                           "where": "core main, not pinned"})
-            elif res == "fail" and e["done"] and not on_main:
-                out["regressed"].append(label(e, rel))
+            (network if is_network(chk) else local).append((e, rel, chk))
+
+    def judge(e, rel, chk, res):
+        # Red on the pin, but the check reads the pin: is the change merged on core main (2026-11-12)?
+        on_main = False
+        if res == "fail" and main.reads_pin(chk) and deadline - time.monotonic() >= timeout:
+            alt = main.rewrite(chk)
+            on_main = bool(alt) and permitted(alt, allowed) and run_check(alt, root, timeout, shell) == "pass"
+        # Negative control (operator 2026-10-28): a check that is green the first time it is
+        # seen on an open entry never showed it can be red — measured that day, two checks
+        # grepped a word that stood in the file before the work, one waited for a format the
+        # work never writes. Such an entry is UNPROVEN, not done, until its check is changed.
+        key = f"{label(e, rel)}\x1f{chk}"
+        first = None
+        # A brain's first run records "baseline": checks written before this rule are not judged.
+        if seen is not None and res in ("pass", "fail"):
+            first = seen.setdefault(key, "baseline" if baseline else res)
+        if res == "pass" and not e["done"] and first == "pass" and seen is not None:
+            m = NEG_CONTROL.search(e["text"])
+            if m and control_red(chk, root, m.group(1), timeout, shell):
+                first = seen[key] = "fail"   # red at the named commit: proven, judged as seen red once
+        if res in ("timeout", "error"):
+            out["broken"].append(f"{label(e, rel)} ({res})")
+        elif res == "pass" and not e["done"] and first == "pass":
+            out["unproven"].append(label(e, rel))
+            out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
+        elif (res == "pass" or on_main) and not e["done"] and PARKED_EXIT.search(e["text"]):
+            pass   # parked: neither DONE-OPEN nor MERGED-MAIN (both feed the "tick it" rows; review of #671)
+        elif res == "pass" and not e["done"]:
+            out["done_open"].append(label(e, rel))
+            out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
+        elif on_main and not e["done"]:
+            # done in the core; open-items.py lists it with the DONE-OPEN rows ("check green - tick it")
+            out["merged_main"].append(label(e, rel))
+            out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
+                                                       "where": "core main, not pinned"})
+        elif res == "fail" and e["done"] and not on_main:
+            out["regressed"].append(label(e, rel))
+
+    for e, rel, chk in local:
+        # A check starts only while its full timeout still fits the budget, so a check that
+        # runs always gets its whole timeout — a slow one is "timeout", never cut short.
+        if deadline - time.monotonic() < timeout:
+            out["not_run"].append(label(e, rel))
+            continue
+        judge(e, rel, chk, run_check(chk, root, timeout, shell))
+    # The network checks: NET_JOBS at a time, each batch only while a full timeout still fits. The verdicts
+    # are judged here, one after the other - judge() writes `seen` and may build the core-main worktree.
+    from concurrent.futures import ThreadPoolExecutor
+    for i in range(0, len(network), NET_JOBS):
+        batch = network[i:i + NET_JOBS]
+        if deadline - time.monotonic() < timeout:
+            out["not_run"].extend(label(e, rel) for e, rel, _ in batch)
+            continue
+        with ThreadPoolExecutor(len(batch)) as ex:
+            results = list(ex.map(lambda j: run_check(j[2], root, timeout, shell), batch))
+        for (e, rel, chk), res in zip(batch, results):
+            judge(e, rel, chk, res)
+    for e, rel, text in pins:
+        if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
+            out["pin_met"].append(label(e, rel))
     return out
 
 
@@ -583,6 +760,9 @@ def main():
     ap.add_argument("--cached", action="store_true")
     ap.add_argument("--out", help=argparse.SUPPRESS)   # the background run's result file
     ap.add_argument("--ids", help="comma list: run only these entries' checks, print {id: pass|fail|refused|none} as JSON")
+    ap.add_argument("--form-report", action="store_true",
+                    help="count the entries whose delivery is behaviour and whose check is only a word or file probe; "
+                         "exit 1 while a ticked one exists (runs no check)")
     a = ap.parse_args()
     # Absolute once, here: the --cached child runs with cwd=<root> AND gets --root, so a relative
     # root was resolved twice and the background run wrote nothing (Windows review, 2026-10-19).
@@ -597,6 +777,9 @@ def main():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            if a.form_report:
+                print("ledger form-report: no ledgers registered (.claude/rules/ledgers.json) - NOT counted")
+                return 2
             if not a.brief:
                 print("ledger-reconcile: no ledgers registered (.claude/rules/ledgers.json) - nothing checked")
             return 0
@@ -606,6 +789,8 @@ def main():
     budget = float(cfg.get("budget_s") or 30)
     allowed = cfg.get("allowed") or ALLOWED
     shell = find_shell(a.shell)
+    if a.form_report:
+        return form_report(a.root, ledgers)
     if a.ids is not None:
         # One question to the operator names ledger ids (question-gate, 2026-10-31): their checks run NOW,
         # so a done item is reported instead of asked. Only the named ids; unknown ids are left out.
@@ -633,7 +818,9 @@ def main():
                     res[ident] = "ticked"
                     continue
                 res[ident] = ("none" if not chk or NONE.match(chk) else
-                              "refused" if not permitted(chk, allowed) else run_check(chk, a.root, timeout, shell))
+                              "refused" if not permitted(chk, allowed) else
+                              "form-only" if not e["done"] and form_proof(e, chk) else
+                              run_check(chk, a.root, timeout, shell))
         sys.stdout.write(json.dumps(res, sort_keys=True) + "\n")
         return 0
     # The memory of first results lives beside the cached result; only a registered run keeps it.
@@ -689,8 +876,15 @@ def main():
         "write it as the check, a command that exits 0 when done (`grep -q` instead of `grep -c ... = 1`,"
         " `test -s` for \"not empty\"), or keep `none` with a reason and no command")
     say("own_unchecked", "open entr(y/ies) whose exit is the AI's own work or a PR, with `check: none`",
-        "its delivery is code or a merge a reading command can see - write that command (`grep -q <feature> <file>`,"
-        " `git -C core merge-base --is-ancestor <sha> HEAD`), or the entry stays reported open after it shipped")
+        "its delivery is code or a merge - name what fails without it: a run (a fixture or probe the instance lists"
+        " in `allowed`), `git -C core merge-base --is-ancestor <sha> HEAD` or `gh pr view <n> --json state | grep -q"
+        " MERGED`; a word probe (`grep -q`, `test -f`) is no proof of delivery. Else the entry stays reported open"
+        " after it shipped")
+    say("form_only", "open entr(y/ies) whose exit is the AI's own work or a PR and whose check is only a word or file"
+        " probe - not run, no proof of delivery",
+        "the word stays when the delivery breaks: name a run that fails without it (a fixture or probe in `allowed`),"
+        " `git -C core merge-base --is-ancestor <sha> HEAD` or `gh pr view <n> --json state | grep -q MERGED`; where"
+        " the text IS the delivery (a rule line, a document) say so on the entry: `form-ok: <why>`")
     say("regressed", "ticked entr(y/ies) whose check fails",
         "reopen it, or the check no longer measures the thing")
     say("broken", "check(s) that could not give an answer",

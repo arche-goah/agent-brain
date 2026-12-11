@@ -38,7 +38,9 @@ def main(argv):
     ap.add_argument('--base', default='origin/main')
     ap.add_argument('--names', help='watch list file (default: LEAK_NAMES_JSON, else <cwd>/.claude/rules/leak-names.json)')
     a = ap.parse_args(argv)
-    env = dict(os.environ)
+    # the child prints its hits in the console code page on Windows (cp1252) unless told otherwise; a hit with an umlaut
+    # then failed to decode and the reader crashed exactly when a leak was found (Windows review of #832, measured)
+    env = dict(os.environ, PYTHONIOENCODING='utf-8')
     names = a.names or str(Path.cwd() / '.claude/rules/leak-names.json')
     if not env.get('LEAK_NAMES_JSON'):
         try:
@@ -65,7 +67,7 @@ def main(argv):
         with open(blob, 'w', encoding='utf-8', newline='\n') as fh:
             fh.write(log.stdout)
         pre = subprocess.run([sys.executable, str(HERE / 'leak-scan.py'), '--root', str(a.clone), '--no-tree',
-                              '--text', str(blob)], capture_output=True, text=True, encoding='utf-8', env=env)
+                              '--text', str(blob)], capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
     if pre.returncode == 0:
         print(f'branch-leak-scan: {len(refs)} branch(es) read, 0 with a leak')
         return 0
@@ -75,7 +77,7 @@ def main(argv):
     hits = []
     for ref in refs:
         r = subprocess.run([sys.executable, str(HERE / 'leak-scan.py'), '--root', str(a.clone), '--no-tree',
-                            '--commits', f'{a.base}..{ref}'], capture_output=True, text=True, encoding='utf-8', env=env)
+                            '--commits', f'{a.base}..{ref}'], capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
         if r.returncode == 1:
             lines = [l for l in r.stdout.splitlines() if l.startswith('!!')]
             hits.append((ref, lines))
