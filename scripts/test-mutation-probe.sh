@@ -188,4 +188,13 @@ out=$("$PY" "$MP" --root "$R5" --gate cyc --jobs 1 --timeout 20 2>&1); rc=$?
 case "$rc:$out" in *"3 killed"*"0 timed out"*) ok "invert: a CLI whose library loads it again ends - the wrapper loaded in-process is the original";;
   *) bad "self-loading CLI rc=$rc: $out";; esac
 
+# a subject the suite reaches only through ANOTHER file's require (2026-12-11, #984 after #985: os-review.cjs loaded by
+# merge-request-gate.cjs): the inversion never runs, so the run is "invert n/a", never SURVIVED
+printf '%s\n' '#!/usr/bin/env bash' '# covers: cyc-lib' 'G="$(dirname "$0")/../helpers/cyc.cjs"' \
+  'out=$(echo bad | node "$G"); case "$out" in *'"'"'"decision":"block"'"'"'*) ;; *) exit 1;; esac' 'echo "RESULT 1/1"' > "$R5/scripts/test-cyc-lib.sh"
+out=$("$PY" "$MP" --root "$R5" --gate cyc-lib --jobs 1 --timeout 20 2>&1); rc=$?
+case "$out" in *"invert n/a  helpers/cyc-lib.cjs <- scripts/test-cyc-lib.sh"*) ok "invert: a subject reached only through another file's require is n/a, not SURVIVED";;
+  *) bad "indirect in-process subject rc=$rc: $out";; esac
+case "$out" in *"SURVIVED  invert helpers/cyc-lib.cjs"*) bad "indirect in-process invert reported as SURVIVED";; *) ok "... and never SURVIVED";; esac
+
 fixture_end
