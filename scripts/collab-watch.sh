@@ -213,6 +213,23 @@ if holder_alive; then
   exit 0
 fi
 echo "$$" > "$HOLDER"
+# Two sessions arming in the same moment with two state dirs both scanned before either wrote its pid (Windows review
+# of #944: two sets in one second). After writing, look once more: a sibling holder with a lower pid that is alive wins;
+# this one drops its pid file and starts over, which then follows that holder (the scan above).
+# fixture seam: a command run between writing the pid and the second look, to stage a sibling arming in that moment
+[[ -n "${COLLAB_WATCH_TEST_AFTER_PID:-}" ]] && bash -c "$COLLAB_WATCH_TEST_AFTER_PID"
+if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")" && -z "${COLLAB_WATCH_RACE_DONE:-}" ]]; then
+  for d in "$INSTANCE"/.claude-state/collab-watch*/; do
+    d="${d%/}"
+    [[ "$(canon_path "$d")" == "$(canon_path "$STATE")" ]] && continue
+    p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
+    if [[ "$p" =~ ^[0-9]+$ && "$p" -lt "$$" ]] && kill -0 "$p" 2>/dev/null; then
+      rm -f "$HOLDER"
+      echo "NOTE: pid $p armed the machine's set in the same moment - this session follows it"
+      COLLAB_WATCH_RACE_DONE=1 exec bash "${BASH_SOURCE[0]}" "$@"
+    fi
+  done
+fi
 # A log above 1 MB starts over: followers read only new lines, so nothing they need is lost.
 [[ -f "$EVENTS" && $(wc -c < "$EVENTS") -gt 1048576 ]] && : > "$EVENTS"
 exec > >(sm_scope_filter | tee -a "$EVENTS" | show_filter)

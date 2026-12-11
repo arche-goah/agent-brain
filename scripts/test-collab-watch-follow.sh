@@ -137,6 +137,15 @@ if command -v cygpath >/dev/null 2>&1; then
   follows "project dir in drive form, state dir in /c/ form" "$T" "$(cygpath -m "$I")" "$(cygpath -u "$I")/.claude-state/collab-watch-topic"
   follows "project dir in /c/ form, state dir in drive form" "$T" "$(cygpath -u "$I")" "$(cygpath -m "$I")/.claude-state/collab-watch-topic"
 fi
+# Windows review of #944: two sessions arming in the same moment - the sibling's pid appears after this one's scan
+sleep 300 & FAKE=$!
+rm -rf "$I/.claude-state/collab-watch-topic"; rm -f "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" \
+  COLLAB_WATCH_TEST_AFTER_PID="echo $FAKE > '$I/.claude-state/collab-watch/collab-watch.pid'" bash "$CW" > "$T/out6c" 2>&1 & RUN=$!
+if wait_for "$T/out6c" "no second set" 50 && grep -q "in the same moment" "$T/out6c" \
+   && [[ ! -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]]; then ok "a sibling arming in the same moment wins by the lower pid; this one follows"
+else bad "same-moment start kept two sets: $(head -4 "$T/out6c")"; fi
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
 mkdir -p "$T/other/state2"; sleep 300 & FAKE=$!
 echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
 CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$T/other/state2" bash "$CW" > "$T/out7" 2>&1 & RUN=$!
