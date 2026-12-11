@@ -764,7 +764,12 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   const r = at.length ? at.sort((a, b) => b.pos - a.pos)[0] : null;
   const least = need(RISKS[prRisk(pr)], 'review');
   if (r && tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
-  if (r && negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
+  if (r && negative(r.line)) {
+    // a review block names the members it holds (its writer refuses an approve over a changes-requested member)
+    const held = r.block ? Object.values(RB.memberVerdicts(r.block)).filter((m) => !m.ok).map((m) => m.line) : [];
+    return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".` +
+      (held.length ? `\n  changes requested:\n    ${held.join('\n    ')}` : ''));
+  }
   // a review block's members field is the member verdict; no member line of its prose is read then
   const v = r ? (r.block ? RB.memberVerdicts(r.block) : memberVerdicts(r.t)) : {};
   // ROLLING (operator 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands;

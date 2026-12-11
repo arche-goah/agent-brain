@@ -598,7 +598,8 @@ PCWD="$G" probe "control: a single PR outside a train whose review names an olde
 # train/next -> main needs ONE review at its head by another instance with a verdict line per member.
 rm -f "$T"/pr-[0-9]*.json   # members carry no own review here unless a case gives one (rolling, below)
 # $1 body, $2 base, $3 head branch, $4 head sha, $5 comma list of comment files
-rel() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$@" > "$T/pr.json"; }
+# PRBY (the PR author's login) and BY (every comment's login, MEMBER) are optional: set, they are written into the JSON
+rel() { node -e 'const fs=require("fs"); const by=process.env.BY; process.stdout.write(JSON.stringify({...(process.env.PRBY ? {author: {login: process.env.PRBY}} : {}), body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8"), ...(by ? {author: {login: by}, authorAssociation: "MEMBER"} : {})})), reviews: []}))' "$@" > "$T/pr.json"; }
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
 probe "a PR into train/next without a review of its own merges" "$M" allow
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
@@ -665,6 +666,43 @@ PCWD="$G" probe "release PR: every member reviewed rolling at its own head, no h
 mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 PCWD="$G" probe "control: no head review and one member without its own review holds" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
+# ONE WRITER end to end (#984, both reviews asked for it): the release review as a review block (scripts/review-post.py
+# --kind release). Trusted only from the login that owns its key (parties.json of the shared memory, written here):
+# alpha-gh = the release PR's author (key RA), beta-gh = the reviewer (key RK). The prose around the block says nothing.
+mkdir -p "$T/sm"
+printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {}}}, "beta": {"github": "beta-gh", "devices": {"beta-win": {}}}}}\n' > "$T/sm/parties.json"
+kf() { node -e 'console.log(require(process.argv[1]).keyFor(process.argv[2]))' "$(native "$ROOT/helpers/instance-key-gate.cjs")" "$1"; }
+RA=$(kf alpha-mac); RK=$(kf beta-win)
+RELK="## Merge train train/next <!-- instance-key: $RA -->
+- #7 m7 $a2
+- #8 m8 $b1"
+# rb: $1 file, $2 members field, $3 key, [$4 verdict, default approve]
+rb() { printf 'Release review of the whole train; read every member diff.\n<!-- review: kind=release verdict=%s head=%s model=claude-opus-5-5 os=- findings=0 members=%s -->\n<!-- instance-key: %s -->\n' "${4:-approve}" "$H1" "$2" "$3" > "$T/$1"; }
+rb rb-all.md 7:a,8:a "$RK"
+rb rb-c.md 7:a,8:c "$RK" changes-requested
+rb rb-omit.md 7:a "$RK"
+rb rb-self.md 7:a,8:a "$RA"
+relb() { PRBY=alpha-gh BY="$1" rel "$RELK" main train/next "$H1" "$T/$2"; }
+SM="$(native "$T/sm")"
+relb beta-gh rb-all.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the reviewer's block at the head, every member approve" "$TH" allow
+relb beta-gh rb-c.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: one member changes-requested holds" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | SHARED_MEMORY_REPO="$SM" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"#8: changes-requested"*) case "$out" in *"#7: changes-requested"*) bad "  ... names #7 too: ${out:0:300}";; *) ok "  ... the deny names #8 only";; esac;; *) bad "  ... deny text: ${out:0:300}";; esac
+relb beta-gh rb-omit.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: a member missing from the members field holds" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | SHARED_MEMORY_REPO="$SM" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"no verdict line: #8"*) ok "  ... the deny names #8";; *) bad "  ... deny text: ${out:0:300}";; esac
+mpr 8 "$b1" "$T/th-m8-b1.md"; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the missing member with its own rolling review at its merged head passes (#981)" "$TH" allow
+rm -f "$T/pr-8.json"
+relb alpha-gh rb-self.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: a block by the release PR's own login and key does not count" "$TH" block
+relb alpha-gh rb-all.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the reviewer's key posted by the author's login does not count" "$TH" block
 # hole 4 (Windows review of the per-member verdict, 2026-12-10): a member merge whose tree is not the clean merge of its
 # parents carries a change no member review saw. H3 = H1 + member #9 merged with an extra file written in the merge.
 gc checkout -q -b m9 "$base"; gc commit -q --allow-empty -m c1; c1=$(git -C "$G" rev-parse HEAD)
