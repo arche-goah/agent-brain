@@ -59,7 +59,6 @@ BOOT_T0=$(date +%s)
 # there at the next start is a start that never finished; the closing block names it once and marks it `killed`.
 BOOT_LOG="$R/.claude-state/bootup-times.log"
 BOOT_START_LINE="$(date +%Y-%m-%dT%H:%M:%S) started $$"
-BOOT_UNFINISHED=$(grep -ac ' started ' "$BOOT_LOG" 2>/dev/null)
 mkdir -p "$(dirname "$BOOT_LOG")" 2>/dev/null && printf '%s\n' "$BOOT_START_LINE" >> "$BOOT_LOG" 2>/dev/null
 BOOT_PARTS=$(mktemp "${TMPDIR:-/tmp}/bootup-parts.XXXXXX" 2>/dev/null || true)
 boot_mark() { [[ -n "${BOOT_PARTS:-}" ]] && printf '%s %s\n' "$1" "$(date +%s)" >> "$BOOT_PARTS"; return 0; }
@@ -1121,15 +1120,27 @@ else
     mkdir -p "$R/.claude-state" 2>/dev/null && date +%Y-%m-%d > "$boot_warned" 2>/dev/null
   fi
 fi
-if [[ "${BOOT_UNFINISHED:-0}" =~ ^[1-9][0-9]*$ ]]; then
-  boot_killed=$(grep -a ' started ' "$BOOT_LOG" 2>/dev/null | grep -avxF "$BOOT_START_LINE" | tail -1 | cut -d' ' -f1)
-  body+=$'\n'"!! ${BOOT_UNFINISHED} earlier session start(s) never finished (last began ${boot_killed:-?}) - most likely killed at the ${boot_limit} s limit, so their report never arrived. Read the slowest parts above or in the next long start."
+# Only a `started` line whose process is gone counts (Windows review of #983: a second session starting in the same
+# minute is alive, not killed; `kill -0` asks the shell, which on Git Bash knows its MSYS pids).
+boot_dead=""
+while IFS= read -r l; do
+  [[ "$l" == "$BOOT_START_LINE" ]] && continue
+  boot_p=${l##* }
+  [[ "$boot_p" =~ ^[0-9]+$ ]] && kill -0 "$boot_p" 2>/dev/null && continue
+  boot_dead+="$l"$'\n'
+done < <(grep -a ' started ' "$BOOT_LOG" 2>/dev/null)
+if [[ -n "$boot_dead" ]]; then
+  boot_n=$(printf '%s' "$boot_dead" | grep -ac ' started ')
+  boot_killed=$(printf '%s' "$boot_dead" | tail -1 | cut -d' ' -f1)
+  body+=$'\n'"!! ${boot_n} earlier session start(s) never finished (last began ${boot_killed:-?}) - most likely killed at the ${boot_limit} s limit, so their report never arrived. Read the slowest parts above or in the next long start."
 fi
-# this start's line is completed; the earlier unfinished ones become `killed` so they are named once
-# ponytail: a start of a second session running at this moment is marked killed too - two starts in the same seconds are rare
+# this start's line is completed; the dead unfinished ones become `killed` so they are named once; a live one stays
 if [[ -f "$BOOT_LOG" ]]; then
-  awk -v me="$BOOT_START_LINE" '$0 == me { next } / started / { sub(/ started /, " killed "); } { print }' "$BOOT_LOG" > "$BOOT_LOG.tmp" 2>/dev/null \
+  printf '%s' "$boot_dead" > "$BOOT_LOG.dead" 2>/dev/null
+  awk -v me="$BOOT_START_LINE" -v dead="$BOOT_LOG.dead" 'BEGIN { while ((getline d < dead) > 0) gone[d] = 1 }
+    $0 == me { next } ($0 in gone) { sub(/ started /, " killed "); } { print }' "$BOOT_LOG" > "$BOOT_LOG.tmp" 2>/dev/null \
     && mv "$BOOT_LOG.tmp" "$BOOT_LOG" 2>/dev/null
+  rm -f "$BOOT_LOG.dead"
 fi
 if mkdir -p "$R/.claude-state" 2>/dev/null && printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$boot_took" >> "$R/.claude-state/bootup-times.log" 2>/dev/null; then
   # ponytail: the log keeps its last 200 starts, trimmed when it passes 400 (the baseline moves on in steps of 200)
