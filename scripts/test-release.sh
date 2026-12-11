@@ -63,6 +63,14 @@ else bad "no full run rc=$rc head moved=$([ "$(G rev-parse HEAD)" = "$base" ] ||
 if grep -q -- "--event workflow_dispatch --commit $base --status success" "$T/gh.log" && ! grep -q -- "--event push --commit $base --status success" "$T/gh.log"; then
   ok "the wagon asks for a green workflow_dispatch run on the cut head; the push run is only read for its red"
 else bad "gh calls: $(cat "$T/gh.log")"; fi
+# the train/next wagon is told by its head, not its branch name (release 2.1.13: train/next was held by another worktree,
+# the wagon ran on train/wagon-* and skipped the full-run check, the members and the cut)
+G push -q origin train/next; G checkout -q -b train/wagon-other train/next
+out="$(GH_RUN="" W)"; rc=$?
+if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
+  ok "a wagon on another train/* name at origin/train/next's head is the train/next wagon (full run asked)"
+else bad "other name rc=$rc: $out"; fi
+G checkout -q train/next; G branch -q -D train/wagon-other
 out="$(GH_RUN=77 GH_RAN=2 W)"; rc=$?
 if [ $rc -ne 0 ] && [[ "$out" == *"no green full run"* ]] && [ "$(G rev-parse HEAD)" = "$base" ]; then
   ok "a full run with only two portability checks green is refused"

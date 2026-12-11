@@ -56,11 +56,17 @@ case "$CMD" in
     [ -z "$(git status --porcelain)" ] || die "worktree not clean"
     git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG exists already"
     base="$(git rev-parse HEAD)"
+    # The train/next wagon is the one on the head origin/train/next carries, whatever the local branch is called: a second
+    # worktree can hold the name train/next, and a wagon on another train/* name skipped the full-run check, the member
+    # list and the recorded cut without a word (release 2.1.13, macOS instance, register release-wagon-liest-branch-namen).
+    git fetch -q origin train/next 2>/dev/null
+    on_next=""
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ] || [ "$base" = "$(git rev-parse -q --verify origin/train/next 2>/dev/null)" ]; then on_next=1; fi
     # train/next: the wagon goes on a head whose FULL run went green - the one run per release on all three OS, started
     # by hand on the head to cut (ci.yml workflow_dispatch); only then the release PR's matrix is skipped (job `proven`,
     # release_only). A push to train/next runs ubuntu only (2026-12-10: every merge started ~60 min on Windows, the
     # next merge cancelled the pending one, and a head rarely got green while merges went on).
-    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+    if [ -n "$on_next" ]; then
       run=$(gh run list --workflow CI --branch train/next --event workflow_dispatch --commit "$base" --status success \
         --json databaseId -q '.[0].databaseId' 2>/dev/null)
       ran=0
@@ -85,7 +91,7 @@ case "$CMD" in
     # BEFORE the wagon commit and the recorded cut (Windows review of #919, N1): a commit without a PR merge stops the
     # wagon with the branch untouched, so the fix can still be pushed to train/next.
     members=""
-    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+    if [ -n "$on_next" ]; then
       git fetch -q origin main || die "fetch of main failed - the member list needs origin/main"
       list=$(node "$DN/helpers/train-members.cjs" "$DN" origin/main "$base") \
         || die "train/next carries a commit without a PR merge (named above) - merge every PR into train/next with a merge commit; revert or re-land the commit through a PR, then cut again. Nothing was committed."
@@ -118,7 +124,7 @@ PYEOF
     node "$DN/helpers/release-only.cjs" "$DN" "$base" HEAD || die "the wagon is not release-only - reset it: git reset --hard $base"
     [ "$(version_at HEAD)" = "$VER" ] && [ "$(ref_at HEAD)" = "$TAG" ] || die "the wagon does not carry version $VER and the $CHAN pin $TAG - reset it: git reset --hard $base"
     # train/next: the cut is recorded by the script, never typed - release-freeze-gate then holds only pushes to train/next
-    if [ "$(git rev-parse --abbrev-ref HEAD)" = "train/next" ]; then
+    if [ -n "$on_next" ]; then
       "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
         || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
