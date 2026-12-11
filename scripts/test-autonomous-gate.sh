@@ -195,7 +195,11 @@ p2 "mid-run, the operator asked nothing: the question tool stays refused (contro
 p2 "mid-run, the operator asked nothing: the dialog edit stays refused (control)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog command stays refused (control)" Bash '{"command":"gh pr close 7"}' "$RUN2" block
 p2 "the asking turn ended without a question: a later timer turn is outside the window" AskUserQuestion "$QQ" "$LATE2" block
-p2 "the gate's own words stay locked inside the window" Edit '{"file_path":".claude/rules/autonomous-patterns.json"}' "$ASK2" block
+# 2026-12-05 (operator: the interactive steps go through inside the question block, no extra question): own words open in
+# the operator's own turn, and stay locked in a turn the operator did not open
+p2 "the gate's own words open in the operator's asking turn" Edit '{"file_path":".claude/rules/autonomous-patterns.json"}' "$ASK2" allow
+p2 "the gate's own words stay locked mid-run (control)" Edit '{"file_path":".claude/rules/autonomous-patterns.json"}' "$RUN2" block
+p2 "the gate's own words stay locked after the asking turn ended (control)" Edit '{"file_path":".claude/rules/autonomous-patterns.json"}' "$LATE2" block
 out=$(out2 AskUserQuestion "$QQ" "$RUN2")
 case "$out" in *'Still autonomous because'*'not read as asking what is open'*'word lists'*) ok "the refusal names its measured reason and the reader (not read as an ask)";; *) bad "refusal without its reason: '${out:0:260}'";; esac
 out=$(out2 AskUserQuestion "$QQ" "$LATE2")
