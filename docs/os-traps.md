@@ -122,6 +122,7 @@ known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=11
 known:     scripts/test-open-items.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=2
+known:     scripts/review-post.py=2  # paths opened locally only (node CLI, pr-risk.json), never compared to slashed text; 2026-12-11
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
 known:     scripts/check-idiom-lint.py=10
@@ -245,6 +246,7 @@ known:     scripts/changelog-assemble.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
+known:     scripts/review-post.py=1  # the body file is written with newline="\n"; 2026-12-11
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
@@ -437,6 +439,8 @@ known:     scripts/test-release.sh=1
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
 known:     scripts/test-review-duty.sh=1
+known:     scripts/test-review-block.sh=1  # every temp path handed to node goes through native(); 2026-12-11
+known:     scripts/test-review-post.sh=1  # every temp path handed to python or node goes through native(); 2026-12-11
 known:     scripts/test-root-cause-gate.sh=1
 known:     scripts/test-root-files-gate.sh=1
 known:     scripts/test-run-keeper.sh=1
@@ -1341,6 +1345,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
+known:     scripts/test-review-post.sh=9
 instances: 3
 repeat:    no
 status:    closed

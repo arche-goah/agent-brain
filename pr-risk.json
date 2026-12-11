@@ -9,5 +9,7 @@
     "low":    {"build": "sonnet", "review": "sonnet"},
     "medium": {"build": "sonnet", "review": "opus"},
     "high":   {"build": "opus",   "review": "opus"}
-  }
+  },
+  "_review_block_from": "Read by helpers/review-block.cjs (cutoff). null = a review counts through its review block (scripts/review-post.py) or through its prose, as before. A date YYYY-MM-DD = a comment posted on or after it counts as an OK only through its block; its prose still holds (a negative verdict, a finding). Set once every instance posts through the writer (docs/content-review.md, \"One writer\").",
+  "review_block_from": null
 }

@@ -22,7 +22,7 @@
  * counts the rounds.
  *
  *   node helpers/train-freeze.cjs --pr-json FILE [--class C --why TEXT] -- '#N <sha>' ...
- * FILE: `gh pr view <train> --json body,headRefOid,comments,reviews`. Exit 0 = allowed (stdout: the record lines for
+ * FILE: `gh pr view <train> --json author,body,headRefOid,comments,reviews`. Exit 0 = allowed (stdout: the record lines for
  * the manifest), 1 = refused (stderr: why and what to do), 2 = could not read.
  */
 'use strict';

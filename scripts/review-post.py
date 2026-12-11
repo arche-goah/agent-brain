@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""review-post.py - the ONE writer of a review comment: content review, OS OK, findings, release member verdicts.
+
+    review-post.py <owner/repo> <pr> --kind content|os|content+os|release --verdict approve|changes-requested
+        --model <model id> --details-file <file>
+        [--os macOS|Windows|Linux]                            (kinds os, content+os)
+        [--fit T --design T --cost T --gaps T]                (kinds content, content+os, release)
+        [--finding <builder> blocking|non-blocking <what>]... (any kind)
+        [--member <n> approve|changes-requested <reason>]...  (kind release: one per member)
+
+It WRITES the body next to the details file (`<details>.review.md`) and PRINTS the post line
+`gh pr comment <n> -R <repo> --body-file <f>`; the session runs that line itself. It never posts: the text guards
+(public-text-guard, instance-key-gate) read only the command the tool runs (the reason scripts/post-os-ok.sh gives).
+
+WHY (operator order 2026-12-11, translated: "the form of a review must not block all the time; often there was a full
+content review and OK, but the comment was not in exactly the required form and everything blocked - a safe way that
+opens no hole but works reliably"). Measured that night by the Windows instance: three clean reviews held by prose
+readers (a PR number read as a finding count; "our two findings" read as open; a Cost line under 25 characters) and two
+holes (#970: request forms read as an OS OK; #979: "OK requested" read as an OK). The writer checks the form ONCE, at
+write time, with the gate's own rules, and puts the result in one machine-readable line, the review block
+(helpers/review-block.cjs) - the readers trust that line instead of re-reading the prose.
+
+What it refuses, each with its fix: a missing or too short Fit / Design / Cost / Gaps line (the gate's `missing()`,
+called through `node helpers/review-block.cjs labels`, so the rules have one source), a model that is no family of
+pr-risk.json `tiers`, a finding without a builder, a member line with a reason under 10 characters, an approve that
+still carries a blocking finding or a changes-requested member, no head, no instance key, a review of the poster's own
+PR, an OS-only post on another instance's PR (content-review-gate CHECK 3b asks it for the content lines), details
+that carry their own label, Model, Verdict, finding, review-block or instance-key line. The body is read back through the
+block reader before it is written: what it parses must be what was asked.
+
+The head is the PR's BRANCH read with `git ls-remote`, full 40 hex (as post-os-ok.sh). The key comes from
+scripts/instance_key.py (SHARED_MEMORY_SELF); without one nothing is written.
+Fixture seams: REVIEW_POST_DRY=1 prints the body; REVIEW_POST_HEAD sets the head (checked against the live head unless
+dry; REVIEW_POST_LIVE_HEAD stands in for it); REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
+Exit 0 = body written and the post line printed, 2 = refused or could not run.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import instance_key  # noqa: E402 - the one key reader
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe)
+
+KINDS = ["content", "os", "content+os", "release"]
+CONTENT_KINDS = ["content", "content+os", "release"]
+OSES = ["macOS", "Windows", "Linux"]
+LABELS = ["Fit", "Design", "Cost", "Gaps"]
+OWN_LINE_RX = re.compile(r"^\s*(?:[-*>]\s*)*(?:\*\*)?(fit|design|cost|gaps|model|verdict)(?:\*\*)?(?:\s*\([^)\n]*\))?\s*:", re.I | re.M)
+MARK_RX = re.compile(r"<!--\s*(?:review|instance-key|os-review):", re.I)
+HELP_LABEL = {
+    "Fit": "what already does this (rule, gate, script, skill); duplicate, extension or contradiction; right place",
+    "Design": "right object and level; a second copy of a rule; a simpler way; what it couples",
+    "Cost": "how often it runs, what it adds to context or a run, what it weakens",
+    "Gaps": "what you fed it to break it (inputs, edge cases, bypasses) and what came out",
+}
+
+
+def die(lines):
+    for line in lines:
+        print(f"review-post: {line}", file=sys.stderr)
+    sys.exit(2)
+
+
+def run(args, stdin=None):
+    try:
+        r = subprocess.run(args, input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def node_cli(cmd, text):
+    """helpers/review-block.cjs <cmd> on `text`: its JSON answer, or a refusal when node cannot run it."""
+    node = shutil.which("node")
+    out = run([node, os.path.join(ROOT, "helpers", "review-block.cjs"), *cmd], text) if node else None
+    if out is None:
+        die(["node could not run helpers/review-block.cjs - the label rules and the block reader live there; nothing written"])
+    return json.loads(out)
+
+
+def tiers():
+    try:
+        cfg = json_file.load(os.path.join(ROOT, "pr-risk.json"), {})
+    except json_file.Unreadable as e:
+        die([f"{e} - the model families are read there; nothing written"])
+    return [str(t).lower() for t in (cfg or {}).get("tiers", [])]
+
+
+def pr_view(repo, pr, fields):
+    out = run(["gh", "pr", "view", pr, "-R", repo, "--json", fields])
+    try:
+        return json.loads(out) if out else None
+    except ValueError:
+        return None
+
+
+def live_head(repo, pr):
+    v = pr_view(repo, pr, "headRefName,isCrossRepository")
+    ref = f"refs/heads/{v['headRefName']}" if v and not v.get("isCrossRepository") and v.get("headRefName") else f"refs/pull/{pr}/head"
+    out = run(["git", "ls-remote", f"https://github.com/{repo}", ref]) or ""
+    return out[:40].lower()
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="review-post.py", description="Write a review comment with its review block.")
+    ap.add_argument("repo")
+    ap.add_argument("pr")
+    ap.add_argument("--kind", required=True, choices=KINDS)
+    ap.add_argument("--verdict", required=True, choices=["approve", "changes-requested"])
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--os", choices=OSES)
+    ap.add_argument("--details-file", required=True)
+    for label in LABELS:
+        ap.add_argument(f"--{label.lower()}", default="")
+    ap.add_argument("--finding", nargs=3, action="append", default=[], metavar=("BUILDER", "BLOCKING", "WHAT"))
+    ap.add_argument("--member", nargs=3, action="append", default=[], metavar=("N", "VERDICT", "REASON"))
+    a = ap.parse_args()
+
+    errs = []
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo):
+        errs.append(f"repo '{a.repo}' is not OWNER/REPO")
+    if not re.fullmatch(r"\d+", a.pr):
+        errs.append(f"PR '{a.pr}' is not a number")
+    content = a.kind in CONTENT_KINDS
+    # details: present, and no line the writer writes itself
+    details = ""
+    try:
+        with open(a.details_file, "rb") as fh:
+            details = fh.read().decode("utf-8-sig").replace("\r\n", "\n").strip()
+    except OSError:
+        pass
+    if not details:
+        errs.append(f"details file '{a.details_file}' missing or empty - say what was read and run, above the block")
+    m = OWN_LINE_RX.search(details)
+    if m:
+        errs.append(f"the details carry their own `{m.group(1)}:` line - give it as --{m.group(1).lower()} (labels) or drop it "
+                    "(Model and Verdict are written from --model and --verdict); a second one would be read by the old prose readers")
+    if re.search(r"\*\*finding(?:\s+\d+)?\s*\(builder", details, re.I):
+        errs.append("the details carry a finding line - give each as --finding <builder> blocking|non-blocking <what>, so the "
+                    "block counts it")
+    if MARK_RX.search(details):
+        errs.append("the details carry a review, os-review or instance-key marker - remove it; the writer adds the one block and the key")
+    # model: a known family
+    fams = tiers()
+    if not re.fullmatch(r"[a-z0-9][\w.-]*", a.model, re.I) or not any(f in a.model.lower() for f in fams):
+        errs.append(f"--model '{a.model}' names no family of pr-risk.json tiers ({', '.join(fams)}) - write the model this review "
+                    "ran on as the transcript records it, e.g. claude-opus-5-5")
+    # os
+    if "os" in a.kind and not a.os:
+        errs.append(f"--kind {a.kind} needs --os macOS|Windows|Linux - the system this review ran on")
+    if "os" not in a.kind and a.os:
+        errs.append(f"--os is only for --kind os or content+os (this is {a.kind})")
+    # labels: the gate's own rules, through node
+    labels = "\n".join(f"{lab}: {getattr(a, lab.lower()).strip()}" for lab in LABELS if getattr(a, lab.lower()).strip())
+    if content:
+        for lab in node_cli(["labels", a.kind], labels):
+            got = getattr(a, lab.lower()).strip()
+            why = ("missing" if not got else "an empty word" if re.fullmatch(r"(?i)(n/?a|none|ok(ay)?|fine|lgtm|looks good|-+|yes|no)\.?", got)
+                   else "the same answer as another label" if sum(1 for x in LABELS if getattr(a, x.lower()).strip().lower() == got.lower()) > 1
+                   else f"too short ({len(got)} characters)")
+            errs.append(f"--{lab.lower()} is {why} - give a real answer, at least 25 characters, or a no with its reason "
+                        f"('None at run time.'); it answers: {HELP_LABEL[lab]}")
+    elif labels:
+        errs.append(f"--kind {a.kind} carries no content lines - use --kind content+os for an OS review with a content review")
+    # findings
+    findings = []
+    for builder, blocking, what in a.finding:
+        if not builder.strip() or builder.strip() in ("-", "?"):
+            errs.append(f"finding '{what[:60]}' has no builder - name who builds the fix (e.g. 'PR author', 'the Windows instance')")
+        if blocking not in ("blocking", "non-blocking"):
+            errs.append(f"finding '{what[:60]}': the second value is '{blocking}' - write blocking or non-blocking")
+        if len(what.strip()) < 10:
+            errs.append(f"finding by '{builder}': say what it is (at least 10 characters)")
+        findings.append((builder.strip(), blocking == "blocking", what.strip()))
+    n_block = sum(1 for f in findings if f[1])
+    if a.verdict == "approve" and n_block:
+        errs.append(f"approve with {n_block} blocking finding(s) - mark them non-blocking, or write --verdict changes-requested")
+    # members
+    members = []
+    for n, v, reason in a.member:
+        if not re.fullmatch(r"\d+", n):
+            errs.append(f"member '{n}' is not a PR number")
+        if v not in ("approve", "changes-requested"):
+            errs.append(f"member #{n}: '{v}' - write approve or changes-requested")
+        if len(reason.strip()) < 10:
+            errs.append(f"member #{n}: the reason '{reason.strip()}' is under 10 characters - say what was judged")
+        members.append((n, v, reason.strip()))
+    if a.kind == "release" and not members:
+        errs.append("--kind release needs one --member <n> approve|changes-requested <reason> per member of the train")
+    if a.kind != "release" and members:
+        errs.append(f"--member is only for --kind release (this is {a.kind})")
+    if len({n for n, _, _ in members}) != len(members):
+        errs.append("a member is named twice - one line per member")
+    if a.verdict == "approve" and any(v == "changes-requested" for _, v, _ in members):
+        errs.append("approve while a member says changes-requested - write --verdict changes-requested")
+    # key and author
+    key = instance_key.self_key()
+    if not key:
+        errs.append("no instance key (SHARED_MEMORY_SELF unset?) - the readers count only a text that carries one; nothing written")
+    author = os.environ.get("REVIEW_POST_AUTHOR_KEY")
+    if author is None:
+        body = (pr_view(a.repo, a.pr, "body") or {}).get("body")
+        author = instance_key.key_in(body) if body is not None else None
+        if body is None:
+            print(f"review-post: the body of {a.repo}#{a.pr} is unreadable - not checked whether this is your own PR", file=sys.stderr)
+    author = None if author in (None, "", "none") else author.lower()
+    if key and author == key and content:
+        errs.append(f"{a.repo}#{a.pr} carries your own instance key - a content review of your own PR is not counted; "
+                    "ask the other instance (an own OS check: --kind os)")
+    if key and author and author != key and a.kind == "os":
+        errs.append(f"{a.repo}#{a.pr} is another instance's PR - an OS review there carries the content review too "
+                    "(content-review-gate CHECK 3b): --kind content+os with --fit/--design/--cost/--gaps")
+    # head
+    dry = os.environ.get("REVIEW_POST_DRY") == "1"
+    head = (os.environ.get("REVIEW_POST_HEAD") or "").lower()
+    if not head and not errs:
+        head = live_head(a.repo, a.pr)
+    elif head and not dry and not errs:
+        live = (os.environ.get("REVIEW_POST_LIVE_HEAD") or live_head(a.repo, a.pr)).lower()
+        if live != head:
+            errs.append(f"REVIEW_POST_HEAD {head[:12]} is not the head of {a.repo}#{a.pr} ({live[:12] or 'unreadable'}) - leave it unset")
+    if not errs and not re.fullmatch(r"[0-9a-f]{40}", head):
+        errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged; is the branch pushed?")
+    if errs:
+        die(errs)
+
+    # the body: details, the lines old readers read, the block, the key
+    out = [details, ""]
+    for builder, blocking, what in findings:
+        out.append(f"**Finding (builder: {builder}{'' if blocking else ', non-blocking'}) - {what}**")
+    for n, v, reason in members:
+        out.append(f"- #{n}: {v} - {reason}")
+    if content:
+        out += [f"{lab}: {getattr(a, lab.lower()).strip()}" for lab in LABELS]
+    if a.os:
+        word = "OK" if a.verdict == "approve" else "FAIL"
+        out.append(f"**{a.os} {word} at head `{head[:7]}`** (the {a.os} instance).")
+        out.append(f"<!-- os-review: os={a.os} verdict={'ok' if a.verdict == 'approve' else 'fail'} head={head} -->")
+    out.append(f"Model: {a.model}")
+    out.append(f"Verdict: {'approve' if a.verdict == 'approve' else 'changes requested'} at {head}")
+    mem = ",".join(f"{n}:{'a' if v == 'approve' else 'c'}" for n, v, _ in members) or "-"
+    out.append(f"<!-- review: kind={a.kind} verdict={a.verdict} head={head} model={a.model} os={a.os or '-'} "
+               f"findings={n_block} members={mem} -->")
+    out.append(f"<!-- instance-key: {key} -->")
+    text = "\n".join(out) + "\n"
+
+    # read it back: the block must say what was asked, the labels must count
+    got = node_cli(["parse"], text)
+    want = {"kind": a.kind, "verdict": a.verdict, "head": head, "model": a.model, "os": a.os, "findings": n_block, "key": key,
+            "members": {n: ("a" if v == "approve" else "c") for n, v, _ in members} or None}
+    if not got or any(got.get(k) != v for k, v in want.items()):
+        die([f"the written body does not read back as asked (read: {got}) - nothing written; report this as a writer defect"])
+    if content and node_cli(["labels", a.kind], text):
+        die(["the written body loses a content line when read back - nothing written; report this as a writer defect"])
+
+    base = os.path.splitext(a.details_file)[0]
+    path = base + ".review.md"
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    if dry:
+        sys.stdout.write(text)
+        return 0
+    print(f"review-post: body written to {path} - post it with this line, run directly so the text guards see it:")
+    print(f"gh pr comment {a.pr} -R {a.repo} --body-file {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
