@@ -112,6 +112,9 @@ sleep 300 & FAKE=$!
 echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
 CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out6" 2>&1 & RUN=$!
 wait_for "$T/out6" "no second set" 50 && ok "the second session names the running set" || bad "no machine-set note: $(head -3 "$T/out6")"
+# The read start (`from`) is fixed just before "following its events", not before "no second set": a line written
+# between the two was never read - red on windows-latest three times on 2026-12-11 (cases 1 and 5 wait for it already).
+wait_for "$T/out6" "following its events" 50 || bad "no follow note after the machine-set note: $(head -3 "$T/out6")"
 echo "PR acme/3d-print-suite #6: seen through the set" >> "$I/.claude-state/collab-watch/events.log"
 wait_for "$T/out6" "seen through the set" 50 && ok "the running set's events reach it, filtered" || bad "not relayed: $(cat "$T/out6")"
 grep -q "NOTE: collaboration watch armed" "$T/out6" && bad "the second session armed a set of its own" || ok "the second session arms no set of its own"
