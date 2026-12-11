@@ -24,7 +24,7 @@ printf '{"type":"assistant","message":{"model":"claude-opus-5-5"}}\n' > "$T/t.js
 # The parties registry (shared memory's parties.json): a block counts only from the login that owns its key.
 # alpha = the PR author (two machines, one login), beta = the reviewer, self = this instance for merge-request-gate.
 mkdir -p "$T/sm"
-printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {}, "alpha-win": {}}}, "beta": {"github": "beta-gh", "devices": {"beta-win": {}}, "legacy_ids": ["beta-old"]}, "self": {"github": "self-gh", "devices": {"mac": {}}}}}\n' > "$T/sm/parties.json"
+printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {"os": "macos"}, "alpha-win": {"os": "windows"}}}, "beta": {"github": "beta-gh", "devices": {"beta-mac": {"os": "macos"}, "beta-win": {"os": "windows"}}, "legacy_ids": ["beta-old"]}, "self": {"github": "self-gh", "devices": {"mac": {"os": "macos"}}}}}\n' > "$T/sm/parties.json"
 export SHARED_MEMORY_REPO="$N/sm"
 kf() { node -e 'console.log(require(process.argv[1]).keyFor(process.argv[2]))' "$(native "$ROOT/helpers/instance-key-gate.cjs")" "$1"; }
 A=$(kf alpha-mac)    # the PR author's key
@@ -147,7 +147,7 @@ crg "a block that claims a stronger model than the session ran on is held (CHECK
 
 # --- merge-request-gate: findings and OS OKs
 KEY="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
-O=$B   # the reviewer: beta-win under the login beta-gh
+O=$(kf beta-mac)   # the reviewer's macOS machine under the login beta-gh (its block may carry os=macOS)
 printf '{"required_os": ["macOS"]}\n' > "$T/deps.json"
 mpr() { # $1 author key, then comment files as <file>[@<date>]
   local a="$1"; shift
@@ -197,6 +197,26 @@ BY=alpha-gh mpr $A "$N/m-forged.md"
 mrg "a forged OS OK (the reviewer's key, the PR author's login) is no macOS OK" block "$D"
 BY=stranger-gh mpr $A "$N/m-f1.md"
 mrg "control: an unknown login's block with findings=1 is not read as a block (its prose holds nothing either)" allow
+
+# which machine (Windows review of #984 at f678beb4): an os= verdict counts only from a key whose device runs that OS
+printf '{"required_os": ["Windows"]}\n' > "$T/deps-win.json"
+DW="$(native "$T/deps-win.json")"
+W=$(kf beta-win); L=$(kf beta-old)
+printf 'Ran it here.\n%s' "$(blk content+os approve $H claude-opus-5-5 macOS 0 - $W)" > "$T/m-win-mac.md"
+mpr $A "$N/m-win-mac.md"
+mrg "a Windows device's key with os=macOS is no macOS OK" block "$D"
+printf 'Ran it here.\n%s' "$(blk content+os approve $H claude-opus-5-5 Windows 0 - $W)" > "$T/m-win-win.md"
+mpr $A "$N/m-win-win.md"
+mrg "the same Windows device's key with os=Windows is the Windows OK" allow "$DW"
+printf 'Ran it here.\n%s' "$(blk content+os approve $H claude-opus-5-5 Windows 0 - $L)" > "$T/m-legacy.md"
+mpr $A "$N/m-legacy.md"
+mrg "a legacy id's key (no OS known) carries no OS OK" block "$DW"
+mpr $A "$N/m-win-mac.md"
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T")\",\"tool_input\":{\"command\":\"$M\"}}" \
+      | SHARED_MEMORY_REPO="$N/none" CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" \
+        MERGE_REQUEST_GATE_GH="$(native "$T/gh.js")" MERGE_REQUEST_GATE_OS=win32 MERGE_REQUEST_GATE_DEPS="$D" node "$(native "$MRG")" 2>&1); rc=$?
+assert_allow "registry absent (floor path): the OS of a member login's block is not bound" "$out" "$rc"
+case "$out" in *"OS of its os= field is not checked"*) ok "  ... and stderr says the OS is not checked";; *) bad "  ... no stderr note: ${out:0:200}";; esac
 
 # --- os-review: the hand-review reader reads a trusted block only with the PR context
 hr() { printf '%s' "$1" | node -e 'let d="";process.stdin.on("data",(c)=>d+=c).on("end",()=>{const o=require(process.argv[1]);process.stdout.write(String(o.handReview(d,"macOS",{ctx:{author:process.argv[2],authorLogin:"alpha-gh",head:process.argv[3],login:process.env.BY,association:"MEMBER"}})))})' "$(native "$OSR")" "$2" "$H"; }

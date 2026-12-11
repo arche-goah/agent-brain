@@ -115,8 +115,11 @@ const authorKey = (body) => ((KEY_RX.exec(String(body || '')) || [])[1] || '').t
  * The registry path is the one the other helpers use ($SHARED_MEMORY_REPO, else ~/Projects/brain-shared-memory).
  * Registry unreadable (a fresh brain, CI): a floor - the comment's authorAssociation is OWNER, MEMBER or COLLABORATOR
  * and its login is not the PR author's; said once on stderr.
+ * WHICH MACHINE (Windows review of #984 at f678beb4): an `os=X` block counts only when the device behind its key runs X
+ * (`devices.<id>.os`, or a bare string there; case aside). A legacy id has no OS, so its key carries no OS verdict; nor
+ * does a device whose OS is unknown. On the floor path no OS can be bound - said on stderr.
  */
-let REG;   // undefined = not read yet; null = unreadable; else { <login>: Set<key> }
+let REG;   // undefined = not read yet; null = unreadable; else { <login>: Map<key, os|null> }
 function registry() {
   if (REG !== undefined) return REG;
   const repo = process.env.SHARED_MEMORY_REPO || path.join(require('os').homedir(), 'Projects', 'brain-shared-memory');
@@ -126,16 +129,21 @@ function registry() {
     REG = {};
     for (const p of Object.values((d && d.people) || {})) {
       if (!p || typeof p !== 'object') continue;
-      const ids = [...Object.keys(p.devices || {}), ...(Array.isArray(p.legacy_ids) ? p.legacy_ids : [])];
+      const osOf = (d) => { const o = typeof d === 'string' ? d : d && d.os; return typeof o === 'string' && o ? o.toLowerCase() : null; };
+      const ids = [...Object.entries(p.devices || {}).map(([id, d]) => [id, osOf(d)]),
+        ...(Array.isArray(p.legacy_ids) ? p.legacy_ids : []).map((id) => [id, null])];
       for (const login of [].concat(p.github || [])) {
-        const set = REG[String(login).toLowerCase()] = REG[String(login).toLowerCase()] || new Set();
-        for (const id of ids) set.add(keyFor(String(id).trim().toLowerCase()));
+        const map = REG[String(login).toLowerCase()] = REG[String(login).toLowerCase()] || new Map();
+        for (const [id, os] of ids) {
+          const k = keyFor(String(id).trim().toLowerCase());
+          if (!map.has(k) || map.get(k) === null) map.set(k, os);   // a device entry beats a legacy id of the same name
+        }
       }
     }
   } catch (e) {
     REG = null;  // CHECK-OK: no registry = the authorAssociation floor below, said on stderr; never "trusted by default"
     console.error('review-block: parties.json of the shared memory unreadable - a review block counts only from an '
-      + 'OWNER/MEMBER/COLLABORATOR login other than the PR author\'s');
+      + 'OWNER/MEMBER/COLLABORATOR login other than the PR author\'s, and the OS of its os= field is not checked');
   }
   return REG;
 }
@@ -150,7 +158,11 @@ function trusted(text, ctx) {
   if (!author || b.key === author || !login) return null;
   if (!/^[0-9a-f]{40}$/.test(head) || b.head !== head) return null;
   const reg = registry();
-  if (reg) return reg[login] && reg[login].has(b.key) ? b : null;
+  if (reg) {
+    if (!reg[login] || !reg[login].has(b.key)) return null;
+    // an OS verdict only from a machine of that OS
+    return !b.os || reg[login].get(b.key) === b.os.toLowerCase() ? b : null;
+  }
   const prLogin = String(ctx.authorLogin || '').toLowerCase();
   const member = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(String(ctx.association || '').toUpperCase());
   return member && prLogin && login !== prLogin ? b : null;

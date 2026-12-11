@@ -103,10 +103,12 @@ What the readers trust (`helpers/review-block.cjs`, shared by content-review-gat
 a block counts ONLY when it is the one block of its comment, at that place, every field well formed, by an instance
 OTHER than the PR author (the key in the PR body), at the PR's CURRENT head (the full sha), and POSTED BY THE LOGIN THAT
 OWNS ITS KEY: the comment's GitHub login is a party of the shared memory's `parties.json` and the block's key is one of
-that login's instance keys (two machines of one person share a login and have two keys; both count). The key alone is
+that login's instance keys (two machines of one person share a login and have two keys; both count); an `os=X` block
+counts only when the device behind its key runs X (`devices.<id>.os`; a legacy id has no OS and carries no OS
+verdict). The key alone is
 typed text — on a public repo anyone could copy it (Windows review of #984). Without a readable `parties.json` (a fresh
 brain, CI) the floor is: the comment's author association is OWNER, MEMBER or COLLABORATOR and its login is not the PR
-author's, said once on stderr. Then its fields decide
+author's, and the OS of a block is not bound - both said once on stderr. Then its fields decide
 alone — verdict, model, blocking findings (`findings=0` holds nothing, `>0` holds), the OS OK (`os=` with approve),
 the member verdicts of a release review — and no word of the prose around it is read. Two blocks, a malformed field,
 the author's own block or an older head: the block is unread and the comment is read by the prose path, as before.
