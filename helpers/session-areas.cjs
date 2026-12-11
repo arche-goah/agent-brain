@@ -321,7 +321,15 @@ function claimCmd() {
 }
 
 function overlapLine(me, o) {
-  return `OVERLAP: ${me.name} and ${o.peer.name} — ${o.why} ${tilde(o.path)}. Coordinate now: SendMessage to ${o.peer.name} (its ListAgents name), agree who owns which area, then record it with \`${claimCmd()}\`.`;
+  // A peer's write into THIS session's claim (id with `|m|`): a re-claim keeps the first claim's time, so `claim` alone
+  // never settles it - the line came back on every watch re-arm after the owner had re-claimed with a note (measured
+  // 2026-12-11, macOS instance: claim at 06:59Z, the agreed peer write at 07:58Z, five repeats over three hours).
+  // Release and claim again starts the claim now, and writes older than that stop meeting it (claimMeets).
+  const cmd = claimCmd();
+  const settle = String(o.key || '').includes('|m|')
+    ? `\`${cmd.replace(/ claim <path> --note "<what>"$/, ` release ${tilde(o.path)}`)}\` and then \`${cmd.replace('<path>', tilde(o.path))}\` (a re-claim alone keeps the old claim time)`
+    : `\`${cmd}\``;
+  return `OVERLAP: ${me.name} and ${o.peer.name} — ${o.why} ${tilde(o.path)}. Coordinate now: SendMessage to ${o.peer.name} (its ListAgents name), agree who owns which area, then record it with ${settle}.`;
 }
 
 /** The transcript of session `id` in this brain; the folder rule has one home, turn-kind.cjs projectTranscriptDir. */
