@@ -60,12 +60,25 @@ def branches(decl):
     return out
 
 
+def fetch_reason(stderr):
+    """git's own reason for a failed fetch: its first `fatal:` line, else every line joined (Windows review of #864:
+    the LAST line read "and the repository exists.", the cause stood the line before)."""
+    lines = [ln.strip() for ln in (stderr or "").splitlines() if ln.strip()]
+    fatal = [ln for ln in lines if ln.startswith("fatal:")]
+    return (fatal[0] if fatal else " ".join(lines)) or "?"
+
+
+def is_checkout(core):
+    """core/ is a git checkout (a .git dir or file) - one reader for behind() and main()."""
+    return os.path.exists(os.path.join(core, ".git"))
+
+
 def behind(repo, decl, fetch=True):
     """[(branch, keys, n_ahead or None, tip, note)] for every declared core branch.
     note is "" when the branch was fetched now; when it was not, note starts with "not fetched"."""
     core = os.path.join(repo, "core")
     res = []
-    if not os.path.exists(os.path.join(core, ".git")):
+    if not is_checkout(core):
         return res
     failed = ""
     for b, keys in branches(decl).items():
@@ -77,7 +90,7 @@ def behind(repo, decl, fetch=True):
             try:
                 r = git(core, "fetch", "-q", "origin", f"+refs/heads/{b}:{ref}", timeout=FETCH_TIMEOUT)
                 if r.returncode:
-                    note = "not fetched: " + ((r.stderr or "").strip().splitlines() or ["?"])[-1]
+                    note = "not fetched: " + fetch_reason(r.stderr)
             except subprocess.TimeoutExpired:
                 note = f"not fetched: timeout after {FETCH_TIMEOUT} s"
             if note:
@@ -93,7 +106,10 @@ def behind(repo, decl, fetch=True):
 
 def guard_denies(repo, core, tip, marker):
     """The shared-working-copy guard's verdict on the merge this script is about to run: None (allowed) or
-    the guard's refusal text. The guard gets the hook input it would get for the same call typed by hand."""
+    the guard's refusal text. The guard gets the hook input it would get for the same call typed by hand.
+    On Windows the guard's "who works HERE" refinement does not reach this path: claude processes are listed without a
+    cwd and CLAUDE_SESSION_ID is often unset in a tool shell, so with any second session on the machine the count
+    alone decides and the merge needs the marker the refusal names (Windows review of #864) - safe, only less fine."""
     cmd = f"git -C {shlex.quote(core.replace(os.sep, '/'))} merge --no-ff {tip}"
     if marker:
         cmd += f" # MECHANISM-OK: {marker}"
@@ -138,6 +154,9 @@ def main(argv):
     a = ap.parse_args(argv)
     repo = os.path.abspath(a.repo)
     core = os.path.join(repo, "core")
+    if not is_checkout(core):
+        print(f"alpha-catch-up: {core} is not a git checkout - nothing to compare (Windows review of #864)")
+        return 0
     rows = behind(repo, load(repo))
     if not rows:
         print("alpha-catch-up: no alpha names a core_branch")
