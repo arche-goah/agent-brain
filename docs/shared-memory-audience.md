@@ -125,6 +125,11 @@ and its person, never by an `os:` token). A new machine is one line in its perso
   name more than the OS ("the Windows instance is the machine that does it" is `os:windows` in other
   words), and `--one-machine-evidence` must give a URL, an existing file `path[:line]`, or the
   operator's quoted words with their date. Written as `one-machine-evidence:` beside the reason.
+- `scripts/shared-memory-post.py request --check-on <os>[,<os>]` (2026-12-10): the writer DECLARES the OS a
+  check is asked on (written as `check-on:`); a request addressed to `os:<os>` counts as asked on that OS. The
+  post never reads the OS from the words - a promise ("I re-check each delta on macOS") or a description ("that
+  run is the check at the new base") is no request. The routing rules above apply to the declared OS; only the
+  title is still read with the lint's check-9 reader, so the post never writes what the lint refuses.
 - `shared-memory-lint.py --staged` — the same checks as a commit gate: only the staged fact
   files and the LOG headings the commit ADDS are judged (entry checks only, no repo-wide
   debts). Wire it into the git pre-commit hook of every machine that writes to the shared

@@ -87,6 +87,7 @@ such comparison misses and every such link is unfollowable.
 pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
+known:     scripts/alpha_catch_up.py=6
 known:     scripts/feedback-change-check.py=1
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=24
@@ -102,6 +103,7 @@ known:     scripts/check-catalog.py=25
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
+known:     scripts/gh-conditional.py=1
 known:     scripts/hook-coverage.py=30
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
@@ -247,6 +249,7 @@ known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
 known:     scripts/english-only.py=1
 known:     scripts/gate-health.py=2
+known:     scripts/gh-conditional.py=2
 known:     scripts/invariant-check.py=1
 known:     scripts/invariant-index.py=1
 known:     scripts/ledger-one-exit.py=1
@@ -317,6 +320,7 @@ not resolve for a native process — the process reads nothing, and a gate that 
 BLOCK stays silent, which the fixture cannot distinguish from a gate working correctly.
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
+known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
 known:     scripts/test-always-loaded.sh=1
@@ -419,6 +423,7 @@ known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
 known:     scripts/test-promise-gate.sh=1
 known:     scripts/test-public-text-guard.sh=1
+known:     scripts/test-pr-overlap-gate.sh=1
 known:     scripts/test-python-probe.sh=1
 known:     scripts/test-question-codes.sh=1
 known:     scripts/test-question-gate.sh=1
@@ -477,6 +482,7 @@ known:     scripts/test-loop-watchdog-alarm.sh=1
 known:     scripts/test-check-idiom-lint.sh=1
 known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
+note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in gh (seam PR_OVERLAP_GH) for the every-open-PR case; both paths go to git and node through native.
 known:     scripts/test-train-members.sh=1
 instances: 3
 repeat:    yes

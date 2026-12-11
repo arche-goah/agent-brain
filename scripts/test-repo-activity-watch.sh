@@ -24,7 +24,8 @@ mkdir -p "$T/bin" "$T/data" "$T/clones"
 # fails only those calls, with gh's error on stderr. A REST call with a query string is answered
 # like GitHub: `since` on the LAST UPDATE and inclusive, `sort`/`direction`, `per_page`/`page`
 # (default order: ascending id = file order). The temp dir never reaches a native process as
-# data: python reads the answer file on stdin.
+# data: python reads the answer file on stdin, and the fake reaches gh-conditional.py only as a
+# native path (GH_CONDITIONAL_GH below).
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_DOWN:-0}" = 1 ] && exit 1
@@ -39,8 +40,16 @@ if [ "$1" = api ] && [ "$2" = graphql ]; then
   [ -f "$f" ] || f=""
 elif [ "$1" = api ]; then
   [ "$2" = rate_limit ] && { echo "${FAKE_RATE:-{\}}"; exit 0; }
-  path="${2%%\?*}"; repo=$(printf '%s' "$path" | cut -d/ -f3)
-  case "$2" in *\?*) query="${2#*\?}" ;; esac
+  # `gh api [-i] [-H "If-None-Match: <etag>"] <path>` (scripts/gh-conditional.py): with -i the answer carries its
+  # status line and an ETag; a matching If-None-Match gets 304 and no body, as GitHub answers (wrapped at the end,
+  # after the failure and paging cases, so a conditional request pages and fails like a plain one)
+  inm=""; head=0; shift
+  while [ $# -gt 1 ]; do
+    case "$1" in -i) head=1 ;; -H) shift; case "$1" in If-None-Match:*) inm="${1#If-None-Match: }" ;; esac ;; esac; shift
+  done
+  [ -n "${FAKE_LOG:-}" ] && echo "api ${inm:+inm=$inm }$1" >> "$FAKE_LOG"
+  path="${1%%\?*}"; repo=$(printf '%s' "$path" | cut -d/ -f3)
+  case "$1" in *\?*) query="${1#*\?}" ;; esac
   chan=$(printf '%s' "$path" | cut -d/ -f4-5 | tr '/' '-')
   f="$FAKE_DIR/$repo.$chan.json"
 elif [ "$1" = pr ] && [ "$2" = list ]; then
@@ -63,6 +72,13 @@ case " ${FAKE_FAIL:-} " in
   *" $repo.$chan "*) echo "${FAKE_FAIL_MSG:-HTTP 502: Bad Gateway} (https://api.github.com/repos/acme/$repo)" >&2; exit 1 ;;
 esac
 if [ "$chan" = reviews ] && [ -z "$f" ]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'; exit 0; fi
+# A conditional request: the same answer as a plain one (paged), with a status line and an ETag.
+if [ "${head:-0}" = 1 ]; then
+  body="$(FAKE_LOG= "$0" api "$1")"
+  tag="\"$(printf '%s' "$body" | cksum | cut -d' ' -f1)\""
+  [ -n "$inm" ] && [ "$inm" = "$tag" ] && { printf 'HTTP/2.0 304 Not Modified\r\nEtag: %s\r\n\r\n' "$tag"; exit 1; }
+  printf 'HTTP/2.0 200 OK\r\nEtag: %s\r\n\r\n%s' "$tag" "$body"; exit 0
+fi
 # GraphQL pages like GitHub: `first: n` after the opaque cursor (here the index), with pageInfo.
 if [ "$chan" = reviews ]; then
   "$PY" -c '
@@ -95,6 +111,11 @@ fi
 [ -f "$f" ] && cat "$f" || echo '[]'
 EOF
 chmod +x "$T/bin/gh"
+# gh-conditional.py starts gh from Python, and on Windows a bare `gh` resolves by PATHEXT to the real CLI, never to the
+# bash fake above (Windows review of #886: the comment cases reached the real API). Name the fake explicitly, through
+# bash, in native form; exported so no child of this fixture can reach the real gh that way.
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+export GH_CONDITIONAL_GH="'$(native "$(command -v bash)")' '$(native "$T/bin/gh")'"
 
 D="$T/data"
 printf '%s' '[
@@ -453,6 +474,26 @@ hasnt "a draft seen the first time is stored, not reported" "READY" "$out"
 out=$(printf '%s' "$d2" | REPO_ACTIVITY_HEADS="$H" "$PY" "$HERE/repo-activity-filter.py" open acme/one 2026-06-01T00:00:00Z - -)
 has   "a draft turned ready is a READY line (the author's done)" "READY acme/one #6: done soon (draft marked ready for review; PR by peer)" "$out"
 hasnt "turning ready with the same head is no PUSH" "PUSH acme/one #6" "$out"
+
+# 2026-12-08: the comment lists are asked conditionally - a round in which nothing changed costs no budget (GitHub does
+# not count a 304), and a change after it still arrives
+echo "conditional requests: a quiet round answers 304 from the cache"
+seed k; : > "$T/fake.log"
+out1=$(run k "acme/one" FAKE_LOG="$T/fake.log")
+out2=$(run k "acme/one" FAKE_LOG="$T/fake.log")
+out3=$(run k "acme/one" FAKE_LOG="$T/fake.log")
+inm=$(grep -c "inm=" "$T/fake.log")
+[ "$inm" -ge 2 ] && ok || bad "a repeated round asks with If-None-Match" "$(cat "$T/fake.log")"
+hasnt "a 304 round repeats nothing" "COMMENT acme/one u1" "$out3"
+printf '%s' '[{"created_at":"2026-01-05T00:00:00Z","user":{"login":"peer"},"html_url":"u7","body":"after the quiet round"}]' > "$D/one.pulls-comments.json"
+out4=$(run k "acme/one" FAKE_LOG="$T/fake.log")
+has   "a change after a 304 round still arrives" "COMMENT acme/one u7 [peer]" "$out4"
+rm -rf "$T/state/repo-activity-k-etags"; out5=$(run k "acme/one" FAKE_LOG="$T/fake.log")
+hasnt "without its cache the watch asks plainly and repeats nothing (control)" "COMMENT acme/one u7" "$out5"
+# Windows review of #886: the fake is reached through GH_CONDITIONAL_GH, never through PATH - with the fake NOT on PATH
+# the comment list still comes from it (on the first head a bare `gh` ran: the real CLI, or none)
+out=$(env FAKE_DIR="$D" "$PY" "$HERE/gh-conditional.py" "$(native "$T/probe-etags")" "repos/acme/one/issues/comments?since=2026-01-01T00:00:00Z" 2>&1)
+has   "gh-conditional runs the gh the fixture names, not the one on PATH" '"u1"' "$out"
 
 echo
 if [[ $fails -eq 0 ]]; then echo "test-repo-activity-watch: all $checks checks passed"; exit 0; fi
