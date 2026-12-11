@@ -59,7 +59,7 @@ after the tag (`close`) they go in ONE BY ONE, in this order:
     moved, re-run before the merge (GitHub does not re-run a PR's CI on a base move); none = run it (seconds when the
     branch is already in the head). Every merge moves the branch, so the list is read again after each merge.
 It prints the order and, only after the tag, the commands for the session - it never merges (the merge stays a session
-action under the gates). PRs come from `gh pr list --base <branch>` inside the core clone (RELEASE_SCOPE_QUEUE_FIXTURE =
+action under the gates). PRs come from `gh pr list --base <branch> --limit 200` inside the core clone (RELEASE_SCOPE_QUEUE_FIXTURE =
 a JSON file in that output form); the branch head from `git ls-remote origin` in the clone. Exit 0 = listed, 1 = the
 PRs or the branch head could not be read.
 
