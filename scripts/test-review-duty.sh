@@ -34,7 +34,7 @@ else if (a[0] === 'pr' && a[1] === 'comment') {
   process.stdout.write(JSON.stringify({ comments: [...pr.comments, ...race, ...posted().filter((c) => c.nr === a[2])] }));
 } else { process.stderr.write('fake gh: ' + a.join(' ')); process.exit(1); }
 EOF
-printf 'require("fs").writeFileSync(process.env.CLAUDE_LOG, JSON.stringify(process.argv.slice(2)))\n' > "$T/claude.js"
+printf 'const fs = require("fs"); fs.writeFileSync(process.env.CLAUDE_LOG, JSON.stringify(process.argv.slice(2))); fs.writeFileSync(process.env.CLAUDE_LOG + ".cwd", process.cwd())\n' > "$T/claude.js"
 
 brain() { # $1 = the review_duty block as JSON
   rm -rf "$T/brain"; mkdir -p "$T/brain/.claude/rules"
@@ -172,7 +172,12 @@ run; expect "injected text in a known peer's ask: owed, but none of it reaches t
 argv_has() { node -e 'const a = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const want = process.argv.slice(2);
   process.exit(want.every((w) => a.includes(w)) ? 0 : 1)' "$(native "$T/claude.log")" "$@"; }
 brain '{"enabled": true}'; pr "$TRAIN" '[]'
-run; expect "the run carries the narrow tool list (restricted, no MCP, dontAsk, review commands only)" "$(launched && argv_has --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash --permission-mode dontAsk --allowedTools 'Read Grep Glob Bash(gh pr view:*) Bash(gh pr diff:*) Bash(gh pr comment:*) Bash(bash core/scripts/test-*)'; echo $?)"
+run; expect "the run carries the narrow tool list (restricted, no MCP, dontAsk, review commands of this PR only)" "$(launched && argv_has --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash --permission-mode dontAsk --allowedTools 'Read(./**) Grep(./**) Glob(./**) Bash(gh pr view 946 -R o/core:*) Bash(gh pr diff 946 -R o/core:*) Bash(gh pr comment 946 -R o/core:*) Bash(bash scripts/test-*)'; echo $?)"
+# second delta review at b4f5971: --restricted drops the brain's deny rules too, so the file tools must not reach the brain
+allowed() { node -e 'const a = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(a[a.indexOf("--allowedTools") + 1] || "")' "$(native "$T/claude.log")"; }
+expect "no bare Read/Grep/Glob: every file rule is scoped to the run's directory" "$(allowed | tr ' ' '\n' | grep -aqE '^(Read|Grep|Glob)$' && echo 1 || echo 0)"
+expect "the comment rule names this PR and repo, no bare gh pr comment" "$(allowed | grep -aqF 'Bash(gh pr comment 946 -R o/core:*)' && ! allowed | grep -aqF 'Bash(gh pr comment:*)'; echo $?)"
+expect "the run starts in the core checkout, not in the brain root (a Read of a brain file is outside it)" "$([ "$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]))' "$(cat "$T/claude.log.cwd")")" = "$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]))' "$(native "$ROOT")")" ] && [ "$(native "$ROOT")" != "$(native "$T/brain")" ]; echo $?)"
 expect "the order hands the run its key, since --restricted loads no hook to add it" "$(grep -q "instance-key: $ME" "$T/claude.log"; echo $?)"
 for widen in '"--dangerously-skip-permissions"' '"--permission-mode", "bypassPermissions"' '"--allowedTools", "Bash"' '"--tools", "default"' '"--settings", "x.json"'; do
   brain "{\"enabled\": true, \"claude_args\": [$widen]}"; pr "$TRAIN" '[]'
