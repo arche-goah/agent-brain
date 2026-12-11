@@ -21,8 +21,17 @@ printf 'process.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "ut
 mkdir -p "$T/core" "$T/brain/.claude"
 printf '{"type":"assistant","message":{"model":"claude-opus-5-5"}}\n' > "$T/t.jsonl"
 
-A=aaaaaaaaaa   # the PR author's key
-B=bbbbbbbbbb   # the reviewing instance's key
+# The parties registry (shared memory's parties.json): a block counts only from the login that owns its key.
+# alpha = the PR author (two machines, one login), beta = the reviewer, self = this instance for merge-request-gate.
+mkdir -p "$T/sm"
+printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {}, "alpha-win": {}}}, "beta": {"github": "beta-gh", "devices": {"beta-win": {}}, "legacy_ids": ["beta-old"]}, "self": {"github": "self-gh", "devices": {"mac": {}}}}}\n' > "$T/sm/parties.json"
+export SHARED_MEMORY_REPO="$N/sm"
+kf() { node -e 'console.log(require(process.argv[1]).keyFor(process.argv[2]))' "$(native "$ROOT/helpers/instance-key-gate.cjs")" "$1"; }
+A=$(kf alpha-mac)    # the PR author's key
+A2=$(kf alpha-win)   # the PR author's person, second machine, same login
+B=$(kf beta-win)     # the reviewing instance's key
+export BY=beta-gh AS=MEMBER   # login and authorAssociation of every comment a pr() call writes (override per call)
+export PRBY=alpha-gh    # the PR's author login
 H=0123456789abcdef0123456789abcdef01234567    # the PR's current head
 H0=fedcba9876543210fedcba9876543210fedcba98   # an older head
 GOOD="Fit: no existing gate asks for a design verdict, searched helpers/README.md
@@ -57,13 +66,13 @@ case "$p" in *'"members":{"7":"a","8":"c"}'*) ok "release members parse";; *) ba
 [ "$(parse "$(blk release approve $H claude-opus-5-5 - 0 7:a,8:c $B)")" = null ] && ok "an approve over a changes-requested member is unread" || bad "approve over a c member was read"
 mv=$(node -e 'const rb=require(process.argv[1]); const b=rb.parse(process.argv[2]); process.stdout.write(JSON.stringify(rb.memberVerdicts(b)))' "$(native "$RB")" "$(blk release changes-requested $H claude-opus-5-5 - 0 7:a,8:c $B)")
 case "$mv" in *'"7":{"ok":true'*'"8":{"ok":false'*) ok "the release block's members are the member verdicts";; *) bad "memberVerdicts: $mv";; esac
-tr=$(node -e 'const rb=require(process.argv[1]); const t=process.argv[2]; process.stdout.write([!!rb.trusted(t,{author:process.argv[3],head:process.argv[4]}), !!rb.trusted(t,{author:process.argv[5],head:process.argv[4]}), !!rb.trusted(t,{author:process.argv[3],head:process.argv[6]}), !!rb.trusted(t,{author:"",head:process.argv[4]})].join(" "))' "$(native "$RB")" "$(blk content approve $H claude-opus-5-5 - 0 - $B)" "$A" "$H" "$B" "$H0")
-[ "$tr" = "true false false false" ] && ok "trusted: another instance at the head only (author's key, old head, unknown author: no)" || bad "trusted: $tr"
+tr=$(node -e 'const rb=require(process.argv[1]); const t=process.argv[2]; const c=(o)=>Object.assign({author:process.argv[3],authorLogin:"alpha-gh",head:process.argv[4],login:"beta-gh",association:"MEMBER"},o); process.stdout.write([!!rb.trusted(t,c({})), !!rb.trusted(t,c({author:process.argv[5]})), !!rb.trusted(t,c({head:process.argv[6]})), !!rb.trusted(t,c({author:""})), !!rb.trusted(t,c({login:""}))].join(" "))' "$(native "$RB")" "$(blk content approve $H claude-opus-5-5 - 0 - $B)" "$A" "$H" "$B" "$H0")
+[ "$tr" = "true false false false false" ] && ok "trusted: another instance at the head only (author's key, old head, unknown author key, no login: no)" || bad "trusted: $tr"
 
 # --- content-review-gate: merge
 pr() { # $1 author key, $2 head, then comment files as <file>[@<date>]
   local a="$1" h="$2"; shift 2
-  node -e 'const fs=require("fs"); const [a,h,...cs]=process.argv.slice(1); process.stdout.write(JSON.stringify({body: "Risk: high - gate <!-- instance-key: "+a+" -->", headRefOid: h, files: [{path: "helpers/x-gate.cjs"}], comments: cs.map((e)=>{ const [f,d]=e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }), reviews: []}))' "$a" "$h" "$@" > "$T/pr.json"
+  node -e 'const fs=require("fs"); const [a,h,...cs]=process.argv.slice(1); process.stdout.write(JSON.stringify({author: {login: process.env.PRBY}, body: "Risk: high - gate <!-- instance-key: "+a+" -->", headRefOid: h, files: [{path: "helpers/x-gate.cjs"}], comments: cs.map((e)=>{ const [f,d]=e.split("@"); const c={body: fs.readFileSync(f,"utf8"), author: {login: process.env.BY}, authorAssociation: process.env.AS}; if (d) c.createdAt=d; return c; }), reviews: []}))' "$a" "$h" "$@" > "$T/pr.json"
 }
 crg() { # $1 label, $2 command, $3 block|allow
   local out rc
@@ -105,6 +114,24 @@ printf '%s\nModel: claude-opus-5-5\nVerdict: not OK - the reader keeps a second 
 pr $A $H "$N/b-ok.md@2026-12-05T10:00:00Z" "$N/p-neg.md@2026-12-05T12:00:00Z"
 REVIEW_BLOCK_FROM=2026-12-01 crg "cutoff set: a later prose not OK still holds (the prose holds, it no longer passes)" "$M" block
 
+# --- who posted it (Windows review of #984): the key in a comment is typed text; the login must own it
+# (BY / AS go on the pr() call: the login is written into the PR JSON there)
+BY=stranger-gh AS=NONE pr $A $H "$N/b-ok.md"
+crg "a block with the reviewer's key from an unknown login does not count" "$M" block
+BY=stranger-gh AS=MEMBER pr $A $H "$N/b-ok.md"
+crg "  ... nor from an unknown login that is a member" "$M" block
+BY=alpha-gh pr $A $H "$N/b-ok.md"
+crg "a block with the other party's key posted by the PR author's login does not count" "$M" block
+printf '%s\n%s' "$OTHER" "$(blk content approve $H claude-opus-5-5 - 0 - $A2)" > "$T/b-second.md"
+BY=alpha-gh pr $A $H "$N/b-second.md"
+crg "a block by the right login with its person's second-machine key counts (one login, two keys)" "$M" allow
+pr $A $H "$N/b-ok.md"
+SHARED_MEMORY_REPO="$N/none" crg "registry absent: a block by another MEMBER login counts" "$M" allow
+BY=alpha-gh pr $A $H "$N/b-ok.md"
+SHARED_MEMORY_REPO="$N/none" crg "registry absent: a block posted by the PR author's login does not count" "$M" block
+AS=NONE pr $A $H "$N/b-ok.md"
+SHARED_MEMORY_REPO="$N/none" crg "registry absent: a block by a login with no repo association does not count" "$M" block
+
 # --- content-review-gate: posting (CHECK 2, 3, 3b, 3c)
 pr $A $H
 printf 'Content review at the head. Our two findings from the first round are both in; #949 finding closed.\n%s' "$(blk content approve $H claude-opus-5-5 - 0 - $B)" > "$T/post-count.md"
@@ -120,11 +147,11 @@ crg "a block that claims a stronger model than the session ran on is held (CHECK
 
 # --- merge-request-gate: findings and OS OKs
 KEY="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
-O=0123456789
+O=$B   # the reviewer: beta-win under the login beta-gh
 printf '{"required_os": ["macOS"]}\n' > "$T/deps.json"
 mpr() { # $1 author key, then comment files as <file>[@<date>]
   local a="$1"; shift
-  node -e 'const fs=require("fs"); const [a,h,...cs]=process.argv.slice(1); process.stdout.write(JSON.stringify({body: "feat: x <!-- instance-key: "+a+" -->", headRefOid: h, statusCheckRollup: [], comments: cs.map((e)=>{ const [f,d]=e.split("@"); return d ? {body: fs.readFileSync(f,"utf8"), createdAt: d} : {body: fs.readFileSync(f,"utf8")}; }), reviews: []}))' "$a" "$H" "$@" > "$T/pr.json"
+  node -e 'const fs=require("fs"); const [a,h,...cs]=process.argv.slice(1); process.stdout.write(JSON.stringify({author: {login: process.env.PRBY}, body: "feat: x <!-- instance-key: "+a+" -->", headRefOid: h, statusCheckRollup: [], comments: cs.map((e)=>{ const [f,d]=e.split("@"); const c={body: fs.readFileSync(f,"utf8"), author: {login: process.env.BY}, authorAssociation: process.env.AS}; if (d) c.createdAt=d; return c; }), reviews: []}))' "$a" "$H" "$@" > "$T/pr.json"
 }
 mrg() { # $1 label, $2 block|allow, [$3 deps file, default none]
   local out rc
@@ -143,10 +170,10 @@ printf 'A rename was recommended before merge at %s; it is done.\n<!-- instance-
 mpr $A "$N/m-f0-prose.md"
 mrg "control: the same prose without a block still holds (head finding reader)" block
 printf 'Re-review.\n%s' "$(blk content changes-requested $H claude-opus-5-5 - 1 - $KEY)" > "$T/m-own1.md"
-mpr $A "$N/m-own1.md"
+BY=self-gh mpr $A "$N/m-own1.md"
 mrg "an own block with findings=1 is an open own finding" block
 printf 'Re-review.\n%s' "$(blk content approve $H claude-opus-5-5 - 0 - $KEY)" > "$T/m-own0.md"
-mpr $A "$N/m-own1.md" "$N/m-own0.md"
+BY=self-gh mpr $A "$N/m-own1.md" "$N/m-own0.md"
 mrg "a later own block with findings=0 closes it" allow
 D="$(native "$T/deps.json")"
 printf 'The macOS OK requested earlier: given now; nothing pending.\n%s' "$(blk content+os approve $H claude-opus-5-5 macOS 0 - $O)" > "$T/m-os.md"
@@ -162,8 +189,17 @@ REVIEW_BLOCK_FROM=2026-12-01 mrg "cutoff set: a prose macOS OK posted after it d
 mpr $A "$N/m-os-prose.md@2026-11-20T10:00:00Z"
 REVIEW_BLOCK_FROM=2026-12-01 mrg "cutoff set: a prose macOS OK posted before it still counts" allow "$D"
 
+# the Windows probe on #984: a kind=os block with another instance's public key, posted by a login that does not own it
+printf '%s' "$(blk content+os approve $H claude-opus-5-5 macOS 0 - $O)" > "$T/m-forged.md"
+BY=stranger-gh AS=NONE mpr $A "$N/m-forged.md"
+mrg "a forged OS OK (the reviewer's key, an unknown login) is no macOS OK" block "$D"
+BY=alpha-gh mpr $A "$N/m-forged.md"
+mrg "a forged OS OK (the reviewer's key, the PR author's login) is no macOS OK" block "$D"
+BY=stranger-gh mpr $A "$N/m-f1.md"
+mrg "control: an unknown login's block with findings=1 is not read as a block (its prose holds nothing either)" allow
+
 # --- os-review: the hand-review reader reads a trusted block only with the PR context
-hr() { printf '%s' "$1" | node -e 'let d="";process.stdin.on("data",(c)=>d+=c).on("end",()=>{const o=require(process.argv[1]);process.stdout.write(String(o.handReview(d,"macOS",{ctx:{author:process.argv[2],head:process.argv[3]}})))})' "$(native "$OSR")" "$2" "$H"; }
+hr() { printf '%s' "$1" | node -e 'let d="";process.stdin.on("data",(c)=>d+=c).on("end",()=>{const o=require(process.argv[1]);process.stdout.write(String(o.handReview(d,"macOS",{ctx:{author:process.argv[2],authorLogin:"alpha-gh",head:process.argv[3],login:process.env.BY,association:"MEMBER"}})))})' "$(native "$OSR")" "$2" "$H"; }
 [ "$(hr "$(cat "$T/m-os.md")" "$A")" = "$O" ] && ok "os-review: a trusted block is a macOS hand review" || bad "os-review trusted block: $(hr "$(cat "$T/m-os.md")" "$A")"
 [ "$(hr "$(cat "$T/m-req.md")" "$A")" = null ] && ok "os-review: the author's block is no hand review" || bad "os-review read the author's block"
 printf 'Re-run.\n%s' "$(blk content+os changes-requested $H claude-opus-5-5 macOS 1 - $O)" > "$T/m-os-cr.md"

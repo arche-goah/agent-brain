@@ -177,10 +177,11 @@ function sentences(text) {
  */
 const FORM_RX = /<!--\s*os-review:\s*([^>]*?)\s*-->/gi;
 /**
- * `ctx` = { author, head } (the PR author's instance key, the PR's full head sha): with it, the REVIEW BLOCK of
+ * `ctx` = review-block.cjs ctxOf(comment, pr) (the PR author's key and login, the PR's full head, the comment's login
+ * and authorAssociation): with it, the REVIEW BLOCK of
  * helpers/review-block.cjs is read too (ONE WRITER, 2026-12-11) - its os and verdict (approve = ok) are this text's
  * verdict for that OS, after any os-review line, when the block is by another instance than the author at the current
- * head. A request by the author (the #970 class) carries the author's key and is never read this way.
+ * head, posted by the login that owns its key. A request by the author (the #970 class) carries the author's key and is never read this way.
  */
 function structured(text, os, ctx) {
   let last = null;

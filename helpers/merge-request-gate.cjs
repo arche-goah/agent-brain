@@ -58,7 +58,7 @@ function target(cmd) {
 
 function readPr(t) {
   const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
+  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
   const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(out);
@@ -71,7 +71,7 @@ const { saysOk, saysNo, formSays, NAME_RX } = require('./os-review.cjs');
 const RB = require('./review-block.cjs');
 
 /** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs); with
- * `ctx` ({ author, head }) a trusted review block counts as that form. `prose` false (a comment from the review-block
+ * `ctx` (review-block.cjs ctxOf: the PR and the comment that carries the text) a trusted review block counts as that form. `prose` false (a comment from the review-block
  * cutoff on): only the forms count, never the words. */
 function textOk(x, os, shas, ctx, prose = true) {
   const form = formSays(x, os, shas, ctx);
@@ -183,13 +183,13 @@ function uncovered(pr, deps, repo, nr) {
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   const shas = headShas(pr);
   if (!shas.length) return [];
-  const ctx = { author: RB.authorKey(pr.body), head: pr.headRefOid };
-  const texts = [{ x: String(pr.body || ''), prose: true },
-    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c) }))]
+  // the body is the author's own text: no context, so no block in it is ever trusted
+  const texts = [{ x: String(pr.body || ''), prose: true, ctx: null },
+    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))]
     .filter(({ x }) => shas.some((s) => x.includes(s)));
   const byCi = ciProof(repo);
   return want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os))
-    && !texts.some(({ x, prose }) => textOk(x, os, shas, ctx, prose)));
+    && !texts.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
 }
 
 function gate(input) {
@@ -329,7 +329,7 @@ function findingOpen(pr, key, t, cmd) {
     if (!mine.test(b)) continue;
     // a review block at the head (helpers/review-block.cjs) says it in fields: blocking findings or changes-requested
     // open, else it closes - no word of its prose is read
-    const blk = RB.trustedIn(b, pr);
+    const blk = RB.trustedIn(c, pr);
     const s = blk ? (blk.findings > 0 || blk.verdict === 'changes-requested' ? 'open' : 'close') : says(b);
     if (s === 'open') open = b;
     else if (s === 'close') open = null;
@@ -362,16 +362,18 @@ function headFindingOpen(pr, key, t, cmd) {
   const head = String(pr.headRefOid || '').toLowerCase();
   if (!head) return 0;
   const mine = new RegExp(`instance-key:\\s*${key}\\b`, 'i');
-  const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || '')),
-    ...(pr.reviews || []).map((r) => String(r.body || ''))];
-  const hit = texts.find((b) => {
+  // the body has no comment author: its block is never trusted (null), only its prose is read
+  const items = [{ body: pr.body }, ...(pr.comments || []), ...(pr.reviews || [])];
+  const found = items.find((c) => {
+    const b = String((c && c.body) || '');
     if (mine.test(b)) return false;
-    // a review block at this head decides by its count of blocking open findings (helpers/review-block.cjs)
-    const blk = RB.trustedIn(b, pr);
+    // a review block at this head, by the login that owns its key, decides by its count of blocking open findings
+    const blk = c === items[0] ? null : RB.trustedIn(c, pr);
     if (blk) return blk.findings > 0;
     return HEAD_FINDING_RX.test(b) && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase()));
   });
-  if (!hit) return 0;
+  if (!found) return 0;
+  const hit = String(found.body || '');
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - a review finding names the current head \`${head.slice(0, 7)}\`:\n` +
     '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || (hit.match(/<!--\s*review:[^>]*-->/) || [''])[0]).trim().slice(0, 200) + '\n' +

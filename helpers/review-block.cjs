@@ -18,8 +18,9 @@
  * line, and every field is present once and well formed. Two blocks, an unknown or a repeated field, a short head, an
  * approve with blocking findings, an os field that does not fit the kind, or members on a non-release kind: unread
  * (null), never "the first one wins".
- * trusted(text, { author, head }): the block only when its key differs from the PR author's key (both known) and its
- * head IS the PR's current head (40 hex, compared whole). Anything else is read by the old prose path.
+ * trusted(text, ctx) / trustedIn(comment, pr): the block only when its key differs from the PR author's key (both
+ * known), its head IS the PR's current head (40 hex, compared whole), AND the comment's GitHub login owns that key in
+ * the parties registry (see registry() below). Anything else is read by the old prose path.
  * cutoff() / proseCounts(comment): `review_block_from` in pr-risk.json (null = both paths open). From that date on a
  * prose review only HOLDS (a negative verdict, a finding) and no longer counts as an OK; readers apply it.
  *
@@ -105,17 +106,60 @@ function parse(text) {
 /** The PR author's instance key (the first key in the PR body), '' when it has none. */
 const authorKey = (body) => ((KEY_RX.exec(String(body || '')) || [])[1] || '').toLowerCase();
 
+/**
+ * WHO POSTED IT (Windows review of #984, 2026-12-11): the key in a comment is a string anyone can type - on a public
+ * repo any account could post a block with another instance's public key. So a block is bound to the comment's
+ * GitHub author: the login must be a party of the shared memory's parties.json (`people.<p>.github`) and the block's key
+ * one of THAT login's instance keys (`devices` + `legacy_ids`, key = sha256("instance-key:" + id)[:10], the
+ * instance-key-gate's keyFor). Two machines of one person post under one login with two keys - both are that login's.
+ * The registry path is the one the other helpers use ($SHARED_MEMORY_REPO, else ~/Projects/brain-shared-memory).
+ * Registry unreadable (a fresh brain, CI): a floor - the comment's authorAssociation is OWNER, MEMBER or COLLABORATOR
+ * and its login is not the PR author's; said once on stderr.
+ */
+let REG;   // undefined = not read yet; null = unreadable; else { <login>: Set<key> }
+function registry() {
+  if (REG !== undefined) return REG;
+  const repo = process.env.SHARED_MEMORY_REPO || path.join(require('os').homedir(), 'Projects', 'brain-shared-memory');
+  const { keyFor } = require('./instance-key-gate.cjs');
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(repo, 'parties.json'), 'utf8'));
+    REG = {};
+    for (const p of Object.values((d && d.people) || {})) {
+      if (!p || typeof p !== 'object') continue;
+      const ids = [...Object.keys(p.devices || {}), ...(Array.isArray(p.legacy_ids) ? p.legacy_ids : [])];
+      for (const login of [].concat(p.github || [])) {
+        const set = REG[String(login).toLowerCase()] = REG[String(login).toLowerCase()] || new Set();
+        for (const id of ids) set.add(keyFor(String(id).trim().toLowerCase()));
+      }
+    }
+  } catch (e) {
+    REG = null;  // CHECK-OK: no registry = the authorAssociation floor below, said on stderr; never "trusted by default"
+    console.error('review-block: parties.json of the shared memory unreadable - a review block counts only from an '
+      + 'OWNER/MEMBER/COLLABORATOR login other than the PR author\'s');
+  }
+  return REG;
+}
+
+/** ctx = { author (the PR author's key), authorLogin, head, login (the comment's), association (its authorAssociation) }. */
 function trusted(text, ctx) {
   const b = parse(text);
   if (!b || !ctx) return null;
   const author = String(ctx.author || '').toLowerCase();
   const head = String(ctx.head || '').toLowerCase();
-  if (!author || b.key === author) return null;
+  const login = String(ctx.login || '').toLowerCase();
+  if (!author || b.key === author || !login) return null;
   if (!/^[0-9a-f]{40}$/.test(head) || b.head !== head) return null;
-  return b;
+  const reg = registry();
+  if (reg) return reg[login] && reg[login].has(b.key) ? b : null;
+  const prLogin = String(ctx.authorLogin || '').toLowerCase();
+  const member = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(String(ctx.association || '').toUpperCase());
+  return member && prLogin && login !== prLogin ? b : null;
 }
-/** trusted() with the context read from a PR object (body = the author's key, headRefOid = the head). */
-const trustedIn = (text, pr) => trusted(text, { author: authorKey(pr && pr.body), head: pr && pr.headRefOid });
+/** The trust context of comment `c` (gh JSON: body, author.login, authorAssociation) in PR `pr` (body, author, headRefOid). */
+const ctxOf = (c, pr) => ({ author: authorKey(pr && pr.body), authorLogin: pr && pr.author && pr.author.login,
+  head: pr && pr.headRefOid, login: c && c.author && c.author.login, association: c && c.authorAssociation });
+/** trusted() for a comment object of a PR object. */
+const trustedIn = (c, pr) => trusted(String((c && c.body) || ''), ctxOf(c, pr));
 
 const DATE_RX = /^\d{4}-\d{2}-\d{2}$/;
 /** The cutoff date, or null. pr-risk.json `review_block_from`; REVIEW_BLOCK_FROM (fixture seam) can only set an
@@ -172,4 +216,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { parse, trusted, trustedIn, authorKey, cutoff, proseCounts, asProse, memberVerdicts, KINDS, CONTENT_KINDS, OSES };
+module.exports = { parse, trusted, trustedIn, ctxOf, authorKey, cutoff, proseCounts, asProse, memberVerdicts, KINDS, CONTENT_KINDS, OSES };

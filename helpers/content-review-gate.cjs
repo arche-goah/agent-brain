@@ -203,7 +203,7 @@ function latestByKey(pr) {
       const key = k.toLowerCase();
       // ONE WRITER (operator 2026-12-11): a review block by another instance at this PR's head is a full content review
       // with its own verdict and model - the writer checked the four lines; no prose around it is read (helpers/review-block.cjs).
-      const b = RB.trustedIn(t, pr);
+      const b = RB.trustedIn(c, pr);   // the comment object: its login must own the key (registry)
       if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, block: b }; return; }
       // From `review_block_from` on, a prose review only holds: its negative verdict still counts, its OK no longer does.
       if (!RB.proseCounts(c) && !negative(verdictLine(t))) return;
@@ -400,7 +400,7 @@ function gh(args) {
   return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
-const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid,baseRefName,headRefName';
+const PR_FIELDS = 'author,body,comments,reviews,files,changedFiles,headRefOid,baseRefName,headRefName';
 /** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
 function releaseOnly(repo, nr) {
   try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }

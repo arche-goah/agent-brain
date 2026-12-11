@@ -71,7 +71,7 @@ const { asksOs, textOk, OS_RX } = require('../helpers/merge-request-gate.cjs');
 
 const OS_NAME = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
 const CLAIM_RX = /<!--\s*review-duty-claim:\s*([0-9a-f]{7,40})\s*-->/i;
-const FIELDS = 'number,title,isDraft,isCrossRepository,baseRefName,headRefOid,body,comments,reviews,files,changedFiles';
+const FIELDS = 'number,title,isDraft,isCrossRepository,baseRefName,headRefOid,author,body,comments,reviews,files,changedFiles';
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry-run');
 const ROOT = path.resolve(args.includes('--root') ? args[args.indexOf('--root') + 1] : (process.env.CLAUDE_PROJECT_DIR || process.cwd()));
