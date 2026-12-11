@@ -112,6 +112,8 @@ def resolve(to, parties, text="", topic="", excepted=frozenset()):
 # sentence that names the PR a declared check is about; they are English here, an instance adds its language in
 # .claude/rules/shared-memory-post.json {"check_words": [regex, ...]}.
 OS_NAMES = ("linux", "macos", "windows")
+# only for the one note line below (a request that reads like a check but declares none); routing never reads it
+OS_WORD = {"windows": r"\bwindows\b", "macos": r"\bmac\s?os\b", "linux": r"\blinux\b"}
 # "re-check" and "run on <OS>" (2026-11-20, macOS instance): four core requests that day asked a Windows hand check of
 # single PRs ("Please review", "Re-check", "Please re-run", "Run on Windows") and passed os_check_not_needed unseen.
 # "please review / re-run" come from check-request-words.json (check_words() reads it); these two are not there.
@@ -581,6 +583,8 @@ def main() -> int:
             return refuse(f"--{name.replace('_', '-')} holds a line break or control character - it is one line")
         setattr(a, name, v)
     check_on = sorted({t for t in a.check_on.lower().replace(",", " ").split() if t})
+    if a.check_on.strip() and not check_on:  # only separators: as good as missing, said loud (Windows review of #940)
+        return refuse(f"--check-on '{a.check_on}' names no OS - give {', '.join(OS_NAMES)} (comma separated), or leave it out")
     if [t for t in check_on if t not in OS_NAMES]:
         return refuse(f"--check-on takes {', '.join(OS_NAMES)}, not {', '.join(t for t in check_on if t not in OS_NAMES)}")
     if check_on and a.kind != "request":
@@ -635,6 +639,13 @@ def main() -> int:
     addressed = [t[3:] for t in to if t.startswith("os:") and t[3:] in OS_NAMES] \
         if a.kind == "request" and not re.search(r"\bcontent[- ]review\b", a.title, re.I) else []
     oses = sorted(set(check_on) | set(addressed))
+    # The writer says what it did NOT read (Windows review of #940): a request whose words ask a check and name an OS,
+    # with neither --check-on nor an os: address, is written as a request without a check - one line, no hold.
+    if a.kind == "request" and not oses and not a.one_machine and check_sentences(a.title + "\n" + body):
+        named = [o for o in OS_NAMES if re.search(OS_WORD[o], a.title + "\n" + body, re.I)]
+        if named:
+            print(f"note: this request names {', '.join(named)} in a check sentence but declares no check - it is written as a "
+                  f"request WITHOUT a check; to ask one: --check-on {named[0]} (or address os:{named[0]})")
     miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine)) \
         or (a.kind == "request" and os_check_misaddressed(check_on, to, a.one_machine, parties)) \
         or (a.kind == "request" and one_machine_unproven(a.one_machine, a.one_machine_evidence, a.repo))
