@@ -334,6 +334,19 @@ def main() -> int:
         r = post(repo, "note", "--area", "core", "--to", "alex-win", "--title", "Windows box moved",
                  "--body", "The Windows box now stands in room 2.", me="alex-mac")
         check("control: a note that only names Windows (no check asked) passes", r.returncode == 0, r.stdout + r.stderr)
+        # Windows review of #940: an undeclared request that reads like a check says so; separators only are refused
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "macOS check please",
+                 "--body", "Please check #7 on macOS at the head.", me="kim-pc")
+        check("an undeclared request that reads like a macOS check is written and says no check was asked",
+              r.returncode == 0 and "declares no check" in r.stdout and "--check-on macos" in r.stdout, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "Room booking",
+                 "--body", "Please book room 2 for Friday.", me="kim-pc")
+        check("control: a request without a check sentence prints no such note",
+              r.returncode == 0 and "declares no check" not in r.stdout, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Separators only",
+                 "--body", "Run the fixtures at main.", "--check-on", ",", me="alex-mac")
+        check("--check-on of separators only is refused", r.returncode != 0 and "names no OS" in (r.stdout + r.stderr),
+              r.stdout + r.stderr)
         # 2026-11-06: a reply reporting the sender's own check was read as a misaddressed request
         r = post(repo, "reply", "--area", "core", "--to", "alex-mac", "--title", "Windows OK, train check follows",
                  "--answers", req.stem, "--body", "OK on Windows. I run the Windows hand check at the train head.",
