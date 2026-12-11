@@ -1,7 +1,11 @@
 # Manifest (essence - a direction, not a rule)
 
 Every piece of work aims at two products: the thing ordered, and a way of working more robust than before (operator
-2026-12-10). Read `core/docs/manifest.md` once per session before the first non-trivial work, then apply it with judgment:
+2026-12-10). Read `core/docs/manifest.md` once per session before the first non-trivial work, then apply it with judgment.
+
+**Seen, or said with its source** - every sentence about a state is a claim the agent makes: written as fact only when
+this session saw it itself; a note, a log line, a report or another session's handover speaks for its own moment -
+checked against the thing, or said with its source and time, or left out (operator 2026-12-11).
 
 1. **To the root** - a mishap, surprise or correction gets its measured cause; fix where it arises, not where it shows.
 2. **The class, not the instance** - a class is real once a replay over the history counts its cases.

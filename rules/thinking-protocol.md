@@ -28,11 +28,15 @@ History: core/docs/rule-history.md, "Think-Before-Act".
    - **Causality:** name a cause ONLY with the measurement connecting A and B; else "cause
      unknown". A hedge word ("very likely") replaces NO evidence.
    - **Entity:** before every attribution, check WHICH device/machine/app is meant.
-   - **Freshness:** counters, tables, caches need a freshness proof (delta, timestamp,
-     counter-check) before they count as a measurement.
-   - **Time words are measurement claims** (2026-08-13/19): "yesterday", "n days ago" need
-     the source's timestamp computed against today; unmeasurable → omit. True time words
-     are welcome; this conversation's transcript is a source.
+   - **Seen, or said with its source** (manifest; 2026-08-13/19, 2026-10-18, 2026-11-11,
+     2026-12-11): a state is written as fact only when this session saw it itself, fresh.
+     Anything else - a handover line, a log entry, a start report, another AI's "created /
+     fixed / green", an earlier session's plan - is a claim about its own moment: checked
+     against the thing (often one command), or said with its source and time, or left out.
+     Counters, tables and caches need a freshness proof (delta, timestamp, counter-check); a
+     time word ("yesterday", "n days ago") needs the source's timestamp against today. A check
+     that a file exists is no check of what it says; an earlier plan's own uncertainty marks
+     are read first (carriers `decision-readiness.py`, `plan-label-gate.cjs`).
    - **Report** measured / derived / assumed apart; no action on assumptions about causes
      and diagnoses (coherence finding 2026-10-19) — the named assumption to go on under (`working-rules.md`
      ASK OR ACT step 3) is the one exception, said visibly.
@@ -42,12 +46,6 @@ History: core/docs/rule-history.md, "Think-Before-Act".
      (user, project, local settings, plugins) is read before "X is missing".
    - **Self-tally is not a measurement:** prose counts are checked against the machine
      record (workflows: run record `result`/`logs`, `journal.jsonl`); the record counts.
-   - **Another instance's report is a claim, not a measurement** (2026-10-18): "created",
-     "fixed", "green" from another AI counts once the artifact itself is read; a check
-     that a file exists is no check of what it says (carrier `decision-readiness.py`).
-     The same holds for a plan an earlier session of the SAME brain wrote (2026-11-11): its own
-     uncertainty marks ("search hit", "not read", "open") are read before anything is done on
-     it (carrier `plan-label-gate.cjs`).
    - **Checkable form** (2026-08-02): load-bearing claims as a `claim` block — `assessment`
      × `risk` × `evidence[]` × freshness (`retrieved_at` <= `reviewed_at`) × independence.
    - **A documented live-behaviour row carries its measurement state** (2026-10-24): a row
