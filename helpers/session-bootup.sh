@@ -577,6 +577,12 @@ if [[ -f "$HERE/../scripts/ledger-reconcile.py" ]]; then
   CLAUDE_PROJECT_DIR="$R" "$PY" "$HERE/../scripts/ledger-reconcile.py" --root "$R" --cached 2>/dev/null
 fi
 
+# Open ends of recent closes that carry `· check:` (skill session-close): one line for an end its check says is DONE,
+# so the start never relays it as open (Windows review of #982, 2026-12-11). Silent for ends that still hold.
+if [[ -f "$HERE/../scripts/open-end-check.py" ]]; then
+  "$PY" "$HERE/../scripts/open-end-check.py" --root "$R" 2>/dev/null
+fi
+
 # Purchases: one line when an open row of the purchase register is due within 7 days or past, or the register
 # check fails; silent otherwise and in a brain that names no register (operator 2026-11-12, translated: "no
 # purchase with a deadline may get lost"). Reads one CSV, no network.

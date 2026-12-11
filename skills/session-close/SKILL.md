@@ -295,8 +295,8 @@ then an explicit release follows.
      **An open end says how to check it** (operator 2026-12-11, manifest "Seen, or said with its
      source"): a line that states a condition someone else can end without this session — a
      restart owed, a device not yet synced, a step the operator takes by hand — ends with
-     `· check: <one reading command>` that shows whether it still holds. The next session runs
-     it before it says the end is still open; a line without one is relayed only as "as of the
+     `· check: <one reading command>` that exits 0 once the end is done. The next session runs
+     it before it says the end is still open (`scripts/open-end-check.py` at the session start); a line without one is relayed only as "as of the
      close at <time>" (why: Evidence, 2026-12-11).
    - Then a quick check: `.claude/HANDOFF.md` fresh (timestamp — written by
      `session-closing.sh` in step 2) AND ignored by git — measure it with

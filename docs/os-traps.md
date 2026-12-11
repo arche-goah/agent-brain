@@ -88,6 +88,7 @@ pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
 known:     scripts/alpha_catch_up.py=6
+known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=24
@@ -321,6 +322,7 @@ BLOCK stays silent, which the fixture cannot distinguish from a gate working cor
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-alpha-catch-up.sh=1
+known:     scripts/test-open-end-check.sh=1
 known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
 known:     scripts/test-always-loaded.sh=1
