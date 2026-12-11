@@ -52,9 +52,10 @@ const NAME_RX = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blin
 // not reviews (Windows release review of #970, five request forms measured as OK).
 const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b|(?<=\breview\b[^.?!\n]{0,60}[:–—-]\s*)approved?\b|\bverdict:?\s*approved?\b/i;
 // whole words: a hyphen or a word character on either side makes a compound, not a verdict
-// "requested" only in the request form ("review requested", "check requested", "requested:"), never as any word: "the
+// "requested" only in the request form ("review/check/OK requested", "requested:"; "OK requested" asks for the OK,
+// Windows review of #979), never as any word: "the
 // changes requested in the first round are in" is a real OK (Windows review of #971, a false hold of the bare word)
-const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|(?:review|check|approval|approve)\s+requested|requested\s*:|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
+const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|(?:review|check|approval|approve|ok)\s+requested|requested\s*:|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/i;
 const CI_NOTE = /from ci|windows-latest|macos-latest|portability \(|ci job|windows job|ci at|checks? none failing|\bci (?:is |was )?green\b/i;
 // a dash (not a hyphen) or a bracket starts the evidence; "OK - the fixture is red" stays one clause
