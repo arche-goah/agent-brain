@@ -292,6 +292,12 @@ then an explicit release follows.
      question to the operator still open, `open end: question <id> — <the question>` (ids from
      `node core/helpers/question-gate.cjs list`). With the step-2 stamp of this turn, the gates
      pass exactly what is listed; the questions stay open and come back at the next start.
+     **An open end says how to check it** (operator 2026-12-11, manifest "Seen, or said with its
+     source"): a line that states a condition someone else can end without this session — a
+     restart owed, a device not yet synced, a step the operator takes by hand — ends with
+     `· check: <one reading command>` that exits 0 once the end is done. The next session runs
+     it before it says the end is still open (`scripts/open-end-check.py` at the session start); a line without one is relayed only as "as of the
+     close at <time>" (why: Evidence, 2026-12-11).
    - Then a quick check: `.claude/HANDOFF.md` fresh (timestamp — written by
      `session-closing.sh` in step 2) AND ignored by git — measure it with
      `git check-ignore -q .claude/HANDOFF.md`, do not assume it: `bootstrap-brain.sh` writes the
@@ -400,3 +406,7 @@ prune paragraph stood after the export it must precede, so a reader following th
 and the close report was capped at three to five lines while steps 1-4 demand more one-line duties (live verify, uncommitted
 with reason, open items, shared reach, instance duties) - nothing said which gives way, and a five-line report could
 bury a half-built live system.
+
+2026-12-11 - why an open end says how to check it: an open end "restart the harness for plugin 2.1.13 (operator)" was
+relayed as open in the next session's first reply, although the operator had restarted and that session's skills loaded from
+the 2.1.13 plugin path. The line spoke for the moment of the close; nothing in it let the reader look in one step.
