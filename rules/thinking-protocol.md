@@ -28,15 +28,11 @@ History: core/docs/rule-history.md, "Think-Before-Act".
    - **Causality:** name a cause ONLY with the measurement connecting A and B; else "cause
      unknown". A hedge word ("very likely") replaces NO evidence.
    - **Entity:** before every attribution, check WHICH device/machine/app is meant.
-   - **Seen, or said with its source** (manifest; 2026-08-13/19, 2026-10-18, 2026-11-11,
-     2026-12-11): a state is written as fact only when this session saw it itself, fresh.
-     Anything else - a handover line, a log entry, a start report, another AI's "created /
-     fixed / green", an earlier session's plan - is a claim about its own moment: checked
-     against the thing (often one command), or said with its source and time, or left out.
-     Counters, tables and caches need a freshness proof (delta, timestamp, counter-check); a
-     time word ("yesterday", "n days ago") needs the source's timestamp against today. A check
-     that a file exists is no check of what it says; an earlier plan's own uncertainty marks
-     are read first (carriers `decision-readiness.py`, `plan-label-gate.cjs`).
+   - **Seen, or said with its source** (`manifest.md`; 2026-08-13/19, 2026-10-18, 2026-11-11,
+     2026-12-11) holds for every relayed line - a handover, a log, another AI's "fixed / green",
+     an earlier session's plan (its uncertainty marks read first). Counters and caches need a
+     freshness proof; a time word needs the source's timestamp against today; a file that
+     exists is not yet what it says (carriers `decision-readiness.py`, `plan-label-gate.cjs`).
    - **Report** measured / derived / assumed apart; no action on assumptions about causes
      and diagnoses (coherence finding 2026-10-19) — the named assumption to go on under (`working-rules.md`
      ASK OR ACT step 3) is the one exception, said visibly.
