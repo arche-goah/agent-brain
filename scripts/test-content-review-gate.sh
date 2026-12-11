@@ -655,6 +655,15 @@ rel "$REL" main train/next "$H1" "$T/rel-miss.md"
 PCWD="$G" probe "release PR: a member reviewed rolling at its own head needs no line in the head review" "$TH" allow
 mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 PCWD="$G" probe "control: the same member without an own review still needs its line" "$TH" block
+# operator 2026-12-11: no head review needed when EVERY member has its own review at its merged head; one without still holds
+for n in 7 8; do
+  [ "$n" = 7 ] && mpr 7 "$a2" "$T/th-m7-a2.md" || mpr 8 "$b1" "$T/th-m8-b1.md"
+  node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-$n.json")"
+done
+rel "$REL" main train/next "$H1" ""
+PCWD="$G" probe "release PR: every member reviewed rolling at its own head, no head review needed" "$TH" allow
+mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+PCWD="$G" probe "control: no head review and one member without its own review holds" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # hole 4 (Windows review of the per-member verdict, 2026-12-10): a member merge whose tree is not the clean merge of its
 # parents carries a change no member review saw. H3 = H1 + member #9 merged with an extra file written in the merge.
