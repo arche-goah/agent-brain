@@ -41,7 +41,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from instance_key import is_self, key_in, self_key  # noqa: E402
+from instance_key import device_parked, is_self, key_in, self_key  # noqa: E402
+from project_dir import resolve_project_dir  # noqa: E402
 from shared_answers import checked_head, own_named_numbers, own_shared_shas, sibling_keys_same_os  # noqa: E402
 from merge_ready import merge_ready  # noqa: E402  (the same answer open-items.py gives)
 
@@ -212,6 +213,14 @@ def main():
         print(f"!! PR moves NOT checked: {str(err)[:120]}")
         return 0
     found = moves(data, now, self_key(), own_shared_shas(), own_named_numbers())
+    # A repo parked for THIS machine (open-items.json devices.<self>.parked) belongs to another machine of the
+    # brain: its moves are that machine's (2026-12-11: a content machine's start named a grandMA3-suite PR as waiting).
+    try:
+        cfg = json.loads((Path(resolve_project_dir()) / ".claude" / "rules" / "open-items.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cfg = {}
+    dev_rx = device_parked(cfg)
+    found = [f for f in found if not any(r.search(f[1].split(" ", 1)[0]) for r in dev_rx)]
     # A cut search is said, never read as the whole list (measured 2026-11-03: 59 open PRs
     # against a page of 40 — the rest fell off silently).
     search = (data.get("data") or {}).get("search") or {}

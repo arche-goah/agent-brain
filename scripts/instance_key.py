@@ -49,6 +49,21 @@ def key_in(text):
     return m.group(1).lower() if m else None
 
 
+def device_parked(cfg, env=None):
+    """Regexes parked for THIS machine: `devices.<self id>.parked` of the instance's open-items.json.
+    One brain can run on machines with different roles (a lighting desk, a content machine); a domain
+    parked here belongs to another machine of the brain. Readers: open-items.py, pr-ball.py."""
+    me = self_id(env)
+    dev = ((cfg.get("devices") or {}).get(me) or {}) if me and isinstance(cfg, dict) else {}
+    out = []
+    for e in dev.get("parked", []):
+        try:
+            out.append(re.compile(e, re.I))
+        except (re.error, TypeError):
+            pass  # a broken pattern parks nothing, it never crashes the start
+    return out
+
+
 def is_self(login, me, text, my_key):
     if not me or (login or "").lower() != me.lower():
         return False

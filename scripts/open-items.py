@@ -90,7 +90,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from instance_key import is_self, key_for, key_in, self_id, self_key  # noqa: E402
+from instance_key import device_parked, is_self, key_for, key_in, self_key  # noqa: E402
 from project_dir import resolve_project_dir  # noqa: E402
 from shared_answers import checked_head, default_repo, own_open_requests, own_shared_shas, sibling_keys_same_os  # noqa: E402
 import shared_channels  # noqa: E402
@@ -530,14 +530,11 @@ def parked_rules(cfg):
 
 # Per device (2026-12-11): one brain can run on machines with different roles (a lighting desk
 # and a content machine). `devices: {"<SHARED_MEMORY_SELF id>": {"parked": ["<regex>", ...]}}`
-# parks those domains on that machine only. Unlike a brain-wide park, a REQUEST there stays
-# parked too: the brain's other machine answers it. Measured 2026-12-11: a content machine's
-# start listed the desk machine's grandMA3 ledger entries, PR and hardware requests as its own
-# work, and the agent began a grandMA3 check there until the operator stopped it.
-def device_parked(cfg, env=None):
-    me = self_id(env)
-    dev = ((cfg.get("devices") or {}).get(me) or {}) if me else {}
-    return [re.compile(e, re.I) for e in dev.get("parked", []) if isinstance(e, str)]
+# parks those domains on that machine only (instance_key.device_parked, shared with pr-ball.py).
+# Unlike a brain-wide park, a REQUEST there stays parked too: the brain's other machine answers
+# it. Measured 2026-12-11: a content machine's start listed the desk machine's grandMA3 ledger
+# entries, PR and hardware requests as its own work, and the agent began a grandMA3 check there
+# until the operator stopped it.
 
 
 FM_FIELD = re.compile(r"^[^:]+:([^:]+):\s+(von|date):\s*(.+?)\s*$")
