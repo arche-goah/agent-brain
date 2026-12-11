@@ -86,5 +86,10 @@ git -C "$T/repo" init -q && git -C "$T/repo" remote add origin https://github.co
 out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "git -C $(native "$T/repo") checkout -b feat/new" \
   | PR_OVERLAP_GH="$(native "$T/gh.cjs")" node "$G" 2>&1)
 case "$out" in *'has 109 open PR(s)'*) ok "the branch-start list reads every open PR (109, not one page)";; *) bad "the branch-start list was cut: ${out:0:160}";; esac
+# Windows review of #923: a gh that fails is said as "not checked", never read as "no open PRs" - context, no deny
+printf '%s\n' "process.stderr.write('HTTP 502');process.exit(1);" > "$T/ghfail.cjs"
+out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "git -C $(native "$T/repo") checkout -b feat/new" \
+  | PR_OVERLAP_GH="$(native "$T/ghfail.cjs")" node "$G" 2>&1)
+case "$out" in *'"permissionDecision"'*) bad "a failed list read held the step: ${out:0:160}";; *'PRS-FIRST: not checked - gh failed'*) ok "a failed list read says not checked (context, no hold)";; *) bad "a failed list read stayed silent: ${out:0:160}";; esac
 rm -rf "$T"
 fixture_end
