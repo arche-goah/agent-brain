@@ -419,6 +419,7 @@ known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
 known:     scripts/test-promise-gate.sh=1
 known:     scripts/test-public-text-guard.sh=1
+known:     scripts/test-pr-overlap-gate.sh=1
 known:     scripts/test-python-probe.sh=1
 known:     scripts/test-question-codes.sh=1
 known:     scripts/test-question-gate.sh=1
@@ -476,6 +477,7 @@ known:     scripts/test-loop-watchdog-alarm.sh=1
 known:     scripts/test-check-idiom-lint.sh=1
 known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
+note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in gh (seam PR_OVERLAP_GH) for the every-open-PR case; both paths go to git and node through native.
 known:     scripts/test-train-members.sh=1
 instances: 3
 repeat:    yes
