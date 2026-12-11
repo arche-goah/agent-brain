@@ -70,7 +70,8 @@ id — moves in that domain after `since`, one operator item asks whether to unp
 "humans" (names a request can address the operator by, e.g. "an <name>"), and "pr_owners"
 (further GitHub accounts or orgs whose open PRs are listed next to --owner's, e.g. the
 operator's personal account when --owner is the org; PR ids stay `<repo>#<n>`, so two
-listed owners with a repo of the same name share one id).
+listed owners with a repo of the same name share one id). "devices" adds parked entries
+for one machine only: {"<SHARED_MEMORY_SELF id>": {"parked": [...]}}.
 
 Usage:
   open-items.py [--owner <org>] [--hook-input '<SessionStart JSON>'] [--repo <shared-memory>]
@@ -89,7 +90,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from instance_key import is_self, key_for, key_in, self_key  # noqa: E402
+from instance_key import is_self, key_for, key_in, self_id, self_key  # noqa: E402
 from project_dir import resolve_project_dir  # noqa: E402
 from shared_answers import checked_head, default_repo, own_open_requests, own_shared_shas, sibling_keys_same_os  # noqa: E402
 import shared_channels  # noqa: E402
@@ -525,6 +526,18 @@ def parked_rules(cfg):
                 wake = {"who": {str(w).lower() for w in e["wake_on"]}, "since": str(e["since"])}
             rules.append((re.compile(e["match"], re.I), wake, str(e.get("name") or e["match"])))
     return rules
+
+
+# Per device (2026-12-11): one brain can run on machines with different roles (a lighting desk
+# and a content machine). `devices: {"<SHARED_MEMORY_SELF id>": {"parked": ["<regex>", ...]}}`
+# parks those domains on that machine only. Unlike a brain-wide park, a REQUEST there stays
+# parked too: the brain's other machine answers it. Measured 2026-12-11: a content machine's
+# start listed the desk machine's grandMA3 ledger entries, PR and hardware requests as its own
+# work, and the agent began a grandMA3 check there until the operator stopped it.
+def device_parked(cfg, env=None):
+    me = self_id(env)
+    dev = ((cfg.get("devices") or {}).get(me) or {}) if me else {}
+    return [re.compile(e, re.I) for e in dev.get("parked", []) if isinstance(e, str)]
 
 
 FM_FIELD = re.compile(r"^[^:]+:([^:]+):\s+(von|date):\s*(.+?)\s*$")
@@ -1187,11 +1200,12 @@ def main():
     try:
         rules = parked_rules(cfg)
         parked_rx = [rx for rx, _, _ in rules]
-        names = [re.escape(n) for n in cfg.get("humans", [])]
+        device_rx = device_parked(cfg)
+        names =[re.escape(n) for n in cfg.get("humans", [])]
         # "an <name>" / "to <name>", but not a machine id built from the name (name-macos).
         human_rx = re.compile(r"\b(an|to|for)\s+(" + "|".join(names) + r")\b(?![-\w])") if names else None
     except re.error:
-        rules, parked_rx, human_rx = [], [], None
+        rules, parked_rx, device_rx, human_rx = [], [], [], None
 
     seen = load_json(seen_file, {})
     old = seen.get("items", {})
@@ -1301,6 +1315,8 @@ def main():
             it["parked"] = False
             it["cls"] = "ai" if it["cls"] == "?" else it["cls"]
             it["why"] = "parked domain — answer anyway: receipt, state, when it resumes"
+        if any(r.search(it["scope"]) for r in device_rx) and it["kind"] != "wake":
+            it["parked"] = True   # this machine's role excludes the domain; another machine of the brain owns it
         if it["kind"] == "wake":   # unparking is the operator's call, never the agent's
             it["parked"], it["cls"], it["why"] = False, "human", "the party that paused it moved again"
         # Left out of a closed release for a later one: the next move is starting that release (next_release_waits).
