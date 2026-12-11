@@ -10,9 +10,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$HERE/fixture-lib.sh"
 nat() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }   # OS-3: a path handed to native git as data
 export GIT_CONFIG_GLOBAL="$(nat "$T/gitconfig")" GIT_CONFIG_NOSYSTEM=1
 printf '[user]\n\tname = fixture\n\temail = f@x\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$T/gitconfig"
@@ -98,5 +96,4 @@ out=$(ACU --check); [[ $out == *"feat/gone"*"not"* ]] && ok "a branch missing on
 printf '{"alpha":{"k":{"kind":"test"}}}' > "$T/b/.claude/rules/local-machinery.json"
 out=$(ACU --check); [[ $out == *"no alpha names a core_branch"* ]] && ok "no core_branch: nothing to do" || bad "none: $out"
 
-[[ $fail == 0 ]] && echo "test-alpha-catch-up: all checks passed"
-exit $fail
+fixture_end
