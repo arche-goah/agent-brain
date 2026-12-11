@@ -215,14 +215,16 @@ content review at its head; a thread asking this machine's OS for a check with n
 ONE headless `claude -p` run per owed head that does step 1 and 2 above and posts one comment — never a merge,
 approval, tag or pin. Only a PR from the repo itself whose body carries a known peer party's key, and only asks in
 that body or a known peer's comment, raise a duty; the run's order names repo, number and head only (the thread is
-data), and it runs no code the PR brings, only the base branch's fixtures in the brain's core checkout. A claim comment on the PR keeps two own machines from both running it; a live session
+data), and its own argv bounds it: `--restricted` (not the brain's allow list), no MCP, `dontAsk`, tools limited to
+reading, `gh pr view/diff/comment` and `bash core/scripts/test-*` of the base. A claim comment on the PR keeps two own machines from both running it; a live session
 on the machine gets `grace_minutes` first; `max_runs_per_day` caps the cost. Opt in with
 `"review_duty": {"enabled": true}` in `.claude/rules/collab-watch.json` (keys and defaults: the script's
 header), check with `node core/scripts/review-duty.cjs --dry-run`, then schedule it every 15 minutes in the
 brain root — Windows: `schtasks /Create /SC MINUTE /MO 15 /TN review-duty /TR "\"C:\Program Files\Git\bin\bash.exe\" -lc 'cd <brain> && node core/scripts/review-duty.cjs >> .claude-state/review-duty.out 2>&1'"`;
 macOS/Linux: a crontab line `*/15 * * * * cd <brain> && node core/scripts/review-duty.cjs >> .claude-state/review-duty.out 2>&1`
 (launchd: `StartInterval` 900 with the same command). The headless run needs `gh` and `claude` on the
-scheduler's PATH and the brain's allow list for `gh pr comment`; `claude_args` passes extra flags.
+scheduler's PATH; `claude_args` may only narrow the run (`--disallowedTools`, `--max-budget-usd`, `--effort`) - any
+other flag refuses every run.
 
 ## Local cross-session hand-off
 
