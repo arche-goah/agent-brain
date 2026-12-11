@@ -218,14 +218,22 @@ function gate(input) {
   return 2;
 }
 
+/** The lines of `text` that ask the machine on `platform` (a process.platform value) for a check - the ONE reader of
+ * such a request, shared with scripts/review-duty.cjs (2026-12-10). [] for an unknown platform. */
+function asksOs(text, platform) {
+  const os = OS_RX[platform];
+  return os ? String(text || '').split(/\r?\n/).filter((l) => os.test(l) && ASK_RX.test(l)) : [];
+}
+
 /** The first check: a request in the body to THIS machine that no comment of this instance answered. */
 function requestOpen(pr, key, t) {
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
   const body = String(pr.body || '');
   if (mine.test(body)) return 0;
-  const os = OS_RX[process.env.MERGE_REQUEST_GATE_OS || process.platform];
+  const platform = process.env.MERGE_REQUEST_GATE_OS || process.platform;
+  const os = OS_RX[platform];
   if (!os) return 0;
-  const asks = body.split(/\r?\n/).filter((l) => os.test(l) && ASK_RX.test(l));
+  const asks = asksOs(body, platform);
   if (!asks.length) return 0;
   const answered = (pr.comments || []).some((c) => mine.test(String(c.body || '')) && os.test(String(c.body || '')));
   if (answered) return 0;
@@ -371,4 +379,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, saysOk, ciNotGreen, findingOpen, FINDING_FORM_RX };
+module.exports = { gate, target, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

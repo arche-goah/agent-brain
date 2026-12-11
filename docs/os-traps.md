@@ -434,6 +434,7 @@ known:     scripts/test-release-freeze-gate.sh=1
 known:     scripts/test-release.sh=1
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
+known:     scripts/test-review-duty.sh=1
 known:     scripts/test-root-cause-gate.sh=1
 known:     scripts/test-root-files-gate.sh=1
 known:     scripts/test-run-keeper.sh=1
