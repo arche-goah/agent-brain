@@ -105,4 +105,14 @@ if [ $rc -eq 0 ] && [ "$(G rev-parse HEAD^)" = "$late" ] && [ "$(grep -c '^## 1.
    && [ "$(printf %s "$cl" | grep -an 'c fix' | cut -d: -f1)" -lt "$(printf %s "$cl" | grep -an '^## 1.0.1' | cut -d: -f1)" ]; then
   ok "a late fix after the wagon: the second wagon folds its fragment into the one ## 1.0.2 section"
 else bad "late fold rc=$rc: $out | $(grep -n '^## \|fix' "$T/w/CHANGELOG.md" | tr '\n' ' ')"; fi
+# content review of #1010: the tag exists only at origin (the wagon fetches no tags) - no fold into a released section
+git -C "$T/origin.git" tag v1.0.2 "$(git -C "$T/origin.git" rev-parse main)"
+G checkout -q -b fix-d train/next
+printf -- '- **d fix** (test: T0)\n' > "$T/w/changelog.d/fix-d.md"; G add -A; G commit -q -m "fix: d"
+G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #4 from o/fix-d" fix-d
+late2="$(G rev-parse HEAD)"
+out="$(GH_RUN=77 GH_RAN=3 W 2>&1)"; rc=$?
+if [ $rc -ne 0 ] && [ "$(G rev-parse HEAD)" = "$late2" ] && [ -f "$T/w/changelog.d/fix-d.md" ] && [[ "$out" == *"exists at origin"* ]]; then
+  ok "a tag only at origin: the wagon refuses to fold into the released section, nothing committed"
+else bad "origin-only tag rc=$rc head=$(G rev-parse --short HEAD): $out"; fi
 fixture_end

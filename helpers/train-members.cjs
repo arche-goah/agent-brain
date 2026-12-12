@@ -24,6 +24,26 @@
 const { execFileSync } = require('child_process');
 const { releaseOnlyRange } = require('./release-only.cjs');
 
+const BETA_CHANNEL = 'brain-core-next';
+// Every marketplace ref that differs between a and b belongs to the beta channel and becomes `tag`; an unreadable
+// file counts as a change of some other ref (false - never passed).
+function onlyBetaRef(git, a, b, tag) {
+  const refs = (rev) => {
+    try { git('cat-file', '-e', `${rev}:.claude-plugin/marketplace.json`); } catch (e) { return {}; }  // CHECK-OK: no marketplace file at rev - no ref there
+    try {
+      const m = JSON.parse(git('show', `${rev}:.claude-plugin/marketplace.json`));
+      return Object.fromEntries((m.plugins || []).map((p) => [p.name, (p.source || {}).ref]));
+    } catch (e) { return null; }  // CHECK-OK: unreadable - the caller treats null as "not the wagon"
+  };
+  const ra = refs(a), rb = refs(b);
+  if (!ra || !rb) return false;
+  for (const name of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
+    if (ra[name] === rb[name]) continue;
+    if (name !== BETA_CHANNEL || rb[name] !== tag) return false;
+  }
+  return true;
+}
+
 function members(dir, base, head) {
   const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const isAncestor = (a, b) => {
@@ -42,7 +62,12 @@ function members(dir, base, head) {
     if (parents[1] && isAncestor(parents[1], base)) continue;   // main merged into train/next: nothing new
     // the wagon itself (release.sh wagon): text and version only, no behaviour a review could miss - a second wagon after
     // a late fix reads past the first one (2026-12-11, 2.1.14 #993)
-    if (!parents[1] && parents[0] && releaseOnlyRange(dir, parents[0], sha).ok === true) continue;
+    // Narrowed after the content review of #1010: release-only alone also passed a direct commit that moves the STABLE
+    // pin or edits the changelog by hand. The wagon is the commit release.sh writes: its subject, release-only, and the
+    // one ref it may move is the beta channel's, to that version.
+    const w = /^chore: release (\d+\.\d+\.\d+)$/.exec(subject);
+    if (w && !parents[1] && parents[0] && releaseOnlyRange(dir, parents[0], sha).ok === true
+        && onlyBetaRef(git, parents[0], sha, `v${w[1]}`)) continue;
     other.push(`${sha.slice(0, 7)} ${subject}`);
   }
   return { out, other };

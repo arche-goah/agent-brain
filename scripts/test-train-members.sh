@@ -39,6 +39,23 @@ out="$(M "$T/w" main train/next 2>"$T/err")"; rc=$?
 printf 'z\n' > "$T/w/z"; G add z; G commit -q -m "chore: release 1.0.1 again"
 M "$T/w" main train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "negative control: a release-named commit with content still fails" || bad "content commit named like a release passed"
 G reset -q --hard "$clean"
+# content review of #1010: release-only is not enough - only the wagon release.sh writes is skipped
+printf '# Changelog\n\n- tweak\n' > "$T/w/CHANGELOG.md"; G add CHANGELOG.md; G commit -q -m "docs: tweak"
+M "$T/w" main train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "a hand changelog edit under another subject still fails" || bad "hand changelog edit passed"
+G reset -q --hard "$clean"
+mkdir -p "$T/w/.claude-plugin"
+mp() { printf '{\n  "plugins": [\n    {\n      "name": "brain-core",\n      "source": {\n        "ref": "%s"\n      }\n    },\n    {\n      "name": "brain-core-next",\n      "source": {\n        "ref": "%s"\n      }\n    }\n  ]\n}\n' "$1" "$2" > "$T/w/.claude-plugin/marketplace.json"; }
+mp v1.0.0 v1.0.0; G add .claude-plugin; G commit -q -m "Merge pull request #8 from o/pin" ; pinbase="$(G rev-parse HEAD)"
+mp v1.0.0 v1.0.1; G add .claude-plugin; G commit -q -m "chore: release 1.0.1"
+out="$(M "$T/w" "$pinbase" train/next 2>"$T/err")"; rc=$?
+[ $rc -eq 0 ] && ok "the wagon moving the beta pin to its version is skipped" || bad "beta wagon rc=$rc: $(cat "$T/err")"
+G reset -q --hard "$pinbase"
+mp v1.0.1 v1.0.0; G add .claude-plugin; G commit -q -m "chore: release 1.0.1"
+M "$T/w" "$pinbase" train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "a direct commit moving the STABLE pin fails, even named like the wagon" || bad "stable pin move passed"
+G reset -q --hard "$pinbase"
+mp v1.0.0 v9.9.9; G add .claude-plugin; G commit -q -m "chore: release 1.0.1"
+M "$T/w" "$pinbase" train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "a wagon moving the beta pin to another version fails" || bad "beta pin to a foreign version passed"
+G reset -q --hard "$clean"
 printf 'y\n' > "$T/w/y"; G add y; G commit -q -m "fix: rides along (#101)"
 M "$T/w" main train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "a squash subject naming a PR is no member (exit 1)" || bad "squash passed"
 
