@@ -104,7 +104,7 @@ function judgeStart(cmd, ps, cwd, transcript) {
     // search runs over the open diffs too.
     ` Search their diffs for the pattern of the fix: \`python3 core/scripts/pr-diff-search.py '<regex>' -R ${repo}\` (or \`python\`).` +
     ' Third case of the class 2026-10-29 (#210/#194, #297/#294, grandma3 #232 rebuilt). Pass: run that search (or ' +
-    `\`gh pr list -R ${repo}\`), then the same command again - the read counts for an hour, no marker; ` +
+    `\`gh pr list -R ${repo} --limit ${LIST_LIMIT}\`), then the same command again - the read counts for an hour, no marker; ` +
     'for a read outside this session: `# PRS-READ: <the closest PR, or none>`.';
 }
 
