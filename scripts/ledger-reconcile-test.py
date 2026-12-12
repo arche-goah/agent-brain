@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -158,11 +159,18 @@ def main():
         (R / "docs" / "orders.md").write_text(two, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
                   open(cfg, "w", encoding="utf-8"))
+        (R / ".claude-state" / "ledger-reconcile-ran.json").unlink(missing_ok=True)   # no record: ledger order
         rc, out = run(root, "--brief")
         nr = next((l for l in out.splitlines() if "not reached within" in l), "")
         ok("hangs-too" in nr, "budget: a check the budget does not reach is named as not run", out)
         ok("hangs-too" not in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "budget: a check not run is never counted as done", out)
+        # rolling (2026-12-12): the next start runs the longest-unchecked first, so the cut tail comes round
+        rc, out = run(root, "--brief")
+        nr2 = next((l for l in out.splitlines() if "not reached within" in l), "")
+        names = set(re.findall(r"[\w-]+", nr2))
+        ok("hangs-too" not in names and "hangs" in names,
+           "rolling: the check the last run did not reach runs first, the one it ran waits", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
                    "budget_s": 30, "allowed": allowed}, open(cfg, "w", encoding="utf-8"))
