@@ -233,6 +233,18 @@ f="$T/13f.jsonl"; { boot_ok startup "$BG_START"; user "session start"; asst "Not
 check "stoppen-gate: an announcement on the first reply with nothing running still holds" "$f" block "$EN" false "$SG"
 f="$T/13g.jsonl"; { boot_ok startup "$P"; user "stand?"; bg_deliver "$BG_WAIT"; asst "1 needs you: PR #61. Shall I start on the refactor?"; } > "$f"
 check "stoppen-gate: a delivery line without a background start owns nothing" "$f" block "$EN" false "$SG"
+# 13h - this gate itself on a pending start: the items are not known yet, so "no open-for-us block" is no finding
+# (measured 2026-12-12 on the macOS instance: 31 of 57 records of 14 days, all while the report was still being built;
+# in all 31 the report with its block arrived later in the same session). Red before: 13h.
+f="$T/13h.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BG_WAIT"; asst "Mode question first: interactive?"; } > "$f"
+check "a background start not yet delivered - no 'missing block' finding on the first reply" "$f" allow "$EN"
+f="$T/13i.jsonl"; { boot_ok startup "$BG_START"; user "session start"; asst "Mode question first: interactive?"; } > "$f"
+check "a background start with no delivery hook record yet - no finding either" "$f" allow "$EN"
+# controls: once the report arrives, the turn it came with is judged like a first reply - one that leaves the items out holds
+f="$T/13j.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BG_WAIT"; asst "Mode question first: interactive?"; turn_end; user "interactive"; bg_deliver "$BLOCK"; asst "Interactive it is."; } > "$f"
+check "the reply the background report arrived with still names its items" "$f" block "$EN"
+f="$T/13k.jsonl"; { boot_ok startup "$BG_START"; user "session start"; bg_deliver "$BLOCK"; asst "Mode question first: interactive?"; } > "$f"
+check "a report delivered with the first message is judged at once" "$f" block "$EN"
 
 # 14 — a request named by its AGE counts (measured false fire 2026-10-09: all items named
 # with "open for 32 days", none with a date). A wrong age does not.

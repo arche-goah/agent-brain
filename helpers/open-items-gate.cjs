@@ -541,6 +541,12 @@ function judge(input) {
   if (t.boot.kind === 'cancelled') {
     return `The session-start hook was cancelled after ${Math.round((t.boot.ms || 0) / 1000)} s — the open points never arrived. Run \`python3 core/scripts/open-items.py --owner <org>\` (or \`python\`) and report them. Clear why in THIS session too: time \`bash core/helpers/session-bootup.sh\`, name the slow part, fix or report it, then \`session-audit.py --ack start:<this session id>\`. Missing: bootup (cancelled)`;
   }
+  // A start whose report is still being built (alpha bootup-bg): its items are not known yet, so there is nothing to
+  // name; the turn the report arrives with counts as the first and is judged then (readTurn). Measured 2026-12-12 on the
+  // macOS instance: 31 of 57 records of 14 days said "no open-for-us block"; in all 31 the start was pending when the
+  // reply ended and the report with its block arrived later in the same session; the 7 after this reader learnt the
+  // delivery (2026-12-11) all fell before the delivery.
+  if (t.boot.pending) return null;
   const blk = parseBlock(t.boot.text);
   if (!blk) {
     return 'The session-start output carries no "open for us:" block (older core, or the block failed) — the open points are unknown. Run `python3 core/scripts/open-items.py --owner <org>` (or `python`) and report them. Missing: open-items block';
