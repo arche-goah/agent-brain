@@ -267,7 +267,11 @@ def core_check_off_group(title, text, area, to, parties, one_machine, me=(), req
     # of a collaborator while another of his machines was the one reviewing
     if request and area == "core" and f"group:{CORE_GROUP}" not in to:
         got = set().union(*(reached(t, parties) for t in to)) if to else set()
-        left = sorted(inside - got - {m.lower() for m in me})
+        # the sender's own person is no member to ask (operator 2026-12-12, translated: "a member is a collaborator - that should hold all
+        # their instances"): `person:<p>` or all of p's devices pass, one device of a person with more does not
+        devs = _parties.devices(parties)
+        mine = {d for d, (p, _o) in devs.items() if any(devs.get(m.lower(), (None,))[0] == p for m in me)} | {m.lower() for m in me}
+        left = sorted(inside - got - mine)
         if got and got <= inside and left:   # a request outside the group is the rule below's (or no core check)
             return (f"this core request picks {', '.join(to)} inside the core contributors and leaves out "
                     f"{', '.join(left)} - address group:{CORE_GROUP} (whoever of it comes first takes it); a check "
