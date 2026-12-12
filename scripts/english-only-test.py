@@ -90,5 +90,34 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# the quote exemption, both directions (ported with the rule from the grandma3 suite)
+import importlib.util
+spec = importlib.util.spec_from_file_location("english_only", HERE / "english-only.py")
+eo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(eo)
+QUOTES = [
+    ("quote with translation on the same line is exempt",
+     '-- the operator: “das ist nicht gut” (translated: "that is not good")\n', False),
+    ("quote with translation on the next comment line is exempt",
+     '// decided: “kannst du ein Backup speichern?”\n// (translated: "can you save a backup?")\n', False),
+    ("quote without its translation still counts", '-- the operator: “das ist nicht gut”\n', True),
+    ("German outside the quote still counts", '-- “das ist gut” (translated: "that is good") und mehr\n', True),
+    ("a quote in ASCII quotes is not the exempt form",
+     '-- the operator: "das ist nicht gut" (translated: "that is not good")\n', True),
+    ("a stray open quote does not exempt the lines after it",
+     '-- stray open quote “here\n-- das ist nicht gut und mehr Deutsch hier\n-- the operator: “ok” (translated: "ok")\n', True),
+    ("control: plain English stays clean", '-- the fade between colour and UV\n', False),
+]
+qtmp = Path(tempfile.mkdtemp())
+try:
+    for i, (name, text, want) in enumerate(QUOTES):
+        p = qtmp / f"q{i}.md"
+        p.write_text(text, encoding="utf-8")
+        check("quote exemption: " + name, eo.has_german(p) == want, f"want {want}")
+    check("quote exemption: a new quote with translation is no new German line",
+          eo.german_lines('“und so” (translated: "and so")\n') == [])
+finally:
+    shutil.rmtree(qtmp, ignore_errors=True)
+
 print("english-only: all checks passed" if not fails else f"english-only: {fails} check(s) FAILED")
 sys.exit(1 if fails else 0)

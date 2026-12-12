@@ -160,11 +160,19 @@ def unseen_note() -> str:
             f"before trusting this: {shown}")
 
 
+# A verbatim quote of the operator's words may stay in its language when its translation follows: typographic quotes
+# “…”, then `(translated: …)` - after a line break and a comment prefix too. Only that span is exempt; German outside
+# it, a quote without its translation, or a quote in ASCII quotes still counts. Ported from the grandma3 suite, where
+# the operator's decisions are cited word for word (ledger english-ratchet-file-granular).
+QUOTE_TRANSLATED = re.compile(r"“[^”\n]*”(?=\s*(?:--|//|#)?\s*\(translated:)")
+
+
 def has_german(path: Path) -> bool:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return False
+    text = QUOTE_TRANSLATED.sub(" ", text)
     return bool(UMLAUT.search(text) or GERMAN_WORDS.search(text))
 
 
@@ -183,6 +191,7 @@ def base_ref() -> str:
 
 
 def german_lines(text: str) -> list[str]:
+    text = QUOTE_TRANSLATED.sub(" ", text)
     return [l.strip() for l in text.splitlines() if UMLAUT.search(l) or GERMAN_WORDS.search(l)]
 
 
