@@ -137,5 +137,13 @@ mprobe "a member built on train/next pushes without a stamp" "git -C $RN push ht
 mprobe "control: a branch cut from main (no train/next commit) still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/frommain:fix/frommain" block
 mprobe "control: a branch not built on train/next still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/old:fix/old" block
 mprobe "control: a push to train/next itself still owes the stamp" "git -C $RN push https://github.com/example-org/core.git fix/m:train/next" block
+# 2026-12-12: a member owes no stamp, but a head core-push-lint.sh measured RED (<sha>.red) does not go out
+MH="$(git -C "$R" rev-parse fix/m)"
+printf '  FAIL a fixture\n' > "$PS/$MH.red"
+mprobe "a member whose head the lint found red is held" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" block
+: > "$PS/$MH.fast.ok"
+mprobe "a member with a green stamp after the red run pushes" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" allow
+rm -f "$PS/$MH.red" "$PS/$MH.fast.ok"
+mprobe "control: a member with no lint result at all still pushes (operator 2026-12-10)" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail
