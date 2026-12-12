@@ -18,12 +18,12 @@ trap 'rm -rf "$T"' EXIT
 # OS-3: python opens these paths; a Git-Bash /tmp path would not resolve on Windows.
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 mkdir -p "$T/brain/docs/business" "$T/brain/core/helpers" "$T/brain/core/scripts"
-cp "$HERE/ledger-reconcile.py" "$HERE/ledger_fields.py" "$T/brain/core/scripts/"
-cp "$HERE/../ledger-fields.json" "$T/brain/core/"   # ledger-reconcile reads ids by the one field grammar
-fail=0
 # OS-17: the bootup probes its interpreter before the block runs; the block alone does not.
 PY=python3
 "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+. "$HERE/fixture-lib.sh"; rm -f "$FIXTURE_COUNT_FILE"   # only fixture_copy_py is used here
+fail=0
+fixture_copy_py "$T/brain/core" ledger-reconcile.py   # its imports and JSON files follow (fixture_copy.py)
 # Local dates, as the block uses date.today() (Windows review of #489: UTC dates failed 00:00-01:00 local).
 yday="$(date -v-1d +%F 2>/dev/null || date -d '-1 day' +%F)"
 later="$(date -v+30d +%F 2>/dev/null || date -d '+30 day' +%F)"
