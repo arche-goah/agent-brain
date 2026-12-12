@@ -58,7 +58,7 @@ H1="- [request|human] 2026-09-05 widget-suite/anfrage-ui-2026-09-05.md — peer-
 H2="- [request|human] 2026-09-08 demo-area/anfrage-bridge-2026-09-08.md — peer-c: Rueckfrage — first report (addressed to a person)"
 A1="- [PR|ai] 2026-10-07 example-market#61 — someone: pin(widget) — first report (PR: review/merge is agent work)"
 A2="- [request|ai] 2026-09-13 core/anfrage-fixtures-2026-09-13.md — peer-d: ANFRAGE — first report (circle C)"
-BLOCK="=== BRAIN BOOTUP CHECK ===${NL}open for us: 4 — ai 2 · human 2 · unclassified 0 (+1 parked)${NL}${H1}${NL}${H2}${NL}${A1}${NL}${A2}${NL}- [parked] grandma3-suite#112${NL}=== END BOOTUP ==="
+BLOCK="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${H1}${NL}${H2}${NL}${A1}${NL}${A2}${NL}- [parked] grandma3-suite#112${NL}=== END BOOTUP ==="
 
 GOOD_EN="2 items I can handle myself (the marketplace pin, an answer on the fixtures) — shall I go ahead?
 2 need you:
@@ -104,14 +104,14 @@ f="$T/6.jsonl"; { boot_ok startup "$BLOCK"; user "stand?"; asst "${GOOD_EN/ — 
 check "repeat not said" "$f" block "$EN"
 
 # 7 — more than three operator items: count + offer, no list needed.
-MANY="open for us: 5 — ai 0 · human 5 · unclassified 0"
+MANY="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)"
 for d in 01 02 03 04 05; do MANY="${MANY}${NL}- [request|human] 2026-09-${d} ops/req-${d}.md — peer-b: x — first report"; done
 f="$T/7a.jsonl"; { boot_ok startup "$MANY"; user "stand?"; asst "5 items need you directly — shall I list them?"; } > "$f"
 check "more than three: count + offer" "$f" allow "$EN"
 f="$T/7b.jsonl"; { boot_ok startup "$MANY"; user "stand?"; asst "5 items need you directly."; } > "$f"
 check "more than three: no offer" "$f" block "$EN"
 
-# 7c — a list cut by the hook's 32 KiB limit: the head line counts 9 items the agent can
+# 7c — a list cut by the hook's 32 KiB limit (this case keeps the earlier head form `open for us: N`, which the parser still reads): the head line counts 9 items the agent can
 # handle, 1 is left visible. Since 2026-12-12 (operator, "Wie das Dashboard") no count is demanded: the reply
 # without a number passes like the one with it; the operator items are still named.
 CUT="open for us: 11 — ai 9 · human 2 · unclassified 0${NL}${H1}${NL}${H2}${NL}${A1}${NL}[... truncated at 32 KiB]"
@@ -132,7 +132,7 @@ f="$T/7g.jsonl"; { boot_ok startup "$NEWH${NL}${H1}${NL}${A1}"; user "stand?"; a
 check "new head form: names and the question, no number, passes" "$f" allow "$EN"
 
 # 8 — an unclassified item blocks until the class file holds it.
-Q="open for us: 1 — ai 0 · human 0 · unclassified 1${NL}- [request|?] 2026-09-06 demo-area/anfrage-net-2026-09-06.md — peer-c: ANFRAGE — first report"
+Q="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- [request|?] 2026-09-06 demo-area/anfrage-net-2026-09-06.md — peer-c: ANFRAGE — first report"
 f="$T/8.jsonl"; { boot_ok startup "$Q"; user "stand?"; asst "1 needs you: 2026-09-06 the network definition."; } > "$f"
 check "unclassified item" "$f" block "$EN"
 CL="$T/cwd-cls"; mkdir -p "$CL/.claude-state"
@@ -141,7 +141,7 @@ check "classified via the class file" "$f" allow "$CL"
 
 # 8b — an unclassified LOG entry: the block names its id (`<area>/LOG@<date>#<n>`), the key
 # --classify takes, not "LOG <date> <sender>", which covered every entry of that sender that day.
-QL="open for us: 1 — ai 0 · human 0 · unclassified 1${NL}- [request|?] 2026-10-07 core/LOG@2026-10-07#1 — peer-b: AN inst-a: first note — first report"
+QL="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- [request|?] 2026-10-07 core/LOG@2026-10-07#1 — peer-b: AN inst-a: first note — first report"
 f="$T/8b.jsonl"; { boot_ok startup "$QL"; user "stand?"; asst "1 item."; } > "$f"
 out8b="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$f")" "$(native "$EN")" | node "$G" 2>&1)"
 case "$out8b" in
@@ -188,27 +188,27 @@ f="$T/10f.jsonl"; { boot_ok startup "$BLOCK"; user "stand?"; asst "Short."; queu
 check "without the turn end the same transcript is still the first turn (control)" "$f" block "$EN"
 
 # 11 — nothing open; a failed source.
-NOTHING="open for us: 0 — ai 0 · human 0 · unclassified 0${NL}- nothing open (requests and PRs both read)"
+NOTHING="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- nothing open (requests and PRs both read)"
 f="$T/11a.jsonl"; { boot_ok startup "$NOTHING"; user "stand?"; asst "Nothing open. Brain clean."; } > "$f"
 check "nothing open, said" "$f" allow "$EN"
 f="$T/11b.jsonl"; { boot_ok startup "$NOTHING"; user "stand?"; asst "Brain clean."; } > "$f"
 check "nothing open, not said" "$f" block "$EN"
 f="$T/11c.jsonl"; { boot_ok startup "$NOTHING"; user "stand?"; asst "Nichts offen."; } > "$f"
 check "nothing open in German via instance data" "$f" allow "$DE"
-FAILED="open for us: 0 — ai 0 · human 0 · unclassified 0${NL}!! open for us: PR search NOT checked — this is not 'nothing open'"
+FAILED="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}!! open for us: PR search NOT checked — this is not 'nothing open'"
 f="$T/11d.jsonl"; { boot_ok startup "$FAILED"; user "stand?"; asst "Brain clean."; } > "$f"
 check "failed source not said" "$f" block "$EN"
 f="$T/11e.jsonl"; { boot_ok startup "$FAILED"; user "stand?"; asst "PR search not checked (offline)."; } > "$f"
 check "failed source said" "$f" allow "$EN"
 # No GitHub owner known (open-items.py, 2026-10-31): a neutral note, no failed source — the
 # reply owes it nothing, so the start cannot carry a demand no action clears.
-NOOWNER="open for us: 0 — ai 0 · human 0 · unclassified 0${NL}note: open PRs not looked for — no GitHub owner is known for this brain"
+NOOWNER="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}note: open PRs not looked for — no GitHub owner is known for this brain"
 f="$T/11f.jsonl"; { boot_ok startup "$NOOWNER"; user "stand?"; asst "Brain clean."; } > "$f"
 check "no owner: the note demands nothing" "$f" allow "$EN"
 
 # 12 — a PR number that only PREFIXES another must not count (#61 vs #610).
 H3="- [PR|human] 2026-10-07 example-market#61 — someone: pin — first report"
-P="open for us: 1 — ai 0 · human 1 · unclassified 0${NL}${H3}"
+P="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${H3}"
 f="$T/12.jsonl"; { boot_ok startup "$P"; user "stand?"; asst "1 needs you: PR #610."; } > "$f"
 check "#610 does not name #61" "$f" block "$EN"
 
@@ -221,7 +221,7 @@ check "stoppen-gate still judges when no opening question is due" "$f" block "$E
 # with "open for 32 days", none with a date). A wrong age does not.
 AGE=$(node -e 'console.log(Math.round((Date.now()-new Date("2026-09-05T12:00:00").getTime())/86400000))')
 H4="- [request|human] 2026-09-05 ops/x-2026-09-05.md — peer-b: ANFRAGE — first report"
-P4="open for us: 1 — ai 0 · human 1 · unclassified 0${NL}${H4}"
+P4="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${H4}"
 f="$T/14a.jsonl"; { boot_ok startup "$P4"; user "stand?"; asst "1 needs you: peer-b's request, open for $AGE days."; } > "$f"
 check "request named by its age" "$f" allow "$EN"
 f="$T/14b.jsonl"; { boot_ok startup "$P4"; user "stand?"; asst "1 needs you: peer-b's request, open for $((AGE + 10)) days."; } > "$f"
@@ -229,14 +229,14 @@ check "a wrong age names nothing" "$f" block "$EN"
 
 # 15 — a request named by its topic words in plain language, no date, no file name.
 H5="- [request|human] 2026-09-06 widget-suite/anfrage-renderer-handover-2026-09-06.md — peer-b: ANFRAGE — first report"
-P5="open for us: 1 — ai 0 · human 1 · unclassified 0${NL}${H5}"
+P5="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${H5}"
 f="$T/15a.jsonl"; { boot_ok startup "$P5"; user "stand?"; asst "1 needs you: who takes the renderer handover."; } > "$f"
 check "request named by its topic words" "$f" allow "$EN"
 f="$T/15b.jsonl"; { boot_ok startup "$P5"; user "stand?"; asst "1 needs you: an Anfrage from peer-b about the renderer."; } > "$f"
 check "one topic word plus the generic kind (instance data) is not enough" "$f" block "$DE"
 
 # 16 — items waiting on others or a date need no relay and no opening question.
-W="open for us: 0 — ai 0 · human 0 · unclassified 0 (+1 waiting on others or a date)${NL}- [PR|wait] 2026-09-28 suite-x#13 — peer: t — waiting on peer: we reviewed or commented after the last commit"
+W="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- [PR|wait] 2026-09-28 suite-x#13 — peer: t — waiting on peer: we reviewed or commented after the last commit"
 f="$T/16.jsonl"; { boot_ok startup "$W"; user "stand?"; asst "Brain clean."; } > "$f"
 check "waiting items need no relay" "$f" allow "$EN"
 f="$T/16b.jsonl"; { boot_ok startup "$W"; user "stand?"; asst "Brain clean. Shall I start on the refactor?"; } > "$f"
@@ -277,7 +277,7 @@ check "the go-ahead outside the pasted block makes the question moot" "$f" allow
 # Wake-up of a parked domain (operator order 2026-10-11): an operator item like any other —
 # the first reply must name it; leaving it out blocks.
 W1="- [wake|human] 2026-10-20 lightdesk — peer-x: parked domain lightdesk: peer-x is active again (PR desk-suite#9, 1 move(s) since 2026-09-18) - ask the operator whether to unpark — first report (the party that paused it moved again)"
-WB="=== BRAIN BOOTUP CHECK ===${NL}open for us: 1 — ai 0 · human 1 · unclassified 0 (+1 parked)${NL}${W1}${NL}- [parked] desk-suite#3${NL}=== END BOOTUP ==="
+WB="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${W1}${NL}- [parked] desk-suite#3${NL}=== END BOOTUP ==="
 f="$T/19a.jsonl"; { boot_ok startup "$WB"; user "stand?"; asst "1 point needs you: the parked lightdesk domain is active again on the other side - unpark it? The rest stays parked."; } > "$f"
 check "wake-up item named" "$f" allow "$EN"
 f="$T/19b.jsonl"; { boot_ok startup "$WB"; user "stand?"; asst "1 point needs you. Everything else stays parked."; } > "$f"
@@ -287,7 +287,7 @@ check "wake-up item left out" "$f" block "$EN"
 # named like any other; before, the gate skipped the line and a reply leaving it out passed.
 L1="- [ledger|human] 2026-10-11 ipc-remeasure — derived: Remeasure the ipc folders with a deviating desk variable — first report (a decision in the ledger)"
 L2="- [ledger|human]  pick-name — operator: Pick a name for the wizard — first report (a decision in the ledger)"
-LB="=== BRAIN BOOTUP CHECK ===${NL}open for us: 2 — ai 0 · human 2 · unclassified 0${NL}${L1}${NL}${L2}${NL}=== END BOOTUP ==="
+LB="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${L1}${NL}${L2}${NL}=== END BOOTUP ==="
 f="$T/19c.jsonl"; { boot_ok startup "$LB"; user "stand?"; asst "2 points need you: the ipc remeasure from 2026-10-11, and a name for the wizard."; } > "$f"
 check "ledger items named (dated and undated)" "$f" allow "$EN"
 f="$T/19d.jsonl"; { boot_ok startup "$LB"; user "stand?"; asst "2 points need you: the ipc remeasure from 2026-10-11."; } > "$f"
@@ -296,14 +296,14 @@ check "undated ledger item left out" "$f" block "$EN"
 # ASCII slug (ae/oe/ue/ss), the reply names it in the operator's language with the real letters.
 # Literal compare: 1 of 3 words hit, 2 required, the reply was blocked. Both spellings name it now.
 L3="- [ledger|human]  geraete-staender-plan — operator: x — first report (a decision in the ledger)"
-LU="=== BRAIN BOOTUP CHECK ===${NL}open for us: 1 — ai 0 · human 1 · unclassified 0${NL}${L3}${NL}=== END BOOTUP ==="
+LU="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${L3}${NL}=== END BOOTUP ==="
 f="$T/19e.jsonl"; { boot_ok startup "$LU"; user "stand?"; asst "1 point needs you: the Geräte-Ständer question."; } > "$f"
 check "slug in ASCII digraphs, reply with the real letters" "$f" allow "$EN"
 f="$T/19f.jsonl"; { boot_ok startup "$LU"; user "stand?"; asst "1 point needs you: a question about the rack."; } > "$f"
 check "the same item not named at all (control)" "$f" block "$EN"
 # ...and the other way round: the ledger title carries the real letters, the reply the digraphs.
 L4="- [ledger|human]  rack-a — operator: Geräte und Ständer — first report (a decision in the ledger)"
-LV="=== BRAIN BOOTUP CHECK ===${NL}open for us: 1 — ai 0 · human 1 · unclassified 0${NL}${L4}${NL}=== END BOOTUP ==="
+LV="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${L4}${NL}=== END BOOTUP ==="
 f="$T/19g.jsonl"; { boot_ok startup "$LV"; user "stand?"; asst "1 point needs you: geraete and staender."; } > "$f"
 check "title with the real letters, reply in ASCII digraphs" "$f" allow "$EN"
 # ...and with the letters decomposed (vowel + U+0308, as macOS file names and pasted text carry them; macOS review of #530).
@@ -316,7 +316,7 @@ check "slug in ASCII digraphs, reply with decomposed letters" "$f" allow "$EN"
 # is not wrong here; leaving it out is. An ai item WITHOUT such a class still needs the question.
 S1="- [request|standing] 2026-10-14 core/request-mine-2026-10-14.md — peer-b: check the fixture run — first report (standing approval 'requests to this machine', granted 2026-10-11)"
 SG1="- standing approval — handle these, then report what was done (no question needed):"
-SB="open for us: 1 — ai 0 · human 0 · unclassified 0 · standing 1${NL}${SG1}${NL}${S1}"
+SB="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${SG1}${NL}${S1}"
 f="$T/20a.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "1 request handled under the standing approval: the fixture run is checked and answered."; } > "$f"
 check "standing item reported as handled" "$f" allow "$EN"
 f="$T/20b.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "1 request I can handle myself — shall I go ahead?"; } > "$f"
@@ -328,14 +328,14 @@ check "standing item handled, German word only via instance data" "$f" block "$E
 DS="$T/cwd-de-st"; mkdir -p "$DS/.claude/rules"
 printf '%s\n' '{"handled_patterns":["\\berledigt\\b"]}' > "$DS/.claude/rules/open-items.json"
 check "standing item handled, German word with instance data" "$f" allow "$DS"
-SM="open for us: 2 — ai 1 · human 0 · unclassified 0 · standing 1${NL}${A2}${NL}${SG1}${NL}${S1}"
+SM="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${A2}${NL}${SG1}${NL}${S1}"
 f="$T/20e.jsonl"; { boot_ok startup "$SM"; user "stand?"; asst "1 request handled under the standing approval (the fixture run). 1 more I could answer."; } > "$f"
 check "ai item without a standing class, no question" "$f" block "$EN"
 f="$T/20f.jsonl"; { boot_ok startup "$SM"; user "stand?"; asst "1 request handled under the standing approval (the fixture run). 1 more I can answer myself — shall I?"; } > "$f"
 check "ai item asked, standing item reported" "$f" allow "$EN"
 # Standing PRs folded into one line (open-items.py, 2026-10-28): each number is still an item,
 # a reply says they are handled; no count is demanded since 2026-12-12.
-SF="open for us: 6 — ai 0 · human 0 · unclassified 0 · standing 6${NL}${SG1}${NL}- [PR-standing] 6 PRs: core#1, core#2, core#3, core#4, core#5, suite-x#6 — first report"
+SF="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${SG1}${NL}- [PR-standing] 6 PRs: core#1, core#2, core#3, core#4, core#5, suite-x#6 — first report"
 f="$T/20g.jsonl"; { boot_ok startup "$SF"; user "stand?"; asst "6 PRs handled under the standing approval: CI watched, reviews answered."; } > "$f"
 check "folded standing PRs: count of PRs reported" "$f" allow "$EN"
 f="$T/20h.jsonl"; { boot_ok startup "$SF"; user "stand?"; asst "1 line handled under the standing approval."; } > "$f"
@@ -411,7 +411,7 @@ check "later turn: only the date of an ours request in another id (no mention)" 
 f="$T/23d3.jsonl"; { boot_ok startup "$BLOCK"; user "stand?"; asst "$GOOD_EN"; user "and now?"; asst "The fixtures request of 2026-09-13 waits on peer-d."; } > "$f"
 check "later turn: date plus the request's topic word is a mention (control)" "$f" block "$EN"
 # The same mention with the topic word in the operator's orthography (slug `geraete`, reply with the real letter).
-UBLOCK="=== BRAIN BOOTUP CHECK ===${NL}open for us: 1 — ai 1 · human 0 · unclassified 0${NL}- [request|ai] 2026-09-13 core/anfrage-geraete-2026-09-13.md — peer-d: ANFRAGE — first report (circle C)${NL}=== END BOOTUP ==="
+UBLOCK="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- [request|ai] 2026-09-13 core/anfrage-geraete-2026-09-13.md — peer-d: ANFRAGE — first report (circle C)${NL}=== END BOOTUP ==="
 f="$T/23d3u.jsonl"; { boot_ok startup "$UBLOCK"; user "stand?"; asst "1 item I can handle myself (the request of 2026-09-13) — shall I go ahead?"; user "and now?"; asst "The Geräte request of 2026-09-13 waits on peer-d."; } > "$f"
 check "later turn: date plus the topic word in the other orthography is a mention" "$f" block "$EN"
 # 2026-11-11 (Windows instance, autonomous run): the operator's last prompt was hours old; an earlier reply's line
@@ -421,7 +421,7 @@ check "an old reply's line no longer holds a newer reply after a watcher event" 
 f="$T/23d5.jsonl"; { boot_ok startup "$BLOCK"; user "stand?"; asst "$GOOD_EN"; user "work through it on your own"; asst "Done with the rest."; user "<task-notification>CI green</task-notification>"; asst "Only #61, it is waiting on the owner."; } > "$f"
 check "the newest reply putting an ours item with others still blocks (control)" "$f" block "$EN"
 # macOS review of #495: an item without topic words (a past session) keeps its date alone as its name.
-SBLOCK="=== BRAIN BOOTUP CHECK ===${NL}open for us: 1 — ai 1 · human 0 · unclassified 0${NL}- [session|ai] 2026-09-13 session/abc — no close — first report${NL}=== END BOOTUP ==="
+SBLOCK="=== BRAIN BOOTUP CHECK ===${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- [session|ai] 2026-09-13 session/abc — no close — first report${NL}=== END BOOTUP ==="
 f="$T/23d6.jsonl"; { boot_ok startup "$SBLOCK"; user "stand?"; asst "1 item I can handle myself (the session of 2026-09-13 without a close) — shall I go ahead?"; user "and now?"; asst "The session of 2026-09-13 waits on peer-d."; } > "$f"
 check "a session item named by its date alone still counts as named (control)" "$f" block "$EN"
 WS="$T/cwd-seen"; mkdir -p "$WS/.claude-state"
@@ -548,7 +548,7 @@ case "$line24" in *[Ff]"irst reply"*) bad "the close-report line says first repl
 
 # 25 — an issue item (open-items.py kind issue, Windows review of #485) is read like a PR: unnamed blocks, named passes.
 HI="- [issue|human] 2026-11-11 suite-y#12 — peer: question on the schema — first report"
-PI="open for us: 1 — ai 0 · human 1 · unclassified 0${NL}${HI}"
+PI="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${HI}"
 f="$T/25a.jsonl"; { boot_ok startup "$PI"; user "stand?"; asst "Brain clean."; } > "$f"
 check "an unnamed issue item blocks" "$f" block "$EN"
 f="$T/25b.jsonl"; { boot_ok startup "$PI"; user "stand?"; asst "1 needs you: issue #12, a question on the schema."; } > "$f"
@@ -556,7 +556,7 @@ check "a named issue item passes" "$f" allow "$EN"
 
 # 26 — the session start's own findings (2026-11-11, macOS instance: `!!` lines stood in 13-30 starts unfixed; the
 # operator's word "Jede Session, erster Zug"): the first reply counts them and says what happened to each.
-FB="!! brain-check: needs a look${NL}  !!  test-x FAILED${NL}!! settings: 1 permission rule missing${NL}open for us: 0 — ai 0 · human 0 · unclassified 0${NL}- nothing open (requests, PRs and work ledgers read)"
+FB="!! brain-check: needs a look${NL}  !!  test-x FAILED${NL}!! settings: 1 permission rule missing${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- nothing open (requests, PRs and work ledgers read)"
 f="$T/26a.jsonl"; { boot_ok startup "$FB"; user "stand?"; asst "Nothing open. 2 session-start findings: the settings rule is handled (declared), the failing self-test is handed to its PR."; } > "$f"
 check "findings counted and handled" "$f" allow "$EN"
 f="$T/26b.jsonl"; { boot_ok startup "$FB"; user "stand?"; asst "Nothing open. The self-test failed and a settings rule is missing."; } > "$f"
@@ -565,7 +565,7 @@ f="$T/26c.jsonl"; { boot_ok startup "$FB"; user "stand?"; asst "Nothing open. Fi
 check "findings handled but not counted" "$f" block "$EN"
 f="$T/26e.jsonl"; { boot_ok startup "$FB"; user "stand?"; asst "Nothing open. 2 PRs merged, findings handled."; } > "$f"
 check "a matching number without the noun is no count (the replay class)" "$f" block "$EN"
-FN="open for us: 0 — ai 0 · human 0 · unclassified 0${NL}- nothing open (requests, PRs and work ledgers read)${NL}  !!  an indented sub-line"
+FN="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- nothing open (requests, PRs and work ledgers read)${NL}  !!  an indented sub-line"
 f="$T/26d.jsonl"; { boot_ok startup "$FN"; user "stand?"; asst "Nothing open."; } > "$f"
 check "negative control: no top-level finding, nothing asked" "$f" allow "$EN"
 
@@ -574,7 +574,7 @@ check "negative control: no top-level finding, nothing asked" "$f" allow "$EN"
 # count line and names those items - the ai items below the loud mark are tracked entries and need not be listed.
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
 SFR="$T/sf-root"; mkdir -p "$SFR"
-RAW="!! hook coverage: 3 rules missing — fill the data file${NL}!! update available: v9.9.9 — ask the operator, then run brain-update.sh${NL}!! broken skill symlinks: alpha-skill${NL}open for us: 0 — ai 0 · human 0 · unclassified 0${NL}- nothing open (requests, PRs and work ledgers read)"
+RAW="!! hook coverage: 3 rules missing — fill the data file${NL}!! update available: v9.9.9 — ask the operator, then run brain-update.sh${NL}!! broken skill symlinks: alpha-skill${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- nothing open (requests, PRs and work ledgers read)"
 SB="$(printf '%s' "$RAW" | "$PY" "$(dirname "$0")/start-findings.py" --root "$(native "$SFR")" record --hook-input '{"session_id":"fx1"}')"
 case "$SB" in *'!! session-start findings: 3 '*) ok "the script printed the brief count line" ;; *) bad "no brief line: '$SB'" ;; esac
 f="$T/27a.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "Nothing open. 3 session-start findings: the update available needs you (shall I run it?); the other two are handled now."; } > "$f"
@@ -586,7 +586,7 @@ check "brief: the count line left out blocks" "$f" block "$EN"
 # #502's reading counted the brief's own two `!!` lines and let this pass, the operator item unnamed (negative control)
 f="$T/27f.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "Nothing open. 2 session-start findings, handled now."; } > "$f"
 check "brief: the count of the brief's own lines, the operator item unnamed, blocks" "$f" block "$EN"
-LB="!! session-start findings: 1 — 0 need the operator, 1 back on 3+ days unhandled; the rest are tracked${NL}!! [finding|loud] 1a2b3c4d seen on 4 days (7 sessions), not handled: broken skill symlinks: alpha-skill${NL}open for us: 0 — ai 0 · human 0 · unclassified 0${NL}- nothing open (requests, PRs and work ledgers read)"
+LB="!! session-start findings: 1 — 0 need the operator, 1 back on 3+ days unhandled; the rest are tracked${NL}!! [finding|loud] 1a2b3c4d seen on 4 days (7 sessions), not handled: broken skill symlinks: alpha-skill${NL}open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}- nothing open (requests, PRs and work ledgers read)"
 f="$T/27d.jsonl"; { boot_ok startup "$LB"; user "stand?"; asst "Nothing open. 1 session-start findings, handled now."; } > "$f"
 check "brief: a loud item left out blocks" "$f" block "$EN"
 f="$T/27e.jsonl"; { boot_ok startup "$LB"; user "stand?"; asst "Nothing open. 1 session-start findings: 1a2b3c4d is back on its fourth day - handling it now."; } > "$f"

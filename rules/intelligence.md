@@ -79,7 +79,8 @@ mid-session: handle and report. Items for the operator: by name, up to three one
 offered. **No total of these items reaches a reply** (operator decision 2026-12-12): changes (PRs) are
 counted by whose move they wait on, the way the operator's dashboard filters them; tasks are named, and
 only those the operator acts on - a total over PRs, requests and ledger entries named no object and was
-relayed turn after turn. The head line of `open-items.py` carries no total, so there is none to relay. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
+relayed turn after turn. The carrier is the head line of `open-items.py`, which carries no total, so there is
+none to relay; `open-items-gate.cjs` demands no count. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
 source; a repeat is said LOUDER ("reported in N sessions since <date>, nothing done yet"). Carried by
 `core/scripts/open-items.py` and `core/helpers/open-items-gate.cjs`.
 

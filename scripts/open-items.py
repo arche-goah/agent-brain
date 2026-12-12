@@ -767,6 +767,9 @@ def next_release_waits(root):
 NOT_A_PROMPT = re.compile(r"^\s*(Stop hook feedback|<task-notification|<system-reminder|<local-command|<command-)")
 
 
+HEAD_RX = re.compile(r"open for us(?:: \d| \u2014| \\u2014)")
+
+
 def reached_a_human(transcript):
     """True when this session's transcript shows the open-items block at its start AND a
     human prompt after it — i.e. the list was really put in front of someone. Measured
@@ -779,7 +782,9 @@ def reached_a_human(transcript):
         with open(transcript, encoding="utf-8", errors="replace") as f:
             for line in f:
                 if not shown:
-                    shown = '"SessionStart' in line and "open for us:" in line
+                    # both head forms: `open for us: N` (before 2026-12-12) and `open for us —` (the dash also as the
+                    # JSON escape \u2014) - the new form alone left every counter at 1 (review of #1028)
+                    shown = '"SessionStart' in line and HEAD_RX.search(line) is not None
                     continue
                 try:
                     d = json.loads(line)
@@ -1381,12 +1386,15 @@ def main():
     # could not tell them apart. Changes (PRs) are counted by whose move they wait on, the way the dashboard filters them;
     # tasks are named, and only those the operator acts on; the AI's own items are the list below, no count to relay.
     changes = [i for i in items if not i["parked"] and i["kind"] == "PR"]
-    moves = [("ours", sum(1 for i in changes if i["cls"] in ("ai", "standing", "?"))),
+    # an unclassified PR is nobody's move yet (review of #1028): its own word, never folded into "ours"
+    moves = [("ours", sum(1 for i in changes if i["cls"] in ("ai", "standing"))),
              ("the operator's", sum(1 for i in changes if i["cls"] == "human")),
-             ("others'", sum(1 for i in changes if i["cls"] == "wait"))]
+             ("others'", sum(1 for i in changes if i["cls"] == "wait")),
+             ("not yet classified", sum(1 for i in changes if i["cls"] == "?"))]
     mine = [i for i in active if i["cls"] == "human" and i["kind"] != "PR"]
     print("open for us — changes (PRs) by whose move: " + (" · ".join(f"{w} {n}" for w, n in moves if n) or "none")
-          + "; tasks for the operator: " + (", ".join(i["ref"].rsplit("/", 1)[-1] for i in mine[:5])
+          # named by what they are about, never by a file name or a session id (review of #1028)
+          + "; tasks for the operator: " + (", ".join(re.sub(r"\s+", " ", i["text"]).strip()[:50] or i["ref"] for i in mine[:5])
                                              + (f" (+{len(mine) - 5} more below)" if len(mine) > 5 else "") if mine else "none")
           + "; own work: the list below (no total for the operator)")
     if os.environ.get("OPEN_ITEMS_COUNTS") == "1":   # fixture seam: the per-class counts the head line carried before

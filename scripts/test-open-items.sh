@@ -51,7 +51,10 @@ run() { # $1 session id ("" = hand run), [$2 root]; the transcript path sits nex
 tx() {
   local p='{"type":"user","message":{"role":"user","content":"stand?"}}'
   [ "${2:-}" = notif ] && p='{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"}}'
-  printf '%s\n' '{"attachment":{"type":"hook_success","hookEvent":"SessionStart","content":"open for us: 2"}}' "$p" > "$T/tx/$1.jsonl"
+  # the head form the bootup prints since 2026-12-12; `old` as $2 writes the earlier `open for us: N` form (both count)
+  local h='open for us — changes (PRs) by whose move: none; tasks for the operator: none'
+  [ "${2:-}" = old ] && h='open for us: 2'
+  printf '%s\n' "{\"attachment\":{\"type\":\"hook_success\",\"hookEvent\":\"SessionStart\",\"content\":\"$h\"}}" "$p" > "$T/tx/$1.jsonl"
 }
 has() { case "$2" in *"$1"*) return 0;; esac; return 1; }
 
@@ -81,7 +84,7 @@ out=$(run d)
 has "!! reported in 4 sessions" "$out" && ok "real sessions keep counting" || bad "real session lost: $out"
 # A hand run never writes the counter — not even with a source skipped (measured 2026-10-09:
 # such a run rewrote the file and every item lost its history).
-tx d; S="$T/root/.claude-state/open-items-seen.json"; before=$(cat "$S")
+tx d old; S="$T/root/.claude-state/open-items-seen.json"; before=$(cat "$S")   # the earlier head form still counts
 OWNER= run "" >/dev/null; run "" >/dev/null
 [ "$(cat "$S")" = "$before" ] && ok "hand runs leave the counter file untouched" || bad "hand run rewrote the counter"
 out=$(run e1)
