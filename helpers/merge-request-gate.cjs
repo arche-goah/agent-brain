@@ -395,4 +395,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
+module.exports = { gate, target, readPr, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

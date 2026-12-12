@@ -425,6 +425,33 @@ else
 fi
 rm -rf "$MG"
 
+# --- mechanism-guard: `own_pr` lets a merge of a PR this instance opened pass (release probe 2.1.14) -----------------
+# The three release merges (#992 #993 #994) were all the merging instance's own PRs and each needed a MECHANISM-OK.
+# A stand-in gh (MERGE_REQUEST_GATE_GH) answers the PR body; the instance id comes from SHARED_MEMORY_SELF.
+MG="$(native "$(mktemp -d)")"
+mkdir -p "$MG/.claude/rules"
+printf '%s' '[{"pattern":"\\bgh\\s+pr\\s+merge\\b","was":"Merge of a PR","stattdessen":"the author merges","own_pr":true},{"pattern":"\\bgh\\s+pr\\s+close\\b","was":"Close of a PR","stattdessen":"ask"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+OWNKEY=$(node -e 'process.stdout.write(require("crypto").createHash("sha256").update("instance-key:test-self","utf8").digest("hex").slice(0,10))')
+printf '%s\n' "const a=process.argv.slice(2);const n=a[a.indexOf('view')+1];process.stdout.write(JSON.stringify({body:n==='7'?'mine <!-- instance-key: $OWNKEY -->':n==='8'?'theirs <!-- instance-key: 0123456789 -->':'no key'}));" > "$MG/gh.cjs"
+own_probe() { # $1 name, $2 command, $3 block|allow, [$4 expected context substring]
+  local out helper; helper=$(resolve helpers/mechanism-guard.cjs) || { skip "$1" helpers/mechanism-guard.cjs; return 0; }
+  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:unesc(a[1])},cwd:a[2]}))' "$2" "$MG" \
+        | HOME="$MG" CLAUDE_PROJECT_DIR="$MG" SHARED_MEMORY_SELF=test-self MERGE_REQUEST_GATE_GH="$MG/gh.cjs" node "$helper" 2>&1)
+  if [[ "$out" == *'"permissionDecision"'*'"deny"'* ]]; then got=block; else got=allow; fi
+  [ "$got" = "$3" ] && ok "$1 ($got)" || bad "$1: expected $3, got $got: ${out:0:200}"
+  if [ -n "${4:-}" ]; then [[ "$out" == *"$4"* ]] && ok "$1: says '$4'" || bad "$1: '$4' not said: ${out:0:200}"; fi
+}
+own_probe "mechanism-guard/own_pr: merge of a PR whose body carries this instance's key" "gh pr merge 7 -R o/core --merge" allow
+own_probe "mechanism-guard/own_pr: merge of another instance's PR" "gh pr merge 8 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: merge of a PR without a key" "gh pr merge 9 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: no repo in the command (unreadable) holds" "gh pr merge 7 --merge" block
+own_probe "mechanism-guard/own_pr: a rule without own_pr still holds" "gh pr close 7 -R o/core" block
+# a marker no rule needed is named, never held (release probe 2.1.14: two train/next pushes carried one ahead)
+own_probe "mechanism-guard: a marker on a command no rule holds is said to be unneeded" "git push origin HEAD:train/next # MECHANISM-OK: wagon" allow "was not needed"
+own_probe "mechanism-guard: a marker that opened a rule is not called unneeded" "gh pr close 7 -R o/core # MECHANISM-OK: agreed" allow
+rm -rf "$MG"
+
 # --- mechanism-guard: the TEMPLATE's release-tag rule, read from the template itself ---------
 # Measured 2026-10-26: `\bv\d+.\d+.\d+\b` caught a feature branch `data/v1.1.31-windows-package-check`
 # (`\b` matches after `/`) as a release tag; the push went through by renaming the branch. The
