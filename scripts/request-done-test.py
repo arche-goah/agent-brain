@@ -27,11 +27,13 @@ import request_done as rd  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-fails = 0
+    sys.stderr.reconfigure(encoding="utf-8")
+fails = total = 0
 
 
 def check(name, cond, detail=""):
-    global fails
+    global fails, total
+    total += 1
     print(f"  {'ok  ' if cond else 'FAIL'}  {name}" + ("" if cond else f": {detail}"))
     fails += 0 if cond else 1
 
@@ -147,5 +149,5 @@ check("post: a form the readers cannot measure is refused", r.returncode == 2 an
 r = post("note", "--area", "core", "--to", "alex-mac", "--title", "A note", "--done", "pr #1 merged")
 check("post: --done on a note is refused", r.returncode == 2, r.stdout + r.stderr)
 
-print(f"{'FAIL' if fails else 'ok'}: request-done-test ({fails} failing)")
+print(f"RESULT {total - fails}/{total}")
 sys.exit(1 if fails else 0)
