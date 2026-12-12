@@ -136,8 +136,10 @@ function readJson(p) {
 // after "(" ("... (core-push-lint.sh writes <sha>.red; ...)") - three holds that day, none ran a lint; the regex took the
 // "(" inside the quotes for a subshell. A rule with `command_word` (a regex on the program's file name) is tested
 // against the first word of every segment (shell-segments.cjs: split only outside quotes) after assignments and the
-// wrappers env/command/exec/nohup/time/bash/sh/zsh and the loop keywords; a quoted word is no program, except a
-// variable `$X` / `${X}` that an assignment of the same line resolves (`L=<path>; bash "$L"` runs <path>).
+// wrappers env/command/exec/nohup/time/bash/sh/zsh and the loop keywords. A quoted word in that place is the program
+// too (review of #1030: excluding it let `bash "core/scripts/x.sh"` pass); `$X` / `${X}` inside the word is expanded
+// from an assignment of the same line (`L=<path>; bash "$L"`, `D=<dir>; bash "$D/x.sh"`), a variable left unresolved
+// names no program; a subshell's `(` `)` and backticks around the word are dropped (`(x.sh)`, `$(x.sh)`).
 const WRAPPER_WORDS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'bash', 'sh', 'zsh', 'until', 'while', 'if',
   'then', 'do', 'else', '!']);
 function commandWords(cmd) {
@@ -154,9 +156,9 @@ function commandWords(cmd) {
       break;
     }
     if (i >= ws.length) continue;
-    const v = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(ws[i].w);
-    if (v) { if (vars[v[1]] !== undefined) out.push(vars[v[1]]); continue; }
-    if (!ws[i].q) out.push(ws[i].w);
+    const w = ws[i].w.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, n) => (vars[n] !== undefined ? vars[n] : m))
+      .replace(/^[(`]+/, '').replace(/[)`;]+$/, '');
+    if (w && !/^\$\{?[A-Za-z_]\w*\}?$/.test(w)) out.push(w);
   }
   return out;
 }

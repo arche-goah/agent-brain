@@ -602,6 +602,13 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: the merge lint after a subshell ( still blocks" Bash command "(bash core/scripts/core-merge-lint.sh 217)" block
   tr_probe "mechanism-guard/core rule: the push lint run bare by path still blocks" Bash command "core/scripts/core-push-lint.sh --fast /tmp/wt" block
   tr_probe "mechanism-guard/core rule: the push lint after nohup and env -i still blocks" Bash command "nohup env -i bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  # review of #1030: a quoted program, a variable inside the word, a subshell's ) on the word - each a real run
+  tr_probe "mechanism-guard/core rule: the merge lint as a quoted argument of bash still blocks" Bash command 'bash "core/scripts/core-merge-lint.sh" 2' block
+  tr_probe "mechanism-guard/core rule: the merge lint as a quoted program still blocks" Bash command '"core/scripts/core-merge-lint.sh" 2' block
+  tr_probe "mechanism-guard/core rule: the merge lint through a directory variable still blocks" Bash command 'D=core/scripts; bash "$D/core-merge-lint.sh" 2' block
+  tr_probe "mechanism-guard/core rule: the merge lint in a bare subshell still blocks" Bash command '(core/scripts/core-merge-lint.sh)' block
+  tr_probe "mechanism-guard/core rule: the merge lint in a command substitution still blocks" Bash command 'out=$(core/scripts/core-merge-lint.sh)' block
+  tr_probe "mechanism-guard/core rule: an unresolved variable as the program (control)" Bash command 'bash "$X" 2' allow
   # 2026-10-26: multi-line text belongs in a file - a commit message tripped a push ask rule
   tr_probe "mechanism-guard/core rule: multi-line commit -m" Bash command 'git -C /r commit -m \"fix: x\n\nbody names git -C <r> push to main\"' block
   tr_probe "mechanism-guard/core rule: one-line commit -m" Bash command 'git -C /r commit -m \"fix: one line\"' allow
