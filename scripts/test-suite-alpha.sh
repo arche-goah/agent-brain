@@ -95,6 +95,32 @@ case "$REALPY" in
   *) bad "CRLF case not run: the interpreter has no absolute path ($REALPY)" ;;
 esac
 
+# PR mode (operator 2026-12-10): an open PR's head runs before the merge; update follows the head; a merged or closed PR
+# brings the clone back to main - never a silent run on a closed one.
+printf '%s\n' '#!/usr/bin/env bash' 'cat "$FAKE_PR_STATE"' > "$T/gh"
+chmod +x "$T/gh"; export GH_BIN="$T/gh" FAKE_PR_STATE="$T/pr-state"; echo OPEN > "$FAKE_PR_STATE"
+g -C "$T/remote" checkout -q -b feat; printf 'p\n' > "$T/remote/pr.txt"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm pr-one
+g -C "$T/remote" update-ref refs/pull/7/head HEAD; h1=$(git -C "$T/remote" rev-parse HEAD); g -C "$T/remote" checkout -q main
+at() { git -C "$T/alpha/demo-suite" rev-parse HEAD; }
+out=$(run demo-suite on --pr 7); rc=$?
+[ "$rc" = 0 ] && [ "$(at)" = "$h1" ] && ok "on --pr checks the PR head out" || bad "on --pr: rc=$rc $out"
+case "$(run demo-suite status)" in *"PR #7 (OPEN)"*) ok "status names the PR and its state" ;; *) bad "status pr: $(run demo-suite status)" ;; esac
+g -C "$T/remote" checkout -q feat; g -C "$T/remote" commit -q --amend -m pr-one-rebased; g -C "$T/remote" update-ref refs/pull/7/head HEAD
+h2=$(git -C "$T/remote" rev-parse HEAD); g -C "$T/remote" checkout -q main
+out=$(run demo-suite update); rc=$?
+[ "$rc" = 0 ] && [ "$(at)" = "$h2" ] && ok "update follows the PR head, also a rewritten one" || bad "update pr: rc=$rc $out"
+printf 'y\n' > "$T/alpha/demo-suite/own.txt"; g -C "$T/alpha/demo-suite" add own.txt; g -C "$T/alpha/demo-suite" commit -qm own
+out=$(run demo-suite update); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"origin/main does not have"*) true ;; *) false ;; esac && ok "a commit on top of the PR head is refused" || bad "own commit on pr: rc=$rc $out"
+g -C "$T/alpha/demo-suite" reset -q --hard "$h2"
+: > "$FAKE_PR_STATE"; out=$(run demo-suite update); rc=$?
+[ "$rc" = 2 ] && [ "$(at)" = "$h2" ] && ok "an unreadable PR state is said, nothing moves" || bad "unreadable state: rc=$rc $out"
+echo MERGED > "$FAKE_PR_STATE"; out=$(run demo-suite update); rc=$?
+[ "$rc" = 0 ] && [ "$(at)" = "$(git -C "$T/remote" rev-parse main)" ] && case "$out" in *"MERGED"*"origin/main"*) true ;; *) false ;; esac \
+  && ok "a merged PR brings the clone back to main and says so" || bad "merged: rc=$rc $out"
+out=$(run demo-suite on --pr 7); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"not open"*) true ;; *) false ;; esac && ok "on --pr refuses a PR that is not open" || bad "closed pr: rc=$rc $out"
+
 out=$(run demo-suite off); rc=$?
 [ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@example-mkt --scope local$' "$FAKE_LOG" \
   && ok "off uninstalls the alpha and enables the -next plugin again" || bad "off: rc=$rc $out"
