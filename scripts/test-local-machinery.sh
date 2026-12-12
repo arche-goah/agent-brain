@@ -373,6 +373,24 @@ else
   grep -q '^local machinery summary: .* unchecked=scheduled$' <<< "$out" && ok "scheduled-unchecked-said-once" || bad "scheduled-unchecked-said-once: $out"
 fi
 
+# schtasks is asked once per day, not at every session start (2026-12-10, Windows: 7 s warm, a start killed at 120 s).
+# The function itself with a stubbed schtasks, so the case runs on every OS.
+mkdir -p "$T/day"
+out="$("$PY" -c 'import importlib.util, json, pathlib, sys, types
+s = importlib.util.spec_from_file_location("lm", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+root = pathlib.Path(sys.argv[2]); calls = []
+def fake(*a, **k):
+    calls.append(1)
+    return types.SimpleNamespace(returncode=0, stdout="\"Host\",\"TaskName\",\"Run\"\n\"h\",\"\\job\",\"%s/x.cmd\"\n" % root.as_posix())
+m.shutil.which = lambda n: "schtasks"; m.subprocess.run = fake
+C = types.SimpleNamespace(root=root, repo_abs=root.as_posix(), home=root / "nohome", unchecked=[])
+def names(): return [i["name"] for i in m.scan_scheduled(C)]
+a, b = names(), names(); print(len(calls), a == b == ["job"])
+f = root / ".claude-state" / "local-machinery-schtasks.json"
+d = json.loads(f.read_text(encoding="utf-8")); d["date"] = "2000-01-01"; f.write_text(json.dumps(d), encoding="utf-8")
+names(); print(len(calls))' "$HERE/local-machinery.py" "$(nat "$T/day")" 2>&1)"
+[[ "$(tr -d '\r' <<< "$out")" == $'1 True\n2' ]] && ok "scheduled-schtasks-asked-once-a-day" || bad "scheduled-schtasks-asked-once-a-day: $out"
+
 # --- tool sources off main (MCP server path or skill symlink into a suite checkout) -------
 mkdir -p "$T/suite/skills/s1"; printf 'x\n' > "$T/suite/server.js"
 git -C "$T/suite" init -q -b main; git -C "$T/suite" add -A
