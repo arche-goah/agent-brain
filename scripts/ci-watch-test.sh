@@ -105,6 +105,20 @@ case "${CI_WATCH_STUB:?}" in
               echo '[{"headBranch":"v9.9.9","headSha":"abc123","status":"completed","conclusion":"success"}]' ;;
   ref_red)    [[ "$*" == */commits/* ]] && { echo abc123; exit 0; }
               echo '[{"headBranch":"v9.9.9","headSha":"abc123","status":"completed","conclusion":"failure"}]' ;;
+  # point 11 (2026-12-12): a feature branch pushed without a PR, the only workflow runs on push to main and v* tags:
+  # no run can come. The ..._pr form has an open PR for the ref (a run may come); the ..._main form watches main,
+  # which the push trigger covers, and its run turns up on the second poll.
+  ref_no_trigger|ref_no_trigger_pr|ref_no_trigger_main)
+              [[ "$*" == */commits/* ]] && { echo abc123; exit 0; }
+              [[ "$*" == *actions/workflows* ]] && { echo ".github/workflows/ci.yml .github/workflows/later.yml dynamic/github-code-scanning/codeql"; exit 0; }
+              [[ "$*" == *contents/.github/workflows/later.yml* ]] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+              [[ "$*" == *default_branch* ]] && { echo main; exit 0; }
+              if [[ "$*" == *"pr list"* ]]; then [[ "$CI_WATCH_STUB" == ref_no_trigger_pr ]] && echo 1 || echo 0; exit 0; fi
+              [[ "$*" == *contents/* ]] && { printf 'name: CI\non:\n  push:\n    branches: [main]\n    tags: ["v*"]\n  pull_request:\njobs: {}\n' | base64; exit 0; }
+              f="${CI_WATCH_STATE:?}"; n=$(cat "$f" 2>/dev/null || echo 0); echo $(( n + 1 )) > "$f"
+              if [[ "$CI_WATCH_STUB" != ref_no_trigger && $n -ge 1 ]]; then
+                echo '[{"id":1,"headBranch":"'"$([[ "$CI_WATCH_STUB" == ref_no_trigger_main ]] && echo main || echo feat/x)"'","headSha":"abc123","status":"completed","conclusion":"success","name":"CI","event":"push"}]'
+              else echo '[]'; fi ;;
   ref_absent) [[ "$*" == */commits/* ]] && { echo abc123; exit 0; }
               echo '[{"headBranch":"main","headSha":"abc123","status":"completed","conclusion":"success"}]' ;;
   # 2026-10-05: a fast second workflow finished green on the same push while CI went red.
@@ -545,6 +559,14 @@ CI_WATCH_REQUIRE_WORKFLOW='' check "required workflow switched off = GREEN" pr_n
 check "ref (tag) success"               ref_green  0 ref v9.9.9
 check "ref (tag) failure"               ref_red    1 ref v9.9.9
 check "ref never appears = timeout(2)"  ref_absent 2 ref v9.9.9 2
+# point 11: a ref no workflow runs for ends at once with the reason - not after its timeout (8 s here; the old watch
+# polled until the deadline and gave no reason, so both checks below are red against it).
+t_nt=$SECONDS
+check "ref with no push trigger and no PR = UNKNOWN(2)"  ref_no_trigger 2 ref feat/x 8
+(( SECONDS - t_nt < 5 )) && echo "  OK   ... at once, not at its deadline ($((SECONDS - t_nt)) s)" || { echo "  FAIL waited $((SECONDS - t_nt)) s of 8 for a run that cannot come"; fails=$((fails + 1)); }
+grep -q "no run can come for ref 'feat/x'" "$TMP/out" && echo "  OK   ... and names why no run can come" || { echo "  FAIL no reason given: $(head -c 300 "$TMP/out")"; fails=$((fails + 1)); }
+check "ref without push trigger but with an open PR: waits, then GREEN"  ref_no_trigger_pr 0 ref feat/x
+check "ref the push trigger covers: waits, then GREEN"  ref_no_trigger_main 0 ref main
 check "ref: green side-workflow + red CI on the same commit = RED"  ref_mixed   1 ref main
 check "ref: green run of an OLDER commit does not count = timeout(2)" ref_oldsha 2 ref main 2
 check "ref: one workflow of the tip still running = no verdict, timeout(2)" ref_partial 2 ref main 2
