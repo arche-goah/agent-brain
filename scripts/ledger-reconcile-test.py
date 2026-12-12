@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -158,11 +159,18 @@ def main():
         (R / "docs" / "orders.md").write_text(two, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
                   open(cfg, "w", encoding="utf-8"))
+        (R / ".claude-state" / "ledger-reconcile-ran.json").unlink(missing_ok=True)   # no record: ledger order
         rc, out = run(root, "--brief")
         nr = next((l for l in out.splitlines() if "not reached within" in l), "")
         ok("hangs-too" in nr, "budget: a check the budget does not reach is named as not run", out)
         ok("hangs-too" not in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "budget: a check not run is never counted as done", out)
+        # rolling (2026-12-12): the next start runs the longest-unchecked first, so the cut tail comes round
+        rc, out = run(root, "--brief")
+        nr2 = next((l for l in out.splitlines() if "not reached within" in l), "")
+        names = set(re.findall(r"[\w-]+", nr2))
+        ok("hangs-too" not in names and "hangs" in names,
+           "rolling: the check the last run did not reach runs first, the one it ran waits", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
                    "budget_s": 30, "allowed": allowed}, open(cfg, "w", encoding="utf-8"))
@@ -826,6 +834,29 @@ def main():
             ok(sum(c.startswith("pr list") for c in calls) == 1, "pin lookups: the PR list is read once per run", "\n".join(calls))
             ok([c for c in calls if c.startswith("pr view")] == ["pr view 9 --json headRefOid,mergeCommit"],
                "pin lookups: only the PR the list does not carry is asked for by itself", "\n".join(calls))
+
+    # A bold id (`**id: x**` on the entry line) and a hand run with --ledger (2026-12-12, macOS instance): the bold
+    # entry carried no id, so --ids found nothing; --ledger skipped ledgers.json and judged by the core default list,
+    # naming a check "refused" that the brain allows. `sleep 0` is outside the core default, inside this config.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        (R / ".claude" / "rules" / "ledgers.json").write_text(
+            json.dumps({"ledgers": ["docs/l.md"], "allowed": ["test", "sleep"]}), encoding="utf-8")
+        (R / "docs" / "l.md").write_text(
+            "- [ ] **id: bold-one** (live 2026-12-10) · class: todo · reach: project\n  check: sleep 0\n\n"
+            "- [ ] **plain** (2026-12-12)\n  id: plain-two\n  check: test -f nowhere\n", encoding="utf-8")
+        rc, out = run(root, "--ids", "bold-one,plain-two")
+        got = json.loads(out.strip() or "{}")
+        ok(got.get("bold-one") == "pass", "bold id: --ids finds an entry whose id stands as **id: x**", out)
+        ok(got.get("plain-two") == "fail", "bold id control: a plain id line still reads, its red check stays red", out)
+        rc, out = run(root, "--ledger", "docs/l.md")
+        ok("refused" not in out, "--ledger: the brain's ledgers.json `allowed` still applies to a hand run", out)
+        (R / ".claude" / "rules" / "ledgers.json").write_text(
+            json.dumps({"ledgers": ["docs/l.md"], "allowed": ["test"]}), encoding="utf-8")
+        rc, out = run(root, "--ledger", "docs/l.md")
+        ok("refused" in out, "--ledger control: a command the config does not allow is still refused", out)
 
     print()
     if fails:

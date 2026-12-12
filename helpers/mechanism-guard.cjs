@@ -146,7 +146,8 @@ function compile(list, source) {
                  backgroundOnly: r.background_only === true,
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
-                 prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null };
+                 prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null,
+                 ownPr: r.own_pr === true };
       } catch (e) {
         broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
         return null;
@@ -370,6 +371,22 @@ function operatorWordMissing(justification, project, transcript) {
   return missing;
 }
 
+// `own_pr: true` (release probe 2.1.14, the operator's instance): a rule that holds `gh pr merge` because a PR belongs to
+// its author lets a PR pass whose body carries THIS instance's key - the author is the one merging. Measured: the three
+// merges of the release (#992 #993 #994, all opened by the merging instance) each needed a MECHANISM-OK; the rule could
+// not tell its own PR from another's. CI, OS checks, open findings and the other instance's content review stay with
+// merge-request-gate and content-review-gate, which run on the same call. Unreadable PR or no key = the rule holds.
+function ownPr(cmd, project) {
+  try {
+    const mrg = require('./merge-request-gate.cjs');
+    const { keyFor, selfId } = require('./instance-key-gate.cjs');
+    const key = keyFor(selfId(project));
+    const t = mrg.target(cmd);
+    if (!key || !t) return false;
+    return new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(String(mrg.readPr(t).body || ''));
+  } catch (_) { return false; }   // CHECK-OK: unreadable = not own, the rule holds (strict side)
+}
+
 // One `BROKEN RULE` line per rule and day: the log is read only while a rule is broken, so a clean rules file costs
 // nothing here.
 function logBroken(project) {
@@ -429,12 +446,12 @@ process.stdin.on('end', () => {
   // A broken rule guards nothing. It is named, never held on (Fewest holds, #918): one log line per rule and day -
   // not one per tool call - and one start line per session (`--check` below, run by the session start).
   if (broken.length) logBroken(project);
-  if (marker && !rules.some((r) => r.needsOperatorWord)) hookExit(0);
 
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the
   // shared extraction blanks exactly those values and leaves every other byte for the rules
   // (published-text.cjs). A line it cannot read to the end keeps the two older cuts.
   const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)));
+  let held = false;
   for (const r of rules) {
     const hit = r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
@@ -446,6 +463,8 @@ process.stdin.on('end', () => {
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
       if (!targets.some((t) => r.prRepos.includes(t))) continue;
     }
+    if (r.ownPr && !marker && ownPr(cmd, project)) continue;
+    held = true;
     let missing = [];
     if (marker) {
       if (!r.needsOperatorWord) continue;
@@ -508,6 +527,18 @@ process.stdin.on('end', () => {
         },
       }));
       hookExit(0);
+    }
+  }
+  // A marker no rule of this guard needed (release probe 2.1.14: two pushes onto train/next carried MECHANISM-OK written
+  // ahead, no rule held them, and each counted as an override). Said once as context, never held: the marker is dropped
+  // next time. Not said when the command is a long run the marker opens, nor for a file write (it carries no marker).
+  if (marker && !held && isShell(hinTool)) {
+    let lr = null;
+    if (!background) { try { lr = require('./long-runs.cjs').longRunScript(stripped, project, transcript, hinCwd); } catch (_) {} }   // CHECK-OK: unreadable long-run list = the note may be said, it holds nothing
+    if (!lr) {
+      console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext:
+        'mechanism-guard: none of its rules holds this command - the MECHANISM-OK marker was not needed here; leave it ' +
+        'off next time (a marker passes a hold, it is no habit; shared-working-copy-guard reads the same marker for its own holds).' } }));
     }
   }
   hookExit(0);

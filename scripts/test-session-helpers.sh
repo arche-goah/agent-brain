@@ -15,7 +15,7 @@ cd "$ROOT" || exit 1
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fail=0
-. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+. "$ROOT/scripts/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 
 # Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
 # the core repo itself under helpers. A fixture that only knows one of them silently
