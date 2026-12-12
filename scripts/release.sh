@@ -6,7 +6,8 @@
 #                            .claude-plugin/marketplace.json to vX.Y.Z, one commit; refused unless that commit is
 #                            release-only (helpers/release-only.cjs) and its own pin check is green.
 #   release.sh tag X.Y.Z     after the train merged: tag the first-parent commit of main that brought version X.Y.Z
-#                            (the train's merge - never whatever main is later), push the tag, then the pin check.
+#                            (the train's merge - never whatever main is later), push the tag, then the pin check,
+#                            then this machine's brain-update.sh, so the releasing brain runs the release.
 #   release.sh check X.Y.Z   the pin check alone (exit 0 = pinned).
 #
 # Only the beta channel: the stable pin moves on its own criteria (scripts of the operator's instance), never here.
@@ -24,7 +25,7 @@
 # Run from the core clone or worktree (cwd). Exit 0 done, 1 refused or check red, 2 usage.
 set -u
 die() { echo "release.sh: $*" >&2; exit 1; }
-[ $# -eq 2 ] || { sed -n 2,13p "$0" >&2; exit 2; }
+[ $# -eq 2 ] || { sed -n 2,14p "$0" >&2; exit 2; }
 CMD="$1"; VER="${2#v}"; CHAN="brain-core-next"; TAG="v$VER"
 D="$(cd "$(dirname "$0")/.." && pwd)"
 # node and python on Windows cannot open a Git Bash path (docs/os-traps.md OS-3/OS-19): hand them the native form
@@ -149,8 +150,24 @@ PYEOF
       git tag -a "$TAG" -m "$TAG" "$at" || die "tag failed"
       git push -q origin "refs/tags/$TAG" || die "tag push failed"
     fi
-    pin_check "$at"
+    pin_check "$at" || exit 1
+    # The releasing machine installs what it just released (2026-12-12: the core session pinned 2.1.14 and closed; the
+    # next start installed it 11 s in, after the plugins had loaded, and the operator had to restart twice). The brain
+    # is the superproject of this core clone - for a worktree of the submodule, the one its git dir belongs to.
+    # RELEASE_BRAIN names it directly (a fixture, a clone outside a brain).
+    brain="${RELEASE_BRAIN:-$(git rev-parse --show-superproject-working-tree 2>/dev/null)}"
+    if [ -z "$brain" ]; then
+      wt=$(git config --file "$(git rev-parse --git-common-dir)/config" core.worktree 2>/dev/null)
+      [ -n "$wt" ] && brain=$(cd "$(git rev-parse --git-common-dir)/$wt/.." 2>/dev/null && pwd)
+    fi
+    if [ -z "$brain" ] || [ ! -f "$brain/core/scripts/brain-update.sh" ]; then
+      echo "NOTE no brain around this core clone - bring the releasing brain to $TAG with its core/scripts/brain-update.sh"
+    elif BRAIN_UPDATE_ROOT="$brain" bash "$brain/core/scripts/brain-update.sh"; then
+      echo "LOCAL UPDATE: $brain runs $TAG (a restart, if the update asked for one, loads it)"
+    else
+      echo "LOCAL UPDATE FAILED: $brain is not on $TAG - read the FAIL lines above"; exit 1
+    fi
     ;;
   check) git fetch -q --tags origin main; pin_check origin/main ;;
-  *) sed -n 2,13p "$0" >&2; exit 2 ;;
+  *) sed -n 2,14p "$0" >&2; exit 2 ;;
 esac

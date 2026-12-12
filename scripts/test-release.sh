@@ -37,6 +37,20 @@ merge="$(G rev-parse HEAD)"
 printf 'late\n' > "$T/w/late.txt"; G add late.txt; G commit -q -m "a PR merged after the train"; G push -q origin main
 out="$(R tag 1.0.1)"; rc=$?
 if [ $rc -eq 0 ] && [[ "$out" == *"PIN-CHECK GREEN"* ]]; then ok "tag + pin check green after the merge"; else bad "tag rc=$rc: $out"; fi
+[[ "$out" == *"NOTE no brain around this core clone"* ]] && ok "a clone outside a brain: the local update is named, not run" || bad "no-brain note missing: $out"
+# the releasing brain installs the release (2026-12-12: pinned and closed, the next start installed it after the plugins
+# loaded - two restarts): after a green pin check its brain-update.sh runs with BRAIN_UPDATE_ROOT set to that brain
+mkdir -p "$T/brain/core/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "ran root=%s\n" "$BRAIN_UPDATE_ROOT" > "$UPD_LOG"' 'exit "${UPD_RC:-0}"' > "$T/brain/core/scripts/brain-update.sh"
+out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R tag 1.0.1)"; rc=$?
+if [ $rc -eq 0 ] && grep -q "ran root=$T/brain" "$T/upd.log" 2>/dev/null && [[ "$out" == *"LOCAL UPDATE: "* ]]; then
+  ok "after a green pin check the brain's update runs on that brain"
+else bad "local update rc=$rc log=$(cat "$T/upd.log" 2>/dev/null): $out"; fi
+out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" UPD_RC=1 R tag 1.0.1)"; rc=$?
+[ $rc -ne 0 ] && [[ "$out" == *"LOCAL UPDATE FAILED"* ]] && ok "a failed local update fails the tag step" || bad "failed update rc=$rc: $out"
+rm -f "$T/upd.log"
+out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R check 1.0.2)"
+[ ! -e "$T/upd.log" ] && ok "negative control: check alone never runs the update" || bad "check ran the update"
 if [ "$(git -C "$T/origin.git" rev-parse -q --verify 'refs/tags/v1.0.1^{commit}')" = "$merge" ]; then ok "the tag sits on the train's merge, not on the later commit"; else bad "tag not on the train's merge"; fi
 if out="$(R check 1.0.2)"; then bad "check green for 1.0.2: $out"; else ok "check of an unreleased version is red"; fi
 
