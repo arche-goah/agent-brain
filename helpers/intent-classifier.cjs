@@ -249,9 +249,11 @@ function modelVerdict(text, context) {
     // the first decision gates the other two; a model that answers without the key intends a change when it names one
     if (typeof o.mode_change !== 'boolean') v.mode_change = v.mode_on || v.mode_off;
     if (!v.mode_change) { v.mode_on = false; v.mode_off = false; }
-    // the classes a condition holds back: only known class names, none without a condition
-    v.condition_action = v.condition && Array.isArray(o.condition_action)
-      ? ACTIONS.filter((a) => o.condition_action.includes(a)) : [];
+    // the classes a condition holds back: only known class names, none without a condition. A condition whose answer
+    // carries no list records `null` - unknown, not "holds nothing back": conditional-order-gate.cjs releases a call on
+    // an empty list and leaves `null` to the words.
+    v.condition_action = !v.condition ? [] : Array.isArray(o.condition_action)
+      ? ACTIONS.filter((a) => o.condition_action.includes(a)) : null;
     return v;
   } catch (e) { return null; }  // CHECK-OK: an unparsable model answer is recorded as no verdict; a gate without a record falls back to the words
 }

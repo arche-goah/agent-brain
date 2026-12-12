@@ -494,5 +494,58 @@ run_case cls-lead allow Workflow '{"name":"x"}' "$CIC"
 printf '{"at":"2026-12-03T15:59:40.000Z","session":"cls-lead","mode":"hook","model":{"condition":false},"prompt":%s}\n' "$(js "${LONGDANN:0:160}")" > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-lead block Workflow '{"name":"x"}' "$CIC"
 
+# --- the classifier's condition_action names the steps the condition holds back (replay 2026-12-12, macOS instance:
+# 38 of 50 holds in 14 days passed by CONDITION-NONE; the condition bound a session close, a train cut, a test - the
+# gate held a shared-memory push). A shell call in none of the listed classes passes; Agent and Workflow hold as before.
+cls_rec() { # $1 session, $2 model json, $3 prompt
+  printf '{"at":"2026-12-12T10:00:03.000Z","session":"%s","mode":"hook","model":%s,"prompt":%s}\n' "$1" "$2" "$(js "$3")" > "$CIC/.claude-state/intent-classifier.jsonl"
+}
+CLOSE="close the session once everything on blender and vectorworks is handled"
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$CLOSE")"; } > "$T/act-close.jsonl"
+cls_rec act-close '{"condition":true,"condition_action":[]}' "$CLOSE"
+run_case act-close allow Bash '{"command":"git -C /x/brain-shared-memory push"}' "$CIC"
+# ... the same prompt, a record without the list (an older classifier) or with null (the model left it out): words decide
+cls_rec act-close '{"condition":true}' "$CLOSE"
+run_case act-close block Bash '{"command":"git -C /x/brain-shared-memory push"}' "$CIC"
+cls_rec act-close '{"condition":true,"condition_action":null}' "$CLOSE"
+run_case act-close block Bash '{"command":"git -C /x/brain-shared-memory push"}' "$CIC"
+# ... an Agent or Workflow run is held as before, whatever the list says
+cls_rec act-close '{"condition":true,"condition_action":[]}' "$CLOSE"
+run_case act-close block Workflow '{"name":"x"}' "$CIC"
+# the true catch: "merge it once CI is green" holds the merge, releases an unrelated push
+MERGE="merge it once CI is green"
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$MERGE")"; } > "$T/act-merge.jsonl"
+cls_rec act-merge '{"condition":true,"condition_action":["merge"]}' "$MERGE"
+run_case act-merge block Bash '{"command":"gh pr merge 12 --merge"}' "$CIC"
+run_case act-merge allow Bash '{"command":"git -C /x/brain-shared-memory push"}' "$CIC"
+# a classifier-only condition (no word) with a list: a tag push is the release it binds, a plain push is not
+TAGP="Nach #217 und #195 Tag und Pin"
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$TAGP")"; } > "$T/act-tag.jsonl"
+cls_rec act-tag '{"condition":true,"condition_action":["release"]}' "$TAGP"
+run_case act-tag block Bash '{"command":"git push origin v2.1.15"}' "$CIC"
+run_case act-tag allow Bash '{"command":"git push origin feat/x"}' "$CIC"
+# a gh write the class regexes do not read counts for every GitHub class named (never released on a guess)
+cls_rec act-tag '{"condition":true,"condition_action":["pr"]}' "$TAGP"
+run_case act-tag block Bash '{"command":"gh repo edit --description x"}' "$CIC"
+# a record of ANOTHER prompt carries no list for this one: the words decide
+cls_rec act-merge '{"condition":true,"condition_action":[]}' "something else entirely"
+run_case act-merge block Bash '{"command":"gh pr merge 12 --merge"}' "$CIC"
+
+# --- the record keeps the RAW first 160 characters; a long prompt with a whitespace run in its head met its own record
+# only after folding both the same way (2026-12-12: a 764-character answer, its record read no condition, a push held)
+WS="Should the other brain switch the reply classifier on too?   It costs one model call per turn end,  measured at under a cent.
+Yes, both test it and evaluate it afterwards, then we decide together"
+[ "${#WS}" -gt 160 ] || bad "fixture: the whitespace prompt must pass 160 characters (${#WS})"
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$WS")"; } > "$T/cls-ws.jsonl"
+cls_rec cls-ws '{"condition":false}' "${WS:0:160}"
+run_case cls-ws allow Bash '{"command":"git -C /x/brain-shared-memory push"}' "$CIC"
+# control: the same record holding a condition still holds
+cls_rec cls-ws '{"condition":true}' "${WS:0:160}"
+run_case cls-ws block Bash '{"command":"git -C /x/brain-shared-memory push"}' "$CIC"
+
 echo
 fixture_end
