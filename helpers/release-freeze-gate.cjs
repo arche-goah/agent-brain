@@ -128,7 +128,7 @@ function merges(cmd, ps, cwd, branch) {
       }
     } catch (e) { base = null; }
     if (base !== null && base !== branch) continue;
-    out.push({ branch: base || `${branch} (base of PR ${pr || 'of this branch'} unreadable)`, dir: cwd,
+    out.push({ branch: base || `${branch} (base of PR ${pr || 'of this branch'} unreadable)`, dir: cwd, pr,
       repo: repo ? repoName(repo) : '', full: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : '' });
   }
   return out;
@@ -180,6 +180,9 @@ function gate(input) {
   };
   const held = found.filter((s) => {
     const repo = s.repo || repoName(git(s.dir, ['config', '--get', 'remote.origin.url']));
+    // before the cut (no head yet) a merge of a PR the scope lists is this release's own fix and lands (#987 review:
+    // #971 fixed a release-review finding on train/next before 2.1.13 was cut)
+    if (cut && !cut.head && s.pr && listed.has(`${repo}#${s.pr}`)) return false;
     return repo === want && (cut || !listed.has(s.branch)) && !tagged(s.dir) && !remoteTagged(s);
   });
   if (!held.length) return 0;

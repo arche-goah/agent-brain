@@ -110,6 +110,8 @@ probe "rolling, not cut: a push to train/next" "git -C $CORE push origin HEAD:tr
 export RELEASE_FREEZE_PR_BASE='{"777": "train/next", "778": "main"}'
 probe "rolling, not cut: a merge into train/next" "gh pr merge 777 -R o/agent-brain --merge" block
 probe "rolling, not cut: a merge into another base" "gh pr merge 778 -R o/agent-brain --merge" allow
+export RELEASE_FREEZE_PR_BASE='{"5": "train/next"}'
+probe "rolling, not cut: a merge of a PR the scope lists lands (a release fix before the cut)" "gh pr merge 5 -R o/agent-brain --merge" allow
 unset RELEASE_FREEZE_PR_BASE
 scope open '["feat/listed"]' '""'
 probe "open scope without the operator's word holds nothing" "git checkout -b feat/new" allow
