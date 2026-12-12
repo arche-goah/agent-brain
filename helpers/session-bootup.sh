@@ -1122,7 +1122,7 @@ else
   if [[ "$boot_med" =~ ^[0-9]+$ ]] && (( boot_cmp >= boot_min && boot_cmp > 2 * boot_med )) \
      && [[ "$(cat "$boot_warned" 2>/dev/null)" != "$(date +%Y-%m-%d)" ]]; then
     boot_slow=$(boot_slowest)
-    body+=$'\n'"!! session start took ${boot_cmp} s, more than twice its baseline of ${boot_med} s (median of the oldest kept starts) — slowest: ${boot_slow:-every part under 1 s}. Find what grew before it reaches the ${boot_limit} s limit. Said once a day until it is back under twice the baseline."
+    body+=$'\n'"!! session start took ${boot_cmp} s, more than twice its baseline of ${boot_med} s (median of the oldest kept starts) — slowest: ${boot_slow:-every part under 1 s}. Find what grew before it reaches the ${boot_limit} s limit. Said once a day until it is back under twice the baseline. Accepted as the new normal? delete .claude-state/bootup-times.log to set a new baseline."
     mkdir -p "$R/.claude-state" 2>/dev/null && date +%Y-%m-%d > "$boot_warned" 2>/dev/null
   fi
 fi
