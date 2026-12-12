@@ -14,7 +14,8 @@ line plus its indented field lines) may carry
     check: none — <why not>         not machine-checkable, said so on purpose
 The script runs every `check:` of the registered ledgers and reports:
   DONE-OPEN   the entry is open, its check passes      -> tick it, and name why it was missed
-  REGRESSED   the entry is ticked, its check fails     -> reopen it, or the check is wrong
+  REGRESSED   the entry is ticked, its check fails     -> reopen it, or the check is wrong. Not for an entry
+              whose current exit is `drop` or `parked`: it was closed without the work, nothing went back
   NO-CHECK    an open entry dated on/after `ratchet_since` names no check at all
   UNPROVEN    an open entry whose check was green the first time it was seen: no negative
               control, so "done" is unproven (operator 2026-10-28). The first results live in
@@ -142,6 +143,8 @@ EXIT_KIND = re.compile(r"^" + NOT_PROSE + r"[\s>*-]*`?exit:\s*`?([\w-]+)", re.M)
 # Exits that say the remaining work is the AI's own or rides on a PR: their delivery is code or a merge, which a
 # reading command can see. With `check: none` nothing ever sees it, and the entry is reported open after it shipped.
 OWN_WORK = {"ai-does-it", "in-pr"}
+# Exits that close an entry WITHOUT the work: its check stays red for good, which is no regression.
+UNDELIVERED = {"drop", "parked"}
 # A command parked as text behind `none` (see PARKED above): a backtick span whose first word is a
 # command. A path or a name in backticks (`core/x.md`, `#315`) is no command and stays a reason.
 PARKED_CMD = re.compile(r"`\s*(?:test|\[|grep|ls|wc|head|tail|cat|diff|git|gh|python3?|node|bash|sh|find|jq)\s[^`]+`")
@@ -721,7 +724,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             out["merged_main"].append(label(e, rel))
             out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
                                                        "where": "core main, not pinned"})
-        elif res == "fail" and e["done"] and not on_main:
+        elif res == "fail" and e["done"] and not on_main and (EXIT_KIND.findall(e["text"]) or [""])[-1] not in UNDELIVERED:
             out["regressed"].append(label(e, rel))
 
     for e, rel, chk in local:

@@ -36,6 +36,22 @@ LEDGER = """# Orders
   check: test -f marker-present
   id: ticked-holds
 
+- [x] **closed as dropped, check red** — derived (2026-10-10)
+  check: test -f marker-absent
+  exit: drop 2026-10-12 (not built)
+  id: closed-drop
+
+- [x] **closed as parked, check red** — derived (2026-10-10)
+  check: test -f marker-absent
+  - `exit: parked 2026-10-12`
+  id: closed-parked
+
+- [x] **once dropped, then done, broke again** — derived (2026-10-10)
+  check: test -f marker-absent
+  was-exit: drop 2026-10-11
+  exit: ai-does-it 2026-10-12
+  id: revived-regressed
+
 - [ ] **judgement only** — derived (2026-10-18)
   check: none — needs the operator's eye
   id: declared-none
@@ -129,6 +145,9 @@ def main():
         ok("docs/orders.md:" in done_line, "an entry without an id is named by file:line", out)
         reg = next((l for l in out.splitlines() if "whose check fails" in l), "")
         ok("ticked-regressed" in reg and "ticked-holds" not in reg, "ticked entry whose check fails = REGRESSED, the holding one not", out)
+        ok("closed-drop" not in reg and "closed-parked" not in reg,
+           "a ticked entry whose current exit is drop or parked claims no delivery: not REGRESSED", out)
+        ok("revived-regressed" in reg, "an older drop (was-exit) does not excuse the current exit: REGRESSED", out)
         ok("declared-none" not in out, "`check: none — <why>` is a declaration, never reported", out)
         nc = next((l for l in out.splitlines() if "without a `check:`" in l), "")
         ok("new-no-check" in nc and "old-no-check" not in nc, "ratchet: only open entries dated on/after ratchet_since", out)
@@ -176,7 +195,7 @@ def main():
 
         clean = LEDGER.split("Prose after the list.")[0]
         clean = "\n\n".join(b for b in clean.split("\n\n")
-                            if "done-but-open" not in b and "ticked-regressed" not in b
+                            if "done-but-open" not in b and "ticked-regressed" not in b and "revived-regressed" not in b
                             and "new-no-check" not in b and "hangs" not in b
                             and "writes" not in b and "redirects" not in b and "git-push" not in b
                             and "list-form-" not in b)
