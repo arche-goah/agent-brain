@@ -112,10 +112,26 @@ function posOf(raw, s) {
   return i < 0 ? 0 : i;
 }
 
+/** A session the instance has PROMOTED to main session: one of the JSON files named in `helper_promoted_files` (paths
+ *  from the brain root, no built-in) carries this session's id (the transcript's file name) in its field `main`.
+ *  Why (2026-12-12, macOS instance): a helper promoted by succession still read its old mode answer as a helper scope
+ *  and skipped the start findings it now owned - the scope must follow the same record the promotion wrote. */
+function promoted(root, tp) {
+  let files = [];
+  try {
+    files = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8')).helper_promoted_files || [];
+  } catch (e) { return false; }  // CHECK-OK: no instance data = no promotion record; the answer and the sentences alone decide, as before
+  const id = path.basename(String(tp)).replace(/\.jsonl$/, '');
+  return files.some((f) => {
+    try { return JSON.parse(fs.readFileSync(path.join(root, String(f)), 'utf8')).main === id; } catch (e) { return false; }  // CHECK-OK: a missing or unreadable record names no session - nobody is promoted by it
+  });
+}
+
 /** The scope of a session, or null: {of, said, orders}. `msgs` = the operator's messages as the caller's reader gives
  *  them ([{s, ans}], squashed, in transcript order); question-tool answers do not count - the AI wrote their options. */
 function scopeOf(root, tp, msgs) {
   if (!tp || !Array.isArray(msgs) || !msgs.length) return null;
+  if (promoted(root, tp)) return null;   // the main session now: its list is the brain's, not a main session's orders
   const on = patterns(root, 'helper_scope_patterns', SCOPE_BUILTIN);
   const off = patterns(root, 'helper_clear_patterns', CLEAR_BUILTIN);
   // An instance whose session start asks the operator for the session's mode names the ANSWER that makes it a helper
