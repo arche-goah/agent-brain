@@ -10,7 +10,9 @@ helpers' own JSON readers, helpers/read-rules.cjs).
 
 What counts (read from the AST, so a call split over lines counts): `json.load(open(..., encoding="utf-8"))`,
 `json.load(f)` inside `with open(..., encoding="utf-8") as f`, and `json.loads(<x>.read_text(encoding="utf-8"))` or
-`json.loads(open(..., encoding="utf-8").read())`. `utf-8-sig` passes. Fixture files (`*-test.py`, `test-*.py`) are
+`json.loads(open(..., encoding="utf-8").read())`. Only these literal forms: `Path.open`, an `open` outside `with`, a
+reader held in a variable or `from json import load` are not seen, so the counted list is not every plain reader.
+`utf-8-sig` passes. Fixture files (`*-test.py`, `test-*.py`) are
 not counted: they read what they wrote themselves.
 
 The readers left from before are listed with their count in scripts/py-json-reader-lint-allow.json. The list only

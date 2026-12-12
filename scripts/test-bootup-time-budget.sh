@@ -60,6 +60,7 @@ trend() { # name, expect line|silent, took, [min] - each call a fresh day (the w
 seed 10 10 10 10 10 10
 trend "21 s against a baseline of 10 s says so"            line   21
 [[ "$LAST" == *"slowest: "* ]] && echo "ok   trend: the line names the slowest parts" || { echo "FAIL trend: no slowest parts"; fail=1; }
+[[ "$LAST" == *"delete .claude-state/bootup-times.log"* ]] && echo "ok   trend: the line names how to reset the baseline" || { echo "FAIL trend: no reset named"; fail=1; }
 trend "20 s is not MORE than twice 10 s"                    silent 20
 seed 5 5 5 5 5 5
 trend "14 s against 5 s stays silent under the 15 s floor"  silent 14
