@@ -139,8 +139,10 @@ The newest such review decides. A member with `changes-requested` holds the rele
 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands on `train/next`;
 a member without a line in the head review is covered by its OWN review by an instance other than its author that
 names the head it was merged with (a counting review: the four lines, a model the risk allows, not negative). A
-member with neither holds. The head review stays required - it judges the whole and the delta since the members'
-own reviews (late fixes, merges with changes of their own) - but it no longer re-reads every member. The reviewer may be a member's author: one review round of the
+member with neither holds. A review at the head is one way, not a duty (operator 2026-12-11): when there is one it
+judges the whole and the delta since the members' own reviews (late fixes, merges with changes of their own); when
+there is none, the release commit must be release-only (`helpers/release-only.cjs`: text and version) and every
+merge with changes of its own is named by a review, or the merge holds. The reviewer may be a member's author: one review round of the
 whole train, by the side that did not cut it, is the operator's picture. The rest of this section is the older
 train form (a train branch built by `merge-train.sh`) and holds for it unchanged.
 

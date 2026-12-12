@@ -436,6 +436,7 @@ known:     scripts/test-reader-fixtures.sh=1
 known:     scripts/test-recall-gate.sh=1
 known:     scripts/test-release-freeze-gate.sh=1
 known:     scripts/test-release.sh=1
+known:     scripts/test-reply-classifier.sh=1  # every temp path handed to node goes through native(); 2026-12-11
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
 known:     scripts/test-review-duty.sh=1
