@@ -827,6 +827,29 @@ def main():
             ok([c for c in calls if c.startswith("pr view")] == ["pr view 9 --json headRefOid,mergeCommit"],
                "pin lookups: only the PR the list does not carry is asked for by itself", "\n".join(calls))
 
+    # A bold id (`**id: x**` on the entry line) and a hand run with --ledger (2026-12-12, macOS instance): the bold
+    # entry carried no id, so --ids found nothing; --ledger skipped ledgers.json and judged by the core default list,
+    # naming a check "refused" that the brain allows. `sleep 0` is outside the core default, inside this config.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        (R / ".claude" / "rules" / "ledgers.json").write_text(
+            json.dumps({"ledgers": ["docs/l.md"], "allowed": ["test", "sleep"]}), encoding="utf-8")
+        (R / "docs" / "l.md").write_text(
+            "- [ ] **id: bold-one** (live 2026-12-10) · class: todo · reach: project\n  check: sleep 0\n\n"
+            "- [ ] **plain** (2026-12-12)\n  id: plain-two\n  check: test -f nowhere\n", encoding="utf-8")
+        rc, out = run(root, "--ids", "bold-one,plain-two")
+        got = json.loads(out.strip() or "{}")
+        ok(got.get("bold-one") == "pass", "bold id: --ids finds an entry whose id stands as **id: x**", out)
+        ok(got.get("plain-two") == "fail", "bold id control: a plain id line still reads, its red check stays red", out)
+        rc, out = run(root, "--ledger", "docs/l.md")
+        ok("refused" not in out, "--ledger: the brain's ledgers.json `allowed` still applies to a hand run", out)
+        (R / ".claude" / "rules" / "ledgers.json").write_text(
+            json.dumps({"ledgers": ["docs/l.md"], "allowed": ["test"]}), encoding="utf-8")
+        rc, out = run(root, "--ledger", "docs/l.md")
+        ok("refused" in out, "--ledger control: a command the config does not allow is still refused", out)
+
     print()
     if fails:
         print(f"ledger-reconcile-test: {fails} FAILURE(S)")

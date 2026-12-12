@@ -88,6 +88,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ledger_fields import first_value  # noqa: E402  the one id grammar (ledger-fields.json)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -161,6 +164,11 @@ def entries(text):
                 if f.group(1) not in cur["fields"]:
                     cur["fields"][f.group(1)] = f.group(2).strip().strip(" |·;").strip("`").strip()
                     cur.setdefault("inline", set()).add(f.group(1))
+            # The id by the ONE grammar (ledger-fields.json): INLINE_FIELD misses a bold `**id: x**`. Measured
+            # 2026-12-12 on the macOS instance: such entries carried no id and --ids never found them.
+            if "id" not in cur["fields"] and first_value(m.group(2), "id"):
+                cur["fields"]["id"] = first_value(m.group(2), "id")
+                cur.setdefault("inline", set()).add("id")
             continue
         if cur is None:
             continue
@@ -773,10 +781,13 @@ def main():
 
     cfg = {}
     cfg_path = pathlib.Path(a.root) / ".claude" / "rules" / "ledgers.json"
-    if not a.ledger:
-        try:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+    # Read with --ledger too: it narrows WHICH ledgers, never the brain's `allowed`, budget or ratchet. Measured
+    # 2026-12-12 on the macOS instance: a hand run with --ledger skipped the file, judged by the core default
+    # list and named four checks "refused" that the registered run allows.
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        if not a.ledger:
             if a.form_report:
                 print("ledger form-report: no ledgers registered (.claude/rules/ledgers.json) - NOT counted")
                 return 2
