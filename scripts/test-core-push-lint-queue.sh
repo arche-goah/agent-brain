@@ -15,6 +15,9 @@ W="$T/wt"; mkdir -p "$W/scripts"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "start $(date +%s)" >> "$LOG"; sleep 2; echo "end $(date +%s)" >> "$LOG"; echo "ci-lint-local: 1 of 1 ok"' > "$W/scripts/ci-lint-local.sh"
 git -C "$W" init -q; git -C "$W" add -A; git -C "$W" -c user.name=t -c user.email=t@t commit -qm x
 export LOG="$T/log" CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock"
+# the fixtures never read the surrounding brain's watch list: inside a brain it made every --fast case red (their repos
+# carry no scripts/leak-scan.py)
+export CORE_PUSH_LINT_NAMES="$T/no-watch-list"
 # Two runs at once on the same commit: one lints, the other waits and takes its stamp.
 bash "$S" "$W" > "$T/a" 2>&1 & pa=$!
 sleep 0.5
