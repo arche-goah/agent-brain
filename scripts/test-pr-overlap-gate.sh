@@ -119,5 +119,10 @@ printf '%s\n' "process.stderr.write('HTTP 502');process.exit(1);" > "$T/ghfail.c
 out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "git -C $(native "$T/repo") checkout -b feat/new" \
   | PR_OVERLAP_GH="$(native "$T/ghfail.cjs")" node "$G" 2>&1)
 case "$out" in *'"permissionDecision"'*) bad "a failed list read held the step: ${out:0:160}";; *'PRS-FIRST: not checked - gh failed'*) ok "a failed list read says not checked (context, no hold)";; *) bad "a failed list read stayed silent: ${out:0:160}";; esac
+# Release review 2.1.14 (macOS half, #975): the `gh pr create` path says it too - reverting its catch to a silent
+# `return null` kept every case green because only the branch-start path was driven.
+out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "gh pr create -R o/r --head feat/new --title x --body-file b.md" \
+  | PR_OVERLAP_GH="$(native "$T/ghfail.cjs")" node "$G" 2>&1)
+case "$out" in *'"permissionDecision"'*) bad "a failed compare read held the create: ${out:0:160}";; *'PR-OVERLAP: not checked - gh failed'*) ok "gh pr create: a failed read says not checked (context, no hold)";; *) bad "gh pr create: a failed read stayed silent: ${out:0:160}";; esac
 rm -rf "$T"
 fixture_end

@@ -61,6 +61,15 @@ Some words after the block.
 [ "$(parse '```
 '"$(blk content approve $H claude-opus-5-5 - 0 - $B)"'
 ```')" = null ] && ok "a block inside a code fence is unread" || bad "a fenced block was read"
+# release review 2.1.14 (#984): a review that QUOTES the form (inline code span, or a fence) still has its one real block
+q='The block form is `<!-- review: kind=os verdict=approve head=x model=m os=macOS findings=0 members=- -->` and its key `<!-- instance-key: '"$A"' -->`.'
+[ "$(parse "$q
+$(blk content approve $H claude-opus-5-5 - 0 - $B)" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s)&&JSON.parse(s).key)))')" = "$B" ] && ok "a block form quoted inline does not disable the real block" || bad "an inline quote disabled the block"
+[ "$(parse '```
+'"$(blk os approve $H claude-opus-5-5 macOS 0 - $A)"'
+```
+'"$(blk content approve $H claude-opus-5-5 - 0 - $B)")" != null ] && ok "a block form quoted in a fence does not disable the real block" || bad "a fenced quote disabled the block"
+[ "$(parse "$q $q")" = null ] && ok "quotes alone are no block (control)" || bad "a quote was read as a block"
 p=$(parse "$(blk release changes-requested $H claude-opus-5-5 - 0 7:a,8:c $B)")
 case "$p" in *'"members":{"7":"a","8":"c"}'*) ok "release members parse";; *) bad "release members: $p";; esac
 [ "$(parse "$(blk release approve $H claude-opus-5-5 - 0 7:a,8:c $B)")" = null ] && ok "an approve over a changes-requested member is unread" || bad "approve over a c member was read"

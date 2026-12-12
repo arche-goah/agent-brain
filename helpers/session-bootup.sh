@@ -59,7 +59,14 @@ BOOT_T0=$(date +%s)
 # there at the next start is a start that never finished; the closing block names it once and marks it `killed`.
 BOOT_LOG="$R/.claude-state/bootup-times.log"
 BOOT_START_LINE="$(date +%Y-%m-%dT%H:%M:%S) started $$"
-mkdir -p "$(dirname "$BOOT_LOG")" 2>/dev/null && printf '%s\n' "$BOOT_START_LINE" >> "$BOOT_LOG" 2>/dev/null
+# Every write to the log (append, completion rewrite, trim) takes ONE lock: two starts at the same moment lost a line when
+# one's rewrite (read, awk, mv) ran over the other's append (release review 2.1.14, #983). A lock that stays (a start
+# killed inside the few ms of a write) is taken over after 2 s; no lock at all means the write goes ahead unlocked.
+boot_lock() { local i; for i in $(seq 1 20); do mkdir "$BOOT_LOG.lock" 2>/dev/null && return 0; sleep 0.1; done
+  rmdir "$BOOT_LOG.lock" 2>/dev/null; mkdir "$BOOT_LOG.lock" 2>/dev/null; return 0; }
+boot_unlock() { rmdir "$BOOT_LOG.lock" 2>/dev/null; return 0; }
+boot_append() { boot_lock; printf '%s\n' "$1" >> "$BOOT_LOG" 2>/dev/null; boot_unlock; }
+mkdir -p "$(dirname "$BOOT_LOG")" 2>/dev/null && boot_append "$BOOT_START_LINE"
 BOOT_PARTS=$(mktemp "${TMPDIR:-/tmp}/bootup-parts.XXXXXX" 2>/dev/null || true)
 boot_mark() { [[ -n "${BOOT_PARTS:-}" ]] && printf '%s %s\n' "$1" "$(date +%s)" >> "$BOOT_PARTS"; return 0; }
 
@@ -1142,16 +1149,20 @@ if [[ -n "$boot_dead" ]]; then
 fi
 # this start's line is completed; the dead unfinished ones become `killed` so they are named once; a live one stays
 if [[ -f "$BOOT_LOG" ]]; then
+  boot_lock
   printf '%s' "$boot_dead" > "$BOOT_LOG.dead" 2>/dev/null
   awk -v me="$BOOT_START_LINE" -v dead="$BOOT_LOG.dead" 'BEGIN { while ((getline d < dead) > 0) gone[d] = 1 }
     $0 == me { next } ($0 in gone) { sub(/ started /, " killed "); } { print }' "$BOOT_LOG" > "$BOOT_LOG.tmp" 2>/dev/null \
-    && mv "$BOOT_LOG.tmp" "$BOOT_LOG" 2>/dev/null
+    && { [[ -n "${BOOTUP_TEST_IN_REWRITE:-}" ]] && eval "$BOOTUP_TEST_IN_REWRITE"; mv "$BOOT_LOG.tmp" "$BOOT_LOG" 2>/dev/null; }
   rm -f "$BOOT_LOG.dead"
+  boot_unlock
 fi
-if mkdir -p "$R/.claude-state" 2>/dev/null && printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$boot_took" >> "$R/.claude-state/bootup-times.log" 2>/dev/null; then
+if mkdir -p "$R/.claude-state" 2>/dev/null && boot_append "$(date +%Y-%m-%dT%H:%M:%S) $boot_took"; then
   # ponytail: the log keeps its last 200 starts, trimmed when it passes 400 (the baseline moves on in steps of 200)
-  if (( $(wc -l < "$R/.claude-state/bootup-times.log") > 400 )); then
-    tail -200 "$R/.claude-state/bootup-times.log" > "$R/.claude-state/bootup-times.log.tmp" && mv "$R/.claude-state/bootup-times.log.tmp" "$R/.claude-state/bootup-times.log"
+  if (( $(wc -l < "$BOOT_LOG") > 400 )); then
+    boot_lock
+    tail -200 "$BOOT_LOG" > "$BOOT_LOG.tmp" && mv "$BOOT_LOG.tmp" "$BOOT_LOG"
+    boot_unlock
   fi
 fi
 [[ -n "${BOOT_PARTS:-}" ]] && rm -f "$BOOT_PARTS"

@@ -9,7 +9,7 @@ still holds stays silent - the start relays it as before, now known to be curren
 WHY (Windows content review of core #982, 2026-12-11): the skill said "the next session runs it" and nothing did.
 Exit 0 always: a start report line, never a hold. Stdlib only.
 """
-import argparse, datetime, importlib.util, os, re, shutil, sys
+import argparse, datetime, importlib.util, os, re, shutil, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY_RX = re.compile(r"^- (\d{4}-\d{2}-\d{2})\b")
@@ -42,6 +42,9 @@ def main(argv=None):
     ap.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR", "."))
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--today")
+    # a total budget (release review 2.1.14, #982): N checks of up to 5 s each ran with no end at every start, against
+    # the hook limit the start-time budget (#983) guards. Default 12 s; an end not reached is said, never dropped.
+    ap.add_argument("--budget", type=float, default=12.0)
     a = ap.parse_args(argv)
     today = datetime.date.fromisoformat(a.today) if a.today else datetime.date.today()
     found = ends(os.path.join(a.root, "docs", "maintenance", "session-log.md"), a.days, today)
@@ -56,11 +59,16 @@ def main(argv=None):
     # ledger-reconcile.py run reads the same file and says so
     allowed = (json_file.load(os.path.join(a.root, ".claude", "rules", "ledgers.json"), {}, notes=[]) or {}).get("allowed") or lr.ALLOWED
     shell = shutil.which("bash")
-    for what, chk in found:
+    t0 = time.monotonic()
+    for i, (what, chk) in enumerate(found):
+        left = a.budget - (time.monotonic() - t0)
+        if left <= 0:
+            print(f"open end checks stopped after the {a.budget:g} s budget: {len(found) - i} end(s) not checked - say them as of their close")
+            break
         if not lr.permitted(chk, allowed):
             print(f"open end not checkable (check is not a read-only allowed command): {what[:90]} - say it as of its close")
             continue
-        res = lr.run_check(chk, a.root, 5, shell)
+        res = lr.run_check(chk, a.root, min(5, left), shell)
         if res == "pass":
             print(f"open end DONE by its check - do not relay it as open: {what[:90]}")
         elif res != "fail":
