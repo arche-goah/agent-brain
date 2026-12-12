@@ -75,6 +75,12 @@ sh_ "base64 -i reads its input: still held" 'base64 -i ~/.ssh/id_ed25519' block
 sh_ "a key as a bare script argument: still held" 'bash copy.sh host ~/.ssh/id_ed25519_m6' block
 sh_ "scp of the key itself: still held" 'scp ~/.ssh/id_ed25519 host:/tmp/' block
 sh_ "cat .env.example" 'cat .env.example' allow
+# 2026-12-12: a public key is no secret - its private twin stays held, also beside it in one command
+sh_ "cat of a public key" 'cat ~/.ssh/id_ed25519.pub' allow
+case_ "Read of a public key" Read '{"file_path":"/x/.ssh/id_ed25519.pub"}' allow
+sh_ "cp of a public key" 'cp ~/.ssh/id_rsa.pub /tmp/key.pub' allow
+sh_ "public and private key in one cat: still held" 'cat ~/.ssh/id_ed25519.pub ~/.ssh/id_ed25519' block
+case_ "Read of the private key: still held" Read '{"file_path":"/x/.ssh/id_ed25519"}' block
 sh_ "commit message names .env" 'git commit -m "secret-guard: grep . .env is held now" -- helpers/secret-guard.cjs' allow
 sh_ "grep in a normal file" 'grep -n KEY README.md' allow
 sh_ "node code reads process.env" "node -e \"console.log(process.env.HOME)\"" allow
