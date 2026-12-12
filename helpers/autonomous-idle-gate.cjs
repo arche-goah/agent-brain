@@ -87,6 +87,8 @@ const namingLines = (text, started) => String(text || '').split('\n').filter((l)
 const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
   || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true);
 const HOOK_ECHO = /^Stop hook feedback:/;
+/** The tool result of an Agent call the harness started in the background on its own. */
+const ASYNC_AGENT = /\bAsync agent launched\b/;
 
 // A BLOCKED line names its object (measured 2026-12-03/04 on the macOS instance): an item the operator ordered was
 // deferred inside a bucket line "BLOCKED: remaining own items — ... drafts (<three items>) need you in the conversation",
@@ -156,6 +158,13 @@ function turnOf(tp) {
         text = ''; wake = false; asked = false; started = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
+        // An Agent call runs in the background without run_in_background on harnesses that launch agents async by
+        // default; the tool result says so (measured 2026-12-12 on the macOS instance: "Async agent launched
+        // successfully", no run_in_background in the call, the RUNNING line was held as standing on nothing).
+        for (const r of Array.isArray(c) ? c : []) {
+          const body = r && r.type === 'tool_result' ? (typeof r.content === 'string' ? r.content : JSON.stringify(r.content || '')) : '';
+          if (ASYNC_AGENT.test(body)) { started = true; armed.add(r.tool_use_id); }
+        }
       }
       continue;
     }

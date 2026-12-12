@@ -106,6 +106,14 @@ f="$T/run5.jsonl"; { user "work through the open points autonomously"; bash_cmd 
 check "a RUNNING line with no background start in the turn is held" "$f" block
 out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
 case "$out" in *'Missing: the background start the RUNNING line stands on'*) ok "the hold names the missing start";; *) bad "the hold does not name the missing start: ${out: -200}";; esac
+# 2026-12-12 (macOS instance): the harness launched an agent in the background with no run_in_background in the call;
+# its tool result said "Async agent launched successfully" and the RUNNING line was held as standing on nothing.
+agent_fg() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"prompt":"judge"}}]}}\n'; }
+agent_res() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ag1","content":"%s"}]}}\n' "$1"; }
+f="$T/run7.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "Async agent launched successfully. agentId: a1"; asst "$RUN"; } > "$f"
+check "a RUNNING line over an agent the harness launched async (no run_in_background) ends the turn" "$f" allow
+f="$T/run8.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "the agent finished: done"; asst "$RUN"; } > "$f"
+check "a RUNNING line over a foreground agent that already returned is held (control)" "$f" block
 f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground command only is held (control)" "$f" block
 # 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
