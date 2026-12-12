@@ -22,6 +22,9 @@
  *   kind  - env CLAUDE_SESSION_KIND (matched against a kind's name, label, words) · the FIRST answer to the question
  *           headed `kind_header` in the session's own transcript (harness-written toolUseResult, never AI text)
  *   topic - env CLAUDE_SESSION_TOPIC · the FIRST answer to the question headed `topic_header` (a few words, no question)
+ *   Both answers are read with `ask: false` too: a brain whose own start question carries the kind or the topic points
+ *   the headers at it and turns asking off, so one start never asks the same thing twice (2026-12-12: the topic was
+ *   asked by this helper and by a brain's mode question in one start).
  *
  *   prompt                       UserPromptSubmit hook (plugin hooks): at the session's first operator prompt asks for
  *                                what is unknown (kind first, then topic); once the kind is known gives its context
