@@ -400,6 +400,18 @@ if [ "$(git -C "$SB/alpha4" rev-parse HEAD:core)" = "$V1" ] && [ "$(commits alph
    && [ "$(git -C "$SB/alpha4/core" rev-parse HEAD)" = "$A4" ] && printf %s "$out" | grep -aq "does not merge cleanly"; then
   ok "alpha that does not merge: FAIL, alpha left on core/, the pin NOT moved to the alpha"
 else bad "conflicting alpha: pin $(git -C "$SB/alpha4" rev-parse HEAD:core) (want $V1), last commit: $(git -C "$SB/alpha4" log -1 --format=%s); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-800)"; fi
+# review of #1009, note 3: a local, unpushed v* tag on that alpha is no release - the pin still stays on a tag
+mk_brain alpha5 v1.0.0 2.0.0 "mk" ""
+mkdir -p "$SB/alpha5/core/templates/rules-instance"; echo '{"alpha":1}' > "$SB/alpha5/core/templates/rules-instance/demo-data.json"
+git -C "$SB/alpha5/core" add templates
+git -C "$SB/alpha5/core" -c user.name=t -c user.email=t@t commit -q -m alpha-conflicting
+git -C "$SB/alpha5/core" tag v9.9.9-local
+A5=$(git -C "$SB/alpha5/core" rev-parse HEAD); n5=$(commits alpha5)
+out=$(run_brain alpha5)
+if [ "$(git -C "$SB/alpha5" rev-parse HEAD:core)" = "$V1" ] && [ "$(commits alpha5)" = "$n5" ] \
+   && [ "$(git -C "$SB/alpha5/core" rev-parse HEAD)" = "$A5" ]; then
+  ok "alpha carrying a local v* tag that does not merge: the pin NOT moved to the alpha"
+else bad "locally tagged alpha: pin $(git -C "$SB/alpha5" rev-parse HEAD:core) (want $V1), last commit: $(git -C "$SB/alpha5" log -1 --format=%s); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-800)"; fi
 # negative control: a core/ that sits on a released tag the brain has not committed is still committed
 mk_brain bytag v1.0.0 2.0.0 "mk" ""
 git -C "$SB/bytag/core" checkout -q tags/v2.0.0

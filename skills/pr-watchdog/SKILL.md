@@ -67,8 +67,10 @@ at the tag and says so.
    AFTER every tag; it reports per plugin whether the pin equals the newest tag. The
    release is done when the check is green for the plugin, not when the tag is pushed.
 5. **Bring the instance along:** in the core `release.sh tag` runs `core/scripts/brain-update.sh`
-   of the releasing brain after the green pin check; elsewhere run it by hand and measure its
-   effect check green. Only then tell the operator to restart.
+   of the releasing brain after the green pin check, unless a standing hold of that brain applies
+   (`scripts/core-update-hold.sh`, a show day; then it says so and the update waits for the
+   operator), and reads the brain's committed pin back against the tag; elsewhere run it by hand
+   and measure its effect check green. Only then tell the operator to restart.
 
 ## Evidence
 

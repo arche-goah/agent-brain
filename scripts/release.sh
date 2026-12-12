@@ -7,7 +7,8 @@
 #                            release-only (helpers/release-only.cjs) and its own pin check is green.
 #   release.sh tag X.Y.Z     after the train merged: tag the first-parent commit of main that brought version X.Y.Z
 #                            (the train's merge - never whatever main is later), push the tag, then the pin check,
-#                            then this machine's brain-update.sh, so the releasing brain runs the release.
+#                            then this machine's brain-update.sh (not past a hold, scripts/core-update-hold.sh) and
+#                            the brain's committed core pin read back against the tag.
 #   release.sh check X.Y.Z   the pin check alone (exit 0 = pinned).
 #
 # Only the beta channel: the stable pin moves on its own criteria (scripts of the operator's instance), never here.
@@ -25,7 +26,7 @@
 # Run from the core clone or worktree (cwd). Exit 0 done, 1 refused or check red, 2 usage.
 set -u
 die() { echo "release.sh: $*" >&2; exit 1; }
-[ $# -eq 2 ] || { sed -n 2,14p "$0" >&2; exit 2; }
+[ $# -eq 2 ] || { sed -n 2,15p "$0" >&2; exit 2; }
 CMD="$1"; VER="${2#v}"; CHAN="brain-core-next"; TAG="v$VER"
 D="$(cd "$(dirname "$0")/.." && pwd)"
 # node and python on Windows cannot open a Git Bash path (docs/os-traps.md OS-3/OS-19): hand them the native form
@@ -162,12 +163,33 @@ PYEOF
     fi
     if [ -z "$brain" ] || [ ! -f "$brain/core/scripts/brain-update.sh" ]; then
       echo "NOTE no brain around this core clone - bring the releasing brain to $TAG with its core/scripts/brain-update.sh"
-    elif BRAIN_UPDATE_ROOT="$brain" bash "$brain/core/scripts/brain-update.sh"; then
-      echo "LOCAL UPDATE: $brain runs $TAG (a restart, if the update asked for one, loads it)"
-    else
-      echo "LOCAL UPDATE FAILED: $brain is not on $TAG - read the FAIL lines above"; exit 1
+      exit 0
     fi
+    # The brain's standing holds bind this run as they bind the automatic one at a start (content review of #1009,
+    # blocking 1: a release on a held show machine moved core/ and pushed the pin anyway) - the one reader both use,
+    # plus a standing lock (an automatic run still going). The release itself is done; only the local update waits.
+    if [ -f "$D/scripts/core-update-hold.sh" ]; then
+      hold=$(cd "$brain" && bash "$D/scripts/core-update-hold.sh" 2>/dev/null | tr -d '\r')
+    else
+      hold="the hold reader scripts/core-update-hold.sh is missing in this core clone"
+    fi
+    [ -z "$hold" ] && [ -d "$brain/.claude-state/brain-update-auto.lock" ] && \
+      hold="an automatic run is still going (lock .claude-state/brain-update-auto.lock)"
+    if [ -n "$hold" ]; then
+      echo "NOTE local update held: $hold - bring $brain to $TAG by hand: bash core/scripts/brain-update.sh"
+      exit 0
+    fi
+    BRAIN_UPDATE_ROOT="$brain" bash "$brain/core/scripts/brain-update.sh" \
+      || { echo "LOCAL UPDATE FAILED: $brain is not on $TAG - read the FAIL lines above"; exit 1; }
+    # exit 0 is no proof: brain-update.sh ends 0 without moving core/ when the beta channel plugin is not enabled or
+    # not installed (review of #1009, blocking 2). The brain's committed pin is the measurement.
+    now=$(git -C "$brain" rev-parse -q --verify HEAD:core 2>/dev/null)
+    if [ "$now" != "$at" ]; then
+      echo "LOCAL UPDATE FAILED: $brain's update ended 0, but its committed core pin is ${now:-unreadable}, not $TAG (${at}) - read its WARN/NOTE lines (is $CHAN enabled and installed in that brain?)"
+      exit 1
+    fi
+    echo "LOCAL UPDATE: $brain runs $TAG (a restart, if the update asked for one, loads it)"
     ;;
   check) git fetch -q --tags origin main; pin_check origin/main ;;
-  *) sed -n 2,14p "$0" >&2; exit 2 ;;
+  *) sed -n 2,15p "$0" >&2; exit 2 ;;
 esac

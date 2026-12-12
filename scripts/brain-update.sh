@@ -594,11 +594,12 @@ fi
 # FAIL path instead of the commit path.
 # The pin names a RELEASED commit only (2026-12-12: an alpha that did not merge onto the new tag was restored to core/,
 # and this step committed and pushed that alpha commit, which no remote holds, as the pin). core/ counts as the pin only
-# when it sits on a release tag; any other checkout (an alpha, a PR under test) is left out of the commit.
+# when it sits on the release tag step 3 resolved and verified against the remote (`have`); any other checkout (an alpha,
+# a PR under test, a local v* tag on an alpha - review of #1009, note 3) is left out of the commit.
 pin_core=core
-if ! git -C core tag --points-at HEAD 2>/dev/null | grep -aq '^v'; then
+if [ -z "${have:-}" ] || [ "$have" = none ] || [ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" != "$have" ]; then
   pin_core=""
-  git diff --quiet -- core 2>/dev/null || echo "NOTE core/ is not on a release tag (an alpha or a PR checkout) — the pin is not committed from it"
+  git diff --quiet -- core 2>/dev/null || echo "NOTE core/ is not on the release tag this run resolved${tag:+ ($tag)} (an alpha, a PR checkout or a local tag) — the pin is not committed from it"
 fi
 git diff --quiet -- $pin_core config/ecosystem.json .gitmodules 2>/dev/null; pin_dirty=$?
 if [ "$pin_dirty" -gt 1 ]; then

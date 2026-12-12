@@ -11,6 +11,8 @@ git init -q --bare "$T/origin.git"
 git init -q -b main "$T/w"
 mkdir -p "$T/w/.claude-plugin" "$T/w/changelog.d" "$T/w/scripts" "$T/w/helpers"
 cp "$SRC/scripts/release.sh" "$SRC/scripts/changelog-assemble.py" "$T/w/scripts/"
+# the hold reader release.sh tag runs in the brain, with the machine-key.sh it sources
+cp "$SRC/scripts/core-update-hold.sh" "$SRC/scripts/machine-key.sh" "$T/w/scripts/" || bad "fixture input: scripts/core-update-hold.sh missing"
 # the helpers release.sh names, read from release.sh itself - never a hand list (2026-12-10: the list missed
 # train-members.cjs after #919); all of helpers/ would bring gates that judge the fixture's own commits
 for h in $(grep -o 'helpers/[a-z0-9-]*\.cjs' "$SRC/scripts/release.sh" | sort -u); do cp "$SRC/$h" "$T/w/helpers/"; done
@@ -40,14 +42,41 @@ if [ $rc -eq 0 ] && [[ "$out" == *"PIN-CHECK GREEN"* ]]; then ok "tag + pin chec
 [[ "$out" == *"NOTE no brain around this core clone"* ]] && ok "a clone outside a brain: the local update is named, not run" || bad "no-brain note missing: $out"
 # the releasing brain installs the release (2026-12-12: pinned and closed, the next start installed it after the plugins
 # loaded - two restarts): after a green pin check its brain-update.sh runs with BRAIN_UPDATE_ROOT set to that brain
+# The brain: a git repo whose core/ is a clean checkout detached on a tag (the normal state - the hold reader passes it),
+# pinned as a gitlink. The stub update logs its run and, given UPD_PIN, commits that sha as the brain's core pin.
 mkdir -p "$T/brain/core/scripts"
-printf '%s\n' '#!/usr/bin/env bash' 'printf "ran root=%s\n" "$BRAIN_UPDATE_ROOT" > "$UPD_LOG"' 'exit "${UPD_RC:-0}"' > "$T/brain/core/scripts/brain-update.sh"
-out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R tag 1.0.1)"; rc=$?
-if [ $rc -eq 0 ] && grep -q "ran root=$T/brain" "$T/upd.log" 2>/dev/null && [[ "$out" == *"LOCAL UPDATE: "* ]]; then
-  ok "after a green pin check the brain's update runs on that brain"
-else bad "local update rc=$rc log=$(cat "$T/upd.log" 2>/dev/null): $out"; fi
-out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" UPD_RC=1 R tag 1.0.1)"; rc=$?
+printf '%s\n' '#!/usr/bin/env bash' 'printf "ran root=%s\n" "$BRAIN_UPDATE_ROOT" > "$UPD_LOG"' \
+  'if [ -n "${UPD_PIN:-}" ]; then git -C "$BRAIN_UPDATE_ROOT" update-index --cacheinfo "160000,$UPD_PIN,core" && git -C "$BRAIN_UPDATE_ROOT" -c user.name=t -c user.email=t@example.invalid commit -q -m pin; fi' \
+  'exit "${UPD_RC:-0}"' > "$T/brain/core/scripts/brain-update.sh"
+GC() { git -C "$T/brain/core" -c user.name=t -c user.email=t@example.invalid "$@"; }
+GB() { git -C "$T/brain" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git init -q "$T/brain/core"; GC add -A; GC commit -q -m core; GC tag v0.9.0; GC checkout -q --detach v0.9.0
+git init -q "$T/brain"; GB update-index --add --cacheinfo "160000,$(GC rev-parse HEAD),core"; GB commit -q -m brain
+U() { RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R tag 1.0.1; }
+# review of #1009, blocking 1: the brain's standing holds bind the release's update as they bind the automatic one
+mkdir -p "$T/brain/.claude/rules"; printf '{"hold_until": "2999-01-01", "reason": "show day"}\n' > "$T/brain/.claude/rules/core-update.json"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: held until 2999-01-01"*"show day"*"bring $T/brain to v1.0.1 by hand: bash core/scripts/brain-update.sh"* ]]; then
+  ok "a hold date in the brain: the update is not run, the release ends 0 with the held NOTE"
+else bad "held by date rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+rm -f "$T/brain/.claude/rules/core-update.json"
+mkdir -p "$T/brain/.claude-state/brain-update-auto.lock"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: an automatic run is still going"* ]]; then
+  ok "an automatic run still going (its lock): the update is not run, the release ends 0 with the held NOTE"
+else bad "held by lock rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+rmdir "$T/brain/.claude-state/brain-update-auto.lock"
+# review of #1009, blocking 2: exit 0 without the pin on the tag (beta plugin not enabled / not installed) is no success
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 1 ] && [ -e "$T/upd.log" ] && [[ "$out" == *"LOCAL UPDATE FAILED"*"committed core pin is $(GB rev-parse HEAD:core), not v1.0.1"* ]] && [[ "$out" != *"LOCAL UPDATE: "* ]]; then
+  ok "an update that ends 0 with the brain's pin not on the tag fails the tag step"
+else bad "update 0 without the pin rc=$rc: $out"; fi
+out="$(UPD_RC=1 U)"; rc=$?
 [ $rc -ne 0 ] && [[ "$out" == *"LOCAL UPDATE FAILED"* ]] && ok "a failed local update fails the tag step" || bad "failed update rc=$rc: $out"
+rm -f "$T/upd.log"; out="$(UPD_PIN="$merge" U)"; rc=$?
+if [ $rc -eq 0 ] && grep -q "ran root=$T/brain" "$T/upd.log" 2>/dev/null && [[ "$out" == *"LOCAL UPDATE: "* ]] && [ "$(GB rev-parse HEAD:core)" = "$merge" ]; then
+  ok "after a green pin check the brain's update runs on that brain and its pin is read back on the tag"
+else bad "local update rc=$rc log=$(cat "$T/upd.log" 2>/dev/null): $out"; fi
 rm -f "$T/upd.log"
 out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R check 1.0.2)"
 [ ! -e "$T/upd.log" ] && ok "negative control: check alone never runs the update" || bad "check ran the update"
