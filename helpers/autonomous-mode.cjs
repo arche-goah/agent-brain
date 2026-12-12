@@ -857,7 +857,7 @@ function switches(transcriptPath, cwd) {
 }
 
 module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, intentExact, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason,
-  confirmPending, dialogGrant, answersOwnQuestion, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER };
+  confirmPending, dialogGrant, answersOwnQuestion, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER, deferAsk };
 
 if (require.main === module) {
   // The bare call prints ONE word: other scripts and the fixtures compare it. `--why` adds the last switch, `--trace`
