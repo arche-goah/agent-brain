@@ -28,9 +28,14 @@ state. Addressees are checked against parties.json, an `answers:` target against
 a refusal writes nothing. It writes files and regenerates the index — committing and pushing
 stay the caller's step.
 
+A request may name what "done" will look like: `--done "pr <owner/repo>#<n> merged, tag <v>"`
+writes the `done:` field; open-items.py and shared-memory-index.py measure it
+(scripts/request_done.py) and show the request as settled with its evidence once every
+condition reads met - no reply needed. A form request_done.py cannot read is refused here.
+
 Usage: shared-memory-post.py request|reply|note|claim --area AREA --to A[,B] --title TEXT
          [--body TEXT | --body-file PATH] [--answers ID[,ID]] [--status S] [--repo DIR]
-         [--date YYYY-MM-DD] [--check-on OS[,OS]]
+         [--date YYYY-MM-DD] [--check-on OS[,OS]] [--done COND[,COND]]
 Exit 0 = written, 2 = refused (nothing written).
 """
 from __future__ import annotations
@@ -47,6 +52,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from importlib import import_module  # noqa: E402
+import request_done  # noqa: E402  (the forms a `done:` condition may take)
 
 _parties = import_module("shared-memory-parties")
 _lint = import_module("shared-memory-lint")
@@ -571,6 +577,8 @@ def main() -> int:
     ap.add_argument("--check-on", default="",
                     help="a request that asks a check: the OS(es) it is asked on (" + ", ".join(OS_NAMES) +
                          "; comma separated) - declared here, never read from the words")
+    ap.add_argument("--done", default="",
+                    help="a request's own condition for done: 'pr <owner/repo>#<n> merged' or 'tag <v>' (comma separated)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -587,6 +595,12 @@ def main() -> int:
         return refuse(f"--check-on '{a.check_on}' names no OS - give {', '.join(OS_NAMES)} (comma separated), or leave it out")
     if [t for t in check_on if t not in OS_NAMES]:
         return refuse(f"--check-on takes {', '.join(OS_NAMES)}, not {', '.join(t for t in check_on if t not in OS_NAMES)}")
+    done = [c.strip() for c in a.done.split(",") if c.strip()]
+    if done and a.kind != "request":
+        return refuse(f"--done is a request's condition for done; a {a.kind} asks nothing")
+    bad = [c for c in done if not (request_done.PR.match(c) or request_done.TAG.match(c))]
+    if bad:
+        return refuse(f"--done '{bad[0]}' is no form the readers measure - give 'pr <owner/repo>#<n> merged' or 'tag <v>'")
     if check_on and a.kind != "request":
         return refuse(f"--check-on declares a check request; a {a.kind} asks no check - post it as a request")
 
@@ -762,6 +776,9 @@ def main() -> int:
         meta.append(f"  hand-check-ok: {yq(a.hand_check_ok)}")
     if check_on:
         meta.append(f"  check-on: {', '.join(check_on)}")
+    if done:  # quoted: a bare ` #952` would start a YAML comment for every other reader
+        meta.append("  done:")
+        meta += [f"    - {yq(c)}" for c in done]
     text = "---\n" + f"name: {stem}\ndescription: {q}\nmetadata:\n" + "\n".join(meta) + "\n---\n\n" + body.strip() + "\n"
     log = area_dir / "LOG.md"
     old = log.read_text(encoding="utf-8")
