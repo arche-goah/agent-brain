@@ -74,6 +74,51 @@ counting OK holds, an OK posted after it lifts it. A review with no `Verdict:` l
 
 An answer may be short; it may not be empty. "Nothing found" is an answer when it names where you looked.
 
+## One writer — post every review through `scripts/review-post.py`
+
+Operator order 2026-12-11: the FORM of a review must not hold a merge whose content review is there — safely, opening
+no hole. The prose readers above judged wording; measured that night: three clean reviews held (a PR number read as a
+finding count, "our two findings" read as open, a Cost line under 25 characters) and two requests passed as an OK
+(#970, #979). So the form is checked once, when the review is WRITTEN:
+
+```
+python3 scripts/review-post.py <owner/repo> <pr> --kind content|os|content+os|release \
+  --verdict approve|changes-requested --model <the model it ran on> --details-file <what you read and ran> \
+  [--os macOS|Windows|Linux] [--fit … --design … --cost … --gaps …] \
+  [--finding <builder> blocking|non-blocking <what>]… [--member <n> approve|changes-requested <reason>]…
+```
+
+It refuses, with the fix, every form a reader would not count: a missing or thin label (the gate's own `missing()`),
+a model of no known family, a finding without a builder, a member reason under 10 characters, an approve over a
+blocking finding, no full head, no instance key, a content review of your own PR. It writes the body next to the
+details file and prints the `gh pr comment … --body-file …` line; you run that line (the text guards read only the
+command the tool runs). The body carries the usual lines for older readers, then ONE review block, then the key:
+
+```
+<!-- review: kind=content verdict=approve head=<40 hex> model=<id> os=- findings=0 members=- -->
+<!-- instance-key: <key> -->
+```
+
+What the readers trust (`helpers/review-block.cjs`, shared by content-review-gate, os-review and merge-request-gate):
+a block counts ONLY when it is the one block of its comment, at that place, every field well formed, by an instance
+OTHER than the PR author (the key in the PR body), at the PR's CURRENT head (the full sha), and POSTED BY THE LOGIN THAT
+OWNS ITS KEY: the comment's GitHub login is a party of the shared memory's `parties.json` and the block's key is one of
+that login's instance keys (two machines of one person share a login and have two keys; both count); an `os=X` block
+counts only when the device behind its key runs X (`devices.<id>.os`; a legacy id has no OS and carries no OS
+verdict). The key alone is
+typed text — on a public repo anyone could copy it (Windows review of #984). Without a readable `parties.json` (a fresh
+brain, CI) the floor is: the comment's author association is OWNER, MEMBER or COLLABORATOR and its login is not the PR
+author's, and the OS of a block is not bound - both said once on stderr. Then its fields decide
+alone — verdict, model, blocking findings (`findings=0` holds nothing, `>0` holds), the OS OK (`os=` with approve),
+the member verdicts of a release review — and no word of the prose around it is read. Two blocks, a malformed field,
+the author's own block or an older head: the block is unread and the comment is read by the prose path, as before.
+An own OS check on your own PR still counts through its `os-review:` line (`--kind os` writes it, as
+`scripts/post-os-ok.sh` does).
+
+`review_block_from` in `pr-risk.json` is `null`: both paths count. Once every instance posts through the writer, a
+one-line PR sets it to a date; from then on a comment posted on or after it counts as an OK only through its block —
+its prose still HOLDS (a negative verdict, a finding), it no longer passes.
+
 ## Merge trains — one review at the train head
 
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
@@ -90,8 +135,14 @@ on a model the risk allows, with a `Verdict:` that is not negative, and one line
 - #<n>: changes-requested - <what holds it>
 ```
 
-The newest such review decides. A member without its line, or with `changes-requested`, holds the release merge; a
-member's own review does not stand in for its line. The reviewer may be a member's author: one review round of the
+The newest such review decides. A member with `changes-requested` holds the release merge. **Rolling** (operator
+2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands on `train/next`;
+a member without a line in the head review is covered by its OWN review by an instance other than its author that
+names the head it was merged with (a counting review: the four lines, a model the risk allows, not negative). A
+member with neither holds. A review at the head is one way, not a duty (operator 2026-12-11): when there is one it
+judges the whole and the delta since the members' own reviews (late fixes, merges with changes of their own); when
+there is none, the release commit must be release-only (`helpers/release-only.cjs`: text and version) and every
+merge with changes of its own is named by a review, or the merge holds. The reviewer may be a member's author: one review round of the
 whole train, by the side that did not cut it, is the operator's picture. The rest of this section is the older
 train form (a train branch built by `merge-train.sh`) and holds for it unchanged.
 

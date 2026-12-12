@@ -32,8 +32,9 @@
 # State:  $COLLAB_WATCH_STATE, default <instance>/.claude-state/collab-watch — cursors AND
 #         locks of every channel. Its own shared-memory cursor on purpose: sharing the cursor
 #         of the session-start check lets ANY session's start consume a find before the
-#         designated watcher reports it. Two sessions that must watch independently each set
-#         their own COLLAB_WATCH_STATE (it moves the locks too, so neither is refused).
+#         designated watcher reports it. A second state dir beside the brain's others does NOT start a
+#         second set: while one of them has a live holder, the session follows it (2026-12-08, one set
+#         per machine). Only a state dir outside <instance>/.claude-state keeps a set of its own.
 #
 # Skill: skills/collab-watch/SKILL.md (procedure, handling flow, lessons).
 set -uo pipefail
@@ -115,6 +116,34 @@ if [[ "${1:-}" == "--filter-stdin" ]]; then sm_scope_filter; exit 0; fi
 if [[ "${1:-}" == "--show-stdin" ]]; then show_filter; exit 0; fi
 if [[ "${1:-}" == "--logins-for" ]]; then logins_for_tag "${2:-}"; exit 0; fi
 
+# One set per machine, whatever state dir a session names (2026-12-08, measured on the macOS instance): a topic session
+# armed with its own state dir under the brain's .claude-state polled all 24 repos a second time - two full sets until
+# the account's REST budget fell under 25 %. A state dir beside the brain's others (.claude-state/collab-watch*) is one
+# machine's set: when any of them has a live holder, this session follows THAT holder's events (with its own
+# COLLAB_WATCH_SHOW) and polls nothing; it takes over when the holder ends (the re-exec below looks again). A state dir
+# elsewhere (a fixture's, another brain's) keeps its own set.
+# Both sides are compared in ONE form (Windows review of #886: a string compare missed the relative incident form
+# `.claude-state/collab-watch-<topic>`, a trailing slash on the project dir and `D:/...` against `/d/...`): the parent
+# resolved by `cd` + `pwd -P` (Git Bash takes both drive forms and answers in one), trailing slashes dropped. Only the
+# comparison uses it; STATE keeps the form it was given (Python and Node read it, and `/d/...` is no path to them).
+canon_path() {
+  local p="$1" dir
+  while [[ "$p" == */ && "$p" != / ]]; do p="${p%/}"; done
+  dir=$(cd -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || { printf '%s\n' "$p"; return; }
+  printf '%s/%s\n' "${dir%/}" "$(basename -- "$p")"
+}
+STATE_CANON=$(canon_path "$STATE")
+if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")" ]]; then
+  for d in "$INSTANCE"/.claude-state/collab-watch*/; do
+    d="${d%/}"
+    [[ "$(canon_path "$d")" == "$STATE_CANON" ]] && continue
+    p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
+    [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null || continue
+    echo "NOTE: this machine's watch set already runs from $d (pid $p) — no second set; following it"
+    STATE="$d"
+    break
+  done
+fi
 mkdir -p "$STATE"
 # One watch per state dir and machine; every further session FOLLOWS it instead of being
 # skipped. WHY (measured 2026-11-06): a second session armed this script, every channel
@@ -184,6 +213,23 @@ if holder_alive; then
   exit 0
 fi
 echo "$$" > "$HOLDER"
+# Two sessions arming in the same moment with two state dirs both scanned before either wrote its pid (Windows review
+# of #944: two sets in one second). After writing, look once more: a sibling holder with a lower pid that is alive wins;
+# this one drops its pid file and starts over, which then follows that holder (the scan above).
+# fixture seam: a command run between writing the pid and the second look, to stage a sibling arming in that moment
+[[ -n "${COLLAB_WATCH_TEST_AFTER_PID:-}" ]] && bash -c "$COLLAB_WATCH_TEST_AFTER_PID"
+if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")" && -z "${COLLAB_WATCH_RACE_DONE:-}" ]]; then
+  for d in "$INSTANCE"/.claude-state/collab-watch*/; do
+    d="${d%/}"
+    [[ "$(canon_path "$d")" == "$(canon_path "$STATE")" ]] && continue
+    p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
+    if [[ "$p" =~ ^[0-9]+$ && "$p" -lt "$$" ]] && kill -0 "$p" 2>/dev/null; then
+      rm -f "$HOLDER"
+      echo "NOTE: pid $p armed the machine's set in the same moment - this session follows it"
+      COLLAB_WATCH_RACE_DONE=1 exec bash "${BASH_SOURCE[0]}" "$@"
+    fi
+  done
+fi
 # A log above 1 MB starts over: followers read only new lines, so nothing they need is lost.
 [[ -f "$EVENTS" && $(wc -c < "$EVENTS") -gt 1048576 ]] && : > "$EVENTS"
 exec > >(sm_scope_filter | tee -a "$EVENTS" | show_filter)
@@ -192,8 +238,8 @@ exec > >(sm_scope_filter | tee -a "$EVENTS" | show_filter)
 # Monitor command, not in the hook's environment), so name it where the gate looks. Node
 # reads it, so on Git Bash the path goes in Windows form (`/c/...` is no path to Node).
 REGISTRY="$INSTANCE/.claude-state/collab-watch-states"
-REG_PATH=$(cygpath -m "$STATE" 2>/dev/null || echo "$STATE")
-if [[ "$STATE" != "$INSTANCE/.claude-state/collab-watch" ]] && ! grep -qxF "$REG_PATH" "$REGISTRY" 2>/dev/null; then
+REG_PATH=$(canon_path "$STATE"); REG_PATH=$(cygpath -m "$REG_PATH" 2>/dev/null || echo "$REG_PATH")
+if [[ "$(canon_path "$STATE")" != "$(canon_path "$INSTANCE/.claude-state/collab-watch")" ]] && ! grep -qxF "$REG_PATH" "$REGISTRY" 2>/dev/null; then
   mkdir -p "$INSTANCE/.claude-state" && echo "$REG_PATH" >> "$REGISTRY"
 fi
 pids=()

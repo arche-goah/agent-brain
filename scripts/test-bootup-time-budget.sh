@@ -105,4 +105,23 @@ seed $(seq 1 401)
 BOOTUP_TIMEOUT_S=100000 run >/dev/null
 n=$(wc -l < "$L" | tr -d ' ')
 [ "$n" = 200 ] && echo "ok   the log is trimmed to 200 past 400" || { echo "FAIL trim: $n lines, want 200"; fail=1; }
+# a start killed at its limit (Windows instance 2026-12-11): its `started` line stays; the next start names it once
+seed 10 10 10 10 10 10
+grep -c ' started ' "$L" >/dev/null && echo "FAIL seed already holds a started line" && fail=1
+BOOTUP_TIMEOUT_S=100000 run >/dev/null
+grep -q ' started ' "$L" && { echo "FAIL a finished start left its started line"; fail=1; } || echo "ok   a finished start leaves no started line"
+true & dead=$!; wait "$dead"   # a pid that is surely gone
+echo "2026-12-10T13:15:00 started $dead" >> "$L"
+out="$(BOOTUP_TIMEOUT_S=100000 run)"
+[[ "$out" == *"1 earlier session start(s) never finished (last began 2026-12-10T13:15:00)"* ]] && echo "ok   an unfinished start is named" || { echo "FAIL unfinished start not named"; fail=1; }
+grep -q "^2026-12-10T13:15:00 killed $dead\$" "$L" && echo "ok   ... and marked killed" || { echo "FAIL not marked killed: $(grep " $dead\$" "$L")"; fail=1; }
+out="$(BOOTUP_TIMEOUT_S=100000 run)"
+[[ "$out" == *"never finished"* ]] && { echo "FAIL a killed start named twice"; fail=1; } || echo "ok   ... and named only once"
+# a start of another session that is still running (live pid) is neither named nor marked (Windows review of #983)
+sleep 30 & live=$!
+echo "2026-12-11T08:00:00 started $live" >> "$L"
+out="$(BOOTUP_TIMEOUT_S=100000 run)"
+[[ "$out" == *"never finished"* ]] && { echo "FAIL a live start named as never finished"; fail=1; } || echo "ok   a live start of another session is not named"
+grep -q "^2026-12-11T08:00:00 started $live\$" "$L" && echo "ok   ... and stays started" || { echo "FAIL live start rewritten: $(grep " $live\$" "$L")"; fail=1; }
+kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
 [ "$fail" = 0 ] && echo "bootup-time-budget: all cases pass" || { echo "bootup-time-budget: FAILURES"; exit 1; }

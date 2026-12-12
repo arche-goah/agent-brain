@@ -71,6 +71,17 @@ sprobe "suite, macOS OK only at an OLDER head" "$M" block "$D"
 # 2026-12-10 (#968): a content review's verdict "approve" at the head is that OS's OK
 spr 'feat: x' '["Windows content review at abc1234: approve", "macOS OK at head `abc1234`"]'
 sprobe "suite, the Windows content review says approve at the head (#968)" "$M" allow "$D"
+# Windows review of #971: "requested" as a bare word held real OKs; only its request form is no verdict
+spr 'feat: x' '["Windows OK at abc1234, the changes requested in the first round are in", "macOS OK at head `abc1234`"]'
+sprobe "a real OK that mentions changes requested earlier counts (#971 finding)" "$M" allow "$D"
+spr 'feat: x' '["Windows content review at abc1234: approve - the requested fixture case is there", "macOS OK at head `abc1234`"]'
+sprobe "an approve that mentions the requested fixture counts (#971 finding)" "$M" allow "$D"
+spr 'feat: x' '["Windows OK requested at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: 'Windows OK requested at abc123...' asks for the OK, it is none (Windows review of #979)" "$M" block "$D"
+spr 'feat: x' '["Windows OK requested for abc1234 please", "macOS OK at head `abc1234`"]'
+sprobe "control: 'Windows OK requested for abc12...' asks for the OK, it is none (Windows review of #979)" "$M" block "$D"
+spr 'feat: x' '["Windows: OK requested at the head abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: 'Windows: OK requested at the h...' asks for the OK, it is none (Windows review of #979)" "$M" block "$D"
 spr 'feat: x' '["Windows content review at abc1234: changes requested", "macOS OK at head `abc1234`"]'
 sprobe "control: a Windows review asking for changes is no OK" "$M" block "$D"
 spr 'feat: x' '["Windows: please review and approve at abc1234", "macOS OK at head `abc1234`"]'

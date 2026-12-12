@@ -63,9 +63,9 @@ function judgeStart(cmd, ps, cwd) {
     else {
       repo = repoOf(s.dir);
       if (!repo) return null;
-      prs = JSON.parse(gh(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '30', '--json', 'number,title,headRefName']));
+      prs = JSON.parse(gh(['pr', 'list', '-R', repo, '--state', 'open', '--limit', String(LIST_LIMIT), '--json', 'number,title,headRefName']));
     }
-  } catch (e) { return null; }
+  } catch (e) { notChecked = `PRS-FIRST: not checked - ${why(e)}`; return null; }
   if (!Array.isArray(prs) || !prs.length) return null;
   const same = prs.filter((p) => p.headRefName === s.branch);
   const list = prs.slice(0, 8).map((p) => `#${p.number} ${String(p.title).slice(0, 60)}`).join(' · ');
@@ -79,14 +79,29 @@ function judgeStart(cmd, ps, cwd) {
     '`# PRS-READ: <the closest PR, or none>`.';
 }
 
+// Every open PR, not one page (2026-12-06, measured on a macOS instance: the branch-start list read 30 and said "30 open
+// PR(s)" with 98 open; the overlap list read 100 of 109). gh pages up to this cap itself; 98 PRs with files took 3 s.
+const LIST_LIMIT = 1000;
+
+// A read that fails is said, never read as "no overlap" (Windows review of #923: the 20 s timeout turned into null,
+// and the list now grows with every open PR). One line of context, no hold.
+let notChecked = null;
+function why(e) {
+  if (e && (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM')) return 'gh timed out after 20 s';
+  return `gh failed (${String((e && e.message) || e).split('\n')[0].slice(0, 120)})`;
+}
+
 function gh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });
+  // fixture seam PR_OVERLAP_GH: a node script standing in for gh (same form as INSTANCE_KEY_GATE_GH; runs on Windows too)
+  const fake = process.env.PR_OVERLAP_GH;
+  return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
+    { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
 function read(t) {
   if (process.env.PR_OVERLAP_FIXTURE) return JSON.parse(process.env.PR_OVERLAP_FIXTURE);
   const files = gh(['api', `repos/${t.repo}/compare/${t.base}...${t.head}`, '--jq', '[.files[].filename]']);
-  const prs = gh(['pr', 'list', '-R', t.repo, '--state', 'open', '--limit', '100',
+  const prs = gh(['pr', 'list', '-R', t.repo, '--state', 'open', '--limit', String(LIST_LIMIT),
     '--json', 'number,title,headRefName,baseRefName,files']);
   return { files: JSON.parse(files), prs: JSON.parse(prs) };
 }
@@ -102,7 +117,7 @@ function judge(input) {
   const t = target(cmd);
   if (!t) return null;
   let data;
-  try { data = read(t); } catch (e) { return null; }
+  try { data = read(t); } catch (e) { notChecked = `PR-OVERLAP: not checked - ${why(e)}`; return null; }
   const mine = new Set(data.files || []);
   if (!mine.size) return null;
   // Short (operator 2026-10-31: as short and informative as possible): the PRs with the most shared files first,
@@ -128,7 +143,7 @@ function judge(input) {
     'If yours is still needed, say why on the command: `# OVERLAP-OK: <why>`.';
 }
 
-module.exports = { judge, target, branchStart };
+module.exports = { judge, target, branchStart, notChecked: () => notChecked };
 
 if (require.main === module) {
   let raw = '';
@@ -140,6 +155,9 @@ if (require.main === module) {
     if (reason) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: {
         hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
+    } else if (notChecked) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: {
+        hookEventName: 'PreToolUse', additionalContext: notChecked } }));
     }
     process.exit(0);
   });

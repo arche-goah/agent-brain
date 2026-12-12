@@ -232,6 +232,22 @@ printf 'Content review at abc1234. One finding of the earlier round (B2) is fixe
 probe "an earlier finding the sentence calls fixed is no open one" "gh pr comment 5 -R o/r --body-file $N/rev-earlier-fixed.md" allow
 printf 'Content review at abc1234. One finding of the earlier round is fixed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-fixed-and-open.md"
 probe "a fixed one beside two open ones in prose still holds" "gh pr comment 5 -R o/r --body-file $N/rev-fixed-and-open.md" block
+# a count the same review calls closed as a whole is no open count (Windows instance 2026-12-11, two held approves)
+printf 'Windows content review at abc1234: approve - both findings of the Windows review of #940 closed where they arose.\nFit: the follow-up of exactly our two findings, nothing else in the diff.\n' > "$N/rev-all-closed.md"
+probe "a count beside 'both findings ... closed' is no open finding (#974 text)" "gh pr comment 5 -R o/r --body-file $N/rev-all-closed.md" allow
+printf 'Content review at abc1234: approve - all three findings of the first round are fixed at this head.\nFit: the three findings were the whole round.\n' > "$N/rev-all-fixed.md"
+probe "a count beside 'all three findings ... fixed' is no open finding" "gh pr comment 5 -R o/r --body-file $N/rev-all-fixed.md" allow
+printf 'Content review at abc1234. Both findings of the first round are closed. Two findings remain, read from the code.\nFit: x\n' > "$N/rev-closed-and-new.md"
+probe "control: 'both closed' beside two findings that remain still holds" "gh pr comment 5 -R o/r --body-file $N/rev-closed-and-new.md" block
+printf 'Content review at abc1234. Both findings are not closed yet. Two findings, read from the code.\nFit: x\n' > "$N/rev-both-not-closed.md"
+probe "control: 'both findings are not closed' opens nothing" "gh pr comment 5 -R o/r --body-file $N/rev-both-not-closed.md" block
+# Windows review of #978: a fresh count beside a closing sentence about an earlier round stays open; a PR number is no count
+printf 'Content review at abc1234: approve - all findings of the earlier round are closed.\nTwo findings in this diff, read from the code.\nFit: x\n' > "$N/rev-closed-plus-fresh.md"
+probe "control: a fresh count beside 'all ... closed' about an earlier round still holds" "gh pr comment 5 -R o/r --body-file $N/rev-closed-plus-fresh.md" block
+printf 'Content review at abc1234: approve - both findings of the first round closed.\nThe diff has three findings: x, y, z.\nFit: x\n' > "$N/rev-closed-plus-three.md"
+probe "control: 'the diff has three findings' beside 'both ... closed' still holds" "gh pr comment 5 -R o/r --body-file $N/rev-closed-plus-three.md" block
+printf 'Content review at abc1234: approve - closes the #949 finding: the record is read first.\nFit: x\n' > "$N/rev-pr-number.md"
+probe "a PR number before 'finding' is no count (#949 text)" "gh pr comment 5 -R o/r --body-file $N/rev-pr-number.md" allow
 # "not fixed" is no fix (train review 2026-12-06: the negation was read as "fixed" and the open finding slipped)
 printf 'Content review at abc1234. Two blocking findings, not fixed yet.\nFit: x\n' > "$N/rev-not-fixed.md"
 probe "two findings 'not fixed yet' still hold" "gh pr comment 5 -R o/r --body-file $N/rev-not-fixed.md" block
@@ -580,8 +596,10 @@ PCWD="$G" probe "control: a single PR outside a train whose review names an olde
 
 # ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into train/next merges with no review of its own; the release PR
 # train/next -> main needs ONE review at its head by another instance with a verdict line per member.
+rm -f "$T"/pr-[0-9]*.json   # members carry no own review here unless a case gives one (rolling, below)
 # $1 body, $2 base, $3 head branch, $4 head sha, $5 comma list of comment files
-rel() { node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify({body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8")})), reviews: []}))' "$@" > "$T/pr.json"; }
+# PRBY (the PR author's login) and BY (every comment's login, MEMBER) are optional: set, they are written into the JSON
+rel() { node -e 'const fs=require("fs"); const by=process.env.BY; process.stdout.write(JSON.stringify({...(process.env.PRBY ? {author: {login: process.env.PRBY}} : {}), body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8"), ...(by ? {author: {login: by}, authorAssociation: "MEMBER"} : {})})), reviews: []}))' "$@" > "$T/pr.json"; }
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
 probe "a PR into train/next without a review of its own merges" "$M" allow
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
@@ -632,7 +650,68 @@ PCWD="$G" probe "release PR: a body that drops a member the branch carries holds
 mpr 7 "$a2" "$T/th-m7-a2.md"; mpr 8 "$b1" "$T/th-m8-b1.md"
 rel "$REL" main train/next "$H1" ""
 PCWD="$G" probe "release PR: members' own reviews do not stand in for the release review" "$TH" block
+# ROLLING (operator 2026-12-10): #8 has no line in the head review, but its own review by B names the head it was merged with
+mpr 8 "$b1" "$T/th-m8-b1.md"; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+rel "$REL" main train/next "$H1" "$T/rel-miss.md"
+PCWD="$G" probe "release PR: a member reviewed rolling at its own head needs no line in the head review" "$TH" allow
+mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+PCWD="$G" probe "control: the same member without an own review still needs its line" "$TH" block
+# operator 2026-12-11: no head review needed when EVERY member has its own review at its merged head; one without still holds
+for n in 7 8; do
+  [ "$n" = 7 ] && mpr 7 "$a2" "$T/th-m7-a2.md" || mpr 8 "$b1" "$T/th-m8-b1.md"
+  node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-$n.json")"
+done
+rel "$REL" main train/next "$H1" ""
+PCWD="$G" probe "release PR: every member reviewed rolling at its own head, no head review needed" "$TH" allow
+# macOS release review of 2.1.14: with no head review, a release-named commit was judged by its subject alone - a gate
+# change committed as `chore: release` passed. Its diff is read: text and version pass, code holds.
+gc checkout -q -b trainrc "$H1"; echo "- a line" > "$G/CHANGELOG.md"; gc add CHANGELOG.md; gc commit -q -m "chore: release 9.9.9"; HRT=$(git -C "$G" rev-parse HEAD)
+gc checkout -q -b trainrx "$H1"; mkdir -p "$G/helpers"; echo "x" > "$G/helpers/x-gate.cjs"; gc add helpers/x-gate.cjs; gc commit -q -m "chore: release 9.9.9"; HRX=$(git -C "$G" rev-parse HEAD)
+gc checkout -q train
+rel "$REL" main train/next "$HRT" ""
+PCWD="$G" probe "release PR: no head review, a text-only release commit on top passes" "$TH" allow
+rel "$REL" main train/next "$HRX" ""
+PCWD="$G" probe "release PR: no head review, a release-named commit that changes code holds" "$TH" block
+mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+PCWD="$G" probe "control: no head review and one member without its own review holds" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
+# ONE WRITER end to end (#984, both reviews asked for it): the release review as a review block (scripts/review-post.py
+# --kind release). Trusted only from the login that owns its key (parties.json of the shared memory, written here):
+# alpha-gh = the release PR's author (key RA), beta-gh = the reviewer (key RK). The prose around the block says nothing.
+mkdir -p "$T/sm"
+printf '{"people": {"alpha": {"github": "alpha-gh", "devices": {"alpha-mac": {}}}, "beta": {"github": "beta-gh", "devices": {"beta-win": {}}}}}\n' > "$T/sm/parties.json"
+kf() { node -e 'console.log(require(process.argv[1]).keyFor(process.argv[2]))' "$(native "$ROOT/helpers/instance-key-gate.cjs")" "$1"; }
+RA=$(kf alpha-mac); RK=$(kf beta-win)
+RELK="## Merge train train/next <!-- instance-key: $RA -->
+- #7 m7 $a2
+- #8 m8 $b1"
+# rb: $1 file, $2 members field, $3 key, [$4 verdict, default approve]
+rb() { printf 'Release review of the whole train; read every member diff.\n<!-- review: kind=release verdict=%s head=%s model=claude-opus-5-5 os=- findings=0 members=%s -->\n<!-- instance-key: %s -->\n' "${4:-approve}" "$H1" "$2" "$3" > "$T/$1"; }
+rb rb-all.md 7:a,8:a "$RK"
+rb rb-c.md 7:a,8:c "$RK" changes-requested
+rb rb-omit.md 7:a "$RK"
+rb rb-self.md 7:a,8:a "$RA"
+relb() { PRBY=alpha-gh BY="$1" rel "$RELK" main train/next "$H1" "$T/$2"; }
+SM="$(native "$T/sm")"
+relb beta-gh rb-all.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the reviewer's block at the head, every member approve" "$TH" allow
+relb beta-gh rb-c.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: one member changes-requested holds" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | SHARED_MEMORY_REPO="$SM" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"#8: changes-requested"*) case "$out" in *"#7: changes-requested"*) bad "  ... names #7 too: ${out:0:300}";; *) ok "  ... the deny names #8 only";; esac;; *) bad "  ... deny text: ${out:0:300}";; esac
+relb beta-gh rb-omit.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: a member missing from the members field holds" "$TH" block
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | SHARED_MEMORY_REPO="$SM" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
+case "$out" in *"no verdict line: #8"*) ok "  ... the deny names #8";; *) bad "  ... deny text: ${out:0:300}";; esac
+mpr 8 "$b1" "$T/th-m8-b1.md"; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the missing member with its own rolling review at its merged head passes (#981)" "$TH" allow
+rm -f "$T/pr-8.json"
+relb alpha-gh rb-self.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: a block by the release PR's own login and key does not count" "$TH" block
+relb alpha-gh rb-all.md
+SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the reviewer's key posted by the author's login does not count" "$TH" block
 # hole 4 (Windows review of the per-member verdict, 2026-12-10): a member merge whose tree is not the clean merge of its
 # parents carries a change no member review saw. H3 = H1 + member #9 merged with an extra file written in the merge.
 gc checkout -q -b m9 "$base"; gc commit -q --allow-empty -m c1; c1=$(git -C "$G" rev-parse HEAD)

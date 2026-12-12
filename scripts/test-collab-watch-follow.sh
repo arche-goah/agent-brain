@@ -105,6 +105,56 @@ done
 [ "$left" -eq 0 ] && ok "no filter process survives the run" || bad "$left filter process(es) left: $(ps -ef | grep -a 'rx=3d-print' | grep -av grep)"
 pkill -f "rx=3d-print" 2>/dev/null || true
 
+echo "5b. a second state dir beside the brain's others follows the live set instead of polling again (2026-12-08)"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+I="$T/inst"; mkdir -p "$I/.claude-state/collab-watch"
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out6" 2>&1 & RUN=$!
+wait_for "$T/out6" "no second set" 50 && ok "the second session names the running set" || bad "no machine-set note: $(head -3 "$T/out6")"
+# The read start (`from`) is fixed just before "following its events", not before "no second set": a line written
+# between the two was never read - red on windows-latest three times on 2026-12-11 (cases 1 and 5 wait for it already).
+wait_for "$T/out6" "following its events" 50 || bad "no follow note after the machine-set note: $(head -3 "$T/out6")"
+echo "PR acme/3d-print-suite #6: seen through the set" >> "$I/.claude-state/collab-watch/events.log"
+wait_for "$T/out6" "seen through the set" 50 && ok "the running set's events reach it, filtered" || bad "not relayed: $(cat "$T/out6")"
+grep -q "NOTE: collaboration watch armed" "$T/out6" && bad "the second session armed a set of its own" || ok "the second session arms no set of its own"
+[[ -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]] && bad "the second session holds a set" || ok "no holder in the second state dir"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+# The same machine set named in other spellings (Windows review of #886): the relative incident form from the brain's
+# folder, a trailing slash on the state dir or on the project dir, and on Git Bash the project dir in drive form against
+# the state dir in /c/ form. Each must FOLLOW, never arm a second set.
+follows() { # $1 label, $2 cwd, $3 project dir, $4 state dir
+  sleep 300 & FAKE=$!
+  echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+  rm -rf "$I/.claude-state/collab-watch-topic"
+  ( cd "$2" && CLAUDE_PROJECT_DIR="$3" COLLAB_WATCH_STATE="$4" exec bash "$CW" ) > "$T/out6b" 2>&1 & RUN=$!
+  if wait_for "$T/out6b" "no second set" 50 && ! grep -q "NOTE: collaboration watch armed" "$T/out6b" \
+     && [[ ! -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]]; then ok "$1: follows the running set"
+  else bad "$1: armed a second set: $(head -3 "$T/out6b")"; fi
+  kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+}
+follows "relative state dir from the brain's folder (the incident form)" "$I" "$I" ".claude-state/collab-watch-topic"
+follows "trailing slash on the state dir" "$T" "$I" "$I/.claude-state/collab-watch-topic/"
+follows "trailing slash on the project dir" "$T" "$I/" "$I/.claude-state/collab-watch-topic"
+if command -v cygpath >/dev/null 2>&1; then
+  follows "project dir in drive form, state dir in /c/ form" "$T" "$(cygpath -m "$I")" "$(cygpath -u "$I")/.claude-state/collab-watch-topic"
+  follows "project dir in /c/ form, state dir in drive form" "$T" "$(cygpath -u "$I")" "$(cygpath -m "$I")/.claude-state/collab-watch-topic"
+fi
+# Windows review of #944: two sessions arming in the same moment - the sibling's pid appears after this one's scan
+sleep 300 & FAKE=$!
+rm -rf "$I/.claude-state/collab-watch-topic"; rm -f "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" \
+  COLLAB_WATCH_TEST_AFTER_PID="echo $FAKE > '$I/.claude-state/collab-watch/collab-watch.pid'" bash "$CW" > "$T/out6c" 2>&1 & RUN=$!
+if wait_for "$T/out6c" "no second set" 50 && grep -q "in the same moment" "$T/out6c" \
+   && [[ ! -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]]; then ok "a sibling arming in the same moment wins by the lower pid; this one follows"
+else bad "same-moment start kept two sets: $(head -4 "$T/out6c")"; fi
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+mkdir -p "$T/other/state2"; sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$T/other/state2" bash "$CW" > "$T/out7" 2>&1 & RUN=$!
+wait_for "$T/out7" "NOTE: collaboration watch armed" 50 && ok "a state dir outside the brain's .claude-state keeps its own set (control)" || bad "outside state not armed: $(cat "$T/out7")"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
 echo "6. a slow tail start loses no line (portability windows-latest 2026-11-12: cases 1 and 5 flaky on Git Bash)"
 mkdir -p "$T/slowbin"
 REAL_TAIL="$(command -v tail)"

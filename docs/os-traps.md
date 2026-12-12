@@ -87,6 +87,8 @@ such comparison misses and every such link is unfollowable.
 pattern:   str\([A-Za-z_.]+\.relative_to\(|os\.path\.join\(
 paths:     --include=*.py --include=*.sh scripts helpers
 known:     helpers/session-bootup.sh=4
+known:     scripts/alpha_catch_up.py=6
+known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=24
@@ -102,6 +104,7 @@ known:     scripts/check-catalog.py=25
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
+known:     scripts/gh-conditional.py=1
 known:     scripts/hook-coverage.py=30
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
@@ -119,11 +122,12 @@ known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=11
 known:     scripts/test-open-items.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=2
+known:     scripts/review-post.py=2  # paths opened locally only (node CLI, pr-risk.json), never compared to slashed text; 2026-12-11
 known:     scripts/time-references.py=2
 known:     scripts/transcript-recall-test.py=5
 known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
-known:     scripts/mutation-probe.py=10
+known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
 instances: 5
 repeat:    yes
@@ -242,11 +246,13 @@ known:     scripts/changelog-assemble.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
+known:     scripts/review-post.py=1  # the body file is written with newline="\n"; 2026-12-11
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
 known:     scripts/english-only.py=1
 known:     scripts/gate-health.py=2
+known:     scripts/gh-conditional.py=2
 known:     scripts/invariant-check.py=1
 known:     scripts/invariant-index.py=1
 known:     scripts/ledger-one-exit.py=1
@@ -265,7 +271,7 @@ known:     scripts/start-findings.py=1
 known:     scripts/template-drift.py=1
 known:     scripts/check-idiom-lint.py=1
 known:     scripts/fixture-counts.py=1
-known:     scripts/mutation-probe.py=2
+known:     scripts/mutation-probe.py=3
 instances: 3
 repeat:    yes
 status:    closed
@@ -317,6 +323,8 @@ not resolve for a native process — the process reads nothing, and a gate that 
 BLOCK stays silent, which the fixture cannot distinguish from a gate working correctly.
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
+known:     scripts/test-alpha-catch-up.sh=1
+known:     scripts/test-open-end-check.sh=1
 known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
 known:     scripts/test-always-loaded.sh=1
@@ -419,6 +427,7 @@ known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
 known:     scripts/test-promise-gate.sh=1
 known:     scripts/test-public-text-guard.sh=1
+known:     scripts/test-pr-overlap-gate.sh=1
 known:     scripts/test-python-probe.sh=1
 known:     scripts/test-question-codes.sh=1
 known:     scripts/test-question-gate.sh=1
@@ -429,6 +438,9 @@ known:     scripts/test-release-freeze-gate.sh=1
 known:     scripts/test-release.sh=1
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
+known:     scripts/test-review-duty.sh=1
+known:     scripts/test-review-block.sh=1  # every temp path handed to node goes through native(); 2026-12-11
+known:     scripts/test-review-post.sh=1  # every temp path handed to python or node goes through native(); 2026-12-11
 known:     scripts/test-root-cause-gate.sh=1
 known:     scripts/test-root-files-gate.sh=1
 known:     scripts/test-run-keeper.sh=1
@@ -476,6 +488,7 @@ known:     scripts/test-loop-watchdog-alarm.sh=1
 known:     scripts/test-check-idiom-lint.sh=1
 known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
+note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in gh (seam PR_OVERLAP_GH) for the every-open-PR case; both paths go to git and node through native.
 known:     scripts/test-train-members.sh=1
 instances: 3
 repeat:    yes
@@ -1332,6 +1345,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
+known:     scripts/test-review-post.sh=9
 instances: 3
 repeat:    no
 status:    closed

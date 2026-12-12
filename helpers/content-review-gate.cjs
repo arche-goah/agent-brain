@@ -51,6 +51,10 @@
  *   outside a train is read as before.
  *   ONE REVIEW ROUND (2026-12-10, see checkRelease()): a PR whose base is RELEASE_BRANCH needs no review of its own;
  *   the release PR RELEASE_BRANCH -> main needs one review at its head with a verdict line per member.
+ * ONE WRITER (operator 2026-12-11): a comment carrying a review block (scripts/review-post.py, read by
+ *   helpers/review-block.cjs) by an instance other than the PR author, at the PR's current head, is read by its fields
+ *   alone - a content review with its verdict, model and member verdicts; CHECK 2/3b/3c pass a text with a valid block.
+ *   Every other comment is read by the prose path above; from `review_block_from` (pr-risk.json) on its OK no longer counts.
  * Override, said in the call: `# CONTENT-REVIEW-OK: <why>` (a repo with no second reviewer, a pure data
  * PR) — it goes to the change log like every marker.
  *
@@ -62,6 +66,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { invocations, publishedText, nativePath } = require('./published-text.cjs');
+const RB = require('./review-block.cjs');
 
 const LABELS = ['Fit', 'Design', 'Cost', 'Gaps'];
 const GAPS_FROM = '2026-11-16';   // a review posted before this day counts without `Gaps:` (see GAPS above)
@@ -196,6 +201,12 @@ function latestByKey(pr) {
       const k = (KEY_RX.exec(t) || [])[1];
       if (!k) return;
       const key = k.toLowerCase();
+      // ONE WRITER (operator 2026-12-11): a review block by another instance at this PR's head is a full content review
+      // with its own verdict and model - the writer checked the four lines; no prose around it is read (helpers/review-block.cjs).
+      const b = RB.trustedIn(c, pr);   // the comment object: its login must own the key (registry)
+      if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, block: b }; return; }
+      // From `review_block_from` on, a prose review only holds: its negative verdict still counts, its OK no longer does.
+      if (!RB.proseCounts(c) && !negative(verdictLine(t))) return;
       // A DELTA review counts on the reviewer's earlier full review (2026-12-10, #935: the Windows delta review at the
       // fixed head carried Fit/Design/Cost/Model and a Verdict but no Gaps line - the reviewer's first review had all
       // four and had found the bug the delta checked; the merge was held on the missing label, not on missing content.
@@ -305,7 +316,7 @@ function trainCommits(dir, head) {
 }
 /** The train PR's latest content review per key: whether it names the train head, its verdict, ambiguous tokens. */
 function trainReviews(train, head, commits) {
-  return Object.entries(latestByKey(train)).map(([key, { t, pos }]) => {
+  return Object.entries(latestByKey(train)).map(([key, { t, pos, block }]) => {
     const amb = [];
     let atHead = false;
     for (const x of signedShas(t)) {
@@ -313,7 +324,7 @@ function trainReviews(train, head, commits) {
       if (r.sha === head) atHead = true;
       else if (r.ambiguous) amb.push(`${x} (${r.ambiguous} commits)`);
     }
-    return { key, t, pos, line: verdictLine(t), head: atHead, amb };
+    return { key, t, pos, block, line: verdictLine(t), head: atHead, amb };
   });
 }
 /** Why the train head does not cover member `p`, '' when it does. ctx = { head, dir, commits, reviews }. */
@@ -389,7 +400,7 @@ function gh(args) {
   return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
-const PR_FIELDS = 'body,comments,reviews,files,changedFiles,headRefOid,baseRefName,headRefName';
+const PR_FIELDS = 'author,body,comments,reviews,files,changedFiles,headRefOid,baseRefName,headRefName';
 /** A release commit only (helpers/release-only.cjs judges the diff); an unreadable diff is never one. */
 function releaseOnly(repo, nr) {
   try { return require('./release-only.cjs').judgeDiff(gh(['pr', 'diff', String(nr), '-R', repo])).ok === true; }
@@ -590,11 +601,18 @@ function checkReviewPost(cmd, ps, cwd, getModel) {
   if (claimed && model !== null && tier(claimed) !== tier(model)) {
     return block(`the text says \`Model: ${claimed}\`, the transcript says this session runs on ${model}. Write the model it ran on.`);
   }
+  // the review block's model is a claim too (helpers/review-block.cjs): it cannot name a stronger model than ran
+  const blk = RB.parse(text);
+  if (blk && model !== null && tier(blk.model) !== tier(model)) {
+    return block(`the review block says \`model=${blk.model}\`, the transcript says this session runs on ${model}. Write it again with scripts/review-post.py --model <the model it ran on>.`);
+  }
+  const content = !!blk && RB.CONTENT_KINDS.includes(blk.kind);
   const approves = hits === null ? /\bgh\s+pr\s+review\b[^\n]*\s(?:--approve|-a)\b/.test(cmd)
     : hits.some((w) => w[2] === 'review' && (w.includes('--approve') || w.includes('-a')));
-  if (!approves) return checkReviewComment(cmd, text);
-  const gone = missing(text);
-  if (!claimed) gone.push('Model');
+  if (!approves) return checkReviewComment(cmd, text, blk);
+  // a content review block was checked by its writer (scripts/review-post.py): the four lines are not read again
+  const gone = content ? [] : missing(text);
+  if (!claimed && !content) gone.push('Model');
   if (gone.length) return block(`an approval needs a content review, not only a function or OS check - missing: ${gone.join(', ')}.\n` +
     `Each a real answer (at least ${MIN_ANSWER} characters):\n${QUESTIONS}\n` +
     'Why: operator order 2026-11-10 - review how a change is built and how it fits the whole, in small portions on ' +
@@ -605,8 +623,8 @@ function checkReviewPost(cmd, ps, cwd, getModel) {
   if (!pr) { console.error('content-review-gate: PR unreadable, review model not checked against its risk'); return 0; }
   const risk = RISKS[prRisk(pr)];
   const least = need(risk, 'review');
-  if (tier(model || claimed) < least) return block(`${t.repo}#${t.nr} has risk ${risk}; it is reviewed with at least ${CFG.tiers[least]}, ` +
-    `this review runs on ${model || claimed}.\n` + HANDOFF.replace('<tier>', CFG.tiers[least]).replace(/build/g, 'review'));
+  if (tier(model || claimed || (blk && blk.model)) < least) return block(`${t.repo}#${t.nr} has risk ${risk}; it is reviewed with at least ${CFG.tiers[least]}, ` +
+    `this review runs on ${model || claimed || (blk && blk.model)}.\n` + HANDOFF.replace('<tier>', CFG.tiers[least]).replace(/build/g, 'review'));
   return 0;
 }
 
@@ -616,7 +634,11 @@ function checkReviewPost(cmd, ps, cwd, getModel) {
  * fit, design and cost in one heading line ("fit: yes, design: partly, cost: low"); `missing()` read Fit and Design
  * as absent, and nothing said so until the train merge would block - 30 of 33 PRs of that train had no counted review.
  */
-function checkReviewComment(cmd, text) {
+function checkReviewComment(cmd, text, blk) {
+  // ONE WRITER (2026-12-11): a content review block was written and checked by scripts/review-post.py - its findings are
+  // a counted field and its four lines were checked at write time, so neither 3c nor 3b reads its prose. An OS-only
+  // block is no content review: 3b still asks for the lines on another instance's PR (below).
+  if (blk && RB.CONTENT_KINDS.includes(blk.kind)) return 0;
   // CHECK 3c - a review that counts findings writes each in the form the merge gate reads (Windows review of #591,
   // 2026-11-18: four first-round reviews that day said "One finding, measured" / "One finding, read from the code" and
   // would not have held a merge - none carried `**Finding (builder ...)`).
@@ -624,12 +646,23 @@ function checkReviewComment(cmd, text) {
   const isReview = /\bcontent review\b/i.test(text) || /^\s*Fit:/m.test(text);
   // A count of zero ("0 finding(s)" quoted from a tool) and a finding the same sentence calls fixed, closed or resolved
   // are no open finding (Windows instance, 2026-12-02: two clean OK reviews and one heavy-metal comment held).
-  const counts = String(text).split(/(?<=[.!?;])\s+|\n+/).some((s) =>
-    /\b(?:one|two|three|four|five|[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s)
-    && !(/\b(?:fixed|closed|resolved)\b/i.test(s)
-      // a negation up to three words before the fix word is no fix: "not (yet) fixed", "have not been fixed",
-      // "aren't fixed", "never fixed", "neither of them fixed", "no longer closed" (train review 2026-12-06, note 3)
-      && !/(?:\b(?:not|never|neither|no\s+longer)\b|n't\b)(?:\s+[\w'-]+){0,3}?\s+(?:fixed|closed|resolved)\b/i.test(s)));
+  const sentences = String(text).split(/(?<=[.!?;])\s+|\n+/);
+  // a negation up to three words before the fix word is no fix: "not (yet) fixed", "have not been fixed",
+  // "aren't fixed", "never fixed", "neither of them fixed", "no longer closed" (train review 2026-12-06, note 3)
+  const fixedHere = (s) => /\b(?:fixed|closed|resolved)\b/i.test(s)
+    && !/(?:\b(?:not|never|neither|no\s+longer)\b|n't\b)(?:\s+[\w'-]+){0,3}?\s+(?:fixed|closed|resolved)\b/i.test(s);
+  // A review that says in one sentence that ALL its counted findings are closed ("both findings ... closed where they
+  // arose") counts closed findings everywhere else too (Windows instance, 2026-12-11, second case after "#949
+  // finding": "the follow-up of exactly our two findings, nothing else" held a clean approve on #974).
+  const allClosed = sentences.some((s) => fixedHere(s)
+    && /\b(?:both|all|each|every|the\s+(?:two|three|four|five|[1-9]\d*))\b(?:\s+[\w#'-]+){0,4}?\s+findings?\b/i.test(s));
+  // ... but only a count that REFERS BACK to them ("exactly our two findings", "those two findings") - a fresh count
+  // ("Two findings in this diff") beside a closing sentence about an earlier round is open (Windows review of #978).
+  const refersBack = (s) => /\b(?:our|those|these|the\s+same|both|said|them|the\s+(?:two|three|four|five|[1-9]\d*))\b/i.test(s);
+  // a PR or issue number before the word is no count: "closes the #949 finding" (Windows review of #978)
+  const counts = sentences.some((s) =>
+    /\b(?:one|two|three|four|five|(?<!#)[1-9]\d*)\s+(?:non-blocking\s+|blocking\s+)?findings?\b/i.test(s) && !fixedHere(s)
+    && !(allClosed && refersBack(s)));
   if (isReview && counts && !FINDING_FORM_RX.test(text)) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '
@@ -724,26 +757,60 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   }
   const author = ((KEY_RX.exec(String(pr.body || '')) || [])[1] || '').toLowerCase();
   const at = trainReviews(pr, head, commits).filter((r) => r.key !== author && r.head);
-  if (!at.length) return block(`${t.repo}#${t.nr} - the release PR needs ${form}; none names the head ${head.slice(0, 7)}.`);
-  const r = at.sort((a, b) => b.pos - a.pos)[0];
+  // A release-named commit is let through by its subject alone above; with no review at the head nothing else reads it
+  // (macOS release review of 2.1.14: a one-line gate change committed as `chore: release 2.1.15` passed). Its diff is
+  // judged by the one release-only reader; anything beyond text and version needs a review at the head.
+  if (!at.length) {
+    for (const o of fromGit.other) {
+      const sha = o.split(' ')[0];
+      const j = require('./release-only.cjs').releaseOnlyRange(dir, `${sha}^`, sha);
+      if (j.ok !== true) return block(`${t.repo}#${t.nr} - the release commit ${o} is not release-only (${j.why}), and no review at the head ${head.slice(0, 7)} saw it. A review at the head judges it, or the change goes in through its own PR.`);
+    }
+  }
+  // The whole train reviewed by both sides, the way open (operator 2026-12-11, translated: "the complete train must simply
+  // be reviewed in content by both sides; how exactly I do not want to fix rigidly - maybe a head review is one scenario;
+  // you must make sure nothing slips through; a blunt head duty is not needed"). A review at the head is ONE way: when
+  // there is one, its verdict and its member lines count; every member it does not judge needs its own review.
+  const r = at.length ? at.sort((a, b) => b.pos - a.pos)[0] : null;
   const least = need(RISKS[prRisk(pr)], 'review');
-  if (tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
-  if (negative(r.line)) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".`);
-  const v = memberVerdicts(r.t);
-  const gone = members.filter((n) => !v[n]);
+  if (r && tier(modelLine(r.t)) < least) return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) runs below ${CFG.tiers[least]}.`);
+  if (r && negative(r.line)) {
+    // a review block names the members it holds (its writer refuses an approve over a changes-requested member)
+    const held = r.block ? Object.values(RB.memberVerdicts(r.block)).filter((m) => !m.ok).map((m) => m.line) : [];
+    return block(`${t.repo}#${t.nr} - the newest review at the head (${r.key}) says "${r.line}".` +
+      (held.length ? `\n  changes requested:\n    ${held.join('\n    ')}` : ''));
+  }
+  // a review block's members field is the member verdict; no member line of its prose is read then
+  const v = r ? (r.block ? RB.memberVerdicts(r.block) : memberVerdicts(r.t)) : {};
+  // ROLLING (operator 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands;
+  // a member without a line in the head review is covered by its OWN review by another instance that names the head
+  // the member was merged with. A head review is one way, not a duty: without one, the release commit is judged
+  // release-only above and every member needs its own review.
+  let gone = members.filter((n) => !v[n]);
+  if (gone.length) {
+    const read = readPrs(t.repo, gone);
+    gone = gone.filter((n) => {
+      const p = read[n];
+      const mHead = String((p && p.headRefOid) || '').toLowerCase();
+      // a member is a PR INTO the release branch; anything else read here (the release PR itself) covers nothing
+      if (!p || !mHead || String(p.baseRefName || '') !== RELEASE_BRANCH) return true;
+      const own = reviewed(p);
+      return !(own.ok && own.oks.some((x) => namesSha(x, mHead)));
+    });
+  }
   const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
   if (!gone.length && !no.length) {
     // A merge that carries its own change is judged only when the release review names it (its sha, 7+ hex).
     let altered;
     try { altered = alteredMerges(dir, 'origin/main', head); }
     catch (e) { return block(`${t.repo}#${t.nr} - the merges of ${head.slice(0, 7)} are not readable in ${dir}, so a merge with changes of its own cannot be ruled out.`); }  // CHECK-OK: fail-closed
-    const unseen = altered.filter((m) => !new RegExp(`\\b${m.slice(0, 7)}`, 'i').test(r.t));
+    const unseen = altered.filter((m) => !r || !new RegExp(`\\b${m.slice(0, 7)}`, 'i').test(r.t));
     if (!unseen.length) return 0;
     return block(`${t.repo}#${t.nr} - ${unseen.length} merge(s) on ${RELEASE_BRANCH} carry changes of their own (a conflict ` +
       `resolution or an edit in the merge), which no member review saw:\n  ${unseen.map((m) => m.slice(0, 7)).join('\n  ')}\n` +
       `The release review names each such merge sha with its judgment, or the member is merged again cleanly.`);
   }
-  return block(`${t.repo}#${t.nr} - the review at the head by ${r.key} does not judge every member:\n` +
+  return block(`${t.repo}#${t.nr} - ${r ? `the review at the head by ${r.key} does not judge every member` : `no review at the head ${head.slice(0, 7)}, and not every member has its own review by another instance at the head it was merged with`}:\n` +
     (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
     (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
     `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +
@@ -878,4 +945,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX, RISKS };

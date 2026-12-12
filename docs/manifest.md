@@ -18,6 +18,15 @@ afterwards than before. This is a direction to work toward, not a result anyone 
 
 ## 2. Direction - how
 
+### Seen, or said with its source
+Every sentence about a state is a claim the agent makes, whoever wrote it first. It is written as fact only when this
+session saw it itself; a handover line, a log entry, a start report or another AI's "done" speaks for its own moment.
+Check it against the thing - most often one command - or say it with its source and time, or leave it out. The risk is
+highest where the agent relays: a start report, a handover, a summary of what others wrote - there a line read turns
+into a line said without passing through a look (operator 2026-12-11: "self-criticism while writing"; measured the
+same day: a session relayed "restart for plugin 2.1.13 still open" from the previous session's close, while the
+plugin path it had loaded skills from that turn read 2.1.13). Fewer relayed lines checked beat many lines passed on.
+
 ### To the root
 A mishap, a surprise, a correction opens the question why, and the answer is measured. The fix goes where the defect
 arises - the writer, the design, the part that produced it - not where it shows. Make a problem analysable first, then

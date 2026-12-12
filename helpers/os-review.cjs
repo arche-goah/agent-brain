@@ -52,7 +52,10 @@ const NAME_RX = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blin
 // not reviews (Windows release review of #970, five request forms measured as OK).
 const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b|(?<=\breview\b[^.?!\n]{0,60}[:–—-]\s*)approved?\b|\bverdict:?\s*approved?\b/i;
 // whole words: a hyphen or a word character on either side makes a compound, not a verdict
-const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|requested|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
+// "requested" only in the request form ("review/check/OK requested", "requested:"; "OK requested" asks for the OK,
+// Windows review of #979), never as any word: "the
+// changes requested in the first round are in" is a real OK (Windows review of #971, a false hold of the bare word)
+const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|(?:review|check|approval|approve|ok)\s+requested|requested\s*:|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/i;
 const CI_NOTE = /from ci|windows-latest|macos-latest|portability \(|ci job|windows job|ci at|checks? none failing|\bci (?:is |was )?green\b/i;
 // a dash (not a hyphen) or a bracket starts the evidence; "OK - the fixture is red" stays one clause
@@ -173,7 +176,14 @@ function sentences(text) {
  * void. Several lines for one OS: the last one counts.
  */
 const FORM_RX = /<!--\s*os-review:\s*([^>]*?)\s*-->/gi;
-function structured(text, os) {
+/**
+ * `ctx` = review-block.cjs ctxOf(comment, pr) (the PR author's key and login, the PR's full head, the comment's login
+ * and authorAssociation): with it, the REVIEW BLOCK of
+ * helpers/review-block.cjs is read too (ONE WRITER, 2026-12-11) - its os and verdict (approve = ok) are this text's
+ * verdict for that OS, after any os-review line, when the block is by another instance than the author at the current
+ * head, posted by the login that owns its key. A request by the author (the #970 class) carries the author's key and is never read this way.
+ */
+function structured(text, os, ctx) {
   let last = null;
   for (const m of String(text || '').matchAll(FORM_RX)) {
     const f = {};
@@ -182,12 +192,14 @@ function structured(text, os) {
     if (!/^(ok|fail)$/i.test(f.verdict || '') || !/^[0-9a-f]{7,40}$/i.test(f.head || '')) continue;
     last = { verdict: f.verdict.toLowerCase(), head: f.head.toLowerCase() };
   }
+  const b = ctx ? require('./review-block.cjs').trusted(text, ctx) : null;
+  if (b && b.os && b.os.toLowerCase() === String(os || '').toLowerCase()) last = { verdict: b.verdict === 'approve' ? 'ok' : 'fail', head: b.head };
   return last;
 }
 
 /** The form's verdict for `os` at one of `shas` (short or long): true / false, or null when the text has no form. */
-function formSays(text, os, shas) {
-  const f = structured(text, os);
+function formSays(text, os, shas, ctx) {
+  const f = structured(text, os, ctx);
   if (!f) return null;
   const at = (shas || []).filter(Boolean).map((s) => String(s).toLowerCase().slice(0, 7));
   return f.verdict === 'ok' && (!at.length || at.some((s) => f.head.startsWith(s)));
@@ -198,7 +210,7 @@ function handReview(text, os, opts = {}) {
   const t = String(text || '');
   const key = KEY_RX.exec(t);
   if (!key) return null;
-  const form = formSays(t, os, opts.head ? [opts.head] : []);
+  const form = formSays(t, os, opts.head ? [opts.head] : [], opts.ctx);
   if (form !== null) return form ? key[1].toLowerCase() : null;
   if (opts.head && !t.includes(String(opts.head).slice(0, 7))) return null;
   const first = t.trim().split(/\r?\n/)[0] || '';

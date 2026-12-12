@@ -99,7 +99,7 @@ if [ "$PROBE" -eq 0 ]; then
     FROZEN="$(mktemp)"
     # shellcheck disable=SC2064
     trap "rm -f '$FROZEN'" EXIT
-    "$GH" pr view "$trainpr" -R "$slug" --json body,headRefOid,comments,reviews > "$FROZEN" 2>/dev/null \
+    "$GH" pr view "$trainpr" -R "$slug" --json author,body,headRefOid,comments,reviews > "$FROZEN" 2>/dev/null \
       || { echo "merge-train: the open train PR #$trainpr for $NAME could not be read - the freeze cannot be judged" >&2; exit 2; }
   fi
 fi

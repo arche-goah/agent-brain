@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# covers: review-post review-block
+# test-review-post.sh — the one writer of a review comment refuses every incomplete form at write time, each with its
+# fix, and what it writes reads back through the block reader as the same fields. No network: the head, the author's
+# key and the instance come from the writer's seams.
+#
+# WHY (operator order 2026-12-11): a review that was complete in content was held because its comment was not in the
+# exact form the readers read. The writer checks the form once, with the gate's own rules, and refuses before posting.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject WRITER scripts/review-post.py
+need_subject RB helpers/review-block.cjs
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+H=0123456789abcdef0123456789abcdef01234567
+OWN="$(node -e 'console.log(require(process.argv[1]).keyFor("win"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
+printf 'Read the diff at the head; ran the gate fixtures, all passed.\n' > "$T/details.md"
+DET="$(native "$T/details.md")"
+FIT="the one writer replaces three prose readers' wording"
+DESIGN="fields checked at write time, one reader shared by three gates"
+COST="one node call per post, nothing at session start"
+GAPS="fed two blocks, an author block and an old head: all unread"
+# w [extra env as VAR=value ...] -- <writer args>: runs the writer dry; prints its stdout and stderr, rc in $T/rc
+w() {
+  local env=()   # bash 3.2 (macOS) with set -u: an empty array is expanded through ${env[@]+...}
+  while [ "$1" != -- ]; do env+=("$1"); shift; done; shift
+  env SHARED_MEMORY_SELF=win REVIEW_POST_DRY=1 REVIEW_POST_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa ${env[@]+"${env[@]}"} \
+    "$PY" "$(native "$WRITER")" o/r 5 "$@" 2>&1; echo $? > "$T/rc"
+}
+refuses() { # $1 label, $2 expected text in the refusal, then w's arguments
+  local label="$1" want="$2" out; shift 2
+  out=$(w "$@")
+  if [ "$(cat "$T/rc")" = 2 ] && case "$out" in *"$want"*) true;; *) false;; esac; then ok "refuses $label, naming the fix"
+  else bad "$label: rc=$(cat "$T/rc") ${out:0:300}"; fi
+}
+C=(--kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET")
+
+# --- a full content review: written, and it reads back as asked
+out=$(w -- "${C[@]}")
+[ "$(cat "$T/rc")" = 0 ] && ok "a complete content review is written" || bad "complete review refused: ${out:0:300}"
+back=$(printf '%s' "$out" | node "$(native "$RB")" parse)
+case "$back" in *'"kind":"content"'*'"verdict":"approve"'*"\"head\":\"$H\""*'"model":"claude-opus-5-5"'*'"os":null'*'"findings":0'*'"members":null'*"\"key\":\"$OWN\""*) ok "its block parses back to the same fields";; *) bad "parse back: $back";; esac
+last=$(printf '%s' "$out" | tail -2 | head -1)
+case "$last" in '<!-- review: '*) ok "the block is the last thing before the instance-key line";; *) bad "block place: $last";; esac
+lab=$(printf '%s' "$out" | node "$(native "$RB")" labels content)
+[ "$lab" = "[]" ] && ok "its four lines count for the gate's own reader" || bad "labels: $lab"
+case "$(printf '%s' "$out" | grep -ac '^Verdict: approve at '"$H")" in 1) ok "the prose verdict line names the full head (old readers)";; *) bad "no prose verdict line";; esac
+
+# --- each missing or thin field is refused with its fix
+refuses "a missing Fit line" "--fit is missing" -- --kind content --verdict approve --model claude-opus-5-5 --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
+refuses "a Cost line under 25 characters" "--cost is too short" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "cheap" --gaps "$GAPS" --details-file "$DET"
+refuses "an empty word as an answer" "--gaps is an empty word" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "ok" --details-file "$DET"
+refuses "the same answer under two labels" "the same answer as another label" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$FIT" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
+out=$(w -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "None at run time." --gaps "$GAPS" --details-file "$DET")
+[ "$(cat "$T/rc")" = 0 ] && ok "a no with its reason answers Cost (the gate's rule, not a second copy)" || bad "reasoned no refused: ${out:0:200}"
+refuses "a model of no known family" "names no family of pr-risk.json tiers" -- --kind content --verdict approve --model gpt-9 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
+refuses "a finding without a builder" "has no builder" -- "${C[@]}" --finding "" blocking "the reader misses the CRLF form"
+refuses "a finding neither blocking nor non-blocking" "write blocking or non-blocking" -- "${C[@]}" --finding "PR author" maybe "the reader misses the CRLF form"
+refuses "an approve with a blocking finding" "approve with 1 blocking finding" -- "${C[@]}" --finding "PR author" blocking "the reader misses the CRLF form"
+refuses "a member line with a reason under 10 characters" "under 10 characters" -- --kind release --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --member 7 approve "ok" --details-file "$DET"
+refuses "a release review without member lines" "needs one --member" -- --kind release --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
+refuses "a verdict without a full head" "no full head sha" REVIEW_POST_HEAD=abc1234 -- "${C[@]}"
+refuses "a post without an instance key" "no instance key" SHARED_MEMORY_SELF= -- "${C[@]}"
+refuses "a content review of the poster's own PR" "your own instance key" REVIEW_POST_AUTHOR_KEY=$OWN -- "${C[@]}"
+refuses "an OS-only post on another instance's PR" "--kind content+os" -- --kind os --os Windows --verdict approve --model claude-opus-5-5 --details-file "$DET"
+refuses "an OS kind without --os" "needs --os" -- --kind content+os --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$DET"
+printf 'Read it.\nFit: a second Fit line in the details\n' > "$T/d-label.md"
+refuses "details that carry their own Fit line" "own \`Fit:\` line" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$(native "$T/d-label.md")"
+printf 'Read it.\n<!-- review: kind=content -->\n' > "$T/d-mark.md"
+refuses "details that carry a review marker" "review, os-review or instance-key marker" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$(native "$T/d-mark.md")"
+printf 'Read it.\n**Finding (builder: PR author) - x is missing**\n' > "$T/d-find.md"
+refuses "details that carry a finding line" "give each as --finding" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$(native "$T/d-find.md")"
+refuses "an empty details file" "missing or empty" -- --kind content --verdict approve --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --details-file "$(native "$T/none.md")"
+
+# --- the other kinds read back as written
+out=$(w -- --kind release --verdict changes-requested --model claude-opus-5-5 --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" \
+  --member 7 approve "the late fix keeps reader and writer in one place" --member 8 changes-requested "the fixture misses the PowerShell form" \
+  --finding "the Windows instance" blocking "the PowerShell form of #8 is not covered" --details-file "$DET")
+back=$(printf '%s' "$out" | node "$(native "$RB")" parse)
+case "$back" in *'"kind":"release"'*'"verdict":"changes-requested"'*'"findings":1'*'"members":{"7":"a","8":"c"}'*) ok "a release review reads back with its members and its finding";; *) bad "release parse back: $back ${out:0:200}";; esac
+case "$out" in *"**Finding (builder: the Windows instance) - the PowerShell form"*"- #8: changes-requested - the fixture misses the PowerShell form"*) ok "  ... and carries the member and finding lines old readers read";; *) bad "  ... lines: ${out:0:300}";; esac
+out=$(w REVIEW_POST_AUTHOR_KEY=$OWN -- --kind os --os macOS --verdict approve --model claude-opus-5-5 --details-file "$DET")
+back=$(printf '%s' "$out" | node "$(native "$RB")" parse)
+case "$back" in *'"kind":"os"'*'"os":"macOS"'*) ok "an own OS check reads back as kind os";; *) bad "os parse back: $back ${out:0:200}";; esac
+key=$(printf '%s' "$out" | node "$(native "$ROOT/helpers/os-review.cjs")" macOS --head "${H:0:7}")
+[ "$key" = "$OWN" ] && ok "  ... and the os-review form in it is the author's own macOS OK, as post-os-ok.sh writes it" || bad "  ... os-review read: '$key'"
+
+# --- not dry: the body goes to a file next to the details, the post line is printed, the script never posts
+rm -f "$T/details.review.md"
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -s "$T/details.review.md" ] && ok "writes the body next to the details" || bad "no body file rc=$rc ${out:0:200}"
+case "$out" in *"gh pr comment 5 -R o/r --body-file "*"details.review.md"*) ok "prints the post line";; *) bad "post line: $out";; esac
+crlf=$(od -c "$T/details.review.md" | grep -ac '\\r')
+[ "$crlf" = 0 ] && ok "the body is written with LF only (Windows: no CRLF)" || bad "CR in the body"
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=fedcba9876543210fedcba9876543210fedcba98 REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"is not the head of"*) true;; *) false;; esac && ok "a given head that is not the PR's is refused" || bad "wrong head: rc=$rc ${out:0:200}"
+grep -anE '^[^#]*["'"'"']gh["'"'"'],\s*["'"'"']pr["'"'"'],\s*["'"'"']comment' "$WRITER" >/dev/null \
+  && bad "the writer itself calls gh pr comment" || ok "the writer never posts (no gh pr comment call)"
+
+fixture_end

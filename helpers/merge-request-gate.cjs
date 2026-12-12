@@ -58,7 +58,7 @@ function target(cmd) {
 
 function readPr(t) {
   const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
+  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
   const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(out);
@@ -68,11 +68,15 @@ function readPr(t) {
 // (two readers disagreed on the same threads, measured 2026-11-06 - see helpers/os-review.cjs).
 const { saysOk, saysNo, formSays, NAME_RX } = require('./os-review.cjs');
 
-/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs). */
-function textOk(x, os, shas) {
-  const form = formSays(x, os, shas);
+const RB = require('./review-block.cjs');
+
+/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs); with
+ * `ctx` (review-block.cjs ctxOf: the PR and the comment that carries the text) a trusted review block counts as that form. `prose` false (a comment from the review-block
+ * cutoff on): only the forms count, never the words. */
+function textOk(x, os, shas, ctx, prose = true) {
+  const form = formSays(x, os, shas, ctx);
   if (form !== null) return form;
-  return !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
+  return prose && !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
 }
 
 /** The repo's `dependencies.json` as an object, null when it has none (not a suite). */
@@ -179,11 +183,13 @@ function uncovered(pr, deps, repo, nr) {
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   const shas = headShas(pr);
   if (!shas.length) return [];
-  const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || ''))]
-    .filter((x) => shas.some((s) => x.includes(s)));
+  // the body is the author's own text: no context, so no block in it is ever trusted
+  const texts = [{ x: String(pr.body || ''), prose: true, ctx: null },
+    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))]
+    .filter(({ x }) => shas.some((s) => x.includes(s)));
   const byCi = ciProof(repo);
   return want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os))
-    && !texts.some((x) => textOk(x, os, shas)));
+    && !texts.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
 }
 
 function gate(input) {
@@ -218,14 +224,22 @@ function gate(input) {
   return 2;
 }
 
+/** The lines of `text` that ask the machine on `platform` (a process.platform value) for a check - the ONE reader of
+ * such a request, shared with scripts/review-duty.cjs (2026-12-10). [] for an unknown platform. */
+function asksOs(text, platform) {
+  const os = OS_RX[platform];
+  return os ? String(text || '').split(/\r?\n/).filter((l) => os.test(l) && ASK_RX.test(l)) : [];
+}
+
 /** The first check: a request in the body to THIS machine that no comment of this instance answered. */
 function requestOpen(pr, key, t) {
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
   const body = String(pr.body || '');
   if (mine.test(body)) return 0;
-  const os = OS_RX[process.env.MERGE_REQUEST_GATE_OS || process.platform];
+  const platform = process.env.MERGE_REQUEST_GATE_OS || process.platform;
+  const os = OS_RX[platform];
   if (!os) return 0;
-  const asks = body.split(/\r?\n/).filter((l) => os.test(l) && ASK_RX.test(l));
+  const asks = asksOs(body, platform);
   if (!asks.length) return 0;
   const answered = (pr.comments || []).some((c) => mine.test(String(c.body || '')) && os.test(String(c.body || '')));
   if (answered) return 0;
@@ -313,7 +327,10 @@ function findingOpen(pr, key, t, cmd) {
   for (const c of pr.comments || []) {
     const b = String(c.body || '');
     if (!mine.test(b)) continue;
-    const s = says(b);
+    // a review block at the head (helpers/review-block.cjs) says it in fields: blocking findings or changes-requested
+    // open, else it closes - no word of its prose is read
+    const blk = RB.trustedIn(c, pr);
+    const s = blk ? (blk.findings > 0 || blk.verdict === 'changes-requested' ? 'open' : 'close') : says(b);
     if (s === 'open') open = b;
     else if (s === 'close') open = null;
   }
@@ -345,14 +362,21 @@ function headFindingOpen(pr, key, t, cmd) {
   const head = String(pr.headRefOid || '').toLowerCase();
   if (!head) return 0;
   const mine = new RegExp(`instance-key:\\s*${key}\\b`, 'i');
-  const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || '')),
-    ...(pr.reviews || []).map((r) => String(r.body || ''))];
-  const hit = texts.find((b) => !mine.test(b) && HEAD_FINDING_RX.test(b)
-    && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase())));
-  if (!hit) return 0;
+  // the body has no comment author: its block is never trusted (null), only its prose is read
+  const items = [{ body: pr.body }, ...(pr.comments || []), ...(pr.reviews || [])];
+  const found = items.find((c) => {
+    const b = String((c && c.body) || '');
+    if (mine.test(b)) return false;
+    // a review block at this head, by the login that owns its key, decides by its count of blocking open findings
+    const blk = c === items[0] ? null : RB.trustedIn(c, pr);
+    if (blk) return blk.findings > 0;
+    return HEAD_FINDING_RX.test(b) && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase()));
+  });
+  if (!found) return 0;
+  const hit = String(found.body || '');
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - a review finding names the current head \`${head.slice(0, 7)}\`:\n` +
-    '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || (hit.match(/<!--\s*review:[^>]*-->/) || [''])[0]).trim().slice(0, 200) + '\n' +
     'Fix it with a new commit (the head moves, the finding gets its own look), or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: a finding at the head held the merge only in an instance alpha (2026-10-27); the core read only own findings.');
@@ -371,4 +395,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, saysOk, ciNotGreen, findingOpen, FINDING_FORM_RX };
+module.exports = { gate, target, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

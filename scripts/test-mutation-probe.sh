@@ -171,4 +171,30 @@ out=$("$PY" "$MP" --root "$R4" --jobs 2 --timeout 3 2>&1); rc=$?
 case "$rc:$out" in "1:"*"TIMEOUT   delete helpers/demo-gate.cjs <- scripts/test-hangs.sh"*"1 timed out"*) ok "a mutant that hangs past the timeout is not measured and red, never killed";;
   *) bad "timeout rc=$rc: $out";; esac
 
+# a CLI that loads a library which loads the CLI file again (2026-12-11, agent-brain #984: review-block.cjs `labels`
+# requires content-review-gate.cjs, which requires review-block.cjs): the invert wrapper, loaded in-process, must hand
+# back the original - before, it spawned the original at load time and the chain never ended
+R5="$T/repo5"; mkdir -p "$R5/helpers" "$R5/scripts"
+printf '%s\n' '#!/usr/bin/env node' "const lib = require('./cyc-lib.cjs');" 'function decide(s) { return lib.bad(s); }' \
+  'module.exports = { decide };' \
+  "if (require.main === module) { let d = ''; process.stdin.on('data', (c) => { d += c; }); process.stdin.on('end', () => {" \
+  "  if (decide(d)) console.log(JSON.stringify({ decision: 'block', reason: 'bad' })); }); }" > "$R5/helpers/cyc.cjs"
+printf '%s\n' "module.exports = { bad: (s) => /bad/.test(s), self: () => require('./cyc.cjs') };" \
+  "require('./cyc.cjs');" > "$R5/helpers/cyc-lib.cjs"
+printf '%s\n' '#!/usr/bin/env bash' '# covers: cyc' 'G="$(dirname "$0")/../helpers/cyc.cjs"' \
+  'out=$(echo bad | node "$G"); case "$out" in *'"'"'"decision":"block"'"'"'*) ;; *) exit 1;; esac' \
+  'out=$(echo good | node "$G"); case "$out" in *block*) exit 1;; esac' 'echo "RESULT 2/2"' > "$R5/scripts/test-cyc.sh"
+out=$("$PY" "$MP" --root "$R5" --gate cyc --jobs 1 --timeout 20 2>&1); rc=$?
+case "$rc:$out" in *"3 killed"*"0 timed out"*) ok "invert: a CLI whose library loads it again ends - the wrapper loaded in-process is the original";;
+  *) bad "self-loading CLI rc=$rc: $out";; esac
+
+# a subject the suite reaches only through ANOTHER file's require (2026-12-11, #984 after #985: os-review.cjs loaded by
+# merge-request-gate.cjs): the inversion never runs, so the run is "invert n/a", never SURVIVED
+printf '%s\n' '#!/usr/bin/env bash' '# covers: cyc-lib' 'G="$(dirname "$0")/../helpers/cyc.cjs"' \
+  'out=$(echo bad | node "$G"); case "$out" in *'"'"'"decision":"block"'"'"'*) ;; *) exit 1;; esac' 'echo "RESULT 1/1"' > "$R5/scripts/test-cyc-lib.sh"
+out=$("$PY" "$MP" --root "$R5" --gate cyc-lib --jobs 1 --timeout 20 2>&1); rc=$?
+case "$out" in *"invert n/a  helpers/cyc-lib.cjs <- scripts/test-cyc-lib.sh"*) ok "invert: a subject reached only through another file's require is n/a, not SURVIVED";;
+  *) bad "indirect in-process subject rc=$rc: $out";; esac
+case "$out" in *"SURVIVED  invert helpers/cyc-lib.cjs"*) bad "indirect in-process invert reported as SURVIVED";; *) ok "... and never SURVIVED";; esac
+
 fixture_end

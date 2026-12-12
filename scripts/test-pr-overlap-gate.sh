@@ -77,4 +77,19 @@ check "a PRS-READ marker without a reason does not pass" "$W # PRS-READ:" block 
 check "a repo without open PRs passes" "$W" allow '{"repo":"a/b","prs":[]}'
 check "a worktree on an existing branch is no start" "git -C /x/r worktree add /tmp/w origin/main" allow "$SF"
 check "git checkout of a file is no start" "git checkout -- a.py" allow "$SF"
+# Every open PR, not one page (2026-12-06: the branch-start list read 30 and said "30 open PR(s)" with 98 open).
+# A stand-in gh (seam PR_OVERLAP_GH) answers 109 open PRs, cut at whatever --limit it is given; no PR_OVERLAP_FIXTURE.
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+T="$(mktemp -d)"; mkdir -p "$T/repo"   # OS-3: every path handed to node/git below goes through native
+printf '%s\n' "const a=process.argv.slice(2);const i=a.indexOf('--limit');const n=Math.min(109,i>=0?Number(a[i+1]):30);process.stdout.write(JSON.stringify(Array.from({length:n},(_,k)=>({number:k+1,title:'pr '+(k+1),headRefName:'b'+(k+1),files:[]}))));" > "$T/gh.cjs"
+git -C "$T/repo" init -q && git -C "$T/repo" remote add origin https://github.com/o/r.git
+out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "git -C $(native "$T/repo") checkout -b feat/new" \
+  | PR_OVERLAP_GH="$(native "$T/gh.cjs")" node "$G" 2>&1)
+case "$out" in *'has 109 open PR(s)'*) ok "the branch-start list reads every open PR (109, not one page)";; *) bad "the branch-start list was cut: ${out:0:160}";; esac
+# Windows review of #923: a gh that fails is said as "not checked", never read as "no open PRs" - context, no deny
+printf '%s\n' "process.stderr.write('HTTP 502');process.exit(1);" > "$T/ghfail.cjs"
+out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "git -C $(native "$T/repo") checkout -b feat/new" \
+  | PR_OVERLAP_GH="$(native "$T/ghfail.cjs")" node "$G" 2>&1)
+case "$out" in *'"permissionDecision"'*) bad "a failed list read held the step: ${out:0:160}";; *'PRS-FIRST: not checked - gh failed'*) ok "a failed list read says not checked (context, no hold)";; *) bad "a failed list read stayed silent: ${out:0:160}";; esac
+rm -rf "$T"
 fixture_end
