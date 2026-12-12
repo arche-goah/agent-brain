@@ -240,7 +240,7 @@ rm -rf "$MG"; MG=$MG_KEEP
 # so a pattern JavaScript rejects never reaches a release (review 2026-12-09, macOS instance).
 CORE_RULES=$(resolve mechanism-rules.json) || CORE_RULES=""
 if [ -n "$CORE_RULES" ]; then
-  cr_out=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).rules||[];let bad=[];for(const x of r){try{new RegExp(x.pattern)}catch(e){bad.push((x.id||x.pattern.slice(0,30))+": "+e.message)}}console.log(bad.length?bad.join("\n"):"ALL "+r.length+" compile")' "$CORE_RULES" 2>&1)
+  cr_out=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).rules||[];let bad=[];for(const x of r){try{for(const p of [x.pattern,x.command_word].filter(Boolean))new RegExp(p)}catch(e){bad.push((x.id||String(x.pattern||x.command_word).slice(0,30))+": "+e.message)}}console.log(bad.length?bad.join("\n"):"ALL "+r.length+" compile")' "$CORE_RULES" 2>&1)
   case "$cr_out" in ALL*) ok "mechanism-guard/core rules compile ($cr_out)" ;; *) bad "mechanism-guard/core rule does not compile: $cr_out" ;; esac
 else
   skip "mechanism-guard/core rules compile"
@@ -597,6 +597,11 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: core-merge-lint in the foreground, env prefix" Bash command "CORE_MERGE_LINT_CLONE=/tmp/c bash scripts/core-merge-lint.sh 217" block
   tr_probe "mechanism-guard/core rule: grep in core-push-lint.sh (control)" Bash command "grep -n fast scripts/core-push-lint.sh" allow
   tr_probe "mechanism-guard/core rule: the queue fixture of core-push-lint (control)" Bash command "bash scripts/test-core-push-lint-queue.sh" allow
+  # 2026-12-12 (macOS instance): the name stood only in a quoted value after "(" - three holds, none ran a lint
+  tr_probe "mechanism-guard/core rule: the push lint's name in a quoted value after (" Bash command 'python3 scripts/fall-register.py set --id x --field carrier --value "core PR 1 (core-push-lint.sh writes <sha>.red; y)"' allow
+  tr_probe "mechanism-guard/core rule: the merge lint after a subshell ( still blocks" Bash command "(bash core/scripts/core-merge-lint.sh 217)" block
+  tr_probe "mechanism-guard/core rule: the push lint run bare by path still blocks" Bash command "core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  tr_probe "mechanism-guard/core rule: the push lint after nohup and env -i still blocks" Bash command "nohup env -i bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
   # 2026-10-26: multi-line text belongs in a file - a commit message tripped a push ask rule
   tr_probe "mechanism-guard/core rule: multi-line commit -m" Bash command 'git -C /r commit -m \"fix: x\n\nbody names git -C <r> push to main\"' block
   tr_probe "mechanism-guard/core rule: one-line commit -m" Bash command 'git -C /r commit -m \"fix: one line\"' allow
