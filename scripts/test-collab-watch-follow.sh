@@ -25,6 +25,13 @@ printf '%s\n' '{"parallel_sessions": {"interval": 3600}, "parties": []}' > "$T/c
 export COLLAB_WATCH_CONFIG="$T/cfg.json" COLLAB_WATCH_STATE="$T/state" COLLAB_WATCH_FOLLOW_POLL=1
 export SHARED_MEMORY_CHANNELS_CONFIG="$T/none.json"
 mkdir -p "$T/state"
+# An instance of its own (like test-repo-activity-watch.sh since 2026-10-16): collab-watch.sh registers a non-default state
+# dir in <instance>/.claude-state/collab-watch-states, and the instance defaulted to the brain that ran the fixture.
+# Measured 2026-12-12 on the macOS instance: 209 of 212 lines of the brain's registry were fixture temp dirs, and this
+# fixture's "COMMENT acme/core ... example.invalid" line reached a live session's inbox (helpers/inbox-hint.cjs reads every
+# registered events.log). The cases below that name their own CLAUDE_PROJECT_DIR keep it.
+REAL="$(. "$HERE/project-dir.sh"; resolve_project_dir "$HERE")"
+export CLAUDE_PROJECT_DIR="$T/brain0"; mkdir -p "$T/brain0/.claude-state"
 
 wait_for() {  # $1 file, $2 fixed string, $3 tries of 0.2 s
   local i
@@ -184,6 +191,15 @@ done
 pkill -f "tail -c .*$T/state/events.log" 2>/dev/null || true  # CHECK-OK: cleanup after the check, a red case must not leak
 mv "$T/state/events.gone" "$T/state/events.log"
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
+echo "8. no state dir of this fixture lands in the registry of the brain that runs it"
+# The temp dir's own name is matched, not its full path: the writer canonicalises it (/private/var on macOS, drive form
+# on Git Bash). Control: the fixture's own instance holds the registry lines, so the writer did run.
+TN="$(basename "$T")"
+grep -q -- "$TN" "$REAL/.claude-state/collab-watch-states" 2>/dev/null \
+  && bad "fixture state dir registered in the running brain ($REAL)" || ok "the running brain's registry names no fixture dir"
+grep -q -- "$TN" "$T/brain0/.claude-state/collab-watch-states" 2>/dev/null \
+  && ok "the registry lines land in the fixture's own instance (control)" || bad "no registry line in the fixture's instance - the writer did not run"
 
 echo
 echo "$((checks - fails))/$checks passed"
