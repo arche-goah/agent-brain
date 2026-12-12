@@ -126,13 +126,15 @@ def pushes(items: list, repo: str, self_login: str, only_set: set) -> None:
 
 
 def superseded(run: dict, runs: list) -> bool:
-    """A red run is noise when a NEWER run of the same workflow on the same branch exists:
+    """A red run is noise when a NEWER run of the same workflow and EVENT on the same branch exists (a push run does
+    not answer a red hand-started full run - the #935 review):
     GitHub's concurrency cancels the older push's run on purpose (two merges a minute apart),
     and a failure of an older head is answered by the run of the newer one. A red run that is
     still the newest on its branch is the real thing — nobody re-ran it, the branch sits red."""
     return any(o is not run
                and o.get("workflowName") == run.get("workflowName")
                and o.get("headBranch") == run.get("headBranch")
+               and o.get("event") == run.get("event")
                and (o.get("createdAt") or "") > (run.get("createdAt") or "")
                for o in runs)
 
