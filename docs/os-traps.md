@@ -490,6 +490,8 @@ known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
 note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in gh (seam PR_OVERLAP_GH) for the every-open-PR case; both paths go to git and node through native.
 known:     scripts/test-train-members.sh=1
+note-2026-12-11: scripts/test-core-merge-lint.sh +1 - a temp bare repo, clone and stamp folder read by the bash script under test (`[ -f ]`, `git -C` arguments); no temp path reaches a native process as data.
+known:     scripts/test-core-merge-lint.sh=1
 instances: 3
 repeat:    yes
 status:    closed
