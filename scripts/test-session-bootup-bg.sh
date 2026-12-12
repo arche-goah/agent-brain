@@ -47,7 +47,7 @@ t0=$(date +%s); out=$(printf '%s\n' '{"session_id":"s-sw","source":"startup"}' |
   && ok "session-bootup.sh with the opt-in hands a start to the background" || bad "switch: $((t1 - t0)) s, '${out:0:200}'"
 for _ in $(seq 1 60); do [ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && break; sleep 1; done
 [ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && grep -q 'END BOOTUP' "$T/brain/.claude-state/bootup-bg/s-sw.out" \
-  && ok "  ... and the background child runs to its end" || bad "switch child: no done/out"
+  && ok "  ... and the background child runs to its end" || bad "switch child: no done/out - files: $(ls "$T/brain/.claude-state/bootup-bg" 2>&1 | tr "\n" " "); out tail: $(tail -c 400 "$T/brain/.claude-state/bootup-bg/s-sw.out" 2>&1 | tr "\n" " ")"
 rm -f "$T/brain/.claude/rules/bootup-background.json"
 
 # the report: times from the transcript, the old way's line kinds against the new report
