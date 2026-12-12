@@ -44,10 +44,26 @@ const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
 // forced false - measured that morning on the macOS instance, five messages ABOUT the mode flipped it four times in ten
 // minutes. approves_write (2026-12-09, ported 2026-12-10): consent to a shown write plan, read by an instance gate for
 // event-network writes after three clear releases were held by its word list.
-const KEYS = ['asks_open', 'mode_change', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task', 'approves_write'];
+// Five more (2026-12-11, operator: the word-versus-classifier reading is needed wherever word patterns hold something;
+// "not softened, only more robust at the base"): RECORDED ONLY - no gate reads them to hold yet; each later switch first
+// shows the field catches every earlier true hit of its word list. Field, the word list it stands beside, the incident:
+//   present           autonomous-mode.cjs BUILTIN_PRESENT. 2026-12-05, macOS instance: "I am here, let us enter it now"
+//                     (translated) was neither asks_open nor an off-word, and every dialog of that turn was held.
+//   closes_session    autonomous-mode.cjs BUILTIN_CLOSE. Operator 2026-11-25: "closing always closes"; the instance's close
+//                     words match only at a sentence start, so a close said mid-sentence ends no run.
+//   allows_later_ask  autonomous-mode.cjs BUILTIN_DEFER. 2026-11-23: the gate refused the very question the operator had
+//                     allowed in advance ("switch to interactive as soon as you want to put the train question to me").
+//   go_on_offer       the goahead words of open-items-gate.cjs, read by autonomous-idle-gate.cjs. 2026-12-07: a go
+//                     narrowed to a part ("only core things") was read as no go; three turn ends stopped on the list.
+//   condition_action  a LIST: conditional-order-gate.cjs ACTION_WORDS. Replay 2026-12-05, macOS instance: 45 of 176 holds
+//                     in 30 days held a call of another class than the one the condition sentence names.
+const KEYS = ['asks_open', 'mode_change', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task', 'approves_write',
+  'present', 'closes_session', 'allows_later_ask', 'go_on_offer'];
+const ACTIONS = ['push', 'merge', 'pr', 'release', 'post', 'run'];   // the class names of conditional-order-gate.cjs
 
 const INSTRUCTION = `Classify the operator's message to an AI assistant. Answer with ONE line of JSON and nothing else:
-{"asks_open": bool, "mode_change": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool, "approves_write": bool}
+{"asks_open": bool, "mode_change": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool, "approves_write": bool,
+ "present": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..]}
 asks_open: the operator asks what is open, pending or needed from them, or asks for the open questions or decisions to be put
   to them now ("any other open questions to me now", "what do you need from me") (any wording, any language).
   TRUE also when an order to go on working asks in the same message for the questions that block the work ("go on with the
@@ -120,6 +136,23 @@ approves_write: a write plan stands before the message (a line "WRITE-PLAN: <dev
   it, an impatient "what are you waiting for? I gave you the order already". FALSE when there is no such plan, and when the
   message refuses, defers or holds it ("no", "not yet", "wait", "later"), asks about it ("why?", "what does that do?"),
   ties it to an event that has not happened ("only after the show"), or approves only a different change.
+present: does the operator say they are at the machine NOW and want the questions or dialogs now, without asking for a mode
+  change ("I am here, let us enter it now", "questions to me now", "what do you need")? FALSE when they only report that
+  they were away, or say when they will be back.
+closes_session: does the operator want THIS session closed now - an order to close or end it, or the question whether it may
+  be closed now ("close the session", "we're done for today", "can I end the session?")? FALSE when the message talks about
+  closing another session, about how closing works, or about a close that already happened.
+allows_later_ask: does the message allow, in advance, a question to the operator at a LATER point it names ("once you are
+  ready for the train question, switch to interactive and ask me")? FALSE when the message is itself a question about
+  asking later ("shall I ask later?"), and when it wants the questions now (that is asks_open or present).
+go_on_offer: is the message a go to work the assistant offered or asked about before - a yes, "go ahead", "do it", or a go
+  narrowed to a part ("only the core things", "the first two")? An answer in the question tool is judged with its question.
+  FALSE for a refusal, a deferral, a question about the offer, and for a new order that names its own work without
+  answering an offer (that is orders_task).
+condition_action: when condition is true, which steps does the condition hold back until its event - any of "push",
+  "merge", "pr" (open or edit a pull request), "release" (tag, pin, version, train), "post" (comment, answer, issue),
+  "run" (start agents, an audit, a workflow, research)? "merge it once CI is green" -> ["merge"]. Empty when condition is
+  false or the held step is none of these.
 
 Message:
 `;
@@ -137,13 +170,16 @@ function rxOf(file, key, flags) {
 /** The words' verdict, for the measurement only (the gates compute their own). correction, condition and orders_task
  *  from the brain's data files; their English built-ins live in the gates that run on stdin and export nothing. */
 function wordVerdict(text) {
-  let w;
-  try { w = require('./autonomous-mode.cjs').words(ROOT); } catch (e) { return null; }  // CHECK-OK: no word verdict in the record (measurement only); the gates compute their own
+  let w, am;
+  try { am = require('./autonomous-mode.cjs'); w = am.words(ROOT); } catch (e) { return null; }  // CHECK-OK: no word verdict in the record (measurement only); the gates compute their own
   const t = (rx) => (rx ? rx.test(text) : null);
   return { asks_open: w.ask.test(text), mode_change: null, mode_on: w.on.test(text), mode_off: w.off.test(text),
     correction: t(rxOf('root-cause-patterns.json', 'correction_patterns', 'iu')),
     condition: t(rxOf('condition-patterns.json', 'condition_patterns', 'iu')),
-    orders_task: t(rxOf('start-report-patterns.json', 'order_patterns', 'i')) };
+    orders_task: t(rxOf('start-report-patterns.json', 'order_patterns', 'i')),
+    // the new fields beside the words that hold today (go_on_offer and condition_action: their words live in gates
+    // that export nothing - no word verdict, no disagreement counted)
+    present: t(w.present), closes_session: t(w.close), allows_later_ask: am.deferAsk(w.defer, text) };
 }
 
 /** The command that starts `bin`, without a shell. A .cjs/.js stub runs through node (the fixture's stand-in for the
@@ -213,6 +249,9 @@ function modelVerdict(text, context) {
     // the first decision gates the other two; a model that answers without the key intends a change when it names one
     if (typeof o.mode_change !== 'boolean') v.mode_change = v.mode_on || v.mode_off;
     if (!v.mode_change) { v.mode_on = false; v.mode_off = false; }
+    // the classes a condition holds back: only known class names, none without a condition
+    v.condition_action = v.condition && Array.isArray(o.condition_action)
+      ? ACTIONS.filter((a) => o.condition_action.includes(a)) : [];
     return v;
   } catch (e) { return null; }  // CHECK-OK: an unparsable model answer is recorded as no verdict; a gate without a record falls back to the words
 }
