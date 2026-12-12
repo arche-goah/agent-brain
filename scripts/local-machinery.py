@@ -360,6 +360,33 @@ def scan_git_hooks(C):
     return out
 
 
+def schtasks_today(C, needles):
+    """[[task name, csv line]] of the tasks that name this brain. `schtasks /query /v` is asked once per calendar day
+    (measured 2026-12-10, Windows: 7 s warm, one part of a session start killed at its 120 s limit), so a task added
+    today is seen tomorrow. A query that failed or returned nothing is not kept."""
+    cache = C.root / ".claude-state" / "local-machinery-schtasks.json"
+    today = datetime.date.today().isoformat()
+    kept = json_file.load(cache, None, [])
+    if isinstance(kept, dict) and kept.get("date") == today and isinstance(kept.get("rows"), list):
+        return kept["rows"]
+    try:
+        r = subprocess.run(["schtasks", "/query", "/fo", "csv", "/v"], capture_output=True,
+                           text=True, errors="replace", timeout=60)
+        rows = list(csv.reader(io.StringIO(r.stdout)))
+    except (OSError, subprocess.SubprocessError, csv.Error):   # CHECK-OK: no answer = no task listed, nothing kept
+        return []
+    found = [[row[1], ",".join(row)] for row in rows[1:]
+             if len(row) > 1 and row != rows[0] and any(n in ",".join(row).lower() for n in needles)]
+    if r.returncode == 0 and len(rows) > 1:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with open(cache, "w", encoding="utf-8", newline="\n") as f:
+                json.dump({"date": today, "rows": found}, f)
+        except OSError:   # CHECK-OK: the cache is a speed-up, never a reason to fail
+            pass
+    return found
+
+
 def scan_scheduled(C):
     """Scheduled jobs that run something in this brain. macOS: per-user LaunchAgents;
     Windows: schtasks. Anywhere else the carrier is reported as not checked."""
@@ -374,16 +401,8 @@ def scan_scheduled(C):
                 out.append(item("scheduled", f"launchd:{p.name}", t, file=p, name=p.stem))
         return out
     if shutil.which("schtasks"):
-        try:
-            r = subprocess.run(["schtasks", "/query", "/fo", "csv", "/v"], capture_output=True,
-                               text=True, errors="replace", timeout=60)
-            rows = list(csv.reader(io.StringIO(r.stdout)))
-        except (OSError, subprocess.SubprocessError, csv.Error):
-            rows = []
-        for row in rows[1:]:
-            line = ",".join(row)
-            if row and row != rows[0] and len(row) > 1 and any(n in line.lower() for n in needles):
-                out.append(item("scheduled", f"schtasks:{row[1]}", line, name=row[1].strip("\\")))
+        for name, line in schtasks_today(C, needles):
+            out.append(item("scheduled", f"schtasks:{name}", line, name=name.strip("\\")))
         return out
     C.unchecked.append("scheduled")
     return out
