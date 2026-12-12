@@ -301,6 +301,51 @@ check "interactive: a released item named RUNNING over a run this turn started, 
 f="$T/i11s.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: pkg-a — its test suite runs in the background
 BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
 check "interactive: the same RUNNING line with no start in the turn does not name pkg-a (control)" "$f" block "$R"
+# LIST FILE (operator 2026-12-12, question tool, "Zusammenfassung bauen (Recommended)"): a closing message carried about
+# 90 ids to pass this gate. The record carries the ids, the reply one line `BLOCKED: <absolute path> (<count>) — <restorer>`;
+# the file counts only when written in this turn and holding exactly <count> ids, under the same conditions as a named id.
+tuser() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}\n' "$(ago 1)" "$(js "$1")"; }
+LF="$T/list-ok.txt"; printf 'pkg-a\npkg-b\n' > "$LF"; LFN="$(native "$LF")"
+f="$T/l1.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: every released id in a fresh list file named by one BLOCKED line" "$f" allow "$R"
+LH="$T/list-half.txt"; printf 'pkg-a\n' > "$LH"
+f="$T/l2.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LH") (1) — the operator's word on the deploy"; } > "$f"
+check "list: a released id missing from the file (control)" "$f" block "$R"
+f="$T/l3.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$T/no-such-list.txt") (2) — the operator's word on the deploy"; } > "$f"
+check "list: a missing list file (control)" "$f" block "$R"
+LS="$T/list-stale.txt"; printf 'pkg-a\npkg-b\n' > "$LS"; node -e 'const t=(Date.now()-7200000)/1000;require("fs").utimesSync(process.argv[1],t,t)' "$(native "$LS")"
+f="$T/l4.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LS") (2) — the operator's word on the deploy"; } > "$f"
+check "list: a list file written before the turn (control)" "$f" block "$R"
+out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+case "$out" in *'Missing: a fresh list file'*) ok "list: the hold names the stale list";; *) bad "list: the stale hold names nothing: ${out: -200}";; esac
+f="$T/l5.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (3) — the operator's word on the deploy"; } > "$f"
+check "list: a count that does not match the file (control)" "$f" block "$R"
+f="$T/l6.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: $LFN (2) — the suite runs in the background"; } > "$f"
+check "list: a RUNNING list line with no live background run (control)" "$f" block "$R"
+f="$T/l7.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: $LFN (2) — the suite runs in the background, its notification reports the end"; } > "$f"
+check "list: a RUNNING list line over a run this turn started" "$f" allow "$R"
+f="$T/l8.jsonl"; { tuser "go ahead with the plan"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: a list line without measuring the list (control)" "$f" block "$R"
+# The hold writes the list itself and names the line: no extra command, and the round trip passes.
+rm -f "$R/.claude-state/idle-list-s-list.txt"
+f="$T/l9.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-list"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+WL="$R/.claude-state/idle-list-s-list.txt"
+case "$out" in *'"block"'*'idle-list-s-list.txt (2)'*) ok "list: the hold writes the list and names the one line";; *) bad "list: the hold names no list: ${out: -240}";; esac
+[ "$(sort "$WL" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" = "pkg-a pkg-b " ] && ok "list: the written list holds the released ids" || bad "list: written list: $(cat "$WL" 2>&1)"
+f="$T/l10.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$WL") (2) — the operator's word on the deploy"; } > "$f"
+check "list: the line the hold named passes" "$f" allow "$R"
+# The same for the own start findings, released.
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+LO="$T/list-own.txt"; printf 'pkg-a\npkg-b\nf1a2b3c4\nf5a6b7c8\n' > "$LO"
+f="$T/l11.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LO") (4) — the operator's word on the deploy"; } > "$f"
+check "list: released ids and own start findings in one list" "$f" allow "$R"
+f="$T/l12.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: an own start finding missing from the list (control)" "$f" block "$R"
+f="$T/l13.jsonl"; { tuser "go ahead with the plan"; asst "HAND STEP: read the router log
+BLOCKED: $(native "$LO") (4) — the operator's word on the deploy"; } > "$f"
+check "list: a HAND STEP with the own findings in a list" "$f" allow "$R"
+rm -f "$R/.claude-state/start-findings.json"
 # A release the operator left for a new topic is superseded (evaluation 2026-11-10: 28 of 36 interactive blocks in
 # one session, all on a release given hours before the operator moved on).
 f="$T/i11b.jsonl"; { user "go ahead with the plan"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: package A."; } > "$f"
