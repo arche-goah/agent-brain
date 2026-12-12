@@ -94,6 +94,9 @@ from project_dir import resolve_project_dir  # noqa: E402
 from shared_answers import checked_head, default_repo, own_open_requests, own_shared_shas, sibling_keys_same_os  # noqa: E402
 import shared_channels  # noqa: E402
 from merge_ready import merge_ready  # noqa: E402  (one answer for open-items and pr-ball)
+import request_done  # noqa: E402  (a request's `done:` condition, measured)
+from importlib import import_module  # noqa: E402
+_lint = import_module("shared-memory-lint")  # the one frontmatter parser of the shared memory
 OPTIONAL = re.compile(r"^optional: (.+?); unclaimed - (take it if you can and want)\s+—")
 LINE = re.compile(r"^\s*-\s+(\d{4}-\d{2}-\d{2})\s+\[([^\]]+)\]\s+([^:]+):\s+(.*?)\s*"
                   r"\(([^()]+\.md|(?:[\w.-]+/)?LOG@\d{4}-\d{2}-\d{2}#\d+)\)\s*$")
@@ -1071,6 +1074,32 @@ def carried_by_pr(ledger_items, pr_items, pr_state=None):
                                  "tick it or name what is left")
 
 
+def done_checked(items):
+    """Split off the requests whose own `done:` condition reads met (request_done.py): settled by their
+    evidence, never work. Measured 2026-12-12 on a Windows instance: 17+ requests printed as work at every
+    start after the PR they asked for had merged or the release had been tagged. A condition that cannot be
+    read keeps the request open and says so in its line - unreadable is not done."""
+    done = []
+    for it in items:
+        if it.get("kind") != "request" or not it.get("file"):
+            continue
+        try:
+            fm = _lint.frontmatter((Path(it["repo"]) / it["file"]).read_text(encoding="utf-8", errors="replace")) or {}
+        except OSError:  # CHECK-OK: an unreadable request file reads as no condition, so the request stays open
+            continue
+        meta = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+        res = request_done.check(_lint.listify(meta.get("done")))
+        if not res:
+            continue
+        if res[0] == request_done.DONE:
+            it["evidence"] = res[1]
+            done.append(it)
+        else:
+            it["text"] += f" [done-check {res[0]}: {res[1]}]"
+    gone = {id(i) for i in done}
+    return [i for i in items if id(i) not in gone], done
+
+
 def lookup(store, it):
     """The agent's own class wins; it is keyed by the printed id, or — for an entry with its
     own FILE — by the file name. A LOG entry matches by its full id (`<area>/LOG@<date>#<n>`):
@@ -1244,6 +1273,7 @@ def main():
     failed += [f"ledger {u}" for u in led_unread]
     items = ([i for _, r in reads for i in r or []] + (pr or []) + (iss or []) + (ses or []) + (led or [])
              + wake_items(rules, pr, a.repo))
+    items, settled_req = done_checked(items)
 
     today = now.date().isoformat()
     keep = {}
@@ -1358,6 +1388,9 @@ def main():
         shown = ", ".join(i["ref"] for i in tick[:8]) + (f" (+{len(tick) - 8} more)" if len(tick) > 8 else "")
         print(f"check green — tick it: {len(tick)} ledger entr(y/ies) whose check passes "
               f"(ledger-reconcile, fresher than the ledger): {shown}")
+    if settled_req:
+        print(f"done-check met - settled, no work: {len(settled_req)} request(s) whose own `done:` condition reads met: "
+              + "; ".join(f"{i['ref']} ({i['evidence']})" for i in settled_req))
     for line in refused:
         print(f"!! open for us: {line}")
     if not saved:

@@ -26,6 +26,11 @@ cp "$(dirname "$SRC")/shared_channels.py" "$T/core/scripts/shared_channels.py"
 cp "$(dirname "$SRC")/ledger-reconcile.py" "$T/core/scripts/ledger-reconcile.py"
 cp "$(dirname "$SRC")/eco_owner.py" "$T/core/scripts/eco_owner.py"
 cp "$(dirname "$SRC")/merge_ready.py" "$T/core/scripts/merge_ready.py"
+cp "$(dirname "$SRC")/request_done.py" "$T/core/scripts/request_done.py"
+cp "$(dirname "$SRC")/json_file.py" "$T/core/scripts/json_file.py"
+cp "$(dirname "$SRC")/shared-memory-lint.py" "$T/core/scripts/shared-memory-lint.py"
+cp "$(dirname "$SRC")/shared-memory-log-rotate.py" "$T/core/scripts/shared-memory-log-rotate.py"
+cp "$(dirname "$SRC")/shared-memory-parties.py" "$T/core/scripts/shared-memory-parties.py"
 # The work-ledger registry: empty here (registered nothing on purpose); the ledger cases below
 # use their own root.
 mkdir -p "$T/root/.claude/rules"; printf '%s\n' '{"ledgers": []}' > "$T/root/.claude/rules/ledgers.json"

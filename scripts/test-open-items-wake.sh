@@ -24,6 +24,11 @@ cp "$(dirname "$SRC")/project_dir.py" "$T/core/scripts/project_dir.py"
 cp "$(dirname "$SRC")/shared_answers.py" "$T/core/scripts/shared_answers.py"
 cp "$(dirname "$SRC")/shared_channels.py" "$T/core/scripts/shared_channels.py"
 cp "$(dirname "$SRC")/merge_ready.py" "$T/core/scripts/merge_ready.py"
+cp "$(dirname "$SRC")/request_done.py" "$T/core/scripts/request_done.py"
+cp "$(dirname "$SRC")/json_file.py" "$T/core/scripts/json_file.py"
+cp "$(dirname "$SRC")/shared-memory-lint.py" "$T/core/scripts/shared-memory-lint.py"
+cp "$(dirname "$SRC")/shared-memory-log-rotate.py" "$T/core/scripts/shared-memory-log-rotate.py"
+cp "$(dirname "$SRC")/shared-memory-parties.py" "$T/core/scripts/shared-memory-parties.py"
 printf '%s\n' 'print("shared-memory open requests to this instance: 0")' > "$T/core/scripts/shared-memory-inbox.py"
 
 # A real git repo standing in for the shared memory, read at origin/main like the real one.
