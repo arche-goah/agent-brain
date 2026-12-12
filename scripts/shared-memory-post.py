@@ -255,16 +255,27 @@ def reached(token, parties):
     return {d for d in devs if token in _parties.categories(d, parties)}
 
 
-def core_check_off_group(title, text, area, to, parties, one_machine):
+def core_check_off_group(title, text, area, to, parties, one_machine, me=(), request=False):
     """The refusal text when a core check request goes beyond the core-contributors group. As in main(), a request
     addressed to an OS is that machine's work, so its title counts as a check sentence whatever its words."""
     if one_machine or not parties or CORE_GROUP not in _parties.groups(parties):
         return ""
+    inside = _parties.group_devices(CORE_GROUP, parties)
+    # inside the group a REQUEST picks no member without a reason (operator 2026-12-12, translated: "have we dropped
+    # every rule that no instance is asked without a reason"): devices that leave out a member the group reaches
+    # (the sender's own device aside) are one-machine picks - measured that day: a core review went to one machine
+    # of a collaborator while another of his machines was the one reviewing
+    if request and area == "core" and f"group:{CORE_GROUP}" not in to:
+        got = set().union(*(reached(t, parties) for t in to)) if to else set()
+        left = sorted(inside - got - {m.lower() for m in me})
+        if got and got <= inside and left:   # a request outside the group is the rule below's (or no core check)
+            return (f"this core request picks {', '.join(to)} inside the core contributors and leaves out "
+                    f"{', '.join(left)} - address group:{CORE_GROUP} (whoever of it comes first takes it); a check "
+                    "only one machine can do: --one-machine <reason>")
     title_rule = any(t.startswith("os:") for t in to) and not re.search(r"\bcontent[- ]review\b", title, re.I)
     sentences = check_sentences(title + "\n" + text) + ([title] if title_rule else [])
     if not sentences or not (area == "core" or any(CORE_CHECK.search(s) for s in sentences)):
         return ""
-    inside = _parties.group_devices(CORE_GROUP, parties)
     wide = [t for t in to if t != f"group:{CORE_GROUP}" and not (reached(t, parties) and reached(t, parties) <= inside)]
     if not wide:
         return ""
@@ -646,7 +657,8 @@ def main() -> int:
         if named:
             print(f"note: this request names {', '.join(named)} in a check sentence but declares no check - it is written as a "
                   f"request WITHOUT a check; to ask one: --check-on {named[0]} (or address os:{named[0]})")
-    miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine)) \
+    miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine, me,
+                                                                   a.kind == "request")) \
         or (a.kind == "request" and os_check_misaddressed(check_on, to, a.one_machine, parties)) \
         or (a.kind == "request" and one_machine_unproven(a.one_machine, a.one_machine_evidence, a.repo))
     if miss:

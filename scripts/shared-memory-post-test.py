@@ -770,6 +770,19 @@ def main() -> int:
         r = post(repo, "request", "--area", "core", "--to", "kim-win, max-win", "--title", "Verify train g3 on Windows",
                  *body, me="kim-mac")
         check("group: devices that all lie inside the group pass", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "max-win", "--title", "Content review of agent-brain 7",
+                 *body, me="kim-mac")
+        check("group: a core request to ONE member device while the group reaches others is refused (2026-12-12)",
+              r.returncode != 0 and "group:core-contributors" in r.stdout + r.stderr and "kim-win" in r.stdout + r.stderr,
+              r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "max-win", "--title", "Content review of agent-brain 8",
+                 *body, "--one-machine", "only max-win holds the desk file", "--one-machine-evidence",
+                 "https://example.org/x", me="kim-mac")
+        check("group: the same request with a one-machine reason passes", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "note", "--area", "core", "--to", "max-win", "--title", "agent-brain 9 merged into train g",
+                 "--body", "Merged after your review.", me="kim-mac")
+        check("NEGATIVE: a note to one member (a merge report to its author) is no pick", r.returncode == 0,
+              r.stdout + r.stderr)
         r = post(repo, "request", "--area", "grandma3", "--to", "os:windows", "--title", "Verify suite g4 on Windows",
                  *body, me="kim-mac")
         check("NEGATIVE: a suite check outside the core keeps os:windows", r.returncode == 0, r.stdout + r.stderr)
