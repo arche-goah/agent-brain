@@ -148,13 +148,21 @@ function gate(input) {
   // nothing (measured 2026-11-12 on the macOS instance: scope 2.1.6, opened right after a train merge, closed the train).
   if (!String(scope.operator_word || '').trim()) return 0;
   const want = String(scope.repo || 'agent-brain');
-  const cut = /^[0-9a-f]{40}$/.test(String(scope.head || '')) ? { head: scope.head, branch: String(scope.branch || 'train/next') } : null;
   const listed = new Set([...(scope.items || []), ...Object.keys(scope.excluded || {})].map(String));
+  // ROLLING TRAIN (operator 2026-12-11, translated: "it needs a way beside the train branch to make and review PRs
+  // already"): a scope that lists train/next collects on that branch, so a new branch or PR elsewhere cannot move the
+  // release even BEFORE the cut - it is read like the cut: only a push to train/next and a merge into it are held, and
+  // the next train's PRs are built, opened and reviewed meanwhile. Measured the same day: release 2.1.14 waited ~40 min
+  // on CI before its wagon, and every new core branch was held for that time. Before the cut no push is the release
+  // commit (there is no head yet), so every push to train/next is held until `release-scope.py cut`.
+  const rollingBranch = listed.has('train/next') ? 'train/next' : null;
+  const cut = /^[0-9a-f]{40}$/.test(String(scope.head || '')) ? { head: scope.head, branch: String(scope.branch || 'train/next') }
+    : rollingBranch ? { head: null, branch: rollingBranch } : null;
   const ps = input.tool_name === 'PowerShell';
   // After the cut only a push to the cut branch can move the release; a new branch or PR elsewhere cannot.
   const cwd = input.cwd || process.cwd();
   const found = cut ? [...(pushes(cmd, ps, cwd) || [])
-    .filter((p) => p.dst === cut.branch && (p.del || git(p.dir, ['rev-parse', '--verify', '-q', `${p.src || 'HEAD'}^{commit}`]) !== cut.head))
+    .filter((p) => p.dst === cut.branch && (p.del || !cut.head || git(p.dir, ['rev-parse', '--verify', '-q', `${p.src || 'HEAD'}^{commit}`]) !== cut.head))
     .map((p) => ({ branch: p.dst, dir: p.dir, repo: '' })), ...(merges(cmd, ps, cwd, cut.branch) || [])]
     : starts(cmd, ps, cwd);
   if (!found) return 0;
@@ -179,8 +187,9 @@ function gate(input) {
   if (marker && QUOTE_RE.test(marker[1]) && DATE_RE.test(marker[1])) return 0;
   const names = held.map((s) => s.branch).join(', ');
   if (cut) {
-    console.error(`BLOCKED (release-freeze-gate): release ${scope.version} is cut on ${cut.branch} at ${cut.head.slice(0, 12)} ` +
-      '(.claude-state/release-scope.json), and this push, delete or merge would move it before the tag.\n' +
+    console.error(`BLOCKED (release-freeze-gate): release ${scope.version} ` +
+      (cut.head ? `is cut on ${cut.branch} at ${cut.head.slice(0, 12)}` : `collects on ${cut.branch} and is not cut yet (release-scope.py cut records the release commit)`) +
+      ' (.claude-state/release-scope.json), and this push, delete or merge would move it before the tag.\n' +
       `Merge it after the tag (release-scope.py close), or with the operator's word: # SCOPE-OK: "<the operator's words>" <YYYY-MM-DD>`);
     return 2;
   }

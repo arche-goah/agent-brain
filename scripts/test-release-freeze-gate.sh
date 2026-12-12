@@ -101,6 +101,15 @@ probe "cut recorded: the operator's quoted word passes the merge" "gh pr merge 9
 git -C "$T/core" checkout -q main
 scope open '["feat/listed"]'
 probe "no cut recorded: gh pr merge into train/next is not this gate's (old behaviour)" "gh pr merge 999 -R o/agent-brain --squash" allow
+# ROLLING TRAIN before the cut (operator 2026-12-11): a scope listing train/next lets the next train's work start
+# (branches, PRs, reviews) and holds only what would move train/next - a push to it and a merge into it
+scope open '["train/next", "agent-brain#5"]'
+probe "rolling, not cut: a new branch for the next train" "git -C $CORE worktree add ../wt -b feat/next-train" allow
+probe "rolling, not cut: gh pr create for the next train" "gh pr create -R o/agent-brain -H feat/next-train -B train/next -t x -b y" allow
+probe "rolling, not cut: a push to train/next" "git -C $CORE push origin HEAD:train/next" block
+export RELEASE_FREEZE_PR_BASE='{"777": "train/next", "778": "main"}'
+probe "rolling, not cut: a merge into train/next" "gh pr merge 777 -R o/agent-brain --merge" block
+probe "rolling, not cut: a merge into another base" "gh pr merge 778 -R o/agent-brain --merge" allow
 unset RELEASE_FREEZE_PR_BASE
 scope open '["feat/listed"]' '""'
 probe "open scope without the operator's word holds nothing" "git checkout -b feat/new" allow
