@@ -253,6 +253,19 @@ sed -e '/if (!Number.isNaN(claimed) \&\& !Number.isNaN(wrote) \&\& wrote < claim
 grep -q 'wrote < claimed' "$T/mut/helpers/session-areas-time.cjs" && bad "control: the time mutation did not apply" || ok "control: the mutation removed the time rule"
 out=$(V4 node "$(native "$T/mut/helpers/session-areas-time.cjs")" show --session v-2); has "control: without the time rule the claimant is told of the stale write" "$out" "written by brain-v1"
 out=$(ed4 v-1 "$B4/work/b.md"); has "a write after the claim still meets it" "$out" "claimed by brain-v2 (rework)"
+# 2026-12-11 (macOS instance): the claimant's line said "record it with claim --note", but a re-claim keeps the old
+# claim time, so the settled line came back on every re-arm. The claimant is told release-then-claim, and that settles.
+mkdir -p "$T/brain4/settle"
+V4 node "$G" claim "$B4/settle" --note "mine" --session v-2 >/dev/null
+sleep 1
+ed4 v-1 "$B4/settle/x.md" >/dev/null
+out=$(V4 node "$G" show --session v-2); has "the claimant's line names release then claim" "$out" "release "
+sleep 1
+V4 node "$G" claim "$B4/settle" --note "settled" --session v-2 >/dev/null
+out=$(V4 node "$G" show --session v-2); has "control: a re-claim alone keeps the old time - still told" "$out" "written by brain-v1 $(echo "$B4" | sed 's#^'"$HOME"'#~#')/settle"
+V4 node "$G" release "$B4/settle" --session v-2 >/dev/null
+V4 node "$G" claim "$B4/settle" --note "settled" --session v-2 >/dev/null
+out=$(V4 node "$G" show --session v-2); lacks "release then claim settles the earlier write" "$out" "/settle. Coordinate"
 # 2026-12-03 (macOS instance): a FILE claim was met by the FOLDER's time - the peer wrote the claimed file before the
 # claim and another file of the folder after it. The file's own time counts.
 mkdir -p "$T/brain4/fold"
