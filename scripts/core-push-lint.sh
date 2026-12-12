@@ -13,6 +13,8 @@
 # and in the CI on every OS — a full local run per branch queued ten branches for ~2 h on 2026-11-11
 # (mechanism-rules.json row: a full run outside a train head is held).
 # Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run.
+# A red with FAIL lines (or a watch-listed identity) leaves <sha>.red, which the push gate reads for a train member;
+# a run that could not check (a missing tool, NOT CHECKED) leaves none - there is nothing to fix in the branch.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/project-dir.sh"
@@ -221,6 +223,9 @@ fi
 printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
 # A measured red is written down (2026-12-12): a train member owes no stamp, so without this record the push gate could
 # not tell "not linted" from "linted red", and a red head read in the same call as its push went out.
-printf '%s\n' "$out" | grep -aE '^ *FAIL' > "$STAMPS/$head.red"
+# Only FAIL lines are a measured red (content review of #1029, 2026-12-12: a stub exiting 3 - a missing tool, NOT
+# CHECKED - left a .red, and the gate then held a member push with "fix it" when there was nothing to fix).
+fails="$(printf '%s\n' "$out" | grep -aE '^ *FAIL')"
+[ -n "$fails" ] && printf '%s\n' "$fails" > "$STAMPS/$head.red"
 echo "core-push-lint: RED ${head:0:7}"
 exit 1

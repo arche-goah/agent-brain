@@ -153,7 +153,8 @@ function judgePush(cmd, repo, root, ps) {
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
   if (releaseMember(dir, head, t.args)) {
     // A member owes no stamp (operator 2026-12-10), but a MEASURED red is not overlooked: core-push-lint.sh leaves
-    // <sha>.red for a head it found red, and that head does not go out until a green run stamps it (2026-12-12, macOS
+    // <sha>.red for a head it found red with FAIL lines (never for a run that could not check), and that head does not
+    // go out until a green run stamps it (2026-12-12, macOS
     // instance: the verdict was read in the same call as the push, `core-push-lint: RED fe9a1e3` went out unseen).
     if (fs.existsSync(path.join(stamps, `${head}.red`))) {
       return `CORE-PUSH-LINT: core-push-lint.sh found ${head.slice(0, 7)} RED (${path.join(stamps, `${head}.red`)}). A member ` +
