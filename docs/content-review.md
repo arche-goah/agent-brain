@@ -125,7 +125,8 @@ its prose still HOLDS (a negative verdict, a finding), it no longer passes.
 "no loose features, the review traceable").** A PR into `train/next` merges on the author's fast lint and its
 automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
 Before the cut, ONE content review by the other instance judges the `train/next` head, and ONE full 3-OS run
-proves it. Findings from that round are fixed as PRs into `train/next` and re-checked only in their delta. The
+proves it. Findings from that round are fixed as PRs into `train/next` and re-checked only in their delta. A red push
+run on `train/next` is narrowed by bisecting the merges since the last green head. The
 release PR `train/next -> main` (a `## Merge train` manifest) is where the gate demands it: one content review by an
 instance other than the release PR's author that signs the current `train/next` head sha (the sha reading below),
 on a model the risk allows, with a `Verdict:` that is not negative, and one line per manifest member:
