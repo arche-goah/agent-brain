@@ -28,6 +28,7 @@
   "test-recall-gate.sh": 13,
   "test-release-freeze-gate.sh": 44,
   "test-release.sh": 16,
+  "test-reply-classifier.sh": 66,
   "test-review-duty.sh": 43,
   "test-session-helpers.sh": 53,
   "test-session-kind.sh": 43,
