@@ -373,7 +373,7 @@ ref_trigger_check() {
   (( trigger_probed )) && return 0
   trigger_probed=1
   [[ "$MODE" == ref && -n "${sha:-}" ]] || return 0
-  ghq api "repos/$REPO/actions/workflows" --jq '[.workflows[] | select(.state == "active") | .path] | join(" ")' || return 0
+  ghq api "repos/$REPO/actions/workflows" --jq '[.workflows[] | select(.state == "active") | .path] | join("\n")' || return 0
   local paths=$gh_out p files="" n=0 tmpd   # no array: OS-22 (bash 3.2, set -u)
   [[ -n "$paths" ]] || return 0
   ghq pr list -R "$REPO" --head "$TARGET" --state open --json number --jq length || return 0
@@ -385,7 +385,7 @@ ref_trigger_check() {
   ghq api "repos/$REPO" --jq .default_branch || return 0
   local default=$gh_out
   tmpd=$(mktemp -d) || return 0
-  for p in $paths; do
+  while IFS= read -r p; do   # one workflow path per line (OS-10: no word splitting over a list)
     if [[ "$p" == dynamic/* ]]; then
       [[ "$TARGET" == "$default" ]] && { rm -rf "$tmpd"; return 0; }
       continue
@@ -397,7 +397,7 @@ ref_trigger_check() {
       rm -rf "$tmpd"; return 0
     fi
     printf '%s' "$gh_out" > "$tmpd/$n.b64"; files="$files $p"; n=$(( n + 1 ))
-  done
+  done <<< "$paths"
   local why
   why=$("$PY" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci-watch-triggers.py" "$TARGET" "$tmpd" $files 2>/dev/null)  # workflow paths carry no spaces
   rm -rf "$tmpd"

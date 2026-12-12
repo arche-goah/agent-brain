@@ -6,7 +6,7 @@ paths (comma-joined) when NONE of them has a push trigger that matches <ref>; pr
 it, or when a file cannot be read or parsed (a run may come: the caller keeps waiting). Stdlib only, no YAML
 library: the simple `on:` forms GitHub documents (scalar, flow list, block map with branches/tags lists); any
 other form counts as "may run". Fixture: scripts/ci-watch-test.sh (the ref_no_trigger cases)."""
-import base64, os, re, sys
+import base64, pathlib, re, sys
 ref, d, names = sys.argv[1], sys.argv[2], sys.argv[3:]
 
 def glob(pat):  # GitHub filter patterns: ** crosses '/', * does not
@@ -81,7 +81,7 @@ def runs_for(f, ref):
 
 for n, name in enumerate(names):
     try:
-        text = base64.b64decode(open(os.path.join(d, f'{n}.b64')).read()).decode('utf-8')
+        text = base64.b64decode(pathlib.Path(d, f'{n}.b64').read_text(encoding='ascii')).decode('utf-8')
         if runs_for(push_filters(text), ref): sys.exit(0)
     except Exception:
         sys.exit(0)                    # not readable: a run may come

@@ -110,7 +110,7 @@ case "${CI_WATCH_STUB:?}" in
   # which the push trigger covers, and its run turns up on the second poll.
   ref_no_trigger|ref_no_trigger_pr|ref_no_trigger_main)
               [[ "$*" == */commits/* ]] && { echo abc123; exit 0; }
-              [[ "$*" == *actions/workflows* ]] && { echo ".github/workflows/ci.yml .github/workflows/later.yml dynamic/github-code-scanning/codeql"; exit 0; }
+              [[ "$*" == *actions/workflows* ]] && { printf "%s\n" .github/workflows/ci.yml .github/workflows/later.yml dynamic/github-code-scanning/codeql; exit 0; }
               [[ "$*" == *contents/.github/workflows/later.yml* ]] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
               [[ "$*" == *default_branch* ]] && { echo main; exit 0; }
               if [[ "$*" == *"pr list"* ]]; then [[ "$CI_WATCH_STUB" == ref_no_trigger_pr ]] && echo 1 || echo 0; exit 0; fi
