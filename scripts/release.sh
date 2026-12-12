@@ -97,7 +97,10 @@ case "$CMD" in
         || die "train/next carries a commit without a PR merge (named above) - merge every PR into train/next with a merge commit; revert or re-land the commit through a PR, then cut again. Nothing was committed."
       members=$(printf '## Merge train - release %s over train/next\n\nMembers (from git: every PR merged into train/next since main; the one release review at the train head judges each with its own line):\n\n%s\n' "$VER" "$list")
     fi
-    "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" || die "changelog-assemble refused"
+    # A head that carries the wagon already (version $VER, no tag yet): a fix the review round asked for merged after
+    # it, so its fragment folds into the existing section - a second wagon, never a hand edit (2026-12-11, 2.1.14 #993).
+    fold=""; [ "$(version_at HEAD)" = "$VER" ] && fold="--fold"
+    "$PY" "$DN/scripts/changelog-assemble.py" "$VER" --root "$DN" $fold || die "changelog-assemble refused"
     RS_ROOT="$DN" RS_VER="$VER" RS_CHAN="$CHAN" "$PY" - <<'PYEOF' || die "version or pin line not written"
 import json, os, pathlib, re, sys
 # values come in the environment, never as argv after `-` (docs/os-traps.md OS-6)

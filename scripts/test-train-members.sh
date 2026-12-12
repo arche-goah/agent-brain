@@ -32,6 +32,13 @@ out="$(M "$T/w" main train/next 2>"$T/err")"; rc=$?
 grep -q "without a PR merge.*direct on train/next" "$T/err" && ok "the direct commit is named" || bad "direct err: $(cat "$T/err")"
 
 G reset -q --hard "$clean"
+# the wagon (release-only: changelog only) is no member and no failure - a second wagon after a late fix reads past it
+printf '# Changelog\n\n## 1.0.1\n' > "$T/w/CHANGELOG.md"; G add CHANGELOG.md; G commit -q -m "chore: release 1.0.1"
+out="$(M "$T/w" main train/next 2>"$T/err")"; rc=$?
+[ $rc -eq 0 ] && [ "$out" = "- #7 feat/x $x" ] && ok "a release-only commit (the wagon) is skipped" || bad "wagon rc=$rc out=$out: $(cat "$T/err")"
+printf 'z\n' > "$T/w/z"; G add z; G commit -q -m "chore: release 1.0.1 again"
+M "$T/w" main train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "negative control: a release-named commit with content still fails" || bad "content commit named like a release passed"
+G reset -q --hard "$clean"
 printf 'y\n' > "$T/w/y"; G add y; G commit -q -m "fix: rides along (#101)"
 M "$T/w" main train/next >/dev/null 2>&1; [ $? -eq 1 ] && ok "a squash subject naming a PR is no member (exit 1)" || bad "squash passed"
 

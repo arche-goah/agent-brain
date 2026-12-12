@@ -77,6 +77,17 @@ check("refuses when there is nothing to release", rc == 1 and "nothing" in out, 
 rc, out, _ = run(d, "v1.1.0")
 check("a leading v is a usage error", rc == 2, out)
 
+# --fold (2026-12-11: a late fix after the wagon was folded in by hand): appended to the END of the existing section
+d = repo(HEAD + "## 1.1.0 — 2026-10-11\n\n- **cut.** (test: T0)\n\n" + old, {"late.md": "- **late.** (test: T1)\n"})
+rc, out, text = run(d, "1.1.0", "--fold")
+check("--fold appends to the existing section", rc == 0 and text.count("## 1.1.0") == 1
+      and text.find("**cut.**") < text.find("**late.**") < text.find("## 1.0.0")
+      and "## 1.1.0 — 2026-10-11" in text, text)
+check("--fold deletes the folded fragment", not (d / "changelog.d" / "late.md").exists())
+d = repo(HEAD + old, {"late.md": "- late\n"})
+rc, out, _ = run(d, "1.1.0", "--fold")
+check("--fold without the section is refused", rc == 1 and "needs an existing" in out, out)
+
 d = repo(HEAD + old, {"x.md": "- x\n"})
 rc, out, text = run(d, "1.1.0", "--dry-run")
 check("--dry-run writes nothing", rc == 0 and "## 1.1.0" not in text and (d / "changelog.d" / "x.md").exists(), out)

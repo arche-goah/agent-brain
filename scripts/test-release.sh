@@ -91,4 +91,18 @@ else bad "green full run rc=$rc: $out"; fi
 if grep -q "run view 77" "$T/gh.log" && grep -q 'portability (windows-latest)' "$T/gh.log" && grep -q 'portability (macos-latest)' "$T/gh.log" && grep -q 'portability (ubuntu-latest)' "$T/gh.log"; then
   ok "the job count reads the three exact required check names of that run"
 else bad "gh calls: $(cat "$T/gh.log")"; fi
+# a fix the review round asked for merges AFTER the wagon (2026-12-11, 2.1.14 #993: folded into the section by hand):
+# a second wagon run folds its fragment into the existing, untagged section
+G checkout -q -b fix-c train/next
+printf -- '- **c fix** (test: T0)\n' > "$T/w/changelog.d/fix-c.md"; G add -A; G commit -q -m "fix: c"
+G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #3 from o/fix-c" fix-c
+late="$(G rev-parse HEAD)"
+out="$(GH_RUN=77 GH_RAN=3 W)"; rc=$?
+cl="$(cat "$T/w/CHANGELOG.md")"
+if [ $rc -eq 0 ] && [ "$(G rev-parse HEAD^)" = "$late" ] && [ "$(grep -c '^## 1.0.2' "$T/w/CHANGELOG.md")" = 1 ] \
+   && [ ! -f "$T/w/changelog.d/fix-c.md" ] && [ "${cl%%c fix*}" != "$cl" ] \
+   && [ "$(printf %s "$cl" | grep -an 'b fix' | cut -d: -f1)" -lt "$(printf %s "$cl" | grep -an 'c fix' | cut -d: -f1)" ] \
+   && [ "$(printf %s "$cl" | grep -an 'c fix' | cut -d: -f1)" -lt "$(printf %s "$cl" | grep -an '^## 1.0.1' | cut -d: -f1)" ]; then
+  ok "a late fix after the wagon: the second wagon folds its fragment into the one ## 1.0.2 section"
+else bad "late fold rc=$rc: $out | $(grep -n '^## \|fix' "$T/w/CHANGELOG.md" | tr '\n' ' ')"; fi
 fixture_end

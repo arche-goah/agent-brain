@@ -13,7 +13,8 @@
  * Prints one manifest line per member, oldest first, in the form merge-train.sh writes:
  *   - #<n> <branch> <member head sha>
  * A merge commit "Merge pull request #N from <owner>/<branch>" gives its second parent as the member head. A merge of
- * main into train/next (its second parent is an ancestor of <base>) carries nothing new and is skipped. ANY other
+ * main into train/next (its second parent is an ancestor of <base>) carries nothing new and is skipped, and so is a
+ * release-only commit (helpers/release-only.cjs: the wagon - text and version, no behaviour). ANY other
  * first-parent commit - a direct commit, a squash - fails the read (exit 1, named on stderr): content that reached
  * train/next without its own PR merge has no review a gate could read, so the release must not ride over it (Windows
  * review of #919, M1/M2: a direct commit only reached stderr and the wagon went on with exit 0; a squash subject
@@ -21,6 +22,7 @@
  */
 'use strict';
 const { execFileSync } = require('child_process');
+const { releaseOnlyRange } = require('./release-only.cjs');
 
 function members(dir, base, head) {
   const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -38,6 +40,9 @@ function members(dir, base, head) {
     const m = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/.exec(subject);
     if (m && parents[1]) { out.push(`- #${m[1]} ${m[2]} ${parents[1]}`); continue; }
     if (parents[1] && isAncestor(parents[1], base)) continue;   // main merged into train/next: nothing new
+    // the wagon itself (release.sh wagon): text and version only, no behaviour a review could miss - a second wagon after
+    // a late fix reads past the first one (2026-12-11, 2.1.14 #993)
+    if (!parents[1] && parents[0] && releaseOnlyRange(dir, parents[0], sha).ok === true) continue;
     other.push(`${sha.slice(0, 7)} ${subject}`);
   }
   return { out, other };
