@@ -28,5 +28,8 @@ run() { # name, author name, expect RED|GREEN
   case "$out" in *"core-push-lint: $3"*) echo "  OK  $1";; *) echo "  FAIL $1 (got: ${out:0:200})"; fail=1;; esac
 }
 run "author carries a watch-listed name -> RED before the lint" "Watched Person" RED
+# 2026-12-12: a red head is written down, so the push gate can hold a train member that was measured red
+[ -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  the red head leaves <sha>.red for the push gate" \
+  || { echo "  FAIL the red head left no <sha>.red"; fail=1; }
 run "neutral identity -> passes the commit scan (stub lint GREEN)" "arche-goah" GREEN
 [ "$fail" = 0 ] && echo "core-push-lint-identity: all cases pass" || { echo "core-push-lint-identity: FAILURES"; exit 1; }

@@ -43,6 +43,7 @@ if [ -f "$NAMES" ] && git -C "$DIR" rev-parse --verify -q origin/main >/dev/null
   if [ "$crc" -ne 0 ]; then
     printf '%s\n' "$cscan"
     echo "core-push-lint: RED ${head:0:7} — a commit to be pushed carries a watch-listed name or address (author, committer or message); set the clone's identity (git config user.name/user.email, the core convention) and re-create the commit"
+    echo "identity: watch-listed name or address" > "$STAMPS/$head.red"   # the push gate holds a member push on it
     exit 1
   fi
 fi
@@ -218,5 +219,8 @@ if [ "$rc" -eq 0 ]; then
   exit 0
 fi
 printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
+# A measured red is written down (2026-12-12): a train member owes no stamp, so without this record the push gate could
+# not tell "not linted" from "linted red", and a red head read in the same call as its push went out.
+printf '%s\n' "$out" | grep -aE '^ *FAIL' > "$STAMPS/$head.red"
 echo "core-push-lint: RED ${head:0:7}"
 exit 1

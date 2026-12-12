@@ -152,6 +152,13 @@ function judgePush(cmd, repo, root, ps) {
   const stamps = process.env.CORE_PUSH_LINT_STAMPS || path.join(root, '.claude-state', 'core-push-lint');
   if (fs.existsSync(path.join(stamps, `${head}.ok`)) || fs.existsSync(path.join(stamps, `${head}.fast.ok`))) return null;
   if (releaseMember(dir, head, t.args)) {
+    // A member owes no stamp (operator 2026-12-10), but a MEASURED red is not overlooked: core-push-lint.sh leaves
+    // <sha>.red for a head it found red, and that head does not go out until a green run stamps it (2026-12-12, macOS
+    // instance: the verdict was read in the same call as the push, `core-push-lint: RED fe9a1e3` went out unseen).
+    if (fs.existsSync(path.join(stamps, `${head}.red`))) {
+      return `CORE-PUSH-LINT: core-push-lint.sh found ${head.slice(0, 7)} RED (${path.join(stamps, `${head}.red`)}). A member ` +
+        'owes no stamp, but a measured red is not pushed: fix it, commit, run the lint again, read its line, then push.';
+    }
     console.error(`core-push-lint-gate: ${head.slice(0, 7)} is built on ${RELEASE_BRANCH} - a member; its PR CI is its check`);
     return null;
   }
