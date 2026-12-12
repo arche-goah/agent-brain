@@ -88,6 +88,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ledger_fields import first_value  # noqa: E402  the one id grammar (ledger-fields.json)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -161,6 +164,11 @@ def entries(text):
                 if f.group(1) not in cur["fields"]:
                     cur["fields"][f.group(1)] = f.group(2).strip().strip(" |·;").strip("`").strip()
                     cur.setdefault("inline", set()).add(f.group(1))
+            # The id by the ONE grammar (ledger-fields.json): INLINE_FIELD misses a bold `**id: x**`. Measured
+            # 2026-12-12 on the macOS instance: such entries carried no id and --ids never found them.
+            if "id" not in cur["fields"] and first_value(m.group(2), "id"):
+                cur["fields"]["id"] = first_value(m.group(2), "id")
+                cur.setdefault("inline", set()).add("id")
             continue
         if cur is None:
             continue
@@ -614,7 +622,7 @@ def label(e, path):
     return ident[0] if ident else f"{path}:{e['line']}"
 
 
-def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0, seen=None, pin=None):
+def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0, seen=None, pin=None, ran=None):
     """`seen`: {entry + check: result on the run that first saw that check}, updated in place.
     None = no memory (hand runs with --ledger); an empty dict on a brain's first run = baseline.
     `pin`: the pinned core checkout; open `check: none` entries waiting for its PRs are measured."""
@@ -623,7 +631,7 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
            "own_unchecked": [], "merged_main": [], "form_only": []}
     main = CoreMain(root, pin, timeout)
     try:
-        return _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin)
+        return _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran)
     finally:
         main.close()
 
@@ -637,7 +645,7 @@ def is_network(cmd):
     return bool(NETWORK_PART.search(cmd))
 
 
-def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin):
+def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran=None):
     """Local checks first, then the ones that ask the network, several at a time.
 
     Measured 2026-11-30 on a macOS instance (audit of the checks): 237 local checks ran in 3.2 s together, while
@@ -724,6 +732,31 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
         elif res == "fail" and e["done"] and not on_main:
             out["regressed"].append(label(e, rel))
 
+    # ROLLING (2026-12-12, macOS instance, start finding seen on 18 days): the checks ran in ledger order every time, so
+    # the budget always cut the same tail - 444 of 510 checks were never run. Measured that day: 510 checks took 145 s
+    # one after the other (155 network 82.6 s, 6 slow local 49.5 s, 349 cheap local 12.9 s). `ran` holds when each
+    # check last ran; the longest-unchecked go first, so every check comes round within a few starts and the budget
+    # (the session start's wait) stays as it is. Without `ran` (an unregistered run) the order is the ledger's.
+    if ran is not None:
+        last = lambda j: ran.get(f"{label(j[0], j[1])}\x1f{j[2]}", 0)
+        local.sort(key=last)
+        network.sort(key=last)
+
+    def stamp(e, rel, chk):
+        if ran is not None:
+            ran[f"{label(e, rel)}\x1f{chk}"] = int(time.time())
+
+    # The network checks run NET_JOBS at a time WHILE the local ones run (2026-12-12: measured over six real runs with
+    # the rolling order alone, the local queue used the whole budget every time and the network checks behind it never
+    # came round - the record stopped at 355 of 510). Each starts only while its full timeout still fits the budget,
+    # in the rolling order; the verdicts are judged after the local loop, one after the other - judge() writes `seen`
+    # and may build the core-main worktree.
+    from concurrent.futures import ThreadPoolExecutor
+    def net_one(j):
+        return run_check(j[2], root, timeout, shell) if deadline - time.monotonic() >= timeout else None
+    pool = ThreadPoolExecutor(NET_JOBS)
+    futures = [pool.submit(net_one, j) for j in network]
+
     for e, rel, chk in local:
         # A check starts only while its full timeout still fits the budget, so a check that
         # runs always gets its whole timeout — a slow one is "timeout", never cut short.
@@ -731,18 +764,15 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             out["not_run"].append(label(e, rel))
             continue
         judge(e, rel, chk, run_check(chk, root, timeout, shell))
-    # The network checks: NET_JOBS at a time, each batch only while a full timeout still fits. The verdicts
-    # are judged here, one after the other - judge() writes `seen` and may build the core-main worktree.
-    from concurrent.futures import ThreadPoolExecutor
-    for i in range(0, len(network), NET_JOBS):
-        batch = network[i:i + NET_JOBS]
-        if deadline - time.monotonic() < timeout:
-            out["not_run"].extend(label(e, rel) for e, rel, _ in batch)
+        stamp(e, rel, chk)
+    pool.shutdown(wait=True)
+    for (e, rel, chk), fut in zip(network, futures):
+        res = fut.result()
+        if res is None:
+            out["not_run"].append(label(e, rel))
             continue
-        with ThreadPoolExecutor(len(batch)) as ex:
-            results = list(ex.map(lambda j: run_check(j[2], root, timeout, shell), batch))
-        for (e, rel, chk), res in zip(batch, results):
-            judge(e, rel, chk, res)
+        judge(e, rel, chk, res)
+        stamp(e, rel, chk)
     for e, rel, text in pins:
         if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
             out["pin_met"].append(label(e, rel))
@@ -773,10 +803,13 @@ def main():
 
     cfg = {}
     cfg_path = pathlib.Path(a.root) / ".claude" / "rules" / "ledgers.json"
-    if not a.ledger:
-        try:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+    # Read with --ledger too: it narrows WHICH ledgers, never the brain's `allowed`, budget or ratchet. Measured
+    # 2026-12-12 on the macOS instance: a hand run with --ledger skipped the file, judged by the core default
+    # list and named four checks "refused" that the registered run allows.
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        if not a.ledger:
             if a.form_report:
                 print("ledger form-report: no ledgers registered (.claude/rules/ledgers.json) - NOT counted")
                 return 2
@@ -826,20 +859,26 @@ def main():
     # The memory of first results lives beside the cached result; only a registered run keeps it.
     seen_path = pathlib.Path(a.root) / ".claude-state" / "ledger-reconcile-seen.json"
     seen = None
+    ran_path = seen_path.with_name("ledger-reconcile-ran.json")   # when each check last ran (the rolling order)
+    ran = None
     if not a.ledger:
         try:
             seen = json.loads(seen_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             seen = {}
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import json_file  # the one JSON reader; no record or an unreadable one = every check counts as never run
+        ran = json_file.load(ran_path, missing={}, notes=[]) or {}
     pin = pathlib.Path(a.root) / cfg.get("pin_repo", "core")
     pin = str(pin) if (pin / ".git").exists() else None
-    r = reconcile(a.root, ledgers, since, timeout, shell, allowed, budget, seen, pin)
+    r = reconcile(a.root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran)
     if seen is not None:
         seen_path.parent.mkdir(exist_ok=True)
-        tmp = seen_path.with_name(f"{seen_path.name}.{os.getpid()}")
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(seen, f, ensure_ascii=False, sort_keys=True)
-        os.replace(tmp, seen_path)
+        for path, data in ((seen_path, seen), (ran_path, ran)):
+            tmp = path.with_name(f"{path.name}.{os.getpid()}")
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, ensure_ascii=False, sort_keys=True)
+            os.replace(tmp, path)
         # The DONE-OPEN entries machine-readably, with the run's time (audit-audit 2026-11-02, package D: entries
         # whose work shipped in a new pin stayed listed as open own work for up to 17 sessions, because the brief
         # above is prose only). open-items.py reads this file and lists such an entry as "check green - tick it",

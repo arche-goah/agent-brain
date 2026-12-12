@@ -18,7 +18,8 @@ trap 'rm -rf "$T"' EXIT
 # OS-3: python opens these paths; a Git-Bash /tmp path would not resolve on Windows.
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 mkdir -p "$T/brain/docs/business" "$T/brain/core/helpers" "$T/brain/core/scripts"
-cp "$HERE/ledger-reconcile.py" "$T/brain/core/scripts/ledger-reconcile.py"
+cp "$HERE/ledger-reconcile.py" "$HERE/ledger_fields.py" "$T/brain/core/scripts/"
+cp "$HERE/../ledger-fields.json" "$T/brain/core/"   # ledger-reconcile reads ids by the one field grammar
 fail=0
 # OS-17: the bootup probes its interpreter before the block runs; the block alone does not.
 PY=python3

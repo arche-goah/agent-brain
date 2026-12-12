@@ -24,6 +24,8 @@ cp "$(dirname "$SRC")/project_dir.py" "$T/core/scripts/project_dir.py"
 cp "$(dirname "$SRC")/shared_answers.py" "$T/core/scripts/shared_answers.py"
 cp "$(dirname "$SRC")/shared_channels.py" "$T/core/scripts/shared_channels.py"
 cp "$(dirname "$SRC")/ledger-reconcile.py" "$T/core/scripts/ledger-reconcile.py"
+cp "$(dirname "$SRC")/ledger_fields.py" "$T/core/scripts/ledger_fields.py"
+cp "$(dirname "$SRC")/../ledger-fields.json" "$T/core/ledger-fields.json"   # ledger-reconcile reads ids by the one field grammar
 cp "$(dirname "$SRC")/eco_owner.py" "$T/core/scripts/eco_owner.py"
 cp "$(dirname "$SRC")/merge_ready.py" "$T/core/scripts/merge_ready.py"
 cp "$(dirname "$SRC")/request_done.py" "$T/core/scripts/request_done.py"
