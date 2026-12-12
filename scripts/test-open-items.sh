@@ -132,6 +132,15 @@ out=$(run f)
 has "open for us: 1 — ai 1" "$out" && ok "parked-domain request is answerable" || bad "parked request hidden: $out"
 has "answer anyway: receipt, state, when it resumes" "$out" && ok "parked request says how to answer" || bad "parked answer hint: $out"
 has "[parked]" "$out" && bad "request still on the parked line: $out" || ok "request off the parked line"
+# Parked for ONE machine (devices.<SHARED_MEMORY_SELF>): the request stays parked there too, since
+# the brain's other machine answers it; another machine id and no id see it as before.
+printf '%s\n' '{"devices":{"content-box":{"parked":["grandma"]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd1)
+has "[parked]" "$out" && ! has "open for us: 1 — ai 1" "$out" && ok "device-parked request stays parked on that machine" || bad "device park: $out"
+out=$(SHARED_MEMORY_SELF=desk-box run fd2)
+has "open for us: 1 —" "$out" && ! has "[parked]" "$out" && ok "negative control: another machine still lists it" || bad "device park leaked to another machine: $out"
+out=$(SHARED_MEMORY_SELF= run fd3)
+has "open for us: 1 —" "$out" && ! has "[parked]" "$out" && ok "negative control: no machine id, nothing device-parked" || bad "device park without id: $out"
 
 # Pull requests (a saved GraphQL answer stands in for gh): whose move it is, dated waits,
 # the shown date, parked repos. Viewer = me.

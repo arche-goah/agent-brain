@@ -285,6 +285,18 @@ node1() { printf '{"number":%s,"isDraft":false,"body":"","repository":{"name":"c
 many="$(node1 1),$(node1 2),$(node1 3),$(node1 4),$(node1 5),$(node1 6),$(node1 7),$(node1 8)"
 expect_line "eight moves, six printed: the line says how many it cut" "$(pr author "$many")" "(6 of 8"
 out="$(run x "$(pr author "$(node1 1)")")"; case "$out" in *" of "*) bad "one move got a cut count: $out";; *) ok "negative control: an uncut list carries no count";; esac
+# Device-parked repo (open-items.json devices.<SHARED_MEMORY_SELF>.parked): that machine stays silent about it,
+# another machine still names it (2026-12-11: a content machine's start named a lighting-desk suite PR).
+DEV="$SM/device-brain"; mkdir -p "$DEV/.claude/rules"   # inside the suite's one temp dir (OS-3 counts mktemp sites)
+printf '%s\n' '{"devices":{"content-box":{"parked":["^desk-suite#"]}}}' > "$DEV/.claude/rules/open-items.json"
+DEVN="$(command -v cygpath >/dev/null 2>&1 && cygpath -m "$DEV" || printf %s "$DEV")"
+DESKPR="$(pr author '{"number":7,"isDraft":false,"body":"","repository":{"name":"desk-suite"},"author":{"login":"Author"},"commits":{"nodes":[{"commit":{"committedDate":"2026-09-13T15:00:00Z"}}]},"reviews":{"nodes":[{"author":{"login":"maint"},"state":"CHANGES_REQUESTED","submittedAt":"2026-09-13T16:00:00Z"}]},"comments":{"nodes":[]},"reviewRequests":{"nodes":[]}}')"
+out="$(printf '%s' "$DESKPR" | CLAUDE_PROJECT_DIR="$DEVN" SHARED_MEMORY_SELF=content-box "$PY" "$BALL" --now "$NOW")"
+[ -z "$out" ] && ok "device-parked repo: silent on that machine" || bad "device park: got $out"
+out="$(printf '%s' "$DESKPR" | CLAUDE_PROJECT_DIR="$DEVN" SHARED_MEMORY_SELF=desk-box "$PY" "$BALL" --now "$NOW")"
+case "$out" in *"desk-suite#7"*) ok "negative control: another machine still names it" ;; *) bad "device park leaked: ${out:-<silence>}" ;; esac
+rm -rf "$DEV"   # the shared-memory cases above read $SM; leave it as they expect it
+
 if grep -q 'scripts/pr-ball.py' "$ROOT/helpers/session-bootup.sh"; then
   ok "session-bootup.sh calls pr-ball.py"
 else
