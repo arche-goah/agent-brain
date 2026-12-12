@@ -30,6 +30,11 @@ case "$out" in *"#981"*) bad "end without a check printed: '$out'";; *) ok "end 
 case "$out" in *"not checkable"*"writes a file"*) ok "writing check: not checkable";; *) bad "writing check not named: '$out'";; esac
 [ -e "$T/x" ] && bad "writing check ran" || ok "writing check did not run"
 case "$out" in *"ancient restart"*) bad "end older than --days printed";; *) ok "end older than --days: ignored";; esac
+# release review 2.1.14 (#982): a total budget - an exhausted one runs no further check and says how many were left
+out=$("$PY" "$HERE/open-end-check.py" --root "$(native "$T")" --today 2026-12-11 --budget 0); rc=$?
+[ "$rc" -eq 0 ] && ok "budget 0: exit 0" || bad "budget 0: exit $rc"
+case "$out" in *"stopped after the 0 s budget"*"not checked"*) ok "exhausted budget: said, with the count";; *) bad "exhausted budget not said: '$out'";; esac
+case "$out" in *"DONE by its check"*) bad "a check ran after the budget: '$out'";; *) ok "exhausted budget: no check ran";; esac
 # the REAL wiring in helpers/session-bootup.sh, cut out and run with the bootup's own variables
 sed -n '/^# Open ends of recent closes/,/^fi$/p' "$HERE/../helpers/session-bootup.sh" > "$T/block.sh"
 if [ -s "$T/block.sh" ]; then

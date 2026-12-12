@@ -139,7 +139,11 @@ if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")
     [[ "$(canon_path "$d")" == "$STATE_CANON" ]] && continue
     p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
     [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null || continue
+    # the follower's read start is taken BEFORE the first note, not before the second (release review 2.1.14): a line the
+    # holder logged between the two notes was never read (windows-latest 2026-12-11, case 5b of the follow fixture)
+    MACHINE_FROM=$(( $(wc -c < "$d/events.log" 2>/dev/null || echo 0) + 1 ))
     echo "NOTE: this machine's watch set already runs from $d (pid $p) — no second set; following it"
+    [[ -n "${COLLAB_WATCH_TEST_AFTER_NOTE:-}" ]] && eval "$COLLAB_WATCH_TEST_AFTER_NOTE"
     STATE="$d"
     break
   done
@@ -189,6 +193,7 @@ if holder_alive; then
   # (slow on Git Bash), and a line logged in between was lost - portability windows-latest 2026-11-12, case 1 and 5
   # of test-collab-watch-follow.sh red in one run, green in another.
   from=$(( $(wc -c < "$EVENTS") + 1 ))
+  [[ -n "${MACHINE_FROM:-}" ]] && from=$MACHINE_FROM
   echo "NOTE: collaboration watch already held by pid $(cat "$HOLDER") — following its events ($EVENTS); taking over if it ends"
   # `$!` must be tail's own pid in both forms. A plain pipe gave the filter's pid: killing it left tail waiting for a
   # next line (SIGPIPE) that never came when the follower ended with its parent or its log was gone - two `tail -F`

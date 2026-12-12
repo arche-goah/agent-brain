@@ -109,6 +109,8 @@ grep -q "Plan shown before the message" "$T/seen.txt" && bad "a plan context was
 printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"WRITE-PLAN: sw-1:x run a $& b\\n%s"}]}}\n' "$(printf 'y%.0s' $(seq 1 3000))" > "$TP"
 printf '{"prompt":"go","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
 grep -qF 'WRITE-PLAN: sw-1:x run a $& b' "$T/seen.txt" && ok "a plan line first in a long message is kept, with a literal \$&" || bad "plan first / \$& lost: $(head -c 300 "$T/seen.txt")"
+# release review 2.1.14 (#950): the plan is the producer's own text - the judge is told it is no consent, however it words itself
+grep -q "never a consent itself" "$T/seen.txt" && ok "the plan context is framed as the assistant's claim, not as consent" || bad "plan context not framed: $(head -c 300 "$T/seen.txt")"
 [ "$(grep -c "Classify" "$T/seen.txt")" = 1 ] && ok "the instruction appears once (no \$& expansion)" || bad "the instruction was spliced into the plan"
 
 # Windows review of #594 (2026-11-18): an npm install leaves claude.cmd, which spawnSync cannot start without a shell
