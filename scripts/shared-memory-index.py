@@ -55,6 +55,7 @@ from importlib import import_module  # noqa: E402
 # ONE frontmatter parser for the repo: the lint's. The routing fields are lists, and a
 # second regex parser here would read them differently on the first edge case.
 _lint = import_module("shared-memory-lint")
+import request_done  # noqa: E402  (a request's `done:` condition, measured)
 
 REPO_DEFAULT = Path(os.environ.get("SHARED_MEMORY_REPO",
                                    Path.home() / "Projects/brain-shared-memory"))
@@ -231,6 +232,8 @@ def read_entry(p: Path, repo: Path, gitdates: dict[str, str] | None = None,
         "settles": _lint.listify(fields.get("answers")) + _lint.listify(fields.get("closes")),
         "answers": _lint.listify(fields.get("answers")),
         "closes": _lint.listify(fields.get("closes")),
+        # the request's own condition for "done" (request_done.py): measured in build(), never trusted
+        "done": _lint.listify(fields.get("done")),
         # `yyyy-mm` when the file sits in `<area>/archive/<yyyy-mm>/` (a settled message moved aside)
         "archived": archived_month(p.relative_to(repo)),
     }
@@ -327,7 +330,14 @@ def build(repo: Path, ref: str | None = None, today: str | None = None
     logs = ([t for n, t in blobs.items() if n.endswith("/" + LOG_NAME)] if ref else
             [p.read_text(encoding="utf-8", errors="replace") for p in repo.glob(f"*/{LOG_NAME}")])
     who_settled = settlers(entries, logs)
-    settled = set(who_settled)
+    # A request whose `done:` condition reads met is settled by its evidence, no reply needed
+    # (measured 2026-12-12: 17+ requests stood open after their PR merged or their tag was cut).
+    # Unreadable is not done: the entry stays open and its line says the check could not be read.
+    for e in entries:
+        if e["done"] and e["status"] == OPEN_STATUS and not e["archived"] and Path(e["path"]).stem not in who_settled:
+            e["done_check"] = request_done.check(e["done"])
+    settled = set(who_settled) | {Path(e["path"]).stem for e in entries
+                                   if (e.get("done_check") or ("",))[0] == request_done.DONE}
     by_path = {e["path"]: e for e in entries}
     by_topic: dict[str, list[dict]] = {}
     for e in entries:
@@ -370,9 +380,12 @@ def build(repo: Path, ref: str | None = None, today: str | None = None
             # field says open, something settled it - the line says what, and by whom
             kind, by = who_settled[stem]
             parts.append(f"{kind} → {link(by)}" if by else f"{kind} in LOG")
+        elif e["status"] == OPEN_STATUS and stem in settled:
+            parts.append(f"done: {e['done_check'][1]}")
         elif e["status"] != "info":
-            parts.append(e["status"])
-        if e["next"] and e["status"] == OPEN_STATUS and stem not in who_settled:
+            parts.append(e["status"] + (f" (done-check {e['done_check'][0]}: {e['done_check'][1]})"
+                                        if e.get("done_check") else ""))
+        if e["next"] and e["status"] == OPEN_STATUS and stem not in settled:
             parts.append("next: " + ", ".join(e["next"]))
         rel = [link(by_path[r]) for r in e["related"] if r in by_path and r != e["path"]]
         if rel:
@@ -461,7 +474,8 @@ def build(repo: Path, ref: str | None = None, today: str | None = None
             page = [f"# {topic} — open", "",
                     f"{len(opens)} open entr{'y' if len(opens) == 1 else 'ies'}: every file "
                     f"with `status: open` that lives here or is filed here via `topics`, and that "
-                    f"no `answers:`/`closes:` (file or LOG) has settled. "
+                    f"no `answers:`/`closes:` (file or LOG) has settled and whose `done:` "
+                    f"condition was not read met. "
                     f"GENERATED (scripts/shared-memory-index.py), do not hand-edit — change "
                     f"the entry's `status`/`next` instead.", ""]
             for e in opens:
@@ -555,7 +569,7 @@ def mine(repo: Path, ids: list[str], ref: str | None = None) -> int:
     logs = [p.read_text(encoding="utf-8", errors="replace") for p in repo.glob(f"*/{LOG_NAME}")]
     settled = settled_stems(entries, logs)
     hits = [e for e in entries if e["status"] == OPEN_STATUS and Path(e["path"]).stem not in settled
-            and any(n in ids for n in e["next"])]
+            and (e.get("done_check") or ("",))[0] != request_done.DONE and any(n in ids for n in e["next"])]
     if not hits:
         return 0  # a clean check is silence
     hits.sort(key=lambda e: e.get("date") or "")

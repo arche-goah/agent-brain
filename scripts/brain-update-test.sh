@@ -149,9 +149,10 @@ for v in 1.0.0 2.0.0; do
     mkdir -p "$SB/src/templates/rules-instance"; echo '{}' > "$SB/src/templates/rules-instance/demo-data.json"
     git -C "$SB/src" add templates
     # ... and the ledger reconcile (step 4e: a fresh run after the pin move)
-    # (with the one JSON reader it imports, as every core ships it)
-    mkdir -p "$SB/src/scripts"; cp "$(dirname "$UPD")/ledger-reconcile.py" "$(dirname "$UPD")/json_file.py" "$SB/src/scripts/"
-    git -C "$SB/src" add scripts
+    # (with what it imports: the one JSON reader, the field grammar ledger_fields.py and the core's ledger-fields.json)
+    mkdir -p "$SB/src/scripts"; cp "$(dirname "$UPD")/ledger-reconcile.py" "$(dirname "$UPD")/ledger_fields.py" "$(dirname "$UPD")/json_file.py" "$SB/src/scripts/"
+    cp "$(dirname "$UPD")/../ledger-fields.json" "$SB/src/"
+    git -C "$SB/src" add scripts ledger-fields.json
   fi
   git -C "$SB/src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$v"
   git -C "$SB/src" tag "v$v"
