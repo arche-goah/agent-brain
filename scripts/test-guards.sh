@@ -28,7 +28,7 @@ export HOME="$FG/home" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; the
 # ok/bad and the RESULT line come from the shared fixture library; a missing subject below is a FAIL in the core repo
 # (measured 2026-11-29: with helpers/mechanism-guard.cjs deleted, 350 probes printed "not in this layout" and the
 # suite ended "ALL passed", exit 0).
-. "$(dirname "$0")/fixture-lib.sh"
+. "$ROOT/scripts/fixture-lib.sh"
 
 # Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
 # the core repo itself under helpers. A fixture that only knows one of them silently
@@ -145,7 +145,7 @@ fi
 
 # --- file-guard: the branch gate of a brain-core checkout (weak-checks run 2026-11-29: the gate had no case at all;
 # with main/master struck from it, or the whole gate switched off, every suite stayed green) -------------------
-. "$(dirname "$0")/git-sandbox.sh"   # the host git config (hooks, signing) must not decide the sandbox repo
+. "$ROOT/scripts/git-sandbox.sh"   # the host git config (hooks, signing) must not decide the sandbox repo
 FGC="$FG/core-co"; mkdir -p "$FGC/.claude-plugin"
 printf '{"name":"brain-core"}\n' > "$FGC/.claude-plugin/plugin.json"
 git -C "$FGC" -c init.defaultBranch=main init -q && git -C "$FGC" symbolic-ref HEAD refs/heads/main \

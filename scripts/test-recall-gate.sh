@@ -25,7 +25,7 @@ trap 'rm -rf "$T"' EXIT
 fail=0
 # ok/bad, the subject and the decision come from the shared fixture library (a missing gate is a FAIL in the core
 # repo, not "another layout"; a block is the decision field, never the gate name in the text).
-. "$(dirname "$0")/fixture-lib.sh"
+. "$ROOT/scripts/fixture-lib.sh"
 # A path that travels INSIDE data (a JSON field, an env var read by a native process) is
 # not translated by the shell — on Git Bash node would receive /tmp/... and resolve nothing,
 # so every must-block case read an empty transcript and "passed" by staying silent. Measured

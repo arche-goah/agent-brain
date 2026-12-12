@@ -218,7 +218,7 @@ for t in scripts/test-*.sh core/scripts/test-*.sh \
     echo "  --  $name — declared a hand tool, not executed (manual-tools.json)"
     continue
   fi
-  if out=$(bash "$t" 2>&1); then
+  if out=$(bash "$PWD/$t" 2>&1); then
     echo "  ok  $name"
   else
     echo "  !!  $name FAILED"
