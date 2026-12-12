@@ -676,6 +676,12 @@ and again")
 "nine older requests, nothing new" and named none — two days after the data side had
 been fixed, because the relay side had no carrier.)
 
+(Operator decision 2026-12-12, question tool, "Like the dashboard (Recommended)": changes are counted by
+whose move they wait on, list tasks only by name and only where the operator acts, never a total of the
+open items. Incident the same evening: closing messages carried "96 / 100 / 99 for us, +330 waiting" while
+the operator's dashboard showed 54 changes; the operator could not tell the two objects apart. The count
+demands of open-items-gate and the total in the head line of open-items.py were removed at the source.)
+
 #### Wording before the 2026-10-20 diet
 
 Rule now: `rules/intelligence.md` § Session Start (mechanical + Claude's part). The full wording it was condensed from, verbatim:

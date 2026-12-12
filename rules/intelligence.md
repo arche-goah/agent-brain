@@ -17,8 +17,8 @@ of it** (operator order 2026-10-12); the paragraphs below define each slot:
    started here, before any housekeeping.
 3. **Reporting duties, one line each** — FAIL / self-test failure / acute warning, each on its own
    line with the next concrete step.
-4. **Open points for this instance** — "n I can handle — shall I?" (ONE question, only here — the one
-   closing question `stoppen-gate.cjs` lets stand) and "m need you"; details below.
+4. **Open points for this instance** — "I can handle mine — shall I?" (ONE question, only here — the one
+   closing question `stoppen-gate.cjs` lets stand) and the items that need the operator, by name; no total; details below.
 5. **Due decisions** — a due brain-scan or deep check, a deferred point said once, a core update the
    start HELD (it runs by itself otherwise — operator decision 2026-11-25, `CONVENTIONS.md` sync beat):
    each a direct question with its price, through the question tool ("Presenting to the Operator").
@@ -71,12 +71,15 @@ duty needs its own line, not a clause inside the summary sentence** (operator co
 with the next concrete step.
 
 **Open points that concern this instance are a reporting duty, never briefing prose** (operator
-correction 2026-10-07): every "open for us" item reaches the first reply, split by WHO acts. Own items:
-the count and ONE question whether to go ahead, asked ONCE per session at start or resume (operator
+correction 2026-10-07): the "open for us" items reach the first reply, split by WHO acts. Own items:
+ONE question whether to go ahead, asked ONCE per session at start or resume (operator
 correction 2026-10-10) — a class with a standing approval (`.claude/rules/open-items-standing.json`,
 the operator's quoted words) is handled and reported instead; after a compaction, after the go, and
-mid-session: handle and report. Items for the operator: the count, up to three one-line bullets, more
-offered. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
+mid-session: handle and report. Items for the operator: by name, up to three one-line bullets, more
+offered. **No total of these items reaches a reply** (operator decision 2026-12-12): changes (PRs) are
+counted by whose move they wait on, the way the operator's dashboard filters them; tasks are named, and
+only those the operator acts on - a total over PRs, requests and ledger entries named no object and was
+relayed turn after turn. The head line of `open-items.py` carries no total, so there is none to relay. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
 source; a repeat is said LOUDER ("reported in N sessions since <date>, nothing done yet"). Carried by
 `core/scripts/open-items.py` and `core/helpers/open-items-gate.cjs`.
 

@@ -8,6 +8,7 @@
 # Usage: bash scripts/test-open-items.sh (exit 0 = pass)
 set -u
 export OPEN_ITEMS_TODAY=2026-10-29  # a standing approval's review date is judged against this, not the calendar
+export OPEN_ITEMS_COUNTS=1   # the per-class counts line, a fixture seam only (the head line carries no total since 2026-12-12)
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 SRC="$(cd "$(dirname "$0")" && pwd)/open-items.py"
@@ -70,6 +71,11 @@ printf '%s\n' 'shared-memory open requests to this instance: 2' \
 
 out=$(run a); tx a
 has "open for us: 2" "$out" && ok "count line" || bad "count line: $out"
+# the head line names its objects and carries no total (operator 2026-12-12, "Wie das Dashboard")
+head1=$(head -1 <<<"$out")
+case "$head1" in "open for us — changes (PRs) by whose move: "*"; tasks for the operator: "*) ok "head line names changes and operator tasks";; *) bad "head line: $head1";; esac
+grep -aq '^open for us: [0-9]' <<<"$out" && bad "a total head line is still printed: $out" || ok "no total head line"
+out0=$(OPEN_ITEMS_COUNTS= run a); grep -aq 'open for us: [0-9]' <<<"$out0" && bad "the counts line leaks without the seam: $out0" || ok "without the seam no count line at all"
 has "2026-10-05 core/LOG" "$out" && ok "LOG-only request listed" || bad "LOG request missing: $out"
 has "first report" "$out" && ok "first session = first report" || bad "first report: $out"
 out=$(run a)
@@ -304,7 +310,7 @@ has "- [PR-standing] 3 PRs: suite-x#2, owned#4, owned#9 — first report" "$outs
   && ok "many standing PRs collapse into one line" || bad "standing collapse: $outs"
 [ "$(line '[PR|standing]' "$outs" | grep -ac .)" = 1 ] && has "core#6 " "$(line '[PR|standing]' "$outs")" \
   && ok "a standing PR past its date keeps its own line" || bad "dated standing: $outs"
-has "standing 4" "$(head -1 <<<"$outs")" && ok "header still counts each standing PR" || bad "standing header: $(head -1 <<<"$outs")"
+has "standing 4" "$(line "counts (fixture seam)" "$outs")" && ok "the counts still count each standing PR" || bad "standing header: $(line "counts (fixture seam)" "$outs")"
 outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p5 "$PS")
 [ "$(grep -c -F '[PR|standing]' <<<"$outs")" = 4 ] && ! has "[PR-standing]" "$outs" \
   && ok "negative control: few standing PRs keep their lines" || bad "below threshold: $outs"
@@ -474,7 +480,7 @@ has "[request|?]" "$(line 'request-pin' "$st")" && ok "negative control: an excl
 has "[request|human]" "$(line 'request-person' "$st")" && ok "negative control: an item the data gives to a person stays human" || bad "person: $(line 'request-person' "$st")"
 has "open for us: 5 — ai 0 · human 1 · unclassified 2 · standing 2" "$st" && ok "header counts the standing items" || bad "standing header: $(head -1 <<<"$st")"
 gl=$(grep -n -F -- '- standing approval — handle these, then report what was done' <<<"$st" | cut -d: -f1)
-pl=$(grep -n -F -- 'request-person' <<<"$st" | cut -d: -f1)
+pl=$(grep -n -F -- '[request|human] 2026-10-14' <<<"$st" | cut -d: -f1)
 ml=$(grep -n -F -- 'request-mine' <<<"$st" | cut -d: -f1)
 [ -n "$gl" ] && [ "$gl" -gt "$pl" ] && [ "$ml" -gt "$gl" ] && ok "standing items form their own group after the others" || bad "standing group order: $st"
 ! grep -q "due for review" <<<"$st" && ok "a standing approval granted 18 days ago is not due" || bad "fresh approval named due: $st"
@@ -728,7 +734,7 @@ has "repeat counter NOT saved" "$out" && ok "lost counter is loud" || bad "lost 
 # --top (2026-11-03, operator: counts + top 5): the oldest N own items print, the rest is one [more] line, counts stay.
 tp=$(OPEN_ITEMS_WAIT_COLLAPSE=50 run "" "$G" | head -1)
 tt=$("$PY" "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/repo")" --root "$(native "$G")" --hook-input "{}" --top 1 2>&1)
-[ "$(head -1 <<<"$tt")" = "$tp" ] && ok "--top keeps the head line's counts" || bad "top head: '$(head -1 <<<"$tt")' vs '$tp'"
+[ "$(head -1 <<<"$tt")" = "$tp" ] && ok "--top keeps the head line whole" || bad "top head: '$(head -1 <<<"$tt")' vs '$tp'"
 [ "$(grep -c '|ai\]' <<<"$tt")" -le 1 ] && has "[more]" "$tt" && ok "--top 1 prints one own item and a [more] line" || bad "top items: $tt"
 
 # PR search over several owners (instance data `pr_owners`): one search, every owner a

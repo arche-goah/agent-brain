@@ -112,7 +112,8 @@ f="$T/7b.jsonl"; { boot_ok startup "$MANY"; user "stand?"; asst "5 items need yo
 check "more than three: no offer" "$f" block "$EN"
 
 # 7c — a list cut by the hook's 32 KiB limit: the head line counts 9 items the agent can
-# handle, 1 is left visible. Naming the head line's number passes; naming no count still blocks.
+# handle, 1 is left visible. Since 2026-12-12 (operator, "Wie das Dashboard") no count is demanded: the reply
+# without a number passes like the one with it; the operator items are still named.
 CUT="open for us: 11 — ai 9 · human 2 · unclassified 0${NL}${H1}${NL}${H2}${NL}${A1}${NL}[... truncated at 32 KiB]"
 CUT_TAIL="2 need you:
 - 2026-09-05 the workstation needs the UI layout — already reported, still open
@@ -120,7 +121,15 @@ CUT_TAIL="2 need you:
 f="$T/7c.jsonl"; { boot_ok startup "$CUT"; user "stand?"; asst "9 items I can handle myself — shall I go ahead?${NL}${CUT_TAIL}"; } > "$f"
 check "cut list: head line count passes" "$f" allow "$EN"
 f="$T/7d.jsonl"; { boot_ok startup "$CUT"; user "stand?"; asst "Some items I can handle myself — shall I go ahead?${NL}${CUT_TAIL}"; } > "$f"
-check "cut list: no count blocks" "$f" block "$EN"
+check "cut list: no count, operator items named, passes (2026-12-12)" "$f" allow "$EN"
+f="$T/7e.jsonl"; { boot_ok startup "$CUT"; user "stand?"; asst "Some items I can handle myself — shall I go ahead?"; } > "$f"
+check "cut list: no count, operator items NOT named, still blocks" "$f" block "$EN"
+# the new head form (open-items.py since 2026-12-12) is read the same way
+NEWH="open for us — changes (PRs) by whose move: ours 1; tasks for the operator: 2026-09-05 ui layout; own work: the list below (no total for the operator)"
+f="$T/7f.jsonl"; { boot_ok startup "$NEWH${NL}${H1}${NL}${A1}"; user "stand?"; asst "Nothing named."; } > "$f"
+check "new head form: an operator item not named blocks" "$f" block "$EN"
+f="$T/7g.jsonl"; { boot_ok startup "$NEWH${NL}${H1}${NL}${A1}"; user "stand?"; asst "Own items: I can handle them — shall I go ahead?${NL}${CUT_TAIL}"; } > "$f"
+check "new head form: names and the question, no number, passes" "$f" allow "$EN"
 
 # 8 — an unclassified item blocks until the class file holds it.
 Q="open for us: 1 — ai 0 · human 0 · unclassified 1${NL}- [request|?] 2026-09-06 demo-area/anfrage-net-2026-09-06.md — peer-c: ANFRAGE — first report"
@@ -325,12 +334,14 @@ check "ai item without a standing class, no question" "$f" block "$EN"
 f="$T/20f.jsonl"; { boot_ok startup "$SM"; user "stand?"; asst "1 request handled under the standing approval (the fixture run). 1 more I can answer myself — shall I?"; } > "$f"
 check "ai item asked, standing item reported" "$f" allow "$EN"
 # Standing PRs folded into one line (open-items.py, 2026-10-28): each number is still an item,
-# so the count the reply must carry is the number of PRs, not of lines.
+# a reply says they are handled; no count is demanded since 2026-12-12.
 SF="open for us: 6 — ai 0 · human 0 · unclassified 0 · standing 6${NL}${SG1}${NL}- [PR-standing] 6 PRs: core#1, core#2, core#3, core#4, core#5, suite-x#6 — first report"
 f="$T/20g.jsonl"; { boot_ok startup "$SF"; user "stand?"; asst "6 PRs handled under the standing approval: CI watched, reviews answered."; } > "$f"
 check "folded standing PRs: count of PRs reported" "$f" allow "$EN"
 f="$T/20h.jsonl"; { boot_ok startup "$SF"; user "stand?"; asst "1 line handled under the standing approval."; } > "$f"
-check "folded standing PRs: count of lines is not the count (control)" "$f" block "$EN"
+check "folded standing PRs: handled said without the PR count passes (2026-12-12)" "$f" allow "$EN"
+f="$T/20i.jsonl"; { boot_ok startup "$SF"; user "stand?"; asst "Nothing about them."; } > "$f"
+check "folded standing PRs: not said handled still blocks" "$f" block "$EN"
 # Only ai and unclassified items own the opening question; a standing item does not, so
 # stoppen-gate judges a closing question after it as anywhere else.
 check "stoppen-gate: a standing item does not own the opening question" "$T/20b.jsonl" block "$EN" false "$SG"

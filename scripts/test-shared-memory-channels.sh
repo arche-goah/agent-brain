@@ -98,7 +98,7 @@ done
 # No work ledgers registered on purpose — without the file open-items says "work ledgers NOT checked".
 printf '%s\n' '{"ledgers": []}' > "$INST/.claude/rules/ledgers.json"
 printf '%s\n' '{"data":{"viewer":{"login":"me"},"search":{"issueCount":0,"nodes":[]}}}' > "$T/noprs.json"
-oi() { SHARED_MEMORY_CHANNELS_CONFIG="$(native "$1")" OPEN_ITEMS_PR_FIXTURE="$(native "$T/noprs.json")" \
+oi() { OPEN_ITEMS_COUNTS=1 SHARED_MEMORY_CHANNELS_CONFIG="$(native "$1")" OPEN_ITEMS_PR_FIXTURE="$(native "$T/noprs.json")" \
          "$PY" "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/shared")" \
          --root "$(native "$INST")" --hook-input '{}' "${@:2}" 2>&1; }
 out=$(oi "$CH")
