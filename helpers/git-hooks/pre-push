@@ -57,8 +57,17 @@ temp_remote() {
 }
 
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# The brain is its repository, not its folder: a `git worktree add` of the brain (the scratchpad form working rule 12
+# names) has another toplevel but the same common git dir (measured 2026-12-12: such a push of the brain's main was
+# held as "not in main_ok").
+# Without the hook's GIT_DIR/GIT_WORK_TREE: git exports them to a hook, and they would make every folder answer with the
+# repository being pushed (measured in the fixture: the brain's dir answered with the pushing repo's .git).
+common() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
+  git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
+brain_git=$(common "$brain")
 main_ok=no
-if [ "$(cd "$top" && pwd -P)" = "$(cd "$brain" && pwd -P)" ] || [ -f "$top/parties.json" ] || temp_remote "$remote_url"; then
+if [ "$(cd "$top" && pwd -P)" = "$(cd "$brain" && pwd -P)" ] || { [ -n "$brain_git" ] && [ "$(common "$top")" = "$brain_git" ]; } \
+   || [ -f "$top/parties.json" ] || temp_remote "$remote_url"; then
   main_ok=yes
 elif [ -f "$targets" ]; then
   py=python3; "$py" -c 'import sys' >/dev/null 2>&1 || py=python   # Windows: python3 can be the Store stub

@@ -68,6 +68,13 @@ git -C "$W" checkout -q main; git -C "$W" reset -q --hard origin/main
 rm -f "$LIST"
 git -C "$B" init -q; git -C "$B" remote add origin "$REM/o/brain.git"; git init -q --bare "$REM/o/brain.git"
 c "$B" b1; try "main of the brain itself passes" ok "$B" main
+# 2026-12-12: a worktree of the brain (scratchpad, working rule 12) is the brain - same common git dir, other folder
+BW="$REM/brain-wt"; git -C "$B" worktree add -q --detach "$BW" main; c "$BW" bw1
+try "main of the brain from a worktree of it passes" ok "$BW" HEAD:main
+git -C "$B" pull -q origin main 2>/dev/null; git -C "$B" worktree remove --force "$BW"
+OW="$REM/o/widget-wt"; git -C "$W" worktree add -q --detach "$OW" origin/main; c "$OW" ow1
+try "a worktree of another repo stays guarded" blocked "$OW" HEAD:main
+git -C "$W" worktree remove --force "$OW"
 S="$TMP/shared"; repo shared "$S"; echo '{}' > "$S/parties.json"; git -C "$S" add parties.json; c "$S" s1
 try "main of the shared memory (parties.json) passes" ok "$S" main
 # train review #571, design edge 2: where main may go, a new branch still says what it sends
