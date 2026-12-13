@@ -154,6 +154,10 @@ has "device park NOT applied" "$out" && ok "broken device pattern is named" || b
 printf '%s\n' '{"devices":{"Content-Box":{"parked":[{"match":"grandma"}]}}}' > "$T/root/.claude/rules/open-items.json"
 out=$(SHARED_MEMORY_SELF=content-box run fd5)
 has "[parked]" "$out" && ! has "open for us: 1 — ai 1" "$out" && ok "dict entry and capitalised machine key park" || bad "dict/capital device park: $out"
+# Delta review nit: a non-string match is skipped, the run does not crash.
+printf '%s\n' '{"devices":{"content-box":{"parked":[{"match":5},"grandma"]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd6)
+has "[parked]" "$out" && ! has "Traceback" "$out" && ok "non-string match skipped, the rest parks" || bad "non-string match: $out"
 
 # Pull requests (a saved GraphQL answer stands in for gh): whose move it is, dated waits,
 # the shown date, parked repos. Viewer = me.
