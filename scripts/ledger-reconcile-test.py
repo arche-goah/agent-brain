@@ -186,9 +186,11 @@ def main():
            "budget: a check not run is never counted as done", out)
         # rolling (2026-12-12): the next start runs the longest-unchecked first, so the cut tail comes round
         rc, out = run(root, "--brief")
-        nr2 = next((l for l in out.splitlines() if "not reached within" in l), "")
-        names = set(re.findall(r"[\w-]+", nr2))
-        ok("hangs-too" not in names and "hangs" in names,
+        # read who RAN (the timeout line), not who was not reached: that list is cut at eight names, and a ledger
+        # fixture that grows (#1001 added three entries) pushed "hangs" into "(+1 more)" - red on train/next 2026-12-13
+        ran2 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
+        names = set(re.findall(r"[\w-]+", ran2.split(":", 1)[-1].split(" - ")[0]))
+        ok("hangs-too" in names and "hangs" not in names,
            "rolling: the check the last run did not reach runs first, the one it ran waits", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
