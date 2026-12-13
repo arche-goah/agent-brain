@@ -138,7 +138,8 @@ printf '%s' '[
  {"workflowName":"CI","event":"push","headBranch":"main","status":"in_progress","conclusion":"","createdAt":"2026-01-02T07:00:00Z","updatedAt":"2026-01-02T07:00:00Z","url":"run5"},
  {"workflowName":"CI","event":"push","headBranch":"old","status":"completed","conclusion":"failure","createdAt":"2025-12-30T00:00:00Z","updatedAt":"2025-12-30T00:10:00Z","url":"run6"},
  {"workflowName":"CI","event":"pull_request","headBranch":"lab","status":"completed","conclusion":"failure","createdAt":"2026-01-02T08:00:00Z","updatedAt":"2026-01-02T08:20:00Z","url":"run7"},
- {"workflowName":"CI","event":"pull_request","headBranch":"lab","status":"completed","conclusion":"success","createdAt":"2026-01-02T08:04:00Z","updatedAt":"2026-01-02T08:15:00Z","url":"run8"}]' > "$D/one.runs.json"
+ {"workflowName":"CI","event":"pull_request","headBranch":"lab","status":"completed","conclusion":"success","createdAt":"2026-01-02T08:04:00Z","updatedAt":"2026-01-02T08:15:00Z","url":"run8"},
+ {"workflowName":"CI","event":"workflow_dispatch","headBranch":"main","status":"completed","conclusion":"failure","createdAt":"2026-01-02T05:30:00Z","updatedAt":"2026-01-02T05:50:00Z","url":"run9"}]' > "$D/one.runs.json"
 
 # a local clone of "one" carrying local-branch: PR #8 must be marked as made on this machine
 git init -q "$T/clones/one"
@@ -171,6 +172,8 @@ has   "red run on a local branch is marked" "run2 — branch is LOCAL" "$out"
 hasnt "cancelled run superseded by a newer one (concurrency)" "run3" "$out"
 # 2026-11-10 (heavy-metal #124): a failed run of an OLD head, reported after the newer head's run passed
 hasnt "failed run superseded by a newer run on its branch" "run7" "$out"
+# the #935 review: a red hand-started full run is not answered by the next merge's push run
+has   "a newer push run does not silence a red dispatch run" "CI-RED acme/one CI on main (workflow_dispatch, failure) run9" "$out"
 hasnt "green run"                     "run4" "$out"
 hasnt "running run"                   "run5" "$out"
 hasnt "red run before the cursor"     "run6" "$out"
