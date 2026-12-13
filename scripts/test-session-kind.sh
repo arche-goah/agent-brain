@@ -140,5 +140,20 @@ out="$(say 'hello')"
 [ -z "$out" ] && ok "ask:false, nothing asked" || bad "asked with ask:false: $out"
 out="$(CLAUDE_SESSION_KIND=technical say 'hello')"
 has "ask:false still gives the launcher kind's context" "$out" 'SESSION KIND Technical'
+# ask:false + headers of the brain's OWN start question: the core asks nothing and reads kind and topic from the brain's
+# answers, so one start never asks the topic twice (two carriers asked it, 2026-12-12)
+inst '{"ask":false,"kind_header":"Kind","topic_header":"Mode"}'
+fresh
+out="$(say 'hello')"
+[ -z "$out" ] && ok "brain asks: the core asks nothing" || bad "core asked beside the brain: $out"
+answer "$TP" "Mode" "river light"
+answer "$TP" "Kind" "Technical"
+st="$(node "$H" show --transcript "$(native "$TP")")"
+has "brain asks: topic read from the brain's question" "$st" '"topic":"river light"'
+has "brain asks: kind read from the brain's question" "$st" '"kind":"technical"'
+fresh
+answer "$TP" "Topic" "ocean"
+st="$(node "$H" show --transcript "$(native "$TP")")"
+has "negative control: the core header is not read once the brain names its own" "$st" '"topic":null'
 
 fixture_end
