@@ -243,6 +243,8 @@ known:     scripts/autonomy-diagnose.py=1
 known:     scripts/brain-scan-prep.py=4
 known:     scripts/branch-leak-scan.py=1
 known:     scripts/changelog-assemble.py=1
+note-2026-12-12: scripts/local-machinery.py +1 - read: the day cache under the gitignored .claude-state, newline pinned all the same
+known:     scripts/local-machinery.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
