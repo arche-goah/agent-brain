@@ -740,6 +740,24 @@ pre "a carrier already written this turn frees the instance edit" "$T/p2.jsonl" 
 pre "Carrier: none with a reason frees it" "$T/p3.jsonl" "models/card-holder/card_holder.py" allow
 { user "make the tab narrower"; asst "ok"; } > "$T/p4.jsonl"
 pre "negative control: an order, no correction" "$T/p4.jsonl" "models/card-holder/card_holder.py" allow
+# 2026-12-13: a sub-agent's call carries the PARENT's transcript_path plus agent_id; its turn is its own file. The parent's
+# correction must not hold the agent's edit, the agent's own correction still does.
+pre_agent() { # $1 name, $2 parent transcript, $3 agent id, $4 target, $5 deny|allow
+  local out
+  out="$(printf '{"transcript_path":"%s","agent_id":"%s","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":%s}}' "$(native "$2")" "$3" \
+    "$(native "$CWD")" "$(js "$4")" | CLAUDE_PROJECT_DIR="$(native "$CWD")" node "$G" --pre 2>&1)"
+  if [ "$5" = deny ]; then
+    case "$out" in *'"permissionDecision":"deny"'*) ok "$1 denies";; *) bad "$1 did not deny: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 allows" || bad "$1 denied wrongly: '$out'"
+  fi
+}
+mkdir -p "$T/p1/subagents"
+{ user "fix the two review findings on the suite PR"; asst "reading the review"; } > "$T/p1/subagents/agent-a1.jsonl"
+pre_agent "a sub-agent's edit under a parent's correction passes (its own turn has none)" "$T/p1.jsonl" a1 "mcp/server.py" allow
+{ user "fix it"; asst "ok"; user "why did you build it like that? something went wrong"; } > "$T/p1/subagents/agent-a2.jsonl"
+pre_agent "control: the sub-agent's own correction still holds" "$T/p1.jsonl" a2 "mcp/server.py" deny
+pre_agent "no agent transcript: not measured, never the parent's" "$T/p1.jsonl" a3 "mcp/server.py" allow
 
 [ "$fail" = 0 ] && echo "root-cause-gate: all checks passed" || echo "root-cause-gate: FAILURES"
 exit "$fail"
