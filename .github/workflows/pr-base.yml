@@ -1,0 +1,25 @@
+# Every core PR goes into the train branch train/next; main takes only the release PR from train/next.
+# Measured 2026-12-13: two PRs (one per OS instance) were opened against main, the GitHub default, three days after
+# train/next became the fixed train branch. This moves such a PR onto train/next when it is opened, on GitHub's side,
+# for every party and every way of opening it (gh, the web form) - no gate in any session holds a call for it.
+# pull_request_target: the token may edit the PR; no code of the PR is checked out or run here.
+name: pr-base
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+    branches: [main]
+permissions:
+  pull-requests: write
+jobs:
+  retarget:
+    if: github.event.pull_request.head.ref != 'train/next'
+    runs-on: ubuntu-latest
+    steps:
+      - name: move the PR onto train/next
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr edit "$PR" -R "$REPO" --base train/next
+          gh pr comment "$PR" -R "$REPO" --body "Base moved from \`main\` to \`train/next\` automatically: every change goes into the train branch, and one release PR carries it to \`main\` (CONTRIBUTING.md)."
