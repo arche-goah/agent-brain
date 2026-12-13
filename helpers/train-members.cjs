@@ -25,23 +25,22 @@ const { execFileSync } = require('child_process');
 const { releaseOnlyRange } = require('./release-only.cjs');
 
 const BETA_CHANNEL = 'brain-core-next';
-// Every marketplace ref that differs between a and b belongs to the beta channel and becomes `tag`; an unreadable
-// file counts as a change of some other ref (false - never passed).
-function onlyBetaRef(git, a, b, tag) {
+// Is b (child of a) the state release.sh wagon writes for version `ver`? plugin.json carries ver, the beta channel's
+// ref is v<ver>, no other ref moved, and changelog.d lost at least one fragment and gained or changed none (the wagon
+// folds fragments; assembling with none is refused). Anything unreadable is "not the wagon" - never passed.
+function isWagonState(git, a, b, ver) {
+  const json = (rev, path) => { try { return JSON.parse(git('show', `${rev}:${path}`)); } catch (e) { return null; } };  // CHECK-OK: unreadable or missing - null, the caller fails closed
   const refs = (rev) => {
-    try { git('cat-file', '-e', `${rev}:.claude-plugin/marketplace.json`); } catch (e) { return {}; }  // CHECK-OK: no marketplace file at rev - no ref there
-    try {
-      const m = JSON.parse(git('show', `${rev}:.claude-plugin/marketplace.json`));
-      return Object.fromEntries((m.plugins || []).map((p) => [p.name, (p.source || {}).ref]));
-    } catch (e) { return null; }  // CHECK-OK: unreadable - the caller treats null as "not the wagon"
+    const m = json(rev, '.claude-plugin/marketplace.json');
+    return m ? Object.fromEntries((m.plugins || []).map((p) => [p.name, (p.source || {}).ref])) : null;
   };
-  const ra = refs(a), rb = refs(b);
-  if (!ra || !rb) return false;
+  const pj = json(b, '.claude-plugin/plugin.json'), ra = refs(a), rb = refs(b);
+  if (!pj || pj.version !== ver || !ra || !rb || rb[BETA_CHANNEL] !== `v${ver}`) return false;
   for (const name of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
-    if (ra[name] === rb[name]) continue;
-    if (name !== BETA_CHANNEL || rb[name] !== tag) return false;
+    if (name !== BETA_CHANNEL && ra[name] !== rb[name]) return false;
   }
-  return true;
+  const frag = git('diff', '--name-status', '--no-renames', a, b, '--', 'changelog.d').split('\n').filter(Boolean);
+  return frag.length > 0 && frag.every((l) => l.startsWith('D\t'));
 }
 
 function members(dir, base, head) {
@@ -62,12 +61,12 @@ function members(dir, base, head) {
     if (parents[1] && isAncestor(parents[1], base)) continue;   // main merged into train/next: nothing new
     // the wagon itself (release.sh wagon): text and version only, no behaviour a review could miss - a second wagon after
     // a late fix reads past the first one (2026-12-11, 2.1.14 #993)
-    // Narrowed after the content review of #1010: release-only alone also passed a direct commit that moves the STABLE
-    // pin or edits the changelog by hand. The wagon is the commit release.sh writes: its subject, release-only, and the
-    // one ref it may move is the beta channel's, to that version.
+    // Narrowed after the content reviews of #1010: release-only alone, and a wagon subject over it, also passed a direct
+    // commit that moved the STABLE pin, edited the changelog by hand or added a fragment. The wagon is the commit
+    // release.sh writes: its subject, release-only, and the state it leaves (isWagonState).
     const w = /^chore: release (\d+\.\d+\.\d+)$/.exec(subject);
     if (w && !parents[1] && parents[0] && releaseOnlyRange(dir, parents[0], sha).ok === true
-        && onlyBetaRef(git, parents[0], sha, `v${w[1]}`)) continue;
+        && isWagonState(git, parents[0], sha, w[1])) continue;
     other.push(`${sha.slice(0, 7)} ${subject}`);
   }
   return { out, other };
