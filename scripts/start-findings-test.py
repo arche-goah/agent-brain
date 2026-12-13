@@ -204,6 +204,13 @@ with tempfile.TemporaryDirectory() as td:
        "an operator line sharing an id: the finding is the operator's and the brief carries both lines")
 
 with tempfile.TemporaryDirectory() as td:
+    # review of #729: the second line's indented sub-lines are kept like its text
+    root = Path(td)
+    record(root, "x1", body("!! selftest: red fixture: a.sh\n  detail of a", "!! selftest: red fixture: b.sh\n  detail of b"))
+    _, lst = run(root, ["list"])
+    ok("detail of a" in lst and "detail of b" in lst, "a second finding with the same id keeps its sub-lines too")
+
+with tempfile.TemporaryDirectory() as td:
     # waiting (2026-12-05): a finding that waits on another party leaves the open count, has its own list, and is open
     # again when its date passes or its measured content changes
     root = Path(td)
