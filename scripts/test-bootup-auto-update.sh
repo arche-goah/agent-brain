@@ -150,7 +150,12 @@ out=$(run k)
 check "nothing behind: nothing started (control)" "$out" ""
 [ -f "$T/k/.claude-state/stub-ran" ] && { echo "FAIL control: the update ran with nothing behind"; fail=1; }
 
-# the standing holds have one reader (scripts/core-update-hold.sh, shared with release.sh tag): without it, it holds
+# the standing holds have one reader (scripts/core-update-hold.sh, shared with release.sh tag); only its explicit `-`
+# means "no hold" (delta review of #1009): a broken reader under a show-day hold must hold, never start the update
+printf 'exit 2\n' > "$T/stubcore/scripts/core-update-hold.sh"
+hold_file br1 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "a hold reader that exits 2 silently holds" br1 "the hold reader*failed (rc 2*"
+: > "$T/stubcore/scripts/core-update-hold.sh"
+hold_file br2 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "an empty hold reader (0 bytes) holds" br2 "the hold reader*failed (rc 0, no answer)*"
 rm -f "$T/stubcore/scripts/core-update-hold.sh"
 fresh nr; held "a missing hold reader holds (fail closed)" nr "core/scripts/core-update-hold.sh is missing*"
 

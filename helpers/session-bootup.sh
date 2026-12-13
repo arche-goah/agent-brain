@@ -282,10 +282,17 @@ if [[ -n "$upd" ]]; then
   [[ -n "$bu_source" && "$bu_source" != startup ]] && bu_hold="this is a $bu_source of a running session, not a start (the update runs only at a real start)"
   # The standing holds (local changes, branch, no tags, the machine profile switch, core-update.json, BRAIN_UPDATE_AUTO_OFF)
   # have ONE reader, shared with release.sh tag (content review of #1009: the release ran the update past all of them).
-  # A missing reader holds - fail closed, like every hold here.
+  # Only its explicit `-` means "no hold": a missing reader, empty output or an exit code other than 0 holds - fail
+  # closed, like every hold here (delta review of #1009: a reader exiting 2 or truncated to 0 bytes started the update).
   if [[ -z "$bu_hold" ]]; then
     if [[ -f "$HERE/../scripts/core-update-hold.sh" ]]; then
-      bu_hold=$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null | tr -d '\r')
+      bu_hold=$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null); bu_hrc=$?
+      bu_hold="${bu_hold//$'\r'/}"
+      if [[ "$bu_hrc" -ne 0 || -z "$bu_hold" ]]; then
+        bu_hold="the hold reader core/scripts/core-update-hold.sh failed (rc $bu_hrc$([[ -z "$bu_hold" ]] && printf ', no answer')) - it holds"
+      elif [[ "$bu_hold" == "-" ]]; then
+        bu_hold=""
+      fi
     else
       bu_hold="core/scripts/core-update-hold.sh is missing (the hold reader) - it holds"
     fi

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # core-update-hold.sh — the ONE reader of the standing holds on a core update of a brain. Run in the brain root (cwd);
-# prints the first hold reason, or nothing when no standing hold applies. Always exit 0: the printed line is the answer.
+# prints the first hold reason, or the sentinel `-` when no standing hold applies; exit 0. A caller reads ONLY `-` as
+# "no hold": empty output or another exit code (a broken, truncated or failing reader) holds (delta review of #1009).
 #
 # Readers: helpers/session-bootup.sh (the automatic update at a start; it keeps its own start-only checks - the hook
 # source, the quiet hours after a failed run, a missing brain-update.sh, the lock it takes) and scripts/release.sh tag
-# (the releasing brain's update; it adds a standing lock as a hold). Before 2026-12-13 the holds lived in the bootup
+# (the releasing brain's update; it takes the start's lock for its run). Before 2026-12-13 the holds lived in the bootup
 # block only, and release.sh ran brain-update.sh past every one of them (content review of #1009, blocking 1: a release
 # on a held show machine moved core/ and pushed the pin anyway).
 #
@@ -67,4 +68,5 @@ else:
   [ "$h" != "-" ] && hold "$h"
 fi
 [ -n "${BRAIN_UPDATE_AUTO_OFF:-}" ] && hold "BRAIN_UPDATE_AUTO_OFF is set"
+printf '%s\n' "-"   # the explicit no-hold answer - silence is never read as one
 exit 0

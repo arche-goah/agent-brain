@@ -46,6 +46,7 @@ if [ $rc -eq 0 ] && [[ "$out" == *"PIN-CHECK GREEN"* ]]; then ok "tag + pin chec
 # pinned as a gitlink. The stub update logs its run and, given UPD_PIN, commits that sha as the brain's core pin.
 mkdir -p "$T/brain/core/scripts"
 printf '%s\n' '#!/usr/bin/env bash' 'printf "ran root=%s\n" "$BRAIN_UPDATE_ROOT" > "$UPD_LOG"' \
+  '[ -d "$BRAIN_UPDATE_ROOT/.claude-state/brain-update-auto.lock" ] && echo "lock held during the run" >> "$UPD_LOG"' \
   'if [ -n "${UPD_PIN:-}" ]; then git -C "$BRAIN_UPDATE_ROOT" update-index --cacheinfo "160000,$UPD_PIN,core" && git -C "$BRAIN_UPDATE_ROOT" -c user.name=t -c user.email=t@example.invalid commit -q -m pin; fi' \
   'exit "${UPD_RC:-0}"' > "$T/brain/core/scripts/brain-update.sh"
 GC() { git -C "$T/brain/core" -c user.name=t -c user.email=t@example.invalid "$@"; }
@@ -59,13 +60,31 @@ rm -f "$T/upd.log"; out="$(U)"; rc=$?
 if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: held until 2999-01-01"*"show day"*"bring $T/brain to v1.0.1 by hand: bash core/scripts/brain-update.sh"* ]]; then
   ok "a hold date in the brain: the update is not run, the release ends 0 with the held NOTE"
 else bad "held by date rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+# delta review of #1009: a broken reader (fails silently, or truncated to 0 bytes) is no "no hold" - the show-day hold
+# above must still hold. Only the reader's explicit `-` lets the update run.
+printf 'exit 2\n' > "$T/w/scripts/core-update-hold.sh"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: the hold reader"*"failed (rc 2"* ]]; then
+  ok "a hold reader that exits 2 silently holds the update"
+else bad "reader exit 2 rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+: > "$T/w/scripts/core-update-hold.sh"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: the hold reader"*"failed (rc 0, no answer)"* ]]; then
+  ok "an empty hold reader (0 bytes) holds the update"
+else bad "empty reader rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+cp "$SRC/scripts/core-update-hold.sh" "$T/w/scripts/core-update-hold.sh"
 rm -f "$T/brain/.claude/rules/core-update.json"
 mkdir -p "$T/brain/.claude-state/brain-update-auto.lock"
 rm -f "$T/upd.log"; out="$(U)"; rc=$?
 if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: an automatic run is still going"* ]]; then
   ok "an automatic run still going (its lock): the update is not run, the release ends 0 with the held NOTE"
 else bad "held by lock rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
-rmdir "$T/brain/.claude-state/brain-update-auto.lock"
+# a lock older than an hour is a run that died: taken over, as at a session start
+touch -t 200001010000 "$T/brain/.claude-state/brain-update-auto.lock"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ -e "$T/upd.log" ] && [[ "$out" != *"local update held"* ]] && [ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then
+  ok "a lock older than an hour is taken over and released"
+else bad "stale lock rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
 # review of #1009, blocking 2: exit 0 without the pin on the tag (beta plugin not enabled / not installed) is no success
 rm -f "$T/upd.log"; out="$(U)"; rc=$?
 if [ $rc -eq 1 ] && [ -e "$T/upd.log" ] && [[ "$out" == *"LOCAL UPDATE FAILED"*"committed core pin is $(GB rev-parse HEAD:core), not v1.0.1"* ]] && [[ "$out" != *"LOCAL UPDATE: "* ]]; then
@@ -73,10 +92,15 @@ if [ $rc -eq 1 ] && [ -e "$T/upd.log" ] && [[ "$out" == *"LOCAL UPDATE FAILED"*"
 else bad "update 0 without the pin rc=$rc: $out"; fi
 out="$(UPD_RC=1 U)"; rc=$?
 [ $rc -ne 0 ] && [[ "$out" == *"LOCAL UPDATE FAILED"* ]] && ok "a failed local update fails the tag step" || bad "failed update rc=$rc: $out"
+[ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ] && ok "the lock is released after a failed update" || bad "the lock outlived a failed update"
 rm -f "$T/upd.log"; out="$(UPD_PIN="$merge" U)"; rc=$?
 if [ $rc -eq 0 ] && grep -q "ran root=$T/brain" "$T/upd.log" 2>/dev/null && [[ "$out" == *"LOCAL UPDATE: "* ]] && [ "$(GB rev-parse HEAD:core)" = "$merge" ]; then
   ok "after a green pin check the brain's update runs on that brain and its pin is read back on the tag"
 else bad "local update rc=$rc log=$(cat "$T/upd.log" 2>/dev/null): $out"; fi
+# delta review of #1009: the release TAKES the start's lock for its update, so a session start meanwhile holds
+if grep -q "lock held during the run" "$T/upd.log" 2>/dev/null && [ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then
+  ok "the release holds the auto-update lock during its update and releases it after"
+else bad "lock during/after: log=$(cat "$T/upd.log" 2>/dev/null), lock after=$([ -d "$T/brain/.claude-state/brain-update-auto.lock" ] && echo yes || echo no)"; fi
 rm -f "$T/upd.log"
 out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R check 1.0.2)"
 [ ! -e "$T/upd.log" ] && ok "negative control: check alone never runs the update" || bad "check ran the update"

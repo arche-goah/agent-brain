@@ -168,13 +168,32 @@ PYEOF
     # The brain's standing holds bind this run as they bind the automatic one at a start (content review of #1009,
     # blocking 1: a release on a held show machine moved core/ and pushed the pin anyway) - the one reader both use,
     # plus a standing lock (an automatic run still going). The release itself is done; only the local update waits.
+    # Only the reader's explicit `-` means "no hold"; empty output or another exit code holds (delta review of #1009).
     if [ -f "$D/scripts/core-update-hold.sh" ]; then
-      hold=$(cd "$brain" && bash "$D/scripts/core-update-hold.sh" 2>/dev/null | tr -d '\r')
+      hold=$(cd "$brain" && bash "$D/scripts/core-update-hold.sh" 2>/dev/null); hrc=$?
+      hold="${hold//$'\r'/}"
+      if [ "$hrc" -ne 0 ] || [ -z "$hold" ]; then
+        hold="the hold reader scripts/core-update-hold.sh of this core clone failed (rc $hrc$([ -z "$hold" ] && printf ', no answer')) - it holds"
+      elif [ "$hold" = "-" ]; then
+        hold=""
+      fi
     else
       hold="the hold reader scripts/core-update-hold.sh is missing in this core clone"
     fi
-    [ -z "$hold" ] && [ -d "$brain/.claude-state/brain-update-auto.lock" ] && \
-      hold="an automatic run is still going (lock .claude-state/brain-update-auto.lock)"
+    # One update at a time: the release TAKES the lock the session start takes (the same mkdir(2) through Python - the
+    # mkdir tool of uutils says "created" for an existing directory, OS-26 - and the same takeover of a lock older than an
+    # hour), so a start during this update holds instead of starting a second one (delta review of #1009). The path is
+    # relative to the brain, so Python on Windows never gets a Git Bash path (OS-19).
+    lock=".claude-state/brain-update-auto.lock"
+    if [ -z "$hold" ]; then
+      mkdir -p "$brain/.claude-state"
+      [ -d "$brain/$lock" ] && [ -n "$(find "$brain/$lock" -maxdepth 0 -mmin +60 2>/dev/null)" ] && rmdir "$brain/$lock" 2>/dev/null
+      if (cd "$brain" && "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$lock" 2>/dev/null); then
+        trap 'rmdir "$brain/$lock" 2>/dev/null' EXIT
+      else
+        hold="an automatic run is still going (lock $lock)"
+      fi
+    fi
     if [ -n "$hold" ]; then
       echo "NOTE local update held: $hold - bring $brain to $TAG by hand: bash core/scripts/brain-update.sh"
       exit 0
