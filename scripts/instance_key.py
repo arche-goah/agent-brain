@@ -62,7 +62,7 @@ def device_parked(cfg, env=None):
     for e in (dev or {}).get("parked", []):
         # The same two forms as the brain-wide `parked`: a bare regex, or {"match": regex, ...}.
         pat = e if isinstance(e, str) else e.get("match") if isinstance(e, dict) else None
-        if pat:
+        if isinstance(pat, str) and pat:  # {"match": 5} is skipped, not a TypeError past the readers' re.error guard
             out.append(re.compile(pat, re.I))
     return out
 
