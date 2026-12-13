@@ -287,63 +287,27 @@ if [[ -n "$upd" ]]; then
   bu_source=""
   [[ "${HOOK_INPUT:-}" =~ \"source\"[[:space:]]*:[[:space:]]*\"([A-Za-z_-]*)\" ]] && bu_source="${BASH_REMATCH[1]}"
   [[ -n "$bu_source" && "$bu_source" != startup ]] && bu_hold="this is a $bu_source of a running session, not a start (the update runs only at a real start)"
-  [[ -z "$bu_hold" && -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]] && bu_hold="core/ has local changes"
+  # The standing holds (local changes, branch, no tags, the machine profile switch, core-update.json, BRAIN_UPDATE_AUTO_OFF)
+  # have ONE reader, shared with release.sh tag (content review of #1009: the release ran the update past all of them).
+  # Only its explicit `-` means "no hold": a missing reader, empty output or an exit code other than 0 holds - fail
+  # closed, like every hold here (delta review of #1009: a reader exiting 2 or truncated to 0 bytes started the update).
   if [[ -z "$bu_hold" ]]; then
-    bu_branch=$(git -C core symbolic-ref -q --short HEAD 2>/dev/null)
-    if [[ -n "$bu_branch" ]]; then
-      bu_hold="core/ is on branch $bu_branch (work in progress there)"
-    elif [[ -z "$(git -C core tag -l 2>/dev/null | head -n 1)" ]]; then
-      # A shallow or tagless submodule clone: the hold would never lift by itself (review 2026-11-27).
-      bu_hold="core/ carries no tags (a shallow or tagless clone) - run bash core/scripts/brain-update.sh by hand once, it fetches them"
+    if [[ -f "$HERE/../scripts/core-update-hold.sh" ]]; then
+      bu_hold=$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null); bu_hrc=$?
+      bu_hold="${bu_hold//$'\r'/}"
+      if [[ "$bu_hrc" -ne 0 || -z "$bu_hold" ]]; then
+        bu_hold="the hold reader core/scripts/core-update-hold.sh failed (rc $bu_hrc$([[ -z "$bu_hold" ]] && printf ', no answer')) - it holds"
+      elif [[ "$bu_hold" == "-" ]]; then
+        bu_hold=""
+      fi
+    else
+      bu_hold="core/scripts/core-update-hold.sh is missing (the hold reader) - it holds"
     fi
-  fi
-  if [[ -z "$bu_hold" && -f "$HERE/../scripts/machine-key.sh" ]]; then
-    # shellcheck source=../scripts/machine-key.sh
-    bu_key=$(. "$HERE/../scripts/machine-key.sh" 2>/dev/null && machine_key 2>/dev/null)
-    if [[ -n "$bu_key" && -f "config/machines/$bu_key.md" ]] && \
-       tr -d '\r' < "config/machines/$bu_key.md" | grep -aiqE '^- (Session pull|Core update):[[:space:]]*off'; then
-      bu_hold="switched off on this machine (config/machines/$bu_key.md)"
-    fi
-  fi
-  if [[ -z "$bu_hold" && -e ".claude/rules/core-update.json" ]]; then
-    bu_hold=$("$PY" -c '
-import datetime, json, re
-p = ".claude/rules/core-update.json"
-try:
-    raw = open(p, "rb").read()
-    enc = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-    d = json.loads(raw.decode(enc))
-except Exception as e:
-    print("%s exists but is not readable as a hold (%s) - fix it; it holds until then" % (p, type(e).__name__)); raise SystemExit
-if not isinstance(d, dict):
-    print("%s is no JSON object - fix it; it holds until then" % p); raise SystemExit
-d = {str(k).lower(): v for k, v in d.items()}
-why = str(d.get("reason") or "no reason given")
-if "auto" in d and d["auto"] is not True:
-    print("%s sets auto %s (%s)" % (p, json.dumps(d["auto"]), why))
-elif "hold_until" in d:
-    u = str(d["hold_until"])
-    try:
-        ok = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", u)) and datetime.date.fromisoformat(u)
-    except ValueError:
-        ok = False
-    if not ok:
-        print("%s hold_until %s is no YYYY-MM-DD date - fix it; it holds until then" % (p, json.dumps(u)))
-    elif u >= datetime.date.today().isoformat():
-        print("held until %s by %s (%s)" % (u, p, why))
-    else:
-        print("-")
-else:
-    print("-")
-' 2>/dev/null | tr -d '\r')
-    [[ -z "$bu_hold" ]] && bu_hold=".claude/rules/core-update.json could not be read (no working Python) - it holds"
-    [[ "$bu_hold" == "-" ]] && bu_hold=""
   fi
   if [[ -z "$bu_hold" && -s "$BU_LAST" && "$(head -n 1 "$BU_LAST" | tr -d '\r ')" != 0 ]]; then
     bu_age=$(( $(date +%s) - $(sed -n 2p "$BU_LAST" | tr -d '\r ' | grep -a '^[0-9][0-9]*$' || echo 0) ))
     (( bu_age < ${BU_QUIET_H:-6} * 3600 )) && bu_hold="the last automatic run failed $((bu_age / 60)) min ago - the next try waits ${BU_QUIET_H:-6} h"
   fi
-  if [[ -z "$bu_hold" && -n "${BRAIN_UPDATE_AUTO_OFF:-}" ]]; then bu_hold="BRAIN_UPDATE_AUTO_OFF is set"; fi
   if [[ -z "$bu_hold" && ! -f "$HERE/../scripts/brain-update.sh" ]]; then bu_hold="core/scripts/brain-update.sh is missing"; fi
   if [[ -z "$bu_hold" ]]; then
     mkdir -p .claude-state
