@@ -188,18 +188,19 @@ PYEOF
     if [ -z "$hold" ]; then
       mkdir -p "$brain/.claude-state"
       [ -d "$brain/$lock" ] && [ -n "$(find "$brain/$lock" -maxdepth 0 -mmin +60 2>/dev/null)" ] && rmdir "$brain/$lock" 2>/dev/null
-      if (cd "$brain" && "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$lock" 2>/dev/null); then
-        trap 'rmdir "$brain/$lock" 2>/dev/null' EXIT
-      else
-        hold="an automatic run is still going (lock $lock)"
-      fi
+      (cd "$brain" && "$PY" -c 'import os, sys; os.mkdir(sys.argv[1])' "$lock" 2>/dev/null) \
+        || hold="an automatic run is still going (lock $lock)"
     fi
     if [ -n "$hold" ]; then
       echo "NOTE local update held: $hold - bring $brain to $TAG by hand: bash core/scripts/brain-update.sh"
       exit 0
     fi
-    BRAIN_UPDATE_ROOT="$brain" bash "$brain/core/scripts/brain-update.sh" \
-      || { echo "LOCAL UPDATE FAILED: $brain is not on $TAG - read the FAIL lines above"; exit 1; }
+    # The lock goes when brain-update.sh has RETURNED, never from an EXIT trap: a TERM/HUP to this script alone ran the
+    # trap while brain-update.sh went on as an orphan, and a start could take the lock for a second run (third review of
+    # #1009). A signal leaves the lock; it is taken over after an hour, as at the session start.
+    BRAIN_UPDATE_ROOT="$brain" bash "$brain/core/scripts/brain-update.sh"; bu=$?
+    rmdir "$brain/$lock" 2>/dev/null
+    [ "$bu" -eq 0 ] || { echo "LOCAL UPDATE FAILED: $brain is not on $TAG - read the FAIL lines above"; exit 1; }
     # exit 0 is no proof: brain-update.sh ends 0 without moving core/ when the beta channel plugin is not enabled or
     # not installed (review of #1009, blocking 2). The brain's committed pin is the measurement.
     now=$(git -C "$brain" rev-parse -q --verify HEAD:core 2>/dev/null)

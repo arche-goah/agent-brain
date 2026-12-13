@@ -48,6 +48,7 @@ mkdir -p "$T/brain/core/scripts"
 printf '%s\n' '#!/usr/bin/env bash' 'printf "ran root=%s\n" "$BRAIN_UPDATE_ROOT" > "$UPD_LOG"' \
   '[ -d "$BRAIN_UPDATE_ROOT/.claude-state/brain-update-auto.lock" ] && echo "lock held during the run" >> "$UPD_LOG"' \
   'if [ -n "${UPD_PIN:-}" ]; then git -C "$BRAIN_UPDATE_ROOT" update-index --cacheinfo "160000,$UPD_PIN,core" && git -C "$BRAIN_UPDATE_ROOT" -c user.name=t -c user.email=t@example.invalid commit -q -m pin; fi' \
+  '[ -n "${UPD_SLEEP:-}" ] && sleep "$UPD_SLEEP"' \
   'exit "${UPD_RC:-0}"' > "$T/brain/core/scripts/brain-update.sh"
 GC() { git -C "$T/brain/core" -c user.name=t -c user.email=t@example.invalid "$@"; }
 GB() { git -C "$T/brain" -c user.name=t -c user.email=t@example.invalid "$@"; }
@@ -101,6 +102,17 @@ else bad "local update rc=$rc log=$(cat "$T/upd.log" 2>/dev/null): $out"; fi
 if grep -q "lock held during the run" "$T/upd.log" 2>/dev/null && [ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then
   ok "the release holds the auto-update lock during its update and releases it after"
 else bad "lock during/after: log=$(cat "$T/upd.log" 2>/dev/null), lock after=$([ -d "$T/brain/.claude-state/brain-update-auto.lock" ] && echo yes || echo no)"; fi
+# third review of #1009: TERM to release.sh alone while its update still runs must not free the lock (an EXIT trap did,
+# and a start could begin a second update next to the orphan)
+rm -f "$T/upd.log"
+(cd "$T/w" && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+  RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" UPD_PIN="$merge" UPD_SLEEP=3 exec bash scripts/release.sh tag 1.0.1 >/dev/null 2>&1) &
+rp=$!
+for _ in $(seq 1 100); do grep -q '^ran ' "$T/upd.log" 2>/dev/null && break; sleep 0.1; done
+kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+if [ -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then ok "TERM to the release during its update leaves the lock (no second update beside the orphan)"
+else bad "TERM freed the lock while the update ran on"; fi
+sleep 3; rmdir "$T/brain/.claude-state/brain-update-auto.lock" 2>/dev/null
 rm -f "$T/upd.log"
 out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R check 1.0.2)"
 [ ! -e "$T/upd.log" ] && ok "negative control: check alone never runs the update" || bad "check ran the update"
