@@ -215,5 +215,26 @@ with tempfile.TemporaryDirectory() as d:
     git("add", proto)
     check(staged() == 0, "--staged: a NEW lesson naming a wired gate passes")
 
+# manifest "the path shaped" (2026-12-10): a tool, writer, default or reader binds without being a gate - when the
+# carrier line DECLARES it and the file has a test. A script only named stays a report.
+with tempfile.TemporaryDirectory() as d:
+    build_brain(d)
+    for n in ("write-row.py", "test-write-row.sh", "read-row.py"):
+        with open(os.path.join(d, "scripts", n), "w", encoding="utf-8") as f:
+            f.write("# fixture\n")
+    with open(os.path.join(d, "docs", "protocol.md"), "w", encoding="utf-8") as f:
+        f.write("# p\n\n## 2026-12-10 - Declared and tested writer\n\nCarrier: writer: `scripts/write-row.py`.\n\n"
+                "## 2026-12-10 - Declared reader without a test\n\nCarrier: reader: scripts/read-row.py\n\n"
+                "## 2026-12-10 - Tested script only named\n\nCarrier: `scripts/write-row.py` once in a while.\n")
+    out = subprocess.run([sys.executable, SCRIPT, "--repo", d, "--json"], capture_output=True, text=True, encoding="utf-8", env=ENV)
+    got = {r["title"]: r["class"] for r in json.loads(out.stdout)["entries"]}
+    check(got.get("Declared and tested writer") == "PATH", "a declared, tested writer binds (PATH)")
+    check(got.get("Declared reader without a test") == "REPORT", "control: a declared carrier without a test does not bind")
+    check(got.get("Tested script only named") == "REPORT", "control: a tested script that is only named stays REPORT")
+    with open(os.path.join(d, "docs", "protocol.md"), "w", encoding="utf-8") as f:
+        f.write("# p\n\n## 2026-12-10 - Bound by a writer\n\nCarrier: writer: `scripts/write-row.py`.\n")
+    g = subprocess.run([sys.executable, SCRIPT, "--repo", d, "--gate", "--since", "2026-12-10"], capture_output=True, text=True, encoding="utf-8", env=ENV)
+    check(g.returncode == 0, "--gate accepts a declared, tested writer")
+
 print(f"carrier-audit-test: {'all passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)
