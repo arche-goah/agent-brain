@@ -129,6 +129,9 @@ kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
 # mv - the hook seam runs exactly there. The append goes through the log's own lock (boot_append), so it waits and survives.
 seed 10 10 10 10 10 10
 BOOTUP_TIMEOUT_S=100000 BOOTUP_TEST_IN_REWRITE="boot_append '2026-12-12T09:00:00 started 424242' & sleep 0.5" run >/dev/null
+# the append runs in the background of the start: the start's bash ends without waiting for it, so the line may land a
+# moment after run() returns (red on a loaded macOS runner, train/next full run 2026-12-13) - poll, up to the lock's 2 s
+for _ in $(seq 1 30); do grep -q "^2026-12-12T09:00:00 started 424242\$" "$L" && break; sleep 0.1; done
 grep -q "^2026-12-12T09:00:00 started 424242\$" "$L" && echo "ok   a start appending during another's rewrite is not lost" || { echo "FAIL concurrent start line lost"; fail=1; }
 [ -d "$L.lock" ] && { echo "FAIL the log lock stays after the run"; fail=1; } || echo "ok   no lock left behind"
 [ "$fail" = 0 ] && echo "bootup-time-budget: all cases pass" || { echo "bootup-time-budget: FAILURES"; exit 1; }
