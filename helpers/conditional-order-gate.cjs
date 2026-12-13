@@ -159,12 +159,17 @@ function buildRegex(cwd) {
 // of another class than the one the sentence names - "once the pin is due, collect" held a branch push - and all 45
 // passed with CONDITION-NONE or with a CONDITION-MET about another action). When the condition sentence names an
 // action of some class and the held call belongs to none of the named classes, the condition is not about this call.
-// A sentence that names no action class still holds (the word alone decides, as before). English built-ins; the
-// instance adds its language as `action_patterns` {class: [regex]} in condition-patterns.json.
+// A sentence that names no action class holds a shell call only when it says to wait (WAIT_WORDS): replay 2026-12-13
+// (macOS instance, 227 holds in 30 days): 148 came from sentences naming no action class - "dann" as a particle
+// ("that would look better aligned then"), a decision to wait for others ("then we wait for more"), a device
+// describing itself ("... then the window reloads") - and none bound the held push, comment or merge; 3 of them
+// said to wait ("only once the helpers rest") and still hold. English built-ins; the instance adds its language
+// as `action_patterns` {class: [regex]} in condition-patterns.json.
+const WAIT_WORDS = /\bwarte\b|\berst\s+(?:nach|wenn|danach)\b|\bwait\b|\buntil\b|\bnot\s+before\b|\bnicht\s+vor\b/iu;
 const ACTION_WORDS = {
   push: ['\\bpush\\w*', '\\bupload\\w*'],
   merge: ['\\bmerg\\w*'],
-  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b'],
+  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b', '\\bready\\b', '\\bdraft\\b'],
   release: ['\\btag\\w*', '\\brelease\\w*', '\\bpin\\w*', '\\btrain\\b', '\\bbeta\\b', '\\bstable\\b', '\\bversion\\w*', '\\bcut\\b'],
   post: ['\\bcomment\\w*', '\\bpost\\w*', '\\banswer\\w*', '\\brepl\\w*', '\\bissue\\w*'],
   run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*', '\\brun\\b', '\\bstart\\w*'],
@@ -193,11 +198,12 @@ function actionClasses(cwd) {
   return out;
 }
 
-/** True when the sentence names an action class and the call belongs to none of the named ones. */
+/** True when the condition is not about this call: the sentence names action classes the call belongs to none of,
+ *  or names none at all and does not say to wait. */
 function otherAction(sentence, tool, cmd, cwd) {
   const cls = actionClasses(cwd);
   const named = Object.keys(cls).filter((k) => cls[k].test(sentence));
-  if (!named.length) return false;
+  if (!named.length) return !WAIT_WORDS.test(sentence);
   // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
   // GitHub class: never released on a guess (review fixtures of #686)
   const gh = ['pr', 'merge', 'release', 'post'];

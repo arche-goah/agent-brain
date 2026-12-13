@@ -102,13 +102,17 @@ mk "$T/release.jsonl" '"after the review, cut the release"' 0 ''
 run_case release block Bash '{"command":"gh release create v1.2.3 -R o/r --notes-file n.md"}'
 # 2026-12-05 (macOS, replay of 176 holds): the condition names an action of another class than the held call -
 # "once the pin is due, we collect" bound the release, not a branch push. A sentence naming the call's own class, or
-# naming no action at all, still holds.
+# naming no action at all holds only when it says to wait (replay 2026-12-13).
 mk "$T/other-class.jsonl" '"once a pin is due, cut the release"' 0 ''
 run_case other-class allow Bash '{"command":"git -C /x/y push -q origin feat/x"}'
 mk "$T/same-class.jsonl" '"once a pin is due, push the branch"' 0 ''
 run_case same-class block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
 mk "$T/no-class.jsonl" '"then it holds"' 0 ''
-run_case no-class block Bash '{"command":"git push origin feat/x"}'
+run_case no-class allow Bash '{"command":"git push origin feat/x"}'
+mk "$T/no-class-wait.jsonl" '"then wait until the other side is done"' 0 ''
+run_case no-class-wait block Bash '{"command":"git push origin feat/x"}'
+mk "$T/no-class-de.jsonl" '"dann warten wir noch auf weitere"' 0 ''
+run_case no-class-de allow Bash '{"command":"git push origin feat/x"}'
 mk "$T/pr-view.jsonl" '"after the mac answers, update the PR text"' 0 ''
 run_case pr-view allow Bash '{"command":"gh pr view 681 -R o/r --json body"}'
 # 2026-11-28, review of #686 (Windows): the forms the regex missed, now read through the shared gh parser
@@ -243,11 +247,11 @@ run_case disc allow Workflow '{"scriptPath":"x.js"}' "$T/empty"
 # Only user/assistant records are the conversation; the blob must not become the operator text.
 mk "$T/blob.jsonl" '"weiter im programm"' 0 ''
 printf '{"type":"api-request-blob","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>\\n**SECHS KREISE — wer entscheidet** (2026-09-21; kanonisch)\\n</system-reminder>"}]}}\n' >> "$T/blob.jsonl"
-run_case blob allow Bash '{"command":"git push"}'
+run_case blob allow Workflow '{"script":"x"}'
 # discriminator: the same record as a real user record IS the operator's text and blocks
 mk "$T/blob-as-user.jsonl" '"weiter im programm"' 0 ''
 printf '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"**SECHS KREISE — wer entscheidet** (2026-09-21; kanonisch)"}]}}\n' >> "$T/blob-as-user.jsonl"
-run_case blob-as-user block Bash '{"command":"git push"}'
+run_case blob-as-user block Workflow '{"script":"x"}'
 
 # --- the measured shape (2026-11-07, held twice: git push and gh pr comment): a condition in the FIRST prompt, then the
 # operator's answer in the question tool without one. The answer is the newest operator word and ends the window.
@@ -272,11 +276,11 @@ run_case qa-refused block Bash '{"command":"git push origin feat/x"}'
 # origin.kind "peer" and carries a condition word; the operator's own words carry "human".
 mk "$T/peer.jsonl" '"weiter im programm"' 0 ''
 printf '{"type":"user","isMeta":true,"origin":{"kind":"peer","from":"a1"},"message":{"role":"user","content":"[Subagent hand-back] take it out of draft sobald 1 and 2 are in"}}\n' >> "$T/peer.jsonl"
-run_case peer allow Bash '{"command":"git push"}'
+run_case peer allow Bash '{"command":"gh pr ready 12 -R o/r"}'
 # discriminator: the same text from the operator blocks
 mk "$T/peer-as-human.jsonl" '"weiter im programm"' 0 ''
 printf '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"take it out of draft sobald 1 and 2 are in"}}\n' >> "$T/peer-as-human.jsonl"
-run_case peer-as-human block Bash '{"command":"git push"}'
+run_case peer-as-human block Bash '{"command":"gh pr ready 12 -R o/r"}'
 # A timer-fired prompt (ScheduleWakeup, /loop: queuePriority "later", no human origin; measured
 # 2026-10-28, Claude Code 2.1.312) is the agent's own text, not the operator's last word.
 mk "$T/tick.jsonl" '"weiter im programm"' 0 ''
@@ -443,7 +447,7 @@ run_case cls-then block Workflow '{"name":"x"}' "$CIC"
 # the current gate were repeats on a prompt whose marker the agent had already written into an earlier command)
 {
   printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
-  printf '{"message":{"role":"user","content":"keine app tests mehr heute, tests auf morgen verschieben, dann weiter"}}\n'
+  printf '{"message":{"role":"user","content":"keine app tests mehr heute, tests auf morgen verschieben, dann weiter pushen"}}\n'
   printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git push # CONDITION-NONE: the condition binds the tests only, not this push"}}]}}\n'
   printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n'
 } > "$T/marker-earlier-call.jsonl"
@@ -451,7 +455,7 @@ run_case marker-earlier-call allow Bash '{"command":"git push"}'
 # negative control: the same turn without the earlier marker still holds
 {
   printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
-  printf '{"message":{"role":"user","content":"keine app tests mehr heute, tests auf morgen verschieben, dann weiter"}}\n'
+  printf '{"message":{"role":"user","content":"keine app tests mehr heute, tests auf morgen verschieben, dann weiter pushen"}}\n'
   printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status"}}]}}\n'
   printf '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n'
 } > "$T/marker-none-earlier.jsonl"
