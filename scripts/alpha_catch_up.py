@@ -25,7 +25,8 @@ guard denies. A guard that cannot be asked (no node, an error) refuses too: the 
 core/ with tracked local changes is refused (exit 1): the merge would mix them in. A merge that fails
 for another reason than a conflict (an untracked file in the way) is reported with git's own message.
 Fetch: 5 s bound per branch, and after the first failed fetch the rest of the run fetches nothing (an
-unreachable origin costs one bound, not one per branch). A branch not fetched says so, also when an older
+unreachable origin costs one bound, not one per branch). A branch gone on origin is no failed fetch in this
+sense: origin answered, the next branch is still fetched. A branch not fetched says so, also when an older
 remote ref still exists: its count is from that stale ref.
 `behind()` is also read by local-machinery.py at the session start.
 Fixture: scripts/test-alpha-catch-up.sh.
@@ -46,8 +47,9 @@ GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers"
 
 
 def git(core, *args, timeout=30):
+    # LC_ALL=C: behind() reads git's own words ("couldn't find remote ref"), so they must not be translated
     return subprocess.run(["git", "-C", core, *args], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout)
+                          encoding="utf-8", errors="replace", timeout=timeout, env={**os.environ, "LC_ALL": "C"})
 
 
 def branches(decl):
@@ -91,9 +93,14 @@ def behind(repo, decl, fetch=True):
                 r = git(core, "fetch", "-q", "origin", f"+refs/heads/{b}:{ref}", timeout=FETCH_TIMEOUT)
                 if r.returncode:
                     note = "not fetched: " + fetch_reason(r.stderr)
+                    # "couldn't find remote ref" is origin's answer (the branch is gone), not an unreachable origin:
+                    # the next branch is still fetched
+                    if "couldn't find remote ref" in note:
+                        note = "not fetched: the branch is gone on origin"
+                    else:
+                        failed = b
             except subprocess.TimeoutExpired:
                 note = f"not fetched: timeout after {FETCH_TIMEOUT} s"
-            if note:
                 failed = b
         tip = git(core, "rev-parse", "--verify", "-q", ref + "^{commit}").stdout.strip()
         if not tip:

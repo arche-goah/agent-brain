@@ -96,6 +96,12 @@ out=$(ACU --check); [[ $out == *"feat/gone"*"not"* ]] && ok "a branch missing on
 # Windows review of #864: the fetch reason is git's fatal line, not its last line
 out=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import alpha_catch_up as a; print(a.fetch_reason("fatal: unable to access x: Could not resolve host\nPlease make sure you have the correct access rights\nand the repository exists."))' "$(nat "$HERE")")
 [[ $out == "fatal: unable to access x: Could not resolve host" ]] && ok "a failed fetch names git's fatal line" || bad "fetch reason: $out"
+# A branch gone on origin (merged and deleted) is an answer FROM origin: it costs no other branch its fetch
+# (measured 2026-12-12: every branch declared after a deleted one read "skipped after the failed fetch").
+printf '{"alpha":{"k":{"kind":"test","core_branch":"feat/gone"},"k2":{"kind":"test","core_branch":"feat/x"}}}' > "$T/b/.claude/rules/local-machinery.json"
+out=$(ACU --check)
+[[ $out == *"feat/gone"*"gone on origin"* && $out == *"feat/x"*"ahead"* && $out != *"skipped after"* ]] \
+  && ok "a branch gone on origin does not stop the next branch's fetch" || bad "gone then next: $out"
 mv "$T/b/core/.git" "$T/b/core/.git-away"
 out=$(ACU --check); [[ $out == *"is not a git checkout"* ]] && ok "a core/ without .git is said so, not 'no alpha'" || bad "no checkout: $out"
 mv "$T/b/core/.git-away" "$T/b/core/.git"
