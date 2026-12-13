@@ -190,6 +190,11 @@
       "was": "a release written or tagged by scripts/release.sh (wagon: version, changelog and the beta pin; tag: the release tag) - the train review of 2026-12-09 fed it and no guard saw the pin write or the tag push",
       "instead": "The release carries the operator's word for exactly this version - the word the train was cut with. Quote it in the marker with its date; without it, collect the train and ask.",
       "needs_operator_word": true
+    },
+    {
+      "pattern": "\\bgh\\s+pr\\s+create\\b(?![^|;&]*--base[=\\s]+train/next\\b)(?=[^|;&]*(?:-R|--repo)[=\\s]+[\\w.-]+/agent-brain\\b)",
+      "was": "a core PR opened without `--base train/next` - it lands on `main`, the GitHub default; measured 2026-12-13: two open core PRs (one per OS instance) targeted `main` three days after `train/next` became the fixed train branch, and AGENTS.md still named `main`",
+      "instead": "Open core PRs against the train branch: `gh pr create -R <owner>/agent-brain --base train/next ...` (AGENTS.md point 12, CONTRIBUTING.md). `main` takes only the release PR from `train/next`, which release.sh opens."
     }
   ]
 }

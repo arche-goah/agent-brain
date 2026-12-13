@@ -583,6 +583,11 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: worktree add with an absolute path" Bash command "git -C /b/core worktree add -b fix/x /tmp/s/wt-x origin/main" allow
   tr_probe "mechanism-guard/core rule: worktree add with a home path" Bash command "git -C /b/core worktree add ~/wt-x main" allow
   tr_probe "mechanism-guard/core rule: marker quoting the operator" Bash command "gh api -X PUT repos/o/r/pulls/5/merge  # MECHANISM-OK: operator 2026-10-12 \\\"merge it via the API\\\"" allow
+  # 2026-12-13: two core PRs (one per OS instance) opened against main after train/next became the train branch
+  tr_probe "mechanism-guard/core rule: core PR without a base" Bash command "gh pr create -R o/agent-brain --title t --body-file b.md" block
+  tr_probe "mechanism-guard/core rule: core PR against main" Bash command "gh pr create --repo o/agent-brain --base main --body-file b.md" block
+  tr_probe "mechanism-guard/core rule: core PR against train/next" Bash command "gh pr create -R o/agent-brain --base train/next --body-file b.md" allow
+  tr_probe "mechanism-guard/core rule: suite PR without a base" Bash command "gh pr create -R o/show-tools --body-file b.md" allow
   # CI is never waited for in the foreground (operator 2026-10-13: a core run takes ~15 min)
   tr_probe "mechanism-guard/core rule: ci-watch in the foreground" Bash command "bash core/scripts/ci-watch.sh pr o/r 5" block
   tr_probe "mechanism-guard/core rule: gh run watch in the foreground" Bash command "gh run watch 123 -R o/r" block
