@@ -141,6 +141,15 @@ out=$(SHARED_MEMORY_SELF=desk-box run fd2)
 has "open for us: 1 —" "$out" && ! has "[parked]" "$out" && ok "negative control: another machine still lists it" || bad "device park leaked to another machine: $out"
 out=$(SHARED_MEMORY_SELF= run fd3)
 has "open for us: 1 —" "$out" && ! has "[parked]" "$out" && ok "negative control: no machine id, nothing device-parked" || bad "device park without id: $out"
+# Content review of #1000: a broken pattern for one machine keeps the brain-wide park and says so.
+printf '%s\n' '{"parked":["grandma"],"devices":{"content-box":{"parked":["(broken"]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd4)
+has "answer anyway: receipt, state, when it resumes" "$out" && ok "broken device pattern keeps the brain-wide park" || bad "broken device pattern emptied the brain-wide park: $out"
+has "device park NOT applied" "$out" && ok "broken device pattern is named" || bad "broken device pattern silent: $out"
+# The dict form of brain-wide parked, and a machine key with capitals, park too.
+printf '%s\n' '{"devices":{"Content-Box":{"parked":[{"match":"grandma"}]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd5)
+has "[parked]" "$out" && ! has "open for us: 1 — ai 1" "$out" && ok "dict entry and capitalised machine key park" || bad "dict/capital device park: $out"
 
 # Pull requests (a saved GraphQL answer stands in for gh): whose move it is, dated waits,
 # the shown date, parked repos. Viewer = me.

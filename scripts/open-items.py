@@ -1197,12 +1197,18 @@ def main():
     try:
         rules = parked_rules(cfg)
         parked_rx = [rx for rx, _, _ in rules]
-        device_rx = device_parked(cfg)
         names =[re.escape(n) for n in cfg.get("humans", [])]
         # "an <name>" / "to <name>", but not a machine id built from the name (name-macos).
         human_rx = re.compile(r"\b(an|to|for)\s+(" + "|".join(names) + r")\b(?![-\w])") if names else None
     except re.error:
-        rules, parked_rx, device_rx, human_rx = [], [], [], None
+        rules, parked_rx, human_rx = [], [], None
+    # Its own try (content review of #1000): one broken pattern for one machine must neither empty
+    # the brain-wide parks and the human addressing above nor park nothing in silence.
+    try:
+        device_rx = device_parked(cfg)
+    except re.error as e:
+        print(f"!! device park NOT applied: a pattern in open-items.json devices does not compile ({e})")
+        device_rx = []
 
     seen = load_json(seen_file, {})
     old = seen.get("items", {})
