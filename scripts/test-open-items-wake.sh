@@ -61,7 +61,7 @@ prs peer-x 2026-10-20T08:00:00Z desk-suite
 out=$(run)
 has "[wake|human] 2026-10-20 lightdesk" "$out" && ok "a new PR of the party wakes the domain (human item)" || bad "PR did not wake: $out"
 has "ask the operator whether to unpark" "$out" && ok "the line says what to do" || bad "no instruction: $out"
-has "human 1" "$out" && ok "counted as an operator item" || bad "not counted as human: $out"
+has "tasks for the operator: parked domain lightdesk" "$out" && ok "named as an operator task in the head line" || bad "not named as an operator task: $out"
 
 # 4. a shared-memory fact file of the party after since (PR old again)
 prs peer-x 2026-09-09T10:00:00Z desk-suite

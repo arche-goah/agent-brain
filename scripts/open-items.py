@@ -767,6 +767,9 @@ def next_release_waits(root):
 NOT_A_PROMPT = re.compile(r"^\s*(Stop hook feedback|<task-notification|<system-reminder|<local-command|<command-)")
 
 
+HEAD_RX = re.compile(r"open for us(?:: \d| \u2014| \\u2014)")
+
+
 def reached_a_human(transcript):
     """True when this session's transcript shows the open-items block at its start AND a
     human prompt after it — i.e. the list was really put in front of someone. Measured
@@ -779,7 +782,9 @@ def reached_a_human(transcript):
         with open(transcript, encoding="utf-8", errors="replace") as f:
             for line in f:
                 if not shown:
-                    shown = '"SessionStart' in line and "open for us:" in line
+                    # both head forms: `open for us: N` (before 2026-12-12) and `open for us —` (the dash also as the
+                    # JSON escape \u2014) - the new form alone left every counter at 1 (review of #1028)
+                    shown = '"SessionStart' in line and HEAD_RX.search(line) is not None
                     continue
                 try:
                     d = json.loads(line)
@@ -1375,15 +1380,29 @@ def main():
                     key=lambda i: (i["cls"] == "standing", -i["n"], i["date"]))
     waiting = [i for i in items if not i["parked"] and i["cls"] == "wait"]
     parked = [i for i in items if i["parked"]]
-    count = {c: sum(1 for i in active if i["cls"] == c) for c in ("ai", "human", "?", "standing")}
-    rep = {c: sum(1 for i in active if i["cls"] == c and i["n"] > 1) for c in ("ai", "human", "standing")}
-    print(f"open for us: {len(active)} — ai {count['ai']} · human {count['human']} · unclassified {count['?']}"
-          + (f" · standing {count['standing']}" if count["standing"] else "")
-          + (f" (+{len(waiting)} waiting on others or a date)" if waiting else "")
-          + (f" (+{len(parked)} parked)" if parked else "")
-          + (f" — already reported before and still open: ai {rep['ai']} · human {rep['human']}"
-             + (f" · standing {rep['standing']}" if rep["standing"] else "")
-             if rep["ai"] or rep["human"] or rep["standing"] else ""))
+    # The head line names its OBJECTS, never one total (operator decision 2026-12-12, question tool, "Wie das Dashboard"):
+    # a total over PRs, requests, ledger entries and session ends was relayed into replies turn after turn (96, 100, 99
+    # "for us", +330 waiting) while the operator's dashboard counted 54 changes - one word, two objects, and the operator
+    # could not tell them apart. Changes (PRs) are counted by whose move they wait on, the way the dashboard filters them;
+    # tasks are named, and only those the operator acts on; the AI's own items are the list below, no count to relay.
+    changes = [i for i in items if not i["parked"] and i["kind"] == "PR"]
+    # an unclassified PR is nobody's move yet (review of #1028): its own word, never folded into "ours"
+    moves = [("ours", sum(1 for i in changes if i["cls"] in ("ai", "standing"))),
+             ("the operator's", sum(1 for i in changes if i["cls"] == "human")),
+             ("others'", sum(1 for i in changes if i["cls"] == "wait")),
+             ("not yet classified", sum(1 for i in changes if i["cls"] == "?"))]
+    mine = [i for i in active if i["cls"] == "human" and i["kind"] != "PR"]
+    print("open for us — changes (PRs) by whose move: " + (" · ".join(f"{w} {n}" for w, n in moves if n) or "none")
+          # named by what they are about, never by a file name or a session id (review of #1028)
+          + "; tasks for the operator: " + (", ".join(re.sub(r"\s+", " ", i["text"]).strip()[:50] or i["ref"] for i in mine[:5])
+                                             + (f" (+{len(mine) - 5} more below)" if len(mine) > 5 else "") if mine else "none")
+          + "; own work: the list below (no total for the operator)")
+    if os.environ.get("OPEN_ITEMS_COUNTS") == "1":   # fixture seam: the per-class counts the head line carried before
+        count = {c: sum(1 for i in active if i["cls"] == c) for c in ("ai", "human", "?", "standing")}
+        print(f"counts (fixture seam): open for us: {len(active)} — ai {count['ai']} · human {count['human']} · unclassified {count['?']}"
+              + (f" · standing {count['standing']}" if count["standing"] else "")
+              + (f" (+{len(waiting)} waiting on others or a date)" if waiting else "")
+              + (f" (+{len(parked)} parked)" if parked else ""))
     if tick:
         shown = ", ".join(i["ref"] for i in tick[:8]) + (f" (+{len(tick) - 8} more)" if len(tick) > 8 else "")
         print(f"check green — tick it: {len(tick)} ledger entr(y/ies) whose check passes "
@@ -1416,7 +1435,7 @@ def main():
     if len(fold) <= collapse:
         fold = []
     # --top N (operator 2026-11-03, question tool: "counts + top 5"): the session start shows the N oldest items per side
-    # (own / for the operator); the counts stay in the head line and the rest is one command away. Measured the same
+    # (own / for the operator); the head line (objects, no total since 2026-12-12) stays whole and the rest is one command away. Measured the same
     # day: the start output was 17.9 KB with the list at 10.3 KB, and Claude Code cuts hook output past 10 000 characters
     # without a sign. Unclassified items always print — they must be classified.
     hidden = {"ai": [], "human": []}
@@ -1470,7 +1489,7 @@ def main():
             print(f"- [{i['kind']}|wait] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {i['wait']}")
     if parked:
         print(f"- [parked] {', '.join(i['ref'].rsplit('/', 1)[-1] for i in parked)}")
-    if count["?"]:
+    if any(i["cls"] == "?" for i in active):
         # No angle brackets in these hints: the session start escapes < and > to protect its
         # own wrapper, so '<id>' reached the operator as '&lt;id&gt;' (measured 2026-10-11).
         print("!! open for us: classify every '?' item once — core/scripts/open-items.py --classify 'ID=ai|human:WHY'")
