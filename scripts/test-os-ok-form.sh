@@ -64,6 +64,11 @@ review "control: a labelled result '<cmd> on Windows 11 / Git Bash: rc 0, all pa
 review "control: 'Measured on macOS at <sha>: rc=0, ALL passed' counts" "$MARK
 Measured on macOS at \`abc1234\`: rc=0, 65 OK, ALL passed" macOS abc1234 0
 
+# CI on #1044 (release-preflight-test.sh): the key marker in front of the verdict is no word of the sentence, and the
+# author's bracketed test label names its OS - both are the poster's own verdict.
+review "control: '<key marker> **Windows OK at head <sha>**' on one line counts" "$MARK **Windows OK at head abc1234**" Windows abc1234 0
+review "control: '**Test (Windows, Git Bash):** all cases pass' counts" "$MARK **Test (Windows, Git Bash):** all cases pass at abc1234." Windows abc1234 0
+
 # The merge gate reads the same form (suite seam: required OS from a deps file).
 GATE="$(native "$ROOT/helpers/merge-request-gate.cjs")"
 mkdir -p "$T/brain/.claude"

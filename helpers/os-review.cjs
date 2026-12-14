@@ -233,15 +233,20 @@ function handReview(text, os, opts = {}) {
  * Fit/Design/Cost/Gaps/Model. The line reader (saysOk) keeps its forms for the merge gate's per-line reading.
  */
 const LEAD_MARKUP = /^[\s>*_#`\-+\d.)\]\[]*/;
+// An HTML comment (the instance-key marker, a structured form) is no word of the sentence (release-preflight fixture on
+// #1044: "<!-- instance-key: def --> **Windows OK at head <sha>**" is the poster's own verdict and was read as relayed).
+const COMMENT = /<!--[\s\S]*?-->/g;
 function opensWith(sentence, os) {
-  return new RegExp(`^${osRx(os).source}`, 'i').test(String(sentence).replace(LEAD_MARKUP, ''));
+  return new RegExp(`^${osRx(os).source}`, 'i').test(String(sentence).replace(COMMENT, '').replace(LEAD_MARKUP, ''));
 }
 // the OS, an optional version, a bracket or "/ <shell>" qualifier and "at <sha | the head>", then the colon of a label
-// ("Measured on macOS at e2409fc9: rc=0 ...", "Fixture on Windows at the train head: ... passed")
+// ("Measured on macOS at e2409fc9: rc=0 ...", "Fixture on Windows at the train head: ... passed"); or the OS inside a
+// bracketed label ("**Test (Windows, Git Bash):** all cases pass", the author's test line of #376)
 function labelled(sentence, os) {
+  const t = String(sentence).replace(COMMENT, '').replace(/`[^`]*`/g, '``');
   return new RegExp(`${osRx(os).source}(?:\\s+\\d+(?:\\.\\d+)*)?(?:\\s*(?:\\([^()]{0,30}\\)|\\/\\s*[\\w ]{1,20}?))?`
-    + `(?:\\s+at\\s+(?:[*_]*\\x60?[0-9a-f]{7,40}\\x60?[*_]*|\\x60\\x60|(?:the|this)\\s+(?:train\\s+)?head))?[*_]*\\s*:`, 'i')
-    .test(String(sentence).replace(/`[^`]*`/g, '``'));
+    + `(?:\\s+at\\s+(?:[*_]*\\x60?[0-9a-f]{7,40}\\x60?[*_]*|\\x60\\x60|(?:the|this)\\s+(?:train\\s+)?head))?[*_]*\\s*:`, 'i').test(t)
+    || new RegExp(`\\([^()]{0,30}${osRx(os).source}[^()]{0,30}\\)[*_]*\\s*:`, 'i').test(t);
 }
 
 if (require.main === module) {
