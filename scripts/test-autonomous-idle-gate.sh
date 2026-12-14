@@ -71,9 +71,16 @@ BL="BLOCKED: item-c — needs the operator's word on the deploy"
 f="$T/3s.jsonl"; { user "work through the open points autonomously"; bash_at 5 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement from the turn before, nothing done since, stands" "$f" allow
 f="$T/3t.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "git commit -m x"; asst "$BL"; } > "$f"
-check "a commit after the measurement voids it (control)" "$f" block
+check "a commit after the measurement keeps it (it adds no own item; friction report 2026-12-14)" "$f" allow
 f="$T/3u.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; edit_at 2; asst "$BL"; } > "$f"
-check "an edit after the measurement voids it (control)" "$f" block
+check "an edit of a code file after the measurement keeps it" "$f" allow
+f="$T/3w.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 3 "gh pr merge 12 --merge"; bash_at 2 "git push origin feat/x"; asst "$BL"; } > "$f"
+check "a merge and a push after the measurement keep it" "$f" allow
+ledger_edit_at() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"l%s","name":"Edit","input":{"file_path":"docs/x/offene-punkte.md"}}]}}\n' "$(ago "$1")" "$1"; }
+f="$T/3x.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; ledger_edit_at 2; asst "$BL"; } > "$f"
+check "an edit of a ledger file after the measurement voids it (control)" "$f" block
+f="$T/3z.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "gh pr create --title x --body-file b.md"; asst "$BL"; } > "$f"
+check "a new PR after the measurement voids it (control)" "$f" block
 f="$T/3v.jsonl"; { user "work through the open points autonomously"; bash_at 45 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement older than 30 minutes does not stand (control)" "$f" block
 IX="$T/instx"; mkdir -p "$IX/.claude/rules"
@@ -137,7 +144,9 @@ check "the turn before ended on a measured BLOCKED list, nothing changed since: 
 f="$T/4v.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; user "<task-notification>PR 13 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
 check "two quiet events after a measured BLOCKED list: it still stands" "$f" allow
 f="$T/4t.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "git commit -m 'x' -- a.md"; asst "Committed a fix."; } > "$f"
-check "a state change since the measured list: the list is asked again" "$f" block
+check "a commit since the measured list adds no own item: the list still stands (friction report 2026-12-14)" "$f" allow
+f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "gh pr create --title x --body-file b.md"; asst "Opened a PR."; } > "$f"
+check "a new PR since the measured list: the list is asked again" "$f" block
 f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "Working on item C."; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted."; } > "$f"
 check "the turn before ended without an end line: nothing stands" "$f" block
 IN="$T/inst"; mkdir -p "$IN/.claude/rules"

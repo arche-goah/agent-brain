@@ -168,7 +168,7 @@ function turnOf(tp) {
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
         if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
-        if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', ts: Date.parse(d.timestamp || '') || 0 });
+        if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', file: (b.input && typeof b.input.file_path === 'string') ? b.input.file_path : '', ts: Date.parse(d.timestamp || '') || 0 });
       }
     }
   }
@@ -468,8 +468,13 @@ function answeredStartOffer(root, tp) {
  *  measured already. "Nothing done" = no tool call that changes state (an edit, a commit, a push, a merge, a post) after
  *  the measurement; "fresh" = at most STANDING_MIN minutes old. */
 const STANDING_MIN = 30;
-const CHANGES = /\bgit\b[^\n|;&]*\b(commit|push|merge|rebase|tag)\b|\bgh\s+(pr|issue)\s+(create|merge|comment|edit|close)\b|shared-memory-post|\bgh\s+api\s+-X/;
+// Only a step that can ADD an own open item voids the reading (friction report 2026-12-14, macOS instance: 201 of 219
+// holds of this gate asked for the measurement again, mostly after a merge, a commit or a push minutes after the last
+// one - steps that close items or change none, while the gate names every released and start-tracked id itself): a new
+// PR or issue, a shared-memory post, an edit of a ledger file. The rest keeps the reading for its STANDING_MIN.
+const CHANGES = /\bgh\s+(pr|issue)\s+create\b|shared-memory-post/;
 const CHANGE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
+const LEDGER_FILE = /offene-punkte|ledger|wip-liste|auftraege|open-items|\.claude[\\/]rules[\\/]ledgers\.json/i;
 function standingMeasurement(all, measurers, now) {
   if (!Array.isArray(all)) return false;
   let at = -1;
@@ -477,7 +482,7 @@ function standingMeasurement(all, measurers, now) {
   if (at < 0) return false;
   const ts = all[at].ts;
   if (!ts || (now || Date.now()) - ts > STANDING_MIN * 60000) return false;
-  return !all.slice(at + 1).some((c) => CHANGE_TOOLS.has(c.name) || (c.cmd && CHANGES.test(c.cmd)));
+  return !all.slice(at + 1).some((c) => (CHANGE_TOOLS.has(c.name) && LEDGER_FILE.test(c.file || '')) || (c.cmd && CHANGES.test(c.cmd)));
 }
 
 // The stop dispatcher shows only the text after `Missing:` (stop-checks.json `extract`), so the form the
