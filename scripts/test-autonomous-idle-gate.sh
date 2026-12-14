@@ -341,8 +341,11 @@ RS="$T/My Brain"; rm -rf "$RS"; cp -R "$R" "$RS"; rm -f "$RS/.claude-state/idle-
 f="$T/l9s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
 out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-sp"}' "$(native "$f")" "$(native "$RS")" | CLAUDE_PROJECT_DIR="$(native "$RS")" node "$(native "$G")" 2>&1)
 WLS="$(native "$RS/.claude-state/idle-list-s-sp.txt")"
-case "$out" in *'"block"'*"BLOCKED: \`$WLS\` (2)"*) ok "list: on a root with a space the hold offers the path in backticks";; *) bad "list: the space-root hold offers no backticked line: ${out: -240}";; esac
-f="$T/l10s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: \`$WLS\` (2) — the operator's word on the deploy"; } > "$f"
+# The offered path is read from the parsed reason, not the raw JSON: on Windows the gate builds it with path.join
+# (backslashes, escaped in JSON) while native gives the cygpath -m form (Windows delta review of #1008, 2026-12-14).
+OFP=$(printf %s "$out" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{let r="";try{r=JSON.parse(s).reason||""}catch(e){}const m=r.match(/BLOCKED: `([^`]+)` \(2\)/);process.stdout.write(m?m[1]:"")})')
+case "$out" in *'"block"'*) [ -n "$OFP" ] && [ "${OFP//\\//}" = "${WLS//\\//}" ] && ok "list: on a root with a space the hold offers the path in backticks" || bad "list: the space-root hold offers no backticked line: '$OFP' vs '$WLS' ${out: -240}";; *) bad "list: the space-root hold did not block: ${out: -240}";; esac
+f="$T/l10s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: \`$OFP\` (2) — the operator's word on the deploy"; } > "$f"
 check "list: the line the hold offered on a root with a space passes (P1)" "$f" allow "$RS"
 f="$T/l10u.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $WLS (2) — the operator's word on the deploy"; } > "$f"
 check "list: the same path with a space, not in backticks, is no list (control)" "$f" block "$RS"
