@@ -6,6 +6,7 @@
   "test-change-level.sh": 26,
   "test-check-idiom-lint.sh": 30,
   "test-conditional-order-gate.sh": 82,
+  "test-core-merge-lint.sh": 5,
   "test-derived-carry-gate.sh": 11,
   "test-fixture-counts.sh": 22,
   "test-fixture-lib.sh": 24,

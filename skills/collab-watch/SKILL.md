@@ -107,7 +107,11 @@ opt-out and holds for that session only.
    pass it). The one content review round happens at the `train/next` head before the cut, on the release PR
    `train/next -> main`, with a verdict line per member (`docs/content-review.md`, "Merge trains"); its findings
    come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to every other PR
-   and to that release review.
+   and to that release review. **While a release scope is open, these PRs wait; after the tag they go in one by one
+   in their order** (operator 2026-12-11): `scripts/release-scope.py queue --core-clone <clone>` lists them by their
+   `priority:<n>` label (then oldest), says which are ready, and whether the PR's `core-merge-lint.sh` stamp is at
+   today's `train/next` head - a base that moved since is re-linted before the merge (GitHub does not re-run a PR's
+   CI on a base move). It prints the one next command; the watch runs it, then reads the queue again.
 1. **Review with evidence chain.** Read diff, PR text and the WHOLE thread (comments carry
    the history, not only `reviews`). **Judge the content, not only the function** (operator
    order 2026-11-10): how is it built, does it fit the whole, does something already do it —
