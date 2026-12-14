@@ -163,9 +163,31 @@ function buildRegex(cwd) {
 // (macOS instance, 227 holds in 30 days): 148 came from sentences naming no action class - "dann" as a particle
 // ("that would look better aligned then"), a decision to wait for others ("then we wait for more"), a device
 // describing itself ("... then the window reloads") - and none bound the held push, comment or merge; 3 of them
-// said to wait ("only once the helpers rest") and still hold. English built-ins; the instance adds its language
-// as `action_patterns` {class: [regex]} in condition-patterns.json.
-const WAIT_WORDS = /\bwarte\b|\berst\s+(?:nach|wenn|danach)\b|\bwait\b|\buntil\b|\bnot\s+before\b|\bnicht\s+vor\b/iu;
+// said to wait ("only once the helpers rest") and still hold. Every sentence of the message that carries a condition
+// word is read, not only the first (Windows review of #1038: "That looks better then. Once CI is green, push it."
+// released the push on its particle sentence). A stop form - "first X, then Y", "hold off" - is a wait form too: after
+// X the agent stops for the operator's OK. English built-ins; the instance adds its language as `action_patterns`
+// {class: [regex]} and `wait_patterns` [regex] in condition-patterns.json (the review's probes in the operator's
+// language: a first-X-then-Y stop form, inflected forms of "wait").
+const BUILTIN_WAIT = [
+  '\\bwait\\w*',
+  '\\buntil\\b',
+  '\\btill\\b',
+  '\\bhold\\s+off\\b',
+  '\\bnot\\s+before\\b',
+  '\\bonly\\s+(?:after|once|when|then)\\b',
+  '\\bfirst\\b[^\\n]{0,120}\\bthen\\b',
+];
+function waitRegex(cwd) {
+  const patterns = [...BUILTIN_WAIT];
+  try {
+    const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
+    for (const s of Array.isArray(extra.wait_patterns) ? extra.wait_patterns : []) {
+      try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
+    }
+  } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in wait words judge
+  return new RegExp(patterns.join('|'), 'iu');
+}
 const ACTION_WORDS = {
   push: ['\\bpush\\w*', '\\bupload\\w*'],
   merge: ['\\bmerg\\w*'],
@@ -199,11 +221,12 @@ function actionClasses(cwd) {
 }
 
 /** True when the condition is not about this call: the sentence names action classes the call belongs to none of,
- *  or names none at all and does not say to wait. */
-function otherAction(sentence, tool, cmd, cwd) {
+ *  or names none at all and does not say to wait. `confirmed`: the classifier's record of exactly this prompt read a
+ *  condition - a sentence that names no step then cannot show the call is outside it, and it holds. */
+function otherAction(sentence, tool, cmd, cwd, confirmed) {
   const cls = actionClasses(cwd);
   const named = Object.keys(cls).filter((k) => cls[k].test(sentence));
-  if (!named.length) return !WAIT_WORDS.test(sentence);
+  if (!named.length) return !confirmed && !waitRegex(cwd).test(sentence);
   // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
   // GitHub class: never released on a guess (review fixtures of #686)
   const gh = ['pr', 'merge', 'release', 'post'];
@@ -357,13 +380,16 @@ process.stdin.on('end', () => {
   if (tool === 'Agent' && seen.agents + 1 < AGENT_THRESHOLD) return allow();
 
   const condition = buildRegex(cwd);
-  let hit = null;
+  // Every sentence with a condition word (Windows review of #1038): the first one decides an Agent or Workflow call;
+  // a shell call is released only when none of them is about it (below).
+  const hits = [];
   // Pasted text is not the operator's order (turn-kind.cjs operatorWords, 2026-10-28: the "then" of a
   // pasted trading plan held every push of a session); a prompt that is only a paste names no condition.
   for (const s of sentences(stripQuoted(operatorWords(seen.operator)))) {
     const m = s.match(condition);
-    if (m) { hit = { sentence: s, word: m[0] }; break; }
+    if (m) hits.push({ sentence: s, word: m[0] });
   }
+  let hit = hits[0] || null;
   // A classifier record of THIS prompt decides, in both directions; the words decide only without one (operator
   // decision 2026-11-26, question tool: "Ja, erst messen, dann bauen"). Measured the same day on the macOS instance,
   // 5730 records: the words read a condition 794 times, the model agreed 172 times; blind hand judgement of 40
@@ -385,7 +411,12 @@ process.stdin.on('end', () => {
   }
   if (!hit) return allow();
   // shell calls only: an agent run or a workflow is held as before (its cost is the model run, not the target)
-  if (!hit.classifier && (tool === 'Bash' || tool === 'PowerShell') && otherAction(hit.sentence, tool, String(ti.command), cwd)) return allow();
+  if (!hit.classifier && (tool === 'Bash' || tool === 'PowerShell')) {
+    const confirmed = !!(own && own.condition === true);
+    const held = hits.filter((h) => !otherAction(h.sentence, tool, String(ti.command), cwd, confirmed));
+    if (!held.length) return allow();
+    hit = held[0];
+  }
   // The line may also stand in the call itself (a `# CONDITION-NONE: …` comment in the command,
   // a line in an agent's prompt): the hook always sees its own input, while a text written in
   // the same response as the call reached the transcript as `thinking` (2.1.303, 2026-10-19) or

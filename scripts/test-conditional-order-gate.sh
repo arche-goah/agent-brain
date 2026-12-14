@@ -29,7 +29,10 @@ mkdir -p "$T/.claude/rules" "$T/empty"
   printf '%s' '{"condition_patterns":['
   printf '%s' '"\\bdann\\b","\\bdanach\\b","\\bsobald\\b","\\berst\\s+(nach|wenn|danach)\\b",'
   printf '%s' '"\\bnach\\s+(der|deiner|seiner|ihrer|\\w+s)\\s+antwort\\b","\\bwarte\\b",'
-  printf '%s' '"\\bklaer\\w*\\s+das\\s+mit\\b","\\b\\w+\\s+entscheidet\\b"]}'
+  printf '%s' '"\\bklaer\\w*\\s+das\\s+mit\\b","\\b\\w+\\s+entscheidet\\b"],'
+  # the instance's wait and stop forms (review of #1038): inflected "wait", "first X, then Y", "then go on"
+  printf '%s' '"wait_patterns":["\\b(?:ab)?wart(?:e|en|et|est)\\b","\\berst\\b[^\\n]{0,120}\\bdann\\b","\\berst\\s+(?:nach|wenn|danach)\\b",'
+  printf '%s' '"\\bzuerst\\b","\\bnicht\\s+vor\\b","\\bdann\\s+weiter\\b","\\bgeht\\W?s\\s+weiter\\b","(unclosed"]}'
 } > "$T/.claude/rules/condition-patterns.json"
 
 # Build a transcript: $1 file, $2 operator text (json string), $3 number of Agent tool_use
@@ -111,8 +114,65 @@ mk "$T/no-class.jsonl" '"then it holds"' 0 ''
 run_case no-class allow Bash '{"command":"git push origin feat/x"}'
 mk "$T/no-class-wait.jsonl" '"then wait until the other side is done"' 0 ''
 run_case no-class-wait block Bash '{"command":"git push origin feat/x"}'
-mk "$T/no-class-de.jsonl" '"dann warten wir noch auf weitere"' 0 ''
+mk "$T/no-class-de.jsonl" '"danach sieht das besser aus"' 0 ''
 run_case no-class-de allow Bash '{"command":"git push origin feat/x"}'
+mk "$T/no-class-en-particle.jsonl" '"that would look better aligned then"' 0 ''
+run_case no-class-en-particle allow Bash '{"command":"git push origin feat/x"}'
+# "then we wait for more" says to wait: held (review of #1038 - the inflected German form was released before)
+mk "$T/no-class-de-wait.jsonl" '"dann warten wir noch auf weitere"' 0 ''
+run_case no-class-de-wait block Bash '{"command":"git push origin feat/x"}'
+# --- review probes of #1038 (Windows): released by its first head, held again. A stop form "erst X, dann Y" - after X,
+# stop for the OK - holds every call; the instance carries it as wait_patterns (above), the English twin is built in.
+mk "$T/rv-erst-dann.jsonl" '"erst im Solid alles schließen, erst dann machst du irgendwas"' 0 ''
+run_case rv-erst-dann block Bash '{"command":"git push origin feat/x"}'
+mk "$T/rv-dann-weiter.jsonl" '"erst die Doku lesen und mir zeigen, dann weiter"' 0 ''
+run_case rv-dann-weiter block Bash '{"command":"git push origin feat/x"}'
+mk "$T/rv-zuerst.jsonl" '"zuerst alles speichern, dann gehts weiter"' 0 ''
+run_case rv-zuerst block Bash '{"command":"gh pr comment 12 --body x"}'
+mk "$T/rv-ps-quoted.jsonl" '"erst die Tests, dann weiter"' 0 ''
+run_case rv-ps-quoted block PowerShell '{"command":"git -C \"C:\\Users\\A B\\repo\" push"}'
+mk "$T/rv-en-first-then.jsonl" '"first close everything in the model, then go on"' 0 ''
+run_case rv-en-first-then block Bash '{"command":"git push origin feat/x"}'
+# every sentence with a condition word is read, not only the first: a particle sentence before a real order
+mk "$T/rv-en-two.jsonl" '"That looks better then. Once CI is green, push it."' 0 ''
+run_case rv-en-two block Bash '{"command":"git push origin feat/x"}'
+mk "$T/rv-de-two.jsonl" '"Danach schauen wir weiter. Sobald CI grün ist, pushen."' 0 ''
+run_case rv-de-two block Bash '{"command":"git push origin feat/x"}'
+# ... and the other order: the real order first, a particle sentence after it
+mk "$T/rv-en-two-rev.jsonl" '"Once CI is green, push it. That looks better then."' 0 ''
+run_case rv-en-two-rev block Bash '{"command":"git push origin feat/x"}'
+# ... two sentences that both name another class than the call still release it
+mk "$T/rv-two-other.jsonl" '"Once the pin is due, cut the release. Then merge it."' 0 ''
+run_case rv-two-other allow Bash '{"command":"git push origin feat/x"}'
+# inflected and English waits
+mk "$T/rv-warten.jsonl" '"danach bitte warten bis the other party antwortet"' 0 ''
+run_case rv-warten block Bash '{"command":"gh pr comment 12 --body x"}'
+mk "$T/rv-abwarten.jsonl" '"sobald du fertig bist, abwarten was the other party sagt"' 0 ''
+run_case rv-abwarten block Bash '{"command":"gh pr comment 12 --body x"}'
+# one of the three measured holds that said to wait (replay 2026-12-13, a question-tool answer): still held
+mk "$T/rv-erst-wenn.jsonl" '"Erst wenn Helper ruhen"' 0 ''
+run_case rv-erst-wenn block Bash '{"command":"gh pr merge 1023 --merge"}'
+mk "$T/rv-hold-off.jsonl" '"after the review, hold off on everything"' 0 ''
+run_case rv-hold-off block Bash '{"command":"git push origin feat/x"}'
+# the review's "still held" probes stay held
+mk "$T/rv-erst-pushen.jsonl" '"erst die Tests laufen lassen, dann pushen"' 0 ''
+run_case rv-erst-pushen block Bash '{"command":"git push origin feat/x"}'
+mk "$T/rv-sobald-push.jsonl" '"sobald gemergt ist, dann push"' 0 ''
+run_case rv-sobald-push block Bash '{"command":"git push origin feat/x"}'
+mk "$T/rv-when-merge.jsonl" '"when CI is green, merge it"' 0 ''
+run_case rv-when-merge block Bash '{"command":"gh pr merge 12 --merge"}'
+mk "$T/rv-once-push.jsonl" '"once it is merged, then push"' 0 ''
+run_case rv-once-push block Bash '{"command":"git push origin feat/x"}'
+mk "$T/rv-warte-bis.jsonl" '"sobald du fertig bist, warte bis the other party antwortet"' 0 ''
+run_case rv-warte-bis block Bash '{"command":"gh pr comment 12 --body x"}'
+mk "$T/rv-then-see.jsonl" '"then we see"' 0 ''
+run_case rv-then-see block Workflow '{"name":"x"}'
+# without the instance's wait_patterns the German stop form is a particle again (the data carries the language)
+mkdir -p "$T/nowait/.claude/rules"
+node -e 'const f=process.argv[1],o=JSON.parse(require("fs").readFileSync(f,"utf8"));delete o.wait_patterns;require("fs").writeFileSync(process.argv[2],JSON.stringify(o))' \
+  "$(native "$T/.claude/rules/condition-patterns.json")" "$(native "$T/nowait/.claude/rules/condition-patterns.json")"
+mk "$T/rv-nowait.jsonl" '"erst die Doku lesen und mir zeigen, dann weiter"' 0 ''
+run_case rv-nowait allow Bash '{"command":"git push origin feat/x"}' "$T/nowait"
 mk "$T/pr-view.jsonl" '"after the mac answers, update the PR text"' 0 ''
 run_case pr-view allow Bash '{"command":"gh pr view 681 -R o/r --json body"}'
 # 2026-11-28, review of #686 (Windows): the forms the regex missed, now read through the shared gh parser
@@ -366,6 +426,16 @@ printf '{"at":"2026-10-30T19:00:04.000Z","session":"cls-cond","mode":"hook","mod
 run_case cls-cond allow Workflow '{"name":"x"}' "$CIC"
 printf '{"at":"2026-10-30T19:00:04.000Z","session":"other","mode":"hook","model":{"condition":true}}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-cond allow Workflow '{"name":"x"}' "$CIC"
+
+# --- a sentence naming no step releases a shell call only on the words: when the record of exactly this prompt reads
+# a condition, the words cannot show the call is outside it (review of #1038 with #1021: "close the session once ...")
+NOCLS="then it holds"
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-14T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$NOCLS")"; } > "$T/no-class-confirmed.jsonl"
+rm -f "$CIC/.claude-state/intent-classifier.jsonl"
+run_case no-class-confirmed allow Bash '{"command":"git push origin feat/x"}' "$CIC"
+printf '{"at":"2026-12-14T10:00:03.000Z","session":"no-class-confirmed","mode":"hook","model":{"condition":true},"prompt":%s}\n' "$(js "$NOCLS")" > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case no-class-confirmed block Bash '{"command":"git push origin feat/x"}' "$CIC"
 
 # --- the record decides in BOTH directions (operator decision 2026-11-26): a word hit the model reads as no
 # condition passes; without a record of this prompt the words still hold
