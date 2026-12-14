@@ -37,6 +37,15 @@
  * and `log_read_patterns` EXTEND the built-ins below — a brain adds the log tools of its own
  * systems (an MCP log tool, a device's log command) and the failure wording of its tools.
  *
+ * Version 4 (2026-12-14, inventory of word-pattern gates 2026-12-11, item 10): whether the reply CLAIMS a cause is read
+ * by the reply classifier (helpers/reply-classifier.cjs, fields `cause_claim` / `cause_measured`) when it has a record
+ * of THIS turn end: claim and not measured = hold, claim and measured = pass; a word claim it reads as no cause at all
+ * (a state claim, a shape the field does not ask for) stays with the words. The classifier runs async on the
+ * same Stop event, so the gate waits for its record (DIAGNOSE_CLASSIFIER_WAIT_MS, default 7000; measured p90 7.6 s) -
+ * only in the narrow case that already has a failure and no log read. No record (not wired, failed, too slow, an
+ * agent's stop) = the words below decide as before. The device error lines (BUILTIN_FAILURE) and the log-read
+ * exemption stay patterns: fixed tool output, no language judgement.
+ *
  * Wiring: row DIAGNOSE-GATE in `templates/rules-instance/stop-checks.json`, mode record (the
  * block is recorded as would_block); blocking is the operator's decision per brain.
  * Fixture: `scripts/test-diagnose-gate.sh`. Ported from the macOS instance's alpha
@@ -51,10 +60,6 @@ const path = require('path');
 const { isNotification } = require('./turn-kind.cjs');
 // Own echo: legacy token or, behind the dispatcher, the label line (stop-echo.cjs).
 const { ownEcho, declare } = require('./stop-echo.cjs');
-
-let data = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (c) => { data += c; });
 
 function allow() { hookExit(0); }
 
@@ -147,7 +152,7 @@ function textOf(block) {
 }
 
 function analyze(transcriptPath, pats) {
-  const lines = readTail(transcriptPath);
+  const lines = Array.isArray(transcriptPath) ? transcriptPath : readTail(transcriptPath);   // lines: the replay's cut
   const events = [];
   // tool_use_id -> which tool produced the result. Without it, a hit in a result cannot be
   // told apart from a hit in displayed source text.
@@ -231,11 +236,40 @@ function analyze(transcriptPath, pats) {
     failures: [...new Set(windowEv.filter((e) => e.failure).map((e) => e.failure))],
     logread: turn.some((e) => e.logread),
     claim,
+    reply,
     quiet: turnsSinceGate < COOLDOWN_TURNS,
   };
 }
 
+const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(-200);
+
+/** The reply classifier's verdict on THIS turn end: the newest record of the session, written at or after `since`,
+ *  whose text ends like `last`. Polls until `waitMs` ran out. null = no usable record (the words decide). */
+function classifierVerdict(log, session, last, since, waitMs, now = Date.now) {
+  const want = norm(last);
+  if (!want || !fs.existsSync(log)) return null;   // no log = the classifier is not wired here: nothing to wait for
+  const deadline = now() + waitMs;
+  for (;;) {
+    let lines = [];
+    try { lines = readTail(log); } catch (e) { lines = []; }  // CHECK-OK: no classifier log = no record; the words decide
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let r; try { r = JSON.parse(lines[i]); } catch (e) { continue; }  // CHECK-OK: a torn line is skipped
+      if (!r || r.mode !== 'hook' || (session && r.session !== session)) continue;
+      if (Date.parse(r.at) < since) break;   // older than this stop: no record of this turn yet
+      if (norm(r.text) !== want) continue;
+      return r.model && typeof r.model === 'object' ? r.model : null;   // model null = the call failed
+    }
+    if (now() >= deadline) return null;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+}
+
+function main() {
+let data = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (c) => { data += c; });
 process.stdin.on('end', () => {
+  const started = Date.now();
   let input = {};
   try { input = JSON.parse(data); } catch (e) { return allow(); }
   OWN_ECHO = ownEcho(input, OWN_ECHO);
@@ -243,16 +277,29 @@ process.stdin.on('end', () => {
   if (!input.transcript_path) return allow();
 
   let seen;
+  const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   try {
-    const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
     seen = analyze(input.transcript_path, loadPatterns(cwd));
   } catch (e) {
     return allow(); // no readable transcript — never block because of that
   }
   if (seen.quiet) return allow();
   if (seen.failures.length === 0) return allow();
-  if (!seen.claim) return allow();   // the reply claims no cause or state from the failure: nothing to evidence
   if (seen.logread) return allow(); // the counter-check demonstrably ran
+  // An agent's stop has no classifier record (it is wired on Stop only): no wait, the words decide.
+  const sub = input.subagent || input.hook_event_name === 'SubagentStop';
+  const log = process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+  const waitMs = sub ? 0 : Math.max(0, parseInt(process.env.DIAGNOSE_CLASSIFIER_WAIT_MS || '7000', 10) || 0);
+  const v = sub ? null : classifierVerdict(log, input.session_id || '', input.last_assistant_message || seen.reply,
+    started - 2000, waitMs);
+  // The classifier decides a CAUSE claim in both directions. A word hit it reads as no cause claim at all is a STATE
+  // claim ("the rig is off", from a ping that only proves "unreachable") - a shape `cause_claim` does not ask for; the
+  // words keep it (replay 2026-12-14: 1 of 3 word holds the field alone released was such a state claim).
+  const byModel = !!(v && v.cause_claim && !v.cause_measured);
+  if (!byModel && !(seen.claim && !(v && v.cause_measured))) return allow();   // no unmeasured cause or state claimed
+  const claimed = byModel
+    ? `the reply classifier read a cause claim without a measurement${seen.claim ? `; sentence: "${seen.claim.slice(0, 140)}"` : ''}`
+    : `"${seen.claim.slice(0, 160)}"`;
 
   const shown = seen.failures.slice(0, 3).map((f) => `"${f}"`).join(', ');
 
@@ -261,7 +308,7 @@ process.stdin.on('end', () => {
     reason:
       'DIAGNOSE-GATE (fires because a tool reported a FAILURE and no log or journal was read in this turn).\n' +
       `Reported: ${shown}\n` +
-      `The reply claims: "${seen.claim.slice(0, 160)}"\n` +
+      `The reply claims: ${claimed}\n` +
       'Answer briefly, then stop — no new round of work:\n' +
       '1. ORIGIN FIRST: did a HUMAN act in the time window (re-plugged, restarted, rebuilt, an admin tool open)? ' +
       'That is the most often missed cause — the operator works on the same system in parallel. Announced ' +
@@ -277,5 +324,8 @@ process.stdin.on('end', () => {
   }, input)));
   hookExit(0);
 });
-
 process.stdin.resume();
+}
+
+module.exports = { analyze, loadPatterns, classifierVerdict };
+if (require.main === module) main();

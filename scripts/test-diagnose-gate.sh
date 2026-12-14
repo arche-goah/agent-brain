@@ -96,6 +96,40 @@ check "a claim now resting on a failure two turns back" "$T/earlier.jsonl" block
   say "It is down to the background, because it is long."; } > "$T/harness.jsonl"
 check "the harness moving a command to the background is no failure" "$T/harness.jsonl" allow "$EN"
 
+# Version 4 (2026-12-14): the reply classifier's record of THIS turn end decides a cause claim, in both directions; a
+# word claim it reads as no cause (a state claim) stays with the words; without a usable record (none, model null, older
+# than the stop, another session) the words decide as before.
+CL="$T/cl"; mkdir -p "$CL/.claude-state"; LOG="$CL/.claude-state/reply-classifier.jsonl"
+FAILTXT="The device does not answer because the port is down."
+rec() {  # $1 cause_claim, $2 cause_measured, $3 text, $4 session, $5 at (default now)
+  local at="${5:-$(node -e 'process.stdout.write(new Date().toISOString())')}"
+  printf '{"at":"%s","mode":"hook","session":"%s","model":{"cause_claim":%s,"cause_measured":%s},"text":"%s"}\n' \
+    "$at" "$4" "$1" "$2" "$3" > "$LOG"
+}
+S=',"session_id":"s1"'
+export DIAGNOSE_CLASSIFIER_WAIT_MS=0
+rec true false "$FAILTXT" s1;  check "classifier: cause claimed, not measured" "$T/fail.jsonl" block "$CL" "$S"
+rec true true "$FAILTXT" s1;   check "classifier: cause claimed and measured" "$T/fail.jsonl" allow "$CL" "$S"
+rec false false "Built; the PR is open." s1
+check "classifier: no cause claimed, no words either" "$T/noclaim.jsonl" allow "$CL" "$S"
+rec false false "$FAILTXT" s1
+check "classifier reads no cause, the words read a claim (a state claim): the words hold" "$T/fail.jsonl" block "$CL" "$S"
+rec true false "Built; the PR is open." s1
+check "classifier: unmeasured cause the words miss" "$T/noclaim.jsonl" block "$CL" "$S"
+printf '{"at":"%s","mode":"hook","session":"s1","model":null,"text":"%s"}\n' "$(node -e 'process.stdout.write(new Date().toISOString())')" "$FAILTXT" > "$LOG"
+check "classifier call failed (model null): the words decide" "$T/fail.jsonl" block "$CL" "$S"
+rec true true "$FAILTXT" s1 "2026-01-01T00:00:00.000Z"
+check "a record older than this stop is not this turn's: the words decide" "$T/fail.jsonl" block "$CL" "$S"
+rec true true "$FAILTXT" s2; check "a record of another session: the words decide" "$T/fail.jsonl" block "$CL" "$S"
+rec true true "another reply" s1; check "a record of another reply: the words decide" "$T/fail.jsonl" block "$CL" "$S"
+: > "$LOG"
+( sleep 1; rec true true "$FAILTXT" s1 ) &
+DIAGNOSE_CLASSIFIER_WAIT_MS=5000 check "the gate waits for a record written after it started" "$T/fail.jsonl" allow "$CL" "$S"
+wait
+unset DIAGNOSE_CLASSIFIER_WAIT_MS
+t0=$(date +%s); check "no classifier log: no wait, the words decide" "$T/fail.jsonl" block "$EN" "$S"
+[ $(( $(date +%s) - t0 )) -lt 3 ] && ok "no classifier log costs no wait" || bad "no classifier log still waited"
+
 out="$(printf '{"transcript_path":"%s","stop_hook_active":true,"cwd":"%s"}' "$(native "$T/fail.jsonl")" "$(native "$EN")" | node "$G" 2>&1)"
 [ -z "$out" ] && ok "re-issue pass silent" || bad "re-issue pass fired: '$out'"
 
