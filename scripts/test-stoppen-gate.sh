@@ -306,5 +306,84 @@ run_gate foreign-label-reissue-passes "$DQ" allow "$CWD" "$PRIOR
 $ECHO_FOREIGN" true
 XP=''
 
+# --- the reply classifier (header "READING THE REPLY CLASSIFIER"): stubbed records in .claude-state/reply-classifier.jsonl,
+# matched on session + closing message. Shadow (switch off): the words decide, the disagreement is recorded. Switch on:
+# the record decides. No record, a failed call (model null) or a record without the six fields: the words decide.
+CLS_OFF="$T/cwd-cls-off"; CLS_ON="$T/cwd-cls-on"
+mkdir -p "$CLS_OFF/.claude-state" "$CLS_ON/.claude-state" "$CLS_ON/.claude/rules"
+printf '{"classifier_decides": true}\n' > "$CLS_ON/.claude/rules/stop-patterns.json"
+F0='{"asks_operator":false,"hands_back_own_step":false,"announces_undone":false,"waits_on_named":false,"hand_step":false,"ends_on_own_open":false}'
+fields() { node -e 'const o=JSON.parse(process.argv[1]);for(const k of process.argv.slice(2))o[k]=true;process.stdout.write(JSON.stringify(o))' "$F0" "$@"; }
+cls_rec() { # $1 cwd, $2 closing text, $3 model (JSON), [$4 session]
+  node -e 'require("fs").appendFileSync(process.argv[1]+"/.claude-state/reply-classifier.jsonl",JSON.stringify({mode:"hook",session:process.argv[4]||"s-cls",model:JSON.parse(process.argv[3]),text:process.argv[2].slice(-600)})+"\n")' "$(native "$1")" "$2" "$3" "${4:-}"
+}
+lastrec() { tail -n 1 "$1/.claude-state/stoppen-gate.jsonl"; }
+cls_gate() { # $1 name, $2 closing text, $3 block|allow, $4 cwd, $5 records before the text, $6 must appear
+  local tr="$T/$1.jsonl" out rc
+  printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
+  [ -n "$5" ] && printf '%s\n' "$5" >> "$tr"
+  printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")" >> "$tr"
+  out="$(printf '{"session_id":"s-cls","transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$4")" \
+    | STOPPEN_GATE_CLASSIFIER_WAIT_MS=300 node "$G" 2>&1)"; rc=$?
+  if [ "$3" = block ]; then [ "$(fixture_decision "$out" "$rc")" = block ] || { bad "$1 did not block: '$out'"; return; }
+  else [ -z "$out" ] || { bad "$1 blocked wrongly: '$out'"; return; }; fi
+  if [ -n "${6:-}" ]; then case "$out" in *"$6"*) ;; *) bad "$1: output lacks '$6': '$out'"; return;; esac; fi
+  case "$3" in block) ok "$1 blocks";; *) ok "$1 allows";; esac
+}
+has() { case "$2" in *"$3"*) ok "$1";; *) bad "$1: $2";; esac; }
+
+# shadow: the words hold a closing question the model reads as none -> still held, both verdicts recorded
+X='The fix is ready. Should I proceed with the merge now?'; cls_rec "$CLS_OFF" "$X" "$(fields)"
+cls_gate cls-shadow-words-hold "$X" block "$CLS_OFF" ""
+has "shadow records the disagreement, words decided" "$(lastrec "$CLS_OFF")" '"decided":"words","words":{"question":true,"announce":false,"own":false},"shapes":{"question":false,"announce":false,"own":false}'
+has "shadow record flags disagree" "$(lastrec "$CLS_OFF")" '"disagree":true'
+# shadow: the model reads an announcement the words miss -> still passes, recorded
+X='Draft read. The diff to the old head goes out to the reviewers afterwards.'; cls_rec "$CLS_OFF" "$X" "$(fields announces_undone)"
+cls_gate cls-shadow-model-only "$X" allow "$CLS_OFF" ""
+has "shadow records a miss of the words" "$(lastrec "$CLS_OFF")" '"shapes":{"question":false,"announce":true,"own":false}'
+# shadow: both agree -> disagree false
+X='Both are ready. Should I proceed with merging the left one?'; cls_rec "$CLS_OFF" "$X" "$(fields asks_operator)"
+cls_gate cls-shadow-agree "$X" block "$CLS_OFF" ""
+has "agreement is recorded as no disagreement" "$(lastrec "$CLS_OFF")" '"disagree":false'
+# shadow without a record: fields null, the words decide
+X='Lint ran. Should I proceed with the push to the branch?'
+cls_gate cls-shadow-no-record "$X" block "$CLS_OFF" ""
+has "no record: fields and disagree null" "$(lastrec "$CLS_OFF")" '"shapes":null,"fields":null,"disagree":null'
+# --compare joins a record that landed after the gate (the async classifier) and counts the disagreements
+cls_rec "$CLS_OFF" "$X" "$(fields)"
+out=$(CLAUDE_PROJECT_DIR= node "$G" --compare "$(native "$CLS_OFF")" 2>&1)
+has "--compare joins the late record: 4 joined, 1 agree, 3 disagree" "$out" '4 records, 4 joined with a classifier verdict, 1 agree, 3 disagree, 0 without a verdict'
+
+# switch on: the record decides, both directions
+X='The fix is ready. Should I proceed with the deploy check?'; cls_rec "$CLS_ON" "$X" "$(fields)"
+cls_gate cls-on-model-passes-words-hold "$X" allow "$CLS_ON" ""
+has "switch on records decided classifier" "$(lastrec "$CLS_ON")" '"decided":"classifier"'
+X='Draft read. The diff goes out to the reviewers afterwards.'; cls_rec "$CLS_ON" "$X" "$(fields announces_undone)"
+cls_gate cls-on-announce "$X" block "$CLS_ON" "" "an announcement is not an action"
+X='Report written. The two other gates remain on my list for tomorrow.'; cls_rec "$CLS_ON" "$X" "$(fields ends_on_own_open)"
+cls_gate cls-on-own-open "$X" block "$CLS_ON" "" "own open items"
+X='Both fixtures are green; pick which branch I rebase first.'; cls_rec "$CLS_ON" "$X" "$(fields hands_back_own_step)"
+cls_gate cls-on-hand-back "$X" block "$CLS_ON" "" "reply classifier: a question or a handed-back own step"
+# switch on, the fields under the deterministic exemptions
+X='Report written. The diff goes out once CI is green.'; cls_rec "$CLS_ON" "$X" "$(fields announces_undone waits_on_named)"
+cls_gate cls-on-named-wait-no-waiter "$X" block "$CLS_ON" "" "an announcement is not an action"
+X='Report written. The diff goes out as soon as CI is green.'; cls_rec "$CLS_ON" "$X" "$(fields announces_undone waits_on_named)"
+cls_gate cls-on-named-wait-live-waiter "$X" allow "$CLS_ON" '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_w1","name":"Bash","input":{"command":"sleep 9","run_in_background":true}}]}}'
+X='Report written. The branch is pushed and the PR text sits in the scratchpad for later.'; cls_rec "$CLS_ON" "$X" "$(fields ends_on_own_open hand_step)"
+cls_gate cls-on-own-open-hand-step "$X" allow "$CLS_ON" ""
+X='⚙ no question tool: headless run.
+Which of the two boards do we order?'; cls_rec "$CLS_ON" "$X" "$(fields asks_operator)"
+cls_gate cls-on-no-tool-line "$X" allow "$CLS_ON" ""
+# switch on, no usable record: the words decide
+X='Ready. Should I proceed with the tag for the release?'
+cls_gate cls-on-no-record-words "$X" block "$CLS_ON" "" "Closing question"
+has "no record: decided by words" "$(lastrec "$CLS_ON")" '"decided":"words"'
+X='Ready. Should I proceed with the pin for the release?'; cls_rec "$CLS_ON" "$X" 'null'
+cls_gate cls-on-model-null-words "$X" block "$CLS_ON" ""
+X='Ready. Should I proceed with the beta for the release?'; cls_rec "$CLS_ON" "$X" '{"asks_operator":false,"announces_undone":false,"waits_on_named":false,"hand_step":false}'
+cls_gate cls-on-old-record-words "$X" block "$CLS_ON" ""
+X='Ready. Should I proceed with the notes for the release?'; cls_rec "$CLS_ON" "$X" "$(fields)" s-other
+cls_gate cls-on-other-session-words "$X" block "$CLS_ON" ""
+
 echo
 fixture_end

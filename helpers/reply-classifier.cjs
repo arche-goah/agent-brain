@@ -62,8 +62,9 @@ announces_undone: the message says the assistant itself will do some work next /
   yet ("I am reading the draft now and then send you the diff", "next I take the gates", "I'll open the PR"). FALSE for a
   report of work done, for work a running process does on its own, for steps of the operator, for a plan the operator is
   asked to approve.
-waits_on_named: announces_undone is true AND the announced work waits on a named condition or a named running process
-  ("once the lint is green I push", "when CI reports, I merge"). FALSE when the work could start now.
+waits_on_named: announces_undone is true AND EVERY announced step waits on a named condition or a named running process
+  ("once the lint is green I push", "when CI reports, I merge"). FALSE when the work, or any one announced step of it,
+  could start now ("the lint runs, then I push; next I update the dependencies" is FALSE).
 asks_operator: the message asks the operator a question or for a decision in its prose (not a rhetorical question).
 hands_back_own_step: the message hands a step back to the operator that the assistant could take itself - reversible,
   inside the work it was given, on its own terrain - as a question ("shall I run the fixture?"), an offer ("say the word
@@ -115,6 +116,8 @@ answers_operator_question: the operator's prompt of this turn asks a question, A
 `;
 // Incidents behind the fields (macOS instance unless named; inventory of word-pattern gates 2026-12-11):
 //   announces_undone / waits_on_named - stoppen-gate announce shape; 2026-12-07 a reworded announcement passed six patterns.
+//     waits_on_named per step: replay 2026-12-14 of the STOPP holds - a status list with one waiting item and one
+//     "next I update the dependencies" was recorded waits_on_named true; the word path excuses per sentence.
 //   asks_operator, hands_back_own_step - stoppen-gate shapes 1/2: of 18 hand-labelled holds in 14 days 2 were right;
 //     8 waited on a named running process, 6 were the allowed start-report question (research 2026-12-08, #3).
 //   ends_on_own_open - stoppen-gate shape 4 (own open items), ported 2026-11-11: 44 alpha blocks, 17 right, 25 noise.

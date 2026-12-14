@@ -224,6 +224,24 @@ check "stoppen-gate leaves the opening question alone" "$T/2.jsonl" allow "$EN" 
 f="$T/13.jsonl"; { boot_ok startup "$P"; user "stand?"; asst "1 needs you: PR #61. Shall I start on the refactor?"; } > "$f"
 check "stoppen-gate still judges when no opening question is due" "$f" block "$EN" false "$SG"
 
+# 13b — stoppen-gate with the reply classifier deciding (`classifier_decides`): the start-report question stays exempt
+# deterministically even when the record reads it as a question; the same record on a later closing question holds.
+CLS="$T/cwd-cls"; mkdir -p "$CLS/.claude/rules" "$CLS/.claude-state"
+printf '{"classifier_decides": true}\n' > "$CLS/.claude/rules/stop-patterns.json"
+cls_rec() { node -e 'require("fs").appendFileSync(process.argv[1]+"/.claude-state/reply-classifier.jsonl",JSON.stringify({mode:"hook",session:"s13",text:process.argv[2].slice(-600),model:{asks_operator:true,hands_back_own_step:true,announces_undone:false,waits_on_named:false,hand_step:false,ends_on_own_open:false}})+"\n")' "$(native "$CLS")" "$1"; }
+cls_check() { # $1 name, $2 transcript, $3 block|allow
+  local out
+  out="$(printf '{"session_id":"s13","transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$2")" "$(native "$CLS")" \
+    | STOPPEN_GATE_CLASSIFIER_WAIT_MS=200 node "$SG" 2>&1)"
+  if [ "$3" = block ]; then case "$out" in *'"decision":"block"'*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
+  else [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"; fi
+}
+cls_rec "$GOOD_EN"
+cls_check "stoppen-gate, classifier deciding: the opening question stays exempt" "$T/2.jsonl" allow
+cls_rec "1 needs you: PR #61. Shall I start on the refactor?"
+cls_check "stoppen-gate, classifier deciding: a question with no opening question due holds" "$T/13.jsonl" block
+grep -q '"decided":"classifier"' "$CLS/.claude-state/stoppen-gate.jsonl" && ok "both verdicts came from the classifier record" || bad "decided: $(cat "$CLS/.claude-state/stoppen-gate.jsonl")"
+
 # 14 — a request named by its AGE counts (measured false fire 2026-10-09: all items named
 # with "open for 32 days", none with a date). A wrong age does not.
 AGE=$(node -e 'console.log(Math.round((Date.now()-new Date("2026-09-05T12:00:00").getTime())/86400000))')

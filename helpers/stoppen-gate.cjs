@@ -57,6 +57,23 @@
  * `HAND STEP:`) or a hand step passes, a hit negated before or after ("nothing open on my side", "my open
  * items: none") is none, a waiter excuses only the item whose own sentence names its condition. Data keys
  * `own_open_patterns`, `own_open_negation_patterns`; fixture scripts/test-own-open-gate.sh.
+ *
+ * READING THE REPLY CLASSIFIER (inventory of word-pattern gates 2026-12-11, plan item 2; 12-08 hand labelling: 2 of
+ * 18 holds right, 8 waited on a named running process, 6 were the allowed start-report question). The word lists above
+ * judge three shapes - question/handoff, announcement, own open items; reply-classifier.cjs records the same shapes
+ * as fields (asks_operator, hands_back_own_step, announces_undone, waits_on_named, hand_step, ends_on_own_open). Every
+ * deterministic exemption stays as it is for both readers: the question tool as the turn's end, the no-tool and
+ * autonomous lines, a re-issue after another gate, the cooldown, a live waiter for a named condition, `RUNNING:`, the
+ * named end lines, the close stamp, the autonomous mode, the start-report question (firstTurn) and a rule-ordered topic.
+ * Only the language judgement changes reader. Two stages:
+ *   shadow (default): the words decide; every judged turn end appends {words, model, ctx, disagree} to
+ *     .claude-state/stoppen-gate.jsonl. The classifier runs async beside this gate, so its record of THIS turn end
+ *     mostly lands after it: then `model` is null and `node stoppen-gate.cjs --compare` joins the record later and
+ *     prints the disagreements - the re-measurement the switch waits for.
+ *   decide: `"classifier_decides": true` in .claude/rules/stop-patterns.json. The gate waits up to
+ *     CLASSIFIER_WAIT_MS for the record of this closing message (session + text); found with all six fields, it
+ *     decides; none, `model: null`, or a record without the fields -> the words decide (as conditional-order-gate.cjs
+ *     reads null vs. a record). Default OFF until the re-measurement shows the fields catch every true word hold.
  */
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
@@ -179,6 +196,99 @@ const NAMED_END = /^[ \t>*_`-]*(?:\*\*)?(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING|H
 const BUILTIN_CONDITION = [
   '\\b(once|when|after|as soon as|until|if)\\b',
 ];
+
+// The classifier fields this gate reads; a record without all six (an older recorder) counts as no record.
+const CLASSIFIER_FIELDS = ['asks_operator', 'hands_back_own_step', 'announces_undone', 'waits_on_named', 'hand_step', 'ends_on_own_open'];
+// Decide mode only. The classifier took a median 3.5 s (instance alpha, 205 calls) and the stop dispatcher kills a check
+// at 10 s; the env override is for the fixture.
+const CLASSIFIER_WAIT_MS = Number(process.env.STOPPEN_GATE_CLASSIFIER_WAIT_MS || 6000);
+const KEY_CHARS = 200;   // the classifier records the last 600 characters of the closing message; match on its end
+
+function rulesData(cwd) {
+  try { return JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'stop-patterns.json'), 'utf8')) || {}; } catch (e) { return {}; }  // CHECK-OK: no instance file = built-ins only, switch off
+}
+
+function classifierLog(cwd) {
+  return process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+}
+
+/** The last ~512 KB of a jsonl file as parsed records, newest last. */
+function tailRecords(file) {
+  let text = '';
+  try {
+    const size = fs.statSync(file).size;
+    const start = Math.max(0, size - 512 * 1024);
+    const fd = fs.openSync(file, 'r');
+    try { const buf = Buffer.alloc(size - start); fs.readSync(fd, buf, 0, buf.length, start); text = buf.toString('utf8'); } finally { fs.closeSync(fd); }
+    if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+  } catch (e) { return []; }  // CHECK-OK: no log = no record, the words decide
+  const out = [];
+  for (const l of text.split('\n')) { try { if (l.trim()) out.push(JSON.parse(l)); } catch (e) { /* torn line */ } }  // CHECK-OK: a torn line of a log being appended is skipped; a missing record lets the words decide
+  return out;
+}
+
+/** The classifier's verdict of THIS closing message, or null (none, model null, or fields missing). */
+function findVerdict(records, session, finalText) {
+  const key = String(finalText).trim().slice(-KEY_CHARS);
+  for (let i = records.length - 1; i >= 0; i--) {
+    const r = records[i];
+    if (!r || r.mode !== 'hook' || r.session !== session || !String(r.text || '').trim().endsWith(key)) continue;
+    const m = r.model;
+    return m && CLASSIFIER_FIELDS.every((k) => typeof m[k] === 'boolean') ? m : null;
+  }
+  return null;
+}
+
+function classifierVerdict(cwd, session, finalText, waitMs) {
+  if (!session) return null;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const m = findVerdict(tailRecords(classifierLog(cwd)), session, finalText);
+    if (m || Date.now() >= deadline) return m;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+}
+
+/** The shapes the classifier's fields hold, under the same exemptions (ctx) the word path had. Same order as the
+ *  word path: a question first, then an announcement, then own open items. */
+function modelShapes(m, ctx) {
+  const question = ctx.question && (m.asks_operator || m.hands_back_own_step);
+  const announce = !question && ctx.announce && m.announces_undone && !(m.waits_on_named && ctx.waiting);
+  const own = !question && !announce && ctx.own && m.ends_on_own_open && !m.hand_step;
+  return { question, announce, own };
+}
+
+const sameShapes = (a, b) => a.question === b.question && a.announce === b.announce && a.own === b.own;
+
+function recordVerdict(cwd, rec) {
+  try {
+    const dir = path.join(cwd, '.claude-state');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'stoppen-gate.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...rec }) + '\n');
+  } catch (e) { /* record only */ }  // CHECK-OK: a lost record changes no verdict
+}
+
+/** `--compare [cwd]`: join the gate's records with the classifier's records and print the disagreements. */
+function compare(cwd) {
+  const mine = tailRecordsAll(path.join(cwd, '.claude-state', 'stoppen-gate.jsonl'));
+  const theirs = tailRecordsAll(classifierLog(cwd));
+  let joined = 0, agree = 0, missing = 0;
+  const rows = [];
+  for (const r of mine) {
+    const m = r.fields || findVerdict(theirs, r.session, r.text || '');
+    if (!m || !r.ctx) { missing++; continue; }
+    joined++;
+    const model = modelShapes(m, r.ctx);
+    if (sameShapes(model, r.words)) { agree++; continue; }
+    rows.push(`${r.at} ${String(r.session).slice(0, 8)} words=${JSON.stringify(r.words)} model=${JSON.stringify(model)} | ${String(r.text || '').replace(/\s+/g, ' ').slice(-160)}`);
+  }
+  for (const l of rows) console.log(l);
+  console.log(`stoppen-gate compare: ${mine.length} records, ${joined} joined with a classifier verdict, ${agree} agree, ${rows.length} disagree, ${missing} without a verdict`);
+}
+
+function tailRecordsAll(file) {
+  try { return fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean); } catch (e) { return []; }  // CHECK-OK: no file = nothing to compare, the count line says 0
+}
 
 /** The sentence of `text` around the match at `index`. */
 function sentenceAt(text, index) {
@@ -362,7 +472,8 @@ process.stdin.on('end', () => {
     // question is not judged. (An announcement still is — asking is not doing the work.)
     // The autonomous line counts only while the mode really holds — outside it, it is no way out.
     const filed = AUTONOMOUS_LINE.test(seen.finalText) && autonomousMode(input.transcript_path, cwd);
-    if (!afterOther && !seen.asked && !NO_TOOL_LINE.test(seen.finalText) && !filed) {
+    const canQuestion = !afterOther && !seen.asked && !NO_TOOL_LINE.test(seen.finalText) && !filed;
+    if (canQuestion) {
       uniq(tail.match(loadPatterns(cwd)), hits);
       // A named hand step is a named turn end (core ASK OR ACT: "a hand step for the operator — end with
       // the command block"): a reply that carries one (a hand-step line or a command block) may hand
@@ -376,8 +487,13 @@ process.stdin.on('end', () => {
         hits.push(...kept);
       }
     }
+    // A live waiter AND a named `RUNNING: <what>` line: the reply already says what it waits for, in the one
+    // form autonomous-idle-gate reads. Measured 2026-12-13 (macOS, 163 holds): 67 were announcements next to a
+    // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
+    // context. Without a live waiter the line excuses nothing.
+    const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
     if (!hits.length && !ownBlocked) {
-      const rx = loadPatterns(cwd, 'announce_patterns', BUILTIN_ANNOUNCE);
+      const rx =loadPatterns(cwd, 'announce_patterns', BUILTIN_ANNOUNCE);
       const cond = loadPatterns(cwd, 'announce_condition_patterns', BUILTIN_CONDITION);
       // The WHOLE final text, not its tail: an announcement in item 1 of a four-item status list
       // ends the turn just the same (measured 2026-10-26, macOS: "… I build it next." stood ~1000
@@ -386,11 +502,6 @@ process.stdin.on('end', () => {
       // The closing QUESTION stays a tail check: a question mid-reply that the reply then answers is
       // no turn end.
       const body = stripQuoted(seen.finalText);
-      // A live waiter AND a named `RUNNING: <what>` line: the reply already says what it waits for, in the one
-      // form autonomous-idle-gate reads. Measured 2026-12-13 (macOS, 163 holds): 67 were announcements next to a
-      // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
-      // context. Without a live waiter the line excuses nothing.
-      const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
       for (const m of runningNamed ? [] : body.matchAll(rx)) {
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
@@ -399,6 +510,21 @@ process.stdin.on('end', () => {
       }
     }
     if (!hits.length && !announced.length && !ownBlocked) own = ownOpen(seen, input, cwd);
+    // The reply classifier (header): same exemptions, the fields instead of the words; shadow records, decide decides.
+    const ctx = { question: canQuestion, announce: !ownBlocked && !runningNamed,
+      own: !ownBlocked && !ownExempt(seen, input, cwd), waiting: seen.waiting };
+    const words = { question: hits.length > 0, announce: announced.length > 0, own: own.length > 0 };
+    const decides = rulesData(cwd).classifier_decides === true;
+    const fields = classifierVerdict(cwd, input.session_id, seen.finalText, decides ? CLASSIFIER_WAIT_MS : 0);
+    const shapes = fields ? modelShapes(fields, ctx) : null;
+    recordVerdict(cwd, { session: input.session_id || '', decided: decides && shapes ? 'classifier' : 'words', words,
+      shapes, fields, disagree: shapes ? !sameShapes(shapes, words) : null, ctx,
+      text: seen.finalText.trim().slice(-KEY_CHARS) });
+    if (decides && shapes) {
+      hits = shapes.question ? ['(reply classifier: a question or a handed-back own step)'] : [];
+      announced = shapes.announce ? ['(reply classifier: announces work it has not done)'] : [];
+      own = shapes.own ? ['(reply classifier: ends on own open items)'] : [];
+    }
   } catch (e) {
     return allow(); // transcript unreadable — never block because of that
   }
@@ -495,11 +621,17 @@ function firstTurn(input) {
 }
 
 /** Shape 4 (header): the own-open phrases of the final text that end the turn, [] when a named end covers them. */
-function ownOpen(seen, input, cwd) {
-  if (seen.asked || NO_TOOL_LINE.test(seen.finalText) || NAMED_END.test(seen.finalText)) return [];
+/** The deterministic exemptions of shape 4 - the same for the words and for the classifier. */
+function ownExempt(seen, input, cwd) {
+  if (seen.asked || NO_TOOL_LINE.test(seen.finalText) || NAMED_END.test(seen.finalText)) return true;
   // a session close ends the turn: its open items stand as open ends in the session log (close stamp of THIS turn)
-  if (closeOpenEnds(cwd, { sessionId: input.session_id, since: seen.since, calls: seen.calls }) !== null) return [];
-  try { if (autonomousMode(input.transcript_path, cwd)) return []; } catch (e) { /* unreadable: judge */ }
+  if (closeOpenEnds(cwd, { sessionId: input.session_id, since: seen.since, calls: seen.calls }) !== null) return true;
+  try { if (autonomousMode(input.transcript_path, cwd)) return true; } catch (e) { /* unreadable: judge */ }
+  return false;
+}
+
+function ownOpen(seen, input, cwd) {
+  if (ownExempt(seen, input, cwd)) return [];
   const plain = stripQuoted(seen.finalText);
   if (loadPatterns(cwd, 'hand_step_patterns', BUILTIN_HAND_STEP).test(plain) || /```/.test(seen.finalText)) return [];
   const rx = loadPatterns(cwd, 'own_open_patterns', BUILTIN_OWN_OPEN);
@@ -519,4 +651,4 @@ function ownOpen(seen, input, cwd) {
   return out;
 }
 
-process.stdin.resume();
+if (process.argv[2] === '--compare') { compare(process.argv[3] || process.env.CLAUDE_PROJECT_DIR || process.cwd()); hookExit(0); } else process.stdin.resume();
