@@ -167,7 +167,7 @@ opt-out and holds for that session only.
    - `gh pr merge --auto` merges IMMEDIATELY in a repo whose branch protection requires
      no checks — never use it as "merge when green"; run `scripts/ci-watch.sh` first.
    - Stacked PRs: merging the base with `--delete-branch` closes every PR stacked on it.
-     Retarget the child to `main` (`gh pr edit <child> --base main`) BEFORE deleting.
+     Retarget the child to the base of the merged parent (`train/next` for a core PR: `gh pr edit <child> --base train/next`) BEFORE deleting.
    - A candidate/integration branch merged as one squash: list every contained PR as
      "(#n)" in the squash body — `pending-clauses.py` finds a PR in the pin by that text,
      and without it a merged PR reads as "not provably in the pin".
