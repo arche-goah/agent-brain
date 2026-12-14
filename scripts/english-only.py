@@ -161,10 +161,42 @@ def unseen_note() -> str:
 
 
 # A verbatim quote of the operator's words may stay in its language when its translation follows: typographic quotes
-# “…”, then `(translated: …)` - after a line break and a comment prefix too. Only that span is exempt; German outside
+# “…”, then `(translated: …)` - after a line break and a comment prefix too. Only the quote is exempt; German outside
 # it, a quote without its translation, or a quote in ASCII quotes still counts. Ported from the grandma3 suite, where
 # the operator's decisions are cited word for word (ledger english-ratchet-file-granular).
-QUOTE_TRANSLATED = re.compile(r"“[^”\n]*”(?=\s*(?:--|//|#)?\s*\(translated:)")
+# OPT-IN PER REPO, NEVER THE CORE (review of the Windows instance, 2026-12-14): AGENTS.md rule 7 keeps the original
+# wording in the private brain repos; the core cites the operator in English only (`translated: "..."`, CONVENTIONS.md).
+# A repo opts in with scripts/english-translated-quotes.txt (its reason, one line); in a tree that carries
+# core-contract.json the file is itself a finding. The translation must carry English: not empty, not German, and at
+# least half as many words as the quote - "(translated: x)" behind a German paragraph exempts nothing.
+OPT_IN = ROOT / "scripts" / "english-translated-quotes.txt"
+IS_CORE = (ROOT / "core-contract.json").exists()
+QUOTE_TRANSLATED = re.compile(r"“([^”\n]*)”(\s*(?:--|//|#)?\s*)\(translated:([^)\n]*)\)")
+WORD = re.compile(r"[^\W\d_]+")
+
+
+def _opted_in() -> bool:
+    if IS_CORE or not OPT_IN.exists():
+        return False
+    return any(l.strip() and not l.startswith("#") for l in OPT_IN.read_text(encoding="utf-8").splitlines())
+
+
+TRANSLATED_QUOTES = _opted_in()
+
+
+def _translation_holds(quote: str, translation: str) -> bool:
+    words = WORD.findall(translation)
+    return bool(words) and not (UMLAUT.search(translation) or GERMAN_WORDS.search(translation)) \
+        and len(words) * 2 >= len(WORD.findall(quote))
+
+
+def strip_translated_quotes(text: str) -> str:
+    """The text with every exempt quote blanked; the translation stays and is read like any other text."""
+    if not TRANSLATED_QUOTES:
+        return text
+    return QUOTE_TRANSLATED.sub(
+        lambda m: (" " + m.group(2) + "(translated:" + m.group(3) + ")")
+        if _translation_holds(m.group(1), m.group(3)) else m.group(0), text)
 
 
 def has_german(path: Path) -> bool:
@@ -172,7 +204,7 @@ def has_german(path: Path) -> bool:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return False
-    text = QUOTE_TRANSLATED.sub(" ", text)
+    text = strip_translated_quotes(text)
     return bool(UMLAUT.search(text) or GERMAN_WORDS.search(text))
 
 
@@ -191,7 +223,7 @@ def base_ref() -> str:
 
 
 def german_lines(text: str) -> list[str]:
-    text = QUOTE_TRANSLATED.sub(" ", text)
+    text = strip_translated_quotes(text)
     return [l.strip() for l in text.splitlines() if UMLAUT.search(l) or GERMAN_WORDS.search(l)]
 
 
@@ -265,6 +297,11 @@ def main() -> int:
         if entry not in tracked:
             findings.append(f"STALE NAME ENTRY: {entry} — path gone, remove from "
                             "english-legacy-names.txt")
+
+    if IS_CORE and OPT_IN.exists():
+        findings.append(f"QUOTE OPT-IN IN THE CORE: {OPT_IN.relative_to(ROOT).as_posix()} — the core cites the "
+                        "operator in English only, the original stays in the private brain (AGENTS.md rule 7); "
+                        "remove the file")
 
     note = unseen_note()
     if findings:

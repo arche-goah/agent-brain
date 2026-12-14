@@ -107,9 +107,24 @@ QUOTES = [
     ("a stray open quote does not exempt the lines after it",
      '-- stray open quote “here\n-- das ist nicht gut und mehr Deutsch hier\n-- the operator: “ok” (translated: "ok")\n', True),
     ("control: plain English stays clean", '-- the fade between colour and UV\n', False),
+    # Windows review 2026-12-14: any or no text after "(translated:" exempted the quote.
+    ("a German paragraph with a one-word fake translation still counts",
+     '-- “Das ist für uns nicht gut, weil die Geräte über das Netz nicht erreichbar sind” (translated: x)\n', True),
+    ("an empty translation still counts", '-- the operator: “das ist nicht gut” (translated:)\n', True),
+    ("a German echo as translation still counts",
+     '-- the operator: “das ist nicht gut” (translated: "das ist nicht gut")\n', True),
+    ("control: a full English translation of the same paragraph is exempt",
+     '-- “Das ist für uns nicht gut, weil die Geräte über das Netz nicht erreichbar sind” '
+     '(translated: "that is not good for us, because the devices cannot be reached over the network")\n', False),
 ]
 qtmp = Path(tempfile.mkdtemp())
 try:
+    # The core never opts in (AGENTS.md rule 7): loaded from the core tree the exemption is off.
+    p = qtmp / "core.md"
+    p.write_text('-- the operator: “das ist nicht gut” (translated: "that is not good")\n', encoding="utf-8")
+    check("quote exemption: off in the core tree, a translated quote still counts",
+          getattr(eo, "TRANSLATED_QUOTES", None) is False and eo.has_german(p) is True, f"opted in: {getattr(eo, 'TRANSLATED_QUOTES', None)}")
+    eo.TRANSLATED_QUOTES = True   # the rule itself, as a repo that opted in reads it
     for i, (name, text, want) in enumerate(QUOTES):
         p = qtmp / f"q{i}.md"
         p.write_text(text, encoding="utf-8")
@@ -118,6 +133,30 @@ try:
           eo.german_lines('“und so” (translated: "and so")\n') == [])
 finally:
     shutil.rmtree(qtmp, ignore_errors=True)
+
+# The opt-in, end to end: off by default, on with the repo's file, refused in a tree that carries core-contract.json.
+tmp = Path(tempfile.mkdtemp())
+try:
+    repo = tmp / "suite"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy(HERE / "english-only.py", repo / "scripts" / "english-only.py")
+    (repo / "README.md").write_text('The operator: “das ist nicht gut” (translated: "that is not good")\n', encoding="utf-8")
+    git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    rc, out = run(repo)
+    check("opt-in: without the repo's file a translated quote is German", rc == 1 and "NEW GERMAN: README.md" in out, out)
+    (repo / "scripts" / "english-translated-quotes.txt").write_text(
+        "the suite cites the operator's decisions word for word\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    rc, out = run(repo)
+    check("opt-in: with the repo's file the translated quote is exempt", rc == 0, out)
+    (repo / "core-contract.json").write_text("{}\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    rc, out = run(repo)
+    check("opt-in: refused in the core tree, the file is a finding and the quote counts",
+          rc == 1 and "QUOTE OPT-IN IN THE CORE" in out and "NEW GERMAN: README.md" in out, out)
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
 
 print("english-only: all checks passed" if not fails else f"english-only: {fails} check(s) FAILED")
 sys.exit(1 if fails else 0)
