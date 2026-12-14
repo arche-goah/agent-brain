@@ -335,6 +335,17 @@ case "$out" in *'"block"'*'idle-list-s-list.txt` (2)'*) ok "list: the hold write
 [ "$(sort "$WL" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" = "pkg-a pkg-b " ] && ok "list: the written list holds the released ids" || bad "list: written list: $(cat "$WL" 2>&1)"
 f="$T/l10.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$WL") (2) — the operator's word on the deploy"; } > "$f"
 check "list: the line the hold named passes" "$f" allow "$R"
+# ... and still passes in a LATER turn (macOS instance 2026-12-14: a watcher notification opened a new turn, "Missing: a
+# fresh list file", and the brain denies the agent writes under .claude-state): the gate's own session list is exempt from
+# "written in this turn"; any other list is not (l4), and a list missing an open id still holds (l2).
+node -e 'const t=(Date.now()-7200000)/1000;require("fs").utimesSync(process.argv[1],t,t)' "$(native "$WL")"
+own_check() { # $1 label, $2 transcript, $3 block|allow, $4 session
+  local out; out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"%s"}' "$(native "$2")" "$(native "$R")" "$4" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+  case "$out" in *'"decision":"block"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}";;
+    *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";; esac
+}
+own_check "list: the gate's own session list, written before this turn, still names its ids" "$f" allow s-list
+own_check "list: the same file read by another session counts as stale (control)" "$f" block s-other
 # Windows review of #1008 (2026-12-14): on a brain root with a space the hold offered a line it could not read back
 # (P1), and an incidental `<abs path> (<n>)` in a line whose ids were all named held a valid end (P2).
 RS="$T/My Brain"; rm -rf "$RS"; cp -R "$R" "$RS"; rm -f "$RS/.claude-state/idle-list-s-sp.txt" "$RS/.claude-state/start-findings.json"

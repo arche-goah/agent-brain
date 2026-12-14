@@ -129,7 +129,13 @@ function bareBlocked(line) {
 const LIST_REF = /^[ \t>*_`-]*(?:BLOCKED|RUNNING):\s*(?:`((?:\/|[A-Za-z]:[\\/])[^`]+)`|((?:\/|[A-Za-z]:[\\/])[^\s()`]+))\s*\((\d+)\)/;
 const listTokens = (s) => new Set(String(s || '').split(/[\s,;]+/).map((x) => x.replace(/^[`*-]+|[`*.:]+$/g, '')).filter(Boolean));
 /** The list files the naming lines refer to: [{path, count, ids: Set|null, fault: string|null}]. */
-function listRefs(named, since) {
+// The one exception to "written in this turn": the list this gate wrote itself for this session (writeList). A turn that
+// opens after the hold (a watcher notification, the next prompt) could not pass with it, and a brain that denies the
+// agent writes under .claude-state could not refresh it either (macOS instance 2026-12-14: "Missing: a fresh list file",
+// the list unchanged, the Edit refused). Its ids still have to cover every open id (namedBy), so an old list names
+// nothing new.
+const ownList = (root, sessionId) => path.join(root, '.claude-state', `idle-list-${String(sessionId || 'session').replace(/[^\w.-]/g, '_')}.txt`);
+function listRefs(named, since, own) {
   const out = []; const start = Date.parse(since || '');
   for (const l of named) {
     const m = l.match(LIST_REF);
@@ -138,7 +144,7 @@ function listRefs(named, since) {
       let st; let body;
       try { st = fs.statSync(ref.path); body = fs.readFileSync(ref.path, 'utf8'); } catch (e) { ref.fault = 'missing or unreadable'; out.push(ref); continue; }
       const ids = listTokens(body);
-      if (!Number.isFinite(start) || st.mtimeMs < start) ref.fault = 'stale - not written in this turn';
+      if (path.resolve(ref.path) !== own && (!Number.isFinite(start) || st.mtimeMs < start)) ref.fault = 'stale - not written in this turn';
       else if (ids.size !== ref.count) ref.fault = `holds ${ids.size} id(s), the line says ${ref.count}`;
       else ref.ids = ids;
       out.push(ref);
@@ -156,7 +162,7 @@ const listFault = (refs) => {
 /** The hold writes the ids still open into the session's list file, so the next end needs one line, not every id. */
 function writeList(root, sessionId, ids) {
   if (ids.length < 2) return '';
-  const p = path.join(root, '.claude-state', `idle-list-${String(sessionId || 'session').replace(/[^\w.-]/g, '_')}.txt`);
+  const p = ownList(root, sessionId);
   try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ids.join('\n') + '\n'); } catch (e) { return ''; }  // CHECK-OK: the hold still stands; without the file it asks for the ids by name, as before
   // After `Missing:` on purpose: the stop dispatcher shows only that part (see MEASURE_MISSING).
   return ` - or, for all ${ids.length} at once (written to ${p}), one line BLOCKED: \`${p}\` (${ids.length}) — <what restores them, who> names them all `
@@ -626,7 +632,7 @@ function judge(input, now) {
   const running = t.started || t.waiting;
   if (HAND_STEP_LINE.test(t.text)) {
     const named = namingLines(t.text, running);   // BLOCKED, and RUNNING over a live background run
-    const refs = listRefs(named, t.since);
+    const refs = listRefs(named, t.since, path.resolve(ownList(root, input.session_id)));
     const isNamed = namedBy(named, refs);
     const done = idsHandledIn(t.cmds);
     const left = own.filter((e) => !done.has(e.id) && !isNamed(e.id));
@@ -686,7 +692,7 @@ function judge(input, now) {
         + `not the building: "${mergeOnly[0].trim().slice(0, 140)}". Build it now (stacked on the open PR if needed), `
         + 'or name the operator\'s order that sets this sequence. Missing: build or the order behind the wait';
     }
-    const refs = listRefs(named, t.since);
+    const refs = listRefs(named, t.since, path.resolve(ownList(root, input.session_id)));
     const fault = listFault(refs);
     if (fault) return fault;
     const isNamed = namedBy(named, refs);
