@@ -386,7 +386,12 @@ process.stdin.on('end', () => {
       // The closing QUESTION stays a tail check: a question mid-reply that the reply then answers is
       // no turn end.
       const body = stripQuoted(seen.finalText);
-      for (const m of body.matchAll(rx)) {
+      // A live waiter AND a named `RUNNING: <what>` line: the reply already says what it waits for, in the one
+      // form autonomous-idle-gate reads. Measured 2026-12-13 (macOS, 163 holds): 67 were announcements next to a
+      // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
+      // context. Without a live waiter the line excuses nothing.
+      const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
+      for (const m of runningNamed ? [] : body.matchAll(rx)) {
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;
@@ -404,7 +409,8 @@ process.stdin.on('end', () => {
         'STOPPEN-GATE (an announcement is not an action — the turn ends and nothing runs).\n' +
         `Announced in this reply: ${announced.slice(0, 3).join(' · ')}\n` +
         (seen.waiting
-          ? 'A waiter is running, but this announcement does not say it waits for it. Either DO the announced step now (tool call in this '
+          ? 'A waiter is running, but this announcement does not say it waits for it. If it does wait for it, add one line ' +
+            '`RUNNING: <what runs> - <what follows on its result>` and re-issue. Otherwise DO the announced step now (tool call in this '
           : 'No background waiter is running. Either DO the announced step now (tool call in this ') +
         'turn), or arm the waiter it depends on, or state plainly who or what you wait for. ' +
         'If that is already true, re-issue the reply unchanged — it will pass.',
