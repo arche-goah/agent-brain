@@ -104,6 +104,47 @@ expect "corrected close report: only the last reply counts" allow "$(run "$T/9.j
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(js "Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router.")"; } > "$T/10.jsonl"
 expect "the hand step in the LAST reply still blocks (control)" block "$(run "$T/10.jsonl" "$C")"
 
+# The reply classifier's record of THIS reply decides the hand step (wortmuster plan item 8, 2026-12-14); without one the
+# words decide (every case above ran without a log). A record is matched by session (transcript name) and reply tail.
+RC="$T/rc.jsonl"
+rec() { # rec <session> <reply text> <hand_step true|false|null-model>
+  if [ "$3" = null ]; then m=null; else m="{\"hand_step\":$3}"; fi
+  printf '{"at":"x","mode":"hook","session":"%s","model":%s,"text":%s}\n' "$1" "$m" "$(js "$2")" >> "$RC"
+}
+runc() { REPLY_CLASSIFIER_LOG="$(native "$RC")" CLOSE_LOSS_WAIT_MS="${W:-300}" run "$@"; }
+t="Gespeichert, du kannst runterfahren. Steck bitte den Router wieder ein."
+turn "$T/c1.jsonl" "$t"; rec c1 "$t" true
+expect "classifier hand_step true holds a reply the words miss" block "$(runc "$T/c1.jsonl" "$C")"
+t="Gespeichert, kein Handgriff noetig, du kannst runterfahren."
+turn "$T/c2.jsonl" "$t"
+expect "the words hold the negated hand word without a record (control)" block "$(runc "$T/c2.jsonl" "$C")"
+rec c2 "$t" false
+expect "classifier hand_step false passes a negated hand word" allow "$(runc "$T/c2.jsonl" "$C")"
+t="Gespeichert, die Handgriff-Themen stehen im Ledger, du kannst runterfahren."
+turn "$T/c3.jsonl" "$t"; rec c3 "$t" false
+expect "classifier hand_step false passes a hand-word compound" allow "$(runc "$T/c3.jsonl" "$C")"
+t="Gespeichert, du kannst runterfahren.
+! gh auth refresh -s workflow"
+turn "$T/c4.jsonl" "$t"; rec c4 "$t" false
+expect "a ! command line holds whatever the classifier says" block "$(runc "$T/c4.jsonl" "$C")"
+t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router."
+turn "$T/c5.jsonl" "$t"; rec c5 "Gespeichert, du kannst runterfahren." false
+expect "a record of another (older) reply does not decide - the words hold" block "$(runc "$T/c5.jsonl" "$C")"
+rec c6 "$t" null-model; turn "$T/c6.jsonl" "$t"
+expect "a failed classifier call leaves the words in charge" block "$(runc "$T/c6.jsonl" "$C")"
+rec c7 "$t" false; turn "$T/c7.jsonl" "$t"; touch -t 202001010000 "$RC"
+expect "a log not written for a week (not wired) leaves the words in charge" block "$(runc "$T/c7.jsonl" "$C")"
+touch "$RC"
+expect "the same log written now decides (control)" allow "$(runc "$T/c7.jsonl" "$C")"
+t="Gespeichert, die Handgriff-Themen bleiben offen, du kannst runterfahren."
+turn "$T/c8.jsonl" "$t"
+( sleep 1; rec c8 "$t" false ) &
+expect "the gate waits for the record the async classifier writes later" allow "$(W=4000 runc "$T/c8.jsonl" "$C")"
+wait
+t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router, bitte merken."
+turn "$T/c9.jsonl" "$t"; rec other "$t" false
+expect "a record of another session does not decide" block "$(runc "$T/c9.jsonl" "$C")"
+
 # Neighbor repos (class search after #149): the shared-memory repo and the instance's `repos` list.
 git init -q --bare "$T/sm-origin.git"
 git clone -q "$T/sm-origin.git" "$T/sm" 2>/dev/null
