@@ -74,6 +74,13 @@ grandMA bleibt geparkt."
 # 1 — the incident: items listed, the reply names none of them.
 f="$T/1.jsonl"; { boot_ok startup "$BLOCK"; user "stand?"; asst "Brain clean. 9 older requests, nothing new since the last start."; } > "$f"
 check "incident reply" "$f" block "$EN"
+# 1b — open-items.py prints its "check green — tick it" line right under the head (2026-12-12, macOS instance): the
+# block read stopped there and saw no item at all, so the incident reply passed whenever a ledger check was green
+TICK="check green — tick it: 1 ledger entr(y/ies) whose check passes (ledger-reconcile, fresher than the ledger): some-entry"
+f="$T/1b.jsonl"; { boot_ok startup "${BLOCK/(+1 parked)/(+1 parked)${NL}${TICK}}"; user "stand?"; asst "Brain clean. 9 older requests, nothing new since the last start."; } > "$f"
+check "incident reply under a tick line" "$f" block "$EN"
+f="$T/1c.jsonl"; { boot_ok startup "${BLOCK/(+1 parked)/(+1 parked)${NL}${TICK}}"; user "stand?"; asst "$GOOD_EN"; } > "$f"
+check "required form under a tick line (control)" "$f" allow "$EN"
 
 # 2 — the required form, English built-ins.
 f="$T/2.jsonl"; { boot_ok startup "$BLOCK"; user "stand?"; asst "$GOOD_EN"; } > "$f"
