@@ -75,6 +75,11 @@ git -C "$B" pull -q origin main 2>/dev/null; git -C "$B" worktree remove --force
 OW="$REM/o/widget-wt"; git -C "$W" worktree add -q --detach "$OW" origin/main; c "$OW" ow1
 try "a worktree of another repo stays guarded" blocked "$OW" HEAD:main
 git -C "$W" worktree remove --force "$OW"
+# macOS review 2026-12-12: the pushing repo decides, not the cwd folder - GIT_DIR of another repo from a brain worktree
+BW="$REM/brain-wt2"; git -C "$B" worktree add -q --detach "$BW" main; c "$W" gd1
+if (cd "$BW" && GIT_DIR="$W/.git" git push -q origin main 2>"$TMP/err"); then fail "GIT_DIR of another repo from a brain worktree stays guarded (expected blocked, got ok)"
+else pass "GIT_DIR of another repo from a brain worktree stays guarded"; fi
+git -C "$B" worktree remove --force "$BW"; git -C "$W" reset -q --hard origin/main
 S="$TMP/shared"; repo shared "$S"; echo '{}' > "$S/parties.json"; git -C "$S" add parties.json; c "$S" s1
 try "main of the shared memory (parties.json) passes" ok "$S" main
 # train review #571, design edge 2: where main may go, a new branch still says what it sends
