@@ -84,6 +84,17 @@ expect "named commit AUTHOR in a public clone blocks"       block "$T/namedclone
 expect "named author via git -C, no message flag, blocks"   block "$T" "git -C $NT/namedclone commit --amend --no-edit"
 expect "named author in a private clone passes"             allow "$T/namedpriv" 'git commit -m "clean message"'
 expect "neutral author in a public clone passes"            allow "$T/pubclone" 'git commit -m "clean message"'
+# An author that IS a GitHub account - name = login, email = its <id>+<login>@users.noreply.github.com - is public by every
+# PR it opens; a login that contains a watch-list name could never meet the guard's own hint (2026-12-14, Windows MA3
+# instance: every core commit of that side was refused).
+git init -q "$T/acctclone" && git -C "$T/acctclone" remote add origin https://github.com/o/pub.git
+git -C "$T/acctclone" config user.name "Zorbalina-lights"; git -C "$T/acctclone" config user.email "123+Zorbalina-lights@users.noreply.github.com"
+expect "account author (login + its noreply) in a public clone passes" allow "$T/acctclone" 'git commit -m "clean message"'
+expect "  ... its message still blocks with a name"             block "$T/acctclone" 'git commit -m "for zorbalina"'
+git -C "$T/acctclone" config user.email "123+other-login@users.noreply.github.com"
+expect "a login name with another login's noreply blocks (control)" block "$T/acctclone" 'git commit -m "clean message"'
+git -C "$T/acctclone" config user.email "zorbalina@example.org"
+expect "the login name with a non-noreply address blocks (control)" block "$T/acctclone" 'git commit -m "clean message"'
 # A write word INSIDE quotes is data (measured 2026-10-29 on the macOS instance: a grep pattern "a|git tag|b" in a
 # clone with a named author was refused as a tag); a quoted command that a shell RUNS stays a write.
 expect "write word inside a quoted grep pattern passes"     allow "$T/namedclone" 'git grep -n -E "heredoc|git tag|gh pr merge" -- x'

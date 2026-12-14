@@ -445,7 +445,11 @@ function gate(input, script) {
     try {
       const ident = execFileSync('git', ['-C', dir, 'var', 'GIT_AUTHOR_IDENT'],
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
-      scan(ident, 'the commit author - set git config --local user.name/user.email to the account and its noreply address', false);
+      // An author that IS a GitHub account (name = login, email = <id>+<login>@users.noreply.github.com) is public by every
+      // PR it opens - the form the hint below asks for; a login containing a watch-list name could never meet it
+      // (2026-12-14, Windows MA3 instance: every core commit of that side was refused).
+      const acct = /^(\S+) <\d+\+(\S+)@users\.noreply\.github\.com>$/i.exec(ident.trim());
+      if (!(acct && acct[1].toLowerCase() === acct[2].toLowerCase())) scan(ident, 'the commit author - set git config --local user.name/user.email to the account and its noreply address', false);
     } catch (e) { /* no identity: git refuses the commit itself */ }
   }
   if (!found.size && !unreadable.length && !published.some((t) => t.trim())) return 0;
