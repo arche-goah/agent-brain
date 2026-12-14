@@ -65,6 +65,11 @@ function gitCalls(cmd, cwd, ps) {
   // unknown" - where #835 covered only `R=<dir>; git -C $R`). PowerShell's `$R` is no environment variable: there only
   // an assignment in the command counts (`$R = '<dir>'`, the same measurement on the Windows form).
   const vars = ps ? {} : Object.assign({}, process.env);
+  // ...except what the shell keeps itself: `$PWD` is the folder the command is in, `$OLDPWD` the one before its last
+  // `cd`, never the hook's (Windows review of #1043: with the hook's PWD a private folder, `git -C "$PWD" commit` in a
+  // public tool cwd passed a named commit). Both follow every `cd` below; an OLDPWD the command never set is unknown.
+  delete vars.OLDPWD;
+  vars.PWD = dir;
   const out = [];
   const unknown = (d) => /\$/.test(expand(d, vars));
   for (const w of segs) {
@@ -76,12 +81,14 @@ function gitCalls(cmd, cwd, ps) {
     // a segment of only assignments (`W=<dir>`, `export W=<dir>`) sets shell variables for the rest of the command
     const aw = !ps && w[0] === 'export' ? w.slice(1) : w;
     if (!ps && aw.length && aw.every((x) => ASSIGN.test(x))) {
-      for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2], vars); }
+      // the shell expands a `~` that opens an assignment's value (Windows review of #1043: `R=~/<private clone>; git -C
+      // $R commit` stayed `<cwd>/~/...`, "no GitHub origin", and the measured private commit was still held)
+      for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2].replace(/^~(?=$|[\\/])/, home()), vars); }
       continue;
     }
     if (ps ? DIR_PS.test(w[0]) : DIR_SH.test(w[0])) {
       const to = w.slice(1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
-      if (to && to !== '-') { dirUnresolved = unknown(to); dir = abs(dir, to, vars); }
+      if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; dir = abs(dir, to, vars); vars.PWD = dir; }
       continue;
     }
     // prefixes before git: env [-C dir] [-u x] [VAR=x]..., sudo, VAR=x

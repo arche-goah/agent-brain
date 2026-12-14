@@ -247,8 +247,10 @@ function targetRepos(cmd, cwd, ps, why = []) {
       // its dir is a guess, `<cwd>/$R` - unknown, said why
       if (c.unresolved) { unknown(`the folder of the git ${c.sub || 'call'} is a shell variable or command output that neither the command nor the environment sets`); continue; }
       const s = slugFromRemote(c.dir);
+      // the folder is named by its last part only: a full path can carry a watch-list name into the transcript (review)
+      const lacks = `the folder ...${path.sep}${path.basename(c.dir)} of the git ${c.sub || 'call'} has no GitHub origin`;
       if (s) slugs.add(s);
-      else if (!why.includes(`${c.dir} has no GitHub origin`)) why.push(`${c.dir} has no GitHub origin`);
+      else if (!why.includes(lacks)) why.push(lacks);
     }
     if (!slugs.size && /(^|\s)gh\s/.test(cmd)) unknown('the gh call names no -R and its folder has no GitHub origin'); // gh without a resolvable repo
   }

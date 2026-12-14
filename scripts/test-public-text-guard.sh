@@ -333,6 +333,12 @@ expect "a post without -R goes to its folder even beside a private -R" block "$T
 # environment's value counts as the shell's; one nobody sets stays unknown, and the refusal says why.
 R="$NT/privclone" expect "git -C \$R with R from the environment, private, passes" allow "$T" 'git -C $R commit -m "zorbalina asked"'
 R="$NT/pubclone" expect "git -C \$R with R from the environment, public, blocks (control)" block "$T" 'git -C $R commit -m "zorbalina asked"'
+# Windows review of #1043: the measured case `R=~/<private clone>; git -C $R commit` (the shell expands the tilde of an
+# assignment), and `$PWD` is the tool's folder, never the hook's (the hook's PWD a private clone, the cwd public).
+HOME="$NT" USERPROFILE="$NT" expect "R=~/<private clone>; git -C \$R commit with a name passes" allow "$T" 'R=~/privclone; git -C $R commit -m "zorbalina asked"'
+HOME="$NT" USERPROFILE="$NT" expect "R=~/<public clone>; git -C \$R commit with a name blocks (control)" block "$T" 'R=~/pubclone; git -C $R commit -m "zorbalina asked"'
+PWD="$NT/privclone" expect "git -C \"\$PWD\" in a public cwd, the hook's PWD private, blocks" block "$T/pubclone" 'git -C "$PWD" commit -m "zorbalina asked"'
+PWD="$NT/pubclone" expect "git -C \"\$PWD\" in a private cwd passes (control)" allow "$T/privclone" 'git -C "$PWD" commit -m "zorbalina asked"'
 pswhy=$(json=$(CMD="\$R = '$NT/privclone'; git -C \$R commit -m 'zorbalina'" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
 [ "$pswhy" = 0 ] && ok "PowerShell \$R = '<private>' then git -C \$R passes" || bad "PowerShell \$R = '<private>' then git -C \$R passes (rc=$pswhy)"
 why=$(reason "$T" 'git -C "$NO_SUCH_VAR_HERE" commit -m "zorbalina"')
