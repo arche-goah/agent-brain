@@ -331,10 +331,26 @@ rm -f "$R/.claude-state/idle-list-s-list.txt"
 f="$T/l9.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
 out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-list"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
 WL="$R/.claude-state/idle-list-s-list.txt"
-case "$out" in *'"block"'*'idle-list-s-list.txt (2)'*) ok "list: the hold writes the list and names the one line";; *) bad "list: the hold names no list: ${out: -240}";; esac
+case "$out" in *'"block"'*'idle-list-s-list.txt` (2)'*) ok "list: the hold writes the list and names the one line";; *) bad "list: the hold names no list: ${out: -240}";; esac
 [ "$(sort "$WL" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" = "pkg-a pkg-b " ] && ok "list: the written list holds the released ids" || bad "list: written list: $(cat "$WL" 2>&1)"
 f="$T/l10.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$WL") (2) — the operator's word on the deploy"; } > "$f"
 check "list: the line the hold named passes" "$f" allow "$R"
+# Windows review of #1008 (2026-12-14): on a brain root with a space the hold offered a line it could not read back
+# (P1), and an incidental `<abs path> (<n>)` in a line whose ids were all named held a valid end (P2).
+RS="$T/My Brain"; rm -rf "$RS"; cp -R "$R" "$RS"; rm -f "$RS/.claude-state/idle-list-s-sp.txt" "$RS/.claude-state/start-findings.json"
+f="$T/l9s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-sp"}' "$(native "$f")" "$(native "$RS")" | CLAUDE_PROJECT_DIR="$(native "$RS")" node "$(native "$G")" 2>&1)
+WLS="$(native "$RS/.claude-state/idle-list-s-sp.txt")"
+case "$out" in *'"block"'*"BLOCKED: \`$WLS\` (2)"*) ok "list: on a root with a space the hold offers the path in backticks";; *) bad "list: the space-root hold offers no backticked line: ${out: -240}";; esac
+f="$T/l10s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: \`$WLS\` (2) — the operator's word on the deploy"; } > "$f"
+check "list: the line the hold offered on a root with a space passes (P1)" "$f" allow "$RS"
+f="$T/l10u.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $WLS (2) — the operator's word on the deploy"; } > "$f"
+check "list: the same path with a space, not in backticks, is no list (control)" "$f" block "$RS"
+f="$T/l14.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the deploy log /var/log/deploy.txt (3) shows the failure, the operator's word on the retry
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "list: an incidental path with a count after the item is prose, the ids named directly pass (P2)" "$f" allow "$R"
+f="$T/l15.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the deploy log /var/log/deploy.txt (3) shows the failure, the operator's word on the retry"; } > "$f"
+check "list: the same incidental path does not name pkg-b (control)" "$f" block "$R"
 # The same for the own start findings, released.
 printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
 LO="$T/list-own.txt"; printf 'pkg-a\npkg-b\nf1a2b3c4\nf5a6b7c8\n' > "$LO"

@@ -54,7 +54,7 @@
  *     measuring the list (as above). A running waiter is no end, even with its condition named (operator,
  *     2026-11-02: while a waiter waits 15 minutes there is always something to work on): it explains why ONE
  *     item waits, and that item then stands in its own BLOCKED line.
- *   Many ids are named at once by a list file (since 2026-12-12, see listRefs): `BLOCKED: <absolute path> (<count>) —
+ *   Many ids are named at once by a list file (since 2026-12-12, see listRefs): `BLOCKED: `<absolute path>` (<count>) —
  *   <what restores them, who>`, the file written in this turn with exactly <count> ids; the hold that asks writes it.
  * It holds once per turn: the re-issue after its block (stop_hook_active) passes. Autonomous behaviour unchanged.
  * Fixture: scripts/test-autonomous-idle-gate.sh.
@@ -120,17 +120,21 @@ function bareBlocked(line) {
 
 // A LIST FILE names many ids in one line (operator 2026-12-12, question tool, "Zusammenfassung bauen (Recommended)"):
 // a closing message carried about 90 ids to pass this gate, none of them acute for the operator. The record carries the
-// ids, the reply one line: `BLOCKED: <absolute path> (<count>) — <what restores them, who>` (or RUNNING over a live run).
+// ids, the reply one line: BLOCKED: `<absolute path>` (<count>) — <what restores them, who> (or RUNNING over a live run).
 // The file counts only when it exists, was written in this turn (mtime at or after the turn's opening record) and holds
 // exactly <count> ids; a failing list holds the turn (listFault). The hold that asks for names writes the file itself.
-const LIST_REF = /(?:^|[\s(`])((?:\/|[A-Za-z]:[\\/])[^\s()`]+)`?\s*\((\d+)\)/g;
+// The reference stands in the line's item position, right after `BLOCKED:` / `RUNNING:` - an absolute path with a
+// count further on is prose, not a list (Windows review of #1008: an incidental `/var/log/x.txt (3)` held a valid end
+// line). A path with a space stands in backticks, the form the hold offers (a brain root under `C:\Users\First Last`).
+const LIST_REF = /^[ \t>*_`-]*(?:BLOCKED|RUNNING):\s*(?:`((?:\/|[A-Za-z]:[\\/])[^`]+)`|((?:\/|[A-Za-z]:[\\/])[^\s()`]+))\s*\((\d+)\)/;
 const listTokens = (s) => new Set(String(s || '').split(/[\s,;]+/).map((x) => x.replace(/^[`*-]+|[`*.:]+$/g, '')).filter(Boolean));
 /** The list files the naming lines refer to: [{path, count, ids: Set|null, fault: string|null}]. */
 function listRefs(named, since) {
   const out = []; const start = Date.parse(since || '');
   for (const l of named) {
-    for (const m of l.matchAll(LIST_REF)) {
-      const ref = { path: m[1], count: Number(m[2]), ids: null, fault: null };
+    const m = l.match(LIST_REF);
+    if (m) {
+      const ref = { path: m[1] || m[2], count: Number(m[3]), ids: null, fault: null };
       let st; let body;
       try { st = fs.statSync(ref.path); body = fs.readFileSync(ref.path, 'utf8'); } catch (e) { ref.fault = 'missing or unreadable'; out.push(ref); continue; }
       const ids = listTokens(body);
@@ -155,7 +159,7 @@ function writeList(root, sessionId, ids) {
   const p = path.join(root, '.claude-state', `idle-list-${String(sessionId || 'session').replace(/[^\w.-]/g, '_')}.txt`);
   try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ids.join('\n') + '\n'); } catch (e) { return ''; }  // CHECK-OK: the hold still stands; without the file it asks for the ids by name, as before
   // After `Missing:` on purpose: the stop dispatcher shows only that part (see MEASURE_MISSING).
-  return ` - or, for all ${ids.length} at once (written to ${p}), one line \`BLOCKED: ${p} (${ids.length}) — <what restores them, who>\` names them all `
+  return ` - or, for all ${ids.length} at once (written to ${p}), one line BLOCKED: \`${p}\` (${ids.length}) — <what restores them, who> names them all `
     + '(RUNNING in place of BLOCKED while a live background run works them); the list counts in this turn only.';
 }
 
