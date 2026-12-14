@@ -232,6 +232,34 @@ with tempfile.TemporaryDirectory() as d:
         fh.write(use(9999, "cat zz") + res(9999, True, QUIET))
     ok("QUIET-GATE | 26 |" in run2("--rates", "--root", str(root)), "a grown transcript is read again, not served from the cache")
 
+# --- 2026-12-13 (macOS instance): public-text-guard has no marker - its way on is a changed call it judges again. 8 of its
+# "passed in another form" were the text changed or the call no longer publishing. The SHIPPED gate-markers.json says so.
+PTG = ('PreToolUse:Bash hook error: [node "$CLAUDE_PROJECT_DIR/core/helpers/public-text-guard.cjs"]: BLOCKED '
+       '(public-text-guard): text for o/pub names someone from the watch list: "x" (the published text).')
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    lines, n = [], 0
+    for k in range(21):
+        lines += [use(n, f"git -C /w{k} commit -m named-{k} -- notes.md"), res(n, True, PTG),
+                  use(n + 1, f"git -C /w{k} commit -m clean-{k} -- notes.md"), res(n + 1, False, "ok")]
+        n += 2
+    (d / "p.jsonl").write_text("".join(lines), encoding="utf-8")
+    bare = d / "bare"
+    bare.mkdir()
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(bare)}
+    shipped = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache", "--rates"],
+                             capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("public-text-guard | 21 | 0 | 0 % | yes | - | 0 | 0" in shipped,
+       "public-text-guard: a changed call that passes is its way on, not another form (shipped gate-markers.json)", shipped)
+    raw = json.loads((HERE.parent / "gate-markers.json").read_text(encoding="utf-8"))
+    raw["gates"].pop("public-text-guard", None)
+    mk = d / "markers.json"
+    mk.write_text(json.dumps(raw), encoding="utf-8")
+    before = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache", "--rates",
+                             "--markers", str(mk)], capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("public-text-guard | 21 | 0 | 0 % | - | - | 21 | 0" in before,
+       "control: without the entry the same 21 count as passed in another form (the measured miscount)", before)
+
 # --- Stop holds per check and session (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of
 # one session, each answered with text). More than --stop-holds (10) in ONE session is named; the check is the dispatcher
 # label the hold names, else the hook's script name.

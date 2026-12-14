@@ -56,8 +56,9 @@ const { execFileSync } = require('child_process');
 // The writing gh subcommands come from the ONE list in published-text.cjs (weak-checks run 2026-11-29, finding 15:
 // `gh gist create --public`, `gh repo edit --description` and `gh label create` were no write here).
 const { GH_WRITES } = require('./published-text.cjs');
+const GH_WRITE_RX = Object.entries(GH_WRITES).map(([sub, verbs]) => new RegExp(`(^|[;&|(]\\s*|\\s)gh(?:\\.exe)?\\s+${sub}\\s+(${verbs.join('|')})\\b`));
 const WRITE_RX = [
-  ...Object.entries(GH_WRITES).map(([sub, verbs]) => new RegExp(`(^|[;&|(]\\s*|\\s)gh(?:\\.exe)?\\s+${sub}\\s+(${verbs.join('|')})\\b`)),
+  ...GH_WRITE_RX,
   /(^|[;&|(]\s*|\s)git\s+(-C\s+(?:"[^"]*"|'[^']*'|\S+)\s+)?(commit|tag)\b[^;&|]*\s(-[a-zA-Z]*m|--message|-F|--file)\b/,
 ];
 // Any commit or tag carries an AUTHOR identity (git config user.name / user.email), message or
@@ -124,12 +125,27 @@ function isWrite(cmd, cwd, ps) {
   if (textCalls(cmd, cwd, ps).length) return true;
   // over the command parts as judged (quoted data emptied), not the raw text: a quoted `gh api … -f x` is a probe
   // argument, not a call (2026-11-18, the same 7-of-14 measurement)
-  for (const m of texts.join('\n').matchAll(GH_API_RX)) {
+  return texts.some(ghApiWrites);
+}
+
+// A `gh api` call that writes: a field, an input file or a writing method.
+function ghApiWrites(t) {
+  for (const m of t.matchAll(GH_API_RX)) {
     const args = m[2];
     if (/\s(-f|-F|--field|--raw-field|--input)\b/.test(args)) return true;
     if (/\s(-X|--method)\s*(POST|PATCH|PUT)\b/i.test(args)) return true;
   }
   return false;
+}
+// The gh calls of a command that publish (judged with quoted data emptied, raw kept for the target). A gh READ names no
+// target (measured 2026-12-13 on the macOS instance: 4 of 13 false refusals took `-R <public repo>` from a `gh pr list`
+// in the same command as a private commit, and the agent deleted dated quotes from PRIVATE commits to pass).
+const ghWriteParts = (cmd) => commandParts(cmd).filter((p) => GH_WRITE_RX.some((rx) => rx.test(p.judge)) || ghApiWrites(p.judge));
+// the literal repo a gh call names itself (`-R owner/repo`, `repos/owner/repo`), else null
+function ownRepo(raw) {
+  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(raw)) return null;
+  const r = /(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/.exec(raw) || /\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/.exec(raw);
+  return r ? r[r.length - 1] : null;
 }
 
 function unquote(s) {
@@ -181,16 +197,29 @@ function slugFromRemote(dir) {
   }
 }
 
-function targetRepos(cmd, cwd, ps) {
+// `why` (optional): an array the reasons for an unknown target are pushed to, for the refusal (measured 2026-12-13: a
+// refusal that said only "a repo whose visibility is unknown" left the agent guessing, and it changed the text).
+function targetRepos(cmd, cwd, ps, why = []) {
   const slugs = new Set();
-  // `-R` and `repos/<owner>/<repo>` are read only from the gh calls of the command (2026-12-01 and 2026-12-03, macOS
-  // instance: a sed payload that wrote a ledger line naming `-R <public repo>` made the private brain's commit in the
-  // same command a post to that repo, and the brain's author "a name for a public repo"). Other commands' text is data.
-  const gh = commandParts(cmd).filter((p) => /(?:^|[\s/\\])gh(?:\.exe)?\s/.test(p.judge)).map((p) => p.raw).join('\n');
+  const unknown = (r) => { slugs.add('?'); if (!why.includes(r)) why.push(r); };
+  // `-R` and `repos/<owner>/<repo>` are read only from the WRITING gh calls of the command (2026-12-01 and 2026-12-03,
+  // macOS instance: a sed payload that wrote a ledger line naming `-R <public repo>` made the private brain's commit in
+  // the same command a post to that repo; 2026-12-13: a `gh pr list -R <public repo>` did the same). A read is no post.
+  const gh = ghWriteParts(cmd).map((p) => p.raw).join('\n');
   for (const m of gh.matchAll(/(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
   // `-R "$1"` (a script's argument, a variable): the repo is chosen at run time - unknown, not the cwd's
-  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(gh)) slugs.add('?');
+  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(gh)) unknown('the -R repo is a shell variable, chosen at run time');
   for (const m of gh.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
+  // A gh post that names no repo of its own posts to its folder's repo, even when another post of the command names one
+  // (found while building this, 2026-12-14: a post with `-R <private>` and a named post without -R in a public clone
+  // passed - the private -R was the only target). A `cd` before it makes the folder a guess: unknown.
+  const bare = ghWriteParts(cmd).filter((p) => !ownRepo(p.raw) && !/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(p.raw)
+    && !/\bgh(?:\.exe)?\s+(?:gist|repo)\s/.test(p.judge) && !/\bapi\s+graphql\b/.test(p.judge));
+  if (bare.length && slugs.size) {
+    const moved = (shellSegments(cmd, ps) || [[]]).some((w) => /^(?:cd|pushd|chdir|sl|set-location|push-location)$/i.test(w[0] || ''));
+    const own = moved ? null : slugFromRemote(cwd);
+    if (own) slugs.add(own); else unknown('a gh post names no -R, and its folder is not a GitHub clone the guard can name');
+  }
   // Targets that are no `-R` (weak-checks run 2026-11-29, finding 15): a gist belongs to no repo and can be public (its
   // visibility is unknown here, so public); `gh repo edit <owner/repo>` names its repo as a word; a new repo is
   // public unless the command says --private/--internal.
@@ -199,10 +228,10 @@ function targetRepos(cmd, cwd, ps) {
     if (g < 0) continue;
     const sub = w[g + 1];
     const verb = w[g + 2];
-    if (sub === 'gist' && GH_WRITES.gist.includes(verb)) slugs.add('?');
+    if (sub === 'gist' && GH_WRITES.gist.includes(verb)) unknown('a gist belongs to no repo and can be public');
     if (sub === 'repo' && GH_WRITES.repo.includes(verb)) {
       const pos = w.slice(g + 3).filter((x) => !x.startsWith('-'));
-      if (['create', 'new'].includes(verb)) { if (!w.some((x) => /^--(private|internal)$/.test(x))) slugs.add('?'); }
+      if (['create', 'new'].includes(verb)) { if (!w.some((x) => /^--(private|internal)$/.test(x))) unknown('a new repo is public unless --private or --internal'); }
       else if (pos[0] && /^[\w.-]+\/[\w.-]+$/.test(pos[0])) slugs.add(pos[0]);
     }
   }
@@ -213,11 +242,15 @@ function targetRepos(cmd, cwd, ps) {
     // script was held as a post to the public core - the first `git -C` was a read in the core submodule, or with
     // the older reader a comment, and the brain's commit author became "a name for a public repo"). The commit's
     // target is the folder the commit runs in.
-    for (const dir of publishingDirs(cmd, cwd, ps)) {
-      const s = dir === '?' ? '?' : slugFromRemote(dir);
+    for (const c of publishingCalls(cmd, cwd, ps)) {
+      // a folder given as a shell variable neither the command nor the environment sets (git-target.cjs `unresolved`):
+      // its dir is a guess, `<cwd>/$R` - unknown, said why
+      if (c.unresolved) { unknown(`the folder of the git ${c.sub || 'call'} is a shell variable or command output that neither the command nor the environment sets`); continue; }
+      const s = slugFromRemote(c.dir);
       if (s) slugs.add(s);
+      else if (!why.includes(`${c.dir} has no GitHub origin`)) why.push(`${c.dir} has no GitHub origin`);
     }
-    if (!slugs.size && /(^|\s)gh\s/.test(cmd)) slugs.add('?'); // gh without a resolvable repo: unknown
+    if (!slugs.size && /(^|\s)gh\s/.test(cmd)) unknown('the gh call names no -R and its folder has no GitHub origin'); // gh without a resolvable repo
   }
   return [...slugs];
 }
@@ -275,12 +308,12 @@ function createsObject(c) {
 // judged when they were made (review of #679, probe 17: `git -C <private> commit -m "<name>"; git -C <public> push`
 // was held - the private message judged against the public push). So the push's folder counts only when no call
 // in the command carries a text.
-function publishingDirs(cmd, cwd, ps) {
+function publishingCalls(cmd, cwd, ps) {
   const calls = allCalls(cmd, cwd, ps);
-  const of = (subs) => [...new Set(calls.filter((c) => subs.includes(c.sub)).map((c) => c.dir))];
+  const of = (subs) => calls.filter((c) => subs.includes(c.sub));
   const text = of(GIT_TEXT_CALLS);
-  const dirs = text.length ? text : of(['push']);
-  return dirs.length ? dirs : [cwd];
+  const pub = text.length ? text : of(['push']);
+  return pub.length ? pub : [{ dir: cwd }];
 }
 
 function visibility(slug, root) {
@@ -350,14 +383,24 @@ const namesOf = (root) => [...new Set([...(watchList(root) || []), ...partiesLis
 function unreadableScript(input, cmd, cwd, s) {
   const root = brainRoot(input);
   if (!namesOf(root).length) return 0;
-  const repos = targetRepos(cmd, cwd, input.tool_name === 'PowerShell');
+  const why = [];
+  const repos = targetRepos(cmd, cwd, input.tool_name === 'PowerShell', why);
   const open = repos.filter((r) => !['private', 'internal'].includes(visibility(r, root)));
   if (repos.length && !open.length) return 0;
   console.error(
     `BLOCKED (public-text-guard): the command runs the script ${s.file}, which the guard cannot read (${s.why}),\n` +
-    `toward ${open.filter((r) => r !== '?').join(', ') || 'a repo whose visibility is unknown'}. A script's gh and git posts are read like the command's own;\n` +
+    `toward ${targetText(open, why, root)}. A script's gh and git posts are read like the command's own;\n` +
     'unsure means stricter in public. Give the script\'s literal path (on Windows C:/... not /c/...), or post from the command itself.');
   return 2;
+}
+
+// The target as the refusal names it: the open repos, and why a target is unknown (measured 2026-12-13, 13 false
+// refusals: "a repo whose visibility is unknown" named no reason, and the agent changed private text to pass).
+function targetText(open, why, root) {
+  const reasons = [...why, ...open.filter((r) => r !== '?' && visibility(r, root) === 'unknown')
+    .map((r) => `GitHub gave no visibility for ${r} - offline, no access, or no such repo`)];
+  return (open.filter((r) => r !== '?').join(', ') || 'a repo whose visibility is unknown')
+    + (reasons.length ? ` [unknown because: ${reasons.join('; ')}]` : '');
 }
 
 // The core's own guard fixtures, and only they: `scripts/test-guards.sh` and `scripts/test-public-text-guard.sh` (operator
@@ -394,6 +437,18 @@ function gate(input, script) {
       const rc = s.text === null ? unreadableScript(input, cmd, cwd, s)
         : gate(Object.assign({}, input, { tool_input: { command: s.text } }, s.ps ? { tool_name: 'PowerShell' } : {}), s.file);
       if (rc) return rc;
+    }
+    // Each text is judged against the call that carries it (measured 2026-12-13): a command with two gh posts, each naming
+    // its own repo literally and nothing else publishing, is judged post by post - a name in the private post is no text
+    // for the public one. Anything else (a gh post without its own repo, a git text call, a push, a command the reader
+    // cannot read) keeps the whole-command judgement: unsure means stricter.
+    const posts = shellSegments(cmd, ps) ? ghWriteParts(cmd) : [];
+    if (posts.length > 1 && posts.every((p) => ownRepo(p.raw)) && !allCalls(cmd, cwd, ps).some((c) => PUBLISHING.includes(c.sub))) {
+      for (const p of posts) {
+        const rc = gate(Object.assign({}, input, { tool_input: { command: p.raw } }));
+        if (rc) return rc;
+      }
+      return 0;
     }
   }
   // a script's own comment lines are no commands (an apostrophe in one would open a quote for isWrite)
@@ -449,10 +504,11 @@ function gate(input, script) {
     } catch (e) { /* no identity: git refuses the commit itself */ }
   }
   if (!found.size && !unreadable.length && !published.some((t) => t.trim())) return 0;
-  const repos = targetRepos(cmd, cwd, ps);
+  const why = [];
+  const repos = targetRepos(cmd, cwd, ps, why);
   const open = repos.filter((s) => visibility(s, root) !== 'private' && visibility(s, root) !== 'internal');
   if (repos.length && !open.length) return 0;
-  const target = (open.filter((s) => s !== '?').join(', ') || 'a repo whose visibility is unknown') + (script ? ` (posted by the script ${script})` : '');
+  const target = targetText(open, why, root) + (script ? ` (posted by the script ${script})` : '');
   const leaks = found.size || unreadable.length ? [] : leakPatterns(published);
   if (!found.size && !unreadable.length && !leaks.length) return 0;
   if (leaks.length) {

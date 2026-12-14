@@ -14,8 +14,9 @@
  *   dir   the directory git runs in: the last `cd/pushd <dir>` earlier in the same command (PowerShell: cd, chdir,
  *         sl, Set-Location, Push-Location), then `env -C <dir>`, then each `git -C <dir>` in turn (git applies them
  *         relative to each other); `~` and `$HOME` are the home folder, a Git Bash drive path is made native (OS-19)
- *         `$VAR`/`${VAR}` set by an assignment earlier in the same command is expanded; a variable it does not set
- *         leaves the call marked `unresolved: true` (its dir is then a guess)
+ *         `$VAR`/`${VAR}` set by an assignment earlier in the same command (PowerShell `$VAR = <dir>`) is expanded,
+ *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
+ *         `unresolved: true` (its dir is then a guess)
  *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
@@ -59,11 +60,19 @@ function gitCalls(cmd, cwd, ps) {
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
   let dirUnresolved = false;
-  const vars = {};
+  // A variable the command does not set is the environment's: the shell the tool runs inherits it, and so does the hook
+  // (measured 2026-12-14, macOS instance: `git -C $R commit` with R exported was judged in `<cwd>/$R` - no repo, "visibility
+  // unknown" - where #835 covered only `R=<dir>; git -C $R`). PowerShell's `$R` is no environment variable: there only
+  // an assignment in the command counts (`$R = '<dir>'`, the same measurement on the Windows form).
+  const vars = ps ? {} : Object.assign({}, process.env);
   const out = [];
-  const unknown = (d) => !ps && /\$/.test(expand(d, vars));
+  const unknown = (d) => /\$/.test(expand(d, vars));
   for (const w of segs) {
     if (!w.length) continue;
+    if (ps && w.length === 3 && w[1] === '=' && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(w[0])) {
+      vars[w[0].slice(1)] = expand(w[2], vars);
+      continue;
+    }
     // a segment of only assignments (`W=<dir>`, `export W=<dir>`) sets shell variables for the rest of the command
     const aw = !ps && w[0] === 'export' ? w.slice(1) : w;
     if (!ps && aw.length && aw.every((x) => ASSIGN.test(x))) {

@@ -306,7 +306,9 @@ def scan_file(f: Path, rx, gmap, way=None):
             if any(re.search(r"#\s*" + re.escape(n) + r"\b", inp2)
                    or re.search(r"(?m)^[ \t>*_`-]*" + re.escape(n) + r":", said) for n in own):
                 r[1] += 1
-            elif inp2 != inp and not (way and way.search(t)) \
+            # a gate that judges every call's content (gate-markers.json changed_call_is_way_on): the changed call that
+            # passed was judged again by the gate itself - its way on, not another form (2026-12-13, public-text-guard)
+            elif inp2 != inp and not (way and way.search(t)) and not (gmap.get(lab) or {}).get("changed_call_is_way_on") \
                     and not (not MARKER_USE.search(inp2)   # a marker in the re-issue is an override, never the form followed
                          and any(_carries(inp2, lit) and not _carries(inp, lit) for lit in demanded_forms(t))):
                 # an identical retry, or a changed call after a refusal that names its way on, is the gate followed

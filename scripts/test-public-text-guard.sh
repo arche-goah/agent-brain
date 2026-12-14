@@ -318,6 +318,30 @@ expect "the same as one command passes"                                         
 expect "a -R <public repo> inside a sed payload, then a private commit, passes"   allow "$T/namedpriv" "sed -i '' 's/x/check: gh pr list -R o\/pub --state merged/' notes.md; git commit -q -m \"ledger\" -- notes.md"
 expect "a repos/<public repo> inside an echo, then a private commit, passes"      allow "$T/namedpriv" 'echo "see repos/o/pub/pulls" >> notes.md; git commit -q -m ledger -- notes.md'
 expect "a real gh call to the public repo in the same command still counts (control)" block "$T/namedpriv" 'git commit -q -m ledger -- notes.md; gh pr comment 5 -R o/pub --body "thanks zorbalina"'
+# 2026-12-13 (macOS instance, 4 of 13 false refusals in 30 days): a gh READ in the same command named the target - `gh pr
+# list -R <public repo>` made a private commit a post there, and the agent deleted dated quotes from private commits to
+# pass. -R and repos/ come from WRITING gh calls only.
+expect "a gh pr list -R <public>, then a named private commit, passes"  allow "$T" "gh pr list -R o/pub --state open; git -C $NT/namedpriv commit -m \"zorbalina asked\""
+expect "a gh api read of repos/<public>, then a private commit, passes" allow "$T" "gh api repos/o/pub/pulls --jq '.[].number'; git -C $NT/privclone commit -m \"zorbalina\""
+expect "a gh read of a private repo does not hide a public post (control)" block "$T" 'gh pr list -R o/priv; gh pr comment 1 -R o/pub --body "thanks zorbalina"'
+expect "a gh api write to repos/<public> still names it (control)"    block "$T/privclone" 'gh api -X POST repos/o/pub/issues/1/comments -f body="hi zorbalina"'
+# Each text against the call that carries it: two posts with their own repo are judged post by post
+expect "a named private post next to a clean public post passes"      allow "$T" 'gh pr comment 1 -R o/priv --body "thanks zorbalina"; gh pr comment 2 -R o/pub --body "thanks"'
+expect "a named public post next to a clean private post blocks (control)" block "$T" 'gh pr comment 1 -R o/priv --body "thanks"; gh pr comment 2 -R o/pub --body "thanks zorbalina"'
+expect "a post without -R goes to its folder even beside a private -R" block "$T/pubclone" 'gh pr comment 1 -R o/priv --body "thanks"; gh pr comment 2 --body "thanks zorbalina"'
+# The folder as a shell variable (Windows report 2026-12-14, `git -C $R commit` held as "visibility unknown"): the
+# environment's value counts as the shell's; one nobody sets stays unknown, and the refusal says why.
+R="$NT/privclone" expect "git -C \$R with R from the environment, private, passes" allow "$T" 'git -C $R commit -m "zorbalina asked"'
+R="$NT/pubclone" expect "git -C \$R with R from the environment, public, blocks (control)" block "$T" 'git -C $R commit -m "zorbalina asked"'
+pswhy=$(json=$(CMD="\$R = '$NT/privclone'; git -C \$R commit -m 'zorbalina'" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
+[ "$pswhy" = 0 ] && ok "PowerShell \$R = '<private>' then git -C \$R passes" || bad "PowerShell \$R = '<private>' then git -C \$R passes (rc=$pswhy)"
+why=$(reason "$T" 'git -C "$NO_SUCH_VAR_HERE" commit -m "zorbalina"')
+case "$why" in *"unknown because: the folder of the git commit is a shell variable"*) ok "an unset folder variable: the refusal names why the target is unknown" ;;
+  *) bad "an unset folder variable: no reason named ($why)" ;; esac
+why=$(reason "$T" 'gh pr comment 1 -R o/gone --body "zorbalina"')
+case "$why" in *"GitHub gave no visibility for o/gone"*) ok "an unreadable visibility: the refusal names why" ;; *) bad "unreadable visibility: no reason ($why)" ;; esac
+why=$(reason "$T" 'gh pr comment 1 -R "$X" --body "zorbalina"')
+case "$why" in *"the -R repo is a shell variable"*) ok "-R from a variable: the refusal names why" ;; *) bad "-R from a variable: no reason ($why)" ;; esac
 # A script the shell reader cannot read whole is read line by line, not judged by the cwd: a named commit into a public
 # clone from a private folder passed before.
 printf '%s\n' '#!/usr/bin/env bash' 'while read -r l; do echo "$l"; done <<< "$x"' 'git -C ../namedclone commit -q -m "chore: update"' > "$T/namedpriv/scripts/hs.sh"
