@@ -88,6 +88,21 @@ function partiesList() {
   }
 }
 
+// GitHub logins of the collaborators (`accounts` in the same list, the one leak-scan.py reads): a login is the public
+// account every PR shows, and a person name inside a login ("<name>-lights") is no leak of the name - masked before
+// matching, as leak-scan does (2026-12-14, Windows MA3 instance: its login holds a watch-list name and every core commit
+// of that side was refused as "the commit author").
+function accountsOf(root) {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'leak-names.json'), 'utf8'));
+    return (d.accounts || []).map((a) => String(a).trim()).filter(Boolean);
+  } catch (e) { // CHECK-OK: no list = no login masked = stricter; a missing watch list is reported by watchList's caller
+    return [];
+  }
+}
+const maskAccounts = (text, accounts) => accounts.reduce((t, a) =>
+  t.replace(new RegExp(`(?<![\\w-])${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'gi'), '<account>'), String(text));
+
 function watchList(root) {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'leak-names.json'), 'utf8'));
@@ -400,6 +415,7 @@ function gate(input, script) {
   if (!isWrite(script ? cmd.replace(/^[ \t]*#.*$/gm, '') : cmd, cwd, ps)) return 0;
   const root = brainRoot(input);
   const names = namesOf(root);
+  const accounts = accountsOf(root);
   if (!names.length) {
     console.error('public-text-guard: no watch list (.claude/rules/leak-names.json, parties.json of the shared memory) - nothing checked');
     return 0;
@@ -412,7 +428,7 @@ function gate(input, script) {
   const published = []; // the texts that reach GitHub, for the leak-scan patterns below
   const scan = (text, where, isText = true) => {
     if (isText) published.push(String(text));
-    for (const m of String(text).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
+    for (const m of maskAccounts(text, accounts).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
   };
   const pub = publishedText(cmd, ps);
   const unreadable = []; // what the guard could not read: a shell variable, a file node cannot open
@@ -445,11 +461,7 @@ function gate(input, script) {
     try {
       const ident = execFileSync('git', ['-C', dir, 'var', 'GIT_AUTHOR_IDENT'],
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
-      // An author that IS a GitHub account (name = login, email = <id>+<login>@users.noreply.github.com) is public by every
-      // PR it opens - the form the hint below asks for; a login containing a watch-list name could never meet it
-      // (2026-12-14, Windows MA3 instance: every core commit of that side was refused).
-      const acct = /^(\S+) <\d+\+(\S+)@users\.noreply\.github\.com>$/i.exec(ident.trim());
-      if (!(acct && acct[1].toLowerCase() === acct[2].toLowerCase())) scan(ident, 'the commit author - set git config --local user.name/user.email to the account and its noreply address', false);
+      scan(ident, 'the commit author - set git config --local user.name/user.email to the account and its noreply address', false);
     } catch (e) { /* no identity: git refuses the commit itself */ }
   }
   if (!found.size && !unreadable.length && !published.some((t) => t.trim())) return 0;

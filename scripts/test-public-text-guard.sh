@@ -26,7 +26,7 @@ printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exi
 
 # --- layout: a brain with a watch list, a fake gh, a public and a private clone ---
 B="$T/brain"; mkdir -p "$B/.claude/rules" "$T/bin"
-printf '{"names": ["zorbalina", "jozb\\u00e9"], "instances": ["zorba-rig"]}\n' > "$B/.claude/rules/leak-names.json"
+printf '{"names": ["zorbalina", "jozb\\u00e9"], "instances": ["zorba-rig"], "accounts": ["Zorbalina-lights"]}\n' > "$B/.claude/rules/leak-names.json"
 cat > "$T/bin/fake-gh.cjs" <<'EOF'
 const a = process.argv.slice(2).join(' ');
 if (a.includes('repos/o/pub')) console.log('public');
@@ -84,17 +84,16 @@ expect "named commit AUTHOR in a public clone blocks"       block "$T/namedclone
 expect "named author via git -C, no message flag, blocks"   block "$T" "git -C $NT/namedclone commit --amend --no-edit"
 expect "named author in a private clone passes"             allow "$T/namedpriv" 'git commit -m "clean message"'
 expect "neutral author in a public clone passes"            allow "$T/pubclone" 'git commit -m "clean message"'
-# An author that IS a GitHub account - name = login, email = its <id>+<login>@users.noreply.github.com - is public by every
-# PR it opens; a login that contains a watch-list name could never meet the guard's own hint (2026-12-14, Windows MA3
-# instance: every core commit of that side was refused).
+# A collaborator's GitHub login (`accounts` in the watch list, the list leak-scan.py masks) is public on every PR; a
+# watch-list name inside it is no leak (2026-12-14, Windows MA3 instance: its login holds a watch-list name and every core
+# commit of that side was refused as "the commit author").
 git init -q "$T/acctclone" && git -C "$T/acctclone" remote add origin https://github.com/o/pub.git
 git -C "$T/acctclone" config user.name "Zorbalina-lights"; git -C "$T/acctclone" config user.email "123+Zorbalina-lights@users.noreply.github.com"
-expect "account author (login + its noreply) in a public clone passes" allow "$T/acctclone" 'git commit -m "clean message"'
-expect "  ... its message still blocks with a name"             block "$T/acctclone" 'git commit -m "for zorbalina"'
-git -C "$T/acctclone" config user.email "123+other-login@users.noreply.github.com"
-expect "a login name with another login's noreply blocks (control)" block "$T/acctclone" 'git commit -m "clean message"'
-git -C "$T/acctclone" config user.email "zorbalina@example.org"
-expect "the login name with a non-noreply address blocks (control)" block "$T/acctclone" 'git commit -m "clean message"'
+expect "a listed account as author in a public clone passes"  allow "$T/acctclone" 'git commit -m "clean message"'
+expect "  ... its message still blocks with the bare name"     block "$T/acctclone" 'git commit -m "for zorbalina"'
+expect "a post naming the listed account passes"              allow "$T" 'gh pr comment 1 -R o/pub --body "thanks @Zorbalina-lights"'
+git -C "$T/acctclone" config user.name "Zorbalina-other"; git -C "$T/acctclone" config user.email "124+Zorbalina-other@users.noreply.github.com"
+expect "a login that is not listed still blocks (control)"    block "$T/acctclone" 'git commit -m "clean message"'
 # A write word INSIDE quotes is data (measured 2026-10-29 on the macOS instance: a grep pattern "a|git tag|b" in a
 # clone with a named author was refused as a tag); a quoted command that a shell RUNS stays a write.
 expect "write word inside a quoted grep pattern passes"     allow "$T/namedclone" 'git grep -n -E "heredoc|git tag|gh pr merge" -- x'
