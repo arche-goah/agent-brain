@@ -268,6 +268,10 @@ vpr '["Author answer to the review at abc1234 - fixed in def5678 (new commit on 
 probe "an 'Author answer to the review' quoting a fixed finding" "$M" allow
 vpr '["Author answer to the review at abc1234.\n\n**Finding (builder: PR author)**: still open, needs the other side.\n@K"]'
 probe "  ... the same answer raising one in the finding form (control)" "$M" block
+vpr '["Finding taken in 7cf25f02 (new commit on top).\n\n**Finding (blocking) - the lint step is skipped:** fixed, the step runs.\n@K"]'
+probe "a 'Finding taken in <sha>' answer quoting a fixed finding" "$M" allow
+vpr '["Both findings taken in f89ec7fd.\n\n- **F1** the path - fixed\n- **F2** the count - fixed\n@K"]'
+probe "a 'Both findings taken' answer listing **F1/**F2 as fixed" "$M" allow
 vpr '["Verdict: comment\n- **Finding 4 (x)** - y\n@K"]'
 probe "a comment verdict with a blocking finding line" "$M" block
 vpr '["Verdict: comment\n- **Finding 4 (x, non-blocking)** - y\n@K"]'

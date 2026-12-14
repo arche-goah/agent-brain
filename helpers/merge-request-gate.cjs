@@ -301,8 +301,9 @@ const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not 
 // gate held the merge on its own answer line; 2026-12-05 on #729: an answer opening "Thanks for the review." passed as
 // a review and its "green" closed). Both raising forms only at the start of a line, the way a review writes them: an
 // answer that QUOTES the form in prose or backticks raises nothing.
-// "Author answer to the review" is the same answer (2026-12-14, macOS instance, #1016/#1017: held as an open finding).
-const ANSWER_RX = /^\s*(?:\*\*)?(?:(?:author(?:'s)?\s+)?(?:answer|reply) to\b|thanks\b)/i;
+// "Author answer to the review" (2026-12-14, #1016/#1017) and "Finding taken in <sha>" / "Both findings taken" (2026-12-11,
+// #979/#982/#984) are the same answer - each was held as an open own finding (macOS instance).
+const ANSWER_RX = /^\s*(?:\*\*)?(?:(?:author(?:'s)?\s+)?(?:answer|reply) to\b|thanks\b|(?:(?:both|all)\s+)?findings?\s+taken\b)/i;
 // The finding form, ONE source for the three readers below: `**Finding (builder: …)` and the numbered
 // `**Finding 1 (builder: …)` the reviews also write (Windows review of #705, 2026-12-02: a numbered reopen passed).
 const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
