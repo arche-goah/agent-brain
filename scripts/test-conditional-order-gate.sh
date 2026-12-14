@@ -527,6 +527,22 @@ TAGP="Nach #217 und #195 Tag und Pin"
 cls_rec act-tag '{"condition":true,"condition_action":["release"]}' "$TAGP"
 run_case act-tag block Bash '{"command":"git push origin v2.1.15"}' "$CIC"
 run_case act-tag allow Bash '{"command":"git push origin feat/x"}' "$CIC"
+# ... the forms release.sh uses: a refs/tags/ refspec and --follow-tags (review of #1021 at ca2cb61, macOS instance)
+run_case act-tag block Bash '{"command":"git push origin refs/tags/v2.1.15"}' "$CIC"
+run_case act-tag block Bash '{"command":"git push --follow-tags origin main"}' "$CIC"
+run_case act-tag block Bash '{"command":"git push origin --tags"}' "$CIC"
+# a class name without a reader in this file holds (never released on a guess)
+cls_rec act-tag '{"condition":true,"condition_action":["deploy"]}' "$TAGP"
+run_case act-tag block Bash '{"command":"git push origin feat/x"}' "$CIC"
+# the list never releases the step the condition's own words name: "push it" with a list ["merge"] holds the push
+PUSHW="once CI is green, push it"
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$PUSHW")"; } > "$T/act-pushw.jsonl"
+cls_rec act-pushw '{"condition":true,"condition_action":["merge"]}' "$PUSHW"
+run_case act-pushw block Bash '{"command":"git push origin feat/x"}' "$CIC"
+cls_rec act-pushw '{"condition":true,"condition_action":[]}' "$PUSHW"
+run_case act-pushw block Bash '{"command":"git push origin feat/x"}' "$CIC"
+run_case act-pushw allow Bash '{"command":"gh pr merge 12 --merge"}' "$CIC"
 # a gh write the class regexes do not read counts for every GitHub class named (never released on a guess)
 cls_rec act-tag '{"condition":true,"condition_action":["pr"]}' "$TAGP"
 run_case act-tag block Bash '{"command":"gh repo edit --description x"}' "$CIC"

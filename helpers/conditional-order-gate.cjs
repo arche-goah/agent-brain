@@ -173,7 +173,10 @@ const CALL_CLASS = {
   push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),
   merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd),
   pr: (tool, cmd) => /\bgh\s+pr\s+(?:create|edit|ready|close|reopen|comment|review)\b/.test(cmd),
-  release: (tool, cmd) => /\bgh\s+release\b/.test(cmd) || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--tags|\sv\d)/.test(cmd),
+  // every form a tag reaches the remote in: --tags, --follow-tags (release.sh pushes main with its tag), a refs/tags/
+  // refspec (release.sh's own form), a bare v<N> tag name (review of #1021 at ca2cb61, macOS instance)
+  release: (tool, cmd) => /\bgh\s+release\b/.test(cmd)
+    || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--(?:follow-)?tags\b|refs\/tags\/|\s\+?v\d)/.test(cmd),
   post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
   run: (tool, cmd) => tool === 'Agent' || tool === 'Workflow' || /\bclaude\s+-p\b/.test(cmd),
 };
@@ -199,7 +202,8 @@ function outside(named, tool, cmd) {
   // GitHub class: never released on a guess (review fixtures of #686)
   const gh = ['pr', 'merge', 'release', 'post'];
   if (named.some((k) => gh.includes(k)) && ghExternal(cmd, tool === 'PowerShell')) return false;
-  return !named.some((k) => CALL_CLASS[k] && CALL_CLASS[k](tool, cmd));
+  // a class name this file has no reader for holds: unknown is never released on a guess (Windows review of #1021)
+  return !named.some((k) => !CALL_CLASS[k] || CALL_CLASS[k](tool, cmd));
 }
 
 /** True when the sentence names an action class and the call belongs to none of the named ones. */
@@ -392,7 +396,11 @@ process.stdin.on('end', () => {
     // list with a condition is the model's "the held step is none of these"; a record without the list (an older
     // classifier, a model that left it out: `null`) leaves the words in charge.
     const bound = own && own.condition === true && Array.isArray(own.condition_action) ? own.condition_action : null;
-    if (bound ? outside(bound, tool, String(ti.command))
+    // The list releases only a call whose class the condition's own words do not name: a model slip cannot release
+    // the very step the sentence names ("once CI is green, push it" with a list ["merge"]; Windows review of #1021).
+    const cls = actionClasses(cwd);
+    const worded = Object.keys(cls).filter((k) => cls[k].test(hit.sentence));
+    if (bound ? outside(bound, tool, String(ti.command)) && (worded.length === 0 || outside(worded, tool, String(ti.command)))
       : !hit.classifier && otherAction(hit.sentence, tool, String(ti.command), cwd)) return allow();
   }
   // The line may also stand in the call itself (a `# CONDITION-NONE: …` comment in the command,
