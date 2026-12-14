@@ -88,7 +88,10 @@ const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
   || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true);
 const HOOK_ECHO = /^Stop hook feedback:/;
 /** The tool result of an Agent call the harness started in the background on its own. */
-const ASYNC_AGENT = /\bAsync agent launched\b/;
+const ASYNC_AGENT = /^Async agent launched\b/;
+/** The first text of a tool result: its string content, or the first text block of an array (the harness shape). */
+const firstText = (r) => typeof r.content === 'string' ? r.content
+  : Array.isArray(r.content) ? ((r.content.find((x) => x && x.type === 'text') || {}).text || '') : '';
 
 // A BLOCKED line names its object (measured 2026-12-03/04 on the macOS instance): an item the operator ordered was
 // deferred inside a bucket line "BLOCKED: remaining own items — ... drafts (<three items>) need you in the conversation",
@@ -126,6 +129,7 @@ function turnOf(tp) {
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
   const askIds = new Set();
+  const agentIds = new Set();   // ids of Agent calls: only their result can report an async launch (Windows review of #1016)
   // Every command of the session in order, with its time: an earlier measurement can still stand (see judge).
   const all = [];
   // Background waiters still running at the turn's end (armed, no end reported yet).
@@ -161,9 +165,12 @@ function turnOf(tp) {
         // An Agent call runs in the background without run_in_background on harnesses that launch agents async by
         // default; the tool result says so (measured 2026-12-12 on the macOS instance: "Async agent launched
         // successfully", no run_in_background in the call, the RUNNING line was held as standing on nothing).
+        // Bound to the Agent call and to the start of its result: a Read, Bash or agent report that only QUOTES the
+        // phrase arms nothing (Windows review of #1016: such a quote armed an id no notification ever ends).
         for (const r of Array.isArray(c) ? c : []) {
-          const body = r && r.type === 'tool_result' ? (typeof r.content === 'string' ? r.content : JSON.stringify(r.content || '')) : '';
-          if (ASYNC_AGENT.test(body)) { started = true; armed.add(r.tool_use_id); }
+          if (r && r.type === 'tool_result' && agentIds.has(r.tool_use_id) && ASYNC_AGENT.test(firstText(r))) {
+            started = true; armed.add(r.tool_use_id);
+          }
         }
       }
       continue;
@@ -173,6 +180,7 @@ function turnOf(tp) {
         if (b && b.type === 'text' && b.text) text = b.text;
         if (b && b.type === 'tool_use' && b.name === 'ScheduleWakeup') wake = true;
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
+        if (b && b.type === 'tool_use' && b.name === 'Agent') agentIds.add(b.id);
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
         if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on

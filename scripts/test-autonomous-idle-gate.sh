@@ -114,6 +114,19 @@ f="$T/run7.jsonl"; { user "work through the open points autonomously"; bash_cmd 
 check "a RUNNING line over an agent the harness launched async (no run_in_background) ends the turn" "$f" allow
 f="$T/run8.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "the agent finished: done"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground agent that already returned is held (control)" "$f" block
+# Windows review of #1016 (2026-12-14): a result that only QUOTES the phrase armed an id no notification ever ends.
+other_res() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "$2")"; }
+agent_arr() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ag1","content":[{"type":"text","text":%s}]}]}}\n' "$(js "$1")"; }
+QUOTE='changelog.d/x.md:  gate now also reads the tool result: "Async agent launched" marks the start'
+f="$T/run9.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "grep -rn Async changelog.d"; other_res b1 "$QUOTE"; asst "$RUN"; } > "$f"
+check "a RUNNING line over a Bash result that only quotes the async phrase is held (P1)" "$f" block
+f="$T/run10.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "Report: the harness said 'Async agent launched successfully' for the other agent."; asst "$RUN"; } > "$f"
+check "a RUNNING line over a foreground agent whose report quotes the phrase is held (P2, control that quotes)" "$f" block
+read_call() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"rd1","name":"Read","input":{"file_path":"/x/changelog.md"}}]}}\n'; }
+f="$T/run11.jsonl"; { user "work through the open points autonomously"; read_call; other_res rd1 "Async agent launched successfully. agentId: a9"; asst "Read it."; user "go on with the list"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a quote read by a Read call in an earlier turn does not arm a later RUNNING line (P3)" "$f" block
+f="$T/run12.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_arr "Async agent launched successfully. agentId: a1"; asst "$RUN"; } > "$f"
+check "a RUNNING line over the real array-shaped async result ends the turn (P6)" "$f" allow
 f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground command only is held (control)" "$f" block
 # 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
