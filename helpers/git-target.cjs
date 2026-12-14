@@ -65,6 +65,17 @@ function gitCalls(cmd, cwd, ps) {
   // unknown" - where #835 covered only `R=<dir>; git -C $R`). PowerShell's `$R` is no environment variable: there only
   // an assignment in the command counts (`$R = '<dir>'`, the same measurement on the Windows form).
   const vars = ps ? {} : Object.assign({}, process.env);
+  // ...but only for a name the command never sets: a re-set this reader does not parse (`for R in`, `declare R=`,
+  // `R+=`, `{ R=…; }`, `read R`) must stay unknown, never fall back to a stale exported value (deep review of #1043:
+  // R exported private, `for R in <public clone>; do git -C $R commit` passed a named commit; the base held it).
+  // Over-matching (a `name=` inside quoted text) only drops an env value - stricter, never looser.
+  const cmdText = String(cmd || '');
+  for (const re of [/([A-Za-z_][A-Za-z0-9_]*)\+?=/g, /\bfor\s+([A-Za-z_][A-Za-z0-9_]*)/g]) {
+    for (const m of cmdText.matchAll(re)) delete vars[m[1]];
+  }
+  for (const m of cmdText.matchAll(/\bread\b((?:\s+-\S+)*(?:\s+[A-Za-z_][A-Za-z0-9_]*)+)/g)) {
+    for (const n of m[1].split(/\s+/)) if (/^[A-Za-z_]/.test(n)) delete vars[n];
+  }
   // ...except what the shell keeps itself: `$PWD` is the folder the command is in, `$OLDPWD` the one before its last
   // `cd`, never the hook's (Windows review of #1043: with the hook's PWD a private folder, `git -C "$PWD" commit` in a
   // public tool cwd passed a named commit). Both follow every `cd` below; an OLDPWD the command never set is unknown.

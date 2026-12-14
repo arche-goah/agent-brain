@@ -333,6 +333,17 @@ expect "a post without -R goes to its folder even beside a private -R" block "$T
 # environment's value counts as the shell's; one nobody sets stays unknown, and the refusal says why.
 R="$NT/privclone" expect "git -C \$R with R from the environment, private, passes" allow "$T" 'git -C $R commit -m "zorbalina asked"'
 R="$NT/pubclone" expect "git -C \$R with R from the environment, public, blocks (control)" block "$T" 'git -C $R commit -m "zorbalina asked"'
+# deep review of #1043: R exported private, the command re-sets it to the public clone in a form the reader does not parse -
+# the stale env value must not win (each passed on the first head, the base held them)
+for form in "for R in $NT/pubclone; do git -C \$R commit -m 'zorbalina asked'; done" \
+            "declare R=$NT/pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "R+=/../pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "{ R=$NT/pubclone; }; git -C \$R commit -m 'zorbalina asked'" \
+            "readonly R=$NT/pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "if true; then R=$NT/pubclone; fi; git -C \$R commit -m 'zorbalina asked'" \
+            "read R <<< $NT/pubclone; git -C \$R commit -m 'zorbalina asked'"; do
+  R="$NT/privclone" expect "env R private, re-set unparsed: ${form%%;*}" block "$T" "$form"
+done
 # Windows review of #1043: the measured case `R=~/<private clone>; git -C $R commit` (the shell expands the tilde of an
 # assignment), and `$PWD` is the tool's folder, never the hook's (the hook's PWD a private clone, the cwd public).
 HOME="$NT" USERPROFILE="$NT" expect "R=~/<private clone>; git -C \$R commit with a name passes" allow "$T" 'R=~/privclone; git -C $R commit -m "zorbalina asked"'
