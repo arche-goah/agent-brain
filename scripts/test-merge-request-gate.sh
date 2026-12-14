@@ -262,6 +262,12 @@ vpr '["Verdict: changes requested\n- **F1** x\n@K", "Thanks for the review. Take
 probe "an answer opening 'Thanks for the review' closes nothing" "$M" block
 vpr '["Verdict: changes requested\n- **F1** x\n@K", "Answer to the review.\n**Finding (builder: macOS instance) - the path**: fixed\n@K"]'
 probe "an answer reporting a finding-form line as fixed raises and closes nothing" "$M" block
+# 2026-12-14 (macOS instance, #1016 and #1017): an answer opening "Author answer to the review" was no answer - its
+# quoted "**Finding (blocking) - ...:** fixed" line held the merge as an own open finding
+vpr '["Author answer to the review at abc1234 - fixed in def5678 (new commit on top).\n\n**Finding (blocking) - the path is not anchored:** fixed. The arm now reads the tool_use id.\n@K"]'
+probe "an 'Author answer to the review' quoting a fixed finding" "$M" allow
+vpr '["Author answer to the review at abc1234.\n\n**Finding (builder: PR author)**: still open, needs the other side.\n@K"]'
+probe "  ... the same answer raising one in the finding form (control)" "$M" block
 vpr '["Verdict: comment\n- **Finding 4 (x)** - y\n@K"]'
 probe "a comment verdict with a blocking finding line" "$M" block
 vpr '["Verdict: comment\n- **Finding 4 (x, non-blocking)** - y\n@K"]'
