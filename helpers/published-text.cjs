@@ -186,12 +186,14 @@ function ranTexts(cmd) {
   for (const s of require('./shell-segments.cjs').segments(cmd)) if (RUNNER.test(s.replace(QUOTED_RX, '""'))) ran.push(...[...s.matchAll(QUOTED_RX)].map((m) => m[0].slice(1, -1)));
   return ran;
 }
+const isGh = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh';
 function publishedText(cmd, ps, inner = false) {
   const segs = shellSegments(cmd, ps);
   if (!segs) return null;
   const texts = [];
   const files = [];
   const spans = [];
+  let stdin = 0; // text handed over on stdin (`--body-file -`, `-F -`, `key=@-`): the guard cannot read it
   // `$(cat <file>)` hands a file over; any other `$(...)` is unknown and stays text to check
   const value = (v, span) => {
     texts.push(v.replace(/\$\(\s*cat\s+("[^"]+"|'[^']+'|[^)\s]+)\s*\)/g,
@@ -201,11 +203,11 @@ function publishedText(cmd, ps, inner = false) {
   const field = (kv, span) => {
     const at = kv.indexOf('=');
     const v = at < 0 ? kv : kv.slice(at + 1);
-    if (v.startsWith('@')) { if (v !== '@-') files.push(v.slice(1)); } else value(v, span);
+    if (v.startsWith('@')) { if (v !== '@-') files.push(v.slice(1)); else stdin++; } else value(v, span);
   };
   for (const w of segs) {
     const sp = w.spans;
-    const gh = w.indexOf('gh');
+    const gh = w.findIndex(isGh); // `gh`, `/opt/homebrew/bin/gh`, `gh.exe` (macOS deep review of #1043, 2026-12-14)
     const git = w.indexOf('git');
     if (gh >= 0 && (git < 0 || gh < git)) {
       const api = w[gh + 1] === 'api';
@@ -228,14 +230,14 @@ function publishedText(cmd, ps, inner = false) {
           positional++;
           // a gist's files are published as they are (`gh gist edit <id> <file>`: the id is no file); a label's or a new
           // repo's name is public text
-          if (posFiles && !(verb === 'edit' && positional === 1) && a !== '-') files.push(a);
+          if (posFiles && !(verb === 'edit' && positional === 1)) { if (a !== '-') files.push(a); else stdin++; }
           else if (posText && positional === 1) value(a, sp[i]);
         } else if (GH_TEXT.has(flag) || (flag === '-d' && GH_DESC_D.has(sub))) { if ((v = next()) !== undefined) value(v, sp[at]); }
         else if (GH_FIELD.has(flag)) { if ((v = next()) !== undefined) field(v, sp[at]); }
         else if (flag === '-F') {
           if ((v = next()) === undefined) continue;
-          if (api || v.includes('=')) field(v, sp[at]); else if (v !== '-') files.push(v); // gh pr -F = --body-file
-        } else if (GH_FILE.has(flag)) { if ((v = next()) !== undefined && v !== '-') files.push(v); }
+          if (api || v.includes('=')) field(v, sp[at]); else if (v !== '-') files.push(v); else stdin++; // gh pr -F = --body-file
+        } else if (GH_FILE.has(flag)) { if ((v = next()) !== undefined) { if (v !== '-') files.push(v); else stdin++; } }
       }
     } else if (git >= 0) {
       for (let i = git + 1; i < w.length; i++) {
@@ -245,7 +247,7 @@ function publishedText(cmd, ps, inner = false) {
         if (a === '--message' || /^-[a-zA-Z]*m$/.test(a)) { if ((v = w[++i]) !== undefined) value(v, sp[i]); }
         else if (a.startsWith('--message=')) value(a.slice(10), sp[i]);
         else if (/^-m./.test(a)) value(a.slice(2), sp[i]);
-        else if (a === '-F' || a === '--file') { if ((v = w[++i]) !== undefined && v !== '-') files.push(v); }
+        else if (a === '-F' || a === '--file') { if ((v = w[++i]) !== undefined) { if (v !== '-') files.push(v); else stdin++; } }
         else if (a.startsWith('--file=')) files.push(a.slice(7));
       }
     }
@@ -255,10 +257,10 @@ function publishedText(cmd, ps, inner = false) {
   if (!inner) {
     for (const t of ranTexts(cmd)) {
       const r = publishedText(t, ps, true);
-      if (r) { texts.push(...r.texts); files.push(...r.files); }
+      if (r) { texts.push(...r.texts); files.push(...r.files); stdin += r.stdin; }
     }
   }
-  return { texts, files: files.map((f) => expandVars(f, cmd) ?? f), spans };
+  return { texts, files: files.map((f) => expandVars(f, cmd) ?? f), spans, stdin };
 }
 
 // `$VAR` / `${VAR}` in a handed file path, resolved as the shell would: an assignment in the same
@@ -394,4 +396,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

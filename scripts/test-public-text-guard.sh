@@ -384,4 +384,23 @@ expect "a non-ASCII name (NFC) blocks"                      block "$T" "gh pr co
 expect "a non-ASCII name (NFD) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFD\""
 expect "a longer word around it is no hit (control)"        allow "$T" "gh pr comment 1 -R o/pub --body \"$(printf 'jozb\303\251x')\""
 
+# Target forms the reader missed (macOS deep review of #1043, 2026-12-14; each passed at the base with a name):
+# repo by env, quoted or attached -R, a PR URL, a variable in repos/, a slug inside the body in a public clone,
+# text from stdin, gh by path, quoted or as gh.exe.
+expect "GH_REPO=<public> prefix blocks"                     block "$T/privclone" 'GH_REPO=o/pub gh pr comment 1 --body "zorbalina"'
+expect "export GH_REPO=<public> before gh blocks"           block "$T/privclone" 'export GH_REPO=o/pub; gh pr comment 1 --body "zorbalina"'
+expect "-R single-quoted public blocks"                     block "$T/privclone" "gh pr comment 1 -R 'o/pub' --body \"zorbalina\""
+expect "-R attached (-Ro/pub) blocks"                       block "$T/privclone" 'gh pr comment 1 -Ro/pub --body "zorbalina"'
+expect "a public PR URL as the argument blocks"             block "$T/privclone" 'gh pr comment https://github.com/o/pub/pull/3 --body "zorbalina"'
+expect "repos/\$R in gh api is unknown, blocks"             block "$T/privclone" 'gh api repos/$R/issues/1/comments -f body="zorbalina"'
+expect "a private slug in the body, posted from a public clone, blocks" block "$T/pubclone" 'gh pr comment 1 --body "zorbalina, see repos/o/priv/pulls"'
+expect "a private PR URL in the body, from a public clone, blocks" block "$T/pubclone" 'gh pr comment 1 --body "zorbalina, see https://github.com/o/priv/pull/1"'
+expect "--body-file - (stdin) to a public repo blocks"      block "$T" 'printf x | gh pr comment 1 -R o/pub --body-file -'
+expect "gh by full path blocks"                             block "$T" '/opt/homebrew/bin/gh pr comment 1 -R o/pub --body "zorbalina"'
+expect "gh quoted as the command word blocks"               block "$T" '"gh" pr comment 1 -R o/pub --body "zorbalina"'
+expect "gh.exe blocks"                                      block "$T" 'gh.exe pr comment 1 -R o/pub --body "zorbalina"'
+expect "GH_REPO=<private> prefix passes (control)"          allow "$T/pubclone" 'GH_REPO=o/priv gh pr comment 1 --body "zorbalina"'
+expect "a private PR URL passes (control)"                  allow "$T/pubclone" 'gh pr comment https://github.com/o/priv/pull/3 --body "zorbalina"'
+expect "--body-file - to a private repo passes (control)"   allow "$T" 'printf x | gh pr comment 1 -R o/priv --body-file -'
+
 fixture_end
