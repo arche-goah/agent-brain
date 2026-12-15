@@ -817,14 +817,29 @@ def main():
                     "bash -c 'grep -q x y'", "curl -s https://example.org | grep -q x",
                     # Windows review of #1069: a clustered or later inline flag is still inline text
                     "bash -lc 'grep -q x y'", "sh -ec 'true'", "python3 -I -c 'print(1)'", "pwsh -Command Get-Date",
-                    "node -pe 1", "powershell -c 'x'"):
+                    "node -pe 1", "powershell -c 'x'",
+                    # review of #1069 (follow-up): an option's argument no longer ends the scan; python clusters with
+                    # c; PowerShell 5.1 runs a positional argument and accepts prefixes; ruby -e, deno eval; a remote
+                    # check is read like a local one
+                    "python3 -X utf8 -c 'print(1)'", "python3 -W ignore -c 'print(1)'", "bash -o pipefail -c 'true'",
+                    "python3 -Ic 'print(1)'", "python -Sc 'print(1)'", "node -r dotenv/config -e 1",
+                    "powershell Get-Date", "powershell -Comm Get-Date", "powershell -e ZQBjAGgAbwA=",
+                    "powershell -ExecutionPolicy Bypass -Command Get-Date", "pwsh -co Get-Date", "pwsh -enc ZQBjAGgAbwA=",
+                    "ruby -e 'puts 1'", "deno eval 'console.log(1)'", "ssh host 'grep -q x y'",
+                    "/usr/bin/grep -q x y", "sudo -u root grep -q x y"):
             ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
         for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
                     "timeout 30 bash run.sh", "test -f a && python3 check.py",
                     # Windows review of #1069: a script executed directly, an interpreter by path or .exe, -File
                     "./x.sh", "scripts/x.sh", "core/scripts/x.py --check", "python.exe scripts/x.py",
                     "bash.exe scripts/x.sh", "C:\\Python\\python.exe x.py", "powershell -File x.ps1",
-                    "python3 -I scripts/x.py"):
+                    "python3 -I scripts/x.py",
+                    # review of #1069 (follow-up): wrappers with options, sudo, a path without an extension, bare
+                    # pytest/make, ruby/deno, pwsh's positional file, a remote run, -m is a module run
+                    "timeout -s KILL 30 bash run.sh", "env -i bash run.sh", "sudo -u ci python3 scripts/x.py",
+                    "nice -n 5 make check", "./scripts/brain-selftest", "scripts/run --all", "pytest", "make",
+                    "ruby scripts/x.rb", "deno run scripts/x.ts", "pwsh scripts/x.ps1",
+                    "ssh -p 22 host bash scripts/x.sh", "python3 -X utf8 scripts/x.py", "python3 -m pytest"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
         ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
            "form-ok: three characters declare nothing, a reason does")
