@@ -419,22 +419,7 @@ function operatorWordMissing(justification, project, transcript) {
 // comments dropped by the one parser), its target is that call's own argument (a number with --repo, or a PR URL), and
 // "own" is scripts/instance_key.py is_self - the author is the viewer's login AND the body's FIRST key is ours (no key =
 // not own, stricter than is_self, as before).
-const MERGE_VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
-  '--author-email', '--match-head-commit']);
-function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh` on
-  let repo = '';
-  let sel = '';
-  for (let i = 3; i < w.length; i++) {
-    const x = String(w[i]);
-    if (/^--repo=/.test(x)) { repo = x.slice(7); continue; }
-    if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
-    if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
-    if (!x.startsWith('-') && !sel) sel = x;
-  }
-  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
-  if (url) return { repo: url[1], nr: url[2] };
-  return /^\d+$/.test(sel) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, nr: sel } : null;
-}
+// the target reader is merge-request-gate's mergeTarget(), the one reader of a `gh pr merge` target
 function ownPr(cmd, project, ps) {
   try {
     const mrg = require('./merge-request-gate.cjs');
@@ -443,7 +428,7 @@ function ownPr(cmd, project, ps) {
     const key = keyFor(selfId(project));
     const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
     if (!key || !calls || calls.length !== 1) return false;
-    const t = mergeTarget(calls[0]);
+    const t = mrg.mergeTarget(calls[0]);
     if (!t) return false;
     const pr = mrg.readPr(t);
     const author = String((pr.author && pr.author.login) || '').toLowerCase();

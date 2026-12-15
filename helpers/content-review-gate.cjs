@@ -851,7 +851,7 @@ function mergeMethods(w) {
 function checkMerge(cmd, ps, cwd) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
   if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
-  const t = target(cmd, 'merge');
+  const t = require('./merge-request-gate.cjs').target(cmd, ps);   // the one reader of a merge target (review of #1057)
   if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
   try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }

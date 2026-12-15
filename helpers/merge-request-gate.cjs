@@ -48,7 +48,31 @@ function merges(cmd, ps) {
   return hit === null ? MERGE_RX.test(cmd) : hit.length > 0;
 }
 
-function target(cmd) {
+// The ONE reader of a `gh pr merge` target (review of #1057, Windows instance: three gates read the same call three ways;
+// this one and content-review-gate took a PR URL anywhere in the line, so `gh pr merge 8 -R o/core # .../pull/7` was
+// checked on PR 7). The target is the call's own argument - a number with --repo, or a PR URL - read from the words of
+// the parsed call (shell comments and quoted text dropped by the one parser); mechanism-guard's own_pr reads it too.
+const MERGE_VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
+  '--author-email', '--match-head-commit']);
+function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh` on
+  let repo = '';
+  let sel = '';
+  for (let i = 3; i < w.length; i++) {
+    const x = String(w[i]);
+    if (/^--repo=/.test(x)) { repo = x.slice(7); continue; }
+    if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
+    if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
+    if (!x.startsWith('-') && !sel) sel = x;
+  }
+  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
+  if (url) return { repo: url[1], nr: url[2] };
+  return /^\d+$/.test(sel) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, nr: sel } : null;
+}
+// The first merge call's target; a command the parser cannot read keeps the old line regex (ponytail: an unreadable
+// command, rare - the gate then checks what the line names, as before).
+function target(cmd, ps) {
+  const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
+  if (calls) return calls.length ? mergeTarget(calls[0]) : null;
   const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(cmd);
   if (url) return { repo: url[1], nr: url[2] };
   const repo = /(?:-R|--repo)[=\s]+["']?([\w.-]+\/[\w.-]+)/.exec(cmd);
@@ -207,7 +231,7 @@ function gate(input) {
   if (/#\s*REQUEST-ANSWERED:\s*\S/.test(cmd)) return 0;
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
-  const t = target(cmd);
+  const t = target(cmd, input.tool_name === 'PowerShell');
   if (!t) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
   try { pr = readPr(t); } catch (e) { console.error('merge-request-gate: PR unreadable, nothing checked'); return 0; }
@@ -403,4 +427,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
+module.exports = { gate, target, mergeTarget, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
