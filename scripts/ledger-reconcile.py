@@ -290,25 +290,77 @@ def permitted(cmd, allowed):
 # for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
 # curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
 RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
-           "powershell", "cargo", "go", "uv", "bash"}
-WRAPPERS = {"env", "command", "exec", "nohup", "time"}
+           "powershell", "cargo", "go", "uv", "ruby", "deno", "bash"}
+SELF_RUN = {"pytest", "make"}                 # bare, they run the repo's files (tests, a Makefile)
+# A wrapper starts the command after it; its options are skipped, with the argument of those that take one (review of
+# #1069: `timeout -s KILL 30 bash run.sh`, `env -i`, `sudo` fell through to FORM). `;` needs no rule here: permitted()
+# refuses any check carrying it before it runs.
+WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir"}, "command": set(), "exec": {"-a"}, "nohup": set(),
+            "time": {"-o", "-f"}, "sudo": {"-u", "-g", "-C", "-h", "-p", "-U"}, "nice": {"-n"},
+            "timeout": {"-s", "--signal", "-k", "--kill-after"}}
+SSH_ARG = {"-p", "-i", "-o", "-l", "-F", "-J", "-b", "-c", "-e", "-E", "-L", "-R", "-D", "-W", "-S", "-m", "-O", "-Q", "-w"}
 SCRIPT = re.compile(r"\.(?:sh|bash|py|cjs|mjs|js|ps1)$", re.I)
+
+
+# Options whose NEXT word is their argument, not the script (review of #1069: `python3 -X utf8 -c`, `bash -o pipefail
+# -c`, `node -r x -e` passed as runs because the argument ended the scan). PowerShell's are matched by prefix below.
+ARG_OPTS = {"python": {"-X", "-W"}, "sh": {"-o", "+o", "-O", "+O"}, "node": {"-r", "--require"}, "ruby": {"-r", "-I"}}
+PS_ARG = ("-executionpolicy", "-windowstyle", "-outputformat", "-inputformat", "-configurationname", "-psconsolefile",
+          "-version", "-workingdirectory", "-settingsfile")
+
+
+def ps_prefix(low, name, shortest=2):
+    """`low` abbreviates the PowerShell parameter `name` (PowerShell accepts any unambiguous prefix)."""
+    return len(low) >= shortest and name.startswith(low)
 
 
 def inline(head, opts):
     """True when the runner's leading options hand it inline text instead of a file (Windows review of #1069: a flag
-    clustered or not first - `bash -lc`, `sh -ec`, `python3 -I -c`, `pwsh -Command`, `node -pe` - passed as a run)."""
+    clustered or not first - `bash -lc`, `sh -ec`, `python3 -I -c`, `pwsh -Command`, `node -pe` - passed as a run).
+    The scan skips the argument of an option that takes one (ARG_OPTS); an option outside that list that takes an
+    argument still ends the scan there, and its argument is read as the script (a run - the safe side is a form)."""
+    fam = "python" if head in ("python", "python3", "py") else "sh" if head in ("sh", "zsh", "bash") else head
+    skip = False
     for o in opts:
-        if not o.startswith("-"):
-            return False                      # the first non-option is the script: a file
+        if skip:
+            skip = False
+            continue
         low = o.lower()
-        if head in ("sh", "zsh", "bash") and not o.startswith("--") and "c" in o[1:]:
+        if head in ("pwsh", "powershell"):
+            if not o.startswith("-"):
+                # Windows PowerShell 5.1 runs a positional argument as a command - but a positional script path as a
+                # file (`powershell ./x.ps1`, measured in the review of #1095); pwsh runs any positional as a file
+                return head == "powershell" and not SCRIPT.search(o.strip("'\""))
+            if ps_prefix(low, "-file"):
+                return False
+            if ps_prefix(low, "-command") or low == "-c" or low in ("-e", "-ec") or ps_prefix(low, "-encodedcommand", 3):
+                return True
+            # after -c/-e/-f: a two-letter prefix (`-w hidden`, `-v 2`) and the alias `-ep` take an argument too
+            skip = low == "-ep" or any(ps_prefix(low, p, 2) for p in PS_ARG)
+            continue
+        if not o.startswith(("-", "+")):
+            return False                      # the first non-option is the script: a file
+        if o in ARG_OPTS.get(fam, ()):
+            skip = True
+            continue
+        if fam == "sh" and not o.startswith("--") and o.startswith("-") and "c" in o[1:]:
             return True
-        if head in ("python", "python3", "py") and o == "-c":
+        # python: walk a short cluster as getopt does - `c` is inline text (`-Ic`, `-Sc`); `m`, `W`, `X` take the rest
+        # of the word as their argument (`-mcompileall` is a module run, `-Wdefault::ResourceWarning` a warning filter;
+        # review of #1095: a `c` inside that argument read as inline)
+        if fam == "python" and not o.startswith("--"):
+            for i, ch in enumerate(o[1:]):
+                if ch == "c":
+                    return True
+                if ch == "m":
+                    return False              # a module run, its name attached or next
+                if ch in "WX":
+                    skip = i == len(o) - 2    # the argument is the next word when nothing follows in the cluster
+                    break
+            continue
+        if fam == "node" and (low in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"})):
             return True
-        if head in ("pwsh", "powershell") and low in ("-command", "-c", "-encodedcommand", "-ec"):
-            return True
-        if head == "node" and (low in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"})):
+        if fam == "ruby" and not o.startswith("--") and "e" in o[1:]:
             return True
     return False
 FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
@@ -319,16 +371,62 @@ def form_only(cmd):
     """True unless some part of the check runs a program from a file or reads git/gh state beyond a word or a file."""
     for part in SPLIT.split(cmd.strip()):
         words = part.strip().lstrip("!").split()
-        while words and (re.match(r"^[A-Za-z_]\w*=", words[0]) or words[0] in WRAPPERS):
+        # a quoted program path with a space is one word (`"C:\Program Files\nodejs\node.exe" -e 1`, review of #1095)
+        if words and words[0][:1] in "'\"" and not (len(words[0]) > 1 and words[0].endswith(words[0][0])):
+            q = words[0][0]
+            end = next((i for i, w in enumerate(words[1:], 1) if w.endswith(q)), None)
+            if end is not None:
+                words = [" ".join(words[:end + 1])] + words[end + 1:]
+        base = lambda w: re.sub(r"\.exe$", "", re.split(r"[/\\]", w.strip("'\""))[-1], flags=re.I).lower()
+        while words:
+            if re.match(r"^[A-Za-z_]\w*=", words[0]):
+                words = words[1:]
+                continue
+            name = base(words[0])             # `/usr/bin/env`, `/usr/bin/timeout` too (review of #1095)
+            if name not in WRAPPERS:
+                break
             words = words[1:]
-        if words[:1] == ["timeout"] and len(words) > 2:
-            words = words[2:]
+            while words and words[0].startswith("-"):
+                o, words = words[0], words[1:]
+                if o == "--":
+                    break
+                # a cluster ending in an option that takes an argument (`sudo -iu ci`) takes the next word too
+                arg = o in WRAPPERS[name] or (not o.startswith("--") and len(o) > 2 and "-" + o[-1] in WRAPPERS[name])
+                if arg and words:
+                    words = words[1:]
+            if name == "timeout" and words:
+                words = words[1:]             # the duration
         if not words:
             continue
-        head = re.sub(r"\.exe$", "", re.split(r"[/\\]", words[0])[-1], flags=re.I).lower()
-        # a script executed directly (`./x.sh`, `scripts/x.sh`, `core/scripts/x.py`) is a run (Windows review of #1069)
-        if SCRIPT.search(words[0]) and re.search(r"[/\\]", words[0]):
+        w0 = words[0].strip("'\"")
+        head = base(w0)
+        # a script executed directly (`./x.sh`, `scripts/x.sh`, `core/scripts/x.py`) is a run (Windows review of #1069),
+        # and so is a relative path whose file name has no dot (`./scripts/brain-selftest`, `scripts/run`); a relative
+        # path to a document (`docs/x.md`) is not a program, and an absolute path (`/usr/bin/grep`, a quoted
+        # `"C:\Program Files\...\node.exe"`) is read by its head like any command (review of #1095)
+        if re.search(r"[/\\]", w0) and (SCRIPT.search(w0) or (
+                not re.match(r"^(?:/|[A-Za-z]:[/\\]|\\\\)", w0) and "." not in re.split(r"[/\\]", w0)[-1])):
             return False
+        if head in SELF_RUN or (head == "node" and "--test" in words[1:]):
+            return False                      # bare, they run the repo's files (`node --test` like pytest)
+        if head == "ssh":
+            # a remote run counts as a run when the remote command does (review of #1069): read it like a local check
+            rest = words[1:]
+            while rest and rest[0].startswith("-"):
+                o, rest = rest[0], rest[1:]
+                if o == "--":
+                    break
+                if o in SSH_ARG and rest:
+                    rest = rest[1:]
+            cmdw = rest[1:]
+            if cmdw[:1] == ["--"]:
+                cmdw = cmdw[1:]               # `ssh host -- cmd`
+            remote = " ".join(cmdw).strip("'\"")
+            if remote and not form_only(remote):
+                return False
+            continue
+        if head == "deno" and words[1:2] == ["eval"]:
+            continue                          # inline text
         if len(words) > 3 and head == "git" and words[1] == "-C":
             words = ["git"] + words[3:]
         if head == "git":
