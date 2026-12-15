@@ -100,6 +100,45 @@ callc 'gh pr merge 5 --squash'; assert_block "the same gate on a call in its sub
 cfg 'Bash;slow.cjs;1;block'; subj '\bgit\b'; callc 'ls -la'
 assert_allow "a block gate past its timeout, call outside its subject" "$out" "$rc"
 cfg 'Bash;crash.cjs;10;block'; subj '(['; call Bash; assert_block "an unreadable subject regex holds, as before the field" "$out" "$rc"
+# review of #1072: the SHIPPED subjects, read on the raw command (not its JSON text), cover what each gate's own reader
+# reads - multi-line (LF, CRLF), gh.exe and the PowerShell call form, git commit -m, a quoted -C path, the external set,
+# a script run; and a call outside stays outside. A crashing block gate gets the real row's failClosedOn.
+realsubj() { node -e 'const fs=require("fs"),g=JSON.parse(fs.readFileSync(process.argv[1],"utf8")),f=process.env.GF,d=JSON.parse(fs.readFileSync(f,"utf8"));
+let s=null;for(const grp of g.hooks.PreToolUse)for(const h of grp.hooks)if(h.command.includes("/"+process.argv[2]+".cjs"))s=h.failClosedOn;
+if(typeof s!=="string"){console.error("no failClosedOn for "+process.argv[2]);process.exit(1);}
+d.hooks.PreToolUse[0].hooks[0].failClosedOn=s;fs.writeFileSync(f,JSON.stringify(d));' "$(native "$GATES")" "$1"; }
+callj() { # callj <tool> <command> - the payload built by JSON.stringify, so newlines and quotes are real
+  local in; in="$(node -e 'process.stdout.write(JSON.stringify({session_id:"s1",hook_event_name:"PreToolUse",tool_name:process.argv[1],tool_input:process.argv[1]==="Agent"?{prompt:process.argv[2]}:{command:process.argv[2]}}))' "$1" "$2")"
+  out="$(printf '%s' "$in" | CLAUDE_PROJECT_DIR="$(native "$T")" node -r "$(native "$T/core/hooks/operator-lead.cjs")" "$(native "$T/core/helpers/pretool-dispatcher.cjs")" 2>"$T/err")"; rc=$?; }
+LF=$'\n'; CRLF=$'\r\n'
+held() { cfg "$1;crash.cjs;10;block"; realsubj "$2"; callj "$1" "$3"; assert_block "$2 subject holds: $4" "$out" "$rc"; }
+passed() { cfg "$1;crash.cjs;10;block"; realsubj "$2"; callj "$1" "$3"; assert_allow "$2 subject passes: $4" "$out" "$rc"; }
+held Bash merge-request-gate "ls${LF}gh pr merge 5" "multi-line, gh on its own line (LF)"
+held Bash merge-request-gate "ls${CRLF}gh pr merge 5" "multi-line, gh on its own line (CRLF)"
+held Bash merge-request-gate 'gh.exe pr merge 5' "gh.exe pr merge"
+held PowerShell merge-request-gate '& "C:\Program Files\GitHub CLI\gh.exe" pr merge 5' "PowerShell & \"...\\gh.exe\" pr merge"
+held Bash pr-close-gate 'gh.exe pr close 5' "gh.exe pr close"
+held Bash content-review-gate "echo a${LF}gh pr merge 5" "multi-line gh pr merge"
+held Bash content-review-gate 'git commit -m "x"' "git commit (its own model-floor check reads git)"
+held Bash public-text-guard 'git commit -m "a message" -- a.md' "git commit -m (its own trigger)"
+held Bash public-text-guard "cd x${LF}git tag -a v1 -m note" "multi-line git tag -m"
+held Bash public-text-guard 'bash post.sh' "a script run (the guard reads the script's body)"
+held Bash instance-key-gate 'X=1 ./post' "a directly run script path"
+held PowerShell instance-key-gate 'pwsh -File post.ps1' "a PowerShell script run"
+held Bash conditional-order-gate 'git -C "D:/my repo" push origin HEAD' "git -C with a spaced, quoted path"
+# a writing gh api call (EXTERNAL: any method but GET); the merge endpoint itself cannot stand in a shell line here -
+# mechanism-guard refuses a raw-API merge pattern in any command text, so the case uses another PUT endpoint
+held Bash conditional-order-gate 'gh api -X PUT repos/o/r/topics' "gh api -X PUT"
+held Bash conditional-order-gate 'gh pr comment 5 --body x' "gh pr comment"
+held Bash conditional-order-gate 'gh issue create --title x' "gh issue create"
+held Bash conditional-order-gate 'claude -p "summarise"' "claude -p"
+held Bash conditional-order-gate "echo a${CRLF}git push" "multi-line git push (CRLF)"
+held Bash shared-working-copy-guard "echo a${LF}git push" "multi-line git write (LF)"
+held Bash release-freeze-gate "echo a${LF}git push origin main" "multi-line git push"
+passed Bash conditional-order-gate 'ls -la' "ls (outside)"
+passed Bash merge-request-gate "ls${LF}cat notes.md" "a multi-line read without gh"
+passed Bash public-text-guard 'ls -la' "ls (outside)"
+passed Agent conditional-order-gate 'look up the merge rules' "an Agent call (no external effect; named in the PR body)"
 cfg 'Bash;nope.cjs;10;block'; call Bash; assert_block "a row whose script is missing, with onFailure block" "$out" "$rc"
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash x.sh","timeout":5,"onFailure":"block"}]}]}}' > "$T/core/hooks/pretool-gates.json"
 call Bash; assert_block "a row that is no node command, with onFailure block" "$out" "$rc"

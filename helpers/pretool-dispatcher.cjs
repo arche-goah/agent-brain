@@ -184,7 +184,22 @@ const isDeny = (o) => !!o && ((o.hookSpecificOutput && o.hookSpecificOutput.perm
  */
 function inSubject(g, subject) {
   if (!g.failClosedOn) return true;
-  try { return new RegExp(g.failClosedOn).test(String(subject || '')); } catch (e) { return true; } // CHECK-OK: an unreadable subject regex holds, as before the field existed
+  // case-insensitive: a wider subject only holds more, as before the field existed (`GH.EXE`, `CLAUDE -p`)
+  try { return new RegExp(g.failClosedOn, 'i').test(String(subject || '')); } catch (e) { return true; } // CHECK-OK: an unreadable subject regex holds, as before the field existed
+}
+
+/** The text a subject regex reads: every string in tool_input, RAW, one per line - the command as the gates read it.
+ * Not the JSON text (review of #1072): JSON writes a newline as `\n` and a quote as `\"`, so a line-initial `gh`/`git`
+ * followed the letter n and `\b` never fired. Unparsable input: the raw payload (wider, holds as before). */
+function subjectText(input, data) {
+  if (!input || !input.tool_input || typeof input.tool_input !== 'object') return String(data || '');
+  const out = [];
+  const walk = (v) => {
+    if (typeof v === 'string') out.push(v);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(input.tool_input);
+  return out.join('\n');
 }
 
 function decide(gates, results, subject) {
@@ -270,7 +285,7 @@ async function main(data) {
   const gates = dueGates(gatesData, tool, process.env);
   if (!gates.length) { hookExit(0); return; }
   const results = await Promise.all(gates.map((g) => runGate(g, data)));
-  const v = decide(gates, results, input && input.tool_input ? JSON.stringify(input.tool_input) : data);
+  const v = decide(gates, results, subjectText(input, data));
   // A failure that did not hold is named to the agent too, not only on stderr (the harness shows that nobody on exit 0):
   // a malfunction is a finding, never silence (audit-audit 2026-12-14, AA-15).
   if (v.code === 0 && v.notes.length && !/^deny/.test(v.kind)) {
@@ -309,4 +324,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { matches, parseCommand, dueGates, decide, GATES_FILE };
+module.exports = { matches, parseCommand, dueGates, decide, inSubject, subjectText, GATES_FILE };
