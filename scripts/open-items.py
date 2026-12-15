@@ -1457,10 +1457,13 @@ def main():
     # (own / for the operator); the head line (objects, no total since 2026-12-12) stays whole and the rest is one command away. Measured the same
     # day: the start output was 17.9 KB with the list at 10.3 KB, and Claude Code cuts hook output past 10 000 characters
     # without a sign. Unclassified items always print — they must be classified.
-    hidden = {"ai": [], "human": []}
+    # The standing group is a side too (audit-audit 2026-12-14 AA-22): --top 5 cut own and operator items while 42 standing
+    # lines (13 KB) filled the start to its 32 KiB cut. Folded standing PRs keep their one line.
+    hidden = {"ai": [], "human": [], "standing": []}
     if a.top:
         for side in hidden:
-            mine = sorted((i for i in active if i["cls"] == side), key=lambda i: (i["first"] or i["date"] or ""))
+            mine = sorted((i for i in active if i["cls"] == side and i not in fold),
+                          key=lambda i: (i["first"] or i["date"] or ""))
             hidden[side] = mine[a.top:]
     skip = {id(i) for side in hidden.values() for i in side}
     group = False
@@ -1491,8 +1494,12 @@ def main():
         why = f" ({i['why']})" if i["why"] else ""
         print(f"- [{i['kind']}|{i['cls']}] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {age}{why}{topic_tag(i)}")
     if skip:
-        print(f"- [more] {len(hidden['ai'])} more own and {len(hidden['human'])} more for the operator (newer than the ones above) - "
-              f"full list: core/scripts/open-items.py --owner {owner}")
+        print(f"- [more] {len(hidden['ai'])} more own, {len(hidden['human'])} more for the operator and "
+              f"{len(hidden['standing'])} more under a standing approval (newer than the ones above) - "
+              f"full list: core/scripts/open-items.py --owner {owner}"
+              # a hidden repeat still gets louder (reporting duty), as the folded PR line does
+              + (f" — !! {len(rep)} of them reported in {max(rep)} sessions at most"
+                 if (rep := [i["n"] for side in hidden.values() for i in side if i["n"] > 1]) else ""))
     if fold:
         rep = [i["n"] for i in fold if i["n"] > 1]
         print(f"- [PR-standing] {len(fold)} PRs: " + ", ".join(i["ref"] for i in fold)

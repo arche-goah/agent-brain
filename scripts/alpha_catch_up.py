@@ -75,6 +75,37 @@ def is_checkout(core):
     return os.path.exists(os.path.join(core, ".git"))
 
 
+def fetch_all(core, names):
+    """{branch: note} after ONE ls-remote and ONE fetch for every declared branch; note "" = fetched now.
+    One fetch per branch cost the session start 25 s (2026-12-15, macOS instance: 48 declared branches, ~0.5 s each,
+    one after the other). ls-remote first, so a branch gone on origin is named and costs the others nothing - a
+    fetch naming a missing ref fails as a whole. An unreachable origin: the first branch carries git's reason, the
+    rest say they were skipped after it."""
+    def failed(reason, which):
+        return {b: reason if i == 0 else f"not fetched: skipped after the failed fetch of {which[0]}"
+                for i, b in enumerate(which)}
+    try:
+        r = git(core, "ls-remote", "--heads", "origin", timeout=FETCH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return failed(f"not fetched: timeout after {FETCH_TIMEOUT} s", names)
+    if r.returncode:
+        return failed("not fetched: " + fetch_reason(r.stderr), names)
+    heads = "refs/heads/"
+    live = {ln.split()[-1][len(heads):] for ln in r.stdout.splitlines() if ln.split() and ln.split()[-1].startswith(heads)}
+    notes = {b: "" if b in live else "not fetched: the branch is gone on origin" for b in names}
+    here = [b for b in names if b in live]
+    if here:
+        try:
+            r = git(core, "fetch", "-q", "origin", *(f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in here),
+                    timeout=FETCH_TIMEOUT * 3)
+            reason = "not fetched: " + fetch_reason(r.stderr) if r.returncode else ""
+        except subprocess.TimeoutExpired:
+            reason = f"not fetched: timeout after {FETCH_TIMEOUT * 3} s"
+        if reason:
+            notes.update(failed(reason, here))
+    return notes
+
+
 def behind(repo, decl, fetch=True):
     """[(branch, keys, n_ahead or None, tip, note)] for every declared core branch.
     note is "" when the branch was fetched now; when it was not, note starts with "not fetched"."""
@@ -82,26 +113,11 @@ def behind(repo, decl, fetch=True):
     res = []
     if not is_checkout(core):
         return res
-    failed = ""
-    for b, keys in branches(decl).items():
+    decl_branches = branches(decl)
+    notes = fetch_all(core, list(decl_branches)) if fetch and decl_branches else {}
+    for b, keys in decl_branches.items():
         ref = f"refs/remotes/origin/{b}"
-        note = ""
-        if fetch and failed:
-            note = f"not fetched: skipped after the failed fetch of {failed}"
-        elif fetch:
-            try:
-                r = git(core, "fetch", "-q", "origin", f"+refs/heads/{b}:{ref}", timeout=FETCH_TIMEOUT)
-                if r.returncode:
-                    note = "not fetched: " + fetch_reason(r.stderr)
-                    # "couldn't find remote ref" is origin's answer (the branch is gone), not an unreachable origin:
-                    # the next branch is still fetched
-                    if "couldn't find remote ref" in note:
-                        note = "not fetched: the branch is gone on origin"
-                    else:
-                        failed = b
-            except subprocess.TimeoutExpired:
-                note = f"not fetched: timeout after {FETCH_TIMEOUT} s"
-                failed = b
+        note = notes.get(b, "")
         tip = git(core, "rev-parse", "--verify", "-q", ref + "^{commit}").stdout.strip()
         if not tip:
             res.append((b, keys, None, "", note or "branch not on origin"))

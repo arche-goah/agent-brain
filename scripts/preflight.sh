@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Trigger: by hand - first step of onboarding
 # preflight.sh — checks onboarding prerequisites, REPORTS what is missing,
 # installs NOTHING. Companion of ONBOARDING.md (repo root).
 # Exit 0 = everything green, 1 = at least one item red.

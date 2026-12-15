@@ -60,6 +60,7 @@ def main(argv=None):
     allowed = (json_file.load(os.path.join(a.root, ".claude", "rules", "ledgers.json"), {}, notes=[]) or {}).get("allowed") or lr.ALLOWED
     shell = shutil.which("bash")
     t0 = time.monotonic()
+    done = []
     for i, (what, chk) in enumerate(found):
         left = a.budget - (time.monotonic() - t0)
         if left <= 0:
@@ -70,9 +71,13 @@ def main(argv=None):
             continue
         res = lr.run_check(chk, a.root, min(5, left), shell)
         if res == "pass":
-            print(f"open end DONE by its check - do not relay it as open: {what[:90]}")
+            done.append(what[:50])
         elif res != "fail":
             print(f"open end check gave no answer ({res}): {what[:90]} - say it as of its close")
+    # one line for all done ends (audit-audit 2026-12-14 AA-22: 19 such lines, 2.7 KB of a start report at its cut,
+    # each saying only "do not relay")
+    if done:
+        print("open end DONE by its check - do not relay as open: " + " | ".join(done))
     return 0
 
 

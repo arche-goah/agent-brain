@@ -738,6 +738,39 @@ pre "a project worktree in the temp area still holds" "$T/p1.jsonl" "$(native "$
 pre "a carrier already written this turn frees the instance edit" "$T/p2.jsonl" "models/card-holder/card_holder.py" allow
 { user "go"; asst "ok"; user "why did you build it like that? something went wrong"; asst "Carrier: none - a one-off typo in a label, no tool produced it"; } > "$T/p3.jsonl"
 pre "Carrier: none with a reason frees it" "$T/p3.jsonl" "models/card-holder/card_holder.py" allow
+# 2026-12-15: text before a tool call may stand in no transcript record; the escape is read from the held call too
+pre_in() { # $1 name, $2 transcript, $3 tool_input json, $4 deny|allow, [$5 tool name, default Edit]
+  local out
+  out="$(printf '{"transcript_path":"%s","cwd":"%s","tool_name":"%s","tool_input":%s}' "$(native "$2")" "$(native "$CWD")" "${5:-Edit}" "$3" \
+    | CLAUDE_PROJECT_DIR="$(native "$CWD")" node "$G" --pre 2>&1)"
+  if [ "$4" = deny ]; then
+    case "$out" in *'"permissionDecision":"deny"'*) ok "$1 denies";; *) bad "$1 did not deny: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 allows" || bad "$1 denied wrongly: '$out'"
+  fi
+}
+pre_in "a Carrier: none comment in the held edit's own content frees it" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}' allow
+pre_in "control: the same words outside a comment line still hold" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","new_string":"Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}' deny
+pre_in "control: an edit without the line still holds" "$T/p1.jsonl" '{"file_path":"models/card_holder.py","new_string":"LIP = 2"}' deny
+# review of #1082: other comment leads, CRLF, and only lines the call ADDS (a comment persists in the file)
+pre_in "a // comment line frees it" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.js","new_string":"// Carrier: none - a one-off typo in a label, no tool produced it\nconst LIP = 2;"}' allow
+pre_in "an <!-- --> comment line frees it" "$T/p1.jsonl" \
+  '{"file_path":"site/card.html","new_string":"<!-- Carrier: none - a one-off typo in a label, no tool produced it -->\n<p>2</p>"}' allow
+pre_in "a # comment line in CRLF content frees it" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\r\nLIP = 2\r\n"}' allow
+pre_in "control: a comment line kept from old_string frees nothing" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 1","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}' deny
+pre_in "control: a MultiEdit comment line kept from its old_string frees nothing" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","edits":[{"old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 1","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}]}' deny MultiEdit
+mkdir -p "$CWD/models"
+printf '# Carrier: none - a one-off typo in a label, no tool produced it\r\nLIP = 1\r\n' > "$CWD/models/stale_holder.py"
+pre_in "control: a full Write keeping an earlier turn's comment (on disk, CRLF) frees nothing" "$T/p1.jsonl" \
+  '{"file_path":"models/stale_holder.py","content":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2\n"}' deny Write
+pre_in "a full Write adding the comment to a file without it frees it" "$T/p1.jsonl" \
+  '{"file_path":"models/new_holder.py","content":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2\n"}' allow Write
 { user "make the tab narrower"; asst "ok"; } > "$T/p4.jsonl"
 pre "negative control: an order, no correction" "$T/p4.jsonl" "models/card-holder/card_holder.py" allow
 # 2026-12-13: a sub-agent's call carries the PARENT's transcript_path plus agent_id; its turn is its own file. The parent's

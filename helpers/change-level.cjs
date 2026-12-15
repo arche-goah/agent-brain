@@ -227,7 +227,8 @@ function main(argv) {
     if (!r.findings.length) { console.log('change-level: every fragment declares its level'); return 0; }
     r.findings.forEach((f) => console.log('FAIL ' + f));
     console.log('Each change answers four questions: which levels did you see (symptom, reader, writer, design),\n' +
-      'which one did you build, why not the next higher one, and what stays open (the debt)?');
+      'which one did you build, why not the next higher one, and what stays open (the debt)?\n' +
+      `The writer checks the field before it writes the fragment: node "${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')}" fragment --entry ... --test ... --level ... --higher ... --debt ...`);
     return 1;
   }
   if (cmd === 'debts') {

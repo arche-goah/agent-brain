@@ -56,15 +56,16 @@ ok('markdown bold **Model**: is read', () => passes(call('**Model**: haiku - cop
 ok('a numbered list item is read', () => passes(call('1. Read the files.\n2. Model: sonnet — reading and tagging every line\nGo.', 'sonnet')));
 ok('a bold numbered line naming another class is read, and denied (control)', () => denied(call('3. **Model:** haiku - copying paths from one listing\nGo.', 'opus'), 'says haiku'));
 
-// the hook as a process: the deny shape, and the record of a passing spawn (only with a session id)
+// the hook as a process: the note shape, and the record of every spawn (only with a session id)
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'amg-'));
 try {
   const run = (inp) => execFileSync(process.execPath, [GATE], { input: JSON.stringify(inp), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: T } });
-  ok('a UTF-8 BOM before a deny-worthy call still denies', () => {
+  ok('a UTF-8 BOM before a flawed call still gives the note', () => {
     const o = execFileSync(process.execPath, [GATE], { input: String.fromCharCode(0xFEFF) + JSON.stringify(call('Read.', 'sonnet')), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: T } });
-    assert.strictEqual(JSON.parse(o).hookSpecificOutput.permissionDecision, 'deny');
+    assert.ok(JSON.parse(o).hookSpecificOutput.additionalContext.startsWith('AGENT-MODEL'));
   });
-  ok('a denial is a PreToolUse deny decision', () => { const o = JSON.parse(run(call('Read.', 'sonnet'))); assert.strictEqual(o.hookSpecificOutput.permissionDecision, 'deny'); assert.ok(o.hookSpecificOutput.permissionDecisionReason.startsWith('AGENT-MODEL:')); });
+  // AA-27 (audit-audit 2026-12-14): a RECORD, not a hold - never a deny decision
+  ok('a flawed call is a note, never a deny decision', () => { const o = JSON.parse(run(call('Read.', 'sonnet'))); assert.strictEqual(o.hookSpecificOutput.permissionDecision, undefined); assert.ok(o.hookSpecificOutput.additionalContext.startsWith('AGENT-MODEL (note')); });
   const good = call('Model: sonnet — reading and tagging, no judgment\nRead.', 'sonnet', 'general-purpose');
   ok('a passing spawn without a session id writes no record', () => { assert.strictEqual(run(good), ''); assert.ok(!fs.existsSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'))); });
   ok('a passing spawn of a session leaves one record line', () => {
@@ -74,7 +75,32 @@ try {
     const r = JSON.parse(lines[0]);
     assert.strictEqual(r.model, 'sonnet'); assert.strictEqual(r.type, 'general-purpose'); assert.ok(r.why.includes('reading and tagging'));
   });
-  ok('a denied spawn leaves no record line', () => { run({ ...call('Read.', 'sonnet'), session_id: 's1' }); assert.strictEqual(fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n').length, 1); });
+  ok('a flawed spawn leaves a record line with its flaw and the call\'s class', () => {
+    run({ ...call('Read.', 'sonnet'), session_id: 's1' });
+    const lines = fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n');
+    assert.strictEqual(lines.length, 2);
+    const r = JSON.parse(lines[1]);
+    assert.ok(r.flaw && r.flaw.includes('no model line') && r.called === 'sonnet', lines[1]);
+  });
+  ok('a fork leaves no record line', () => { run({ ...call('Continue.', undefined, 'fork'), session_id: 's1' }); assert.strictEqual(fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n').length, 2); });
+  ok('a disagreeing line is recorded with both classes, its reason and the flaw', () => {
+    run({ ...call('Model: haiku — collecting file names\nCollect.', 'opus'), session_id: 's1' });
+    const r = JSON.parse(fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n')[2]);
+    assert.ok(r.model === 'haiku' && r.called === 'opus' && r.why.includes('collecting') && r.flaw.includes('says haiku'), JSON.stringify(r));
+  });
+  // review of #1087: the class that RAN is recorded as a class (`ran`), so the reader fits on it, not on the stated one
+  const nth = (i) => JSON.parse(fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n')[i]);
+  ok('a full model id is recorded as the class that ran', () => {
+    run({ ...call('Model: haiku — collecting file names\nCollect.', 'claude-opus-5-5'), session_id: 's1' });
+    const r = nth(3);
+    assert.ok(r.ran === 'opus' && r.called === 'claude-opus-5-5' && r.model === 'haiku', JSON.stringify(r));
+  });
+  ok('an inheriting call is recorded as ran inherit, whatever the line states', () => {
+    run({ ...call('Model: haiku — reading the listing only\nRead.'), session_id: 's1' });
+    const r = nth(4);
+    assert.ok(r.ran === 'inherit' && r.model === 'haiku' && r.flaw, JSON.stringify(r));
+  });
+  ok('a passing spawn records ran equal to its stated class (control)', () => { assert.strictEqual(nth(0).ran, 'sonnet'); });
   console.log(`test-agent-model-gate: ${pass} passed`);
 } finally {
   fs.rmSync(T, { recursive: true, force: true });

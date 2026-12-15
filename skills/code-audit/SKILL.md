@@ -90,7 +90,7 @@ Agent(subagent_type="reviewer", description="Audit: dead/dup code",   prompt="..
 ```
 
 Every brief opens with its `Model:` line (core `rules/intelligence.md`, Model Routing; the
-`agent-model-gate` holds a spawn without one): the reviewers judge, so they inherit the session model;
+`agent-model-gate` records a spawn and notes a missing one): the reviewers judge, so they inherit the session model;
 the elided prompts above carry the same first line.
 
 (Dependency-risk and test-coverage-gap dimensions come from the

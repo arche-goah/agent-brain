@@ -30,6 +30,12 @@ probe() { # $1 label, $2 command, $3 block|allow, [$4 SELF value, default mac]
 }
 
 probe "comment without key" "gh pr comment 5 -R o/r --body \"OK to merge\"" block
+# the hold points at the writer that fills the key (audit of the holds 2026-12-14, AA-16)
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr comment 5 -R o/r --body \"OK to merge\""}}' \
+      | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac node "$(native "$GATE")" 2>&1)
+case "$out" in *"scripts/pr-form.cjs"*body*) ok "the key hold names the writer" ;; *) bad "the key hold names no writer" ;; esac
+# review of #1075: the path is quoted, so a checkout under a path with a space pastes as one argument
+case "$out" in *'node \"'*'pr-form.cjs\" body'*|*'node "'*'pr-form.cjs" body'*) ok "the writer's path is quoted" ;; *) bad "the writer's path is not quoted" ;; esac
 probe "comment with own key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY -->\"" allow
 probe "comment with ANOTHER instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 -->\"" block
 # 2026-12-07 (grandma3-suite #260): a key copied from another instance's comment next to our own

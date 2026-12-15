@@ -92,5 +92,66 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run("--project-dir", str(Path(tmp) / "missing"))
     check(rc == 0 and "not found" in out and "fallback" in out, "missing record dir: fallback for every known workflow")
 
-print(f"\nrun-price: {'FAIL' if fails else 'all passed'} ({fails} failure(s))")
+    # AA-30: the audit-audit skill writes its record at its end; the price is then measured, no longer the fallback
+    repo = Path(tmp) / "repo"
+    repo.mkdir()
+    miss = str(Path(tmp) / "missing")
+    rc, out = run("--repo", str(repo), "--project-dir", miss, "audit-audit")
+    check("audit-audit: ~1.4M tokens per run, fallback" in out, "AA-30 before: no record -> the 1.4M fallback")
+    rc, _ = run("--repo", str(repo), "--record", "audit-audit", "--tokens", "2800000", "--parts", "5")
+    rc2, _ = run("--repo", str(repo), "--record", "audit-audit", "--tokens", "2600000")
+    rc3, _ = run("--repo", str(repo), "--record", "audit-audit")
+    check(rc == 0 and rc2 == 0 and rc3 == 2, "record needs tokens (rc 2 without)")
+    rc, out = run("--repo", str(repo), "--project-dir", miss, "audit-audit")
+    check("audit-audit: ~2.7M tokens per run, median of 2 run(s) on this machine" in out,
+          "AA-30 after: measured median of the records")
+
+    # AA-27: model fit per agent type from agent-spawns.jsonl; a record older than 14 days does not count
+    sp = repo / ".claude-state" / "agent-spawns.jsonl"
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+    old_iso = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 30 * 86400))
+    rows = [("opus", "reading and collecting file names"), ("sonnet", "reading and tagging every line"),
+            ("haiku", "judging whether the finding holds"), ("opus", "judging a high-risk diff"),
+            ("opus", "because"), ("fable", "reading the files")]
+    lines = [json.dumps({"at": now_iso, "type": "general-purpose", "model": m, "why": w}) for m, w in rows]
+    lines.append(json.dumps({"at": old_iso, "type": "general-purpose", "model": "opus", "why": "reading old"}))
+    sp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo), "--project-dir", miss, "--json", "audit-audit")
+    f = json.loads(out)["_model_fit"]["general-purpose"]
+    check(f["n"] == 6 and f["over"] == 2 and f["under"] == 1 and f["ok"] == 2 and f["unclear"] == 1,
+          f"AA-27 fit counted per agent type, old record skipped (got {f})")
+    rc, out = run("--repo", str(repo), "--project-dir", miss)
+    check("general-purpose: 6 spawn(s)" in out and "over 2" in out, "fit column printed")
+    rc, out = run("--repo", str(Path(tmp) / "repo2"), "--project-dir", miss)
+    check("no agent spawns recorded" in out, "no record: said, nothing invented")
+
+    # review of #1087: the fit is judged on the class that RAN (`ran`), not on the class the Model line states;
+    # a full model id counts by its family; rows with `flaw` are counted (the field's named reader)
+    repo3 = Path(tmp) / "repo3"
+    (repo3 / ".claude-state").mkdir(parents=True)
+    rows3 = [
+        # stated haiku, ran on opus: a light task on a big class -> over (was counted haiku/ok)
+        {"model": "haiku", "called": "claude-opus-5-5", "ran": "opus", "why": "collecting file names", "flaw": "says haiku"},
+        # stated haiku, inherits the session model: light task on inherit -> over (was counted haiku/ok)
+        {"model": "haiku", "called": "inherit", "ran": "inherit", "why": "reading the listing only", "flaw": "says haiku"},
+        # neighbour that must stay ok: stated and ran agree
+        {"model": "haiku", "called": "haiku", "ran": "haiku", "why": "reading the listing only"},
+        # an older row without `ran`: the stated class still counts (fallback)
+        {"model": "sonnet", "called": "sonnet", "why": "judging the diff"},
+        # no Model line, a full model id as the call: its family bucket, not its own (was "claude-opus-5-5")
+        {"model": None, "called": "claude-opus-5-5", "why": "", "flaw": "no model line"},
+    ]
+    (repo3 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        "\n".join(json.dumps({"at": now_iso, "type": "general-purpose", **r}) for r in rows3) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo3), "--project-dir", miss, "--json", "audit-audit")
+    f3 = json.loads(out)["_model_fit"]["general-purpose"]
+    check(f3["over"] == 2 and f3["ok"] == 2 and f3["unclear"] == 1,
+          f"#1087: a disagreeing and an inherit row are fitted on the class that ran (got {f3})")
+    check(f3["classes"] == {"haiku": 1, "inherit": 1, "opus": 2, "sonnet": 1},
+          f"#1087: classes by the class that ran, a full model id in its family bucket (got {f3['classes']})")
+    check(f3.get("flaw") == 3, f"#1087: rows with a flaw counted per agent type (got {f3.get('flaw')})")
+    rc, out = run("--repo", str(repo3), "--project-dir", miss)
+    check("flawed 3" in out, "#1087: the flaw count is printed in the model-fit line")
+
+print(f"\nrun-price:{'FAIL' if fails else 'all passed'} ({fails} failure(s))")
 sys.exit(1 if fails else 0)

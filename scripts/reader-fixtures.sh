@@ -64,3 +64,32 @@ reader_fixtures() {
     done
   done | sort -u
 }
+
+# fixture_jobs: how many fixtures run side by side - CORE_LINT_FIXTURE_JOBS, else the core count capped at 4; 1 = one
+# after the other as before. Measured 2026-12-15 on a macOS instance (10 cores): the 76 touched fixtures of one branch
+# took 986 s one after the other and 289 s four at a time, no fixture changed its verdict (n=1; Windows not measured).
+fixture_jobs() {
+  local n="${CORE_LINT_FIXTURE_JOBS:-}"
+  if [ -z "$n" ]; then
+    n="${NUMBER_OF_PROCESSORS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
+    [ "$n" -gt 4 ] 2>/dev/null && n=4
+  fi
+  case "$n" in ''|*[!0-9]*|0) n=1 ;; esac
+  printf '%s' "$n"
+}
+
+# fixtures_run <cwd> <logdir>: runs every fixture path read from stdin (one per line) in <cwd>, fixture_jobs() at a
+# time; each output goes to <logdir>/<base name>.log (fixture-counts.py reads them), each failed path is appended to
+# <logdir>/.failed. xargs -P, not `wait -n`: macOS ships bash 3.2. A fixture reads no stdin (the serial loop handed it
+# the list's pipe).
+fixtures_run() {
+  : > "$2/.failed"
+  local py="${PY:-python3}"
+  "$py" -c 'import sys' >/dev/null 2>&1 || py=python   # OS-17: python3 can be the Windows Store stub
+  grep -av '^$' | tr '\n' '\0' | FX_CWD="$1" FX_LOGS="$2" FX_PY="$py" xargs -0 -P "$(fixture_jobs)" -n 1 bash -c '
+    f="$1"; [ -n "$f" ] || exit 0
+    cd "$FX_CWD" || { echo "$f" >> "$FX_LOGS/.failed"; exit 0; }
+    case "$f" in *.py) "$FX_PY" "$f" ;; *.cjs) node "$f" ;; *) bash "$f" ;; esac > "$FX_LOGS/$(basename "$f").log" 2>&1 </dev/null \
+      || echo "$f" >> "$FX_LOGS/.failed"
+    exit 0' _
+}
