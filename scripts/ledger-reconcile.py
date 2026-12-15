@@ -641,6 +641,7 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
 
 NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
 NET_JOBS = 8   # network checks of one run that wait at the same time
+NOT_RUN_STALE_S = 72 * 3600   # a check not reached is named once its last run is older (a full round took <= 60 h)
 
 
 def is_network(cmd):
@@ -745,6 +746,14 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
         local.sort(key=last)
         network.sort(key=last)
 
+    # A check the budget did not reach is named only once it is OVERDUE (2026-12-15, macOS instance): with the rolling
+    # order the cut is the design - every check comes round - yet the start named 227-339 "not reached" every time
+    # (start finding on 21 days, "handled" 14 times). Measured that day: 521 of 522 checks had run within 24 h, the
+    # oldest 60 h ago. Never run, or not for NOT_RUN_STALE_S, stays named; without a record (a hand run) every cut is.
+    def not_reached(e, rel, chk):
+        if ran is None or time.time() - ran.get(f"{label(e, rel)}\x1f{chk}", 0) >= NOT_RUN_STALE_S:
+            out["not_run"].append(label(e, rel))
+
     def stamp(e, rel, chk):
         if ran is not None:
             ran[f"{label(e, rel)}\x1f{chk}"] = int(time.time())
@@ -764,7 +773,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
         # A check starts only while its full timeout still fits the budget, so a check that
         # runs always gets its whole timeout — a slow one is "timeout", never cut short.
         if deadline - time.monotonic() < timeout:
-            out["not_run"].append(label(e, rel))
+            not_reached(e, rel, chk)
             continue
         judge(e, rel, chk, run_check(chk, root, timeout, shell))
         stamp(e, rel, chk)
@@ -772,7 +781,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     for (e, rel, chk), fut in zip(network, futures):
         res = fut.result()
         if res is None:
-            out["not_run"].append(label(e, rel))
+            not_reached(e, rel, chk)
             continue
         judge(e, rel, chk, res)
         stamp(e, rel, chk)
@@ -934,8 +943,8 @@ def main():
         + ("" if shell else " (no POSIX shell found to run checks with)"))
     say("refused", "check(s) refused, not run (not on the read-only allow list, or writing)",
         "rewrite it with a reading command, or widen `allowed` in .claude/rules/ledgers.json on purpose")
-    say("not_run", f"check(s) not reached within the {budget:g} s budget",
-        "not run this time (never counted as done) - make the checks faster, or raise `budget_s`")
+    say("not_run", f"check(s) not reached within the {budget:g} s budget and not run for {NOT_RUN_STALE_S // 3600} h",
+        "never counted as done - the rolling order no longer brings them round: make the checks faster, or raise `budget_s`")
     say("missing", "registered ledger file(s) not found", "fix .claude/rules/ledgers.json")
     say("multi_exit", "open entr(y/ies) with more than one current `exit:` line",
         "keep the newest as `exit:`, rename the older ones to `was-exit:` (skill backlog-catch-up, one exit per entry)")
