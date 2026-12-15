@@ -228,7 +228,7 @@ function main(argv) {
     r.findings.forEach((f) => console.log('FAIL ' + f));
     console.log('Each change answers four questions: which levels did you see (symptom, reader, writer, design),\n' +
       'which one did you build, why not the next higher one, and what stays open (the debt)?\n' +
-      'The writer checks the field before it writes the fragment: node scripts/pr-form.cjs fragment --entry ... --test ... --level ... --higher ... --debt ...');
+      `The writer checks the field before it writes the fragment: node "${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')}" fragment --entry ... --test ... --level ... --higher ... --debt ...`);
     return 1;
   }
   if (cmd === 'debts') {

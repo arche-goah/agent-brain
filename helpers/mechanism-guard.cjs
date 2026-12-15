@@ -570,7 +570,9 @@ process.stdin.on('end', () => {
     const what = String(r.was).split(/\s(?:—|-)\s|:\s\S+\s20\d\d-\d\d-\d\d|\.\s/)[0].slice(0, 200);
     const msg =
       `MECHANISM CHECK (${r.source}): ${what}\n` +
-      `Documented path: ${r.instead}\n` + how;
+      // `{core}` in a rule's text is this core's folder, absolute: a relative `scripts/x` does not run from a brain's
+      // root, where the core is `core/` (review of #1075)
+      `Documented path: ${String(r.instead).replace(/\{core\}/g, path.join(__dirname, '..').replace(/\\/g, '/'))}\n` + how;
     cmd = cmd || `write ${filePath}`;
     try {
       fs.appendFileSync(

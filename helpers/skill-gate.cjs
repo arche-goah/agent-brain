@@ -62,6 +62,8 @@ const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const HOME = process.env.SKILL_GATE_HOME || os.homedir();
 const LOG = path.join(ROOT, '.claude-state', 'skill-gate.log');
 // Skills whose text a hold handed over, per caller (one JSON line each): they count as loaded for that caller.
+// Trust: a plain local file keyed by transcript path - a line written by hand counts as loaded. The same trust as
+// the transcript this gate otherwise reads (also a local file the session can write), so no new hole (review of #1075).
 const HANDED = path.join(ROOT, '.claude-state', 'skill-gate-handed.jsonl');
 // ponytail: a fixed budget for the handed text (a hook's reason is shown whole only up to some size - not measured);
 // a longer skill keeps the old way (Skill call), its path named.
