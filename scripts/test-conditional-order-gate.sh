@@ -531,6 +531,12 @@ run_case act-tag allow Bash '{"command":"git push origin feat/x"}' "$CIC"
 run_case act-tag block Bash '{"command":"git push origin refs/tags/v2.1.15"}' "$CIC"
 run_case act-tag block Bash '{"command":"git push --follow-tags origin main"}' "$CIC"
 run_case act-tag block Bash '{"command":"git push origin --tags"}' "$CIC"
+# ... a quoted tag name, the usual PowerShell form and a common Bash one (delta review of #1021 at 152a97bf, Windows instance)
+run_case act-tag block Bash '{"command":"git push origin \"v2.1.15\""}' "$CIC"
+run_case act-tag block Bash '{"command":"git push origin '"'"'v2.1.15'"'"'"}' "$CIC"
+run_case act-tag block PowerShell '{"command":"git push origin \"v2.1.15\""}' "$CIC"
+run_case act-tag block Bash '{"command":"git push origin HEAD:v2.1.15"}' "$CIC"
+run_case act-tag allow Bash '{"command":"git push origin feat/v2-fix"}' "$CIC"
 # a class name without a reader in this file holds (never released on a guess)
 cls_rec act-tag '{"condition":true,"condition_action":["deploy"]}' "$TAGP"
 run_case act-tag block Bash '{"command":"git push origin feat/x"}' "$CIC"

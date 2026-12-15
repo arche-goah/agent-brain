@@ -174,9 +174,13 @@ const CALL_CLASS = {
   merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd),
   pr: (tool, cmd) => /\bgh\s+pr\s+(?:create|edit|ready|close|reopen|comment|review)\b/.test(cmd),
   // every form a tag reaches the remote in: --tags, --follow-tags (release.sh pushes main with its tag), a refs/tags/
-  // refspec (release.sh's own form), a bare v<N> tag name (review of #1021 at ca2cb61, macOS instance)
+  // refspec (release.sh's own form), a bare v<N> tag name (review of #1021 at ca2cb61, macOS instance), also quoted or
+  // after a refspec colon - "v2.1.15", 'v2.1.15', HEAD:v2.1.15 (delta review at 152a97bf, Windows instance). A tag name
+  // without a leading v cannot be told from a branch by its name.
   release: (tool, cmd) => /\bgh\s+release\b/.test(cmd)
-    || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--(?:follow-)?tags\b|refs\/tags\/|\s\+?v\d)/.test(cmd),
+    || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--(?:follow-)?tags\b|refs\/tags\/|[\s"'+:]v\d)/.test(cmd),
+  // A GitHub class in a list (post, pr, merge, release) holds every gh write the list does not name - over-hold on the
+  // safe side, the #686 rule "never release on a guess"; not a bug (delta review of #1021, Windows instance).
   post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
   run: (tool, cmd) => tool === 'Agent' || tool === 'Workflow' || /\bclaude\s+-p\b/.test(cmd),
 };
