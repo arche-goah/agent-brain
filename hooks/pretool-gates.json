@@ -46,13 +46,15 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/shared-working-copy-guard.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\bgit\\b"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/foreign-entry-gate.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\bgit\\b"
           }
         ]
       },
@@ -84,8 +86,7 @@
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/question-gate.cjs\"",
-            "timeout": 10,
-            "onFailure": "block"
+            "timeout": 10
           },
           {
             "type": "command",
@@ -101,37 +102,43 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/public-text-guard.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\b(?:gh|git)\\b|\\b(?:ba|z|da|k)?sh\\b|\\b(?:pwsh|powershell)\\b|\\.ps1\\b|(?:^|[\\n;&|(`{])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*[^\\s;&|()]*[\\\\/]"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/instance-key-gate.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\b(?:gh|git)\\b|\\b(?:ba|z|da|k)?sh\\b|\\b(?:pwsh|powershell)\\b|\\.ps1\\b|(?:^|[\\n;&|(`{])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*[^\\s;&|()]*[\\\\/]"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/pr-close-gate.cjs\"",
             "timeout": 15,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\bgh\\b"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/review-claim-gate.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\bgh\\b"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/check-request-gate.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\bgh\\b"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/merge-request-gate.cjs\"",
             "timeout": 15,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\bgh\\b"
           },
           {
             "type": "command",
@@ -142,19 +149,20 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/content-review-gate.cjs\"",
             "timeout": 30,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\b(?:gh|git)\\b"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/release-freeze-gate.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\b(?:gh|git)\\b"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/start-report-gate.cjs\"",
-            "timeout": 10,
-            "onFailure": "block"
+            "timeout": 10
           }
         ]
       },
@@ -222,7 +230,8 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/conditional-order-gate.cjs\"",
             "timeout": 10,
-            "onFailure": "block"
+            "onFailure": "block",
+            "failClosedOn": "\\b(?:gh|git)\\b|\\bclaude\\s+-p\\b"
           }
         ]
       },
