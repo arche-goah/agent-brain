@@ -292,6 +292,8 @@ function parseBlock(text) {
   for (const l of lines.slice(head + 1)) {
     if (/^!! open for us: .* NOT checked/.test(l)) { failed = true; continue; }
     if (/^!! open for us:/.test(l)) continue;
+    // open-items.py prints its tick line under the head, before the items (2026-12-12: the read stopped here and saw none)
+    if (/^check green — tick it:/.test(l)) continue;
     if (!l.startsWith('- ')) break;
     const repeat = /!! reported in \d+ sessions/.test(l);
     let m;

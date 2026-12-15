@@ -93,6 +93,9 @@ vstub '{condition:false,condition_action:["merge"]}'
 out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it")))' "$H")
 case "$out" in *'"condition_action":[]'*'' ) ok "no condition, no held action (control)";; *) bad "condition_action without condition: $out";; esac
 case "$out" in *'"present":false'*'"go_on_offer":false'*) ok "an answer without the new keys records them false (control)";; *) bad "missing keys: $out";; esac
+vstub '{condition:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it once CI is green")))' "$H")
+case "$out" in *'"condition_action":null'*) ok "a condition without a list records null, not 'holds nothing back' (the gate releases on [])";; *) bad "condition without list: $out";; esac
 out=$(node -e '
 const c = require(process.argv[1]);
 const v = (t) => { const w = c.wordVerdict(t); return [w.present, w.closes_session, w.allows_later_ask].map(String).join(","); };

@@ -12,7 +12,7 @@
  * Mechanics: on `gh pr create … --head <branch> -R|--repo <owner/repo>`, read the branch's changed files
  * (`gh api repos/<r>/compare/<base>...<head>`) and the open PRs with their files (`gh pr list --limit 100
  * --json number,title,headRefName,files`). An overlap with another PR's files = deny ONCE, naming the PRs and
- * files. Pass: the same command with `# OVERLAP-OK: <why>` (read the other PR first), or no overlap.
+ * files; since 2026-12-13 only where the hunks meet (`gh pr diff` of that PR) and never in an append-only list file. Pass: the same command with `# OVERLAP-OK: <why>` (read the other PR first), or no overlap.
  * Fails open: no repo/head in the command, network or parse error, no gh. Test fixture via
  * PR_OVERLAP_FIXTURE (JSON {files:[…], prs:[{number,title,headRefName,files:[{path}]}]}).
  * A PR whose BASE is the branch being proposed is no overlap (2026-12-09, release path train/next): it rides INSIDE
@@ -129,10 +129,36 @@ function gh(args) {
 
 function read(t) {
   if (process.env.PR_OVERLAP_FIXTURE) return JSON.parse(process.env.PR_OVERLAP_FIXTURE);
-  const files = gh(['api', `repos/${t.repo}/compare/${t.base}...${t.head}`, '--jq', '[.files[].filename]']);
+  // the same compare call as before, now with each file's patch (absent for a binary or a too-large file)
+  const files = gh(['api', `repos/${t.repo}/compare/${t.base}...${t.head}`, '--jq', '[.files[] | {filename, patch}]']);
   const prs = gh(['pr', 'list', '-R', t.repo, '--state', 'open', '--limit', String(LIST_LIMIT),
     '--json', 'number,title,headRefName,baseRefName,files']);
   return { files: JSON.parse(files), prs: JSON.parse(prs) };
+}
+
+// Lines, not files (macOS instance 2026-12-13: of 27 holds 3 were right, 16 were the same file in another hunk and 3 a
+// list file every PR appends to). A hunk is its base-side range [start, end] (context lines included); a new file is
+// [0, 0], so two PRs adding the same file still meet. Unknown hunks (no patch, unreadable diff) count as the whole file.
+const LIST_FILES = new Set(['CHANGELOG.md', 'docs/os-traps.md']);
+function ranges(patch) {
+  const out = [];
+  const rx = /^@@ -(\d+)(?:,(\d+))? \+/gm;
+  for (let m; (m = rx.exec(String(patch)));) { const a = Number(m[1]); out.push([a, a + Math.max(m[2] === undefined ? 1 : Number(m[2]), 1) - 1]); }
+  return out;
+}
+function diffRanges(diff) {   // unified diff of a whole PR -> { path: [[a, b], ...] }
+  const out = {};
+  let path = null;
+  for (const l of String(diff).split(/\r?\n/)) {
+    const h = /^diff --git a\/.* b\/(.*)$/.exec(l);
+    if (h) { path = h[1]; out[path] = []; } else if (path && l.startsWith('@@ ')) out[path].push(...ranges(l));
+  }
+  return out;
+}
+const meets = (x, y) => x.some(([a, b]) => y.some(([c, d]) => a <= d && c <= b));
+function prDiff(t, data, n) {
+  if (process.env.PR_OVERLAP_FIXTURE) return data.diffs && data.diffs[n] !== undefined ? diffRanges(data.diffs[n]) : null;
+  try { return diffRanges(gh(['pr', 'diff', String(n), '-R', t.repo])); } catch (_) { return null; }
 }
 
 function judge(input) {
@@ -147,7 +173,9 @@ function judge(input) {
   if (!t) return null;
   let data;
   try { data = read(t); } catch (e) { notChecked = `PR-OVERLAP: not checked - ${why(e)}`; return null; }
-  const mine = new Set(data.files || []);
+  // path -> own hunks, or null = the whole file (a bare path in an older fixture, no patch from the compare)
+  const mine = new Map((data.files || []).map((f) => (typeof f === 'string' ? [f, null]
+    : [f.filename, typeof f.patch === 'string' ? ranges(f.patch) : null])).filter(([p]) => !LIST_FILES.has(p)));
   if (!mine.size) return null;
   // Short (operator 2026-10-31: as short and informative as possible): the PRs with the most shared files first,
   // at most 5, at most 3 files each - a stacked branch listed ~45 PRs with every file (~5000 characters).
@@ -159,7 +187,13 @@ function judge(input) {
     // the mirror (N2, #914 review): the open PR IS the branch this one targets (the release PR train/next -> main while
     // a feature PR into train/next is opened) - this one will ride inside it
     if (pr.headRefName === t.base) continue;
-    const shared = (pr.files || []).map((f) => f.path).filter((p) => mine.has(p));
+    let shared = (pr.files || []).map((f) => f.path).filter((p) => mine.has(p));
+    // one `gh pr diff` per PR that shares a file whose own hunks are known; none for the rest
+    if (shared.some((p) => mine.get(p))) {
+      const theirs = prDiff(t, data, pr.number);
+      // a file with no hunk in their diff (binary, cut) stays whole
+      if (theirs) shared = shared.filter((p) => !mine.get(p) || !(theirs[p] || []).length || meets(mine.get(p), theirs[p]));
+    }
     if (shared.length) found.push({ pr, shared });
   }
   if (!found.length) return null;
@@ -167,7 +201,7 @@ function judge(input) {
   const hits = found.slice(0, 5).map(({ pr, shared }) => `#${pr.number} "${String(pr.title).slice(0, 60)}" (${shared.slice(0, 3).join(', ')}`
     + (shared.length > 3 ? ` +${shared.length - 3}` : '') + ')');
   const more = found.length > 5 ? `; +${found.length - 5} more PR(s)` : '';
-  return `PR-OVERLAP: ${found.length} open PR(s) in ${t.repo} change files of this branch: ${hits.join('; ')}${more}. ` +
+  return `PR-OVERLAP: ${found.length} open PR(s) in ${t.repo} change the same lines of files of this branch:${hits.join('; ')}${more}. ` +
     'Read them first (diff, comments) — a duplicate costs a round and a cut comparison (2026-10-28: #210 duplicated #194). ' +
     'If yours is still needed, say why on the command: `# OVERLAP-OK: <why>`.';
 }

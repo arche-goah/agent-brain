@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # core-merge-lint.sh <pr> — the core's CI lint on the state a merge would CREATE: the PR head with
-# today's main merged in, in a throwaway checkout. Green writes a stamp the merge gate reads
-# (<brain>/.claude-state/core-merge-lint/<head>-<main>.ok); a moved head or main makes the stamp stale.
+# today's state of its BASE branch merged in (main, or train/next for a release member), in a throwaway
+# checkout. Green writes a stamp the merge gate and the release queue read
+# (<brain>/.claude-state/core-merge-lint/<head>-<base sha>.ok); a moved head or base makes the stamp stale.
+# The base is the PR's baseRefName since 2026-12-11 (before: always main - a PR into train/next got a stamp
+# for a state it would never merge into, and "the base moved since the stamp" could not be read).
 # long-run: detached
 #
 # WHY (ported 2026-11-17 from an instance alpha, in use since 2026-10-28 in 129 sessions): the core
@@ -31,16 +34,18 @@ mkdir -p "$STAMPS" "$(dirname "$CLONE")"
 # The PR's head is its BRANCH, not refs/pull/N/head: measured 2026-10-31 (#128) GitHub's pull ref stood
 # one push behind the branch and headRefOid — the lint judged a stale head. The branch name comes from the
 # API (a name does not go stale); a fork PR (no branch here) falls back to the pull ref.
-branch="$(gh pr view "$PR" -R "$REPO" --json headRefName,isCrossRepository -q 'select(.isCrossRepository|not) | .headRefName' 2>/dev/null)"
+IFS="|" read -r branch base < <(gh pr view "$PR" -R "$REPO" --json headRefName,isCrossRepository,baseRefName \
+  -q '[(if .isCrossRepository then "" else .headRefName end), .baseRefName] | join("|")' 2>/dev/null)
+base="${base:-main}"   # an unreadable base keeps the old reading: main
 src="${branch:+refs/heads/$branch}"; src="${src:-pull/$PR/head}"
-git -C "$CLONE" fetch --quiet origin main "+$src:refs/remotes/origin/pr-$PR" || exit 2
+git -C "$CLONE" fetch --quiet origin "+refs/heads/$base:refs/remotes/origin/$base" "+$src:refs/remotes/origin/pr-$PR" || exit 2
 head="$(git -C "$CLONE" rev-parse "refs/remotes/origin/pr-$PR")"
-main="$(git -C "$CLONE" rev-parse origin/main)"
-# main is in the head: the merge creates nothing new — the merged tree IS the head's (measured 2026-11-01: a
+basesha="$(git -C "$CLONE" rev-parse "refs/remotes/origin/$base")"
+# the base is in the head: the merge creates nothing new — the merged tree IS the head's (measured 2026-11-01: a
 # train's merge commit and its head shared one tree), and the CI at the head judged exactly it.
-if git -C "$CLONE" merge-base --is-ancestor "$main" "$head"; then
-  printf '%s\n' "main ${main:0:7} is in head ${head:0:7}: merged state = head, CI at the head counts" > "$STAMPS/$head-$main.ok"
-  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + main ${main:0:7} — main is in the head, the merged state is the head (CI at the head counts)"
+if git -C "$CLONE" merge-base --is-ancestor "$basesha" "$head"; then
+  printf '%s\n' "$base ${basesha:0:7} is in head ${head:0:7}: merged state = head, CI at the head counts" > "$STAMPS/$head-$basesha.ok"
+  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $base is in the head, the merged state is the head (CI at the head counts)"
   exit 0
 fi
 git -C "$CLONE" checkout --quiet --detach --force "$head" || exit 2
@@ -49,9 +54,9 @@ git -C "$CLONE" checkout --quiet --detach --force "$head" || exit 2
 NAMES="${CORE_PUSH_LINT_NAMES:-$ROOT/.claude/rules/leak-names.json}"
 if [ -f "$NAMES" ]; then LEAK_NAMES_JSON="$(cat "$NAMES")"; export LEAK_NAMES_JSON; fi
 git -C "$CLONE" clean -fdq
-if ! git -C "$CLONE" -c user.email=lint@local -c user.name=lint merge --quiet --no-edit "$main" >/dev/null 2>&1; then
+if ! git -C "$CLONE" -c user.email=lint@local -c user.name=lint merge --quiet --no-edit "$basesha" >/dev/null 2>&1; then
   git -C "$CLONE" merge --abort >/dev/null 2>&1
-  echo "core-merge-lint: PR #$PR head ${head:0:7} does not merge cleanly with main ${main:0:7}"; exit 1
+  echo "core-merge-lint: PR #$PR head ${head:0:7} does not merge cleanly with $base ${basesha:0:7}"; exit 1
 fi
 . "$HERE/busy-tree.sh"; trap busy_tree_clear EXIT; busy_tree_mark "$CLONE" "core-merge-lint PR #$PR"
 out="$(bash "$CLONE/scripts/ci-lint-local.sh" 2>&1)"; rc=$?
@@ -65,7 +70,7 @@ summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
 fixtures=()
 while IFS= read -r f; do
   [ -n "$f" ] && fixtures+=("$CLONE/$f")
-done < <(reader_fixtures "$CLONE" "$main...$head")
+done < <(reader_fixtures "$CLONE" "$basesha...$head")
 fx_fail=0; fx_n=0
 # read line by line, not `for t in $(…)`: the clone path can hold a space (a Windows profile name, OS-10)
 while IFS= read -r t; do
@@ -78,10 +83,10 @@ done < <(printf '%s\n' "${fixtures[@]:-}" | sort -u)
 summary="$summary; $fx_n neighbour fixture(s), $fx_fail failed"
 git -C "$CLONE" checkout --quiet --detach --force "$head"
 if [ "$rc" -eq 0 ]; then
-  printf '%s\n' "$summary" > "$STAMPS/$head-$main.ok"
-  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + main ${main:0:7} — $summary"
+  printf '%s\n' "$summary" > "$STAMPS/$head-$basesha.ok"
+  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $summary"
   exit 0
 fi
 printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
-echo "core-merge-lint: RED PR #$PR head ${head:0:7} + main ${main:0:7}"
+echo "core-merge-lint: RED PR #$PR head ${head:0:7} + $base ${basesha:0:7}"
 exit 1

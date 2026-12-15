@@ -602,6 +602,15 @@ rm -f "$T"/pr-[0-9]*.json   # members carry no own review here unless a case giv
 rel() { node -e 'const fs=require("fs"); const by=process.env.BY; process.stdout.write(JSON.stringify({...(process.env.PRBY ? {author: {login: process.env.PRBY}} : {}), body: process.argv[1], baseRefName: process.argv[2], headRefName: process.argv[3], headRefOid: process.argv[4], files: [{path: "helpers/x-gate.cjs"}], comments: (process.argv[5]||"").split(",").filter(Boolean).map((f) => ({body: fs.readFileSync(f, "utf8"), ...(by ? {author: {login: by}, authorAssociation: "MEMBER"} : {})})), reviews: []}))' "$@" > "$T/pr.json"; }
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
 probe "a PR into train/next without a review of its own merges" "$M" allow
+probe "a squash merge into train/next is held" "gh pr merge 5 -R o/r --squash" block
+probe "a rebase merge into train/next is held (short flag)" "gh pr merge 5 -R o/r -r" block
+probe "control: --squash named only in a comment or a quoted subject does not hold" "gh pr merge 5 -R o/r --merge --subject 'no --squash' # not --squash" allow
+probe "a squash in combined short flags into train/next is held" "gh pr merge 5 -R o/r -ds" block
+probe "a squash given as --squash=true into train/next is held" "gh pr merge 5 -R o/r --squash=true" block
+probe "a merge into train/next that names no method is held" "gh pr merge 5 -R o/r --auto" block
+probe "a squash inside bash -c into train/next is held" "bash -c 'gh pr merge 5 -R o/r --squash'" block
+probe "control: a flag value or a later command's -r does not hold" "gh pr merge 5 -R o/r -m -t -s && git pull -r" allow
+probe "control: combined short flags with the merge method pass" "gh pr merge 5 -R o/r -dm" allow
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
 probe "control: the same PR into main without a review is held" "$M" block
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next-old feat/x "$a2" ""

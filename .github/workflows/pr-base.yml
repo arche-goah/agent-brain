@@ -6,13 +6,13 @@
 name: pr-base
 on:
   pull_request_target:
-    types: [opened, reopened, edited]
+    types: [opened, reopened]
     branches: [main]
 permissions:
   pull-requests: write
 jobs:
   retarget:
-    if: github.event.pull_request.head.ref != 'train/next'
+    if: "!startsWith(github.event.pull_request.head.ref, 'train/')"
     runs-on: ubuntu-latest
     steps:
       - name: move the PR onto train/next

@@ -414,14 +414,41 @@ function operatorWordMissing(justification, project, transcript) {
 // merges of the release (#992 #993 #994, all opened by the merging instance) each needed a MECHANISM-OK; the rule could
 // not tell its own PR from another's. CI, OS checks, open findings and the other instance's content review stay with
 // merge-request-gate and content-review-gate, which run on the same call. Unreadable PR or no key = the rule holds.
-function ownPr(cmd, project) {
+// Review of #1023 (2026-12-15): the target came from a PR URL anywhere in the line (a comment included), only the first
+// of two merges was read, and a foreign body that quoted our key passed. Now: exactly one `gh pr merge` call (shell
+// comments dropped by the one parser), its target is that call's own argument (a number with --repo, or a PR URL), and
+// "own" is scripts/instance_key.py is_self - the author is the viewer's login AND the body's FIRST key is ours (no key =
+// not own, stricter than is_self, as before).
+const MERGE_VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
+  '--author-email', '--match-head-commit']);
+function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh` on
+  let repo = '';
+  let sel = '';
+  for (let i = 3; i < w.length; i++) {
+    const x = String(w[i]);
+    if (/^--repo=/.test(x)) { repo = x.slice(7); continue; }
+    if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
+    if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
+    if (!x.startsWith('-') && !sel) sel = x;
+  }
+  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
+  if (url) return { repo: url[1], nr: url[2] };
+  return /^\d+$/.test(sel) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, nr: sel } : null;
+}
+function ownPr(cmd, project, ps) {
   try {
     const mrg = require('./merge-request-gate.cjs');
+    const { invocations } = require('./published-text.cjs');
     const { keyFor, selfId } = require('./instance-key-gate.cjs');
     const key = keyFor(selfId(project));
-    const t = mrg.target(cmd);
-    if (!key || !t) return false;
-    return new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(String(mrg.readPr(t).body || ''));
+    const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
+    if (!key || !calls || calls.length !== 1) return false;
+    const t = mergeTarget(calls[0]);
+    if (!t) return false;
+    const pr = mrg.readPr(t);
+    const author = String((pr.author && pr.author.login) || '').toLowerCase();
+    const first = /<!--\s*instance-key:\s*([0-9a-f]{6,40})\s*-->/i.exec(String(pr.body || ''));
+    return !!author && author === mrg.viewerLogin().toLowerCase() && !!first && first[1].toLowerCase() === key;
   } catch (_) { return false; }   // CHECK-OK: unreadable = not own, the rule holds (strict side)
 }
 
@@ -501,7 +528,7 @@ process.stdin.on('end', () => {
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
       if (!targets.some((t) => r.prRepos.includes(t))) continue;
     }
-    if (r.ownPr && !marker && ownPr(cmd, project)) continue;
+    if (r.ownPr && !marker && ownPr(cmd, project, hinTool === 'PowerShell')) continue;
     held = true;
     let missing = [];
     if (marker) {
