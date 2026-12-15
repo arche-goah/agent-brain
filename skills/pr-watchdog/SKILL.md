@@ -65,7 +65,11 @@ at the tag and says so.
    marketplace), the pin commit is written with the release, in the same run as the merge
    and the tag - the release's one review round covers it, no pin PR and no second review.
    A pin that has not moved when the tag is pushed is the release not finished, never a
-   follow-up for later.
+   follow-up for later. Where the marketplace repo only takes changes by PR, the pin PR
+   changes the `"ref"` line and nothing else: `helpers/release-only.cjs` then reads it as
+   release-only and the merge gate asks no review of it. A rewritten channel description in
+   the same PR makes it a reviewed change - and a request for a second review round of code
+   both sides already checked (why: Evidence, 2026-12-15).
 4. **Mechanical proof, not a word:** in the core `release.sh tag` runs it; elsewhere run `scripts/pin-check.sh` of the marketplace repo
    AFTER every tag; it reports per plugin whether the pin equals the newest tag. The
    release is done when the check is green for the plugin, not when the tag is pushed.
@@ -77,6 +81,11 @@ at the tag and says so.
 
 ## Evidence
 
+- 2026-12-15: a suite patch release whose six members were each built by one side and
+  checked by the other was tagged; its pin PR also rewrote the channel description, so the
+  merge gate asked a content review by another instance, a review request went out for a
+  version line, and the operator asked what was still unchecked. Nothing was: the pin PR
+  carried one line too many. Step 3 names the one line since.
 - 2026-12-05: from the train head's Windows + macOS review to the merged pin took 1.9 h (2.1.4)
   and 1.5 h (2.1.5), with the pin inside the release commit, then 3.1 h, 18.9 h and more than
   54 h (2.1.6 to 2.1.8), with the pin and the release commit as PRs after the train, each with
