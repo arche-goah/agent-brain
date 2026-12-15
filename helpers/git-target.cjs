@@ -65,16 +65,18 @@ function gitCalls(cmd, cwd, ps) {
   // unknown" - where #835 covered only `R=<dir>; git -C $R`). PowerShell's `$R` is no environment variable: there only
   // an assignment in the command counts (`$R = '<dir>'`, the same measurement on the Windows form).
   const vars = ps ? {} : Object.assign({}, process.env);
-  // ...but only for a name the command never sets: a re-set this reader does not parse (`for R in`, `declare R=`,
-  // `R+=`, `{ R=…; }`, `read R`) must stay unknown, never fall back to a stale exported value (deep review of #1043:
-  // R exported private, `for R in <public clone>; do git -C $R commit` passed a named commit; the base held it).
-  // Over-matching (a `name=` inside quoted text) only drops an env value - stricter, never looser.
+  // ...but only for a name the command uses solely as `$NAME`/`${NAME}`: any other appearance of the bare name may set
+  // it (`R=`, `R+=`, `for R in`, `read R`, `printf -v R`, `select R in`, `unset R`, `declare -n R`), and a sourced file or
+  // `eval` may set any name - then no env value counts, never a stale exported one. The class, not its members (deep
+  // review of #1043: `for R in <public clone>`; delta review at 19e13e53, Windows instance: `printf -v`, `select`,
+  // `source`, `unset` each passed a named commit the base held). Over-matching (the name as a word in quoted text) only
+  // drops an env value - stricter, never looser.
   const cmdText = String(cmd || '');
-  for (const re of [/([A-Za-z_][A-Za-z0-9_]*)\+?=/g, /\bfor\s+([A-Za-z_][A-Za-z0-9_]*)/g]) {
-    for (const m of cmdText.matchAll(re)) delete vars[m[1]];
-  }
-  for (const m of cmdText.matchAll(/\bread\b((?:\s+-\S+)*(?:\s+[A-Za-z_][A-Za-z0-9_]*)+)/g)) {
-    for (const n of m[1].split(/\s+/)) if (/^[A-Za-z_]/.test(n)) delete vars[n];
+  if (segs.some((w) => w.length && /^(?:source|\.|eval)$/.test(w[0]))) {
+    for (const k of Object.keys(vars)) delete vars[k];
+  } else {
+    const bare = new Set(cmdText.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*/g, ' ').match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
+    for (const k of Object.keys(vars)) if (bare.has(k)) delete vars[k];
   }
   // ...except what the shell keeps itself: `$PWD` is the folder the command is in, `$OLDPWD` the one before its last
   // `cd`, never the hook's (Windows review of #1043: with the hook's PWD a private folder, `git -C "$PWD" commit` in a
