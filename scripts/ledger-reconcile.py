@@ -681,8 +681,10 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
 
 
 NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
+TICKED_REST_S = 24 * 3600   # a ticked entry's check runs once a day, an open one every start
 NET_JOBS = 8   # network checks of one run that wait at the same time
 NOT_RUN_STALE_S = 72 * 3600   # a check not reached is named once its last run is older (a full round took <= 60 h)
+NAMED = "\x1fnamed"   # suffix of a `ran` key: the check's last result was reported (REGRESSED or no answer)
 
 
 def is_network(cmd):
@@ -700,6 +702,23 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     lookups read the PR list once (pr_commits). The budget and "not reached is never done" hold as before."""
     pin_since = pin_date(pin, timeout) if pin else ""
     baseline = seen is not None and not seen
+    now = time.time()
+
+    def last_run(e, rel, chk):
+        """When the check last ran, 0 = never. A value that is no number (a hand-edited record) or lies in the future
+        (a clock that jumped back) counts as never run: it neither rests the check nor keeps it from being named."""
+        v = ran.get(f"{label(e, rel)}\x1f{chk}", 0) if ran is not None else 0
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= now else 0
+
+    def rests(e, rel, chk):
+        # A TICKED entry's check only guards against a regression: it rests for TICKED_REST_S after its last run
+        # (audit-audit 2026-12-14, AA-28: 96 % of the local time went to ticked entries); not counted as not run.
+        # Only after a run that reported nothing: a check found red (REGRESSED) or without an answer runs again at the
+        # next start, so the finding is named every start until it is fixed (review of #1085: it was named once and
+        # then dropped from the brief and from `regressed` for 24 h).
+        return (e["done"] and ran is not None and f"{label(e, rel)}\x1f{chk}{NAMED}" not in ran
+                and now - last_run(e, rel, chk) < TICKED_REST_S)
+
     deadline = time.monotonic() + budget
     _DEADLINE[:] = [deadline]
     local, network, pins = [], [], []
@@ -738,6 +757,8 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             if not e["done"] and form_proof(e, chk):
                 out["form_only"].append(label(e, rel))   # refused as proof of delivery, not run
                 continue
+            if rests(e, rel, chk):
+                continue
             (network if is_network(chk) else local).append((e, rel, chk))
 
     def judge(e, rel, chk, res):
@@ -761,6 +782,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                 first = seen[key] = "fail"   # red at the named commit: proven, judged as seen red once
         if res in ("timeout", "error"):
             out["broken"].append(f"{label(e, rel)} ({res})")
+            return True
         elif res == "pass" and not e["done"] and first == "pass":
             out["unproven"].append(label(e, rel))
             out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
@@ -776,6 +798,8 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                                                        "where": "core main, not pinned"})
         elif res == "fail" and e["done"] and not on_main and (EXIT_KIND.findall(e["text"]) or [""])[-1] not in UNDELIVERED:
             out["regressed"].append(label(e, rel))
+            return True
+        return False
 
     # ROLLING (2026-12-12, macOS instance, start finding seen on 18 days): the checks ran in ledger order every time, so
     # the budget always cut the same tail - 444 of 510 checks were never run. Measured that day: 510 checks took 145 s
@@ -783,7 +807,14 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     # check last ran; the longest-unchecked go first, so every check comes round within a few starts and the budget
     # (the session start's wait) stays as it is. Without `ran` (an unregistered run) the order is the ledger's.
     if ran is not None:
-        last = lambda j: ran.get(f"{label(j[0], j[1])}\x1f{j[2]}", 0)
+        # Open entries first. A ticked check sorts with them, by the same age, once it is overdue (its last run
+        # NOT_RUN_STALE_S old, or never) or its last result was reported - review of #1085: open checks alone above
+        # the budget kept every ticked check from ever running, and a regression waited behind them.
+        def last(j):
+            t = last_run(*j)
+            rest_group = (j[0]["done"] and now - t < NOT_RUN_STALE_S
+                          and f"{label(j[0], j[1])}\x1f{j[2]}{NAMED}" not in ran)
+            return (rest_group, t)
         local.sort(key=last)
         network.sort(key=last)
 
@@ -792,12 +823,17 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     # (start finding on 21 days, "handled" 14 times). Measured that day: 521 of 522 checks had run within 24 h, the
     # oldest 60 h ago. Never run, or not for NOT_RUN_STALE_S, stays named; without a record (a hand run) every cut is.
     def not_reached(e, rel, chk):
-        if ran is None or time.time() - ran.get(f"{label(e, rel)}\x1f{chk}", 0) >= NOT_RUN_STALE_S:
+        if ran is None or now - last_run(e, rel, chk) >= NOT_RUN_STALE_S:
             out["not_run"].append(label(e, rel))
 
-    def stamp(e, rel, chk):
+    def stamp(e, rel, chk, named):
         if ran is not None:
-            ran[f"{label(e, rel)}\x1f{chk}"] = int(time.time())
+            key = f"{label(e, rel)}\x1f{chk}"
+            ran[key] = int(time.time())
+            if named:
+                ran[key + NAMED] = 1
+            else:
+                ran.pop(key + NAMED, None)
 
     # The network checks run NET_JOBS at a time WHILE the local ones run (2026-12-12: measured over six real runs with
     # the rolling order alone, the local queue used the whole budget every time and the network checks behind it never
@@ -816,16 +852,14 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
         if deadline - time.monotonic() < timeout:
             not_reached(e, rel, chk)
             continue
-        judge(e, rel, chk, run_check(chk, root, timeout, shell))
-        stamp(e, rel, chk)
+        stamp(e, rel, chk, judge(e, rel, chk, run_check(chk, root, timeout, shell)))
     pool.shutdown(wait=True)
     for (e, rel, chk), fut in zip(network, futures):
         res = fut.result()
         if res is None:
             not_reached(e, rel, chk)
             continue
-        judge(e, rel, chk, res)
-        stamp(e, rel, chk)
+        stamp(e, rel, chk, judge(e, rel, chk, res))
     for e, rel, text in pins:
         if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
             out["pin_met"].append(label(e, rel))
