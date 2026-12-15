@@ -235,6 +235,19 @@ start_out=$(HOME="$MG" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; the
   CLAUDE_PROJECT_DIR="$MG" node "$mg_helper" --check < /dev/null 2>&1)
 [ -z "$start_out" ] && ok "mechanism-guard/session-start check silent when every rule compiles" \
   || bad "mechanism-guard/session-start check not silent: ${start_out:0:120}"
+# An unreadable rules file dropped EVERY rule in it without a word (audit-audit 2026-12-14 AA-6: a byte-order mark or a
+# cut-off file let all instance rules fall, `--check` named nothing). A BOM is read past; a file that still does not
+# parse is named at the session start, like a broken rule - it holds nothing (Fewest holds).
+printf '\357\273\277%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/rules file with a byte-order mark still holds" 'fixture-a\nfixture-b' block
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fix' > "$MG/.claude/rules/mechanism-rules.json"
+start_out=$(HOME="$MG" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; then cygpath -m "$MG"; else printf '%s' "$MG"; fi)" \
+  CLAUDE_PROJECT_DIR="$MG" node "$mg_helper" --check < /dev/null 2>&1)
+case "$start_out" in
+  *"mechanism-rules.json"*"cannot be read"*) ok "mechanism-guard/session-start check names an unreadable rules file" ;;
+  *) bad "mechanism-guard/session-start check does not name the unreadable rules file: ${start_out:0:120}" ;;
+esac
 rm -rf "$MG"; MG=$MG_KEEP
 # The core's own rules never hold the shell (an instance cannot fix the plugin's file); they are compile-checked here,
 # so a pattern JavaScript rejects never reaches a release (review 2026-12-09, macOS instance).
