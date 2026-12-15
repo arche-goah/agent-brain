@@ -24,7 +24,7 @@
       "command_word": "^core-(?:merge|push)-lint\\.sh$",
       "foreground_only": true,
       "was": "running core-merge-lint.sh or core-push-lint.sh in the foreground - both run ci-lint-local.sh plus the touched fixture suites; measured 2026-10-31 on the macOS instance: a merge lint held the session for over 3 min until the operator moved it to the background by hand (ported 2026-11-17 from that instance's rule, which stood in no core file)",
-      "instead": "Start the same command detached (Bash run_in_background) and keep working; read its GREEN/RED line before pushing or merging (Working Rule #13). Several PRs: one clone each through CORE_MERGE_LINT_CLONE, in parallel."
+      "instead": "Start the same command detached (Bash run_in_background) and keep working; read its GREEN/RED line before pushing or merging (Working Rule #13). Several PRs: start them side by side - each merge-lint run checks out its own worktree (2026-12-15)."
     },
     {
       "target": "raw",
