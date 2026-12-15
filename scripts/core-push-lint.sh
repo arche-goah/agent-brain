@@ -129,6 +129,23 @@ if [ "$FAST" -eq 1 ]; then
     # the consumed core judges, never the pushed tree (Windows review of #913, G3: a branch rewriting the reader judged itself)
     node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 && { inh="$s"; break; }
   done
+  # No local stamp, but a green FULL CI run on the base counts the same (2026-12-15, macOS instance: the 2.1.15 wagon
+  # 357662d on 376a08a9 ran 59 fixtures for 15 min although run 49311197496 had all three portability jobs green on
+  # 376a08a9). Read as release.sh's wagon reads it: a workflow_dispatch CI run of that commit, status success, all three
+  # portability jobs success. Only an ancestor the release-only reader already accepts is asked, so a normal branch
+  # costs no network call. CORE_PUSH_LINT_GH: the gh to call (fixture seam).
+  inh_ci=""
+  if [ -z "$inh" ]; then
+    for s in $(git -C "$DIR" rev-list --first-parent --max-count=5 HEAD~1 2>/dev/null); do
+      node "$HERE/../helpers/release-only.cjs" "$DIR" "$s" HEAD >/dev/null 2>&1 || continue
+      run=$(cd "$DIR" && "${CORE_PUSH_LINT_GH:-gh}" run list --workflow CI --event workflow_dispatch --commit "$s" --status success \
+        --json databaseId -q '.[0].databaseId' 2>/dev/null)
+      [ -n "$run" ] || continue
+      ran=$(cd "$DIR" && "${CORE_PUSH_LINT_GH:-gh}" run view "$run" --json jobs \
+        -q '[.jobs[] | select((.name == "portability (ubuntu-latest)" or .name == "portability (macos-latest)" or .name == "portability (windows-latest)") and .conclusion == "success")] | length' 2>/dev/null)
+      [ "${ran:-0}" -ge 3 ] 2>/dev/null && { inh="$s"; inh_ci="$run"; break; }
+    done
+  fi
   n=0
   # Each touched suite's output is kept as the CI fixture step keeps it, and the CI's count comparison runs on them
   # (2026-12-08, agent-brain#876: a new suite without its RESULT line was GREEN here and red in CI - the comparison
@@ -200,7 +217,8 @@ $(printf '%s\n' "$fc" | grep -a 'FAIL' | sed 's/^ */  FAIL fixture-counts: /; s/
     done < <(grep -aE '^check:' "$DIR/docs/os-traps.md" | grep -aoE 'scripts/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+' | sort -u)
     [ -z "$notrun" ] || echo "core-push-lint: note - os-trap check(s) not run by --fast (not a scripts/test-*.sh or scripts/*-test.py, or missing): $notrun"
   fi
-  if [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
+  if [ -n "$inh_ci" ]; then summary="$summary; release-only on ${inh:0:7} with a green full CI run ($inh_ci, three OS), touched fixtures inherited"
+  elif [ -n "$inh" ]; then summary="$summary; release-only on stamped ${inh:0:7}, touched fixtures inherited"
   else summary="$summary; $n touched fixture(s)"; [ "$base" = "$(git -C "$DIR" rev-parse HEAD)" ] && summary="$summary (base = HEAD: the head is already in train/next or main, 0 owed)"; fi
   summary="$summary, $extra contract/workflow/selftest/os-trap check(s)"
   stamp="$STAMPS/$head.fast.ok"
