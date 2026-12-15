@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+// Trigger: opt-in Stop hook (record only), registered by the instance that wants the record
 /**
  * Reply classifier (OPT-IN hook, RECORD ONLY): the assistant's own turn end, read by a model, written as a record.
- * Hook: async Stop. It holds nothing and decides nothing; a gate switches to a field later, one by one, each with a
- * replay that shows the field catches every earlier true hit of that gate.
+ * Hook: async Stop. It holds nothing itself; a gate switches to a field one by one, each with a replay over its history.
+ * Read after a word hit, through reply-record.cjs: stoppen-gate (announces_undone), commitment-carrier-gate (future_promise).
  *
  * WHY: the Stop gates read the closing message through word lists, and a new word order slips through. Measured
  * 2026-12-07 on the macOS instance: "I am reading the draft now and then ..." in another language matched none of six
@@ -36,6 +37,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { resolveBin } = require('./intent-classifier.cjs');
 const { isNotification, operatorPrompt, operatorWords, questionAnswers, answerText, isTurnEnd, projectTranscriptDir } = require('./turn-kind.cjs');
+const { replySha1 } = require('./reply-record.cjs');   // the reader's identity of the whole reply, one definition
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -291,7 +293,7 @@ if (require.main === module) {
         const text = String(inp.last_assistant_message || (t && t.last) || '');
         if (text.trim()) {
           const { verdict, ms, usage, why } = modelVerdict(text, t ? digestOf(t) : '');
-          record({ mode: 'hook', session: inp.session_id || '', ms, usage, model: verdict, ...(why ? { why } : {}), text: text.slice(-600) });
+          record({ mode: 'hook', session: inp.session_id || '', ms, usage, model: verdict, ...(why ? { why } : {}), text: text.slice(-600), sha1: replySha1(text) });
         }
       } catch (e) { /* never blocks */ }  // CHECK-OK: the classifier records and never holds a turn end; the gates read the words
       hookExit(0);

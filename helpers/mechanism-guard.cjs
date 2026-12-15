@@ -127,8 +127,18 @@ function literalPipes(cmd) {
   return out;
 }
 
-function readJson(p) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; }
+// A byte-order mark is read past (Windows editors write one); a rules file that exists but still does not parse is
+// recorded in `unreadable` and named by `--check` - before, it dropped every rule in it without a word (audit-audit
+// 2026-12-14 AA-6). Like a broken rule it holds nothing (Fewest holds).
+const unreadable = [];
+function readJson(p, rulesFile) {
+  try {
+    const text = fs.readFileSync(p, 'utf8');
+    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (e) {
+    if (rulesFile && e.code !== 'ENOENT') unreadable.push(`${p}: ${e.message}`);
+    return null;
+  }
 }
 
 // COMMAND WORDS (2026-12-12, macOS instance): a rule about RUNNING a script reads the programs the line runs, not its
@@ -303,12 +313,12 @@ function registerRules(project) {
 
 function loadRules() {
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
-  const rules = compile(readJson(`${project}/.claude/rules/mechanism-rules.json`), 'this instance');
+  const rules = compile(readJson(`${project}/.claude/rules/mechanism-rules.json`, true), 'this instance');
   try { rules.push(...registerRules(project)); } catch (_) {}
   let files = [];
   try { files = toolRuleFiles(project); } catch (_) { files = []; }
   for (const f of files) {
-    const data = readJson(f);
+    const data = readJson(f, true);
     if (data && Array.isArray(data.rules)) rules.push(...compile(data.rules, data.tool || path.dirname(f)));
   }
   return rules;
@@ -475,6 +485,9 @@ if (process.argv[2] === '--check') {
   for (const b of broken) {
     console.log(`!! mechanism-guard: rule ${b.id} (${b.source}) does not compile in JavaScript and guards nothing: ${b.error}`
       + ' - fix its pattern in the rules file (a leading (?s)/(?i) is translated, other Python-only syntax is not)');
+  }
+  for (const u of unreadable) {
+    console.log(`!! mechanism-guard: rules file ${u} - it cannot be read, so none of its rules guards anything; fix the JSON`);
   }
   hookExit(0);
 }

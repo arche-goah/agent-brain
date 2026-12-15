@@ -10,14 +10,17 @@
    "a gate that errs is a finding"; measured that day over 605 transcripts: CONDITIONAL-ORDER-GATE 224 of 375 refusals
    passed by `# CONDITION-NONE`). Which marker belongs to which gate, and whether passing by it is the gate's own rule
    path (a step done: never "errs") or an override, is data: gate-markers.json at the core root. A pass counts when the
-   next call of the same tool with the same intent (the same path; Bash: half the command's words shared) carries the
+   next PASSING call of the same tool with the same intent (the same path; Bash: half the command's words shared;
+   searched to the transcript's end, a re-issue another gate held does not end it) carries the
    gate's marker, in the call or as a line in the answer before it. Also counted: calls carrying a marker at all (a
    marker written before any refusal shows a gate expected to misfire).
 
 3. STOP HOLDS - a Stop check that held more than --stop-holds (10) turn ends of one session is named (measured
    2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of one session, each answered with text; the
    cause sat in the hook and was fixed in minutes once read). The check is the dispatcher label the hold names, asked
-   of `stop-dispatcher.cjs --list`, else the hook's script name.
+   of `stop-dispatcher.cjs --list`, else the hook's script name. --rates and --all list EVERY Stop check with its total,
+   sessions and most in one session, no threshold (audit-audit 2026-12-14: a check holding 180 turn ends in 14 days, at
+   most 12 in one session, was nearly invisible).
 
 The session start runs it; per transcript the counts are cached (.claude-state/gate-health-cache.json, keyed by path,
 size and mtime, voided when either data file changes), so only new or growing transcripts are read.
@@ -30,6 +33,7 @@ Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-ref
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -47,8 +51,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
-WINDOW = 8
-CACHE_V = "11"   # 11: a gate behind the dispatcher keeps its own label (AA-15); 10 was #1070, 9 permission refusals
+CACHE_V = "11"   # 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
 # A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
 # classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
 # classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
@@ -284,6 +287,7 @@ def scan_file(f: Path, rx, gmap, way=None):
             nm = (g.group(1) or f"command hook {g.group(2)}") if g else "a hook"
             e = out["malf"].setdefault(nm, [0, malf.search(t).group(0).split(";")[0]])
             e[0] += 1
+    keys = [None if name == "_text" else intent(inp) for _cid, name, inp in calls]   # parsed once, not per refusal
     for i, (cid, name, inp) in enumerate(calls):
         if name == "_text":
             continue
@@ -297,14 +301,16 @@ def scan_file(f: Path, rx, gmap, way=None):
         r = out["rates"].setdefault(lab, [0, 0, 0, 0])
         r[0] += 1
         own = (gmap.get(lab) or {}).get("markers") or []
-        said, key, passed = "", intent(inp), False
-        for cid2, name2, inp2 in calls[i + 1:i + 1 + WINDOW]:
-            if name2 == "_text":
-                said += "\n" + inp2
-                continue
+        key, passed = keys[i], False
+        # The pass is looked for until the same intent passes or the transcript ends; a re-issue another gate held does
+        # not end the search (audit-audit 2026-12-14, AA-9: an 8-call window reported PR-OVERLAP 52 %, measured 27 of 27).
+        # ponytail: no bound - a much later unrelated call sharing half the words can count as the pass; bound it if measured.
+        for j in range(i + 1, len(calls)):
+            cid2, name2, inp2 = calls[j]
             # the pass of the SAME intent decides (measured: the next same-tool call was often another command)
-            if name2 != name or res.get(cid2, (True, ""))[0] or not same_intent(key, intent(inp2)):
+            if name2 != name or res.get(cid2, (True, ""))[0] or not same_intent(key, keys[j]):
                 continue
+            said = "\n".join(c[2] for c in calls[i + 1:j] if c[1] == "_text")
             passed = True
             if any(re.search(r"#\s*" + re.escape(n) + r"\b", inp2)
                    or re.search(r"(?m)^[ \t>*_`-]*" + re.escape(n) + r":", said) for n in own):
@@ -397,19 +403,25 @@ def unread_records(root, template, now=None, days=7):
             continue
         if str(c.get("reader") or "").strip():
             continue
-        log = Path(root) / ".claude-state" / f"{str(c.get('marker', '')).lower()}.jsonl"
+        # the log and the generations the stop dispatcher rotates it to (`rotate()`: <marker>.1.jsonl, or
+        # <marker>.<stamp>.jsonl with keep_history) - right after a rotation the current file alone held nothing recent
+        stem = str(c.get("marker", "")).lower()
+        gen = re.compile(re.escape(stem) + r"(?:\.(?:1|\d{8}T\d{6}))?\.jsonl")
         n = 0
-        try:
-            with open(log, encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    try:
-                        at = json.loads(line).get("at", "")
-                    except ValueError:  # CHECK-OK: one torn record line is skipped, the others are counted
-                        continue
-                    t = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if len(at) >= 19 else 0
-                    n += t and now - t <= days * 86400
-        except OSError:  # CHECK-OK: no record log yet: nothing it failed to hold
-            continue   # no records yet: nothing it failed to hold
+        for log in sorted((Path(root) / ".claude-state").glob(f"{glob.escape(stem)}*.jsonl")):
+            if not gen.fullmatch(log.name):
+                continue   # <marker>.runs.jsonl is a blocking check's trace, no record
+            try:
+                with open(log, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        try:
+                            at = json.loads(line).get("at", "")
+                        except ValueError:  # CHECK-OK: one torn record line is skipped, the others are counted
+                            continue
+                        t = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if len(at) >= 19 else 0
+                        n += t and now - t <= days * 86400
+            except OSError:  # CHECK-OK: a generation gone between glob and open: nothing it failed to hold
+                continue
         if n:
             out.append(f"gate-health: {c.get('marker')} holds no turn here - the core ships it as block, this brain runs it "
                        f"as record: {n} records in {days} days and no `reader:` - a duty with no carrier; switch it back "
@@ -456,7 +468,7 @@ def main(argv):
         except (OSError, ValueError):
             cache = {}
     since = time.time() - days * 86400
-    malf, rates, carry, fresh, held = {}, {}, {}, {}, {}
+    malf, rates, carry, fresh, held, stops = {}, {}, {}, {}, {}, {}
     # A folder without a transcript READ in the window gave "all quiet" (rc 0, no line) - the same silence as a healthy
     # run (audit-audit 2026-11-30, F12; review of #729: count what was read, not what is named *.jsonl). Said once.
     read_n = 0
@@ -491,6 +503,8 @@ def main(argv):
         for mk, n in got["carry"].items():
             carry[mk] = carry.get(mk, 0) + n
         for nm, n in (got.get("stop") or {}).items():
+            s = stops.setdefault(nm, [0, 0, 0])   # [holds, sessions, most in one] - every check, no threshold
+            s[0], s[1], s[2] = s[0] + n, s[1] + 1, max(s[2], n)
             if n > most_holds:
                 held.setdefault(nm, []).append((n, f.stem))
     if "--no-cache" not in argv:
@@ -516,6 +530,13 @@ def main(argv):
               + (f", and {len(ss) - 1} more session(s) above {most_holds}" if len(ss) > 1 else "")
               + f", last {days:g} days) - a hold on every turn end is a gate finding the same day: read its cause in "
               "the check, then fix it or name its owner with a check")
+    # every Stop check with its total, no threshold (audit-audit 2026-12-14, AA-9: PFAD held 180 turn ends in 14 days,
+    # never more than 12 in one session, and stood nowhere) - in the table, or under --all alone; the start stays quiet
+    stop_rows = [f"Stop check {nm} | {s[0]} turn ends held in {s[1]} session(s), at most {s[2]} in one | - | - | - | - | - | -"
+                 for nm, s in sorted(stops.items(), key=lambda kv: -kv[1][0])]
+    if "--all" in argv and "--rates" not in argv and "--register" not in argv:
+        for row in stop_rows:
+            print("gate-health: " + row.split(" | - |")[0])
     if "--rates" in argv or "--register" in argv:
         # --register <file>: the same table written as the hold register (operator 2026-12-10: "a register of all blocked
         # actions", read with fresh eyes at every brain-scan - docs/mechanism-without-locking.md, level 2)
@@ -530,8 +551,8 @@ def main(argv):
             ca = " + ".join(f"{mk} {carry.get(mk, 0)}" + (f" (shared with {', '.join(shared(mk))})" if shared(mk) else "")
                             for mk in g.get("markers") or []) or "-"
             say(f"{lab} | {n} | {m} | {round(100 * m / n)} % | {rp} | {ca} | {o} | {nv}")
-        for nm, ss in sorted(held.items(), key=lambda kv: -max(n for n, _ in kv[1])):
-            say(f"Stop check {nm} | {sum(n for n, _ in ss)} turn ends held in {len(ss)} session(s) above {most_holds} | - | - | - | - | - | -")
+        for row in stop_rows:
+            say(row)
         if "--register" in argv:
             reg = Path(opt(argv, "--register", ""))
             head = [f"# Hold register - last {days:g} days, {read_n} transcripts, written {time.strftime('%Y-%m-%d %H:%M')}", "",

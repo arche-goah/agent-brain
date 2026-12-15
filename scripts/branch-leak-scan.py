@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand or a ledger check: - every branch of a public repo, after a leak finding and before a release
 """branch-leak-scan: every branch of a PUBLIC repo, scanned for leaks in its commits - every class leak-scan knows
 (watched names, private e-mail addresses, home paths, private IPs, MACs).
 

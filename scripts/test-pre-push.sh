@@ -135,6 +135,16 @@ grep -q 'watched name' "$TMP/err" && pass "  ... and the block says so" || fail 
 PUSH_GUARD_OK="fixture" try "  ... and no marker opens it" blocked "$P" feat/leak
 printf '{"main_ok": ["o/pubrepo"]}\n' > "$LIST"
 try "the same commit to a repo not listed public passes (private repos are no leak)" ok "$P" feat/leak
+# A collaborator's GitHub login (`accounts` in the watch list, the list leak-scan.py masks) is public on every PR
+# (2026-12-14: a contributing side whose login holds a watched name could push no core commit at all)
+printf '{"names":["zorbanek"],"instances":["zorba-rig"],"accounts":["Zorbanek-lights"]}\n' > "$B/.claude/rules/leak-names.json"
+printf '{"main_ok": ["o/pubrepo"], "public": ["o/pubrepo"]}\n' > "$LIST"
+git -C "$P" checkout -q main; git -C "$P" checkout -qb feat/acct; echo y > "$P/h"; git -C "$P" add h
+git -C "$P" -c user.name=Zorbanek-lights -c user.email=42+Zorbanek-lights@users.noreply.github.com commit -qm acct
+try "a public repo: a commit by a listed account whose login holds a watched name passes" ok "$P" feat/acct
+git -C "$P" checkout -qb feat/acct2; echo z > "$P/i"; git -C "$P" add i
+git -C "$P" -c user.name=Zorbanek-other -c user.email=43+Zorbanek-other@users.noreply.github.com commit -qm acct2
+try "  ... a login that is not listed is blocked (control)" blocked "$P" feat/acct2
 
 [ $FAIL -eq 0 ] && echo "test-pre-push: all passed" || echo "test-pre-push: FAILED"
 exit $FAIL
