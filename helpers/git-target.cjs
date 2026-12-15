@@ -24,13 +24,28 @@
 const path = require('path');
 const os = require('os');
 const { shellSegments, nativePath } = require('./published-text.cjs');
-const { commandWords } = require('./shell-segments.cjs');
 
 const DIR_SH = /^(?:cd|pushd)$/;
 const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
 // git's global options that take the next word as their value
 const WITH_VALUE = new Set(['-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 const SH_KEYWORD = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'time', '{']);
+// The program word of one shellSegments segment, past keywords, `{`, the wrappers that run their next word as the
+// command, `VAR=x` prefixes and `function <name>` - read on the SAME words the loop below walks (delta review of #1043 at
+// a679a0b3: a second splitter, shell-segments.cjs, did not split at `)` nor drop a leading `\`, and `case ..) source f;;`
+// and `\source f` passed where the base held them).
+const PROGRAM_WRAPPERS = new Set([...SH_KEYWORD, 'env', 'command', 'exec', 'nohup', 'builtin', 'sudo']);
+function programWord(w) {
+  let i = 0;
+  while (i < w.length) {
+    const t = String(w[i]);
+    if (t === 'function') { i += 2; continue; }
+    if (PROGRAM_WRAPPERS.has(t) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i += 1; continue; }
+    return t;
+  }
+  return '';
+}
+const SOURCES = /^(?:source|\.|eval)$/;
 
 function home() { return process.env.HOME || process.env.USERPROFILE || os.homedir(); }
 
@@ -67,20 +82,13 @@ function gitCalls(cmd, cwd, ps) {
   // an assignment in the command counts (`$R = '<dir>'`, the same measurement on the Windows form).
   const vars = ps ? {} : Object.assign({}, process.env);
   // ...but only for a name the command uses solely as `$NAME`/`${NAME}`: any other appearance of the bare name may set
-  // it (`R=`, `R+=`, `for R in`, `read R`, `printf -v R`, `select R in`, `unset R`, `declare -n R`), and a sourced file or
-  // `eval` may set any name - then no env value counts, never a stale exported one. The class, not its members (deep
-  // review of #1043: `for R in <public clone>`; delta review at 19e13e53, Windows instance: `printf -v`, `select`,
-  // `source`, `unset` each passed a named commit the base held). Over-matching (the name as a word in quoted text) only
-  // drops an env value - stricter, never looser.
+  // it (`R=`, `R+=`, `for R in`, `read R`, `printf -v R`, `select R in`, `unset R`, `declare -n R`). The class, not its
+  // members (deep review of #1043: `for R in <public clone>`; delta review at 19e13e53, Windows instance: `printf -v`,
+  // `select`, `unset` each passed a named commit the base held). Over-matching (the name as a word in quoted text) only
+  // drops an env value - stricter, never looser. A sourced file or `eval` may set any name: see the loop below.
   const cmdText = String(cmd || '');
-  // the program word of each segment, past keywords, `{`, builtin/command/exec and `x=1` prefixes - the shared reader
-  // (delta review at 6e042391: a segment's first word missed `{ source f`, `then . f`, `builtin source f`, `x=1 source f`)
-  if (commandWords(cmdText).some((w) => /^(?:source|\.|eval)$/.test(w))) {
-    for (const k of Object.keys(vars)) delete vars[k];
-  } else {
-    const bare = new Set(cmdText.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*/g, ' ').match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
-    for (const k of Object.keys(vars)) if (bare.has(k)) delete vars[k];
-  }
+  const bare = new Set(cmdText.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*/g, ' ').match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
+  for (const k of Object.keys(vars)) if (bare.has(k)) delete vars[k];
   // ...except what the shell keeps itself: `$PWD` is the folder the command is in, `$OLDPWD` the one before its last
   // `cd`, never the hook's (Windows review of #1043: with the hook's PWD a private folder, `git -C "$PWD" commit` in a
   // public tool cwd passed a named commit). Both follow every `cd` below; an OLDPWD the command never set is unknown.
@@ -90,6 +98,13 @@ function gitCalls(cmd, cwd, ps) {
   const unknown = (d) => /\$/.test(expand(d, vars));
   for (const w of segs) {
     if (!w.length) continue;
+    // a sourced file or `eval` may set any name: from here on no value counts that was known before - env seeds,
+    // assignments of the command and PowerShell `$R = ..` alike, only the folder stays (delta review of #1043 at a679a0b3:
+    // `$R = '<private>'; . .\f.ps1; git -C $R` and `R=<private>; source f; git -C "$R"` kept the value set before)
+    if (SOURCES.test(programWord(w))) {
+      for (const k of Object.keys(vars)) if (k !== 'PWD') delete vars[k];
+      continue;
+    }
     if (ps && w.length === 3 && w[1] === '=' && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(w[0])) {
       vars[w[0].slice(1)] = expand(w[2], vars);
       continue;

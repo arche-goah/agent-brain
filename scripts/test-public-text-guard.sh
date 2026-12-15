@@ -361,9 +361,21 @@ for form in "for R in $NT/pubclone; do git -C \$R commit -m 'zorbalina asked'; d
             "{ source $NT/set-r.sh; }; git -C \$R commit -m 'zorbalina asked'" \
             "if true; then . $NT/set-r.sh; fi; git -C \$R commit -m 'zorbalina asked'" \
             "builtin source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
-            "x=1 source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'"; do
+            "x=1 source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "case 1 in 1) source $NT/set-r.sh;; esac; git -C \$R commit -m 'zorbalina asked'" \
+            "\\source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "g() { . $NT/set-r.sh; }; g; git -C \$R commit -m 'zorbalina asked'" \
+            "function g { source $NT/set-r.sh; }; g; git -C \$R commit -m 'zorbalina asked'"; do
   R="$NT/privclone" expect "env R private, re-set unparsed: ${form%%;*}" block "$T" "$form"
 done
+# delta review of #1043 at a679a0b3: a source/./eval clears every variable known at that point, positionally - an
+# assignment in the command before it does not win, one after it and a call before it keep theirs
+expect "R=<private>; source f; git -C \"\$R\" commit with a name blocks" block "$T" "R=$NT/privclone; source $NT/set-r.sh; git -C \"\$R\" commit -m 'zorbalina asked'"
+expect "R=<private>; git -C \$R commit; then source f, passes (control)" allow "$T" "R=$NT/privclone; git -C \$R commit -m 'zorbalina asked'; source $NT/set-r.sh"
+expect "source f; R=<private>; git -C \$R commit passes (control)" allow "$T" "source $NT/set-r.sh; R=$NT/privclone; git -C \$R commit -m 'zorbalina asked'"
+printf '$R = %s\n' "'$NT/pubclone'" > "$NT/set-r.ps1"
+psdot=$(json=$(CMD="\$R = '$NT/privclone'; . $NT/set-r.ps1; git -C \$R commit -m 'zorbalina'" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
+[ "$psdot" = 2 ] && ok "PowerShell \$R = '<private>'; . f.ps1; git -C \$R with a name blocks" || bad "PowerShell \$R = '<private>'; . f.ps1; git -C \$R with a name blocks (rc=$psdot)"
 # delta review of #1043 at 19e13e53: the class, not its members - a name that appears in the command as anything but
 # $NAME/${NAME} keeps no env value (unset R in a public cwd: git -C "" stays in the cwd)
 R="$NT/privclone" expect "env R private, unset R, then git -C \"\$R\" in a public cwd blocks" block "$T/pubclone" 'unset R; git -C "$R" commit -m "zorbalina asked"'
