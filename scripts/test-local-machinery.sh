@@ -654,6 +654,12 @@ s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.mo
 print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},{"id":""}])))' "$HERE/local-machinery.py" 2>&1)"
 [[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
 
+# an alpha on a DATA file (no wired item behind the key) has its date read too
+out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-01","why":"trial"}}}')
+grep -q 'past their date.*some-rules.json' <<< "$out" && ok "data-file-alpha-expired-loud" || bad "data-file-alpha-expired-loud: $out"
+out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-20","why":"trial"}}}')
+grep -q 'past their date' <<< "$out" && bad "data-file-alpha-in-date-silent: $out" || ok "data-file-alpha-in-date-silent"
+
 # the tokenized-once near_duplicate (AA-28) answers as the plain scan over the core names did - same hit, same order, fixtures skipped
 out="$("$PY" -c 'import importlib.util,sys
 s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
