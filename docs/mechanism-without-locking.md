@@ -19,6 +19,13 @@ Two things are measured and both are true:
 The operator, 2026-12-10: "a long-term way that does not lock in too much and still makes sure our rules are really
 followed - in a sensible way, not bluntly up to the point of inability to act."
 
+An outside measurement points the same way: Anthropic's playbook "Unhobbling agent harnesses" (2026-12-08,
+https://claude.dev/blog/unhobbling-agent-harnesses/) found verification rituals, a reviewer on every tool call,
+mandatory delegation and instruction boosters to add cost without performance gains, and keeps required approvals, hard
+limits as backstops and narrow tools that enforce a boundary - the cut of level 3 below. A brain that compares its own
+holds against it keeps the comparison findable under one stable name, for example `harness-unhobbling-comparison`
+(a research note plus a memory pointer; one instance kept such a note on 2026-12-13, with nine proposals).
+
 ## The three levels
 
 Choose the lowest level that carries the rule. Go up only with a reason.
@@ -33,6 +40,8 @@ Choose the lowest level that carries the rule. Go up only with a reason.
 3. **Hold - only for the irreversible, the externally effective and safety.** Publishing, deleting, money, hardware,
    a live show, secrets, another party's terrain. A hold names what it replaces and carries its own measurement:
    fires, true catches, marker passes (`scripts/gate-health.py`, `gate-markers.json`).
+
+Which level each check the core ships uses today: `scripts/check-catalog.py --by-level` (generated, never kept by hand).
 
 ## Budget and sunset
 

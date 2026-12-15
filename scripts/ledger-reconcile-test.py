@@ -192,6 +192,20 @@ def main():
         names = set(re.findall(r"[\w-]+", ran2.split(":", 1)[-1].split(" - ")[0]))
         ok("hangs-too" in names and "hangs" not in names,
            "rolling: the check the last run did not reach runs first, the one it ran waits", out)
+        # overdue only (2026-12-15): "hangs" ran one run ago, so its cut now is the rolling design, not a finding
+        # With AA-28's open-first order the ticked fixture entries never ran within 1.5 s, so they are rightly named as
+        # never run; the claim here is per entry: no cut check that has a run record is named.
+        rp = R / ".claude-state" / "ledger-reconcile-ran.json"
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+        nr = next((l for l in out.splitlines() if "not reached within" in l), "")
+        cut = set(re.findall(r"[\w-]+", nr.split("72 h:", 1)[-1].split(" - ")[0])) if nr else set()
+        ok("hangs" not in cut and not cut & {k.split("\x1f")[0] for k in rec},
+           "rolling: a check cut this time but run recently is not named", out)
+        rp.write_text(json.dumps({k: v - 4 * 86400 for k, v in rec.items()}), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        nr = next((l for l in out.splitlines() if "not reached within" in l), "")
+        ok(re.search(r"\bhangs\b", nr) is not None,
+           "overdue: a check cut again whose last run is four days old is named", out)
         # AA-28 (audit-audit 2026-12-14): open entries first, a ticked entry's check rests 24 h after its last run
         mixed = ("# t\n\n- [x] **ticked hang** - derived (2026-10-15)\n  check: sleep 5\n  id: t-hang\n\n"
                  "- [ ] **open hang** - derived (2026-10-15)\n  check: sleep 5\n  id: o-hang\n")
@@ -669,6 +683,7 @@ def main():
     with tempfile.TemporaryDirectory() as root:
         R = pathlib.Path(root)
         (R / "marker-present").write_text("x\n", encoding="utf-8")
+        (R / "run-check.sh").write_text("exit 0\n", encoding="utf-8")
         (R / "docs").mkdir()
         (R / ".claude" / "rules").mkdir(parents=True)
         (R / "docs" / "orders.md").write_text("""# Orders
@@ -707,7 +722,7 @@ def main():
 - [ ] **proved by a run** (2026-11-30)
   id: run-open-own
   exit: ai-does-it 2026-11-30
-  check: test -f marker-present && sleep 0
+  check: test -f marker-present && bash run-check.sh
 
 - [ ] **proved by the merge** (2026-11-30)
   id: merge-open-own
@@ -742,11 +757,11 @@ def main():
 - [x] **ticked on a run** (2026-11-30)
   id: run-ticked
   exit: ai-does-it 2026-11-30
-  check: test -f marker-present && sleep 0
+  check: test -f marker-present && bash run-check.sh
 """, encoding="utf-8")
         with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
             json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 2, "budget_s": 30,
-                       "allowed": ["test", "grep", "ls", "sleep", "git grep", "git merge-base"]}, fh)
+                       "allowed": ["test", "grep", "ls", "sleep", "git grep", "git merge-base", "bash"]}, fh)
         subprocess.run(["git", "init", "-q", root], capture_output=True)
         subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
                         "--allow-empty", "-m", "c"], capture_output=True)
@@ -772,6 +787,23 @@ def main():
         for cmd in ("git show HEAD:docs/x.md | grep -q word", "git rev-parse --verify HEAD:docs/x.md",
                     "gh pr view 5 --json title | grep -q word", "gh pr view 5 --json title,body | grep -q x"):
             ok(lr.form_only(cmd), f"form_only: `{cmd}` is a word-or-file probe")
+        # audit-audit 2026-12-14 AA-2: the list is positive - any head that runs no program from a file is a form
+        for cmd in ("rg -q word x.cjs", "echo done", "true", "sed -n 1p x.cjs", "find scripts -name x.cjs",
+                    "jq -e .fixed state.json", "test -f a && sleep 0", "python3 -c 'print(1)'", "node -e 1",
+                    "bash -c 'grep -q x y'", "curl -s https://example.org | grep -q x",
+                    # Windows review of #1069: a clustered or later inline flag is still inline text
+                    "bash -lc 'grep -q x y'", "sh -ec 'true'", "python3 -I -c 'print(1)'", "pwsh -Command Get-Date",
+                    "node -pe 1", "powershell -c 'x'"):
+            ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
+        for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
+                    "timeout 30 bash run.sh", "test -f a && python3 check.py",
+                    # Windows review of #1069: a script executed directly, an interpreter by path or .exe, -File
+                    "./x.sh", "scripts/x.sh", "core/scripts/x.py --check", "python.exe scripts/x.py",
+                    "bash.exe scripts/x.sh", "C:\\Python\\python.exe x.py", "powershell -File x.ps1",
+                    "python3 -I scripts/x.py"):
+            ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
+        ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
+           "form-ok: three characters declare nothing, a reason does")
         for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
         rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")

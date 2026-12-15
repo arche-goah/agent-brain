@@ -419,6 +419,48 @@ def unread_logs(repo, core):
     return out
 
 
+def new_holds(repo, last_date):
+    """A recorder line, not a hold (audit-audit 2026-12-14 AA-31): the Stop checks that BLOCK now and did not at the last
+    scan (new rows, or record raised to block) are counted, and the ones whose row carries no `hold` object with `class`,
+    `level` and `replaces` are named - 12 new Stop rows in 14 days were all `block`, few said which class, level or what
+    they replace. Baseline: the file as of the last scan date, from git; no date or no history = every block row is new."""
+    rel = ".claude/rules/stop-checks.json"
+
+    def blocking(text):
+        try:
+            cfg = json.loads(text.lstrip(chr(0xFEFF)))
+        except ValueError:  # CHECK-OK: an unparseable file is named by unread_logs (the current one) - here it only means no baseline, every block row counts as new
+            return None
+        # The dispatcher blocks on every row whose mode is not "record" (stop-dispatcher.cjs: a missing or other mode
+        # runs as a block), so that is what counts here; a row without label and marker is keyed by its cmd, else its
+        # position, so the finding never joins a None.
+        rows = cfg.get("checks") if isinstance(cfg, dict) else None
+        return {str(c.get("label") or c.get("marker") or c.get("cmd") or f"row {i}"): c
+                for i, c in enumerate(rows if isinstance(rows, list) else [])
+                if isinstance(c, dict) and c.get("mode") != "record"}
+
+    try:
+        now = blocking((repo / rel).read_text(encoding="utf-8"))
+    except OSError:  # CHECK-OK: a brain without a stop-checks file has no Stop holds to count; the reader of that file names a missing one elsewhere
+        return []
+    if now is None:
+        return []
+    old = {}
+    if last_date:
+        rc, rev = run(["git", "log", "-1", f"--before={last_date} 23:59:59", "--format=%H", "--", rel], repo, 30)
+        if rc == 0 and rev.strip():
+            rc, txt = run(["git", "show", f"{rev.strip()}:{rel}"], repo, 30)
+            old = (blocking(txt) if rc == 0 else None) or {}
+    new = [k for k in now if k not in old]
+    bare = [k for k in new if not all(isinstance(now[k].get("hold"), dict) and now[k]["hold"].get(f)
+                                      for f in ("class", "level", "replaces"))]
+    if not bare:
+        return []
+    return [F("P2", f"{len(bare)} of {len(new)} Stop check(s) hold since the last scan and name no class, level or what "
+                    f"they replace: {', '.join(bare[:8])} - add `\"hold\": {{\"class\", \"level\", \"replaces\"}}` to the row "
+                    "(a record line, not a hold: Manifest 3, the lowest level that carries it)")]
+
+
 def machine(repo, core, last_date, today):
     py = sys.executable or "python3"
     bash = shutil.which("bash") or "bash"
@@ -507,6 +549,7 @@ def machine(repo, core, last_date, today):
     if "root-cause-gate.cjs" in out:
         findings += map_root_cause(*out["root-cause-gate.cjs"])
     findings += unread_logs(repo, core)
+    findings += new_holds(repo, last_date)
     if missing:
         findings.append(F("INFO", f"not available in this core checkout: {', '.join(missing)}"))
     return findings, sorted(run_jobs)
