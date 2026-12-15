@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Trigger: by hand - a person runs it in a plain terminal on a brain whose AI asks before every step
 # autonomy-diagnose-run.sh — run the autonomy diagnosis on a brain, unattended, and ALWAYS end with
 # something to read: a report when it works, and a named reason per step when it does not.
 #

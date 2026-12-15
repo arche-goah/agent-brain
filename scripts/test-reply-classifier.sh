@@ -53,6 +53,9 @@ stub 'Object.assign(Object.fromEntries(require(process.env.RC_H).KEYS.map((k)=>[
 out=$(input "$TPN" | RC_H="$H" REPLY_CLASSIFIER_BIN="$S" node "$H" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(lines)" = 1 ] && ok "a hook run exits 0 and records one line" || bad "hook run rc=$rc lines=$(lines) out=$out"
 case "$(last)" in *'"mode":"hook"'*'"session":"s1"'*) ok "the record names mode hook and the session";; *) bad "mode/session: $(last)";; esac
+# the record names its whole reply (sha1 of the folded closing message), computed here independent of the writer
+want=$(node -e 'process.stdout.write(require("crypto").createHash("sha1").update(process.argv[1].replace(/\s+/g," ").trim()).digest("hex"))' "The parser broke on an empty line; the test shows it. Fixed.")
+case "$(last)" in *"\"sha1\":\"$want\""*) ok "the record carries the sha1 of the whole closing message";; *) bad "sha1 missing or wrong: $(last)";; esac
 for k in $(node -e 'const c=require(process.argv[1]);process.stdout.write([...c.KEYS,...c.LIST_KEYS].join(" "))' "$H"); do
   got=$(node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").pop();const m=JSON.parse(l).model;const v=m&&m[process.argv[2]];process.stdout.write(JSON.stringify(v))' "$LOG" "$k")
   case "$got" in true|'["correction"]'|'["tool"]') ok "the record carries $k";; *) bad "field $k: $got";; esac

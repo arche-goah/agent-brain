@@ -1,3 +1,4 @@
+# Trigger: sourced by shell fixtures that make throwaway git repos
 # git-sandbox.sh — sourced by a shell fixture: its throwaway git repos obey no git config of the host machine.
 # The shell twin of scripts/git_sandbox.py (same variables, same reason); usage: `. "$(dirname "$0")/git-sandbox.sh"`.
 #

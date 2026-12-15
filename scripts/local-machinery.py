@@ -711,16 +711,24 @@ def shared_run(a, b):
     return best
 
 
+_NEAR = {}   # id(core) -> (core, [(path, tokens)]): the core's tool names are tokenized once per run, not once per name
+
+
 def near_duplicate(name, core):
     """A core name that shares a run of at least two name tokens (wait-mcp-restart vs
-    wait-mcp-reconnect). Fixtures on the core side are not tools."""
+    wait-mcp-reconnect). Fixtures on the core side are not tools.
+    Measured 2026-12-15 (audit-audit AA-28): 122 calls tokenized every core name again - 3.5 of 14 s of the run;
+    the names are tokenized once, and a core name sharing no token with the name is not compared at all."""
     mine = stem_tokens(name)
     if len(mine) < 2:
         return None
-    for cname, cpath in sorted(core.items()):
-        if cname.startswith(("test-", "test_")) or "-test" in cname or "." in cname:
-            continue
-        if shared_run(mine, stem_tokens(cname)) >= 2:
+    if _NEAR.get(id(core), (None,))[0] is not core:
+        _NEAR[id(core)] = (core, [(cpath, set(t), t) for cname, cpath in sorted(core.items())
+                                  if not cname.startswith(("test-", "test_")) and "-test" not in cname and "." not in cname
+                                  for t in [stem_tokens(cname)]])
+    ms = set(mine)
+    for cpath, cset, ctoks in _NEAR[id(core)][1]:
+        if ms & cset and shared_run(mine, ctoks) >= 2:
             return cpath
     return None
 

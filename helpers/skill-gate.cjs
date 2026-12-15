@@ -37,7 +37,8 @@
  *
  * WHAT COUNTS AS LOADED: in this session's transcript, a Skill tool call with that name
  * (qualified or bare), a `/<name>` slash command, or a Read of that SKILL.md (a subagent
- * without the Skill tool can still satisfy the gate). A skill-gate.json rule names no file,
+ * without the Skill tool can still satisfy the gate), or a text this gate handed over in its own
+ * hold to the same caller (.claude-state/skill-gate-handed.jsonl). A skill-gate.json rule names no file,
  * so there any `.../skills/<bare name>/SKILL.md` counts.
  * A call from a subagent: Claude Code (measured on 2.1.301) sends the PARENT session's
  * `transcript_path` plus `agent_id`, while the subagent writes its own transcript to
@@ -60,6 +61,22 @@ const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const HOME = process.env.SKILL_GATE_HOME || os.homedir();
 const LOG = path.join(ROOT, '.claude-state', 'skill-gate.log');
+// Skills whose text a hold handed over, per caller (one JSON line each): they count as loaded for that caller.
+const HANDED = path.join(ROOT, '.claude-state', 'skill-gate-handed.jsonl');
+// ponytail: a fixed budget for the handed text (a hook's reason is shown whole only up to some size - not measured);
+// a longer skill keeps the old way (Skill call), its path named.
+const HAND_MAX = 10000;
+const callerKey = (hook) => `${hook.transcript_path}#${hook.agent_id || ''}`;
+function handed(hook) {
+  const key = callerKey(hook);
+  const out = [];
+  let raw = '';
+  try { raw = fs.readFileSync(HANDED, 'utf8'); } catch (_) { return out; }  // CHECK-OK: no record = nothing handed, the gate holds as before (fails closed)
+  for (const line of raw.split('\n')) {
+    try { const r = JSON.parse(line); if (r.caller === key) out.push(String(r.skill)); } catch (_) { /* torn line */ }  // CHECK-OK: a torn line counts as not handed - closed
+  }
+  return out;
+}
 
 function log(line) {
   try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${line}\n`); } catch (_) {}
@@ -227,6 +244,7 @@ process.stdin.on('end', () => {
 
   let ev;
   try { ev = loaded(transcripts(hook)); } catch (e) { log(`ERR transcript ${e.message}`); hookExit(0); }
+  for (const s of handed(hook)) ev.names.add(s);
   const missing = [];
   for (const r of hits) {
     r.skills.forEach((s, i) => {
@@ -237,16 +255,39 @@ process.stdin.on('end', () => {
   }
   if (!missing.length) hookExit(0);
 
-  log(`BLOCKED tool=${tool}${target ? ' path=' + target : ''} missing=${missing.map((m) => m.skill).join(',')}`);
+  // The hold hands the skill's text over itself (audit of the holds 2026-12-14: 133 holds in 14 days, each costing a
+  // Skill call and a repeat, no judgment in any): the text stands in the refusal, is recorded as handed for this caller,
+  // and the repeated call passes. Only a SKILL.md found on disk and short enough to hand whole counts; else the old way.
+  const all = skillFiles();
+  const handedNow = [];
+  let used = 0;
+  const texts = missing.map((m) => {
+    const bare = m.skill.split(':').pop();
+    const s = all.find((x) => x.name === m.skill) || all.find((x) => x.name.split(':').pop() === bare);
+    let text = '';
+    try { text = s ? fs.readFileSync(s.file, 'utf8') : ''; } catch (_) { text = ''; }
+    if (!text || text.length > HAND_MAX - used) return `  - ${m.skill}   (declared in ${m.source})${s ? ` - Read ${s.file}` : ''}`;
+    used += text.length;
+    handedNow.push(m.skill);
+    return `  - ${m.skill}   (declared in ${m.source}) - its text, handed over here:\n\n${text}\n`;
+  });
+  if (handedNow.length) {
+    try {
+      fs.mkdirSync(path.dirname(HANDED), { recursive: true });
+      fs.appendFileSync(HANDED, handedNow.map((s) => JSON.stringify({ at: new Date().toISOString(), caller: callerKey(hook), skill: s })).join('\n') + '\n');
+    } catch (e) { log(`ERR handed ${e.message}`); }
+  }
+  log(`BLOCKED tool=${tool}${target ? ' path=' + target : ''} missing=${missing.map((m) => m.skill).join(',')} handed=${handedNow.join(',')}`);
   console.log(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason:
-        `SKILL-GATE: "${tool}" needs these skills loaded in this session first:\n` +
-        missing.map((m) => `  - ${m.skill}   (declared in ${m.source})`).join('\n') +
-        '\n\nLoad each with the Skill tool (or Read its SKILL.md if this agent has no Skill tool), ' +
-        'follow it, then repeat the call. No bypass marker: loading a skill is one call.',
+        `SKILL-GATE: "${tool}" needs these skills loaded in this session first:\n` + texts.join('\n') +
+        (handedNow.length === missing.length
+          ? '\nThe text above counts as loaded: follow it and repeat the call - no Skill call needed.'
+          : '\n\nLoad each skill whose text is not above with the Skill tool (or Read its SKILL.md if this agent has no ' +
+            'Skill tool), follow it, then repeat the call. No bypass marker: loading a skill is one call.'),
     },
   }));
   hookExit(0);

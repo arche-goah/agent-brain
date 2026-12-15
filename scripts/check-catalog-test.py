@@ -19,8 +19,8 @@ def check(label, cond):
     fails += 0 if cond else 1
 
 
-def run(root):
-    p = subprocess.run([sys.executable, TOOL, "--root", root], capture_output=True, text=True, encoding="utf-8")
+def run(root, *extra):
+    p = subprocess.run([sys.executable, TOOL, "--root", root, *extra], capture_output=True, text=True, encoding="utf-8")
     return p.returncode, p.stdout
 
 
@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory() as t:
     os.makedirs(t + "/docs", exist_ok=True)   # OS-1: no new os.path.join site
     w("scripts/listed-only.py", '"""Only a register lists it."""\n')
     w("docs/register.md", "known: scripts/listed-only.py=1\n")
+    w("scripts/by-hand.py", '#!/usr/bin/env python3\n# Trigger: by hand, after a merge round\n"""Started by a person."""\n')
     w("scripts/test-lonely.sh", "#!/usr/bin/env bash\npython3 scripts/lonely.py\n")
     w("scripts/my-lonely.py-notes.sh", "#!/usr/bin/env bash\n# about my-lonely.py only\n")
     w("skills/fake-audit/SKILL.md", "---\nname: fake-audit\ndescription: Audit of fakes. Use rarely.\n---\nRun `python3 scripts/stage.py`.\n")
@@ -95,6 +96,8 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: a module is named by its import", "| `scripts/stage_lib.py` | named by scripts/stage.py |" in called)
     check("fake core: a script only its own suite runs has no caller - a test triggers nothing",
           "| `scripts/lonely.py` | nothing in the core names it | Nobody runs this. |" in called)
+    check("fake core: a tool that declares its trigger in its head is listed with it, not as unnamed (AA-32)",
+          "| `scripts/by-hand.py` | declared: by hand, after a merge round | Started by a person. |" in called)
     check("fake core: a script only a doc or register names is said as mentioned, not run (Windows review of #733)",
           "| `scripts/listed-only.py` | only mentioned in docs/register.md - nothing runs it |" in called)
     check("fake core: a file wired above is not listed a second time", "new-gate.cjs" not in called and "push-check.py" not in called)
@@ -103,6 +106,47 @@ with tempfile.TemporaryDirectory() as t:
           "| `scripts/brain-only.py` | git pre-commit | (a file of the repo that commits" in out)
     check("fake core: a $core script that is gone IS a missing file", "| `scripts/gone.py` | git pre-commit | (missing file) |" in out)
     check("fake core: the opening line counts the called files apart", "more scripts and helpers that another check" in out)
+    # audit-audit 2026-12-14 AA-25: --by-level sorts by the manifest's levels (shape, record, hold)
+    w("helpers/new-gate.cjs", "#!/usr/bin/env node\n/**\n * PreToolUse Hook (Bash): holds a fake call. More text.\n */\nprocess.exit(2);\n")
+    rc, out = run(t, "--by-level")
+    part = lambda head: out.split(head, 1)[-1].split("\n## ", 1)[0] if head in out else ""
+    shape, record, hold = part("## Shape the path"), part("## Record"), part("## Hold")
+    check("--by-level: exit 0, three sections in manifest order",
+          rc == 0 and 0 < out.find("## Shape the path") < out.find("## Record") < out.find("## Hold"))
+    check("--by-level: a tool hook with a blocking exit is a hold", "`helpers/new-gate.cjs` | Every tool call" in hold)
+    check("--by-level: a stop row in record mode is a record", "FAKE-GATE (helpers/new-gate.cjs)` | Every turn end | record" in record)
+    check("--by-level: a push check is a hold", "`scripts/push-check.py` | Every commit and push" in hold)
+    check("--by-level: a session-start section is a record", "`helpers/bare.cjs` | Session start" in record)
+    check("--by-level: a workflow and a called script shape the path", "`workflow fake-scan`" in shape and "`scripts/stage.py`" in shape)
+    check("--by-level: self-tests are left out", "test-fake.sh" not in out)
+    # review of #1079: the core's gates block with `return 2;` from a function and hand it to the exit; a bare
+    # `return 2` for a CLI usage error is no hold; a row wired fail-closed is a hold by its wiring
+    hook = lambda f, **kw: {"type": "command", "command": f'node "$CLAUDE_PROJECT_DIR/core/helpers/{f}"', **kw}
+    w("hooks/hooks.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        hook("new-gate.cjs"), hook("rc-gate.cjs"), hook("hook-exit-gate.cjs"), hook("exitcode-gate.cjs"),
+        hook("cli-usage.cjs"), hook("lib-gate.cjs", onFailure="block")]}]}}))
+    hdr = "#!/usr/bin/env node\n/**\n * PreToolUse Hook (Bash): a fake.\n */\n"
+    w("helpers/rc-gate.cjs", hdr + "function main() {\n  return 2;\n}\nconst rc = main();\nif (rc) {\n    process.exit(rc);\n}\n")
+    w("helpers/hook-exit-gate.cjs", hdr + "function main() { return 2; }\nconst rc = main();\nhookExit(rc);\n")
+    w("helpers/exitcode-gate.cjs", hdr + "const block = (m) => { console.error(m); return 2; };\nconst rc = block('x');\nprocess.exitCode = rc;\n")
+    w("helpers/cli-usage.cjs", hdr + "function cli() {\n  console.error('usage');\n  return 2;\n}\nif (hook) process.exitCode = 0;\nelse process.exitCode = cli(argv);\n")
+    w("helpers/lib-gate.cjs", hdr + "require('./lib').run();\n")
+    rc, out = run(t, "--by-level")
+    record, hold = part("## Record"), part("## Hold")
+    check("--by-level: `return 2;` handed to process.exit(rc) is a hold", "`helpers/rc-gate.cjs` | Every tool call" in hold)
+    check("--by-level: `return 2;` handed to hookExit(rc) is a hold", "`helpers/hook-exit-gate.cjs` | Every tool call" in hold)
+    check("--by-level: `return 2;` handed to process.exitCode = rc is a hold", "`helpers/exitcode-gate.cjs` | Every tool call" in hold)
+    check("--by-level: a bare `return 2` for a CLI usage error stays a record", "`helpers/cli-usage.cjs` | Every tool call" in record)
+    check("--by-level: a row wired onFailure block is a hold by its wiring", "`helpers/lib-gate.cjs` | Every tool call" in hold)
+
+rc, out = run(ROOT, "--by-level")
+part = lambda head: out.split(head, 1)[-1].split("\n## ", 1)[0] if head in out else ""
+record, hold = part("## Record"), part("## Hold")
+for g in ("public-text-guard", "instance-key-gate", "pr-close-gate", "review-claim-gate",
+          "check-request-gate", "merge-request-gate", "content-review-gate", "release-freeze-gate"):
+    check(f"real core --by-level: {g} is a hold", f"`helpers/{g}.cjs` | Every tool call" in hold)
+for g in ("junk-cleaner", "session-areas", "notify", "plan-label-gate"):
+    check(f"real core --by-level: {g} stays a record", f"`helpers/{g}.cjs` | Every tool call" in record)
 
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)

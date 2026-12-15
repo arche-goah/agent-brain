@@ -43,7 +43,7 @@ The script runs every `check:` of the registered ledgers and reports:
   FORM-ONLY   an open entry whose exit says the work is the AI's own or rides on a PR (`exit: ai-does-it`,
               `in-pr`) and whose check is made only of word and file probes (`grep`, `test`, `ls`, `wc`, `cat`,
               `head`, `tail`, `diff`, `git grep`, `git ls-files`, `git cat-file`): refused as proof of delivery,
-              named and not run - the word stays when the delivery breaks (see FORM_HEADS below). A proof is a
+              named and not run - the word stays when the delivery breaks (see RUNNERS below). A proof is a
               run that fails without the delivery, or the merge (`git merge-base --is-ancestor`, `gh pr view … |
               grep -q MERGED`). `form-ok: <why>` on the entry says the text IS the delivery. `--form-report`
               counts such entries without running a check - the open ones, and the TICKED ones that claim a
@@ -285,33 +285,74 @@ def permitted(cmd, allowed):
 # entry whose delivery is behaviour - its exit says the work is the AI's own or rides on a PR (OWN_WORK) - such a
 # check is refused as proof: an open entry is named and not run, and --form-report counts the ticked ones. Where
 # the text IS the delivery (a rule line, a document), the entry says so: `form-ok: <why>`.
-FORM_HEADS = {"test", "[", "grep", "ls", "wc", "head", "tail", "cat", "diff"}
+# Since 2026-12-15 (audit-audit 2026-12-14 AA-2) the list is POSITIVE: a check counts as a run only when one of its
+# parts starts a program from a file (RUNNERS with a script argument, not `-c`/`-e` inline text), or asks git or gh
+# for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
+# curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
+RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
+           "powershell", "cargo", "go", "uv", "bash"}
+WRAPPERS = {"env", "command", "exec", "nohup", "time"}
+SCRIPT = re.compile(r"\.(?:sh|bash|py|cjs|mjs|js|ps1)$", re.I)
+
+
+def inline(head, opts):
+    """True when the runner's leading options hand it inline text instead of a file (Windows review of #1069: a flag
+    clustered or not first - `bash -lc`, `sh -ec`, `python3 -I -c`, `pwsh -Command`, `node -pe` - passed as a run)."""
+    for o in opts:
+        if not o.startswith("-"):
+            return False                      # the first non-option is the script: a file
+        low = o.lower()
+        if head in ("sh", "zsh", "bash") and not o.startswith("--") and "c" in o[1:]:
+            return True
+        if head in ("python", "python3", "py") and o == "-c":
+            return True
+        if head in ("pwsh", "powershell") and low in ("-command", "-c", "-encodedcommand", "-ec"):
+            return True
+        if head == "node" and (low in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"})):
+            return True
+    return False
 FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
 DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
 
 
 def form_only(cmd):
-    """True when every part of the check is a probe of a word or a file - nothing runs, no merge is read."""
+    """True unless some part of the check runs a program from a file or reads git/gh state beyond a word or a file."""
     for part in SPLIT.split(cmd.strip()):
         words = part.strip().lstrip("!").split()
+        while words and (re.match(r"^[A-Za-z_]\w*=", words[0]) or words[0] in WRAPPERS):
+            words = words[1:]
+        if words[:1] == ["timeout"] and len(words) > 2:
+            words = words[2:]
         if not words:
+            continue
+        head = re.sub(r"\.exe$", "", re.split(r"[/\\]", words[0])[-1], flags=re.I).lower()
+        # a script executed directly (`./x.sh`, `scripts/x.sh`, `core/scripts/x.py`) is a run (Windows review of #1069)
+        if SCRIPT.search(words[0]) and re.search(r"[/\\]", words[0]):
             return False
-        if len(words) > 3 and words[0] == "git" and words[1] == "-C":
+        if len(words) > 3 and head == "git" and words[1] == "-C":
             words = ["git"] + words[3:]
-        if words[0] == "git":
+        if head == "git":
             # `git show <rev>:<path>` prints a file and `git rev-parse --verify <rev>:<path>` asks if it exists: a word
             # or a file, asked of git (Windows review of #731, 2026-12-02: both passed as proof of delivery)
             blob = any(":" in w and not w.startswith("-") for w in words[2:])
-            if len(words) < 2 or not (words[1] in FORM_GIT or (words[1] in ("show", "rev-parse") and blob)):
+            if len(words) >= 2 and not (words[1] in FORM_GIT or (words[1] in ("show", "rev-parse") and blob)):
                 return False
-        elif words[0] == "gh":
+        elif head == "gh":
             # `gh pr view N --json title|body|comments` reads text the PR's author wrote, never a merge or a check
             fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
             if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
                 return False
-        elif words[0] not in FORM_HEADS:
-            return False
+        elif head in RUNNERS and len(words) > 1 and not inline(head, words[1:]):
+            if any(not w.startswith("-") for w in words[1:]):
+                return False
     return True
+
+
+def form_ok(e):
+    """`form-ok: <why>` declares the text IS the delivery - only with a reason: three words, twenty characters
+    (audit-audit 2026-12-14 AA-2: `form-ok: ja!` freed a probe)."""
+    why = e["fields"].get("form-ok", "").strip()
+    return len(why) >= 20 and len(why.split()) >= 3
 
 
 def form_proof(e, chk):
@@ -326,7 +367,7 @@ def form_proof(e, chk):
         claims = bool(kinds) and kinds[-1] in OWN_WORK
     if not claims or NONE.match(chk) or not form_only(chk):
         return False
-    return len(e["fields"].get("form-ok", "").strip()) < 3
+    return not form_ok(e)
 
 
 def form_report(root, ledgers):
@@ -344,7 +385,7 @@ def form_report(root, ledgers):
                 continue
             if form_proof(e, chk):
                 (ticked if e["done"] else open_).append(f"{rel}:{e['line']} {label(e, rel)} - check: {chk}")
-            elif len(e["fields"].get("form-ok", "").strip()) >= 3:
+            elif form_ok(e):
                 declared += 1
     for row in ticked:
         print(f"  ticked  {row}")
@@ -640,7 +681,10 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
 
 
 NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
+TICKED_REST_S = 24 * 3600   # a ticked entry's check runs once a day, an open one every start
 NET_JOBS = 8   # network checks of one run that wait at the same time
+NOT_RUN_STALE_S = 72 * 3600   # a check not reached is named once its last run is older (a full round took <= 60 h)
+NAMED = "\x1fnamed"   # suffix of a `ran` key: the check's last result was reported (REGRESSED or no answer)
 
 
 def is_network(cmd):
@@ -658,6 +702,23 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     lookups read the PR list once (pr_commits). The budget and "not reached is never done" hold as before."""
     pin_since = pin_date(pin, timeout) if pin else ""
     baseline = seen is not None and not seen
+    now = time.time()
+
+    def last_run(e, rel, chk):
+        """When the check last ran, 0 = never. A value that is no number (a hand-edited record) or lies in the future
+        (a clock that jumped back) counts as never run: it neither rests the check nor keeps it from being named."""
+        v = ran.get(f"{label(e, rel)}\x1f{chk}", 0) if ran is not None else 0
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= now else 0
+
+    def rests(e, rel, chk):
+        # A TICKED entry's check only guards against a regression: it rests for TICKED_REST_S after its last run
+        # (audit-audit 2026-12-14, AA-28: 96 % of the local time went to ticked entries); not counted as not run.
+        # Only after a run that reported nothing: a check found red (REGRESSED) or without an answer runs again at the
+        # next start, so the finding is named every start until it is fixed (review of #1085: it was named once and
+        # then dropped from the brief and from `regressed` for 24 h).
+        return (e["done"] and ran is not None and f"{label(e, rel)}\x1f{chk}{NAMED}" not in ran
+                and now - last_run(e, rel, chk) < TICKED_REST_S)
+
     deadline = time.monotonic() + budget
     _DEADLINE[:] = [deadline]
     local, network, pins = [], [], []
@@ -696,6 +757,8 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             if not e["done"] and form_proof(e, chk):
                 out["form_only"].append(label(e, rel))   # refused as proof of delivery, not run
                 continue
+            if rests(e, rel, chk):
+                continue
             (network if is_network(chk) else local).append((e, rel, chk))
 
     def judge(e, rel, chk, res):
@@ -719,6 +782,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                 first = seen[key] = "fail"   # red at the named commit: proven, judged as seen red once
         if res in ("timeout", "error"):
             out["broken"].append(f"{label(e, rel)} ({res})")
+            return True
         elif res == "pass" and not e["done"] and first == "pass":
             out["unproven"].append(label(e, rel))
             out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
@@ -734,6 +798,8 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                                                        "where": "core main, not pinned"})
         elif res == "fail" and e["done"] and not on_main and (EXIT_KIND.findall(e["text"]) or [""])[-1] not in UNDELIVERED:
             out["regressed"].append(label(e, rel))
+            return True
+        return False
 
     # ROLLING (2026-12-12, macOS instance, start finding seen on 18 days): the checks ran in ledger order every time, so
     # the budget always cut the same tail - 444 of 510 checks were never run. Measured that day: 510 checks took 145 s
@@ -741,13 +807,33 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     # check last ran; the longest-unchecked go first, so every check comes round within a few starts and the budget
     # (the session start's wait) stays as it is. Without `ran` (an unregistered run) the order is the ledger's.
     if ran is not None:
-        last = lambda j: ran.get(f"{label(j[0], j[1])}\x1f{j[2]}", 0)
+        # Open entries first. A ticked check sorts with them, by the same age, once it is overdue (its last run
+        # NOT_RUN_STALE_S old, or never) or its last result was reported - review of #1085: open checks alone above
+        # the budget kept every ticked check from ever running, and a regression waited behind them.
+        def last(j):
+            t = last_run(*j)
+            rest_group = (j[0]["done"] and now - t < NOT_RUN_STALE_S
+                          and f"{label(j[0], j[1])}\x1f{j[2]}{NAMED}" not in ran)
+            return (rest_group, t)
         local.sort(key=last)
         network.sort(key=last)
 
-    def stamp(e, rel, chk):
+    # A check the budget did not reach is named only once it is OVERDUE (2026-12-15, macOS instance): with the rolling
+    # order the cut is the design - every check comes round - yet the start named 227-339 "not reached" every time
+    # (start finding on 21 days, "handled" 14 times). Measured that day: 521 of 522 checks had run within 24 h, the
+    # oldest 60 h ago. Never run, or not for NOT_RUN_STALE_S, stays named; without a record (a hand run) every cut is.
+    def not_reached(e, rel, chk):
+        if ran is None or now - last_run(e, rel, chk) >= NOT_RUN_STALE_S:
+            out["not_run"].append(label(e, rel))
+
+    def stamp(e, rel, chk, named):
         if ran is not None:
-            ran[f"{label(e, rel)}\x1f{chk}"] = int(time.time())
+            key = f"{label(e, rel)}\x1f{chk}"
+            ran[key] = int(time.time())
+            if named:
+                ran[key + NAMED] = 1
+            else:
+                ran.pop(key + NAMED, None)
 
     # The network checks run NET_JOBS at a time WHILE the local ones run (2026-12-12: measured over six real runs with
     # the rolling order alone, the local queue used the whole budget every time and the network checks behind it never
@@ -764,18 +850,16 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
         # A check starts only while its full timeout still fits the budget, so a check that
         # runs always gets its whole timeout — a slow one is "timeout", never cut short.
         if deadline - time.monotonic() < timeout:
-            out["not_run"].append(label(e, rel))
+            not_reached(e, rel, chk)
             continue
-        judge(e, rel, chk, run_check(chk, root, timeout, shell))
-        stamp(e, rel, chk)
+        stamp(e, rel, chk, judge(e, rel, chk, run_check(chk, root, timeout, shell)))
     pool.shutdown(wait=True)
     for (e, rel, chk), fut in zip(network, futures):
         res = fut.result()
         if res is None:
-            out["not_run"].append(label(e, rel))
+            not_reached(e, rel, chk)
             continue
-        judge(e, rel, chk, res)
-        stamp(e, rel, chk)
+        stamp(e, rel, chk, judge(e, rel, chk, res))
     for e, rel, text in pins:
         if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
             out["pin_met"].append(label(e, rel))
@@ -934,8 +1018,8 @@ def main():
         + ("" if shell else " (no POSIX shell found to run checks with)"))
     say("refused", "check(s) refused, not run (not on the read-only allow list, or writing)",
         "rewrite it with a reading command, or widen `allowed` in .claude/rules/ledgers.json on purpose")
-    say("not_run", f"check(s) not reached within the {budget:g} s budget",
-        "not run this time (never counted as done) - make the checks faster, or raise `budget_s`")
+    say("not_run", f"check(s) not reached within the {budget:g} s budget and not run for {NOT_RUN_STALE_S // 3600} h",
+        "never counted as done - the rolling order no longer brings them round: make the checks faster, or raise `budget_s`")
     say("missing", "registered ledger file(s) not found", "fix .claude/rules/ledgers.json")
     say("multi_exit", "open entr(y/ies) with more than one current `exit:` line",
         "keep the newest as `exit:`, rename the older ones to `was-exit:` (skill backlog-catch-up, one exit per entry)")

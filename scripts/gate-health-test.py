@@ -265,6 +265,40 @@ with tempfile.TemporaryDirectory() as d:
        "a dispatcher check is counted by its label in both echo forms (single and list)", out)
     ok("EMPTY PROMISE" not in out and "s-quiet" not in out,
        "10 holds (7 + 10 in two sessions, never more than 10 in one) are no finding", out)
+    # audit-audit 2026-12-14 (AA-9): a check that held 180 turn ends in 14 days, never more than 12 in one session, was
+    # nearly invisible - --rates and --all name every Stop check with its total, sessions and most in one, no threshold
+    for flag in ("--rates", "--all"):
+        out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(tr), "--no-cache", "--root", str(sroot), flag],
+                             capture_output=True, text=True, encoding="utf-8", env=env).stdout
+        ok("Stop check EMPTY PROMISE | 17 turn ends held in 2 session(s), at most 10 in one" in out,
+           f"{flag}: a Stop check below the per-session threshold is listed with its total, sessions and most in one", out)
+        ok("Stop check suite-guard | 21 turn ends held in 2 session(s), at most 11 in one" in out,
+           f"{flag}: the total counts the sessions below the threshold too", out)
+
+# --- audit-audit 2026-12-14 (AA-9): a marker pass was looked for in the next 8 calls only; a marker re-issue that ANOTHER
+# gate held again and again fell out of that window (measured 2026-12-13: PR-OVERLAP 27 of 27 passed by its marker,
+# reported 52 %). The search runs until the same intent passes or the transcript ends.
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    lines, n = [], 0
+    for k in range(3):
+        cmd = f"gh pr create --title late-{k} --body-file b{k}"
+        lines += [use(n, cmd), res(n, True, "PreToolUse:Bash hook error: LATE GATE: overlap. Add `# LATE-OK: <why>`.")]
+        n += 1
+        for _ in range(9):                    # the marker re-issue, held nine times by another gate
+            lines += [use(n, cmd + " # LATE-OK: read the other diff"), res(n, True, "PreToolUse:Bash hook error: OTHER GATE: not yet.")]
+            n += 1
+        lines += [use(n, cmd + " # LATE-OK: read the other diff"), res(n, False, "ok")]
+        n += 1
+    (d / "late.jsonl").write_text("".join(lines), encoding="utf-8")
+    mk = d / "markers.json"
+    mk.write_text(json.dumps({"gates": {"LATE GATE": {"markers": ["LATE-OK"], "rule_path": False}}}), encoding="utf-8")
+    bare = d / "bare"
+    bare.mkdir()
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(d), "--no-cache", "--rates", "--markers", str(mk)],
+                         capture_output=True, text=True, encoding="utf-8", env={**os.environ, "CLAUDE_PROJECT_DIR": str(bare)}).stdout
+    ok("LATE GATE | 3 | 3 | 100 % | no | LATE-OK 30 | 0 | 0" in out,
+       "a marker re-issue held nine times by another gate, then passing, is a pass by the marker (no 8-call window)", out)
 # 3. unread records (core check design P1, 2026-12-03): a block-shipped check run as record, records, no reader
 import importlib.util as _u
 _s = _u.spec_from_file_location("gh", str(HERE / "gate-health.py"))
@@ -292,6 +326,17 @@ with tempfile.TemporaryDirectory() as t2:
     (r2 / ".claude-state" / "watch-gate.jsonl").write_text(
         json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 30 * 86400))}) + "\n", encoding="utf-8")
     ok(not gh.unread_records(r2, tpl, now=now), "control: records older than the window are no finding")
+    # audit-audit 2026-12-14 (AA-9): the stop dispatcher rotates a full record log to <marker>.1.jsonl (or
+    # <marker>.<stamp>.jsonl); right after a rotation the current file held nothing recent and the finding went silent
+    (r2 / ".claude-state" / "watch-gate.1.jsonl").write_text(json.dumps({"at": stamp}) + "\n", encoding="utf-8")
+    (r2 / ".claude-state" / "watch-gate.20261201T101010.jsonl").write_text(json.dumps({"at": stamp}) + "\n", encoding="utf-8")
+    lines = gh.unread_records(r2, tpl, now=now)
+    ok(any("WATCH-GATE holds no turn here" in l and "2 records" in l for l in lines),
+       "the rotated generations of a record log are read too", "\n".join(lines))
+    (r2 / ".claude-state" / "watch-gate.1.jsonl").unlink()
+    (r2 / ".claude-state" / "watch-gate.20261201T101010.jsonl").unlink()
+    (r2 / ".claude-state" / "watch-gate.runs.jsonl").write_text(json.dumps({"at": stamp}) + "\n", encoding="utf-8")
+    ok(not gh.unread_records(r2, tpl, now=now), "control: a blocking check's trace (<marker>.runs.jsonl) is no record")
 
 # round-2 review of the 2026-12-06 train: a PRESENT but broken operator-lines.json was swallowed like a missing one
 import contextlib as _cl

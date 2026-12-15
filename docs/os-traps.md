@@ -247,6 +247,8 @@ known:     scripts/branch-leak-scan.py=1
 known:     scripts/changelog-assemble.py=1
 note-2026-12-12: scripts/local-machinery.py +1 - read: the day cache under the gitignored .claude-state, newline pinned all the same
 known:     scripts/local-machinery.py=1
+note-2026-12-15: scripts/hook-runtime-trend.py +1 - read: the per-day summary under the gitignored .claude-state, newline pinned all the same
+known:     scripts/hook-runtime-trend.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
@@ -328,6 +330,7 @@ BLOCK stays silent, which the fixture cannot distinguish from a gate working cor
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-alpha-catch-up.sh=1
+known:     scripts/test-pr-form.sh=1
 known:     scripts/test-open-end-check.sh=1
 known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
@@ -346,6 +349,8 @@ known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+note-2026-12-15: scripts/test-hook-runtime-trend.sh +1 - read: every path given to the script goes through native() (cygpath -m)
+known:     scripts/test-hook-runtime-trend.sh=1
 known:     scripts/test-bootup-manifest-import.sh=1
 known:     scripts/test-brain-check-brief.sh=1
 known:     scripts/test-brain-scan-files.sh=1
@@ -441,6 +446,7 @@ known:     scripts/test-recall-gate.sh=1
 known:     scripts/test-release-freeze-gate.sh=1
 known:     scripts/test-release.sh=1
 known:     scripts/test-reply-classifier.sh=1  # every temp path handed to node goes through native(); 2026-12-11
+known:     scripts/test-reply-record.sh=1  # every temp path handed to node goes through native(); 2026-12-15
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
 known:     scripts/test-review-duty.sh=1

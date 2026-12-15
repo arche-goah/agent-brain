@@ -24,6 +24,7 @@
  */
 'use strict';
 const { execFileSync } = require('child_process');
+const path = require('path');
 const { gitStarts } = require('./branch-start.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // it reads the transcript now: process.exit hung at Node shutdown (2026-11-23)
 
@@ -62,6 +63,7 @@ function repoOf(dir) {
 // comment (a marker naming pr-diff-search is no read).
 const READ_WINDOW_MS = 60 * 60 * 1000;
 function readInTranscript(transcript, repo, now) {
+  if (Array.isArray(transcript)) return transcript.some((t) => readInTranscript(t, repo, now));
   if (!transcript || !repo) return false;
   const esc = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const rx = new RegExp(`(?:\\bgh\\s+pr\\s+list\\b|pr-diff-search\\.py\\b)[^\\n]*?(?:-R|--repo)[=\\s]+(?:https://github\\.com/)?${esc}(?![\\w.-])`, 'i');
@@ -81,6 +83,17 @@ function readInTranscript(transcript, repo, now) {
     }
   }
   return false;
+}
+
+// A sub-agent's call carries the PARENT's transcript_path plus its agent_id; its own reads stand in
+// `<session>/subagents/agent-<id>.jsonl` (path rule of content-review-gate.cjs callerTranscript). Audit-audit 2026-12-14
+// (AA-14, "own read as foreign"), measured live the next day: a sub-agent ran pr-diff-search -R <repo> twice as the hold
+// asked and was held both times - the gate read only the parent's file. Its own file counts, the parent's still does.
+function readers(input) {
+  const tp = input && input.transcript_path;
+  const id = String((input && input.agent_id) || '');
+  if (!tp || !/^[\w-]+$/.test(id)) return [tp];
+  return [path.join(path.dirname(String(tp)), path.basename(String(tp), '.jsonl'), 'subagents', `agent-${id}.jsonl`), tp];
 }
 
 function judgeStart(cmd, ps, cwd, transcript) {
@@ -166,7 +179,7 @@ function judge(input) {
   // PowerShell tool, and a Bash-only gate let it pass unseen - the neighbours on this path are registered for both.
   if (!input || (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell')) return null;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  const start = judgeStart(cmd, input.tool_name === 'PowerShell', input.cwd, input.transcript_path);
+  const start = judgeStart(cmd, input.tool_name === 'PowerShell', input.cwd, readers(input));
   if (start) return start;
   if (/#\s*OVERLAP-OK:\s*\S/.test(cmd)) return null;
   const t = target(cmd);
