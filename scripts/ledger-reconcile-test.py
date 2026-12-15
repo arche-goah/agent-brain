@@ -826,7 +826,9 @@ def main():
                     "powershell Get-Date", "powershell -Comm Get-Date", "powershell -e ZQBjAGgAbwA=",
                     "powershell -ExecutionPolicy Bypass -Command Get-Date", "pwsh -co Get-Date", "pwsh -enc ZQBjAGgAbwA=",
                     "ruby -e 'puts 1'", "deno eval 'console.log(1)'", "ssh host 'grep -q x y'",
-                    "/usr/bin/grep -q x y", "sudo -u root grep -q x y"):
+                    "/usr/bin/grep -q x y", "sudo -u root grep -q x y",
+                    # review of #1095: a relative path to a document is no program; a quoted spaced program path
+                    "grep -q x docs/x.md", "docs/x.md", "./README.md", '"C:\\Program Files\\nodejs\\node.exe" -e 1'):
             ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
         for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
                     "timeout 30 bash run.sh", "test -f a && python3 check.py",
@@ -839,7 +841,15 @@ def main():
                     "timeout -s KILL 30 bash run.sh", "env -i bash run.sh", "sudo -u ci python3 scripts/x.py",
                     "nice -n 5 make check", "./scripts/brain-selftest", "scripts/run --all", "pytest", "make",
                     "ruby scripts/x.rb", "deno run scripts/x.ts", "pwsh scripts/x.ps1",
-                    "ssh -p 22 host bash scripts/x.sh", "python3 -X utf8 scripts/x.py", "python3 -m pytest"):
+                    "ssh -p 22 host bash scripts/x.sh", "python3 -X utf8 scripts/x.py", "python3 -m pytest",
+                    # review of #1095: PowerShell's positional script path and two-letter aliases; python's attached
+                    # option arguments; wrappers by path and clusters; ssh -e and --; node --test
+                    "powershell ./x.ps1", "powershell -ep Bypass -File x.ps1", "powershell -w hidden -File x.ps1",
+                    "python -mcompileall scripts", "python3 -Wdefault::ResourceWarning x.py",
+                    "python -Wignore::DeprecationWarning x.py", "python -Xpycache_prefix=/tmp x.py",
+                    "/usr/bin/env bash x.sh", "/usr/bin/timeout 30 bash x.sh", "sudo -iu ci bash x.sh",
+                    "ssh -e none host bash x.sh", "ssh host -- bash x.sh", "node --test",
+                    '"C:\\Program Files\\nodejs\\node.exe" scripts/x.cjs'):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
         ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
            "form-ok: three characters declare nothing, a reason does")
