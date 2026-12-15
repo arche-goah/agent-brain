@@ -328,6 +328,7 @@ BLOCK stays silent, which the fixture cannot distinguish from a gate working cor
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-alpha-catch-up.sh=1
+known:     scripts/test-pr-form.sh=1
 known:     scripts/test-open-end-check.sh=1
 known:     scripts/test-feedback-change-check.sh=1
 known:     scripts/test-absence-gate.sh=1
