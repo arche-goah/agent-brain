@@ -90,6 +90,7 @@ const { autonomousMode } = require('./autonomous-mode.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const MAX_TOOL_BLOCKS = 2; // blocks per turn before a prose decision question is let through
 const { YOU_QUESTION, LEDGER_HOW } = require('./question-shape.cjs');
+const { replyReading, seenAll } = require('./reply-record.cjs');
 
 // Permission-handback questions. Deliberately NOT matched: bare "GO?" (release
 // gate), option questions without a first-person handback ("which channel?"). A turn
@@ -376,6 +377,12 @@ process.stdin.on('end', () => {
         hits.push(...kept);
       }
     }
+    // The reply classifier's reading of THIS reply decides a word hit; the words alone decide without a record
+    // (helpers/reply-record.cjs, audit-audit 2026-12-14 AA-17).
+    const reply = input.last_assistant_message || seen.finalText;
+    const sid = input.session_id || path.basename(input.transcript_path, '.jsonl');
+    const model = (found, field) => (seenAll(reply, found) ? replyReading(cwd, sid, reply, field) : null);
+    if (hits.length) { const r = model(hits, 'asks_operator'); if (r && !r.asks_operator) hits.length = 0; }
     if (!hits.length && !ownBlocked) {
       const rx = loadPatterns(cwd, 'announce_patterns', BUILTIN_ANNOUNCE);
       const cond = loadPatterns(cwd, 'announce_condition_patterns', BUILTIN_CONDITION);
@@ -397,8 +404,11 @@ process.stdin.on('end', () => {
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;
         uniq([m[0]], announced);
       }
+      const r = announced.length && model(announced, 'announces_undone');
+      if (r && !(r.announces_undone && !r.waits_on_named)) announced = [];
     }
     if (!hits.length && !announced.length && !ownBlocked) own = ownOpen(seen, input, cwd);
+    if (own.length) { const r = model(own, 'ends_on_own_open'); if (r && !r.ends_on_own_open) own = []; }
   } catch (e) {
     return allow(); // transcript unreadable — never block because of that
   }

@@ -32,6 +32,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 const { isNotification, isAgentOrigin, isTranscriptRecord, questionAnswers, isTurnEnd, turnWindows, answerText, settleByAnswer } = require('./turn-kind.cjs');
 const { declare, ownEcho } = require('./stop-echo.cjs');
+const { replyReading, seenAll } = require('./reply-record.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -261,6 +262,13 @@ if (require.main === module) {
       const events = turnEvents(input.transcript_path, input), inst = loadInstance(root);
       loose = looseCommitments(events, inst);
       prose = proseRules(events, inst, root);
+      // The reply classifier's `future_promise` of THIS reply decides a word hit inside it (helpers/reply-record.cjs,
+      // AA-17): a quote, a negation or a promise bound to this session is no lasting promise. Prose writes stay structural.
+      const reply = input.last_assistant_message;
+      if (loose.length && seenAll(reply, loose)) {
+        const r = replyReading(root, input.session_id || path.basename(input.transcript_path, '.jsonl'), reply, 'future_promise');
+        if (r && !r.future_promise) loose = [];
+      }
     } catch (e) { return allow(); }   // unreadable transcript never blocks
     if (!loose.length && !prose.length) return allow();
     console.log(JSON.stringify(declare({

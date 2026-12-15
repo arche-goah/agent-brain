@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Reply classifier (OPT-IN hook, RECORD ONLY): the assistant's own turn end, read by a model, written as a record.
- * Hook: async Stop. It holds nothing and decides nothing; a gate switches to a field later, one by one, each with a
- * replay that shows the field catches every earlier true hit of that gate.
+ * Hook: async Stop. It holds nothing itself; a gate switches to a field one by one, each with a replay over its history.
+ * Read after a word hit, through reply-record.cjs: stoppen-gate, commitment-carrier-gate, premise-gate (AA-17).
  *
  * WHY: the Stop gates read the closing message through word lists, and a new word order slips through. Measured
  * 2026-12-07 on the macOS instance: "I am reading the draft now and then ..." in another language matched none of six
