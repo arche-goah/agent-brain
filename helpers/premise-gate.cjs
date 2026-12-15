@@ -60,7 +60,6 @@ function allow() { hookExit(0); }
 const HOOK_ECHO = /^Stop hook feedback:/;
 // Own echo: legacy token or, behind the dispatcher, the label line (stop-echo.cjs).
 const { ownEcho, declare } = require('./stop-echo.cjs');
-const { replyReading, seenAll } = require('./reply-record.cjs');
 let OWN_ECHO = /PREMISE-GATE/;
 const COOLDOWN_TURNS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -211,7 +210,6 @@ process.stdin.on('end', () => {
 
   let hits = [];
   let carries = null;
-  const found = [];
   try {
     const seen = analyze(input.transcript_path);
     if (seen.quiet) return allow();
@@ -230,7 +228,6 @@ process.stdin.on('end', () => {
       else if (instr.test(clean)) why = 'an instruction handed to the operator';
       if (!why) continue;
       carries = carries || why;
-      found.push(...sents);
       for (const x of sents) {
         const m = x.match(gen);
         const norm = (m ? m[0] : x).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -238,13 +235,6 @@ process.stdin.on('end', () => {
       }
     }
     if (hits.length === 0) return allow();
-    // The reply classifier's `generalizes_unchecked` of THIS reply decides a word hit inside it (helpers/reply-record.cjs,
-    // AA-17); a hit in an earlier text of the turn, or no record, stays with the words.
-    const reply = input.last_assistant_message;
-    if (carries && seenAll(reply, found)) {
-      const r = replyReading(cwd, input.session_id || path.basename(input.transcript_path, '.jsonl'), reply, 'generalizes_unchecked');
-      if (r && !r.generalizes_unchecked) return allow();
-    }
   } catch (e) {
     return allow(); // transcript unreadable — never block because of that
   }

@@ -377,12 +377,6 @@ process.stdin.on('end', () => {
         hits.push(...kept);
       }
     }
-    // The reply classifier's reading of THIS reply decides a word hit; the words alone decide without a record
-    // (helpers/reply-record.cjs, audit-audit 2026-12-14 AA-17).
-    const reply = input.last_assistant_message || seen.finalText;
-    const sid = input.session_id || path.basename(input.transcript_path, '.jsonl');
-    const model = (found, field) => (seenAll(reply, found) ? replyReading(cwd, sid, reply, field) : null);
-    if (hits.length) { const r = model(hits, 'asks_operator'); if (r && !r.asks_operator) hits.length = 0; }
     if (!hits.length && !ownBlocked) {
       const rx = loadPatterns(cwd, 'announce_patterns', BUILTIN_ANNOUNCE);
       const cond = loadPatterns(cwd, 'announce_condition_patterns', BUILTIN_CONDITION);
@@ -404,11 +398,17 @@ process.stdin.on('end', () => {
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;
         uniq([m[0]], announced);
       }
-      const r = announced.length && model(announced, 'announces_undone');
-      if (r && !(r.announces_undone && !r.waits_on_named)) announced = [];
+      // The reply classifier's reading of THIS reply (helpers/reply-record.cjs, wortmuster-02, AA-17): a record that
+      // reads no announcement of undone own work at all releases the hit - a negation ("I do not build that now"),
+      // work handed to another session. Its `waits_on_named` does NOT release one: replayed 2026-12-15 on the macOS
+      // instance it read a wait from other lines of the reply in real catches ("next I compare the nine
+      // contradictions" beside an unrelated running agent); the wait stays with the RUNNING line and the sentence.
+      const r = announced.length && seenAll(input.last_assistant_message || seen.finalText, announced)
+        && replyReading(cwd, input.session_id || path.basename(input.transcript_path, '.jsonl'),
+          input.last_assistant_message || seen.finalText, 'announces_undone');
+      if (r && !r.announces_undone) announced = [];
     }
     if (!hits.length && !announced.length && !ownBlocked) own = ownOpen(seen, input, cwd);
-    if (own.length) { const r = model(own, 'ends_on_own_open'); if (r && !r.ends_on_own_open) own = []; }
   } catch (e) {
     return allow(); // transcript unreadable — never block because of that
   }
