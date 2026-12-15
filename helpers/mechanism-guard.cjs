@@ -495,6 +495,9 @@ function namesOutsideReader(cmd, want, cwd, ps) {
           while (s > 0 && /[^\s'"`()<>|;&=,]/.test(t[s - 1])) s--;
           const tok = t.slice(s, end);
           if (/[$*?[{]/.test(tok)) return true;   // unresolvable ($VAR, glob): it may be the file
+          // a bare name with no folder (`find .claude -name settings.json`, `Join-Path .claude settings.json`,
+          // `path.join('.claude','settings.json')`) is joined to its folder elsewhere: it may be the file (review of #1073)
+          if (fold(tok) === b) return true;
           let abs = tok.startsWith('~') ? path.join(home, tok.slice(1)) : ss.fromShellPath(tok);
           abs = path.resolve(base, abs);
           if (want.has(fold(realish(abs)))) return true;

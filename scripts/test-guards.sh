@@ -1058,6 +1058,12 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/writes_to: PowerShell Set-Content" PowerShell command "Set-Content .claude/settings.json 1" block
   tr_probe "mechanism-guard/writes_to: PowerShell Out-File" PowerShell command "\"1\" | Out-File .claude\\settings.json" block
   tr_probe "mechanism-guard/writes_to: PowerShell Copy-Item" PowerShell command "Copy-Item C:\\x.json .claude\\settings.json" block
+  tr_probe "mechanism-guard/writes_to: find -name with the bare name -delete" Bash command "find .claude -name settings.json -delete" block
+  tr_probe "mechanism-guard/writes_to: PowerShell Join-Path with the bare name" PowerShell command "Set-Content (Join-Path .claude settings.json) 1" block
+  tr_probe "mechanism-guard/writes_to: node path.join with the bare name" Bash command "node -e \"require('fs').writeFileSync(require('path').join('.claude','settings.json'),'1')\"" block
+  tr_probe "mechanism-guard/writes_to: python string concat ending in the bare name" Bash command "python3 -c \"import shutil; shutil.copy('/tmp/x', '.claude/' + 'settings.json')\"" block
+  tr_probe "mechanism-guard/writes_to: find -name with another base name (control)" Bash command "find .claude -name local-settings.json -delete" allow
+  tr_probe "mechanism-guard/writes_to: bare name read by cat (control)" Bash command "cd .claude && cat settings.json" allow
   tr_probe "mechanism-guard/writes_to: plain cat (control)" Bash command "cat .claude/settings.json" allow
   tr_probe "mechanism-guard/writes_to: jq read piped to head (control)" Bash command "jq . .claude/settings.json | head -20" allow
   tr_probe "mechanism-guard/writes_to: git diff of it (control)" Bash command "git -C . diff -- .claude/settings.json" allow
