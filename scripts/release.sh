@@ -43,6 +43,18 @@ ref_at() { show "$1" .claude-plugin/marketplace.json | "$PY" -c 'import json,sys
 c=sys.argv[1]
 print(next(((p.get("source") or {}).get("ref","") for p in json.load(sys.stdin)["plugins"] if p.get("name")==c), ""))' "$CHAN" 2>/dev/null; }
 
+# The brain around this core clone: RELEASE_SCOPE_BRAIN or RELEASE_BRAIN (a fixture, a clone outside a brain), else the
+# superproject - for a worktree of the submodule, the one its git dir belongs to. Empty = none found. One reader for the
+# wagon's scope cut and the tag's local update (2026-12-15: the wagon cut the scope with the core worktree as root and
+# found no scope, twice - 357662d, a51f810).
+brain_root() {
+  local b="${RELEASE_SCOPE_BRAIN:-${RELEASE_BRAIN:-$(git rev-parse --show-superproject-working-tree 2>/dev/null)}}" wt
+  if [ -z "$b" ]; then
+    wt=$(git config --file "$(git rev-parse --git-common-dir)/config" core.worktree 2>/dev/null)
+    [ -n "$wt" ] && b=$(cd "$(git rev-parse --git-common-dir)/$wt/.." 2>/dev/null && pwd)
+  fi
+  printf '%s' "$b"
+}
 pin_check() { # $1 = rev holding the marketplace
   local v ref
   v="$(version_at "$TAG")"
@@ -138,7 +150,8 @@ PYEOF
     [ "$(version_at HEAD)" = "$VER" ] && [ "$(ref_at HEAD)" = "$TAG" ] || die "the wagon does not carry version $VER and the $CHAN pin $TAG - reset it: git reset --hard $base"
     # train/next: the cut is recorded by the script, never typed - release-freeze-gate then holds only pushes to train/next
     if [ -n "$on_next" ]; then
-      "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next \
+      sroot="$(brain_root)"   # the scope lives in the brain's .claude-state, never in this clone
+      "$PY" "$DN/scripts/release-scope.py" cut "$(git rev-parse HEAD)" --branch train/next ${sroot:+--root "$sroot"} \
         || die "no open release scope recorded the cut, so nothing freezes train/next - open the scope (release-scope.py), then run: release-scope.py cut $(git rev-parse HEAD) (review of #914, N4)"
     fi
     # `train head:` names the head the release review and the OS checks are read at (release-preflight.sh check 8 covers
@@ -167,11 +180,7 @@ PYEOF
     # next start installed it 11 s in, after the plugins had loaded, and the operator had to restart twice). The brain
     # is the superproject of this core clone - for a worktree of the submodule, the one its git dir belongs to.
     # RELEASE_BRAIN names it directly (a fixture, a clone outside a brain).
-    brain="${RELEASE_BRAIN:-$(git rev-parse --show-superproject-working-tree 2>/dev/null)}"
-    if [ -z "$brain" ]; then
-      wt=$(git config --file "$(git rev-parse --git-common-dir)/config" core.worktree 2>/dev/null)
-      [ -n "$wt" ] && brain=$(cd "$(git rev-parse --git-common-dir)/$wt/.." 2>/dev/null && pwd)
-    fi
+    brain="$(brain_root)"
     if [ -z "$brain" ] || [ ! -f "$brain/core/scripts/brain-update.sh" ]; then
       echo "NOTE no brain around this core clone - bring the releasing brain to $TAG with its core/scripts/brain-update.sh"
       exit 0
