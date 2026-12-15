@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Trigger: by hand - when a stop or idle stretch is to be judged afterwards
 /**
  * pause-audit.cjs — every pause between two turns, read back from the transcripts.
  *

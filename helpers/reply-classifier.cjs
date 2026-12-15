@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Trigger: opt-in Stop hook (record only), registered by the instance that wants the record
 /**
  * Reply classifier (OPT-IN hook, RECORD ONLY): the assistant's own turn end, read by a model, written as a record.
  * Hook: async Stop. It holds nothing and decides nothing; a gate switches to a field later, one by one, each with a
