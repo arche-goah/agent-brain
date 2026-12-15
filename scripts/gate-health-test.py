@@ -94,6 +94,23 @@ with tempfile.TemporaryDirectory() as d:
     ok("slow-gate timed out 2x in 2 session(s)" in out, "a gate run with the operator-lead preload is named, not 'a hook'", out)
     ok("operator-lead" not in out, "the preload is not taken for the gate", out)
 
+# --- audit-audit 2026-12-14 (AA-15): behind the dispatcher the bracket names pretool-dispatcher.cjs for every gate; the
+# refusal's own `BLOCKED (<gate>)` or `LABEL:` is its name ("pretool-dispatcher 132 refusals" were verdicts of 8 gates)
+sys.path.insert(0, str(HERE))
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location("gate_health", HERE / "gate-health.py")
+gh_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gh_mod)
+DISP = ('PreToolUse:Bash hook error: [node -r "/x/hooks/pin-guard.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs"]: '
+        'BLOCKED (instance-key-gate): this GitHub text carries no instance key.')
+DISP2 = ('PreToolUse:Bash hook error: [node -r "/x/hooks/pin-guard.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs"]: '
+         'PR-OVERLAP: 2 open PR(s) change the same lines')
+DISP3 = ('PreToolUse:Bash hook error: [node -r "/x/hooks/pin-guard.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs"]: '
+         'timed out; blocking because onFailure is "block"')
+ok(gh_mod.label_of(DISP) == "instance-key-gate", "behind the dispatcher a BLOCKED (<gate>) refusal keeps the gate's name", gh_mod.label_of(DISP))
+ok(gh_mod.label_of(DISP2) == "PR-OVERLAP", "behind the dispatcher a LABEL: refusal keeps its label", gh_mod.label_of(DISP2))
+ok(gh_mod.label_of(DISP3) == "pretool-dispatcher", "a refusal with no label of its own is still named by the script (control)", gh_mod.label_of(DISP3))
+
 # --- marker rate per gate (operator 2026-11-23: "a gate that errs is a finding"): >= 20 refusals, > 50 % by marker
 def use(i, cmd):
     return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [

@@ -48,7 +48,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
 WINDOW = 8
-CACHE_V = "9"   # 9: permission-layer refusals counted (hold register, 2026-12-10)
+CACHE_V = "11"   # 11: a gate behind the dispatcher keeps its own label (AA-15); 10 was #1070, 9 permission refusals
 # A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
 # classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
 # classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
@@ -143,7 +143,10 @@ def label_of(t: str, gate=None) -> str:
     #646: 6 refusals landed as 'a hook')."""
     t = strip_lead_structural(strip_lead(t))
     m = LABEL.search(t)
-    lab = (next((g for g in m.groups() if g), "") if m else "").strip()
+    # the gate's own name (`BLOCKED (<gate>)`, `LABEL:`) before the script in the bracket: behind the dispatcher the
+    # bracket names pretool-dispatcher.cjs for every gate (audit-audit 2026-12-14, AA-15: "pretool-dispatcher 132
+    # refusals" were 163 verdicts of eight gates in 16 days, none a malfunction)
+    lab = (next((g for g in (m.group(2), m.group(3), m.group(1)) if g), "") if m else "").strip()
     if not lab and gate is not None:
         g = gate.search(t)
         lab = (g.group(1) or f"command hook {g.group(2)}") if g else ""
