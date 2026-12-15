@@ -24,8 +24,11 @@
  *   says inherit while the call sets one): flaw - the reason and the call say the same thing;
  * - a reason shorter than MIN_WHY characters ("ok", "n/a"): flaw.
  * Not asked: `subagent_type: "fork"` (a fork always runs on the parent's model, the parameter is ignored).
- * What it records: one line per spawn, in <project>/.claude-state/agent-spawns.jsonl (model class, agent type, the
- * reason, `flaw` when the line was missing or wrong) - calls without a session id (fixtures) write nothing.
+ * What it records: one line per spawn, in <project>/.claude-state/agent-spawns.jsonl (`model` = the class the line
+ * states, `called` = the call's raw model word, `ran` = the class the spawn runs on, agent type, the reason, `flaw`
+ * when the line was missing or wrong) - calls without a session id (fixtures) write nothing. The line is written at
+ * PreToolUse, before the call runs: a spawn another PreToolUse hook then refuses (an instance gate, a later hold) is
+ * still recorded, so a refusal plus its re-issue leaves two lines for one spawn - the record counts attempts.
  *
  * It checks that a choice was written down and agrees with the call. Whether the choice is RIGHT is a judgment;
  * the record is what a review reads for that. Class names come from pr-risk.json `tiers` (one list with the
@@ -79,7 +82,9 @@ function judge(input, out) {
   const callWord = ti.model ? String(ti.model) : 'inherit';
   const lines = modelLines(ti.prompt, classes);
   const first = lines.find((l) => l.cls) || lines[0];
-  if (out) Object.assign(out, { model: first && first.cls || null, called: callWord, type: String(ti.subagent_type || 'general-purpose'), why: first ? first.why.slice(0, 300) : '' });
+  // `ran` = the class the spawn runs on (the call's, as a class), `model` = the class its line states: the reader
+  // fits on `ran` (review of #1087: a disagreeing or inherit row was fitted on a class that did not run)
+  if (out) Object.assign(out, { model: first && first.cls || null, called: callWord, ran: called, type: String(ti.subagent_type || 'general-purpose'), why: first ? first.why.slice(0, 300) : '' });
   const form = `Model: <${classes.join('|')}|inherit> — <why this class for this task>`;
   if (!lines.length) return `the agent's prompt carries no model line. Every spawn names its model class and why (rules/intelligence.md, Model Routing: "inheriting counts as a choice") - add one line to the prompt:\n  ${form}\nThis call: model ${callWord}.`;
   if (!called) return `the call's model "${callWord}" names no model class (${classes.join(', ')}, inherit) - set the model parameter to a class.`;

@@ -23,9 +23,11 @@ the fallback said 1.4M, the run cost ~2.5-3.0M).
 
 Model fit (AA-27): `.claude-state/agent-spawns.jsonl` (agent-model-gate) holds the class each spawn chose and the
 reason it gave. The reason is read for the task kind - light (read, collect, copy, list, count, tag) or judging
-(judge, verify, review, synthesize, write, audit) - and set against the class: a light task on opus/fable or a
-session-model inherit is `over`, a judging task on haiku is `under`, the rest `ok`, no kind word `unclear`. Printed
-per agent type for the last 14 days. A measurement for the brain-scan, no gate.
+(judge, verify, review, synthesize, write, audit) - and set against the class the spawn RAN on (`ran`; older rows:
+the stated `model`; a full model id counts by its family): a light task on opus/fable or a session-model inherit is
+`over`, a judging task on haiku is `under`, the rest `ok`, no kind word `unclear`; rows with a `flaw` (Model line
+missing or not the call's) are counted too. Printed per agent type for the last 14 days. A measurement for the
+brain-scan, no gate.
 
 --repo: the brain whose records to read (default: cwd); its record dir is ~/.claude/projects/<path, every
 non-alphanumeric character as "-">. --project-dir names that dir directly. NAME limits the output to workflows.
@@ -38,6 +40,9 @@ import statistics
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -67,11 +72,33 @@ def fit(model, why):
     return "over" if model in BIG or model == "inherit" else "ok"
 
 
+def tiers():
+    """Class names from pr-risk.json `tiers` - the one list agent-model-gate and the content-review gate read."""
+    try:
+        t = (json_file.load(Path(__file__).resolve().parent.parent / "pr-risk.json", {}) or {}).get("tiers")
+    except json_file.Unreadable:  # CHECK-OK: same default list as agent-model-gate's fallback
+        t = None
+    return t or ["haiku", "sonnet", "opus", "fable"]
+
+
+def class_of(word, classes):
+    """A model word as its class, matched by family like agent-model-gate (`claude-opus-5-5` -> opus)."""
+    w = str(word or "").lower().strip()
+    if not w or w == "inherit":
+        return "inherit"
+    return next((c for c in classes if c in w), w)
+
+
+def run_class(r, classes):
+    """The class a spawn RAN on: `ran`, else (rows before #1087's review) the stated `model`, else the call's word."""
+    return class_of(r.get("ran") or r.get("model") or r.get("called"), classes)
+
+
 def spawn_fit(repo, days=14, now=None):
     """{agent type: {n, over, under, ok, unclear, classes}} over the last `days` of agent-spawns.jsonl."""
     f = Path(repo) / ".claude-state" / "agent-spawns.jsonl"
     cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime((now or time.time()) - days * 86400))
-    out = {}
+    out, classes = {}, tiers()
     try:
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:  # CHECK-OK: no record file = "no agent spawns recorded" is printed, nothing invented
@@ -83,11 +110,12 @@ def spawn_fit(repo, days=14, now=None):
             continue
         if not isinstance(r, dict) or str(r.get("at") or "") < cut:
             continue
-        t = out.setdefault(str(r.get("type") or "?"), {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "classes": {}})
-        v = fit(r.get("model") or r.get("called") or "inherit", r.get("why"))
+        t = out.setdefault(str(r.get("type") or "?"),
+                           {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "flaw": 0, "classes": {}})
+        c = run_class(r, classes)
         t["n"] += 1
-        t[v] += 1
-        c = str(r.get("model") or r.get("called") or "?")
+        t[fit(c, r.get("why"))] += 1
+        t["flaw"] += 1 if r.get("flaw") else 0
         t["classes"][c] = t["classes"].get(c, 0) + 1
     return out
 
@@ -99,7 +127,8 @@ def fit_lines(fits):
     for t, v in sorted(fits.items()):
         cl = ", ".join(f"{k} {n}" for k, n in sorted(v["classes"].items()))
         rows.append(f"  {t}: {v['n']} spawn(s) [{cl}] - ok {v['ok']}, over {v['over']} (light task on a big class), "
-                    f"under {v['under']} (judging on haiku), unclear {v['unclear']}")
+                    f"under {v['under']} (judging on haiku), unclear {v['unclear']}, "
+                    f"flawed {v['flaw']} (Model line missing or not the call's)")
     return rows
 
 

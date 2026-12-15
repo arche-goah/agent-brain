@@ -88,6 +88,19 @@ try {
     const r = JSON.parse(fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n')[2]);
     assert.ok(r.model === 'haiku' && r.called === 'opus' && r.why.includes('collecting') && r.flaw.includes('says haiku'), JSON.stringify(r));
   });
+  // review of #1087: the class that RAN is recorded as a class (`ran`), so the reader fits on it, not on the stated one
+  const nth = (i) => JSON.parse(fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n')[i]);
+  ok('a full model id is recorded as the class that ran', () => {
+    run({ ...call('Model: haiku — collecting file names\nCollect.', 'claude-opus-5-5'), session_id: 's1' });
+    const r = nth(3);
+    assert.ok(r.ran === 'opus' && r.called === 'claude-opus-5-5' && r.model === 'haiku', JSON.stringify(r));
+  });
+  ok('an inheriting call is recorded as ran inherit, whatever the line states', () => {
+    run({ ...call('Model: haiku — reading the listing only\nRead.'), session_id: 's1' });
+    const r = nth(4);
+    assert.ok(r.ran === 'inherit' && r.model === 'haiku' && r.flaw, JSON.stringify(r));
+  });
+  ok('a passing spawn records ran equal to its stated class (control)', () => { assert.strictEqual(nth(0).ran, 'sonnet'); });
   console.log(`test-agent-model-gate: ${pass} passed`);
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
