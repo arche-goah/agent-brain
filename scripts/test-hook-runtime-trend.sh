@@ -9,6 +9,7 @@ _D="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 . "$_D/fixture-lib.sh"
 PY="${PY:-python3}"
+"$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # OS-17: python3 can be the Windows Store stub
 TODAY=2026-12-15
 
 # day <root> <YYYY-MM-DD> <runs> <ms>: <runs> ended hook runs of <ms> each on that day
