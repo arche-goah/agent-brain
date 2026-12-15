@@ -43,7 +43,7 @@ The script runs every `check:` of the registered ledgers and reports:
   FORM-ONLY   an open entry whose exit says the work is the AI's own or rides on a PR (`exit: ai-does-it`,
               `in-pr`) and whose check is made only of word and file probes (`grep`, `test`, `ls`, `wc`, `cat`,
               `head`, `tail`, `diff`, `git grep`, `git ls-files`, `git cat-file`): refused as proof of delivery,
-              named and not run - the word stays when the delivery breaks (see FORM_HEADS below). A proof is a
+              named and not run - the word stays when the delivery breaks (see RUNNERS below). A proof is a
               run that fails without the delivery, or the merge (`git merge-base --is-ancestor`, `gh pr view … |
               grep -q MERGED`). `form-ok: <why>` on the entry says the text IS the delivery. `--form-report`
               counts such entries without running a check - the open ones, and the TICKED ones that claim a
@@ -285,33 +285,52 @@ def permitted(cmd, allowed):
 # entry whose delivery is behaviour - its exit says the work is the AI's own or rides on a PR (OWN_WORK) - such a
 # check is refused as proof: an open entry is named and not run, and --form-report counts the ticked ones. Where
 # the text IS the delivery (a rule line, a document), the entry says so: `form-ok: <why>`.
-FORM_HEADS = {"test", "[", "grep", "ls", "wc", "head", "tail", "cat", "diff"}
+# Since 2026-12-15 (audit-audit 2026-12-14 AA-2) the list is POSITIVE: a check counts as a run only when one of its
+# parts starts a program from a file (RUNNERS with a script argument, not `-c`/`-e` inline text), or asks git or gh
+# for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
+# curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
+RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
+           "cargo", "go", "uv", "bash"}
+INLINE = {"-c", "-e", "--eval", "-p", "--print"}
+WRAPPERS = {"env", "command", "exec", "nohup", "time"}
 FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
 DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
 
 
 def form_only(cmd):
-    """True when every part of the check is a probe of a word or a file - nothing runs, no merge is read."""
+    """True unless some part of the check runs a program from a file or reads git/gh state beyond a word or a file."""
     for part in SPLIT.split(cmd.strip()):
         words = part.strip().lstrip("!").split()
+        while words and (re.match(r"^[A-Za-z_]\w*=", words[0]) or words[0] in WRAPPERS):
+            words = words[1:]
+        if words[:1] == ["timeout"] and len(words) > 2:
+            words = words[2:]
         if not words:
-            return False
-        if len(words) > 3 and words[0] == "git" and words[1] == "-C":
+            continue
+        head = words[0].rsplit("/", 1)[-1]
+        if len(words) > 3 and head == "git" and words[1] == "-C":
             words = ["git"] + words[3:]
-        if words[0] == "git":
+        if head == "git":
             # `git show <rev>:<path>` prints a file and `git rev-parse --verify <rev>:<path>` asks if it exists: a word
             # or a file, asked of git (Windows review of #731, 2026-12-02: both passed as proof of delivery)
             blob = any(":" in w and not w.startswith("-") for w in words[2:])
-            if len(words) < 2 or not (words[1] in FORM_GIT or (words[1] in ("show", "rev-parse") and blob)):
+            if len(words) >= 2 and not (words[1] in FORM_GIT or (words[1] in ("show", "rev-parse") and blob)):
                 return False
-        elif words[0] == "gh":
+        elif head == "gh":
             # `gh pr view N --json title|body|comments` reads text the PR's author wrote, never a merge or a check
             fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
             if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
                 return False
-        elif words[0] not in FORM_HEADS:
+        elif head in RUNNERS and len(words) > 1 and words[1] not in INLINE:
             return False
     return True
+
+
+def form_ok(e):
+    """`form-ok: <why>` declares the text IS the delivery - only with a reason: three words, twenty characters
+    (audit-audit 2026-12-14 AA-2: `form-ok: ja!` freed a probe)."""
+    why = e["fields"].get("form-ok", "").strip()
+    return len(why) >= 20 and len(why.split()) >= 3
 
 
 def form_proof(e, chk):
@@ -326,7 +345,7 @@ def form_proof(e, chk):
         claims = bool(kinds) and kinds[-1] in OWN_WORK
     if not claims or NONE.match(chk) or not form_only(chk):
         return False
-    return len(e["fields"].get("form-ok", "").strip()) < 3
+    return not form_ok(e)
 
 
 def form_report(root, ledgers):
@@ -344,7 +363,7 @@ def form_report(root, ledgers):
                 continue
             if form_proof(e, chk):
                 (ticked if e["done"] else open_).append(f"{rel}:{e['line']} {label(e, rel)} - check: {chk}")
-            elif len(e["fields"].get("form-ok", "").strip()) >= 3:
+            elif form_ok(e):
                 declared += 1
     for row in ticked:
         print(f"  ticked  {row}")
