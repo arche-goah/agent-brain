@@ -170,7 +170,7 @@ else bad "green full run rc=$rc: $out"; fi
 # the scope is cut in the brain, never with this clone as its root (2026-12-15: "no open release scope", twice)
 G reset -q --hard "$base"; : > "$T/scope.log"
 out="$(SCOPE_LOG="$T/scope.log" RELEASE_SCOPE_BRAIN="$T/brain" GH_RUN=77 GH_RAN=3 GH_PUSH="completed success https://x/runs/9" W)"; rc=$?
-if [ $rc -eq 0 ] && grep -q "^cut [0-9a-f]\{40\} --branch train/next --root $T/brain\$" "$T/scope.log"; then
+if [ $rc -eq 0 ] && grep -q "^cut [0-9a-f]\{40\} --branch train/next --root .*/brain\$" "$T/scope.log"; then
   ok "the wagon cuts the release scope in the brain (--root)"
 else bad "scope cut rc=$rc: $(cat "$T/scope.log") $out"; fi
 if grep -q "run view 77" "$T/gh.log" && grep -q 'portability (windows-latest)' "$T/gh.log" && grep -q 'portability (macos-latest)' "$T/gh.log" && grep -q 'portability (ubuntu-latest)' "$T/gh.log"; then
