@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Trigger: by hand - the first step of every core change
 # core-branch.sh — a fresh clone + branch for one change, with the public identity set: one step instead of four.
 #
 # WHY (measured 2026-11-08 on the macOS instance, one session): twelve throwaway clones were made by hand for twelve core

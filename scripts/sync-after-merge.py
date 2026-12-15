@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - after a data PR merged, before pulling the working copy
 """Replace untracked local copies with the merged files - only where the merged branch really carries them, byte-identical.
 
 Why (measured 2026-11-02 on the macOS instance): data an app writes sits untracked in the operator's working copy, goes

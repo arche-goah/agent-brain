@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory() as t:
     os.makedirs(t + "/docs", exist_ok=True)   # OS-1: no new os.path.join site
     w("scripts/listed-only.py", '"""Only a register lists it."""\n')
     w("docs/register.md", "known: scripts/listed-only.py=1\n")
+    w("scripts/by-hand.py", '#!/usr/bin/env python3\n# Trigger: by hand, after a merge round\n"""Started by a person."""\n')
     w("scripts/test-lonely.sh", "#!/usr/bin/env bash\npython3 scripts/lonely.py\n")
     w("scripts/my-lonely.py-notes.sh", "#!/usr/bin/env bash\n# about my-lonely.py only\n")
     w("skills/fake-audit/SKILL.md", "---\nname: fake-audit\ndescription: Audit of fakes. Use rarely.\n---\nRun `python3 scripts/stage.py`.\n")
@@ -95,6 +96,8 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: a module is named by its import", "| `scripts/stage_lib.py` | named by scripts/stage.py |" in called)
     check("fake core: a script only its own suite runs has no caller - a test triggers nothing",
           "| `scripts/lonely.py` | nothing in the core names it | Nobody runs this. |" in called)
+    check("fake core: a tool that declares its trigger in its head is listed with it, not as unnamed (AA-32)",
+          "| `scripts/by-hand.py` | declared: by hand, after a merge round | Started by a person. |" in called)
     check("fake core: a script only a doc or register names is said as mentioned, not run (Windows review of #733)",
           "| `scripts/listed-only.py` | only mentioned in docs/register.md - nothing runs it |" in called)
     check("fake core: a file wired above is not listed a second time", "new-gate.cjs" not in called and "push-check.py" not in called)
