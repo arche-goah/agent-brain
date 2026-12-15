@@ -84,7 +84,9 @@ fixture_jobs() {
 # the list's pipe).
 fixtures_run() {
   : > "$2/.failed"
-  grep -av '^$' | tr '\n' '\0' | FX_CWD="$1" FX_LOGS="$2" FX_PY="${PY:-python3}" xargs -0 -P "$(fixture_jobs)" -n 1 bash -c '
+  local py="${PY:-python3}"
+  "$py" -c 'import sys' >/dev/null 2>&1 || py=python   # OS-17: python3 can be the Windows Store stub
+  grep -av '^$' | tr '\n' '\0' | FX_CWD="$1" FX_LOGS="$2" FX_PY="$py" xargs -0 -P "$(fixture_jobs)" -n 1 bash -c '
     f="$1"; [ -n "$f" ] || exit 0
     cd "$FX_CWD" || { echo "$f" >> "$FX_LOGS/.failed"; exit 0; }
     case "$f" in *.py) "$FX_PY" "$f" ;; *.cjs) node "$f" ;; *) bash "$f" ;; esac > "$FX_LOGS/$(basename "$f").log" 2>&1 </dev/null \
