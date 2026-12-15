@@ -186,7 +186,8 @@ function ranTexts(cmd) {
   for (const s of require('./shell-segments.cjs').segments(cmd)) if (RUNNER.test(s.replace(QUOTED_RX, '""'))) ran.push(...[...s.matchAll(QUOTED_RX)].map((m) => m[0].slice(1, -1)));
   return ran;
 }
-const isGh = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh';
+// any case: GH.exe and Gh run gh on Windows and on a case-insensitive macOS volume (delta review of #1048)
+const isGh = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase() === 'gh';
 function publishedText(cmd, ps, inner = false) {
   const segs = shellSegments(cmd, ps);
   if (!segs) return null;
