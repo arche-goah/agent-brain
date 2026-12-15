@@ -19,8 +19,8 @@ def check(label, cond):
     fails += 0 if cond else 1
 
 
-def run(root):
-    p = subprocess.run([sys.executable, TOOL, "--root", root], capture_output=True, text=True, encoding="utf-8")
+def run(root, *extra):
+    p = subprocess.run([sys.executable, TOOL, "--root", root, *extra], capture_output=True, text=True, encoding="utf-8")
     return p.returncode, p.stdout
 
 
@@ -103,6 +103,19 @@ with tempfile.TemporaryDirectory() as t:
           "| `scripts/brain-only.py` | git pre-commit | (a file of the repo that commits" in out)
     check("fake core: a $core script that is gone IS a missing file", "| `scripts/gone.py` | git pre-commit | (missing file) |" in out)
     check("fake core: the opening line counts the called files apart", "more scripts and helpers that another check" in out)
+    # audit-audit 2026-12-14 AA-25: --by-level sorts by the manifest's levels (shape, record, hold)
+    w("helpers/new-gate.cjs", "#!/usr/bin/env node\n/**\n * PreToolUse Hook (Bash): holds a fake call. More text.\n */\nprocess.exit(2);\n")
+    rc, out = run(t, "--by-level")
+    part = lambda head: out.split(head, 1)[-1].split("\n## ", 1)[0] if head in out else ""
+    shape, record, hold = part("## Shape the path"), part("## Record"), part("## Hold")
+    check("--by-level: exit 0, three sections in manifest order",
+          rc == 0 and 0 < out.find("## Shape the path") < out.find("## Record") < out.find("## Hold"))
+    check("--by-level: a tool hook with a blocking exit is a hold", "`helpers/new-gate.cjs` | Every tool call" in hold)
+    check("--by-level: a stop row in record mode is a record", "FAKE-GATE (helpers/new-gate.cjs)` | Every turn end | record" in record)
+    check("--by-level: a push check is a hold", "`scripts/push-check.py` | Every commit and push" in hold)
+    check("--by-level: a session-start section is a record", "`helpers/bare.cjs` | Session start" in record)
+    check("--by-level: a workflow and a called script shape the path", "`workflow fake-scan`" in shape and "`scripts/stage.py`" in shape)
+    check("--by-level: self-tests are left out", "test-fake.sh" not in out)
 
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)

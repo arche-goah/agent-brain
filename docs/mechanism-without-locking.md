@@ -34,6 +34,8 @@ Choose the lowest level that carries the rule. Go up only with a reason.
    a live show, secrets, another party's terrain. A hold names what it replaces and carries its own measurement:
    fires, true catches, marker passes (`scripts/gate-health.py`, `gate-markers.json`).
 
+Which level each check the core ships uses today: `scripts/check-catalog.py --by-level` (generated, never kept by hand).
+
 ## Budget and sunset
 
 - **No hold for an edge case**, and none that only closes the bypass of a hold the same change adds - first ask whether

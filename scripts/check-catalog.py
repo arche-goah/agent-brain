@@ -14,6 +14,8 @@ PR that adds a hook, skill or test, and those PRs would collide in that one file
 `rules/intelligence.md` points here instead of listing the checks.
 
   check-catalog.py [--root DIR]            print the catalog (Markdown)
+  check-catalog.py --by-level              the same checks sorted by the manifest's levels: shape, record, hold
+                                           (audit-audit 2026-12-14: the catalog ordered by moment only)
 
 What it checks comes from each file's own first header sentence; a file without one shows "(no header)" — that is
 a finding about the file, not about the catalog.
@@ -250,7 +252,50 @@ def rows_called(root, listed):
     return out
 
 
-def render(root):
+# The manifest's three levels (docs/mechanism-without-locking.md), lowest first: shape the path > record > hold.
+MANIFEST = [("shape", "Shape the path - a tool, a writer, a default, one reader: run on demand or by another check"),
+            ("record", "Record - a report, a log, context added; nothing is held"),
+            ("hold", "Hold - refuses a call, a turn end, a commit or a push")]
+# ponytail: a tool hook reads as a hold when its file has a blocking exit or decision; a gate that blocks only through
+# a library it loads reads as record - name it in the file if that matters.
+BLOCKS = re.compile(r"process\.exit\(\s*2\s*\)|sys\.exit\(\s*2\s*\)|\bexit 2\b|permissionDecision|decision['\"]?\s*:\s*['\"]block")
+
+
+def manifest_level(key, trig, path):
+    """shape | record | hold for one catalog row (key = its moment)."""
+    if key in ("demand", "called"):
+        return "shape"
+    if key == "commit":
+        return "hold"
+    if key == "turn":
+        return "hold" if trig.startswith("block") else "record"
+    if key == "tool":
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                return "hold" if BLOCKS.search(fh.read()) else "record"
+        except OSError:
+            return "record"
+    return "record"   # prompt, start, end, other
+
+
+def render_by_level(root, rows):
+    lv = {k: [] for k, _ in MANIFEST}
+    moment = {k: t for k, t, _trig, _res in LEVELS}
+    for key, items in rows.items():
+        for name, trig, what in items:
+            m = re.search(r"((?:scripts|helpers)/[\w./-]+\.(?:py|sh|cjs|js))", name)
+            lv[manifest_level(key, trig, f"{root}/{m.group(1)}" if m else "")].append((name, moment[key], trig, what))
+    out = ["# Check catalog by manifest level", "",
+           "Generated now by `scripts/check-catalog.py --by-level`: every check the core ships, sorted by the manifest's "
+           "levels (`docs/mechanism-without-locking.md`) - shape the path before recording, recording before holding. "
+           "Self-tests are left out (they test the checks).", ""]
+    for k, title in MANIFEST:
+        out += [f"## {title} ({len(lv[k])})", "", "| Check | Moment | Trigger | What it checks |", "|---|---|---|---|"]
+        out += [f"| `{n}` | {mo} | {tr} | {w.replace('|', '/')} |" for n, mo, tr, w in lv[k]] + [""]
+    return "\n".join(out)
+
+
+def render(root, by_level=False):
     h = rows_hooks(root)
     rows = {"tool": h["tool"], "prompt": h["prompt"], "turn": h["turn"] + rows_stop(root),
             "commit": rows_commit(root), "start": h["start"] + rows_bootup(root), "end": h["end"],
@@ -264,6 +309,8 @@ def render(root):
             if m:
                 listed.add(m.group(1))
     rows["called"] = rows_called(root, listed)
+    if by_level:
+        return render_by_level(root, rows)
     out = ["# Check catalog", "",
            "Generated now by `scripts/check-catalog.py` from the files that wire the checks.", "",
            f"Every check the core ships, by the moment it runs: {total} checks wired to a moment, {len(rows['called'])} more "
@@ -287,9 +334,11 @@ def render(root):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--by-level", action="store_true", help="sort by the manifest's levels: shape, record, hold")
     sys.stdout.reconfigure(encoding="utf-8")  # OS-9: headers carry dashes; cp1252 on Windows would fail on them
     sys.stderr.reconfigure(encoding="utf-8")
-    sys.stdout.write(render(ap.parse_args(argv).root) + "\n")
+    a = ap.parse_args(argv)
+    sys.stdout.write(render(a.root, a.by_level) + "\n")
     return 0
 
 
