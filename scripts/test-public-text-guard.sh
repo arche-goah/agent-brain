@@ -347,7 +347,11 @@ for form in "for R in $NT/pubclone; do git -C \$R commit -m 'zorbalina asked'; d
             "select R in $NT/pubclone; do git -C \$R commit -m 'zorbalina asked'; break; done <<< 1" \
             "source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
             ". $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
-            "eval \"R=$NT/pubclone\"; git -C \$R commit -m 'zorbalina asked'"; do
+            "eval \"R=$NT/pubclone\"; git -C \$R commit -m 'zorbalina asked'" \
+            "{ source $NT/set-r.sh; }; git -C \$R commit -m 'zorbalina asked'" \
+            "if true; then . $NT/set-r.sh; fi; git -C \$R commit -m 'zorbalina asked'" \
+            "builtin source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "x=1 source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'"; do
   R="$NT/privclone" expect "env R private, re-set unparsed: ${form%%;*}" block "$T" "$form"
 done
 # delta review of #1043 at 19e13e53: the class, not its members - a name that appears in the command as anything but

@@ -24,6 +24,7 @@
 const path = require('path');
 const os = require('os');
 const { shellSegments, nativePath } = require('./published-text.cjs');
+const { commandWords } = require('./shell-segments.cjs');
 
 const DIR_SH = /^(?:cd|pushd)$/;
 const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
@@ -72,7 +73,9 @@ function gitCalls(cmd, cwd, ps) {
   // `source`, `unset` each passed a named commit the base held). Over-matching (the name as a word in quoted text) only
   // drops an env value - stricter, never looser.
   const cmdText = String(cmd || '');
-  if (segs.some((w) => w.length && /^(?:source|\.|eval)$/.test(w[0]))) {
+  // the program word of each segment, past keywords, `{`, builtin/command/exec and `x=1` prefixes - the shared reader
+  // (delta review at 6e042391: a segment's first word missed `{ source f`, `then . f`, `builtin source f`, `x=1 source f`)
+  if (commandWords(cmdText).some((w) => /^(?:source|\.|eval)$/.test(w))) {
     for (const k of Object.keys(vars)) delete vars[k];
   } else {
     const bare = new Set(cmdText.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*/g, ' ').match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
