@@ -31,6 +31,10 @@ te "/dev/null and a closing paren are no target" 'x=$(ls a 2>/dev/null)' '[]'
 # 2026-12-15 (audit row AA-18): an interpreter reading its script from a heredoc writes what that script writes
 te "an interpreter heredoc that writes names its target" "$(printf "python3 - <<'X'\nopen('out/h.json','w').write('1')\nX")" '["out/h.json"]'
 te "an interpreter heredoc that only reads is no target" "$(printf "python3 -I - a.md <<'X'\nprint(open('docs/r.md').read())\nX")" '[]'
+# review of #1073: a clobber redirect writes; the Windows launcher and a versioned python are interpreters
+te "a clobber redirect >| names its target" 'echo 1 >| out/c.json' '["out/c.json"]'
+te "py -c that writes names its target" "py -c \"open('out/p.json','w').write('1')\"" '["out/p.json"]'
+te "python3.12 -c that writes names its target" "python3.12 -c \"open('out/q.json','w').write('1')\"" '["out/q.json"]'
 got=$(node -e 'const u=[];require(process.argv[1]).writeTargets(process.argv[2],"",u);process.stdout.write(JSON.stringify(u))' "$S" 'cp a $D/x.json')
 [ "$got" = '["$D/x.json"]' ] && ok "an unresolvable target is handed to the caller's list" || bad "unresolved list: got $got"
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched

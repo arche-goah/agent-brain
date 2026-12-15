@@ -25,6 +25,7 @@ function segments(cmd) {
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     const two = s.slice(i, i + 2);
     if (two === '&&' || two === '||' || two === '$(') { out.push(cur); cur = ''; i++; continue; }
+    if (c === '|' && s[i - 1] === '>') { cur += c; continue; }   // `>|` is a redirect (clobber), not a pipe
     if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(') { out.push(cur); cur = ''; continue; }
     cur += c;
   }
@@ -50,6 +51,7 @@ function words(seg) {
       if (any && !/^[0-9&]$/.test(cur)) push();
       let op = (any ? cur : '') + '>'; cur = ''; any = false; quoted = false;
       if (seg[i + 1] === '>') { op += '>'; i++; }
+      else if (seg[i + 1] === '|') i++;   // `>|` writes like `>`
       out.push({ w: op, q: false, redirect: true });
       continue;
     }
@@ -66,6 +68,10 @@ const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
+// interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
+const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
+// an interpreter reading its script from a heredoc: m[3] is the body
+const INTERP_HEREDOC = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
 
 /**
  * The files a command line WRITES (2026-12-05, machinery reduction plan: gates read a path or pattern anywhere in the
@@ -140,18 +146,18 @@ function writeTargets(cmd, cwd, unresolved) {
       }
       f.forEach(add);
     }
-    else if (/^(python3?|node|perl|ruby)$/.test(prog)) {
+    else if (INTERP.test(prog)) {
       const ci = rest.findIndex((w) => w === '-c' || w === '-e');
       codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add);
     }
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
-  for (const m of String(cmd).matchAll(/\b(?:python3?|node)\b[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g)) {
+  for (const m of String(cmd).matchAll(INTERP_HEREDOC)) {
     base = cwd || '';
     codeTargets(m[3], add);
   }
   return [...out];
 }
 
-module.exports = { segments, words, writeTargets, fromShellPath };
+module.exports = { segments, words, writeTargets, fromShellPath, INTERP, INTERP_HEREDOC };

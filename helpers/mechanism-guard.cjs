@@ -464,28 +464,120 @@ const realish = (p) => {
   try { return fs.realpathSync(p); } catch (_) {}   // CHECK-OK: a target that does not exist yet - its folder decides next
   try { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } catch (_) { return path.resolve(p); }   // CHECK-OK: no folder either - compared as written, the protected file exists
 };
-function writesToHit(cmd, files, project, cwd) {
+// macOS and Windows disks are case-insensitive by default: `.CLAUDE/Settings.json` is the protected file there
+const fold = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p).replace(/\\/g, '/');
+// Programs that only READ the files they name as plain arguments (no flag value, no redirect target).
+const READERS = new Set(['cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'less', 'more', 'wc', 'diff', 'cmp', 'jq',
+  'ls', 'stat', 'file', 'md5', 'md5sum', 'shasum', 'sha1sum', 'sha256sum', 'realpath', 'readlink', 'test', '[', 'du']);
+const GIT_READS = new Set(['diff', 'log', 'show', 'blame', 'status', 'ls-files', 'grep', 'add', 'cat-file', 'ls-tree', 'check-ignore']);
+// inline code that may change a file, run another program or evaluate text - wider than writeTargets' CODE_WRITES on
+// purpose: here a hit only means "not read with certainty", and the call holds when it also names the file
+const CODE_MAY_WRITE = /\b(?:write\w*|append\w*|copy\w*|rename\w*|replace|unlink\w*|remove\w*|rm\w*|truncate\w*|touch|chmod\w*|symlink\w*|hardlink\w*|link\w*|mkdir\w*|makedirs|createWriteStream|system|exec\w*|spawn\w*|popen|run|call|check_\w+|eval)\s*\(|\bsubprocess\b|\bchild_process\b|,\s*["'][wax+]|\bmode\s*=/;
+const PRE = /^(?:env|command|sudo|nice|time|nohup|exec)$/;
+
+// FAIL CLOSED (review of #1073): writeTargets reads a fixed set of write forms; every other form (`dd of=`, `git checkout
+// -- f`, `perl -pi`, PowerShell) would pass. So a call that NAMES a protected file holds unless each segment that names it
+// is a known reader using it as a plain argument. PowerShell is not read at all: naming the file holds.
+function namesOutsideReader(cmd, want, cwd, ps) {
+  const ss = require('./shell-segments.cjs');
+  const home = os.homedir();
+  const bases = [...want].map((w) => w.slice(w.lastIndexOf('/') + 1));
+  // the path-like tokens of a text that end in a protected file's name and resolve to it (or cannot be resolved)
+  const naming = (text, base) => {
+    const t = String(text).replace(/\\/g, '/');
+    const low = fold(t);
+    for (const b of bases) {
+      let i = low.indexOf(b);
+      while (i >= 0) {
+        const end = i + b.length;
+        if (!/[^\s'"`()<>|;&=,]/.test(t[end] || ' ')) {
+          let s = i;
+          while (s > 0 && /[^\s'"`()<>|;&=,]/.test(t[s - 1])) s--;
+          const tok = t.slice(s, end);
+          if (/[$*?[{]/.test(tok)) return true;   // unresolvable ($VAR, glob): it may be the file
+          let abs = tok.startsWith('~') ? path.join(home, tok.slice(1)) : ss.fromShellPath(tok);
+          abs = path.resolve(base, abs);
+          if (want.has(fold(realish(abs)))) return true;
+        }
+        i = low.indexOf(b, i + 1);
+      }
+    }
+    return false;
+  };
+  if (ps) return naming(cmd, cwd);
+  let rest = String(cmd);
+  // an interpreter reading its script from a heredoc: the body is code, read as code
+  for (const m of rest.matchAll(ss.INTERP_HEREDOC)) {
+    if (naming(m[3], cwd) && CODE_MAY_WRITE.test(m[3])) return true;
+    rest = rest.replace(m[3], '');
+  }
+  let base = cwd;
+  for (const seg of ss.segments(rest)) {
+    const ws = ss.words(seg);
+    if (ws[0] && ws[0].w === 'cd' && ws[1] && !/[$~*?]/.test(ws[1].w)) { base = path.resolve(base, ss.fromShellPath(ws[1].w)); continue; }
+    if (!naming(seg, base)) continue;
+    let k = 0;
+    while (ws[k] && (/^[A-Za-z_]\w*=/.test(ws[k].w) || PRE.test(ws[k].w))) k++;
+    const prog = ((ws[k] && ws[k].w) || '').split('/').pop().toLowerCase().replace(/\.exe$/, '');
+    const args = ws.slice(k + 1);
+    const hits = args.map((a, j) => ({ a, j })).filter(({ a }) => naming(a.w, base));
+    // a protected file as a redirect target, or inside a flag (`--output=f`, `of=f`): not a plain argument
+    const plain = hits.every(({ a, j }) => !a.redirect && !(args[j - 1] && args[j - 1].redirect) && !a.w.startsWith('-'));
+    if (!plain) return true;
+    if (READERS.has(prog)) continue;
+    if (prog === 'cp') { const pos = args.filter((a) => !a.redirect && !a.w.startsWith('-')); if (!hits.some(({ a }) => a === pos[pos.length - 1])) continue; return true; }
+    if (prog === 'git') {
+      let j = 0;
+      while (args[j] && args[j].w.startsWith('-')) j += /^-[Cc]$/.test(args[j].w) ? 2 : 1;
+      if (args[j] && GIT_READS.has(args[j].w)) continue;
+      return true;
+    }
+    if (ss.INTERP.test(prog)) {
+      const ci = args.findIndex((a) => a.w === '-c' || a.w === '-e');
+      const inPlace = /^(?:perl|ruby)$/.test(prog) && args.some((a) => /^-[a-zA-Z]*i/.test(a.w));   // perl -pi edits in place
+      if (ci >= 0 && !inPlace && hits.every(({ j }) => j === ci + 1) && !CODE_MAY_WRITE.test(args[ci + 1].w)) continue;
+      return true;
+    }
+    return true;
+  }
+  return false;
+}
+function writesToHit(cmd, files, project, cwd, ps, scanText) {
   const unresolved = [];
   let targets = [];
-  try { targets = require('./shell-segments.cjs').writeTargets(cmd, cwd || project, unresolved); } catch (_) { return true; }   // CHECK-OK: unreadable = held (strict side)
-  const want = new Set(files.map((f) => realish(path.resolve(project, f))));
+  const base = cwd || project;
+  try { targets = require('./shell-segments.cjs').writeTargets(cmd, base, unresolved); } catch (_) { return true; }   // CHECK-OK: unreadable = held (strict side)
+  const want = new Set(files.map((f) => fold(realish(path.resolve(project, f)))));
   const home = os.homedir();
-  if (targets.some((t) => want.has(realish(t.startsWith('~') ? path.join(home, t.slice(1)) : t)))) return true;
-  const norm = (s) => String(s).replace(/\\/g, '/').replace(/["']/g, '');
-  return unresolved.some((u) => files.some((f) => norm(u) === norm(f) || norm(u).endsWith(`/${norm(f)}`)));
+  if (targets.some((t) => want.has(fold(realish(t.startsWith('~') ? path.join(home, t.slice(1)) : t))))) return true;
+  const norm = (s) => fold(String(s)).replace(/["']/g, '');
+  if (unresolved.some((u) => files.some((f) => norm(u) === norm(f) || norm(u).endsWith(`/${norm(f)}`)))) return true;
+  try { return namesOutsideReader(scanText || cmd, want, base, ps); } catch (_) { return true; }   // CHECK-OK: unreadable = held (strict side)
 }
 const HELP_READERS = new Set(['head', 'tail', 'less', 'more', 'grep', 'cat']);
 function helpOnly(cmd) {
   try {
-    const { segments, words } = require('./shell-segments.cjs');
-    const segs = segments(cmd).filter((s) => s.trim());
+    const ss = require('./shell-segments.cjs');
+    // a help call that writes (`gh --help > f`, `cat x > f; gh --help`) is no help-only call (review of #1073)
+    const unresolved = [];
+    if (ss.writeTargets(cmd, '', unresolved).length || unresolved.length) return false;
+    const segs = ss.segments(cmd).filter((s) => s.trim());
     let help = false;
     const ok = segs.length > 0 && segs.every((s) => {
-      const ws = words(s).map((x) => x.w).filter((w) => !/^[A-Za-z_]\w*=/.test(w));
+      const ws = ss.words(s).map((x) => x.w).filter((w) => !/^[A-Za-z_]\w*=/.test(w));
       const prog = (ws[0] || '').split('/').pop();
       if (HELP_READERS.has(prog)) return true;
-      if (prog === 'gh' || prog === 'git') { const h = ws.includes('--help'); help = help || h; return h; }
-      return false;
+      if (prog !== 'gh' && prog !== 'git') return false;
+      // `--help` after subcommand words only (and -C/-R/--repo with their value): `git commit -m --help` is a commit
+      let j = 1;
+      while (j < ws.length && ws[j] !== '--help') {
+        if (/^(?:-C|-c|-R|--repo)$/.test(ws[j])) j += 2;
+        else if (ws[j].startsWith('-')) return false;
+        else j++;
+      }
+      if (ws[j] !== '--help') return false;
+      help = true;
+      return true;
     });
     return ok && help;
   } catch (_) { return false; }   // CHECK-OK: unreadable = no help call, every rule reads the command (strict side)
@@ -559,7 +651,8 @@ process.stdin.on('end', () => {
   const onlyHelp = !!cmd && helpOnly(cmd);
   for (const r of rules) {
     if (onlyHelp && r.target !== 'path') continue;
-    const hit = r.writesTo ? (!!cmd && writesToHit(cmd, r.writesTo, project, hinCwd))
+    const hit = r.writesTo ? (!!cmd && writesToHit(cmd, r.writesTo, project, hinCwd, hinTool === 'PowerShell',
+        withoutPublished(cmd, hinTool === 'PowerShell') || stripMessages(cmd)))
       : r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));

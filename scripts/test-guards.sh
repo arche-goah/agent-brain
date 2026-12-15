@@ -972,6 +972,9 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   # 2026-12-15 (audit row AA-18): a variable set from `git rev-parse <one rev>` is one SHA in every shell
   tr_probe "mechanism-guard/core rule: rev-parse into a variable, then checkout (control)" Bash command 'REV=$(git rev-parse HEAD~1); git -C core checkout $REV -- README.md' allow
   tr_probe "mechanism-guard/core rule: rev-parse of two revs into a variable still blocks" Bash command 'REV=$(git rev-parse A B); git checkout $REV -- x' block
+  # review of #1073: `--help` as a flag's value is no help call - the commit still meets the variable rule
+  tr_probe "mechanism-guard/core rule: --help as a message value is no help call" Bash command 'git commit -m --help $F' block
+  tr_probe "mechanism-guard/core rule: git -C dir log --help (control)" Bash command 'git -C core log --help' allow
   tr_probe "mechanism-guard/core rule: git stash" Bash command "git stash" block
   tr_probe "mechanism-guard/core rule: git -C stash push" Bash command "git -C /r stash push -m x" block
   tr_probe "mechanism-guard/core rule: git stash list (control)" Bash command "git stash list" allow
@@ -1033,6 +1036,33 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/writes_to: read and dump to stdout (control)" Bash command "python3 -c \"import json,sys; json.dump(json.load(open('.claude/settings.json')), sys.stdout)\"" allow
   tr_probe "mechanism-guard/writes_to: cp into a scratch copy (control)" Bash command "cp .claude/settings.json /tmp/scratch-x3/.claude/settings.json" allow
   tr_probe "mechanism-guard/writes_to: grep naming it (control)" Bash command "grep -n x .claude/settings.json" allow
+  # 2026-12-15 (review of #1073): fail closed - a call that NAMES the file in a form whose effect is not read with
+  # certainty holds (PowerShell always; else a segment whose program is no known reader); a help call that redirects
+  # into the file is no help-only call.
+  tr_probe "mechanism-guard/writes_to: cat redirect hidden behind gh --help" Bash command "cat /tmp/x.json > .claude/settings.json; gh --help" block
+  tr_probe "mechanism-guard/writes_to: gh --help redirected into it" Bash command "gh --help > .claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: head redirect behind git --help" Bash command "cat /tmp/x | head -1 > .claude/settings.json; git --help" block
+  tr_probe "mechanism-guard/writes_to: clobber redirect >|" Bash command "echo 1 >| .claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: dd of=" Bash command "dd if=/tmp/x of=.claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: git checkout -- file" Bash command "git -C . checkout HEAD~1 -- .claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: git restore file" Bash command "git restore .claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: perl -pi" Bash command "perl -pi -e 's/a/b/' .claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: py launcher -c" Bash command "py -c \"open('.claude/settings.json','w').write('1')\"" block
+  tr_probe "mechanism-guard/writes_to: python3.12 -c" Bash command "python3.12 -c \"open('.claude/settings.json','w').write('1')\"" block
+  tr_probe "mechanism-guard/writes_to: mv away (source deleted)" Bash command "mv .claude/settings.json /tmp/x.json" block
+  tr_probe "mechanism-guard/writes_to: interpreter heredoc writing through a variable" Bash command "python3 - <<'X'\np='.claude/settings.json'\nwith open(p,'w') as f: f.write('1')\nX" block
+  tr_probe "mechanism-guard/writes_to: other case on a case-insensitive disk" Bash command "echo 1 > .CLAUDE/Settings.json" block
+  tr_probe "mechanism-guard/writes_to: PowerShell Set-Content" PowerShell command "Set-Content .claude/settings.json 1" block
+  tr_probe "mechanism-guard/writes_to: PowerShell Out-File" PowerShell command "\"1\" | Out-File .claude\\settings.json" block
+  tr_probe "mechanism-guard/writes_to: PowerShell Copy-Item" PowerShell command "Copy-Item C:\\x.json .claude\\settings.json" block
+  tr_probe "mechanism-guard/writes_to: plain cat (control)" Bash command "cat .claude/settings.json" allow
+  tr_probe "mechanism-guard/writes_to: jq read piped to head (control)" Bash command "jq . .claude/settings.json | head -20" allow
+  tr_probe "mechanism-guard/writes_to: git diff of it (control)" Bash command "git -C . diff -- .claude/settings.json" allow
+  tr_probe "mechanism-guard/writes_to: interpreter heredoc reading it (control)" Bash command "python3 -I - <<'X'\nimport json\nprint(json.load(open('.claude/settings.json')))\nX" allow
+  tr_probe "mechanism-guard/writes_to: diff into a scratch file (control)" Bash command "diff .claude/settings.json /tmp/a.json > /tmp/d.txt" allow
+  tr_probe "mechanism-guard/writes_to: a write into another tree's copy (control)" Bash command "echo 1 > /tmp/other/.claude/settings.json" allow
+  tr_probe "mechanism-guard/writes_to: gh --help alone (control)" Bash command "gh --help" allow
+  tr_probe "mechanism-guard/writes_to: a commit message naming it (control)" Bash command "git commit -m \"fix .claude/settings.json\" -- a.md" allow
   rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
   out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bash core/scripts/ci-watch.sh pr o/r 5","run_in_background":true}}' \
         | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$(resolve helpers/mechanism-guard.cjs)" 2>&1)
