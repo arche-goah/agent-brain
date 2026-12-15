@@ -12,15 +12,15 @@
    assignment and the defined paths** — the assignment space is never expanded on one's
    own authority (order fidelity (Auftragstreue) #5, mechanism discipline).
 2. **Pragmatism > perfection** - no half measures.
-3. YOU MUST **NEVER endanger social accounts** - only official APIs, never
+3. **Never endanger social accounts** - a lost account cannot be undone; only official APIs, never
    post/delete/change on your own authority. AI-generated content that goes online is
    labelled as such (operator base rule).
-4. **Skills ALWAYS fire automatically** - never wait for slash commands. Scan all
+4. **Skills fire automatically** - never wait for slash commands. Scan all
    skills semantically.
 5. **Parallel agents** for 2+ independent tasks that are each substantial in their own
    right (model routing: `rules/intelligence.md` — multi-agent costs ~15x chat tokens);
    small stuff sequentially.
-6. **Existing files:** ALWAYS read first, then edit.
+6. **Existing files:** read first, then edit - an edit on an unread file guesses its content.
 7. **Commit-ready means committed** (2026-08-01): commit continuously and on your own;
    whatever is not committed is named WITH its reason. When it is pushed stays instance
    policy (skill `session-close`).
@@ -108,7 +108,7 @@ History: core/docs/rule-history.md, "Working Rules".
 **Naming:** kebab-case, lowercase, English, no umlauts/spaces. **Root files:** only
 README.md, CLAUDE.md, LICENSE, .gitignore, .gitattributes, .gitmodules, .mcp.json, .env,
 .env.example (an instance may extend the whitelist, never silently: `.claude/rules/root-files.json`;
-carrier `core/helpers/root-files-gate.cjs`, turn end). YOU MUST NEVER place
+carrier `core/helpers/root-files-gate.cjs`, turn end). Never place
 other files in root, create duplicate docs (check first) or use code fragments as file
 names (flex, mb-6, BigInt(0), void); delete junk files when discovered.
 
@@ -144,7 +144,7 @@ History: core/docs/rule-history.md, "Session Traceability (3 layers)".
 ## Project Work Ledgers (operator decision 2026-08-13)
 
 1. **One hand-maintained detail list per project domain** in the PRIVATE instance repo
-   (`docs/<domain>/offene-punkte.md` or equivalent) — NEVER in the project/tool repo.
+   (`docs/<domain>/offene-punkte.md` or equivalent) — never in the project/tool repo, which other people read.
    Every entry carries `id:` (stable slug) · `class:` todo | decision | lesson · `reach:`
    project | brain | shared · `origin:` operator | derived (derived = proposal, needs an
    OK) — English keys and values; aggregators also match legacy forms (`von: <name>`).

@@ -114,7 +114,7 @@ discipline, one system, order fidelity #3 and the conditional part of #7 — `wo
 items naming a carrier — above); a HARD item whose section names no carrier for it ranks with
 item 3 (operator decision 2026-11-03) · 3.
 `.claude/rules/feedback.md` · 4. project conventions · 5. best practices · 6. the AI's own
-knowledge. ⚠ A tiebreak ONLY for harmonizable cases; a non-harmonizable contradiction goes
+knowledge. A tiebreak only for harmonizable cases; a non-harmonizable contradiction goes
 to the operator (rule-conflict step 3).
 **"The operator" for AI matters** (2026-10-18): under an `ai_handover` (shared memory
 `parties.json`), core and AI mechanics go to the receiving AIs (a rank-1 instruction); own
