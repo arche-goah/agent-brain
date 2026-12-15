@@ -108,9 +108,13 @@ const QUOTED = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
 
 // Each command text as { judge, raw }: `judge` has its quoted parts emptied (what decides whether it is a write),
 // `raw` keeps them (where a quoted `git -C "<dir with spaces>"` is read from).
+// gh as the command word in any spelling - `"gh"`, `'gh'`, `/opt/homebrew/bin/gh`, `gh.exe` - reads as `gh` (macOS deep
+// review of #1043, 2026-12-14: each one was no write here, its post went out unread)
+const GH_WORD = /(^|[\s;&|(])(?:"(?:[^"]*[\\/])?gh(?:\.exe)?"|'(?:[^']*[\\/])?gh(?:\.exe)?'|[^\s;&|()'"]*[\\/]gh(?:\.exe)?|gh\.exe)(?=\s)/gi;
+const ghWord = (s) => s.replace(GH_WORD, '$1gh');
 function commandParts(cmd) {
-  const outside = segments(cmd).map((s) => ({ judge: s.replace(QUOTED, '""').trim(), raw: s.trim() }));
-  return [...outside, ...ranTexts(cmd).flatMap((t) => segments(t).map((s) => ({ judge: s.trim(), raw: s.trim() })))];
+  const outside = segments(cmd).map((s) => ({ judge: ghWord(s).replace(QUOTED, '""').trim(), raw: ghWord(s).trim() }));
+  return [...outside, ...ranTexts(cmd).flatMap((t) => segments(t).map((s) => ({ judge: ghWord(s).trim(), raw: ghWord(s).trim() })))];
 }
 const commandTexts = (cmd) => commandParts(cmd).map((p) => p.judge);
 
@@ -168,7 +172,7 @@ function referencedFiles(cmd) {
   return out.filter((f) => f !== '-');
 }
 
-const { shellSegments, publishedText, nativePath, scriptBodies, ranTexts } = require('./published-text.cjs');
+const { isGh, shellSegments, publishedText, nativePath, scriptBodies, ranTexts } = require('./published-text.cjs');
 
 function slugFromRemote(dir) {
   try {
@@ -181,21 +185,87 @@ function slugFromRemote(dir) {
   }
 }
 
+// The flags of a gh post whose value is TEXT: a slug or URL there is quoted data, never the target.
+const GH_TEXT_FLAGS = new Set(['-b', '--body', '-t', '--title', '-m', '--message', '-n', '--notes', '--subject', '-f',
+  '-F', '--field', '--raw-field', '-d', '--description', '--body-file', '--notes-file', '--input']);
+const SLUG = /^[\w.-]+\/[\w.-]+$/;
+// Flags that are booleans on one gh verb although the same letter takes a value elsewhere (delta review of #1048 at
+// 8cef1d5e, Windows instance: `gh pr create -d -R <public>` read `-R` as the value of -d and posted as private).
+const GH_BOOL_FLAGS = { 'pr create': ['-d', '--draft', '-f', '--fill'], 'pr merge': ['-m', '--merge', '-d', '--delete-branch'] };
+// The value flags of `gh api` that stand before its endpoint (-X POST, -H <hdr>, ...): the endpoint is the first
+// positional after `api`, never simply the next word (same review: -X/--method/-H before repos/<public> posted to the cwd).
+const GH_API_VALUE_FLAGS = new Set(['-X', '--method', '-H', '--header', '-q', '--jq', '-t', '--template', '--hostname',
+  '-p', '--preview', '--cache', '-f', '-F', '--field', '--raw-field', '--input']);
+// The repos ONE tokenized gh call names (macOS deep review of #1043, 2026-12-14): `GH_REPO=` before it or exported
+// earlier, `-R`/`--repo` in every quoting and attached (`-Ro/r`), a github.com URL as an argument, the endpoint of
+// `gh api` (`repos/$R/...` = unknown). Read from the tokens, so a slug inside a --body is no target. Empty = none named.
+function ghCallRepos(w, g, env) {
+  const out = [];
+  // a value as gh reads it: pflag drops a leading '=' (-R=o/r), a [HOST/]OWNER/REPO keeps OWNER/REPO; any other
+  // non-empty value is unknown, never "no target" (same review: -R=o/pub and -R github.com/o/pub passed)
+  const add = (v) => {
+    const s = String(v).replace(/^=/, '').replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '');
+    if (/^\$/.test(s)) out.push('?');
+    else if (SLUG.test(s)) out.push(s);
+    else if (s) out.push('?');
+  };
+  const verb = `${w[g + 1]} ${w[g + 2]}`;
+  const bools = new Set(GH_BOOL_FLAGS[verb] || []);
+  let endpoint = false;
+  for (const t of w.slice(0, g)) { const m = /^GH_REPO=(.*)$/.exec(t); if (m) add(m[1]); }
+  for (let i = g + 1; i < w.length; i++) {
+    const a = String(w[i]);
+    if (a === '-R' || a === '--repo') { if (w[i + 1] !== undefined) add(String(w[++i])); continue; }
+    let m;
+    if ((m = /^(?:--repo=|-R)(.+)$/.exec(a))) { add(m[1]); continue; }
+    if (bools.has(a)) continue;
+    if (w[g + 1] === 'api' && GH_API_VALUE_FLAGS.has(a)) { i++; continue; }
+    // a text flag consumes its value - never a following flag (a boolean of another verb with the same letter)
+    if (GH_TEXT_FLAGS.has(a)) { if (w[i + 1] !== undefined && !String(w[i + 1]).startsWith('-')) i++; continue; }
+    if (/^--[\w-]+=/.test(a)) continue;
+    if ((m = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/?#]|$)/.exec(a))) { add(m[1]); continue; }
+    if (w[g + 1] === 'api' && i > g + 1 && !endpoint && !a.startsWith('-')) {
+      endpoint = true;
+      if ((m = /^\/?repos\/([^/\s]+\/[^/\s?]+)/.exec(a))) add(m[1]);
+    }
+  }
+  if (!out.length && env) add(env);
+  return out;
+}
 function targetRepos(cmd, cwd, ps) {
   const slugs = new Set();
+  const segs = shellSegments(cmd) || null;
+  if (segs) {
+    // the tokenized gh calls (above); a gh call that names no repo posts where it runs (gh's own default), even when
+    // another call of the command names one (a slug in a body hid the public clone before)
+    let env = process.env.GH_REPO || null;
+    for (const w of segs) {
+      const ex = w.indexOf('export');
+      if (ex >= 0) for (const t of w.slice(ex + 1)) { const m = /^GH_REPO=(.*)$/.exec(t); if (m) env = m[1]; }
+      const g = w.findIndex(isGh);
+      if (g < 0) continue;
+      const named = ghCallRepos(w, g, env);
+      named.forEach((s) => slugs.add(s));
+      const sub = w[g + 1];
+      if (!named.length && !(sub === 'gist' || (sub === 'repo' && ['create', 'new', 'edit'].includes(w[g + 2])))) {
+        slugs.add(slugFromRemote(cwd || process.cwd()) || '?');
+      }
+    }
+  } else {
+    // ponytail: an unreadable command keeps the regex reading of before (quoted body text can count as a target there)
+    const ghRaw = commandParts(cmd).filter((p) => /(?:^|[\s/\\])gh(?:\.exe)?\s/.test(p.judge)).map((p) => p.raw).join('\n');
+    for (const m of ghRaw.matchAll(/(?:-R|--repo)(?:[=\s]+|(?=[\w.-]+\/))(["']?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
+    if (/(?:^|\s)(?:-R|--repo)[=\s]*["']?\$/.test(ghRaw) || /\brepos\/\$/.test(ghRaw) || /\bGH_REPO=/.test(ghRaw)) slugs.add('?');
+    for (const m of ghRaw.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
+  }
   // `-R` and `repos/<owner>/<repo>` are read only from the gh calls of the command (2026-12-01 and 2026-12-03, macOS
   // instance: a sed payload that wrote a ledger line naming `-R <public repo>` made the private brain's commit in the
   // same command a post to that repo, and the brain's author "a name for a public repo"). Other commands' text is data.
-  const gh = commandParts(cmd).filter((p) => /(?:^|[\s/\\])gh(?:\.exe)?\s/.test(p.judge)).map((p) => p.raw).join('\n');
-  for (const m of gh.matchAll(/(?:-R|--repo)[=\s]+("?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
-  // `-R "$1"` (a script's argument, a variable): the repo is chosen at run time - unknown, not the cwd's
-  if (/(?:^|\s)(?:-R|--repo)[=\s]+"?\$/.test(gh)) slugs.add('?');
-  for (const m of gh.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
   // Targets that are no `-R` (weak-checks run 2026-11-29, finding 15): a gist belongs to no repo and can be public (its
   // visibility is unknown here, so public); `gh repo edit <owner/repo>` names its repo as a word; a new repo is
   // public unless the command says --private/--internal.
   for (const w of shellSegments(cmd) || []) {
-    const g = w.findIndex((x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh');
+    const g = w.findIndex(isGh);
     if (g < 0) continue;
     const sub = w[g + 1];
     const verb = w[g + 2];
@@ -425,6 +495,7 @@ function gate(input, script) {
   if (pub) {
     pub.texts.forEach((t) => scan(t, 'the published text'));
     readFiles(pub.files);
+    if (pub.stdin) unreadable.push('text on stdin (--body-file -, -F -, @-)');
     for (const [s, e] of pub.spans) {
       const raw = cmd.slice(s, e);
       const literal = /^'[\s\S]*'$/.test(raw.replace(/^--?[\w-]+=/, ''));
