@@ -116,6 +116,34 @@ with tempfile.TemporaryDirectory() as t:
     check("--by-level: a session-start section is a record", "`helpers/bare.cjs` | Session start" in record)
     check("--by-level: a workflow and a called script shape the path", "`workflow fake-scan`" in shape and "`scripts/stage.py`" in shape)
     check("--by-level: self-tests are left out", "test-fake.sh" not in out)
+    # review of #1079: the core's gates block with `return 2;` from a function and hand it to the exit; a bare
+    # `return 2` for a CLI usage error is no hold; a row wired fail-closed is a hold by its wiring
+    hook = lambda f, **kw: {"type": "command", "command": f'node "$CLAUDE_PROJECT_DIR/core/helpers/{f}"', **kw}
+    w("hooks/hooks.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        hook("new-gate.cjs"), hook("rc-gate.cjs"), hook("hook-exit-gate.cjs"), hook("exitcode-gate.cjs"),
+        hook("cli-usage.cjs"), hook("lib-gate.cjs", onFailure="block")]}]}}))
+    hdr = "#!/usr/bin/env node\n/**\n * PreToolUse Hook (Bash): a fake.\n */\n"
+    w("helpers/rc-gate.cjs", hdr + "function main() {\n  return 2;\n}\nconst rc = main();\nif (rc) {\n    process.exit(rc);\n}\n")
+    w("helpers/hook-exit-gate.cjs", hdr + "function main() { return 2; }\nconst rc = main();\nhookExit(rc);\n")
+    w("helpers/exitcode-gate.cjs", hdr + "const block = (m) => { console.error(m); return 2; };\nconst rc = block('x');\nprocess.exitCode = rc;\n")
+    w("helpers/cli-usage.cjs", hdr + "function cli() {\n  console.error('usage');\n  return 2;\n}\nif (hook) process.exitCode = 0;\nelse process.exitCode = cli(argv);\n")
+    w("helpers/lib-gate.cjs", hdr + "require('./lib').run();\n")
+    rc, out = run(t, "--by-level")
+    record, hold = part("## Record"), part("## Hold")
+    check("--by-level: `return 2;` handed to process.exit(rc) is a hold", "`helpers/rc-gate.cjs` | Every tool call" in hold)
+    check("--by-level: `return 2;` handed to hookExit(rc) is a hold", "`helpers/hook-exit-gate.cjs` | Every tool call" in hold)
+    check("--by-level: `return 2;` handed to process.exitCode = rc is a hold", "`helpers/exitcode-gate.cjs` | Every tool call" in hold)
+    check("--by-level: a bare `return 2` for a CLI usage error stays a record", "`helpers/cli-usage.cjs` | Every tool call" in record)
+    check("--by-level: a row wired onFailure block is a hold by its wiring", "`helpers/lib-gate.cjs` | Every tool call" in hold)
+
+rc, out = run(ROOT, "--by-level")
+part = lambda head: out.split(head, 1)[-1].split("\n## ", 1)[0] if head in out else ""
+record, hold = part("## Record"), part("## Hold")
+for g in ("public-text-guard", "instance-key-gate", "pr-close-gate", "review-claim-gate",
+          "check-request-gate", "merge-request-gate", "content-review-gate", "release-freeze-gate"):
+    check(f"real core --by-level: {g} is a hold", f"`helpers/{g}.cjs` | Every tool call" in hold)
+for g in ("junk-cleaner", "session-areas", "notify", "plan-label-gate"):
+    check(f"real core --by-level: {g} stays a record", f"`helpers/{g}.cjs` | Every tool call" in record)
 
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)

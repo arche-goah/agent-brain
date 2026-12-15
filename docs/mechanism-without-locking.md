@@ -20,11 +20,11 @@ The operator, 2026-12-10: "a long-term way that does not lock in too much and st
 followed - in a sensible way, not bluntly up to the point of inability to act."
 
 An outside measurement points the same way: Anthropic's playbook "Unhobbling agent harnesses" (2026-12-08,
-https://claude.dev/blog/unhobbling-agent-harnesses/) found check rituals, a reviewer on every step, forced delegation
-and booster words to cost tokens without accuracy, and keeps confirmation for risky or irreversible steps - the cut of
-level 3 below. A brain that compares its own holds against it keeps the comparison findable under the name
-`harness-unhobbling-abgleich` (research note plus memory pointer; the macOS instance did so on 2026-12-13, nine
-proposals).
+https://claude.dev/blog/unhobbling-agent-harnesses/) found verification rituals, a reviewer on every tool call,
+mandatory delegation and instruction boosters to add cost without performance gains, and keeps required approvals, hard
+limits as backstops and narrow tools that enforce a boundary - the cut of level 3 below. A brain that compares its own
+holds against it keeps the comparison findable under one stable name, for example `harness-unhobbling-comparison`
+(a research note plus a memory pointer; one instance kept such a note on 2026-12-13, with nine proposals).
 
 ## The three levels
 

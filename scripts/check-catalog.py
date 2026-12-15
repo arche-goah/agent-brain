@@ -256,12 +256,35 @@ def rows_called(root, listed):
 MANIFEST = [("shape", "Shape the path - a tool, a writer, a default, one reader: run on demand or by another check"),
             ("record", "Record - a report, a log, context added; nothing is held"),
             ("hold", "Hold - refuses a call, a turn end, a commit or a push")]
-# ponytail: a tool hook reads as a hold when its file has a blocking exit or decision; a gate that blocks only through
-# a library it loads reads as record - name it in the file if that matters.
+# A tool hook holds when its wiring row fails closed (`onFailure: "block"` in hooks.json or pretool-gates.json - only a
+# gate that refuses calls is wired so), or when its file carries a blocking form. The forms the core's gates use: a
+# literal exit 2, a JSON deny, or `return 2;` from a function whose result is handed to the exit (`process.exit(rc)`,
+# `hookExit(rc)`, `process.exitCode = rc;`). A bare `return 2` alone is no hold: session-areas.cjs returns it for a CLI
+# usage error and its hook path always ends with 0 (review of #1079: 8 gates blocking by `return 2` read as record).
+# ponytail: a gate that blocks only through a library it loads and is not wired fail-closed still reads as record.
 BLOCKS = re.compile(r"process\.exit\(\s*2\s*\)|sys\.exit\(\s*2\s*\)|\bexit 2\b|permissionDecision|decision['\"]?\s*:\s*['\"]block")
+RETURNS_2 = re.compile(r"\breturn 2\s*;")
+EXITS_RC = re.compile(r"(?:process\.exit|hookExit)\(\s*[A-Za-z_$][\w$]*\s*\)|process\.exitCode\s*=\s*[A-Za-z_$][\w$]*\s*;")
 
 
-def manifest_level(key, trig, path):
+def fail_closed(root):
+    """Scripts whose hook row is wired `onFailure: "block"` (hooks.json, pretool-gates.json)."""
+    out = set()
+    for f in ("hooks.json", "pretool-gates.json"):
+        for groups in (json_file.load(f"{root}/hooks/{f}", {}).get("hooks") or {}).values():
+            for g in groups or []:
+                for h in g.get("hooks", []):
+                    m = re.search(r"core/((?:helpers|scripts)/[\w.-]+)", h.get("command", ""))
+                    if m and h.get("onFailure") == "block":
+                        out.add(m.group(1))
+    return out
+
+
+def holds_in_file(text):
+    return bool(BLOCKS.search(text) or (RETURNS_2.search(text) and EXITS_RC.search(text)))
+
+
+def manifest_level(key, trig, path, closed=frozenset()):
     """shape | record | hold for one catalog row (key = its moment)."""
     if key in ("demand", "called"):
         return "shape"
@@ -270,9 +293,11 @@ def manifest_level(key, trig, path):
     if key == "turn":
         return "hold" if trig.startswith("block") else "record"
     if key == "tool":
+        if any(path.endswith("/" + c) for c in closed):
+            return "hold"
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
-                return "hold" if BLOCKS.search(fh.read()) else "record"
+                return "hold" if holds_in_file(fh.read()) else "record"
         except OSError:
             return "record"
     return "record"   # prompt, start, end, other
@@ -281,10 +306,11 @@ def manifest_level(key, trig, path):
 def render_by_level(root, rows):
     lv = {k: [] for k, _ in MANIFEST}
     moment = {k: t for k, t, _trig, _res in LEVELS}
+    closed = fail_closed(root)
     for key, items in rows.items():
         for name, trig, what in items:
             m = re.search(r"((?:scripts|helpers)/[\w./-]+\.(?:py|sh|cjs|js))", name)
-            lv[manifest_level(key, trig, f"{root}/{m.group(1)}" if m else "")].append((name, moment[key], trig, what))
+            lv[manifest_level(key, trig, f"{root}/{m.group(1)}" if m else "", closed)].append((name, moment[key], trig, what))
     out = ["# Check catalog by manifest level", "",
            "Generated now by `scripts/check-catalog.py --by-level`: every check the core ships, sorted by the manifest's "
            "levels (`docs/mechanism-without-locking.md`) - shape the path before recording, recording before holding. "
