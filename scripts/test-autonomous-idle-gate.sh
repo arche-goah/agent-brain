@@ -322,6 +322,81 @@ check "interactive: a released item named RUNNING over a run this turn started, 
 f="$T/i11s.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: pkg-a — its test suite runs in the background
 BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
 check "interactive: the same RUNNING line with no start in the turn does not name pkg-a (control)" "$f" block "$R"
+# LIST FILE (operator 2026-12-12, question tool, "Zusammenfassung bauen (Recommended)"): a closing message carried about
+# 90 ids to pass this gate. The record carries the ids, the reply one line `BLOCKED: <absolute path> (<count>) — <restorer>`;
+# the file counts only when written in this turn and holding exactly <count> ids, under the same conditions as a named id.
+tuser() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}\n' "$(ago 1)" "$(js "$1")"; }
+LF="$T/list-ok.txt"; printf 'pkg-a\npkg-b\n' > "$LF"; LFN="$(native "$LF")"
+f="$T/l1.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: every released id in a fresh list file named by one BLOCKED line" "$f" allow "$R"
+LH="$T/list-half.txt"; printf 'pkg-a\n' > "$LH"
+f="$T/l2.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LH") (1) — the operator's word on the deploy"; } > "$f"
+check "list: a released id missing from the file (control)" "$f" block "$R"
+f="$T/l3.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$T/no-such-list.txt") (2) — the operator's word on the deploy"; } > "$f"
+check "list: a missing list file (control)" "$f" block "$R"
+LS="$T/list-stale.txt"; printf 'pkg-a\npkg-b\n' > "$LS"; node -e 'const t=(Date.now()-7200000)/1000;require("fs").utimesSync(process.argv[1],t,t)' "$(native "$LS")"
+f="$T/l4.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LS") (2) — the operator's word on the deploy"; } > "$f"
+check "list: a list file written before the turn (control)" "$f" block "$R"
+out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+case "$out" in *'Missing: a fresh list file'*) ok "list: the hold names the stale list";; *) bad "list: the stale hold names nothing: ${out: -200}";; esac
+f="$T/l5.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (3) — the operator's word on the deploy"; } > "$f"
+check "list: a count that does not match the file (control)" "$f" block "$R"
+f="$T/l6.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: $LFN (2) — the suite runs in the background"; } > "$f"
+check "list: a RUNNING list line with no live background run (control)" "$f" block "$R"
+f="$T/l7.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: $LFN (2) — the suite runs in the background, its notification reports the end"; } > "$f"
+check "list: a RUNNING list line over a run this turn started" "$f" allow "$R"
+f="$T/l8.jsonl"; { tuser "go ahead with the plan"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: a list line without measuring the list (control)" "$f" block "$R"
+# The hold writes the list itself and names the line: no extra command, and the round trip passes.
+rm -f "$R/.claude-state/idle-list-s-list.txt"
+f="$T/l9.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-list"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+WL="$R/.claude-state/idle-list-s-list.txt"
+case "$out" in *'"block"'*'idle-list-s-list.txt` (2)'*) ok "list: the hold writes the list and names the one line";; *) bad "list: the hold names no list: ${out: -240}";; esac
+[ "$(sort "$WL" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" = "pkg-a pkg-b " ] && ok "list: the written list holds the released ids" || bad "list: written list: $(cat "$WL" 2>&1)"
+f="$T/l10.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$WL") (2) — the operator's word on the deploy"; } > "$f"
+check "list: the line the hold named passes" "$f" allow "$R"
+# ... and still passes in a LATER turn (macOS instance 2026-12-14: a watcher notification opened a new turn, "Missing: a
+# fresh list file", and the brain denies the agent writes under .claude-state): the gate's own session list is exempt from
+# "written in this turn"; any other list is not (l4), and a list missing an open id still holds (l2).
+node -e 'const t=(Date.now()-7200000)/1000;require("fs").utimesSync(process.argv[1],t,t)' "$(native "$WL")"
+own_check() { # $1 label, $2 transcript, $3 block|allow, $4 session
+  local out; out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"%s"}' "$(native "$2")" "$(native "$R")" "$4" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+  case "$out" in *'"decision":"block"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}";;
+    *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";; esac
+}
+own_check "list: the gate's own session list, written before this turn, still names its ids" "$f" allow s-list
+own_check "list: the same file read by another session counts as stale (control)" "$f" block s-other
+# Windows review of #1008 (2026-12-14): on a brain root with a space the hold offered a line it could not read back
+# (P1), and an incidental `<abs path> (<n>)` in a line whose ids were all named held a valid end (P2).
+RS="$T/My Brain"; rm -rf "$RS"; cp -R "$R" "$RS"; rm -f "$RS/.claude-state/idle-list-s-sp.txt" "$RS/.claude-state/start-findings.json"
+f="$T/l9s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-sp"}' "$(native "$f")" "$(native "$RS")" | CLAUDE_PROJECT_DIR="$(native "$RS")" node "$(native "$G")" 2>&1)
+WLS="$(native "$RS/.claude-state/idle-list-s-sp.txt")"
+# The offered path is read from the parsed reason, not the raw JSON: on Windows the gate builds it with path.join
+# (backslashes, escaped in JSON) while native gives the cygpath -m form (Windows delta review of #1008, 2026-12-14).
+OFP=$(printf %s "$out" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{let r="";try{r=JSON.parse(s).reason||""}catch(e){}const m=r.match(/BLOCKED: `([^`]+)` \(2\)/);process.stdout.write(m?m[1]:"")})')
+case "$out" in *'"block"'*) [ -n "$OFP" ] && [ "${OFP//\\//}" = "${WLS//\\//}" ] && ok "list: on a root with a space the hold offers the path in backticks" || bad "list: the space-root hold offers no backticked line: '$OFP' vs '$WLS' ${out: -240}";; *) bad "list: the space-root hold did not block: ${out: -240}";; esac
+f="$T/l10s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: \`$OFP\` (2) — the operator's word on the deploy"; } > "$f"
+check "list: the line the hold offered on a root with a space passes (P1)" "$f" allow "$RS"
+f="$T/l10u.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $WLS (2) — the operator's word on the deploy"; } > "$f"
+check "list: the same path with a space, not in backticks, is no list (control)" "$f" block "$RS"
+f="$T/l14.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the deploy log /var/log/deploy.txt (3) shows the failure, the operator's word on the retry
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "list: an incidental path with a count after the item is prose, the ids named directly pass (P2)" "$f" allow "$R"
+f="$T/l15.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the deploy log /var/log/deploy.txt (3) shows the failure, the operator's word on the retry"; } > "$f"
+check "list: the same incidental path does not name pkg-b (control)" "$f" block "$R"
+# The same for the own start findings, released.
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+LO="$T/list-own.txt"; printf 'pkg-a\npkg-b\nf1a2b3c4\nf5a6b7c8\n' > "$LO"
+f="$T/l11.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LO") (4) — the operator's word on the deploy"; } > "$f"
+check "list: released ids and own start findings in one list" "$f" allow "$R"
+f="$T/l12.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: an own start finding missing from the list (control)" "$f" block "$R"
+f="$T/l13.jsonl"; { tuser "go ahead with the plan"; asst "HAND STEP: read the router log
+BLOCKED: $(native "$LO") (4) — the operator's word on the deploy"; } > "$f"
+check "list: a HAND STEP with the own findings in a list" "$f" allow "$R"
+rm -f "$R/.claude-state/start-findings.json"
 # A release the operator left for a new topic is superseded (evaluation 2026-11-10: 28 of 36 interactive blocks in
 # one session, all on a release given hours before the operator moved on).
 f="$T/i11b.jsonl"; { user "go ahead with the plan"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: package A."; } > "$f"
