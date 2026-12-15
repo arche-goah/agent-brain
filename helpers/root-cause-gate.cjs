@@ -989,14 +989,31 @@ function inWorkTree(p) {
   } catch (e) { return false; } // CHECK-OK: git unreadable keeps the temp-area rule as it stood before this check (documented above)
 }
 
-/** The comment lines of the held call's own written text, each with its comment lead (`#`, `//`, `<!--`, `--`, `;`, `*`) taken off: the
+/** The comment lines the held call ADDS, each with its comment lead (`#`, `//`, `<!--`, `--`, `;`, `*`) taken off: the
  *  place the escape line can always be read. Measured 2026-12-15 (another session of the macOS instance): text written
  *  before a tool call stood in no transcript record, so a `Carrier: none` line there was unreadable - a hold without an
- *  exit. The way conditional-order-gate reads CONDITION-NONE from the call. */
-function callComment(ti) {
+ *  exit. The way conditional-order-gate reads CONDITION-NONE from the call. Only ADDED lines count (review of #1082): a
+ *  comment line persists in the file, so a line already in `old_string` (Edit, MultiEdit) or in the file on disk (Write,
+ *  NotebookEdit) is an earlier turn's escape and frees nothing now. Accepted risk: a comment-shaped line inside a
+ *  multi-line string literal, or a `--`/`;`/`*` lead in a language where it is no comment (a .json Write), counts as a
+ *  comment - the escape is always writable in text anyway, so this widens an exit, never a hole for a missing cause. */
+function callComment(ti, file) {
   const t = ti || {};
+  const lines = (s) => (typeof s === 'string' ? s.split(/\r?\n/) : []);
+  const old = new Set();
+  const addOld = (s) => lines(s).forEach((l) => old.add(l.trim()));
+  addOld(t.old_string);
+  if (Array.isArray(t.edits)) t.edits.forEach((e) => e && addOld(e.old_string));
+  if ((typeof t.content === 'string' || typeof t.new_source === 'string') && file) {
+    let disk = '';
+    try { disk = fs.readFileSync(file, 'utf8'); } catch (e) { disk = ''; } // CHECK-OK: a new file has no earlier lines
+    if (typeof t.new_source === 'string') {
+      try { disk = (JSON.parse(disk).cells || []).map((c) => [].concat(c.source || []).join('')).join('\n'); } catch (e) { /* not JSON: raw text */ } // CHECK-OK: raw text still subtracts
+    }
+    addOld(disk);
+  }
   return [t.content, t.new_string, t.new_source, ...(Array.isArray(t.edits) ? t.edits.map((e) => e && e.new_string) : [])]
-    .filter((s) => typeof s === 'string').join('\n').split('\n')
+    .flatMap(lines).filter((l) => !old.has(l.trim()))
     .map((l) => /^[ \t]*(?:#+|\/\/+|<!--|--|;+|\/?\*+)[ \t]*(.*)$/.exec(l)).filter(Boolean).map((m) => m[1]).join('\n');
 }
 
@@ -1027,7 +1044,7 @@ function preGate(input) {
   if (!hit) return;
   if (writes.some(isMechanismWrite)) return;
   const rxNone = loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu');
-  if (causeIn(texts, rxNone) || causeIn([callComment(input.tool_input)], rxNone)) return;
+  if (causeIn(texts, rxNone) || causeIn([callComment(input.tool_input, path.resolve(cwd, target))], rxNone)) return;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -1036,7 +1053,8 @@ function preGate(input) {
         + `goes to an instance file (${path.basename(target)}) before any carrier. Class before instance: first change the `
         + 'tool, gate or rule data that let it happen (helpers/, scripts/, hooks/, rules/, skills/, tools/ - a core or suite '
         + 'PR where it lives) with its negative control, or write one line Carrier: none - <why no mechanism can carry it> '
-        + '(in your text, or as a comment line `# Carrier: none - <why>` in this edit\'s own content). Then the instance edit passes.',
+        + '(in your text - preferred -, or as a NEW comment line `# Carrier: none - <why>` this edit adds; it lands in the '
+        + 'file, remove it with the next edit). Then the instance edit passes.',
     },
   }));
 }
