@@ -26,7 +26,7 @@ probe() { # $1 label, $2 command, $3 block|allow, [$4 staged/branch files, newli
   local out rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "${PCWD:-$T/core}")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="${4-}" \
-          node "$(native "$GATE")" 2>&1); rc=$?
+          node "$(native "$GATE")" 2>&1); rc=$?; LAST_OUT="$out"
   if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}"
   else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
 }
@@ -215,6 +215,8 @@ probe "approve with empty answers" "gh pr review 5 -R o/r --approve --body-file 
 # was `ok`, which EMPTY_RX catches on its own): every answer present, none of them "ok", each under 25 characters
 printf 'Fit: fits the plan.\nDesign: one place.\nCost: none here.\nGaps: fed a typo.\nModel: claude-opus-5-5\n' > "$T/rev-short.md"
 probe "approve with short answers that are not empty words" "gh pr review 5 -R o/r --approve --body-file $N/rev-short.md" block
+# register content-review-kurze-kostenzeile (2026-12-15): every hold for a missing or short line names the writer
+case "$LAST_OUT" in *review-post.py*) ok "the short-answer hold names review-post.py" ;; *) bad "short-answer hold: ${LAST_OUT:0:200}" ;; esac
 probe "a plain comment needs no block" "gh pr comment 5 -R o/r --body-file $N/rev-thin.md" allow
 transcript claude-sonnet-5-5
 probe "Model line claims opus, session is sonnet" "gh pr comment 5 -R o/r --body-file $N/rev-opus.md" block
@@ -292,6 +294,7 @@ printf '<!-- instance-key: %s -->\nMerged into train/next at abc1234 on two OKs 
 probe "the incident: a merge note relaying the author's Windows result" "gh pr comment 5 -R o/r --body-file $N/os-relay.md" allow
 printf '<!-- instance-key: %s -->\nWindows: OK at abc1234, all fixtures pass.\n' "$B" > "$T/os-colon.md"
 probe "control: a real 'Windows: OK at <sha>' by another instance still needs the lines" "gh pr comment 5 -R o/r --body-file $N/os-colon.md" block
+case "$LAST_OUT" in *review-post.py*) ok "the OS-review hold names review-post.py" ;; *) bad "OS-review hold: ${LAST_OUT:0:200}" ;; esac
 # Windows review of #508: the one OS check at a merge train's head carries no content lines - its members do
 pr "## Merge train train/x
 - #5 a/b 1234567
@@ -315,6 +318,7 @@ pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-smal
 probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
+case "$LAST_OUT" in *review-post.py*) ok "the merge hold without a content review names review-post.py" ;; *) bad "merge hold: ${LAST_OUT:0:200}" ;; esac
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
 # DELTA REVIEW (2026-12-10, #935): a later review by the same key with only a Verdict counts on its earlier full review
 printf 'Fit: the change belongs here and replaces the old reader in one place.\nDesign: fixed at the writer, the level is right.\nCost: one more read per merge, measured under a second.\nGaps: fed the other OS form and a look-alike name, both held as they should.\nVerdict: changes-requested at abc1234\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-full-neg.md"
