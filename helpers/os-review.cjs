@@ -36,7 +36,8 @@
  * - a text whose first line reads as a CI note (`CI_NOTE`) is skipped, unless that first line holds
  *   an OS statement — a CI job is no hand review (operator 2026-11-02, 2026-11-04), a reviewer who
  *   also names the CI is still a reviewer;
- * - judged per sentence; a bracket that says "against …" is a negative control, not a verdict;
+ * - judged per sentence; a bracket that says "against …" is a negative control, not a verdict; only a sentence that
+ *   OPENS with the OS name is a verdict for it (opensWith, 2026-12-13): one that names the OS later relays a result;
  * - `head`: the text must name that short sha (a review on a merge train counts only at its head).
  *
  * CLI: `node helpers/os-review.cjs <macOS|Windows|Linux> [--head <sha>]` reads ONE text on stdin;
@@ -219,7 +220,33 @@ function handReview(text, os, opts = {}) {
   // pass words of its evidence ("Windows, measured: … 17/17 passed") must not turn a finding into an OK (measured
   // 2026-11-12 on 13 finding drafts for core PRs: every one read as a Windows hand review before this line).
   if (saysNo(t, os)) return null;
-  return sentences(t).some((s) => saysOk(s, os)) ? key[1].toLowerCase() : null;
+  return sentences(t).some((s) => (opensWith(s, os) || labelled(s, os)) && saysOk(s, os)) ? key[1].toLowerCase() : null;
+}
+
+/**
+ * Is the sentence this instance's verdict for the OS? It OPENS with the OS ("Windows: OK at <sha>", "macOS OK at head",
+ * "Windows content review at <sha>: approve") after list, quote, heading and bold markup, or it LABELS the OS with a
+ * colon ("`bash scripts/test-x.sh` on Windows 11 / Git Bash: rc 0, all cases pass"). A sentence that names the OS
+ * otherwise reports a result: "author: Windows fixtures green", "the author ran it, Windows green", "16 checks OK
+ * including macOS". Measured 2026-12-13 on the macOS instance: a merge note relaying the author's result ("author:
+ * Windows fixtures green") was read as this instance's Windows hand review, and content-review-gate asked it for
+ * Fit/Design/Cost/Gaps/Model. The line reader (saysOk) keeps its forms for the merge gate's per-line reading.
+ */
+const LEAD_MARKUP = /^[\s>*_#`\-+\d.)\]\[]*/;
+// An HTML comment (the instance-key marker, a structured form) is no word of the sentence (release-preflight fixture on
+// #1044: "<!-- instance-key: def --> **Windows OK at head <sha>**" is the poster's own verdict and was read as relayed).
+const COMMENT = /<!--[\s\S]*?-->/g;
+function opensWith(sentence, os) {
+  return new RegExp(`^${osRx(os).source}`, 'i').test(String(sentence).replace(COMMENT, '').replace(LEAD_MARKUP, ''));
+}
+// the OS, an optional version, a bracket or "/ <shell>" qualifier and "at <sha | the head>", then the colon of a label
+// ("Measured on macOS at e2409fc9: rc=0 ...", "Fixture on Windows at the train head: ... passed"); or the OS inside a
+// bracketed label ("**Test (Windows, Git Bash):** all cases pass", the author's test line of #376)
+function labelled(sentence, os) {
+  const t = String(sentence).replace(COMMENT, '').replace(/`[^`]*`/g, '``');
+  return new RegExp(`${osRx(os).source}(?:\\s+\\d+(?:\\.\\d+)*)?(?:\\s*(?:\\([^()]{0,30}\\)|\\/\\s*[\\w ]{1,20}?))?`
+    + `(?:\\s+at\\s+(?:[*_]*\\x60?[0-9a-f]{7,40}\\x60?[*_]*|\\x60\\x60|(?:the|this)\\s+(?:train\\s+)?head))?[*_]*\\s*:`, 'i').test(t)
+    || new RegExp(`\\([^()]{0,30}${osRx(os).source}[^()]{0,30}\\)[*_]*\\s*:`, 'i').test(t);
 }
 
 if (require.main === module) {
