@@ -90,6 +90,7 @@ const { autonomousMode } = require('./autonomous-mode.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const MAX_TOOL_BLOCKS = 2; // blocks per turn before a prose decision question is let through
 const { YOU_QUESTION, LEDGER_HOW } = require('./question-shape.cjs');
+const { replyReading, seenAll } = require('./reply-record.cjs');
 
 // Permission-handback questions. Deliberately NOT matched: bare "GO?" (release
 // gate), option questions without a first-person handback ("which channel?"). A turn
@@ -397,6 +398,15 @@ process.stdin.on('end', () => {
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;
         uniq([m[0]], announced);
       }
+      // The reply classifier's reading of THIS reply (helpers/reply-record.cjs, wortmuster-02, AA-17): a record that
+      // reads no announcement of undone own work at all releases the hit - a negation ("I do not build that now"),
+      // work handed to another session. Its `waits_on_named` does NOT release one: replayed 2026-12-15 on the macOS
+      // instance it read a wait from other lines of the reply in real catches ("next I compare the nine
+      // contradictions" beside an unrelated running agent); the wait stays with the RUNNING line and the sentence.
+      const r = announced.length && seenAll(input.last_assistant_message || seen.finalText, announced)
+        && replyReading(cwd, input.session_id || path.basename(input.transcript_path, '.jsonl'),
+          input.last_assistant_message || seen.finalText, 'announces_undone');
+      if (r && !r.announces_undone) announced = [];
     }
     if (!hits.length && !announced.length && !ownBlocked) own = ownOpen(seen, input, cwd);
   } catch (e) {

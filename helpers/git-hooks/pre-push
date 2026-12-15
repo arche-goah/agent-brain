@@ -111,9 +111,17 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 words = [str(w).casefold() for k in ("names", "instances") for w in (d.get(k) or []) if str(w).strip()]
 log = subprocess.run(["git", "log", "--format=%h%x09%an%x09%ae%x09%cn%x09%ce", sys.argv[2], "--not", sys.argv[3]],
                      capture_output=True, text=True, encoding="utf-8").stdout
+import re
+# the collaborators GitHub logins (`accounts`, the list leak-scan.py masks too) are public on every PR; a watched name
+# inside a login is no leak (2026-12-14: a side whose login holds a watched name could push no core commit)
+accounts = [str(a) for a in (d.get("accounts") or []) if str(a).strip()]
+def mask(t):
+    for a in accounts:
+        t = re.sub(r"(?<![\w-])" + re.escape(a) + r"(?![\w-])", "<account>", t, flags=re.I)
+    return t
 for line in log.splitlines():
     sha, *who = line.split("\t")
-    if any(w in " ".join(who).casefold() for w in words):
+    if any(w in mask(" ".join(who)).casefold() for w in words):
         print(sha)' "$names_file" "$local_sha" "$nrem" 2>/dev/null)
     [ -n "$hit" ] && names_problems="$names_problems\n  ${remote_ref#refs/heads/} on $slug: commit identity carries a watched name in $(printf '%s' "$hit" | tr '\n' ' ')"
   fi
