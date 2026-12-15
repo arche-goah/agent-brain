@@ -39,7 +39,8 @@ const { invocations } = require('./published-text.cjs');
 
 // The shaped path every hold below points at (audit of the holds 2026-12-14: these holds carried no judgment, only a
 // field typed by hand): the writer fills key, level field and risk line by construction.
-const WRITER = `The writer fills these fields for you: node ${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')} ` +
+// quoted: a checkout under a path with a space must paste as one argument (review of #1075)
+const WRITER = `The writer fills these fields for you: node "${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')}" ` +
   'body --text <content.md> --out <body.md> --risk-why "..." (PR body with key) | fragment --entry ... --level ... (changelog fragment)';
 
 // Which posts the line RUNS — found among its commands, never in its message text: a commit
