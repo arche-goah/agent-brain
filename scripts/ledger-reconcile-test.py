@@ -192,6 +192,28 @@ def main():
         names = set(re.findall(r"[\w-]+", ran2.split(":", 1)[-1].split(" - ")[0]))
         ok("hangs-too" in names and "hangs" not in names,
            "rolling: the check the last run did not reach runs first, the one it ran waits", out)
+        # AA-28 (audit-audit 2026-12-14): open entries first, a ticked entry's check rests 24 h after its last run
+        mixed = ("# t\n\n- [x] **ticked hang** - derived (2026-10-15)\n  check: sleep 5\n  id: t-hang\n\n"
+                 "- [ ] **open hang** - derived (2026-10-15)\n  check: sleep 5\n  id: o-hang\n")
+        (R / "docs" / "orders.md").write_text(mixed, encoding="utf-8")
+        json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
+                  open(cfg, "w", encoding="utf-8"))
+        (R / ".claude-state" / "ledger-reconcile-ran.json").unlink(missing_ok=True)
+        rc, out = run(root, "--brief")
+        ran3 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
+        ok("o-hang" in ran3 and "t-hang" not in ran3, "AA-28: with the budget for one check the open entry runs first, the ticked one waits", out)
+        rp = R / ".claude-state" / "ledger-reconcile-ran.json"
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+        rec["t-hang\x1fsleep 5"] = int(time.time())
+        rp.write_text(json.dumps(rec), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        ok("t-hang" not in out, "AA-28: a ticked check run just now rests - neither run nor named as not reached", out)
+        rec["t-hang\x1fsleep 5"] = int(time.time()) - 2 * 86400
+        rp.write_text(json.dumps(rec), encoding="utf-8")
+        json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 30, "allowed": allowed},
+                  open(cfg, "w", encoding="utf-8"))
+        rc, out = run(root, "--brief")
+        ok("t-hang" in out, "AA-28: a ticked check last run two days ago is checked again", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
                    "budget_s": 30, "allowed": allowed}, open(cfg, "w", encoding="utf-8"))

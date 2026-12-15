@@ -640,6 +640,7 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
 
 
 NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
+TICKED_REST_S = 24 * 3600   # a ticked entry's check runs once a day, an open one every start
 NET_JOBS = 8   # network checks of one run that wait at the same time
 
 
@@ -696,6 +697,10 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             if not e["done"] and form_proof(e, chk):
                 out["form_only"].append(label(e, rel))   # refused as proof of delivery, not run
                 continue
+            # A TICKED entry's check only guards against a regression: it rests for TICKED_REST_S after its last run
+            # (audit-audit 2026-12-14, AA-28: 96 % of the local time went to ticked entries); not counted as not run.
+            if e["done"] and ran is not None and time.time() - ran.get(f"{label(e, rel)}\x1f{chk}", 0) < TICKED_REST_S:
+                continue
             (network if is_network(chk) else local).append((e, rel, chk))
 
     def judge(e, rel, chk, res):
@@ -741,7 +746,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     # check last ran; the longest-unchecked go first, so every check comes round within a few starts and the budget
     # (the session start's wait) stays as it is. Without `ran` (an unregistered run) the order is the ledger's.
     if ran is not None:
-        last = lambda j: ran.get(f"{label(j[0], j[1])}\x1f{j[2]}", 0)
+        last = lambda j: (j[0]["done"], ran.get(f"{label(j[0], j[1])}\x1f{j[2]}", 0))   # open entries first
         local.sort(key=last)
         network.sort(key=last)
 

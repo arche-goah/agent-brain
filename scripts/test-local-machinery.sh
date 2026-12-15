@@ -654,5 +654,21 @@ s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.mo
 print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},{"id":""}])))' "$HERE/local-machinery.py" 2>&1)"
 [[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
 
+# the tokenized-once near_duplicate (AA-28) answers as the plain scan over the core names did - same hit, same order, fixtures skipped
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+core={"wait-mcp-reconnect":"a","wait-mcp-reconnect.sh":"a","test-wait-mcp":"b","wait-mcp-test":"c","rig-check":"e","brain-check":"f"}
+def ref(name):
+    mine=m.stem_tokens(name)
+    if len(mine)<2: return None
+    for cn,cp in sorted(core.items()):
+        if cn.startswith(("test-","test_")) or "-test" in cn or "." in cn: continue
+        if m.shared_run(mine,m.stem_tokens(cn))>=2: return cp
+for n in ["wait-mcp-restart.sh","rig-check.sh","check.sh","wait-mcp-test.sh","brain-check-all.sh","zzz-yyy.sh"]:
+    a,b=m.near_duplicate(n,core),ref(n)
+    if a!=b: print("DIFF",n,a,b); break
+else: print("same")' "$HERE/local-machinery.py" 2>&1)"
+[[ "$out" == "same" ]] && ok "near-duplicate-same-as-plain-scan" || bad "near-duplicate-same-as-plain-scan: $out"
+
 (( fail )) && { echo "test-local-machinery: FAILED"; exit 1; }
 echo "test-local-machinery: all checks passed"
