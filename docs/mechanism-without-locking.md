@@ -19,6 +19,13 @@ Two things are measured and both are true:
 The operator, 2026-12-10: "a long-term way that does not lock in too much and still makes sure our rules are really
 followed - in a sensible way, not bluntly up to the point of inability to act."
 
+An outside measurement points the same way: Anthropic's playbook "Unhobbling agent harnesses" (2026-12-08,
+https://claude.dev/blog/unhobbling-agent-harnesses/) found check rituals, a reviewer on every step, forced delegation
+and booster words to cost tokens without accuracy, and keeps confirmation for risky or irreversible steps - the cut of
+level 3 below. A brain that compares its own holds against it keeps the comparison findable under the name
+`harness-unhobbling-abgleich` (research note plus memory pointer; the macOS instance did so on 2026-12-13, nine
+proposals).
+
 ## The three levels
 
 Choose the lowest level that carries the rule. Go up only with a reason.
