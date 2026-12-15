@@ -73,4 +73,21 @@ probe "the asking call itself is not counted as the previous post" "$T/t5.jsonl"
 { use PowerShell "gh pr diff 5 -R o/r"; } > "$T/t10.jsonl"
 probe "claim after gh pr diff 5 run through PowerShell" "$T/t10.jsonl" "$C_CLAIM" allow
 
+# A sub-agent's call carries agent_id; its reads stand in <session>/subagents/agent-<id>.jsonl, not in the
+# parent's transcript (2026-12-15, Windows: a review sub-agent ran gh pr diff 1048 and was held four times).
+mkdir -p "$T/sess/subagents"; : > "$T/sess.jsonl"
+{ use Bash "gh pr diff 5 -R o/r"; } > "$T/sess/subagents/agent-a1b2.jsonl"
+probe_agent() { # $1 label, $2 agent id, $3 block|allow
+  local out rc
+  out=$(node -e '
+    const [t, c, cwd, id] = process.argv.slice(1);
+    process.stdout.write(JSON.stringify({ tool_name: "Bash", cwd, agent_id: id, transcript_path: t, tool_input: { command: c } }));
+  ' "$(native "$T/sess.jsonl")" "$C_CLAIM" "$(native "$T")" "$2" | node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
+  else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
+}
+probe_agent "sub-agent read the diff in its own transcript" a1b2 allow
+probe_agent "sub-agent without a transcript of its own: the parent's, no read" zz99 block
+probe_agent "agent id with a path in it is not followed" "../x" block
+
 [ "$fail" -eq 0 ] && echo "review-claim-gate: all cases pass" || { echo "review-claim-gate: FAILURES"; exit 1; }
