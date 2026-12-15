@@ -491,6 +491,21 @@ function cli(argv, now) {
   if (cmd === 'claim' || cmd === 'release') {
     if (!id) { console.error('session-areas: no session id (CLAUDE_CODE_SESSION_ID unset) — pass --session <id>'); return 2; }
     if (cmd === 'claim' && !pos[0]) { console.error('usage: session-areas.cjs claim <path> [--note <text>]'); return 2; }
+    if (cmd === 'claim') {
+      // A path a live peer already claimed is refused (2026-12-15, macOS instance: two sessions claimed the same
+      // ledger and claim-write-gate held EACH write for the other's claim - neither could write). Equal paths only:
+      // a deeper claim inside a peer's is a handed-over sub-area and wins there; a wider one loses inside the peer's.
+      const want = norm(path.resolve(pos[0]));
+      for (const s of sessions(root, now)) {
+        if (s.id === id) continue;
+        const c = (s.claims || []).find((x) => x.path === want);
+        if (c) {
+          console.error(`session-areas: ${want} is claimed by the live session ${s.name}${c.note ? ` (${c.note})` : ''} - `
+            + 'not claimed. Send the need to that session (SendMessage), or it releases (`session-areas.cjs release <path>`).');
+          return 1;
+        }
+      }
+    }
     withLock(root, id, () => {
     const rec = loadOwn(root, id);
     rec.claims = rec.claims || [];
