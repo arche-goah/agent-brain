@@ -290,9 +290,27 @@ def permitted(cmd, allowed):
 # for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
 # curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
 RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
-           "cargo", "go", "uv", "bash"}
-INLINE = {"-c", "-e", "--eval", "-p", "--print"}
+           "powershell", "cargo", "go", "uv", "bash"}
 WRAPPERS = {"env", "command", "exec", "nohup", "time"}
+SCRIPT = re.compile(r"\.(?:sh|bash|py|cjs|mjs|js|ps1)$", re.I)
+
+
+def inline(head, opts):
+    """True when the runner's leading options hand it inline text instead of a file (Windows review of #1069: a flag
+    clustered or not first - `bash -lc`, `sh -ec`, `python3 -I -c`, `pwsh -Command`, `node -pe` - passed as a run)."""
+    for o in opts:
+        if not o.startswith("-"):
+            return False                      # the first non-option is the script: a file
+        low = o.lower()
+        if head in ("sh", "zsh", "bash") and not o.startswith("--") and "c" in o[1:]:
+            return True
+        if head in ("python", "python3", "py") and o == "-c":
+            return True
+        if head in ("pwsh", "powershell") and low in ("-command", "-c", "-encodedcommand", "-ec"):
+            return True
+        if head == "node" and (low in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"})):
+            return True
+    return False
 FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
 DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
 
@@ -307,7 +325,10 @@ def form_only(cmd):
             words = words[2:]
         if not words:
             continue
-        head = words[0].rsplit("/", 1)[-1]
+        head = re.sub(r"\.exe$", "", re.split(r"[/\\]", words[0])[-1], flags=re.I).lower()
+        # a script executed directly (`./x.sh`, `scripts/x.sh`, `core/scripts/x.py`) is a run (Windows review of #1069)
+        if SCRIPT.search(words[0]) and re.search(r"[/\\]", words[0]):
+            return False
         if len(words) > 3 and head == "git" and words[1] == "-C":
             words = ["git"] + words[3:]
         if head == "git":
@@ -321,8 +342,9 @@ def form_only(cmd):
             fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
             if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
                 return False
-        elif head in RUNNERS and len(words) > 1 and words[1] not in INLINE:
-            return False
+        elif head in RUNNERS and len(words) > 1 and not inline(head, words[1:]):
+            if any(not w.startswith("-") for w in words[1:]):
+                return False
     return True
 
 

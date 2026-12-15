@@ -754,10 +754,17 @@ def main():
         # audit-audit 2026-12-14 AA-2: the list is positive - any head that runs no program from a file is a form
         for cmd in ("rg -q word x.cjs", "echo done", "true", "sed -n 1p x.cjs", "find scripts -name x.cjs",
                     "jq -e .fixed state.json", "test -f a && sleep 0", "python3 -c 'print(1)'", "node -e 1",
-                    "bash -c 'grep -q x y'", "curl -s https://example.org | grep -q x"):
+                    "bash -c 'grep -q x y'", "curl -s https://example.org | grep -q x",
+                    # Windows review of #1069: a clustered or later inline flag is still inline text
+                    "bash -lc 'grep -q x y'", "sh -ec 'true'", "python3 -I -c 'print(1)'", "pwsh -Command Get-Date",
+                    "node -pe 1", "powershell -c 'x'"):
             ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
         for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
-                    "timeout 30 bash run.sh", "test -f a && python3 check.py"):
+                    "timeout 30 bash run.sh", "test -f a && python3 check.py",
+                    # Windows review of #1069: a script executed directly, an interpreter by path or .exe, -File
+                    "./x.sh", "scripts/x.sh", "core/scripts/x.py --check", "python.exe scripts/x.py",
+                    "bash.exe scripts/x.sh", "C:\\Python\\python.exe x.py", "powershell -File x.ps1",
+                    "python3 -I scripts/x.py"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
         ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
            "form-ok: three characters declare nothing, a reason does")
