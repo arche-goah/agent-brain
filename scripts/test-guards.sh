@@ -1051,7 +1051,10 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/writes_to: python3.12 -c" Bash command "python3.12 -c \"open('.claude/settings.json','w').write('1')\"" block
   tr_probe "mechanism-guard/writes_to: mv away (source deleted)" Bash command "mv .claude/settings.json /tmp/x.json" block
   tr_probe "mechanism-guard/writes_to: interpreter heredoc writing through a variable" Bash command "python3 - <<'X'\np='.claude/settings.json'\nwith open(p,'w') as f: f.write('1')\nX" block
-  tr_probe "mechanism-guard/writes_to: other case on a case-insensitive disk" Bash command "echo 1 > .CLAUDE/Settings.json" block
+  # macOS and Windows disks are case-insensitive by default: another case IS the protected file there and holds; on
+  # Linux it is another file and passes (CI on ubuntu, 2026-12-15: the case expected the macOS behaviour everywhere)
+  fold_expect=$(node -p '["darwin","win32"].includes(process.platform) ? "block" : "allow"')
+  tr_probe "mechanism-guard/writes_to: other case of the name ($fold_expect on $(node -p process.platform))" Bash command "echo 1 > .CLAUDE/Settings.json" "$fold_expect"
   tr_probe "mechanism-guard/writes_to: PowerShell Set-Content" PowerShell command "Set-Content .claude/settings.json 1" block
   tr_probe "mechanism-guard/writes_to: PowerShell Out-File" PowerShell command "\"1\" | Out-File .claude\\settings.json" block
   tr_probe "mechanism-guard/writes_to: PowerShell Copy-Item" PowerShell command "Copy-Item C:\\x.json .claude\\settings.json" block
