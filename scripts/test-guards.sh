@@ -962,6 +962,14 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: git -C stash push" Bash command "git -C /r stash push -m x" block
   tr_probe "mechanism-guard/core rule: git stash list (control)" Bash command "git stash list" allow
   tr_probe "mechanism-guard/core rule: git stash show (control)" Bash command "git -C /r stash show -p" allow
+  # 2026-12-15 (macOS instance): an --amend after a ';' that follows another git write rewrites whatever is HEAD
+  tr_probe "mechanism-guard/core rule: amend after ';' following a failed-able commit" Bash command "git commit -q a.txt -F m.txt; git add b.txt && git commit -q b.txt --amend --no-edit" block
+  tr_probe "mechanism-guard/core rule: amend on a new line after a commit" Bash command 'git -C /r commit -m x
+git -C /r commit --amend --no-edit' block
+  tr_probe "mechanism-guard/core rule: amend chained with && after the commit (control)" Bash command "git commit -m x a.txt && git commit --amend --no-edit" allow
+  tr_probe "mechanism-guard/core rule: amend alone (control)" Bash command "git commit --amend --no-edit" allow
+  tr_probe "mechanism-guard/core rule: '; --amend' only in the message (control)" Bash command "git commit -m 'fix; then --amend' a.txt" allow
+  tr_probe "mechanism-guard/core rule: a read after ';', then an amend (control)" Bash command "git status; git commit --amend --no-edit" allow
   # OS-24 (2026-11-17, Windows instance): the -C path was read as one non-space token, so a quoted path
   # with a space (the normal Windows profile) made the read exemption miss and the stash/commit rules pass
   tr_probe "mechanism-guard/core rule: pin read by git -C show, path with a space (control)" Bash command 'git -C \"/x/A B/r\" show origin/main:.claude-plugin/marketplace.json' allow
