@@ -36,6 +36,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { resolveBin } = require('./intent-classifier.cjs');
 const { isNotification, operatorPrompt, operatorWords, questionAnswers, answerText, isTurnEnd, projectTranscriptDir } = require('./turn-kind.cjs');
+const { replySha1 } = require('./reply-record.cjs');   // the reader's identity of the whole reply, one definition
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -291,7 +292,7 @@ if (require.main === module) {
         const text = String(inp.last_assistant_message || (t && t.last) || '');
         if (text.trim()) {
           const { verdict, ms, usage, why } = modelVerdict(text, t ? digestOf(t) : '');
-          record({ mode: 'hook', session: inp.session_id || '', ms, usage, model: verdict, ...(why ? { why } : {}), text: text.slice(-600) });
+          record({ mode: 'hook', session: inp.session_id || '', ms, usage, model: verdict, ...(why ? { why } : {}), text: text.slice(-600), sha1: replySha1(text) });
         }
       } catch (e) { /* never blocks */ }  // CHECK-OK: the classifier records and never holds a turn end; the gates read the words
       hookExit(0);

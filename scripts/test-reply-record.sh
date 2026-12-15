@@ -2,7 +2,8 @@
 # Fixture for helpers/reply-record.cjs through the Stop checks that read it (audit-audit 2026-12-14 AA-17, ledger
 # series wortmuster-*): stoppen-gate (an announcement: `announces_undone`) and commitment-carrier-gate (a promise:
 # `future_promise`). The words still trigger; the reply classifier's record of THIS reply (same session, same tail,
-# written for this turn end) decides; no record, another session's record, an older record with the same tail, a failed
+# written for this turn end, the same whole reply by its sha1 where the record names one) decides; no record, another
+# session's record, an older record with the same tail (also one landing late), a record dated in the future, a failed
 # call or an unwired log leave the words in charge. Shapes not switched keep their words whatever the record says.
 # covers: helpers/reply-record.cjs helpers/stoppen-gate.cjs helpers/commitment-carrier-gate.cjs
 # Usage: bash scripts/test-reply-record.sh   (exit 0 = pass)
@@ -18,10 +19,12 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 CWD="$T/cwd"; mkdir -p "$CWD/.claude-state"
 LOG="$CWD/.claude-state/reply-classifier.jsonl"
 
-# $1 session, $2 reply text (raw), $3 model JSON or null, $4 age in s -> one hook record as the classifier writes it.
-# Default age -3: written "after the check started", as live (the classifier takes >= 2.3 s; here the record is written
-# before the three node starts that lead to the check).
-rec() { node -e 'const [s,t,m,a]=process.argv.slice(1);process.stdout.write(JSON.stringify({at:new Date(Date.now()-1000*Number(a||0)).toISOString(),mode:"hook",session:s,model:JSON.parse(m),text:t.slice(-600)})+"\n")' "$1" "$2" "$3" "${4:--3}" >> "$LOG"; }
+# $1 session, $2 reply text (raw), $3 model JSON or null, $4 age in s, $5 the text the record names as its whole reply
+# (default $2; "-" = no `sha1`, a record of the older writer) -> one hook record as the classifier writes it: the tail
+# and the sha1 of the whole folded reply. Default age -0.9: written "after the check started", as live (the classifier
+# takes >= 2.3 s; here the record is written before the three node starts that lead to the check), and not more than
+# 1 s ahead of the clock. The sha1 is computed here, independent of the reader.
+rec() { node -e 'const [s,t,m,a,w]=process.argv.slice(1);const r={at:new Date(Date.now()-1000*Number(a||0)).toISOString(),mode:"hook",session:s,model:JSON.parse(m),text:t.slice(-600)};if(w!=="-")r.sha1=require("crypto").createHash("sha1").update((w||t).replace(/\s+/g," ").trim()).digest("hex");process.stdout.write(JSON.stringify(r)+"\n")' "$1" "$2" "$3" "${4:--0.9}" "${5:-}" >> "$LOG"; }
 
 # $1 case, $2 gate, $3 reply text (raw), $4 expect block|allow
 run() {
@@ -50,6 +53,17 @@ rec s1 "4. $A" null
 run announce-failed-call "$SG" "4. $A" block                               # model null: the words
 rec s1 "5. $A" "$M_NO" 120
 run announce-older-same-tail "$SG" "5. $A" block                           # an older reply's record never decides
+# an older reply's record that lands AFTER this check started (the async classifier was late) with the same tail: the
+# new reply puts a real announcement in front of it; the record's sha1 names the other reply, so it decides nothing
+X="Checked the bench log end to end. $(printf 'Every channel reported its frame on time and the counters stayed flat across the run. %.0s' 1 2 3 4)"
+rec s1 "$X" "$M_NO"
+run late-other-reply-same-tail "$SG" "I will build the parser next. $X" block   # RED before: the late record released it
+# a record of the older writer (no sha1) keeps the tail-and-time match
+rec s1 "6. $A" "$M_NO" -0.9 -
+run legacy-record-no-sha1 "$SG" "6. $A" allow
+# a record dated in the future (a wrong clock, a hand-written line) never decides
+rec s1 "7. $A" "$M_NO" -86400
+run future-dated-record "$SG" "7. $A" block                                # RED before: it matched every later reply
 
 # shapes not switched keep their words, whatever the record says
 Q='Report is done. Shall I merge it into main?'
