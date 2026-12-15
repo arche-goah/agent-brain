@@ -70,7 +70,8 @@ id — moves in that domain after `since`, one operator item asks whether to unp
 "humans" (names a request can address the operator by, e.g. "an <name>"), and "pr_owners"
 (further GitHub accounts or orgs whose open PRs are listed next to --owner's, e.g. the
 operator's personal account when --owner is the org; PR ids stay `<repo>#<n>`, so two
-listed owners with a repo of the same name share one id).
+listed owners with a repo of the same name share one id). "devices" adds parked entries
+for one machine only: {"<SHARED_MEMORY_SELF id>": {"parked": [...]}}.
 
 Usage:
   open-items.py [--owner <org>] [--hook-input '<SessionStart JSON>'] [--repo <shared-memory>]
@@ -89,11 +90,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from instance_key import is_self, key_for, key_in, self_key  # noqa: E402
+from instance_key import device_parked, is_self, key_for, key_in, self_key  # noqa: E402
 from project_dir import resolve_project_dir  # noqa: E402
 from shared_answers import checked_head, default_repo, own_open_requests, own_shared_shas, sibling_keys_same_os  # noqa: E402
 import shared_channels  # noqa: E402
 from merge_ready import merge_ready  # noqa: E402  (one answer for open-items and pr-ball)
+import request_done  # noqa: E402  (a request's `done:` condition, measured)
+from importlib import import_module  # noqa: E402
+_lint = import_module("shared-memory-lint")  # the one frontmatter parser of the shared memory
 OPTIONAL = re.compile(r"^optional: (.+?); unclaimed - (take it if you can and want)\s+—")
 LINE = re.compile(r"^\s*-\s+(\d{4}-\d{2}-\d{2})\s+\[([^\]]+)\]\s+([^:]+):\s+(.*?)\s*"
                   r"\(([^()]+\.md|(?:[\w.-]+/)?LOG@\d{4}-\d{2}-\d{2}#\d+)\)\s*$")
@@ -527,6 +531,15 @@ def parked_rules(cfg):
     return rules
 
 
+# Per device (2026-12-11): one brain can run on machines with different roles (a lighting desk
+# and a content machine). `devices: {"<SHARED_MEMORY_SELF id>": {"parked": ["<regex>", ...]}}`
+# parks those domains on that machine only (instance_key.device_parked, shared with pr-ball.py).
+# Unlike a brain-wide park, a REQUEST there stays parked too: the brain's other machine answers
+# it. Measured 2026-12-11: a content machine's start listed the desk machine's grandMA3 ledger
+# entries, PR and hardware requests as its own work, and the agent began a grandMA3 check there
+# until the operator stopped it.
+
+
 FM_FIELD = re.compile(r"^[^:]+:([^:]+):\s+(von|date):\s*(.+?)\s*$")
 LOG_HEAD = re.compile(r"^[^:]+:[^:]+:## (\d{4}-\d{2}-\d{2}) · ([^\s—]+)")
 
@@ -764,6 +777,9 @@ def next_release_waits(root):
 NOT_A_PROMPT = re.compile(r"^\s*(Stop hook feedback|<task-notification|<system-reminder|<local-command|<command-)")
 
 
+HEAD_RX = re.compile(r"open for us(?:: \d| \u2014| \\u2014)")
+
+
 def reached_a_human(transcript):
     """True when this session's transcript shows the open-items block at its start AND a
     human prompt after it — i.e. the list was really put in front of someone. Measured
@@ -776,7 +792,9 @@ def reached_a_human(transcript):
         with open(transcript, encoding="utf-8", errors="replace") as f:
             for line in f:
                 if not shown:
-                    shown = '"SessionStart' in line and "open for us:" in line
+                    # both head forms: `open for us: N` (before 2026-12-12) and `open for us —` (the dash also as the
+                    # JSON escape \u2014) - the new form alone left every counter at 1 (review of #1028)
+                    shown = '"SessionStart' in line and HEAD_RX.search(line) is not None
                     continue
                 try:
                     d = json.loads(line)
@@ -1071,6 +1089,32 @@ def carried_by_pr(ledger_items, pr_items, pr_state=None):
                                  "tick it or name what is left")
 
 
+def done_checked(items):
+    """Split off the requests whose own `done:` condition reads met (request_done.py): settled by their
+    evidence, never work. Measured 2026-12-12 on a Windows instance: 17+ requests printed as work at every
+    start after the PR they asked for had merged or the release had been tagged. A condition that cannot be
+    read keeps the request open and says so in its line - unreadable is not done."""
+    done = []
+    for it in items:
+        if it.get("kind") != "request" or not it.get("file"):
+            continue
+        try:
+            fm = _lint.frontmatter((Path(it["repo"]) / it["file"]).read_text(encoding="utf-8", errors="replace")) or {}
+        except OSError:  # CHECK-OK: an unreadable request file reads as no condition, so the request stays open
+            continue
+        meta = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+        res = request_done.check(_lint.listify(meta.get("done")))
+        if not res:
+            continue
+        if res[0] == request_done.DONE:
+            it["evidence"] = res[1]
+            done.append(it)
+        else:
+            it["text"] += f" [done-check {res[0]}: {res[1]}]"
+    gone = {id(i) for i in done}
+    return [i for i in items if id(i) not in gone], done
+
+
 def lookup(store, it):
     """The agent's own class wins; it is keyed by the printed id, or — for an entry with its
     own FILE — by the file name. A LOG entry matches by its full id (`<area>/LOG@<date>#<n>`):
@@ -1187,11 +1231,18 @@ def main():
     try:
         rules = parked_rules(cfg)
         parked_rx = [rx for rx, _, _ in rules]
-        names = [re.escape(n) for n in cfg.get("humans", [])]
+        names =[re.escape(n) for n in cfg.get("humans", [])]
         # "an <name>" / "to <name>", but not a machine id built from the name (name-macos).
         human_rx = re.compile(r"\b(an|to|for)\s+(" + "|".join(names) + r")\b(?![-\w])") if names else None
     except re.error:
         rules, parked_rx, human_rx = [], [], None
+    # Its own try (content review of #1000): one broken pattern for one machine must neither empty
+    # the brain-wide parks and the human addressing above nor park nothing in silence.
+    try:
+        device_rx = device_parked(cfg)
+    except re.error as e:
+        print(f"!! device park NOT applied: a pattern in open-items.json devices does not compile ({e})")
+        device_rx = []
 
     seen = load_json(seen_file, {})
     old = seen.get("items", {})
@@ -1244,6 +1295,7 @@ def main():
     failed += [f"ledger {u}" for u in led_unread]
     items = ([i for _, r in reads for i in r or []] + (pr or []) + (iss or []) + (ses or []) + (led or [])
              + wake_items(rules, pr, a.repo))
+    items, settled_req = done_checked(items)
 
     today = now.date().isoformat()
     keep = {}
@@ -1301,6 +1353,8 @@ def main():
             it["parked"] = False
             it["cls"] = "ai" if it["cls"] == "?" else it["cls"]
             it["why"] = "parked domain — answer anyway: receipt, state, when it resumes"
+        if any(r.search(it["scope"]) for r in device_rx) and it["kind"] != "wake":
+            it["parked"] = True   # this machine's role excludes the domain; another machine of the brain owns it
         if it["kind"] == "wake":   # unparking is the operator's call, never the agent's
             it["parked"], it["cls"], it["why"] = False, "human", "the party that paused it moved again"
         # Left out of a closed release for a later one: the next move is starting that release (next_release_waits).
@@ -1345,19 +1399,36 @@ def main():
                     key=lambda i: (i["cls"] == "standing", -i["n"], i["date"]))
     waiting = [i for i in items if not i["parked"] and i["cls"] == "wait"]
     parked = [i for i in items if i["parked"]]
-    count = {c: sum(1 for i in active if i["cls"] == c) for c in ("ai", "human", "?", "standing")}
-    rep = {c: sum(1 for i in active if i["cls"] == c and i["n"] > 1) for c in ("ai", "human", "standing")}
-    print(f"open for us: {len(active)} — ai {count['ai']} · human {count['human']} · unclassified {count['?']}"
-          + (f" · standing {count['standing']}" if count["standing"] else "")
-          + (f" (+{len(waiting)} waiting on others or a date)" if waiting else "")
-          + (f" (+{len(parked)} parked)" if parked else "")
-          + (f" — already reported before and still open: ai {rep['ai']} · human {rep['human']}"
-             + (f" · standing {rep['standing']}" if rep["standing"] else "")
-             if rep["ai"] or rep["human"] or rep["standing"] else ""))
+    # The head line names its OBJECTS, never one total (operator decision 2026-12-12, question tool, "Wie das Dashboard"):
+    # a total over PRs, requests, ledger entries and session ends was relayed into replies turn after turn (96, 100, 99
+    # "for us", +330 waiting) while the operator's dashboard counted 54 changes - one word, two objects, and the operator
+    # could not tell them apart. Changes (PRs) are counted by whose move they wait on, the way the dashboard filters them;
+    # tasks are named, and only those the operator acts on; the AI's own items are the list below, no count to relay.
+    changes = [i for i in items if not i["parked"] and i["kind"] == "PR"]
+    # an unclassified PR is nobody's move yet (review of #1028): its own word, never folded into "ours"
+    moves = [("ours", sum(1 for i in changes if i["cls"] in ("ai", "standing"))),
+             ("the operator's", sum(1 for i in changes if i["cls"] == "human")),
+             ("others'", sum(1 for i in changes if i["cls"] == "wait")),
+             ("not yet classified", sum(1 for i in changes if i["cls"] == "?"))]
+    mine = [i for i in active if i["cls"] == "human" and i["kind"] != "PR"]
+    print("open for us — changes (PRs) by whose move: " + (" · ".join(f"{w} {n}" for w, n in moves if n) or "none")
+          # named by what they are about, never by a file name or a session id (review of #1028)
+          + "; tasks for the operator: " + (", ".join(re.sub(r"\s+", " ", i["text"]).strip()[:50] or i["ref"] for i in mine[:5])
+                                             + (f" (+{len(mine) - 5} more below)" if len(mine) > 5 else "") if mine else "none")
+          + "; own work: the list below (no total for the operator)")
+    if os.environ.get("OPEN_ITEMS_COUNTS") == "1":   # fixture seam: the per-class counts the head line carried before
+        count = {c: sum(1 for i in active if i["cls"] == c) for c in ("ai", "human", "?", "standing")}
+        print(f"counts (fixture seam): open for us: {len(active)} — ai {count['ai']} · human {count['human']} · unclassified {count['?']}"
+              + (f" · standing {count['standing']}" if count["standing"] else "")
+              + (f" (+{len(waiting)} waiting on others or a date)" if waiting else "")
+              + (f" (+{len(parked)} parked)" if parked else ""))
     if tick:
         shown = ", ".join(i["ref"] for i in tick[:8]) + (f" (+{len(tick) - 8} more)" if len(tick) > 8 else "")
         print(f"check green — tick it: {len(tick)} ledger entr(y/ies) whose check passes "
               f"(ledger-reconcile, fresher than the ledger): {shown}")
+    if settled_req:
+        print(f"done-check met - settled, no work: {len(settled_req)} request(s) whose own `done:` condition reads met: "
+              + "; ".join(f"{i['ref']} ({i['evidence']})" for i in settled_req))
     for line in refused:
         print(f"!! open for us: {line}")
     if not saved:
@@ -1383,7 +1454,7 @@ def main():
     if len(fold) <= collapse:
         fold = []
     # --top N (operator 2026-11-03, question tool: "counts + top 5"): the session start shows the N oldest items per side
-    # (own / for the operator); the counts stay in the head line and the rest is one command away. Measured the same
+    # (own / for the operator); the head line (objects, no total since 2026-12-12) stays whole and the rest is one command away. Measured the same
     # day: the start output was 17.9 KB with the list at 10.3 KB, and Claude Code cuts hook output past 10 000 characters
     # without a sign. Unclassified items always print — they must be classified.
     hidden = {"ai": [], "human": []}
@@ -1437,7 +1508,7 @@ def main():
             print(f"- [{i['kind']}|wait] {i['date']} {i['ref']} — {i['who']}: {i['text']} — {i['wait']}")
     if parked:
         print(f"- [parked] {', '.join(i['ref'].rsplit('/', 1)[-1] for i in parked)}")
-    if count["?"]:
+    if any(i["cls"] == "?" for i in active):
         # No angle brackets in these hints: the session start escapes < and > to protect its
         # own wrapper, so '<id>' reached the operator as '&lt;id&gt;' (measured 2026-10-11).
         print("!! open for us: classify every '?' item once — core/scripts/open-items.py --classify 'ID=ai|human:WHY'")

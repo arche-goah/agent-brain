@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,22 @@ LEDGER = """# Orders
 - [x] **ticked and holds** — derived (2026-10-10)
   check: test -f marker-present
   id: ticked-holds
+
+- [x] **closed as dropped, check red** — derived (2026-10-10)
+  check: test -f marker-absent
+  exit: drop 2026-10-12 (not built)
+  id: closed-drop
+
+- [x] **closed as parked, check red** — derived (2026-10-10)
+  check: test -f marker-absent
+  - `exit: parked 2026-10-12`
+  id: closed-parked
+
+- [x] **once dropped, then done, broke again** — derived (2026-10-10)
+  check: test -f marker-absent
+  was-exit: drop 2026-10-11
+  exit: ai-does-it 2026-10-12
+  id: revived-regressed
 
 - [ ] **judgement only** — derived (2026-10-18)
   check: none — needs the operator's eye
@@ -129,6 +146,9 @@ def main():
         ok("docs/orders.md:" in done_line, "an entry without an id is named by file:line", out)
         reg = next((l for l in out.splitlines() if "whose check fails" in l), "")
         ok("ticked-regressed" in reg and "ticked-holds" not in reg, "ticked entry whose check fails = REGRESSED, the holding one not", out)
+        ok("closed-drop" not in reg and "closed-parked" not in reg,
+           "a ticked entry whose current exit is drop or parked claims no delivery: not REGRESSED", out)
+        ok("revived-regressed" in reg, "an older drop (was-exit) does not excuse the current exit: REGRESSED", out)
         ok("declared-none" not in out, "`check: none — <why>` is a declaration, never reported", out)
         nc = next((l for l in out.splitlines() if "without a `check:`" in l), "")
         ok("new-no-check" in nc and "old-no-check" not in nc, "ratchet: only open entries dated on/after ratchet_since", out)
@@ -158,11 +178,20 @@ def main():
         (R / "docs" / "orders.md").write_text(two, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
                   open(cfg, "w", encoding="utf-8"))
+        (R / ".claude-state" / "ledger-reconcile-ran.json").unlink(missing_ok=True)   # no record: ledger order
         rc, out = run(root, "--brief")
         nr = next((l for l in out.splitlines() if "not reached within" in l), "")
         ok("hangs-too" in nr, "budget: a check the budget does not reach is named as not run", out)
         ok("hangs-too" not in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "budget: a check not run is never counted as done", out)
+        # rolling (2026-12-12): the next start runs the longest-unchecked first, so the cut tail comes round
+        rc, out = run(root, "--brief")
+        # read who RAN (the timeout line), not who was not reached: that list is cut at eight names, and a ledger
+        # fixture that grows (#1001 added three entries) pushed "hangs" into "(+1 more)" - red on train/next 2026-12-13
+        ran2 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
+        names = set(re.findall(r"[\w-]+", ran2.split(":", 1)[-1].split(" - ")[0]))
+        ok("hangs-too" in names and "hangs" not in names,
+           "rolling: the check the last run did not reach runs first, the one it ran waits", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
                    "budget_s": 30, "allowed": allowed}, open(cfg, "w", encoding="utf-8"))
@@ -176,7 +205,7 @@ def main():
 
         clean = LEDGER.split("Prose after the list.")[0]
         clean = "\n\n".join(b for b in clean.split("\n\n")
-                            if "done-but-open" not in b and "ticked-regressed" not in b
+                            if "done-but-open" not in b and "ticked-regressed" not in b and "revived-regressed" not in b
                             and "new-no-check" not in b and "hangs" not in b
                             and "writes" not in b and "redirects" not in b and "git-push" not in b
                             and "list-form-" not in b)
@@ -826,6 +855,29 @@ def main():
             ok(sum(c.startswith("pr list") for c in calls) == 1, "pin lookups: the PR list is read once per run", "\n".join(calls))
             ok([c for c in calls if c.startswith("pr view")] == ["pr view 9 --json headRefOid,mergeCommit"],
                "pin lookups: only the PR the list does not carry is asked for by itself", "\n".join(calls))
+
+    # A bold id (`**id: x**` on the entry line) and a hand run with --ledger (2026-12-12, macOS instance): the bold
+    # entry carried no id, so --ids found nothing; --ledger skipped ledgers.json and judged by the core default list,
+    # naming a check "refused" that the brain allows. `sleep 0` is outside the core default, inside this config.
+    with tempfile.TemporaryDirectory() as root:
+        R = pathlib.Path(root)
+        (R / "docs").mkdir()
+        (R / ".claude" / "rules").mkdir(parents=True)
+        (R / ".claude" / "rules" / "ledgers.json").write_text(
+            json.dumps({"ledgers": ["docs/l.md"], "allowed": ["test", "sleep"]}), encoding="utf-8")
+        (R / "docs" / "l.md").write_text(
+            "- [ ] **id: bold-one** (live 2026-12-10) · class: todo · reach: project\n  check: sleep 0\n\n"
+            "- [ ] **plain** (2026-12-12)\n  id: plain-two\n  check: test -f nowhere\n", encoding="utf-8")
+        rc, out = run(root, "--ids", "bold-one,plain-two")
+        got = json.loads(out.strip() or "{}")
+        ok(got.get("bold-one") == "pass", "bold id: --ids finds an entry whose id stands as **id: x**", out)
+        ok(got.get("plain-two") == "fail", "bold id control: a plain id line still reads, its red check stays red", out)
+        rc, out = run(root, "--ledger", "docs/l.md")
+        ok("refused" not in out, "--ledger: the brain's ledgers.json `allowed` still applies to a hand run", out)
+        (R / ".claude" / "rules" / "ledgers.json").write_text(
+            json.dumps({"ledgers": ["docs/l.md"], "allowed": ["test"]}), encoding="utf-8")
+        rc, out = run(root, "--ledger", "docs/l.md")
+        ok("refused" in out, "--ledger control: a command the config does not allow is still refused", out)
 
     print()
     if fails:

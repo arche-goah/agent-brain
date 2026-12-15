@@ -592,19 +592,29 @@ fi
 # the failure then surfaced only as a bare `fatal:` from git commit — the one call here
 # without a stderr redirect. The exit code is read explicitly so "cannot tell" reaches the
 # FAIL path instead of the commit path.
-git diff --quiet -- core config/ecosystem.json .gitmodules 2>/dev/null; pin_dirty=$?
+# The pin names a RELEASED commit only (2026-12-12: an alpha that did not merge onto the new tag was restored to core/,
+# and this step committed and pushed that alpha commit, which no remote holds, as the pin). core/ counts as the pin only
+# when it sits on the release tag step 3 resolved and verified against the remote (`have`); any other checkout (an alpha,
+# a PR under test, a local v* tag on an alpha - review of #1009, note 3) is left out of the commit.
+pin_core=core
+if [ -z "${have:-}" ] || [ "$have" = none ] || [ "$(git -C core rev-parse -q --verify HEAD 2>/dev/null)" != "$have" ]; then
+  pin_core=""
+  git diff --quiet -- core 2>/dev/null || echo "NOTE core/ is not on the release tag this run resolved${tag:+ ($tag)} (an alpha, a PR checkout or a local tag) — the pin is not committed from it"
+fi
+git diff --quiet -- $pin_core config/ecosystem.json .gitmodules 2>/dev/null; pin_dirty=$?
 if [ "$pin_dirty" -gt 1 ]; then
   echo "FAIL cannot tell whether the pin moved (git diff exit $pin_dirty) — nothing committed"
   failed=1
 elif [ "$pin_dirty" -eq 1 ]; then
-  git add core config/ecosystem.json .gitmodules 2>/dev/null
+  git add $pin_core config/ecosystem.json .gitmodules 2>/dev/null
   # Commit BY PATH (core working-rules #12): since 2026-11-25 the session start runs this script by
   # itself, so it now runs beside another session's work - a bare `git commit` took whatever that
   # session had staged. Only the paths this script moves, and only those the repo tracks (a pathspec
   # that matches nothing fails the whole commit).
-  # core and .gitmodules are tracked in every brain that reaches this line (the checks at the top
-  # exit without a core/ submodule), so the array is never empty (OS-22, macOS bash 3.2).
-  own_paths=(core .gitmodules)
+  # .gitmodules is tracked in every brain that reaches this line (the checks at the top exit without a core/
+  # submodule), so the array is never empty (OS-22, macOS bash 3.2).
+  own_paths=(.gitmodules)
+  [ -n "$pin_core" ] && own_paths+=(core)
   git ls-files --error-unmatch -- config/ecosystem.json >/dev/null 2>&1 && own_paths+=(config/ecosystem.json)
   if git commit -q -m "chore(core): brain-update to the released state" -- "${own_paths[@]}"; then
     echo "OK   pin committed"

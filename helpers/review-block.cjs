@@ -68,9 +68,30 @@ function members(v) {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The text a reader sees as review prose: fenced lines and inline code spans dropped. A review that QUOTES the block
+ *  form in backticks or a fence explains it; it does not post a second block (release review 2.1.14, #984: such a review
+ *  lost its block and fell back to prose). Only the copies left here are counted - and the one that counts is still
+ *  found by the line walk in parse(), outside every fence. */
+function visible(t) {
+  let fence = null;
+  const out = [];
+  for (const l of t.split(/\r?\n/)) {
+    if (fence) {
+      const c = /^\s*(`{3,}|~{3,})\s*$/.exec(l);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const o = /^\s*(`{3,}|~{3,})/.exec(l);
+    if (o) { fence = o[1]; continue; }
+    out.push(l.replace(/(`+)[^`]*?\1/g, ''));
+  }
+  return out.join('\n');
+}
+
 function parse(text) {
   const t = String(text || '');
-  if ((t.match(BLOCK_RX) || []).length !== 1 || (t.match(KEY_ANY_RX) || []).length !== 1) return null;
+  const v = visible(t);
+  if ((v.match(BLOCK_RX) || []).length !== 1 || (v.match(KEY_ANY_RX) || []).length !== 1) return null;
   const lines = t.split(/\r?\n/);
   let fence = null, at = -1;
   for (let i = 0; i < lines.length; i++) {

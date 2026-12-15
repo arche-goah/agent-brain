@@ -114,6 +114,19 @@ ans() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"t
 check "the instance's named mode answer sets the helper scope" "$IDLE" "$T/ansh2.jsonl" allow
 { user "$PLAIN"; asst "?"; ans "Helper for the main session, plus everything else"; peer r1 main-b6 "Task 1"; asst "LIST EMPTY: done"; } > "$T/ansh3.jsonl"
 check "control: an answer that only contains the word sets nothing (whole-answer match)" "$IDLE" "$T/ansh3.jsonl" block
+# 2026-12-12: a second answer an instance names (a reserve helper), and a session PROMOTED to main by the instance's
+# succession record (helper_promoted_files; field `main` = the session id = the transcript's file name)
+node -e 'const f=process.argv[1];const d=JSON.parse(require("fs").readFileSync(f,"utf8"));d.helper_scope_answers=["helper","reserve"];d.helper_promoted_files=[".claude-state/succession.json"];require("fs").writeFileSync(f,JSON.stringify(d))' "$(native "$R/.claude/rules/autonomous-patterns.json")"
+{ user "$PLAIN"; asst "?"; ans "Reserve"; peer r1 main-b6 "Task 1"; asst "LIST EMPTY: done"; } > "$T/sess-res.jsonl"
+check "a second named answer (reserve) sets the helper scope" "$IDLE" "$T/sess-res.jsonl" allow
+printf '%s\n' '{"main":"sess-other"}' > "$R/.claude-state/succession.json"
+check "control: a promotion record naming another session leaves the helper scope" "$IDLE" "$T/sess-res.jsonl" allow
+printf '%s\n' '{"main":"sess-res"}' > "$R/.claude-state/succession.json"
+check "a helper promoted to main by the record has no helper scope: its start findings hold again" "$IDLE" "$T/sess-res.jsonl" block
+{ user "$OP_2C"; asst "Started."; } > "$T/sess-res2.jsonl"
+printf '%s\n' '{"main":"sess-res2"}' > "$R/.claude-state/succession.json"
+check "open-items: a promoted session owes the brain's report even after a helper sentence" "$OPEN" "$T/sess-res2.jsonl" block
+rm -f "$R/.claude-state/succession.json"
 mv "$T/ap.bak" "$R/.claude/rules/autonomous-patterns.json"
 # Windows review of #644 (2026-11-24, P1): "you are a helper" without the order part orders nothing
 { user "$PLAIN"; user "thanks, you are a helper - now go on with the ledger"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/praise.jsonl"

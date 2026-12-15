@@ -28,9 +28,14 @@ state. Addressees are checked against parties.json, an `answers:` target against
 a refusal writes nothing. It writes files and regenerates the index — committing and pushing
 stay the caller's step.
 
+A request may name what "done" will look like: `--done "pr <owner/repo>#<n> merged, tag <v>"`
+writes the `done:` field; open-items.py and shared-memory-index.py measure it
+(scripts/request_done.py) and show the request as settled with its evidence once every
+condition reads met - no reply needed. A form request_done.py cannot read is refused here.
+
 Usage: shared-memory-post.py request|reply|note|claim --area AREA --to A[,B] --title TEXT
          [--body TEXT | --body-file PATH] [--answers ID[,ID]] [--status S] [--repo DIR]
-         [--date YYYY-MM-DD] [--check-on OS[,OS]]
+         [--date YYYY-MM-DD] [--check-on OS[,OS]] [--done COND[,COND]]
 Exit 0 = written, 2 = refused (nothing written).
 """
 from __future__ import annotations
@@ -47,6 +52,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from importlib import import_module  # noqa: E402
+import request_done  # noqa: E402  (the forms a `done:` condition may take)
 
 _parties = import_module("shared-memory-parties")
 _lint = import_module("shared-memory-lint")
@@ -255,16 +261,31 @@ def reached(token, parties):
     return {d for d in devs if token in _parties.categories(d, parties)}
 
 
-def core_check_off_group(title, text, area, to, parties, one_machine):
+def core_check_off_group(title, text, area, to, parties, one_machine, me=(), request=False):
     """The refusal text when a core check request goes beyond the core-contributors group. As in main(), a request
     addressed to an OS is that machine's work, so its title counts as a check sentence whatever its words."""
     if one_machine or not parties or CORE_GROUP not in _parties.groups(parties):
         return ""
+    inside = _parties.group_devices(CORE_GROUP, parties)
+    # inside the group a REQUEST picks no member without a reason (operator 2026-12-12, translated: "have we dropped
+    # every rule that no instance is asked without a reason"): devices that leave out a member the group reaches
+    # (the sender's own device aside) are one-machine picks - measured that day: a core review went to one machine
+    # of a collaborator while another of his machines was the one reviewing
+    if request and area == "core" and f"group:{CORE_GROUP}" not in to:
+        got = set().union(*(reached(t, parties) for t in to)) if to else set()
+        # the sender's own person is no member to ask (operator 2026-12-12, translated: "a member is a collaborator - that should hold all
+        # their instances"): `person:<p>` or all of p's devices pass, one device of a person with more does not
+        devs = _parties.devices(parties)
+        mine = {d for d, (p, _o) in devs.items() if any(devs.get(m.lower(), (None,))[0] == p for m in me)} | {m.lower() for m in me}
+        left = sorted(inside - got - mine)
+        if got and got <= inside and left:   # a request outside the group is the rule below's (or no core check)
+            return (f"this core request picks {', '.join(to)} inside the core contributors and leaves out "
+                    f"{', '.join(left)} - address group:{CORE_GROUP} (whoever of it comes first takes it); a check "
+                    "only one machine can do: --one-machine <reason>")
     title_rule = any(t.startswith("os:") for t in to) and not re.search(r"\bcontent[- ]review\b", title, re.I)
     sentences = check_sentences(title + "\n" + text) + ([title] if title_rule else [])
     if not sentences or not (area == "core" or any(CORE_CHECK.search(s) for s in sentences)):
         return ""
-    inside = _parties.group_devices(CORE_GROUP, parties)
     wide = [t for t in to if t != f"group:{CORE_GROUP}" and not (reached(t, parties) and reached(t, parties) <= inside)]
     if not wide:
         return ""
@@ -571,6 +592,8 @@ def main() -> int:
     ap.add_argument("--check-on", default="",
                     help="a request that asks a check: the OS(es) it is asked on (" + ", ".join(OS_NAMES) +
                          "; comma separated) - declared here, never read from the words")
+    ap.add_argument("--done", default="",
+                    help="a request's own condition for done: 'pr <owner/repo>#<n> merged' or 'tag <v>' (comma separated)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -587,6 +610,12 @@ def main() -> int:
         return refuse(f"--check-on '{a.check_on}' names no OS - give {', '.join(OS_NAMES)} (comma separated), or leave it out")
     if [t for t in check_on if t not in OS_NAMES]:
         return refuse(f"--check-on takes {', '.join(OS_NAMES)}, not {', '.join(t for t in check_on if t not in OS_NAMES)}")
+    done = [c.strip() for c in a.done.split(",") if c.strip()]
+    if done and a.kind != "request":
+        return refuse(f"--done is a request's condition for done; a {a.kind} asks nothing")
+    bad = [c for c in done if not (request_done.PR.match(c) or request_done.TAG.match(c))]
+    if bad:
+        return refuse(f"--done '{bad[0]}' is no form the readers measure - give 'pr <owner/repo>#<n> merged' or 'tag <v>'")
     if check_on and a.kind != "request":
         return refuse(f"--check-on declares a check request; a {a.kind} asks no check - post it as a request")
 
@@ -646,7 +675,8 @@ def main() -> int:
         if named:
             print(f"note: this request names {', '.join(named)} in a check sentence but declares no check - it is written as a "
                   f"request WITHOUT a check; to ask one: --check-on {named[0]} (or address os:{named[0]})")
-    miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine)) \
+    miss = (a.kind in ("request", "note") and core_check_off_group(a.title, body, a.area, to, parties, a.one_machine, me,
+                                                                   a.kind == "request")) \
         or (a.kind == "request" and os_check_misaddressed(check_on, to, a.one_machine, parties)) \
         or (a.kind == "request" and one_machine_unproven(a.one_machine, a.one_machine_evidence, a.repo))
     if miss:
@@ -762,6 +792,9 @@ def main() -> int:
         meta.append(f"  hand-check-ok: {yq(a.hand_check_ok)}")
     if check_on:
         meta.append(f"  check-on: {', '.join(check_on)}")
+    if done:  # quoted: a bare ` #952` would start a YAML comment for every other reader
+        meta.append("  done:")
+        meta += [f"    - {yq(c)}" for c in done]
     text = "---\n" + f"name: {stem}\ndescription: {q}\nmetadata:\n" + "\n".join(meta) + "\n---\n\n" + body.strip() + "\n"
     log = area_dir / "LOG.md"
     old = log.read_text(encoding="utf-8")

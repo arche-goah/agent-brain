@@ -8,24 +8,20 @@
 # Usage: bash scripts/test-open-items.sh (exit 0 = pass)
 set -u
 export OPEN_ITEMS_TODAY=2026-10-29  # a standing approval's review date is judged against this, not the calendar
+export OPEN_ITEMS_COUNTS=1   # the per-class counts line, a fixture seam only (the head line carries no total since 2026-12-12)
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 SRC="$(cd "$(dirname "$0")" && pwd)/open-items.py"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+. "$(dirname "$SRC")/fixture-lib.sh"; rm -f "$FIXTURE_COUNT_FILE"   # only fixture_copy_py is used here; the suite keeps its own ok/bad
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
 [ -f "$SRC" ] || { echo "  FAIL script missing: $SRC"; exit 1; }
 
 mkdir -p "$T/core/scripts" "$T/repo/.git" "$T/root"
-cp "$SRC" "$T/core/scripts/open-items.py"
-cp "$(dirname "$SRC")/instance_key.py" "$T/core/scripts/instance_key.py"
-cp "$(dirname "$SRC")/project_dir.py" "$T/core/scripts/project_dir.py"
-cp "$(dirname "$SRC")/shared_answers.py" "$T/core/scripts/shared_answers.py"
-cp "$(dirname "$SRC")/shared_channels.py" "$T/core/scripts/shared_channels.py"
-cp "$(dirname "$SRC")/ledger-reconcile.py" "$T/core/scripts/ledger-reconcile.py"
-cp "$(dirname "$SRC")/eco_owner.py" "$T/core/scripts/eco_owner.py"
-cp "$(dirname "$SRC")/merge_ready.py" "$T/core/scripts/merge_ready.py"
+# open-items runs ledger-reconcile.py as a subprocess; their imports follow by themselves (fixture_copy.py)
+fixture_copy_py "$T/core" open-items.py ledger-reconcile.py
 # The work-ledger registry: empty here (registered nothing on purpose); the ledger cases below
 # use their own root.
 mkdir -p "$T/root/.claude/rules"; printf '%s\n' '{"ledgers": []}' > "$T/root/.claude/rules/ledgers.json"
@@ -55,7 +51,10 @@ run() { # $1 session id ("" = hand run), [$2 root]; the transcript path sits nex
 tx() {
   local p='{"type":"user","message":{"role":"user","content":"stand?"}}'
   [ "${2:-}" = notif ] && p='{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"}}'
-  printf '%s\n' '{"attachment":{"type":"hook_success","hookEvent":"SessionStart","content":"open for us: 2"}}' "$p" > "$T/tx/$1.jsonl"
+  # the head form the bootup prints since 2026-12-12; `old` as $2 writes the earlier `open for us: N` form (both count)
+  local h='open for us — changes (PRs) by whose move: none; tasks for the operator: none'
+  [ "${2:-}" = old ] && h='open for us: 2'
+  printf '%s\n' "{\"attachment\":{\"type\":\"hook_success\",\"hookEvent\":\"SessionStart\",\"content\":\"$h\"}}" "$p" > "$T/tx/$1.jsonl"
 }
 has() { case "$2" in *"$1"*) return 0;; esac; return 1; }
 
@@ -65,6 +64,11 @@ printf '%s\n' 'shared-memory open requests to this instance: 2' \
 
 out=$(run a); tx a
 has "open for us: 2" "$out" && ok "count line" || bad "count line: $out"
+# the head line names its objects and carries no total (operator 2026-12-12, "Wie das Dashboard")
+head1=$(head -1 <<<"$out")
+case "$head1" in "open for us — changes (PRs) by whose move: "*"; tasks for the operator: "*) ok "head line names changes and operator tasks";; *) bad "head line: $head1";; esac
+grep -aq '^open for us: [0-9]' <<<"$out" && bad "a total head line is still printed: $out" || ok "no total head line"
+out0=$(OPEN_ITEMS_COUNTS= run a); grep -aq 'open for us: [0-9]' <<<"$out0" && bad "the counts line leaks without the seam: $out0" || ok "without the seam no count line at all"
 has "2026-10-05 core/LOG" "$out" && ok "LOG-only request listed" || bad "LOG request missing: $out"
 has "first report" "$out" && ok "first session = first report" || bad "first report: $out"
 out=$(run a)
@@ -80,7 +84,7 @@ out=$(run d)
 has "!! reported in 4 sessions" "$out" && ok "real sessions keep counting" || bad "real session lost: $out"
 # A hand run never writes the counter — not even with a source skipped (measured 2026-10-09:
 # such a run rewrote the file and every item lost its history).
-tx d; S="$T/root/.claude-state/open-items-seen.json"; before=$(cat "$S")
+tx d old; S="$T/root/.claude-state/open-items-seen.json"; before=$(cat "$S")   # the earlier head form still counts
 OWNER= run "" >/dev/null; run "" >/dev/null
 [ "$(cat "$S")" = "$before" ] && ok "hand runs leave the counter file untouched" || bad "hand run rewrote the counter"
 out=$(run e1)
@@ -132,6 +136,28 @@ out=$(run f)
 has "open for us: 1 — ai 1" "$out" && ok "parked-domain request is answerable" || bad "parked request hidden: $out"
 has "answer anyway: receipt, state, when it resumes" "$out" && ok "parked request says how to answer" || bad "parked answer hint: $out"
 has "[parked]" "$out" && bad "request still on the parked line: $out" || ok "request off the parked line"
+# Parked for ONE machine (devices.<SHARED_MEMORY_SELF>): the request stays parked there too, since
+# the brain's other machine answers it; another machine id and no id see it as before.
+printf '%s\n' '{"devices":{"content-box":{"parked":["grandma"]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd1)
+has "[parked]" "$out" && ! has "open for us: 1 — ai 1" "$out" && ok "device-parked request stays parked on that machine" || bad "device park: $out"
+out=$(SHARED_MEMORY_SELF=desk-box run fd2)
+has "open for us: 1 —" "$out" && ! has "[parked]" "$out" && ok "negative control: another machine still lists it" || bad "device park leaked to another machine: $out"
+out=$(SHARED_MEMORY_SELF= run fd3)
+has "open for us: 1 —" "$out" && ! has "[parked]" "$out" && ok "negative control: no machine id, nothing device-parked" || bad "device park without id: $out"
+# Content review of #1000: a broken pattern for one machine keeps the brain-wide park and says so.
+printf '%s\n' '{"parked":["grandma"],"devices":{"content-box":{"parked":["(broken"]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd4)
+has "answer anyway: receipt, state, when it resumes" "$out" && ok "broken device pattern keeps the brain-wide park" || bad "broken device pattern emptied the brain-wide park: $out"
+has "device park NOT applied" "$out" && ok "broken device pattern is named" || bad "broken device pattern silent: $out"
+# The dict form of brain-wide parked, and a machine key with capitals, park too.
+printf '%s\n' '{"devices":{"Content-Box":{"parked":[{"match":"grandma"}]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd5)
+has "[parked]" "$out" && ! has "open for us: 1 — ai 1" "$out" && ok "dict entry and capitalised machine key park" || bad "dict/capital device park: $out"
+# Delta review nit: a non-string match is skipped, the run does not crash.
+printf '%s\n' '{"devices":{"content-box":{"parked":[{"match":5},"grandma"]}}}' > "$T/root/.claude/rules/open-items.json"
+out=$(SHARED_MEMORY_SELF=content-box run fd6)
+has "[parked]" "$out" && ! has "Traceback" "$out" && ok "non-string match skipped, the rest parks" || bad "non-string match: $out"
 
 # Pull requests (a saved GraphQL answer stands in for gh): whose move it is, dated waits,
 # the shown date, parked repos. Viewer = me.
@@ -299,7 +325,7 @@ has "- [PR-standing] 3 PRs: suite-x#2, owned#4, owned#9 — first report" "$outs
   && ok "many standing PRs collapse into one line" || bad "standing collapse: $outs"
 [ "$(line '[PR|standing]' "$outs" | grep -ac .)" = 1 ] && has "core#6 " "$(line '[PR|standing]' "$outs")" \
   && ok "a standing PR past its date keeps its own line" || bad "dated standing: $outs"
-has "standing 4" "$(head -1 <<<"$outs")" && ok "header still counts each standing PR" || bad "standing header: $(head -1 <<<"$outs")"
+has "standing 4" "$(line "counts (fixture seam)" "$outs")" && ok "the counts still count each standing PR" || bad "standing header: $(line "counts (fixture seam)" "$outs")"
 outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p5 "$PS")
 [ "$(grep -c -F '[PR|standing]' <<<"$outs")" = 4 ] && ! has "[PR-standing]" "$outs" \
   && ok "negative control: few standing PRs keep their lines" || bad "below threshold: $outs"
@@ -469,7 +495,7 @@ has "[request|?]" "$(line 'request-pin' "$st")" && ok "negative control: an excl
 has "[request|human]" "$(line 'request-person' "$st")" && ok "negative control: an item the data gives to a person stays human" || bad "person: $(line 'request-person' "$st")"
 has "open for us: 5 — ai 0 · human 1 · unclassified 2 · standing 2" "$st" && ok "header counts the standing items" || bad "standing header: $(head -1 <<<"$st")"
 gl=$(grep -n -F -- '- standing approval — handle these, then report what was done' <<<"$st" | cut -d: -f1)
-pl=$(grep -n -F -- 'request-person' <<<"$st" | cut -d: -f1)
+pl=$(grep -n -F -- '[request|human] 2026-10-14' <<<"$st" | cut -d: -f1)
 ml=$(grep -n -F -- 'request-mine' <<<"$st" | cut -d: -f1)
 [ -n "$gl" ] && [ "$gl" -gt "$pl" ] && [ "$ml" -gt "$gl" ] && ok "standing items form their own group after the others" || bad "standing group order: $st"
 ! grep -q "due for review" <<<"$st" && ok "a standing approval granted 18 days ago is not due" || bad "fresh approval named due: $st"
@@ -723,7 +749,7 @@ has "repeat counter NOT saved" "$out" && ok "lost counter is loud" || bad "lost 
 # --top (2026-11-03, operator: counts + top 5): the oldest N own items print, the rest is one [more] line, counts stay.
 tp=$(OPEN_ITEMS_WAIT_COLLAPSE=50 run "" "$G" | head -1)
 tt=$("$PY" "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/repo")" --root "$(native "$G")" --hook-input "{}" --top 1 2>&1)
-[ "$(head -1 <<<"$tt")" = "$tp" ] && ok "--top keeps the head line's counts" || bad "top head: '$(head -1 <<<"$tt")' vs '$tp'"
+[ "$(head -1 <<<"$tt")" = "$tp" ] && ok "--top keeps the head line whole" || bad "top head: '$(head -1 <<<"$tt")' vs '$tp'"
 [ "$(grep -c '|ai\]' <<<"$tt")" -le 1 ] && has "[more]" "$tt" && ok "--top 1 prints one own item and a [more] line" || bad "top items: $tt"
 
 # PR search over several owners (instance data `pr_owners`): one search, every owner a

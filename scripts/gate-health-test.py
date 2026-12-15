@@ -67,6 +67,12 @@ with tempfile.TemporaryDirectory() as d:
     out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(odd), "--no-cache"],
                          capture_output=True, text=True, encoding="utf-8").stdout
     ok("NOT checked" in out, "only a folder named *.jsonl and a transcript older than the window: said, not silent", out)
+    junk = d / "junk"
+    junk.mkdir()
+    (junk / "j.jsonl").write_text('not json "text"\nstill not\n', encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(junk), "--no-cache"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ok("NOT checked" in out, "a transcript without one JSON record is nothing read: said, not silent", out)
     quiet = d / "quiet"
     quiet.mkdir()
     (quiet / "q.jsonl").write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n", encoding="utf-8")

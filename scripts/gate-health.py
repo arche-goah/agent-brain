@@ -254,6 +254,18 @@ def _carries(call: str, lit: str) -> bool:
     return lit in call or json.dumps(lit)[1:-1] in call
 
 
+def holds_a_record(f: Path) -> bool:
+    """True when at least one line of `f` is a JSON object - a file of other text is no transcript read."""
+    with f.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                if isinstance(json.loads(line), dict):
+                    return True
+            except ValueError:
+                continue   # CHECK-OK: a line that is no JSON is what this asks about; none at all = "NOT checked"
+    return False
+
+
 def scan_file(f: Path, rx, gmap, way=None):
     """One transcript: {"malf": {gate: [n, what]}, "rates": {gate: [refusals, passed by own marker]}, "carry": {marker: n}}."""
     refusal, malf, gate = rx
@@ -460,10 +472,11 @@ def main(argv):
             try:
                 got = scan_file(f, rx, gmap, way)
                 got["stop"] = stop_holds(f, root)
+                got["read"] = holds_a_record(f)
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
-        read_n += 1
+        read_n += 1 if got.get("read", True) else 0
         for nm, (n, what) in got["malf"].items():
             e = malf.setdefault(nm, {"n": 0, "sessions": set(), "what": what})
             e["n"] += n

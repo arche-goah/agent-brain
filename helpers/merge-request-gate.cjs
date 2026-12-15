@@ -64,6 +64,14 @@ function readPr(t) {
   return JSON.parse(out);
 }
 
+// The login gh acts as; with the PR's author it decides "is this mine?" (scripts/instance_key.py is_self).
+function viewerLogin() {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  const args = ['api', 'user', '--jq', '.login'];
+  return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
+    { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
 // The OS verdict of a line is read by the ONE reader of OS reviews, shared with release-preflight check 8
 // (two readers disagreed on the same threads, measured 2026-11-06 - see helpers/os-review.cjs).
 const { saysOk, saysNo, formSays, NAME_RX } = require('./os-review.cjs');
@@ -395,4 +403,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
+module.exports = { gate, target, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

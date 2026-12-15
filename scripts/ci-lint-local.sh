@@ -22,6 +22,8 @@
 # output is printed) · 2 = the workflow or a job could not be read · 3 = no step failed, but a step could not run here
 # (GitHub context without a local value, a tool not installed): named NOT CHECKED; under --commit named, exit 0.
 set -u
+# run from a git hook, the hook's repo variables would steer every fixture's `git -C <temp>` into this repo (2026-12-12)
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${CI_LINT_ROOT:-$HERE/..}" && pwd)"   # CI_LINT_ROOT: the fixture's synthetic repo
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)

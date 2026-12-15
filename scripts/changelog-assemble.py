@@ -14,7 +14,11 @@ still stands under `## Unreleased` (entries written before the switch), writes t
 and deletes the fragments. Refuses when the version section exists already or when
 there is nothing to release.
 
-Usage: changelog-assemble.py X.Y.Z [--root DIR] [--date YYYY-MM-DD] [--dry-run]
+--fold: the version section exists and its tag does not (release.sh wagon checks that): the fragments are appended
+to the END of that section instead (2026-12-11, release 2.1.14: a fix the one review round asked for merged after
+the wagon, the cut refused the existing section, and its fragment was folded in by hand).
+
+Usage: changelog-assemble.py X.Y.Z [--root DIR] [--date YYYY-MM-DD] [--dry-run] [--fold]
 Exit 0 written (or dry-run), 1 refused, 2 usage.
 """
 import argparse
@@ -45,6 +49,7 @@ def main():
     ap.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parent.parent))
     ap.add_argument("--date", default=datetime.date.today().isoformat())
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--fold", action="store_true")
     a = ap.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", a.version):
         print("usage: changelog-assemble.py X.Y.Z (no leading v)", file=sys.stderr)
@@ -52,8 +57,12 @@ def main():
     root = pathlib.Path(a.root)
     cl = root / "CHANGELOG.md"
     text = cl.read_text(encoding="utf-8")
-    if re.search(rf"^## {re.escape(a.version)}( |$)", text, re.M):
+    have = re.search(rf"^## {re.escape(a.version)}( |$).*?(?=^## |\Z)", text, re.M | re.S)
+    if have and not a.fold:
         print(f"refused: CHANGELOG.md already has a '## {a.version}' section")
+        return 1
+    if a.fold and not have:
+        print(f"refused: --fold needs an existing '## {a.version}' section")
         return 1
 
     frags = fragments(root)
@@ -61,7 +70,7 @@ def main():
     # settles it (`settles-debt: <slug>`, helpers/change-level.cjs) must survive the cut.
     parts = [(p.read_text(encoding="utf-8").strip() + f" <!-- fragment: {p.stem} -->")
              if p.read_text(encoding="utf-8").strip() else "" for p in frags]
-    m = UNRELEASED.search(text)
+    m = None if a.fold else UNRELEASED.search(text)
     legacy = m.group(1).strip() if m else ""
     if legacy:
         parts.append(legacy)
@@ -71,14 +80,17 @@ def main():
         return 1
 
     section = f"## {a.version} — {a.date}\n\n" + "\n\n".join(parts) + "\n\n"
-    if m:
+    if a.fold:
+        joined = "\n\n".join(parts)
+        text = text[:have.start()] + text[have.start():have.end()].rstrip("\n") + "\n\n" + joined + "\n\n" + text[have.end():]
+    elif m:
         text = text[:m.start()] + section + text[m.end():]
     else:
         first = re.search(r"^## ", text, re.M)
         at = first.start() if first else len(text)
         text = text[:at] + section + text[at:]
 
-    print(f"{'would write' if a.dry_run else 'wrote'} ## {a.version}: {len(frags)} fragment(s)"
+    print(f"{'would write' if a.dry_run else 'wrote'} ## {a.version}: {len(frags)} fragment(s){' folded in' if a.fold else ''}"
           f"{' + the old ## Unreleased entries' if legacy else ''}")
     if a.dry_run:
         return 0

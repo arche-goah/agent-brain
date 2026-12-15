@@ -21,7 +21,7 @@
       "instead": "Start the same command detached (Bash run_in_background, or Monitor) and keep working; read its summary line before claiming green (Working Rule #13)."
     },
     {
-      "pattern": "(?:^|[\\n;&|(]|\\b(?:until|while|if|then|do|else|time|nohup|exec)\\s)\\s*(?:(?:env|command)\\s+)?(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:bash|sh|zsh)\\s+)?(?!([A-Za-z_]\\w*)=(?![^\\n]*(?:[;&|(\\n]|\\b(?:bash|sh|zsh|exec|nohup|time)\\s)\\s*(?:(?:bash|sh|zsh)\\s+)?[\"']?\\$\\{?\\1\\b))(?:\\S*/)?core-(?:merge|push)-lint\\.sh\\b",
+      "command_word": "^core-(?:merge|push)-lint\\.sh$",
       "foreground_only": true,
       "was": "running core-merge-lint.sh or core-push-lint.sh in the foreground - both run ci-lint-local.sh plus the touched fixture suites; measured 2026-10-31 on the macOS instance: a merge lint held the session for over 3 min until the operator moved it to the background by hand (ported 2026-11-17 from that instance's rule, which stood in no core file)",
       "instead": "Start the same command detached (Bash run_in_background) and keep working; read its GREEN/RED line before pushing or merging (Working Rule #13). Several PRs: one clone each through CORE_MERGE_LINT_CLONE, in parallel."
@@ -163,6 +163,7 @@
       "instead": "Core update: `bash core/scripts/brain-update.sh` (follows the pin of the enabled channel). A single suite plugin: `claude plugin marketplace update <marketplace>` first, then `claude plugin update <plugin>@<marketplace>`. If the refresh already ran in this session, repeat the command with `# MECHANISM-OK: marketplace refresh ran in this session`."
     },
     {
+      "command_word": "^core-push-lint\\.sh$",
       "pattern": "(?:^|[\\n;&|(])\\s*(?:bash\\s+)?\\S*core-push-lint\\.sh\\s+(?!--fast)",
       "was": "a full core push lint (lint jobs plus every fixture suite, ~17 min, one run per machine) for a single branch instead of once at a merge train's head - measured 2026-11-11 on the macOS instance: ten PRs linted in full one by one, a queue of ~2 h, another machine waiting on it; ported 2026-11-17 with core-push-lint.sh",
       "instead": "A branch push: `bash core/scripts/core-push-lint.sh --fast <worktree>` (seconds, stamp `<sha>.fast.ok`, which the push gate accepts). A fix to a train member goes into the train head (`merge-train.sh`): one lint, one CI run, one hand check per OS at the head. A full run at a train head only: the same command with `# MECHANISM-OK: train head <name>`. A release head that `node helpers/release-only.cjs <dir> <reviewed head> <release head>` calls release-only (changelog text and the version line) gets `--fast`: the full run of the head below it counts (2026-12-03, release 2.1.8)."

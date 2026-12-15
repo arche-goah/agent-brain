@@ -13,6 +13,9 @@ remembered — a wired gate that refuses, a data row such a gate reads, or a CI 
 is prose, however carefully worded.
 
 Classes per entry (strongest carrier named on its `Carrier:` lines wins):
+  PATH     the carrier line DECLARES a shaped path - `tool: <file>`, `writer: <file>`, `default: <file>` or
+           `reader: <file>` - and that file exists and has a test (manifest 2026-12-10: shape the path before a
+           record or a hold). A script only named, or declared without a test, stays REPORT. Binds like GATE.
   GATE     a named file is a hook command wired in the plugin's hooks/hooks.json or the brain's
            settings, or a .json data file whose name a wired helper reads, or a .github/workflows file;
            or a backticked id that is a rule id in a mechanism-rules.json. Untested gates are flagged.
@@ -26,7 +29,7 @@ Usage: carrier-audit.py [--repo DIR] [--protocol FILE] [--since YYYY-MM-DD] [--g
        carrier-audit.py --presence [lesson-carriers.py options]  — does an entry/memory NAME a carrier at all
   (the presence question, implemented in lesson-carriers.py; one entry point for both strengths since 2026-11-02).
   report mode (default): every entry with its class, then a summary; exit 0.
-  --gate: exit 1 when an entry dated on/after --since is not GATE/PENDING and has no operator-ok —
+  --gate: exit 1 when an entry dated on/after --since is not GATE/PATH/PENDING and has no operator-ok —
           the blocking form for a hook or CI.
 Instance data: .claude/rules/lesson-carriers.json (protocol, carrier_keys, entry_heading, other_keys —
 the instance's names for the non-carrier keys that end a carrier block) — shared with lesson-carriers.py.
@@ -68,6 +71,7 @@ MECH_EXT = re.compile(r"[\w./-]+\.(?:cjs|mjs|js|py|sh|ps1|json|ya?ml)\b")
 PR_REF = re.compile(r"(?:#|PR\s*#?)(\d{1,5})\b")
 BACKTICK = re.compile(r"`([^`\s]{2,80})`")
 BACKTICK_SPACED = re.compile(r"`([^`\n]{6,200})`")   # a permission rule is quoted whole: `Bash(<cmd> <args>)`
+PATH_DECL = re.compile(r"(?<![\w-])(?:tool|writer|default|reader)\s*:\s*`?([\w./-]+\.(?:cjs|mjs|js|py|sh|ps1))\b", re.I)
 OPERATOR_OK = re.compile(r"operator-ok\s*:\s*[\"“„].{6,}[\"”“]", re.I)
 
 
@@ -251,6 +255,11 @@ def classify(ctext, ctx):
         elif cls != "GATE" and not fp.endswith((".md",)):
             cls = cls or "REPORT"
             found.append(base + " (report only)")
+    for tok in PATH_DECL.findall(ctext):
+        fp = find_file(tok, ctx["roots"])
+        if fp and cls != "GATE" and has_test(fp, ctx["roots"]):
+            cls = "PATH"
+            found.append(f"declared path {os.path.basename(fp)}")
     for tok in BACKTICK.findall(ctext):
         if tok in ctx["rule_ids"]:
             cls = "GATE"
@@ -340,7 +349,7 @@ def main():
     counts = {}
     for r in rows:
         counts[r["class"]] = counts.get(r["class"], 0) + 1
-    bad = [r for r in rows if r["class"] not in ("GATE", "PENDING", "OPERATOR-OK")]
+    bad = [r for r in rows if r["class"] not in ("GATE", "PATH", "PENDING", "OPERATOR-OK")]
     for n in dict.fromkeys(UNREADABLE):  # on stderr in --json mode, so the JSON on stdout stays parseable
         print(f"carrier-audit: unreadable: {n}", file=sys.stderr if a.json else sys.stdout)
     if a.json:
@@ -352,8 +361,9 @@ def main():
         print("carrier-audit summary: entries=%d %s not-binding=%d" % (
             len(rows), " ".join(f"{k.lower()}={v}" for k, v in sorted(counts.items())), len(bad)))
         if a.gate and bad:
-            print("carrier-audit: a lesson about what the AI does must name a mechanism that BINDS — a wired gate, a data "
-                  "row a wired gate reads, a mechanism-rules id or a CI step (build it in this commit). Prose only with the "
+            print("carrier-audit: a lesson about what the AI does must name a mechanism that BINDS — a tested tool, writer, "
+                  "default or reader declared as `writer: <file>` (etc.), a wired gate, a data row a wired gate reads, a "
+                  "mechanism-rules id or a CI step (build it in this commit). Prose only with the "
                   "operator's quoted word on the carrier line: operator-ok: \"<quote>\" (date).")
     return 1 if (a.gate and bad) else 0
 

@@ -18,7 +18,7 @@ fail=0
 # ok/bad, the subject and the decision come from the shared fixture library: in the core repo a missing subject is a
 # FAIL (measured 2026-11-29: stoppen-gate was looked up under scripts/hooks/, so its two cases were skipped in the core
 # on every run), and a block is the decision field; the marker each case names is checked on top.
-. "$(dirname "$0")/fixture-lib.sh"
+. "$ROOT/scripts/fixture-lib.sh"
 
 # $1 name, $2 hook path, $3 transcript, $4 block|allow, $5 expected marker (block only)
 run_hook() {

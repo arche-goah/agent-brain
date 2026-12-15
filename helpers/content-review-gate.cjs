@@ -817,6 +817,37 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
     `head with a line for every member. Needed: ${form}.`);
 }
 
+// `gh pr merge` flags that take a value: their value is never read as a method flag.
+const GH_MERGE_VALUE = new Set(['-A', '--author-email', '-b', '--body', '-F', '--body-file', '--match-head-commit', '-t', '--subject', '-R', '--repo']);
+const PFLAG_TRUE = /^(1|t|T|TRUE|true|True)$/;
+/** The merge methods one parsed `gh pr merge …` call asks for, the way gh's flag parser reads them: long flags with an
+ * optional `=bool`, combined short flags (`-sd`), and a value-taking short flag ending the cluster (`-Ro/r`). */
+function mergeMethods(w) {
+  const got = new Set();
+  const SHORT = { m: 'merge', s: 'squash', r: 'rebase' };
+  for (let i = 3; i < w.length; i++) {
+    const a = w[i];
+    if (a === '--') break;
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const f = eq < 0 ? a : a.slice(0, eq);
+      if (GH_MERGE_VALUE.has(f)) { if (eq < 0) i++; continue; }
+      const m = /^--(merge|squash|rebase)$/.exec(f);
+      if (m && (eq < 0 || PFLAG_TRUE.test(a.slice(eq + 1)))) got.add(m[1]);
+      continue;
+    }
+    if (!/^-./.test(a)) continue;
+    for (let k = 1; k < a.length; k++) {
+      const c = a[k];
+      if (SHORT[c]) {
+        if (a[k + 1] === '=') { if (PFLAG_TRUE.test(a.slice(k + 2))) got.add(SHORT[c]); break; }
+        got.add(SHORT[c]);
+      } else if (GH_MERGE_VALUE.has('-' + c)) { if (k === a.length - 1) i++; break; }
+    }
+  }
+  return got;
+}
+
 function checkMerge(cmd, ps, cwd) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
   if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
@@ -827,6 +858,21 @@ function checkMerge(cmd, ps, cwd) {
   // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its
   // CI only; its content is judged once, at the release PR (checkRelease below).
   if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
+    // A member enters train/next as a MERGE commit: the release reads its members from those (train-members.cjs) and
+    // refuses every other commit - but only at the release, when the branch can no longer be changed without a rewrite
+    // (release 2.1.14, #994 squash-merged). The wrong merge method is refused here, before anything is written.
+    // Read from the parsed words (quotes, comments, `;`/`&&` neighbours, PowerShell and `bash -c` handled by the shared
+    // tokenizer); only an unparseable command (a heredoc) falls back to the raw text, quotes and comments taken out.
+    const ok = hits === null
+      ? (() => {
+        const bare = String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
+        return /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(bare) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(bare);
+      })()
+      : hits.every((w) => { const m = mergeMethods(w); return m.size === 1 && m.has('merge'); });
+    if (!ok) {
+      return block(`${t.repo}#${t.nr} - a PR into ${RELEASE_BRANCH} is merged with a merge commit, named as the one method ` +
+        '(`gh pr merge --merge`); a squash or rebase leaves a commit no member review can be read from, and the release holds on it.');
+    }
     console.error(`content-review-gate: ${t.repo}#${t.nr} goes into ${RELEASE_BRANCH} - no review of its own; the release PR's review judges it`);
     return 0;
   }

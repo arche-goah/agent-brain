@@ -11,6 +11,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 SRC="$(cd "$(dirname "$0")" && pwd)/open-items.py"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+. "$(dirname "$SRC")/fixture-lib.sh"; rm -f "$FIXTURE_COUNT_FILE"   # only fixture_copy_py is used here; the suite keeps its own ok/bad
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -18,12 +19,7 @@ has() { case "$2" in *"$1"*) return 0;; esac; return 1; }
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 
 mkdir -p "$T/core/scripts" "$T/root/.claude/rules" "$T/repo"
-cp "$SRC" "$T/core/scripts/open-items.py"
-cp "$(dirname "$SRC")/instance_key.py" "$T/core/scripts/instance_key.py"
-cp "$(dirname "$SRC")/project_dir.py" "$T/core/scripts/project_dir.py"
-cp "$(dirname "$SRC")/shared_answers.py" "$T/core/scripts/shared_answers.py"
-cp "$(dirname "$SRC")/shared_channels.py" "$T/core/scripts/shared_channels.py"
-cp "$(dirname "$SRC")/merge_ready.py" "$T/core/scripts/merge_ready.py"
+fixture_copy_py "$T/core" open-items.py   # its imports follow by themselves (fixture_copy.py)
 printf '%s\n' 'print("shared-memory open requests to this instance: 0")' > "$T/core/scripts/shared-memory-inbox.py"
 
 # A real git repo standing in for the shared memory, read at origin/main like the real one.
@@ -65,7 +61,7 @@ prs peer-x 2026-10-20T08:00:00Z desk-suite
 out=$(run)
 has "[wake|human] 2026-10-20 lightdesk" "$out" && ok "a new PR of the party wakes the domain (human item)" || bad "PR did not wake: $out"
 has "ask the operator whether to unpark" "$out" && ok "the line says what to do" || bad "no instruction: $out"
-has "human 1" "$out" && ok "counted as an operator item" || bad "not counted as human: $out"
+has "tasks for the operator: parked domain lightdesk" "$out" && ok "named as an operator task in the head line" || bad "not named as an operator task: $out"
 
 # 4. a shared-memory fact file of the party after since (PR old again)
 prs peer-x 2026-09-09T10:00:00Z desk-suite

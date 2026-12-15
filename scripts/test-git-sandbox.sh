@@ -117,5 +117,19 @@ for f in "$HERE"/*test*.py; do
 done
 [ -z "$unsbp" ] && ok "every python fixture that pushes isolates its git config" || bad "python pushes without git_sandbox or GIT_CONFIG_GLOBAL:$unsbp"
 
+# Inherited repo variables (2026-12-12): a fixture run from a git hook got the hook's GIT_DIR, and its `git -C <temp>` commits
+# landed in the outer repo (eight on core's local main). Both helpers drop them; the control shows git really follows GIT_DIR.
+git init -q "$T/outer"; git -C "$T/outer" -c core.hooksPath=/dev/null commit -q --allow-empty -m outer
+git init -q "$T/inner"
+GIT_DIR="$T/outer/.git" git -C "$T/inner" -c core.hooksPath=/dev/null commit -q --allow-empty -m leaked >/dev/null 2>&1
+[ "$(git -C "$T/outer" log -1 --format=%s)" = leaked ] && ok "control: an inherited GIT_DIR steers git -C <temp> into the outer repo" \
+  || bad "control: GIT_DIR did not reach the outer repo"
+git -C "$T/outer" -c core.hooksPath=/dev/null commit -q --allow-empty -m outer
+GIT_DIR="$T/outer/.git" bash -c '. "$1/git-sandbox.sh"; git -C "$2" -c core.hooksPath=/dev/null commit -q --allow-empty -m sh' _ "$HERE" "$T/inner" >/dev/null 2>&1
+GIT_DIR="$T/outer/.git" "$PY" -c "import sys, subprocess; sys.path.insert(0, sys.argv[1]); import git_sandbox
+subprocess.run(['git', '-C', sys.argv[2], '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'py'])" "$HERE" "$T/inner" >/dev/null 2>&1
+[ "$(git -C "$T/outer" log -1 --format=%s)" = outer ] && [ "$(git -C "$T/inner" log --format=%s | tr '\n' ' ')" = "py sh " ] \
+  && ok "both helpers drop an inherited GIT_DIR: the commits stay in the temp repo" || bad "GIT_DIR leaked past the helper: outer=$(git -C "$T/outer" log -1 --format=%s) inner=$(git -C "$T/inner" log --format=%s | tr '\n' ' ')"
+
 if [ "$fail" -eq 0 ]; then echo "test-git-sandbox: all green"; else echo "test-git-sandbox: FAILED"; fi
 exit "$fail"

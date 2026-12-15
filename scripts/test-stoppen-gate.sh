@@ -190,6 +190,12 @@ run_case_turn agent-sync-result-no-waiter '"Agent fertig. Next, I will read its 
 run_case_turn waiter-unrelated-de '"Fuer #6 bittet er um ein Review, das mache ich als Naechstes."' block "$DE" "$MON"
 run_case_turn waiter-unrelated-en '"Watcher armed. Next, I will review PR 6."' block "$CWD" "$MON"
 run_case_turn waiter-unrelated-wakeup '"Wakeup gesetzt. Arbeite weiter in zehn Minuten."' block "$DE" "$WAKE"
+# A named RUNNING line next to a live waiter says what is waited for (2026-12-13 finding: 67 of 163 holds
+# were such announcements, passed only by reworded re-issues); without a live waiter it excuses nothing.
+run_case_turn waiter-running-line '"Watcher armed. Next, I will review PR 6.\nRUNNING: collab-watch - the review follows its event"' allow "$CWD" "$MON"
+run_case_turn waiter-running-line-bold '"Mache das als Naechstes.\n**RUNNING:** CI auf #6 - danach Merge"' allow "$DE" "$MON"
+run_case_turn running-line-no-waiter '"Next, I will review PR 6.\nRUNNING: collab-watch"' block "$CWD" "$FG"
+run_case_turn running-word-midline '"Watcher armed. Next, I will review PR 6, the RUNNING: state is fine."' block "$CWD" "$MON"
 # ...but a waiter that already reported its end waits for nothing.
 run_case_turn waiter-ended '"CI gruen. Arbeite weiter am Handoff."' block "$DE" "$BG
 $END"

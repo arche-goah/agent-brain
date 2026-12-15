@@ -11,6 +11,8 @@ git init -q --bare "$T/origin.git"
 git init -q -b main "$T/w"
 mkdir -p "$T/w/.claude-plugin" "$T/w/changelog.d" "$T/w/scripts" "$T/w/helpers"
 cp "$SRC/scripts/release.sh" "$SRC/scripts/changelog-assemble.py" "$T/w/scripts/"
+# the hold reader release.sh tag runs in the brain, with the machine-key.sh it sources
+cp "$SRC/scripts/core-update-hold.sh" "$SRC/scripts/machine-key.sh" "$T/w/scripts/" || bad "fixture input: scripts/core-update-hold.sh missing"
 # the helpers release.sh names, read from release.sh itself - never a hand list (2026-12-10: the list missed
 # train-members.cjs after #919); all of helpers/ would bring gates that judge the fixture's own commits
 for h in $(grep -o 'helpers/[a-z0-9-]*\.cjs' "$SRC/scripts/release.sh" | sort -u); do cp "$SRC/$h" "$T/w/helpers/"; done
@@ -37,6 +39,83 @@ merge="$(G rev-parse HEAD)"
 printf 'late\n' > "$T/w/late.txt"; G add late.txt; G commit -q -m "a PR merged after the train"; G push -q origin main
 out="$(R tag 1.0.1)"; rc=$?
 if [ $rc -eq 0 ] && [[ "$out" == *"PIN-CHECK GREEN"* ]]; then ok "tag + pin check green after the merge"; else bad "tag rc=$rc: $out"; fi
+[[ "$out" == *"NOTE no brain around this core clone"* ]] && ok "a clone outside a brain: the local update is named, not run" || bad "no-brain note missing: $out"
+# the releasing brain installs the release (2026-12-12: pinned and closed, the next start installed it after the plugins
+# loaded - two restarts): after a green pin check its brain-update.sh runs with BRAIN_UPDATE_ROOT set to that brain
+# The brain: a git repo whose core/ is a clean checkout detached on a tag (the normal state - the hold reader passes it),
+# pinned as a gitlink. The stub update logs its run and, given UPD_PIN, commits that sha as the brain's core pin.
+mkdir -p "$T/brain/core/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "ran root=%s\n" "$BRAIN_UPDATE_ROOT" > "$UPD_LOG"' \
+  '[ -d "$BRAIN_UPDATE_ROOT/.claude-state/brain-update-auto.lock" ] && echo "lock held during the run" >> "$UPD_LOG"' \
+  'if [ -n "${UPD_PIN:-}" ]; then git -C "$BRAIN_UPDATE_ROOT" update-index --cacheinfo "160000,$UPD_PIN,core" && git -C "$BRAIN_UPDATE_ROOT" -c user.name=t -c user.email=t@example.invalid commit -q -m pin; fi' \
+  '[ -n "${UPD_SLEEP:-}" ] && sleep "$UPD_SLEEP"' \
+  'exit "${UPD_RC:-0}"' > "$T/brain/core/scripts/brain-update.sh"
+GC() { git -C "$T/brain/core" -c user.name=t -c user.email=t@example.invalid "$@"; }
+GB() { git -C "$T/brain" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git init -q "$T/brain/core"; GC add -A; GC commit -q -m core; GC tag v0.9.0; GC checkout -q --detach v0.9.0
+git init -q "$T/brain"; GB update-index --add --cacheinfo "160000,$(GC rev-parse HEAD),core"; GB commit -q -m brain
+U() { RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R tag 1.0.1; }
+# review of #1009, blocking 1: the brain's standing holds bind the release's update as they bind the automatic one
+mkdir -p "$T/brain/.claude/rules"; printf '{"hold_until": "2999-01-01", "reason": "show day"}\n' > "$T/brain/.claude/rules/core-update.json"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: held until 2999-01-01"*"show day"*"bring $T/brain to v1.0.1 by hand: bash core/scripts/brain-update.sh"* ]]; then
+  ok "a hold date in the brain: the update is not run, the release ends 0 with the held NOTE"
+else bad "held by date rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+# delta review of #1009: a broken reader (fails silently, or truncated to 0 bytes) is no "no hold" - the show-day hold
+# above must still hold. Only the reader's explicit `-` lets the update run.
+printf 'exit 2\n' > "$T/w/scripts/core-update-hold.sh"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: the hold reader"*"failed (rc 2"* ]]; then
+  ok "a hold reader that exits 2 silently holds the update"
+else bad "reader exit 2 rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+: > "$T/w/scripts/core-update-hold.sh"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: the hold reader"*"failed (rc 0, no answer)"* ]]; then
+  ok "an empty hold reader (0 bytes) holds the update"
+else bad "empty reader rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+cp "$SRC/scripts/core-update-hold.sh" "$T/w/scripts/core-update-hold.sh"
+rm -f "$T/brain/.claude/rules/core-update.json"
+mkdir -p "$T/brain/.claude-state/brain-update-auto.lock"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 0 ] && [ ! -e "$T/upd.log" ] && [[ "$out" == *"NOTE local update held: an automatic run is still going"* ]]; then
+  ok "an automatic run still going (its lock): the update is not run, the release ends 0 with the held NOTE"
+else bad "held by lock rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+# a lock older than an hour is a run that died: taken over, as at a session start
+touch -t 200001010000 "$T/brain/.claude-state/brain-update-auto.lock"
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ -e "$T/upd.log" ] && [[ "$out" != *"local update held"* ]] && [ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then
+  ok "a lock older than an hour is taken over and released"
+else bad "stale lock rc=$rc ran=$([ -e "$T/upd.log" ] && echo yes || echo no): $out"; fi
+# review of #1009, blocking 2: exit 0 without the pin on the tag (beta plugin not enabled / not installed) is no success
+rm -f "$T/upd.log"; out="$(U)"; rc=$?
+if [ $rc -eq 1 ] && [ -e "$T/upd.log" ] && [[ "$out" == *"LOCAL UPDATE FAILED"*"committed core pin is $(GB rev-parse HEAD:core), not v1.0.1"* ]] && [[ "$out" != *"LOCAL UPDATE: "* ]]; then
+  ok "an update that ends 0 with the brain's pin not on the tag fails the tag step"
+else bad "update 0 without the pin rc=$rc: $out"; fi
+out="$(UPD_RC=1 U)"; rc=$?
+[ $rc -ne 0 ] && [[ "$out" == *"LOCAL UPDATE FAILED"* ]] && ok "a failed local update fails the tag step" || bad "failed update rc=$rc: $out"
+[ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ] && ok "the lock is released after a failed update" || bad "the lock outlived a failed update"
+rm -f "$T/upd.log"; out="$(UPD_PIN="$merge" U)"; rc=$?
+if [ $rc -eq 0 ] && grep -q "ran root=$T/brain" "$T/upd.log" 2>/dev/null && [[ "$out" == *"LOCAL UPDATE: "* ]] && [ "$(GB rev-parse HEAD:core)" = "$merge" ]; then
+  ok "after a green pin check the brain's update runs on that brain and its pin is read back on the tag"
+else bad "local update rc=$rc log=$(cat "$T/upd.log" 2>/dev/null): $out"; fi
+# delta review of #1009: the release TAKES the start's lock for its update, so a session start meanwhile holds
+if grep -q "lock held during the run" "$T/upd.log" 2>/dev/null && [ ! -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then
+  ok "the release holds the auto-update lock during its update and releases it after"
+else bad "lock during/after: log=$(cat "$T/upd.log" 2>/dev/null), lock after=$([ -d "$T/brain/.claude-state/brain-update-auto.lock" ] && echo yes || echo no)"; fi
+# third review of #1009: TERM to release.sh alone while its update still runs must not free the lock (an EXIT trap did,
+# and a start could begin a second update next to the orphan)
+rm -f "$T/upd.log"
+(cd "$T/w" && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+  RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" UPD_PIN="$merge" UPD_SLEEP=3 exec bash scripts/release.sh tag 1.0.1 >/dev/null 2>&1) &
+rp=$!
+for _ in $(seq 1 100); do grep -q '^ran ' "$T/upd.log" 2>/dev/null && break; sleep 0.1; done
+kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+if [ -d "$T/brain/.claude-state/brain-update-auto.lock" ]; then ok "TERM to the release during its update leaves the lock (no second update beside the orphan)"
+else bad "TERM freed the lock while the update ran on"; fi
+sleep 3; rmdir "$T/brain/.claude-state/brain-update-auto.lock" 2>/dev/null
+rm -f "$T/upd.log"
+out="$(RELEASE_BRAIN="$T/brain" UPD_LOG="$T/upd.log" R check 1.0.2)"
+[ ! -e "$T/upd.log" ] && ok "negative control: check alone never runs the update" || bad "check ran the update"
 if [ "$(git -C "$T/origin.git" rev-parse -q --verify 'refs/tags/v1.0.1^{commit}')" = "$merge" ]; then ok "the tag sits on the train's merge, not on the later commit"; else bad "tag not on the train's merge"; fi
 if out="$(R check 1.0.2)"; then bad "check green for 1.0.2: $out"; else ok "check of an unreleased version is red"; fi
 
@@ -91,4 +170,28 @@ else bad "green full run rc=$rc: $out"; fi
 if grep -q "run view 77" "$T/gh.log" && grep -q 'portability (windows-latest)' "$T/gh.log" && grep -q 'portability (macos-latest)' "$T/gh.log" && grep -q 'portability (ubuntu-latest)' "$T/gh.log"; then
   ok "the job count reads the three exact required check names of that run"
 else bad "gh calls: $(cat "$T/gh.log")"; fi
+# a fix the review round asked for merges AFTER the wagon (2026-12-11, 2.1.14 #993: folded into the section by hand):
+# a second wagon run folds its fragment into the existing, untagged section
+G checkout -q -b fix-c train/next
+printf -- '- **c fix** (test: T0)\n' > "$T/w/changelog.d/fix-c.md"; G add -A; G commit -q -m "fix: c"
+G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #3 from o/fix-c" fix-c
+late="$(G rev-parse HEAD)"
+out="$(GH_RUN=77 GH_RAN=3 W)"; rc=$?
+cl="$(cat "$T/w/CHANGELOG.md")"
+if [ $rc -eq 0 ] && [ "$(G rev-parse HEAD^)" = "$late" ] && [ "$(grep -c '^## 1.0.2' "$T/w/CHANGELOG.md")" = 1 ] \
+   && [ ! -f "$T/w/changelog.d/fix-c.md" ] && [ "${cl%%c fix*}" != "$cl" ] \
+   && [ "$(printf %s "$cl" | grep -an 'b fix' | cut -d: -f1)" -lt "$(printf %s "$cl" | grep -an 'c fix' | cut -d: -f1)" ] \
+   && [ "$(printf %s "$cl" | grep -an 'c fix' | cut -d: -f1)" -lt "$(printf %s "$cl" | grep -an '^## 1.0.1' | cut -d: -f1)" ]; then
+  ok "a late fix after the wagon: the second wagon folds its fragment into the one ## 1.0.2 section"
+else bad "late fold rc=$rc: $out | $(grep -n '^## \|fix' "$T/w/CHANGELOG.md" | tr '\n' ' ')"; fi
+# content review of #1010: the tag exists only at origin (the wagon fetches no tags) - no fold into a released section
+git -C "$T/origin.git" tag v1.0.2 "$(git -C "$T/origin.git" rev-parse main)"
+G checkout -q -b fix-d train/next
+printf -- '- **d fix** (test: T0)\n' > "$T/w/changelog.d/fix-d.md"; G add -A; G commit -q -m "fix: d"
+G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #4 from o/fix-d" fix-d
+late2="$(G rev-parse HEAD)"
+out="$(GH_RUN=77 GH_RAN=3 W 2>&1)"; rc=$?
+if [ $rc -ne 0 ] && [ "$(G rev-parse HEAD)" = "$late2" ] && [ -f "$T/w/changelog.d/fix-d.md" ] && [[ "$out" == *"exists at origin"* ]]; then
+  ok "a tag only at origin: the wagon refuses to fold into the released section, nothing committed"
+else bad "origin-only tag rc=$rc head=$(G rev-parse --short HEAD): $out"; fi
 fixture_end

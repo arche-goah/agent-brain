@@ -49,6 +49,24 @@ def key_in(text):
     return m.group(1).lower() if m else None
 
 
+def device_parked(cfg, env=None):
+    """Regexes parked for THIS machine: `devices.<self id>.parked` of the instance's open-items.json.
+    One brain can run on machines with different roles (a lighting desk, a content machine); a domain
+    parked here belongs to another machine of the brain. Readers: open-items.py, pr-ball.py. A broken pattern
+    raises re.error; each reader says so instead of parking nothing in silence."""
+    me = self_id(env)
+    devices = (cfg.get("devices") or {}) if isinstance(cfg, dict) else {}
+    # self_id lowercases, so the keys are compared lowercased too ("Content-Box" is content-box).
+    dev = next((v for k, v in devices.items() if str(k).lower() == me), None) if me else None
+    out = []
+    for e in (dev or {}).get("parked", []):
+        # The same two forms as the brain-wide `parked`: a bare regex, or {"match": regex, ...}.
+        pat = e if isinstance(e, str) else e.get("match") if isinstance(e, dict) else None
+        if isinstance(pat, str) and pat:  # {"match": 5} is skipped, not a TypeError past the readers' re.error guard
+            out.append(re.compile(pat, re.I))
+    return out
+
+
 def is_self(login, me, text, my_key):
     if not me or (login or "").lower() != me.lower():
         return False

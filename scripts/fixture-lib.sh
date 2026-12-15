@@ -6,6 +6,8 @@
 #   assert_silent "case" "$out" "$rc"          -> assert_allow, and no output at all
 #   ok "case" / bad "case: why"                -> a case the suite decides itself
 #   fixture_end                                -> prints `RESULT <pass>/<total>`, exits 0 only when every case passed
+#   fixture_copy_py DEST_CORE script.py ...    -> copies core scripts with their local imports and JSON files into a
+#                                                 test core (fixture_copy.py); a missing import ends the suite
 #
 # WHY (weak-checks run 2026-11-29; the operator: "make sure checks are built robustly from now on"), measured by
 # mutation on the core: nine suites ended green with their gate DELETED (`resolve … || { echo "not in this layout";
@@ -108,4 +110,12 @@ fixture_end() {
   [ "$total" -gt 0 ] || { echo "FAILURE: no case ran"; exit 1; }
   [ "$pass" -eq "$total" ] || { echo "FAILURE"; exit 1; }
   exit 0
+}
+
+# fixture_copy_py DEST_CORE script.py ... : the one copy list (scripts/fixture_copy.py). A suite names only the scripts it
+# runs; their imports from scripts/ and the JSON files they name follow by themselves (measured 2026-12-12: two PRs
+# in one day added an import and six hand-kept `cp` lists went or would have gone red). A missing import ends the suite.
+fixture_copy_py() {
+  "${PY:-python3}" -I "$(dirname "${BASH_SOURCE[0]}")/fixture_copy.py" "$@" \
+    || { echo "  FAIL fixture_copy_py $*: the test core could not be built"; exit 1; }
 }

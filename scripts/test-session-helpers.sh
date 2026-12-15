@@ -15,7 +15,7 @@ cd "$ROOT" || exit 1
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fail=0
-. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+. "$ROOT/scripts/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 
 # Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
 # the core repo itself under helpers. A fixture that only knows one of them silently
@@ -97,6 +97,11 @@ out=$(printf '{"session_id":"fix","cwd":"%s","model":{"display_name":"test"}}' "
 [ -n "$out" ] && ok "statusline produces output" || bad "statusline produced nothing"
 [ "$(printf '%s' "$out" | wc -l | tr -d ' ')" -le 1 ] \
   && ok "statusline stays one line" || bad "statusline printed multiple lines"
+# context over 50 %: a red warning beside the percentage; at 50 % or below none (operator 2026-12-12)
+ctxline() { printf '{"model":{"display_name":"test"},"context_window":{"used_percentage":%s}}' "$1" \
+  | CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
+case "$(ctxline 63)" in *"Ctx 63% "*"context high"*) ok "statusline warns beside Ctx over 50 %";; *) bad "no context warning at 63 %";; esac
+case "$(ctxline 50)" in *"context high"*) bad "context warning at 50 %";; *) ok "statusline gives no context warning at 50 %";; esac
 
 # --- statusline run mode (2026-10-29): the latch of autonomous-mode.cjs at the right end ---------
 SL="$(resolve helpers/statusline.cjs)"

@@ -60,6 +60,7 @@ trend() { # name, expect line|silent, took, [min] - each call a fresh day (the w
 seed 10 10 10 10 10 10
 trend "21 s against a baseline of 10 s says so"            line   21
 [[ "$LAST" == *"slowest: "* ]] && echo "ok   trend: the line names the slowest parts" || { echo "FAIL trend: no slowest parts"; fail=1; }
+[[ "$LAST" == *"delete .claude-state/bootup-times.log"* ]] && echo "ok   trend: the line names how to reset the baseline" || { echo "FAIL trend: no reset named"; fail=1; }
 trend "20 s is not MORE than twice 10 s"                    silent 20
 seed 5 5 5 5 5 5
 trend "14 s against 5 s stays silent under the 15 s floor"  silent 14
@@ -124,4 +125,13 @@ out="$(BOOTUP_TIMEOUT_S=100000 run)"
 [[ "$out" == *"never finished"* ]] && { echo "FAIL a live start named as never finished"; fail=1; } || echo "ok   a live start of another session is not named"
 grep -q "^2026-12-11T08:00:00 started $live\$" "$L" && echo "ok   ... and stays started" || { echo "FAIL live start rewritten: $(grep " $live\$" "$L")"; fail=1; }
 kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+# release review 2.1.14 (#983): a second start appends while this one's completion rewrite is between its read and its
+# mv - the hook seam runs exactly there. The append goes through the log's own lock (boot_append), so it waits and survives.
+seed 10 10 10 10 10 10
+BOOTUP_TIMEOUT_S=100000 BOOTUP_TEST_IN_REWRITE="boot_append '2026-12-12T09:00:00 started 424242' & sleep 0.5" run >/dev/null
+# the append runs in the background of the start: the start's bash ends without waiting for it, so the line may land a
+# moment after run() returns (red on a loaded macOS runner, train/next full run 2026-12-13) - poll, up to the lock's 2 s
+for _ in $(seq 1 30); do grep -q "^2026-12-12T09:00:00 started 424242\$" "$L" && break; sleep 0.1; done
+grep -q "^2026-12-12T09:00:00 started 424242\$" "$L" && echo "ok   a start appending during another's rewrite is not lost" || { echo "FAIL concurrent start line lost"; fail=1; }
+[ -d "$L.lock" ] && { echo "FAIL the log lock stays after the run"; fail=1; } || echo "ok   no lock left behind"
 [ "$fail" = 0 ] && echo "bootup-time-budget: all cases pass" || { echo "bootup-time-budget: FAILURES"; exit 1; }

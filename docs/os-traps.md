@@ -96,7 +96,9 @@ known:     scripts/backprop-report.py=5
 known:     scripts/brain-friction.py=1
 known:     scripts/brain-selftest.sh=3
 known:     scripts/brain-update.sh=7
-known:     scripts/carrier-audit-test.py=22
+note-2026-12-12: scripts/carrier-audit-test.py +3 - read: fixture files written into a temp brain and a path handed to the script
+           as an argument; none is compared or written as text
+known:     scripts/carrier-audit-test.py=25
 known:     scripts/carrier-audit.py=14
 known:     scripts/caveman-armed.py=6
 known:     scripts/check-catalog-test.py=16
@@ -243,6 +245,8 @@ known:     scripts/autonomy-diagnose.py=1
 known:     scripts/brain-scan-prep.py=4
 known:     scripts/branch-leak-scan.py=1
 known:     scripts/changelog-assemble.py=1
+note-2026-12-12: scripts/local-machinery.py +1 - read: the day cache under the gitignored .claude-state, newline pinned all the same
+known:     scripts/local-machinery.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
@@ -377,7 +381,7 @@ known:     scripts/test-foreign-entry-gate.sh=1
 known:     scripts/test-full-audit-synthesis-files.sh=1
 known:     scripts/test-git-hooks.sh=1
 known:     scripts/test-git-sandbox.sh=1
-known:     scripts/test-guards.sh=6
+known:     scripts/test-guards.sh=7
 known:     scripts/test-headless-browser-gate.sh=1
 known:     scripts/test-hook-coverage.sh=1
 known:     scripts/test-hook-exit.sh=1
@@ -427,7 +431,7 @@ known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
 known:     scripts/test-promise-gate.sh=1
 known:     scripts/test-public-text-guard.sh=1
-known:     scripts/test-pr-overlap-gate.sh=1
+known:     scripts/test-pr-overlap-gate.sh=2
 known:     scripts/test-python-probe.sh=1
 known:     scripts/test-question-codes.sh=1
 known:     scripts/test-question-gate.sh=1
@@ -436,6 +440,7 @@ known:     scripts/test-reader-fixtures.sh=1
 known:     scripts/test-recall-gate.sh=1
 known:     scripts/test-release-freeze-gate.sh=1
 known:     scripts/test-release.sh=1
+known:     scripts/test-reply-classifier.sh=1  # every temp path handed to node goes through native(); 2026-12-11
 known:     scripts/test-repo-activity-watch.sh=1
 known:     scripts/test-review-claim-gate.sh=1
 known:     scripts/test-review-duty.sh=1
@@ -490,6 +495,8 @@ known:     scripts/test-fixture-counts.sh=1
 known:     scripts/test-mutation-probe.sh=1
 note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in gh (seam PR_OVERLAP_GH) for the every-open-PR case; both paths go to git and node through native.
 known:     scripts/test-train-members.sh=1
+note-2026-12-11: scripts/test-core-merge-lint.sh +1 - a temp bare repo, clone and stamp folder read by the bash script under test (`[ -f ]`, `git -C` arguments); no temp path reaches a native process as data.
+known:     scripts/test-core-merge-lint.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -907,7 +914,7 @@ known:     scripts/lesson-carriers.py=4
 known:     scripts/live-doc-lint.py=2
 known:     scripts/memory-lint-test.py=1
 known:     scripts/memory-lint.py=1
-known:     scripts/open-items.py=10
+known:     scripts/open-items.py=11
 known:     scripts/orphan-check.py=2
 known:     scripts/os-traps-export.py=3
 known:     scripts/pending-clauses.py=3

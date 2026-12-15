@@ -360,6 +360,51 @@ no_ci_check() {
   fi
 }
 
+# Point 11 (2026-12-12): ref mode on a ref NO workflow runs for. Measured on the macOS instance: a push to a
+# feature branch without a PR (`on: push` lists only main, train/next and v* tags) started no run, and the watch
+# waited 54 min with no verdict until it was stopped by hand; a second instance waited 15 min the same way. Once,
+# at the first "no run yet", read the trigger of every active workflow at the watched commit: when none can start a
+# run for the ref (no push filter that matches it, no workflow_run/schedule/dispatch counted - they are not started
+# by this push) and no open PR has the ref as head, no run comes and the watch ends at once. Anything it cannot read
+# or parse (an API error, a YAML form beyond the simple ones, a paths filter) counts as "a run may come": the old
+# wait stays the default.
+trigger_probed=0
+ref_trigger_check() {
+  (( trigger_probed )) && return 0
+  trigger_probed=1
+  [[ "$MODE" == ref && -n "${sha:-}" ]] || return 0
+  ghq api "repos/$REPO/actions/workflows" --jq '[.workflows[] | select(.state == "active") | .path] | join("\n")' || return 0
+  local paths=$gh_out p files="" n=0 tmpd   # no array: OS-22 (bash 3.2, set -u)
+  [[ -n "$paths" ]] || return 0
+  ghq pr list -R "$REPO" --head "$TARGET" --state open --json number --jq length || return 0
+  [[ "$gh_out" == 0 ]] || return 0
+  # A dynamic workflow (dynamic/github-code-scanning/codeql, dynamic/dependabot/...: GitHub's own, no file) has no
+  # trigger to read; GitHub starts them on the default branch, on PRs and by schedule. On the default branch a run may
+  # come; on any other branch without a PR it does not (measured 2026-12-12 on the core: 3 of 7 active workflows are
+  # dynamic, their contents read 404).
+  ghq api "repos/$REPO" --jq .default_branch || return 0
+  local default=$gh_out
+  tmpd=$(mktemp -d) || return 0
+  while IFS= read -r p; do   # one workflow path per line (OS-10: no word splitting over a list)
+    if [[ "$p" == dynamic/* ]]; then
+      [[ "$TARGET" == "$default" ]] && { rm -rf "$tmpd"; return 0; }
+      continue
+    fi
+    if ! ghq api "repos/$REPO/contents/$p?ref=$sha" --jq .content; then
+      # a push runs the workflow files of the pushed commit: one that commit does not have starts nothing (measured
+      # 2026-12-12: mutation-probe.yml, added on main after the feature branch was cut, reads 404 at the branch tip)
+      [[ "$gh_err" == *"HTTP 404"* ]] && continue
+      rm -rf "$tmpd"; return 0
+    fi
+    printf '%s' "$gh_out" > "$tmpd/$n.b64"; files="$files $p"; n=$(( n + 1 ))
+  done <<< "$paths"
+  local why
+  why=$("$PY" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci-watch-triggers.py" "$TARGET" "$tmpd" $files 2>/dev/null)  # workflow paths carry no spaces
+  rm -rf "$tmpd"
+  [[ -n "$why" ]] || return 0
+  fail_unknown "no run can come for ref '$TARGET' on $REPO: no active workflow has a push trigger that matches it ($why) and no open PR has it as head - nothing to wait for (not green). Open a PR for the branch, or watch the PR instead"
+}
+
 # A check-run can be FINISHED while its status still says in_progress: measured 2026-10-12
 # on a suite PR, check-run `release-preflight` read status=in_progress, conclusion=success,
 # completed_at set — the workflow run was completed/success, GitHub never flipped the
@@ -884,6 +929,7 @@ else:
 
   if [[ "$found" == "none" ]]; then
     no_ci_check
+    ref_trigger_check
     if (( warned_no_run == 0 )); then
       echo "ci-watch: no run for ref '$TARGET' yet (a just-pushed tag can take a moment) — waiting" >&2
       warned_no_run=1

@@ -59,7 +59,14 @@ BOOT_T0=$(date +%s)
 # there at the next start is a start that never finished; the closing block names it once and marks it `killed`.
 BOOT_LOG="$R/.claude-state/bootup-times.log"
 BOOT_START_LINE="$(date +%Y-%m-%dT%H:%M:%S) started $$"
-mkdir -p "$(dirname "$BOOT_LOG")" 2>/dev/null && printf '%s\n' "$BOOT_START_LINE" >> "$BOOT_LOG" 2>/dev/null
+# Every write to the log (append, completion rewrite, trim) takes ONE lock: two starts at the same moment lost a line when
+# one's rewrite (read, awk, mv) ran over the other's append (release review 2.1.14, #983). A lock that stays (a start
+# killed inside the few ms of a write) is taken over after 2 s; no lock at all means the write goes ahead unlocked.
+boot_lock() { local i; for i in $(seq 1 20); do mkdir "$BOOT_LOG.lock" 2>/dev/null && return 0; sleep 0.1; done
+  rmdir "$BOOT_LOG.lock" 2>/dev/null; mkdir "$BOOT_LOG.lock" 2>/dev/null; return 0; }
+boot_unlock() { rmdir "$BOOT_LOG.lock" 2>/dev/null; return 0; }
+boot_append() { boot_lock; printf '%s\n' "$1" >> "$BOOT_LOG" 2>/dev/null; boot_unlock; }
+mkdir -p "$(dirname "$BOOT_LOG")" 2>/dev/null && boot_append "$BOOT_START_LINE"
 BOOT_PARTS=$(mktemp "${TMPDIR:-/tmp}/bootup-parts.XXXXXX" 2>/dev/null || true)
 boot_mark() { [[ -n "${BOOT_PARTS:-}" ]] && printf '%s %s\n' "$1" "$(date +%s)" >> "$BOOT_PARTS"; return 0; }
 
@@ -280,63 +287,27 @@ if [[ -n "$upd" ]]; then
   bu_source=""
   [[ "${HOOK_INPUT:-}" =~ \"source\"[[:space:]]*:[[:space:]]*\"([A-Za-z_-]*)\" ]] && bu_source="${BASH_REMATCH[1]}"
   [[ -n "$bu_source" && "$bu_source" != startup ]] && bu_hold="this is a $bu_source of a running session, not a start (the update runs only at a real start)"
-  [[ -z "$bu_hold" && -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]] && bu_hold="core/ has local changes"
+  # The standing holds (local changes, branch, no tags, the machine profile switch, core-update.json, BRAIN_UPDATE_AUTO_OFF)
+  # have ONE reader, shared with release.sh tag (content review of #1009: the release ran the update past all of them).
+  # Only its explicit `-` means "no hold": a missing reader, empty output or an exit code other than 0 holds - fail
+  # closed, like every hold here (delta review of #1009: a reader exiting 2 or truncated to 0 bytes started the update).
   if [[ -z "$bu_hold" ]]; then
-    bu_branch=$(git -C core symbolic-ref -q --short HEAD 2>/dev/null)
-    if [[ -n "$bu_branch" ]]; then
-      bu_hold="core/ is on branch $bu_branch (work in progress there)"
-    elif [[ -z "$(git -C core tag -l 2>/dev/null | head -n 1)" ]]; then
-      # A shallow or tagless submodule clone: the hold would never lift by itself (review 2026-11-27).
-      bu_hold="core/ carries no tags (a shallow or tagless clone) - run bash core/scripts/brain-update.sh by hand once, it fetches them"
+    if [[ -f "$HERE/../scripts/core-update-hold.sh" ]]; then
+      bu_hold=$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null); bu_hrc=$?
+      bu_hold="${bu_hold//$'\r'/}"
+      if [[ "$bu_hrc" -ne 0 || -z "$bu_hold" ]]; then
+        bu_hold="the hold reader core/scripts/core-update-hold.sh failed (rc $bu_hrc$([[ -z "$bu_hold" ]] && printf ', no answer')) - it holds"
+      elif [[ "$bu_hold" == "-" ]]; then
+        bu_hold=""
+      fi
+    else
+      bu_hold="core/scripts/core-update-hold.sh is missing (the hold reader) - it holds"
     fi
-  fi
-  if [[ -z "$bu_hold" && -f "$HERE/../scripts/machine-key.sh" ]]; then
-    # shellcheck source=../scripts/machine-key.sh
-    bu_key=$(. "$HERE/../scripts/machine-key.sh" 2>/dev/null && machine_key 2>/dev/null)
-    if [[ -n "$bu_key" && -f "config/machines/$bu_key.md" ]] && \
-       tr -d '\r' < "config/machines/$bu_key.md" | grep -aiqE '^- (Session pull|Core update):[[:space:]]*off'; then
-      bu_hold="switched off on this machine (config/machines/$bu_key.md)"
-    fi
-  fi
-  if [[ -z "$bu_hold" && -e ".claude/rules/core-update.json" ]]; then
-    bu_hold=$("$PY" -c '
-import datetime, json, re
-p = ".claude/rules/core-update.json"
-try:
-    raw = open(p, "rb").read()
-    enc = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-    d = json.loads(raw.decode(enc))
-except Exception as e:
-    print("%s exists but is not readable as a hold (%s) - fix it; it holds until then" % (p, type(e).__name__)); raise SystemExit
-if not isinstance(d, dict):
-    print("%s is no JSON object - fix it; it holds until then" % p); raise SystemExit
-d = {str(k).lower(): v for k, v in d.items()}
-why = str(d.get("reason") or "no reason given")
-if "auto" in d and d["auto"] is not True:
-    print("%s sets auto %s (%s)" % (p, json.dumps(d["auto"]), why))
-elif "hold_until" in d:
-    u = str(d["hold_until"])
-    try:
-        ok = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", u)) and datetime.date.fromisoformat(u)
-    except ValueError:
-        ok = False
-    if not ok:
-        print("%s hold_until %s is no YYYY-MM-DD date - fix it; it holds until then" % (p, json.dumps(u)))
-    elif u >= datetime.date.today().isoformat():
-        print("held until %s by %s (%s)" % (u, p, why))
-    else:
-        print("-")
-else:
-    print("-")
-' 2>/dev/null | tr -d '\r')
-    [[ -z "$bu_hold" ]] && bu_hold=".claude/rules/core-update.json could not be read (no working Python) - it holds"
-    [[ "$bu_hold" == "-" ]] && bu_hold=""
   fi
   if [[ -z "$bu_hold" && -s "$BU_LAST" && "$(head -n 1 "$BU_LAST" | tr -d '\r ')" != 0 ]]; then
     bu_age=$(( $(date +%s) - $(sed -n 2p "$BU_LAST" | tr -d '\r ' | grep -a '^[0-9][0-9]*$' || echo 0) ))
     (( bu_age < ${BU_QUIET_H:-6} * 3600 )) && bu_hold="the last automatic run failed $((bu_age / 60)) min ago - the next try waits ${BU_QUIET_H:-6} h"
   fi
-  if [[ -z "$bu_hold" && -n "${BRAIN_UPDATE_AUTO_OFF:-}" ]]; then bu_hold="BRAIN_UPDATE_AUTO_OFF is set"; fi
   if [[ -z "$bu_hold" && ! -f "$HERE/../scripts/brain-update.sh" ]]; then bu_hold="core/scripts/brain-update.sh is missing"; fi
   if [[ -z "$bu_hold" ]]; then
     mkdir -p .claude-state
@@ -1122,7 +1093,7 @@ else
   if [[ "$boot_med" =~ ^[0-9]+$ ]] && (( boot_cmp >= boot_min && boot_cmp > 2 * boot_med )) \
      && [[ "$(cat "$boot_warned" 2>/dev/null)" != "$(date +%Y-%m-%d)" ]]; then
     boot_slow=$(boot_slowest)
-    body+=$'\n'"!! session start took ${boot_cmp} s, more than twice its baseline of ${boot_med} s (median of the oldest kept starts) — slowest: ${boot_slow:-every part under 1 s}. Find what grew before it reaches the ${boot_limit} s limit. Said once a day until it is back under twice the baseline."
+    body+=$'\n'"!! session start took ${boot_cmp} s, more than twice its baseline of ${boot_med} s (median of the oldest kept starts) — slowest: ${boot_slow:-every part under 1 s}. Find what grew before it reaches the ${boot_limit} s limit. Said once a day until it is back under twice the baseline. Accepted as the new normal? delete .claude-state/bootup-times.log to set a new baseline."
     mkdir -p "$R/.claude-state" 2>/dev/null && date +%Y-%m-%d > "$boot_warned" 2>/dev/null
   fi
 fi
@@ -1142,16 +1113,20 @@ if [[ -n "$boot_dead" ]]; then
 fi
 # this start's line is completed; the dead unfinished ones become `killed` so they are named once; a live one stays
 if [[ -f "$BOOT_LOG" ]]; then
+  boot_lock
   printf '%s' "$boot_dead" > "$BOOT_LOG.dead" 2>/dev/null
   awk -v me="$BOOT_START_LINE" -v dead="$BOOT_LOG.dead" 'BEGIN { while ((getline d < dead) > 0) gone[d] = 1 }
     $0 == me { next } ($0 in gone) { sub(/ started /, " killed "); } { print }' "$BOOT_LOG" > "$BOOT_LOG.tmp" 2>/dev/null \
-    && mv "$BOOT_LOG.tmp" "$BOOT_LOG" 2>/dev/null
+    && { [[ -n "${BOOTUP_TEST_IN_REWRITE:-}" ]] && eval "$BOOTUP_TEST_IN_REWRITE"; mv "$BOOT_LOG.tmp" "$BOOT_LOG" 2>/dev/null; }
   rm -f "$BOOT_LOG.dead"
+  boot_unlock
 fi
-if mkdir -p "$R/.claude-state" 2>/dev/null && printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$boot_took" >> "$R/.claude-state/bootup-times.log" 2>/dev/null; then
+if mkdir -p "$R/.claude-state" 2>/dev/null && boot_append "$(date +%Y-%m-%dT%H:%M:%S) $boot_took"; then
   # ponytail: the log keeps its last 200 starts, trimmed when it passes 400 (the baseline moves on in steps of 200)
-  if (( $(wc -l < "$R/.claude-state/bootup-times.log") > 400 )); then
-    tail -200 "$R/.claude-state/bootup-times.log" > "$R/.claude-state/bootup-times.log.tmp" && mv "$R/.claude-state/bootup-times.log.tmp" "$R/.claude-state/bootup-times.log"
+  if (( $(wc -l < "$BOOT_LOG") > 400 )); then
+    boot_lock
+    tail -200 "$BOOT_LOG" > "$BOOT_LOG.tmp" && mv "$BOOT_LOG.tmp" "$BOOT_LOG"
+    boot_unlock
   fi
 fi
 [[ -n "${BOOT_PARTS:-}" ]] && rm -f "$BOOT_PARTS"
@@ -1185,7 +1160,7 @@ if [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"compact\" ]]; then
   printf '%s\n' '-> Claude: this is a compaction of the SAME session — no opening report, no "shall I?" for own items: the operator was asked at the start. Handle own open items and report what was done; only items that need the operator are named. Operator rule 2026-10-10.'
 else
   printf '%s\n' '-> Claude: start the first reply WITH a 1-sentence mini-summary (state of things + what is pending; sources: the bootup block below — if the harness shows only a preview, read the whole saved output first —, open tasks, memory). Operator rule 2026-07-29.'
-  printf '%s\n' '-> Claude: then the "open for us" items, split by who acts: "n I can answer/handle myself — shall I?" (ONE OK; start none of them without it) + "n need you directly" (up to 3: one short bullet each — what, who needs what; more: offer to list them) + items under a standing approval (the operator approved their class once, .claude/rules/open-items-standing.json): handle them and report what was done, no question. Counts as digits. Items reported before and still open: say so, louder. None: "nothing open". A NOT-checked source: say so. Classify every "?" item first: core/scripts/open-items.py --classify. Say each item in plain words (what it is, what it is about) — no circle, priority or ledger codes. Items marked wait need no relay. Carrier: core/helpers/open-items-gate.cjs. Operator rule 2026-10-07.'
+  printf '%s\n' '-> Claude: then the "open for us" items, split by who acts: "I can answer/handle mine — shall I?" (ONE OK; start none of them without it) + the items that need the operator, by name (up to 3: one short bullet each — what, who needs what; more: offer to list them) + items under a standing approval (the operator approved their class once, .claude/rules/open-items-standing.json): handle them and report what was done, no question. No total of these items (operator 2026-12-12): changes (PRs) only counted by whose move, tasks only named. Items reported before and still open: say so, louder. None: "nothing open". A NOT-checked source: say so. Classify every "?" item first: core/scripts/open-items.py --classify. Say each item in plain words (what it is, what it is about) — no circle, priority or ledger codes. Items marked wait need no relay. Carrier: core/helpers/open-items-gate.cjs. Operator rule 2026-10-07.'
 fi
 # printf instead of zsh's `print -r --`: same semantics (no escape interpretation,
 # no option-swallowing), but present in both bash and zsh.

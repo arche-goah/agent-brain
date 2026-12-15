@@ -42,6 +42,17 @@ case "$out" in *"(a, b, c +2)"*) ok "at most three files per PR, the rest as a n
 check "a marker with a reason passes" "$C # OVERLAP-OK: #194 lacks the instance case, agreed with the owner" allow
 check "a marker without a reason does not pass" "$C # OVERLAP-OK:" block
 check "no overlap passes" "$C" allow '{"files":["helpers/x.cjs"],"prs":[{"number":194,"title":"t","headRefName":"b","files":[{"path":"scripts/pattern-cases.py"}]}]}'
+# Lines, not files (macOS instance 2026-12-13: 27 holds, 24 false - 16 the same file in another hunk, 3 a list file).
+HD() { printf '"diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n@@ -%s @@\\n x"' "$1"; }
+MINE='{"filename":"a.py","patch":"@@ -10,7 +10,8 @@\n ctx\n+new"}'
+check "the same file, another hunk passes" "$C" allow "{\"files\":[$MINE],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '200,6 +200,7')}}"
+check "the same hunk is held" "$C" block "{\"files\":[$MINE],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '14,3 +14,4')}}"
+check "negative control: the other-hunk pair read file-only (no patch) is held" "$C" block "{\"files\":[\"a.py\"],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '200,6 +200,7')}}"
+check "their diff unreadable: the whole file counts" "$C" block "{\"files\":[$MINE],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}]}"
+check "both PRs add the same new file: held" "$C" block "{\"files\":[{\"filename\":\"a.py\",\"patch\":\"@@ -0,0 +1,3 @@\\n+x\"}],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '0,0 +1,9')}}"
+check "a CHANGELOG-only overlap passes" "$C" allow '{"files":["CHANGELOG.md","docs/os-traps.md"],"prs":[{"number":5,"title":"t","headRefName":"b","files":[{"path":"CHANGELOG.md"},{"path":"docs/os-traps.md"}]}]}'
+out=$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(js "$C")" | PR_OVERLAP_FIXTURE='{"files":["CHANGELOG.md","b.py"],"prs":[{"number":5,"title":"t","headRefName":"b","files":[{"path":"CHANGELOG.md"},{"path":"b.py"}]}]}' node "$G")
+case "$out" in *'"permissionDecision":"deny"'*"(b.py)"*) ok "a real overlap next to CHANGELOG is held, CHANGELOG not named";; *) bad "list file named or overlap lost: ${out:0:300}";; esac
 check "the branch's own PR (same head) does not count" "$C" allow '{"files":["a.py"],"prs":[{"number":9,"title":"t","headRefName":"feat/pattern-cases-commitments","files":[{"path":"a.py"}]}]}'
 # release path train/next (2026-12-09): PRs whose base is the proposed branch ride inside it - no overlap; the same files
 # in a PR on another base still are one (negative control).
@@ -77,9 +88,37 @@ check "a PRS-READ marker without a reason does not pass" "$W # PRS-READ:" block 
 check "a repo without open PRs passes" "$W" allow '{"repo":"a/b","prs":[]}'
 check "a worktree on an existing branch is no start" "git -C /x/r worktree add /tmp/w origin/main" allow "$SF"
 check "git checkout of a file is no start" "git checkout -- a.py" allow "$SF"
+# The reading is measured (release probe 2.1.14: PRS-READ typed right after the session's own gh pr list / pr-diff-search).
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+TR="$(native "$(mktemp -d)")"   # OS-3: the transcript path goes to node
+rec() { node -e 'process.stdout.write(JSON.stringify({type:"assistant",timestamp:process.argv[1],message:{role:"assistant",content:[{type:"tool_use",name:"Bash",input:{command:process.argv[2]}}]}})+"\n")' "$1" "$2"; }
+startT() { # $1 label, $2 transcript, $3 now (ms), $4 block|allow
+  local out
+  out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",transcript_path:process.argv[2],tool_input:{command:process.argv[1]}}))' "$W" "$2" \
+    | PR_OVERLAP_FIXTURE="$SF" PR_OVERLAP_NOW="$3" node "$G" 2>&1)
+  case "$out" in
+    *'"permissionDecision":"deny"'*) [ "$4" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}";;
+    *) [ "$4" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:200}'";;
+  esac
+}
+T0=$(node -e 'process.stdout.write(String(Date.parse("2026-12-11T11:13:46Z")))')
+rec 2026-12-11T11:13:46Z "gh pr list -R arche-goah/grandma3-suite --state open" > "$TR/list.jsonl"
+rec 2026-12-11T11:13:46Z "python3 core/scripts/pr-diff-search.py 'REFERENCE|chore: release' -R arche-goah/grandma3-suite 2>&1 | tail -5" > "$TR/search.jsonl"
+rec 2026-12-11T11:13:46Z "gh pr list -R arche-goah/agent-brain" > "$TR/other.jsonl"
+rec 2026-12-11T11:13:46Z "git status # PRS-READ: pr-diff-search -R arche-goah/grandma3-suite no hit" > "$TR/comment.jsonl"
+printf '%s\n' '{"type":"api-request-blob","timestamp":"2026-12-11T11:13:46Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"gh pr list -R arche-goah/grandma3-suite"}}]}}' > "$TR/blob.jsonl"
+startT "a gh pr list of the repo 10 min before" "$TR/list.jsonl" $((T0 + 600000)) allow
+startT "a pr-diff-search of the repo 10 min before" "$TR/search.jsonl" $((T0 + 600000)) allow
+startT "the same read two hours before" "$TR/list.jsonl" $((T0 + 7200000)) block
+startT "a read of ANOTHER repo" "$TR/other.jsonl" $((T0 + 600000)) block
+startT "a marker comment that names the search is no read" "$TR/comment.jsonl" $((T0 + 600000)) block
+startT "a request blob replaying the read is no read" "$TR/blob.jsonl" $((T0 + 600000)) block
+startT "an unreadable transcript" "$TR/missing.jsonl" $((T0 + 600000)) block
+out=$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(js "$W")" | PR_OVERLAP_FIXTURE="$SF" node "$G")
+case "$out" in *"then the same command again"*"no marker"*) ok "the block names the read as the pass";; *) bad "read pass not named: ${out:0:400}";; esac
+rm -rf "$TR"
 # Every open PR, not one page (2026-12-06: the branch-start list read 30 and said "30 open PR(s)" with 98 open).
 # A stand-in gh (seam PR_OVERLAP_GH) answers 109 open PRs, cut at whatever --limit it is given; no PR_OVERLAP_FIXTURE.
-native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 T="$(mktemp -d)"; mkdir -p "$T/repo"   # OS-3: every path handed to node/git below goes through native
 printf '%s\n' "const a=process.argv.slice(2);const i=a.indexOf('--limit');const n=Math.min(109,i>=0?Number(a[i+1]):30);process.stdout.write(JSON.stringify(Array.from({length:n},(_,k)=>({number:k+1,title:'pr '+(k+1),headRefName:'b'+(k+1),files:[]}))));" > "$T/gh.cjs"
 git -C "$T/repo" init -q && git -C "$T/repo" remote add origin https://github.com/o/r.git
@@ -91,5 +130,10 @@ printf '%s\n' "process.stderr.write('HTTP 502');process.exit(1);" > "$T/ghfail.c
 out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "git -C $(native "$T/repo") checkout -b feat/new" \
   | PR_OVERLAP_GH="$(native "$T/ghfail.cjs")" node "$G" 2>&1)
 case "$out" in *'"permissionDecision"'*) bad "a failed list read held the step: ${out:0:160}";; *'PRS-FIRST: not checked - gh failed'*) ok "a failed list read says not checked (context, no hold)";; *) bad "a failed list read stayed silent: ${out:0:160}";; esac
+# Release review 2.1.14 (macOS half, #975): the `gh pr create` path says it too - reverting its catch to a silent
+# `return null` kept every case green because only the branch-start path was driven.
+out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]}}))' "gh pr create -R o/r --head feat/new --title x --body-file b.md" \
+  | PR_OVERLAP_GH="$(native "$T/ghfail.cjs")" node "$G" 2>&1)
+case "$out" in *'"permissionDecision"'*) bad "a failed compare read held the create: ${out:0:160}";; *'PR-OVERLAP: not checked - gh failed'*) ok "gh pr create: a failed read says not checked (context, no hold)";; *) bad "gh pr create: a failed read stayed silent: ${out:0:160}";; esac
 rm -rf "$T"
 fixture_end

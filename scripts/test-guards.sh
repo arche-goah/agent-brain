@@ -28,7 +28,7 @@ export HOME="$FG/home" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; the
 # ok/bad and the RESULT line come from the shared fixture library; a missing subject below is a FAIL in the core repo
 # (measured 2026-11-29: with helpers/mechanism-guard.cjs deleted, 350 probes printed "not in this layout" and the
 # suite ended "ALL passed", exit 0).
-. "$(dirname "$0")/fixture-lib.sh"
+. "$ROOT/scripts/fixture-lib.sh"
 
 # Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
 # the core repo itself under helpers. A fixture that only knows one of them silently
@@ -145,7 +145,7 @@ fi
 
 # --- file-guard: the branch gate of a brain-core checkout (weak-checks run 2026-11-29: the gate had no case at all;
 # with main/master struck from it, or the whole gate switched off, every suite stayed green) -------------------
-. "$(dirname "$0")/git-sandbox.sh"   # the host git config (hooks, signing) must not decide the sandbox repo
+. "$ROOT/scripts/git-sandbox.sh"   # the host git config (hooks, signing) must not decide the sandbox repo
 FGC="$FG/core-co"; mkdir -p "$FGC/.claude-plugin"
 printf '{"name":"brain-core"}\n' > "$FGC/.claude-plugin/plugin.json"
 git -C "$FGC" -c init.defaultBranch=main init -q && git -C "$FGC" symbolic-ref HEAD refs/heads/main \
@@ -240,7 +240,7 @@ rm -rf "$MG"; MG=$MG_KEEP
 # so a pattern JavaScript rejects never reaches a release (review 2026-12-09, macOS instance).
 CORE_RULES=$(resolve mechanism-rules.json) || CORE_RULES=""
 if [ -n "$CORE_RULES" ]; then
-  cr_out=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).rules||[];let bad=[];for(const x of r){try{new RegExp(x.pattern)}catch(e){bad.push((x.id||x.pattern.slice(0,30))+": "+e.message)}}console.log(bad.length?bad.join("\n"):"ALL "+r.length+" compile")' "$CORE_RULES" 2>&1)
+  cr_out=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).rules||[];let bad=[];for(const x of r){try{for(const p of [x.pattern,x.command_word].filter(Boolean))new RegExp(p)}catch(e){bad.push((x.id||String(x.pattern||x.command_word).slice(0,30))+": "+e.message)}}console.log(bad.length?bad.join("\n"):"ALL "+r.length+" compile")' "$CORE_RULES" 2>&1)
   case "$cr_out" in ALL*) ok "mechanism-guard/core rules compile ($cr_out)" ;; *) bad "mechanism-guard/core rule does not compile: $cr_out" ;; esac
 else
   skip "mechanism-guard/core rules compile"
@@ -425,6 +425,42 @@ else
 fi
 rm -rf "$MG"
 
+# --- mechanism-guard: `own_pr` lets a merge of a PR this instance opened pass (release probe 2.1.14) -----------------
+# The three release merges (#992 #993 #994) were all the merging instance's own PRs and each needed a MECHANISM-OK.
+# A stand-in gh (MERGE_REQUEST_GATE_GH) answers the PR body; the instance id comes from SHARED_MEMORY_SELF.
+MG="$(native "$(mktemp -d)")"
+mkdir -p "$MG/.claude/rules"
+printf '%s' '[{"pattern":"\\bgh\\s+pr\\s+merge\\b","was":"Merge of a PR","stattdessen":"the author merges","own_pr":true},{"pattern":"\\bgh\\s+pr\\s+close\\b","was":"Close of a PR","stattdessen":"ask"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+OWNKEY=$(node -e 'process.stdout.write(require("crypto").createHash("sha256").update("instance-key:test-self","utf8").digest("hex").slice(0,10))')
+# The stand-in answers `gh api user` with the viewer login; #10 is another login whose body quotes our key, #11 our
+# login with a foreign key first and ours quoted after it (review of #1023, 2026-12-15: own = login AND first key).
+printf '%s\n' "const a=process.argv.slice(2);if(a[0]==='api'){process.stdout.write('self-login\n');process.exit(0);}const n=a[a.indexOf('view')+1];const K='<!-- instance-key: $OWNKEY -->';process.stdout.write(JSON.stringify({author:{login:n==='10'?'other-login':'Self-Login'},body:n==='7'?'mine '+K:n==='8'?'theirs <!-- instance-key: 0123456789 -->':n==='10'?'follow-up citing '+K:n==='11'?'<!-- instance-key: 0123456789 --> quoting '+K:'no key'}));" > "$MG/gh.cjs"
+own_probe() { # $1 name, $2 command, $3 block|allow, [$4 expected context substring]
+  local out helper; helper=$(resolve helpers/mechanism-guard.cjs) || { skip "$1" helpers/mechanism-guard.cjs; return 0; }
+  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:unesc(a[1])},cwd:a[2]}))' "$2" "$MG" \
+        | HOME="$MG" CLAUDE_PROJECT_DIR="$MG" SHARED_MEMORY_SELF=test-self MERGE_REQUEST_GATE_GH="$MG/gh.cjs" node "$helper" 2>&1)
+  if [[ "$out" == *'"permissionDecision"'*'"deny"'* ]]; then got=block; else got=allow; fi
+  [ "$got" = "$3" ] && ok "$1 ($got)" || bad "$1: expected $3, got $got: ${out:0:200}"
+  if [ -n "${4:-}" ]; then [[ "$out" == *"$4"* ]] && ok "$1: says '$4'" || bad "$1: '$4' not said: ${out:0:200}"; fi
+}
+own_probe "mechanism-guard/own_pr: merge of a PR whose body carries this instance's key" "gh pr merge 7 -R o/core --merge" allow
+own_probe "mechanism-guard/own_pr: merge of another instance's PR" "gh pr merge 8 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: merge of a PR without a key" "gh pr merge 9 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: no repo in the command (unreadable) holds" "gh pr merge 7 --merge" block
+own_probe "mechanism-guard/own_pr: a rule without own_pr still holds" "gh pr close 7 -R o/core" block
+# review of #1023 (2026-12-15): the target is the merge's own argument, one merge only, own = login AND first key
+own_probe "mechanism-guard/own_pr: a foreign merge with our PR's URL in a comment holds" "gh pr merge 8 -R o/core # see also https://github.com/o/core/pull/7" block
+own_probe "mechanism-guard/own_pr: our merge chained with a foreign one holds" "gh pr merge 7 -R o/core --merge && gh pr merge 8 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: another login's PR whose body quotes our key holds" "gh pr merge 10 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: our login, a foreign key first and ours quoted after it holds" "gh pr merge 11 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: our own single merge by URL with a trailing comment passes" "gh pr merge https://github.com/o/core/pull/7 --squash # own wagon" allow
+own_probe "mechanism-guard/own_pr: our own single merge with --repo= and the flag before the number passes" "gh pr merge --merge --repo=o/core 7" allow
+# a marker no rule needed is named, never held (release probe 2.1.14: two train/next pushes carried one ahead)
+own_probe "mechanism-guard: a marker on a command no rule holds is said to be unneeded" "git push origin HEAD:train/next # MECHANISM-OK: wagon" allow "was not needed"
+own_probe "mechanism-guard: a marker that opened a rule is not called unneeded" "gh pr close 7 -R o/core # MECHANISM-OK: agreed" allow
+rm -rf "$MG"
+
 # --- mechanism-guard: the TEMPLATE's release-tag rule, read from the template itself ---------
 # Measured 2026-10-26: `\bv\d+.\d+.\d+\b` caught a feature branch `data/v1.1.31-windows-package-check`
 # (`\b` matches after `/`) as a release tag; the push went through by renaming the branch. The
@@ -570,6 +606,18 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: core-merge-lint in the foreground, env prefix" Bash command "CORE_MERGE_LINT_CLONE=/tmp/c bash scripts/core-merge-lint.sh 217" block
   tr_probe "mechanism-guard/core rule: grep in core-push-lint.sh (control)" Bash command "grep -n fast scripts/core-push-lint.sh" allow
   tr_probe "mechanism-guard/core rule: the queue fixture of core-push-lint (control)" Bash command "bash scripts/test-core-push-lint-queue.sh" allow
+  # 2026-12-12 (macOS instance): the name stood only in a quoted value after "(" - three holds, none ran a lint
+  tr_probe "mechanism-guard/core rule: the push lint's name in a quoted value after (" Bash command 'python3 scripts/fall-register.py set --id x --field carrier --value "core PR 1 (core-push-lint.sh writes <sha>.red; y)"' allow
+  tr_probe "mechanism-guard/core rule: the merge lint after a subshell ( still blocks" Bash command "(bash core/scripts/core-merge-lint.sh 217)" block
+  tr_probe "mechanism-guard/core rule: the push lint run bare by path still blocks" Bash command "core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  tr_probe "mechanism-guard/core rule: the push lint after nohup and env -i still blocks" Bash command "nohup env -i bash core/scripts/core-push-lint.sh --fast /tmp/wt" block
+  # review of #1030: a quoted program, a variable inside the word, a subshell's ) on the word - each a real run
+  tr_probe "mechanism-guard/core rule: the merge lint as a quoted argument of bash still blocks" Bash command 'bash "core/scripts/core-merge-lint.sh" 2' block
+  tr_probe "mechanism-guard/core rule: the merge lint as a quoted program still blocks" Bash command '"core/scripts/core-merge-lint.sh" 2' block
+  tr_probe "mechanism-guard/core rule: the merge lint through a directory variable still blocks" Bash command 'D=core/scripts; bash "$D/core-merge-lint.sh" 2' block
+  tr_probe "mechanism-guard/core rule: the merge lint in a bare subshell still blocks" Bash command '(core/scripts/core-merge-lint.sh)' block
+  tr_probe "mechanism-guard/core rule: the merge lint in a command substitution still blocks" Bash command 'out=$(core/scripts/core-merge-lint.sh)' block
+  tr_probe "mechanism-guard/core rule: an unresolved variable as the program (control)" Bash command 'bash "$X" 2' allow
   # 2026-10-26: multi-line text belongs in a file - a commit message tripped a push ask rule
   tr_probe "mechanism-guard/core rule: multi-line commit -m" Bash command 'git -C /r commit -m \"fix: x\n\nbody names git -C <r> push to main\"' block
   tr_probe "mechanism-guard/core rule: one-line commit -m" Bash command 'git -C /r commit -m \"fix: one line\"' allow

@@ -50,6 +50,9 @@ at the tag and says so.
    THERE instead of opening a second one. The loser of a race closes its duplicate with
    a comment naming the tag, the pin and the time — never with a force push.
 2. **In the core: `scripts/release.sh wagon X.Y.Z` writes it, `release.sh tag X.Y.Z` follows the merge** (why: Evidence, 2026-12-09) - the prose below is what the script does, suites follow it by hand.
+   **The core train is the fixed branch `train/next`** (since 2.1.11): every core PR targets
+   it and is merged with `--merge` right after its own content review and green CI; the cut
+   builds nothing anew, it adds the release commit to `train/next` and merges it to main.
    **Version bump, CHANGELOG header and the beta pin in ONE release commit, as the last
    member of the train, before its one review round** (why: Evidence, 2026-12-05): where
    the marketplace lives in the same repo, the release commit also moves the beta channel's
@@ -66,8 +69,11 @@ at the tag and says so.
 4. **Mechanical proof, not a word:** in the core `release.sh tag` runs it; elsewhere run `scripts/pin-check.sh` of the marketplace repo
    AFTER every tag; it reports per plugin whether the pin equals the newest tag. The
    release is done when the check is green for the plugin, not when the tag is pushed.
-5. **Bring the instance along:** `core/scripts/brain-update.sh` (submodule and plugin
-   update) and measure its effect check green.
+5. **Bring the instance along:** in the core `release.sh tag` runs `core/scripts/brain-update.sh`
+   of the releasing brain after the green pin check, unless a standing hold of that brain applies
+   (`scripts/core-update-hold.sh`, a show day; then it says so and the update waits for the
+   operator), and reads the brain's committed pin back against the tag; elsewhere run it by hand
+   and measure its effect check green. Only then tell the operator to restart.
 
 ## Evidence
 
