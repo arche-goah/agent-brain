@@ -82,12 +82,24 @@ cfg 'Bash;crash.cjs;10;block'; call Bash
 assert_block "a gate with onFailure block that throws" "$out" "$rc"
 [[ "$out" == *'crash.cjs'*'onFailure is block'* ]] && ok "the crash deny names the gate" || bad "crash reason: $out"
 cfg 'Bash;crash.cjs;10;'; call Bash
-assert_silent "a gate without onFailure block that throws (fails open, as before)" "$out" "$rc"
+assert_allow "a gate without onFailure block that throws (fails open, as before)" "$out" "$rc"
 [[ "$err" == *'crash.cjs'*'not blocking'* ]] && ok "its failure is still named on stderr" || bad "crash note: '$err'"
 s=$(date +%s); cfg 'Bash;slow.cjs;1;block'; call Bash; took=$(( $(date +%s) - s ))
 assert_block "a gate with onFailure block past its timeout" "$out" "$rc"
 [[ "$out" == *'slow.cjs timed out after 1 s'* ]] && [ "$took" -lt 8 ] && ok "the timeout deny names the gate and comes at its limit" || bad "timeout: ${took}s $out"
-cfg 'Bash;slow.cjs;1;'; call Bash; assert_silent "a gate without onFailure block past its timeout" "$out" "$rc"
+cfg 'Bash;slow.cjs;1;'; call Bash; assert_allow "a gate without onFailure block past its timeout" "$out" "$rc"
+[[ "$out" == *'slow.cjs timed out'* ]] && ok "  ... its failure is named to the agent (additionalContext), not only on stderr" || bad "fail-open note: $out"
+# AA-15: a failing block gate with a subject holds only calls in it; any other call passes, the malfunction named
+subj() { node -e 'const f=process.env.GF,d=JSON.parse(require("fs").readFileSync(f,"utf8"));d.hooks.PreToolUse[0].hooks[0].failClosedOn=process.argv[1];require("fs").writeFileSync(f,JSON.stringify(d));' "$1"; }
+cfg 'Bash;crash.cjs;10;block'; subj '\bgh\s+pr\s+merge\b'; call Bash
+assert_allow "a crashing block gate with failClosedOn, call outside its subject (ls)" "$out" "$rc"
+[[ "$out" == *'MALFUNCTION, not a verdict'*'crash.cjs'* ]] && ok "  ... the malfunction is named in additionalContext" || bad "malfunction note: $out"
+callc() { local in; in=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$1")
+  out="$(printf '%s' "$in" | CLAUDE_PROJECT_DIR="$(native "$T")" node -r "$(native "$T/core/hooks/operator-lead.cjs")" "$(native "$T/core/helpers/pretool-dispatcher.cjs")" 2>"$T/err")"; rc=$?; }
+callc 'gh pr merge 5 --squash'; assert_block "the same gate on a call in its subject (gh pr merge) stays closed" "$out" "$rc"
+cfg 'Bash;slow.cjs;1;block'; subj '\bgit\b'; callc 'ls -la'
+assert_allow "a block gate past its timeout, call outside its subject" "$out" "$rc"
+cfg 'Bash;crash.cjs;10;block'; subj '(['; call Bash; assert_block "an unreadable subject regex holds, as before the field" "$out" "$rc"
 cfg 'Bash;nope.cjs;10;block'; call Bash; assert_block "a row whose script is missing, with onFailure block" "$out" "$rc"
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash x.sh","timeout":5,"onFailure":"block"}]}]}}' > "$T/core/hooks/pretool-gates.json"
 call Bash; assert_block "a row that is no node command, with onFailure block" "$out" "$rc"
