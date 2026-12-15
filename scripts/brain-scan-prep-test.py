@@ -375,6 +375,16 @@ with tempfile.TemporaryDirectory() as d:
           "a row without mode blocks in the dispatcher and is counted like a block row")
     check(len(got) == 1 and "scripts/hooks/anon-gate.cjs" in got[0]["title"] and "2 of 2" in got[0]["title"],
           "a block row without label and marker is named by its cmd and stops nothing")
+    # a row with no label, marker or cmd cannot run in the dispatcher: dropped, never keyed by its position
+    # (review of #1078: a row inserted before two bare rows made one look new as `row 5`)
+    base = [{"label": "OLD", "marker": "OLD-G", "mode": "block"}, {"mode": "block"}, {"mode": "block"}]
+    commit("2026-10-15", base)
+    commit("2026-10-20", [base[0], {"label": "LATEREC", "marker": "LR", "mode": "record"}] + base[1:])
+    got = bsp.new_holds(h, "2026-10-16")
+    check(got == [], "a row inserted before bare rows makes none of them look new")
+    commit("2026-10-25", base + [{"mode": "block"}, {"mode": None}])
+    got = bsp.new_holds(h, "2026-10-21")
+    check(got == [], "a new row with no label, marker or cmd is not counted")
 
 print(f"brain-scan-prep-test: {'all checks passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

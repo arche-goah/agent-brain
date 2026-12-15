@@ -423,7 +423,10 @@ def new_holds(repo, last_date):
     """A recorder line, not a hold (audit-audit 2026-12-14 AA-31): the Stop checks that BLOCK now and did not at the last
     scan (new rows, or record raised to block) are counted, and the ones whose row carries no `hold` object with `class`,
     `level` and `replaces` are named - 12 new Stop rows in 14 days were all `block`, few said which class, level or what
-    they replace. Baseline: the file as of the last scan date, from git; no date or no history = every block row is new."""
+    they replace. Baseline: the file as of the last scan date, from git; no date or no history = every block row is new.
+    Both sides read the instance file, not `stop-dispatcher.cjs --list`: the baseline is a git revision `--list` cannot
+    read, and template rows counted on the current side only would look new - so a row that comes only from the
+    template is not counted (open question: count it once both sides can be read through `--list`)."""
     rel = ".claude/rules/stop-checks.json"
 
     def blocking(text):
@@ -432,12 +435,13 @@ def new_holds(repo, last_date):
         except ValueError:  # CHECK-OK: an unparseable file is named by unread_logs (the current one) - here it only means no baseline, every block row counts as new
             return None
         # The dispatcher blocks on every row whose mode is not "record" (stop-dispatcher.cjs: a missing or other mode
-        # runs as a block), so that is what counts here; a row without label and marker is keyed by its cmd, else its
-        # position, so the finding never joins a None.
+        # runs as a block), so that is what counts here; a row without label and marker is keyed by its cmd. A row with
+        # none of the three cannot run in the dispatcher and is dropped - keyed by its position, a row inserted before it
+        # made it look new (review of #1078).
         rows = cfg.get("checks") if isinstance(cfg, dict) else None
-        return {str(c.get("label") or c.get("marker") or c.get("cmd") or f"row {i}"): c
-                for i, c in enumerate(rows if isinstance(rows, list) else [])
-                if isinstance(c, dict) and c.get("mode") != "record"}
+        return {str(k): c for c in (rows if isinstance(rows, list) else [])
+                if isinstance(c, dict) and c.get("mode") != "record"
+                and (k := c.get("label") or c.get("marker") or c.get("cmd"))}
 
     try:
         now = blocking((repo / rel).read_text(encoding="utf-8"))
