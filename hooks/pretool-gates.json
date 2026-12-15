@@ -103,14 +103,14 @@
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/public-text-guard.cjs\"",
             "timeout": 10,
             "onFailure": "block",
-            "failClosedOn": "\\b(?:gh|git)\\b|\\b(?:ba|z|da|k)?sh\\b|\\b(?:pwsh|powershell)\\b|\\.ps1\\b|(?:^|[\\n;&|(`{])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*[^\\s;&|()]*[\\\\/]"
+            "failClosedOn": "\\b(?:gh|git)\\b|\\b(?:ba|z|da|k)?sh\\b|\\b(?:pwsh|powershell)\\b|\\.ps1\\b|(?:^|[\\n;&|(`{])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:\"[^\"\\n]*|'[^'\\n]*|[^\\s;&|()]*)[\\\\/]"
           },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/instance-key-gate.cjs\"",
             "timeout": 10,
             "onFailure": "block",
-            "failClosedOn": "\\b(?:gh|git)\\b|\\b(?:ba|z|da|k)?sh\\b|\\b(?:pwsh|powershell)\\b|\\.ps1\\b|(?:^|[\\n;&|(`{])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*[^\\s;&|()]*[\\\\/]"
+            "failClosedOn": "\\b(?:gh|git)\\b|\\b(?:ba|z|da|k)?sh\\b|\\b(?:pwsh|powershell)\\b|\\.ps1\\b|(?:^|[\\n;&|(`{])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:\"[^\"\\n]*|'[^'\\n]*|[^\\s;&|()]*)[\\\\/]"
           },
           {
             "type": "command",
