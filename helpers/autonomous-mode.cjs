@@ -430,7 +430,12 @@ function intentExact(list, ts, text) {
   const whole = fold(text);
   const want = whole.slice(0, KEPT);
   if (Number.isNaN(t) || !want) return null;
-  const same = (r) => r.prompt !== null && r.model && fold(r.prompt).slice(0, KEPT) === want;
+  // The classifier keeps the RAW first 160 characters (intent-classifier.cjs `text.slice(0, 160)`) and this reader folds
+  // the whole text first: a prompt with a whitespace run in its head, or a space at character 160, never met its own
+  // record (2026-12-12, macOS instance: a question-tool answer of 764 characters, its record read no condition, the gate
+  // held a shared-memory push - the probe run of release 2.1.14). The raw head folded is compared as well.
+  const head = fold(String(text || '').slice(0, KEPT));
+  const same = (r) => r.prompt !== null && r.model && (fold(r.prompt).slice(0, KEPT) === want || fold(r.prompt) === head);
   const hit = list.find((r) => r.at >= t - INTENT_LEAD_MS && r.at - t <= INTENT_WINDOW_MS && same(r))
     || (whole.length < KEPT ? list.filter((r) => r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop() : null);
   return hit ? hit.model : null;
