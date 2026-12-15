@@ -1276,6 +1276,13 @@ def main(argv):
         until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
         if not until or until < a.today:
             found["expired"].append(f"{ka} (until {until or '?'})")
+    # A declared alpha that is no wired item (a data file such as a rules json: 71 of 172 keys on one brain)
+    # had its date read by nobody; a trial past its date showed expired=0. Every key's date is read here.
+    carried = " ".join(found["caughtup"] + found["expired"])
+    for ka, d in alpha.items():
+        until = str(d.get("until", "")) if isinstance(d, dict) else ""
+        if (not until or until < a.today) and f"{ka} (" not in carried:
+            found["expired"].append(f"{ka} (until {until or '?'})")
 
     if a.list:
         for carrier, cmd in C.core_hooks:
