@@ -21,9 +21,10 @@ State: <brain>/.claude-state/start-findings.json (instance state, never committe
   fp             8 hex of the WHOLE measured content (line with its list, and its sub-lines; dates, shas and ages
                  normalised, counts kept) - the id
                  stays the key, fp says whether what the start measures changed
-  handled_at, handled_by, handled_how, handled_session, handled_fp   set by `handled`; cleared (and `reopened`
-                 counted) when the finding is back at a later session start WITH A CHANGED fp - a fix that did not hold
-                 is not a fix, but the same measurement re-printed is no new finding (2026-12-05, below)
+  handled_at, handled_by, handled_how, handled_session, handled_fp, handled_day   set by `handled`; cleared (and
+                 `reopened` counted) when the finding is back at a later session start WITH A CHANGED fp, or with the
+                 same fp on a later local day - a fix that did not hold is not a fix, but the same measurement
+                 re-printed on the day of the mark is no new finding (2026-12-05, below; 2026-12-15 in update())
   waiting        {on, why, until, fp, at} set by `wait`: the finding waits on another party or a date and is neither
                  workable now nor done; it ends (and the finding is open again, `wait_ended` says why) when `until` has
                  passed or the measured content changes
@@ -278,11 +279,18 @@ def update(st, found, session, op_rx, day=None):
         e["fp"] = fingerprint(line, sub)
         if fresh or new_session:
             e["sessions_seen"] = int(e.get("sessions_seen", 0)) + 1
-            # handled stays handled while the start measures the same content; a change reopens it. An old mark
-            # without handled_fp keeps the old rule (reopen), once.
-            if e.get("handled_at") and e.get("handled_session") != session and e.get("handled_fp") != e["fp"]:
+            # handled stays handled while the start measures the same content ON THE DAY it was marked (a start can
+            # print a result measured before the fix - 36e8a9eb six times in one day, 2026-12-05); a change reopens
+            # it, and so does the same content on a LATER day: by then every cached result was measured again, so a
+            # finding still printed is a fix that did not hold (2026-12-15, macOS instance: 55 of 341 findings came
+            # back after "handled", 224 times; 54f863f3 stood three days under a mark whose cause was another one).
+            # What is not done but waits goes through `wait`. An old mark without handled_fp keeps the old rule.
+            marked_day = e.get("handled_day") or str(e.get("handled_at", ""))[:10]
+            if e.get("handled_at") and e.get("handled_session") != session and (
+                    e.get("handled_fp") != e["fp"] or marked_day < day):
                 e["reopened"] = int(e.get("reopened", 0)) + 1
-                e["last_handled"] = {x: e.pop(x) for x in ("handled_at", "handled_by", "handled_how", "handled_session", "handled_fp") if x in e}
+                e["last_handled"] = {x: e.pop(x) for x in ("handled_at", "handled_by", "handled_how", "handled_session", "handled_fp",
+                                                          "handled_day") if x in e}
         w = e.get("waiting")
         if w:
             ended = "its date passed" if w.get("until") and w["until"] < day else (
@@ -408,10 +416,11 @@ def cmd_handled(a, root):
             print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
             return 1
         e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""),
-                 handled_fp=e.get("fp", ""))
+                 handled_fp=e.get("fp", ""), handled_day=today())
         e.pop("waiting", None)
         save(root, st)
-    print(f"{a.id} handled: {a.how}")
+    print(f"{a.id} handled: {a.how} - it counts as done once a start on a later day no longer prints it; still"
+          " printed then, it is reopened. A finding that waits on someone or a date: start-findings.py wait")
     return 0
 
 

@@ -254,6 +254,18 @@ with tempfile.TemporaryDirectory() as td:
     st = state(root)["findings"]
     ok(not st[k_cnt].get("handled_at") and st[k_cnt].get("reopened") == 1, "handled, back with a grown count: reopened")
     ok(st[k_age].get("handled_at") and not st[k_age].get("reopened"), "handled, back with a grown age only: stays handled")
+    # 2026-12-15: the same content on a LATER day is a fix that did not hold - reopened; the day of the mark keeps it
+    run(root, ["handled", k_age, "--how", "asked"], env={"START_FINDINGS_TODAY": DAYS["s2"]})
+    record(root, "s3", body(CNT, AGE))
+    st = state(root)["findings"]
+    ok(not st[k_age].get("handled_at") and st[k_age].get("reopened") == 1,
+       "handled, back unchanged on a later day: reopened (the fix did not hold)")
+    run(root, ["handled", k_age, "--how", "again"], env={"START_FINDINGS_TODAY": DAYS["s3"]})
+    record(root, "s3x", body(CNT, AGE), env={"START_FINDINGS_TODAY": DAYS["s3"]})
+    ok(state(root)["findings"][k_age].get("handled_at"), "handled, back unchanged on the day of the mark: stays handled")
+    record(root, "s4", body(CNT))
+    ok(state(root)["findings"][k_age].get("closed_at") and state(root)["findings"][k_age].get("handled_at"),
+       "handled, then no longer printed: closed and done")
     ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")
