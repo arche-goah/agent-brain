@@ -135,6 +135,20 @@ with tempfile.TemporaryDirectory() as t:
     check("--by-level: `return 2;` handed to process.exitCode = rc is a hold", "`helpers/exitcode-gate.cjs` | Every tool call" in hold)
     check("--by-level: a bare `return 2` for a CLI usage error stays a record", "`helpers/cli-usage.cjs` | Every tool call" in record)
     check("--by-level: a row wired onFailure block is a hold by its wiring", "`helpers/lib-gate.cjs` | Every tool call" in hold)
+    # review of #1079 (non-blocking): a literal `process.exitCode = 2` blocks; a PostToolUse hook cannot refuse the
+    # call that already ran, so its row is a record whatever the file or its PreToolUse wiring says
+    w("hooks/hooks.json", json.dumps({"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [hook("literal-exitcode.cjs"), hook("both.cjs", onFailure="block")]}],
+        "PostToolUse": [{"matcher": "Bash", "hooks": [hook("post-gate.cjs"), hook("both.cjs")]}]}}))
+    w("helpers/literal-exitcode.cjs", hdr + "if (bad) { console.error('no'); process.exitCode = 2; }\n")
+    w("helpers/post-gate.cjs", hdr + "process.exit(2);\n")
+    w("helpers/both.cjs", hdr + "require('./lib').run();\n")
+    rc, out = run(t, "--by-level")
+    record, hold = part("## Record"), part("## Hold")
+    check("--by-level: a literal `process.exitCode = 2` is a hold", "`helpers/literal-exitcode.cjs` | Every tool call" in hold)
+    check("--by-level: a PostToolUse hook with a blocking exit is a record", "`helpers/post-gate.cjs` | Every tool call" in record)
+    check("--by-level: a script wired fail-closed in PreToolUse is a hold there and a record in PostToolUse",
+          "`helpers/both.cjs` | Every tool call | PreToolUse" in hold and "`helpers/both.cjs` | Every tool call | PostToolUse" in record)
 
 rc, out = run(ROOT, "--by-level")
 part = lambda head: out.split(head, 1)[-1].split("\n## ", 1)[0] if head in out else ""
@@ -144,6 +158,9 @@ for g in ("public-text-guard", "instance-key-gate", "pr-close-gate", "review-cla
     check(f"real core --by-level: {g} is a hold", f"`helpers/{g}.cjs` | Every tool call" in hold)
 for g in ("junk-cleaner", "session-areas", "notify", "plan-label-gate"):
     check(f"real core --by-level: {g} stays a record", f"`helpers/{g}.cjs` | Every tool call" in record)
+for g in ("decision-register", "mode-owed", "live-watchdog"):
+    check(f"real core --by-level: PostToolUse {g} is a record", f"`helpers/{g}.cjs` | Every tool call | PostToolUse" in record
+          and f"`helpers/{g}.cjs` | Every tool call | PostToolUse" not in hold)
 
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)
