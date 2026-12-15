@@ -192,6 +192,15 @@ def main():
         names = set(re.findall(r"[\w-]+", ran2.split(":", 1)[-1].split(" - ")[0]))
         ok("hangs-too" in names and "hangs" not in names,
            "rolling: the check the last run did not reach runs first, the one it ran waits", out)
+        # overdue only (2026-12-15): "hangs" ran one run ago, so its cut now is the rolling design, not a finding
+        ok("not reached within" not in out, "rolling: a check cut this time but run recently is not named", out)
+        rp = R / ".claude-state" / "ledger-reconcile-ran.json"
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+        rp.write_text(json.dumps({k: v - 4 * 86400 for k, v in rec.items()}), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        nr = next((l for l in out.splitlines() if "not reached within" in l), "")
+        ok(re.search(r"\bhangs\b", nr) is not None,
+           "overdue: a check cut again whose last run is four days old is named", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
                    "budget_s": 30, "allowed": allowed}, open(cfg, "w", encoding="utf-8"))
