@@ -989,6 +989,17 @@ function inWorkTree(p) {
   } catch (e) { return false; } // CHECK-OK: git unreadable keeps the temp-area rule as it stood before this check (documented above)
 }
 
+/** The comment lines of the held call's own written text, each with its comment lead (`#`, `//`, `<!--`, `--`, `;`, `*`) taken off: the
+ *  place the escape line can always be read. Measured 2026-12-15 (another session of the macOS instance): text written
+ *  before a tool call stood in no transcript record, so a `Carrier: none` line there was unreadable - a hold without an
+ *  exit. The way conditional-order-gate reads CONDITION-NONE from the call. */
+function callComment(ti) {
+  const t = ti || {};
+  return [t.content, t.new_string, t.new_source, ...(Array.isArray(t.edits) ? t.edits.map((e) => e && e.new_string) : [])]
+    .filter((s) => typeof s === 'string').join('\n').split('\n')
+    .map((l) => /^[ \t]*(?:#+|\/\/+|<!--|--|;+|\/?\*+)[ \t]*(.*)$/.exec(l)).filter(Boolean).map((m) => m[1]).join('\n');
+}
+
 function preGate(input) {
   const tool = input.tool_name || '';
   if (!/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) || !input.transcript_path) return;
@@ -1015,7 +1026,8 @@ function preGate(input) {
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
   if (!hit) return;
   if (writes.some(isMechanismWrite)) return;
-  if (causeIn(texts, loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu'))) return;
+  const rxNone = loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu');
+  if (causeIn(texts, rxNone) || causeIn([callComment(input.tool_input)], rxNone)) return;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -1023,8 +1035,8 @@ function preGate(input) {
       permissionDecisionReason: `CLASS-FIRST: this turn answers a correction ("${hit.slice(0, 120)}") and its first edit `
         + `goes to an instance file (${path.basename(target)}) before any carrier. Class before instance: first change the `
         + 'tool, gate or rule data that let it happen (helpers/, scripts/, hooks/, rules/, skills/, tools/ - a core or suite '
-        + 'PR where it lives) with its negative control, or write one line Carrier: none - <why no mechanism can carry it>. '
-        + 'Then the instance edit passes.',
+        + 'PR where it lives) with its negative control, or write one line Carrier: none - <why no mechanism can carry it> '
+        + '(in your text, or as a comment line `# Carrier: none - <why>` in this edit\'s own content). Then the instance edit passes.',
     },
   }));
 }
