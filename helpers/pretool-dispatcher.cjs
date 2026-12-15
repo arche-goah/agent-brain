@@ -198,7 +198,10 @@ function subjectText(input, data) {
     if (typeof v === 'string') out.push(v);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
-  walk(input.tool_input);
+  // a shell call's `description` is the agent's label for the call, read by no gate: a call described with "gh" or
+  // "git" whose command is outside the subject passed as in it (review of #1072)
+  const { description, ...read } = input.tool_input;
+  walk(/^(?:Bash|PowerShell)$/.test(String(input.tool_name || '')) ? read : input.tool_input);
   return out.join('\n');
 }
 

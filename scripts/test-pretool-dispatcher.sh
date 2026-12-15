@@ -139,6 +139,16 @@ passed Bash conditional-order-gate 'ls -la' "ls (outside)"
 passed Bash merge-request-gate "ls${LF}cat notes.md" "a multi-line read without gh"
 passed Bash public-text-guard 'ls -la' "ls (outside)"
 passed Agent conditional-order-gate 'look up the merge rules' "an Agent call (no external effect; named in the PR body)"
+# review of #1072 (follow-up): Bash's `description` is no part of the subject - a call described with "git" or "gh"
+# whose command is outside passes; a directly run quoted path with a space in its first segment is a script run
+calld() { local in; in="$(node -e 'process.stdout.write(JSON.stringify({session_id:"s1",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:process.argv[1],description:process.argv[2]}}))' "$1" "$2")"
+  out="$(printf '%s' "$in" | CLAUDE_PROJECT_DIR="$(native "$T")" node -r "$(native "$T/core/hooks/operator-lead.cjs")" "$(native "$T/core/helpers/pretool-dispatcher.cjs")" 2>"$T/err")"; rc=$?; }
+cfg "Bash;crash.cjs;10;block"; realsubj merge-request-gate; calld 'ls -la' 'list files before the gh pr merge'
+assert_allow "merge-request-gate subject passes: a description naming gh, command outside" "$out" "$rc"
+cfg "Bash;crash.cjs;10;block"; realsubj merge-request-gate; calld 'gh pr merge 5' 'merge it'
+assert_block "merge-request-gate subject holds: the command itself (control)" "$out" "$rc"
+held Bash instance-key-gate '"my scripts/post" --go' "a quoted relative path with a space, run directly"
+held Bash public-text-guard "'my scripts/post'" "a single-quoted relative path with a space, run directly"
 cfg 'Bash;nope.cjs;10;block'; call Bash; assert_block "a row whose script is missing, with onFailure block" "$out" "$rc"
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash x.sh","timeout":5,"onFailure":"block"}]}]}}' > "$T/core/hooks/pretool-gates.json"
 call Bash; assert_block "a row that is no node command, with onFailure block" "$out" "$rc"

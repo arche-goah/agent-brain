@@ -125,5 +125,33 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run("--repo", str(Path(tmp) / "repo2"), "--project-dir", miss)
     check("no agent spawns recorded" in out, "no record: said, nothing invented")
 
+    # review of #1087: the fit is judged on the class that RAN (`ran`), not on the class the Model line states;
+    # a full model id counts by its family; rows with `flaw` are counted (the field's named reader)
+    repo3 = Path(tmp) / "repo3"
+    (repo3 / ".claude-state").mkdir(parents=True)
+    rows3 = [
+        # stated haiku, ran on opus: a light task on a big class -> over (was counted haiku/ok)
+        {"model": "haiku", "called": "claude-opus-5-5", "ran": "opus", "why": "collecting file names", "flaw": "says haiku"},
+        # stated haiku, inherits the session model: light task on inherit -> over (was counted haiku/ok)
+        {"model": "haiku", "called": "inherit", "ran": "inherit", "why": "reading the listing only", "flaw": "says haiku"},
+        # neighbour that must stay ok: stated and ran agree
+        {"model": "haiku", "called": "haiku", "ran": "haiku", "why": "reading the listing only"},
+        # an older row without `ran`: the stated class still counts (fallback)
+        {"model": "sonnet", "called": "sonnet", "why": "judging the diff"},
+        # no Model line, a full model id as the call: its family bucket, not its own (was "claude-opus-5-5")
+        {"model": None, "called": "claude-opus-5-5", "why": "", "flaw": "no model line"},
+    ]
+    (repo3 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        "\n".join(json.dumps({"at": now_iso, "type": "general-purpose", **r}) for r in rows3) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo3), "--project-dir", miss, "--json", "audit-audit")
+    f3 = json.loads(out)["_model_fit"]["general-purpose"]
+    check(f3["over"] == 2 and f3["ok"] == 2 and f3["unclear"] == 1,
+          f"#1087: a disagreeing and an inherit row are fitted on the class that ran (got {f3})")
+    check(f3["classes"] == {"haiku": 1, "inherit": 1, "opus": 2, "sonnet": 1},
+          f"#1087: classes by the class that ran, a full model id in its family bucket (got {f3['classes']})")
+    check(f3.get("flaw") == 3, f"#1087: rows with a flaw counted per agent type (got {f3.get('flaw')})")
+    rc, out = run("--repo", str(repo3), "--project-dir", miss)
+    check("flawed 3" in out, "#1087: the flaw count is printed in the model-fit line")
+
 print(f"\nrun-price:{'FAIL' if fails else 'all passed'} ({fails} failure(s))")
 sys.exit(1 if fails else 0)

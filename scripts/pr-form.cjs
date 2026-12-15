@@ -42,7 +42,7 @@ function args(argv) {
     if (!m) { o._.push(argv[i]); continue; }
     const v = argv[++i];
     if (v === undefined) throw new Error(`--${m[1]} needs a value`);
-    (o[m[1]] = o[m[1]] || []).push(v);
+    (o[m[1]] = o[m[1]] || []).push(v.replace(/\r/g, ''));   // a CR from a Windows shell is never written (review of #1075)
   }
   return o;
 }
@@ -60,7 +60,7 @@ function branchFiles(repo, base) {
 function body(o) {
   const text = one(o, 'text'), out = one(o, 'out'), why = one(o, 'risk-why');
   if (!text || !out || !why) return usage();
-  const content = fs.readFileSync(text, 'utf8').trim();
+  const content = fs.readFileSync(text, 'utf8').replace(/\r\n?/g, '\n').trim();   // one line ending in the body (review of #1075)
   const own = /^[ \t>*-]*(Origin|Model|Risk):/im.exec(content);
   if (own) return refuse(`${text} has its own \`${own[1]}:\` line - leave the header to the writer (--origin, --model, --risk)`);
   if (why.trim().length < 10) return refuse('--risk-why needs a reason of 10 characters or more (content-review-gate reads it)');
@@ -90,14 +90,21 @@ function fragment(o) {
   const repo = one(o, 'repo') || process.cwd();
   let slug = one(o, 'slug');
   if (!slug) try { slug = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).replace(/[^\w.-]+/g, '-'); } catch (e) { return refuse('no branch to name the fragment - give --slug'); }
+  // one line: a newline in an argument would split the bullet (review of #1075); a CR is dropped on the way in (args)
+  const multi = ['entry', 'test', 'level', 'higher', 'debt'].find((k) => /\n/.test(one(o, k)));
+  if (multi) return refuse(`--${multi} holds a line break - a fragment is one line`);
   const field = `level: ${one(o, 'level')}; higher: ${one(o, 'higher')}; debt: ${one(o, 'debt')}`;
   const lv = require(path.join(CORE, 'helpers', 'change-level.cjs'));
-  const bad = lv.problems(lv.parse(field));
+  const line = `- ${entry.replace(/^-\s*/, '')} (test: ${test}) (${field})\n`;
+  // the LINE that is written is checked, as change-level.cjs check reads it - not the field alone: an --entry
+  // carrying its own "(level: ...)" text gave a fragment the check refused (review of #1075, writer rc 0, check rc 1)
+  const gs = lv.groups(line);
+  const bad = gs.length === 1 ? lv.problems(lv.parse(gs[0])) : [`${gs.length} level fields in the line - --entry or --test carries its own "(level: ...)"; quote it in backticks`];
   if (bad.length) return refuse('level field: ' + bad.join('; '));
   const dir = path.join(repo, 'changelog.d');
   if (!fs.existsSync(dir)) return refuse(`${repo} has no changelog.d/ - run it in the PR's checkout or give --repo`);
   const file = path.join(dir, `${slug}.md`);
-  fs.writeFileSync(file, `- ${entry.replace(/^-\s*/, '')} (test: ${test}) (${field})\n`);
+  fs.writeFileSync(file, line);
   console.log(file);
   return 0;
 }

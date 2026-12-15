@@ -117,13 +117,16 @@ while IFS= read -r f; do
   [ -n "$f" ] && fixtures+=("$WT/$f")
 done < <(reader_fixtures "$WT" "$basesha...$head")
 fx_fail=0; fx_n=0
-# read line by line, not `for t in $(…)`: the clone path can hold a space (a Windows profile name, OS-10)
+# line by line (the clone path can hold a space - a Windows profile name, OS-10), side by side as in core-push-lint.sh
+MLOGS="$(mktemp -d)"
+printf '%s\n' "${fixtures[@]:-}" | sort -u | grep -av '^$' > "$MLOGS/.list"
+fx_n=$(grep -ac . "$MLOGS/.list")
+fixtures_run "$PWD" "$MLOGS" < "$MLOGS/.list"
 while IFS= read -r t; do
   [ -n "$t" ] || continue
-  fx_n=$((fx_n + 1))
-  case "$t" in *.py) "$PY" "$t" >/dev/null 2>&1 ;; *.cjs) node "$t" >/dev/null 2>&1 ;; *) bash "$t" >/dev/null 2>&1 ;; esac
-  [ $? -eq 0 ] || { fx_fail=$((fx_fail + 1)); echo "  FAIL fixture on the merged state: scripts/$(basename "$t")"; }
-done < <(printf '%s\n' "${fixtures[@]:-}" | sort -u)
+  fx_fail=$((fx_fail + 1)); echo "  FAIL fixture on the merged state: scripts/$(basename "$t")"
+done < <(sort "$MLOGS/.failed")
+rm -rf "$MLOGS"
 [ "$fx_fail" -eq 0 ] || rc=1
 summary="$summary; $fx_n neighbour fixture(s), $fx_fail failed"
 if [ "$rc" -eq 0 ]; then

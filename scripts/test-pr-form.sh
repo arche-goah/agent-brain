@@ -50,6 +50,19 @@ node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer 
 node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" >/dev/null 2>&1
 [ -f "$T/repo/changelog.d/feat-some-thing.md" ] && ok "fragment: named after the branch" || bad "fragment: no file named after the branch"
 node "$ROOT/helpers/change-level.cjs" check --root "$T/repo" >/dev/null 2>&1 && ok "fragment: passes change-level check" || bad "fragment: change-level check fails"
+# review of #1075: the written LINE is checked (an --entry with its own "(level: ...)" gave a fragment the check
+# refused), a line break in an argument is refused, a CR is never written; the body has one line ending
+rm -f "$T/repo/changelog.d/"*.md
+node "$W" fragment --entry "**A thing** (level: reader) quoted bare" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "2 level fields" "$T/err" && [ -z "$(ls "$T/repo/changelog.d/"*.md 2>/dev/null)" ] && ok "fragment: an entry carrying its own level field is refused" || bad "fragment: entry with its own (level: ...) written"
+node "$W" fragment --entry "**A thing**${LF:-
+}second line" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "line break" "$T/err" && ok "fragment: a line break in an argument is refused" || bad "fragment: multi-line argument written"
+node "$W" fragment --entry $'**A thing** because\r' --test $'T1 - x\r' --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" >/dev/null 2>&1
+! grep -q $'\r' "$T/repo/changelog.d/"*.md && ok "fragment: no CR written" || bad "fragment: CR written into the fragment"
+printf '## Cause\r\nx\r\n' > "$T/crlf.md"
+node "$W" body --text "$T/crlf.md" --out "$T/crlf-body.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+! grep -q $'\r' "$T/crlf-body.md" && ok "body: one line ending (no CR from the content)" || bad "body: CR from the content written"
 
 node "$W" commit --out "$T/msg.txt" --subject "fix: subject" --para "Why it changed." --trailer "Co-Authored-By: X <x@x>" >/dev/null 2>&1
 [ "$(head -1 "$T/msg.txt")" = "fix: subject" ] && [ "$(sed -n 3p "$T/msg.txt")" = "Why it changed." ] && [ "$(tail -1 "$T/msg.txt")" = "Co-Authored-By: X <x@x>" ] \
