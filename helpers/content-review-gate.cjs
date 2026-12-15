@@ -226,16 +226,17 @@ function reviewed(pr) {
   const least = need(RISKS[prRisk(pr)], 'review');
   const latest = latestByKey(pr);
   if (author) delete latest[author.toLowerCase()];
-  const neg = [], oks = [];
+  const neg = [], oks = [], okBy = [];
   let lastOk = -1;
   for (const [key, { t, pos }] of Object.entries(latest)) {
     const line = verdictLine(t);
     if (negative(line)) neg.push({ key, line, pos });
-    else if (tier(modelLine(t)) >= least) { lastOk = Math.max(lastOk, pos); oks.push(t); }
+    else if (tier(modelLine(t)) >= least) { lastOk = Math.max(lastOk, pos); oks.push(t); okBy.push({ key, t }); }
   }
   const held = neg.filter((h) => h.pos > lastOk).map(({ key, line }) => ({ key, line }));
-  // `oks`: the counting reviews' texts - CHECK 4 reads in them whether a train member was reviewed at its own head
-  return { ok: lastOk >= 0 && !held.length, held, oks };
+  // `oks`: the counting reviews' texts - CHECK 4 reads in them whether a train member was reviewed at its own head;
+  // `okBy`: the same with their key - the release check reads whether the key that held one member approved its follow-up
+  return { ok: lastOk >= 0 && !held.length, held, oks, okBy };
 }
 
 /**
@@ -789,14 +790,34 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   let gone = members.filter((n) => !v[n]);
   if (gone.length) {
     const read = readPrs(t.repo, gone);
-    gone = gone.filter((n) => {
-      const p = read[n];
+    const state = (p) => {
       const mHead = String((p && p.headRefOid) || '').toLowerCase();
       // a member is a PR INTO the release branch; anything else read here (the release PR itself) covers nothing
-      if (!p || !mHead || String(p.baseRefName || '') !== RELEASE_BRANCH) return true;
-      const own = reviewed(p);
-      return !(own.ok && own.oks.some((x) => namesSha(x, mHead)));
-    });
+      if (!p || !mHead || String(p.baseRefName || '') !== RELEASE_BRANCH) return null;
+      return { mHead, own: reviewed(p) };
+    };
+    const st = {};
+    for (const n of gone) st[n] = state(read[n]);
+    const okAtHead = (s) => !!s && s.own.ok && s.own.oks.some((x) => namesSha(x, s.mHead));
+    // ANSWERED BY A FOLLOW-UP (operator 2026-12-15, translated: "this must run sensibly, safely and efficiently"; release 2.1.15:
+    // #1032 held by the other side's changes-requested, its blocking finding fixed in #1040, which that same side
+    // approved naming #1032 - the gate did not link the two and the release waited for a formal line). A member whose
+    // own review is held counts as reviewed when EVERY key that holds it approved another member of THIS release at that
+    // member's merged head, and that approving review names the held member (#<n>). The fix ships in the same release;
+    // the reviewer who asked for the change is the one who signed it off. A follow-up outside the release covers nothing.
+    const held = gone.filter((n) => st[n] && st[n].own.held.length && !okAtHead(st[n]));
+    if (held.length) {
+      const rest = members.filter((m) => !(m in st));
+      if (rest.length) { const more = readPrs(t.repo, rest); for (const m of rest) st[m] = state(more[m]); }
+    }
+    const answered = (n) => {
+      const s = st[n];
+      if (!s || !s.own.held.length) return false;
+      const ref = new RegExp(`(^|[^\\w&])#${n}(?!\\d)`);
+      return s.own.held.every((h) => members.some((m) => m !== n && okAtHead(st[m]) &&
+        st[m].own.okBy.some((o) => o.key === h.key && namesSha(o.t, st[m].mHead) && ref.test(proseLines(o.t).join('\n')))));
+    };
+    gone = gone.filter((n) => !okAtHead(st[n]) && !answered(n));
   }
   const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
   if (!gone.length && !no.length) {

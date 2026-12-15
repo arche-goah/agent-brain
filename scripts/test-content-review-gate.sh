@@ -683,6 +683,27 @@ rel "$REL" main train/next "$HRX" ""
 PCWD="$G" probe "release PR: no head review, a release-named commit that changes code holds" "$TH" block
 mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 PCWD="$G" probe "control: no head review and one member without its own review holds" "$TH" block
+# ANSWERED BY A FOLLOW-UP (operator 2026-12-15, release 2.1.15: #1032 held, its finding fixed in #1040 approved by the same
+# side naming #1032): #7 held by B's changes-requested; #8 in the same release, approved by B at its head, names #7.
+tb() { node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-$1.json")"; }
+rv th-m7-cr.md "${a2:0:7}" "changes requested"
+fu() { printf 'Content review at %s.\n%s\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${b1:0:7}" "$2" "$GOOD" "${3:-$B}" > "$T/$1"; }
+fu th-m8-fu.md "Follow-up of #7: its blocking finding is answered here as proposed."
+fu th-m8-nofu.md "A follow-up, nothing named here."
+fu th-m8-fu-c.md "Follow-up of #7: its blocking finding is answered here as proposed." "$C"
+fu th-m8-fu-70.md "Follow-up of #70: its blocking finding is answered here as proposed."
+mpr 7 "$a2" "$T/th-m7-cr.md"; tb 7
+mpr 8 "$b1" "$T/th-m8-fu.md"; tb 8
+rel "$REL" main train/next "$H1" ""
+PCWD="$G" probe "release PR: a held member answered by a follow-up in the release, approved by the holding key naming it, passes" "$TH" allow
+mpr 8 "$b1" "$T/th-m8-nofu.md"; tb 8
+PCWD="$G" probe "control: the follow-up's approve does not name the held member - holds" "$TH" block
+mpr 8 "$b1" "$T/th-m8-fu-c.md"; tb 8
+PCWD="$G" probe "control: the follow-up approved by another key than the one that held - holds" "$TH" block
+mpr 8 "$b1" "$T/th-m8-fu-70.md"; tb 8
+PCWD="$G" probe "control: #70 is not #7 - holds" "$TH" block
+mpr 8 "$b1" "$T/th-m8-fu.md"
+PCWD="$G" probe "control: the follow-up is not a PR into the release branch - holds" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # ONE WRITER end to end (#984, both reviews asked for it): the release review as a review block (scripts/review-post.py
 # --kind release). Trusted only from the login that owns its key (parties.json of the shared memory, written here):
