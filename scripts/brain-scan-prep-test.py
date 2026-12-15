@@ -361,6 +361,20 @@ with tempfile.TemporaryDirectory() as d:
     check("NEWFULL" not in got[0]["title"].split(":", 1)[1].split(" - ")[0] and "OLD" not in got[0]["title"].split(":", 1)[1].split(" - ")[0],
           "a row with the hold object and a check that already blocked stay silent")
     check(bsp.new_holds(h, "2026-10-06") == [], "nothing new since a later scan is silent")
+    commit("2026-10-10", [{"label": "OLD", "marker": "OLD-G", "mode": "block"}, {"label": "REC", "marker": "REC-G", "mode": "block"},
+                          {"label": "NEWBARE", "marker": "NB", "mode": "block"},
+                          {"label": "NEWFULL", "marker": "NF", "mode": "block", "hold": full},
+                          {"label": "NEWREC", "marker": "NR", "mode": "record"},
+                          {"label": "NOMODE", "marker": "NM"},
+                          {"cmd": "scripts/hooks/anon-gate.cjs", "mode": "block"}])
+    try:
+        got = bsp.new_holds(h, "2026-10-06")
+    except Exception as e:  # CHECK-OK: the crash itself is the red case, reported as a failed check
+        got = [{"title": f"raised {type(e).__name__}: {e}"}]
+    check(len(got) == 1 and "NOMODE" in got[0]["title"],
+          "a row without mode blocks in the dispatcher and is counted like a block row")
+    check(len(got) == 1 and "scripts/hooks/anon-gate.cjs" in got[0]["title"] and "2 of 2" in got[0]["title"],
+          "a block row without label and marker is named by its cmd and stops nothing")
 
 print(f"brain-scan-prep-test: {'all checks passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

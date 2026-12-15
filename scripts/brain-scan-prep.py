@@ -431,8 +431,13 @@ def new_holds(repo, last_date):
             cfg = json.loads(text.lstrip(chr(0xFEFF)))
         except ValueError:  # CHECK-OK: an unparseable file is named by unread_logs (the current one) - here it only means no baseline, every block row counts as new
             return None
-        return {c.get("label") or c.get("marker"): c for c in (cfg.get("checks") or [])
-                if isinstance(c, dict) and c.get("mode") == "block"}
+        # The dispatcher blocks on every row whose mode is not "record" (stop-dispatcher.cjs: a missing or other mode
+        # runs as a block), so that is what counts here; a row without label and marker is keyed by its cmd, else its
+        # position, so the finding never joins a None.
+        rows = cfg.get("checks") if isinstance(cfg, dict) else None
+        return {str(c.get("label") or c.get("marker") or c.get("cmd") or f"row {i}"): c
+                for i, c in enumerate(rows if isinstance(rows, list) else [])
+                if isinstance(c, dict) and c.get("mode") != "record"}
 
     try:
         now = blocking((repo / rel).read_text(encoding="utf-8"))
