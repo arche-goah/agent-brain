@@ -84,5 +84,23 @@ check python-import-pulls-reader 'scripts/importer-test.py scripts/test-from-imp
 echo y > "$R/scripts/scope-lib.py"; g commit -qam c10
 check caller-fixture-one-hop 'scripts/test-preflight-run.sh'
 
+# fixtures_run (2026-12-15): side by side, a log per fixture, the failed ones named, no stdin for a fixture.
+F="$T/fx dir"; L="$T/logs"; mkdir -p "$F" "$L"
+for i in 1 2 3; do printf 'sleep 2; echo ran %s\n' "$i" > "$F/test-s$i.sh"; done
+printf 'echo red; exit 1\n' > "$F/test-red.sh"
+printf 'if read -r x; then echo "read stdin: $x"; exit 1; fi; echo no stdin\n' > "$F/test-stdin.sh"
+list() { printf '%s\n' test-s1.sh test-s2.sh test-s3.sh test-red.sh test-stdin.sh; }
+s=$(date +%s); list | CORE_LINT_FIXTURE_JOBS=4 fixtures_run "$F" "$L"; e=$(( $(date +%s) - s ))
+[ "$e" -lt 5 ] && ok "fixtures_run: three 2 s fixtures four at a time end in under 5 s ($e s)" || bad "four at a time took $e s"
+[ "$(cat "$L/.failed")" = "test-red.sh" ] && ok "fixtures_run: only the red fixture is named failed" || bad "failed: $(cat "$L/.failed")"
+grep -q "ran 2" "$L/test-s2.sh.log" && grep -q red "$L/test-red.sh.log" && ok "fixtures_run: one log per fixture, named <base>.log" || bad "logs: $(ls "$L")"
+grep -q "no stdin" "$L/test-stdin.sh.log" && ok "fixtures_run: a fixture reads no stdin" || bad "stdin: $(cat "$L/test-stdin.sh.log")"
+s=$(date +%s); list | CORE_LINT_FIXTURE_JOBS=1 fixtures_run "$F" "$L"; e=$(( $(date +%s) - s ))
+[ "$e" -ge 6 ] && ok "fixtures_run: CORE_LINT_FIXTURE_JOBS=1 runs them one after the other ($e s)" || bad "jobs=1 took $e s"
+: | fixtures_run "$F" "$L"
+[ ! -s "$L/.failed" ] && ok "fixtures_run: an empty list runs nothing and fails nothing" || bad "empty list: $(cat "$L/.failed")"
+[ "$(CORE_LINT_FIXTURE_JOBS=x fixture_jobs)" = 1 ] && [ "$(CORE_LINT_FIXTURE_JOBS=3 fixture_jobs)" = 3 ] \
+  && ok "fixture_jobs: a bad value is 1, a number is kept" || bad "fixture_jobs"
+
 if [ "$fail" -eq 0 ]; then echo "reader-fixtures fixtures: ALL passed"; exit 0; fi
 echo "reader-fixtures fixtures: FAILED"; exit 1
