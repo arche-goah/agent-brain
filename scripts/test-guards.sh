@@ -849,6 +849,17 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   # interpreter exception against the wrong command
   tr_probe "mechanism-guard/core rule: two interpreter heredocs in a row" Bash command "node - <<'A'\nconsole.log(1)\nA\nnode - <<'B'\nconsole.log(2)\nB" allow
   tr_probe "mechanism-guard/core rule: interpreter heredoc after a pipe and a ;" Bash command "bash t.sh 2>&1 | wc -l; sed -n 1p f; node - <<'X'\nconsole.log(1)\nX" allow
+  # 2026-12-15 (audit row AA-18): an interpreter flag (-I, which the harness asks for on foreign files) and script
+  # arguments do not change what the heredoc is - the script; a redirect after the arguments still holds.
+  tr_probe "mechanism-guard/core rule: python3 -I - heredoc (control)" Bash command "python3 -I - <<'X'\nprint(1)\nX" allow
+  tr_probe "mechanism-guard/core rule: python3 - with arguments heredoc (control)" Bash command "python3 - docs/x.md \"\$F\" <<'X'\nimport sys\nX" allow
+  tr_probe "mechanism-guard/core rule: interpreter heredoc with arguments redirected into a file" Bash command "python3 -I - a.md <<'X' > out.txt\nprint(1)\nX" block
+  # a log is no status: the failed run's log read by its tail passes; a status cut by tail still holds (above)
+  tr_probe "mechanism-guard/core rule: failed-run log cut by tail (control)" Bash command "gh run view 123 -R o/r --log-failed | tail -80" allow
+  tr_probe "mechanism-guard/core rule: run view status cut by tail" Bash command "gh run view 123 -R o/r | tail -3" block
+  # a gh/git help call prints text and nothing else, whatever rule its subcommand would meet
+  tr_probe "mechanism-guard/core rule: gh run list --help (control)" Bash command "gh run list --help" allow
+  tr_probe "mechanism-guard/core rule: help call followed by the real call still holds" Bash command "gh run list --help; gh run list -R o/r" block
   tr_probe "mechanism-guard/core rule: cat heredoc after a ; still holds" Bash command "ls; cat <<'X' > notes.md\nhi\nX" block
   tr_probe "mechanism-guard/core rule: here-string is no heredoc (control)" Bash command 'cat <<< "x"' allow
   tr_probe "mechanism-guard/core rule: commit message naming a heredoc (control)" Bash command 'git commit -m "no <<EOF here"' allow
@@ -958,6 +969,9 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: second variable holds a list still blocks" Bash command 'F=a.md; G="x y"; git add $F $G' block
   tr_probe "mechanism-guard/core rule: variable set from another variable still blocks" Bash command 'F=$G; git add $F' block
   tr_probe "mechanism-guard/core rule: variable with an escaped space still blocks" Bash command 'F=a\\ b; git add $F' block
+  # 2026-12-15 (audit row AA-18): a variable set from `git rev-parse <one rev>` is one SHA in every shell
+  tr_probe "mechanism-guard/core rule: rev-parse into a variable, then checkout (control)" Bash command 'REV=$(git rev-parse HEAD~1); git -C core checkout $REV -- README.md' allow
+  tr_probe "mechanism-guard/core rule: rev-parse of two revs into a variable still blocks" Bash command 'REV=$(git rev-parse A B); git checkout $REV -- x' block
   tr_probe "mechanism-guard/core rule: git stash" Bash command "git stash" block
   tr_probe "mechanism-guard/core rule: git -C stash push" Bash command "git -C /r stash push -m x" block
   tr_probe "mechanism-guard/core rule: git stash list (control)" Bash command "git stash list" allow
@@ -1008,6 +1022,18 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/purchase register: an append to an existing list (control)" Bash command "echo a >> docs/old-shopping-list.md" allow
   tr_probe "mechanism-guard/purchase register: Add-Content to an existing list (control)" PowerShell command "Add-Content -Path docs\\old-shopping-list.md -Value a" allow
   rm -f "$TR/proj/.claude/rules/purchase-register.json"
+  # 2026-12-15 (audit row AA-18): `writes_to` holds a WRITE into the project's own file, resolved against the cwd - not a
+  # read of it, nor a write into a copy of it elsewhere (both were held by the text pattern they replace).
+  printf '%s' '[{"writes_to":[".claude/settings.json"],"was":"fixture: the protected file written by shell","instead":"the Edit tool"}]' > "$TR/proj/.claude/rules/mechanism-rules.json"
+  tr_probe "mechanism-guard/writes_to: cp onto the project's file" Bash command "cp /tmp/x.json .claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: redirect to the absolute path" Bash command "echo 1 > $(native "$TR/proj")/.claude/settings.json" block
+  tr_probe "mechanism-guard/writes_to: inline python writes it" Bash command "python3 -c \"open('.claude/settings.json','w').write('1')\"" block
+  tr_probe "mechanism-guard/writes_to: interpreter heredoc writes it" Bash command "python3 - <<'X'\nopen('.claude/settings.json','w').write('1')\nX" block
+  tr_probe "mechanism-guard/writes_to: unresolved variable ending in the name" Bash command 'cp x $D/.claude/settings.json' block
+  tr_probe "mechanism-guard/writes_to: read and dump to stdout (control)" Bash command "python3 -c \"import json,sys; json.dump(json.load(open('.claude/settings.json')), sys.stdout)\"" allow
+  tr_probe "mechanism-guard/writes_to: cp into a scratch copy (control)" Bash command "cp .claude/settings.json /tmp/scratch-x3/.claude/settings.json" allow
+  tr_probe "mechanism-guard/writes_to: grep naming it (control)" Bash command "grep -n x .claude/settings.json" allow
+  rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
   out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bash core/scripts/ci-watch.sh pr o/r 5","run_in_background":true}}' \
         | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$(resolve helpers/mechanism-guard.cjs)" 2>&1)
   if printf '%s' "$out" | grep -aq '"permissionDecision": *"deny"'; then

@@ -86,13 +86,28 @@ function fromShellPath(p, platform = process.platform) {
   return t ? require('os').tmpdir().replace(/\\/g, '/') + (t[1] || '') : p;
 }
 
-function writeTargets(cmd, cwd) {
+// The literal paths inline code writes (python -c / node -e, or an interpreter reading its script from a heredoc).
+function codeTargets(code, add) {
+  if (!CODE_WRITES.test(code)) return;
+  // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
+  // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
+  const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
+    .filter((m) => !/open\s*\(\s*[rbuf]?["\x27][^"\x27]+["\x27]\s*\)/.test(m[0]) && (/writeFileSync|appendFileSync/.test(m[0]) || /["\x27][wax]/.test(m[0].slice(m[0].lastIndexOf(',')))))
+    .map((m) => m[1]);
+  if (direct.length) direct.forEach(add);
+  else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
+}
+
+// `unresolved` (optional array): a target word left out because it holds `$VAR`, `~` or a glob is pushed there, so a
+// reader that must fail closed (mechanism-guard `writes_to`) can still see it.
+function writeTargets(cmd, cwd, unresolved) {
   const out = new Set();
   // with a cwd, targets come back absolute; a `cd <dir>` segment moves the base for the segments after it
   const path = require('path');
   let base = cwd || '';
   const add = (w) => {
     w = String(w || '').replace(/\)+$/, '');
+    if (w && !SKIP_TARGET.test(w) && !PATHLIKE.test(w) && unresolved) unresolved.push(w);
     if (!w || SKIP_TARGET.test(w) || !PATHLIKE.test(w)) return;
     w = fromShellPath(w);
     if (base && !w.startsWith('~')) w = path.resolve(base, w);
@@ -127,17 +142,14 @@ function writeTargets(cmd, cwd) {
     }
     else if (/^(python3?|node|perl|ruby)$/.test(prog)) {
       const ci = rest.findIndex((w) => w === '-c' || w === '-e');
-      const code = ci >= 0 ? rest[ci + 1] || '' : '';
-      if (CODE_WRITES.test(code)) {
-        // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
-        // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
-        const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
-          .filter((m) => !/open\s*\(\s*[rbuf]?["\x27][^"\x27]+["\x27]\s*\)/.test(m[0]) && (/writeFileSync|appendFileSync/.test(m[0]) || /["\x27][wax]/.test(m[0].slice(m[0].lastIndexOf(',')))))
-          .map((m) => m[1]);
-        if (direct.length) direct.forEach(add);
-        else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
-      }
+      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add);
     }
+  }
+  // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
+  // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
+  for (const m of String(cmd).matchAll(/\b(?:python3?|node)\b[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g)) {
+    base = cwd || '';
+    codeTargets(m[3], add);
   }
   return [...out];
 }

@@ -166,7 +166,7 @@ function commandWords(cmd) {
 function compile(list, source) {
   if (!Array.isArray(list)) return [];
   return list
-    .filter((r) => r && (r.pattern || r.command_word) && r.was && (r.stattdessen || r.instead))
+    .filter((r) => r && (r.pattern || r.command_word || Array.isArray(r.writes_to)) && r.was && (r.stattdessen || r.instead))
     .map((r) => {
       try {
         // `command_word` alone: the line runs that program. With a `pattern` too: it runs it AND the pattern matches
@@ -185,7 +185,10 @@ function compile(list, source) {
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null,
-                 ownPr: r.own_pr === true };
+                 ownPr: r.own_pr === true,
+                 // `writes_to`: project-relative files; the rule holds a command that WRITES one of them (writeTargets,
+                 // resolved against the call's cwd), not one that names it. Without the field the pattern decides.
+                 writesTo: Array.isArray(r.writes_to) ? r.writes_to.map(String).filter(Boolean) : null };
       } catch (e) {
         broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
         return null;
@@ -452,6 +455,42 @@ function ownPr(cmd, project, ps) {
   } catch (_) { return false; }   // CHECK-OK: unreadable = not own, the rule holds (strict side)
 }
 
+// EFFECT, NOT TEXT (audit 2026-12-14, row AA-18): rules read the command text, so a read of a protected file, a write
+// into a scratch COPY of it, and `gh pr merge --help` were held like the act itself. Two readers of the effect:
+// - writesToHit: the files the command writes (shell-segments writeTargets), resolved against the call's cwd and compared
+//   with <project>/<file>; a target the reader cannot resolve ($VAR, ~) that ends in the file's name still holds.
+// - helpOnly: every segment is a gh/git call with --help (or a pager/filter of its output) - it prints text, nothing else.
+const realish = (p) => {
+  try { return fs.realpathSync(p); } catch (_) {}   // CHECK-OK: a target that does not exist yet - its folder decides next
+  try { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } catch (_) { return path.resolve(p); }   // CHECK-OK: no folder either - compared as written, the protected file exists
+};
+function writesToHit(cmd, files, project, cwd) {
+  const unresolved = [];
+  let targets = [];
+  try { targets = require('./shell-segments.cjs').writeTargets(cmd, cwd || project, unresolved); } catch (_) { return true; }   // CHECK-OK: unreadable = held (strict side)
+  const want = new Set(files.map((f) => realish(path.resolve(project, f))));
+  const home = os.homedir();
+  if (targets.some((t) => want.has(realish(t.startsWith('~') ? path.join(home, t.slice(1)) : t)))) return true;
+  const norm = (s) => String(s).replace(/\\/g, '/').replace(/["']/g, '');
+  return unresolved.some((u) => files.some((f) => norm(u) === norm(f) || norm(u).endsWith(`/${norm(f)}`)));
+}
+const HELP_READERS = new Set(['head', 'tail', 'less', 'more', 'grep', 'cat']);
+function helpOnly(cmd) {
+  try {
+    const { segments, words } = require('./shell-segments.cjs');
+    const segs = segments(cmd).filter((s) => s.trim());
+    let help = false;
+    const ok = segs.length > 0 && segs.every((s) => {
+      const ws = words(s).map((x) => x.w).filter((w) => !/^[A-Za-z_]\w*=/.test(w));
+      const prog = (ws[0] || '').split('/').pop();
+      if (HELP_READERS.has(prog)) return true;
+      if (prog === 'gh' || prog === 'git') { const h = ws.includes('--help'); help = help || h; return h; }
+      return false;
+    });
+    return ok && help;
+  } catch (_) { return false; }   // CHECK-OK: unreadable = no help call, every rule reads the command (strict side)
+}
+
 // One `BROKEN RULE` line per rule and day: the log is read only while a rule is broken, so a clean rules file costs
 // nothing here.
 function logBroken(project) {
@@ -517,8 +556,11 @@ process.stdin.on('end', () => {
   // (published-text.cjs). A line it cannot read to the end keeps the two older cuts.
   const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)));
   let held = false;
+  const onlyHelp = !!cmd && helpOnly(cmd);
   for (const r of rules) {
-    const hit = r.test ? r.test(stripped, filePath)
+    if (onlyHelp && r.target !== 'path') continue;
+    const hit = r.writesTo ? (!!cmd && writesToHit(cmd, r.writesTo, project, hinCwd))
+      : r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
     if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)

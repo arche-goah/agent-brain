@@ -28,6 +28,11 @@ te "a grep pattern that looks like a path is no target" 'grep -n "docs/maintenan
 te "a > inside quotes is no target" 'echo "a > b.txt"; git commit -m "x > c.md" -- d.md' '[]'
 te "python -c that only reads is no target" "python3 -c 'print(open(\"docs/r.md\").read())'" '[]'
 te "/dev/null and a closing paren are no target" 'x=$(ls a 2>/dev/null)' '[]'
+# 2026-12-15 (audit row AA-18): an interpreter reading its script from a heredoc writes what that script writes
+te "an interpreter heredoc that writes names its target" "$(printf "python3 - <<'X'\nopen('out/h.json','w').write('1')\nX")" '["out/h.json"]'
+te "an interpreter heredoc that only reads is no target" "$(printf "python3 -I - a.md <<'X'\nprint(open('docs/r.md').read())\nX")" '[]'
+got=$(node -e 'const u=[];require(process.argv[1]).writeTargets(process.argv[2],"",u);process.stdout.write(JSON.stringify(u))' "$S" 'cp a $D/x.json')
+[ "$got" = '["$D/x.json"]' ] && ok "an unresolvable target is handed to the caller's list" || bad "unresolved list: got $got"
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
 SS="$(dirname "$0")/../helpers/shell-segments.cjs"
 got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")
