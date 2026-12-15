@@ -19,6 +19,7 @@ printf '{\n  "version": "1.0.0"\n}\n' > "$W/.claude-plugin/plugin.json"; echo "#
 c() { git -C "$W" -c user.name=t -c user.email=t@t "$@"; }
 git -C "$W" init -q; git -C "$W" add -A; c commit -qm base
 export FXLOG="$T/fx" CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock" CORE_PUSH_LINT_NAMES="$T/none.json"
+export CORE_PUSH_LINT_GH=false   # no real GitHub call from a fixture; cases 7-10 put a stand-in here
 mkdir -p "$T/stamps"; : > "$T/stamps/$(git -C "$W" rev-parse HEAD).fast.ok"
 bump() { printf '{\n  "version": "%s"\n}\n' "$1" > "$W/.claude-plugin/plugin.json"; printf '\n## %s\n' "$1" >> "$W/CHANGELOG.md"; c commit -qam "release $1"; }
 # 1 release-only on the stamped base: green, no fixture run
@@ -51,4 +52,24 @@ echo "doc" > "$W/notes.md"; git -C "$W" add notes.md; c commit -qm "doc only"
 git -C "$W" update-ref -d refs/remotes/origin/train/next; rm -f "$T"/stamps/*.ok; : > "$FXLOG"
 bash "$S" --fast "$W" > "$T/o6" 2>&1; r=$?
 [ "$r" -eq 0 ] && [ -s "$FXLOG" ] && ok "control: with only main known, the train/next change owes its fixture" || bad "main-base control: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o6")"
+# 7-10 (2026-12-15) no local stamp, but a green full CI run of the base on all three OS: inherited like a stamp.
+# A stand-in gh answers `run list` with run 42 for $GH_GREEN and `run view` with $GH_JOBS green portability jobs.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$GHLOG"' \
+  'case "$*" in "run list"*"--commit $GH_GREEN"*) echo 42 ;; "run view 42"*) echo "$GH_JOBS" ;; esac' > "$T/gh"; chmod +x "$T/gh"
+export CORE_PUSH_LINT_GH="$T/gh" GHLOG="$T/ghlog"
+rm -f "$T"/stamps/*.ok; GH_GREEN="$(git -C "$W" rev-parse HEAD)"; export GH_GREEN
+bump 1.0.4; : > "$FXLOG"; : > "$GHLOG"
+GH_JOBS=3 bash "$S" --fast "$W" > "$T/o7" 2>&1; r=$?
+[ "$r" -eq 0 ] && grep -q "green full CI run (42, three OS)" "$T/o7" && [ ! -s "$FXLOG" ] \
+  && ok "release-only on a base with a green full CI run (three OS): fixtures inherited" || bad "green run: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o7")"
+rm -f "$T"/stamps/*.ok; : > "$FXLOG"
+GH_JOBS=2 bash "$S" --fast "$W" > "$T/o8" 2>&1; r=$?
+[ -s "$FXLOG" ] && ! grep -q "inherited" "$T/o8" && ok "control: two of three portability jobs green - the fixtures run" || bad "two OS: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o8")"
+rm -f "$T"/stamps/*.ok; : > "$FXLOG"
+GH_GREEN=none GH_JOBS=3 bash "$S" --fast "$W" > "$T/o9" 2>&1; r=$?
+[ -s "$FXLOG" ] && ! grep -q "inherited" "$T/o9" && ok "control: no green full run of the base - the fixtures run" || bad "no run: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o9")"
+rm -f "$T"/stamps/*.ok; : > "$GHLOG"
+echo 'x' > "$W/helpers/code2.cjs"; git -C "$W" add -A; c commit -qm "code"
+GH_JOBS=3 bash "$S" --fast "$W" > "$T/o10" 2>&1
+[ ! -s "$GHLOG" ] && ! grep -q "inherited" "$T/o10" && ok "a commit that is not release-only asks GitHub nothing" || bad "gh asked: $(cat "$GHLOG")"
 fixture_end
