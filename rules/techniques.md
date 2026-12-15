@@ -2,9 +2,9 @@
 
 ## Search & Exploration
 
-1. **Multi-Pattern Search (mandatory)** - On every code/file search, ALWAYS 3+ parallel searches with different terms. Broad -> Specific -> Verify.
+1. **Multi-Pattern Search** - On a code/file search, run 3+ parallel searches with different terms, because one term misses the other naming conventions. Broad -> Specific -> Verify.
 2. **Read Before Edit (mandatory)** - Never edit a file without having read it first. If the last read is >5 messages back, read again.
-3. **Tools over guessing** - If information is findable via tools, ALWAYS use the tool instead of guessing or asking the user.
+3. **Tools over guessing** - If information is findable via tools, use the tool instead of guessing or asking the user - a read is measured, a guess is not.
 
 ## Errors & Debugging
 
