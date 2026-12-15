@@ -484,6 +484,12 @@ if [[ -f "$HERE/../scripts/gate-health.py" ]]; then
   gh_out=$("$PY" "$HERE/../scripts/gate-health.py" --root "$R" 2>/dev/null)
   [[ -n "$gh_out" ]] && printf '!! %s\n' "$gh_out"
 fi
+# Hook run time: ONE line when the median hook run grew over 20 % in the last 7 days against the 7 before (audit-audit
+# 2026-12-14, AA-29: +21 % per call, 3.8 h of waiting in 14 days, seen only by a transcript scan). Silent otherwise.
+if [[ -f "$HERE/../scripts/hook-runtime-trend.py" ]]; then
+  hrt=$("$PY" "$HERE/../scripts/hook-runtime-trend.py" --root "$R" 2>/dev/null)
+  [[ -n "$hrt" ]] && printf '!! %s\n' "$hrt"
+fi
 # The other direction: what the core template carries and this brain does not. A template is
 # copied once at bootstrap, so its later permission rules never reach an existing brain (measured
 # 2026-10-26: 22 of 83 allow rules, an autonomous run stopped on a refused `gh pr ready`).

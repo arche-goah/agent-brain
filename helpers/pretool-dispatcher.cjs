@@ -22,6 +22,12 @@
  *  - FAIL CLOSED AS BEFORE: a gate with `onFailure: "block"` that throws, exits with another code than 0 or 2, or runs
  *    past its own timeout is a deny that names it - never a silent pass. A gate without it fails open, as the harness
  *    let it: its failure goes to stderr, the call proceeds.
+ *  - A MALFUNCTION IS NO VERDICT (audit-audit 2026-12-14, AA-15: content-review-gate timed out 17x and
+ *    conditional-order-gate 4x, each a hold on calls the gate had no word on). A row with `failClosedOn` (a regex over the
+ *    call's tool input) stays closed only for a call in that subject - a merge, a post, a push, a git write; any other call
+ *    passes. Every failure that passes is named to the agent in additionalContext (and on stderr), never silent. Safety
+ *    gates (file, secret, live system, input control) and mechanism-guard name no subject and stay closed on every call;
+ *    question-gate and start-report-gate (order and form, nothing irreversible) fail open.
  *  - THE DISPATCHER'S OWN TIMEOUT in hooks.json is the SUM of the gates' timeouts (505 s), never shorter; each gate keeps
  *    its own limit inside. The dispatcher itself is wired with onFailure "block": if it dies, the call is held.
  *  - TIMING PER GATE (hooks/hook-timing.cjs, #903): one start and one end line per gate in the same log, `via` set to
@@ -103,6 +109,9 @@ function dueGates(gatesData, tool, env) {
         name: cmd ? path.basename(cmd.script) : String(h.command || '').slice(0, 80),
         timeout: Number(h.timeout) > 0 ? Number(h.timeout) : 60, // the harness's default when a row names none
         block: h.onFailure === 'block',
+        // the row's subject for a malfunction (audit-audit 2026-12-14, AA-15): a failing block gate holds only a call
+        // whose tool input this regex finds; any other call passes with the failure named. No field = held, as before.
+        failClosedOn: typeof h.failClosedOn === 'string' ? h.failClosedOn : null,
       });
     });
   });
@@ -173,7 +182,30 @@ const isDeny = (o) => !!o && ((o.hookSpecificOutput && o.hookSpecificOutput.perm
  * The one verdict from all results, in row order. Returns {kind, stdout, stderr, code, gate}:
  * kind deny-exit2 | deny-json | deny-failure | answer | merged | none.
  */
-function decide(gates, results) {
+function inSubject(g, subject) {
+  if (!g.failClosedOn) return true;
+  // case-insensitive: a wider subject only holds more, as before the field existed (`GH.EXE`, `CLAUDE -p`)
+  try { return new RegExp(g.failClosedOn, 'i').test(String(subject || '')); } catch (e) { return true; } // CHECK-OK: an unreadable subject regex holds, as before the field existed
+}
+
+/** The text a subject regex reads: every string in tool_input, RAW, one per line - the command as the gates read it.
+ * Not the JSON text (review of #1072): JSON writes a newline as `\n` and a quote as `\"`, so a line-initial `gh`/`git`
+ * followed the letter n and `\b` never fired. Unparsable input: the raw payload (wider, holds as before). */
+function subjectText(input, data) {
+  if (!input || !input.tool_input || typeof input.tool_input !== 'object') return String(data || '');
+  const out = [];
+  const walk = (v) => {
+    if (typeof v === 'string') out.push(v);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  // a shell call's `description` is the agent's label for the call, read by no gate: a call described with "gh" or
+  // "git" whose command is outside the subject passed as in it (review of #1072)
+  const { description, ...read } = input.tool_input;
+  walk(/^(?:Bash|PowerShell)$/.test(String(input.tool_name || '')) ? read : input.tool_input);
+  return out.join('\n');
+}
+
+function decide(gates, results, subject) {
   const notes = [];
   for (let i = 0; i < gates.length; i++) {
     const g = gates[i]; const r = results[i];
@@ -183,7 +215,7 @@ function decide(gates, results) {
       const why = r.timedOut ? `timed out after ${g.timeout} s`
         : r.code === null ? `could not start (${String(r.error || 'no exit code').split('\n')[0]})`
           : `failed (exit ${r.code}${r.error ? `: ${String(r.error).split('\n')[0]}` : ''})`;
-      if (g.block) {
+      if (g.block && inSubject(g, subject)) {
         const tail = String(r.stderr || '').trim().split('\n').slice(-3).join(' | ').slice(0, 400);
         const reason = `PreToolUse gate ${g.name} ${why}; blocking because onFailure is block (${SELF})${tail ? `\n${tail}` : ''}`;
         return {
@@ -191,7 +223,9 @@ function decide(gates, results) {
           stdout: `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`,
         };
       }
-      notes.push(`PreToolUse gate ${g.name} ${why} - not blocking, as before (no onFailure block)`);
+      notes.push(g.block
+        ? `MALFUNCTION, not a verdict: PreToolUse gate ${g.name} ${why} - passed, this call is outside its subject (failClosedOn ${g.failClosedOn}); the timing log counts it`
+        : `PreToolUse gate ${g.name} ${why} - not blocking, as before (no onFailure block)`);
       continue;
     }
     if (isDeny(parseJson(r.stdout))) return { kind: 'deny-json', code: 0, stdout: r.stdout, stderr: '', gate: g.name, notes };
@@ -254,7 +288,16 @@ async function main(data) {
   const gates = dueGates(gatesData, tool, process.env);
   if (!gates.length) { hookExit(0); return; }
   const results = await Promise.all(gates.map((g) => runGate(g, data)));
-  const v = decide(gates, results);
+  const v = decide(gates, results, subjectText(input, data));
+  // A failure that did not hold is named to the agent too, not only on stderr (the harness shows that nobody on exit 0):
+  // a malfunction is a finding, never silence (audit-audit 2026-12-14, AA-15).
+  if (v.code === 0 && v.notes.length && !/^deny/.test(v.kind)) {
+    const o = parseJson(v.stdout) || {};
+    const hso = o.hookSpecificOutput || { hookEventName: 'PreToolUse' };
+    hso.additionalContext = [hso.additionalContext, ...v.notes].filter(Boolean).join('\n');
+    o.hookSpecificOutput = hso;
+    v.stdout = `${JSON.stringify(o)}\n`;
+  }
   if (process.env.PRETOOL_DISPATCH_TRACE) {
     try {
       fs.appendFileSync(process.env.PRETOOL_DISPATCH_TRACE, `${JSON.stringify({ tool, kind: v.kind, gate: v.gate,
@@ -284,4 +327,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { matches, parseCommand, dueGates, decide, GATES_FILE };
+module.exports = { matches, parseCommand, dueGates, decide, inSubject, subjectText, GATES_FILE };

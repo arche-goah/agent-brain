@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# covers: pr-form
+#
+# Fixture test for scripts/pr-form.cjs - the writer's output passes the readers of the gates it serves
+# (content-review-gate `declared`/`floor`, instance-key-gate `keyFor`, change-level `check`), and it refuses
+# what those gates would hold.
+#
+# Usage: bash scripts/test-pr-form.sh [pr-form.cjs]   (exit 0 = all fixtures pass)
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$(dirname "$0")/fixture-lib.sh"
+if [ $# -ge 1 ]; then W="$1"; else need_subject W scripts/pr-form.cjs; fi
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+# node reads every path below: the mixed form C:/... works for Git Bash and node alike (OS-3)
+if command -v cygpath >/dev/null 2>&1; then T="$(cygpath -m "$T")"; ROOT="$(cygpath -m "$ROOT")"; fi
+fail=0
+export SHARED_MEMORY_SELF=fixture-instance
+unset CLAUDE_PROJECT_DIR
+G() { git -C "$T/repo" -c user.name=f -c user.email=f@f "$@" >/dev/null 2>&1; }
+
+# a checkout whose branch touches a gate file (floor high) against origin/main
+mkdir -p "$T/repo/helpers" "$T/repo/changelog.d"
+G init -q; printf 'x\n' > "$T/repo/README.md"; G add -A; G commit -qm base; G update-ref refs/remotes/origin/main HEAD
+G checkout -qb feat/some-thing; printf 'y\n' > "$T/repo/helpers/x-gate.cjs"; G add -A; G commit -qm change
+printf '## Cause\nmeasured\n\n## Tests\nT1\n' > "$T/content.md"
+
+node "$W" body --text "$T/content.md" --out "$T/body.md" --risk low --risk-why "a gate that misreads holds the wrong call" \
+  --origin ai-autonomous --model "Opus 5.5" --repo "$T/repo" --trailer "last line" >/dev/null 2>&1
+rc=$?
+[ "$rc" = 0 ] && [ -s "$T/body.md" ] && ok "body: written" || bad "body: rc $rc, no file"
+got=$(node -e '
+const fs=require("fs"),b=fs.readFileSync(process.argv[1],"utf8");
+const crg=require(process.argv[2]+"/helpers/content-review-gate.cjs"),ik=require(process.argv[2]+"/helpers/instance-key-gate.cjs");
+const k=ik.keyFor("fixture-instance");
+process.stdout.write(crg.declared(b)+" "+(b.includes("<!-- instance-key: "+k+" -->")?"key":"nokey"));' "$T/body.md" "$ROOT")
+risk=${got% *}; key=${got#* }
+[ "$risk" = 2 ] && ok "body: risk raised to the files' floor (high), read as declared by content-review-gate" || bad "body: declared risk $risk, want 2"
+[ "$key" = key ] && ok "body: carries this instance's key as instance-key-gate computes it" || bad "body: no matching instance key"
+grep -q '^Origin: ai-autonomous$' "$T/body.md" && grep -q '^Model: Opus 5.5$' "$T/body.md" && ok "body: Origin and Model lines" || bad "body: Origin/Model lines missing"
+[ "$(tail -1 "$T/body.md")" = "last line" ] && ok "body: trailer is the last line" || bad "body: trailer not last"
+printf 'Risk: low - typed by hand\n## Cause\nx\n' > "$T/own.md"
+node "$W" body --text "$T/own.md" --out "$T/own-body.md" --risk-why "a reason long enough" --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "own .Risk:. line" "$T/err" && [ ! -e "$T/own-body.md" ] && ok "body: refuses content with its own Risk: line" || bad "body: own Risk: line accepted"
+node "$W" body --text "$T/content.md" --out "$T/short.md" --risk-why "short" --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "10 characters" "$T/err" && ok "body: refuses a risk reason content-review-gate would not count" || bad "body: short risk reason accepted"
+
+node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher none --debt none --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "level field: higher: none" "$T/err" && [ ! -e "$T/repo/changelog.d/feat-some-thing.md" ] && ok "fragment: refuses higher none below design" || bad "fragment: invalid level field written"
+node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" >/dev/null 2>&1
+[ -f "$T/repo/changelog.d/feat-some-thing.md" ] && ok "fragment: named after the branch" || bad "fragment: no file named after the branch"
+node "$ROOT/helpers/change-level.cjs" check --root "$T/repo" >/dev/null 2>&1 && ok "fragment: passes change-level check" || bad "fragment: change-level check fails"
+# review of #1075: the written LINE is checked (an --entry with its own "(level: ...)" gave a fragment the check
+# refused), a line break in an argument is refused, a CR is never written; the body has one line ending
+rm -f "$T/repo/changelog.d/"*.md
+node "$W" fragment --entry "**A thing** (level: reader) quoted bare" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "2 level fields" "$T/err" && [ -z "$(ls "$T/repo/changelog.d/"*.md 2>/dev/null)" ] && ok "fragment: an entry carrying its own level field is refused" || bad "fragment: entry with its own (level: ...) written"
+node "$W" fragment --entry "**A thing**${LF:-
+}second line" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "line break" "$T/err" && ok "fragment: a line break in an argument is refused" || bad "fragment: multi-line argument written"
+node "$W" fragment --entry $'**A thing** because\r' --test $'T1 - x\r' --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" >/dev/null 2>&1
+! grep -q $'\r' "$T/repo/changelog.d/"*.md && ok "fragment: no CR written" || bad "fragment: CR written into the fragment"
+printf '## Cause\r\nx\r\n' > "$T/crlf.md"
+node "$W" body --text "$T/crlf.md" --out "$T/crlf-body.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+! grep -q $'\r' "$T/crlf-body.md" && ok "body: one line ending (no CR from the content)" || bad "body: CR from the content written"
+
+node "$W" commit --out "$T/msg.txt" --subject "fix: subject" --para "Why it changed." --trailer "Co-Authored-By: X <x@x>" >/dev/null 2>&1
+[ "$(head -1 "$T/msg.txt")" = "fix: subject" ] && [ "$(sed -n 3p "$T/msg.txt")" = "Why it changed." ] && [ "$(tail -1 "$T/msg.txt")" = "Co-Authored-By: X <x@x>" ] \
+  && ok "commit: subject, paragraph, trailer in their places" || bad "commit: message form wrong"
+node "$W" commit --subject x >/dev/null 2>"$T/err"
+[ $? = 2 ] && grep -q "^usage: pr-form" "$T/err" && ok "commit: no --out is a usage error" || bad "commit: missing --out not refused"
+fixture_end

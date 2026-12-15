@@ -262,6 +262,37 @@ vpr '["Verdict: changes requested\n- **F1** x\n@K", "Thanks for the review. Take
 probe "an answer opening 'Thanks for the review' closes nothing" "$M" block
 vpr '["Verdict: changes requested\n- **F1** x\n@K", "Answer to the review.\n**Finding (builder: macOS instance) - the path**: fixed\n@K"]'
 probe "an answer reporting a finding-form line as fixed raises and closes nothing" "$M" block
+# 2026-12-14 (macOS instance, #1016 and #1017): an answer opening "Author answer to the review" was no answer - its
+# quoted "**Finding (blocking) - ...:** fixed" line held the merge as an own open finding
+vpr '["Author answer to the review at abc1234 - fixed in def5678 (new commit on top).\n\n**Finding (blocking) - the path is not anchored:** fixed. The arm now reads the tool_use id.\n@K"]'
+probe "an 'Author answer to the review' quoting a fixed finding" "$M" allow
+vpr '["Author answer to the review at abc1234.\n\n**Finding (builder: PR author)**: still open, needs the other side.\n@K"]'
+probe "  ... the same answer raising one in the finding form (control)" "$M" block
+vpr '["Finding taken in 7cf25f02 (new commit on top).\n\n**Finding (blocking) - the lint step is skipped:** fixed, the step runs.\n@K"]'
+probe "a 'Finding taken in <sha>' answer quoting a fixed finding" "$M" allow
+vpr '["Both findings taken in f89ec7fd.\n\n- **F1** the path - fixed\n- **F2** the count - fixed\n@K"]'
+probe "a 'Both findings taken' answer listing **F1/**F2 as fixed" "$M" allow
+# Delta review of #1049 at 2aefbd32 (Windows instance): with the wider answer openings a real own finding in the numbered
+# form, a FAIL line or a changes-requested verdict passed the merge (R1-R4, R7; held at train/next)
+vpr '["Author answer to the review.\nVerdict: changes requested\n**F2** the count is still wrong\n@K"]'
+probe "an answer with Verdict: changes requested and an open **F2** (R1)" "$M" block
+vpr '["Finding taken in 7cf25f02. One more: **F2** the lock is never freed (blocking)\n@K"]'
+probe "'Finding taken' with one more **F2** marked blocking (R2)" "$M" block
+vpr '["All findings taken except F2: **F2** not fixed, needs the other side\n@K"]'
+probe "'All findings taken except F2: **F2** not fixed' (R3)" "$M" block
+vpr '["Finding taken? Not yet. **F1** still open\n@K"]'
+probe "'Finding taken? Not yet. **F1** still open' (R4)" "$M" block
+vpr '["Finding taken in 7cf25f02.\n  FAIL test-x still red here\n@K"]'
+probe "'Finding taken' with a FAIL line (R7)" "$M" block
+vpr '["Finding taken in 7cf25f02: **F2** fixed, the lock is freed\n@K"]'
+probe "  ... '**F2** fixed' on the answer line raises nothing (control)" "$M" allow
+vpr '["All findings taken in 7cf25f02, the `**F1**` form is quoted here only\n@K"]'
+probe "  ... a **F1** inside backticks raises nothing (control)" "$M" allow
+# non-blocking finding: a markdown heading or quote before the answer words
+vpr '["## Author answer to the review\n\n**Finding (blocking) - the path:** fixed\n@K"]'
+probe "a '## Author answer' heading is an answer" "$M" allow
+vpr '["> Author answer to the review\n\n**Finding (blocking) - the path:** fixed\n@K"]'
+probe "a '> Author answer' quote is an answer" "$M" allow
 vpr '["Verdict: comment\n- **Finding 4 (x)** - y\n@K"]'
 probe "a comment verdict with a blocking finding line" "$M" block
 vpr '["Verdict: comment\n- **Finding 4 (x, non-blocking)** - y\n@K"]'

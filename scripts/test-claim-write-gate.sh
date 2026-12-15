@@ -36,6 +36,19 @@ out="$(runb "cd $S && python -c 'p=\"list.md\"; s=open(p).read(); open(p,\"w\").
 [[ "$out" == *'"deny"'* ]] && ok "a python -c write into a peer's claim (after cd): deny" || bad "python -c: deny ($out)"
 [ -z "$(runb "grep -n \"$S/list.md\" notes.md")" ] && ok "a grep naming the claimed path: pass (no write)" || bad "grep: pass"
 [ -z "$(runb "echo x > $ROOT/docs/other.md")" ] && ok "a shell write beside the claim: pass" || bad "shell beside: pass"
+# Paths every closing session writes by construction (working-rules #12: session log, handoff, memory snapshot) stay
+# writable inside a peer's claim (2026-12-14: a project session's close was held from appending its session-log lines
+# because the main session had claimed docs/maintenance - session-close step 4 says every closing session commits them)
+M="$ROOT/docs/maintenance"; rec peer "{\"path\":\"$M\",\"note\":\"core\"}"
+[ -z "$(run "$M/session-log.md")" ] && ok "session-log.md inside a peer's claim: pass (written by every close)" || bad "session-log: pass"
+[ -z "$(runb "echo '- x' >> $M/session-log.md")" ] && ok "a shell append to session-log.md inside a peer's claim: pass" || bad "session-log shell: pass"
+out="$(run "$M/decision-log.md")"
+[[ "$out" == *'"deny"'* ]] && ok "another file of the same claim still: deny (control)" || bad "decision-log: deny ($out)"
+rec peer "{\"path\":\"$ROOT/docs\",\"note\":\"docs\"}"
+[ -z "$(run "$ROOT/docs/memory-snapshot/x.md")" ] && ok "docs/memory-snapshot/ inside a peer's claim: pass" || bad "snapshot: pass"
+rec peer "{\"path\":\"$ROOT/.claude\",\"note\":\"settings\"}"
+[ -z "$(run "$ROOT/.claude/HANDOFF.md")" ] && ok ".claude/HANDOFF.md inside a peer's claim: pass" || bad "handoff: pass"
+rec peer "{\"path\":\"$S\",\"note\":\"shopping\"}"
 export SESSION_AREAS_ALIVE=100
 [ -z "$(run "$S/list.md")" ] && ok "peer process gone: pass" || bad "peer gone: pass"
 export SESSION_AREAS_ALIVE=100,200

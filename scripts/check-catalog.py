@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - the audit-audit and anyone asking which checks exist
 """Check catalog: every check the core ships, by level, with its trigger and where its result lands — generated.
 
 WHY (audit-audit run on the Windows instance, 2026-11-10; released by the operator the same day): an inventory
@@ -14,6 +15,8 @@ PR that adds a hook, skill or test, and those PRs would collide in that one file
 `rules/intelligence.md` points here instead of listing the checks.
 
   check-catalog.py [--root DIR]            print the catalog (Markdown)
+  check-catalog.py --by-level              the same checks sorted by the manifest's levels: shape, record, hold
+                                           (audit-audit 2026-12-14: the catalog ordered by moment only)
 
 What it checks comes from each file's own first header sentence; a file without one shows "(no header)" — that is
 a finding about the file, not about the catalog.
@@ -58,6 +61,8 @@ def first_sentence(path):
         for l in text.splitlines()[1:]:
             if not l.startswith("#"):
                 break
+            if re.match(r"#\s*Trigger:", l):   # the declared trigger is its own column, not the description
+                continue
             lines.append(l.lstrip("#").strip())
         body = " ".join(lines)
     body = re.sub(r"\s+", " ", body).strip()
@@ -240,17 +245,107 @@ def rows_called(root, listed):
         # A doc, a rule text or a register only NAMES a script; nothing runs it from there (Windows review of #733,
         # 2026-12-02: invariant-index.py read "named by docs/os-traps.md" - its line in a lint allow-list).
         runners = [c for c in callers if not DOC_ONLY.match(c)]
+        # A tool only a person (or an opt-in hook) starts says so in its own head: `# Trigger: <when>` in the first
+        # lines - the writer states the trigger, the catalog reads it (audit-audit 2026-12-14 AA-32).
+        path_of_rel = os.path.join(root, rel)
+        try:
+            with open(path_of_rel, encoding="utf-8", errors="replace") as fh:
+                head = "".join(fh.readline() for _ in range(15))
+        except OSError:
+            head = ""
+        declared = re.search(r"^\s*(?:#|//|\*)\s*Trigger:\s*(\S.*)$", head, re.M)
         if runners:
             trig = "named by " + ", ".join(runners[:3]) + (f" (+{len(runners) - 3} more)" if len(runners) > 3 else "")
+        elif declared:
+            trig = "declared: " + declared.group(1).strip()
         elif callers:
             trig = "only mentioned in " + ", ".join(callers[:3]) + " - nothing runs it"
         else:
             trig = "nothing in the core names it"
-        out.append((rel, trig, first_sentence(os.path.join(root, rel))))
+        out.append((rel, trig, first_sentence(path_of_rel)))
     return out
 
 
-def render(root):
+# The manifest's three levels (docs/mechanism-without-locking.md), lowest first: shape the path > record > hold.
+MANIFEST = [("shape", "Shape the path - a tool, a writer, a default, one reader: run on demand or by another check"),
+            ("record", "Record - a report, a log, context added; nothing is held"),
+            ("hold", "Hold - refuses a call, a turn end, a commit or a push")]
+# A tool hook holds when its wiring row fails closed (`onFailure: "block"` in hooks.json or pretool-gates.json - only a
+# gate that refuses calls is wired so), or when its file carries a blocking form. The forms the core's gates use: a
+# literal exit 2, a JSON deny, or `return 2;` from a function whose result is handed to the exit (`process.exit(rc)`,
+# `hookExit(rc)`, `process.exitCode = rc;`). A bare `return 2` alone is no hold: session-areas.cjs returns it for a CLI
+# usage error and its hook path always ends with 0 (review of #1079: 8 gates blocking by `return 2` read as record).
+# ponytail: a gate that blocks only through a library it loads and is not wired fail-closed still reads as record.
+# ponytail: `return 2;` + an exit of an identifier is co-occurrence in the file, not data flow - it misses
+# `process.exit(BLOCK)` with a constant, `return 2` without `;`, `process.exit(main())`, and reads a CLI `return 2;`
+# next to an unrelated `process.exit(code)` as hold (review of #1079). Every core gate is also caught by its wiring;
+# read the flow if an unwired gate is ever misfiled.
+BLOCKS = re.compile(r"process\.exit\(\s*2\s*\)|process\.exitCode\s*=\s*2\b|sys\.exit\(\s*2\s*\)|\bexit 2\b|permissionDecision"
+                    r"|decision['\"]?\s*:\s*['\"]block")
+RETURNS_2 = re.compile(r"\breturn 2\s*;")
+EXITS_RC = re.compile(r"(?:process\.exit|hookExit)\(\s*[A-Za-z_$][\w$]*\s*\)|process\.exitCode\s*=\s*[A-Za-z_$][\w$]*\s*;")
+
+
+def fail_closed(root):
+    """Scripts whose hook row is wired `onFailure: "block"` (hooks.json, pretool-gates.json)."""
+    out = set()
+    for f in ("hooks.json", "pretool-gates.json"):
+        for groups in (json_file.load(f"{root}/hooks/{f}", {}).get("hooks") or {}).values():
+            for g in groups or []:
+                for h in g.get("hooks", []):
+                    m = re.search(r"core/((?:helpers|scripts)/[\w.-]+)", h.get("command", ""))
+                    if m and h.get("onFailure") == "block":
+                        out.add(m.group(1))
+    return out
+
+
+def holds_in_file(text):
+    return bool(BLOCKS.search(text) or (RETURNS_2.search(text) and EXITS_RC.search(text)))
+
+
+def manifest_level(key, trig, path, closed=frozenset()):
+    """shape | record | hold for one catalog row (key = its moment)."""
+    if key in ("demand", "called"):
+        return "shape"
+    if key == "commit":
+        return "hold"
+    if key == "turn":
+        return "hold" if trig.startswith("block") else "record"
+    if key == "tool":
+        # a PostToolUse hook runs after the call and cannot refuse it: a note to the agent, never a hold (review of
+        # #1079). So only PreToolUse rows reach the wiring and file reads below, and `closed` keyed by script is
+        # enough - a script wired fail-closed in PreToolUse can no longer lend its level to its PostToolUse row.
+        if trig.startswith("PostToolUse"):
+            return "record"
+        if any(path.endswith("/" + c) for c in closed):
+            return "hold"
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                return "hold" if holds_in_file(fh.read()) else "record"
+        except OSError:
+            return "record"
+    return "record"   # prompt, start, end, other
+
+
+def render_by_level(root, rows):
+    lv = {k: [] for k, _ in MANIFEST}
+    moment = {k: t for k, t, _trig, _res in LEVELS}
+    closed = fail_closed(root)
+    for key, items in rows.items():
+        for name, trig, what in items:
+            m = re.search(r"((?:scripts|helpers)/[\w./-]+\.(?:py|sh|cjs|js))", name)
+            lv[manifest_level(key, trig, f"{root}/{m.group(1)}" if m else "", closed)].append((name, moment[key], trig, what))
+    out = ["# Check catalog by manifest level", "",
+           "Generated now by `scripts/check-catalog.py --by-level`: every check the core ships, sorted by the manifest's "
+           "levels (`docs/mechanism-without-locking.md`) - shape the path before recording, recording before holding. "
+           "Self-tests are left out (they test the checks).", ""]
+    for k, title in MANIFEST:
+        out += [f"## {title} ({len(lv[k])})", "", "| Check | Moment | Trigger | What it checks |", "|---|---|---|---|"]
+        out += [f"| `{n}` | {mo} | {tr} | {w.replace('|', '/')} |" for n, mo, tr, w in lv[k]] + [""]
+    return "\n".join(out)
+
+
+def render(root, by_level=False):
     h = rows_hooks(root)
     rows = {"tool": h["tool"], "prompt": h["prompt"], "turn": h["turn"] + rows_stop(root),
             "commit": rows_commit(root), "start": h["start"] + rows_bootup(root), "end": h["end"],
@@ -264,6 +359,8 @@ def render(root):
             if m:
                 listed.add(m.group(1))
     rows["called"] = rows_called(root, listed)
+    if by_level:
+        return render_by_level(root, rows)
     out = ["# Check catalog", "",
            "Generated now by `scripts/check-catalog.py` from the files that wire the checks.", "",
            f"Every check the core ships, by the moment it runs: {total} checks wired to a moment, {len(rows['called'])} more "
@@ -287,9 +384,11 @@ def render(root):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--by-level", action="store_true", help="sort by the manifest's levels: shape, record, hold")
     sys.stdout.reconfigure(encoding="utf-8")  # OS-9: headers carry dashes; cp1252 on Windows would fail on them
     sys.stderr.reconfigure(encoding="utf-8")
-    sys.stdout.write(render(ap.parse_args(argv).root) + "\n")
+    a = ap.parse_args(argv)
+    sys.stdout.write(render(a.root, a.by_level) + "\n")
     return 0
 
 

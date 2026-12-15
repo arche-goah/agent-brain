@@ -28,6 +28,10 @@ const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one 
 
 const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
 const inside = (a, b) => a === b || a.startsWith(b + '/');
+// Written by every closing session by construction (working-rules #12; the paths session-closing.sh, the session-close
+// skill and memory-sync.cjs write): no claim makes them one session's (2026-12-14, macOS instance: a project session's
+// close was held from its session-log lines because the main session had claimed docs/maintenance).
+const BY_CONSTRUCTION = ['docs/maintenance/session-log.md', '.claude/HANDOFF.md', 'docs/memory-snapshot'];
 
 function log(root, rec) {
   try {
@@ -58,6 +62,7 @@ process.stdin.on('end', () => {
     const mine = (all.find((s) => s.id === me) || { claims: [] }).claims || [];
     for (const file of targets) {
     const f = norm(file);
+    if (BY_CONSTRUCTION.some((p) => inside(f, norm(path.join(root, p))))) continue;
     const ownDepth = Math.max(-1, ...mine.filter((c) => inside(f, norm(c.path))).map((c) => norm(c.path).length));
     for (const p of all) {
       if (p.id === me) continue;

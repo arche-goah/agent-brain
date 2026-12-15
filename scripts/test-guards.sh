@@ -235,6 +235,19 @@ start_out=$(HOME="$MG" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; the
   CLAUDE_PROJECT_DIR="$MG" node "$mg_helper" --check < /dev/null 2>&1)
 [ -z "$start_out" ] && ok "mechanism-guard/session-start check silent when every rule compiles" \
   || bad "mechanism-guard/session-start check not silent: ${start_out:0:120}"
+# An unreadable rules file dropped EVERY rule in it without a word (audit-audit 2026-12-14 AA-6: a byte-order mark or a
+# cut-off file let all instance rules fall, `--check` named nothing). A BOM is read past; a file that still does not
+# parse is named at the session start, like a broken rule - it holds nothing (Fewest holds).
+printf '\357\273\277%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/rules file with a byte-order mark still holds" 'fixture-a\nfixture-b' block
+printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fix' > "$MG/.claude/rules/mechanism-rules.json"
+start_out=$(HOME="$MG" USERPROFILE="$(if command -v cygpath >/dev/null 2>&1; then cygpath -m "$MG"; else printf '%s' "$MG"; fi)" \
+  CLAUDE_PROJECT_DIR="$MG" node "$mg_helper" --check < /dev/null 2>&1)
+case "$start_out" in
+  *"mechanism-rules.json"*"cannot be read"*) ok "mechanism-guard/session-start check names an unreadable rules file" ;;
+  *) bad "mechanism-guard/session-start check does not name the unreadable rules file: ${start_out:0:120}" ;;
+esac
 rm -rf "$MG"; MG=$MG_KEEP
 # The core's own rules never hold the shell (an instance cannot fix the plugin's file); they are compile-checked here,
 # so a pattern JavaScript rejects never reaches a release (review 2026-12-09, macOS instance).
@@ -433,7 +446,9 @@ mkdir -p "$MG/.claude/rules"
 printf '%s' '[{"pattern":"\\bgh\\s+pr\\s+merge\\b","was":"Merge of a PR","stattdessen":"the author merges","own_pr":true},{"pattern":"\\bgh\\s+pr\\s+close\\b","was":"Close of a PR","stattdessen":"ask"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 OWNKEY=$(node -e 'process.stdout.write(require("crypto").createHash("sha256").update("instance-key:test-self","utf8").digest("hex").slice(0,10))')
-printf '%s\n' "const a=process.argv.slice(2);const n=a[a.indexOf('view')+1];process.stdout.write(JSON.stringify({body:n==='7'?'mine <!-- instance-key: $OWNKEY -->':n==='8'?'theirs <!-- instance-key: 0123456789 -->':'no key'}));" > "$MG/gh.cjs"
+# The stand-in answers `gh api user` with the viewer login; #10 is another login whose body quotes our key, #11 our
+# login with a foreign key first and ours quoted after it (review of #1023, 2026-12-15: own = login AND first key).
+printf '%s\n' "const a=process.argv.slice(2);if(a[0]==='api'){process.stdout.write('self-login\n');process.exit(0);}const n=a[a.indexOf('view')+1];const K='<!-- instance-key: $OWNKEY -->';process.stdout.write(JSON.stringify({author:{login:n==='10'?'other-login':'Self-Login'},body:n==='7'?'mine '+K:n==='8'?'theirs <!-- instance-key: 0123456789 -->':n==='10'?'follow-up citing '+K:n==='11'?'<!-- instance-key: 0123456789 --> quoting '+K:'no key'}));" > "$MG/gh.cjs"
 own_probe() { # $1 name, $2 command, $3 block|allow, [$4 expected context substring]
   local out helper; helper=$(resolve helpers/mechanism-guard.cjs) || { skip "$1" helpers/mechanism-guard.cjs; return 0; }
   out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:unesc(a[1])},cwd:a[2]}))' "$2" "$MG" \
@@ -447,6 +462,13 @@ own_probe "mechanism-guard/own_pr: merge of another instance's PR" "gh pr merge 
 own_probe "mechanism-guard/own_pr: merge of a PR without a key" "gh pr merge 9 -R o/core --merge" block
 own_probe "mechanism-guard/own_pr: no repo in the command (unreadable) holds" "gh pr merge 7 --merge" block
 own_probe "mechanism-guard/own_pr: a rule without own_pr still holds" "gh pr close 7 -R o/core" block
+# review of #1023 (2026-12-15): the target is the merge's own argument, one merge only, own = login AND first key
+own_probe "mechanism-guard/own_pr: a foreign merge with our PR's URL in a comment holds" "gh pr merge 8 -R o/core # see also https://github.com/o/core/pull/7" block
+own_probe "mechanism-guard/own_pr: our merge chained with a foreign one holds" "gh pr merge 7 -R o/core --merge && gh pr merge 8 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: another login's PR whose body quotes our key holds" "gh pr merge 10 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: our login, a foreign key first and ours quoted after it holds" "gh pr merge 11 -R o/core --merge" block
+own_probe "mechanism-guard/own_pr: our own single merge by URL with a trailing comment passes" "gh pr merge https://github.com/o/core/pull/7 --squash # own wagon" allow
+own_probe "mechanism-guard/own_pr: our own single merge with --repo= and the flag before the number passes" "gh pr merge --merge --repo=o/core 7" allow
 # a marker no rule needed is named, never held (release probe 2.1.14: two train/next pushes carried one ahead)
 own_probe "mechanism-guard: a marker on a command no rule holds is said to be unneeded" "git push origin HEAD:train/next # MECHANISM-OK: wagon" allow "was not needed"
 own_probe "mechanism-guard: a marker that opened a rule is not called unneeded" "gh pr close 7 -R o/core # MECHANISM-OK: agreed" allow
@@ -611,6 +633,12 @@ if CR=$(resolve mechanism-rules.json); then
   tr_probe "mechanism-guard/core rule: an unresolved variable as the program (control)" Bash command 'bash "$X" 2' allow
   # 2026-10-26: multi-line text belongs in a file - a commit message tripped a push ask rule
   tr_probe "mechanism-guard/core rule: multi-line commit -m" Bash command 'git -C /r commit -m \"fix: x\n\nbody names git -C <r> push to main\"' block
+  # the refusal names the writer that turns one-line arguments into the file (audit of the holds 2026-12-14, AA-16)
+  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:unesc(a[1])}}))' 'git -C /r commit -m \"fix: x\n\nbody\"' \
+        | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$(resolve helpers/mechanism-guard.cjs)" 2>&1)
+  case "$out" in *"scripts/pr-form.cjs"*commit*) ok "mechanism-guard/core rule: multi-line -m refusal names the writer" ;; *) bad "mechanism-guard/core rule: multi-line -m refusal names no writer" ;; esac
+  # review of #1075: the hint names the writer by the core's absolute path ({core} resolved), not `scripts/...`
+  case "$out" in *"{core}"*|*"node scripts/pr-form"*|*'node \"scripts/pr-form'*) bad "mechanism-guard/core rule: the writer's path is relative or unresolved" ;; *) ok "mechanism-guard/core rule: the writer's path is the core's, resolved" ;; esac
   tr_probe "mechanism-guard/core rule: one-line commit -m" Bash command 'git -C /r commit -m \"fix: one line\"' allow
   tr_probe "mechanism-guard/core rule: commit -F file" Bash command 'git -C /r commit -F /tmp/msg.txt' allow
   tr_probe "mechanism-guard/core rule: multi-line gh pr comment --body" Bash command 'gh pr comment 5 -R o/r --body \"line one\nline two\"' block
