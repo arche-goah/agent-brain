@@ -263,9 +263,21 @@ with tempfile.TemporaryDirectory() as td:
     run(root, ["handled", k_age, "--how", "again"], env={"START_FINDINGS_TODAY": DAYS["s3"]})
     record(root, "s3x", body(CNT, AGE), env={"START_FINDINGS_TODAY": DAYS["s3"]})
     ok(state(root)["findings"][k_age].get("handled_at"), "handled, back unchanged on the day of the mark: stays handled")
+    # `list` reads, never records: a handled finding listed on a later day stays handled (only a start re-measures)
+    run(root, ["list", "--all"], env={"START_FINDINGS_TODAY": DAYS["s5"]})
+    ok(state(root)["findings"][k_age].get("handled_at"), "handled, then listed on a later day: stays handled")
     record(root, "s4", body(CNT))
     ok(state(root)["findings"][k_age].get("closed_at") and state(root)["findings"][k_age].get("handled_at"),
        "handled, then no longer printed: closed and done")
+    # a finding that counts a window of history keeps its unchanged count until the window has passed
+    WIN = "!! gate-health: x-gate timed out 4x in 3 session(s) (last 14 days) - measure why"
+    record(root, "s5", body(WIN))
+    k_win = sf.fid(WIN)
+    run(root, ["handled", k_win, "--how", "fixed the gate"], env={"START_FINDINGS_TODAY": DAYS["s5"]})
+    record(root, "s6", body(WIN))
+    ok(state(root)["findings"][k_win].get("handled_at"), "window finding, unchanged on a later day inside its window: stays handled")
+    record(root, "s7", body(WIN), env={"START_FINDINGS_TODAY": "2026-11-20"})
+    ok(not state(root)["findings"][k_win].get("handled_at"), "window finding, unchanged after its window: reopened")
     ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")

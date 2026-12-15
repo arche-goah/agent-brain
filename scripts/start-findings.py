@@ -55,7 +55,7 @@ import json
 import os
 import re
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 try:  # OS-9: the bootup and open-items-gate.cjs parse this output
@@ -285,12 +285,15 @@ def update(st, found, session, op_rx, day=None):
             # finding still printed is a fix that did not hold (2026-12-15, macOS instance: 55 of 341 findings came
             # back after "handled", 224 times; 54f863f3 stood three days under a mark whose cause was another one).
             # What is not done but waits goes through `wait`. An old mark without handled_fp keeps the old rule.
-            marked_day = e.get("handled_day") or str(e.get("handled_at", ""))[:10]
+            # A finding that counts a window of history ("... (last 14 days)", gate-health) keeps its unchanged count
+            # until the window has passed - unchanged means nothing new happened, so it is reopened only after that.
+            marked = e.get("handled_day") or str(e.get("handled_at", ""))[:10]
+            marked_day = e.get("handled_until") or (window_end(e["text"], marked) if marked else "") or marked
             if e.get("handled_at") and e.get("handled_session") != session and (
                     e.get("handled_fp") != e["fp"] or marked_day < day):
                 e["reopened"] = int(e.get("reopened", 0)) + 1
                 e["last_handled"] = {x: e.pop(x) for x in ("handled_at", "handled_by", "handled_how", "handled_session", "handled_fp",
-                                                          "handled_day") if x in e}
+                                                          "handled_day", "handled_until") if x in e}
         w = e.get("waiting")
         if w:
             ended = "its date passed" if w.get("until") and w["until"] < day else (
@@ -408,6 +411,18 @@ def cmd_list(a, root):
     return 0
 
 
+WINDOW = re.compile(r"\(last (\d+) days?\)")
+
+
+def window_end(text, base=None):
+    """The last local date a finding over "(last N days)" of history can still print an unchanged count after a fix
+    marked on `base` (default today); "" when the text names no window."""
+    m = WINDOW.search(text)
+    if not m:
+        return ""
+    return (date.fromisoformat(base or today()) + timedelta(days=int(m.group(1)))).isoformat()
+
+
 def cmd_handled(a, root):
     with locked(root):
         st = load(state_path(root))
@@ -416,7 +431,7 @@ def cmd_handled(a, root):
             print(f"unknown finding id {a.id} — see: start-findings.py list", file=sys.stderr)
             return 1
         e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""),
-                 handled_fp=e.get("fp", ""), handled_day=today())
+                 handled_fp=e.get("fp", ""), handled_day=today(), handled_until=window_end(e.get("text", "")))
         e.pop("waiting", None)
         save(root, st)
     print(f"{a.id} handled: {a.how} - it counts as done once a start on a later day no longer prints it; still"
