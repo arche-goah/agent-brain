@@ -68,6 +68,18 @@ git -C "$W" checkout -q main; git -C "$W" reset -q --hard origin/main
 rm -f "$LIST"
 git -C "$B" init -q; git -C "$B" remote add origin "$REM/o/brain.git"; git init -q --bare "$REM/o/brain.git"
 c "$B" b1; try "main of the brain itself passes" ok "$B" main
+# 2026-12-12: a worktree of the brain (scratchpad, working rule 12) is the brain - same common git dir, other folder
+BW="$REM/brain-wt"; git -C "$B" worktree add -q --detach "$BW" main; c "$BW" bw1
+try "main of the brain from a worktree of it passes" ok "$BW" HEAD:main
+git -C "$B" pull -q origin main 2>/dev/null; git -C "$B" worktree remove --force "$BW"
+OW="$REM/o/widget-wt"; git -C "$W" worktree add -q --detach "$OW" origin/main; c "$OW" ow1
+try "a worktree of another repo stays guarded" blocked "$OW" HEAD:main
+git -C "$W" worktree remove --force "$OW"
+# macOS review 2026-12-12: the pushing repo decides, not the cwd folder - GIT_DIR of another repo from a brain worktree
+BW="$REM/brain-wt2"; git -C "$B" worktree add -q --detach "$BW" main; c "$W" gd1
+if (cd "$BW" && GIT_DIR="$W/.git" git push -q origin main 2>"$TMP/err"); then fail "GIT_DIR of another repo from a brain worktree stays guarded (expected blocked, got ok)"
+else pass "GIT_DIR of another repo from a brain worktree stays guarded"; fi
+git -C "$B" worktree remove --force "$BW"; git -C "$W" reset -q --hard origin/main
 S="$TMP/shared"; repo shared "$S"; echo '{}' > "$S/parties.json"; git -C "$S" add parties.json; c "$S" s1
 try "main of the shared memory (parties.json) passes" ok "$S" main
 # train review #571, design edge 2: where main may go, a new branch still says what it sends
@@ -123,6 +135,16 @@ grep -q 'watched name' "$TMP/err" && pass "  ... and the block says so" || fail 
 PUSH_GUARD_OK="fixture" try "  ... and no marker opens it" blocked "$P" feat/leak
 printf '{"main_ok": ["o/pubrepo"]}\n' > "$LIST"
 try "the same commit to a repo not listed public passes (private repos are no leak)" ok "$P" feat/leak
+# A collaborator's GitHub login (`accounts` in the watch list, the list leak-scan.py masks) is public on every PR
+# (2026-12-14: a contributing side whose login holds a watched name could push no core commit at all)
+printf '{"names":["zorbanek"],"instances":["zorba-rig"],"accounts":["Zorbanek-lights"]}\n' > "$B/.claude/rules/leak-names.json"
+printf '{"main_ok": ["o/pubrepo"], "public": ["o/pubrepo"]}\n' > "$LIST"
+git -C "$P" checkout -q main; git -C "$P" checkout -qb feat/acct; echo y > "$P/h"; git -C "$P" add h
+git -C "$P" -c user.name=Zorbanek-lights -c user.email=42+Zorbanek-lights@users.noreply.github.com commit -qm acct
+try "a public repo: a commit by a listed account whose login holds a watched name passes" ok "$P" feat/acct
+git -C "$P" checkout -qb feat/acct2; echo z > "$P/i"; git -C "$P" add i
+git -C "$P" -c user.name=Zorbanek-other -c user.email=43+Zorbanek-other@users.noreply.github.com commit -qm acct2
+try "  ... a login that is not listed is blocked (control)" blocked "$P" feat/acct2
 
 [ $FAIL -eq 0 ] && echo "test-pre-push: all passed" || echo "test-pre-push: FAILED"
 exit $FAIL

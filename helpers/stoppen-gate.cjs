@@ -90,6 +90,7 @@ const { autonomousMode } = require('./autonomous-mode.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const MAX_TOOL_BLOCKS = 2; // blocks per turn before a prose decision question is let through
 const { YOU_QUESTION, LEDGER_HOW } = require('./question-shape.cjs');
+const { replyReading, seenAll } = require('./reply-record.cjs');
 
 // Permission-handback questions. Deliberately NOT matched: bare "GO?" (release
 // gate), option questions without a first-person handback ("which channel?"). A turn
@@ -386,12 +387,26 @@ process.stdin.on('end', () => {
       // The closing QUESTION stays a tail check: a question mid-reply that the reply then answers is
       // no turn end.
       const body = stripQuoted(seen.finalText);
-      for (const m of body.matchAll(rx)) {
+      // A live waiter AND a named `RUNNING: <what>` line: the reply already says what it waits for, in the one
+      // form autonomous-idle-gate reads. Measured 2026-12-13 (macOS, 163 holds): 67 were announcements next to a
+      // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
+      // context. Without a live waiter the line excuses nothing.
+      const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
+      for (const m of runningNamed ? [] : body.matchAll(rx)) {
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;
         uniq([m[0]], announced);
       }
+      // The reply classifier's reading of THIS reply (helpers/reply-record.cjs, wortmuster-02, AA-17): a record that
+      // reads no announcement of undone own work at all releases the hit - a negation ("I do not build that now"),
+      // work handed to another session. Its `waits_on_named` does NOT release one: replayed 2026-12-15 on the macOS
+      // instance it read a wait from other lines of the reply in real catches ("next I compare the nine
+      // contradictions" beside an unrelated running agent); the wait stays with the RUNNING line and the sentence.
+      const r = announced.length && seenAll(input.last_assistant_message || seen.finalText, announced)
+        && replyReading(cwd, input.session_id || path.basename(input.transcript_path, '.jsonl'),
+          input.last_assistant_message || seen.finalText, 'announces_undone');
+      if (r && !r.announces_undone) announced = [];
     }
     if (!hits.length && !announced.length && !ownBlocked) own = ownOpen(seen, input, cwd);
   } catch (e) {
@@ -404,7 +419,8 @@ process.stdin.on('end', () => {
         'STOPPEN-GATE (an announcement is not an action — the turn ends and nothing runs).\n' +
         `Announced in this reply: ${announced.slice(0, 3).join(' · ')}\n` +
         (seen.waiting
-          ? 'A waiter is running, but this announcement does not say it waits for it. Either DO the announced step now (tool call in this '
+          ? 'A waiter is running, but this announcement does not say it waits for it. If it does wait for it, add one line ' +
+            '`RUNNING: <what runs> - <what follows on its result>` and re-issue. Otherwise DO the announced step now (tool call in this '
           : 'No background waiter is running. Either DO the announced step now (tool call in this ') +
         'turn), or arm the waiter it depends on, or state plainly who or what you wait for. ' +
         'If that is already true, re-issue the reply unchanged — it will pass.',

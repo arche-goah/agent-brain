@@ -57,8 +57,19 @@ temp_remote() {
 }
 
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# The brain is its repository, not its folder: a `git worktree add` of the brain (the scratchpad form working rule 12
+# names) has another toplevel but the same common git dir (measured 2026-12-12: such a push of the brain's main was
+# held as "not in main_ok").
+# Without the hook's GIT_DIR/GIT_WORK_TREE: git exports them to a hook, and they would make every folder answer with the
+# repository being pushed (measured in the fixture: the brain's dir answered with the pushing repo's .git).
+# The pushing side is asked WITH the hook env: it is the repository git pushes, never the cwd folder (macOS review
+# 2026-12-12: `GIT_DIR=<other>/.git git push` from a brain worktree freed main of the other repo via `common "$top"`).
+common() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
+  git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
+brain_git=$(common "$brain")
 main_ok=no
-if [ "$(cd "$top" && pwd -P)" = "$(cd "$brain" && pwd -P)" ] || [ -f "$top/parties.json" ] || temp_remote "$remote_url"; then
+if [ "$(cd "$top" && pwd -P)" = "$(cd "$brain" && pwd -P)" ] || { [ -n "$brain_git" ] && [ "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$brain_git" ]; } \
+   || [ -f "$top/parties.json" ] || temp_remote "$remote_url"; then
   main_ok=yes
 elif [ -f "$targets" ]; then
   py=python3; "$py" -c 'import sys' >/dev/null 2>&1 || py=python   # Windows: python3 can be the Store stub
@@ -100,9 +111,17 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 words = [str(w).casefold() for k in ("names", "instances") for w in (d.get(k) or []) if str(w).strip()]
 log = subprocess.run(["git", "log", "--format=%h%x09%an%x09%ae%x09%cn%x09%ce", sys.argv[2], "--not", sys.argv[3]],
                      capture_output=True, text=True, encoding="utf-8").stdout
+import re
+# the collaborators GitHub logins (`accounts`, the list leak-scan.py masks too) are public on every PR; a watched name
+# inside a login is no leak (2026-12-14: a side whose login holds a watched name could push no core commit)
+accounts = [str(a) for a in (d.get("accounts") or []) if str(a).strip()]
+def mask(t):
+    for a in accounts:
+        t = re.sub(r"(?<![\w-])" + re.escape(a) + r"(?![\w-])", "<account>", t, flags=re.I)
+    return t
 for line in log.splitlines():
     sha, *who = line.split("\t")
-    if any(w in " ".join(who).casefold() for w in words):
+    if any(w in mask(" ".join(who)).casefold() for w in words):
         print(sha)' "$names_file" "$local_sha" "$nrem" 2>/dev/null)
     [ -n "$hit" ] && names_problems="$names_problems\n  ${remote_ref#refs/heads/} on $slug: commit identity carries a watched name in $(printf '%s' "$hit" | tr '\n' ' ')"
   fi

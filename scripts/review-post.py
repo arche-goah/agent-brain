@@ -105,6 +105,10 @@ def live_head(repo, pr):
     v = pr_view(repo, pr, "headRefName,isCrossRepository")
     ref = f"refs/heads/{v['headRefName']}" if v and not v.get("isCrossRepository") and v.get("headRefName") else f"refs/pull/{pr}/head"
     out = run(["git", "ls-remote", f"https://github.com/{repo}", ref]) or ""
+    if not out and ref != f"refs/pull/{pr}/head":
+        # A merged PR whose branch was deleted: GitHub keeps its last head under refs/pull/<n>/head, the head a
+        # rolling member review names (content-review.md "Rolling"; measured 2026-12-14 on 34 train/next members).
+        out = run(["git", "ls-remote", f"https://github.com/{repo}", f"refs/pull/{pr}/head"]) or ""
     return out[:40].lower()
 
 

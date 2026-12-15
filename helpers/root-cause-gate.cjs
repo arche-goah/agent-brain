@@ -996,11 +996,22 @@ function preGate(input) {
   if (!target || isMechanismWrite(target) || /\.(md|markdown|txt)$/i.test(target)) return;
   if (path.isAbsolute(target) && inTempArea(target)) return;
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // The CALLER's turn: a sub-agent's call carries the parent's `transcript_path` plus `agent_id`; its own turn is
+  // `<session>/subagents/agent-<id>.jsonl` (the path rule of content-review-gate.cjs callerTranscript). Measured
+  // 2026-12-13 on the macOS instance: an agent briefed to fix a suite PR was held four times on the parent's correction
+  // ("wenn was erledigt ist ..."), which its brief never named. No agent file = not measured, never the parent's.
+  let tp = String(input.transcript_path);
+  const aid = String(input.agent_id || '');
+  if (aid) {
+    if (!/^[\w-]+$/.test(aid)) return;
+    tp = path.join(path.dirname(tp), path.basename(tp, '.jsonl'), 'subagents', `agent-${aid}.jsonl`);
+    if (!fs.existsSync(tp)) return;
+  }
   let turns;
-  try { turns = readTurns(input.transcript_path, true); } catch (e) { return; }
+  try { turns = readTurns(tp, true); } catch (e) { return; }
   const { group, texts, writes } = currentTurn(turns);
   if (!group.length) return;
-  const hit = firstCorrection(group, cwd, input.transcript_path,
+  const hit = firstCorrection(group, cwd, tp,
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
   if (!hit) return;
   if (writes.some(isMechanismWrite)) return;

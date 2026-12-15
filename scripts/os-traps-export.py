@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - after a change to the platform-trap register
 """GENERATE the shared-memory pointer entry for the platform-trap register.
 
 The register itself lives in this repo (`docs/os-traps.md`) — a platform is not a

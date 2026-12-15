@@ -64,6 +64,14 @@ function readPr(t) {
   return JSON.parse(out);
 }
 
+// The login gh acts as; with the PR's author it decides "is this mine?" (scripts/instance_key.py is_self).
+function viewerLogin() {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  const args = ['api', 'user', '--jq', '.login'];
+  return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
+    { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
 // The OS verdict of a line is read by the ONE reader of OS reviews, shared with release-preflight check 8
 // (two readers disagreed on the same threads, measured 2026-11-06 - see helpers/os-review.cjs).
 const { saysOk, saysNo, formSays, NAME_RX } = require('./os-review.cjs');
@@ -301,12 +309,26 @@ const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not 
 // gate held the merge on its own answer line; 2026-12-05 on #729: an answer opening "Thanks for the review." passed as
 // a review and its "green" closed). Both raising forms only at the start of a line, the way a review writes them: an
 // answer that QUOTES the form in prose or backticks raises nothing.
-const ANSWER_RX = /^\s*(?:\*\*)?(?:(?:answer|reply) to\b|thanks\b)/i;
+// "Author answer to the review" (2026-12-14, #1016/#1017) and "Finding taken in <sha>" / "Both findings taken" (2026-12-11,
+// #979/#982/#984) are the same answer - each was held as an open own finding (macOS instance).
+// A markdown heading or quote before the words is the same answer (delta review of #1049, Windows instance, non-blocking).
+const ANSWER_RX = /^\s*(?:[#>]+\s*)?(?:\*\*)?(?:(?:author(?:'s)?\s+)?(?:answer|reply) to\b|thanks\b|(?:(?:both|all)\s+)?findings?\s+taken\b)/i;
 // The finding form, ONE source for the three readers below: `**Finding (builder: …)` and the numbered
 // `**Finding 1 (builder: …)` the reviews also write (Windows review of #705, 2026-12-02: a numbered reopen passed).
 const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
-// In an answer, a finding-form line that reports it fixed or marks it non-blocking raises nothing ("not fixed" does).
-const ANSWER_RAISES_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*(?:${FINDING_HEAD}(?![^\n]*(?:(?<!not )\bfixed\b|non-blocking))|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)`, 'im');
+// In an answer, a line raises a finding when it is a finding form - `**Finding (builder`, or a bold numbered `**F<n>` /
+// `**N<n>` anywhere on the line, outside backticks - that does not report itself fixed or non-blocking ("not fixed"
+// raises), a FAIL line, or a verdict "changes requested" / "not ok". Delta review of #1049 at 2aefbd32 (Windows
+// instance): with the wider openings ('Finding taken', 'All findings taken', 'Author answer') an own **F2** still open, a
+// FAIL line or "Verdict: changes requested" passed the merge (R1-R4, R7).
+const ANSWER_FINDING_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*${FINDING_HEAD}|\*\*[FN]\d+\b`, 'i');
+const ANSWER_MARKED_RX = /(?<!not )\bfixed\b|non-blocking/i;
+const ANSWER_RAISES_RX = { test: (b) => String(b).split(/\r?\n/).some((l) => {
+  const t = l.replace(/`[^`]*`/g, '');
+  if (/^\s*(?:[-*>|]\s*)*FAIL\b/.test(t)) return true;
+  if (/(?:\*\*)?verdict(?:\*\*)?\s*[:—–-]?\s*(?:\*\*)?\s*(?:changes requested|not ok)\b/i.test(t)) return true;
+  return ANSWER_FINDING_RX.test(t) && !ANSWER_MARKED_RX.test(t);
+}) };
 function says(b) {
   const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
   if (ANSWER_RX.test(first)) return ANSWER_RAISES_RX.test(b) ? 'open' : null;
@@ -395,4 +417,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, readPr, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
+module.exports = { gate, target, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

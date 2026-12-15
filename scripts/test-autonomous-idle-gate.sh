@@ -71,9 +71,16 @@ BL="BLOCKED: item-c — needs the operator's word on the deploy"
 f="$T/3s.jsonl"; { user "work through the open points autonomously"; bash_at 5 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement from the turn before, nothing done since, stands" "$f" allow
 f="$T/3t.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "git commit -m x"; asst "$BL"; } > "$f"
-check "a commit after the measurement voids it (control)" "$f" block
+check "a commit after the measurement keeps it (it adds no own item; friction report 2026-12-14)" "$f" allow
 f="$T/3u.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; edit_at 2; asst "$BL"; } > "$f"
-check "an edit after the measurement voids it (control)" "$f" block
+check "an edit of a code file after the measurement keeps it" "$f" allow
+f="$T/3w.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 3 "gh pr merge 12 --merge"; bash_at 2 "git push origin feat/x"; asst "$BL"; } > "$f"
+check "a merge and a push after the measurement keep it" "$f" allow
+ledger_edit_at() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"l%s","name":"Edit","input":{"file_path":"docs/x/offene-punkte.md"}}]}}\n' "$(ago "$1")" "$1"; }
+f="$T/3x.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; ledger_edit_at 2; asst "$BL"; } > "$f"
+check "an edit of a ledger file after the measurement voids it (control)" "$f" block
+f="$T/3z.jsonl"; { user "work through the open points autonomously"; bash_at 6 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; bash_at 2 "gh pr create --title x --body-file b.md"; asst "$BL"; } > "$f"
+check "a new PR after the measurement voids it (control)" "$f" block
 f="$T/3v.jsonl"; { user "work through the open points autonomously"; bash_at 45 "$MEAS"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "$BL"; } > "$f"
 check "a measurement older than 30 minutes does not stand (control)" "$f" block
 IX="$T/instx"; mkdir -p "$IX/.claude/rules"
@@ -106,6 +113,27 @@ f="$T/run5.jsonl"; { user "work through the open points autonomously"; bash_cmd 
 check "a RUNNING line with no background start in the turn is held" "$f" block
 out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$B")" | CLAUDE_PROJECT_DIR="$(native "$B")" node "$(native "$G")" 2>&1)
 case "$out" in *'Missing: the background start the RUNNING line stands on'*) ok "the hold names the missing start";; *) bad "the hold does not name the missing start: ${out: -200}";; esac
+# 2026-12-12 (macOS instance): the harness launched an agent in the background with no run_in_background in the call;
+# its tool result said "Async agent launched successfully" and the RUNNING line was held as standing on nothing.
+agent_fg() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"prompt":"judge"}}]}}\n'; }
+agent_res() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ag1","content":"%s"}]}}\n' "$1"; }
+f="$T/run7.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "Async agent launched successfully. agentId: a1"; asst "$RUN"; } > "$f"
+check "a RUNNING line over an agent the harness launched async (no run_in_background) ends the turn" "$f" allow
+f="$T/run8.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "the agent finished: done"; asst "$RUN"; } > "$f"
+check "a RUNNING line over a foreground agent that already returned is held (control)" "$f" block
+# Windows review of #1016 (2026-12-14): a result that only QUOTES the phrase armed an id no notification ever ends.
+other_res() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$1" "$(js "$2")"; }
+agent_arr() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ag1","content":[{"type":"text","text":%s}]}]}}\n' "$(js "$1")"; }
+QUOTE='changelog.d/x.md:  gate now also reads the tool result: "Async agent launched" marks the start'
+f="$T/run9.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "grep -rn Async changelog.d"; other_res b1 "$QUOTE"; asst "$RUN"; } > "$f"
+check "a RUNNING line over a Bash result that only quotes the async phrase is held (P1)" "$f" block
+f="$T/run10.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_res "Report: the harness said 'Async agent launched successfully' for the other agent."; asst "$RUN"; } > "$f"
+check "a RUNNING line over a foreground agent whose report quotes the phrase is held (P2, control that quotes)" "$f" block
+read_call() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"rd1","name":"Read","input":{"file_path":"/x/changelog.md"}}]}}\n'; }
+f="$T/run11.jsonl"; { user "work through the open points autonomously"; read_call; other_res rd1 "Async agent launched successfully. agentId: a9"; asst "Read it."; user "go on with the list"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a quote read by a Read call in an earlier turn does not arm a later RUNNING line (P3)" "$f" block
+f="$T/run12.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; agent_fg; agent_arr "Async agent launched successfully. agentId: a1"; asst "$RUN"; } > "$f"
+check "a RUNNING line over the real array-shaped async result ends the turn (P6)" "$f" allow
 f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground command only is held (control)" "$f" block
 # 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
@@ -137,7 +165,9 @@ check "the turn before ended on a measured BLOCKED list, nothing changed since: 
 f="$T/4v.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; user "<task-notification>PR 13 comment by a peer</task-notification>"; asst "Noted, the list is unchanged."; } > "$f"
 check "two quiet events after a measured BLOCKED list: it still stands" "$f" allow
 f="$T/4t.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "git commit -m 'x' -- a.md"; asst "Committed a fix."; } > "$f"
-check "a state change since the measured list: the list is asked again" "$f" block
+check "a commit since the measured list adds no own item: the list still stands (friction report 2026-12-14)" "$f" allow
+f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "BLOCKED: item-c — the operator's word on the deploy"; user "<task-notification>PR 12 comment by a peer</task-notification>"; tsbash "gh pr create --title x --body-file b.md"; asst "Opened a PR."; } > "$f"
+check "a new PR since the measured list: the list is asked again" "$f" block
 f="$T/4u.jsonl"; { user "work through the open points autonomously"; tsbash "$MEAS"; asst "Working on item C."; user "<task-notification>PR 12 comment by a peer</task-notification>"; asst "Noted."; } > "$f"
 check "the turn before ended without an end line: nothing stands" "$f" block
 IN="$T/inst"; mkdir -p "$IN/.claude/rules"
@@ -301,6 +331,81 @@ check "interactive: a released item named RUNNING over a run this turn started, 
 f="$T/i11s.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: pkg-a — its test suite runs in the background
 BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
 check "interactive: the same RUNNING line with no start in the turn does not name pkg-a (control)" "$f" block "$R"
+# LIST FILE (operator 2026-12-12, question tool, "Zusammenfassung bauen (Recommended)"): a closing message carried about
+# 90 ids to pass this gate. The record carries the ids, the reply one line `BLOCKED: <absolute path> (<count>) — <restorer>`;
+# the file counts only when written in this turn and holding exactly <count> ids, under the same conditions as a named id.
+tuser() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}\n' "$(ago 1)" "$(js "$1")"; }
+LF="$T/list-ok.txt"; printf 'pkg-a\npkg-b\n' > "$LF"; LFN="$(native "$LF")"
+f="$T/l1.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: every released id in a fresh list file named by one BLOCKED line" "$f" allow "$R"
+LH="$T/list-half.txt"; printf 'pkg-a\n' > "$LH"
+f="$T/l2.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LH") (1) — the operator's word on the deploy"; } > "$f"
+check "list: a released id missing from the file (control)" "$f" block "$R"
+f="$T/l3.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$T/no-such-list.txt") (2) — the operator's word on the deploy"; } > "$f"
+check "list: a missing list file (control)" "$f" block "$R"
+LS="$T/list-stale.txt"; printf 'pkg-a\npkg-b\n' > "$LS"; node -e 'const t=(Date.now()-7200000)/1000;require("fs").utimesSync(process.argv[1],t,t)' "$(native "$LS")"
+f="$T/l4.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LS") (2) — the operator's word on the deploy"; } > "$f"
+check "list: a list file written before the turn (control)" "$f" block "$R"
+out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+case "$out" in *'Missing: a fresh list file'*) ok "list: the hold names the stale list";; *) bad "list: the stale hold names nothing: ${out: -200}";; esac
+f="$T/l5.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (3) — the operator's word on the deploy"; } > "$f"
+check "list: a count that does not match the file (control)" "$f" block "$R"
+f="$T/l6.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "RUNNING: $LFN (2) — the suite runs in the background"; } > "$f"
+check "list: a RUNNING list line with no live background run (control)" "$f" block "$R"
+f="$T/l7.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: $LFN (2) — the suite runs in the background, its notification reports the end"; } > "$f"
+check "list: a RUNNING list line over a run this turn started" "$f" allow "$R"
+f="$T/l8.jsonl"; { tuser "go ahead with the plan"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: a list line without measuring the list (control)" "$f" block "$R"
+# The hold writes the list itself and names the line: no extra command, and the round trip passes.
+rm -f "$R/.claude-state/idle-list-s-list.txt"
+f="$T/l9.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-list"}' "$(native "$f")" "$(native "$R")" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+WL="$R/.claude-state/idle-list-s-list.txt"
+case "$out" in *'"block"'*'idle-list-s-list.txt` (2)'*) ok "list: the hold writes the list and names the one line";; *) bad "list: the hold names no list: ${out: -240}";; esac
+[ "$(sort "$WL" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" = "pkg-a pkg-b " ] && ok "list: the written list holds the released ids" || bad "list: written list: $(cat "$WL" 2>&1)"
+f="$T/l10.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$WL") (2) — the operator's word on the deploy"; } > "$f"
+check "list: the line the hold named passes" "$f" allow "$R"
+# ... and still passes in a LATER turn (macOS instance 2026-12-14: a watcher notification opened a new turn, "Missing: a
+# fresh list file", and the brain denies the agent writes under .claude-state): the gate's own session list is exempt from
+# "written in this turn"; any other list is not (l4), and a list missing an open id still holds (l2).
+node -e 'const t=(Date.now()-7200000)/1000;require("fs").utimesSync(process.argv[1],t,t)' "$(native "$WL")"
+own_check() { # $1 label, $2 transcript, $3 block|allow, $4 session
+  local out; out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"%s"}' "$(native "$2")" "$(native "$R")" "$4" | CLAUDE_PROJECT_DIR="$(native "$R")" node "$(native "$G")" 2>&1)
+  case "$out" in *'"decision":"block"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}";;
+    *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";; esac
+}
+own_check "list: the gate's own session list, written before this turn, still names its ids" "$f" allow s-list
+own_check "list: the same file read by another session counts as stale (control)" "$f" block s-other
+# Windows review of #1008 (2026-12-14): on a brain root with a space the hold offered a line it could not read back
+# (P1), and an incidental `<abs path> (<n>)` in a line whose ids were all named held a valid end (P2).
+RS="$T/My Brain"; rm -rf "$RS"; cp -R "$R" "$RS"; rm -f "$RS/.claude-state/idle-list-s-sp.txt" "$RS/.claude-state/start-findings.json"
+f="$T/l9s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "Next: package A."; } > "$f"
+out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"s-sp"}' "$(native "$f")" "$(native "$RS")" | CLAUDE_PROJECT_DIR="$(native "$RS")" node "$(native "$G")" 2>&1)
+WLS="$(native "$RS/.claude-state/idle-list-s-sp.txt")"
+# The offered path is read from the parsed reason, not the raw JSON: on Windows the gate builds it with path.join
+# (backslashes, escaped in JSON) while native gives the cygpath -m form (Windows delta review of #1008, 2026-12-14).
+OFP=$(printf %s "$out" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{let r="";try{r=JSON.parse(s).reason||""}catch(e){}const m=r.match(/BLOCKED: `([^`]+)` \(2\)/);process.stdout.write(m?m[1]:"")})')
+case "$out" in *'"block"'*) [ -n "$OFP" ] && [ "${OFP//\\//}" = "${WLS//\\//}" ] && ok "list: on a root with a space the hold offers the path in backticks" || bad "list: the space-root hold offers no backticked line: '$OFP' vs '$WLS' ${out: -240}";; *) bad "list: the space-root hold did not block: ${out: -240}";; esac
+f="$T/l10s.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: \`$OFP\` (2) — the operator's word on the deploy"; } > "$f"
+check "list: the line the hold offered on a root with a space passes (P1)" "$f" allow "$RS"
+f="$T/l10u.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $WLS (2) — the operator's word on the deploy"; } > "$f"
+check "list: the same path with a space, not in backticks, is no list (control)" "$f" block "$RS"
+f="$T/l14.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the deploy log /var/log/deploy.txt (3) shows the failure, the operator's word on the retry
+BLOCKED: pkg-b — the operator's word on the deploy"; } > "$f"
+check "list: an incidental path with a count after the item is prose, the ids named directly pass (P2)" "$f" allow "$R"
+f="$T/l15.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the deploy log /var/log/deploy.txt (3) shows the failure, the operator's word on the retry"; } > "$f"
+check "list: the same incidental path does not name pkg-b (control)" "$f" block "$R"
+# The same for the own start findings, released.
+printf '%s\n' '{"findings":{"f1a2b3c4":{"id":"f1a2b3c4","owner":"ai","text":"one"},"f5a6b7c8":{"id":"f5a6b7c8","owner":"ai","text":"two"}},"released":{"words":"go ahead with the plan"}}' > "$R/.claude-state/start-findings.json"
+LO="$T/list-own.txt"; printf 'pkg-a\npkg-b\nf1a2b3c4\nf5a6b7c8\n' > "$LO"
+f="$T/l11.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $(native "$LO") (4) — the operator's word on the deploy"; } > "$f"
+check "list: released ids and own start findings in one list" "$f" allow "$R"
+f="$T/l12.jsonl"; { tuser "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: $LFN (2) — the operator's word on the deploy"; } > "$f"
+check "list: an own start finding missing from the list (control)" "$f" block "$R"
+f="$T/l13.jsonl"; { tuser "go ahead with the plan"; asst "HAND STEP: read the router log
+BLOCKED: $(native "$LO") (4) — the operator's word on the deploy"; } > "$f"
+check "list: a HAND STEP with the own findings in a list" "$f" allow "$R"
+rm -f "$R/.claude-state/start-findings.json"
 # A release the operator left for a new topic is superseded (evaluation 2026-11-10: 28 of 36 interactive blocks in
 # one session, all on a release given hours before the operator moved on).
 f="$T/i11b.jsonl"; { user "go ahead with the plan"; asst "On it."; user "the capacitive sensor stays on a new rest value, look at that"; asst "Next: package A."; } > "$f"

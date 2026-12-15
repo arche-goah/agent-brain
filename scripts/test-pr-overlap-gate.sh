@@ -42,6 +42,17 @@ case "$out" in *"(a, b, c +2)"*) ok "at most three files per PR, the rest as a n
 check "a marker with a reason passes" "$C # OVERLAP-OK: #194 lacks the instance case, agreed with the owner" allow
 check "a marker without a reason does not pass" "$C # OVERLAP-OK:" block
 check "no overlap passes" "$C" allow '{"files":["helpers/x.cjs"],"prs":[{"number":194,"title":"t","headRefName":"b","files":[{"path":"scripts/pattern-cases.py"}]}]}'
+# Lines, not files (macOS instance 2026-12-13: 27 holds, 24 false - 16 the same file in another hunk, 3 a list file).
+HD() { printf '"diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n@@ -%s @@\\n x"' "$1"; }
+MINE='{"filename":"a.py","patch":"@@ -10,7 +10,8 @@\n ctx\n+new"}'
+check "the same file, another hunk passes" "$C" allow "{\"files\":[$MINE],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '200,6 +200,7')}}"
+check "the same hunk is held" "$C" block "{\"files\":[$MINE],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '14,3 +14,4')}}"
+check "negative control: the other-hunk pair read file-only (no patch) is held" "$C" block "{\"files\":[\"a.py\"],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '200,6 +200,7')}}"
+check "their diff unreadable: the whole file counts" "$C" block "{\"files\":[$MINE],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}]}"
+check "both PRs add the same new file: held" "$C" block "{\"files\":[{\"filename\":\"a.py\",\"patch\":\"@@ -0,0 +1,3 @@\\n+x\"}],\"prs\":[{\"number\":5,\"title\":\"t\",\"headRefName\":\"b\",\"files\":[{\"path\":\"a.py\"}]}],\"diffs\":{\"5\":$(HD '0,0 +1,9')}}"
+check "a CHANGELOG-only overlap passes" "$C" allow '{"files":["CHANGELOG.md","docs/os-traps.md"],"prs":[{"number":5,"title":"t","headRefName":"b","files":[{"path":"CHANGELOG.md"},{"path":"docs/os-traps.md"}]}]}'
+out=$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(js "$C")" | PR_OVERLAP_FIXTURE='{"files":["CHANGELOG.md","b.py"],"prs":[{"number":5,"title":"t","headRefName":"b","files":[{"path":"CHANGELOG.md"},{"path":"b.py"}]}]}' node "$G")
+case "$out" in *'"permissionDecision":"deny"'*"(b.py)"*) ok "a real overlap next to CHANGELOG is held, CHANGELOG not named";; *) bad "list file named or overlap lost: ${out:0:300}";; esac
 check "the branch's own PR (same head) does not count" "$C" allow '{"files":["a.py"],"prs":[{"number":9,"title":"t","headRefName":"feat/pattern-cases-commitments","files":[{"path":"a.py"}]}]}'
 # release path train/next (2026-12-09): PRs whose base is the proposed branch ride inside it - no overlap; the same files
 # in a PR on another base still are one (negative control).
