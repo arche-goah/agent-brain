@@ -102,6 +102,13 @@ printf '{"alpha":{"k":{"kind":"test","core_branch":"feat/gone"},"k2":{"kind":"te
 out=$(ACU --check)
 [[ $out == *"feat/gone"*"gone on origin"* && $out == *"feat/x"*"ahead"* && $out != *"skipped after"* ]] \
   && ok "a branch gone on origin does not stop the next branch's fetch" || bad "gone then next: $out"
+# One fetch for every declared branch (2026-12-15: one per branch, 48 branches, 25 s of the session start).
+git -C "$T/dev" branch -q -f feat/z feat/x; git -C "$T/dev" push -q origin feat/z
+printf '{"alpha":{"k":{"kind":"test","core_branch":"feat/x"},"k2":{"kind":"test","core_branch":"feat/z"}}}' > "$T/b/.claude/rules/local-machinery.json"
+out=$(GIT_TRACE="$(nat "$T/trace")" ACU --check)
+n=$(grep -c 'built-in: git fetch' "$T/trace" 2>/dev/null)
+[[ $n == 1 && $out == *"feat/x"*"ahead"* && $out == *"feat/z"*"ahead"* ]] \
+  && ok "two declared branches: one fetch brings both" || bad "fetches: $n, $out"
 mv "$T/b/core/.git" "$T/b/core/.git-away"
 out=$(ACU --check); [[ $out == *"is not a git checkout"* ]] && ok "a core/ without .git is said so, not 'no alpha'" || bad "no checkout: $out"
 mv "$T/b/core/.git-away" "$T/b/core/.git"
