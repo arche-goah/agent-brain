@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - the audit-audit and anyone asking which checks exist
 """Check catalog: every check the core ships, by level, with its trigger and where its result lands — generated.
 
 WHY (audit-audit run on the Windows instance, 2026-11-10; released by the operator the same day): an inventory
@@ -60,6 +61,8 @@ def first_sentence(path):
         for l in text.splitlines()[1:]:
             if not l.startswith("#"):
                 break
+            if re.match(r"#\s*Trigger:", l):   # the declared trigger is its own column, not the description
+                continue
             lines.append(l.lstrip("#").strip())
         body = " ".join(lines)
     body = re.sub(r"\s+", " ", body).strip()
@@ -242,13 +245,24 @@ def rows_called(root, listed):
         # A doc, a rule text or a register only NAMES a script; nothing runs it from there (Windows review of #733,
         # 2026-12-02: invariant-index.py read "named by docs/os-traps.md" - its line in a lint allow-list).
         runners = [c for c in callers if not DOC_ONLY.match(c)]
+        # A tool only a person (or an opt-in hook) starts says so in its own head: `# Trigger: <when>` in the first
+        # lines - the writer states the trigger, the catalog reads it (audit-audit 2026-12-14 AA-32).
+        path_of_rel = os.path.join(root, rel)
+        try:
+            with open(path_of_rel, encoding="utf-8", errors="replace") as fh:
+                head = "".join(fh.readline() for _ in range(15))
+        except OSError:
+            head = ""
+        declared = re.search(r"^\s*(?:#|//|\*)\s*Trigger:\s*(\S.*)$", head, re.M)
         if runners:
             trig = "named by " + ", ".join(runners[:3]) + (f" (+{len(runners) - 3} more)" if len(runners) > 3 else "")
+        elif declared:
+            trig = "declared: " + declared.group(1).strip()
         elif callers:
             trig = "only mentioned in " + ", ".join(callers[:3]) + " - nothing runs it"
         else:
             trig = "nothing in the core names it"
-        out.append((rel, trig, first_sentence(os.path.join(root, rel))))
+        out.append((rel, trig, first_sentence(path_of_rel)))
     return out
 
 

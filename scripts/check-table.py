@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - at the beta tag, to read whether stable is reachable
 """check-table.py — the beta check table of a tag: read it, render it, and say whether stable is reachable.
 
 WHY (operator word 2026-10-11): "OS should simply be its own category that every device enters, as generic and

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Trigger: by hand - to count what a change to the way of working costs per request
 /**
  * tokens-per-request — what one request of the operator costs in tokens, measured from the session transcripts.
  *

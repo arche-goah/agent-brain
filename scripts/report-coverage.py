@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - before a report that totals a source is handed over (audit-audit)
 """Does a report cover every part of its source, or name what it left out?
 
 A summary or a total built from part of its source reads exactly like one built from all of it.

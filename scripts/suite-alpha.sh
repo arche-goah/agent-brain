@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Trigger: by hand - to run a suite's merged main as a local alpha, and back
 # suite-alpha.sh — run a tool suite's merged main as a LOCAL ALPHA on top of its marketplace plugin, and back.
 #
 # Operator order 2026-12-06 (question tool, in a grandMA3 session): "wir nehmen hier bitte auch gemergets main der

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - on a new machine, after onboarding preflight
 """Fetch the external dependencies declared in the manifest — dry-run by default.
 
 The manifest without an installer is documentation; this is the part that makes
