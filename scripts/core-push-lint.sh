@@ -151,14 +151,15 @@ if [ "$FAST" -eq 1 ]; then
   # (2026-12-08, agent-brain#876: a new suite without its RESULT line was GREEN here and red in CI - the comparison
   # ran only there). Suites that did not run are not judged (--partial).
   FLOGS="$(mktemp -d)"
-  [ -z "$inh" ] && while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    n=$((n + 1))
-    log="$FLOGS/$(basename "$f").log"
-    case "$f" in *.py) (cd "$DIR" && "$PY" "$f" >"$log" 2>&1) ;; *.cjs) (cd "$DIR" && node "$f" >"$log" 2>&1) ;; *) (cd "$DIR" && bash "$f" >"$log" 2>&1) ;; esac
-    [ $? -eq 0 ] || { rc=1; out="$out
+  if [ -z "$inh" ]; then
+    reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD > "$FLOGS/.list"
+    n=$(grep -ac . "$FLOGS/.list")
+    fixtures_run "$DIR" "$FLOGS" < "$FLOGS/.list"   # side by side, fixture_jobs() at a time (reader-fixtures.sh)
+    while IFS= read -r f; do
+      [ -n "$f" ] && { rc=1; out="$out
   FAIL touched fixture $f"; }
-  done < <(reader_fixtures "$DIR" "${base:-HEAD~1}" HEAD)
+    done < <(sort "$FLOGS/.failed")
+  fi
   if [ "$n" -gt 0 ] && [ -f "$DIR/scripts/fixture-counts.py" ]; then
     case "$(uname -s)" in Darwin) fos=macOS ;; Linux) fos=Linux ;; *) fos=Windows ;; esac
     if ! fc="$(cd "$DIR" && "$PY" scripts/fixture-counts.py --logs "$FLOGS" --os "$fos" --main-ref origin/main --partial 2>&1)"; then
