@@ -53,7 +53,7 @@
  * #481 so the shapes share one reader, one cooldown and one first-turn exemption): a reply that ends on a bare
  * list of the AI's own open items ("still open on my side: …") in the INTERACTIVE mode. Evaluated 2026-11-10
  * over 44 real alpha blocks (17 right, 25 noise, 2 unclear); the port carries what the noise asked for: the
- * autonomous mode is left to autonomous-idle-gate, a named end line (`BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` /
+ * autonomous mode is left to autonomous-idle-gate, a named end line (`BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` / `RUNNING:` /
  * `HAND STEP:`) or a hand step passes, a hit negated before or after ("nothing open on my side", "my open
  * items: none") is none, a waiter excuses only the item whose own sentence names its condition. Data keys
  * `own_open_patterns`, `own_open_negation_patterns`; fixture scripts/test-own-open-gate.sh.
@@ -89,7 +89,8 @@ const AUTONOMOUS_LINE = /^[ \t>*_`-]*⚙️?\s*autonomous:/imu;
 const { autonomousMode } = require('./autonomous-mode.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const MAX_TOOL_BLOCKS = 2; // blocks per turn before a prose decision question is let through
-const { YOU_QUESTION } = require('./question-shape.cjs');
+const { YOU_QUESTION, LEDGER_HOW } = require('./question-shape.cjs');
+const { replyReading, seenAll } = require('./reply-record.cjs');
 
 // Permission-handback questions. Deliberately NOT matched: bare "GO?" (release
 // gate), option questions without a first-person handback ("which channel?"). A turn
@@ -175,7 +176,7 @@ const BUILTIN_OWN_OPEN = [
 const BUILTIN_OWN_NEGATION = ['^\\W{0,4}(none|nothing|no more|no open)\\b'];
 const NEGATION_BEFORE = /\b(nothing|no|none|not)\b[^.\n]{0,12}$/i;
 // The named turn ends autonomous-idle-gate reads.
-const NAMED_END = /^[ \t>*_`-]*(?:\*\*)?(BLOCKED|POOL EMPTY|LIST EMPTY|HAND STEP)(?:\*\*)?:\s*\S/m;
+const NAMED_END = /^[ \t>*_`-]*(?:\*\*)?(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING|HAND STEP)(?:\*\*)?:\s*\S/m;
 const BUILTIN_CONDITION = [
   '\\b(once|when|after|as soon as|until|if)\\b',
 ];
@@ -238,7 +239,7 @@ function stripQuoted(text) {
   return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]*`/g, ' ')
-    .replace(/„[^“”]*[“”]/g, ' ')
+    .replace(/„[^“”"]*[“”"]/g, ' ')   // „…" (typed German closer) is a quote as much as „…“
     .replace(/“[^”]*”/g, ' ')
     .replace(/"[^"\n]*"/g, ' ')
     .replace(/‹[^›]*›|«[^»]*»/g, ' ')
@@ -386,12 +387,26 @@ process.stdin.on('end', () => {
       // The closing QUESTION stays a tail check: a question mid-reply that the reply then answers is
       // no turn end.
       const body = stripQuoted(seen.finalText);
-      for (const m of body.matchAll(rx)) {
+      // A live waiter AND a named `RUNNING: <what>` line: the reply already says what it waits for, in the one
+      // form autonomous-idle-gate reads. Measured 2026-12-13 (macOS, 163 holds): 67 were announcements next to a
+      // running watcher, passed only by a reworded re-issue - each re-issue repeats the whole reply on the full
+      // context. Without a live waiter the line excuses nothing.
+      const runningNamed = seen.waiting && /^[ \t>*_`-]*(?:\*\*)?RUNNING(?:\*\*)?:\s*\S/m.test(seen.finalText);
+      for (const m of runningNamed ? [] : body.matchAll(rx)) {
         // A running waiter excuses only the announcement whose sentence names what it waits for.
         cond.lastIndex = 0;
         if (seen.waiting && cond.test(sentenceAt(body, m.index))) continue;
         uniq([m[0]], announced);
       }
+      // The reply classifier's reading of THIS reply (helpers/reply-record.cjs, wortmuster-02, AA-17): a record that
+      // reads no announcement of undone own work at all releases the hit - a negation ("I do not build that now"),
+      // work handed to another session. Its `waits_on_named` does NOT release one: replayed 2026-12-15 on the macOS
+      // instance it read a wait from other lines of the reply in real catches ("next I compare the nine
+      // contradictions" beside an unrelated running agent); the wait stays with the RUNNING line and the sentence.
+      const r = announced.length && seenAll(input.last_assistant_message || seen.finalText, announced)
+        && replyReading(cwd, input.session_id || path.basename(input.transcript_path, '.jsonl'),
+          input.last_assistant_message || seen.finalText, 'announces_undone');
+      if (r && !r.announces_undone) announced = [];
     }
     if (!hits.length && !announced.length && !ownBlocked) own = ownOpen(seen, input, cwd);
   } catch (e) {
@@ -404,7 +419,8 @@ process.stdin.on('end', () => {
         'STOPPEN-GATE (an announcement is not an action — the turn ends and nothing runs).\n' +
         `Announced in this reply: ${announced.slice(0, 3).join(' · ')}\n` +
         (seen.waiting
-          ? 'A waiter is running, but this announcement does not say it waits for it. Either DO the announced step now (tool call in this '
+          ? 'A waiter is running, but this announcement does not say it waits for it. If it does wait for it, add one line ' +
+            '`RUNNING: <what runs> - <what follows on its result>` and re-issue. Otherwise DO the announced step now (tool call in this '
           : 'No background waiter is running. Either DO the announced step now (tool call in this ') +
         'turn), or arm the waiter it depends on, or state plainly who or what you wait for. ' +
         'If that is already true, re-issue the reply unchanged — it will pass.',
@@ -439,10 +455,8 @@ process.stdin.on('end', () => {
   } catch (e) { /* no sibling gate — judge as before */ }
 
   const how = autonomousMode(input.transcript_path, input.cwd || process.env.CLAUDE_PROJECT_DIR)
-    ? `file it in the instance's question ledger — the operator ordered this run autonomous, so ` +
-      `NOT through ${QUESTION_TOOL} — keep working on what is safely doable, and say it in the ` +
-      'prose report with one visible line starting "⚙ autonomous:" that names where the questions ' +
-      'are filed.'
+    ? `the operator ordered this run autonomous, so NOT through ${QUESTION_TOOL}; keep working on what ` +
+      `is safely doable. ${LEDGER_HOW}`
     : `put it to the operator through the question tool (${QUESTION_TOOL}): one question ` +
       'per decision, the recommended option first and marked "(Recommended)", options in plain ' +
       'words; several decisions in one call. If this harness has no such tool, say so in one ' +

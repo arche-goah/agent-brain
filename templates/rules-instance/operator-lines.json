@@ -10,7 +10,7 @@
     "SKILL-GATE": "Stopped: the agent loads the matching skill first. Nothing for you to do.",
     "STOPPEN-GATE": "Stopped: a question to you belongs in the question tool; the agent asks it there.",
     "DECISIONS": "Stopped: open decisions of yours are due; the agent puts them to you in the question tool.",
-    "AUTONOMOUS-IDLE": "Stopped: the autonomous run must not idle; the agent goes on or says what blocks it. Nothing for you to do.",
+    "AUTONOMOUS-IDLE": "Stopped: work you released is still open; the agent goes on or says what blocks it. Nothing for you to do.",
     "CORE-PUSH-LINT": "Stopped: the agent runs the core's local checks before pushing. Nothing for you to do.",
     "AI-PR": "Stopped: a pull request must say who wanted it and which model wrote it; the agent adds that. Nothing for you to do.",
     "content-review-gate": "Stopped: the pull request's risk or review is not declared right yet; the agent fixes it. Nothing for you to do.",

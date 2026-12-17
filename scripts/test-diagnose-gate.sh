@@ -85,6 +85,17 @@ check "an instance log tool counts as the log read" "$T/sitelog.jsonl" allow "$S
 check "cooldown after its own label echo" "$T/cool.jsonl" allow "$EN" ',"stop_check":{"label":"DIAGNOSE","marker":"DIAGNOSE-GATE"}'
 check "negative control: without the label the echo is foreign" "$T/cool.jsonl" block "$EN"
 
+# Version 3 (2026-12-05 replay, 0 of 9 sampled holds were real): a failure word in a tool output without any cause or
+# state claimed in the reply is nothing to evidence; a claim resting on a failure two turns back still fires.
+{ prompt "build it"; call Bash b1 "make all"; result b1 "step 3 timed out, retrying"; say "Built; the PR is open."; } > "$T/noclaim.jsonl"
+check "a failure in the output, no cause claimed in the reply" "$T/noclaim.jsonl" allow "$EN"
+{ prompt "check"; call Bash b1 "ping x"; result b1 "unreachable"; say "Noted."
+  prompt "and?"; say "Looking."; prompt "so?"; say "The switch is down, that is why the link is lost."; } > "$T/earlier.jsonl"
+check "a claim now resting on a failure two turns back" "$T/earlier.jsonl" block "$EN"
+{ prompt "run"; call Bash b1 "long-job"; result b1 "Command exceeded the 120s timeout and was moved to the background"
+  say "It is down to the background, because it is long."; } > "$T/harness.jsonl"
+check "the harness moving a command to the background is no failure" "$T/harness.jsonl" allow "$EN"
+
 out="$(printf '{"transcript_path":"%s","stop_hook_active":true,"cwd":"%s"}' "$(native "$T/fail.jsonl")" "$(native "$EN")" | node "$G" 2>&1)"
 [ -z "$out" ] && ok "re-issue pass silent" || bad "re-issue pass fired: '$out'"
 

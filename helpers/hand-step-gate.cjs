@@ -79,7 +79,8 @@ function turns(file) {
 
 /** Instruction lines: a list item, or a sentence addressed to the operator. Quoted or code text is a mention. */
 function instructionLines(text, D) {
-  const bare = String(text).replace(/```[\s\S]*?```/g, ' ').replace(/„[^“”]*[“”]|“[^”]*”|"[^"]*"|`[^`]*`/g, ' ');
+  // „…" (typed German closer) is a quote as much as „…“
+  const bare = String(text).replace(/```[\s\S]*?```/g, ' ').replace(/„[^“”"]*[“”"]|“[^”]*”|"[^"]*"|`[^`]*`/g, ' ');
   const out = [];
   for (const line of bare.split('\n')) {
     if (/^\s*(\d+[.)]|[-*•])\s+/.test(line)) { out.push(line); continue; }

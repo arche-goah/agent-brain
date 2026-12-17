@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Acceptance before handover: a result (render, preview, screenshot, any image) reaches the operator only with an
-acceptance file next to it.
+"""Acceptance before handover: a result (render, preview, screenshot, any image, a sheet for others) reaches the
+operator only with an acceptance record.
 
 WHY (operator order 2026-11-23, "make it work for everything, in the core"): in one session the operator was shown
 images carrying dimension labels, helper light cones, candidate markers, spot lights of an old variant, round light
@@ -8,17 +8,29 @@ spots where a projector throws a rectangle, and a cabinet the operator had said 
 checked its own task list and its measurements, never the whole result with the operator's eyes. The skill
 `acceptance-before-handover` holds the procedure; this script is its carrier.
 
-The acceptance is `<result>.acceptance.json` next to the result, bound to the result's bytes (sha256 and size, so a
-copied or touched acceptance does not pass), with three fields of substance (each at least MIN_LEN characters):
+Where the record lives (2026-12-04, measured on a macOS instance): a record next to the result put the home path into
+a tool repo (`result` held the absolute path) and that repo's leak scan blocked every commit. The record therefore
+lives in the instance's state folder, `<project>/.claude-state/acceptance/<sha256>.json` (project =
+$CLAUDE_PROJECT_DIR, else the working directory; $ACCEPTANCE_DIR overrides), keyed by the result's bytes, and names
+the result by its file name only.
+
+The record is bound to the result's bytes (sha256 and size, so a copied record does not pass) and carries:
   inventory    everything visible in the result, and what of it the agent added on the side (helpers, text, lights)
                - each removed, or kept with a reason
   facts        which facts file of the project (the operator's own statements about reality) was checked, and what
                it showed
-  fresh_eyes   what an agent that got ONLY the result and the operator's words reported as wrong, odd or
-               unrealistic, and what happened to each point
+  fresh_eyes   the report of an agent that got ONLY the result and the operator's words, and an answer per point it
+               made (2026-12-04, a point of the fresh eyes fell away silently while the field was long enough):
+               every line of the report that starts with "- " is a point; `--answer "N: done|rejected: why"` once per
+               point, N counted from 1. A report without such lines has no points.
+  claims       only for a sheet for third parties (`--claims FILE`; 2026-12-04, an agent wrote "the house provides the
+               moving heads" on a technical plan, a sentence nobody had said): one statement per line as
+               `statement || source`; the source names the operator's word with its date, a measurement or a file
+               path. A statement without a source fails.
 
 Usage:
-  acceptance.py write <result> --inventory TEXT --facts TEXT --fresh-eyes TEXT
+  acceptance.py write <result> --inventory TEXT --facts TEXT --fresh-eyes-report FILE [--answer "N: done|rejected: why"]...
+                               [--claims FILE]
   acceptance.py check <result>            exit 0 = accepted, 1 = not
   acceptance.py open  <result>            opens the result in the default viewer ONLY when accepted
   acceptance.py selftest
@@ -26,18 +38,25 @@ Usage:
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 import webbrowser
 from pathlib import Path
 
-FIELDS = ("inventory", "facts", "fresh_eyes")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 MIN_LEN = 25  # fewer characters is a phrase, not a check
+WHY_LEN = 10  # a reason per fresh-eyes point
+ANSWER_RE = re.compile(r"^\s*(\d+)\s*:\s*(done|rejected)\s*:\s*(.+)$", re.S)
+SOURCE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b|/|\bmeasured\b|\bgemessen\b", re.I)
 
 
-def side(path):
-    return str(path) + ".acceptance.json"
+def store():
+    d = os.environ.get("ACCEPTANCE_DIR")
+    return Path(d) if d else Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()) / ".claude-state" / "acceptance"
 
 
 def digest(path):
@@ -48,32 +67,85 @@ def digest(path):
     return hashlib.sha256(data).hexdigest(), len(data)
 
 
+def points(report):
+    return [l[2:].strip() for l in report.splitlines() if l.startswith("- ")]
+
+
+def fresh_ok(fe):
+    if not isinstance(fe, dict) or len(str(fe.get("report", "")).strip()) < MIN_LEN:
+        return "field 'fresh_eyes' missing or its report too thin (under %d characters)" % MIN_LEN
+    pts, ans = points(fe["report"]), fe.get("answers", {})
+    for i, p in enumerate(pts, 1):
+        a = ans.get(str(i))
+        if not a or len(a.get("why", "").strip()) < WHY_LEN:
+            return "fresh-eyes point %d has no answer with a reason: %s" % (i, p[:80])
+    extra = sorted(set(ans) - {str(i) for i in range(1, len(pts) + 1)})
+    if extra:
+        return "answers to points the report does not have: %s" % ", ".join(extra)
+    return ""
+
+
+def claims_ok(claims):
+    for c in claims or []:
+        if not SOURCE_RE.search(c.get("source", "")):
+            return "statement without a source (operator's word with date, measurement or file): %s" % c["text"][:80]
+    return ""
+
+
 def check(path):
     if not os.path.exists(path):
         return False, "result missing: %s" % path
-    s = side(path)
-    if not os.path.exists(s):
-        return False, "no acceptance next to the result (%s)" % s
-    try:
-        d = json.loads(Path(s).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        return False, "acceptance unreadable: %s" % e
     sha, size = digest(path)
+    s = store() / (sha + ".json")
+    if not s.exists():
+        return False, "no acceptance for these bytes (%s)" % s
+    try:
+        d = json_file.load(s)
+    except json_file.Unreadable as e:
+        return False, "acceptance unreadable: %s" % e
+    if d is None:
+        return False, "no acceptance for these bytes (%s)" % s
     if d.get("sha256") != sha or d.get("size") != size:
-        return False, "acceptance belongs to other bytes - the result changed after it, or it was copied from elsewhere"
-    for k in FIELDS:
+        return False, "acceptance belongs to other bytes - it was copied from another result"
+    for k in ("inventory", "facts"):
         if len(str(d.get(k, "")).strip()) < MIN_LEN:
             return False, "field '%s' missing or too thin (under %d characters)" % (k, MIN_LEN)
-    return True, "accepted"
+    why = fresh_ok(d.get("fresh_eyes")) or claims_ok(d.get("claims"))
+    return (False, why) if why else (True, "accepted")
 
 
-def write(path, inventory, facts, fresh):
+def parse_answers(lines):
+    out = {}
+    for l in lines:
+        m = ANSWER_RE.match(l)
+        if not m:
+            return None, "answer not in the form 'N: done|rejected: why': %s" % l
+        out[m.group(1)] = {"outcome": m.group(2), "why": m.group(3).strip()}
+    return out, ""
+
+
+def parse_claims(text):
+    out = []
+    for l in text.splitlines():
+        if l.strip():
+            t, _, src = l.partition("||")
+            out.append({"text": t.strip(), "source": src.strip()})
+    return out
+
+
+def write(path, inventory, facts, report, answers, claims=None):
     if not os.path.exists(path):
         return False, "result missing: %s" % path
+    ans, err = parse_answers(answers)
+    if err:
+        return False, err
     sha, size = digest(path)
-    d = {"result": os.path.abspath(path), "time": time.strftime("%Y-%m-%d %H:%M:%S"), "sha256": sha, "size": size,
-         "inventory": inventory, "facts": facts, "fresh_eyes": fresh}
-    Path(side(path)).write_bytes(json.dumps(d, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+    d = {"name": os.path.basename(path), "time": time.strftime("%Y-%m-%d %H:%M:%S"), "sha256": sha, "size": size,
+         "inventory": inventory, "facts": facts, "fresh_eyes": {"report": report, "answers": ans}}
+    if claims is not None:
+        d["claims"] = claims
+    store().mkdir(parents=True, exist_ok=True)
+    (store() / (sha + ".json")).write_bytes(json.dumps(d, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
     return check(path)
 
 
@@ -86,26 +158,43 @@ def open_result(path):
 
 def selftest():
     d = tempfile.mkdtemp()
+    os.environ["ACCEPTANCE_DIR"] = str(Path(d) / "state")
     p = str(Path(d) / "image.png")
     Path(p).write_bytes(b"x")
+    rep = "The agent saw:\n- a label floats over the wall\n- the light is too round"
+    good = ["1: done: label removed from the scene", "2: rejected: the lens really throws a round spot"]
     assert not check(p)[0], "without acceptance it must not pass"
-    write(p, "short", "f" * 30, "e" * 30)
+    write(p, "short", "f" * 30, rep, good)
     assert not check(p)[0], "a thin field must fail"
-    write(p, "i" * 30, "f" * 30, "e" * 30)
+    write(p, "i" * 30, "f" * 30, rep, good[:1])
+    assert not check(p)[0], "a fresh-eyes point without an answer must fail"
+    write(p, "i" * 30, "f" * 30, rep, good)
     assert check(p)[0], "a full acceptance must pass"
+    assert not any(Path(d).glob("*.acceptance.json")), "no record may land next to the result"
+    rec = json_file.load(store() / (digest(p)[0] + ".json"))
+    assert rec["name"] == "image.png" and d not in json.dumps(rec), "the record names the file, never its path"
+    write(p, "i" * 30, "f" * 30, rep, good, parse_claims("Moving heads come from the house ||\nWall 3.2 m || plan.pdf/2"))
+    assert not check(p)[0], "a claim without a source must fail"
+    write(p, "i" * 30, "f" * 30, rep, good, parse_claims("Wall 3.2 m || measured on site 2026-12-01"))
+    assert check(p)[0], "sourced claims must pass"
     Path(p).write_bytes(b"changed")
-    os.utime(side(p))  # touching the acceptance must not revive it
     assert not check(p)[0], "a result changed after its acceptance must fail"
     q = str(Path(d) / "other.png")
     Path(q).write_bytes(b"other")
-    Path(side(q)).write_bytes(Path(side(p)).read_bytes())
-    assert not check(q)[0], "an acceptance copied next to another result must fail"
+    src = next(store().glob("*.json"))
+    (store() / (digest(q)[0] + ".json")).write_bytes(src.read_bytes())
+    assert not check(q)[0], "a record copied to another result must fail"
     print("acceptance selftest ok")
 
 
-def arg(name):
+def args(name):
     a = sys.argv
-    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else ""
+    return [a[i + 1] for i in range(len(a) - 1) if a[i] == name]
+
+
+def arg(name):
+    v = args(name)
+    return v[0] if v else ""
 
 
 def main():
@@ -121,7 +210,10 @@ def main():
         return 2
     target = sys.argv[2]
     if cmd == "write":
-        ok, why = write(target, arg("--inventory"), arg("--facts"), arg("--fresh-eyes"))
+        rf, cf = arg("--fresh-eyes-report"), arg("--claims")
+        report = Path(rf).read_text(encoding="utf-8") if rf else ""
+        claims = parse_claims(Path(cf).read_text(encoding="utf-8")) if cf else None
+        ok, why = write(target, arg("--inventory"), arg("--facts"), report, args("--answer"), claims)
     elif cmd == "open":
         ok, why = open_result(target)
     else:

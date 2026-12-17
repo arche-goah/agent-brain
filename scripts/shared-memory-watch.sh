@@ -89,7 +89,10 @@ case "${1:-status}" in
     rm -f "$LOCK"
     echo "disarmed" ;;
 
-  watch|arm)   # `arm` kept as an alias so older callers and docs keep working
+  watch|arm|once)   # `arm` kept as an alias so older callers and docs keep working
+    # `once`: one poll, then exit - for the OS-scheduled collector (collab-watch.sh --once), which must not depend on
+    # a session arming anything (2026-12-09: a standing watch nobody armed left review requests unread for hours).
+    ONCE=0; [[ "$1" == "once" ]] && ONCE=1
     # One machine can have several sessions open on the same brain. Only ONE should
     # poll — otherwise every session hammers the same fetch and all of them react to
     # the same commit. The lock is per machine, in gitignored state.
@@ -112,6 +115,8 @@ case "${1:-status}" in
         sleep 1; i=$((i + 1))
       done
     }
+    # A one-shot pass never waits for a live watcher: that watcher is already collecting.
+    [[ "$ONCE" -eq 1 ]] && WATCH_CLAIM_GRACE=0
     if ! claim_wait; then
       if lock_owner_alive; then
         echo "already armed by another session: pid $(cat "$LOCK") — skipping duplicate watcher"
@@ -238,6 +243,7 @@ case "${1:-status}" in
         fi
       fi
 
+      [[ "$ONCE" -eq 1 ]] && exit 0
       for (( slept = 0; slept < INTERVAL; slept += TICK )); do
         sleep "$TICK"
         orphaned && exit 0
@@ -245,6 +251,6 @@ case "${1:-status}" in
     done ;;
 
   *)
-    echo "usage: $0 {watch [interval_s] | status | disarm}" >&2
+    echo "usage: $0 {watch [interval_s] | once | status | disarm}" >&2
     exit 64 ;;
 esac

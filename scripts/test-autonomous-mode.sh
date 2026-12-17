@@ -401,5 +401,17 @@ got="$(node "$M" "$(native "$f")" "$(native "$NONE")" --why)"
 [ "$(printf '%s\n' "$got" | head -1)" = autonomous ] && printf '%s' "$got" | grep -aq '^last switch: .* -> autonomous ' \
   && ok "--why after a question answered in the ask window ends like the value (the mode stands, #672)" || bad "--why ask window: $got"
 
+# Release review 2.1.13 (Windows instance, finding on #728): a presence word ("I'm back", "ask me now") cancelled the off-word of
+# the SAME prompt, so the operator's switch OFF was dropped and the run stayed autonomous. Presence opens the window and
+# switches nothing ON - it never cancels an off. Each case is the order, then the second prompt.
+f="$T/pr1.jsonl"; { user "work through the open points autonomously"; user "stop the autonomous mode, normal mode again"; } > "$f"
+mode "control: an off-word alone ends the run" "$f" "$NONE" interactive
+f="$T/pr2.jsonl"; { user "work through the open points autonomously"; user "I'm back, stop the autonomous mode, normal mode again"; } > "$f"
+mode "a presence word does not cancel the off-word of the same prompt" "$f" "$NONE" interactive
+f="$T/pr3.jsonl"; { user "work through the open points autonomously"; user "ask me now - stop the autonomous mode"; } > "$f"
+mode "'ask me now' next to an off-word still ends the run" "$f" "$NONE" interactive
+f="$T/pr4.jsonl"; { user "work through the open points autonomously"; user "I'm back"; } > "$f"
+mode "control: a presence word alone switches nothing off (the run stays, its window opens)" "$f" "$NONE" window
+
 echo
 [ "$fail" -eq 0 ] && echo "autonomous-mode fixtures: ALL passed" || { echo "autonomous-mode fixtures: FAILURE"; exit 1; }

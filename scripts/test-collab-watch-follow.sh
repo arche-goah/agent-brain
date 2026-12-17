@@ -25,6 +25,13 @@ printf '%s\n' '{"parallel_sessions": {"interval": 3600}, "parties": []}' > "$T/c
 export COLLAB_WATCH_CONFIG="$T/cfg.json" COLLAB_WATCH_STATE="$T/state" COLLAB_WATCH_FOLLOW_POLL=1
 export SHARED_MEMORY_CHANNELS_CONFIG="$T/none.json"
 mkdir -p "$T/state"
+# An instance of its own (like test-repo-activity-watch.sh since 2026-10-16): collab-watch.sh registers a non-default state
+# dir in <instance>/.claude-state/collab-watch-states, and the instance defaulted to the brain that ran the fixture.
+# Measured 2026-12-12 on the macOS instance: 209 of 212 lines of the brain's registry were fixture temp dirs, and this
+# fixture's "COMMENT acme/core ... example.invalid" line reached a live session's inbox (helpers/inbox-hint.cjs reads every
+# registered events.log). The cases below that name their own CLAUDE_PROJECT_DIR keep it.
+REAL="$(. "$HERE/project-dir.sh"; resolve_project_dir "$HERE")"
+export CLAUDE_PROJECT_DIR="$T/brain0"; mkdir -p "$T/brain0/.claude-state"
 
 wait_for() {  # $1 file, $2 fixed string, $3 tries of 0.2 s
   local i
@@ -58,6 +65,9 @@ grep -q "following its events" "$T/out3" && bad "followed a dead holder" || ok "
 echo "4. the holder logs what it reports"
 echo "NOTE: fixture line" > /dev/null
 wait_for "$T/state/events.log" "NOTE: collaboration watch armed" 50 && ok "the holder's own lines land in events.log" || bad "events.log lacks the holder's arm line"
+# watch design P2 (2026-12-03): the holder writes a heartbeat with its pid and the time
+wait_for "$T/state/heartbeat.json" '"at": "' 50 && ok "the holder writes a heartbeat with its time (a dead watch is readable as a stale beat)" \
+  || bad "no heartbeat: $(ls "$T/state")"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 sleep 0.5
 [[ -f "$T/state/collab-watch.pid" ]] && bad "the holder left its pid file on exit" || ok "the holder removes its pid file on exit"
@@ -69,6 +79,12 @@ grep -q "3d-print-suite #4" <<<"$out" && ok "a matching event passes" || bad "ma
 grep -q "agent-brain" <<<"$out" && bad "a foreign event passed the filter" || ok "a foreign event is not told"
 grep -q "^NOTE: armed" <<<"$out" && grep -q "^ERROR: a channel died" <<<"$out" && ok "NOTE and ERROR lines always pass" || bad "NOTE/ERROR dropped: $out"
 [[ "$(COLLAB_WATCH_SHOW= bash "$CW" --show-stdin <<<"$in")" == "$in" ]] && ok "no filter: every line passes" || bad "empty filter changed the stream"
+burst=$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "COMMENT acme/agent-brain https://x/pull/$i :: review $i"; done)
+out=$(COLLAB_WATCH_SHOW= bash "$CW" --show-stdin <<<"$burst")
+[[ "$(grep -c '^BATCH: 8+ events' <<<"$out")" == 1 ]] && ok "a burst of 12 events gets one BATCH line that names the log (2026-12-02, 23 reviews cut)" || bad "no single BATCH line: $out"
+[[ "$(grep -c '^COMMENT' <<<"$out")" == 12 ]] && ok "... and every event still passes" || bad "burst lost events: $out"
+out=$(COLLAB_WATCH_SHOW='pull/1[01] ' bash "$CW" --show-stdin <<<"$burst")
+grep -q '^BATCH' <<<"$out" && bad "a filtered burst of 2 shown lines got a BATCH line: $out" || ok "control: only lines this session is told count toward a burst"
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out5" 2>&1 & RUN=$!
@@ -96,6 +112,64 @@ done
 [ "$left" -eq 0 ] && ok "no filter process survives the run" || bad "$left filter process(es) left: $(ps -ef | grep -a 'rx=3d-print' | grep -av grep)"
 pkill -f "rx=3d-print" 2>/dev/null || true
 
+echo "5b. a second state dir beside the brain's others follows the live set instead of polling again (2026-12-08)"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+I="$T/inst"; mkdir -p "$I/.claude-state/collab-watch"
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out6" 2>&1 & RUN=$!
+wait_for "$T/out6" "no second set" 50 && ok "the second session names the running set" || bad "no machine-set note: $(head -3 "$T/out6")"
+# The read start (`from`) is fixed just before "following its events", not before "no second set": a line written
+# between the two was never read - red on windows-latest three times on 2026-12-11 (cases 1 and 5 wait for it already).
+wait_for "$T/out6" "following its events" 50 || bad "no follow note after the machine-set note: $(head -3 "$T/out6")"
+echo "PR acme/3d-print-suite #6: seen through the set" >> "$I/.claude-state/collab-watch/events.log"
+wait_for "$T/out6" "seen through the set" 50 && ok "the running set's events reach it, filtered" || bad "not relayed: $(cat "$T/out6")"
+grep -q "NOTE: collaboration watch armed" "$T/out6" && bad "the second session armed a set of its own" || ok "the second session arms no set of its own"
+[[ -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]] && bad "the second session holds a set" || ok "no holder in the second state dir"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+# Release review 2.1.14 (writer level of the 5b race): the read start is fixed BEFORE the machine-set note, so a line the
+# holder logs right after that note (the seam runs exactly there) is read - no wait for the second note helps the real thing.
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"; rm -rf "$I/.claude-state/collab-watch-topic"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" COLLAB_WATCH_SHOW='3d-print' \
+  COLLAB_WATCH_TEST_AFTER_NOTE="echo 'PR acme/3d-print-suite #7: written in the switch moment' >> '$I/.claude-state/collab-watch/events.log'" bash "$CW" > "$T/out6d" 2>&1 & RUN=$!
+wait_for "$T/out6d" "written in the switch moment" 50 && ok "a line logged right after the machine-set note is read" || bad "switch-moment line lost: $(cat "$T/out6d")"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+# The same machine set named in other spellings (Windows review of #886): the relative incident form from the brain's
+# folder, a trailing slash on the state dir or on the project dir, and on Git Bash the project dir in drive form against
+# the state dir in /c/ form. Each must FOLLOW, never arm a second set.
+follows() { # $1 label, $2 cwd, $3 project dir, $4 state dir
+  sleep 300 & FAKE=$!
+  echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+  rm -rf "$I/.claude-state/collab-watch-topic"
+  ( cd "$2" && CLAUDE_PROJECT_DIR="$3" COLLAB_WATCH_STATE="$4" exec bash "$CW" ) > "$T/out6b" 2>&1 & RUN=$!
+  if wait_for "$T/out6b" "no second set" 50 && ! grep -q "NOTE: collaboration watch armed" "$T/out6b" \
+     && [[ ! -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]]; then ok "$1: follows the running set"
+  else bad "$1: armed a second set: $(head -3 "$T/out6b")"; fi
+  kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+}
+follows "relative state dir from the brain's folder (the incident form)" "$I" "$I" ".claude-state/collab-watch-topic"
+follows "trailing slash on the state dir" "$T" "$I" "$I/.claude-state/collab-watch-topic/"
+follows "trailing slash on the project dir" "$T" "$I/" "$I/.claude-state/collab-watch-topic"
+if command -v cygpath >/dev/null 2>&1; then
+  follows "project dir in drive form, state dir in /c/ form" "$T" "$(cygpath -m "$I")" "$(cygpath -u "$I")/.claude-state/collab-watch-topic"
+  follows "project dir in /c/ form, state dir in drive form" "$T" "$(cygpath -u "$I")" "$(cygpath -m "$I")/.claude-state/collab-watch-topic"
+fi
+# Windows review of #944: two sessions arming in the same moment - the sibling's pid appears after this one's scan
+sleep 300 & FAKE=$!
+rm -rf "$I/.claude-state/collab-watch-topic"; rm -f "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" \
+  COLLAB_WATCH_TEST_AFTER_PID="echo $FAKE > '$I/.claude-state/collab-watch/collab-watch.pid'" bash "$CW" > "$T/out6c" 2>&1 & RUN=$!
+if wait_for "$T/out6c" "no second set" 50 && grep -q "in the same moment" "$T/out6c" \
+   && [[ ! -f "$I/.claude-state/collab-watch-topic/collab-watch.pid" ]]; then ok "a sibling arming in the same moment wins by the lower pid; this one follows"
+else bad "same-moment start kept two sets: $(head -4 "$T/out6c")"; fi
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+mkdir -p "$T/other/state2"; sleep 300 & FAKE=$!
+echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$T/other/state2" bash "$CW" > "$T/out7" 2>&1 & RUN=$!
+wait_for "$T/out7" "NOTE: collaboration watch armed" 50 && ok "a state dir outside the brain's .claude-state keeps its own set (control)" || bad "outside state not armed: $(cat "$T/out7")"
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
 echo "6. a slow tail start loses no line (portability windows-latest 2026-11-12: cases 1 and 5 flaky on Git Bash)"
 mkdir -p "$T/slowbin"
 REAL_TAIL="$(command -v tail)"
@@ -108,6 +182,32 @@ echo "COMMENT acme/core https://example.invalid/pull/8 :: logged before tail is 
 wait_for "$T/out6" "logged before tail is up" 50 && ok "a line logged before tail is up still reaches the follower" || bad "line lost in the start window: $(cat "$T/out6")"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
+echo "7. a filtered follower that ends takes its tail with it, even when no further line comes (macOS 2026-12-10: two"
+echo "   tail -F on deleted fixture logs ran on for hours)"
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$T/state/collab-watch.pid"
+COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out7" 2>&1 & RUN=$!
+wait_for "$T/out7" "following its events" 50 || true  # CHECK-OK: a sync point only; the tail count below is the check
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
+mv "$T/state/events.log" "$T/state/events.gone"
+for _ in $(seq 1 10); do
+  left=$(ps -ef 2>/dev/null | grep -a "tail -c" | grep -aF "$T/state/events.log" | grep -av grep | wc -l | tr -d ' ')
+  [ "$left" -eq 0 ] && break; sleep 0.5
+done
+[ "$left" -eq 0 ] && ok "no tail survives the filtered follower" || bad "$left tail(s) left after the follower ended"
+pkill -f "tail -c .*$T/state/events.log" 2>/dev/null || true  # CHECK-OK: cleanup after the check, a red case must not leak
+mv "$T/state/events.gone" "$T/state/events.log"
+kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
+echo "8. no state dir of this fixture lands in the registry of the brain that runs it"
+# The temp dir's own name is matched, not its full path: the writer canonicalises it (/private/var on macOS, drive form
+# on Git Bash). Control: the fixture's own instance holds the registry lines, so the writer did run.
+TN="$(basename "$T")"
+grep -q -- "$TN" "$REAL/.claude-state/collab-watch-states" 2>/dev/null \
+  && bad "fixture state dir registered in the running brain ($REAL)" || ok "the running brain's registry names no fixture dir"
+grep -q -- "$TN" "$T/brain0/.claude-state/collab-watch-states" 2>/dev/null \
+  && ok "the registry lines land in the fixture's own instance (control)" || bad "no registry line in the fixture's instance - the writer did not run"
 
 echo
 echo "$((checks - fails))/$checks passed"

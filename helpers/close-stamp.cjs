@@ -41,7 +41,9 @@ const MTIME_SLACK_MS = 2000; // coarse file-system clocks (FAT: 2 s)
  */
 function closeOpenEnds(root, { sessionId, since, calls }) {
   if (!(calls || []).some((c) => PRE_COMMIT.test(String(c.cmd || '')))) return null;
-  const stamp = path.join(root, '.claude-state', 'session-close.stamp');
+  // the session's own stamp first: the shared one is overwritten by a parallel close (2026-12-05)
+  const own = sessionId ? path.join(root, '.claude-state', `session-close.${sessionId}.stamp`) : '';
+  const stamp = own && fs.existsSync(own) ? own : path.join(root, '.claude-state', 'session-close.stamp');
   let st; let lines;
   try { st = fs.statSync(stamp); lines = fs.readFileSync(stamp, 'utf8').split(/\r?\n/); } catch (e) { return null; }
   const t = Date.parse(since || '');

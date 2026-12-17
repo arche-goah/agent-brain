@@ -126,6 +126,13 @@ done
 printf -- '---\nname: f\nmetadata:\n  von: dev-a\n---\nbody without numbers\n' > "$SM/core/request-core-590-thing-2026-09-14.md"
 out="$(printf '%s' "$(noask 590 2026-09-15T05:00:00Z)" | SHARED_MEMORY_SELF=dev-a "$PY" "$BALL" --now "$NOW")"
 [ -z "$out" ] && ok "the file name core-590 names the PR" || bad "file-name request: got: $out"
+# design review 2026-12-03: a mention in an own NOTE or reply is no review request
+printf -- '---\nname: n\nmetadata:\n  von: dev-a\n---\nstate of the strand: #592 and #593 are open\n' > "$SM/core/note-strand-2026-09-14.md"
+printf -- '---\nname: y\nmetadata:\n  von: dev-a\n---\nanswered, see #594\n' > "$SM/core/reply-x-2026-09-14.md"
+for n in 592 594; do
+  out="$(printf '%s' "$(noask $n 2026-09-15T05:00:00Z)" | SHARED_MEMORY_SELF=dev-a "$PY" "$BALL" --now "$NOW")"
+  case "$out" in *"agent-brain#$n yours - no review asked"*) ok "an own note or reply naming #$n is no review request" ;; *) bad "note/reply silenced $n: ${out:-<silence>}" ;; esac
+done
 rm -rf "$SM/grandma3"
 rm -rf "$SM/.git" "$SM/core"
 
@@ -213,9 +220,9 @@ kexpect_line "negative control: waiting-until reached, the move is named again" 
 expect_silent "draft: never a move" \
   "$(pr author '{"number":10,"isDraft":true,"body":"","repository":{"name":"core"},"author":{"login":"author"},"commits":{"nodes":[{"commit":{"committedDate":"2026-09-13T15:00:00Z"}}]},"reviews":{"nodes":[{"author":{"login":"maint"},"state":"CHANGES_REQUESTED","submittedAt":"2026-09-13T16:00:00Z"}]},"comments":{"nodes":[]},"reviewRequests":{"nodes":[]}}')"
 
-# 10. offline / gh error: no JSON on stdin is silence, exit 0
+# 10. offline / gh error: no JSON on stdin is said, exit 0 (was silence until 2026-12-03 - silence read as "nothing waits")
 out="$(printf '' | "$PY" "$BALL" --now "$NOW")"; rc=$?
-[ -z "$out" ] && [ "$rc" -eq 0 ] && ok "no input: silence and exit 0" || bad "no input: rc=$rc out=$out"
+case "$out" in *"NOT checked"*) [ "$rc" -eq 0 ] && ok "no input: a NOT-checked line and exit 0" || bad "no input: rc=$rc";; *) bad "no input: rc=$rc out=$out";; esac
 
 # 12. the line is pure ASCII, separator included. Measured 2026-09-15 on the Windows
 #     runner: Python prints through the console code page there, and an em dash in the
@@ -235,12 +242,26 @@ expect_line "search cut: fewer nodes than issueCount is named" \
   '{"data":{"viewer":{"login":"me"},"search":{"issueCount":3,"nodes":[]}}}' "PR search cut: 0 of 3"
 expect_silent "negative control: issueCount equal to the nodes read is silent" \
   '{"data":{"viewer":{"login":"me"},"search":{"issueCount":0,"nodes":[]}}}'
-grep -q 'issueCount nodes' "$ROOT/helpers/session-bootup.sh" && ok "the bootup query asks the search's count" \
+grep -q 'issueCount pageInfo' "$ROOT/helpers/session-bootup.sh" && ok "the bootup query asks the search's count" \
   || bad "the bootup query asks no issueCount - a cut would stay silent"
+# Every page (2026-12-06: one page of 100 read 100 of 109): the bootup pages, the reader joins the pages it gets
+grep -q 'gh api graphql --paginate' "$ROOT/helpers/session-bootup.sh" && grep -q 'after: \$endCursor' "$ROOT/helpers/session-bootup.sh" \
+  && ok "the bootup query follows every page" || bad "the bootup query reads one page only"
+expect_silent "two pages joined: 2 of 2 read, no cut and no NOT-checked line" \
+  '{"data":{"viewer":{"login":"me"},"search":{"issueCount":2,"nodes":[{"number":1}]}}}
+{"data":{"viewer":{"login":"me"},"search":{"issueCount":2,"nodes":[{"number":2}]}}}'
+expect_line "one page of two still names the cut (control)" \
+  '{"data":{"viewer":{"login":"me"},"search":{"issueCount":2,"nodes":[{"number":1}]}}}' "PR search cut: 1 of 2"
 # Class guard (2026-11-03, four sites): an open-PR list read without a limit stops at gh's default
 # of 30. Every `gh pr list` in helpers/ and scripts/ names its --limit.
 unlimited="$(grep -rnE 'gh pr list' "$ROOT/helpers" "$ROOT/scripts" --include='*.sh' --include='*.py' --include='*.cjs' \
-  | grep -av -- '--limit' | grep -avE '^[^:]+:[0-9]+:\s*#|test-|pr-list\b|\| \.\.\.' || true)"
+  | grep -av -- '--limit' | grep -avE '^[^:]+:[0-9]+:\s*(#|//|/?\*)|test-|pr-list\b|\| \.\.\.' || true)"
+# A comment line is no call in any of the three languages (2026-12-01, a macOS instance: a `//` line in
+# helpers/content-review-gate.cjs naming "an earlier `gh pr list`" turned CI red; only `#` comments were skipped).
+cmt="$(printf '%s\n' 'x.cjs:1:  // a body, an earlier `gh pr list`; review' 'x.cjs:2:   * gh pr list here is prose' \
+  'x.sh:3:  gh pr list --json number' | grep -avE '^[^:]+:[0-9]+:\s*(#|//|/?\*)' || true)"  # CHECK-OK: grep -v exits 1 when it filters all; the verdict compares the exact text below
+[ "$cmt" = 'x.sh:3:  gh pr list --json number' ] && ok "a // or /* */ comment naming gh pr list is no call; a real call still counts" \
+  || bad "comment filter of the --limit guard: '$cmt'"
 [ -z "$unlimited" ] && ok "every gh pr list names its --limit" || bad "gh pr list without --limit (default 30 cuts silently): $unlimited"
 # Ready to merge (2026-11-13, a suite PR with macOS and Windows OK at one head stood unnamed for 19 days):
 # another login's PR, our look after its last commit, both OS OKs at the head, CLEAN = a move.
@@ -256,6 +277,26 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "  SKIP merge-ready cases: no node on this machine (the reader is os-review.cjs)"
 fi
+# design review 2026-12-03: a failed gh answer and a cut list are said, never silence
+expect_line "an empty gh answer (offline, 5xx) is NOT checked, never silence" "" "PR moves NOT checked"
+expect_line "a GraphQL error answer is NOT checked" '{"errors":[{"message":"HTTP 502"}]}' "NOT checked: HTTP 502"
+expect_silent "negative control: a readable empty search stays silent" '{"data":{"viewer":{"login":"me"},"search":{"issueCount":0,"nodes":[]}}}'
+node1() { printf '{"number":%s,"isDraft":false,"body":"","repository":{"name":"core"},"author":{"login":"Author"},"commits":{"nodes":[{"commit":{"committedDate":"2026-09-13T15:00:00Z"}}]},"reviews":{"nodes":[{"author":{"login":"maint"},"state":"CHANGES_REQUESTED","submittedAt":"2026-09-13T16:00:00Z"}]},"comments":{"nodes":[]},"reviewRequests":{"nodes":[]}}' "$1"; }
+many="$(node1 1),$(node1 2),$(node1 3),$(node1 4),$(node1 5),$(node1 6),$(node1 7),$(node1 8)"
+expect_line "eight moves, six printed: the line says how many it cut" "$(pr author "$many")" "(6 of 8"
+out="$(run x "$(pr author "$(node1 1)")")"; case "$out" in *" of "*) bad "one move got a cut count: $out";; *) ok "negative control: an uncut list carries no count";; esac
+# Device-parked repo (open-items.json devices.<SHARED_MEMORY_SELF>.parked): that machine stays silent about it,
+# another machine still names it (2026-12-11: a content machine's start named a lighting-desk suite PR).
+DEV="$SM/device-brain"; mkdir -p "$DEV/.claude/rules"   # inside the suite's one temp dir (OS-3 counts mktemp sites)
+printf '%s\n' '{"devices":{"content-box":{"parked":["^desk-suite#"]}}}' > "$DEV/.claude/rules/open-items.json"
+DEVN="$(command -v cygpath >/dev/null 2>&1 && cygpath -m "$DEV" || printf %s "$DEV")"
+DESKPR="$(pr author '{"number":7,"isDraft":false,"body":"","repository":{"name":"desk-suite"},"author":{"login":"Author"},"commits":{"nodes":[{"commit":{"committedDate":"2026-09-13T15:00:00Z"}}]},"reviews":{"nodes":[{"author":{"login":"maint"},"state":"CHANGES_REQUESTED","submittedAt":"2026-09-13T16:00:00Z"}]},"comments":{"nodes":[]},"reviewRequests":{"nodes":[]}}')"
+out="$(printf '%s' "$DESKPR" | CLAUDE_PROJECT_DIR="$DEVN" SHARED_MEMORY_SELF=content-box "$PY" "$BALL" --now "$NOW")"
+[ -z "$out" ] && ok "device-parked repo: silent on that machine" || bad "device park: got $out"
+out="$(printf '%s' "$DESKPR" | CLAUDE_PROJECT_DIR="$DEVN" SHARED_MEMORY_SELF=desk-box "$PY" "$BALL" --now "$NOW")"
+case "$out" in *"desk-suite#7"*) ok "negative control: another machine still names it" ;; *) bad "device park leaked: ${out:-<silence>}" ;; esac
+rm -rf "$DEV"   # the shared-memory cases above read $SM; leave it as they expect it
+
 if grep -q 'scripts/pr-ball.py' "$ROOT/helpers/session-bootup.sh"; then
   ok "session-bootup.sh calls pr-ball.py"
 else

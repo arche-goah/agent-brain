@@ -8,10 +8,15 @@
     "\"\\\\bklaer\\\\w*\\\\s+das\\\\s+mit\\\\b\", \"\\\\b\\\\w+\\\\s+entscheidet\\\\b\".",
     "A hit costs one line (CONDITION-MET or CONDITION-NONE) before an expensive or external call; keep the",
     "list to words that really bind an order to an event.",
+    "wait_patterns: regex strings that say to WAIT or STOP in the operator's language - a condition sentence that",
+    "names no action class (action_patterns) holds a push, comment or merge only when one of them, or a built-in",
+    "('wait', 'until', 'hold off', 'first ... then'), matches. Example for a German operator:",
+    "\"\\\\b(?:ab)?wart(?:e|en|et|est)\\\\b\", \"\\\\berst\\\\b[^\\\\n]{0,120}\\\\bdann\\\\b\", \"\\\\bzuerst\\\\b\", \"\\\\bdann\\\\s+weiter\\\\b\".",
     "_cases: the operator's real wording with the verdict the gate must reach on a Workflow call (block = a",
     "condition is read); run by core/scripts/pattern-cases.py at every self-test. Replace the English examples."
   ],
   "condition_patterns": [],
+  "wait_patterns": [],
   "_cases": [
     {"text": "then run the coherence scan", "expect": "block"},
     {"text": "run the coherence scan", "expect": "allow"}

@@ -22,6 +22,10 @@ import tempfile
 
 
 def isolate() -> str:
+    # a fixture run from a git hook inherits the hook's repo variables; git -C <temp> would write into the outer repo
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"):
+        os.environ.pop(k, None)
     if os.environ.get("GIT_SANDBOX"):
         return os.environ["GIT_CONFIG_GLOBAL"]
     fd, path = tempfile.mkstemp(prefix="git-sandbox-", suffix=".gitconfig")

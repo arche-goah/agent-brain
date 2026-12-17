@@ -74,11 +74,19 @@ Carrier: the version in `plugin.json` stays until the operator signs.
 
 ## 2026-10-20 — Merge with the rule quoted whole
 
-Carrier: `permissions.allow` carries `Bash(gh pr merge * --match-head-commit *)`.
+Carrier: `permissions.ask` carries `Bash(gh pr merge * --match-head-commit *)`.
 
 ## 2026-10-20 — Merge only the reviewed head
 
 Carrier: permission rule `--match-head-commit` in the settings.
+
+## 2026-11-29 — An allow rule binds nothing
+
+Carrier: `git commit *` is allowed, I will remember to look before every commit.
+
+## 2026-11-29 — Prose that names a helper later
+
+Carrier: prose for now; maybe later something next to `mechanism-guard.cjs`.
 
 ## 2026-10-28 — A rule written as prose is caught at the write
 
@@ -108,7 +116,7 @@ def build_brain(root):
     with open(os.path.join(root, "core", "plugin.json"), "w", encoding="utf-8") as f:
         f.write('{"version": "1.0.0"}')
     with open(os.path.join(root, ".claude", "settings.json"), "w", encoding="utf-8") as f:
-        json.dump({"permissions": {"allow": ["Bash(gh pr merge * --match-head-commit *)"]}}, f)
+        json.dump({"permissions": {"ask": ["Bash(gh pr merge * --match-head-commit *)"], "allow": ["Bash(git commit *)"]}}, f)
     # wired: stop-dispatcher (reads stop-checks.json) and mechanism-guard (reads mechanism-rules.json)
     with open(os.path.join(root, "core", "hooks", "hooks.json"), "w", encoding="utf-8") as f:
         json.dump({"hooks": {"Stop": [{"hooks": [{"command": "node \"${CLAUDE_PLUGIN_ROOT}/helpers/stop-dispatcher.cjs\""}]}],
@@ -166,6 +174,10 @@ with tempfile.TemporaryDirectory() as d:
     check(cls("No release without the operato") != "GATE", "a manifest (plugin.json) a wired helper reads is no gate (Windows review)")
     check(cls("Merge with the rule quoted who") == "GATE", "a permission rule quoted whole, spaces included, binds (Windows re-check)")
     check(cls("Merge only the reviewed head") == "GATE", "a permission rule in the settings binds (Windows review)")
+    # weak-checks run 2026-11-29 (S6): an allow rule spares a dialog and binds nothing; a carrier that declares itself
+    # prose stays prose whatever helper it names after
+    check(cls("An allow rule binds nothing") != "GATE", "a backticked part of an ALLOW rule does not bind")
+    check(cls("Prose that names a helper lat") == "PROSE", "'prose for now' naming a wired helper later is PROSE")
     check(cls("Instance keys end a carrier b") == "PROSE", "an instance key from other_keys ends the carrier block")
     check(cls("Shops for shopping lists") == "OPERATOR-OK", "prose with the operator's quoted ok is an accepted decision")
 
@@ -202,6 +214,27 @@ with tempfile.TemporaryDirectory() as d:
         f.write("\n## 2026-10-27 — A new lesson with a gate\n\nCarrier: `.claude/rules/mechanism-rules.json` rule `download`.\n")
     git("add", proto)
     check(staged() == 0, "--staged: a NEW lesson naming a wired gate passes")
+
+# manifest "the path shaped" (2026-12-10): a tool, writer, default or reader binds without being a gate - when the
+# carrier line DECLARES it and the file has a test. A script only named stays a report.
+with tempfile.TemporaryDirectory() as d:
+    build_brain(d)
+    for n in ("write-row.py", "test-write-row.sh", "read-row.py"):
+        with open(os.path.join(d, "scripts", n), "w", encoding="utf-8") as f:
+            f.write("# fixture\n")
+    with open(os.path.join(d, "docs", "protocol.md"), "w", encoding="utf-8") as f:
+        f.write("# p\n\n## 2026-12-10 - Declared and tested writer\n\nCarrier: writer: `scripts/write-row.py`.\n\n"
+                "## 2026-12-10 - Declared reader without a test\n\nCarrier: reader: scripts/read-row.py\n\n"
+                "## 2026-12-10 - Tested script only named\n\nCarrier: `scripts/write-row.py` once in a while.\n")
+    out = subprocess.run([sys.executable, SCRIPT, "--repo", d, "--json"], capture_output=True, text=True, encoding="utf-8", env=ENV)
+    got = {r["title"]: r["class"] for r in json.loads(out.stdout)["entries"]}
+    check(got.get("Declared and tested writer") == "PATH", "a declared, tested writer binds (PATH)")
+    check(got.get("Declared reader without a test") == "REPORT", "control: a declared carrier without a test does not bind")
+    check(got.get("Tested script only named") == "REPORT", "control: a tested script that is only named stays REPORT")
+    with open(os.path.join(d, "docs", "protocol.md"), "w", encoding="utf-8") as f:
+        f.write("# p\n\n## 2026-12-10 - Bound by a writer\n\nCarrier: writer: `scripts/write-row.py`.\n")
+    g = subprocess.run([sys.executable, SCRIPT, "--repo", d, "--gate", "--since", "2026-12-10"], capture_output=True, text=True, encoding="utf-8", env=ENV)
+    check(g.returncode == 0, "--gate accepts a declared, tested writer")
 
 print(f"carrier-audit-test: {'all passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

@@ -22,6 +22,8 @@ printf '%s\n' '#!/usr/bin/env bash' 'touch .claude-state/stub-ran' 't0=${EPOCHRE
   'if [ "${STUB_RC:-0}" = 0 ]; then echo "WARN stub warning"; echo "DONE — already up to date."; else echo "FAIL stub failure"; fi' \
   'exit "${STUB_RC:-0}"' > "$T/stubcore/scripts/brain-update.sh"
 printf '%s\n' 'machine_key() { echo testbox; }' > "$T/stubcore/scripts/machine-key.sh"
+# the real hold reader the block calls (scripts/core-update-hold.sh), beside the stub machine-key.sh it sources
+cp "$HERE/core-update-hold.sh" "$T/stubcore/scripts/" || { echo "bootup-auto-update: scripts/core-update-hold.sh missing"; exit 1; }
 fail=0
 wait_rc() { local i=0; while [ ! -s "$1/.claude-state/brain-update-auto.rc" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; }
 fresh() { # $1 name -> a brain whose core/ is a clean checkout detached on a release tag (the normal state)
@@ -72,10 +74,17 @@ out=$(run b upd="x -> y" BU_QUIET_H=0)
 check "after the quiet period it runs again" "$out" "core update started automatically:*"
 wait_rc "$T/b"
 
-fresh c; held "a declared core alpha holds it" c "a declared core alpha*" core_alpha=1
-fresh d; held "a checkout ahead of the pin holds it" d "the core checkout is ahead*" ahead_note="ahead"
+# Operator 2026-12-06: "always update, the alphas come on top" - an alpha, a checkout ahead of the pin and a
+# clean core/ with local commits no longer hold it; brain-update.sh keeps that checkout on top of the new pin.
+runs() { # name, brain, env...
+  local n="$1" b="$2"; shift 2
+  check "$n" "$(run "$b" upd="x -> y" "$@")" "core update started automatically:*"; wait_rc "$T/$b"
+  [ -f "$T/$b/.claude-state/stub-ran" ] || { echo "FAIL $n: the update did not run"; fail=1; }
+}
+fresh c; runs "a declared core alpha does not hold it" c core_alpha=1
+fresh d; runs "a checkout ahead of the pin does not hold it" d ahead_note="ahead"
 fresh e; echo dirt > "$T/e/core/x.txt"; held "local changes in core/ hold it" e "core/ has local changes*"
-fresh f2; g -C "$T/f2/core" commit --allow-empty -m local; held "a clean core/ with a local commit holds it" f2 "core/ HEAD is no released tag*"
+fresh f2; g -C "$T/f2/core" commit --allow-empty -m local; runs "a clean core/ with a local commit does not hold it" f2
 fresh f3; g -C "$T/f3/core" checkout -b feature; held "core/ on a branch holds it" f3 "core/ is on branch feature*"
 
 hold_file h1 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "a hold date holds it, with its reason" h1 "held until 2999-01-01*show day*"
@@ -140,5 +149,14 @@ fresh k
 out=$(run k)
 check "nothing behind: nothing started (control)" "$out" ""
 [ -f "$T/k/.claude-state/stub-ran" ] && { echo "FAIL control: the update ran with nothing behind"; fail=1; }
+
+# the standing holds have one reader (scripts/core-update-hold.sh, shared with release.sh tag); only its explicit `-`
+# means "no hold" (delta review of #1009): a broken reader under a show-day hold must hold, never start the update
+printf 'exit 2\n' > "$T/stubcore/scripts/core-update-hold.sh"
+hold_file br1 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "a hold reader that exits 2 silently holds" br1 "the hold reader*failed (rc 2*"
+: > "$T/stubcore/scripts/core-update-hold.sh"
+hold_file br2 '{"hold_until": "2999-01-01", "reason": "show day"}\n'; held "an empty hold reader (0 bytes) holds" br2 "the hold reader*failed (rc 0, no answer)*"
+rm -f "$T/stubcore/scripts/core-update-hold.sh"
+fresh nr; held "a missing hold reader holds (fail closed)" nr "core/scripts/core-update-hold.sh is missing*"
 
 [ "$fail" = 0 ] && echo "bootup-auto-update: all cases pass" || { echo "bootup-auto-update: FAILURES"; exit 1; }

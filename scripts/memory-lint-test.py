@@ -210,8 +210,62 @@ def t_topic_index_needs_no_home(d):
     return (not f, f"rule_home={f}")
 
 
+def rules_root(d, rules_text, vocab=None, files=()):
+    """An instance root beside the memory: .claude/rules/a.md, an optional memory-lint.json, files that exist."""
+    root = Path(d) / "root"
+    rules = root / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "a.md").write_text(rules_text, encoding="utf-8")
+    if vocab is not None:
+        (rules / "memory-lint.json").write_text(json.dumps(vocab), encoding="utf-8")
+    for rel in files:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("", encoding="utf-8")
+    return str(root)
+
+
+def t_dead_path_in_rules(d):
+    idx(d, [])
+    root = rules_root(d, "Carrier: `scripts/hooks/gone.cjs`, kept: `scripts/here.py`\n", files=["scripts/here.py"])
+    f = run(d, root=root)["dead_paths"]
+    return ([x["path"] for x in f] == ["scripts/hooks/gone.cjs"], f"dead_paths={f}")
+
+
+def t_dead_path_in_index(d):
+    memfile(d, "a")
+    idx(d, ["- [A](a.md) — carrier `helpers/removed-gate.cjs`"])
+    root = rules_root(d, "")
+    f = run(d, root=root)["dead_paths"]
+    return ([x["path"] for x in f] == ["helpers/removed-gate.cjs"], f"dead_paths={f}")
+
+
+def t_dead_path_skips(d):
+    idx(d, [])
+    root = rules_root(d, "Report `docs/research/<date>.md` · line `scripts/here.py:12` · "
+                         "show-suite: `docs/x.json` · `docs/personal/` - created later · other: `docs/y.json`\n",
+                      vocab={"not_yet_words": ["created later"], "foreign_repos": ["other"]}, files=["scripts/here.py"])
+    f = run(d, root=root)["dead_paths"]
+    return (not f, f"dead_paths={f}")
+
+
+def t_hard_without_carrier(d):
+    memfile(d, "a")
+    idx(d, ["- [A](a.md) — HARD: built is the second-to-last step"])
+    root = rules_root(d, "- **Stop** (HARD: `stop-gate.cjs`).\n- **Ask** (HARD, FOO-GATE).\n- HARD itself is reserved.\n- Not HARD, no gate.\n"
+                         "- **Downloads** (HARD, guard rule `download`).\n- **Mood** (HARD).\n",
+                      vocab={"carrier_words": ["guard rule"]})
+    f = run(d, root=root)["hard_weight"]
+    got = sorted((x["file"], x["line"]) for x in f)
+    return (got == [(".claude/rules/a.md", 6), ("MEMORY.md", 3)], f"hard_weight={f}")
+
+
 if __name__ == "__main__":
     results = [
+        case("a dead path in a rule file reported, an existing one not", t_dead_path_in_rules),
+        case("a dead path in an index entry reported", t_dead_path_in_index),
+        case("placeholders, line suffixes, other repos and not-yet folders skipped", t_dead_path_skips),
+        case("HARD without a carrier reported; carriers, markers, instance words and lines about the word pass",
+             t_hard_without_carrier),
         case("sub-index entries count as indexed", t_subindex_counts),
         case("orphan outside any index still reported", t_orphan_still_found),
         case("unlinked index-*.md is an orphan, not followed", t_unlinked_subindex_is_not_followed),

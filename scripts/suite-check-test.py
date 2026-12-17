@@ -218,5 +218,31 @@ core_levels = [lvl for lvl, _ in sc.marketplace_findings(HERE.parent)]
 ok((HERE.parent / ".claude-plugin" / "marketplace.json").exists() and "ERROR" not in core_levels,
    "the core's own marketplace.json: no ERROR")
 
+# weak-checks run 2026-11-29 (S7): the leak scan has to RUN - a comment, `|| true`, `continue-on-error` or `if: false`
+# do not count (the probe suite with all three passed with 0 errors)
+OFF = """jobs:
+  leaks:
+    steps:
+      # leak-scan.py disabled for now
+      - name: scan
+        if: false
+        continue-on-error: true
+        run: python3 scripts/leak-scan.py || true
+"""
+RUN = """jobs:
+  leaks:
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        if: false
+      - name: scan
+        run: python3 scripts/leak-scan.py --root .
+"""
+ok(not sc.runs_step(OFF, "leak-scan.py"), "a leak-scan step that is commented, `|| true`, continue-on-error and if: false does not run")
+ok(not sc.runs_step(OFF.replace("        if: false\n        continue-on-error: true\n", "").replace(" || true", "")
+                    .replace("run: python3", "# run: python3"), "leak-scan.py"), "a commented-out run line does not run")
+ok(not sc.runs_step(RUN.replace("--root .", "--root . || true"), "leak-scan.py"), "`|| true` on the run line does not run")
+ok(sc.runs_step(RUN, "leak-scan.py"), "control: a plain run step runs (an `if: false` on ANOTHER step does not count)")
+
 print(f"\n{'FAIL' if fails else 'OK'}: suite-check marketplace fixture ({fails} failing)")
 sys.exit(1 if fails else 0)

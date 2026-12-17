@@ -1,0 +1,7 @@
+{
+  "_comment": "Instance data for core/helpers/question-codes.cjs (read by question-gate.cjs on the question tool): names the operator knows, which a question may use as its carrying words although they look like codes (kebab ids, file names). Built in already, no entry needed: the repos and plugins of config/ecosystem.json (keep it current: core/scripts/ecosystem-sync.py --write), the servers of .mcp.json. List here what only this operator knows: device labels, project and venue names, folder names they open. names = exact tokens, any case. name_patterns = regexes on the whole token. A PR number, a commit id or a ledger id stays a code - put it in parentheses at the end.",
+  "names": [],
+  "name_patterns": [],
+  "_example_names": ["uplink-lte-01", "main-stage-left"],
+  "_example_name_patterns": ["claude-[a-z0-9-]+-\\d+"]
+}

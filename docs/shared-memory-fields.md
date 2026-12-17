@@ -59,6 +59,26 @@ for its headings: at commit (`--staged`) the lint names a heading inserted, edit
 within a day that stays. `open-items.py` keys a LOG request by the same id, so its class and
 repeat counter stay with it when its wording changes.
 
+## The condition field: `done`
+
+```yaml
+metadata:
+  done:
+    - "pr owner/repo#952 merged"
+    - "tag v2.1.13"
+```
+
+A request may say, when it is written, what "done" will look like: a PR merged
+(`pr <owner/repo>#<n> merged`, or `pr #<n> merged` in the core's own repo) or a tag cut
+(`tag <owner/repo>@<v>`, or `tag <v>`). `scripts/request_done.py` measures it (`gh`), and
+`open-items.py` and `shared-memory-index.py` then show the request as settled with its evidence -
+no reply needed. Every condition must read met; one that cannot be read (no `gh`, no network,
+an unknown form) keeps the request open and its line says so: unreadable is never done.
+Why (measured 2026-12-12 on a Windows instance): 17+ requests stood open at every session start
+after the PR they asked for had merged or the release had been tagged, because only a reply
+closed a request. `shared-memory-post.py request --done "<cond>[, <cond>]"` writes it and refuses
+a form the readers cannot measure.
+
 ## The origin fields: `os`, `core`
 
 ```yaml

@@ -22,7 +22,8 @@
  * carries `dependencies.json` (a suite, or the core), the thread needs, per required OS, a line
  * that names the OS and says OK / pass / green / rc 0, in a text that names the head's short
  * sha. Required OS: `required_os` in that file, default macOS + Windows. Otherwise the merge
- * names itself a beta: `# BETA-MERGE: <system checked>, <other> open` in the call.
+ * names itself a beta: `# BETA-MERGE: <system checked>, <other> open` in the call. A PR whose base is the release
+ * branch (train/next) needs none (2026-12-10): the cut's full 3-OS run and the one release review carry it.
  *
  * THIRD CHECK — CI green at the head (`# CI-RED-OK: <why>` overrides); FOURTH CHECK — no own
  * finding left open in the thread (`# FINDING-CLOSED: <where>` overrides). Both read merge-table
@@ -57,21 +58,33 @@ function target(cmd) {
 
 function readPr(t) {
   const fake = process.env.MERGE_REQUEST_GATE_GH;
-  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles'];
+  const args = ['pr', 'view', t.nr, '-R', t.repo, '--json', 'author,body,comments,reviews,headRefOid,commits,statusCheckRollup,files,changedFiles,baseRefName'];
   const out = execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
     { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(out);
 }
 
+// The login gh acts as; with the PR's author it decides "is this mine?" (scripts/instance_key.py is_self).
+function viewerLogin() {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  const args = ['api', 'user', '--jq', '.login'];
+  return execFileSync(fake ? process.execPath : 'gh', fake ? [fake, ...args] : args,
+    { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
 // The OS verdict of a line is read by the ONE reader of OS reviews, shared with release-preflight check 8
 // (two readers disagreed on the same threads, measured 2026-11-06 - see helpers/os-review.cjs).
-const { saysOk, saysNo, formSays, OK_RX, NAME_RX } = require('./os-review.cjs');
+const { saysOk, saysNo, formSays, NAME_RX } = require('./os-review.cjs');
 
-/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs). */
-function textOk(x, os, shas) {
-  const form = formSays(x, os, shas);
+const RB = require('./review-block.cjs');
+
+/** Does this text say OK for `os` at the head? The structured form decides alone where present (os-review.cjs); with
+ * `ctx` (review-block.cjs ctxOf: the PR and the comment that carries the text) a trusted review block counts as that form. `prose` false (a comment from the review-block
+ * cutoff on): only the forms count, never the words. */
+function textOk(x, os, shas, ctx, prose = true) {
+  const form = formSays(x, os, shas, ctx);
   if (form !== null) return form;
-  return !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
+  return prose && !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
 }
 
 /** The repo's `dependencies.json` as an object, null when it has none (not a suite). */
@@ -150,20 +163,41 @@ function dataOnly(pr, deps) {
   return files.every((f) => rx.some((r) => r.test(f)));
 }
 
-function uncovered(pr, deps, repo) {
+function uncovered(pr, deps, repo, nr) {
   if (!deps) return [];
+  // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch needs no hand OS check at its head - the one
+  // full 3-OS run at the cut and the one review round at the release head carry it (content-review-gate.cjs
+  // checkRelease). A merge into main keeps this check.
+  const { RELEASE_BRANCH } = require('./content-review-gate.cjs');
+  if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
+    console.error(`merge-request-gate: ${repo}#${nr} goes into ${RELEASE_BRANCH} - no hand OS check at its head; the cut's 3-OS run and the release review carry it`);
+    return [];
+  }
   if (dataOnly(pr, deps)) {
     console.error('merge-request-gate: every file is under the suite\'s data_paths - a data change, no OS OK required');
     return [];
   }
+  // A release-only change (changelog text, the version line, a pin ref) inherits every OS check of the head it sits on
+  // (helpers/release-only.cjs, the one reader). Measured 2026-12-09, release 2.1.9: #902 and the pin #909 asked a hand
+  // OS line for identical code; content-review-gate and preflight 8 already skip it, this gate did not.
+  if (nr && repo) {
+    let ro = { ok: null };
+    try { ro = require('./release-only.cjs').releaseOnlyPr(nr, repo); } catch (e) { ro = { ok: null }; } // CHECK-OK: unread is never release-only (strict side)
+    if (ro.ok === true) {
+      console.error(`merge-request-gate: ${ro.why} - inherits the OS checks of its head, no OS OK required`);
+      return [];
+    }
+  }
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
   const shas = headShas(pr);
   if (!shas.length) return [];
-  const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || ''))]
-    .filter((x) => shas.some((s) => x.includes(s)));
+  // the body is the author's own text: no context, so no block in it is ever trusted
+  const texts = [{ x: String(pr.body || ''), prose: true, ctx: null },
+    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))]
+    .filter(({ x }) => shas.some((s) => x.includes(s)));
   const byCi = ciProof(repo);
   return want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os))
-    && !texts.some((x) => textOk(x, os, shas)));
+    && !texts.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
 }
 
 function gate(input) {
@@ -185,7 +219,7 @@ function gate(input) {
     return 0;
   }
   let gone;
-  try { gone = uncovered(pr, readDeps(t), t.repo); } catch (e) { console.error('merge-request-gate: dependencies.json unreadable, OS coverage not checked'); return 0; }
+  try { gone = uncovered(pr, readDeps(t), t.repo, t.nr); } catch (e) { console.error('merge-request-gate: dependencies.json unreadable, OS coverage not checked'); return 0; }
   if (!gone.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +
@@ -198,14 +232,22 @@ function gate(input) {
   return 2;
 }
 
+/** The lines of `text` that ask the machine on `platform` (a process.platform value) for a check - the ONE reader of
+ * such a request, shared with scripts/review-duty.cjs (2026-12-10). [] for an unknown platform. */
+function asksOs(text, platform) {
+  const os = OS_RX[platform];
+  return os ? String(text || '').split(/\r?\n/).filter((l) => os.test(l) && ASK_RX.test(l)) : [];
+}
+
 /** The first check: a request in the body to THIS machine that no comment of this instance answered. */
 function requestOpen(pr, key, t) {
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
   const body = String(pr.body || '');
   if (mine.test(body)) return 0;
-  const os = OS_RX[process.env.MERGE_REQUEST_GATE_OS || process.platform];
+  const platform = process.env.MERGE_REQUEST_GATE_OS || process.platform;
+  const os = OS_RX[platform];
   if (!os) return 0;
-  const asks = body.split(/\r?\n/).filter((l) => os.test(l) && ASK_RX.test(l));
+  const asks = asksOs(body, platform);
   if (!asks.length) return 0;
   const answered = (pr.comments || []).some((c) => mine.test(String(c.body || '')) && os.test(String(c.body || '')));
   if (answered) return 0;
@@ -230,7 +272,9 @@ function ciNotGreen(pr, t, cmd) {
   if (/#\s*CI-RED-OK:\s*\S/.test(cmd)) return 0;
   const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
   const bad = checks.filter((c) => RED.has(String(c.conclusion || c.state || '').toUpperCase()) ||
-    (c.status ? String(c.status).toUpperCase() !== 'COMPLETED' : ['PENDING', 'EXPECTED'].includes(String(c.state || '').toUpperCase())));
+    (c.status ? (String(c.status).toUpperCase() !== 'COMPLETED' && !c.conclusion) : ['PENDING', 'EXPECTED'].includes(String(c.state || '').toUpperCase())));
+  // ^ a conclusion counts over a stale status: GitHub left dependency-review IN_PROGRESS with conclusion SUCCESS on #968
+  //   (2026-12-10) and the merge was held as "not green" - ci-watch already counts such a check by its conclusion
   if (!bad.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - CI is not green at the head: ` +
@@ -243,22 +287,65 @@ function ciNotGreen(pr, t, cmd) {
 
 /**
  * Fourth check — an own finding still open (merge table: "open own findings hold the merge").
- * A FINDING: an own comment (this instance's key) with a line that starts with "finding" or
- * "FAIL". Closed by a LATER own comment that says OK and is no finding itself.
+ * Read per own comment (this instance's key), in order; the last one that says something decides:
+ *  - an answer to a review (first line "Answer to" / "Reply to" / "Thanks ...") closes nothing; it opens one only when it
+ *    raises a finding (ANSWER_RAISES_RX);
+ *  - a review with a verdict line: approve / OK closes, changes requested / not OK opens, comment opens only with a
+ *    blocking finding line and closes otherwise;
+ *  - a comment without a verdict: a blocking finding line opens; a first line that says OK closes.
  * Override, said in the call: `# FINDING-CLOSED: <where>`.
+ * Why the verdict line (measured 2026-12-05 on #729, #732, #735, macOS instance): the earlier reader closed on "ok",
+ * "pass" or "green" anywhere in a comment and knew only `finding` / `FAIL` at a line start - it held two approving
+ * re-reviews that listed non-blocking findings and let three changes-requested reviews with `**F1` / `**N1` lines pass.
  */
-const FINDING_RX = /^\s*(?:[-*>]\s*)*(?:\*\*)?(?:finding|FAIL)\b/im;
+// A finding line: `Finding`, `FAIL`, `**F1` / `**N1` (the reviews' numbered forms), in a list, a quote or a table row.
+const FINDING_RX = /^\s*(?:[-*>|]\s*)*(?:(?:\*\*)?(?:finding|FAIL)\b|\*\*[FN]\d+\b)/im;
+// Blocking unless the line itself says non-blocking (the reviews' own marker).
+const blockingLine = (b) => b.split(/\r?\n/).find((l) => FINDING_RX.test(l) && !/non-blocking/i.test(l));
+// The verdict a review states; "not ok" before "ok", "changes requested" before anything else.
+const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not ok|approved?|ok|comment)\b/i;
 // An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
 // now names ..."): it quotes findings, it raises none (measured 2026-11-28, macOS instance, a private project repo: the
-// gate held the merge on its own answer line). An own comment that opens with "Answer to" / "Reply to" closes no
-// finding, and opens one only when it raises a new one: the review's finding form or a "Verdict: not OK" (a reviewer's
-// reply to the author's answer is where a finding is reopened). Both only at the start of a line, the way a review
-// writes them: an answer that QUOTES the form in prose or backticks raises nothing.
-const ANSWER_RX = /^\s*(?:\*\*)?(?:answer|reply) to\b/i;
+// gate held the merge on its own answer line; 2026-12-05 on #729: an answer opening "Thanks for the review." passed as
+// a review and its "green" closed). Both raising forms only at the start of a line, the way a review writes them: an
+// answer that QUOTES the form in prose or backticks raises nothing.
+// "Author answer to the review" (2026-12-14, #1016/#1017) and "Finding taken in <sha>" / "Both findings taken" (2026-12-11,
+// #979/#982/#984) are the same answer - each was held as an open own finding (macOS instance).
+// A markdown heading or quote before the words is the same answer (delta review of #1049, Windows instance, non-blocking).
+const ANSWER_RX = /^\s*(?:[#>]+\s*)?(?:\*\*)?(?:(?:author(?:'s)?\s+)?(?:answer|reply) to\b|thanks\b|(?:(?:both|all)\s+)?findings?\s+taken\b)/i;
 // The finding form, ONE source for the three readers below: `**Finding (builder: …)` and the numbered
 // `**Finding 1 (builder: …)` the reviews also write (Windows review of #705, 2026-12-02: a numbered reopen passed).
 const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
-const ANSWER_RAISES_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*(?:${FINDING_HEAD}|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)`, 'im');
+// In an answer, a line raises a finding when it is a finding form - `**Finding (builder`, or a bold numbered `**F<n>` /
+// `**N<n>` anywhere on the line, outside backticks - that does not report itself fixed or non-blocking ("not fixed"
+// raises), a FAIL line, or a verdict "changes requested" / "not ok". Delta review of #1049 at 2aefbd32 (Windows
+// instance): with the wider openings ('Finding taken', 'All findings taken', 'Author answer') an own **F2** still open, a
+// FAIL line or "Verdict: changes requested" passed the merge (R1-R4, R7).
+const ANSWER_FINDING_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*${FINDING_HEAD}|\*\*[FN]\d+\b`, 'i');
+// Judged per numbered finding, not per line ("**F1** fixed; **F2** still open"), and a negated or unfinished "fixed"
+// ("not yet fixed", "isn't fixed", "cannot be fixed", "to be fixed", "partly fixed") is open (deep review of e654e413).
+const ANSWER_OPEN_RX = /(?:\b(?:not|never|cannot|partly|partially|(?:to|will) be)|n['’]t)(?:\s+(?:yet|be|been|fully|completely|entirely))*\s+fixed\b/i;
+const ANSWER_MARKED_RX = { test: (s) => /non-blocking/i.test(s) || (/\bfixed\b/i.test(s) && !ANSWER_OPEN_RX.test(s)) };
+const ANSWER_RAISES_RX = { test: (b) => String(b).split(/\r?\n/).some((l) => {
+  const t = l.replace(/`[^`]*`/g, '');
+  if (/^\s*(?:[-*>|]\s*)*FAIL\b/.test(t)) return true;
+  if (/(?:\*\*)?verdict(?:\*\*)?\s*[:—–-]?\s*(?:\*\*)?\s*(?:changes requested|not ok)\b/i.test(t)) return true;
+  // an enumeration (**F1**, **F2** and **F3** fixed) is one statement
+  return t.replace(/\*\*[FN]\d+\*\*\s*(?:,|and|to|&|\+|\/)\s*(?=\*\*[FN]\d)/gi, '').split(/(?=\*\*[FN]\d+\b)/i).some((s) => ANSWER_FINDING_RX.test(s) && !ANSWER_MARKED_RX.test(s));
+}) };
+function says(b) {
+  const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
+  if (ANSWER_RX.test(first)) return ANSWER_RAISES_RX.test(b) ? 'open' : null;
+  const v = (VERDICT_RX.exec(b) || [])[1];
+  if (v) {
+    const w = v.toLowerCase();
+    if (w === 'changes requested' || w === 'not ok') return 'open';
+    if (w === 'comment') return blockingLine(b) ? 'open' : 'close';
+    return 'close';
+  }
+  if (blockingLine(b)) return 'open';
+  return /\bok\b/i.test(first) && !/\b(?:not|no)\b[^.]*\bok\b/i.test(first) ? 'close' : null;
+}
 function findingOpen(pr, key, t, cmd) {
   if (/#\s*FINDING-CLOSED:\s*\S/.test(cmd)) return 0;
   const mine = new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i');
@@ -266,18 +353,19 @@ function findingOpen(pr, key, t, cmd) {
   for (const c of pr.comments || []) {
     const b = String(c.body || '');
     if (!mine.test(b)) continue;
-    // the first line that is not the instance-key line (the key usually stands on a line of its own); plain string
-    // tests, no HTML-matching regex (CodeQL js/bad-tag-filter, js/incomplete-multi-character-sanitization)
-    const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
-    if (ANSWER_RX.test(first)) { if (ANSWER_RAISES_RX.test(b)) open = b; continue; }
-    if (FINDING_RX.test(b)) open = b;
-    else if (OK_RX.test(b)) open = null;
+    // a review block at the head (helpers/review-block.cjs) says it in fields: blocking findings or changes-requested
+    // open, else it closes - no word of its prose is read
+    const blk = RB.trustedIn(c, pr);
+    const s = blk ? (blk.findings > 0 || blk.verdict === 'changes-requested' ? 'open' : 'close') : says(b);
+    if (s === 'open') open = b;
+    else if (s === 'close') open = null;
   }
   if (!open) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - an own finding is still open:\n` +
-    '  > ' + (open.split(/\r?\n/).find((l) => FINDING_RX.test(l) || ANSWER_RAISES_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
-    'Close it with a later comment of this instance that says OK at the head, or, settled elsewhere: ' +
+    '  > ' + (open.split(/\r?\n/).find((l) => (FINDING_RX.test(l) && !/non-blocking/i.test(l)) || ANSWER_RAISES_RX.test(l)
+      || VERDICT_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    'Close it with a later comment of this instance whose verdict is approve or OK at the head, or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: 2026-10-26, the merge table says open own findings hold the merge; nothing read it.');
   return 2;
@@ -300,14 +388,21 @@ function headFindingOpen(pr, key, t, cmd) {
   const head = String(pr.headRefOid || '').toLowerCase();
   if (!head) return 0;
   const mine = new RegExp(`instance-key:\\s*${key}\\b`, 'i');
-  const texts = [String(pr.body || ''), ...(pr.comments || []).map((c) => String(c.body || '')),
-    ...(pr.reviews || []).map((r) => String(r.body || ''))];
-  const hit = texts.find((b) => !mine.test(b) && HEAD_FINDING_RX.test(b)
-    && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase())));
-  if (!hit) return 0;
+  // the body has no comment author: its block is never trusted (null), only its prose is read
+  const items = [{ body: pr.body }, ...(pr.comments || []), ...(pr.reviews || [])];
+  const found = items.find((c) => {
+    const b = String((c && c.body) || '');
+    if (mine.test(b)) return false;
+    // a review block at this head, by the login that owns its key, decides by its count of blocking open findings
+    const blk = c === items[0] ? null : RB.trustedIn(c, pr);
+    if (blk) return blk.findings > 0;
+    return HEAD_FINDING_RX.test(b) && [...b.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase()));
+  });
+  if (!found) return 0;
+  const hit = String(found.body || '');
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - a review finding names the current head \`${head.slice(0, 7)}\`:\n` +
-    '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    '  > ' + (hit.split(/\r?\n/).find((l) => HEAD_FINDING_RX.test(l)) || (hit.match(/<!--\s*review:[^>]*-->/) || [''])[0]).trim().slice(0, 200) + '\n' +
     'Fix it with a new commit (the head moves, the finding gets its own look), or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: a finding at the head held the merge only in an instance alpha (2026-10-27); the core read only own findings.');
@@ -326,4 +421,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, saysOk, ciNotGreen, findingOpen, FINDING_FORM_RX };
+module.exports = { gate, target, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

@@ -101,10 +101,33 @@ check "a conditional sets nothing (H3)" "$IDLE" "$T/h3.jsonl" block
 check "a quoted block sets nothing (H6)" "$IDLE" "$T/h6.jsonl" block
 { user "$PLAIN"; user "$OP_2C"; user "ok, enough of that: from now on work as a normal session"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/h5.jsonl"
 check "a clearing in other words ends the scope (H5)" "$IDLE" "$T/h5.jsonl" block
-{ user "$PLAIN"; asst "?"; printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"mode?"}]}}]}}\n'; printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q1","content":%s}]}}\n' "$(js "User has answered your questions: \"mode?\"=\"$OP_2C\"")"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/answer.jsonl"
+{ user "$PLAIN"; asst "?"; printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"mode?"}]}}]}}\n'; printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q1","content":%s}]}}\n' "$(js "Your questions have been answered: \"mode?\"=\"$OP_2C\"")"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/answer.jsonl"
 check "control: a question-tool answer sets nothing - the AI wrote its options" "$IDLE" "$T/answer.jsonl" block
 { user "$PLAIN"; user "you are a helper session: only the tasks of the main session"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/english.jsonl"
 check "the built-in English words set it too" "$IDLE" "$T/english.jsonl" allow
+# 2026-12-06: an instance whose start asks for the mode names the answer that makes a helper (helper_scope_answers)
+cp "$R/.claude/rules/autonomous-patterns.json" "$T/ap.bak"
+node -e 'const f=process.argv[1];const d=JSON.parse(require("fs").readFileSync(f,"utf8"));d.helper_scope_answers=["helper"];require("fs").writeFileSync(f,JSON.stringify(d))' "$(native "$R/.claude/rules/autonomous-patterns.json")"
+ans() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"q9","name":"AskUserQuestion","input":{"questions":[{"question":"mode?"}]}}]}}\n'; printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q9","content":%s}]}}\n' "$(js "Your questions have been answered: \"mode?\"=\"$1\"")"; }
+{ user "$PLAIN"; asst "?"; ans "Helper"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/ansh.jsonl"
+{ user "$PLAIN"; asst "?"; ans "Helper"; peer r1 main-b6 "Task 1"; asst "LIST EMPTY: done"; } > "$T/ansh2.jsonl"
+check "the instance's named mode answer sets the helper scope" "$IDLE" "$T/ansh2.jsonl" allow
+{ user "$PLAIN"; asst "?"; ans "Helper for the main session, plus everything else"; peer r1 main-b6 "Task 1"; asst "LIST EMPTY: done"; } > "$T/ansh3.jsonl"
+check "control: an answer that only contains the word sets nothing (whole-answer match)" "$IDLE" "$T/ansh3.jsonl" block
+# 2026-12-12: a second answer an instance names (a reserve helper), and a session PROMOTED to main by the instance's
+# succession record (helper_promoted_files; field `main` = the session id = the transcript's file name)
+node -e 'const f=process.argv[1];const d=JSON.parse(require("fs").readFileSync(f,"utf8"));d.helper_scope_answers=["helper","reserve"];d.helper_promoted_files=[".claude-state/succession.json"];require("fs").writeFileSync(f,JSON.stringify(d))' "$(native "$R/.claude/rules/autonomous-patterns.json")"
+{ user "$PLAIN"; asst "?"; ans "Reserve"; peer r1 main-b6 "Task 1"; asst "LIST EMPTY: done"; } > "$T/sess-res.jsonl"
+check "a second named answer (reserve) sets the helper scope" "$IDLE" "$T/sess-res.jsonl" allow
+printf '%s\n' '{"main":"sess-other"}' > "$R/.claude-state/succession.json"
+check "control: a promotion record naming another session leaves the helper scope" "$IDLE" "$T/sess-res.jsonl" allow
+printf '%s\n' '{"main":"sess-res"}' > "$R/.claude-state/succession.json"
+check "a helper promoted to main by the record has no helper scope: its start findings hold again" "$IDLE" "$T/sess-res.jsonl" block
+{ user "$OP_2C"; asst "Started."; } > "$T/sess-res2.jsonl"
+printf '%s\n' '{"main":"sess-res2"}' > "$R/.claude-state/succession.json"
+check "open-items: a promoted session owes the brain's report even after a helper sentence" "$OPEN" "$T/sess-res2.jsonl" block
+rm -f "$R/.claude-state/succession.json"
+mv "$T/ap.bak" "$R/.claude/rules/autonomous-patterns.json"
 # Windows review of #644 (2026-11-24, P1): "you are a helper" without the order part orders nothing
 { user "$PLAIN"; user "thanks, you are a helper - now go on with the ledger"; peer r1 main-b6 "Task 1"; bash_cmd "$MEAS"; asst "LIST EMPTY: done"; } > "$T/praise.jsonl"
 check "praise that names a helper sets nothing (P1)" "$IDLE" "$T/praise.jsonl" block

@@ -481,7 +481,9 @@ def hooks(repo, cfg, layers):
     for pid in enabled_plugins(layers):
         for rec in installed.get(pid) or []:
             ip = rec.get("installPath") or ""
-            for hp in (os.path.join(ip, "hooks", "hooks.json"), os.path.join(ip, ".claude-plugin", "plugin.json")):
+            # pretool-gates.json: the gates helpers/pretool-dispatcher.cjs runs (2026-12-09), each its own row here
+            for hp in (os.path.join(ip, "hooks", "hooks.json"), os.path.join(ip, "hooks", "pretool-gates.json"),
+                       os.path.join(ip, ".claude-plugin", "plugin.json")):
                 if os.path.isfile(hp):
                     sources.append((hp, f"plugin {pid}"))
     for path, label in sources:

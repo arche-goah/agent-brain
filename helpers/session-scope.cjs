@@ -75,6 +75,12 @@ function patterns(root, key, builtin) {
   } catch (e) { /* no data: English only */ }
   return new RegExp(list.join('|'), 'iu');
 }
+function listOf(root, key) {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
+    return ((d && d[key]) || []).filter((x) => { try { new RegExp(x, 'iu'); return true; } catch (e) { return false; } });  // CHECK-OK: like patterns() above, a broken instance regex is skipped - one bad entry must not disable the list
+  } catch (e) { return []; }  // CHECK-OK: no instance data = an empty list, the built-in words alone read the answer (as in patterns() above)
+}
 function mainName(root) {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
@@ -106,16 +112,40 @@ function posOf(raw, s) {
   return i < 0 ? 0 : i;
 }
 
+/** A session the instance has PROMOTED to main session: one of the JSON files named in `helper_promoted_files` (paths
+ *  from the brain root, no built-in) carries this session's id (the transcript's file name) in its field `main`.
+ *  Why (2026-12-12, macOS instance): a helper promoted by succession still read its old mode answer as a helper scope
+ *  and skipped the start findings it now owned - the scope must follow the same record the promotion wrote. */
+function promoted(root, tp) {
+  let files = [];
+  try {
+    files = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8')).helper_promoted_files || [];
+  } catch (e) { return false; }  // CHECK-OK: no instance data = no promotion record; the answer and the sentences alone decide, as before
+  const id = path.basename(String(tp)).replace(/\.jsonl$/, '');
+  return files.some((f) => {
+    try { return JSON.parse(fs.readFileSync(path.join(root, String(f)), 'utf8')).main === id; } catch (e) { return false; }  // CHECK-OK: a missing or unreadable record names no session - nobody is promoted by it
+  });
+}
+
 /** The scope of a session, or null: {of, said, orders}. `msgs` = the operator's messages as the caller's reader gives
  *  them ([{s, ans}], squashed, in transcript order); question-tool answers do not count - the AI wrote their options. */
 function scopeOf(root, tp, msgs) {
   if (!tp || !Array.isArray(msgs) || !msgs.length) return null;
+  if (promoted(root, tp)) return null;   // the main session now: its list is the brain's, not a main session's orders
   const on = patterns(root, 'helper_scope_patterns', SCOPE_BUILTIN);
   const off = patterns(root, 'helper_clear_patterns', CLEAR_BUILTIN);
+  // An instance whose session start asks the operator for the session's mode names the ANSWER that makes it a helper
+  // (`helper_scope_answers`, regexes matched against the whole answer, no built-in). Measured 2026-12-06 on the macOS
+  // instance: the operator chose "Helper" in the mode question, no typed sentence followed, so this reader saw no scope -
+  // the idle gate asked the helper for the brain's own-items list at every turn end and the helper read the brain's
+  // "4 need you" to the operator five times. Any other answer still sets nothing (the AI writes the options; only the
+  // instance's named answer counts).
+  const ansList = listOf(root, 'helper_scope_answers');
+  const ansRx = ansList.length ? new RegExp(ansList.map((x) => `^(?:${x})$`).join('|'), 'iu') : null;
   ROOT = root; condRx = null;
   let last = null;
   for (const m of msgs) {
-    if (m.ans) continue;
+    if (m.ans) { if (ansRx && ansRx.test(String(m.s).trim())) last = m.s; continue; }
     if (off.test(unquoted(m.s))) last = null;
     if (statement(m.s, on)) last = m.s;
   }

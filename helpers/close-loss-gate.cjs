@@ -17,8 +17,9 @@
  *     ~/Projects/brain-shared-memory - the path helpers/session-closing.sh reads) and in every repo the
  *     instance lists under `repos` (class search after #149: the close skill only REPORTED the
  *     shared-memory repo, a release outside the skill let its unpushed entries go);
- *   - a hand step left in the reply: a "! <command>" for the operator, or a hand-step word
- *     (built-in "hand step", instance `hand_patterns`);
+ *   - a hand step left in the reply: a "! <command>" line for the operator (by its form, always), or a hand step read
+ *     by the reply classifier (field `hand_step` of its record of THIS reply, .claude-state/reply-classifier.jsonl);
+ *     without such a record, a hand-step word (built-in "hand step", instance `hand_patterns`, negation guard);
  *   - a path inside a session scratchpad named in the reply (it ends with the session).
  * Instance data: .claude/rules/close-loss.json {"release_patterns", "hand_patterns"} - regexes;
  * "repos" - more repo paths to measure (a leading ~ is the home directory).
@@ -42,7 +43,10 @@ const TAIL_BYTES = 4 * 1024 * 1024;
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
 // "no hand step" names none (2026-10-28: a negated hand word blocked a clean close)
-const BUILTIN_HAND = ['(?<!\\bno )(?<!\\bwithout )\\bhand step\\b(?!-)', '(^|\\n)\\s*[-*]?\\s*`?!\\s?[a-z]'];
+const BUILTIN_HAND = ['(?<!\\bno )(?<!\\bwithout )\\bhand step\\b(?!-)'];
+// A line that starts with "! <command>" is a command for the operator's prompt by its form, in any language: it holds
+// whatever the classifier says (the incident of 2026-10-26 was such a line).
+const BANG = /(^|\n)\s*[-*]?\s*`?!\s?[a-z]/iu;
 const SCRATCH = /\/(?:private\/)?tmp\/claude-[^\s`'")]*\/scratchpad\b[^\s`'")]*/;
 
 function rx(builtins, extra) {
@@ -55,24 +59,91 @@ function rx(builtins, extra) {
 // Windows instance: the German instance pattern "handgriff" had no lookbehind, and "kein Handgriff" held a clean
 // release twice). The guard lives here once instead of in every pattern; an instance adds its language's words
 // as `negation_words` (template: templates/rules-instance/close-loss.json).
-const BUILTIN_NEGATION = ['no', 'not', 'without', 'none'];
+const BUILTIN_NEGATION = ['no', 'not', 'without', 'none', 'nothing'];
+// Words that may stand between a negation and the hand word it still governs: determiners, possessives, adjectives of
+// state, "for/of", and the verbs of waiting/needing ("nothing waits for a hand step"). An instance adds its language's
+// as `negation_bridge_words`.
+const BUILTIN_BRIDGE = ['a', 'an', 'the', 'any', 'one', 'single', 'more', 'further', 'other', 'open', 'pending',
+  'remaining', 'outstanding', 'manual', 'your', 'my', 'our', 'their', 'for', 'of', 'waits', 'wait', 'waiting', 'awaits',
+  'needs', 'requires', 'calls'];
 
-function handNamed(text, patterns, negations) {
-  const neg = new Set([...BUILTIN_NEGATION, ...(negations || [])].map((w) => String(w).toLowerCase()));
+/** True when a negation governs the hand word: it stands in the hand word's clause (back to the last . ! ? ; : , or line
+ * break, at most 120 characters) and only bridge words follow it - or it is one of the two words right before (the
+ * original window, kept so "keinen offenen Handgriff" needs no data). A negation of something else in the clause
+ * ("Not done yet and a hand step is open", "I could not finish it so a hand step ...") governs nothing (2026-12-06,
+ * macOS instance, merge-train review: the whole-clause window let both through). */
+function negated(tokens, neg, bridge) {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (!neg.has(tokens[i])) continue;
+    if (i >= tokens.length - 2 || tokens.slice(i + 1).every((w) => bridge.has(w))) return true;
+  }
+  return false;
+}
+
+function handNamed(text, patterns, negations, bridges) {
+  const lower = (l) => new Set(l.map((w) => String(w).toLowerCase()));
+  const neg = lower([...BUILTIN_NEGATION, ...(negations || [])]);
+  const bridge = lower([...BUILTIN_BRIDGE, ...(bridges || [])]);
   for (const s of patterns) {
     let re;
     try { re = new RegExp(s, 'giu'); } catch (e) { continue; } // skip a broken regex
     for (const m of text.matchAll(re)) {
-      const before = text.slice(Math.max(0, m.index - 40), m.index).toLowerCase().match(/[\p{L}']+/gu) || [];
-      if (!before.slice(-2).some((w) => neg.has(w))) return true;
+      // 2026-11-24 (macOS instance): "Nothing waits for a hand step of yours" was held twice - "Nothing" stood four
+      // words before; the clause window plus the bridge words reach it
+      const head = text.slice(Math.max(0, m.index - 120), m.index);
+      const clause = head.slice(Math.max(...['.', '!', '?', ';', ':', ',', '\n'].map((c) => head.lastIndexOf(c))) + 1);
+      const before = clause.toLowerCase().match(/[\p{L}']+/gu) || [];
+      if (!negated(before, neg, bridge)) return true;
     }
   }
   return false;
 }
 
-function readTail(file) {
+// The reply classifier's reading of THIS closing reply decides the hand step (wortmuster plan item 8, 2026-12-14): four
+// false-hold rounds (2026-10-28, 10-31, 11-24, 12-06) came from negations and compounds the word lists could not read.
+// Its record (helpers/reply-classifier.cjs, async Stop hook) is matched by session and by the reply's tail - the record
+// keeps the last 600 characters - so an older reply's record never decides. The classifier runs at the same Stop and
+// writes ~4 s later (median of 3567 hook records on the macOS instance, 2026-12-14), so the gate waits for it - only on a
+// release turn, only where the log was written in the last week (wired), at most CLOSE_LOSS_WAIT_MS (default 7000) and
+// never past 8 s of the gate's own run. No record in time, a failed call or a record without the field: the words decide.
+const CLASSIFIER_LOG = (cwd) => process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+const WAIT_MS = Number(process.env.CLOSE_LOSS_WAIT_MS || 7000);
+// The whole run stays under 8 s, whatever the git calls took before: the dispatcher kills a check at 10 s and a killed
+// check judges nothing (measured twice on the macOS instance: "the check timed out or was killed after 10000 ms").
+const T0 = Date.now();
+const BUDGET_MS = 8000;
+const WIRED_MS = 7 * 24 * 3600 * 1000;
+const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+function recordOf(file, session, text) {
+  const want = fold(text);
+  let lines;
+  try { lines = readTail(file, 512 * 1024); } catch (e) { return undefined; }  // CHECK-OK: no log = no record; the words decide
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let r; try { r = JSON.parse(lines[i]); } catch (e) { continue; }
+    if (!r || r.mode !== 'hook' || r.session !== session) continue;
+    const got = fold(r.text);
+    if (!got || !want.endsWith(got) || got.length < Math.min(want.length, 300)) continue;
+    return r.model && typeof r.model.hand_step === 'boolean' ? r.model : null;  // a failed call: found, no reading
+  }
+  return undefined;
+}
+
+function classifierReading(cwd, session, text, waitMs = WAIT_MS) {
+  const file = CLASSIFIER_LOG(cwd);
+  try { if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return null; } catch (e) { return null; }  // CHECK-OK: not wired = words
+  const until = Math.min(Date.now() + waitMs, T0 + BUDGET_MS);
+  for (;;) {
+    const m = recordOf(file, session, text);
+    if (m !== undefined) return m;
+    if (Date.now() >= until) return null;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+}
+
+function readTail(file, bytes = TAIL_BYTES) {
   const size = fs.statSync(file).size;
-  const start = Math.max(0, size - TAIL_BYTES);
+  const start = Math.max(0, size - bytes);
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(size - start);
@@ -133,7 +204,11 @@ function judge(input) {
     const n = unpushed(r);
     if (n) open.push(`${n} commit(s) not pushed in ${path.basename(key)}`);
   }
-  if (handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words)) open.push('a hand step for the operator in the reply');
+  const session = input.session_id || path.basename(input.transcript_path, '.jsonl');
+  const reading = classifierReading(cwd, session, text);
+  const hand = BANG.test(text) || (reading ? reading.hand_step
+    : handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words, inst.negation_bridge_words));
+  if (hand) open.push(`a hand step for the operator in the reply${reading && reading.hand_step ? ' (read by the reply classifier)' : ''}`);
   const sp = SCRATCH.exec(text);
   if (sp) open.push(`a path inside the session scratchpad (${sp[0].slice(0, 80)})`);
   if (!open.length) return null;
@@ -142,7 +217,7 @@ function judge(input) {
     `or withhold the release and say what is awaited. Open: ${open.join('; ')}`;
 }
 
-module.exports = { judge, replyText };
+module.exports = { judge, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
 
 if (require.main === module) {
   let raw = '';

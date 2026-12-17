@@ -8,16 +8,13 @@
 # German and English lists produce the line; a list with only done items produces none.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BOOTUP="$ROOT/helpers/session-bootup.sh"
-[ -f "$BOOTUP" ] || { echo "  --  session-bootup not in this layout"; exit 0; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
+need_subject BOOTUP helpers/session-bootup.sh
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 # A home of its own (2026-11-02): the bootup heals the statusline into ~/.claude - never the
 # real one of the machine running this. USERPROFILE: Python and node read it on Windows, not HOME.
 HN="$(cygpath -m "$T/home" 2>/dev/null || printf '%s' "$T/home")"
 mkdir -p "$T/home"; export HOME="$T/home" USERPROFILE="$HN" CLAUDE_CONFIG_DIR="$HN/.claude"
-fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 # A minimal brain: git repo (the bootup reads branch/status), the order list, nothing else.
 B="$T/brain"; mkdir -p "$B/docs/maintenance"
@@ -36,5 +33,4 @@ printf '# Orders\n\n## Open (ordered)\n\n- [ ] **an English order**\n  id: e\n\n
 printf '# Orders\n\n## Open (ordered)\n\n## Proposed (derived)\n\n- [ ] **only a proposal**\n\n## Done\n\n- [x] **done**\n' > "$B/docs/maintenance/brain-scan-auftraege.md"
 [ "$(run)" = 0 ] && ok "3 NEGATIVE: no open order -> no line, and the proposal does not count" || bad "3 negative: got $(run) task OPEN lines"
 
-[ $fail = 0 ] && echo "test-order-list-reader: all green" || echo "test-order-list-reader: FAILURES"
-exit $fail
+fixture_end

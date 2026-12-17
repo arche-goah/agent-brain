@@ -27,11 +27,11 @@ DIR="$R/.claude-state/bootup-bg"
 REC="$R/.claude-state/bootup-bg.jsonl"
 mode="${1:-}"
 payload=""
-[[ -t 0 ]] || IFS= read -r -t 2 payload 2>/dev/null || true
+[[ -t 0 ]] || IFS= read -r -t 2 payload 2>/dev/null || true  # CHECK-OK: no payload = session "nosession", the report still runs
 sid=$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' | head -1)
 [[ -n "$sid" ]] || sid="nosession"
-mkdir -p "$DIR" 2>/dev/null || true
-rec() { printf '{"session":"%s","event":"%s","t":%s%s}\n' "$sid" "$1" "$(date +%s)" "${2:-}" >> "$REC" 2>/dev/null || true; }
+mkdir -p "$DIR" 2>/dev/null || true  # CHECK-OK: without the folder no .done appears, and deliver says the report is still missing
+rec() { printf '{"session":"%s","event":"%s","t":%s%s}\n' "$sid" "$1" "$(date +%s)" "${2:-}" >> "$REC" 2>/dev/null || true; }  # CHECK-OK: the record measures the alpha, a failed line never stops a start
 
 case "$mode" in
   start)
@@ -44,7 +44,7 @@ case "$mode" in
     # Detached: the hook returns at once; the report lands in the file. A disowned subshell in the background; whether it
     # outlives the hook under each system's harness is what the alpha measures (a start without a .done never delivers).
     ( printf '%s\n' "$payload" | BOOTUP_BG_CHILD=1 bash "$SCRIPT" > "$DIR/$sid.out" 2>&1; date +%s > "$DIR/$sid.done" ) </dev/null >/dev/null 2>&1 &
-    disown 2>/dev/null || true
+    disown 2>/dev/null || true  # CHECK-OK: a shell without job control has nothing to disown
     printf '%s\n' "-> Claude: the session start report is being built in the background (local alpha bootup-bg); it arrives with the operator's first message. Ask the mode question first."
     ;;
   deliver)

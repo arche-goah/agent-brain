@@ -11,6 +11,7 @@ and a wrong version are red.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -112,6 +113,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("open another version while one is open is refused", r.returncode == 1 and "close it first" in r.stdout,
           r.stdout)
 
+    # the cut (release path train/next, 2026-12-09): a full sha only, written with its branch
+    r = scope("cut", "abc123")
+    check("cut with a short sha is refused", r.returncode == 2 and "full 40-hex" in r.stdout, r.stdout)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    r = scope("cut", sha)
+    state = json.loads((brain / ".claude-state" / "release-scope.json").read_text(encoding="utf-8"))
+    check("cut writes head and branch (default train/next)", r.returncode == 0 and state.get("head") == sha
+          and state.get("branch") == "train/next", str(state))
+    check("show names the cut", sha in scope("show").stdout)
+    state.pop("head"), state.pop("branch")
+    (brain / ".claude-state" / "release-scope.json").write_text(json.dumps(state), encoding="utf-8")
+
     r = gate("--version", "2.1.4")
     out = r.stdout
     check("check is red with open items", r.returncode == 1, out)
@@ -175,6 +188,87 @@ with tempfile.TemporaryDirectory() as tmp:
     check("add after close is refused", scope("add", "y").returncode == 1)
     check("a new version opens after close - only with the word", scope("open", "2.1.5").returncode == 3
           and scope("open", "2.1.5", *WORD).returncode == 0)
+
+    # After the cut: origin/main carries the 2.1.5 release commit, so open items ride a later train.
+    r = gate("--version", "2.1.5")
+    check("negative control: before the release commit is on main, open items are red", r.returncode == 1
+          and "OPEN PR agent-brain#7" in r.stdout, r.stdout)
+    (clone / ".claude-plugin").mkdir(exist_ok=True)
+    (clone / ".claude-plugin" / "plugin.json").write_text('{"name": "x", "version": "2.1.4"}\n', encoding="utf-8")
+    git(clone, "add", ".claude-plugin/plugin.json")
+    git(clone, "commit", "-q", "-m", "release 2.1.4")
+    git(clone, "push", "-q", "origin", "HEAD:main")
+    r = gate("--version", "2.1.5")
+    check("negative control: another version on main does not count", r.returncode == 1, r.stdout)
+    (clone / ".claude-plugin" / "plugin.json").write_text('{"name": "x", "version": "2.1.5"}\n', encoding="utf-8")
+    git(clone, "commit", "-q", "-am", "release 2.1.5")
+    git(clone, "push", "-q", "origin", "HEAD:main")
+    r = gate("--version", "2.1.5")
+    check("release commit on main: open items ride a later train, green without an exclusion",
+          r.returncode == 0 and "ride a later train" in r.stdout and "agent-brain#7" in r.stdout, r.stdout)
+    r = gate("--version", "2.1.6")
+    check("a wrong version stays red after the cut", r.returncode == 1 and "the scope is for 2.1.5" in r.stdout,
+          r.stdout)
+
+    # queue (operator 2026-12-11): the next train's PRs merge after the tag, one by one, priority label first.
+    git(clone, "push", "-q", "origin", "HEAD:refs/heads/train/next")
+    tn = git(clone, "rev-parse", "HEAD").strip()
+    green = [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    red = [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}]
+
+    def pr(n, labels=(), draft=False, state="CLEAN", ci=green):
+        return {"number": n, "title": f"pr {n}", "headRefName": f"feat/{n}", "headRefOid": f"{n:02d}" * 20,
+                "isDraft": draft, "labels": [{"name": x} for x in labels], "mergeStateStatus": state,
+                "statusCheckRollup": ci}
+    qfile = t / "queue.json"
+    qfile.write_text(json.dumps([pr(20), pr(21, ["priority:2"]), pr(22, ["bug", "priority:1", "priority:4"]),
+                                 pr(23, ["priority:1"], draft=True), pr(24, ["priority:3"], ci=red),
+                                 pr(25, ["priority:high"]), pr(26, state="DIRTY")]), encoding="utf-8")
+    stamps = t / "stamps"
+    stamps.mkdir()
+    (stamps / f"{'22' * 20}-{tn}.ok").write_text("green\n", encoding="utf-8")          # fresh: at today's train/next
+    (stamps / f"{'21' * 20}-{'ab' * 20}.ok").write_text("green\n", encoding="utf-8")   # stale: an older train/next head
+    qenv = {**env, "RELEASE_SCOPE_QUEUE_FIXTURE": str(qfile), "CORE_MERGE_LINT_STAMPS": str(stamps)}
+
+    def q(e=None):
+        return run(sys.executable, TOOL, "queue", "--root", brain, "--core-clone", clone, "--repo", "o/core", env=e or qenv)
+
+    r = q()
+    out = r.stdout
+    check("queue while the scope is open: HELD, no merge command", r.returncode == 0 and "HELD release scope 2.1.5" in out
+          and "gh pr merge" not in out and "core-merge-lint.sh" not in out, out)
+    order = [int(m) for m in re.findall(r"^  (?:READY|WAIT) #(\d+)", out, re.M)]
+    check("order: lowest priority label first, then oldest; unlabelled last", order == [22, 23, 21, 24, 20, 25, 26],
+          str(order))
+    check("several priority labels: the lowest counts", "READY #22 (priority 1)" in out, out)
+    check("draft, red CI and a conflict wait, each with its reason", "WAIT #23 (priority 1) pr 23 - draft" in out
+          and "WAIT #24" in out and "CI not green: lint=FAILURE" in out
+          and "WAIT #26" in out and "conflicts with train/next" in out, out)
+    check("a priority label in another form is named, never guessed", "READY #25 (no priority)" in out
+          and "label priority:high not read" in out, out)
+    check("stamp fresh / moved base / none told apart", "merge lint fresh at train/next" in out
+          and "READY #21 (priority 2) pr 21 - train/next moved since the merge lint" in out
+          and "READY #20 (no priority) pr 20 - no merge lint yet" in out, out)
+
+    r = scope("close")
+    check("close names the queue as the next step", "release-scope.py queue" in r.stdout, r.stdout)
+    r = q()
+    out = r.stdout
+    cmds = [ln.strip() for ln in out.splitlines() if ln.startswith("        ")]
+    check("after the tag: one merge command, for the first ready PR, on its reviewed head",
+          f"gh pr merge 22 -R o/core --merge --match-head-commit {'22' * 20}" in out and out.count("gh pr merge") == 1, out)
+    check("the PRs after it wait for the queue to be read again", "HELD" not in out and len(cmds) == 4
+          and all("read this queue again" in c for c in cmds[1:]), out)
+    (stamps / f"{'22' * 20}-{tn}.ok").unlink()
+    (stamps / f"{'21' * 20}-{tn}.ok").write_text("green\n", encoding="utf-8")
+    r = q()
+    check("the first in order needs its lint: the lint command, never a merge of a later fresh PR",
+          "core-merge-lint.sh 22" in r.stdout and "gh pr merge" not in r.stdout, r.stdout)
+    r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(t / "missing.json")})
+    check("an unreadable PR list is red, not an empty queue", r.returncode == 1 and "cannot be read" in r.stdout, r.stdout)
+    r = q({**qenv, "RELEASE_SCOPE_CI_READER": str(t / "no-reader.cjs")})
+    check("the CI reader fails: CI is not read, so no PR is ready", "READY" not in r.stdout
+          and "CI not read" in r.stdout, r.stdout)
 
 print(f"\n{total - fails}/{total} passed")
 sys.exit(1 if fails else 0)

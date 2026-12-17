@@ -9,9 +9,12 @@ read a fixed `~/.claude`, and the order differed between them. A copy per reader
 The copies not yet moved here (Node gates, shell scripts, more Python) stand in a shrink-only list in
 scripts/settings-layers-test.py - a new copy fails it.
 """
-import json
 import os
+import sys
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe)
 
 
 def user_dir(home=None):
@@ -32,10 +35,12 @@ def layers(root, home=None, user=None):
 
 
 def read(path):
-    """The JSON object of one layer, {} when it is missing or unreadable, None when it is not an object."""
+    """The JSON object of one layer, {} when it is missing or unreadable, None when it is not an object. A UTF-8 BOM
+    is no "unreadable" (json_file, weak-checks audit 2026-11-29); a broken layer stays {} - Claude Code names an
+    invalid settings file itself at its start."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json_file.load(path, {})
+    except json_file.Unreadable:
         return {}
     return data if isinstance(data, dict) else None
 

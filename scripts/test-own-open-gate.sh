@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # covers: stoppen-gate
 # test-own-open-gate.sh — shape 4 of stoppen-gate (own open items, the former own-open-gate): a reply that ends on the AI's own open items holds the INTERACTIVE turn once; the
-# named ends (question tool, BLOCKED / POOL EMPTY / LIST EMPTY / HAND STEP lines, a hand step, a waiter for the
+# named ends (question tool, BLOCKED / POOL EMPTY / LIST EMPTY / RUNNING / HAND STEP lines, a hand step, a waiter for the
 # item's own sentence) and a negated hit pass, and the autonomous mode is left to autonomous-idle-gate.
 # Both directions, English only (other languages are instance data, `own_open_patterns`).
 set -u

@@ -10,7 +10,7 @@ misunderstanding (operator decision 2026-10-05): stop, mirror the current functi
 presumed expectation in one sentence, get the yes, then continue. In an autonomous run (no
 question, no blocking turn end — `intelligence.md`, run modes) the same remark is mirrored in
 prose, the artifact is parked (not touched or re-released until the yes), the question goes to
-the instance's question ledger, and the run goes on with other items (operator decision
+the question ledger (`.claude-state/open-questions.json`, written by `core/helpers/question-gate.cjs add`), and the run goes on with other items (operator decision
 2026-11-03).
 **A mishap, a surprise or an operator correction opens the root-cause inquiry by itself**
 (operator order 2026-10-26: "find the cause and fix it generically at the root … always, up to
@@ -28,11 +28,11 @@ History: core/docs/rule-history.md, "Think-Before-Act".
    - **Causality:** name a cause ONLY with the measurement connecting A and B; else "cause
      unknown". A hedge word ("very likely") replaces NO evidence.
    - **Entity:** before every attribution, check WHICH device/machine/app is meant.
-   - **Freshness:** counters, tables, caches need a freshness proof (delta, timestamp,
-     counter-check) before they count as a measurement.
-   - **Time words are measurement claims** (2026-08-13/19): "yesterday", "n days ago" need
-     the source's timestamp computed against today; unmeasurable → omit. True time words
-     are welcome; this conversation's transcript is a source.
+   - **Seen, or said with its source** (`manifest.md`; 2026-08-13/19, 2026-10-18, 2026-11-11,
+     2026-12-11) holds for every relayed line - a handover, a log, another AI's "fixed / green",
+     an earlier session's plan (its uncertainty marks read first). Counters and caches need a
+     freshness proof; a time word needs the source's timestamp against today; a file that
+     exists is not yet what it says (carriers `decision-readiness.py`, `plan-label-gate.cjs`).
    - **Report** measured / derived / assumed apart; no action on assumptions about causes
      and diagnoses (coherence finding 2026-10-19) — the named assumption to go on under (`working-rules.md`
      ASK OR ACT step 3) is the one exception, said visibly.
@@ -42,12 +42,6 @@ History: core/docs/rule-history.md, "Think-Before-Act".
      (user, project, local settings, plugins) is read before "X is missing".
    - **Self-tally is not a measurement:** prose counts are checked against the machine
      record (workflows: run record `result`/`logs`, `journal.jsonl`); the record counts.
-   - **Another instance's report is a claim, not a measurement** (2026-10-18): "created",
-     "fixed", "green" from another AI counts once the artifact itself is read; a check
-     that a file exists is no check of what it says (carrier `decision-readiness.py`).
-     The same holds for a plan an earlier session of the SAME brain wrote (2026-11-11): its own
-     uncertainty marks ("search hit", "not read", "open") are read before anything is done on
-     it (carrier `plan-label-gate.cjs`).
    - **Checkable form** (2026-08-02): load-bearing claims as a `claim` block — `assessment`
      × `risk` × `evidence[]` × freshness (`retrieved_at` <= `reviewed_at`) × independence.
    - **A documented live-behaviour row carries its measurement state** (2026-10-24): a row
@@ -72,7 +66,14 @@ A defect is done only when its FINDING CLASS is addressed: name the invariant, e
 SEARCH, close or register every site. Goal before class (2026-08-06): is this the right
 object, and which axis does a new carrier weaken? Build threshold (2026-08-06): search
 always · 1 site = done · 2 = fix both · >=3 or a repeat = a mechanism for the CLASS; outside
-the order list, but do what is in reach. A wrongly kept ledger state is a defect of its own
+the order list, but do what is in reach. **Fewest holds** (operator 2026-12-10: rule text alone
+does not hold, what matters needs a mechanism - yet no ever more holds for edge cases, nothing that
+locks up to inability; to the root, with as few rules as possible): the mechanism first CHANGES or
+REMOVES the part that produced the class - a tool, a writer, a default, one reader - so the wrong
+path does not arise; a new hold (gate, guard, stop check) only where no such part can carry it,
+naming what it replaces; none for an edge case or for the bypass of a
+new hold. A hold mostly passed by its marker or with no true catch in 30 days
+(`core/scripts/gate-health.py`) is removed or defused, never sealed. Guideline: `core/docs/mechanism-without-locking.md`. A wrongly kept ledger state is a defect of its own
 (2026-10-19) — fix its cause; entries name their `check:`, run by
 `core/scripts/ledger-reconcile.py`. Not the procedure-class question (`intelligence.md`).
 **Two ways to the class** (operator 2026-10-26): the direct one — the connection between
@@ -81,7 +82,9 @@ replayed over the history (the transcripts, the ledgers, the logs) shows the fur
 instances it would have caught; those ARE the class. A root-cause fix therefore ships with
 its replay and the count (skill `root-cause-review`, `root-cause-gate.cjs --review`).
 Mechanics: skill `verification-before-completion` (`references/class-gate.md`),
-`core/scripts/invariant-check.py`.
+`core/scripts/invariant-check.py`. **A check has weakness classes of its own** (2026-11-29): before one is
+trusted or built, ask which input turns it green although what it protects is wrong — W1-W10 in
+`core/docs/check-weakness-classes.md`, measured by `core/scripts/mutation-probe.py`.
 
 History: core/docs/rule-history.md, "Class Discipline (pointer — the mechanism lives elsewhere)".
 
@@ -111,7 +114,7 @@ discipline, one system, order fidelity #3 and the conditional part of #7 — `wo
 items naming a carrier — above); a HARD item whose section names no carrier for it ranks with
 item 3 (operator decision 2026-11-03) · 3.
 `.claude/rules/feedback.md` · 4. project conventions · 5. best practices · 6. the AI's own
-knowledge. ⚠ A tiebreak ONLY for harmonizable cases; a non-harmonizable contradiction goes
+knowledge. A tiebreak only for harmonizable cases; a non-harmonizable contradiction goes
 to the operator (rule-conflict step 3).
 **"The operator" for AI matters** (2026-10-18): under an `ai_handover` (shared memory
 `parties.json`), core and AI mechanics go to the receiving AIs (a rank-1 instruction); own

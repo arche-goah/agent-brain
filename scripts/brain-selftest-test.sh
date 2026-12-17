@@ -141,6 +141,26 @@ else
   bad "a fixture inherited the caller's BRAIN_SELFTEST_BG — hook mode leaked into the proof"
 fi
 
+# --- invariant-check: its exit code is read (weak-checks audit 2026-11-29) -------
+# Measured before: a register whose search path does not exist ended rc 1 "search failed", and the self-test still
+# printed "ok invariant-check ran (0 new sites ...)".
+mkdir -p "$TMP/brain/core/scripts" "$TMP/brain/docs/maintenance"
+cp "$HERE/invariant-check.py" "$TMP/brain/core/scripts/invariant-check.py"
+printf 'root: ../..\n\n## Z-1 — probe\ninvariant: probe\npattern: NEVER_THERE\npaths: no-such-dir\nknown:\ninstances: 1\nrepeat: no\nstatus: closed\n' \
+  > "$TMP/brain/docs/maintenance/invariants.md"
+ic_out=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
+if grep -q '!!  invariant-check did not run cleanly' <<<"$ic_out" && ! grep -q 'ok  invariant-check ran' <<<"$ic_out"; then
+  ok "a failed invariant search is a red line, never 'ok ... ran'"
+else
+  bad "failed invariant search read as ran: $(grep -a 'invariant-check' <<<"$ic_out" | head -2)"
+fi
+printf 'root: ../..\n\n## Z-1 — probe\ninvariant: probe\npattern: NEVER_THERE\npaths: docs\nknown:\ninstances: 1\nrepeat: no\nstatus: closed\n' \
+  > "$TMP/brain/docs/maintenance/invariants.md"
+ic_out=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
+grep -q 'ok  invariant-check ran (' <<<"$ic_out" && ok "control: a register whose search runs is 'ok ... ran'" \
+  || bad "control register not ok: $(grep -a 'invariant-check' <<<"$ic_out" | head -2)"
+rm -rf "$TMP/brain/core" "$TMP/brain/docs/maintenance"
+
 # NOT asserted here, deliberately: "no comment in brain-selftest.sh names a script that
 # it would thereby clear". I wrote that check and it fired on `brain-check.sh` (named in
 # a comment that legitimately describes the relationship between the two) and on the
@@ -152,4 +172,4 @@ fi
 
 echo
 if (( fails )); then echo "brain-selftest-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-selftest-test: all 8 checks passed"
+echo "brain-selftest-test: all 10 checks passed"

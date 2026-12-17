@@ -33,7 +33,11 @@ Declarations: `.claude/rules/local-machinery.json`
                  (third-party skills/plugins used as they are — not ours to port to the core)
    "alpha":   {"<id or prefix>": {"kind": "test" | "unreleased", "until": "YYYY-MM-DD", "why": "...",
                                   "core_pr": "<PR URL or owner/repo#n>",
-                                  "record": "<file the test writes to, or URL / owner/repo#n>"}},
+                                  "record": "<file the test writes to, or URL / owner/repo#n>",
+                                  "core_branch": "<core branch stacked onto core/, optional>"}},
+                 (core_branch: the session start fetches it (5 s bound, no further fetch after a failed one)
+                  and says when it is ahead of core/ or could not be fetched;
+                  scripts/alpha_catch_up.py stacks it)
                  (test: a real test phase, the core port waits for it, `why` names what is measured and
                   `record` where - a file that exists and was written within `record_days` (7), or the
                   place its result stands; no record, a missing or a silent one = loud;
@@ -69,6 +73,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 # The session start reads this output through a pipe; unpinned, Windows Python emits the
 # em dashes in the cp1252 codepage and ends lines CRLF (core register docs/os-traps.md OS-9).
 try:
@@ -81,7 +88,7 @@ SCRIPT_EXT = (".sh", ".py", ".cjs", ".js", ".mjs", ".ps1")
 TEXT_EXT = SCRIPT_EXT + (".md", ".json", ".txt", ".toml", ".yaml", ".yml", ".plist", ".xml", ".ts")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "site-packages", ".claude-state"}
 CORE_PLUGIN_PREFIXES = ("brain-core@", "brain-core-next@")  # same as plugin-scope-check.py
-LOUD = ("missing", "shadow", "wrapper", "contradiction", "outside", "expired", "offmain", "clone", "edited", "general", "noevidence", "badevidence", "channels", "caughtup", "alphakind", "alpharecord")
+LOUD = ("missing", "shadow", "wrapper", "contradiction", "outside", "expired", "offmain", "clone", "edited", "general", "noevidence", "badevidence", "channels", "caughtup", "alphakind", "alpharecord", "alphabehind", "deadid")
 CLASSES = LOUD + ("duplicate", "undeclared", "review")
 # A deviation is not justified once and for all (operator order 2026-10-29: a local deviation must not
 # stay justified once and never questioned again; past exceptions need routine review). Measured the same day on the macOS
@@ -128,12 +135,13 @@ def review_due(decl, today, review_all=False, since_core=None, touched=None):
                       else f"{key} ({sec}, reviewed {rev or 'never'}, cadence {days} days)" for rev, sec, key, days in due[:batch]]
 
 
+UNREADABLE = []  # one line per present file that cannot be read; main() prints them
+
+
 def load(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+    """None for a missing file, as before; a present file that cannot be read is None too, and named in UNREADABLE
+    (weak-checks audit 2026-11-29: a BOM'd stop-checks.json or local-machinery.json was read as absent)."""
+    return json_file.load(path, None, UNREADABLE)
 
 
 def read(path, cap=262144):
@@ -352,6 +360,33 @@ def scan_git_hooks(C):
     return out
 
 
+def schtasks_today(C, needles):
+    """[[task name, csv line]] of the tasks that name this brain. `schtasks /query /v` is asked once per calendar day
+    (measured 2026-12-10, Windows: 7 s warm, one part of a session start killed at its 120 s limit), so a task added
+    today is seen tomorrow. A query that failed or returned nothing is not kept."""
+    cache = C.root / ".claude-state" / "local-machinery-schtasks.json"
+    today = datetime.date.today().isoformat()
+    kept = json_file.load(cache, None, [])
+    if isinstance(kept, dict) and kept.get("date") == today and isinstance(kept.get("rows"), list):
+        return kept["rows"]
+    try:
+        r = subprocess.run(["schtasks", "/query", "/fo", "csv", "/v"], capture_output=True,
+                           text=True, errors="replace", timeout=60)
+        rows = list(csv.reader(io.StringIO(r.stdout)))
+    except (OSError, subprocess.SubprocessError, csv.Error):   # CHECK-OK: no answer = no task listed, nothing kept
+        return []
+    found = [[row[1], ",".join(row)] for row in rows[1:]
+             if len(row) > 1 and row != rows[0] and any(n in ",".join(row).lower() for n in needles)]
+    if r.returncode == 0 and len(rows) > 1:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with open(cache, "w", encoding="utf-8", newline="\n") as f:
+                json.dump({"date": today, "rows": found}, f)
+        except OSError:   # CHECK-OK: the cache is a speed-up, never a reason to fail
+            pass
+    return found
+
+
 def scan_scheduled(C):
     """Scheduled jobs that run something in this brain. macOS: per-user LaunchAgents;
     Windows: schtasks. Anywhere else the carrier is reported as not checked."""
@@ -366,16 +401,8 @@ def scan_scheduled(C):
                 out.append(item("scheduled", f"launchd:{p.name}", t, file=p, name=p.stem))
         return out
     if shutil.which("schtasks"):
-        try:
-            r = subprocess.run(["schtasks", "/query", "/fo", "csv", "/v"], capture_output=True,
-                               text=True, errors="replace", timeout=60)
-            rows = list(csv.reader(io.StringIO(r.stdout)))
-        except (OSError, subprocess.SubprocessError, csv.Error):
-            rows = []
-        for row in rows[1:]:
-            line = ",".join(row)
-            if row and row != rows[0] and len(row) > 1 and any(n in line.lower() for n in needles):
-                out.append(item("scheduled", f"schtasks:{row[1]}", line, name=row[1].strip("\\")))
+        for name, line in schtasks_today(C, needles):
+            out.append(item("scheduled", f"schtasks:{name}", line, name=name.strip("\\")))
         return out
     C.unchecked.append("scheduled")
     return out
@@ -558,6 +585,13 @@ def scan_rules(C):
     return out
 
 
+def rule_key(r, i):
+    """What a rule in a rule list is called: its `id`, else its list position. The one source for the inventory
+    (scan_guard_rules) and the dead-declaration reader (dead_rule_ids) - Windows review of PR 883: a second copy
+    without the position fallback reported six positional declarations of existing rules as dead."""
+    return str(r.get("id") or i)
+
+
 def scan_guard_rules(C):
     """Guard rules of the instance (`.claude/rules/mechanism-rules.json`), one item per rule:
     a rule refuses or allows a command in this brain only, so a general one is a deviation
@@ -576,7 +610,7 @@ def scan_guard_rules(C):
     for i, r in enumerate(rules or []):
         if not isinstance(r, dict) or not r.get("pattern"):
             continue
-        rid = f".claude/rules/mechanism-rules.json#{r.get('id') or i}"
+        rid = f".claude/rules/mechanism-rules.json#{rule_key(r, i)}"
         if r["pattern"] in known:
             C.core_hooks.append(("guard-rule", f"{rid} (core)"))
             continue
@@ -677,16 +711,24 @@ def shared_run(a, b):
     return best
 
 
+_NEAR = {}   # id(core) -> (core, [(path, tokens)]): the core's tool names are tokenized once per run, not once per name
+
+
 def near_duplicate(name, core):
     """A core name that shares a run of at least two name tokens (wait-mcp-restart vs
-    wait-mcp-reconnect). Fixtures on the core side are not tools."""
+    wait-mcp-reconnect). Fixtures on the core side are not tools.
+    Measured 2026-12-15 (audit-audit AA-28): 122 calls tokenized every core name again - 3.5 of 14 s of the run;
+    the names are tokenized once, and a core name sharing no token with the name is not compared at all."""
     mine = stem_tokens(name)
     if len(mine) < 2:
         return None
-    for cname, cpath in sorted(core.items()):
-        if cname.startswith(("test-", "test_")) or "-test" in cname or "." in cname:
-            continue
-        if shared_run(mine, stem_tokens(cname)) >= 2:
+    if _NEAR.get(id(core), (None,))[0] is not core:
+        _NEAR[id(core)] = (core, [(cpath, set(t), t) for cname, cpath in sorted(core.items())
+                                  if not cname.startswith(("test-", "test_")) and "-test" not in cname and "." not in cname
+                                  for t in [stem_tokens(cname)]])
+    ms = set(mine)
+    for cpath, cset, ctoks in _NEAR[id(core)][1]:
+        if ms & cset and shared_run(mine, ctoks) >= 2:
             return cpath
     return None
 
@@ -1027,6 +1069,38 @@ OS_METADATA = {".DS_Store", "desktop.ini", "Thumbs.db"}
 WEB_NO_SCHEME = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|app)/\S*$", re.I)
 
 
+def dead_rule_ids(decl, repo):
+    """A declaration `<rule file>.json#<id>` whose id the rule file no longer carries (2026-12-08, macOS instance: `#tag`
+    and `#core_tag_pin_review` stood in local-machinery.json, the latter dead since 2026-11-29 - a declaration that
+    covers nothing keeps a deviation alive in the list and hides that the rule went). Read: JSON files with a `rules`
+    list (or a top-level list) of rule objects; a rule is named by rule_key() (its id, else its list position - the
+    name the inventory gives it, so a positional declaration `#4` of an existing rule stays silent); a key whose id
+    is a word-bounded prefix of a live id counts (covers()). A file that cannot be read is named too."""
+    out = []
+    for sec in ("instance", "external", "alpha"):
+        for key in (decl.get(sec) or {}):
+            k = str(key)
+            if "#" not in k:
+                continue
+            rel, frag = k.split("#", 1)
+            if not rel.endswith(".json") or not frag:
+                continue
+            f = os.path.join(repo, rel)
+            data = json_file.load(f, None, [])
+            if data is None:
+                out.append(f"{k} ({sec}: {rel} unreadable or gone)")
+                continue
+            items = data.get("rules") if isinstance(data, dict) else data
+            if not isinstance(items, list):
+                continue  # no rule list (ids under another key): not this reader's shape
+            ids = [rule_key(r, i) for i, r in enumerate(items) if isinstance(r, dict)]
+            if not ids:
+                continue  # a list without rule objects: not this reader's shape
+            if not any(covers(f"{rel}#{frag}", f"{rel}#{i}") for i in ids):
+                out.append(f"{k} ({sec}: no rule with id `{frag}` in {rel} any more)")
+    return out
+
+
 def alpha_records(decl, repo, home, today):
     """A `test` alpha names where its measurement is written (`record`), and that record lives.
     `unreleased` had its checkable half from the start (`core_pr`); `test` had none - the kind alone
@@ -1084,18 +1158,29 @@ def alpha_records(decl, repo, home, today):
                         dirs[:] = []
                     times += [(pathlib.Path(top) / f).stat().st_mtime for f in files if f not in OS_METADATA]
                 if not times:
-                    continue   # an empty folder counts as armed, like an empty file
+                    # an empty folder counts as armed only for `record_days` after it was made (weak-checks run
+                    # 2026-11-29, S16: an empty folder passed for good, an instrument that never wrote stayed "armed")
+                    age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+                    if age > days:
+                        out.append(f"{key} (record {r} is an empty folder, made {age} d ago - nothing ever written)")
+                    continue
                 age = (now - datetime.date.fromtimestamp(max(times))).days
                 if age > days:
                     out.append(f"{key} (record {r} not written for {age} d)")
                 continue
-            if not os.path.isfile(p):
+            # A blocking stop check traces to `<marker>.runs.jsonl` beside the recorders' `<marker>.jsonl` (core #730, after
+            # its Windows review); a declaration naming `<marker>.jsonl` is read with that sibling, the fresher write
+            # counts (round-2 review of the 2026-12-06 train: the trace had no reader, and a test alpha of a blocking
+            # check measured nothing again).
+            runs = p[:-len(".jsonl")] + ".runs.jsonl" if p.endswith(".jsonl") and not p.endswith(".runs.jsonl") else None
+            found = [f for f in (p, runs) if f and os.path.isfile(f)]
+            if not found:
                 # A URL written without its scheme (github.com/...) is a place, not a path - checked only after the
                 # path test, so a relative path that happens to look like a domain is still read as a path.
                 if not WEB_NO_SCHEME.match(r):
                     out.append(f"{key} (record {r} does not exist)")
                 continue
-            age = (now - datetime.date.fromtimestamp(os.path.getmtime(p))).days
+            age = (now - datetime.date.fromtimestamp(max(os.path.getmtime(f) for f in found))).days
             if age > days:
                 out.append(f"{key} (record {r} not written for {age} d)")
     return out
@@ -1112,6 +1197,8 @@ MESSAGES = {
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired: {x} — unwire the copy and its wiring now (the core carries it)",
     "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
+    "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
+    "deadid": "!! local machinery: {n} declaration(s) naming a rule id their rule file no longer carries: {x} — the rule went or was renamed; delete the declaration or point it at the rule that carries the deviation now",
     "alpharecord": "!! local machinery: {n} test alpha(s) whose measurement has no living record: {x} — a test names \"record\": the file it writes its measurement to (the instrument creates it on its first run) or the URL / owner/repo#n where its result stands; a missing or silent record means the test measures nothing: make it write, or decide now (port, unwire) instead of at the date",
     "outside": "!! local machinery: {n} item(s) run from outside this brain and outside the core, undeclared: {x} — for the AI: classify each (why local, sensible, core-worthy?) and declare it as alpha with a date in .claude/rules/local-machinery.json, or open the core PR",
     "general": "!! local machinery: {n} undeclared item(s) contain none of this brain's identity tokens, presumably general: {x} — for the AI: core (or suite) PR, or declare as instance with the token it relies on as evidence",
@@ -1150,7 +1237,18 @@ def main(argv):
     found["channels"] = both_channels(C)
     found["alphakind"] = alpha_kinds(decl)
     found["alpharecord"] = alpha_records(decl, a.repo, a.home, a.today)
+    found["deadid"] = dead_rule_ids(decl, a.repo)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    # An alpha's core branch that moved on while core/ stayed (measured 2026-12-08: three fixes two days on the branch,
+    # the self-test red meanwhile); alpha_catch_up.py is the reader and the defined way to stack them. A branch not
+    # fetched is named even when an older remote ref exists (review of #864: a failed fetch looked like "carried").
+    try:
+        import alpha_catch_up
+        found["alphabehind"] = [f"{b} ({', '.join(k)}): " + (f"{n} commit(s) ahead" if n else "") + (", " if n and note else "")
+                                + (f"{note} (counted from the last fetched ref)" if note and n is not None else note)
+                                for b, k, n, _tip, note in alpha_catch_up.behind(a.repo, decl) if n is None or n > 0 or note]
+    except ImportError:  # a copy run outside scripts/ (fixture negative controls)
+        found["alphabehind"] = []
     try:
         import template_deviation  # the one reader of the brain's last core update
         cu = template_deviation.core_updated(a.repo)
@@ -1186,6 +1284,13 @@ def main(argv):
         until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
         if not until or until < a.today:
             found["expired"].append(f"{ka} (until {until or '?'})")
+    # A declared alpha that is no wired item (a data file such as a rules json: 71 of 172 keys on one brain)
+    # had its date read by nobody; a trial past its date showed expired=0. Every key's date is read here.
+    carried = " ".join(found["caughtup"] + found["expired"])
+    for ka, d in alpha.items():
+        until = str(d.get("until", "")) if isinstance(d, dict) else ""
+        if (not until or until < a.today) and f"{ka} (" not in carried:
+            found["expired"].append(f"{ka} (until {until or '?'})")
 
     if a.list:
         for carrier, cmd in C.core_hooks:
@@ -1193,7 +1298,7 @@ def main(argv):
         for it in items:
             print(f"{it['class']:11} {it['carrier']:12} {it['id']}")
 
-    for cls in ("missing", "edited", "channels", "offmain", "clone", "shadow", "wrapper", "contradiction", "caughtup", "expired", "alphakind", "alpharecord", "outside", "general",
+    for cls in ("missing", "edited", "channels", "offmain", "clone", "shadow", "wrapper", "contradiction", "caughtup", "expired", "alphakind", "alpharecord", "alphabehind", "deadid", "outside", "general",
                 "noevidence", "badevidence", "duplicate", "undeclared", "review"):
         xs = uniq(found[cls])
         if not xs:
@@ -1211,6 +1316,8 @@ def main(argv):
             if not decl.get("identity_tokens"):
                 c += " [no identity_tokens declared: general items cannot be told apart]"
         print(MESSAGES[cls].format(n=len(xs), x=short(xs), c=c))
+    for n in dict.fromkeys(UNREADABLE):
+        print(f"!! local machinery: unreadable: {n}")
     if any(found[c] for c in CLASSES) or C.unchecked:
         counts = " ".join(f"{c}={n_due if c == 'review' else len(uniq(found[c]))}" for c in CLASSES)
         un = f" unchecked={','.join(C.unchecked)}" if C.unchecked else ""

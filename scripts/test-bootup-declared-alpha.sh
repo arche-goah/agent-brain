@@ -30,4 +30,13 @@ run "alpha past its date: loud"           '{"core/scripts/x.py": {"until": "2000
 run "alpha elsewhere: loud"               '{"scripts/x.py": {"until": "2999-01-01"}}'      loud
 run "prefix is not a path (corex/): loud" '{"corex/a.py": {"until": "2999-01-01"}}'        loud
 run "no declaration: loud (control)"      '{}'                                             loud
+# 2026-12-06: an alpha restack an update left unfinished (brain-update.sh 2b/5b) is named while core/ is off it
+RBLOCK="$(sed -n '/^# An alpha restack an update left unfinished/,/^fi$/p' "$SRC")"
+mkdir -p "$T/brain/.claude-state"
+printf '%s\n' 0123456789abcdef0123456789abcdef01234567 > "$T/brain/.claude-state/core-alpha-restack"
+out="$(cd "$T/brain" && bash -c "$RBLOCK")"
+[[ "$out" == "!! core alpha restack unfinished"* ]] && echo "ok   an unfinished restack is named" || { echo "FAIL unfinished restack not named: '$out'"; fail=1; }
+git -C "$T/brain/core" rev-parse HEAD > "$T/brain/.claude-state/core-alpha-restack"
+out="$(cd "$T/brain" && bash -c "$RBLOCK")"
+[ -z "$out" ] && echo "ok   core/ on the marked alpha: quiet (control)" || { echo "FAIL marked alpha in place but said: '$out'"; fail=1; }
 [ "$fail" = 0 ] && echo "bootup-declared-alpha: all cases pass" || { echo "bootup-declared-alpha: FAILURES"; exit 1; }

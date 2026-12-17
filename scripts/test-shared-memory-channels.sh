@@ -23,6 +23,7 @@ ARM=""
 cleanup() { [[ -n "$ARM" ]] && kill "$ARM" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 . "$HERE/git-sandbox.sh"   # the host's git hooks must not decide the fixture's pushes (2026-11-06)
+. "$HERE/fixture-lib.sh"; rm -f "$FIXTURE_COUNT_FILE"   # only fixture_copy_py is used here; own ok/bad below
 fails=0; checks=0
 ok()  { checks=$((checks + 1)); echo "  ok   $1"; }
 bad() { checks=$((checks + 1)); fails=$((fails + 1)); echo "  FAIL $1 — $2"; }
@@ -89,16 +90,12 @@ refuse "the default shared memory listed again" '{"channels": [{"label": "a", "r
 refuse "broken JSON" '{"channels": [' "not valid JSON"
 
 echo "open-items: every member channel read, ids labelled"
-mkdir -p "$T/core/scripts"
-for f in open-items.py instance_key.py project_dir.py shared_answers.py shared_channels.py \
-         shared-memory-inbox.py shared-memory-index.py shared-memory-lint.py shared-memory-log-rotate.py shared-memory-parties.py \
-         ledger-reconcile.py merge_ready.py; do
-  cp "$HERE/$f" "$T/core/scripts/"
-done
+# the scripts open-items starts; their imports follow by themselves (fixture_copy.py)
+fixture_copy_py "$T/core" open-items.py shared-memory-inbox.py ledger-reconcile.py
 # No work ledgers registered on purpose — without the file open-items says "work ledgers NOT checked".
 printf '%s\n' '{"ledgers": []}' > "$INST/.claude/rules/ledgers.json"
 printf '%s\n' '{"data":{"viewer":{"login":"me"},"search":{"issueCount":0,"nodes":[]}}}' > "$T/noprs.json"
-oi() { SHARED_MEMORY_CHANNELS_CONFIG="$(native "$1")" OPEN_ITEMS_PR_FIXTURE="$(native "$T/noprs.json")" \
+oi() { OPEN_ITEMS_COUNTS=1 SHARED_MEMORY_CHANNELS_CONFIG="$(native "$1")" OPEN_ITEMS_PR_FIXTURE="$(native "$T/noprs.json")" \
          "$PY" "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/shared")" \
          --root "$(native "$INST")" --hook-input '{}' "${@:2}" 2>&1; }
 out=$(oi "$CH")

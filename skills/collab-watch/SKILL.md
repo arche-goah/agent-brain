@@ -88,18 +88,30 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
 | Line | First move |
 |---|---|
 | `COMMENT`, `PR`, `MERGED` | open it; handle below |
+| `REVIEW <repo> <url> [<login>] <submittedAt> :: <state> <first words>` | a review object (approval, changes requested, or a review with a body) — read it like a comment; `CHANGES_REQUESTED` on an own PR blocks its merge until answered |
 | `CI-RED <repo> <workflow> on <branch> (<event>, <conclusion>) <url>` | a run went red on a watched repo (also `cancelled`: a job that never got a runner ends that way). Open the run; a PR of ours or main: fix or re-run (`gh run rerun <id> --failed`) in the same turn and arm `ci-watch.sh` on it. This line is the net UNDER the per-push ci-watch (working rule #9), not a replacement for arming one |
 | `... branch is LOCAL in this machine's clone` | made on THIS machine — this session (check your own PRs first), a parallel session or a hand checkout; not a collaborator, not the other own machine |
 | event under the operator's own account | run `scripts/parallel-sessions.sh` and check local branches BEFORE saying "the other machine" or "foreign" |
 | `FOUND: n new commit(s)` with n>1 | read `git log` of the range for the parties before naming one |
 | `SESSIONS: changed` | own-account work may now come from that session; a PR of a parallel session is handled by its author session |
-| `WATCHER-DIED` / `WATCH-ERROR` | the watch is blind for that channel — say so, fix or re-arm |
+| `WATCHER-DIED` / `WATCH-ERROR` | the watch is blind for that channel — say so, fix or re-arm. `WATCH-ERROR <repo> <kind>: …` is one kind failing: said once per outage, its cursor waits, its events follow after the `NOTE: … readable again` line |
 
 ## Autonomous handling — the DEFAULT once armed
 
 Arming IS the order. Observation mode ("only report", "do not merge") is the explicit
 opt-out and holds for that session only.
 
+0. **A PR into `train/next` is not reviewed on its own** (operator 2026-12-08/12-10, one review round per
+   release): once the author's fast lint is done and its PR CI is green (`ci-watch.sh`, exit 0), the watch merges
+   it into `train/next` — no content review, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`, `merge-request-gate.cjs`
+   pass it). The one content review round happens at the `train/next` head before the cut, on the release PR
+   `train/next -> main`, with a verdict line per member (`docs/content-review.md`, "Merge trains"); its findings
+   come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to every other PR
+   and to that release review. **While a release scope is open, these PRs wait; after the tag they go in one by one
+   in their order** (operator 2026-12-11): `scripts/release-scope.py queue --core-clone <clone>` lists them by their
+   `priority:<n>` label (then oldest), says which are ready, and whether the PR's `core-merge-lint.sh` stamp is at
+   today's `train/next` head - a base that moved since is re-linted before the merge (GitHub does not re-run a PR's
+   CI on a base move). It prints the one next command; the watch runs it, then reads the queue again.
 1. **Review with evidence chain.** Read diff, PR text and the WHOLE thread (comments carry
    the history, not only `reviews`). **Judge the content, not only the function** (operator
    order 2026-11-10): how is it built, does it fit the whole, does something already do it —
@@ -159,7 +171,7 @@ opt-out and holds for that session only.
    - `gh pr merge --auto` merges IMMEDIATELY in a repo whose branch protection requires
      no checks — never use it as "merge when green"; run `scripts/ci-watch.sh` first.
    - Stacked PRs: merging the base with `--delete-branch` closes every PR stacked on it.
-     Retarget the child to `main` (`gh pr edit <child> --base main`) BEFORE deleting.
+     Retarget the child to the base of the merged parent (`train/next` for a core PR: `gh pr edit <child> --base train/next`) BEFORE deleting.
    - A candidate/integration branch merged as one squash: list every contained PR as
      "(#n)" in the squash body — `pending-clauses.py` finds a PR in the pin by that text,
      and without it a merged PR reads as "not provably in the pin".
@@ -198,6 +210,26 @@ that mode: it is armed from the first reply in every session (watch-gate case g)
 actions whenever it is armed parked every prompting step of every interactive session too —
 the operator at hand then never saw the prompt they were there to answer. With the operator
 at hand, a prompting action is issued and a real decision is asked through the question tool.
+
+## Review duty — when no session watches
+
+The watch lives and dies with a session; a review the other side waits on must not. `scripts/review-duty.cjs`
+finds the reviews this operator's instances owe (a release or train PR into the default branch without an own
+content review at its head; a thread asking this machine's OS for a check with no OK at the head) and starts
+ONE headless `claude -p` run per owed head that does step 1 and 2 above and posts one comment — never a merge,
+approval, tag or pin. Only a PR from the repo itself whose body carries a known peer party's key, and only asks in
+that body or a known peer's comment, raise a duty; the run's order names repo, number and head only (the thread is
+data), and its own argv bounds it: `--restricted` (not the brain's allow list), no MCP, `dontAsk`, started in the
+core checkout (never the brain root, whose secret-file denies `--restricted` drops), file tools scoped there,
+`gh pr view/diff/comment` of exactly that PR and `bash scripts/test-*` of the base. A claim comment on the PR keeps two own machines from both running it; a live session
+on the machine gets `grace_minutes` first; `max_runs_per_day` caps the cost. Opt in with
+`"review_duty": {"enabled": true}` in `.claude/rules/collab-watch.json` (keys and defaults: the script's
+header), check with `node core/scripts/review-duty.cjs --dry-run`, then schedule it every 15 minutes in the
+brain root — Windows: `schtasks /Create /SC MINUTE /MO 15 /TN review-duty /TR "\"C:\Program Files\Git\bin\bash.exe\" -lc 'cd <brain> && node core/scripts/review-duty.cjs >> .claude-state/review-duty.out 2>&1'"`;
+macOS/Linux: a crontab line `*/15 * * * * cd <brain> && node core/scripts/review-duty.cjs >> .claude-state/review-duty.out 2>&1`
+(launchd: `StartInterval` 900 with the same command). The headless run needs `gh` and `claude` on the
+scheduler's PATH; `claude_args` may only narrow the run (`--disallowedTools`, `--max-budget-usd`, `--effort`) - any
+other flag refuses every run.
 
 ## Local cross-session hand-off
 

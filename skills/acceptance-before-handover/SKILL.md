@@ -46,19 +46,28 @@ core brain"; and: "find out why you do not really follow my word".
 5. **Problem test** for proposals: one sentence "what does this change about what the operator named?". Nothing ->
    no proposal.
 6. **Fresh eyes.** An agent gets ONLY the result and the operator's words, no plan: "what does not belong, what looks
-   wrong, unrealistic or unclean?" Each finding is fixed or rejected with a reason. Price: one agent per handover
+   wrong, unrealistic or unclean?", one point per line starting with "- ". Each point is fixed or rejected with a
+   reason - every point, in the record (a point fell away silently on 2026-12-04). Price: one agent per handover
    (measured in one instance session 2026-11-23 on the smallest model: 140-165k tokens and 30-100 s for 2-12 images);
    pick the smallest model that can read images.
-7. **Write the acceptance.** `python3 scripts/acceptance.py write <result> --inventory ... --facts ... --fresh-eyes ...`,
-   then `python3 scripts/acceptance.py open <result>` (opens only when accepted; browser, not the OS image viewer).
-8. **Report in the operator's words and order:** each quoted word from step 1 -> done / not done / substituted, and
+7. **Sheet for third parties** (a plan, a list, a rider someone else acts on): every statement on it gets its source -
+   the operator's word with its date, a measurement, or a file. A statement nobody said does not go on the sheet; a
+   correction from the chat is applied to the sheet, never copied onto it as a remark (2026-12-04: "the house provides
+   the moving heads" was invented on a technical plan).
+8. **Write the acceptance.** `python3 scripts/acceptance.py write <result> --inventory ... --facts ...
+   --fresh-eyes-report <file> --answer "1: done: ..." --answer "2: rejected: ..." [--claims <file>]` (claims: one
+   `statement || source` per line), then `python3 scripts/acceptance.py open <result>` (opens only when accepted;
+   browser, not the OS image viewer). The record goes to the instance's `.claude-state/acceptance/`, never next to the
+   result: a record in a repo carried a home path into it.
+9. **Report in the operator's words and order:** each quoted word from step 1 -> done / not done / substituted, and
    where it can be seen.
 
 ## Carrier and limit
 
 - Mechanical: `scripts/acceptance.py open` shows an image only with a full acceptance bound to its bytes (sha256 and
-  size); an instance wires its
+  size), an answer to every fresh-eyes point and, for a sheet, a source per statement; an instance wires its
   own opener through it and blocks the bypass (an instance `mechanism-rules.json` rule on opening images directly).
   Self-test: `python3 scripts/acceptance.py selftest`.
 - Limit: results that are no file (text in the chat, a live interface) are seen by no gate; there this procedure
-  carries as text. Whether the fields are honest is not checked, only that they exist and are fresh.
+  carries as text. Whether the fields are honest is not checked, only that they exist and are fresh; that a statement
+  of a sheet is listed in `--claims` at all is the agent's part - the script sees only the statements it is given.

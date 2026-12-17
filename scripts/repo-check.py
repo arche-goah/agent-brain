@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - when a repo is created or its setup contract is in doubt
 """Repo setup check — does a repo carry the setup contract of its kind? (CONVENTIONS §14)
 
 WHY: a repo set up by hand gets whatever its first session remembered. Measured

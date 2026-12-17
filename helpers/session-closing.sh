@@ -222,6 +222,10 @@ if [ "$pre_commit" -eq 1 ]; then
   # `open end:` lines (helpers/close-stamp.cjs). The hook below reads line 1 only.
   close_line="- $TS | $branch | close${sm_line:+ | $sm_line}"
   printf '%s\n%s\n' "$sid" "$close_line" > "$stamp"
+  # One stamp per session too (measured 2026-12-05, macOS instance: two sessions closed two minutes apart; the later one
+  # overwrote the shared stamp, so the earlier session's close turn no longer read as a close and a gate demanded the
+  # mode question in it). The readers take the session's own stamp first (helpers/close-stamp.cjs, autonomous-mode.cjs).
+  [ -n "$sid" ] && printf '%s\n%s\n' "$sid" "$close_line" > ".claude-state/session-close.$sid.stamp"
   # Lines of sessions that ended without a close wait untracked (header); this commit takes them.
   # They are the only copy: deleted only once they are in the log (a missing folder or a full
   # disk keeps them, with a WARN - review of #77).
@@ -247,10 +251,17 @@ if [ "$pre_commit" -eq 1 ]; then
   fi
   exit 0
 fi
+own=".claude-state/session-close.$sid.stamp"
+if [ -n "$sid" ] && [ -f "$own" ]; then
+  rm -f "$own"
+  [ "$(head -1 "$stamp" 2>/dev/null)" = "$sid" ] && rm -f "$stamp"
+  exit 0   # this session's line is already in the log (and in the close commit)
+fi
 if [ -f "$stamp" ]; then
   stamped=$(head -1 "$stamp" 2>/dev/null)
-  rm -f "$stamp"
+  # another session's shared stamp stays: its close turn may still be running (2026-12-05)
   if [ -z "$stamped" ] || [ "$stamped" = "$sid" ]; then
+    rm -f "$stamp"
     exit 0   # this session's line is already in the log (and in the close commit)
   fi
 fi

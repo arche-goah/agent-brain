@@ -32,8 +32,9 @@
 # State:  $COLLAB_WATCH_STATE, default <instance>/.claude-state/collab-watch — cursors AND
 #         locks of every channel. Its own shared-memory cursor on purpose: sharing the cursor
 #         of the session-start check lets ANY session's start consume a find before the
-#         designated watcher reports it. Two sessions that must watch independently each set
-#         their own COLLAB_WATCH_STATE (it moves the locks too, so neither is refused).
+#         designated watcher reports it. A second state dir beside the brain's others does NOT start a
+#         second set: while one of them has a live holder, the session follows it (2026-12-08, one set
+#         per machine). Only a state dir outside <instance>/.claude-state keeps a set of its own.
 #
 # Skill: skills/collab-watch/SKILL.md (procedure, handling flow, lessons).
 set -uo pipefail
@@ -98,17 +99,55 @@ logins_for_tag() {
 # #512, measured at e0022f6 and f23a27f; reproduced on macOS: two arm notes after one takeover). With exec the
 # subshell IS awk: `kill $!` ends it, tail ends with SIGPIPE at the next line.
 show_filter() {
-  if [[ -n "$SHOW" ]]; then
-    exec awk -v rx="$SHOW" '/^(NOTE|ERROR):/ || $0 ~ rx { print; fflush() }'
-  else
-    exec cat
-  fi
+  # A burst of BATCH_AT or more lines (no gap above 3 s) gets one BATCH line: the notification that carries a long
+  # burst is cut, and the cut part reads like a quiet day (2026-12-02: 23 reviews of the other instance arrived in
+  # one arming burst, only the head was seen, they lay unread for hours). The line names the log to read in full.
+  exec bash -c '
+    rx=$1; log=$2; at=$3; n=0; last=0
+    while IFS= read -r l; do
+      if [[ -n "$rx" && ! "$l" =~ ^(NOTE|ERROR): ]] && ! grep -Eq -- "$rx" <<<"$l"; then continue; fi
+      now=$(date +%s); (( now - last > 3 )) && n=0; last=$now; n=$((n + 1))
+      printf "%s\n" "$l"
+      (( n == at )) && printf "BATCH: %s+ events in one burst - the notification may be cut; read every line of %s before reporting the watch handled\n" "$at" "$log"
+    done' show_filter "$SHOW" "${EVENTS:-events.log}" "${COLLAB_WATCH_BATCH_AT:-8}"
 }
 # Fixture seam: run only the shared-memory filter over stdin, arm nothing.
 if [[ "${1:-}" == "--filter-stdin" ]]; then sm_scope_filter; exit 0; fi
 if [[ "${1:-}" == "--show-stdin" ]]; then show_filter; exit 0; fi
 if [[ "${1:-}" == "--logins-for" ]]; then logins_for_tag "${2:-}"; exit 0; fi
 
+# One set per machine, whatever state dir a session names (2026-12-08, measured on the macOS instance): a topic session
+# armed with its own state dir under the brain's .claude-state polled all 24 repos a second time - two full sets until
+# the account's REST budget fell under 25 %. A state dir beside the brain's others (.claude-state/collab-watch*) is one
+# machine's set: when any of them has a live holder, this session follows THAT holder's events (with its own
+# COLLAB_WATCH_SHOW) and polls nothing; it takes over when the holder ends (the re-exec below looks again). A state dir
+# elsewhere (a fixture's, another brain's) keeps its own set.
+# Both sides are compared in ONE form (Windows review of #886: a string compare missed the relative incident form
+# `.claude-state/collab-watch-<topic>`, a trailing slash on the project dir and `D:/...` against `/d/...`): the parent
+# resolved by `cd` + `pwd -P` (Git Bash takes both drive forms and answers in one), trailing slashes dropped. Only the
+# comparison uses it; STATE keeps the form it was given (Python and Node read it, and `/d/...` is no path to them).
+canon_path() {
+  local p="$1" dir
+  while [[ "$p" == */ && "$p" != / ]]; do p="${p%/}"; done
+  dir=$(cd -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || { printf '%s\n' "$p"; return; }
+  printf '%s/%s\n' "${dir%/}" "$(basename -- "$p")"
+}
+STATE_CANON=$(canon_path "$STATE")
+if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")" ]]; then
+  for d in "$INSTANCE"/.claude-state/collab-watch*/; do
+    d="${d%/}"
+    [[ "$(canon_path "$d")" == "$STATE_CANON" ]] && continue
+    p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
+    [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null || continue
+    # the follower's read start is taken BEFORE the first note, not before the second (release review 2.1.14): a line the
+    # holder logged between the two notes was never read (windows-latest 2026-12-11, case 5b of the follow fixture)
+    MACHINE_FROM=$(( $(wc -c < "$d/events.log" 2>/dev/null || echo 0) + 1 ))
+    echo "NOTE: this machine's watch set already runs from $d (pid $p) — no second set; following it"
+    [[ -n "${COLLAB_WATCH_TEST_AFTER_NOTE:-}" ]] && eval "$COLLAB_WATCH_TEST_AFTER_NOTE"
+    STATE="$d"
+    break
+  done
+fi
 mkdir -p "$STATE"
 # One watch per state dir and machine; every further session FOLLOWS it instead of being
 # skipped. WHY (measured 2026-11-06): a second session armed this script, every channel
@@ -120,17 +159,48 @@ EVENTS="$STATE/events.log"
 HOLDER="$STATE/collab-watch.pid"
 PARENT=$PPID
 holder_alive() { local p; p=$(cat "$HOLDER" 2>/dev/null) && [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null; }
+# --once: ONE pass over every channel into $EVENTS, then exit - the collector the OS scheduler runs
+# (`schtasks ... /SC MINUTE /MO 10 /TR "bash <brain>/core/scripts/collab-watch.sh --once"` on Windows, a cron line
+# elsewhere). WHY (measured 2026-12-09, Windows instance): the standing watch depends on a session arming it; that
+# morning nobody did (0 Monitor calls, watch-gate in record mode, 65 turn ends it would have held over five
+# sessions) and a review request lay unread for about nine hours. A collector run by the OS fills the same log whether
+# or not a session armed anything; helpers/inbox-hint.cjs lays the unread lines before the next reply. A live holder
+# is already collecting: the pass then does nothing. Each channel's own lock keeps it from polling twice.
+if [[ "${1:-}" == "--once" ]]; then
+  if holder_alive; then echo "NOTE: collaboration watch held by pid $(cat "$HOLDER") - it collects; nothing to do"; exit 0; fi
+  echo "$$" > "$HOLDER"
+  trap '[[ "$(cat "$HOLDER" 2>/dev/null)" == "$$" ]] && rm -f "$HOLDER"' EXIT
+  [[ -f "$EVENTS" && $(wc -c < "$EVENTS") -gt 1048576 ]] && : > "$EVENTS"
+  {
+    while read -r kind a b rest; do
+      case "$kind" in
+        SM|CHANNEL)
+          if [[ "$kind" == SM ]]; then repo="$b${rest:+ $rest}"; label=""; else repo="$rest"; label="$a"; fi
+          repo="${repo/#\~/$HOME}"; lock="$STATE${label:+/shared-memory-$label}"; mkdir -p "$lock"
+          SHARED_MEMORY_REPO="$repo" SHARED_MEMORY_STATE="$STATE/shared-memory-cursor${label:+-$label}.json" \
+            SHARED_MEMORY_LOCK_DIR="$lock" SHARED_MEMORY_LABEL="$label" bash "$HERE/shared-memory-watch.sh" once ;;
+        REPO)
+          REPO_ACTIVITY_STATE_DIR="$STATE" REPO_ACTIVITY_TAG="$a" GH_WATCH_REPOS="$rest" \
+            GH_SELF_LOGIN="-" GH_ONLY_LOGINS="$(logins_for_tag "$a")" bash "$HERE/repo-activity-watch.sh" once ;;
+      esac
+    done <<<"$PLAN"
+  } 2>&1 | sm_scope_filter | grep -av '^NOTE: ' | tee -a "$EVENTS"
+  exit 0
+fi
 if holder_alive; then
   touch "$EVENTS"
   # Read from the byte the log had BEFORE the note, not `-n 0` at tail's start: tail starts later than this line runs
   # (slow on Git Bash), and a line logged in between was lost - portability windows-latest 2026-11-12, case 1 and 5
   # of test-collab-watch-follow.sh red in one run, green in another.
   from=$(( $(wc -c < "$EVENTS") + 1 ))
+  [[ -n "${MACHINE_FROM:-}" ]] && from=$MACHINE_FROM
   echo "NOTE: collaboration watch already held by pid $(cat "$HOLDER") — following its events ($EVENTS); taking over if it ends"
-  # No filter: tail alone, `$!` is its pid. With a filter: a plain pipe; `$!` is then the filter's pid, and killing it
-  # leaves tail to end with SIGPIPE at the next line, which the new holder writes at once (its arm note goes to the log).
+  # `$!` must be tail's own pid in both forms. A plain pipe gave the filter's pid: killing it left tail waiting for a
+  # next line (SIGPIPE) that never came when the follower ended with its parent or its log was gone - two `tail -F`
+  # on deleted fixture logs ran on for hours (orphan-check, macOS 2026-12-10). The filter reads a process
+  # substitution, as the holder's own output does below, and ends at tail's EOF.
   if [[ -n "$SHOW" ]]; then
-    tail -c "+$from" -F "$EVENTS" 2>/dev/null | show_filter &
+    tail -c "+$from" -F "$EVENTS" 2>/dev/null > >(show_filter) &
   else
     tail -c "+$from" -F "$EVENTS" 2>/dev/null &
   fi
@@ -148,6 +218,23 @@ if holder_alive; then
   exit 0
 fi
 echo "$$" > "$HOLDER"
+# Two sessions arming in the same moment with two state dirs both scanned before either wrote its pid (Windows review
+# of #944: two sets in one second). After writing, look once more: a sibling holder with a lower pid that is alive wins;
+# this one drops its pid file and starts over, which then follows that holder (the scan above).
+# fixture seam: a command run between writing the pid and the second look, to stage a sibling arming in that moment
+[[ -n "${COLLAB_WATCH_TEST_AFTER_PID:-}" ]] && bash -c "$COLLAB_WATCH_TEST_AFTER_PID"
+if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")" && -z "${COLLAB_WATCH_RACE_DONE:-}" ]]; then
+  for d in "$INSTANCE"/.claude-state/collab-watch*/; do
+    d="${d%/}"
+    [[ "$(canon_path "$d")" == "$(canon_path "$STATE")" ]] && continue
+    p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
+    if [[ "$p" =~ ^[0-9]+$ && "$p" -lt "$$" ]] && kill -0 "$p" 2>/dev/null; then
+      rm -f "$HOLDER"
+      echo "NOTE: pid $p armed the machine's set in the same moment - this session follows it"
+      COLLAB_WATCH_RACE_DONE=1 exec bash "${BASH_SOURCE[0]}" "$@"
+    fi
+  done
+fi
 # A log above 1 MB starts over: followers read only new lines, so nothing they need is lost.
 [[ -f "$EVENTS" && $(wc -c < "$EVENTS") -gt 1048576 ]] && : > "$EVENTS"
 exec > >(sm_scope_filter | tee -a "$EVENTS" | show_filter)
@@ -156,8 +243,8 @@ exec > >(sm_scope_filter | tee -a "$EVENTS" | show_filter)
 # Monitor command, not in the hook's environment), so name it where the gate looks. Node
 # reads it, so on Git Bash the path goes in Windows form (`/c/...` is no path to Node).
 REGISTRY="$INSTANCE/.claude-state/collab-watch-states"
-REG_PATH=$(cygpath -m "$STATE" 2>/dev/null || echo "$STATE")
-if [[ "$STATE" != "$INSTANCE/.claude-state/collab-watch" ]] && ! grep -qxF "$REG_PATH" "$REGISTRY" 2>/dev/null; then
+REG_PATH=$(canon_path "$STATE"); REG_PATH=$(cygpath -m "$REG_PATH" 2>/dev/null || echo "$REG_PATH")
+if [[ "$(canon_path "$STATE")" != "$(canon_path "$INSTANCE/.claude-state/collab-watch")" ]] && ! grep -qxF "$REG_PATH" "$REGISTRY" 2>/dev/null; then
   mkdir -p "$INSTANCE/.claude-state" && echo "$REG_PATH" >> "$REGISTRY"
 fi
 pids=()
@@ -224,5 +311,16 @@ fi
 # The watch lives and dies with the session that armed it. A plain `wait` never returns
 # (supervisors restart forever), so an orphaned tree would keep polling and keep the locks.
 PARENT=$PPID
-while kill -0 "$PARENT" 2>/dev/null; do sleep 5 & wait $!; done
+# A heartbeat names the live holder and its time, every minute (watch design P2, 2026-12-03: a 5 h gap without any
+# watch was readable only from transcripts, and a pid file can outlive its process). A reader (the weekly core check,
+# the session start) takes a heartbeat older than two minutes as "no watch", whatever the pid file says.
+beat=0
+while kill -0 "$PARENT" 2>/dev/null; do
+  if (( beat % 12 == 0 )); then
+    printf '{"pid": %s, "at": "%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE/heartbeat.json.tmp" \
+      && mv -f "$STATE/heartbeat.json.tmp" "$STATE/heartbeat.json"
+  fi
+  beat=$((beat + 1))
+  sleep 5 & wait $!
+done
 exit 0

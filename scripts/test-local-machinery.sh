@@ -101,8 +101,15 @@ mk "$(H "$(C 'bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/wrap.sh\" x python3 \"$CL
 mkdir -p "$T/b/scripts/hooks"; printf '# y of plotter-7\n' > "$T/b/scripts/y.py"; printf '# wrap\n' > "$T/b/scripts/hooks/wrap.sh"
 decl '{"instance":{"scripts/y.py":{"why":"w","evidence":"plotter-7"}},"alpha":{"scripts/hooks/wrap.sh":{"until":"2026-10-20","why":"a"}}}'
 out=$(run); ! grep -q 'contradicting' <<< "$out" && ok "wrapper-in-command-no-contradiction" || bad "wrapper-in-command-no-contradiction: $out"
+# A broken settings.json is NAMED, still exit 0 (never blocks a start). Before 2026-11-29 this case asserted silence:
+# the file was read as absent and its hooks fell out of the inventory without a word (weak-checks audit).
 out=$(mk '{' '' ''); rc=$?
-[[ $rc -eq 0 && -z "$out" ]] && ok "broken-settings-silent-exit0" || bad "broken-settings-silent-exit0 rc=$rc: $out"
+[[ $rc -eq 0 ]] && grep -q '^!! local machinery: unreadable: .*settings.json: present but cannot be read as JSON' <<< "$out" \
+  && ok "broken-settings-named-exit0" || bad "broken-settings-named-exit0 rc=$rc: $out"
+# A UTF-8 BOM (PowerShell 5.1 Out-File -Encoding utf8) is no break: the stop check behind it is inventoried.
+out=$(mk "$CORE_HOOK" "$(printf '\357\273\277')"'[{"cmd":"scripts/hooks/g.cjs"}]' '')
+grep -q 'g.cjs' <<< "$out" && ! grep -q 'unreadable' <<< "$out" \
+  && ok "bom-stop-checks-read" || bad "bom-stop-checks-read: $out"
 
 # --- edited core -------------------------------------------------------------------------
 mk "$CORE_HOOK" '' '' >/dev/null
@@ -168,6 +175,15 @@ out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-own-interval-silent" || bad
 decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"checks a PR head","record":["https://github.com/o/r/pull/9",".claude-state/rig.jsonl"],"record_days":40}}}'
 out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-list-with-url-silent" || bad "test-alpha-record-list-with-url-silent: $out"
 rm -f "$T/b/.claude-state/rig.jsonl"
+# round-2 review of the 2026-12-06 train: a blocking stop check traces to <marker>.runs.jsonl (core #730); a declaration
+# naming <marker>.jsonl reads it as its record
+decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"measures holds","record":".claude-state/rig.jsonl"}}}'
+: > "$T/b/.claude-state/rig.runs.jsonl"; touch -t 202610070000 "$T/b/.claude-state/rig.runs.jsonl"
+out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-read-from-runs-trace" || bad "test-alpha-record-read-from-runs-trace: $out"
+touch -t 202609010000 "$T/b/.claude-state/rig.runs.jsonl"
+out=$(run); grep -q 'no living record: scripts/rig-check.sh (record .claude-state/rig.jsonl not written for 37 d)' <<< "$out" \
+  && ok "test-alpha-runs-trace-silent-loud" || bad "test-alpha-runs-trace-silent-loud: $out"
+rm -f "$T/b/.claude-state/rig.runs.jsonl"
 # Windows review of #650 (2026-11-24): a URL without its scheme and a folder of runs were "does not exist";
 # a folder's freshness is its newest file, not the folder's own mtime
 decl '{"alpha":{"scripts/rig-check.sh":{"kind":"test","until":"2026-10-20","why":"result on a page","record":"github.com/o/r/issues/3"}}}'
@@ -187,6 +203,13 @@ out=$(run); grep -q 'no living record: scripts/rig-check.sh (record .claude-stat
 : > "$T/b/.claude-state/runs/desktop.ini"; touch -t 202610070000 "$T/b/.claude-state/runs/desktop.ini"
 out=$(run); grep -q 'record .claude-state/runs not written for 37 d' <<< "$out" \
   && ok "test-alpha-record-metadata-file-is-no-write" || bad "test-alpha-record-metadata-file-is-no-write: $out"
+rm -rf "$T/b/.claude-state/runs"
+# weak-checks run 2026-11-29 (S16): an EMPTY folder counted as armed for good; now only for record_days after it was made
+mkdir -p "$T/b/.claude-state/runs"; touch -t 202609010000 "$T/b/.claude-state/runs"
+out=$(run); grep -q 'record .claude-state/runs is an empty folder, made 37 d ago' <<< "$out" \
+  && ok "test-alpha-record-empty-folder-old-loud" || bad "test-alpha-record-empty-folder-old-loud: $out"
+touch -t 202610070000 "$T/b/.claude-state/runs"
+out=$(run); [[ -z "$out" ]] && ok "test-alpha-record-empty-folder-new-silent" || bad "test-alpha-record-empty-folder-new-silent: $out"
 rm -rf "$T/b/.claude-state/runs"
 # Windows-only forms (`~\` and a Git Bash drive path): run where they mean something
 if [ "${OS:-}" = Windows_NT ]; then
@@ -349,6 +372,24 @@ if command -v schtasks >/dev/null 2>&1; then
 else
   grep -q '^local machinery summary: .* unchecked=scheduled$' <<< "$out" && ok "scheduled-unchecked-said-once" || bad "scheduled-unchecked-said-once: $out"
 fi
+
+# schtasks is asked once per day, not at every session start (2026-12-10, Windows: 7 s warm, a start killed at 120 s).
+# The function itself with a stubbed schtasks, so the case runs on every OS.
+mkdir -p "$T/day"
+out="$("$PY" -c 'import importlib.util, json, pathlib, sys, types
+s = importlib.util.spec_from_file_location("lm", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+root = pathlib.Path(sys.argv[2]); calls = []
+def fake(*a, **k):
+    calls.append(1)
+    return types.SimpleNamespace(returncode=0, stdout="\"Host\",\"TaskName\",\"Run\"\n\"h\",\"\\job\",\"%s/x.cmd\"\n" % root.as_posix())
+m.shutil.which = lambda n: "schtasks"; m.subprocess.run = fake
+C = types.SimpleNamespace(root=root, repo_abs=root.as_posix(), home=root / "nohome", unchecked=[])
+def names(): return [i["name"] for i in m.scan_scheduled(C)]
+a, b = names(), names(); print(len(calls), a == b == ["job"])
+f = root / ".claude-state" / "local-machinery-schtasks.json"
+d = json.loads(f.read_text(encoding="utf-8")); d["date"] = "2000-01-01"; f.write_text(json.dumps(d), encoding="utf-8")
+names(); print(len(calls))' "$HERE/local-machinery.py" "$(nat "$T/day")" 2>&1)"
+[[ "$(tr -d '\r' <<< "$out")" == $'1 True\n2' ]] && ok "scheduled-schtasks-asked-once-a-day" || bad "scheduled-schtasks-asked-once-a-day: $out"
 
 # --- tool sources off main (MCP server path or skill symlink into a suite checkout) -------
 mkdir -p "$T/suite/skills/s1"; printf 'x\n' > "$T/suite/server.js"
@@ -582,6 +623,58 @@ s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.mo
 d={"instance":{"a":{"why":"x","reviewed":"2026-11-15"},"b":{"why":"x","reviewed":"2026-11-18"}}}
 print(m.review_due(d,"2026-11-18")[0], m.review_due(d,"2026-11-18",since_core="2026-11-17")[0])' "$HERE/local-machinery.py" 2>&1)"
 [[ "$out" == "0 1" ]] && ok "review-due-after-core-update" || bad "review-due-after-core-update: $out"
+
+# --- a declaration naming a rule id its rule file no longer carries (2026-12-08: #core_tag_pin_review dead since 11-29) ---
+mkdir -p "$T/dr/.claude/rules"
+printf '[{"id":"tag","pattern":"x"},{"id":"merge","pattern":"y"},{"id":"mergelint","pattern":"z"}]\n' > "$T/dr/.claude/rules/mechanism-rules.json"
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+F=".claude/rules/mechanism-rules.json"
+d={"instance":{F+"#tag":{"why":"x"},F+"#core_tag_pin_review":{"why":"x"},F+"#merge":{"why":"x"},".claude/rules/gone.json#a":{"why":"x"},"docs/f.md#2026-":{"why":"x"}}}
+print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "$(nat "$T/dr")" 2>&1)"
+[[ "$out" == *"#core_tag_pin_review (instance: no rule with id"* ]] && ok "dead-rule-id-named" || bad "dead-rule-id-named: $out"
+[[ "$out" != *"#tag ("* && "$out" != *"#merge ("* ]] && ok "live-rule-ids-silent" || bad "live-rule-ids-silent: $out"
+[[ "$out" == *"gone.json#a (instance:"*"unreadable or gone"* ]] && ok "rule-file-gone-named" || bad "rule-file-gone-named: $out"
+[[ "$out" != *"f.md"* ]] && ok "non-json-anchor-not-read" || bad "non-json-anchor-not-read: $out"
+# a mixed rule file (some rules with an id, some without): a rule without an id is named by its list position, the
+# form scan_guard_rules() gives it (Windows review of PR 883: six positional declarations #4..#9 of existing rules
+# were reported as dead at every session start); a position past the end and a vanished id stay dead
+mkdir -p "$T/dm/.claude/rules"
+printf '{"rules":[{"id":"tag","pattern":"a"},{"pattern":"b"},{"pattern":"c"},{"id":"merge","pattern":"d"},{"pattern":"e"}]}\n' > "$T/dm/.claude/rules/mechanism-rules.json"
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+F=".claude/rules/mechanism-rules.json"
+d={"instance":{F+"#1":{"why":"x"},F+"#2":{"why":"x"},F+"#4":{"why":"x"},F+"#tag":{"why":"x"},F+"#9":{"why":"x"},F+"#gone_rule":{"why":"x"}}}
+print(" | ".join(m.dead_rule_ids(d, sys.argv[2])))' "$HERE/local-machinery.py" "$(nat "$T/dm")" 2>&1)"
+[[ "$out" != *"#1 ("* && "$out" != *"#2 ("* && "$out" != *"#4 ("* && "$out" != *"#tag ("* ]] && ok "positional-ids-of-live-rules-silent" || bad "positional-ids-of-live-rules-silent: $out"
+[[ "$out" == *"#9 (instance: no rule with id"* && "$out" == *"#gone_rule (instance: no rule with id"* ]] && ok "dead-ids-in-mixed-file-named" || bad "dead-ids-in-mixed-file-named: $out"
+# the inventory and the dead-id reader name a rule the same way (one source: rule_key)
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},{"id":""}])))' "$HERE/local-machinery.py" 2>&1)"
+[[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
+
+# an alpha on a DATA file (no wired item behind the key) has its date read too
+out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-01","why":"trial"}}}')
+grep -q 'past their date.*some-rules.json' <<< "$out" && ok "data-file-alpha-expired-loud" || bad "data-file-alpha-expired-loud: $out"
+out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-20","why":"trial"}}}')
+grep -q 'past their date' <<< "$out" && bad "data-file-alpha-in-date-silent: $out" || ok "data-file-alpha-in-date-silent"
+
+# the tokenized-once near_duplicate (AA-28) answers as the plain scan over the core names did - same hit, same order, fixtures skipped
+out="$("$PY" -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("lm", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+core={"wait-mcp-reconnect":"a","wait-mcp-reconnect.sh":"a","test-wait-mcp":"b","wait-mcp-test":"c","rig-check":"e","brain-check":"f"}
+def ref(name):
+    mine=m.stem_tokens(name)
+    if len(mine)<2: return None
+    for cn,cp in sorted(core.items()):
+        if cn.startswith(("test-","test_")) or "-test" in cn or "." in cn: continue
+        if m.shared_run(mine,m.stem_tokens(cn))>=2: return cp
+for n in ["wait-mcp-restart.sh","rig-check.sh","check.sh","wait-mcp-test.sh","brain-check-all.sh","zzz-yyy.sh"]:
+    a,b=m.near_duplicate(n,core),ref(n)
+    if a!=b: print("DIFF",n,a,b); break
+else: print("same")' "$HERE/local-machinery.py" 2>&1)"
+[[ "$out" == "same" ]] && ok "near-duplicate-same-as-plain-scan" || bad "near-duplicate-same-as-plain-scan: $out"
 
 (( fail )) && { echo "test-local-machinery: FAILED"; exit 1; }
 echo "test-local-machinery: all checks passed"

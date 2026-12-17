@@ -31,20 +31,10 @@ mkdir -p "$T/.claude/rules"
   printf '%s' '"\\bfuer\\s+(diesen|den)\\s+(lauf|durchgang|abend)\\b"]}'
 } > "$T/.claude/rules/promise-patterns.json"
 
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
-
-# Two layouts, one fixture: inside a brain the helpers live under core/helpers, inside
-# the core repo itself under helpers. A fixture that only knows one of them silently
-# tests nothing in the other -- so resolution is explicit.
-resolve() {
-  for cand in "core/$1" "$1"; do
-    [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
-  done
-  return 1
-}
-G="$ROOT/$(cd "$ROOT" && resolve helpers/promise-gate.cjs)" || {
-  echo "  -- promise-gate.cjs not in this layout"; exit 1; }
+# ok/bad, the subject and the decision come from the shared fixture library (a missing gate is a FAIL in the core
+# repo; a block is the decision field, never the gate name in the text).
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/promise-gate.cjs
 
 # $1 name, $2 assistant text (json string), $3 block|allow, $4.. extra argv for the gate
 run_case() {
@@ -52,14 +42,10 @@ run_case() {
   local tr="$T/$name.jsonl"
   printf '%s\n' '{"message":{"role":"user","content":"frage"}}' > "$tr"
   printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$text" >> "$tr"
-  local out
+  local out rc
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' \
-    "$(native "$tr")" "$(native "$T")" | node "$G" "$@" 2>&1)"
-  if [ "$want" = "block" ]; then
-    case "$out" in *PROMISE-GATE*) ok "$name blocks";; *) bad "$name did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$name allows" || bad "$name blocked wrongly: '$out'"
-  fi
+    "$(native "$tr")" "$(native "$T")" | node "$G" "$@" 2>&1)"; rc=$?
+  if [ "$want" = "block" ]; then assert_block "$name" "$out" "$rc"; else assert_silent "$name" "$out" "$rc"; fi
 }
 
 # --- the real incident (2026-09-11): an unattended-work promise bound to the operator
@@ -69,7 +55,9 @@ run_case incident-de '"Ich fasse nichts an, solange du den Lauf pruefst."' block
 
 # --- other bounded forms that lapse the same way ---
 run_case horizon-run '"I won'"'"'t touch the desk for this run, you drive it."' block
-run_case hold-off '"I'"'"'ll hold off on the merge until the colleague answers."' block
+run_case hold-off '"I'"'"'ll hold off on the merge for now."' block
+run_case end-named '"I'"'"'ll hold off on the merge until the colleague answers."' allow
+run_case reason-bound '"I won'"'"'t write to that repo, because another session works on it."' block
 run_case promise-word '"I promise to stay off the rig while the show is running."' block
 
 # --- negative controls: each half alone stays silent ---
@@ -114,16 +102,17 @@ fi
 # cooldown must still hold, and a line of ANOTHER check must not count as its own.
 TRIG='{"message":{"role":"assistant","content":[{"type":"text","text":"I will not commit or push anything while you are asleep."}]}}'
 echo_case() { # $1 name, $2 echo text (json string), $3 block|allow
-  local tr="$T/echo-$1.jsonl" out
+  local tr="$T/echo-$1.jsonl" out rc
   { printf '%s\n' '{"message":{"role":"user","content":"frage"}}' "$TRIG"
     printf '{"message":{"role":"user","content":%s}}\n' "$2"
     printf '%s\n' '{"message":{"role":"user","content":"next"}}' "$TRIG"; } > "$tr"
   out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s","stop_check":{"label":"PROMISE","marker":"PROMISE-GATE"}}' \
-    "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
+    "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
   if [ "$3" = block ]; then
-    case "$out" in *'"echo":"label"'*) ok "$1 blocks and declares the label echo";; *) bad "$1: '$out'";; esac
+    assert_block "$1" "$out" "$rc"
+    case "$out" in *'"echo":"label"'*) ok "$1 declares the label echo";; *) bad "$1 declares no label echo: '$out'";; esac
   else
-    [ -z "$out" ] && ok "$1 allows (cooldown)" || bad "$1 blocked inside its cooldown: '$out'"
+    assert_silent "$1 (cooldown)" "$out" "$rc"
   fi
 }
 echo_case label-echo '"Stop hook feedback:\nPROMISE — promise bound to a condition"' allow
@@ -133,18 +122,14 @@ echo_case foreign-label-echo '"Stop hook feedback:\nPREMISE — x carries an act
 # --- a question-tool answer arrives inside the turn (turn-kind.cjs turnWindows, Windows review 2026-11-26): no Stop
 # ran at the question, so a promise before it is judged at the turn's own stop; a turn end still closes it.
 answer_case() { # $1 name, $2 record between answer and reply (json line or -), $3 block|allow
-  local tr="$T/answer-$1.jsonl" out
+  local tr="$T/answer-$1.jsonl" out rc
   { printf '%s\n' '{"message":{"role":"user","content":"frage"}}'
     printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"I will not commit or push anything while you are asleep."},{"type":"tool_use","id":"qa1","name":"AskUserQuestion","input":{}}]}}'
     printf '%s\n' '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"qa1","content":"The user answered: ok"}]}}'
     [ "$2" = "-" ] || printf '%s\n' "$2"
     printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}'; } > "$tr"
-  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"
-  if [ "$3" = block ]; then
-    case "$out" in *PROMISE-GATE*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else
-    [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"
-  fi
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$tr")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = block ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 answer_case promise-before-answer - block
 answer_case promise-of-an-ended-turn '{"type":"system","subtype":"turn_duration","durationMs":1}' allow
@@ -168,9 +153,9 @@ ans() { printf '{"message":{"role":"user","content":[{"type":"tool_result","tool
 say() { printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}' "$1"; }
 seq_case F1-bounded-by-the-answer allow "$Q" "$(ask '"I will hold off on the merge until you answer."' f1)" \
   "$(ans f1 '"User has answered your questions: \"Merge now?\"=\"Merge it\". You can now continue."')" "$(say '"Merged."')"
-seq_case F1-control-bounded-by-someone-else block "$Q" "$(ask '"I will hold off on the merge until the colleague answers."' f1c)" \
+seq_case F1-control-bounded-by-someone-else block "$Q" "$(ask '"I will hold off on the merge as long as the colleague is away."' f1c)" \
   "$(ans f1c '"User has answered your questions: \"Merge now?\"=\"Merge it\". You can now continue."')" "$(say '"Merged."')"
-seq_case F1-control-no-answer-yet block "$Q" "$(say '"I will hold off on the merge until you answer."')"
+seq_case F1-control-no-answer-yet block "$Q" "$(say '"I will hold off on the merge as long as you are away."')"
 seq_case F4-two-answers-after-a-hold allow "$Q" "$TRIG" '{"message":{"role":"user","content":"Stop hook feedback:\nPROMISE — promise bound to a condition"}}' \
   "$(ask '"Which one?"' f4a)" "$(ans f4a '"User has answered your questions: \"A?\"=\"a\"."')" \
   "$(ask '"And this?"' f4b)" "$(ans f4b '"User has answered your questions: \"B?\"=\"b\"."')" "$(say '"Done."')"
@@ -178,5 +163,4 @@ seq_case F4-control-two-prompts-after-a-hold block "$Q" "$TRIG" '{"message":{"ro
   '{"message":{"role":"user","content":"next"}}' '{"message":{"role":"user","content":"and again"}}' "$TRIG"
 
 echo
-[ "$fail" -eq 0 ] && echo "promise-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end
