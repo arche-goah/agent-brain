@@ -467,4 +467,24 @@ printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&
 git -C "$T/acctclone" config user.name "Zorbalina-lights"; git -C "$T/acctclone" config user.email "zorbalina-lights@example.org"
 expect "a listed account with a private address blocks"         block "$T/acctclone" 'git commit -m "clean message"'
 
+# Builder's second review of this fix (2026-12-17): a repo named by a call inside the command took the place of the
+# commit's folder, and a `cd` that did not run in this shell (subshell, function, block, background) moved the post.
+expect "x=\$(gh pr view -R <private>); a named public commit blocks" block "$T/pubclone" 'x=$(gh pr view 3 -R o/priv --json title); git commit -m "zorbalina"'
+expect "cd <public>, named commit, echo \$(gh -R <private>) blocks" block "$T/privclone" "cd $NT/pubclone && git commit -m \"zorbalina\" && echo \"\$(gh pr list -R o/priv)\""
+expect "named public commit; bash -c 'gh post -R <private>' blocks" block "$T/privclone" "git -C $NT/pubclone commit -m \"zorbalina\"; bash -c \"gh pr comment 1 -R o/priv --body done\""
+expect "x=\$(gh pr view -R <public>); a named private commit passes" allow "$T/privclone" 'x=$(gh pr view 3 -R o/pub --json title); git commit -m "zorbalina"'
+expect "n=\$(gh api <public>); a named private post passes"      allow "$T/privclone" 'n=$(gh api repos/o/pub/pulls --jq length); gh pr comment 1 --body "zorbalina"'
+expect "a cd later in a subshell does not move the post: blocks"  block "$T/pubclone" "(set -e; cd $NT/privclone; git status); gh pr comment 1 --body \"zorbalina\""
+expect "a cd in an uncalled function: blocks"                     block "$T/pubclone" "f() {
+cd $NT/privclone
+}
+gh pr comment 1 --body \"zorbalina\""
+expect "a cd in a then block: blocks"                             block "$T/pubclone" "if [ -d x ]; then
+cd $NT/privclone
+fi
+gh pr comment 1 --body \"zorbalina\""
+expect "a cd in the background: blocks"                           block "$T/pubclone" "cd $NT/privclone & gh pr comment 1 --body \"zorbalina\""
+expect "cd <private> && a named post passes (control)"            allow "$T/pubclone" "cd $NT/privclone && gh pr comment 1 --body \"zorbalina\""
+expect "a cd into a folder made by the command passes in private" allow "$T/privclone" 'mkdir -p sub2 && cd sub2 && gh pr comment 1 --body "zorbalina"'
+
 fixture_end

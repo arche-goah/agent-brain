@@ -250,13 +250,14 @@ function ghCallRepos(w, g, env) {
   return out;
 }
 // The folders a command word at `at` of `text` may run in, by the shared reader (git-target.cjs: a probe `git` call put
-// in its place). Its start folder stays in where that reader does not follow the shell: a variable it cannot expand, a
-// `cd` inside a subshell, `cd -`, popd.
+// in its place). Its start folder stays in where that reader does not follow the shell, or the `cd` may not have run
+// here: a variable it cannot expand, a folder that does not exist yet, a subshell, a function or block, `||`, a
+// background job, `cd -`, popd.
 function dirsAt(text, at, from, ps) {
   const before = text.slice(0, at);
   const c = (require('./git-target.cjs').gitCalls(`${before}\ngit status`, from, ps) || []).pop();
-  if (!c || c.unresolved) return [from];
-  return /\(\s*(?:cd|pushd)\s|\bcd\s+-(?=[\s;&|)]|$)|\bpopd\b/.test(before) ? [c.dir, from] : [c.dir];
+  if (!c || c.unresolved || !fs.existsSync(c.dir)) return [from];
+  return /(?:^|[\s;&|])\(|\{\s|\b(?:then|else|do)\b|\|\||(?<![&>])&(?![&>])|\bcd\s+-(?=[\s;&|)]|$)|\bpopd\b/.test(before) ? [c.dir, from] : [c.dir];
 }
 // Does a tokenized gh call send text? A read (`gh pr list`) names no target of the text beside it.
 const ghPosts = (w, g) => !!ghWrites(['gh', ...w.slice(g + 1)])
@@ -264,12 +265,15 @@ const ghPosts = (w, g) => !!ghWrites(['gh', ...w.slice(g + 1)])
 function targetRepos(cmd, cwd, ps) {
   const slugs = new Set();
   const from = cwd || process.cwd();
+  const inner = new Set(); // the repos named by posts inside the command: targets more, never instead of a commit's folder
   const bare = new Set(); // the folders of the gh posts that name no repo
   let env = process.env.GH_REPO || null;
   // the command and every text the shell runs inside it (`$( )`, backticks, `sh -c`, eval) - the same texts isWrite and
   // publishedText read: judged a post there, its -R was looked for in the outer words only, and the post counted for the
   // private folder of the session (2026-12-17, second review of #1048: `url=$(gh pr create -R <public> ...)` passed)
   for (const text of [cmd, ...ranTexts(cmd)]) {
+  if (text !== cmd && /^\s*cat\s+<</.test(text)) continue; // a heredoc body is data
+  const into = text === cmd ? slugs : inner;
   const segs = shellSegments(text) || null;
   if (segs) {
     // the tokenized gh calls (above); a gh call that names no repo posts where it runs (gh's own default), even when
@@ -280,7 +284,7 @@ function targetRepos(cmd, cwd, ps) {
       const g = w.findIndex(isGh);
       if (g < 0) continue;
       const named = ghCallRepos(w, g, env);
-      named.forEach((s) => slugs.add(s));
+      if (text === cmd || ghPosts(w, g)) named.forEach((s) => into.add(s));
       const sub = w[g + 1];
       if (!named.length && ghPosts(w, g) && !(sub === 'gist' || (sub === 'repo' && ['create', 'new', 'edit'].includes(w[g + 2])))) {
         // a text run inside the command starts where the command's own `cd` led
@@ -291,9 +295,9 @@ function targetRepos(cmd, cwd, ps) {
   } else {
     // ponytail: an unreadable command keeps the regex reading of before (quoted body text can count as a target there)
     const ghRaw = commandParts(text).filter((p) => /(?:^|[\s/\\])gh(?:\.exe)?\s/.test(p.judge)).map((p) => p.raw).join('\n');
-    for (const m of ghRaw.matchAll(/(?:-R|--repo)(?:[=\s]+|(?=[\w.-]+\/))(["']?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
-    if (/(?:^|\s)(?:-R|--repo)[=\s]*["']?\$/.test(ghRaw) || /\brepos\/\$/.test(ghRaw) || /\bGH_REPO=/.test(ghRaw)) slugs.add('?');
-    for (const m of ghRaw.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
+    for (const m of ghRaw.matchAll(/(?:-R|--repo)(?:[=\s]+|(?=[\w.-]+\/))(["']?)([\w.-]+\/[\w.-]+)\1/g)) into.add(m[2]);
+    if (/(?:^|\s)(?:-R|--repo)[=\s]*["']?\$/.test(ghRaw) || /\brepos\/\$/.test(ghRaw) || /\bGH_REPO=/.test(ghRaw)) into.add('?');
+    for (const m of ghRaw.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) into.add(m[1]);
   }
   }
   // `-R` and `repos/<owner>/<repo>` are read only from the gh calls of the command (2026-12-01 and 2026-12-03, macOS
@@ -317,7 +321,7 @@ function targetRepos(cmd, cwd, ps) {
   // a gh post without a repo is one target more, never the only one: the folder of a git call that carries a text is
   // asked below as before (2026-12-17: `cd <public> && git commit -m "<name>" && gh pr create` passed, the session's
   // private folder had become the one target)
-  if (!slugs.size && (!bare.size || textCalls(cmd, cwd, ps).length)) {
+  if (!slugs.size && (!(bare.size + inner.size) || textCalls(cmd, cwd, ps).length)) {
     // the shared reader of the git target; measured 2026-11-23: the regex took `-C reader` inside a quoted commit
     // message for `git -C <repo>` and blocked the commit as "visibility unknown".
     // Only a call that publishes text is a target (measured 2026-11-25, macOS instance: a private brain's update
@@ -330,6 +334,7 @@ function targetRepos(cmd, cwd, ps) {
     }
     if (!slugs.size && /(^|\s)gh\s/.test(cmd)) slugs.add('?'); // gh without a resolvable repo: unknown
   }
+  inner.forEach((s) => slugs.add(s));
   for (const d of bare) slugs.add(slugFromRemote(d) || '?');
   return [...slugs];
 }
