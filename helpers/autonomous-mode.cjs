@@ -398,7 +398,13 @@ function intentFor(list, ts, text, forwardOnly) {
   const t = Date.parse(ts || '');
   if (Number.isNaN(t)) return null;
   const want = norm(text);
-  const same = (r) => r.prompt === null || !want || norm(r.prompt).slice(0, want.length) === want.slice(0, norm(r.prompt).length);
+  const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  // An answer is found by its whole question, not by 40 characters: two questions of one dialog often begin alike, and
+  // each has a record of its own (2026-12-17). A record cut at its 160 characters is compared as far as it goes.
+  const q = /^Question: /.test(String(text || '')) ? fold(text) : null;
+  const same = (r) => (q && r.prompt !== null
+    ? fold(r.prompt).startsWith(q) || (r.prompt.length >= KEPT && q.startsWith(fold(r.prompt)))
+    : r.prompt === null || !want || norm(r.prompt).slice(0, want.length) === want.slice(0, norm(r.prompt).length));
   const hit = list.find((r) => r.at >= t && r.at - t <= INTENT_WINDOW_MS && same(r))
     || (forwardOnly ? null : list.filter((r) => r.prompt !== null && want && r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop());
   return hit ? hit.model : null;

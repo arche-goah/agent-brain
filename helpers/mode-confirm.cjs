@@ -65,17 +65,25 @@ function completeEnd(tp, size) {
   } catch (e) { return 0; }
 }
 
-/** The pending mode word {direction, text, at} or null, re-read only when the transcript moved. */
+/** The classifier log's size: its record of the operator's words lands seconds after them (2026-12-17, macOS instance:
+ *  median 3.2 s, p90 5.7 s), and a mode word read by the word list until then is dropped by a record that reads none. */
+function records(r) {
+  try { return fs.statSync(process.env.INTENT_CLASSIFIER_LOG || path.join(r, '.claude-state', 'intent-classifier.jsonl')).size; } catch (e) { return 0; }  // CHECK-OK: no classifier log = the words decide, as without a classifier
+}
+
+/** The pending mode word {direction, text, at} or null, re-read only when the transcript moved - and, while one is
+ *  pending, when the classifier wrote a record. */
 function pending(input, r) {
   const tp = input.transcript_path || '';
   let size;
   try { size = fs.statSync(tp).size; } catch (e) { return null; }
+  const rec = records(r);
   const st = load(r);
   const s = st[sid(input)];
   // The cache advances only to the end of the last COMPLETE line: a record half written at call time is read again,
   // whole, next time (Windows review of #672, 2026-11-25: with the size moved to the file's end, a half-written answer
   // line left the hold standing until the next prompt).
-  if (s && s.size <= size) {
+  if (s && s.size <= size && !(s.pending && s.rec !== rec)) {
     let buf = null;
     try {
       const fd = fs.openSync(tp, 'r');
@@ -90,7 +98,7 @@ function pending(input, r) {
   }
   let p = null;
   try { p = require('./autonomous-mode.cjs').confirmPending(tp, r); } catch (e) { return null; }
-  st[sid(input)] = { size: completeEnd(tp, size), pending: p, stopHeld: s && p && s.pending && s.pending.at === p.at ? s.stopHeld : false };
+  st[sid(input)] = { size: completeEnd(tp, size), rec, pending: p, stopHeld: s && p && s.pending && s.pending.at === p.at ? s.stopHeld : false };
   save(r, st);
   return p;
 }
