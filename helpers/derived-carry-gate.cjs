@@ -116,6 +116,25 @@ function events(file, ownRx) {
   return out;
 }
 
+// v2 (2026-12-05, macOS instance, machinery reduction plan: 13 would-block lines, 0 of 8 sampled real): a marker on a
+// heading or a paragraph lead ("Still estimated, not measured:") covers the paragraph, not only its own sentence; and an
+// anchor the session names everywhere (a board type, a machine name) pairs unrelated claims - an anchor in more than
+// COMMON_ANCHOR marked or unmarked sentences of the session no longer pairs anything.
+const COMMON_ANCHOR = 12;
+
+/** Sentences with their marker state: a marked paragraph lead (a line ending in ':' or the paragraph's first sentence)
+ *  marks every sentence of the paragraph. */
+function markedSentences(text, markRx) {
+  const out = [];
+  for (const para of String(text).split(/\n\s*\n/)) {
+    const ss = sentences(para);
+    if (!ss.length) continue;
+    const lead = markRx.test(ss[0]) || /^[^\n]*:\s*$/m.test(para.split('\n')[0]) && markRx.test(para.split('\n')[0]);
+    for (const x of ss) out.push({ s: x, marked: lead || markRx.test(x) });
+  }
+  return out;
+}
+
 /** The first unmarked repeat in the running turn of an earlier derived sentence, or null. */
 function judge(evs, markRx) {
   let last = -1;
@@ -128,10 +147,14 @@ function judge(evs, markRx) {
   const started = Date.now();
   const seen = new Set();
   const earlier = [];   // {s, tok, at}, newest first
+  // how often the session names each anchor: a common one pairs unrelated claims
+  const freq = new Map();
+  for (const x of evs) if (x.text) for (const s of sentences(x.text)) for (const a of tokens(s).anchors) freq.set(a, (freq.get(a) || 0) + 1);
+  const rare = (a) => (freq.get(a) || 0) <= COMMON_ANCHOR;
   for (let i = last - 1; i >= 0 && earlier.length < MAX_EARLIER; i--) {
     if (!evs[i].text) continue;
-    for (const s of sentences(evs[i].text)) {
-      if (!markRx.test(s) || seen.has(s)) continue;
+    for (const { s, marked } of markedSentences(evs[i].text, markRx)) {
+      if (!marked || seen.has(s)) continue;
       const tok = tokens(s);
       if (!tok.anchors.size) continue;
       seen.add(s);
@@ -153,13 +176,13 @@ function judge(evs, markRx) {
   };
   for (let i = last + 1; i < evs.length; i++) {
     if (!evs[i].text) continue;
-    for (const s of sentences(evs[i].text)) {
-      if (markRx.test(s)) continue;
+    for (const { s, marked } of markedSentences(evs[i].text, markRx)) {
+      if (marked) continue;
       const t = tokens(s);
       if (!t.anchors.size) continue;
       for (const e of earlier) {
         if (Date.now() - started > BUDGET_MS) return null;   // fails open
-        const anchors = [...e.tok.anchors].filter((a) => t.anchors.has(a));
+        const anchors = [...e.tok.anchors].filter((a) => t.anchors.has(a) && rare(a));
         if (!anchors.length) continue;
         const shared = [...e.tok.words].filter((w) => t.words.has(w));
         // The repeat is mostly the earlier claim: at least MIN_SHARED words, and half of what the new sentence says.

@@ -53,7 +53,9 @@ const OWN_FILES = /(?:^|[\\/])(?:no-input-control\.cjs|test-no-input-control\.sh
 const SCRIPT_EXT = /\.(?:py|js|cjs|mjs|sh|ps1|ahk|applescript|scpt|vbs|bat|cmd)$/i;
 const DOC_EXT = /\.(?:md|mdx|markdown|txt|rst)$/i;
 // A path in front (C:/Python312/python.exe, /usr/bin/python3) and an .exe ending are the same runner.
-const RUNNER = /(?:^|[\s;&|(`"'\/\\])(?:python[\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\.|iex|invoke-expression)(?:\.exe)?(?=[\s;&|)`"']|$)/i;
+const RUNNERS = 'python[\\d.]*w?|pyw?|node|deno|bun|bash|sh|zsh|pwsh|powershell|cscript|wscript|osascript|ruby|perl|source|\\.|iex|invoke-expression';
+const RUNNER = new RegExp(`(?:^|[\\s;&|(\`"'\\/\\\\])(?:${RUNNERS})(?:\\.exe)?(?=[\\s;&|)\`"']|$)`, 'i');
+const RUNNER_TOK = new RegExp(`^(?:.*[\\/\\\\])?(?:${RUNNERS})(?:\\.exe)?$`, 'i');
 
 function loadInstance(projectDir) {
   const fp = projectDir && path.join(projectDir, '.claude', 'rules', 'no-input-control.json');
@@ -75,6 +77,32 @@ function loadInstance(projectDir) {
   }
 }
 
+const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+const GIT_READ = /^(?:grep|log|show|diff|status|blame|ls-files)$/i;
+// A command made only of readers searches FOR the words, it runs nothing (Windows instance 2026-12-09, measured
+// on v2.1.8 and main: `grep -rn "<input library>" src/`, `rg`, `git grep` were denied - and so was the command
+// that measured it). Every segment must start with a reader (git only with a reading verb), and nothing may carry
+// a value on: no redirect into a file, no `$(…)`, backtick or `<(…)`, no assignment. Quoted text is the pattern.
+function readsOnly(cmd) {
+  const bare = cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
+  if (/\$\(|`|<\(|[<>]/.test(bare) || /(?:^|[\s;&|])\$?[A-Za-z_]\w*\s*=/.test(bare)) return false;
+  return bare.split(/&&|\|\||[;|&\n]/).every((seg) => {
+    const t = seg.trim().split(/\s+/).filter(Boolean);
+    if (!t.length) return true;
+    // A reader with a flag that starts a program is no reader (macOS content review of #901: `rg --pre <prog>`
+    // runs <prog> on every file, `git grep -O<prog>` opens the hits with <prog>; `git -c core.pager=<prog>` and the
+    // external diff/textconv drivers likewise).
+    if (/^git(?:\.exe)?$/i.test(t[0])) {
+      if (t.some((a) => /^(?:-O|--open-files-in-pager|-c$|--config-env|--ext-diff|--textconv)/.test(a))) return false;
+      let i = 1;
+      while (i < t.length && /^-/.test(t[i])) i++;
+      return GIT_READ.test(t[i] || '');
+    }
+    if (/^rg(?:\.exe)?$/i.test(t[0]) && t.some((a) => /^--pre(?:-glob)?(?:=|$)/.test(a))) return false;
+    return READ_ONLY.test(t[0]);
+  });
+}
+
 function texts(toolName, ti, cwd) {
   const out = [];
   if (!ti || typeof ti !== 'object') return out;
@@ -87,12 +115,13 @@ function texts(toolName, ti, cwd) {
   if (target && DOC_EXT.test(target)) return out;
   // Not an agent's prompt: a brief that NAMES an API is text about it, not a call (the alpha checked
   // command, content, new_string and script).
+  const reader = typeof ti.command === 'string' && readsOnly(ti.command);
   for (const k of ['command', 'content', 'new_string', 'new_source', 'script']) {
-    if (typeof ti[k] === 'string') out.push(ti[k]);
+    if (typeof ti[k] === 'string' && !(k === 'command' && reader)) out.push(ti[k]);
   }
   for (const e of Array.isArray(ti.edits) ? ti.edits : []) if (e && typeof e.new_string === 'string') out.push(e.new_string);
   // A command that runs a script file: the file's content counts as if it were typed here.
-  if (typeof ti.command === 'string') {
+  if (typeof ti.command === 'string' && !reader) {
     // A documentation file a command hands to an interpreter or an eval is a script for that command
     // (a collaborator's Windows check on #302, 2026-11-02: write the code into notes.txt, then
     // `python3 notes.txt` or `iex (Get-Content notes.txt -Raw)` - both steps passed). `cat`/`grep` stay unread.
@@ -102,10 +131,55 @@ function texts(toolName, ti, cwd) {
     // read of a ledger inside `-c`, and twice an append of a ledger entry whose text named the interpreter,
     // were refused because the ledger's own content describes the OS input path. Script files keep the
     // full reading (quoted or not).
-    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/>{1,2}\s*\S+/g, ' ');
+    // A redirect into any file is a write a later segment may run (a runner runs any name, `k` and `k.txt` too):
+    // it stays visible as a marker. Only `/dev/null` and a descriptor (`2>&1`) write nothing.
+    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
+      .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && !/^\/dev\/null$/i.test(t) ? ' WRITES_FILE ' : ' '));
     const runs = RUNNER.test(bare);
-    const docToks = new Set(bare.split(/[\s;&|()<>"'`]+/));
-    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/)) {
+    // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN
+    // segment (macOS instance 2026-12-08: `grep … ledger.md; python3 -c "…"` was refused because the ledger quotes
+    // the AppleScript window lock). A pipe stays one segment (`cat x.md | python3 -` runs x.md); a segment that
+    // carries a value to a later one (`$(…)`, backticks, `X=…`, PowerShell `$x = …`) keeps the whole-command reading,
+    // and so does a segment that may write a file a later segment can run: a redirect into a file, or any command
+    // that is neither a runner nor on the short read-only list below (the Windows content review of #865:
+    // `cp x.md k.py; python3 k.py` ran x.md; the train review: `cat x.md > k; python3 k`, rsync, `| sponge` - a list
+    // of copying tools always misses one, so the list names the readers instead).
+    const FEEDS = /\$\(|`|(?:^|\s)\$?[A-Za-z_]\w*\s*=|\bWRITES_FILE\b/;
+    const writesFile = (seg) => FEEDS.test(seg) || seg.split(/[|&]/).some((part) => {
+      const cmd = part.trim().split(/[\s()]+/)[0];
+      return cmd && !RUNNER_TOK.test(cmd) && !READ_ONLY.test(cmd);
+    });
+    // A doc file that stands after `<runner> [options] <script>` is that script's argument, not code run by the
+    // interpreter (grandma3 session 2026-12-05: `node core/helpers/session-areas.cjs claim
+    // docs/grandma3/offene-punkte.md` was refused because the ledger's text names the AppleScript window lock).
+    // Only there: never across a pipe or `&`, never after a `<` (stdin), never after a script name a non-runner
+    // reads (the Windows content review of #865: `cat a.py x.md | python3 -` and `python3 - a.py < x.md` ran x.md).
+    // Nor where the script's output goes on to a runner: piped into one (`python3 a.py x.md | python3 -`) or
+    // written by a feeding segment (`python3 a.py x.md > k.py; python3 k.py`) - the coordinating session's
+    // counter-check of #865. A `name=` prefix is no part of the path (`dd if=x.md of=k.py`).
+    const unprefix = (t) => t.replace(/^[\w-]*=/, '');
+    const docToks = new Set();
+    for (const seg of bare.split(/&&|\|\||[;\n]/)) {
+      const feeds = runs && writesFile(seg);
+      if (!(RUNNER.test(seg) || feeds)) continue;
+      const parts = seg.split(/([|&])/);
+      for (let p = 0; p < parts.length; p += 2) {
+        let pipedToRunner = false;
+        for (let q = p + 2; q < parts.length && parts[q - 1] === '|'; q += 2) if (RUNNER.test(parts[q])) pipedToRunner = true;
+        const [head, ...stdin] = parts[p].split('<');
+        const toks = head.split(/[\s()>"'`]+/).filter(Boolean).map(unprefix);
+        let argFrom = toks.length;
+        for (let i = 0; i < toks.length && argFrom === toks.length && !feeds && !pipedToRunner; i++) {
+          if (!RUNNER_TOK.test(toks[i])) continue;
+          let k = i + 1;
+          while (k < toks.length && /^--?\w/.test(toks[k])) k++;
+          if (k < toks.length && SCRIPT_EXT.test(toks[k])) argFrom = k + 1;
+        }
+        toks.forEach((t, i) => { if (i < argFrom && DOC_EXT.test(t)) docToks.add(t); });
+        for (const t of stdin.join(' ').split(/[\s()>"'`]+/).map(unprefix)) if (DOC_EXT.test(t)) docToks.add(t);
+      }
+    }
+    for (const tok of ti.command.split(/[\s;&|()<>"'`]+/).map(unprefix)) {
       if (!(SCRIPT_EXT.test(tok) || (runs && DOC_EXT.test(tok) && docToks.has(tok))) || OWN_FILES.test(tok)) continue;
       const fp = path.isAbsolute(tok) ? tok : path.join(cwd || process.cwd(), tok);
       try { if (fs.statSync(fp).size < 2_000_000) out.push(fs.readFileSync(fp, 'utf8')); } catch (e) { /* not a file */ }

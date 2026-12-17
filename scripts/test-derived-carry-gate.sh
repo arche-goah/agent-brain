@@ -8,11 +8,10 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-G="$ROOT/helpers/derived-carry-gate.cjs"
-[ -f "$G" ] || G="$ROOT/core/helpers/derived-carry-gate.cjs"
 fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+# ok/bad, the subject and the decision come from the shared fixture library.
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject G helpers/derived-carry-gate.cjs
 
 # The instance's own marker is DATA (the engine keeps English built-ins); "by my reckoning" stands in for it.
 mkdir -p "$T/.claude/rules"
@@ -23,10 +22,9 @@ user() { printf '{"message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
 asst() { printf '{"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(js "$1")"; }
 tool() { printf '{"message":{"role":"assistant","content":[{"type":"tool_use","name":"%s","input":%s}]}}\n' "$1" "$2"; }
 check() {  # name file block|allow
-  local out
-  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$2")" "$(native "$T")" | node "$G" 2>&1)"
-  if [ "$3" = block ]; then case "$out" in *DERIVED-CARRY*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
-  else [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"; fi
+  local out rc
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$2")" "$(native "$T")" | node "$G" 2>&1)"; rc=$?
+  if [ "$3" = block ]; then assert_block "$1" "$out" "$rc"; else assert_silent "$1" "$out" "$rc"; fi
 }
 
 E="By my reckoning the node runs on PoE at router ether7, only because it runs and sits nowhere else."
@@ -35,6 +33,13 @@ f="$T/1.jsonl"; { user "what sits on ether7?"; asst "$E"; user "and now?"; asst 
 check "the measured case: a conclusion comes back as a fact" "$f" block
 f="$T/2.jsonl"; { user "what sits on ether7?"; asst "$E"; user "and now?"; asst "At router ether7 the node presumably ran on PoE."; } > "$f"
 check "the repeat keeps its marker" "$f" allow
+# v2 (2026-12-05 replay, 0 of 8 sampled real): a marked paragraph lead covers its paragraph; an anchor the session names
+# everywhere pairs nothing.
+f="$T/para.jsonl"; { user "what sits on ether7?"; asst "$E"; user "and now?"; asst "$(printf 'By my reckoning, still:\nAt router ether7 the node ran on PoE instead.')"; } > "$f"
+check "a marked paragraph lead covers the repeat" "$f" allow
+f="$T/common.jsonl"; { user "what sits on ether7?"; asst "$E"
+  for k in 1 2 3 4 5 6 7 8 9 10 11 12 13; do asst "Port ether7 on PoE, note $k."; done; user "and now?"; asst "$N"; } > "$f"
+check "an anchor named in every other sentence pairs nothing" "$f" allow
 f="$T/3.jsonl"; { user "what sits on ether7?"; asst "$E"; tool mcp__mikrotik__mikrotik_poe '{"device":"router","port":"ether7"}'; user "and now?"; asst "$N"; } > "$f"
 check "a read carried every anchor in between" "$f" allow
 f="$T/3w.jsonl"; { user "what sits on ether7?"; asst "$E"; tool Edit '{"file_path":"docs/log.md","new_string":"router ether7 PoE"}'; user "and now?"; asst "$N"; } > "$f"
@@ -69,5 +74,4 @@ t1=$(date +%s)
 [ $((t1 - t0)) -le 5 ] && ok "3000 marked sentences end within 5 s ($((t1 - t0)) s)" || bad "too slow: $((t1 - t0)) s"
 
 echo
-[ "$fail" -eq 0 ] && echo "derived-carry-gate fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

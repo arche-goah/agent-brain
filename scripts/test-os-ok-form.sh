@@ -45,6 +45,30 @@ review "the last form for an OS counts" "$MARK
 <!-- os-review: os=macOS verdict=fail head=$H -->
 <!-- os-review: os=macOS verdict=ok head=$H -->" macOS abc1234 0
 
+# 2026-12-13 (macOS instance): a sentence that names the OS after other words RELAYS a result, it is no hand review of
+# this instance ("author: Windows fixtures green" in a merge note was held as one). Opening or labelling the OS counts.
+review "a relayed result (author: Windows fixtures green) is no hand review" "$MARK
+Merged at abc1234 on two OKs - author: Windows fixtures green, CI green." Windows abc1234 1
+review "a merge note listing both OKs is no hand review" "$MARK
+Merged into train/next at abc1234: every check of our own is met, macOS OK and Windows OK, 17 PR checks green." macOS abc1234 1
+review "an answer to a review is no hand review" "$MARK
+Answer to the Windows review at abc1234: both findings fixed (local push lint GREEN)." Windows abc1234 1
+review "control: 'Windows: OK at <sha>' counts" "$MARK
+Windows: OK at abc1234." Windows abc1234 0
+review "control: '**macOS OK at head <sha>**' counts" "$MARK
+**macOS OK at head \`abc1234\`**, all fixtures pass" macOS abc1234 0
+review "control: 'Windows content review at <sha>: approve' counts" "$MARK
+Windows content review at abc1234: approve" Windows abc1234 0
+review "control: a labelled result '<cmd> on Windows 11 / Git Bash: rc 0, all pass' counts" "$MARK
+- \`bash scripts/test-x.sh\` on Windows 11 / Git Bash: rc 0, all cases pass at abc1234." Windows abc1234 0
+review "control: 'Measured on macOS at <sha>: rc=0, ALL passed' counts" "$MARK
+Measured on macOS at \`abc1234\`: rc=0, 65 OK, ALL passed" macOS abc1234 0
+
+# CI on #1044 (release-preflight-test.sh): the key marker in front of the verdict is no word of the sentence, and the
+# author's bracketed test label names its OS - both are the poster's own verdict.
+review "control: '<key marker> **Windows OK at head <sha>**' on one line counts" "$MARK **Windows OK at head abc1234**" Windows abc1234 0
+review "control: '**Test (Windows, Git Bash):** all cases pass' counts" "$MARK **Test (Windows, Git Bash):** all cases pass at abc1234." Windows abc1234 0
+
 # The merge gate reads the same form (suite seam: required OS from a deps file).
 GATE="$(native "$ROOT/helpers/merge-request-gate.cjs")"
 mkdir -p "$T/brain/.claude"

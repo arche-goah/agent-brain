@@ -41,7 +41,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from instance_key import is_self, key_in, self_key  # noqa: E402
+from instance_key import device_parked, is_self, key_in, self_key  # noqa: E402
+from project_dir import resolve_project_dir  # noqa: E402
+import json_file  # noqa: E402  (the one reader of a brain's JSON)
 from shared_answers import checked_head, own_named_numbers, own_shared_shas, sibling_keys_same_os  # noqa: E402
 from merge_ready import merge_ready  # noqa: E402  (the same answer open-items.py gives)
 
@@ -168,6 +170,29 @@ def moves(data, now, my_key="", shared_shas=frozenset(), asked=frozenset(), ask_
     return sorted(out, reverse=True)
 
 
+def pages(raw):
+    """One answer from `gh api graphql --paginate`: the pages arrive as JSON objects one after the other. Their search
+    nodes are joined into the first page; one object (the old single-page call, a fixture) is read as it stands.
+    Measured 2026-12-06 on a macOS instance: the start's one page of 100 read 100 of 109 open PRs."""
+    dec, i, docs = json.JSONDecoder(), 0, []
+    while True:
+        while i < len(raw) and raw[i].isspace():
+            i += 1
+        if i >= len(raw):
+            break
+        doc, i = dec.raw_decode(raw, i)
+        docs.append(doc)
+    if not docs:
+        raise ValueError("no JSON")
+    first = docs[0]
+    search = ((first.get("data") or {}).get("search") if isinstance(first, dict) else None)
+    if isinstance(search, dict):
+        for d in docs[1:]:
+            more = ((d.get("data") or {}).get("search") or {}) if isinstance(d, dict) else {}
+            search.setdefault("nodes", []).extend(more.get("nodes") or [])
+    return first
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--now", help="ISO time, default: now (for fixtures)")
@@ -175,12 +200,32 @@ def main():
     a = ap.parse_args()
     now = ts(a.now) if a.now else datetime.now(timezone.utc)
     sys.stdin.reconfigure(encoding="utf-8")  # gh writes UTF-8; Windows would decode cp1252 (OS-23)
+    # A failed or empty gh answer is said, never silence: silence reads as "nothing waits on you" (design review
+    # 2026-12-03: the bootup's PR query answered HTTP 502 on 2 of 3 tries and the start said nothing).
+    raw = sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
-    except Exception:
-        # The bootup reports a failed gh call itself; here no JSON stays silence.
+        data = pages(raw)
+    except ValueError:
+        print("!! PR moves NOT checked: gh gave no readable answer (offline, a 5xx, or a timeout) - rerun the start or "
+              "`python scripts/pr-ball.py` with the bootup's query")
+        return 0
+    if not isinstance(data, dict) or data.get("errors") or not ((data.get("data") or {}).get("search")):
+        err = (data.get("errors") or [{}])[0].get("message", "no search in the answer") if isinstance(data, dict) else "no object"
+        print(f"!! PR moves NOT checked: {str(err)[:120]}")
         return 0
     found = moves(data, now, self_key(), own_shared_shas(), own_named_numbers())
+    # A repo parked for THIS machine (open-items.json devices.<self>.parked) belongs to another machine of the
+    # brain: its moves are that machine's (2026-12-11: a content machine's start named a grandMA3-suite PR as waiting).
+    notes = []
+    cfg = json_file.load(Path(resolve_project_dir()) / ".claude" / "rules" / "open-items.json", {}, notes=notes)
+    for n in notes:
+        print(f"!! device park NOT read: {n}")
+    try:
+        dev_rx = device_parked(cfg)
+    except re.error as e:
+        print(f"!! device park NOT applied: a pattern in open-items.json devices does not compile ({e})")
+        dev_rx = []
+    found = [f for f in found if not any(r.search(f[1].split(" ", 1)[0]) for r in dev_rx)]
     # A cut search is said, never read as the whole list (measured 2026-11-03: 59 open PRs
     # against a page of 40 — the rest fell off silently).
     search = (data.get("data") or {}).get("search") or {}
@@ -191,7 +236,10 @@ def main():
         # ASCII only: Python prints through the console code page on Windows, and a dash
         # or middle dot arrived there as a replacement character (Windows runner, 2026-09-15).
         loud = "!! " if found[0][0] >= a.stall_hours else ""
-        print(loud + "PR waiting on you: " + " | ".join(text for _, text in found[:6]))
+        # a cut list says how much it cut (design review 2026-12-03: 33 moves, 6 printed, no count)
+        cut = f" ({min(6, len(found))} of {len(found)}, oldest first - the rest: `python scripts/open-items.py`)" \
+            if len(found) > 6 else ""
+        print(loud + f"PR waiting on you{cut}: " + " | ".join(text for _, text in found[:6]))
     return 0
 
 

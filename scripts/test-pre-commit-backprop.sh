@@ -29,7 +29,10 @@ o=$(hook "$R"); rc=$?
 [[ $rc -eq 0 && "$o" != *"does not block"* ]] && ok "no rule file staged: no report" || bad "no rule file staged" "rc=$rc out: $o"
 
 printf '%s\n' '- 2026-11-02 `fixture-term` runs only on the operator'"'"'s word' >> "$R/.claude/rules/feedback.md"
-gq -C "$R" add .claude/rules/feedback.md
+# the rule change carries the operator's word in the protocol (feedback-change-check, 2026-12-06), so this case
+# measures the backprop report alone
+mkdir -p "$R/docs/maintenance"; printf '%s\n' '## 2026-11-02 — fixture-term' 'Quote (2026-11-02): "fixture-term runs only on my word"' > "$R/docs/maintenance/feedback-protocol.md"
+gq -C "$R" add .claude/rules/feedback.md docs/maintenance/feedback-protocol.md
 o=$(hook "$R"); rc=$?
 [[ $rc -eq 0 ]] && ok "a new dated rule never blocks the commit" || bad "a new dated rule blocked" "rc=$rc out: $o"
 [[ "$o" == *"does not block"* && "$o" == *"CLAUDE.md:3"* ]] && ok "  ... and the older place naming its term is reported" \

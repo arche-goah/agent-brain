@@ -20,8 +20,9 @@ native() {
 }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 resolve() { for c in "core/$1" "$1"; do [ -f "$ROOT/$c" ] && { printf '%s' "$ROOT/$c"; return 0; }; done; return 1; }
+. "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 if [ $# -ge 1 ]; then GATE="$1"; else
-  GATE=$(resolve helpers/live-watchdog.cjs) || { echo "  --  live-watchdog not in this layout"; exit 0; }
+  need_subject GATE helpers/live-watchdog.cjs
 fi
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -29,8 +30,6 @@ NT=$(native "$T")
 fail=0
 must_block=0
 flipped=0
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 
 STUB="$T/always-allow.cjs"
 printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));" > "$STUB"
@@ -140,5 +139,4 @@ else
 fi
 
 echo
-[ "$fail" -eq 0 ] && echo "live-watchdog fixtures: ALL passed" || echo "FAILURE"
-exit "$fail"
+fixture_end

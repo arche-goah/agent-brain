@@ -214,6 +214,9 @@ zero: a field it cannot read is said as "not countable", never as 0. Measured on
 instance 2026-11-02 (audit-audit): three recorders reported 0 blocks over 31 real ones and two
 unreadable logs, seven fixtures were run by no loop, and a missing stop-check file was skipped
 without a word — each passed every existing fixture, because no fixture provoked the case.
+The contract every check meets — the design rules W1-W10 and the three mechanical guarantees CI holds (mutation
+probe, idiom lint, `RESULT` counts against main) — stands in `docs/check-design.md`; a new gate, lint or fixture is
+built against it, a shell fixture on `scripts/fixture-lib.sh`.
 
 ## 8. How changes flow between two brains
 

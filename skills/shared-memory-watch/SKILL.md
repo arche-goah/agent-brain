@@ -17,9 +17,15 @@ a quiet one. Two levels close that, and they are one mechanism, not two:
 Both share ONE cursor (`.claude-state/shared-memory-state.json` in the instance — runtime state, untracked; an old `config/` cursor is taken over once), so they
 never double-report, and nothing falls between them.
 
-**Watching more than shared memory** (PRs, comments, merges, parallel sessions)? Use skill
-`collab-watch`: its `scripts/collab-watch.sh` arms this watcher together with the others
-(own cursor and lock under `COLLAB_WATCH_STATE`) — do not arm both.
+**Watching another party means watching GitHub too** (operator decision 2026-12-07): an answer
+to a shared-memory request often comes as a PR comment, a review or a merge (measured that day:
+a whole-train check came as a PR comment, the plain watcher stayed silent and the operator saw it
+first). So for an awaited answer arm skill `collab-watch` (`scripts/collab-watch.sh`): it runs
+this watcher together with the GitHub channels — do not arm both. `helpers/watch-gate.cjs` holds a
+turn whose awaited entry has only this plain watcher alive. The plain watcher alone stays right for
+reading the shared memory itself, with nothing awaited from another party. The other half of the
+same decision: whoever reviews, comments on, approves or merges a PR mirrors it in one short
+shared-memory entry in the same turn (watch-gate case `review-mirror`).
 
 ## When to arm, unasked
 
@@ -38,8 +44,8 @@ never double-report, and nothing falls between them.
 ## How to arm
 
 ```
-Monitor({ command: "bash core/scripts/shared-memory-watch.sh watch 60",
-          description: "new commits in the shared-memory repo from other instances",
+Monitor({ command: "bash core/scripts/collab-watch.sh",   // an awaited answer: shared memory AND GitHub
+          description: "shared memory and GitHub activity of the other parties",
           timeout_ms: 1800000 })
 ```
 

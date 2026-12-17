@@ -14,6 +14,8 @@
  *   dir   the directory git runs in: the last `cd/pushd <dir>` earlier in the same command (PowerShell: cd, chdir,
  *         sl, Set-Location, Push-Location), then `env -C <dir>`, then each `git -C <dir>` in turn (git applies them
  *         relative to each other); `~` and `$HOME` are the home folder, a Git Bash drive path is made native (OS-19)
+ *         `$VAR`/`${VAR}` set by an assignment earlier in the same command is expanded; a variable it does not set
+ *         leaves the call marked `unresolved: true` (its dir is then a guess)
  *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
@@ -30,11 +32,25 @@ const SH_KEYWORD = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do'
 
 function home() { return process.env.HOME || process.env.USERPROFILE || os.homedir(); }
 
-function abs(base, d) {
+// A shell variable set earlier in the same command (`W=<dir>; git -C $W commit`, `export W=<dir> && cd $W`) is
+// expanded (measured 2026-12-06, macOS instance: `git -C $W commit -- mcp/scripts/x.sh` resolved to `<cwd>/$W`, whose
+// repo root is the cwd's, so a scratch worktree's files were recorded as `<brain>/mcp/scripts`, a folder that does not
+// exist). A variable this command does not set stays unknown: `unresolved` marks the call, the directory is a guess.
+const VAR = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+function expand(d, vars) {
+  return String(d).replace(VAR, (m, a, b) => {
+    const n = a || b;
+    if (Object.prototype.hasOwnProperty.call(vars, n)) return vars[n];
+    if (n === 'HOME') return home();
+    return m;
+  });
+}
+function abs(base, d, vars) {
   const h = home();
-  const s = String(d).replace(/^~(?=$|[\\/])/, h).replace(/^\$HOME(?=$|[\\/])/, h).replace(/^\$\{HOME\}(?=$|[\\/])/, h);
+  const s = expand(String(d).replace(/^~(?=$|[\\/])/, h), vars || {});
   return path.resolve(base, nativePath(s));
 }
+const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 
 const isGit = (w) => String(w).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'git';
 
@@ -42,23 +58,33 @@ function gitCalls(cmd, cwd, ps) {
   const segs = shellSegments(String(cmd || ''), ps);
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
+  let dirUnresolved = false;
+  const vars = {};
   const out = [];
+  const unknown = (d) => !ps && /\$/.test(expand(d, vars));
   for (const w of segs) {
     if (!w.length) continue;
+    // a segment of only assignments (`W=<dir>`, `export W=<dir>`) sets shell variables for the rest of the command
+    const aw = !ps && w[0] === 'export' ? w.slice(1) : w;
+    if (!ps && aw.length && aw.every((x) => ASSIGN.test(x))) {
+      for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2], vars); }
+      continue;
+    }
     if (ps ? DIR_PS.test(w[0]) : DIR_SH.test(w[0])) {
       const to = w.slice(1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
-      if (to && to !== '-') dir = abs(dir, to);
+      if (to && to !== '-') { dirUnresolved = unknown(to); dir = abs(dir, to, vars); }
       continue;
     }
     // prefixes before git: env [-C dir] [-u x] [VAR=x]..., sudo, VAR=x
-    let i = 0; let here = dir;
+    let i = 0; let here = dir; let unres = dirUnresolved;
+    const to = (d) => { if (unknown(d)) unres = true; here = abs(here, d, vars); };
     while (i < w.length && !isGit(w[i])) {
       const t = w[i];
       if (t === 'env' || /(^|\/)env$/.test(t)) {
         i += 1;
         while (i < w.length && !isGit(w[i])) {
-          if ((w[i] === '-C' || w[i] === '--chdir') && w[i + 1]) { here = abs(here, w[i + 1]); i += 2; continue; }
-          if (/^--chdir=/.test(w[i])) { here = abs(here, w[i].slice(8)); i += 1; continue; }
+          if ((w[i] === '-C' || w[i] === '--chdir') && w[i + 1]) { to(w[i + 1]); i += 2; continue; }
+          if (/^--chdir=/.test(w[i])) { to(w[i].slice(8)); i += 1; continue; }
           if (w[i] === '-u' || w[i] === '--unset') { i += 2; continue; }
           i += 1;
         }
@@ -74,17 +100,19 @@ function gitCalls(cmd, cwd, ps) {
     let j = 1;
     while (j < words.length && String(words[j]).startsWith('-')) {
       const t = words[j];
-      if (t === '-C' && words[j + 1] !== undefined) { here = abs(here, words[j + 1]); j += 2; continue; }
-      if (/^-C./.test(t)) { here = abs(here, t.slice(2)); j += 1; continue; }
+      if (t === '-C' && words[j + 1] !== undefined) { to(words[j + 1]); j += 2; continue; }
+      if (/^-C./.test(t)) { to(t.slice(2)); j += 1; continue; }
       // `--git-dir <repo>/.git` names the repository too; git reads its remotes from there (review of agent-brain #679,
       // 2026-11-26, Windows: `git --git-dir=<public>/.git commit` was judged in the cwd)
-      if (t === '--git-dir' && words[j + 1] !== undefined) { here = abs(here, words[j + 1]); j += 2; continue; }
-      if (t.startsWith('--git-dir=')) { here = abs(here, t.slice(10)); j += 1; continue; }
+      if (t === '--git-dir' && words[j + 1] !== undefined) { to(words[j + 1]); j += 2; continue; }
+      if (t.startsWith('--git-dir=')) { to(t.slice(10)); j += 1; continue; }
       if (WITH_VALUE.has(t)) { j += 2; continue; }
       j += 1;
     }
     if (j >= words.length) continue;
-    out.push({ dir: here, sub: words[j], args: words.slice(j + 1), words });
+    const call = { dir: here, sub: words[j], args: words.slice(j + 1), words };
+    if (unres) call.unresolved = true;
+    out.push(call);
   }
   return out;
 }

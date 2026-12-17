@@ -1,0 +1,44 @@
+# Does each fixture suite notice when the check it covers is broken? scripts/mutation-probe.py replaces every covered
+# subject by an always-allow stub, deletes it and inverts its decision; the covering suite must go red each time
+# (docs/check-design.md, weak-checks run 2026-11-29). The declared survivors only shrink against the base (--main-ref). No secrets, no network beyond checkout.
+#
+# Two modes, because a full run is too long for every PR (measured 2026-11-29 on the macOS instance under load: 216
+# pairs, 432 mutants, 1134 s with 4 jobs - about 19 minutes):
+#   pull_request  only the pairs whose subject or suite the PR changes (`--changed`), seconds to minutes
+#   train/*, the weekly schedule, workflow_dispatch   every pair
+name: mutation-probe
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: mutation probe (changed pairs on a PR, every pair on a train, the schedule and by hand)
+        env:
+          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+          FULL: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'train/') }}
+        run: |
+          if [ "$FULL" = "true" ] || [ -z "$BASE" ]; then
+            python3 scripts/mutation-probe.py --jobs 4 --main-ref origin/main --json "$RUNNER_TEMP/mutation-probe.json"
+          else
+            python3 scripts/mutation-probe.py --jobs 4 --changed "$BASE" --main-ref "$BASE" --json "$RUNNER_TEMP/mutation-probe.json"
+          fi

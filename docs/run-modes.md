@@ -19,7 +19,7 @@ The two modes behave alike except in ONE thing: interactive asks a question for 
 autonomous COLLECTS it in the instance's ledger and goes on. Everything else is one law for both (2026-11-18), above
 all the turn end: while own work is open — the autonomous run itself, entries the operator released in the session,
 the AI's own open session-start findings — a turn ends only on a question (interactive only), a `HAND STEP:` line, or a
-measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` line (idle Stop check, `helpers/autonomous-idle-gate.cjs`). The
+measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` line, or `RUNNING:` for an item a live background run works on (idle Stop check, `helpers/autonomous-idle-gate.cjs`). The
 mode question: optional in interactive whenever useful (a plan, then "work it through autonomously or stay
 interactive?"); due only after a switch from autonomous to interactive, as the last question.
 
@@ -81,6 +81,15 @@ end of a question dialog ("continue autonomously?") takes the same form: a mode 
 **Closing the session is no mode switch** (operator 2026-11-25: "closing always closes"): a close word ("close the
 session", "we're done for today"; the operator's language: `close_patterns`) ends the autonomous mode at once, with no
 question.
+**"Autonomous, only this dialog now"** (2026-11-29): when the autonomous gate has held a call behind an ask rule in this
+turn and the operator, answering the mode-confirm question, chooses an autonomous option that also names the dialog
+now ("dialog now", "only this dialog"; the operator's language: `dialog_now_patterns`), the run stays autonomous and
+that ONE call under the same rule goes to the harness dialog - once, and only in that turn (a new prompt, a timer or a
+notification ends it). Another rule, a second call, or a "dialog now" with nothing held before the question pass nothing.
+An operator prompt that orders the held step does not open it: matching a prompt to a tool call would be guesswork.
+**A question about one item** ("what about the 0.2 GB?"): when the operator's newest prompt is a question and its turn
+still runs, a question-tool call about the item it names passes (a shared number or a word of six letters or more in the
+call's question, header or options). The question tool only, in that turn; dialogs stay held, an order passes nothing.
 A remark in between ("status?", "the desk is running") keeps the mode. The operator's own language is instance data:
 `.claude/rules/autonomous-patterns.json` (`on_patterns`, `off_patterns`, `yes_patterns`, test cases in `_cases`) and the
 `ask_patterns` of `.claude/rules/open-items.json`; template `templates/rules-instance/autonomous-patterns.json`. An AI

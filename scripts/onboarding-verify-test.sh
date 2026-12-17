@@ -101,9 +101,12 @@ grep -q "^SKIP 12 Shared-memory self" "$B7/docs/maintenance/$NAME" && ok "self: 
   || bad "self: no checkout did not SKIP"
 mkdir -p "$T/smr"
 ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
-    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 ); vrc=$?
 grep -q "^FAIL 12 Shared-memory self" "$B7/docs/maintenance/$NAME" && ok "self: unset, FAIL" \
   || bad "self: unset did not FAIL"
+# the verdict is the exit code too (mutation probe 2026-12-01: with the exit inverted every case here stayed green -
+# the suite read the report file and never what the script returned)
+[ "$vrc" != 0 ] && ok "a report with a FAIL line ends with a non-zero exit" || bad "a FAIL in the report, exit 0"
 printf '{"env":{"SHARED_MEMORY_SELF":"me-test"}}\n' > "$B7/.claude/settings.json"
 ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
     SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )

@@ -332,5 +332,59 @@ with tempfile.TemporaryDirectory() as d:
           "the deep-check price is the median of the local run records")
     check(bool(got) and "(brain-scan ~1.5M tokens)" in got[0], "a workflow without a record keeps the fallback")
 
+    # ── new holds without class/level/replaces are counted (AA-31) ───────────
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bsp", PREP)
+    bsp = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(Path(PREP).parent))
+    spec.loader.exec_module(bsp)
+    h = Path(d) / "holds"
+    h.mkdir()
+    genv = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def commit(day, checks):
+        write(h / ".claude/rules/stop-checks.json", json.dumps({"checks": checks}))
+        e = {**genv, "GIT_AUTHOR_DATE": f"{day}T12:00:00", "GIT_COMMITTER_DATE": f"{day}T12:00:00"}
+        subprocess.run(["git", "init", "-q"], cwd=h, env=e)
+        subprocess.run(["git", "add", "-A"], cwd=h, env=e)
+        subprocess.run(["git", "commit", "-q", "-m", day], cwd=h, env=e)
+    full = {"class": "U", "level": "hold", "replaces": "nothing"}
+    commit("2026-09-01", [{"label": "OLD", "marker": "OLD-G", "mode": "block"}, {"label": "REC", "marker": "REC-G", "mode": "record"}])
+    commit("2026-10-05", [{"label": "OLD", "marker": "OLD-G", "mode": "block"}, {"label": "REC", "marker": "REC-G", "mode": "block"},
+                          {"label": "NEWBARE", "marker": "NB", "mode": "block"},
+                          {"label": "NEWFULL", "marker": "NF", "mode": "block", "hold": full},
+                          {"label": "NEWREC", "marker": "NR", "mode": "record"}])
+    got = bsp.new_holds(h, "2026-10-01")
+    check(len(got) == 1 and "2 of 3" in got[0]["title"] and "NEWBARE" in got[0]["title"] and "REC," in got[0]["title"] + ",",
+          "a Stop check that blocks since the last scan and names no class/level/replaces is counted")
+    check("NEWFULL" not in got[0]["title"].split(":", 1)[1].split(" - ")[0] and "OLD" not in got[0]["title"].split(":", 1)[1].split(" - ")[0],
+          "a row with the hold object and a check that already blocked stay silent")
+    check(bsp.new_holds(h, "2026-10-06") == [], "nothing new since a later scan is silent")
+    commit("2026-10-10", [{"label": "OLD", "marker": "OLD-G", "mode": "block"}, {"label": "REC", "marker": "REC-G", "mode": "block"},
+                          {"label": "NEWBARE", "marker": "NB", "mode": "block"},
+                          {"label": "NEWFULL", "marker": "NF", "mode": "block", "hold": full},
+                          {"label": "NEWREC", "marker": "NR", "mode": "record"},
+                          {"label": "NOMODE", "marker": "NM"},
+                          {"cmd": "scripts/hooks/anon-gate.cjs", "mode": "block"}])
+    try:
+        got = bsp.new_holds(h, "2026-10-06")
+    except Exception as e:  # CHECK-OK: the crash itself is the red case, reported as a failed check
+        got = [{"title": f"raised {type(e).__name__}: {e}"}]
+    check(len(got) == 1 and "NOMODE" in got[0]["title"],
+          "a row without mode blocks in the dispatcher and is counted like a block row")
+    check(len(got) == 1 and "scripts/hooks/anon-gate.cjs" in got[0]["title"] and "2 of 2" in got[0]["title"],
+          "a block row without label and marker is named by its cmd and stops nothing")
+    # a row with no label, marker or cmd cannot run in the dispatcher: dropped, never keyed by its position
+    # (review of #1078: a row inserted before two bare rows made one look new as `row 5`)
+    base = [{"label": "OLD", "marker": "OLD-G", "mode": "block"}, {"mode": "block"}, {"mode": "block"}]
+    commit("2026-10-15", base)
+    commit("2026-10-20", [base[0], {"label": "LATEREC", "marker": "LR", "mode": "record"}] + base[1:])
+    got = bsp.new_holds(h, "2026-10-16")
+    check(got == [], "a row inserted before bare rows makes none of them look new")
+    commit("2026-10-25", base + [{"mode": "block"}, {"mode": None}])
+    got = bsp.new_holds(h, "2026-10-21")
+    check(got == [], "a new row with no label, marker or cmd is not counted")
+
 print(f"brain-scan-prep-test: {'all checks passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

@@ -22,8 +22,12 @@
  * (Bash without run_in_background); the same command detached is the defined path.
  * `monitor_only: true` = the rule fires only for a Monitor command — a stream whose buffering decides
  * whether its events arrive at all (a background Bash reports once at its end; buffering is moot there).
+ * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
+ * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
+ * the harness bounds it (timeout_ms).
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
- * Every newly discovered shortcut gets added there as a rule — the system learns.
+ * A newly discovered shortcut gets a rule there only when no existing part - a tool, a default, one reader - can keep
+ * it from arising (rules/thinking-protocol.md, Fewest holds).
  *
  * OPERATOR'S WORD (added 2026-10-12): a rule whose documented path is "agree it with the
  * operator first" may set `needs_operator_word: true`. Then the marker alone does not open
@@ -77,7 +81,7 @@ const MESSAGE_ARG = /(^|\s)(?:-m|--message|--body|--title|--subject)(?:\s+|=)("(
 
 function stripMessages(cmd) {
   return cmd.replace(MESSAGE_ARG, (match, lead, text) =>
-    text[0] === '"' && /\$\(|`/.test(text) ? match : `${lead}<MESSAGE-STRIPPED>`);
+    text[0] === '"' && /\$\(|`/.test(text) ? match : `${lead}MESSAGE-STRIPPED`);
 }
 
 // TOOL RULES (added 2026-10-11): a tool environment that is meant to be driven through its MCP
@@ -123,28 +127,97 @@ function literalPipes(cmd) {
   return out;
 }
 
-function readJson(p) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; }
+// A byte-order mark is read past (Windows editors write one); a rules file that exists but still does not parse is
+// recorded in `unreadable` and named by `--check` - before, it dropped every rule in it without a word (audit-audit
+// 2026-12-14 AA-6). Like a broken rule it holds nothing (Fewest holds).
+const unreadable = [];
+function readJson(p, rulesFile) {
+  try {
+    const text = fs.readFileSync(p, 'utf8');
+    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (e) {
+    if (rulesFile && e.code !== 'ENOENT') unreadable.push(`${p}: ${e.message}`);
+    return null;
+  }
+}
+
+// COMMAND WORDS (2026-12-12, macOS instance): a rule about RUNNING a script reads the programs the line runs, not its
+// text. The foreground rule for the two lint wrappers matched a script name that stood only in a quoted register value
+// after "(" ("... (core-push-lint.sh writes <sha>.red; ...)") - three holds that day, none ran a lint; the regex took the
+// "(" inside the quotes for a subshell. A rule with `command_word` (a regex on the program's file name) is tested
+// against the first word of every segment (shell-segments.cjs: split only outside quotes) after assignments and the
+// wrappers env/command/exec/nohup/time/bash/sh/zsh and the loop keywords. A quoted word in that place is the program
+// too (review of #1030: excluding it let `bash "core/scripts/x.sh"` pass); `$X` / `${X}` inside the word is expanded
+// from an assignment of the same line (`L=<path>; bash "$L"`, `D=<dir>; bash "$D/x.sh"`), a variable left unresolved
+// names no program; a subshell's `(` `)` and backticks around the word are dropped (`(x.sh)`, `$(x.sh)`).
+const WRAPPER_WORDS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'bash', 'sh', 'zsh', 'until', 'while', 'if',
+  'then', 'do', 'else', '!']);
+function commandWords(cmd) {
+  const { segments, words } = require('./shell-segments.cjs');
+  const vars = {}; const out = [];
+  for (const seg of segments(cmd)) {
+    const ws = words(seg);
+    let i = 0, afterWrapper = false;
+    for (; i < ws.length; i++) {
+      const a = /^([A-Za-z_]\w*)=(.*)$/.exec(ws[i].w);
+      if (a) { vars[a[1]] = a[2]; afterWrapper = false; continue; }
+      if (!ws[i].q && WRAPPER_WORDS.has(ws[i].w)) { afterWrapper = true; continue; }
+      if (afterWrapper && !ws[i].q && ws[i].w.startsWith('-')) continue;   // env -i, bash -x
+      break;
+    }
+    if (i >= ws.length) continue;
+    const w = ws[i].w.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, n) => (vars[n] !== undefined ? vars[n] : m))
+      .replace(/^[(`]+/, '').replace(/[)`;]+$/, '');
+    if (w && !/^\$\{?[A-Za-z_]\w*\}?$/.test(w)) out.push(w);
+  }
+  return out;
 }
 
 function compile(list, source) {
   if (!Array.isArray(list)) return [];
   return list
-    .filter((r) => r && r.pattern && r.was && (r.stattdessen || r.instead))
+    .filter((r) => r && (r.pattern || r.command_word) && r.was && (r.stattdessen || r.instead))
     .map((r) => {
       try {
-        return { re: new RegExp(r.pattern), was: r.was, instead: r.stattdessen || r.instead,
+        // `command_word` alone: the line runs that program. With a `pattern` too: it runs it AND the pattern matches
+        // (a rule about HOW it is run, e.g. without --fast, keeps its pattern for that part).
+        const cw = r.command_word ? toRegExp(String(r.command_word)) : null;
+        const pre = r.pattern ? toRegExp(String(r.pattern)) : null;
+        return { re: pre || cw, was: r.was, instead: r.stattdessen || r.instead,
+                 test: cw ? (c) => commandWords(c).some((w) => cw.test(w.split(/[\\/]/).pop())) && (!pre || pre.test(c))
+                   : undefined,
                  // 'raw': the command with its message text left in — for a rule about the FORM of
                  // that text (multi-line text belongs in a file), which the cut below would hide.
                  target: r.target === 'path' ? 'path' : r.target === 'raw' ? 'raw' : 'command', source,
                  needsOperatorWord: r.needs_operator_word === true,
                  foregroundOnly: r.foreground_only === true, monitorOnly: r.monitor_only === true,
+                 backgroundOnly: r.background_only === true,
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
-                 prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null };
-      } catch (_) { return null; }
+                 prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null,
+                 ownPr: r.own_pr === true };
+      } catch (e) {
+        broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
+        return null;
+      }
     })
     .filter(Boolean);
+}
+
+// A pattern JavaScript cannot compile used to drop its rule without a word: measured 2026-12-09 on a Windows
+// instance, a rule written with Python's leading inline flag `(?s)` had guarded nothing for two days, and nobody
+// knew. Two answers: a LEADING inline flag group (`(?s)`, `(?i)`, `(?si)` - the form Python and PCRE writers use)
+// becomes the JS flags it means, and the rule works; any other pattern that does not compile is recorded in
+// `broken`, written to the log once per rule and day, and named at the session start (`--check`, run by
+// helpers/session-bootup.sh). It holds nothing: the translation closes the measured case, the rest is an edge
+// case whose visibility is enough (core PR #918, "Fewest holds"; macOS review of #895, 2026-12-10).
+const broken = [];
+function toRegExp(pattern) {
+  try { return new RegExp(pattern); } catch (e) {
+    const m = /^\(\?([imsu]+)\)/.exec(pattern);
+    if (!m) throw e;
+    return new RegExp(pattern.slice(m[0].length), [...new Set(m[1])].join(''));
+  }
 }
 
 function walkUpFor(start, name, maxUp) {
@@ -240,12 +313,12 @@ function registerRules(project) {
 
 function loadRules() {
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
-  const rules = compile(readJson(`${project}/.claude/rules/mechanism-rules.json`), 'this instance');
+  const rules = compile(readJson(`${project}/.claude/rules/mechanism-rules.json`, true), 'this instance');
   try { rules.push(...registerRules(project)); } catch (_) {}
   let files = [];
   try { files = toolRuleFiles(project); } catch (_) { files = []; }
   for (const f of files) {
-    const data = readJson(f);
+    const data = readJson(f, true);
     if (data && Array.isArray(data.rules)) rules.push(...compile(data.rules, data.tool || path.dirname(f)));
   }
   return rules;
@@ -346,6 +419,79 @@ function operatorWordMissing(justification, project, transcript) {
   return missing;
 }
 
+// `own_pr: true` (release probe 2.1.14, the operator's instance): a rule that holds `gh pr merge` because a PR belongs to
+// its author lets a PR pass whose body carries THIS instance's key - the author is the one merging. Measured: the three
+// merges of the release (#992 #993 #994, all opened by the merging instance) each needed a MECHANISM-OK; the rule could
+// not tell its own PR from another's. CI, OS checks, open findings and the other instance's content review stay with
+// merge-request-gate and content-review-gate, which run on the same call. Unreadable PR or no key = the rule holds.
+// Review of #1023 (2026-12-15): the target came from a PR URL anywhere in the line (a comment included), only the first
+// of two merges was read, and a foreign body that quoted our key passed. Now: exactly one `gh pr merge` call (shell
+// comments dropped by the one parser), its target is that call's own argument (a number with --repo, or a PR URL), and
+// "own" is scripts/instance_key.py is_self - the author is the viewer's login AND the body's FIRST key is ours (no key =
+// not own, stricter than is_self, as before).
+const MERGE_VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
+  '--author-email', '--match-head-commit']);
+function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh` on
+  let repo = '';
+  let sel = '';
+  for (let i = 3; i < w.length; i++) {
+    const x = String(w[i]);
+    if (/^--repo=/.test(x)) { repo = x.slice(7); continue; }
+    if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
+    if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
+    if (!x.startsWith('-') && !sel) sel = x;
+  }
+  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
+  if (url) return { repo: url[1], nr: url[2] };
+  return /^\d+$/.test(sel) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, nr: sel } : null;
+}
+function ownPr(cmd, project, ps) {
+  try {
+    const mrg = require('./merge-request-gate.cjs');
+    const { invocations } = require('./published-text.cjs');
+    const { keyFor, selfId } = require('./instance-key-gate.cjs');
+    const key = keyFor(selfId(project));
+    const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
+    if (!key || !calls || calls.length !== 1) return false;
+    const t = mergeTarget(calls[0]);
+    if (!t) return false;
+    const pr = mrg.readPr(t);
+    const author = String((pr.author && pr.author.login) || '').toLowerCase();
+    const first = /<!--\s*instance-key:\s*([0-9a-f]{6,40})\s*-->/i.exec(String(pr.body || ''));
+    return !!author && author === mrg.viewerLogin().toLowerCase() && !!first && first[1].toLowerCase() === key;
+  } catch (_) { return false; }   // CHECK-OK: unreadable = not own, the rule holds (strict side)
+}
+
+// One `BROKEN RULE` line per rule and day: the log is read only while a rule is broken, so a clean rules file costs
+// nothing here.
+function logBroken(project) {
+  const file = `${project}/.claude-state/mechanism-guard.log`;
+  const day = new Date().toISOString().slice(0, 10);
+  let seen = '';
+  // CHECK-OK: no log yet means nothing was logged today - the line is written, nothing is allowed here
+  try { seen = fs.readFileSync(file, 'utf8'); } catch (_) {}
+  const fresh = broken.filter((b) => !seen.split('\n').some((l) => l.startsWith(day)
+    && l.includes(` BROKEN RULE (${b.source}) ${b.id}: `)));
+  if (!fresh.length) return;
+  try {
+    fs.appendFileSync(file, fresh.map((b) => `${new Date().toISOString()} BROKEN RULE (${b.source}) ${b.id}: ${b.error}\n`).join(''));
+  } catch (_) {}
+}
+
+// `--check`: the session start names every rule that does not compile (helpers/session-bootup.sh), one line each;
+// silent when every rule compiles.
+if (process.argv[2] === '--check') {
+  loadRules();
+  for (const b of broken) {
+    console.log(`!! mechanism-guard: rule ${b.id} (${b.source}) does not compile in JavaScript and guards nothing: ${b.error}`
+      + ' - fix its pattern in the rules file (a leading (?s)/(?i) is translated, other Python-only syntax is not)');
+  }
+  for (const u of unreadable) {
+    console.log(`!! mechanism-guard: rules file ${u} - it cannot be read, so none of its rules guards anything; fix the JSON`);
+  }
+  hookExit(0);
+}
+
 let input = '';
 process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', () => {
@@ -375,22 +521,28 @@ process.stdin.on('end', () => {
   const marker = /MECHANISM-OK:([\s\S]*)$/.exec(cmd);
   const project = process.env.CLAUDE_PROJECT_DIR || '.';
   const rules = loadRules();
-  if (marker && !rules.some((r) => r.needsOperatorWord)) hookExit(0);
+  // A broken rule guards nothing. It is named, never held on (Fewest holds, #918): one log line per rule and day -
+  // not one per tool call - and one start line per session (`--check` below, run by the session start).
+  if (broken.length) logBroken(project);
 
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the
   // shared extraction blanks exactly those values and leaves every other byte for the rules
   // (published-text.cjs). A line it cannot read to the end keeps the two older cuts.
   const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)));
+  let held = false;
   for (const r of rules) {
     const hit = r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
-    if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)) continue;
+    if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)
+        || (r.backgroundOnly && (!background || monitor))) continue;
     if (r.prRepos) {
       let targets = [];
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
       if (!targets.some((t) => r.prRepos.includes(t))) continue;
     }
+    if (r.ownPr && !marker && ownPr(cmd, project, hinTool === 'PowerShell')) continue;
+    held = true;
     let missing = [];
     if (marker) {
       if (!r.needsOperatorWord) continue;
@@ -418,7 +570,9 @@ process.stdin.on('end', () => {
     const what = String(r.was).split(/\s(?:—|-)\s|:\s\S+\s20\d\d-\d\d-\d\d|\.\s/)[0].slice(0, 200);
     const msg =
       `MECHANISM CHECK (${r.source}): ${what}\n` +
-      `Documented path: ${r.instead}\n` + how;
+      // `{core}` in a rule's text is this core's folder, absolute: a relative `scripts/x` does not run from a brain's
+      // root, where the core is `core/` (review of #1075)
+      `Documented path: ${String(r.instead).replace(/\{core\}/g, path.join(__dirname, '..').replace(/\\/g, '/'))}\n` + how;
     cmd = cmd || `write ${filePath}`;
     try {
       fs.appendFileSync(
@@ -453,6 +607,18 @@ process.stdin.on('end', () => {
         },
       }));
       hookExit(0);
+    }
+  }
+  // A marker no rule of this guard needed (release probe 2.1.14: two pushes onto train/next carried MECHANISM-OK written
+  // ahead, no rule held them, and each counted as an override). Said once as context, never held: the marker is dropped
+  // next time. Not said when the command is a long run the marker opens, nor for a file write (it carries no marker).
+  if (marker && !held && isShell(hinTool)) {
+    let lr = null;
+    if (!background) { try { lr = require('./long-runs.cjs').longRunScript(stripped, project, transcript, hinCwd); } catch (_) {} }   // CHECK-OK: unreadable long-run list = the note may be said, it holds nothing
+    if (!lr) {
+      console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext:
+        'mechanism-guard: none of its rules holds this command - the MECHANISM-OK marker was not needed here; leave it ' +
+        'off next time (a marker passes a hold, it is no habit; shared-working-copy-guard reads the same marker for its own holds).' } }));
     }
   }
   hookExit(0);

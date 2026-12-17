@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # core-merge-lint.sh <pr> — the core's CI lint on the state a merge would CREATE: the PR head with
-# today's main merged in, in a throwaway checkout. Green writes a stamp the merge gate reads
-# (<brain>/.claude-state/core-merge-lint/<head>-<main>.ok); a moved head or main makes the stamp stale.
+# today's state of its BASE branch merged in (main, or train/next for a release member), in a throwaway
+# checkout. Green writes a stamp the merge gate and the release queue read
+# (<brain>/.claude-state/core-merge-lint/<head>-<base sha>.ok); a moved head or base makes the stamp stale.
+# The base is the PR's baseRefName since 2026-12-11 (before: always main - a PR into train/next got a stamp
+# for a state it would never merge into, and "the base moved since the stamp" could not be read).
 # long-run: detached
 #
 # WHY (ported 2026-11-17 from an instance alpha, in use since 2026-10-28 in 129 sessions): the core
@@ -16,6 +19,15 @@
 # CORE_LINT_REPO=<owner/name> overrides. Clone cache: CORE_MERGE_LINT_CLONE (default
 # ~/.cache/agent-brain/core-merge-lint). Leak watch list: <brain>/.claude/rules/leak-names.json.
 # Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run.
+#
+# One tree per run (2026-12-15, measured on the macOS instance): every run used to check out its merged state in the
+# ONE shared clone (`checkout --force` + `clean`, no lock). Runs started side by side swapped each other's tree
+# mid-run - the clone's reflog showed 3 overlapping pairs in 8 runs, one false RED and several GREENs read on a tree
+# that was not the PR's. The only way around it (a clone per run via CORE_MERGE_LINT_CLONE) stood in a guard text.
+# Now the clone is an object store only: each run fetches into refs of its own (refs/merge-lint/<run>/) and lints in
+# a worktree of its own, <clone>.runs/pr-<pr>-<pid>, removed when the run ends. Parallel runs, two on the same PR
+# included, share objects and nothing else; a run killed hard leaves a worktree whose pid is gone, and the next run
+# removes it. CORE_MERGE_LINT_CLONE still names the store.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/project-dir.sh"
@@ -26,35 +38,73 @@ case "$REPO" in */*) ;; *) echo "core-merge-lint: no core repo (origin of $HERE/
 ROOT="$(resolve_project_dir "$HERE")"
 CLONE="${CORE_MERGE_LINT_CLONE:-$HOME/.cache/agent-brain/core-merge-lint}"
 STAMPS="${CORE_MERGE_LINT_STAMPS:-$ROOT/.claude-state/core-merge-lint}"
-mkdir -p "$STAMPS" "$(dirname "$CLONE")"
-[ -d "$CLONE/.git" ] || git clone --quiet "https://github.com/$REPO" "$CLONE" || exit 2
+RUNS="$CLONE.runs"; RUN="pr-$PR-$$"; WT="$RUNS/$RUN"
+mkdir -p "$STAMPS" "$RUNS"
+# Two first runs at once must not clone into one path: clone aside, then rename (the rename system call fails on a
+# directory another run filled meanwhile - its clone serves; never `mv`, which would move the clone INTO it).
+if [ ! -d "$CLONE/.git" ]; then
+  git clone --quiet --no-checkout "https://github.com/$REPO" "$CLONE.new-$$" || { rm -rf "$CLONE.new-$$"; exit 2; }
+  # an empty store folder (a run killed before its clone landed) would fail the rename on Windows, where it does not
+  # replace an existing folder; rmdir removes only an empty one (review of #1091)
+  rmdir "$CLONE" 2>/dev/null
+  "$PY" -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$CLONE.new-$$" "$CLONE" 2>/dev/null || rm -rf "$CLONE.new-$$"
+  [ -d "$CLONE/.git" ] || exit 2
+fi
+G() { git -C "$CLONE" -c gc.auto=0 -c maintenance.auto=false "$@"; }   # no auto gc under a parallel run's objects
+# ... and none from a git call this script does not make itself (a run's worktree, a hand call into the store): the
+# store's own config says it once (review of #1091: the -c flags reached only G's calls)
+[ "$(git -C "$CLONE" config --get gc.auto)" = 0 ] || git -C "$CLONE" config gc.auto 0
+[ "$(git -C "$CLONE" config --get maintenance.auto)" = false ] || git -C "$CLONE" config maintenance.auto false
+# A run's leftovers: its worktree and its refs. Removed at its own end, and for any run whose pid is gone (killed hard).
+# The pid is read in THIS shell's namespace: Git Bash, MSYS2 and WSL with one HOME share a store but not their pids, so
+# a run of another of them reads as gone and is swept - give each its own CORE_MERGE_LINT_CLONE (review of #1091).
+drop_run() {
+  local r
+  G worktree remove --force "$RUNS/$1" >/dev/null 2>&1 || rm -rf "${RUNS:?}/$1"
+  for r in $(G for-each-ref --format='%(refname)' "refs/merge-lint/$1/"); do G update-ref -d "$r"; done
+}
+for d in $( (ls "$RUNS"; G for-each-ref --format='%(refname)' refs/merge-lint/ | cut -d/ -f3) 2>/dev/null | sort -u); do
+  pid="${d##*-}"
+  case "$pid" in ''|*[!0-9]*) continue ;; esac
+  kill -0 "$pid" 2>/dev/null || drop_run "$d"
+done
+G worktree prune
+. "$HERE/busy-tree.sh"
+trap 'busy_tree_clear; drop_run "$RUN"' EXIT
 # The PR's head is its BRANCH, not refs/pull/N/head: measured 2026-10-31 (#128) GitHub's pull ref stood
 # one push behind the branch and headRefOid — the lint judged a stale head. The branch name comes from the
 # API (a name does not go stale); a fork PR (no branch here) falls back to the pull ref.
-branch="$(gh pr view "$PR" -R "$REPO" --json headRefName,isCrossRepository -q 'select(.isCrossRepository|not) | .headRefName' 2>/dev/null)"
+IFS="|" read -r branch base < <(gh pr view "$PR" -R "$REPO" --json headRefName,isCrossRepository,baseRefName \
+  -q '[(if .isCrossRepository then "" else .headRefName end), .baseRefName] | join("|")' 2>/dev/null)
+base="${base:-main}"   # an unreadable base keeps the old reading: main
 src="${branch:+refs/heads/$branch}"; src="${src:-pull/$PR/head}"
-git -C "$CLONE" fetch --quiet origin main "+$src:refs/remotes/origin/pr-$PR" || exit 2
-head="$(git -C "$CLONE" rev-parse "refs/remotes/origin/pr-$PR")"
-main="$(git -C "$CLONE" rev-parse origin/main)"
-# main is in the head: the merge creates nothing new — the merged tree IS the head's (measured 2026-11-01: a
+# Into the run's own refs: two runs never take one ref lock. FETCH_HEAD is one file for all runs - not written.
+G fetch --quiet --no-write-fetch-head origin "+refs/heads/$base:refs/merge-lint/$RUN/base" "+$src:refs/merge-lint/$RUN/head" || exit 2
+head="$(G rev-parse "refs/merge-lint/$RUN/head")"
+basesha="$(G rev-parse "refs/merge-lint/$RUN/base")"
+# ci-lint-local.sh reads origin/main (its PR-view stand-ins); a lost race on this one shared ref only skips the update.
+G update-ref "refs/remotes/origin/$base" "$basesha" 2>/dev/null || true   # CHECK-OK: a convenience ref; the verdict reads the run's own refs
+# the base is in the head: the merge creates nothing new — the merged tree IS the head's (measured 2026-11-01: a
 # train's merge commit and its head shared one tree), and the CI at the head judged exactly it.
-if git -C "$CLONE" merge-base --is-ancestor "$main" "$head"; then
-  printf '%s\n' "main ${main:0:7} is in head ${head:0:7}: merged state = head, CI at the head counts" > "$STAMPS/$head-$main.ok"
-  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + main ${main:0:7} — main is in the head, the merged state is the head (CI at the head counts)"
+if G merge-base --is-ancestor "$basesha" "$head"; then
+  printf '%s\n' "$base ${basesha:0:7} is in head ${head:0:7}: merged state = head, CI at the head counts" > "$STAMPS/$head-$basesha.ok"
+  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $base is in the head, the merged state is the head (CI at the head counts)"
   exit 0
 fi
-git -C "$CLONE" checkout --quiet --detach --force "$head" || exit 2
+# git's own reason is kept: a bare exit 2 said nothing about a locked index, a full disk or a stale path (review of #1091)
+if ! wterr="$(G worktree add --quiet --detach "$WT" "$head" 2>&1)"; then
+  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: ${wterr:-git gave no reason}" >&2; exit 2
+fi
+busy_tree_mark "$WT" "core-merge-lint PR #$PR"   # the mark sits in this worktree's own git dir: it names this tree
 # The merged state's leak scan with the brain's watch list (2026-11-04: a local scan without the list said 0
 # findings where the CI, reading its secret list, went red).
 NAMES="${CORE_PUSH_LINT_NAMES:-$ROOT/.claude/rules/leak-names.json}"
 if [ -f "$NAMES" ]; then LEAK_NAMES_JSON="$(cat "$NAMES")"; export LEAK_NAMES_JSON; fi
-git -C "$CLONE" clean -fdq
-if ! git -C "$CLONE" -c user.email=lint@local -c user.name=lint merge --quiet --no-edit "$main" >/dev/null 2>&1; then
-  git -C "$CLONE" merge --abort >/dev/null 2>&1
-  echo "core-merge-lint: PR #$PR head ${head:0:7} does not merge cleanly with main ${main:0:7}"; exit 1
+if ! git -C "$WT" -c gc.auto=0 -c maintenance.auto=false -c user.email=lint@local -c user.name=lint \
+    merge --quiet --no-edit "$basesha" >/dev/null 2>&1; then
+  echo "core-merge-lint: PR #$PR head ${head:0:7} does not merge cleanly with $base ${basesha:0:7}"; exit 1
 fi
-. "$HERE/busy-tree.sh"; trap busy_tree_clear EXIT; busy_tree_mark "$CLONE" "core-merge-lint PR #$PR"
-out="$(bash "$CLONE/scripts/ci-lint-local.sh" 2>&1)"; rc=$?
+out="$(bash "$WT/scripts/ci-lint-local.sh" 2>&1)"; rc=$?
 summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
 
 # The neighbours' fixtures on the merged state: ci-lint-local runs the lint jobs only; the fixtures live in the
@@ -64,24 +114,28 @@ summary="$(printf '%s\n' "$out" | grep -a 'ci-lint-local:' | tail -1)"
 . "$HERE/reader-fixtures.sh"
 fixtures=()
 while IFS= read -r f; do
-  [ -n "$f" ] && fixtures+=("$CLONE/$f")
-done < <(reader_fixtures "$CLONE" "$main...$head")
+  [ -n "$f" ] && fixtures+=("$WT/$f")
+done < <(reader_fixtures "$WT" "$basesha...$head")
 fx_fail=0; fx_n=0
-# read line by line, not `for t in $(…)`: the clone path can hold a space (a Windows profile name, OS-10)
+# line by line (the clone path can hold a space - a Windows profile name, OS-10), side by side as in core-push-lint.sh
+MLOGS="$(mktemp -d)"
+printf '%s\n' "${fixtures[@]:-}" | sort -u | grep -av '^$' > "$MLOGS/.list"
+fx_n=$(grep -ac . "$MLOGS/.list")
+fixtures_run "$PWD" "$MLOGS" < "$MLOGS/.list"
 while IFS= read -r t; do
   [ -n "$t" ] || continue
-  fx_n=$((fx_n + 1))
-  case "$t" in *.py) "$PY" "$t" >/dev/null 2>&1 ;; *.cjs) node "$t" >/dev/null 2>&1 ;; *) bash "$t" >/dev/null 2>&1 ;; esac
-  [ $? -eq 0 ] || { fx_fail=$((fx_fail + 1)); echo "  FAIL fixture on the merged state: scripts/$(basename "$t")"; }
-done < <(printf '%s\n' "${fixtures[@]:-}" | sort -u)
+  fx_fail=$((fx_fail + 1)); echo "  FAIL fixture on the merged state: scripts/$(basename "$t")"
+  # the log is removed below: its tail is the only trace of WHY (until 2026-12-15 the file name alone)
+  [ -f "$MLOGS/$(basename "$t").log" ] && tail -n 8 "$MLOGS/$(basename "$t").log" | sed 's/^/      | /'
+done < <(sort "$MLOGS/.failed")
+rm -rf "$MLOGS"
 [ "$fx_fail" -eq 0 ] || rc=1
 summary="$summary; $fx_n neighbour fixture(s), $fx_fail failed"
-git -C "$CLONE" checkout --quiet --detach --force "$head"
 if [ "$rc" -eq 0 ]; then
-  printf '%s\n' "$summary" > "$STAMPS/$head-$main.ok"
-  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + main ${main:0:7} — $summary"
+  printf '%s\n' "$summary" > "$STAMPS/$head-$basesha.ok"
+  echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $summary"
   exit 0
 fi
 printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
-echo "core-merge-lint: RED PR #$PR head ${head:0:7} + main ${main:0:7}"
+echo "core-merge-lint: RED PR #$PR head ${head:0:7} + $base ${basesha:0:7}"
 exit 1

@@ -71,12 +71,79 @@ expect "cmd /c python runs a doc file" deny "$(call PowerShell "{\"command\":$(j
 expect "the call operator & python runs a doc file" deny "$(call PowerShell "{\"command\":$(js "& python $N")}")"
 expect "Get-Content piped into Invoke-Expression runs a doc file" deny "$(call PowerShell "{\"command\":$(js "Get-Content $N -Raw | Invoke-Expression")}")"
 expect "grep of a doc file is no run (control)" allow "$(call Bash "{\"command\":$(js "grep import $N")}")"
+# 2026-12-05 (grandma3 session): a doc path that is the ARGUMENT of a script file is no run of the doc
+printf 'x\n' > "$T/areas.cjs"; S="$(native "$T/areas.cjs")"
+expect "a doc file passed as an argument to a script file is no run" allow "$(call Bash "{\"command\":$(js "node $S claim $N")}")"
+expect "negative control: the same doc run by the interpreter directly still runs" deny "$(call Bash "{\"command\":$(js "node $N")}")"
+# 2026-12-08 (macOS instance): a ledger that QUOTES the AppleScript key path, named next to a runner
+mkdir -p "$T/docs"; printf -- '- [ ] window lock: tell "%s" to %s "a" was seen once\n' "$SE" "$KS" > "$T/docs/ledger.md"
+printf 'print(1)\n' > "$T/reconcile.py"
+expect "a ledger handed to a reading script as an option value is no run" allow "$(call Bash "{\"command\":$(js "$P3 reconcile.py --ledger docs/ledger.md --ids a,b")}")"
+expect "a ledger read in another segment than the runner is no run" allow "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md; $P3 -c \"print(1)\"")}")"
+expect "  ... the same ledger piped into the runner still runs (control)" deny "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md; cat docs/ledger.md | $P3 -")}")"
+expect "  ... the same ledger carried by a substitution into a later runner still runs (control)" deny "$(call Bash "{\"command\":$(js "X=\$(cat docs/ledger.md); $P3 -c \"\$X\"")}")"
+expect "  ... the same ledger carried by a PowerShell variable into iex still runs (control)" deny "$(call PowerShell "{\"command\":$(js "\$c = Get-Content docs/ledger.md -Raw; iex \$c")}")"
+printf 'tell application "%s" to %s "a"\n' "$SE" "$KS" > "$T/drive.applescript"
+expect "  ... a script file that types keys is still caught (control)" deny "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md; osascript drive.applescript")}")"
+# The Windows content review of #865: a script name only exempts a doc when the script itself follows a runner
+# (`<runner> [opts] <script> … <doc>`), never across a pipe or a `<`; a segment that copies or moves a doc feeds.
+expect "  ... a script name before the doc in a cat piped into the runner still runs (control)" deny "$(call Bash "{\"command\":$(js "cat reconcile.py docs/ledger.md | $P3 -")}")"
+expect "  ... a script name after 'runner -' with the doc on stdin still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 - reconcile.py < docs/ledger.md")}")"
+expect "  ... a doc copied to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... the same copy chained with && still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k.py && $P3 k.py")}")"
+expect "  ... a doc moved to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "mv docs/ledger.md k.sh; bash k.sh")}")"
+expect "  ... a PowerShell Copy-Item of the doc, then run, still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Copy-Item docs/ledger.md k.ps1; pwsh -File k.ps1")}")"
+expect "  ... a doc redirected into a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.py; $P3 k.py")}")"
+expect "  ... the same redirect chained with && still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.py && $P3 k.py")}")"
+expect "  ... a doc teed into a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md | tee k.py; $P3 k.py")}")"
+expect "  ... a background job that runs the doc on stdin still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 -c \"print(1)\" & $P3 - < docs/ledger.md")}")"
+expect "  ... a doc that is a script's argument in one segment and run directly in the next still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py --ledger docs/ledger.md; $P3 docs/ledger.md")}")"
+expect "  ... a script's doc argument whose output is piped into a runner still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py docs/ledger.md | $P3 -")}")"
+expect "  ... a script's doc argument whose output is written to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 reconcile.py docs/ledger.md > k.py; $P3 k.py")}")"
+expect "  ... a doc copied by dd to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "dd if=docs/ledger.md of=k.py; $P3 k.py")}")"
+expect "  ... a doc symlinked to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "ln -s docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... a doc installed to a script name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "install docs/ledger.md k.py; $P3 k.py")}")"
+# The train review of #865: a redirect into ANY name feeds (a runner runs `k` and `k.txt` too), and a copying
+# tool missing from a list (rsync, sponge) feeds as well - the segment exemption holds only for read-only commands.
+expect "  ... a doc redirected into a name without extension, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k; $P3 k")}")"
+expect "  ... a doc redirected into a .txt name, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md > k.txt; $P3 k.txt")}")"
+expect "  ... a doc appended to a name without extension, then run by bash, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md >> k; bash k")}")"
+expect "  ... a doc copied by rsync, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "rsync docs/ledger.md k.py; $P3 k.py")}")"
+expect "  ... a doc soaked up by sponge, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cat docs/ledger.md | sponge k.py; $P3 k.py")}")"
+expect "a ledger read by grep with stderr to /dev/null in another segment is no run" allow "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md 2>/dev/null; $P3 -c \"print(1)\"")}")"
+expect "  ... a doc copied to a name without extension, then run, still runs (control)" deny "$(call Bash "{\"command\":$(js "cp docs/ledger.md k; $P3 k")}")"
+expect "  ... a doc handed over by process substitution still runs (control)" deny "$(call Bash "{\"command\":$(js "$P3 <(cat docs/ledger.md)")}")"
+expect "  ... Get-Content of a script and the doc piped into python still runs (control)" deny "$(call PowerShell "{\"command\":$(js "Get-Content reconcile.py, docs/ledger.md | python -")}")"
 # 2026-11-06: a doc path inside a quoted -c string is read, not run; a redirect target is written, not run.
 expect "a doc file opened for reading inside -c is no run" allow "$(call Bash "{\"command\":$(js "$P3 -c \"print(open('$N').read()[:10])\"")}")"
 expect "a doc file as a redirect target, the runner named only in quoted text, is no run" allow "$(call Bash "{\"command\":$(js "printf '%s\\n' 'use $P3 here' >> $N")}")"
 expect "negative control: the same doc handed to the interpreter still runs" deny "$(call Bash "{\"command\":$(js "$P3 $N")}")"
 printf '@echo off\necho build done\n' > "$T/drive2.bat"
 expect "a batch file without input calls" allow "$(call Bash "{\"command\":$(js "cmd /c $(native "$T/drive2.bat")")}")"
+
+# --- 2026-12-09 (Windows instance): a command made only of readers searches FOR the names, it runs nothing.
+# Measured on v2.1.8 and main ca8053d3: grep, rg and git grep with an input-library name as the pattern were denied,
+# and so was the measuring command of this very fix (ledger gate-fp-review-agent-2026-11-28, part 2).
+PG="$(w py auto gui)"; printf 'import %s\n' "$PG" > "$T/drive3.py"
+expect "grep with an input-library name as the pattern is no run" allow "$(call Bash "{\"command\":$(js "grep -rn \"$PG\" src/")}")"
+expect "rg for a Win32 input call is no run" allow "$(call Bash "{\"command\":$(js "rg -n \"$(w Send Input)|$(w mouse _event)\" .")}")"
+expect "git grep for the name is no run" allow "$(call Bash "{\"command\":$(js "git grep -n $PG")}")"
+expect "Select-String for the name is no run" allow "$(call PowerShell "{\"command\":$(js "Select-String -Pattern $PG -Path *.py")}")"
+expect "grep over a script file that holds the import is no run" allow "$(call Bash "{\"command\":$(js "grep -n import $(native "$T/drive3.py")")}")"
+expect "  ... the same search piped into an interpreter still runs (control)" deny "$(call Bash "{\"command\":$(js "grep -h import $(native "$T/drive3.py") | $P3 -")}")"
+expect "  ... the same search written to a file still counts (control)" deny "$(call Bash "{\"command\":$(js "echo \"import $PG\" > k.py")}")"
+expect "  ... a reader segment next to a runner segment still checks the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f; $P3 -c \"import $PG\"")}")"
+expect "  ... a reader inside a command substitution still counts (control)" deny "$(call Bash "{\"command\":$(js "x=\$(grep -l $PG .); $P3 -c \"import $PG\"")}")"
+expect "  ... git with a verb that is not a reader still counts (control)" deny "$(call Bash "{\"command\":$(js "git commit -m \"$PG\" && $P3 -c \"import $PG\"")}")"
+# macOS content review of #901: a reader flag that starts a program makes the segment a run again.
+expect "  ... rg --pre runs a program on every file (control)" deny "$(call Bash "{\"command\":$(js "rg --pre ./run.py $PG .")}")"
+expect "  ... rg --pre=<prog> likewise (control)" deny "$(call Bash "{\"command\":$(js "rg --pre=./run.py $PG .")}")"
+expect "  ... git grep -O<prog> opens the hits with a program (control)" deny "$(call Bash "{\"command\":$(js "git grep -O./run.py $PG")}")"
+expect "  ... git -c core.pager=<prog> runs a program (control)" deny "$(call Bash "{\"command\":$(js "git -c core.pager=./run.py log -S $PG")}")"
+# Second macOS content review of #901: a single & (background) joins a reader and a runner into one segment.
+expect "  ... a reader backgrounded with & next to a runner still checks the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f & $P3 -c \"import $PG\"")}")"
+expect "  ... the same with & glued to the runner (control)" deny "$(call Bash "{\"command\":$(js "grep -q x f &$P3 -c \"import $PG\"")}")"
+expect "grep -c (count) with the name is still a search" allow "$(call Bash "{\"command\":$(js "grep -c $PG src/a.txt")}")"
 
 # --- instance data: a declared allow with a reason lifts one pattern; an empty reason does not
 mkdir -p "$T/brain/.claude/rules"

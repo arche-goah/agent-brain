@@ -182,6 +182,18 @@ function localTimeOnly(cwd) {
   } catch (e) { return false; }
 }
 
+// v2 (2026-12-05, macOS instance, machinery reduction plan: 337 would-block lines since 2026-11-07, 0 of 8 sampled were
+// false; every checked word matched its source): "anchored" meant only a date in the same sentence. A time word is also
+// verified when its exact wording stands in a source of this session (the session-start report's "27 days old", a
+// tool's output), or when this turn ran a command that reads a time (date, a git or gh timestamp, boot time). A
+// daypart in a sentence with a future marker ("the train PR this evening") is a plan, not a claim about the past.
+const TIME_READ = /\b(?:date\b|kern\.boottime|mergedAt|createdAt|updatedAt|closedAt|committedDate|publishedAt|%a[dDIi]|%c[dDIi]|stat\s+-[fc]|uptime\b|last\s+reboot)/;
+function verifiedBySource(phrase, sources) {
+  const p = phrase.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (p.length < 6) return false;
+  return sources.some((t) => String(t).toLowerCase().replace(/\s+/g, ' ').includes(p));
+}
+
 function loadPatterns(cwd) { return buildRegex(BUILTIN_PATTERNS, 'patterns', cwd); }
 function loadDurationPatterns(cwd) {
   return buildRegex(BUILTIN_DURATION_PATTERNS, 'duration_patterns', cwd);
@@ -234,6 +246,7 @@ function analyze(transcriptPath) {
   }
 
   const events = [];
+  const sources = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     let d;
@@ -241,6 +254,7 @@ function analyze(transcriptPath) {
     const msg = d.message;
     if (!msg) continue;
     if (msg.role === 'user' && typeof msg.content === 'string') {
+      sources.push(msg.content);   // a hook's output (the session start) or a prompt: text a time word can be copied from
       if (HOOK_ECHO.test(msg.content)) {
         if (OWN_ECHO.test(msg.content)) events.push({ gate: true });
         continue;
@@ -248,9 +262,19 @@ function analyze(transcriptPath) {
       if (!isNotification(msg.content)) events.push({ boundary: true });
       continue;
     }
+    if (msg.role === 'user' && Array.isArray(msg.content)) {
+      for (const b of msg.content) {
+        if (b && b.type === 'tool_result') {
+          sources.push(typeof b.content === 'string' ? b.content
+            : (Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : ''));
+        } else if (b && b.type === 'text' && b.text) sources.push(b.text);   // hook context blocks
+      }
+      continue;
+    }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
         if (b.type === 'text' && b.text) events.push({ text: b.text });
+        if (b.type === 'tool_use' && b.input && TIME_READ.test(JSON.stringify(b.input))) events.push({ timeRead: true });
       }
     }
   }
@@ -261,6 +285,7 @@ function analyze(transcriptPath) {
   }
   const texts = [];
   for (let i = last; i < events.length; i++) if (events[i].text) texts.push(events[i].text);
+  const timeRead = events.slice(last).some((e) => e.timeRead);
   // Texts since this gate's own last block inside the turn: what the AI wrote AFTER being told.
   // A sent message cannot be edited; the clock mode judges the reply, not the history.
   let ownLast = -1;
@@ -277,7 +302,7 @@ function analyze(transcriptPath) {
     turnsSinceGate = 0;
     for (let i = lastGate + 1; i < events.length; i++) if (events[i].boundary) turnsSinceGate++;
   }
-  return { texts, textsSinceOwnBlock, quiet: turnsSinceGate < COOLDOWN_TURNS };
+  return { texts, textsSinceOwnBlock, sources, timeRead, quiet: turnsSinceGate < COOLDOWN_TURNS };
 }
 
 process.stdin.on('end', () => {
@@ -332,6 +357,13 @@ process.stdin.on('end', () => {
     if (seen.quiet && !RECORD) return allow();
     const clean = stripQuoted(seen.texts.join('\n'));
     const anchored = ANCHOR.test(clean);
+    const { future, parts } = loadDayparts(cwd);
+    // v3 (2026-12-05 fresh-eyes sample of the 82 holds left: 9 of 10 false, 1 of them a daypart said while that daypart
+    // was running): a daypart word whose daypart the clock has reached is consistent with the clock - the clock check
+    // (--clock) is what catches the impossible one; held here it adds only noise.
+    const nowR = process.env.TIME_GATE_NOW ? new Date(process.env.TIME_GATE_NOW) : new Date();
+    const hourR = nowR.getHours() + nowR.getMinutes() / 60;
+    const clockOk = (phrase) => parts.some((d) => hourR >= d.start && new RegExp(d.pattern, 'iu').test(phrase));
     if (RECORD) {
       // Record EVERY relative reference, anchored or not — the anchor is what the
       // blocking mode used to skip, and skipping it here would hide exactly the
@@ -347,7 +379,12 @@ process.stdin.on('end', () => {
             sentence: sentenceAround(clean, m.index, m.index + m[0].length),
             anchored,
             family,
-            would_block: family === 'duration' || !anchored,
+            verified: verifiedBySource(m[0], seen.sources) || seen.timeRead,
+            planned: family === 'relative' && future.test(sentenceAround(clean, m.index, m.index + m[0].length)),
+            clock_ok: family === 'relative' && clockOk(m[0]),
+            would_block: !(verifiedBySource(m[0], seen.sources) || seen.timeRead || (family === 'relative' && clockOk(m[0])))
+              && (family === 'duration'
+                || (!anchored && !future.test(sentenceAround(clean, m.index, m.index + m[0].length)))),
           });
           if (m.index === rx.lastIndex) rx.lastIndex++;
         }

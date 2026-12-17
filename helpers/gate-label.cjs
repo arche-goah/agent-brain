@@ -23,14 +23,14 @@ const HEAD = /^(?:PreToolUse|PostToolUse):\S+ hook error:\s*/;
 // `BLOCKED (instance-key-gate, change level)` names its gate before the comma; a bare `BLOCKED:` (file-guard) names
 // none - it is a verdict word, not a gate, and fell through to step 2 (Windows review of #643, 2026-11-24: the bare
 // word lumped two gates and matched any register entry holding "blocked").
-const LABEL = /^(?:\[[^\]]*\]:\s*)?(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())/;
+const LABEL = /^(?:\[(?:[^\]\n]|\](?!:))*\]:\s*)?(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())/;
 let hookForm = null;
 function hookRx() {
   if (hookForm) return hookForm;
   try {
     hookForm = new RegExp(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'gate-malfunction.json'), 'utf8')).gate);
   } catch (e) {
-    hookForm = /\[node "[^"]*?([\w.-]+)\.(?:cjs|js)"[^\]]*\]|\[command hook (\d+)\]/;
+    hookForm = /\[(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'\/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]|\[command hook (\d+)\]/;
   }
   return hookForm;
 }

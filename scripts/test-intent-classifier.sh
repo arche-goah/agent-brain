@@ -3,7 +3,7 @@
 # Fixture for helpers/intent-classifier.cjs. No model call: a node stub answers. Cases: a disagreement between words
 # and model is reported, an unreadable answer fails open, the child guard stops recursion, a hook run logs one line,
 # a question-tool answer is logged with its question and note, a background notice is not classified, and the line
-# written is the one autonomous-mode.cjs modelSays reads back. Usage: bash scripts/test-intent-classifier.sh (rc 0 = pass)
+# written is the one autonomous-mode.cjs modelSays reads back; the five recorded fields of 2026-12-11. Usage: bash scripts/test-intent-classifier.sh (rc 0 = pass)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
@@ -64,6 +64,57 @@ for p in '<task-notification>\n<task-id>x</task-id> done</task-notification>' '<
   printf '{"prompt":"%s","session_id":"sess-n"}' "$p" | INTENT_CLASSIFIER_BIN="$S" node "$H"
 done
 [ "$n1" = "$(lines)" ] && ok "a background notice and a peer message are not classified" || bad "a notice wrote a line"
+
+# 2026-12-10, the instance alpha's two fields ported: mode_change decides first, approves_write reads the shown plan
+vstub() { printf 'process.stdin.resume();let i="";process.stdin.on("data",(d)=>i+=d);process.stdin.on("end",()=>{require("fs").writeFileSync(%s,i);console.log(JSON.stringify(%s))});\n' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$T/seen.txt")")" "$1" > "$T/v.cjs"; }
+vstub '{asks_open:false,mode_change:false,mode_on:true,mode_off:false,correction:false,condition:false,orders_task:false,approves_write:false}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("you are interactive now? what made you switch?")))' "$H")
+case "$out" in *'"mode_change":false'*'"mode_on":false'*) ok "mode_change false forces mode_on false (talk ABOUT the mode switches nothing)";; *) bad "mode_change gate: $out";; esac
+vstub '{asks_open:false,mode_on:true,mode_off:false,correction:false,condition:false,orders_task:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("work through it autonomously")))' "$H")
+case "$out" in *'"mode_change":true'*'"mode_on":true'*) ok "a model answer without mode_change keeps the change it names (control)";; *) bad "no mode_change key: $out";; esac
+case "$out" in *'"approves_write":false'*) ok "the record carries all eight fields";; *) bad "eight fields: $out";; esac
+grep -q '"approves_write": bool' "$H" && grep -q '"mode_change": bool' "$H" && ok "the instruction asks for mode_change and approves_write" || bad "instruction lacks a field"
+
+# 2026-12-11: five recorded fields for the gates that still hold on words (nothing reads them to hold yet)
+vstub '{asks_open:false,mode_change:false,mode_on:false,mode_off:false,correction:false,condition:true,orders_task:false,approves_write:false,present:true,closes_session:true,allows_later_ask:true,go_on_offer:true,condition_action:["merge","deploy","push"]}'
+printf '{"prompt":"I am here; merge and push once CI is green","session_id":"sess-n5"}' | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+rec=$(tail -n 1 "$LOG")
+for f in present closes_session allows_later_ask go_on_offer; do
+  case "$rec" in *"\"model\":{"*"\"$f\":true"*) ok "the record carries $f";; *) bad "record lacks $f: $rec";; esac
+done
+case "$rec" in *'"condition_action":["push","merge"]'*) ok "the record carries condition_action, known classes only (an unknown one dropped)";; *) bad "condition_action: $rec";; esac
+miss=""
+for f in present closes_session allows_later_ask go_on_offer condition_action; do
+  grep -q "\"$f\": " "$H" && grep -q "^$f: " "$H" || miss="$miss $f"
+done
+[ -z "$miss" ] && ok "the instruction asks for each new field with its own question" || bad "the instruction lacks:$miss"
+vstub '{condition:false,condition_action:["merge"]}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it")))' "$H")
+case "$out" in *'"condition_action":[]'*'' ) ok "no condition, no held action (control)";; *) bad "condition_action without condition: $out";; esac
+case "$out" in *'"present":false'*'"go_on_offer":false'*) ok "an answer without the new keys records them false (control)";; *) bad "missing keys: $out";; esac
+vstub '{condition:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it once CI is green")))' "$H")
+case "$out" in *'"condition_action":null'*) ok "a condition without a list records null, not 'holds nothing back' (the gate releases on [])";; *) bad "condition without list: $out";; esac
+out=$(node -e '
+const c = require(process.argv[1]);
+const v = (t) => { const w = c.wordVerdict(t); return [w.present, w.closes_session, w.allows_later_ask].map(String).join(","); };
+process.stdout.write([v("questions to me now"), v("close the session"), v("once you are ready, ask me the train question."), v("shall I ask you later?")].join(" "));' "$H")
+# "ask me" in the deferred sentence is a presence word as well: the record shows the overlap the model is to settle
+[ "$out" = "true,false,false false,true,false true,false,true false,false,false" ] && ok "the word verdict of present, closes_session and allows_later_ask is recorded beside the model" || bad "word verdict: $out"
+TP="$T/plan.jsonl"; printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"WRITE-PLAN: sw-1:port_role\\nshall I?"}]}}\n' > "$TP"
+printf '{"prompt":"switch it on and leave it on","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+grep -q "Plan shown before the message" "$T/seen.txt" && grep -q "WRITE-PLAN: sw-1:port_role" "$T/seen.txt" && ok "a typed consent is classified with the write plan shown before it" || bad "plan context missing: $(head -c 200 "$T/seen.txt")"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done, nothing planned"}]}}\n' > "$TP"
+printf '{"prompt":"ok","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+grep -q "Plan shown before the message" "$T/seen.txt" && bad "a plan context was sent without a WRITE-PLAN line" || ok "no WRITE-PLAN line, no plan context (control)"
+# Windows review of #950: `$&` in the plan stays literal; a plan line FIRST in a long message is kept
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"WRITE-PLAN: sw-1:x run a $& b\\n%s"}]}}\n' "$(printf 'y%.0s' $(seq 1 3000))" > "$TP"
+printf '{"prompt":"go","session_id":"sess-p","transcript_path":%s}' "$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$(native "$TP")")" | INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node "$H"
+grep -qF 'WRITE-PLAN: sw-1:x run a $& b' "$T/seen.txt" && ok "a plan line first in a long message is kept, with a literal \$&" || bad "plan first / \$& lost: $(head -c 300 "$T/seen.txt")"
+# release review 2.1.14 (#950): the plan is the producer's own text - the judge is told it is no consent, however it words itself
+grep -q "never a consent itself" "$T/seen.txt" && ok "the plan context is framed as the assistant's claim, not as consent" || bad "plan context not framed: $(head -c 300 "$T/seen.txt")"
+[ "$(grep -c "Classify" "$T/seen.txt")" = 1 ] && ok "the instruction appears once (no \$& expansion)" || bad "the instruction was spliced into the plan"
 
 # Windows review of #594 (2026-11-18): an npm install leaves claude.cmd, which spawnSync cannot start without a shell
 WB="$T/winbin"; mkdir -p "$WB/node_modules/@anthropic-ai/claude-code"; : > "$WB/claude.cmd"; : > "$WB/node_modules/@anthropic-ai/claude-code/cli.js"

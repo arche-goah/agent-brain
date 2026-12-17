@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 /**
- * agent-model-gate — a spawned agent names its model class and why (PreToolUse on Agent).
+ * agent-model-gate — a spawned agent names its model class and why (PreToolUse on Agent). A RECORD, not a hold.
+ *
+ * Mode (audit-audit 2026-12-14, AA-27, design change, said in the PR): it first DENIED a spawn whose Model line was
+ * missing, disagreed with the call or gave no reason. Measured over the history: 72 % of spawns on the top class,
+ * 37 % reasons that were formulas - the hold made the line appear, not the choice better. It now never denies: every
+ * Agent call (a fork excepted) leaves one line in agent-spawns.jsonl, a flaw as `flaw`, and the session gets the flaw
+ * as a note. `scripts/run-price.py` reads the record and reports the fit of class to task per agent type.
  *
  * WHY: `rules/intelligence.md`, Model Routing, says "Before EVERY agent spawn … evaluate the model class …
  * inheriting counts as a choice". Nothing carried it: measured 2026-11-23 on a macOS instance, the only hook on an
@@ -13,17 +19,23 @@
  *     Model: <haiku|sonnet|opus|fable|inherit> — <why this class for this task>
  * Every such line is read and the one naming the call's class counts: a brief may quote another (the review form
  * asks the agent to return `Model: <family>`). The `model` parameter counts by family (`claude-sonnet-4-5` = sonnet).
- * - no such line: denied, with the rule in one sentence;
+ * - no such line: flaw, with the rule in one sentence;
  * - the line names another class than the call's `model` parameter (or names a class while the call inherits, or
- *   says inherit while the call sets one): denied - the reason and the call say the same thing;
- * - a reason shorter than MIN_WHY characters ("ok", "n/a"): denied.
+ *   says inherit while the call sets one): flaw - the reason and the call say the same thing;
+ * - a reason shorter than MIN_WHY characters ("ok", "n/a"): flaw.
  * Not asked: `subagent_type: "fork"` (a fork always runs on the parent's model, the parameter is ignored).
- * What it records: one line per spawn that passes, in <project>/.claude-state/agent-spawns.jsonl (model class,
- * agent type, the reason) - calls without a session id (fixtures) write nothing.
+ * What it records: one line per spawn, in <project>/.claude-state/agent-spawns.jsonl (`model` = the class the line
+ * states, `called` = the call's raw model word, `ran` = the class the spawn runs on, agent type, the reason, `flaw`
+ * when the line was missing or wrong) - calls without a session id (fixtures) write nothing. The line is written at
+ * PreToolUse, before the call runs: a spawn another PreToolUse hook then refuses (an instance gate, a later hold) is
+ * still recorded, so a refusal plus its re-issue leaves two lines for one spawn - the record counts attempts.
  *
  * It checks that a choice was written down and agrees with the call. Whether the choice is RIGHT is a judgment;
  * the record is what a review reads for that. Class names come from pr-risk.json `tiers` (one list with the
  * content-review gate). Fails open on unreadable input.
+ * Not seen (Windows review of #653, derived from the hook matcher): a spawn the Workflow runtime makes (`agent()` in a
+ * workflow script) is no Agent tool call, so it never reaches this gate and leaves no record; a workflow names its
+ * model per stage in the script (`args.models`), which a review reads there.
  */
 'use strict';
 const fs = require('fs');
@@ -59,7 +71,7 @@ function modelLines(prompt, classes) {
   return out;
 }
 
-/** null = nothing to say; else the denial text. `out` gets the record of a passing spawn. */
+/** null = nothing to say; else the flaw text (a note, never a hold). `out` gets the record of every judged spawn. */
 function judge(input, out) {
   if (!input || input.tool_name !== 'Agent') return null;
   const ti = input.tool_input;
@@ -69,6 +81,10 @@ function judge(input, out) {
   const called = classOf(ti.model, classes);
   const callWord = ti.model ? String(ti.model) : 'inherit';
   const lines = modelLines(ti.prompt, classes);
+  const first = lines.find((l) => l.cls) || lines[0];
+  // `ran` = the class the spawn runs on (the call's, as a class), `model` = the class its line states: the reader
+  // fits on `ran` (review of #1087: a disagreeing or inherit row was fitted on a class that did not run)
+  if (out) Object.assign(out, { model: first && first.cls || null, called: callWord, ran: called, type: String(ti.subagent_type || 'general-purpose'), why: first ? first.why.slice(0, 300) : '' });
   const form = `Model: <${classes.join('|')}|inherit> — <why this class for this task>`;
   if (!lines.length) return `the agent's prompt carries no model line. Every spawn names its model class and why (rules/intelligence.md, Model Routing: "inheriting counts as a choice") - add one line to the prompt:\n  ${form}\nThis call: model ${callWord}.`;
   if (!called) return `the call's model "${callWord}" names no model class (${classes.join(', ')}, inherit) - set the model parameter to a class.`;
@@ -84,25 +100,26 @@ function judge(input, out) {
   // the quoted-line hint only for a bare line (no reason at all); a reason that is merely too short gets the form alone
   // (review of #653, Windows instance 2026-11-28: "Model: opus - judging" was told it was a quoted line)
   if (line.why.length < MIN_WHY) return `the model line gives no reason ("${line.why}"). Say why ${line.cls} fits THIS task: reading and collecting, or judging, verifying, writing.\n${line.why ? '' : `${QUOTED}\n`}  ${form}`;
-  if (out) Object.assign(out, { model: line.cls, called: callWord, type: String(ti.subagent_type || 'general-purpose'), why: line.why.slice(0, 300) });
+  if (out) Object.assign(out, { model: line.cls, why: line.why.slice(0, 300) });
   return null;
 }
 
 function main(raw) {
   let input;
-  try { input = JSON.parse(String(raw).replace(new RegExp('^' + String.fromCharCode(0xFEFF)), '')); } catch (e) { return ''; } // a BOM must not make a deny-worthy call pass
+  try { input = JSON.parse(String(raw).replace(new RegExp('^' + String.fromCharCode(0xFEFF)), '')); } catch (e) { return ''; } // a BOM must not make a flawed call pass unnoted
   const rec = {};
-  let deny;
-  try { deny = judge(input, rec); } catch (e) { return ''; }
-  if (deny) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'AGENT-MODEL: ' + deny } });
-  if (rec.model && input.session_id) {
+  let flaw;
+  try { flaw = judge(input, rec); } catch (e) { return ''; }
+  if (flaw) rec.flaw = flaw.split('\n')[0].slice(0, 200);
+  if (rec.called && input.session_id) {
     try {
       const dir = path.join(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd(), '.claude-state');
       fs.mkdirSync(dir, { recursive: true });
       fs.appendFileSync(path.join(dir, 'agent-spawns.jsonl'), JSON.stringify({ at: new Date().toISOString(), session: input.session_id, agent: input.agent_id || null, ...rec }) + '\n');
     } catch (e) { /* the record is no reason to hold a spawn */ }
   }
-  return '';
+  // a note, never a hold: the spawn goes on
+  return flaw ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'AGENT-MODEL (note, the spawn goes on): ' + flaw } }) : '';
 }
 
 if (require.main === module) {

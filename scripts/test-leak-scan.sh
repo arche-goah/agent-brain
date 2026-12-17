@@ -65,6 +65,14 @@ printf 'Agreed in reply-zorbaneks-wort-2026.md\n' > "$TMP/gen.txt"
 OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/gen.txt" 2>&1); rc=$?
 [[ $rc -eq 1 ]] && pass "the German genitive of a name is found" || fail "genitive missed: $OUT"
 
+# An instance name inside an encoded blob is no leak; one that starts a German compound still is.
+printf 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAQUELLHOFxyzAAAABJRU5ErkJggg==\n' > "$TMP/b64.txt"
+OUT=$(run LEAK_NAMES_JSON='{"instances":["quellhof"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/b64.txt" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "an instance name inside base64 data is not a leak" || fail "base64 blob flagged (rc=$rc): $OUT"
+printf 'Notes from the Quellhofparty last week.\n' > "$TMP/compound.txt"
+OUT=$(run LEAK_NAMES_JSON='{"instances":["quellhof"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/compound.txt" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && pass "an instance name that starts a compound is found" || fail "compound missed (rc=$rc): $OUT"
+
 # A login that contains the name is the public account, not the name (noreply address, author
 # field); the bare name in the same text still counts.
 printf 'Author: Zorbanek-lights <2+Zorbanek-lights@users.noreply.github.com>\n' > "$TMP/acct.txt"
@@ -74,9 +82,32 @@ printf 'Thanks Zorbanek, as Zorbanek-lights wrote\n' > "$TMP/acct2.txt"
 OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"],"accounts":["Zorbanek-lights"]}' "$PY" "$SCAN" --root "$R" --no-tree --text "$TMP/acct2.txt" 2>&1); rc=$?
 [[ $rc -eq 1 ]] && pass "control: the bare name next to the login is still found" || fail "bare name masked with the login: $OUT"
 
+# Weak-checks S4: a file that is not UTF-8 was skipped in silence. Latin-1 and UTF-16 are read; a binary is named.
+E="$TMP/enc"; git -c init.defaultBranch=main init -q "$E"
+"$PY" -c 'import sys; open(sys.argv[1], "wb").write("Café notes from Zorbanek\n".encode("latin-1"))' "$E/latin1.txt"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'latin1.txt:1' <<<"$OUT" && pass "a name in a Latin-1 file is found" || fail "Latin-1 file skipped (rc=$rc): $OUT"
+rm -f "$E/latin1.txt"
+"$PY" -c 'import sys; open(sys.argv[1], "wb").write("Thanks Zorbanek\n".encode("utf-16"))' "$E/utf16.txt"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'utf16.txt:1' <<<"$OUT" && pass "a name in a UTF-16 file is found" || fail "UTF-16 file skipped (rc=$rc): $OUT"
+rm -f "$E/utf16.txt"
+"$PY" -c 'import sys; open(sys.argv[1], "wb").write(b"\x00\x01\x02Zorbanek\x00\xff\x00\x00\x00\x10")' "$E/blob.dat"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+grep -q 'NOT scanned (binary): blob.dat' <<<"$OUT" && pass "a binary file is named as not scanned" || fail "binary skipped in silence (rc=$rc): $OUT"
+printf 'plain\n' > "$E/plain.txt"; rm -f "$E/blob.dat"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && ! grep -q 'NOT scanned' <<<"$OUT" && pass "control: a clean UTF-8 tree names nothing as not scanned" || fail "clean tree (rc=$rc): $OUT"
+
 OUT=$(run LEAK_NAMES_REQUIRED=1 "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 2 ]] && pass "a required watch list that is missing fails (exit 2)" || fail "missing list passed silently (rc=$rc): $OUT"
 OUT=$(run LEAK_NAMES_REQUIRED=1 LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "a required watch list that is present runs" || fail "present list refused (rc=$rc): $OUT"
+# 2026-12-06: a hand run without a list printed "0 findings" for a staged name - clean, but it had not looked
+OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q 'names not checked' <<<"$OUT" && pass "without a watch list a clean run says names were not checked" \
+  || fail "no-list run silent about names (rc=$rc): $OUT"
+OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$R" --no-tree 2>&1)
+grep -q 'names not checked' <<<"$OUT" && fail "with a watch list the note still appears: $OUT" || pass "with a watch list there is no such note"
 
 exit $FAIL

@@ -144,5 +144,55 @@ turn "$tmp/n2.jsonl" "x" "$(txt 'Henceforth I build quorvlast into the open-item
   "$(wr "$tmp/core/helpers/unrelated-thing-gate.cjs" '// seen-file, per key: waiting-map yes|no')"
 expect "negative control: another mechanism file does not carry it" block "$(run "$tmp/n2.jsonl")"
 
+
+# 2026-12-03 (Windows instance, three stops in a row): a mechanism written through the SHELL counted as no write; a project
+# folder in the operator's language was no mechanism path; the block named no retraction sentence the gate accepts.
+sh_() { node -e 'console.log(JSON.stringify([{type:"tool_use",name:"Bash",input:{command:process.argv[1]}}]))' "$1"; }
+turn "$tmp/s1.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(sh_ "printf '%s' '// refuse any command that would open a window on the operator machine' > $tmp/core/helpers/no-window-gate2.cjs")"
+expect "promise carried by a gate written through a shell redirection passes" pass "$(run "$tmp/s1.jsonl")"
+turn "$tmp/s2.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(sh_ "cat $tmp/core/helpers/no-window-gate.cjs")"
+expect "a shell READ of a mechanism file carries nothing (control)" block "$(run "$tmp/s2.jsonl")"
+turn "$tmp/s3.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" \
+  "$(wr "$tmp/projekt/skripte/window-guard.py" '# refuse any command that would open a window on the operator machine')"
+expect "a project folder outside MECH is no mechanism without instance data (control)" block "$(run "$tmp/s3.jsonl")"
+mkdir -p "$tmp/.claude/rules"
+if [ -f "$tmp/.claude/rules/commitments.json" ]; then cp "$tmp/.claude/rules/commitments.json" "$tmp/cj.bak"; fi
+printf '{"mechanism_paths": ["/skripte/[^/]+\\\\.py$"]}\n' > "$tmp/.claude/rules/commitments.json"
+expect "... with commitments.json mechanism_paths it carries the promise" pass "$(run "$tmp/s3.jsonl")"
+if [ -f "$tmp/cj.bak" ]; then mv "$tmp/cj.bak" "$tmp/.claude/rules/commitments.json"; else rm -f "$tmp/.claude/rules/commitments.json"; fi
+out="$(run "$tmp/s2.jsonl")"
+case "$out" in *'I take that back - it is not guaranteed.'*) echo "  OK  the block names an accepted retraction sentence";; *) echo "  FAIL the block names no accepted retraction sentence"; fail=1;; esac
+turn "$tmp/s4.jsonl" "x" "$(txt 'From now on I never open a window on the operator machine.')" "$(txt 'I take that back - it is not guaranteed.')"
+expect "the sentence the block names is read as a retraction" pass "$(run "$tmp/s4.jsonl")"
+# 2026-12-05: a promise bounded by this session or run is no lasting promise (a test-run sentence was held), and an
+# unbounded one stays held (control); an instance adds its language as data.
+turn "$tmp/u1.jsonl" "x" "$(txt 'For the rest of this session I no longer report such attempts one by one.')"
+expect "a promise bounded by this session passes" pass "$(run "$tmp/u1.jsonl")"
+turn "$tmp/u2.jsonl" "x" "$(txt 'From now on I no longer report such attempts one by one.')"
+expect "the same promise without the bound blocks (control)" block "$(run "$tmp/u2.jsonl")"
+cp "$tmp/.claude/rules/commitments.json" "$tmp/cj2.bak"
+printf '{"patterns":["\\\\bhenceforth\\\\b"],"first_person":["\\\\b(I|we)\\\\b"],"session_scope_patterns":["\\\\bzzsessionzz\\\\b"]}\n' > "$tmp/.claude/rules/commitments.json"
+turn "$tmp/u3.jsonl" "x" "$(txt 'Henceforth zzsessionzz I keep the watcher running.')"
+expect "an instance session bound (data) passes" pass "$(run "$tmp/u3.jsonl")"
+mv "$tmp/cj2.bak" "$tmp/.claude/rules/commitments.json"
+# 2026-12-07 (macOS instance, three holds in one session): the promise stood only in a reply a Stop check had held; the
+# re-issued reply dropped it, and the gate quoted it again from the held draft of the same turn.
+hold() { printf '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\\nEMPTY PROMISE - x"}}\n'; }
+turn "$tmp/h1.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h1.jsonl"; asst "$(txt 'The released items now carry your word in the ledger.')" >> "$tmp/h1.jsonl"
+expect "a promise only in the held draft is not quoted against the rewritten reply" pass "$(run "$tmp/h1.jsonl")"
+turn "$tmp/h2.jsonl" "why did you stop?" "$promise"; hold >> "$tmp/h2.jsonl"; asst "$promise" >> "$tmp/h2.jsonl"
+expect "control: the re-issue that repeats the promise still blocks" block "$(run "$tmp/h2.jsonl")"
+turn "$tmp/h3.jsonl" "why did you stop?" "$gatew" "$(txt 'Done.')"; hold >> "$tmp/h3.jsonl"; asst "$promise" >> "$tmp/h3.jsonl"
+expect "a mechanism written before the hold still carries the re-issued promise" pass "$(run "$tmp/h3.jsonl")"
+# Windows review of #871 (P1/P4): an UNRELATED check's hold answered by a fragment does not erase the promise the
+# operator already read - only this gate's own hold replaces the draft
+other() { printf '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\\nCAUSE - name the cause"}}\n'; }
+turn "$tmp/h4.jsonl" "why did you stop?" "$promise"; other >> "$tmp/h4.jsonl"; asst "$(txt 'Cause: missing path.')" >> "$tmp/h4.jsonl"
+expect "another check's hold answered by a fragment: the promise still blocks" block "$(run "$tmp/h4.jsonl")"
+turn "$tmp/h5.jsonl" "why did you stop?" "$(txt 'Draft one.')" ; other >> "$tmp/h5.jsonl"; asst "$promise" >> "$tmp/h5.jsonl"; other >> "$tmp/h5.jsonl"; asst "$(txt 'Fixed.')" >> "$tmp/h5.jsonl"
+expect "a promise in a middle draft between two unrelated holds still blocks" block "$(run "$tmp/h5.jsonl")"
+
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail

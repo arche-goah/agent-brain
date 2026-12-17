@@ -36,7 +36,8 @@
  * - a text whose first line reads as a CI note (`CI_NOTE`) is skipped, unless that first line holds
  *   an OS statement — a CI job is no hand review (operator 2026-11-02, 2026-11-04), a reviewer who
  *   also names the CI is still a reviewer;
- * - judged per sentence; a bracket that says "against …" is a negative control, not a verdict;
+ * - judged per sentence; a bracket that says "against …" is a negative control, not a verdict; only a sentence that
+ *   OPENS with the OS name is a verdict for it (opensWith, 2026-12-13): one that names the OS later relays a result;
  * - `head`: the text must name that short sha (a review on a merge train counts only at its head).
  *
  * CLI: `node helpers/os-review.cjs <macOS|Windows|Linux> [--head <sha>]` reads ONE text on stdin;
@@ -44,9 +45,18 @@
  * Stdlib only.
  */
 const NAME_RX = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blinux\b/i };
-const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b/i;
+// "approve" counts: a content review's verdict at the head is that OS's OK (2026-12-10: "Windows content review at
+// c50399736: approve" on #968 was not read, and the main merge waited on a second line saying the same).
+// Only as the VERDICT ("...: approve", "Verdict: approve"), never as a word in a request ("please review and approve
+// at <sha>" would pay its own request - macOS review of #952 on this PR, 2026-12-10). A review word must stand before
+// the separator in the same clause: "Windows: approve at <sha>?" and "Windows instance - approve ..." are requests,
+// not reviews (Windows release review of #970, five request forms measured as OK).
+const OK_RX = /\b(ok|pass(?:es|ed)?|green|rc 0|all \d+ step\(s\) passed)\b|(?<=\breview\b[^.?!\n]{0,60}[:–—-]\s*)approved?\b|\bverdict:?\s*approved?\b/i;
 // whole words: a hyphen or a word character on either side makes a compound, not a verdict
-const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
+// "requested" only in the request form ("review/check/OK requested", "requested:"; "OK requested" asks for the OK,
+// Windows review of #979), never as any word: "the
+// changes requested in the first round are in" is a real OK (Windows review of #971, a false hold of the bare word)
+const NOT_RX = /(?<![\w-])(unchecked|not checked|wanted|(?:review|check|approval|approve|ok)\s+requested|requested\s*:|open|fail(?:s|ed)?|red|missing|pending)(?![\w-])/i;
 const KEY_RX = /<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/i;
 const CI_NOTE = /from ci|windows-latest|macos-latest|portability \(|ci job|windows job|ci at|checks? none failing|\bci (?:is |was )?green\b/i;
 // a dash (not a hyphen) or a bracket starts the evidence; "OK - the fixture is red" stays one clause
@@ -167,7 +177,14 @@ function sentences(text) {
  * void. Several lines for one OS: the last one counts.
  */
 const FORM_RX = /<!--\s*os-review:\s*([^>]*?)\s*-->/gi;
-function structured(text, os) {
+/**
+ * `ctx` = review-block.cjs ctxOf(comment, pr) (the PR author's key and login, the PR's full head, the comment's login
+ * and authorAssociation): with it, the REVIEW BLOCK of
+ * helpers/review-block.cjs is read too (ONE WRITER, 2026-12-11) - its os and verdict (approve = ok) are this text's
+ * verdict for that OS, after any os-review line, when the block is by another instance than the author at the current
+ * head, posted by the login that owns its key. A request by the author (the #970 class) carries the author's key and is never read this way.
+ */
+function structured(text, os, ctx) {
   let last = null;
   for (const m of String(text || '').matchAll(FORM_RX)) {
     const f = {};
@@ -176,12 +193,14 @@ function structured(text, os) {
     if (!/^(ok|fail)$/i.test(f.verdict || '') || !/^[0-9a-f]{7,40}$/i.test(f.head || '')) continue;
     last = { verdict: f.verdict.toLowerCase(), head: f.head.toLowerCase() };
   }
+  const b = ctx ? require('./review-block.cjs').trusted(text, ctx) : null;
+  if (b && b.os && b.os.toLowerCase() === String(os || '').toLowerCase()) last = { verdict: b.verdict === 'approve' ? 'ok' : 'fail', head: b.head };
   return last;
 }
 
 /** The form's verdict for `os` at one of `shas` (short or long): true / false, or null when the text has no form. */
-function formSays(text, os, shas) {
-  const f = structured(text, os);
+function formSays(text, os, shas, ctx) {
+  const f = structured(text, os, ctx);
   if (!f) return null;
   const at = (shas || []).filter(Boolean).map((s) => String(s).toLowerCase().slice(0, 7));
   return f.verdict === 'ok' && (!at.length || at.some((s) => f.head.startsWith(s)));
@@ -192,7 +211,7 @@ function handReview(text, os, opts = {}) {
   const t = String(text || '');
   const key = KEY_RX.exec(t);
   if (!key) return null;
-  const form = formSays(t, os, opts.head ? [opts.head] : []);
+  const form = formSays(t, os, opts.head ? [opts.head] : [], opts.ctx);
   if (form !== null) return form ? key[1].toLowerCase() : null;
   if (opts.head && !t.includes(String(opts.head).slice(0, 7))) return null;
   const first = t.trim().split(/\r?\n/)[0] || '';
@@ -201,7 +220,43 @@ function handReview(text, os, opts = {}) {
   // pass words of its evidence ("Windows, measured: … 17/17 passed") must not turn a finding into an OK (measured
   // 2026-11-12 on 13 finding drafts for core PRs: every one read as a Windows hand review before this line).
   if (saysNo(t, os)) return null;
-  return sentences(t).some((s) => saysOk(s, os)) ? key[1].toLowerCase() : null;
+  return sentences(t).some((s) => (opensWith(s, os) || labelled(s, os)) && saysOk(s, os)) ? key[1].toLowerCase() : null;
+}
+
+/**
+ * Is the sentence this instance's verdict for the OS? It OPENS with the OS ("Windows: OK at <sha>", "macOS OK at head",
+ * "Windows content review at <sha>: approve") after list, quote, heading and bold markup, or it LABELS the OS with a
+ * colon ("`bash scripts/test-x.sh` on Windows 11 / Git Bash: rc 0, all cases pass"). A sentence that names the OS
+ * otherwise reports a result: "author: Windows fixtures green", "the author ran it, Windows green", "16 checks OK
+ * including macOS". Measured 2026-12-13 on the macOS instance: a merge note relaying the author's result ("author:
+ * Windows fixtures green") was read as this instance's Windows hand review, and content-review-gate asked it for
+ * Fit/Design/Cost/Gaps/Model. The line reader (saysOk) keeps its forms for the merge gate's per-line reading.
+ */
+const LEAD_MARKUP = /^[\s>*_#`\-+\d.)\]\[]*/;
+// An HTML comment (the instance-key marker, a structured form) is no word of the sentence (release-preflight fixture on
+// #1044: "<!-- instance-key: def --> **Windows OK at head <sha>**" is the poster's own verdict and was read as relayed).
+// Cut out by position, not by a regex: CodeQL reads a regex replace of comments as HTML sanitizing (release 2.1.16).
+function withoutComments(text) {
+  const s = String(text);
+  let out = '', i = 0;
+  for (;;) {
+    const a = s.indexOf('<!--', i), b = a < 0 ? -1 : s.indexOf('-->', a + 4);
+    if (b < 0) return out + s.slice(i);
+    out += s.slice(i, a);
+    i = b + 3;
+  }
+}
+function opensWith(sentence, os) {
+  return new RegExp(`^${osRx(os).source}`, 'i').test(withoutComments(sentence).replace(LEAD_MARKUP, ''));
+}
+// the OS, an optional version, a bracket or "/ <shell>" qualifier and "at <sha | the head>", then the colon of a label
+// ("Measured on macOS at e2409fc9: rc=0 ...", "Fixture on Windows at the train head: ... passed"); or the OS inside a
+// bracketed label ("**Test (Windows, Git Bash):** all cases pass", the author's test line of #376)
+function labelled(sentence, os) {
+  const t = withoutComments(sentence).replace(/`[^`]*`/g, '``');
+  return new RegExp(`${osRx(os).source}(?:\\s+\\d+(?:\\.\\d+)*)?(?:\\s*(?:\\([^()]{0,30}\\)|\\/\\s*[\\w ]{1,20}?))?`
+    + `(?:\\s+at\\s+(?:[*_]*\\x60?[0-9a-f]{7,40}\\x60?[*_]*|\\x60\\x60|(?:the|this)\\s+(?:train\\s+)?head))?[*_]*\\s*:`, 'i').test(t)
+    || new RegExp(`\\([^()]{0,30}${osRx(os).source}[^()]{0,30}\\)[*_]*\\s*:`, 'i').test(t);
 }
 
 if (require.main === module) {

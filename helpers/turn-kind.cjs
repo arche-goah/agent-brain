@@ -271,10 +271,13 @@ function isTurnEnd(d) {
 
 /** The folder Claude Code keeps a project's transcripts in: the project path with EVERY non-alphanumeric character
  * turned into '-' (measured on Windows 2026-08-03, memory-sync.cjs; again 2026-11-11, a path with a space). The one
- * shared form - freshness-gate, memory-sync and root-cause-gate still carry their own copy of this rule. */
+ * shared form - freshness-gate, memory-sync and root-cause-gate still carry their own copy of this rule. The base is
+ * CLAUDE_CONFIG_DIR when set, as the harness writes it there (2026-12-08, Windows review of #881: session-areas.cjs had
+ * its own copy that honoured it, this one did not). */
 function projectTranscriptDir(root) {
   const os = require('os'), path = require('path');
-  return path.join(os.homedir(), '.claude', 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
+  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects',
+    path.resolve(String(root)).replace(/[^A-Za-z0-9]/g, '-'));
 }
 
 /** A transcript of a headless model call (`claude -p`, the prompt classifier) is no session: its records carry

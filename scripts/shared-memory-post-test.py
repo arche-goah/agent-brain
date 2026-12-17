@@ -77,6 +77,12 @@ def files(repo: Path) -> set[str]:
 
 
 def main() -> int:
+    # Windows review of #727 (2026-12-02): a handover area's name never binds as a repo of its own.
+    smp = import_module("shared-memory-post")
+    got = smp.asked_prs(["Windows check of core #5 at its head."], "o/agent-brain", "core", "Windows check of core #5.")
+    check("'core #5' in the core area binds to the default repo, not <owner>/core", got == [("o/agent-brain", "5")], str(got))
+    got = smp.asked_prs(["Windows check of heavy-metal #5."], "o/agent-brain", "heavy-metal", "Windows check of heavy-metal #5.")
+    check("control: a project area still binds to its own repo", got == [("o/heavy-metal", "5")], str(got))
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
@@ -173,7 +179,15 @@ def main() -> int:
             # 2026-10-28: a Windows check sent to one device never reached the other Windows instances
             ("a Windows check addressed to one device",
              post(repo, "request", "--area", "core", "--to", "alex-win", "--title", "u",
-                  "--body", "Please counter-check #7 on Windows at the head.", me="alex-mac")),
+                  "--body", "Please counter-check #7 on Windows at the head.", "--check-on", "windows", me="alex-mac")),
+            # 2026-12-10: the check is declared - a declared Windows check to a macOS-only party is misaddressed
+            ("a declared Windows check addressed to a macOS-only device",
+             post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "u2",
+                  "--body", "Please run the fixtures at the head of #7.", "--check-on", "windows")),
+            ("--check-on on a note (a note asks nothing)",
+             post(repo, "note", "--area", "core", "--to", "os:windows", "--title", "u3", "--check-on", "windows")),
+            ("--check-on naming no OS",
+             post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "u4", "--check-on", "amiga")),
             # 2026-10-29: a core check went by name to a party that handed core mechanics to the sender's side
             ("a core request to a party that handed core mechanics over",
              post(repo, "request", "--area", "core", "--to", "sam-win", "--title", "t")),
@@ -298,15 +312,87 @@ def main() -> int:
         check("the LOG line carries the one-machine reason too (the lint reads it there)",
               f"core/request-one-machine-check-{STATE}.md · one-machine: the USB device sits at this box"
               in (repo / "core" / "LOG.md").read_text(encoding="utf-8"))
+        # 2026-12-10, measured twice: a promise and a description were refused as check requests (word guessing)
+        for kind, title, sent, to, me_ in (
+                ("note", "Delta checks follow", "I re-check each delta on macOS when it lands.", "alex-win", "alex-mac"),
+                ("request", "Delta checks follow r", "I re-check each delta on macOS when it lands.", "alex-win", "alex-mac"),
+                ("note", "Base check by CI", "every merge into train/next starts the full push matrix there (ubuntu, "
+                 "macOS, Windows) - that run is the check at the new base.", "alex-mac", "kim-pc"),
+                ("request", "Base check by CI r", "every merge into train/next starts the full push matrix there (ubuntu, "
+                 "macOS, Windows) - that run is the check at the new base.", "alex-mac", "kim-pc")):
+            # the misaddressed rule judged by words is gone; a request to ONE Windows device is still read by the
+            # stricter one-device writer of the review of #727 (body included), which these cases do not touch
+            r = post(repo, kind, "--area", "core", "--to", to, "--title", title, "--body", sent, me=me_)
+            check(f"measured 2026-12-10: '{sent[:40]}...' posts as a {kind} without --check-on", r.returncode == 0,
+                  r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Declared check on Windows",
+                 "--body", "Run the fixtures at main.", "--check-on", "windows", me="alex-mac")
+        dc = repo / "core" / f"request-declared-check-on-windows-{STATE}.md"
+        check("a declared check request is written with its check-on field",
+              r.returncode == 0 and dc.is_file() and "  check-on: windows\n" in dc.read_text(encoding="utf-8"),
+              r.stdout + r.stderr)
         r = post(repo, "note", "--area", "core", "--to", "alex-win", "--title", "Windows box moved",
                  "--body", "The Windows box now stands in room 2.", me="alex-mac")
         check("control: a note that only names Windows (no check asked) passes", r.returncode == 0, r.stdout + r.stderr)
+        # Windows review of #940: an undeclared request that reads like a check says so; separators only are refused
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "macOS check please",
+                 "--body", "Please check #7 on macOS at the head.", me="kim-pc")
+        check("an undeclared request that reads like a macOS check is written and says no check was asked",
+              r.returncode == 0 and "declares no check" in r.stdout and "--check-on macos" in r.stdout, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "Room booking",
+                 "--body", "Please book room 2 for Friday.", me="kim-pc")
+        check("control: a request without a check sentence prints no such note",
+              r.returncode == 0 and "declares no check" not in r.stdout, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Separators only",
+                 "--body", "Run the fixtures at main.", "--check-on", ",", me="alex-mac")
+        check("--check-on of separators only is refused", r.returncode != 0 and "names no OS" in (r.stdout + r.stderr),
+              r.stdout + r.stderr)
         # 2026-11-06: a reply reporting the sender's own check was read as a misaddressed request
         r = post(repo, "reply", "--area", "core", "--to", "alex-mac", "--title", "Windows OK, train check follows",
                  "--answers", req.stem, "--body", "OK on Windows. I run the Windows hand check at the train head.",
                  me="alex-win")
         check("control: a reply that reports a Windows check to the macOS sender passes", r.returncode == 0,
               r.stdout + r.stderr)
+        # 2026-11-29 (macOS instance), three false holds: a reply that only NAMED an entry id holding "windows" (held
+        # twice), and a design question that named Windows in one sentence while "check" / "run" stood in others.
+        wid = f"note-windows-train-9-reviewed-at-abc1234-def5678-nex-{STATE}"
+        for kind, title, body, want, label in (
+            ("reply", "train 9: B1 and B2 being fixed now",
+             f"Re {wid}: thanks. Please finish your review as running, then check only the fix delta at the new head.",
+             0, "a reply naming an entry id with 'windows' in it is no Windows check"),
+            ("reply", "train 9: fix delta named",
+             f"Answers {wid}; please check only the fix delta at the new head.",
+             0, "the id and the check word in one sentence: the id is still no Windows"),
+            ("request", "design feedback: generic robust-check carrier",
+             "Is a full mutation run cheap enough for every train? Anything on Windows (path, shell) that would make "
+             "the probe report false greens? Same form as last time, as a reply here.",
+             0, "a design question naming Windows only inside a question is no Windows check"),
+            ("request", "Two questions for the Windows box",
+             "Does bash scripts/test-x.sh pass at head abc1234? Does a path with a space survive?",
+             2, "plain questions with a check word under a title naming Windows ask the run (review of #727, 2026-12-02)"),
+            ("request", "Windows check at the new head",
+             f"Re {wid}: please run the fixture at the new head abc1234.",
+             2, "NEGATIVE: a real Windows check request to one device is still refused (id named next to it)"),
+            ("request", "train 9 follow-up",
+             "Could you run the Windows check at head abc1234?",
+             2, "NEGATIVE: a question in request form ('could you') asking a Windows check is still refused"),
+            # replay 2026-11-29: requests whose Windows and check word stand in different sentences (632/633, 608)
+            ("request", "Content review: #632 and #633",
+             "Hooks end without process.exit.\n**What only Windows can answer:**\n1. Do the 37 fixtures pass with "
+             "your Node?\n2. The hang count of the content-review gate on a large transcript, if you can measure it.",
+             2, "NEGATIVE: a request listing its Windows questions under a lead-in line is still refused"),
+            ("request", "Review core 608",
+             "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
+             2, "NEGATIVE: a request asking to post the Windows OK is still refused"),
+            ("reply", "608 reviewed",
+             "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
+             2, "NEGATIVE: the same demand inside a reply is still refused (the 2026-10-28 class)"),
+        ):
+            extra = ("--answers", req.stem) if kind == "reply" else ()
+            r = post(repo, kind, "--area", "core", "--to", "alex-win", "--title", title, "--body", body, *extra,
+                     me="alex-mac")
+            check(f"Windows mention: {label}", r.returncode == want and (want == 0 or "REFUSED" in r.stdout),
+                  r.stdout + r.stderr)
         r = post(repo, "note", "--area", "core", "--to", "sam-win", "--title", "Core 2.1 is out")
         check("control: a note to the handing-over party passes", r.returncode == 0, r.stdout + r.stderr)
         r = post(repo, "request", "--area", "core", "--to", "sam-win", "--title", "Confirm the USB prompt",
@@ -410,12 +496,18 @@ def main() -> int:
                 # 2026-11-06: an OS with a report word ("macOS OK is posted") in a check sentence was read as asked.
                 ("Two suite PRs", "Windows check at head, please, for two suite PRs of ours (macOS OK is posted on "
                  "both, CI green on both):", 0, "an OS in a report clause of the check sentence is not asked"),
-                ("macOS asked of Windows", "macOS check at head, please", 2,
-                 "control: an OS in the check clause is still asked"),
             ):
                 r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", title, "--body", body,
                          me="alex-mac", brain=cib)
                 check(f"check sentence: {label}", r.returncode == want, r.stdout + r.stderr)
+            # 2026-12-10: which OS is asked is declared, never read from the words
+            r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "macOS asked of Windows",
+                     "--body", "macOS check at head, please", "--check-on", "macos", me="alex-mac", brain=cib)
+            check("declared: a macOS check addressed to os:windows is refused",
+                  r.returncode == 2 and "check on macos" in r.stdout, r.stdout + r.stderr)
+            r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "macOS words to Windows",
+                     "--body", "macOS check at head, please", me="alex-mac", brain=cib)
+            check("undeclared: an OS in the words is no request on that OS", r.returncode == 0, r.stdout + r.stderr)
             check("check sentence: the incident request is written",
                   (repo / "core" / f"request-two-suite-prs-{STATE}.md").is_file())
             r = post(repo, "request", "--area", "core", "--to", "os:macos", "--title", "macOS check at main",
@@ -511,6 +603,29 @@ def main() -> int:
                              me="alex-mac", brain=cip)
                     os.environ.pop("GH_STUB_NOREPO", None)
                     check(f"hand check: {label}", r.returncode == want and text in r.stdout, r.stdout + r.stderr)
+                # 2026-11-29 (macOS instance): "Windows platform check for heavy-metal PR #134" (area heavy-metal, the
+                # PR URL in the body) was read as the default repo's #134 and refused as a single core PR.
+                (repo / "heavy-metal").mkdir(exist_ok=True)
+                (repo / "heavy-metal" / "LOG.md").write_text("# Log\n", encoding="utf-8")
+                for area, title, body, want, word, label in (
+                    ("heavy-metal", "Windows platform check for heavy-metal PR #1 at head abc1234",
+                     "PR https://github.com/o/heavy-metal/pull/1 has a new head. Asked: the Windows platform check.", 0,
+                     "", "the measured case: 'heavy-metal PR #n' with its URL is that repo's PR, not the default's"),
+                    ("heavy-metal", "Windows check of heavy-metal#1 at head abc1234", "Please run it on Windows.", 0,
+                     "", "'<area>#n' without a URL binds to the area's repo"),
+                    ("heavy-metal", "Windows check for PR #1 at head abc1234", "Please run it on Windows.", 0,
+                     "", "a bare number in another area takes no core default"),
+                    ("heavy-metal", "Windows platform check for heavy-metal PR #2 at head abc1234",
+                     "Please run the fixtures on Windows at the head of heavy-metal PR #2.", 2,
+                     "CI at the head is not green", "NEGATIVE: that repo's red CI is still refused"),
+                    ("core", "Windows check for PR #1 at head abc1234", "Please run it on Windows.", 2,
+                     "o/core#1 carries no release commit", "NEGATIVE: a bare number in the core area is still the default repo's PR"),
+                    ("core", "Windows check of core #1 at head abc1234", "Please run it on Windows.", 2,
+                     "o/core#1 carries no release commit", "NEGATIVE: 'core #n' in the core area is the default repo's PR, no <owner>/core (review of #727)"),
+                ):
+                    r = post(repo, "request", "--area", area, "--to", "os:windows", "--title", title, "--body", body,
+                             me="alex-mac", brain=cip)
+                    check(f"PR repo: {label}", r.returncode == want and word in r.stdout, r.stdout + r.stderr)
             finally:
                 shutil.rmtree(cip, True)
         finally:
@@ -617,6 +732,64 @@ def main() -> int:
                  "--title", "Verify suite t5 on Windows", *body, me="kim-mac")
         check("--except with an unknown token is refused", r.returncode != 0 and "does not know" in r.stdout + r.stderr,
               r.stdout + r.stderr)
+    # 2026-12-06 (operator, translated): "no general Windows request for the train check, otherwise a collaborator feels
+    # addressed; such big core checks go to an audience like core contributors". With a `core-contributors` group in
+    # parties.json a core check goes to the group (or only its devices); without the group the os rule holds (above).
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], capture_output=True)
+        for area in ("core", "grandma3"):
+            (repo / area).mkdir()
+            (repo / area / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        (repo / "INDEX.md").write_text("# Index\n", encoding="utf-8")
+        (repo / "parties.json").write_text(json.dumps({"people": {
+            "kim": {"github": "k", "devices": {"kim-mac": {"os": "macos"}, "kim-win": {"os": "windows"}}},
+            "max": {"github": "m", "devices": {"max-win": {"os": "windows"}, "max-pc": {"os": "windows"}}},
+            "lee": {"github": "l", "devices": {"lee-win": {"os": "windows"}}}},
+            "groups": {"core-contributors": ["person:kim", "person:max"]}}), encoding="utf-8")
+        body = ("--body", "Run the full lint and the fixtures at the head.")
+        r = post(repo, "request", "--area", "core", "--to", "group:core-contributors",
+                 "--title", "Verify train g1 on Windows", *body, me="kim-mac")
+        t = repo / "core" / f"request-verify-train-g1-on-windows-{STATE}.md"
+        t = t.read_text(encoding="utf-8") if t.is_file() else ""
+        check("group: a core train check to group:core-contributors is written (the group holds a Windows device)",
+              r.returncode == 0 and "group:core-contributors" in t, r.stdout + r.stderr + t)
+        out = inbox(repo, "kim-win") + inbox(repo, "max-win")
+        check("group: the request reaches the group's Windows devices", out.count("Verify train g1") >= 2, out)
+        check("group: it does not reach a Windows device outside the group",
+              "Verify train g1" not in inbox(repo, "lee-win"), inbox(repo, "lee-win"))
+        lint = subprocess.run([sys.executable, str(HERE / "shared-memory-lint.py"), "--repo", str(repo)],
+                              capture_output=True, text=True, encoding="utf-8")
+        check("group: the lint knows group:<name> as an audience token", "audience token unknown" not in lint.stdout,
+              lint.stdout[-800:])
+        r = post(repo, "request", "--area", "core", "--to", "os:windows", "--title", "Verify train g2 on Windows",
+                 *body, me="kim-mac")
+        check("group: a core train check to os:windows is refused and names the group",
+              r.returncode != 0 and "group:core-contributors" in r.stdout + r.stderr
+              and not (repo / "core" / f"request-verify-train-g2-on-windows-{STATE}.md").is_file(), r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "kim-win, max-win, max-pc", "--title", "Verify train g3 on Windows",
+                 *body, me="kim-mac")
+        check("group: devices that all lie inside the group pass", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "max-win", "--title", "Content review of agent-brain 7",
+                 *body, me="kim-mac")
+        check("group: a core request to ONE member device while the group reaches others is refused (2026-12-12)",
+              r.returncode != 0 and "group:core-contributors" in r.stdout + r.stderr and "max-pc" in r.stdout + r.stderr,
+              r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "person:max", "--title", "Content review of agent-brain 10",
+                 *body, me="kim-mac")
+        check("group: a core request to a member PERSON (all their devices) passes, the sender's own other devices aside",
+              r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "core", "--to", "max-win", "--title", "Content review of agent-brain 8",
+                 *body, "--one-machine", "only max-win holds the desk file", "--one-machine-evidence",
+                 "https://example.org/x", me="kim-mac")
+        check("group: the same request with a one-machine reason passes", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "note", "--area", "core", "--to", "max-win", "--title", "agent-brain 9 merged into train g",
+                 "--body", "Merged after your review.", me="kim-mac")
+        check("NEGATIVE: a note to one member (a merge report to its author) is no pick", r.returncode == 0,
+              r.stdout + r.stderr)
+        r = post(repo, "request", "--area", "grandma3", "--to", "os:windows", "--title", "Verify suite g4 on Windows",
+                 *body, me="kim-mac")
+        check("NEGATIVE: a suite check outside the core keeps os:windows", r.returncode == 0, r.stdout + r.stderr)
     # 2026-11-27 (macOS instance): the one-machine reason "Windows workstation is down for now" passed the form checks and a
     # review any device of the collaborator could answer went to one of them. From ONE_MACHINE_TARGET_SINCE the reason
     # names its own target when another device (same person or same OS) could take the request - one reader with the lint.

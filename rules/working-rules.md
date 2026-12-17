@@ -12,22 +12,23 @@
    assignment and the defined paths** — the assignment space is never expanded on one's
    own authority (order fidelity (Auftragstreue) #5, mechanism discipline).
 2. **Pragmatism > perfection** - no half measures.
-3. YOU MUST **NEVER endanger social accounts** - only official APIs, never
+3. **Never endanger social accounts** - a lost account cannot be undone; only official APIs, never
    post/delete/change on your own authority. AI-generated content that goes online is
    labelled as such (operator base rule).
-4. **Skills ALWAYS fire automatically** - never wait for slash commands. Scan all
+4. **Skills fire automatically** - never wait for slash commands. Scan all
    skills semantically.
 5. **Parallel agents** for 2+ independent tasks that are each substantial in their own
    right (model routing: `rules/intelligence.md` — multi-agent costs ~15x chat tokens);
    small stuff sequentially.
-6. **Existing files:** ALWAYS read first, then edit.
+6. **Existing files:** read first, then edit - an edit on an unread file guesses its content.
 7. **Commit-ready means committed** (2026-08-01): commit continuously and on your own;
    whatever is not committed is named WITH its reason. When it is pushed stays instance
    policy (skill `session-close`).
 8. **Shell commands are atomic and must match a permission pattern** (2026-08-01,
    2026-10-07): one command per call; another directory through the tool's own flag
    (`git -C <abs-path> push`), never `cd … &&`; multi-line content goes into a file — no
-   shell heredocs.
+   shell heredoc that writes or feeds a shell; an interpreter reading its script from one
+   (`python3 - <<X`, `node - <<X`) is fine (2026-12-06).
 9. **A PR is opened together with its CI watch** (2026-10-09; every push that starts a
    run — PR branch, merge, tag — likewise, 2026-10-13 "fatal"): arm `core/scripts/ci-watch.sh
    pr|ref` in the same turn, **never in the foreground**, and read the verdict before
@@ -37,11 +38,13 @@
 10. **A commitment about future behaviour becomes a MECHANISM in the same turn**
     (2026-10-09; sharpened 2026-10-26, the operator: "a rule entered in the feedback amounts
     to an empty promise in the long run"): "from now on I will…" binds only when the same
-    turn builds what enforces it — a gate, a script a hook runs, gate data, a CI step. Rule
+    turn builds what carries it — a tool or default that does it, a writer, a record with a
+    named reader, a CI step, a gate only where none of these can. Rule
     text, memory or a feedback entry is prose and does not carry it; prose only with the
     operator's quoted ok. Carriers: `core/helpers/commitment-carrier-gate.cjs` (turn end),
     `core/scripts/carrier-audit.py` (pre-commit on new lessons, report on old ones),
-    `core/scripts/commitments.py` (session report, prose counted as not carried).
+    `core/scripts/commitments.py` (session report, prose counted as not carried). Which kind of mechanism
+    - shape the path, record, or hold - and its budget: `core/docs/mechanism-without-locking.md`.
 11. **Core PRs are normal PRs: the review decides, not a prior word** (2026-10-09;
     operator corrections 2026-11-24 and 2026-11-25). NEW functionality (a new gate, hook,
     script, skill or rule) waits for no word: built (best as a local alpha that has shown
@@ -88,8 +91,9 @@
     fixture suite over a repo), a workflow, a clone, an update — started with the tool's
     own background flag or a Monitor, the result read before anything is claimed, the
     foreground work going on meanwhile. A run the operator has to push to the background
-    by hand is a finding against this rule: the command joins the `foreground_only` rules
-    of `mechanism-rules.json` (core or suite) with its measured duration. Not detached: a
+    by hand is a finding against this rule: first the tool's own default or background
+    flag changes; only where that cannot carry it does the command join the `foreground_only`
+    rules of `mechanism-rules.json` (core or suite) with its measured duration (Fewest holds). Not detached: a
     command whose result the very next step needs and that ends within seconds, and the
     operator's own hand steps (a dialog, an interactive login). **The push and merge lints
     mark the checkout they read busy** (incident 2026-11-23, `core/scripts/busy-tree.sh`):
@@ -104,7 +108,7 @@ History: core/docs/rule-history.md, "Working Rules".
 **Naming:** kebab-case, lowercase, English, no umlauts/spaces. **Root files:** only
 README.md, CLAUDE.md, LICENSE, .gitignore, .gitattributes, .gitmodules, .mcp.json, .env,
 .env.example (an instance may extend the whitelist, never silently: `.claude/rules/root-files.json`;
-carrier `core/helpers/root-files-gate.cjs`, turn end). YOU MUST NEVER place
+carrier `core/helpers/root-files-gate.cjs`, turn end). Never place
 other files in root, create duplicate docs (check first) or use code fragments as file
 names (flex, mb-6, BigInt(0), void); delete junk files when discovered.
 
@@ -140,7 +144,7 @@ History: core/docs/rule-history.md, "Session Traceability (3 layers)".
 ## Project Work Ledgers (operator decision 2026-08-13)
 
 1. **One hand-maintained detail list per project domain** in the PRIVATE instance repo
-   (`docs/<domain>/offene-punkte.md` or equivalent) — NEVER in the project/tool repo.
+   (`docs/<domain>/offene-punkte.md` or equivalent) — never in the project/tool repo, which other people read.
    Every entry carries `id:` (stable slug) · `class:` todo | decision | lesson · `reach:`
    project | brain | shared · `origin:` operator | derived (derived = proposal, needs an
    OK) — English keys and values; aggregators also match legacy forms (`von: <name>`).
@@ -241,7 +245,8 @@ only with the continuation armed (`ScheduleWakeup` or a watcher).
 **Mechanically secured:** `core/helpers/mechanism-guard.cjs` blocks shortcuts with a
 documented path unless a `# MECHANISM-OK: <reason>` marker is given; rules from the
 instance (`.claude/rules/mechanism-rules.json`) and each tool's own `mechanism-rules.json`;
-every new shortcut gets added there. `needs_operator_word: true` demands the operator
+a new shortcut gets a rule there only when no existing part - a tool, a default, one
+reader - can keep it from arising (`thinking-protocol.md`, Fewest holds). `needs_operator_word: true` demands the operator
 quoted (words plus date, or a record `path[:line]`) — a paraphrase is not a quotation.
 **A request to another machine names the defined path AS IT EXISTS THERE.**
 
@@ -322,7 +327,7 @@ History: core/docs/rule-history.md, "A Needed Reload Is Not a Wait State (operat
 
 **Carriers** (operator decision 2026-11-03, HARD needs a mechanical check): #3
 `core/helpers/autonomous-idle-gate.cjs` (an idle end with own work open - in either run mode since 2026-11-18 - needs one of the gate's
-end lines `BLOCKED:`, `POOL EMPTY:` or `LIST EMPTY:`, measured; the gate is their one source), #7 in its conditional part only — `core/helpers/conditional-order-gate.cjs` (a
+end lines `BLOCKED:`, `POOL EMPTY:`, `LIST EMPTY:` or `RUNNING:` (only over a live background run), measured; the gate is their one source), #7 in its conditional part only — `core/helpers/conditional-order-gate.cjs` (a
 condition word holds the first expensive call). The rest of #7 ("own notes are not orders",
 "settle WHICH machine first") and the other items carry none and rank with the instance's rule
 files (`thinking-protocol.md`, Priority Hierarchy).

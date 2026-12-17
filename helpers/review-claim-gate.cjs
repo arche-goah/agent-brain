@@ -130,6 +130,19 @@ function readSincePost(lines, current) {
   return read;
 }
 
+/** The transcript of the CALLER. A sub-agent's call carries `agent_id` while `transcript_path` is the
+ * parent's; its own reads stand in `<session>/subagents/agent-<id>.jsonl` (same path rule as
+ * content-review-gate.cjs `callerTranscript` and skill-gate.cjs; a shared helper is the open debt).
+ * Measured 2026-12-15 (Windows): a review sub-agent ran `gh pr diff 1048` and was held four times,
+ * because only the parent's transcript was read. No such file: the parent's, as before. */
+function callerTranscript(input) {
+  const tp = String(input.transcript_path);
+  const id = String(input.agent_id || '');
+  if (!id || !/^[\w-]+$/.test(id)) return tp;
+  const sub = path.join(path.dirname(tp), path.basename(tp, '.jsonl'), 'subagents', `agent-${id}.jsonl`);
+  return fs.existsSync(sub) ? sub : tp;
+}
+
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
@@ -141,7 +154,7 @@ function gate(input) {
   let read;
   const pr = (/\bgh\s+(?:pr|issue)\s+(?:comment|review)\s+(\d+)\b/.exec(cmd) || [])[1] || '';
   const sha = (/\bhead\s+`?([0-9a-f]{7,40})\b/i.exec(text) || [])[1] || '';
-  try { read = readForPr(readTail(input.transcript_path), cmd, pr, sha, namedFiles(text)); } catch (e) { return 0; }
+  try { read = readForPr(readTail(callerTranscript(input)), cmd, pr, sha, namedFiles(text)); } catch (e) { return 0; }
   if (read) return 0;
   console.error(
     `BLOCKED (review-claim-gate): this comment says "${m[0]}", but no diff was read since this session's previous post.\n` +
@@ -163,4 +176,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, readForPr, readSincePost, namedFiles, postedText, CLAIM };
+module.exports = { gate, callerTranscript, readForPr, readSincePost, namedFiles, postedText, readTail, CLAIM };

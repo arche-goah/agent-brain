@@ -68,6 +68,34 @@ spr 'feat: x' '["Windows OK at head `abc1234`", "macOS: ci-lint-local rc 0 at he
 sprobe "suite, both systems OK at the head" "$M" allow "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`", "macOS: tests pass at head `9999999`"]'
 sprobe "suite, macOS OK only at an OLDER head" "$M" block "$D"
+# 2026-12-10 (#968): a content review's verdict "approve" at the head is that OS's OK
+spr 'feat: x' '["Windows content review at abc1234: approve", "macOS OK at head `abc1234`"]'
+sprobe "suite, the Windows content review says approve at the head (#968)" "$M" allow "$D"
+# Windows review of #971: "requested" as a bare word held real OKs; only its request form is no verdict
+spr 'feat: x' '["Windows OK at abc1234, the changes requested in the first round are in", "macOS OK at head `abc1234`"]'
+sprobe "a real OK that mentions changes requested earlier counts (#971 finding)" "$M" allow "$D"
+spr 'feat: x' '["Windows content review at abc1234: approve - the requested fixture case is there", "macOS OK at head `abc1234`"]'
+sprobe "an approve that mentions the requested fixture counts (#971 finding)" "$M" allow "$D"
+spr 'feat: x' '["Windows OK requested at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: 'Windows OK requested at abc123...' asks for the OK, it is none (Windows review of #979)" "$M" block "$D"
+spr 'feat: x' '["Windows OK requested for abc1234 please", "macOS OK at head `abc1234`"]'
+sprobe "control: 'Windows OK requested for abc12...' asks for the OK, it is none (Windows review of #979)" "$M" block "$D"
+spr 'feat: x' '["Windows: OK requested at the head abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: 'Windows: OK requested at the h...' asks for the OK, it is none (Windows review of #979)" "$M" block "$D"
+spr 'feat: x' '["Windows content review at abc1234: changes requested", "macOS OK at head `abc1234`"]'
+sprobe "control: a Windows review asking for changes is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows: please review and approve at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: a request that says approve is no OK (review of #952)" "$M" block "$D"
+spr 'feat: x' '["Windows: approve at abc1234?", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 1 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows instance - approve at abc1234 please", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 2 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Asking the Windows instance: approve at abc1234, or name what holds it.", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 3 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Please, Windows instance: approve at abc1234 when you have run it", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 4 of the review of #970 is no OK" "$M" block "$D"
+spr 'feat: x' '["Windows review requested: approve or request changes at abc1234", "macOS OK at head `abc1234`"]'
+sprobe "control: request form 5 of the review of #970 is no OK" "$M" block "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`; macOS check wanted, macOS unchecked"]'
 sprobe "suite, macOS named only as open" "$M" block "$D"
 # 2026-11-13 (grandma3-suite #253): an OS named in the evidence of ANOTHER system's OK is no verdict for it.
@@ -77,6 +105,21 @@ spr 'feat: x' '["Windows OK at head `abc1234` - npm test rc 0.", "macOS: tests p
 sprobe "control: the same Windows OK plus a macOS line of its own" "$M" allow "$D"
 spr 'feat: x' '["Windows OK at head `abc1234`, macOS: all 256 pass at head `abc1234`"]'
 sprobe "a labelled second verdict in the same line (macOS:) stays a macOS OK" "$M" allow "$D"
+# One review round (operator 2026-12-10): a PR into train/next needs no hand OS check at its head; into main it does.
+bpr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", baseRefName: process.argv[1], body: "feat: x", comments: []}))' "$1" > "$T/pr.json"; }
+bpr train/next
+sprobe "a PR into train/next without hand OS checks" "$M" allow "$D"
+bpr main
+sprobe "control: the same PR into main without hand OS checks" "$M" block "$D"
+bpr train/next-old
+sprobe "control: a base that only starts like train/next" "$M" block "$D"
+# 2026-12-09 (release 2.1.9, #902/#909): a release-only diff inherits the OS checks of its head.
+printf 'const f=process.env.REL_DIFF;process.stdout.write(f?require("fs").readFileSync(f,"utf8"):"")\n' > "$T/rel.js"
+printf 'diff --git a/CHANGELOG.md b/CHANGELOG.md\n+## 9.9.9\ndiff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json\n-  "version": "9.9.8",\n+  "version": "9.9.9",\n' > "$T/rel.diff"
+printf 'diff --git a/helpers/x.cjs b/helpers/x.cjs\n+x\n' > "$T/code.diff"
+spr 'chore: release' '["Windows OK at head `abc1234`"]'
+REL_DIFF="$(native "$T/rel.diff")" RELEASE_ONLY_GH="$(native "$T/rel.js")" sprobe "release-only diff, no macOS line: inherits the head" "$M" allow "$D"
+REL_DIFF="$(native "$T/code.diff")" RELEASE_ONLY_GH="$(native "$T/rel.js")" sprobe "control: a code diff, no macOS line" "$M" block "$D"
 
 # 2026-11-15 (operator, question tool: "Ja, bauen"): a PR whose every file is under the suite's data_paths needs no OS OK.
 dpr() { node -e 'const f = JSON.parse(process.argv[1]); process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", body: "data: result rows", comments: [], changedFiles: Number(process.argv[2] || f.length), files: f.map((p) => ({path: p}))}))' "$1" "${2-}" > "$T/pr.json"; }
@@ -180,6 +223,8 @@ probe "CI red" "$M" block
 probe "CI red, marker says why" "$M # CI-RED-OK: flaky runner, rerun green on main" allow
 rpr '[{"name":"lint","status":"IN_PROGRESS","conclusion":""}]' '[]'
 probe "CI still running" "$M" block
+rpr '[{"name":"dependency-review","status":"IN_PROGRESS","conclusion":"SUCCESS"}]' '[]'
+probe "a check with conclusion SUCCESS but a stale IN_PROGRESS status counts as green (#968)" "$M" allow
 rpr '[{"context":"ci/legacy","state":"FAILURE"}]' '[]'
 probe "a failed commit status" "$M" block
 rpr '[]' "[\"**Finding:** the guard misses \`x\` <!-- instance-key: $KEY -->\"]"
@@ -205,6 +250,88 @@ rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"<!-- instance-key: $KEY
 probe "  ... an answer does not close an own finding raised before it" "$M" block
 rpr '[]' "[\"Windows OK; leak-scan 0 findings, the old pattern fails both cases <!-- instance-key: $KEY -->\"]"
 probe "an OK that mentions findings and fails in prose (control)" "$M" allow
+# 2026-12-05 (macOS instance, measured on #729, #732, #735): the verdict line decides, not "ok/pass/green" anywhere.
+# vpr: comments as a JSON array, @K stands for this instance's key line.
+vpr() { KEYLINE="<!-- instance-key: $KEY -->" node -e 'const c = JSON.parse(process.argv[1]).map((b) => b.split("@K").join(process.env.KEYLINE));
+  process.stdout.write(JSON.stringify({body: "feat: x", statusCheckRollup: [], comments: c.map((b) => ({body: b}))}))' "$1" > "$T/pr.json"; }
+vpr '["**Content review - verdict: changes requested.**\n\n- **F1, path: x** - misses y\n\nGaps: the suite is green.\n@K"]'
+probe "changes requested with a **F1 line and 'green' in Gaps" "$M" block
+vpr '["Re-review at abc1234 - verdict: approve.\n\n**Finding (builder: author, non-blocking)** a\n**Finding (builder: author, non-blocking)** b\n**Finding (builder: author, non-blocking)** c\n@K"]'
+probe "an approving re-review listing non-blocking findings" "$M" allow
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Thanks for the review. Taken at head abc1234:\n\n- **F1** (owner) - done, the suite is green\n@K"]'
+probe "an answer opening 'Thanks for the review' closes nothing" "$M" block
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Answer to the review.\n**Finding (builder: macOS instance) - the path**: fixed\n@K"]'
+probe "an answer reporting a finding-form line as fixed raises and closes nothing" "$M" block
+# 2026-12-14 (macOS instance, #1016 and #1017): an answer opening "Author answer to the review" was no answer - its
+# quoted "**Finding (blocking) - ...:** fixed" line held the merge as an own open finding
+vpr '["Author answer to the review at abc1234 - fixed in def5678 (new commit on top).\n\n**Finding (blocking) - the path is not anchored:** fixed. The arm now reads the tool_use id.\n@K"]'
+probe "an 'Author answer to the review' quoting a fixed finding" "$M" allow
+vpr '["Author answer to the review at abc1234.\n\n**Finding (builder: PR author)**: still open, needs the other side.\n@K"]'
+probe "  ... the same answer raising one in the finding form (control)" "$M" block
+vpr '["Finding taken in 7cf25f02 (new commit on top).\n\n**Finding (blocking) - the lint step is skipped:** fixed, the step runs.\n@K"]'
+probe "a 'Finding taken in <sha>' answer quoting a fixed finding" "$M" allow
+vpr '["Both findings taken in f89ec7fd.\n\n- **F1** the path - fixed\n- **F2** the count - fixed\n@K"]'
+probe "a 'Both findings taken' answer listing **F1/**F2 as fixed" "$M" allow
+# Delta review of #1049 at 2aefbd32 (Windows instance): with the wider answer openings a real own finding in the numbered
+# form, a FAIL line or a changes-requested verdict passed the merge (R1-R4, R7; held at train/next)
+vpr '["Author answer to the review.\nVerdict: changes requested\n**F2** the count is still wrong\n@K"]'
+probe "an answer with Verdict: changes requested and an open **F2** (R1)" "$M" block
+vpr '["Finding taken in 7cf25f02. One more: **F2** the lock is never freed (blocking)\n@K"]'
+probe "'Finding taken' with one more **F2** marked blocking (R2)" "$M" block
+vpr '["All findings taken except F2: **F2** not fixed, needs the other side\n@K"]'
+probe "'All findings taken except F2: **F2** not fixed' (R3)" "$M" block
+vpr '["Finding taken? Not yet. **F1** still open\n@K"]'
+probe "'Finding taken? Not yet. **F1** still open' (R4)" "$M" block
+vpr '["Finding taken in 7cf25f02.\n  FAIL test-x still red here\n@K"]'
+probe "'Finding taken' with a FAIL line (R7)" "$M" block
+vpr '["Finding taken in 7cf25f02: **F2** fixed, the lock is freed\n@K"]'
+probe "  ... '**F2** fixed' on the answer line raises nothing (control)" "$M" allow
+vpr '["All findings taken in 7cf25f02, the `**F1**` form is quoted here only\n@K"]'
+probe "  ... a **F1** inside backticks raises nothing (control)" "$M" allow
+# Deep review of train/next e654e413 (macOS instance): any "fixed" on the line passed an own finding the line says is open
+while IFS= read -r l; do
+  vpr '["Author answer to the review at abc1234 - fixed in def5678.\n\n'"$l"'\n@K"]'
+  probe "an answer line '$l' raises" "$M" block
+done <<'LINES'
+- **F2** is not yet fixed, blocks the merge
+- **F2** isn't fixed
+- **F2** (blocking) cannot be fixed here
+- **F2** still to be fixed before the merge
+- **F2** partly fixed, the release path is open
+- **F1** fixed; **F2** still open (blocking)
+**Finding (builder: PR author) - the path** is not yet fixed
+LINES
+while IFS= read -r l; do
+  vpr '["Author answer to the review at abc1234 - fixed in def5678.\n\n'"$l"'\n@K"]'
+  probe "an answer line '$l' raises nothing (control)" "$M" allow
+done <<'LINES'
+- **F1** fixed; **F2** fixed
+- **F1**, **F2** and **F3** fixed in def5678
+- **F2** the lock was never freed - fixed in def5678
+- **F2** the count is not read. Fixed, with a fixture
+- **F1** fixed, **F2** (non-blocking) not yet fixed
+LINES
+# non-blocking finding: a markdown heading or quote before the answer words
+vpr '["## Author answer to the review\n\n**Finding (blocking) - the path:** fixed\n@K"]'
+probe "a '## Author answer' heading is an answer" "$M" allow
+vpr '["> Author answer to the review\n\n**Finding (blocking) - the path:** fixed\n@K"]'
+probe "a '> Author answer' quote is an answer" "$M" allow
+vpr '["Verdict: comment\n- **Finding 4 (x)** - y\n@K"]'
+probe "a comment verdict with a blocking finding line" "$M" block
+vpr '["Verdict: comment\n- **Finding 4 (x, non-blocking)** - y\n@K"]'
+probe "  ... the same line marked non-blocking" "$M" allow
+vpr '["Verdict: changes requested\n**N1: x**\n@K", "Re-review - verdict: approve\n@K"]'
+probe "changes requested, then an approve" "$M" allow
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Verdict: OK. No blocking finding.\n@K"]'
+probe "the Windows form 'Verdict: OK. No blocking finding'" "$M" allow
+vpr '["Verdict: comment\n\n| # | note |\n|---|---|\n| **Finding 1** - x | y |\n@K"]'
+probe "a finding in a table row under a comment verdict" "$M" block
+vpr '["Verdict: changes requested\n\n**N1: the guard misses x**\n@K"]'
+probe "an **N1 line under changes requested" "$M" block
+vpr '["Re-review - verdict: approve\n@K", "Reply to the answer.\n\nVerdict: not OK - x\n@K"]'
+probe "an answer saying Verdict: not OK reopens" "$M" block
+vpr '["Verdict: changes requested\n- **F1** x\n@K", "Pass on Windows, all green.\n@K"]'
+probe "a comment without a verdict saying green closes nothing" "$M" block
 
 # Fifth check (follow-up 5, port of an instance alpha): a finding of ANY instance that names the current head holds.
 hpr() { node -e 'process.stdout.write(JSON.stringify({body: "feat: x", headRefOid: process.argv[1], statusCheckRollup: [], comments: JSON.parse(process.argv[2]).map((b) => ({body: b})), reviews: []}))' "$1" "$2" > "$T/pr.json"; }

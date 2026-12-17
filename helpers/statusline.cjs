@@ -90,7 +90,8 @@ process.stdin.on('end', () => {
   win('7d', d.rate_limits?.seven_day);
 
   const ctx = d.context_window?.used_percentage;
-  if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%`);
+  // over 50 % a red warning right beside the number (operator 2026-12-12)
+  if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%` + (ctx > 50 ? ' \x1b[1;31m⚠ context high\x1b[0m' : ''));
 
   // the mode tile stands apart: two spaces before it, not the field separator
   const mode = runMode(d);

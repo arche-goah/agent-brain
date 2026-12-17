@@ -44,6 +44,16 @@ case "$out" in *"FOREIGN-ENTRY"*"their-entry"*) ok "the same commit through Powe
 out="$(run "$ALL" "$C")"
 [ -z "$out" ] && ok "every added id seen in the transcript passes" || bad "seen ids blocked: '$out'"
 
+# A sub-agent of this session wrote the entry (2026-12-05: its transcript lies in <session>/subagents/): it is the
+# session's own. Another session's sub-agent folder does not count.
+mkdir -p "$T/own/subagents"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"appended id: their-entry"}]}}' > "$T/own/subagents/agent-x1.jsonl"
+out="$(run "$OWN" "$C")"
+[ -z "$out" ] && ok "an id a sub-agent of this session wrote passes" || bad "own sub-agent entry blocked: '$out'"
+mv "$T/own/subagents" "$T/other-subagents"
+out="$(run "$OWN" "$C")"
+case "$out" in *"their-entry"*) ok "without this session's sub-agent the id still blocks (control)";; *) bad "control passed: '$out'";; esac
+
 out="$(run "$OWN" "$C # FOREIGN-ENTRY-OK: owner asked")"
 [ -z "$out" ] && ok "the escape passes" || bad "escape blocked: '$out'"
 

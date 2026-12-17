@@ -75,7 +75,8 @@ put all root-cause-patterns.json '{"_cases": [{"text": "why did you ask that aga
  {"text": "how is the show going?", "expect": "allow"}]}'
 put all premise-patterns.json '{"_cases": [{"text": "The last one always wins.", "expect": "block"},
  {"text": "The last one always wins.", "writes": false, "expect": "allow"}]}'
-put all promise-patterns.json '{"_cases": [{"text": "I will not push until you are back.", "expect": "block"},
+put all promise-patterns.json '{"_cases": [{"text": "I will not push because the review is still open.", "expect": "block"},
+ {"text": "I will not push until you are back.", "expect": "allow"},
  {"text": "I will not push.", "expect": "allow"}]}'
 put all stop-patterns.json '{"_cases": [{"text": "The fix is ready. Shall I merge it?", "expect": "block"},
  {"text": "The fix is merged.", "expect": "allow"}]}'

@@ -105,13 +105,13 @@ grep -q "OK   lint / reads context (GitHub context set locally: BASE)" "$T/out" 
   && [ "$(cat "$T/repo/marker-ctx" 2>/dev/null)" = "$(git -C "$T/repo" rev-parse HEAD)" ] \
   && ok "context only in env: runs with the local stand-in (BASE = merge-base with origin/main)" \
   || bad "context only in env: runs with the local stand-in (BASE = merge-base with origin/main)"
-grep -q "SKIP lint / reads a secret (reads GitHub context (TOKEN has no local value))" "$T/out" && [ ! -f "$T/repo/marker-secret" ] \
-  && ok "an env variable without a stand-in keeps the step a SKIP" || bad "an env variable without a stand-in keeps the step a SKIP"
-grep -q "SKIP lint / context in the command (reads GitHub context)" "$T/out" && [ ! -f "$T/repo/marker-runctx" ] \
-  && ok "context in the command itself is listed, not run" || bad "context in the command itself is listed, not run"
+grep -q "NOT CHECKED lint / reads a secret (reads GitHub context (TOKEN has no local value))" "$T/out" && [ ! -f "$T/repo/marker-secret" ] \
+  && ok "an env variable without a stand-in: the step is named NOT CHECKED, not run" || bad "an env variable without a stand-in: the step is named NOT CHECKED, not run"
+grep -q "NOT CHECKED lint / context in the command (reads GitHub context)" "$T/out" && [ ! -f "$T/repo/marker-runctx" ] \
+  && ok "context in the command itself is named NOT CHECKED, not run" || bad "context in the command itself is named NOT CHECKED, not run"
 
 rm -f "$T/repo/marker-"*
-run --skip "on purpose" lint; rc=$?
+run --skip "on purpose" --skip "reads a secret" --skip "context in the command" lint; rc=$?
 [ "$rc" = 0 ] && ok "--skip leaves the failing step out: green (rc 0)" || bad "--skip leaves the failing step out: green (rc $rc)"
 grep -q "SKIP lint / fails on purpose (--skip on purpose)" "$T/out" && ok "--skip is named" || bad "--skip is named"
 
@@ -128,9 +128,12 @@ PATH="$T/winbin:$PATH" run py; rc=$?
   || bad "python3 = Store stub: a nested bash in the step gets it too"
 [ -f "$T/repo/marker-py-env" ] && ok "python3 = Store stub: a non-bash program (env) that starts python3 gets it too" \
   || bad "python3 = Store stub: a non-bash program (env) that starts python3 gets it too"
-grep -q "SKIP py / needs a missing tool (not installed here: no-such-tool-xyz" "$T/out" \
-  && ok "a missing tool is SKIP with its name, not FAIL" || bad "a missing tool is SKIP with its name, not FAIL"
-[ "$rc" = 0 ] && ok "missing tool alone does not make the run red (rc 0)" || bad "missing tool alone does not make the run red (rc $rc)"
+grep -q "NOT CHECKED py / needs a missing tool (not installed here: no-such-tool-xyz" "$T/out" \
+  && ok "a missing tool is named NOT CHECKED with its name, not FAIL" || bad "a missing tool is named NOT CHECKED with its name, not FAIL"
+# weak-checks audit 2026-11-29: this used to be rc 0 "all passed" - a step that did not run is not green.
+[ "$rc" = 3 ] && ok "a missing tool keeps the run from green (rc 3, not checked)" || bad "a missing tool keeps the run from green (rc $rc, want 3)"
+grep -q "NOT checked here" "$T/out" && ! grep -q "all .* step(s) passed" "$T/out" \
+  && ok "the summary says NOT checked, never all passed" || bad "the summary says NOT checked, never all passed"
 
 # A step that passes but says it did NOT check something (2026-10-28: an unstaged new file with
 # German words passed here and went red in CI) is shown and keeps the run from reading green.

@@ -55,7 +55,9 @@ you work. Ask in an issue; there is no other way in.
 - Branch in this repo, one topic per PR, a `changelog.d/<slug>.md` fragment with its test class and
   level (`changelog.d/README.md`).
 - CI must be green; the PR is reviewed by a second instance, on macOS and Windows where it matters.
-- Merges reach `main` through a merge train; a release is a tag plus the marketplace pin.
+- Open the PR against `train/next` (`gh pr create --base train/next`), never against `main`: the
+  fixed train branch collects every change, and one release PR carries it to `main`; a release is a
+  tag plus the marketplace pin.
 - Public text carries no personal names or machine names (`helpers/public-text-guard.cjs` checks).
 
 Details: `CONVENTIONS.md`, `AGENTS.md`.

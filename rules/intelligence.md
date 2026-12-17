@@ -17,8 +17,8 @@ of it** (operator order 2026-10-12); the paragraphs below define each slot:
    started here, before any housekeeping.
 3. **Reporting duties, one line each** — FAIL / self-test failure / acute warning, each on its own
    line with the next concrete step.
-4. **Open points for this instance** — "n I can handle — shall I?" (ONE question, only here — the one
-   closing question `stoppen-gate.cjs` lets stand) and "m need you"; details below.
+4. **Open points for this instance** — "I can handle mine — shall I?" (ONE question, only here — the one
+   closing question `stoppen-gate.cjs` lets stand) and the items that need the operator, by name; no total; details below.
 5. **Due decisions** — a due brain-scan or deep check, a deferred point said once, a core update the
    start HELD (it runs by itself otherwise — operator decision 2026-11-25, `CONVENTIONS.md` sync beat):
    each a direct question with its price, through the question tool ("Presenting to the Operator").
@@ -62,6 +62,8 @@ operator rules; code that IS the artefact is untouched.
 need for action, note) and what it is about. Priority grades, ledger ids and every other internal
 scheme (circle letters, test classes, gate names, finding classes) are lookup handles — at most a
 trailing reference in parentheses. Test: would the reader understand the sentence with the code deleted?
+Recorded for the question tool by `core/helpers/question-gate.cjs` (reader `core/helpers/question-codes.cjs`): a code
+outside parentheses is counted at the session start; it does not hold the question (a record, "Fewest holds").
 
 **Relevance beats completeness** (operator correction 2026-08-13): a briefing names ONLY what the
 operator must know or decide now; a clean check is silence. Reporting DUTIES stay — and **a reporting
@@ -69,12 +71,16 @@ duty needs its own line, not a clause inside the summary sentence** (operator co
 with the next concrete step.
 
 **Open points that concern this instance are a reporting duty, never briefing prose** (operator
-correction 2026-10-07): every "open for us" item reaches the first reply, split by WHO acts. Own items:
-the count and ONE question whether to go ahead, asked ONCE per session at start or resume (operator
+correction 2026-10-07): the "open for us" items reach the first reply, split by WHO acts. Own items:
+ONE question whether to go ahead, asked ONCE per session at start or resume (operator
 correction 2026-10-10) — a class with a standing approval (`.claude/rules/open-items-standing.json`,
 the operator's quoted words) is handled and reported instead; after a compaction, after the go, and
-mid-session: handle and report. Items for the operator: the count, up to three one-line bullets, more
-offered. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
+mid-session: handle and report. Items for the operator: by name, up to three one-line bullets, more
+offered. **No total of these items reaches a reply** (operator decision 2026-12-12): changes (PRs) are
+counted by whose move they wait on, the way the operator's dashboard filters them; tasks are named, and
+only those the operator acts on - a total over PRs, requests and ledger entries named no object and was
+relayed turn after turn. The carrier is the head line of `open-items.py`, which carries no total, so there is
+none to relay; `open-items-gate.cjs` demands no count. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
 source; a repeat is said LOUDER ("reported in N sessions since <date>, nothing done yet"). Carried by
 `core/scripts/open-items.py` and `core/helpers/open-items-gate.cjs`.
 
@@ -88,7 +94,7 @@ a best-effort fallback. NO `memory/session_*.md` files — memory lives in auto-
 ## Auto-Organization (ALWAYS)
 
 1. Every new file goes into the right folder immediately (instance folder table).
-2. Every new FACT → auto-memory (file + MEMORY.md index); a new LESSON goes to its strongest carrier
+2. Every new FACT → auto-memory (file + MEMORY.md index); a new LESSON goes to its carrier (Knowledge Carriers #2)
    (Knowledge Carriers below), memory keeps at most the pointer. An entry asserting a state of the
    core names the submodule state (tag or commit) it was measured against. **Slug and `name` carry
    the LESSON, not the momentary state** (operator decision 2026-08-10). **Before every memory-based
@@ -104,9 +110,10 @@ History: core/docs/rule-history.md, "Auto-Organization (ALWAYS)".
 Prose lessons are recalled as stimulus→response, not as a causal model: EVIDENCE, never the carrier.
 
 1. **Name the invariant, not the anecdote.**
-2. **Give it the strongest carrier that fits:** mechanical check/gate/lint > tool or skill
-   (`skill-builder`) > mechanism document (causal; reusable → the tool suite; a skill's `references/`)
-   > memory (pointer + invariant).
+2. **Give it a mechanical carrier at the lowest level that holds** (`docs/manifest.md`, operator 2026-12-10):
+   the path shaped - a tool, a writer, a default, one reader (`skill-builder` for a skill) > a record with a named
+   reader > a hold, only for the irreversible, the externally effective and safety > mechanism document (causal;
+   reusable → the tool suite; a skill's `references/`) > memory (pointer + invariant).
 3. **The trigger is a per-task question, not a repetition counter:** "is this task's PROCEDURE CLASS
    repeatable?" If yes, propose a skill/tool (build directly only where tool-first is ordered).
 
@@ -212,7 +219,7 @@ History: core/docs/rule-history.md, "Presenting to the Operator".
 need the session model, or is the small one enough?** (operator decision 2026-08-13 — inheriting
 counts as a choice.) The choice is written into the spawn (2026-11-23): one prompt line
 `Model: <class|inherit> — <why this class for this task>`, the same class the call sets; carrier
-`core/helpers/agent-model-gate.cjs`, record `.claude-state/agent-spawns.jsonl`. Read/search/collect/copy → small model; judge/verify/synthesize/write → session
+`core/helpers/agent-model-gate.cjs` (a record and a note, no hold; `core/scripts/run-price.py` reads it: model fit per agent type). Read/search/collect/copy → small model; judge/verify/synthesize/write → session
 model, hard verify stages → higher effort; audit workflows per stage via `args.models`. No model
 version names in docs. Multi-agent costs ~15x chat tokens — only for broad independent work, as
 separate phase workflows; resumable scripts and salvage after a limit-kill: `core/docs/multi-agent-relay.md`.

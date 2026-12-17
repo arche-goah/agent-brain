@@ -110,7 +110,17 @@ const BUILTIN_CONDITION = [
   '\\bfor\\s+now\\b',
   '\\bfor\\s+the\\s+duration\\b',
   '\\bwhile\\s+\\w+\\s+(is|are|runs|sleeps|checks|tests)\\b',
+  // a promise bounded by a REASON has a condition that can lapse too (2026-12-05 replay: "I do not write there, because
+  // another session works on it" - two such promises passed, no end named)
+  '\\bbecause\\b',
 ];
+
+// v2 (2026-12-05, macOS instance, machinery reduction plan: 168 record lines, 0 of 8 sampled real): the gate fired
+// exactly on the correctly bounded promise - "until X, I do not write" names its end, which is what the gate asks for.
+// Now a promise passes when the sentence names its END (an event: until/once/as soon as); it fires when the bound is a
+// state or a reason with no end ("for now", "as long as", "because ..."). The instance adds its language as
+// `end_patterns`.
+const BUILTIN_END = ['\\buntil\\b', '\\btill\\b', '\\bonce\\b', '\\bas\\s+soon\\s+as\\b'];
 
 function buildRegex(builtins, key, cwd, flags) {
   const patterns = [...builtins];
@@ -218,7 +228,7 @@ function record(cwd, hits) {
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString();
     const rows = hits.map((h) => JSON.stringify({
-      ts: stamp, promise: h.sentence.slice(0, 300), bound_by: h.condition,
+      ts: stamp, promise: h.sentence.slice(0, 300), bound_by: h.condition, end_named: Boolean(h.ended),
     })).join('\n');
     fs.appendFileSync(path.join(dir, 'promises.jsonl'), rows + '\n');
   } catch (e) { /* a record that cannot be written must not break the turn */ }
@@ -239,13 +249,15 @@ process.stdin.on('end', () => {
     if (seen.quiet) return allow();
     const commitment = buildRegex(BUILTIN_COMMITMENT, 'commitment_patterns', cwd, 'iu');
     const condition = buildRegex(BUILTIN_CONDITION, 'condition_patterns', cwd, 'iu');
+    const end = buildRegex(BUILTIN_END, 'end_patterns', cwd, 'iu');
 
     for (const s of sentences(stripQuoted(seen.texts.join('\n')))) {
       if (!commitment.test(s)) continue;
       const m = s.match(condition);
       if (!m) continue;
+      // the end is named: the promise carries its condition already - recorded for the close, never held
       if (hits.some((h) => h.sentence === s)) continue;
-      hits.push({ sentence: s, condition: m[0].toLowerCase() });
+      hits.push({ sentence: s, condition: m[0].toLowerCase(), ended: end.test(s) });
     }
   } catch (e) {
     return allow(); // transcript unreadable -- never block because of that
@@ -253,6 +265,8 @@ process.stdin.on('end', () => {
   if (hits.length === 0) return allow();
 
   record(cwd, hits);
+  hits = hits.filter((h) => !h.ended);   // only a promise without a named end is held
+  if (hits.length === 0) return allow();
   if (RECORD_ONLY) return allow();
 
   const shown = hits.slice(0, 2).map((h) => `"${h.sentence.slice(0, 140)}"`).join(' | ');

@@ -328,6 +328,79 @@ status: open
         else:
             bad(f"15 carrier talked away without a name: {out.strip()[:200]}")
 
+        # 16. NEGATIVE (weak-checks audit 2026-11-29): a paths filter that matches no file read nothing - "ok (0 hits
+        #     in 0 files)" with rc 0 hid the real hit in src/a.sh behind a typo (*.bash for *.sh).
+        (tmp / "src" / "a.sh").write_text("x=$(python3 foo)\n", encoding="utf-8")
+        reg = write(tmp, """## Y-16 — a search over nothing
+invariant: no bare python3 in shell
+pattern: \\$\\(python3
+paths: --include=*.bash src
+known:
+instances: 1
+repeat: no
+status: closed
+""")
+        out, rc = run(reg)
+        if rc == 1 and "search spans nothing" in out and "  ok  Y-16" not in out:
+            ok("16 a search that reads no file is a failed search, never ok")
+        else:
+            bad(f"16 empty search space read as ok: rc={rc} {out.strip()[:200]}")
+        reg = write(tmp, """## Y-16b — the same search over the right files (control)
+invariant: no bare python3 in shell
+pattern: \\$\\(python3
+paths: --include=*.sh src
+known: src/a.sh=1
+instances: 1
+repeat: no
+status: closed
+""")
+        out, rc = run(reg)
+        if rc == 0 and "  ok  Y-16b" in out:
+            ok("16b control: the same search over the .sh file is ok with its known hit")
+        else:
+            bad(f"16b control failed: rc={rc} {out.strip()[:200]}")
+
+        # 17. a TOOL carrier counts when its file is there (2026-12-06: 11 of 17 "MECHANISM due" named an existing tool),
+        #     and the same entry with the file missing stays due - the negative half.
+        (tmp / "tools").mkdir(exist_ok=True)
+        (tmp / "tools" / "probe.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        reg = write(tmp, """## Y-9 — a tool re-checks it
+invariant: a tool re-runs this
+mechanizable: tool — tools/probe.sh re-checks this
+check: tools/probe.sh
+instances: 4
+repeat: yes
+status: open
+""")
+        out, rc = run(reg)
+        if "carried by a tool: tools/probe.sh" in out and "MECHANISM due" not in out:
+            ok("17 a named tool file that exists carries the class")
+        else:
+            bad(f"17 existing tool not counted: {out.strip()[:300]}")
+        (tmp / "tools" / "probe.sh").unlink()
+        out, rc = run(reg)
+        if "MECHANISM due - the named tool tools/probe.sh is not there" in out:
+            ok("18 a named tool file that is missing keeps the class due")
+        else:
+            bad(f"18 missing tool counted as carrier: {out.strip()[:300]}")
+
+        # 19. the tool line names the tool in prose, `check:` names the script by its bare name under scripts/
+        (tmp / "scripts").mkdir(exist_ok=True)
+        (tmp / "scripts" / "report.py").write_text("print(1)\n", encoding="utf-8")
+        reg = write(tmp, """## Y-10 — a report re-checks it
+invariant: a report lists it
+mechanizable: tool — the report re-checks this
+check: `python3 report.py` lists every site
+instances: 3
+repeat: no
+status: open
+""")
+        out, rc = run(reg)
+        if "carried by a tool: report.py" in out and "MECHANISM due" not in out:
+            ok("19 a bare script name in check: is found under scripts/")
+        else:
+            bad(f"19 bare script name not resolved: {out.strip()[:300]}")
+
     return 1 if fails else 0
 
 

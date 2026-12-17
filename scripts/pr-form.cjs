@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+/**
+ * pr-form.cjs - ONE writer for the form of a PR body, a changelog fragment and a commit message.
+ * The agent writes the content; the form fields the gates check are filled here, right by construction.
+ *
+ * WHY (audit of the holds, 2026-12-14): about 400 holds in 14 days carried no judgment - a PR body without
+ * its `Origin:`/`Model:`/`Risk:` line or instance key, a fragment without its level field, a multi-line
+ * `-m`. Each was a field typed by hand and caught by a gate afterwards. The gates stay; this writer is the
+ * path that makes them rare, and their hold texts name it.
+ *
+ * It reads what the gates read, from the gates themselves (no second reader):
+ *   risk floor   helpers/content-review-gate.cjs `floor` over the branch's files (pr-risk.json)
+ *   instance key helpers/instance-key-gate.cjs `keyFor(selfId(root))` (SHARED_MEMORY_SELF)
+ *   level field  helpers/change-level.cjs `parse`/`problems`
+ *
+ * Usage (every argument is one line - nothing multi-line goes into the command):
+ *   node scripts/pr-form.cjs body --text <content.md> --out <body.md> --risk-why "<what breaks if wrong>"
+ *        [--risk low|medium|high] [--origin <word> ...] [--model "<family version>"] [--base <branch>]
+ *        [--repo <checkout>] [--trailer "<last line>"]
+ *     <content.md> holds the sections (## Cause ...); the writer puts Origin/Model/Risk on top and the
+ *     instance key + trailer at the end. Risk = the higher of --risk and the files' floor.
+ *     Then: gh pr create --body-file <body.md> ...
+ *   node scripts/pr-form.cjs fragment --entry "**<headline>** <why>" --test "<T1 - fixture>" --level <l>
+ *        --higher "<level> - <why not> | none" --debt "<what stays open> | none" [--slug <s>] [--repo <checkout>]
+ *     writes <checkout>/changelog.d/<slug>.md (slug default: the branch name, / -> -); refused when the
+ *     level field would not pass change-level.cjs check.
+ *   node scripts/pr-form.cjs commit --out <msg.txt> --subject "<line>" [--para "<line>"]... [--trailer "<line>"]...
+ *     Then: git commit -F <msg.txt>
+ * Exit 0 written (path on stdout), 1 refused (reason on stderr), 2 usage.
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const CORE = path.join(__dirname, '..');
+
+function args(argv) {
+  const o = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const m = /^--([\w-]+)$/.exec(argv[i]);
+    if (!m) { o._.push(argv[i]); continue; }
+    const v = argv[++i];
+    if (v === undefined) throw new Error(`--${m[1]} needs a value`);
+    (o[m[1]] = o[m[1]] || []).push(v.replace(/\r/g, ''));   // a CR from a Windows shell is never written (review of #1075)
+  }
+  return o;
+}
+const one = (o, k) => (o[k] ? o[k][o[k].length - 1] : undefined);
+const git = (dir, a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+
+function branchFiles(repo, base) {
+  let ref = base ? `origin/${base}` : '';
+  if (!ref) try { ref = git(repo, ['rev-parse', '--abbrev-ref', 'origin/HEAD']); } catch (e) { ref = 'origin/main'; }
+  const names = new Set(git(repo, ['diff', '--name-only', '--no-renames', `${ref}...HEAD`]).split('\n'));
+  for (const l of git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n')) if (l.length > 3) names.add(l.slice(3).trim());
+  return [...names].filter(Boolean);
+}
+
+function body(o) {
+  const text = one(o, 'text'), out = one(o, 'out'), why = one(o, 'risk-why');
+  if (!text || !out || !why) return usage();
+  const content = fs.readFileSync(text, 'utf8').replace(/\r\n?/g, '\n').trim();   // one line ending in the body (review of #1075)
+  const own = /^[ \t>*-]*(Origin|Model|Risk):/im.exec(content);
+  if (own) return refuse(`${text} has its own \`${own[1]}:\` line - leave the header to the writer (--origin, --model, --risk)`);
+  if (why.trim().length < 10) return refuse('--risk-why needs a reason of 10 characters or more (content-review-gate reads it)');
+  const crg = require(path.join(CORE, 'helpers', 'content-review-gate.cjs'));
+  const repo = one(o, 'repo') || process.cwd();
+  let fl = { risk: 0, why: '' };
+  try { fl = crg.floor(branchFiles(repo, one(o, 'base'))); } catch (e) { console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
+  const asked = one(o, 'risk') ? crg.RISKS.indexOf(one(o, 'risk')) : 0;
+  if (asked < 0) return usage();
+  if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`);
+  const head = [];
+  if (o.origin) head.push(`Origin: ${o.origin.join(' ')}`);
+  if (one(o, 'model')) head.push(`Model: ${one(o, 'model')}`);
+  head.push(`Risk: ${crg.RISKS[Math.max(asked, fl.risk)]} - ${why}`);
+  const ik = require(path.join(CORE, 'helpers', 'instance-key-gate.cjs'));
+  const key = ik.keyFor(ik.selfId(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
+  if (!key) console.error('pr-form: SHARED_MEMORY_SELF unset - no instance key written');
+  const tail = [key && `<!-- instance-key: ${key} -->`, one(o, 'trailer')].filter(Boolean);
+  fs.writeFileSync(out, [head.join('\n'), content, tail.join('\n')].filter(Boolean).join('\n\n') + '\n');
+  console.log(out);
+  return 0;
+}
+
+function fragment(o) {
+  const entry = one(o, 'entry'), test = one(o, 'test');
+  if (!entry || !test || !one(o, 'level') || !one(o, 'higher') || !one(o, 'debt')) return usage();
+  const repo = one(o, 'repo') || process.cwd();
+  let slug = one(o, 'slug');
+  if (!slug) try { slug = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).replace(/[^\w.-]+/g, '-'); } catch (e) { return refuse('no branch to name the fragment - give --slug'); }
+  // one line: a newline in an argument would split the bullet (review of #1075); a CR is dropped on the way in (args)
+  const multi = ['entry', 'test', 'level', 'higher', 'debt'].find((k) => /\n/.test(one(o, k)));
+  if (multi) return refuse(`--${multi} holds a line break - a fragment is one line`);
+  const field = `level: ${one(o, 'level')}; higher: ${one(o, 'higher')}; debt: ${one(o, 'debt')}`;
+  const lv = require(path.join(CORE, 'helpers', 'change-level.cjs'));
+  const line = `- ${entry.replace(/^-\s*/, '')} (test: ${test}) (${field})\n`;
+  // the LINE that is written is checked, as change-level.cjs check reads it - not the field alone: an --entry
+  // carrying its own "(level: ...)" text gave a fragment the check refused (review of #1075, writer rc 0, check rc 1)
+  const gs = lv.groups(line);
+  const bad = gs.length === 1 ? lv.problems(lv.parse(gs[0])) : [`${gs.length} level fields in the line - --entry or --test carries its own "(level: ...)"; quote it in backticks`];
+  if (bad.length) return refuse('level field: ' + bad.join('; '));
+  const dir = path.join(repo, 'changelog.d');
+  if (!fs.existsSync(dir)) return refuse(`${repo} has no changelog.d/ - run it in the PR's checkout or give --repo`);
+  const file = path.join(dir, `${slug}.md`);
+  fs.writeFileSync(file, line);
+  console.log(file);
+  return 0;
+}
+
+function commit(o) {
+  const out = one(o, 'out'), subject = one(o, 'subject');
+  if (!out || !subject) return usage();
+  const parts = [subject, ...(o.para || []), (o.trailer || []).join('\n')].filter(Boolean);
+  fs.writeFileSync(out, parts.join('\n\n') + '\n');
+  console.log(out);
+  return 0;
+}
+
+function refuse(msg) { console.error('pr-form: ' + msg); return 1; }
+function usage() {
+  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T]\n' +
+    '       pr-form.cjs fragment --entry "..." --test "..." --level L --higher "..." --debt "..." [--slug S] [--repo D]\n' +
+    '       pr-form.cjs commit --out F --subject "..." [--para "..."]... [--trailer "..."]...');
+  return 2;
+}
+
+function main(argv) {
+  let o;
+  try { o = args(argv); } catch (e) { console.error('pr-form: ' + e.message); return 2; }
+  const cmd = { body, fragment, commit }[o._[0]];
+  return cmd ? cmd(o) : usage();
+}
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
+module.exports = { main };

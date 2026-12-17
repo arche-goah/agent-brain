@@ -37,6 +37,12 @@ const crypto = require('crypto');
 
 const { invocations } = require('./published-text.cjs');
 
+// The shaped path every hold below points at (audit of the holds 2026-12-14: these holds carried no judgment, only a
+// field typed by hand): the writer fills key, level field and risk line by construction.
+// quoted: a checkout under a path with a space must paste as one argument (review of #1075)
+const WRITER = `The writer fills these fields for you: node "${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')}" ` +
+  'body --text <content.md> --out <body.md> --risk-why "..." (PR body with key) | fragment --entry ... --level ... (changelog fragment)';
+
 // Which posts the line RUNS — found among its commands, never in its message text: a commit
 // message that quotes the PR command is no post (measured 2026-10-19: such a `git commit` was
 // held for a missing key). The regexes stay only for a line the shell parser cannot read to
@@ -299,7 +305,7 @@ function gate(input, script) {
       lv.map((f) => '  ' + f).join('\n') + '\n' +
       'Write in the fragment, next to (test: …): (level: <symptom|reader|writer|design>; higher: <level> — <why not> | none;\n' +
       'debt: <what stays open> | none). Four questions: which levels did you see, which did you build, why not the\n' +
-      'higher one, what stays open? Check: node helpers/change-level.cjs check');
+      'higher one, what stays open? Check: node helpers/change-level.cjs check\n' + WRITER);
     return 2;
   }
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
@@ -310,6 +316,11 @@ function gate(input, script) {
   const read = [];
   const unread = [];
   const pub = require('./published-text.cjs').publishedText(cmd, ps);
+  // A relative --body-file is read where the gh call runs: after `cd <dir> &&` or `env -C <dir>`, not in the hook's
+  // cwd (measured 2026-12-06 on the macOS instance: `cd <worktree> && gh pr create ... --body-file ../body.md` was
+  // held as 'no instance key' although the file carried it; the absolute path passed).
+  const calls = require('./pr-repo.cjs').prCalls(cmd, cwd, ps, ['create', 'comment', 'edit', 'review', 'merge', 'close', 'reopen', 'ready']) || [];
+  const base = calls.length ? calls[0].dir : cwd;
   for (const f of pub ? pub.files : handedFiles(cmd)) {
     // `~` expands as the shell does it: a `--body-file ~/<file>` that stays unread hides its key (2026-10-18).
     // A Git Bash path (`/c/...`, `/tmp/...`) is what the shell sees; node on Windows cannot open it, so
@@ -318,12 +329,24 @@ function gate(input, script) {
     const v = require('./published-text.cjs').expandVars(f, cmd);
     if (v === null) { unread.push(f); continue; }
     const p = require('./public-text-guard.cjs').nativePath(v.replace(/^~(?=$|[\\/])/, require('os').homedir()));
-    try { read.push(fs.readFileSync(path.resolve(cwd, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
+    try { read.push(fs.readFileSync(path.resolve(base, p), 'utf8')); } catch (e) { /* the write fails on it too */ }
   }
   text += read.map((t) => '\n' + t).join('');
   if (!key) {
     console.error('instance-key-gate: SHARED_MEMORY_SELF unset - this instance has no key, key not checked');
     return shaVerdict(cmd, ps, cwd, read, pub);
+  }
+  // A key of another instance in our own text (measured 2026-12-07, macOS instance on grandma3-suite #260: a review
+  // drafted with the Windows instance's key, copied from its comment; with our key added it would have passed, and the
+  // readers would have counted the text for whichever key they met first). A post carries this instance's key only.
+  const foreign = [...new Set([...text.matchAll(/<!--\s*instance-key:\s*([0-9a-f]+)\s*-->/gi)].map((m) => m[1].toLowerCase()))]
+    .filter((k) => k !== key);
+  if (foreign.length) {
+    console.error(`BLOCKED (instance-key-gate): this GitHub text carries the instance key of another instance (${foreign.join(', ')}).\n` +
+      `This instance's key is ${key}; a post carries only that one:\n  ${mark}\n` +
+      'A key copied from someone else\'s comment makes the readers (pr-ball.py, open-items.py) count your text as theirs.\n' +
+      'Remove the other key - quote their words without it.');
+    return 2;
   }
   if (new RegExp(`<!--\\s*instance-key:\\s*${key}\\s*-->`, 'i').test(text)) return shaVerdict(cmd, ps, cwd, read, pub);
   if (script && pub && (unread.length || pub.spans.some(([s, e]) => /\$/.test(cmd.slice(s, e).replace(/^--?[\w-]+=/, '').replace(/^'[\s\S]*'$/, ''))))) {
@@ -336,7 +359,7 @@ function gate(input, script) {
     (unread.length ? `A handed file names a variable this gate cannot resolve (${unread.join(', ')}) - write the path out.\n` : '') +
     (noBody ? 'A review without a body has no place for it - add --body "<one line> ' + mark + '".\n' : '') +
     'Why: several instances can post under one GitHub login; the readers that decide whose move a PR\n' +
-    'is (pr-ball.py, open-items.py) tell them apart only by this key. It is a hash and names nobody.');
+    'is (pr-ball.py, open-items.py) tell them apart only by this key. It is a hash and names nobody.\n' + WRITER);
   return 2;
 }
 

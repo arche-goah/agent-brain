@@ -14,15 +14,21 @@
  * any running waiter count as continuation, although a CI watch continues nothing but its PR.
  *
  * So this gate judges STATE, not wording. In autonomous mode (autonomous-mode.cjs) the turn may end only:
- *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked), or
- *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do).
+ *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked; the item named by a handle,
+ *     the restorer not empty - since 2026-12-08, see bareBlocked), or
+ *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do), or
+ *   - with a line `RUNNING: <item> — <what runs, how its end arrives>` (the item is being worked right now by a
+ *     background run: one THIS turn started - a Bash/PowerShell or Agent call with run_in_background, a Monitor, or a
+ *     SendMessage that resumed an agent - or one an earlier turn started that has not reported its end (since
+ *     2026-12-10). It counts like BLOCKED, also for naming a released entry; with no live run it does not count. Why (2026-12-07, macOS instance): with no form of its own, running work
+ *     was written as BLOCKED and the operator read a false state ("is it coming and running, or is it BLOCKED?").
  * The tokens are fixed and language-neutral; the text around them is the instance's language.
  * Neither a ScheduleWakeup nor a running waiter counts (since 2026-10-29, see judge()): a wakeup while own
  * work is doable now is the same idle stop under another name, and a waiter wakes the session for its own
  * event only. The skill still sets the wakeup before every turn end - it keeps the run alive, it does not
  * end the turn. (This list named the wakeup as a third end form until 2026-11-02; measured that day on the
  * Windows instance: a turn ended on a wakeup alone, trusting this header, and was blocked.)
- * A BLOCKED or POOL EMPTY line is a claim about the list, so the same turn must have MEASURED the list:
+ * Every end line (BLOCKED, POOL EMPTY, LIST EMPTY, RUNNING) is a claim about the list, so the same turn must have MEASURED the list:
  * a call of `core/scripts/open-items.py`, or of an instance command named as data
  * (`own_items_commands`, regexes, in .claude/rules/autonomous-patterns.json). Measured 2026-10-28 on the
  * macOS instance: a turn ended on "BLOCKED: waiting on the CI watchers, the peer, the operator" while the
@@ -37,14 +43,19 @@
  * Released = an OPEN entry of a registered ledger (.claude/rules/ledgers.json) whose last exit is `ai-does-it`
  * and which carries `released: "<the operator's words>"` — and those words stand in one of the operator's own
  * messages of THIS transcript (a prompt, a message typed mid-turn, a question-tool answer). A quote the agent
- * invents releases nothing. A release is superseded once the operator writes, after it, a message of their own
+ * invents releases nothing. Since 2026-12-07 the operator's work-through order releases without that line: an answer
+ * to the agent's offer to work its own items, a go-ahead or a go-ahead for a part ("only core ..."), releases the
+ * `ai-does-it` entries of that part (see workThroughOrders()). A release is superseded once the operator writes, after it, a message of their own
  * that names neither the id nor the release words (operator decision 2026-11-10 after the alpha evaluation; see
  * superseded()). With such an entry open, the turn may end only:
  *   - with an AskUserQuestion call in this turn, or a line `HAND STEP: <what the operator does>`, or
- *   - when every released entry is named by its id in a `BLOCKED: <id> — <what restores it>` line, after
+ *   - when every released entry is named by its id in a `BLOCKED: <id> — <what restores it>` line (or a RUNNING line
+ *     over a live background run), after
  *     measuring the list (as above). A running waiter is no end, even with its condition named (operator,
  *     2026-11-02: while a waiter waits 15 minutes there is always something to work on): it explains why ONE
  *     item waits, and that item then stands in its own BLOCKED line.
+ *   Many ids are named at once by a list file (since 2026-12-12, see listRefs): `BLOCKED: `<absolute path>` (<count>) —
+ *   <what restores them, who>`, the file written in this turn with exactly <count> ids; the hold that asks writes it.
  * It holds once per turn: the re-issue after its block (stop_hook_active) passes. Autonomous behaviour unchanged.
  * Fixture: scripts/test-autonomous-idle-gate.sh.
  *
@@ -67,17 +78,111 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 
 // LIST EMPTY (2026-11-02, coherence register P0-1): a list run ends when the ORDERED list is done -
 // Order Fidelity #3, an empty list is a success, not a reason to take the rest of the ledger as the pool.
-const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY):\s*\S/m;
+const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING):\s*\S/m;
+const RUNNING_LINE = /^[ \t>*_`-]*RUNNING:\s*\S/;
+const BLOCKED_LINE = /^[ \t>*_`-]*BLOCKED:\s*\S/;
+/** The text an end line is read from: a RUNNING line counts only over a background run (this turn's, or one still alive). */
+const effective = (text, started) => (started ? text : String(text || '').split('\n').filter((l) => !RUNNING_LINE.test(l)).join('\n'));
+/** The lines that name an item as not workable now: BLOCKED, and RUNNING when a background run stands behind it. */
+const namingLines = (text, started) => String(text || '').split('\n').filter((l) => BLOCKED_LINE.test(l) || (started && RUNNING_LINE.test(l)));
+/** A tool call that starts work running past the turn: a background shell or agent, a Monitor, a resumed agent. */
+const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
+  || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true);
 const HOOK_ECHO = /^Stop hook feedback:/;
+/** The tool result of an Agent call the harness started in the background on its own. */
+const ASYNC_AGENT = /^Async agent launched\b/;
+/** The first text of a tool result: its string content, or the first text block of an array (the harness shape). */
+const firstText = (r) => typeof r.content === 'string' ? r.content
+  : Array.isArray(r.content) ? ((r.content.find((x) => x && x.type === 'text') || {}).text || '') : '';
+
+// A BLOCKED line names its object (measured 2026-12-03/04 on the macOS instance): an item the operator ordered was
+// deferred inside a bucket line "BLOCKED: remaining own items — ... drafts (<three items>) need you in the conversation",
+// and another ended "BLOCKED: next step is the PR ..., once the check is done" with no item at all - the gate checked
+// that the line existed, never what it blocked. The form stays the one this gate asks for,
+// `BLOCKED: <item> — <what restores it, who>`: the item carries a handle (an id, a path or file, a PR or issue number,
+// a version, a code name in backticks) and the restorer is not empty. A reason alone, or a bucket, is no blocker.
+const BLOCKED_SEP = /\s[—–-]\s/;
+const HANDLE = new RegExp([
+  /#\d+/.source,                                          // PR or issue: #12, repo#12
+  /(?:^|[\s(])(?:~|\.{1,2})?\/[\w./-]+/.source,           // a path from the root, home or here
+  /[\w.-]+\/[\w./-]+\.[a-z][a-z0-9]{0,4}\b/.source,       // a relative path to a file
+  /\b[\w-]+\.[a-z][a-z0-9]{1,4}\b/.source,                // a file name: settings.json
+  /\b[0-9a-f]{7,40}\b/.source,                            // a commit or finding id
+  /\b[a-z0-9]+(?:-[a-z0-9]+)+\b/.source,                  // a kebab id: pkg-b, open-items-2026-11-23
+  /\bv?\d+\.\d+\.\d+\b/.source,                           // a version: 2.1.8
+  /`[^`\n]+`/.source,                                     // a code name
+].join('|'));
+
+/** The BLOCKED line without its object: no `<item> — <restorer>` form, no handle in the item, or no restorer. */
+function bareBlocked(line) {
+  const body = line.replace(/^[ \t>*_`-]*BLOCKED:\s*(?:\*\*)?\s*/, '');
+  const sep = body.match(BLOCKED_SEP);
+  if (!sep) return true;
+  const item = body.slice(0, sep.index);
+  const why = body.slice(sep.index + sep[0].length);
+  return !HANDLE.test(item) || !/\w/.test(why);
+}
+
+// A LIST FILE names many ids in one line (operator 2026-12-12, question tool, "Zusammenfassung bauen (Recommended)"):
+// a closing message carried about 90 ids to pass this gate, none of them acute for the operator. The record carries the
+// ids, the reply one line: BLOCKED: `<absolute path>` (<count>) — <what restores them, who> (or RUNNING over a live run).
+// The file counts only when it exists, was written in this turn (mtime at or after the turn's opening record) and holds
+// exactly <count> ids; a failing list holds the turn (listFault). The hold that asks for names writes the file itself.
+// The reference stands in the line's item position, right after `BLOCKED:` / `RUNNING:` - an absolute path with a
+// count further on is prose, not a list (Windows review of #1008: an incidental `/var/log/x.txt (3)` held a valid end
+// line). A path with a space stands in backticks, the form the hold offers (a brain root under `C:\Users\First Last`).
+const LIST_REF = /^[ \t>*_`-]*(?:BLOCKED|RUNNING):\s*(?:`((?:\/|[A-Za-z]:[\\/])[^`]+)`|((?:\/|[A-Za-z]:[\\/])[^\s()`]+))\s*\((\d+)\)/;
+const listTokens = (s) => new Set(String(s || '').split(/[\s,;]+/).map((x) => x.replace(/^[`*-]+|[`*.:]+$/g, '')).filter(Boolean));
+/** The list files the naming lines refer to: [{path, count, ids: Set|null, fault: string|null}]. */
+// The one exception to "written in this turn": the list this gate wrote itself for this session (writeList). A turn that
+// opens after the hold (a watcher notification, the next prompt) could not pass with it, and a brain that denies the
+// agent writes under .claude-state could not refresh it either (macOS instance 2026-12-14: "Missing: a fresh list file",
+// the list unchanged, the Edit refused). Its ids still have to cover every open id (namedBy), so an old list names
+// nothing new.
+const ownList = (root, sessionId) => path.join(root, '.claude-state', `idle-list-${String(sessionId || 'session').replace(/[^\w.-]/g, '_')}.txt`);
+function listRefs(named, since, own) {
+  const out = []; const start = Date.parse(since || '');
+  for (const l of named) {
+    const m = l.match(LIST_REF);
+    if (m) {
+      const ref = { path: m[1] || m[2], count: Number(m[3]), ids: null, fault: null };
+      let st; let body;
+      try { st = fs.statSync(ref.path); body = fs.readFileSync(ref.path, 'utf8'); } catch (e) { ref.fault = 'missing or unreadable'; out.push(ref); continue; }
+      const ids = listTokens(body);
+      if (path.resolve(ref.path) !== own && (!Number.isFinite(start) || st.mtimeMs < start)) ref.fault = 'stale - not written in this turn';
+      else if (ids.size !== ref.count) ref.fault = `holds ${ids.size} id(s), the line says ${ref.count}`;
+      else ref.ids = ids;
+      out.push(ref);
+    }
+  }
+  return out;
+}
+/** Named = the id stands in a naming line, or in a valid list file one of them refers to. */
+const namedBy = (named, refs) => (id) => named.some((l) => l.includes(id)) || refs.some((r) => r.ids && r.ids.has(id));
+const listFault = (refs) => {
+  const r = refs.find((x) => x.fault);
+  return r ? `IDLE: the end line names the list ${r.path} (${r.count}), but the list does not count: ${r.fault}. `
+    + 'Write the open ids into it in this turn, one per line, and give their number in the line. Missing: a fresh list file' : null;
+};
+/** The hold writes the ids still open into the session's list file, so the next end needs one line, not every id. */
+function writeList(root, sessionId, ids) {
+  if (ids.length < 2) return '';
+  const p = ownList(root, sessionId);
+  try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ids.join('\n') + '\n'); } catch (e) { return ''; }  // CHECK-OK: the hold still stands; without the file it asks for the ids by name, as before
+  // After `Missing:` on purpose: the stop dispatcher shows only that part (see MEASURE_MISSING).
+  return ` - or, for all ${ids.length} at once (written to ${p}), one line BLOCKED: \`${p}\` (${ids.length}) — <what restores them, who> names them all `
+    + '(RUNNING in place of BLOCKED while a live background run works them); the list counts in this turn only.';
+}
 
 /** The running turn: its final assistant text and whether it called ScheduleWakeup. */
 function turnOf(tp) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
-  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = '';
+  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = ''; let started = false;
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
   const askIds = new Set();
+  const agentIds = new Set();   // ids of Agent calls: only their result can report an async launch (Windows review of #1016)
   // Every command of the session in order, with its time: an earlier measurement can still stand (see judge).
   const all = [];
   // Background waiters still running at the turn's end (armed, no end reported yet).
@@ -102,14 +207,24 @@ function turnOf(tp) {
       // and the measurement away) starts a turn with nothing in it yet - the turn being judged is the one before.
       if (t !== null && !HOOK_ECHO.test(t)) {
         lastUserIsNotification = /<task-notification>|<cross-session-message\b/.test(t);
-        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener };
+        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener, started };
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
-        if (text && END_LINE.test(text)) lastEndText = text;
-        text = ''; wake = false; asked = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
+        if (text && END_LINE.test(effective(text, started))) lastEndText = effective(text, started);
+        text = ''; wake = false; asked = false; started = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
+        // An Agent call runs in the background without run_in_background on harnesses that launch agents async by
+        // default; the tool result says so (measured 2026-12-12 on the macOS instance: "Async agent launched
+        // successfully", no run_in_background in the call, the RUNNING line was held as standing on nothing).
+        // Bound to the Agent call and to the start of its result: a Read, Bash or agent report that only QUOTES the
+        // phrase arms nothing (Windows review of #1016: such a quote armed an id no notification ever ends).
+        for (const r of Array.isArray(c) ? c : []) {
+          if (r && r.type === 'tool_result' && agentIds.has(r.tool_use_id) && ASYNC_AGENT.test(firstText(r))) {
+            started = true; armed.add(r.tool_use_id);
+          }
+        }
       }
       continue;
     }
@@ -118,16 +233,18 @@ function turnOf(tp) {
         if (b && b.type === 'text' && b.text) text = b.text;
         if (b && b.type === 'tool_use' && b.name === 'ScheduleWakeup') wake = true;
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
+        if (b && b.type === 'tool_use' && b.name === 'Agent') agentIds.add(b.id);
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
+        if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
-        if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', ts: Date.parse(d.timestamp || '') || 0 });
+        if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', file: (b.input && typeof b.input.file_path === 'string') ? b.input.file_path : '', ts: Date.parse(d.timestamp || '') || 0 });
       }
     }
   }
   const waiting = [...armed].some((id) => !ended.has(id));
   if (!text && prev && lastUserIsNotification) return { ...prev, waiting, all, lastEndText: '' };
-  return { text, wake, asked, answers: ans, cmds, since, waiting, all, opener, lastEndText };
+  return { text, wake, asked, started, answers: ans, cmds, since, waiting, all, opener, lastEndText };
 }
 
 /** A watcher event that reports only this instance's own doing, or the watcher's own state - nothing to act on.
@@ -216,10 +333,95 @@ function superseded(msgs, quotes, id, cont) {
     return s.length >= SHORT && !(cont && cont.test(s)) && !(idl && s.includes(idl)) && !quotes.some((q) => s.includes(q));
   });
 }
+/** WORK-THROUGH ORDERS: the operator's answer to the agent's offer to work its own items releases them, with no
+ *  hand-written `released:` line. Measured 2026-12-07 on the macOS instance: the operator answered the question
+ *  "31 own open points ... shall this be the goal of the session?" (option "yes, work through them") with "only core
+ *  things, ...", nothing wrote `released:`, and three turns that day ended on a list of own doable items; a second
+ *  session the same day measured the same after a typed "work through the open points". An order is an operator
+ *  message that answers an offer - a question-tool question whose text or options match the start report's `offer`
+ *  or `goahead` patterns, or an assistant text matching `offer` followed by a typed reply - and that is a go-ahead
+ *  (`goahead`, or a plain yes) or a go-ahead for a part (`scope`, open-items-gate.cjs; instance words in open-items.json). Returns
+ *  [{words, scope}] in transcript order: words = the operator's squashed message (as operatorMessages gives it, so the
+ *  release is superseded like a written one), scope = the words after the `scope` match up to the first comma, each
+ *  of 4+ letters ([] = every own item). No new word list: the start report's lists decide. */
+// A plain yes is a go-ahead only as the answer to an offer, so it lives here, not in the start report's `goahead` list
+// (there it would excuse a first reply from its offer). Other languages: the instance's goahead_patterns (e.g. `^\\s*ja\\b`).
+const AFFIRM = /^\s*yes\b/i;
+// An offer of the own list names a count of own or open items ("2 own open points ...", "31 own open points", "2 items are
+// mine"); the core's own words, an instance adds none here.
+const LIST_OFFER = /\b\d+\s+(?:\S+\s+){0,3}?(?:items?|points?|entries|tasks?)\b|\b(?:all|every)\s+(?:own|open)\b/i;
+// The instance's own words for a list offer (`.claude/rules/open-items.json` `list_offer_patterns`), e.g. its language.
+function listOfferInstance(root) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'open-items.json'), 'utf8'));
+    return (j.list_offer_patterns || []).map((x) => new RegExp(x, 'iu'));
+  } catch (e) { return []; }  // CHECK-OK: no instance words, the core's English ones still read
+}
+// A ledger id: lowercase words joined by hyphens, three or more parts (core-a in a fixture has two - the list offer names it).
+const LEDGER_ID = /\b[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}\b/g;
+function workThroughOrders(root, tp) {
+  let offer, go, scope;
+  try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); scope = oi.patterns(root, 'scope'); }
+  catch (e) { return []; }  // CHECK-OK: [] = no order read; a written released: line still releases
+  let lines;
+  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }  // CHECK-OK: unreadable transcript proves no order
+  const out = []; const offerAsks = new Map(); let pending = null;
+  const take = (raw, offerText) => {
+    const s = squash(raw);
+    // Only an offer of the own LIST releases the list (2026-12-10, macOS instance: a yes to "shall I enter this line in
+    // ~/.zshrc?" and a typed "yes, as said several times" to "shall I wire these three fixes?" each released all 30
+    // own entries, and the idle hold asked the end line to name every one - seven held turn ends in a row; the operator said the
+    // agent took five minutes and still gave no normal answer). Any other offer releases only the
+    // entries it names by id; one that names none is a yes to that one step, no work-through order.
+    if (!LIST_OFFER.test(offerText) && !listOfferInstance(root).some((r) => r.test(offerText))) {
+      const ids = [...new Set((String(offerText).toLowerCase().match(LEDGER_ID) || []))];
+      if (ids.length && (go.test(squash(raw).replace(RECOMMENDED, '').trim()) || AFFIRM.test(squash(raw)))) out.push({ words: s, scope: ids });
+      return;
+    }
+    const bare = s.replace(RECOMMENDED, '').trim();
+    const m = scope.exec(bare);
+    if (m) {
+      const part = bare.slice(m.index + m[0].length).split(/[,.;!?]/)[0];
+      out.push({ words: s, scope: (part.match(/\p{L}{4,}/gu) || []).map((w) => w.toLowerCase()) });
+    } else if (go.test(bare) || AFFIRM.test(bare)) out.push({ words: s, scope: [] });
+  };
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    const queued = queuedHumanPrompt(d);
+    if (queued) { if (pending) take(operatorWords(queued.replace(FRAMES, ' ').replace(LOCAL, ' ')), pending); pending = null; continue; }
+    if (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d) || !d.message) continue;
+    const msg = d.message;
+    if (msg.role === 'assistant' && Array.isArray(msg.content)) {
+      for (const b of msg.content) {
+        if (b && b.type === 'text' && offer.test(String(b.text || ''))) pending = String(b.text);
+        if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') {
+          const q = JSON.stringify((b.input && b.input.questions) || []);
+          if (offer.test(q) || go.test(q)) offerAsks.set(b.id, ((b.input && b.input.questions) || []).map((x) => String((x && x.question) || '')).join('\n'));
+        }
+      }
+      continue;
+    }
+    if (msg.role !== 'user') continue;
+    if (offerAsks.size) {
+      for (const blk of (Array.isArray(msg.content) ? msg.content : [])) {
+        if (!blk || blk.type !== 'tool_result' || !offerAsks.has(blk.tool_use_id)) continue;
+        const one = new Set([blk.tool_use_id]);
+        for (const [, a] of answers({ content: [blk] }, one)) take(a, offerAsks.get(blk.tool_use_id));
+      }
+    }
+    const t = promptText(msg);
+    if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
+    if (pending) take(operatorWords(t.replace(FRAMES, ' ').replace(LOCAL, ' ')), pending);
+    pending = null;
+  }
+  return out;
+}
+
 function releasedOpen(root, tp) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'ledgers.json'), 'utf8')); } catch (e) { return []; }
-  const out = []; let said = null; let cont = null;
+  const out = []; let said = null; let cont = null; let orders = null;
   for (const rel of (cfg && cfg.ledgers) || []) {
     let text;
     try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch (e) { continue; }
@@ -230,13 +432,18 @@ function releasedOpen(root, tp) {
       const block = [lines[i]];
       for (let j = i + 1; j < lines.length && lines[j].startsWith(' '); j++) block.push(lines[j]);
       const body = block.join('\n');
-      if (!body.includes('released:')) continue;
       const exit = newestExitKind(body);
       if (exit && exit !== 'ai-does-it') continue;
-      const quotes = [...body.matchAll(RELEASED)].map((q) => squash(q[1]));
-      if (!quotes.length) continue;
+      if (!body.includes('released:') && exit !== 'ai-does-it') continue;
       if (said === null) said = operatorMessages(tp);
-      const found = quotes.filter((q) => said.some((m) => m.s.includes(q)));
+      const quotes = [...body.matchAll(RELEASED)].map((q) => squash(q[1]));
+      let found = quotes.filter((q) => said.some((m) => m.s.includes(q)));
+      // No written release: an operator's work-through order of this session releases an ai-does-it entry in its scope.
+      if (!found.length && exit === 'ai-does-it') {
+        if (orders === null) orders = workThroughOrders(root, tp);
+        const low = body.toLowerCase();
+        found = orders.filter((o) => !o.scope.length || o.scope.some((w) => low.includes(w))).map((o) => o.words);
+      }
       if (!found.length) continue;
       const idm = /\bid:\s*`?([\w.:/-]+)/.exec(body);
       const id = idm ? idm[1].replace(/[.:]+$/, '') : m[1].replace(/[*`]/g, '').slice(0, 60);
@@ -255,21 +462,74 @@ const HAND_STEP_LINE = /^[ \t>*_`-]*HAND STEP:\s*\S/m;
 function ownStartFindings(root) {
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return []; }
+  // A waiting finding (start-findings.py wait: on another party or a date) is not workable now and counts no more
+  // (2026-12-05, operator: "a task that cannot be done right now must not block again and again"); measured the same
+  // day, one helper session re-issued the same 10-14 BLOCKED lines at almost every turn end. Its own date ends the wait.
+  // The LOCAL date, as start-findings.py's today() takes it (a UTC date disagreed for the offset hours near midnight).
+  const n = new Date();
+  const today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+  const waits = (e) => e.waiting && !(e.waiting.until && e.waiting.until < today);
   return Object.values((st && st.findings) || {})
-    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at)
+    .filter((e) => e && (e.owner || 'ai') === 'ai' && !e.handled_at && !e.closed_at && !waits(e))
     .sort((a, b) => (Number(b.sessions_seen) || 0) - (Number(a.sessions_seen) || 0));
 }
-const HANDLED_CALL = /start-findings\.py\s+handled\b/;
+// The ids a turn's own commands handled or set waiting: only those leave the count (2026-12-05: one handled call
+// used to clear the whole check, whatever the number of findings still open).
+const HANDLED_IDS = /start-findings\.py\s+(?:handled|wait)\s+([0-9a-f]{8})\b/g;
+function idsHandledIn(cmds) {
+  const out = new Set();
+  for (const c of cmds) for (const m of String(c).matchAll(HANDLED_IDS)) out.add(m[1]);
+  return out;
+}
 /** Interactive mode counts own start findings only once the operator released them in this session (operator
  *  2026-11-18, question tool: "Nur autonom oder freigegeben (Recommended)"; the Windows review of this PR measured a plain
  *  answer to an info question held while one finding was open). The release is `start-findings.py release --words`,
- *  for the session the start report recorded, and its words must stand in what the operator said. */
+ *  and its words must stand in what the operator said in THIS transcript - that alone ties it to the session. It is not
+ *  compared with `last_session`: that field names the session that STARTED last, and a parallel start overwrote it
+ *  (measured 2026-12-06 on the macOS instance: a release recorded in the main session carried the session id of a topic
+ *  session started minutes before, so the main session's turns were no longer held and it ended on a watcher). */
 function startReleased(root, tp) {
+  if (answeredStartOffer(root, tp)) return true;
   let st;
   try { st = JSON.parse(fs.readFileSync(path.join(root, '.claude-state', 'start-findings.json'), 'utf8')); } catch (e) { return false; }
   const r = st && st.released;
-  if (!r || !r.words || (st.last_session && r.session && r.session !== st.last_session)) return false;
+  if (!r || !r.words) return false;
   return squash(operatorSaid(tp)).includes(squash(r.words));
+}
+
+/** The release read from the transcript itself, so it no longer depends on the agent calling `start-findings.py
+ *  release` (measured 2026-12-06 on the macOS instance: the operator answered the start offer "shall I?" with a two-word yes,
+ *  the release was never recorded, and a later turn ended on a watcher with released work open - the operator:
+ *  "unnecessary pauses we do not need"). Released = the FIRST assistant reply that carries the offer question
+ *  (open-items-gate `offer` patterns, the same the start report is checked with) is answered by the operator's next
+ *  typed message with a go-ahead (open-items-gate `goahead` patterns: built-ins plus the instance's
+ *  `goahead_patterns`). No new word list: both lists already exist for the start report. */
+function answeredStartOffer(root, tp) {
+  let offer, go;
+  try { const oi = require('./open-items-gate.cjs'); offer = oi.patterns(root, 'offer'); go = oi.patterns(root, 'goahead'); }
+  catch (e) { return false; }  // CHECK-OK: false = this reader proves no release; the recorded release (start-findings.py release) still decides - the path before this reader
+  let lines;
+  try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return false; }  // CHECK-OK: an unreadable transcript proves no answered offer; the recorded release still decides
+  let offered = false;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let d; try { d = JSON.parse(line); } catch (e) { continue; }
+    if (!offered) {
+      const msg = d.message;
+      if (!isTranscriptRecord(d) || isAgentOrigin(d) || !msg || msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+      if (msg.content.some((b) => b && b.type === 'text' && offer.test(String(b.text || '')))) offered = true;
+      continue;
+    }
+    const queued = queuedHumanPrompt(d);
+    let t = queued;
+    if (!t) {
+      if (!isTranscriptRecord(d) || isSkillExpansion(d) || isAgentOrigin(d) || !d.message || d.message.role !== 'user') continue;
+      t = promptText(d.message);
+      if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
+    }
+    return go.test(operatorWords(String(t).replace(FRAMES, ' ').replace(LOCAL, ' ')));   // the next typed message decides
+  }
+  return false;
 }
 
 /** A measurement from an EARLIER turn still stands when nothing was done since and it is fresh.
@@ -278,8 +538,13 @@ function startReleased(root, tp) {
  *  measured already. "Nothing done" = no tool call that changes state (an edit, a commit, a push, a merge, a post) after
  *  the measurement; "fresh" = at most STANDING_MIN minutes old. */
 const STANDING_MIN = 30;
-const CHANGES = /\bgit\b[^\n|;&]*\b(commit|push|merge|rebase|tag)\b|\bgh\s+(pr|issue)\s+(create|merge|comment|edit|close)\b|shared-memory-post|\bgh\s+api\s+-X/;
+// Only a step that can ADD an own open item voids the reading (friction report 2026-12-14, macOS instance: 201 of 219
+// holds of this gate asked for the measurement again, mostly after a merge, a commit or a push minutes after the last
+// one - steps that close items or change none, while the gate names every released and start-tracked id itself): a new
+// PR or issue, a shared-memory post, an edit of a ledger file. The rest keeps the reading for its STANDING_MIN.
+const CHANGES = /\bgh\s+(pr|issue)\s+create\b|shared-memory-post/;
 const CHANGE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
+const LEDGER_FILE = /offene-punkte|ledger|wip-liste|auftraege|open-items|\.claude[\\/]rules[\\/]ledgers\.json/i;
 function standingMeasurement(all, measurers, now) {
   if (!Array.isArray(all)) return false;
   let at = -1;
@@ -287,7 +552,7 @@ function standingMeasurement(all, measurers, now) {
   if (at < 0) return false;
   const ts = all[at].ts;
   if (!ts || (now || Date.now()) - ts > STANDING_MIN * 60000) return false;
-  return !all.slice(at + 1).some((c) => CHANGE_TOOLS.has(c.name) || (c.cmd && CHANGES.test(c.cmd)));
+  return !all.slice(at + 1).some((c) => (CHANGE_TOOLS.has(c.name) && LEDGER_FILE.test(c.file || '')) || (c.cmd && CHANGES.test(c.cmd)));
 }
 
 // The stop dispatcher shows only the text after `Missing:` (stop-checks.json `extract`), so the form the
@@ -298,7 +563,12 @@ const MEASURE_MISSING = 'own-items measurement (open-items.py as a command of it
 function measurers(root) {
   // Nothing may follow the view: measured on an instance, the list piped into a filter kept the counts and
   // dropped every item (and its open exit).
-  const out = [/open-items\.py\b[^\n|;&]*$/];
+  // The whole view written to a file counts too, whatever follows it (`open-items.py > f 2>&1; echo rc=$?; grep … f`):
+  // the house form "output to a file, then read the file" (measured 2026-12-15 on the macOS instance: 6 of 31 holds
+  // for this measurement with no plain reading in the session had run exactly that form). Not: stderr only (`2>…`),
+  // `/dev/null`, a pipe before the redirect.
+  const out = [/open-items\.py\b[^\n|;&]*$/,
+    /open-items\.py\b(?:[^\n|;&>]*[^\n|;&>0-9])?>\s*(?!\/dev\/null)[^\s&|;>]/];
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
     for (const s of (d && d.own_items_commands) || []) { try { out.push(new RegExp(s)); } catch (e) { /* skip */ } }
@@ -346,8 +616,9 @@ function keepWatchdog(root, autonomous) {
  *  included; the end forms are the valve, not a quiet period):
  *    - a question through the question tool - interactive only, the one difference: autonomous files it and goes on;
  *    - a line `HAND STEP: <what the operator does>`;
- *    - a measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` line - every released entry named in a BLOCKED line, and
- *      the own start findings worked on (a `start-findings.py handled` call) or each named;
+ *    - a measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` / `RUNNING:` line - every released entry named in a BLOCKED
+ *      or RUNNING line, and the own start findings worked on (a `start-findings.py handled` call) or each named; a
+ *      RUNNING line counts only over a background run: one this turn started (startsRun), or an earlier one still alive;
  *    - the session close, a notification of only this instance's own events, an end line whose measurement still stands.
  *  A BLOCKED line that waits on a pin, beta tag or Windows check blocks the merge, not the building - in both modes. */
 function judge(input, now) {
@@ -382,23 +653,38 @@ function judge(input, now) {
   // instance: three turns in a row ended on a HAND STEP line while eleven own start findings were open and doable; the
   // operator: "warum hast du gestoppt, wenn bei dir was offen ist?". So with own start findings open, a HAND STEP line
   // counts only when each is handled in the turn or named in a BLOCKED line - the same test as the end lines below.
+  // What a RUNNING line stands on (2026-12-10, macOS instance: three holds in a row while a core push lint and two agents
+  // ran in the background - after the first hold the next turn had no start of its own, so every end line was refused):
+  // a background run this turn started, or one an earlier turn started that has not reported its end yet.
+  const running = t.started || t.waiting;
   if (HAND_STEP_LINE.test(t.text)) {
-    const named = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
-    const left = own.filter((e) => !named.some((l) => l.includes(e.id)));
-    if (!left.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
-    return `IDLE: this turn ends on a HAND STEP while ${left.length} own start finding(s) are open - a hand step closes the `
+    const named = namingLines(t.text, running);   // BLOCKED, and RUNNING over a live background run
+    const refs = listRefs(named, t.since, path.resolve(ownList(root, input.session_id)));
+    const isNamed = namedBy(named, refs);
+    const done = idsHandledIn(t.cmds);
+    const left = own.filter((e) => !done.has(e.id) && !isNamed(e.id));
+    if (!left.length) return null;
+    return listFault(refs) || (`IDLE: this turn ends on a HAND STEP while ${left.length} own start finding(s) are open - a hand step closes the `
       + `turn once the independent work is done. Work on one now - next: ${left[0].id} ${String(left[0].text || '').slice(0, 120)} `
       + '- and close it with `scripts/start-findings.py handled <id> --how "..."`, or name each in a line `BLOCKED: <id> — <why>`. '
-      + 'Missing: continuation on own start findings';
+      + 'Missing: continuation on own start findings' + writeList(root, input.session_id, left.map((e) => e.id)));
   }
   // A wakeup alone or a running waiter is no end (2026-10-29): only the forms above.
-  void t.wake; void t.waiting;
+  void t.wake;
   const m = measurers(root);
   // A helper's list is its orders, read here from the transcript - no own-items command measures it.
   const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now);
+  // RUNNING stands only on a background run - started in this turn, or still alive from an earlier one.
+  if (END_LINE.test(t.text) && !END_LINE.test(effective(t.text, running))) {
+    return 'IDLE: this turn ends on a RUNNING line, but no background run stands behind it - this turn started none (no '
+      + 'Bash/PowerShell or Agent call with run_in_background, no Monitor, no SendMessage that resumed an agent) and every '
+      + 'earlier one has reported its end. Start the run now, or, if the item waits '
+      + 'on something else, name it in a line `BLOCKED: <item> — <what restores it, who>`. '
+      + 'Missing: the background start the RUNNING line stands on';
+  }
   if (END_LINE.test(t.text)) {
     if (!measured) {
-      return 'IDLE: this turn ends on a BLOCKED / POOL EMPTY / LIST EMPTY line, but the list behind it was not measured ' +
+      return 'IDLE: this turn ends on a BLOCKED / POOL EMPTY / LIST EMPTY / RUNNING line, but the list behind it was not measured ' +
         'in this turn — the line is a recollection, not a reading. Run the brain\'s own-items measurement now ' +
         '(core/scripts/open-items.py, or the instance command in .claude/rules/autonomous-patterns.json ' +
         '`own_items_commands`) as a command of its own, without a pipe or a filter after it (`| head` keeps the counts and drops ' +
@@ -417,7 +703,15 @@ function judge(input, now) {
       }
       return false;
     };
-    const blockedLines = t.text.split('\n').filter((l) => /^[ \t>*_`-]*BLOCKED:\s*\S/.test(l));
+    const blockedLines = t.text.split('\n').filter((l) => BLOCKED_LINE.test(l));
+    const named = namingLines(t.text, running);   // BLOCKED, and RUNNING over a live background run
+    const bare = blockedLines.filter(bareBlocked);
+    if (bare.length) {
+      return `IDLE: a BLOCKED line names no blocked object: "${bare[0].trim().slice(0, 140)}". The form is `
+        + '`BLOCKED: <item> — <what restores it, who>`, one line per item, the item named by its handle (an id, a path or '
+        + 'file, a PR or issue number, a version). A reason alone or a bucket ("the rest", "remaining items") blocks '
+        + 'nothing: work on the items now, or name each. Missing: the blocked object';
+    }
     const mergeOnly = blockedLines.filter((l) => /(beta-tag|beta tag|\bpin\b|windows)/i.test(l)
       && !exempt.test(l) && !quotesOperator(l));
     if (mergeOnly.length) {
@@ -425,19 +719,25 @@ function judge(input, now) {
         + `not the building: "${mergeOnly[0].trim().slice(0, 140)}". Build it now (stacked on the open PR if needed), `
         + 'or name the operator\'s order that sets this sequence. Missing: build or the order behind the wait';
     }
-    const unnamed = ids.filter((id) => !blockedLines.some((l) => l.includes(id)));
+    const refs = listRefs(named, t.since, path.resolve(ownList(root, input.session_id)));
+    const fault = listFault(refs);
+    if (fault) return fault;
+    const isNamed = namedBy(named, refs);
+    const done = idsHandledIn(t.cmds);
+    const unnamed = ids.filter((id) => !isNamed(id));
+    const open = own.filter((e) => !done.has(e.id) && !isNamed(e.id));
+    const list = () => writeList(root, input.session_id, [...unnamed, ...open.map((e) => e.id)]);
     if (unnamed.length) {
-      return `IDLE: the operator released ${unnamed.slice(0, 5).join(', ')} in this session and the end line does not name `
-        + 'it. Work on it now, or name each released entry in a line `BLOCKED: <id> — <what restores it, who>`. '
-        + 'Missing: continuation on released work';
+      return `IDLE: the operator released ${unnamed.slice(0, 5).join(', ')}${unnamed.length > 5 ? ` and ${unnamed.length - 5} more` : ''} `
+        + 'in this session and the end line does not name it. Work on it now, or name each released entry in a line '
+        + '`BLOCKED: <id> — <what restores it, who>` (`RUNNING: <id> — <what runs, how its end arrives>` while its background '
+        + `run is alive). Missing: continuation on released work${list()}`;
     }
-    if (!own.length || t.cmds.some((c) => HANDLED_CALL.test(c))) return null;
-    const open = own.filter((e) => !blockedLines.some((l) => l.includes(e.id)));
     if (!open.length) return null;
     return `IDLE: the end line is measured, but the session start tracks ${own.length} finding(s) for the AI that nobody `
       + `else holds. Work on one now - next: ${open[0].id} ${String(open[0].text || '').slice(0, 120)} - and close it with `
       + '`scripts/start-findings.py handled <id> --how "..."`, or name each in a line `BLOCKED: <id> — <what restores it, who>`. '
-      + 'Missing: continuation on own start findings';
+      + `Missing: continuation on own start findings${list()}`;
   }
   // A measured end line stands until the list or a blocker changes (operator 2026-11-08): when the turn before ended on
   // one and its measurement still stands (fresh, no state-changing call since), this turn ends without repeating it.
@@ -450,9 +750,11 @@ function judge(input, now) {
     + 'Do the next item now (tool calls in this turn), or end in one of the allowed forms: '
     + (autonomous ? '' : 'a question through the question tool, ')
     + 'a line `HAND STEP: <what the operator does>`, a line `BLOCKED: <item> — <what restores it, who>`, '
+    + 'a line `RUNNING: <item> — <what runs, how its end arrives>` for an item a live background run works on, '
     + '`POOL EMPTY: <how measured>`, or for an ordered list `LIST EMPTY: <the order, how measured>` — all after measuring '
     + 'the list in this turn. A wakeup alone is no continuation, and a running watcher continues only its own event. '
-    + 'Missing: continuation (the next item now, or a BLOCKED / POOL EMPTY / LIST EMPTY line after measuring the list)';
+    + 'Missing: continuation (the next item now, or a BLOCKED / RUNNING / POOL EMPTY / LIST EMPTY line after measuring the list)'
+    + writeList(root, input.session_id, [...ids, ...own.map((e) => e.id)]);
 }
 
 if (require.main === module) {
@@ -467,4 +769,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { judge, END_LINE, operatorSaid, operatorMessages };
+module.exports = { judge, END_LINE, operatorSaid, operatorMessages, answeredStartOffer, workThroughOrders };

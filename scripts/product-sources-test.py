@@ -115,8 +115,8 @@ with tempfile.TemporaryDirectory() as tmp:
     URL = "https://shop-a.example/p/terminal-2pole-1234"
     d = lambda n: (NOW.date() + dt.timedelta(days=n)).isoformat()  # noqa: E731
 
-    def row(i, status="open", urgency="soon", need="", url=URL, av="In stock", at=fresh, item="terminal"):
-        return f"{i},{item},board-x,6,2-pole 5.08,{url},shop-a,{av},{at},3 d,{need},{urgency},{status},,\n"
+    def row(i, status="open", urgency="soon", need="", url=URL, av="In stock", at=fresh, item="terminal", notes=""):
+        return f"{i},{item},board-x,6,2-pole 5.08,{url},shop-a,{av},{at},3 d,{need},{urgency},{status},,{notes}\n"
 
     reg_ok = write("reg-ok.csv", H + row("P1", need=d(5)) + row("P2", urgency="later", av="", at="")
                    + row("P3", status="ordered", url="", av="", at=""))
@@ -136,9 +136,27 @@ with tempfile.TemporaryDirectory() as tmp:
     check("register: needed within 14 d with a stale read, 'now' without a read, sold out fail; 30 d out stays silent",
           len(bad) == 3 and "read it again" in bad[0] and "P2" in bad[1] and "not available" in bad[2])
 
+    reg_def = write("reg-def.csv", H + row("D1", status="deferred", url="", av="", at="", notes="need still open, quantity after T-3")
+                    + row("D2", status="deferred", url="", av="", at=""))
+    _, bad = ps.check_register(reg_def, 24, 14, RULES, NOW)
+    check("register: deferred needs no product link but a reason in notes",
+          len(bad) == 1 and "D2" in bad[0] and "deferred without a reason" in bad[0])
+    rows, _ = ps.check_register(write("reg-def-due.csv", H + row("DD", status="deferred", url="", need=d(3), notes="kind still open here")),
+                                24, 14, BUILTIN, NOW)
+    check("due: a deferred row with a date stays in sight", [r["id"] for _, r in ps.due_rows(rows, 14, NOW)] == ["DD"])
+
     reg_head = write("reg-head.csv", "id,item,qty\nP1,x,1\n")
     _, bad = ps.check_register(reg_head, 24, 14, RULES, NOW)
     check("register: a header other than the fixed one fails", len(bad) == 1 and "header" in bad[0])
+    # 2026-12-05 (operator decision on a macOS instance: a `shops_checked` column in the register): the instance's own
+    # columns come AFTER the fixed ones; a reordered or missing core column still fails
+    reg_extra = write("reg-extra.csv", H.rstrip("\n") + ",shops_checked\n" + row("P1", need=d(5)).rstrip("\n") + ",shop-b 12 EUR\n")
+    _, bad = ps.check_register(reg_extra, 24, 14, RULES, NOW)
+    check("register: an instance column after the fixed ones passes", bad == [])
+    swapped = ps.REGISTER_COLUMNS[1:2] + ps.REGISTER_COLUMNS[:1] + ps.REGISTER_COLUMNS[2:]
+    reg_swap = write("reg-swap.csv", ",".join(swapped) + ",shops_checked\nx,P1\n")
+    _, bad = ps.check_register(reg_swap, 24, 14, RULES, NOW)
+    check("register: the fixed columns out of order still fail (control)", len(bad) == 1 and "header" in bad[0])
 
     reg_due = write("reg-due.csv", H + row("LATE", need=d(-2)) + row("SOON", need=d(4)) + row("FAR", need=d(20))
                     + row("DONE", status="ordered", need=d(-5)) + row("NONE"))
@@ -154,7 +172,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     rc, out = run(["x", "register", "brief", "--register", reg_due])
     check("brief: one line, counts and every row due within 7 d or past",
-          rc == 0 and len(out.splitlines()) == 1 and "4 open, 1 ordered" in out and "LATE" in out and "2 d late" in out
+          rc == 0 and len(out.splitlines()) == 1 and "4 open, 0 deferred, 1 ordered" in out and "LATE" in out and "2 d late" in out
           and "SOON" in out and "FAR" not in out)
     reg_calm = write("reg-calm.csv", H + row("FAR", need=d(20)) + row("NONE"))
     check("brief: nothing due and a clean check is silent", run(["x", "register", "brief", "--register", reg_calm]) == (0, ""))

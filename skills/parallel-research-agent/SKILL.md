@@ -61,6 +61,10 @@ Example: "product launch setup"
 - Agent 3 (researcher): Marketing
 - Agent 4 (researcher): Pricing
 - Agent 5 (researcher): Community
+Each call: model="haiku", and the prompt's first line
+  Model: haiku — searching and collecting sources, no judgment
+(a sub-agent that rates sources or resolves contradictions instead:
+  Model: inherit — <what it judges>)
 ```
 
 ### Step 3: Aggregation

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# covers: core-merge-lint
+# Fixture for scripts/core-merge-lint.sh: the merged state is the PR head with its BASE branch merged in, and the stamp
+# names that base's head (<head>-<base sha>.ok) - main for a PR into main, train/next for a release member. Only the
+# fast path runs here (the base already in the head: stamp without a lint run). Local bare repo as the clone's origin
+# (CORE_MERGE_LINT_CLONE), gh is a stub on PATH (GH_OUT = its `pr view` answer "<head branch>|<base>", GH_RC its exit).
+# Usage: bash scripts/test-core-merge-lint.sh (exit 0 = pass)
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$(dirname "$0")/fixture-lib.sh"
+need_subject S scripts/core-merge-lint.sh
+. "$(dirname "$0")/git-sandbox.sh"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+
+git init -q --bare -b main "$T/up.git"
+git clone -q "$T/up.git" "$T/seed" 2>/dev/null
+git -C "$T/seed" commit -q --allow-empty -m base
+git -C "$T/seed" push -q origin HEAD:main
+git -C "$T/seed" commit -q --allow-empty -m "train member"
+git -C "$T/seed" push -q origin HEAD:refs/heads/train/next
+git -C "$T/seed" commit -q --allow-empty -m "pr work"
+git -C "$T/seed" push -q origin HEAD:refs/heads/feat/x HEAD:refs/pull/7/head
+main="$(git -C "$T/up.git" rev-parse main)"
+train="$(git -C "$T/up.git" rev-parse train/next)"
+head="$(git -C "$T/up.git" rev-parse feat/x)"
+git clone -q "$T/up.git" "$T/clone" 2>/dev/null
+
+mkdir -p "$T/bin"
+# a query that does not ask for the base gets the head branch alone (a fork: nothing), as gh would answer it
+printf '%s\n' '#!/usr/bin/env bash' 'o="${GH_OUT:-}"; case "$*" in *baseRefName*) ;; *) o="${o%%|*}" ;; esac' \
+  '[ "$1 $2" = "pr view" ] && [ -n "$o" ] && printf "%s\n" "$o"' 'exit "${GH_RC:-0}"' > "$T/bin/gh"
+chmod +x "$T/bin/gh"
+L() { PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone" CORE_MERGE_LINT_STAMPS="$T/stamps" \
+  CLAUDE_PROJECT_DIR="$T" bash "$S" 7 2>&1; }
+
+out="$(GH_OUT='feat/x|train/next' L)"; rc=$?
+if [ "$rc" = 0 ] && [ -f "$T/stamps/$head-$train.ok" ] && [ ! -f "$T/stamps/$head-$main.ok" ]; then
+  ok "a PR into train/next: stamp for head + train/next's head, none for main"
+else bad "train/next base: rc=$rc stamps=$(ls "$T/stamps" 2>/dev/null | tr '\n' ' ') out=$out"; fi
+case "$out" in *"+ train/next ${train:0:7}"*) ok "the GREEN line names the base it merged";; *) bad "line: $out";; esac
+
+rm -rf "$T/stamps"
+out="$(GH_OUT='|train/next' L)"; rc=$?
+if [ "$rc" = 0 ] && [ -f "$T/stamps/$head-$train.ok" ]; then ok "a fork PR (no head branch): the pull ref, still on its base"
+else bad "fork PR: rc=$rc stamps=$(ls "$T/stamps" 2>/dev/null | tr '\n' ' ') out=$out"; fi
+
+rm -rf "$T/stamps"
+out="$(GH_OUT='feat/x|main' L)"; rc=$?
+if [ "$rc" = 0 ] && [ -f "$T/stamps/$head-$main.ok" ] && [ ! -f "$T/stamps/$head-$train.ok" ]; then
+  ok "negative control: a PR into main keeps the head + main stamp the merge gate reads"
+else bad "main base: rc=$rc out=$out"; fi
+
+rm -rf "$T/stamps"
+out="$(GH_RC=1 L)"; rc=$?
+if [ "$rc" = 0 ] && [ -f "$T/stamps/$head-$main.ok" ]; then ok "an unreadable base keeps the old reading: main"
+else bad "gh unreadable: rc=$rc out=$out"; fi
+
+# Two runs at once on two PRs (2026-12-15: in one shared tree they swapped each other's checkout mid-run - a false
+# RED). The base is NOT in the heads, so both take the full path. The synthetic core's lint reads the tree's `mark` file,
+# waits until BOTH lints have started, reads it again and names the busy mark of its own git dir; red when the tree
+# changed under it. With one shared tree the later run's checkout swaps the earlier one's mark.
+git init -q --bare -b main "$T/up2.git"
+git clone -q "$T/up2.git" "$T/seed2" 2>/dev/null
+mkdir -p "$T/seed2/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'R="$(cd "$(dirname "$0")/.." && pwd)"; m="$(cat "$R/mark")"; : > "$LINT_SYNC/$m"' \
+  'busy="$(cat "$(git -C "$R" rev-parse --absolute-git-dir)"/agent-busy/* 2>/dev/null)"' \
+  'i=0; while [ ! -f "$LINT_SYNC/A" ] || [ ! -f "$LINT_SYNC/B" ]; do i=$((i+1)); [ $i -gt 150 ] && break; sleep 0.2; done' \
+  'sleep 1; now="$(cat "$R/mark" 2>/dev/null)"' 'echo "ci-lint-local: tree $m, at the end $now, busy: $busy"' '[ "$now" = "$m" ]' \
+  > "$T/seed2/scripts/ci-lint-local.sh"
+printf 'base\n' > "$T/seed2/mark"
+git -C "$T/seed2" add -A; git -C "$T/seed2" commit -q -m base
+for p in A B; do
+  git -C "$T/seed2" checkout -q -b "feat/$p" main; printf '%s\n' "$p" > "$T/seed2/mark"
+  git -C "$T/seed2" commit -q -am "pr $p"; git -C "$T/seed2" push -q origin "HEAD:refs/heads/feat/$p"
+done
+git -C "$T/seed2" checkout -q main; printf 'later\n' > "$T/seed2/other"; git -C "$T/seed2" add other
+git -C "$T/seed2" commit -q -m "main moves on"; git -C "$T/seed2" push -q origin HEAD:main
+main2="$(git -C "$T/up2.git" rev-parse main)"
+git clone -q "$T/up2.git" "$T/clone2" 2>/dev/null
+# a run killed hard earlier: its worktree and ref stay behind under a pid that is gone
+dead="$(bash -c 'echo $$')"
+mkdir -p "$T/clone2.runs"
+git -C "$T/clone2" worktree add -q --detach "$T/clone2.runs/pr-9-$dead" main 2>/dev/null
+git -C "$T/clone2" update-ref "refs/merge-lint/pr-9-$dead/head" main
+mkdir -p "$T/sync"
+L2() { PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone2" CORE_MERGE_LINT_STAMPS="$T/stamps2" \
+  CLAUDE_PROJECT_DIR="$T" LINT_SYNC="$T/sync" GH_OUT="$2" bash "$S" "$1" > "$T/out-$1" 2>&1; echo $? > "$T/rc-$1"; }
+L2 11 'feat/A|main' &
+L2 12 'feat/B|main' &
+wait
+for c in "11 A" "12 B"; do
+  set -- $c; o="$(cat "$T/out-$1")"; r="$(cat "$T/rc-$1")"; h="$(git -C "$T/up2.git" rev-parse "feat/$2")"
+  if [ "$r" = 0 ] && [ -f "$T/stamps2/$h-$main2.ok" ] && case "$o" in *"tree $2, at the end $2, busy: core-merge-lint PR #$1"*) true;; *) false;; esac
+  then ok "two runs at once: PR #$1 lints its own tree ($2) to the end, the busy mark names it, stamp written"
+  else bad "parallel PR #$1: rc=$r out=$o"; fi
+done
+left="$(git -C "$T/clone2" worktree list | grep -ac '\.runs/')"; refs="$(git -C "$T/clone2" for-each-ref refs/merge-lint/ | wc -l | tr -d ' ')"
+if [ "$left" = 0 ] && [ "$refs" = 0 ] && [ ! -e "$T/clone2.runs/pr-9-$dead" ]; then
+  ok "no run leaves a worktree or ref behind, and the dead run's worktree and ref are gone"
+else bad "leftovers: worktrees=$left refs=$refs dead dir: $(ls "$T/clone2.runs" 2>/dev/null | tr '\n' ' ')"; fi
+
+# review of #1091: the store itself says no auto gc (the -c flags reached only the script's own git calls), and a
+# worktree that cannot be made names git's reason instead of a bare exit 2
+if [ "$(git -C "$T/clone2" config --get gc.auto)" = 0 ] && [ "$(git -C "$T/clone2" config --get maintenance.auto)" = false ]; then
+  ok "the store's own config holds gc.auto=0 and maintenance.auto=false"
+else bad "store config: gc.auto=$(git -C "$T/clone2" config --get gc.auto) maintenance.auto=$(git -C "$T/clone2" config --get maintenance.auto)"; fi
+git clone -q "$T/up2.git" "$T/clone3" 2>/dev/null
+mkdir -p "$T/clone3.runs"; chmod a-w "$T/clone3.runs"
+o="$(PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone3" CORE_MERGE_LINT_STAMPS="$T/stamps3" \
+  CLAUDE_PROJECT_DIR="$T" LINT_SYNC="$T/sync" GH_OUT='feat/A|main' bash "$S" 13 2>&1)"; r=$?
+chmod u+w "$T/clone3.runs"
+if [ -w / ]; then ok "a worktree that cannot be made (skipped: running as root, the folder stays writable)"
+elif [ "$r" = 2 ] && case "$o" in *"no worktree for head"*:*[a-z]*) true;; *) false;; esac; then
+  ok "a worktree that cannot be made exits 2 with git's reason"
+else bad "worktree failure: rc=$r out=$o"; fi
+
+fixture_end

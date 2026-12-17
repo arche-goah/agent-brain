@@ -32,6 +32,9 @@ const cases = [
   ['hand step needs a multimeter while away (incident 2026-10-28)', [op('x'), say('From you:\n3. Measure 3V3 against GND with the multimeter and tell me the value.')], ['not_at_hand']],
   ['an addressed sentence needs the soldering iron', [op('x'), say('Could you take the soldering iron and fix pin 5?')], ['not_at_hand']],
   ['multimeter only mentioned in quotes, not asked', [op('x'), say('The controller answers, so no "multimeter" step is needed.')], []],
+  // the TYPED German quote opens with „ and closes with a straight " (invariant Q-1 of a macOS instance, 2026-12-06)
+  ['a hand step quoted with the typed German closer is a mention', [op('x'), say('- From the old log: „Measure 3V3 against GND with the multimeter and tell me the value."')], []],
+  ['the same hand step unquoted still holds (control)', [op('x'), say('- From the old log: Measure 3V3 against GND with the multimeter and tell me the value.')], ['not_at_hand']],
   ['the step says it waits', [op('x'), say('- The multimeter check waits until 2026-11-01 when you are back.')], []],
   ['multimeter asked after the away window', [op('x', '2026-11-03T10:00:00Z'), say('3. Measure it with the multimeter.')], []],
   ['multimeter asked before the window', [op('x', '2026-10-20T10:00:00Z'), say('3. Measure it with the multimeter.')], []],

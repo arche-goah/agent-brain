@@ -46,7 +46,7 @@
  * Language: a PR is named by `#<n>`, a count as digits; a request by its date, its topic
  * words (file slug), or its age in days. The phrase patterns are English built-ins; an
  * instance adds its own language as DATA in .claude/rules/open-items.json (`<key>_patterns`,
- * lists of regexes; keys: nothing, failed, parked, offer, repeat, age_unit, goahead, handled,
+ * lists of regexes; keys: nothing, failed, parked, offer, repeat, age_unit, goahead, scope, handled,
  * ask, wait, ours).
  * Items printed `[...|wait]` (the move is someone else's, or a dated wait) need no relay.
  *
@@ -87,6 +87,8 @@ const BUILTIN = {
   finding_unit: ['session-start findings?\\b', 'start(?:up)? findings?\\b', 'findings? (?:of|from) the session start\\b'],
   // an operator prompt that already orders the work: no shall-I question needed
   goahead: ['\\bgo ahead\\b', '\\b(handle|do|finish|work through) (it all|them all|all of (it|them)|everything)\\b'],
+  // a go-ahead limited to a part, as the answer to an offer (autonomous-idle-gate: the words after it name the part)
+  scope: ['^\\s*(?:yes,?\\s+)?(?:only|just)\\s+(?=\\S)'],
   // items under a standing approval: reported as done or under way
   handled: ['\\b(handled|handling|answered|answering|done|in progress|under ?way|working on|taken care of|taking care of)\\b'],
   // an item said to be someone else's move (the relabel check below)
@@ -304,11 +306,10 @@ function briefFindings(text) {
 /** Parse the open-items block out of the bootup text. */
 function parseBlock(text) {
   const lines = text.split('\n');
-  const head = lines.findIndex((l) => /^open for us: \d+/.test(l));
+  // Two head forms: `open for us: N — ai …` (before 2026-12-12) and `open for us — changes (PRs) by whose move: …`
+  // (open-items.py since the operator's decision that no total of these items reaches a reply).
+  const head = lines.findIndex((l) => /^open for us(?:: \d+| —)/.test(l));
   if (head < 0) return null;
-  // The head line's own count. The hook output is cut at 32 KiB, so a long list can lose
-  // its tail while the head line still names the full number the operator reads.
-  const headAi = Number((/\bai (\d+)/.exec(lines[head]) || [])[1]) || 0;
   const items = [];
   let failed = false;
   let parked = false;
@@ -316,6 +317,8 @@ function parseBlock(text) {
   for (const l of lines.slice(head + 1)) {
     if (/^!! open for us: .* NOT checked/.test(l)) { failed = true; continue; }
     if (/^!! open for us:/.test(l)) continue;
+    // open-items.py prints its tick line under the head, before the items (2026-12-12: the read stopped here and saw none)
+    if (/^check green — tick it:/.test(l)) continue;
     if (!l.startsWith('- ')) break;
     const repeat = /!! reported in \d+ sessions/.test(l);
     let m;
@@ -359,7 +362,7 @@ function parseBlock(text) {
     } else if (/^- \[parked\]/.test(l)) parked = true;
     else if (/^- nothing open/.test(l)) nothing = true;
   }
-  return { items, failed, parked, nothing, headAi };
+  return { items, failed, parked, nothing };
 }
 
 // Words that name a request's KIND, not its topic — every request carries them. English
@@ -424,7 +427,6 @@ function named(item, reply, ageRx, generic) {
   return [age - 1, age, age + 1].some((n) => n >= 0 && ageRx(n).test(reply));
 }
 
-const hasNumber = (n, text) => new RegExp(`(?<!\\d)${n}(?!\\d)`).test(text);
 
 /**
  * Any turn, not only the first: a reply may not move an item the list prints as OURS onto
@@ -577,15 +579,13 @@ function judge(input) {
     const generic = genericWords(cwd);
     for (const it of cleared) if (!named(it, text, ageRx, generic)) missing.push(it.ref);
   }
+  // No count is demanded any more (operator decision 2026-12-12, question tool, "Wie das Dashboard": changes are
+  // counted by whose move, list tasks only by name and only where the operator acts, never a total of these items).
+  // Measured the same day: this gate's three count demands made every first reply carry "n I can handle" / "n need
+  // you" totals, and the habit spread to every closing message (96, 100, 99 against the dashboard's 54).
   if (ai.length) {
-    // A list cut by the hook's output limit shows fewer lines than its head line counts: the
-    // head line's number is then the one the operator reads, and it counts as well.
-    const headAi = blk.headAi > ai.length ? blk.headAi : 0;
-    if (!hasNumber(ai.length, text) && !(headAi && hasNumber(headAi, text))) {
-      missing.push(`count of items you can handle (${headAi || ai.length})`);
-    }
     // The operator's prompt may already be the go-ahead ("work through everything") — then
-    // asking again is a disguised stop; the count still has to be said.
+    // asking again is a disguised stop.
     // An autonomous order is a go-ahead too, and there the question would be the very stop the
     // rule forbids (autonomous-mode.cjs; this gate judges the first turn only, so the newest
     // prompt is the first one). A go-ahead inside pasted text is not the operator's (operatorWords).
@@ -595,13 +595,11 @@ function judge(input) {
   // A standing approval replaces the question with a report; asking anyway is not wrong.
   const standing = blk.items.filter((it) => it.cls === 'standing');
   if (standing.length) {
-    if (!hasNumber(standing.length, text)) missing.push(`count of items handled under a standing approval (${standing.length})`);
     if (!patterns(cwd, 'handled').test(text) && !patterns(cwd, 'offer').test(text)) {
       missing.push('that the standing-approval items are handled or under way');
     }
   }
   if (human.length) {
-    if (!hasNumber(human.length, text)) missing.push(`count of items that need the operator (${human.length})`);
     if (human.length <= HUMAN_LIST_MAX) {
       const ageRx = ageMatcher(cwd);
       const generic = genericWords(cwd);
@@ -648,10 +646,10 @@ function judge(input) {
   if (blk.nothing && !patterns(cwd, 'nothing').test(text)) missing.push('"nothing open"');
   if (missing.length === 0) return null;
   const shown = missing.length > 6 ? `${missing.slice(0, 6).join(', ')} +${missing.length - 6} more` : missing.join(', ');
-  return `First reply leaves out the open points from the session start — split by who acts: "n I can handle, shall I?" + "n need you" (up to ${HUMAN_LIST_MAX} named, more offered) + "n handled under a standing approval" when the list has such items; repeats said; the session-start findings counted ("n session-start findings"), said what happens to them, and every operator or loud item of the brief view named (by its id or in plain words). Missing: ${shown}`;
+  return `First reply leaves out the open points from the session start — split by who acts, by name and never as a total: one question whether to handle the own items + the items that need the operator (up to ${HUMAN_LIST_MAX} named, more offered) + that the standing-approval items are handled, when the list has such items; repeats said; the session-start findings counted ("n session-start findings"), said what happens to them, and every operator or loud item of the brief view named (by its id or in plain words). Missing: ${shown}`;
 }
 
-module.exports = { firstTurnOwnsQuestion, mandatedTopics, BOOTUP_BG, BOOT_PENDING };
+module.exports = { firstTurnOwnsQuestion, mandatedTopics, patterns, BOOTUP_BG, BOOT_PENDING };
 
 if (require.main === module) {
   let data = '';

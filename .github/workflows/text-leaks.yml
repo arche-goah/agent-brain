@@ -44,8 +44,11 @@ jobs:
       # emails) still run on it.
       LEAK_NAMES_REQUIRED: ${{ github.actor == 'dependabot[bot]' && '0' || '1' }}
       # Through env, never interpolated into the script: event text is attacker-controlled.
-      TITLE: ${{ github.event.pull_request.title }}
-      BODY: ${{ github.event.pull_request.body || github.event.comment.body || github.event.review.body }}
+      # Each event's OWN text first (weak-checks run 2026-11-29): a review and a review comment carry the PR too, and with
+      # the PR's body first a named review comment on a PR with a description was never scanned. The title only on a PR
+      # event (on the others it was scanned when the PR was opened or edited). Checked by scripts/text-leaks-event-test.py.
+      TITLE: ${{ github.event_name == 'pull_request' && github.event.pull_request.title || '' }}
+      BODY: ${{ github.event.comment.body || github.event.review.body || github.event.pull_request.body }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

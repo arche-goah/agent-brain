@@ -152,7 +152,9 @@ session start.
 12. **Who merges, who releases** (operator decisions 2026-08-30 to 2026-10-05).
    - **Contributing:** collaborators get `write` and branch IN this repo — a fork is not
      the default; `main` is protected by the ruleset, not by missing write access. Anyone
-     opens PRs against `main`; the code owner merges after a counter-check. The code
+     opens PRs against `train/next` (`gh pr create --base train/next`; since 2026-12-09 the fixed
+     train branch, `docs/content-review.md`), never against `main` - `main` takes only the release
+     PR from `train/next`; the code owner merges after a counter-check. The code
      owner's own PRs go to the collaborators for review — requested, never waited on.
    - **Merge-ready** = works on macOS AND Windows (any party's Windows machine counts),
      CI green, read, findings settled. CI green is a statement about code, never about
