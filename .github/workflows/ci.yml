@@ -64,6 +64,7 @@ jobs:
     outputs:
       same: ${{ steps.tree.outputs.same }}
       release_only: ${{ steps.ro.outputs.release_only }}
+      release_pr: ${{ github.event_name == 'pull_request' && github.head_ref == 'train/next' && github.event.pull_request.head.repo.full_name == github.repository }}
       oses: ${{ steps.plan.outputs.oses }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
@@ -421,7 +422,9 @@ jobs:
     needs: proven
     # the release commit on a proven train/next head (job `proven`): no shard starts - the parent's full run checked
     # this code on every OS; portability-os still reports the three names
-    if: needs.proven.outputs.same != 'true' && needs.proven.outputs.release_only != 'true'
+    # Nor for the release PR while its head is no release commit: only a wagon on a proven head can merge, and the proof
+    # is the full run on train/next - a matrix here would run the same code a second time beside it (release 2.1.16).
+    if: needs.proven.outputs.same != 'true' && needs.proven.outputs.release_only != 'true' && needs.proven.outputs.release_pr != 'true'
     name: portability shard (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.of }})
     strategy:
       fail-fast: false
@@ -526,8 +529,10 @@ jobs:
         env:
           RELEASE_ONLY: ${{ needs.proven.outputs.release_only }}
           SHARDS: ${{ needs.portability.result }}
+          RELEASE_PR: ${{ needs.proven.outputs.release_pr }}
         run: |
           if [ "$RELEASE_ONLY" = true ]; then echo "release-only on a green train/next full run, nothing new to run"; exit 0; fi
+          if [ "$RELEASE_PR" = true ]; then echo "::error::the release PR runs no matrix of its own: full run on train/next (gh workflow run CI --ref train/next), then the wagon"; exit 1; fi
           [ "$SHARDS" = success ] || { echo "::error::the suite shards ended '$SHARDS'"; exit 1; }
           echo "every shard green"
 
