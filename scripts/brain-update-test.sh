@@ -421,6 +421,38 @@ out=$(run_brain bytag)
 [ "$(git -C "$SB/bytag" rev-parse HEAD:core)" = "$V2" ] && ok "negative control: core/ on a released tag is committed as the pin" \
   || bad "core/ on v2.0.0 not committed: pin $(git -C "$SB/bytag" rev-parse HEAD:core); run output: $(printf %s "$out" | tr "\n" "|" | cut -c1-800)"
 
+# 13. declared core branches: the stack is built new on the tag from them (2026-12-17: the tag merged under the old stack
+#     met earlier versions of its own commits, at 2.1.15 and 2.1.16). feat/one goes on top, feat/two conflicts with the tag
+#     and is left out by name, feat/rel is in the tag already, an undeclared commit is named and stays reachable.
+W13="$SB/w13"; git clone -q "$ORIG" "$W13"
+g13() { git -C "$W13" -c user.name=t -c user.email=t@t "$@"; }
+g13 checkout -q -b feat/one v1.0.0; echo one > "$W13/one.txt"; g13 add one.txt; g13 commit -q -m one; g13 push -q origin feat/one
+g13 checkout -q -b feat/two v1.0.0; mkdir -p "$W13/templates/rules-instance"; echo '{"two":1}' > "$W13/templates/rules-instance/demo-data.json"
+g13 add templates; g13 commit -q -m two; g13 push -q origin feat/two
+g13 push -q origin v1.0.0:refs/heads/feat/rel
+ONE=$(g13 rev-parse feat/one)
+mk_brain alpha13 v1.0.0 2.0.0 "mk" ""
+mkdir -p "$SB/alpha13/.claude/rules"
+printf '%s\n' '{"alpha":{"a":{"kind":"unreleased","core_branch":"feat/one"},"b":{"kind":"unreleased","core_branch":"feat/two"},"c":{"kind":"unreleased","core_branch":"feat/rel"}}}' > "$SB/alpha13/.claude/rules/local-machinery.json"
+c13() { git -C "$SB/alpha13/core" -c user.name=t -c user.email=t@t "$@"; }
+# the running stack: an EARLIER version of what v2.0.0 ships (the old way stops here with a conflict) and a commit of its own
+mkdir -p "$SB/alpha13/core/templates/rules-instance"; echo '{"early":1}' > "$SB/alpha13/core/templates/rules-instance/demo-data.json"
+c13 add templates; c13 commit -q -m early-version; c13 commit -q --allow-empty -m undeclared-work
+OLD13=$(c13 rev-parse HEAD)
+out=$(run_brain alpha13); at=$(c13 rev-parse HEAD)
+if [ "$(git -C "$SB/alpha13" rev-parse HEAD:core)" = "$V2" ] && c13 merge-base --is-ancestor "$ONE" "$at" && c13 merge-base --is-ancestor "$V2" "$at"; then
+  ok "declared branches: pin v2.0.0, the stack built new on it carries feat/one"
+else bad "declared branches: core/ at $at, pin $(git -C "$SB/alpha13" rev-parse HEAD:core); $(printf %s "$out" | grep -a core | tr "\n" "|" | cut -c1-800)"; fi
+[ "$(cat "$SB/alpha13/core/templates/rules-instance/demo-data.json")" = '{}' ] && ok "declared branches: the early version is gone, the released one stands" \
+  || bad "declared branches: demo-data.json is $(cat "$SB/alpha13/core/templates/rules-instance/demo-data.json")"
+case "$out" in *"feat/two"*"conflicts with the stack"*"demo-data.json"*"left out"*) ok "declared branches: a conflicting branch is left out, named with its file" ;;
+  *) bad "declared branches: feat/two not named: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
+case "$out" in *"no declared branch carries it: undeclared-work"*) ok "declared branches: a commit no branch carries is named" ;;
+  *) bad "declared branches: undeclared work lost silently: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
+[ "$(c13 for-each-ref --format='%(objectname)' 'refs/heads/alpha-stack-before-*')" = "$OLD13" ] \
+  && ok "declared branches: the stack before stays reachable as a branch" || bad "declared branches: old stack $OLD13 has no branch"
+[ "$(c13 worktree list | wc -l | tr -d " ")" = 1 ] && ok "declared branches: the build worktree is gone" || bad "worktree left: $(c13 worktree list)"
+
 rm -rf "$SB"
 
 echo

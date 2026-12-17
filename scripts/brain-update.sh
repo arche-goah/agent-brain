@@ -30,6 +30,7 @@ PY=python3
 
 # Brain root = two levels above this script (core/scripts/ -> brain).
 # BRAIN_UPDATE_ROOT overrides it (tests, running a checkout copy against a brain).
+SELF="$(cd "$(dirname "$0")" && pwd)"
 BRAIN="${BRAIN_UPDATE_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$BRAIN" || { echo "FAIL cannot cd to brain root"; exit 1; }
 
@@ -466,11 +467,17 @@ if [ -n "$core_plugin" ] && [ -d core ] && [ -e core/.git ]; then
       # tag and so ended the alpha. Now the PIN moves to the tag (committed in step 5) and the
       # CHECKOUT goes back on top afterwards: as it is when it carries the tag, else with the tag
       # merged in (detached). A conflict or local changes leave core/ untouched and fail loud.
+      # Where the brain declares its alphas' core branches, the stack is built NEW on the tag from them (2026-12-17: the
+      # tag merged under the old stack met earlier versions of its own commits, at 2.1.15 and again at 2.1.16).
+      rebuilt=""
       if [ -n "$(git -C core status --porcelain 2>/dev/null | head -n 1)" ]; then
         echo "FAIL core NOT moved $cur -> $tag: core/ carries own commits AND local changes — commit or drop them, then re-run"
         failed=1
       elif git -C core merge-base --is-ancestor "$have" "$at" 2>/dev/null; then
         alpha_stack="$at"
+      elif rebuilt=$("$PY" "$SELF/alpha_catch_up.py" --repo "$BRAIN" --rebuild "tags/$tag" 2>&1 | tr -d '\r'); \
+           alpha_stack=$(printf '%s\n' "$rebuilt" | sed -n 's/^STACK //p'); [ -n "$alpha_stack" ]; then
+        printf '%s\n' "$rebuilt" | sed -e '/^STACK /d' -e 's/^/     alpha stack: /'
       elif git -C core checkout -q --detach "$at" 2>/dev/null \
            && git -C core -c user.name=brain-update -c user.email=brain-update@localhost \
                 merge -q --no-edit -m "merge $tag under the running alpha (brain-update)" "$have" >/dev/null 2>&1; then
