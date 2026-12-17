@@ -217,6 +217,16 @@ def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def local_day(stamp):
+    """The local date of a UTC stamp `YYYY-MM-DDTHH:MM:SSZ` (an old mark without handled_day: its UTC date compared
+    with the local day reopened a mark made between local midnight and the UTC offset); its first ten characters if
+    it is no such stamp."""
+    try:
+        return datetime.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone().date().isoformat()
+    except ValueError:
+        return str(stamp)[:10]
+
+
 def today():
     """The local calendar date; START_FINDINGS_TODAY sets it for fixtures."""
     return os.environ.get("START_FINDINGS_TODAY") or datetime.now().date().isoformat()
@@ -288,7 +298,7 @@ def update(st, found, session, op_rx, day=None):
             # What is not done but waits goes through `wait`. An old mark without handled_fp keeps the old rule.
             # A finding that counts a window of history ("... (last 14 days)", gate-health) keeps its unchanged count
             # until the window has passed - unchanged means nothing new happened, so it is reopened only after that.
-            marked = e.get("handled_day") or str(e.get("handled_at", ""))[:10]
+            marked = e.get("handled_day") or local_day(e.get("handled_at", ""))
             marked_day = e.get("handled_until") or (window_end(e["text"], marked) if marked else "") or marked
             if e.get("handled_at") and e.get("handled_session") != session and (
                     e.get("handled_fp") != e["fp"] or marked_day < day):

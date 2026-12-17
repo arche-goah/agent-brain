@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -283,6 +284,15 @@ with tempfile.TemporaryDirectory() as td:
                        ("held 12 turn ends of one session (ab12cd34, and 2 more session(s) above 5, last 14 days) - a", "2026-11-15"),
                        ("5 of 6 refusals (last 0.5 days) - a gate", "2026-11-02"), ("brain-scan: last 14 days", "")):
         ok(sf.window_end(form, "2026-11-01") == want, f"window read from: {form[:60]}")
+    if hasattr(time, "tzset"):   # an old mark's UTC stamp is read as the local day (no tzset on Windows)
+        tz = os.environ.get("TZ")
+        for zone, want in (("UTC-2", "2026-11-02"), ("UTC", "2026-11-01"), ("UTC+2", "2026-11-01")):
+            os.environ["TZ"] = zone
+            time.tzset()
+            ok(sf.local_day("2026-11-01T23:30:00Z") == want, f"old mark's UTC stamp in zone {zone} is {want}")
+        os.environ.pop("TZ") if tz is None else os.environ.update(TZ=tz)
+        time.tzset()
+    ok(sf.local_day("") == "", "no stamp, no day")
     ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")
