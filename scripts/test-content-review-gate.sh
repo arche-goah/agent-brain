@@ -62,6 +62,9 @@ probe "create with high risk on opus" "gh pr create -R o/r --body-file $N/body-h
 # risk by effect: a gate that holds nothing outward is medium; one outward file in the same PR, or a gate nobody listed, is high
 printf 'Risk: medium - a gate on the wording of the closing message\n' > "$T/body-medium.md"
 probe "create medium: an inward gate and rule text" "gh pr create -R o/r --body-file $N/body-medium.md" allow $'helpers/stoppen-gate.cjs\nrules/techniques.md'
+probe "create medium: rule text alone" "gh pr create -R o/r --body-file $N/body-medium.md" allow "rules/working-rules.md"
+probe "create low: rule text alone keeps the medium floor" "gh pr create -R o/r --body-file $N/body-low.md" block "rules/working-rules.md"
+probe "create medium: a gate that guards against lost work is high" "gh pr create -R o/r --body-file $N/body-medium.md" block "helpers/close-loss-gate.cjs"
 probe "create low: an inward gate keeps the medium floor" "gh pr create -R o/r --body-file $N/body-low.md" block "helpers/stoppen-gate.cjs"
 probe "create medium: an inward gate next to an outward one" "gh pr create -R o/r --body-file $N/body-medium.md" block $'helpers/stoppen-gate.cjs\nhelpers/merge-request-gate.cjs'
 probe "create medium: a new gate nobody listed" "gh pr create -R o/r --body-file $N/body-medium.md" block "helpers/x-gate.cjs"
