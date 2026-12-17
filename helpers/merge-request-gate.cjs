@@ -62,7 +62,7 @@ function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh`
     const glued = /^(?:--repo=|-R=?)(.+)$/.exec(x);   // --repo=V, -R=V, -RV
     if (glued) { repo = glued[1]; continue; }
     if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
-    if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
+    if (MERGE_VALUE_FLAGS.has(x) || /^-[dmrs]+[AbFt]$/.test(x)) { i++; continue; }   // -t V, -st V
     if (!x.startsWith('-') && !sel) sel = x;
   }
   const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
@@ -74,7 +74,16 @@ function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh`
 // command, rare - the gate then checks what the line names, as before).
 function target(cmd, ps) {
   const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
-  if (calls) return calls.length ? mergeTarget(calls[0]) : null;
+  if (calls && !calls.length) return null;
+  const own = calls && mergeTarget(calls[0]);
+  if (own) return own;
+  const line = lineTarget(cmd);
+  // a call that names its number but no readable repo (`env -C <dir> gh pr merge 67 ... "$(gh pr view 67 -R o/r ...)"`, a PR
+  // URL with `#issuecomment-1` or `/files`): the line's reading counts, but only for that same number (builder's deep review
+  // of #1065, 2026-12-17: 2 of 1883 real merge commands had lost their check)
+  return !calls || (line && calls[0].slice(3).some((x) => x === line.nr || new RegExp(`/pull/${line.nr}(?!\\d)`).test(x))) ? line : null;
+}
+function lineTarget(cmd) {
   const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(cmd);
   if (url) return { repo: url[1], nr: url[2] };
   const repo = /(?:-R|--repo)[=\s]+["']?(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+)/.exec(cmd);

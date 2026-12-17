@@ -41,6 +41,17 @@ for f in '-R=o/core' '-Ro/core' '--repo=o/core' '-R github.com/o/core' '--repo=g
   [ "$(tgt "gh pr merge 8 $f --merge")" = '{"repo":"o/core","nr":"8"}' ] \
     && ok "target: $f is read" || bad "target with $f: $(tgt "gh pr merge 8 $f --merge")"
 done
+# the call names its number, the repo stands elsewhere in the line (builder's deep review of #1065: 2 of 1883 real commands)
+while IFS='|' read -r want c; do
+  [ "$(tgt "$c")" = "$want" ] && ok "target: $c" || bad "target of $c: $(tgt "$c"), want $want"
+done <<'CASES'
+{"repo":"o/r","nr":"67"}|env -C /tmp/x gh pr merge 67 --squash --match-head-commit "$(gh pr view 67 -R o/r --json headRefOid -q .headRefOid)"
+{"repo":"o/r","nr":"67"}|gh pr merge "https://github.com/o/r/pull/67#issuecomment-1" --merge
+{"repo":"o/r","nr":"67"}|gh pr merge https://github.com/o/r/pull/67/files --merge
+{"repo":"o/r","nr":"67"}|gh pr merge 67 --merge # reviewed: https://github.com/o/r/pull/67#issuecomment-1
+{"repo":"o/r","nr":"67"}|gh pr merge -st 9 67 -R o/r
+null|gh pr merge 67 --merge # like https://github.com/o/r/pull/9
+CASES
 grep -q "require('./merge-request-gate.cjs').target(cmd, ps)" "$ROOT/helpers/content-review-gate.cjs" \
   && grep -q "mrg.mergeTarget(calls\[0\])" "$ROOT/helpers/mechanism-guard.cjs" \
   && ok "content-review-gate and mechanism-guard read the merge target through it" || bad "a second merge-target reader is back"
