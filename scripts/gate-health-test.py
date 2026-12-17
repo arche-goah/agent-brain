@@ -379,5 +379,29 @@ rule = gh.PERMISSION.search("Permission to use Bash with command git push --forc
 ok(rule and rule.group(1) is None, "a settings-rule refusal is a hold", str(rule))
 ok(gh.PERMISSION.search("Permission granted, command ran") is None, "control: a granted call is no hold", "")
 
+# --- review of #1074: gate-health.py carries the label rules of helpers/gate-label.cjs in Python; the same refusals fed
+# to both must give the same name (the drift #1074 fixed in one of them would have shown here)
+PARITY = [('PreToolUse:Bash hook error: [node -r "/x/hooks/pin-guard.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs"]: '
+           'BLOCKED (instance-key-gate): this GitHub text carries no instance key.'), DISP2, DISP3, TIMEOUT, NUMBERED, DECISION,
+          "Stopped: a sentence.\nTurn end (2):\n· IDLE          missing\n· EMPTY PROMISE x",
+          "PreToolUse:Bash hook error: BLOCKED (content-review-gate, change level): no Fit line",
+          "PreToolUse:Bash hook error: BLOCKED: file-guard refuses this path",
+          "PreToolUse:Bash hook error: SHARED WORKING COPY: another session's rebase",
+          'PreToolUse:Edit hook error: [node "$CLAUDE_PROJECT_DIR/core/helpers/x-gate.cjs"]: lower-case reason only',
+          "PreToolUse:Bash hook error: plain words without a label",
+          'PreToolUse:Bash hook error: [node -r "/x/hooks/pin-guard.cjs" "$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs"]: '
+          'CLAIM: /a/b lies in /a, claimed by the live session s']
+import re  # noqa: E402
+gate_rx = re.compile(json.loads((HERE.parent / "gate-malfunction.json").read_text(encoding="utf-8"))["gate"])
+js = subprocess.run(["node", "-e", "const {gateLabel}=require(process.argv[1]);"
+                     "process.stdout.write(JSON.stringify(JSON.parse(process.argv[2]).map((t)=>gateLabel(t))))",
+                     str(HERE.parent / "helpers" / "gate-label.cjs"), json.dumps(PARITY)],
+                    capture_output=True, text=True, encoding="utf-8")
+node_labels = json.loads(js.stdout or "[]")
+py_labels = [gh_mod.label_of(t, gate_rx) for t in PARITY]
+ok(len(node_labels) == len(PARITY), "parity: gate-label.cjs answered for every sample", js.stderr)
+for t, n, p in zip(PARITY, node_labels, py_labels):
+    ok(n == p, f"parity: gate-label.cjs and gate-health.py name the same gate ({n!r})", f"node {n!r} vs python {p!r} for {t[:90]!r}")
+
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)

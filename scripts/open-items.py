@@ -85,6 +85,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -115,14 +116,15 @@ AI_CIRCLES = {"A", "C"}  # one AI alone · the AIs of several sides — everythi
 # everyone. The same search minutes apart gives the same answer. `--fresh` (or OPEN_ITEMS_GH_CACHE_TTL=0) asks GitHub
 # again; only a successful answer is kept, so a failed read is never served as a list.
 GH_CACHE = {"file": None, "ttl": 300}
+GH_CACHE_LOCK = threading.Lock()   # main() reads GitHub on several threads; one cache file, read and written whole
 
 
 def run(cmd, cwd=None, timeout=25):
     cached = GH_CACHE["file"] and cmd and cmd[0] == "gh"     # --fresh still writes: the next run reads the new answer
     if cached:
         key = json.dumps([cmd, str(cwd or "")])
-        data = load_json(GH_CACHE["file"], {})
-        hit = data.get(key)
+        with GH_CACHE_LOCK:
+            hit = load_json(GH_CACHE["file"], {}).get(key)
         if hit and 0 <= time.time() - hit.get("at", 0) < GH_CACHE["ttl"]:
             GH_CACHE["oldest"] = min(GH_CACHE.get("oldest") or hit.get("at", 0), hit.get("at", 0))
             return 0, hit.get("out", "")
@@ -132,8 +134,10 @@ def run(cmd, cwd=None, timeout=25):
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, str(e)
     if cached and p.returncode == 0:
-        data[key] = {"at": time.time(), "out": p.stdout}  # ponytail: keys never expire from the file, few searches
-        save_json(GH_CACHE["file"], data)
+        with GH_CACHE_LOCK:   # read again: another thread may have written its own answer meanwhile
+            data = load_json(GH_CACHE["file"], {})
+            data[key] = {"at": time.time(), "out": p.stdout}  # ponytail: keys never expire from the file, few searches
+            save_json(GH_CACHE["file"], data)
     return p.returncode, p.stdout
 
 
@@ -916,7 +920,14 @@ def ledgers(root):
     green_at = green.get("at") if isinstance(green, dict) and isinstance(green.get("at"), (int, float)) else None
     green_rows = green.get("done_open") if green_at is not None and isinstance(green.get("done_open"), list) else []
     unproven_rows = green.get("unproven") if green_at is not None and isinstance(green.get("unproven"), list) else []
-    for rel in cfg.get("ledgers") or []:
+    # The ledgers are blamed side by side (2026-12-15, macOS instance: 32 ledgers blamed one after the other took
+    # 5.8 s of a 15 s run, 3.0 s side by side - 2.6 s of it is one 13 870-line ledger, whose cost is git walking its
+    # history, so blaming only the open entries' lines with -L saved nothing).
+    from concurrent.futures import ThreadPoolExecutor
+    rels = cfg.get("ledgers") or []
+    with ThreadPoolExecutor(8) as pool:
+        blames = dict(zip(rels, pool.map(lambda r: blame_times(root, r), rels)))
+    for rel in rels:
         try:
             text = (root / rel).read_text(encoding="utf-8")
             fresh = green_at is not None and green_at > os.path.getmtime(root / rel)
@@ -930,7 +941,7 @@ def ledgers(root):
         if not found and re.search(r"^[\s>*-]*`?id:", text, re.M):
             unread.append(f"{rel} (id: fields but no '- [ ]' entries, so the reader sees none)")
             continue
-        blame = blame_times(root, rel)
+        blame = blames[rel]
         for e in found:
             f = {}
             for k, v in LEDGER_FIELD.findall(e["text"]):
@@ -1266,14 +1277,19 @@ def main():
     if owner is None:  # a hand run asks the resolver the session start asked
         import eco_owner
         owner = eco_owner.resolve(root, sid)[0]
-    reads = channel_requests(chans)
-    req = reads[0][1]
     # Owners written once in the shared memory, the instance's own map on top (an override).
     owners = {**shared_owners(chans[0]["repo"] if chans else None), **(cfg.get("owners") or {})}
-    pr = prs(owner, owners, [c["repo"] for c in chans], cfg.get("pr_owners") or [])
-    iss = issues(owner, cfg.get("pr_owners") or [])
+    # The four reads side by side (2026-12-15, macOS instance: one after the other they took 13 of a 15 s fresh run -
+    # PRs 3.9 s, issues 2.8 s, ledger blames 3.0 s, requests 0.9 s - and the session start's open-items part 20-98 s).
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool:
+        f_reads = pool.submit(channel_requests, chans)
+        f_pr = pool.submit(prs, owner, owners, [c["repo"] for c in chans], cfg.get("pr_owners") or [])
+        f_iss = pool.submit(issues, owner, cfg.get("pr_owners") or [])
+        f_led = pool.submit(ledgers, root)
+        reads, pr, iss, (led, led_unread) = f_reads.result(), f_pr.result(), f_iss.result(), f_led.result()
+    req = reads[0][1]
     ses = sessions(root, a.hook_input)
-    led, led_unread = ledgers(root)
     if pr is not None and stale_for(led or [], pr):
         # STALE CACHE (2026-12-08, macOS instance: entries pointing at #866/#867 read "its in-pr exit names no open PR any
         # more" from a cache written at 08:39, before those PRs existed - the instance runs with a day-long TTL): a PR
