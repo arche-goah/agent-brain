@@ -359,14 +359,14 @@ History: core/docs/rule-history.md, "Order Fidelity (Auftragstreue) (HARD)".
    skills, reviews, cross-brain matters) — the receiving AIs, same day, else the safe
    default, never the human who handed it over.
 7. **Every finding on every level is reported, in the same turn, never only on request**
-   (2026-10-16): device or app, suite tool, suite skill, core hook/gate/rule, the harness,
-   the AI's own behaviour (a skipped part, a wrong assumption, a needless question). One
-   shared-memory entry (a device-private one in an own-devices channel; a private project's in
-   the ledger, its core part unnamed in the shared memory, 2026-11-15): what happened (verbatim,
-   error text), what is measured, which level, what it blocks, a proposal. Offline: ledger now,
-   post at the next start, `open end:` at the close. Silence is measured, not trusted:
-   the device report carries the date of the device's last shared-memory entry, and
-   `core/scripts/device-status.py --brief` names a device that ran a session but posted
-   nothing for a week.
+   (2026-10-16): device, app, suite, core, harness, the AI's own behaviour (a skipped part, a
+   wrong assumption, a needless question). By type (2026-12-17): a defect another instance can
+   hit in the core, a suite or the harness is a shared-memory `note` (what happened verbatim,
+   measured, level, what it blocks, a proposal); a private project's goes to its ledger, its core
+   part unnamed into the note; a design proposal is its PR alone; a `request` only when the
+   other side must act now; a GitHub review, approval or merge gets a `reply` naming the request
+   in `answers:`. Offline: ledger now, post at the next start, `open end:` at the close.
+   Silence is measured: `core/scripts/device-status.py --brief` names a device that ran a
+   session but posted nothing for a week.
 
 History: core/docs/rule-history.md, "Working Across Parties".
