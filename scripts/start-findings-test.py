@@ -278,6 +278,11 @@ with tempfile.TemporaryDirectory() as td:
     ok(state(root)["findings"][k_win].get("handled_at"), "window finding, unchanged on a later day inside its window: stays handled")
     record(root, "s7", body(WIN), env={"START_FINDINGS_TODAY": "2026-11-20"})
     ok(not state(root)["findings"][k_win].get("handled_at"), "window finding, unchanged after its window: reopened")
+    # every form gate-health prints its window in (Windows review of #1058: the Stop-check form had none)
+    for form, want in (("held 12 turn ends of one session (ab12cd34, last 14 days) - a hold", "2026-11-15"),
+                       ("held 12 turn ends of one session (ab12cd34, and 2 more session(s) above 5, last 14 days) - a", "2026-11-15"),
+                       ("5 of 6 refusals (last 0.5 days) - a gate", "2026-11-02"), ("brain-scan: last 14 days", "")):
+        ok(sf.window_end(form, "2026-11-01") == want, f"window read from: {form[:60]}")
     ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")

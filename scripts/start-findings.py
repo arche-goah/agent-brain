@@ -52,6 +52,7 @@ Stdlib only; python3 or python. Exit 0 except on a usage error or an unknown id.
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -411,7 +412,7 @@ def cmd_list(a, root):
     return 0
 
 
-WINDOW = re.compile(r"\(last (\d+) days?\)")
+WINDOW = re.compile(r"[(,]\s*last (\d+(?:\.\d+)?) days?\)", re.I)   # "(last 14 days)" and "(<session>, last 14 days)"
 
 
 def window_end(text, base=None):
@@ -420,7 +421,7 @@ def window_end(text, base=None):
     m = WINDOW.search(text)
     if not m:
         return ""
-    return (date.fromisoformat(base or today()) + timedelta(days=int(m.group(1)))).isoformat()
+    return (date.fromisoformat(base or today()) + timedelta(days=math.ceil(float(m.group(1))))).isoformat()
 
 
 def cmd_handled(a, root):
