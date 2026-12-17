@@ -31,6 +31,11 @@ te "/dev/null and a closing paren are no target" 'x=$(ls a 2>/dev/null)' '[]'
 # 2026-12-15 (audit row AA-18): an interpreter reading its script from a heredoc writes what that script writes
 te "an interpreter heredoc that writes names its target" "$(printf "python3 - <<'X'\nopen('out/h.json','w').write('1')\nX")" '["out/h.json"]'
 te "an interpreter heredoc that only reads is no target" "$(printf "python3 -I - a.md <<'X'\nprint(open('docs/r.md').read())\nX")" '[]'
+# 2026-12-17: a write path put together from constants names its file, and the literals that are only read are no targets
+te "python: a path from constants is the one target" "python3 -c \"S='out/'; t=open('in/a.js').read(); open(S+'a.js','w').write(t)\"" '["out/a.js"]'
+te "python: a name bound twice keeps every literal" "python3 -c \"p='out/a.js'; p='in/a.js'; open(p,'w')\"" '["in/a.js","out/a.js"]'
+te "python: a write the reader does not know keeps every literal" "python3 -c \"import os; p='out/a.js'; q='in/a.js'; open(p,'w'); os.replace(p,q)\"" '["in/a.js","out/a.js"]'
+te "node: every literal stays a target" "node -e \"const p='out/a.js', q='in/a.js'; require('fs').writeFileSync(p, q)\"" '["in/a.js","out/a.js"]'
 # review of #1073: a clobber redirect writes; the Windows launcher and a versioned python are interpreters
 te "a clobber redirect >| names its target" 'echo 1 >| out/c.json' '["out/c.json"]'
 te "py -c that writes names its target" "py -c \"open('out/p.json','w').write('1')\"" '["out/p.json"]'

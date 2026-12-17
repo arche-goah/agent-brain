@@ -504,36 +504,6 @@ function printingScript(prog, args) {
   return j >= 0 && SED_READS.test(args[j]) ? j : -1;
 }
 
-// Inline code passes only when EVERY call in it is a known read (deep review of #1073: a list of write calls missed
-// `open(f,'r+')`, `Path(f).open('w')`, cpSync, fileinput). Perl and ruby are never read.
-const READ_CALLS = new Set(('if for while in and or not return with as assert elif except lambda switch catch function def import from '
-  + 'print load loads dumps read read_text read_bytes readline readlines readFileSync parse stringify log len str int float bool list dict '
-  + 'set tuple sorted reversed enumerate range zip map filter forEach sum min max any all next iter repr type isinstance items keys '
-  + 'values entries get join split strip lstrip rstrip splitlines startswith endswith lower upper format count index find search match '
-  + 'fullmatch findall finditer group groups compile sub test includes slice trim append push extend exists is_file basename dirname resolve '
-  + 'Path expanduser require exit toString').split(' '));
-function readsOnly(code) {
-  if (/[\])]\s*\(|\w`|\*\*?\w+\s*\)/.test(code)) return false;   // a computed callee, a tagged template, unpacked arguments
-  const own = new Set([...code.matchAll(/\b(?:def|function)\s+(\w+)/g)].map((m) => m[1]));
-  for (const m of code.matchAll(/([\w.]*?)(\w+)\s*\(/g)) {
-    const [, on, fn] = m;
-    let depth = 1; let i = m.index + m[0].length; const from = i;
-    while (i < code.length && depth) { if (code[i] === '(') depth++; else if (code[i] === ')') depth--; i++; }
-    const args = code.slice(from, i - 1);
-    if (fn === 'open') {
-      let flat = args; while (/\([^()]*\)/.test(flat)) flat = flat.replace(/\([^()]*\)/g, '');
-      const opts = flat.split(',').slice(/\.$/.test(on) && !/\b(?:io|codecs)\.$/.test(on) ? 0 : 1).map((x) => x.trim()).filter(Boolean);
-      if (opts.every((o) => /^(?:["']r[bt]?["']|(?:encoding|errors|newline)\s*=\s*["'][\w-]*["'])$/.test(o))) continue;
-      return false;
-    }
-    if (fn === 'dump' && /,\s*sys\.stdout\b/.test(args)) continue;
-    if (fn === 'write' && /stdout\.$/.test(on)) continue;
-    if (fn === 'replace' && !/\bos\.$/.test(on) && /^\s*(?:["'][^"'\n]*["']|\/[^\n]+\/\w*)\s*,/.test(args)) continue;   // str.replace(a, b)
-    if (!READ_CALLS.has(fn) && !own.has(fn)) return false;
-  }
-  return true;
-}
-
 // FAIL CLOSED (three reviews of #1073: every list of write forms had a hole). THE RULE: a command that names a protected
 // file passes only when each stage naming it is a proven plain read, and each stage its output can reach is one too.
 // Reached: the rest of its pipeline - and, where the output carries the NAME and leaves the pipeline (into a file or a
@@ -587,7 +557,7 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
   }
   // an interpreter reading its script from a heredoc: the body is code, read as code
   for (const m of rest.matchAll(ss.INTERP_HEREDOC)) {
-    if (naming(m[3]) && !readsOnly(m[3])) return true;
+    if (naming(m[3]) && !ss.readsOnly(m[3])) return true;
     rest = rest.replace(m[3], '');
   }
   // an array keeps the name for later; `$'..\'..'` is a quote the splitter does not read
@@ -597,7 +567,8 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
   const named = (seg) => naming(seg) || ss.words(seg).some((a) => naming(a.w));
   // the whole word is the file, not a text that mentions it
   const exact = (w) => { const x = w.replace(/^<(?!<)|\{,\.\w+\}$/g, ''); return naming(w) && ((x[0] !== '-' && !CUT.test(x)) || isFile(x)); };
-  // '' = no proven plain read; 'text' = prints content; 'name' = prints the name too; 'end' = reads or runs it, prints neither
+  // '' = no proven plain read; 'text' = prints content; 'name' = prints the name too; 'end' = reads it, prints neither; 'run' = the
+  // file is the program that runs
   const kind = (seg) => {
     while ((seg.match(/\)/g) || []).length > (seg.match(/\(/g) || []).length) {   // the `)` of a `$(` or `(` before this stage
       if (/\)["']?[^\s"'()<>|;&][^)]*$/.test(seg)) return '';   // a path goes on after it
@@ -614,7 +585,7 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
     const pos = args.filter((a) => a[0] !== '-');
     const hits = args.filter(naming);
     const plain = hits.every(exact);
-    if (names1 && !hits.length) return exact(ws[k].w) ? 'end' : '';   // the file itself is run
+    if (names1 && !hits.length) return exact(ws[k].w) ? 'run' : '';   // the file itself is run
     if (WRITING_OPTION[prog] && args.some((a) => WRITING_OPTION[prog].test(a))) return '';
     if (READERS.has(prog)) {
       if (prog === 'uniq' && pos.length > 1) return '';   // its second file is written
@@ -625,7 +596,7 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
       const j = printingScript(prog, args);
       return j >= 0 && plain && !naming(args[j]) ? 'text' : '';
     }
-    if (/^(?:ba|z|da)?sh$|^source$|^\.$/.test(prog)) return hits.length === 1 && exact(String(pos[0])) && !args.some((a) => /^-\w*c/.test(a)) ? 'end' : '';
+    if (/^(?:ba|z|da)?sh$|^source$|^\.$/.test(prog)) return hits.length === 1 && exact(String(pos[0])) && !args.some((a) => /^-\w*c/.test(a)) ? 'run' : '';
     if (prog === 'cp') {   // the source, or a backup beside it: `cp f{,.bak}`
       const last = String(pos[pos.length - 1]);
       return hits.length && plain && (!naming(last) || /\{,\.\w+\}$/.test(last)) ? 'end' : '';
@@ -639,7 +610,7 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
     if (ss.INTERP.test(prog) && !/^(?:perl|ruby)/.test(prog)) {
       if (args[0] === '-m' && args[1] === 'json.tool' && args.length < 4) return 'text';
       const ci = args.findIndex((a) => /^-[cep]$/.test(a));
-      if (ci >= 0 && readsOnly(args[ci + 1] || '[](')) return 'text';
+      if (ci >= 0 && ss.readsOnly(args[ci + 1] || '[](')) return 'text';
     }
     return '';
   };
@@ -647,12 +618,13 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
   return segs.some((seg, i) => {
     const what = kind(seg);
     // brought INTO its folder a file keeps its own name: `cp /tmp/x/locked.json guarded/`, `wget -P guarded <url>/locked.json`
-    if (!what || what === 'end') {
+    if (!/^(?:text|name)$/.test(what)) {
       const ws = ss.words(seg).map((a) => a.w.replace(/^--?[\w-]+=|^--[\w-]*|^-\w/, '').replace(/\\/g, '/').replace(/[/)]+$/, '')).filter(Boolean);
       const last = (w) => w.split('/').pop();
-      if (ws.some((x) => names.includes(fold(last(x))) && ws.some((d) => d !== x && naming(`${d}/${last(x)}`)))) return true;
+      const own = what === 'run' ? ws.findIndex((x) => names.includes(fold(last(x)))) : -1;   // run, not brought
+      if (ws.some((x, n) => n !== own && names.includes(fold(last(x))) && ws.some((d) => d !== x && naming(`${d}/${last(x)}`)))) return true;
     }
-    if (!named(seg) || what === 'end') return false;
+    if (!named(seg) || what === 'end' || what === 'run') return false;
     if (!what) return true;
     const reached = [];
     let leaves = /\$\(|`|[<>]\(/.test(rest);

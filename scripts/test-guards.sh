@@ -1176,6 +1176,13 @@ for c in "sed -n 1,5p $L" "awk '{print}' $L" "sort $L" "python3 -m json.tool $L"
   wt_probe "a read or a run: $c" "$c" allow
 done
 wt_probe "PowerShell Get-Content" 'Get-Content guarded\locked.json' allow "$WTP" PowerShell
+# 2026-12-17: a protected script that is RUN was held as "brought into its folder" when an argument held a quote, `$` or `[`
+for c in "bash $L site-1 '/file print where name~\"delta\"'" "$L site-1 '/log print where time>[:timestamp]-5m'" "for s in a b; do bash $L \$s '/system print'; done"; do
+  wt_probe "a protected script is run: $c" "$c" allow
+done
+for c in "$L site-1 print > $L" "bash $L /tmp/locked.json guarded/" "python3 -c \"import os as o; o.replace('/tmp/x.json','$L')\"" "python3 -c \"from os import replace; replace('/tmp/x.json','$L')\""; do
+  wt_probe "a write beside a run, or os under another name: $c" "$c" block
+done
 # third review of #1073 (Windows instance, 2026-12-17): one rule instead of a list of write forms - every stage that names the
 # file is a proven plain read, and so is every stage its output can reach. One case per class, both directions.
 W="open('$L','w').write('1')"
