@@ -204,7 +204,7 @@ function latestByKey(pr) {
       // ONE WRITER (operator 2026-12-11): a review block by another instance at this PR's head is a full content review
       // with its own verdict and model - the writer checked the four lines; no prose around it is read (helpers/review-block.cjs).
       const b = RB.trustedIn(c, pr);   // the comment object: its login must own the key (registry)
-      if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, block: b }; return; }
+      if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, at: when(c), block: b }; return; }
       // From `review_block_from` on, a prose review only holds: its negative verdict still counts, its OK no longer does.
       if (!RB.proseCounts(c) && !negative(verdictLine(t))) return;
       // A DELTA review counts on the reviewer's earlier full review (2026-12-10, #935: the Windows delta review at the
@@ -213,10 +213,10 @@ function latestByKey(pr) {
       // The operator: "a gate checks something unnecessary too strictly - examine purpose and implementation"). The
       // labels' purpose - one full content review with probes per reviewer - is met once; a later review by the same
       // key needs only its Verdict line.
-      if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos }; }
+      if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos, at: when(c) }; }
       // ... and the delta names the head it covers (Windows review of #938, N5: without it a verdict-only approve counted
       // for whatever the PR had grown into since the full review)
-      else if (full[key] && /\b[0-9a-f]{7,40}\b/i.test(verdictLine(t) || '')) latest[key] = { t, pos };
+      else if (full[key] && /\b[0-9a-f]{7,40}\b/i.test(verdictLine(t) || '')) latest[key] = { t, pos, at: when(c) };
     });
   return latest;
 }
@@ -228,12 +228,12 @@ function reviewed(pr) {
   if (author) delete latest[author.toLowerCase()];
   const neg = [], oks = [], okBy = [];
   let lastOk = -1;
-  for (const [key, { t, pos }] of Object.entries(latest)) {
+  for (const [key, { t, pos, at }] of Object.entries(latest)) {
     const line = verdictLine(t);
-    if (negative(line)) neg.push({ key, line, pos });
-    else if (tier(modelLine(t)) >= least) { lastOk = Math.max(lastOk, pos); oks.push(t); okBy.push({ key, t }); }
+    if (negative(line)) neg.push({ key, line, pos, at });
+    else if (tier(modelLine(t)) >= least) { lastOk = Math.max(lastOk, pos); oks.push(t); okBy.push({ key, t, at }); }
   }
-  const held = neg.filter((h) => h.pos > lastOk).map(({ key, line }) => ({ key, line }));
+  const held = neg.filter((h) => h.pos > lastOk).map(({ key, line, at }) => ({ key, line, at }));
   // `oks`: the counting reviews' texts - CHECK 4 reads in them whether a train member was reviewed at its own head;
   // `okBy`: the same with their key - the release check reads whether the key that held one member approved its follow-up
   return { ok: lastOk >= 0 && !held.length, held, oks, okBy };
@@ -803,7 +803,9 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
     // #1032 held by the other side's changes-requested, its blocking finding fixed in #1040, which that same side
     // approved naming #1032 - the gate did not link the two and the release waited for a formal line). A member whose
     // own review is held counts as reviewed when EVERY key that holds it approved another member of THIS release at that
-    // member's merged head, and that approving review names the held member (#<n>). The fix ships in the same release;
+    // member's merged head, and that review carries the held member's own verdict line (`#<n>: approve - <reason>`, the
+    // grammar memberVerdicts reads) and is newer than the hold (Windows review of #1067: a bare mention let an approve
+    // pass that said the member still holds, and one older than a new finding). The fix ships in the same release;
     // the reviewer who asked for the change is the one who signed it off. A follow-up outside the release covers nothing.
     const held = gone.filter((n) => st[n] && st[n].own.held.length && !okAtHead(st[n]));
     if (held.length) {
@@ -813,9 +815,8 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
     const answered = (n) => {
       const s = st[n];
       if (!s || !s.own.held.length) return false;
-      const ref = new RegExp(`(^|[^\\w&])#${n}(?!\\d)`);
       return s.own.held.every((h) => members.some((m) => m !== n && okAtHead(st[m]) &&
-        st[m].own.okBy.some((o) => o.key === h.key && namesSha(o.t, st[m].mHead) && ref.test(proseLines(o.t).join('\n')))));
+        st[m].own.okBy.some((o) => o.key === h.key && o.at > h.at && namesSha(o.t, st[m].mHead) && (memberVerdicts(o.t)[n] || {}).ok)));
     };
     gone = gone.filter((n) => !okAtHead(st[n]) && !answered(n));
   }

@@ -688,21 +688,29 @@ PCWD="$G" probe "control: no head review and one member without its own review h
 tb() { node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-$1.json")"; }
 rv th-m7-cr.md "${a2:0:7}" "changes requested"
 fu() { printf 'Content review at %s.\n%s\n%s\nVerdict: OK\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${b1:0:7}" "$2" "$GOOD" "${3:-$B}" > "$T/$1"; }
-fu th-m8-fu.md "Follow-up of #7: its blocking finding is answered here as proposed."
+OKL="its blocking finding is answered here as proposed."
+fu th-m8-fu.md "- #7: approve - $OKL"
 fu th-m8-nofu.md "A follow-up, nothing named here."
-fu th-m8-fu-c.md "Follow-up of #7: its blocking finding is answered here as proposed." "$C"
-fu th-m8-fu-70.md "Follow-up of #70: its blocking finding is answered here as proposed."
-mpr 7 "$a2" "$T/th-m7-cr.md"; tb 7
-mpr 8 "$b1" "$T/th-m8-fu.md"; tb 8
+fu th-m8-mention.md "Unrelated to #7: its blocking finding is NOT answered here and still holds #7."
+fu th-m8-fu-c.md "- #7: approve - $OKL" "$C"
+fu th-m8-fu-70.md "- #70: approve - $OKL"
+at() { node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));for(const c of j.comments)c.createdAt=process.argv[2];fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-$1.json")" "$2"; }
+held() { mpr 7 "$a2" "$T/th-m7-cr.md"; tb 7; at 7 "${1:-2026-12-01T10:00:00Z}"; }
+follow() { mpr 8 "$b1" "$T/$1"; tb 8; at 8 2026-12-02T10:00:00Z; }
 rel "$REL" main train/next "$H1" ""
-PCWD="$G" probe "release PR: a held member answered by a follow-up in the release, approved by the holding key naming it, passes" "$TH" allow
-mpr 8 "$b1" "$T/th-m8-nofu.md"; tb 8
+held; follow th-m8-fu.md
+PCWD="$G" probe "release PR: a held member answered by a follow-up in the release, approved by the holding key with its member line, passes" "$TH" allow
+held 2026-12-03T10:00:00Z
+PCWD="$G" probe "control: a hold newer than the follow-up's approve - holds" "$TH" block
+held; follow th-m8-mention.md
+PCWD="$G" probe "control: the follow-up's approve says the member still holds - holds" "$TH" block
+follow th-m8-nofu.md
 PCWD="$G" probe "control: the follow-up's approve does not name the held member - holds" "$TH" block
-mpr 8 "$b1" "$T/th-m8-fu-c.md"; tb 8
+follow th-m8-fu-c.md
 PCWD="$G" probe "control: the follow-up approved by another key than the one that held - holds" "$TH" block
-mpr 8 "$b1" "$T/th-m8-fu-70.md"; tb 8
+follow th-m8-fu-70.md
 PCWD="$G" probe "control: #70 is not #7 - holds" "$TH" block
-mpr 8 "$b1" "$T/th-m8-fu.md"
+mpr 8 "$b1" "$T/th-m8-fu.md"; at 8 2026-12-02T10:00:00Z
 PCWD="$G" probe "control: the follow-up is not a PR into the release branch - holds" "$TH" block
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # ONE WRITER end to end (#984, both reviews asked for it): the release review as a review block (scripts/review-post.py
