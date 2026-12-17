@@ -37,6 +37,12 @@ const crypto = require('crypto');
 
 const { invocations } = require('./published-text.cjs');
 
+// The shaped path every hold below points at (audit of the holds 2026-12-14: these holds carried no judgment, only a
+// field typed by hand): the writer fills key, level field and risk line by construction.
+// quoted: a checkout under a path with a space must paste as one argument (review of #1075)
+const WRITER = `The writer fills these fields for you: node "${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')}" ` +
+  'body --text <content.md> --out <body.md> --risk-why "..." (PR body with key) | fragment --entry ... --level ... (changelog fragment)';
+
 // Which posts the line RUNS — found among its commands, never in its message text: a commit
 // message that quotes the PR command is no post (measured 2026-10-19: such a `git commit` was
 // held for a missing key). The regexes stay only for a line the shell parser cannot read to
@@ -299,7 +305,7 @@ function gate(input, script) {
       lv.map((f) => '  ' + f).join('\n') + '\n' +
       'Write in the fragment, next to (test: …): (level: <symptom|reader|writer|design>; higher: <level> — <why not> | none;\n' +
       'debt: <what stays open> | none). Four questions: which levels did you see, which did you build, why not the\n' +
-      'higher one, what stays open? Check: node helpers/change-level.cjs check');
+      'higher one, what stays open? Check: node helpers/change-level.cjs check\n' + WRITER);
     return 2;
   }
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
@@ -353,7 +359,7 @@ function gate(input, script) {
     (unread.length ? `A handed file names a variable this gate cannot resolve (${unread.join(', ')}) - write the path out.\n` : '') +
     (noBody ? 'A review without a body has no place for it - add --body "<one line> ' + mark + '".\n' : '') +
     'Why: several instances can post under one GitHub login; the readers that decide whose move a PR\n' +
-    'is (pr-ball.py, open-items.py) tell them apart only by this key. It is a hash and names nobody.');
+    'is (pr-ball.py, open-items.py) tell them apart only by this key. It is a hash and names nobody.\n' + WRITER);
   return 2;
 }
 

@@ -64,8 +64,22 @@ out=$(node "$G" claim "$P/firmware" --note "firmware rework" --session s-b)
 has "a claim is written and shown" "$out" '"firmware rework"'
 out=$(edit s-a "$P/firmware/main.c")
 has "a write into a peer's claim is named" "$out" "claimed by brain-bb (firmware rework)"
+# 2026-12-15 (macOS instance): two live sessions claimed the same ledger file; claim-write-gate then held EACH of
+# them for the other's claim and neither could write. A claim on a path a live peer already holds is refused.
+out=$(node "$G" claim "$P/firmware" --note "mine too" --session s-a 2>&1); rc=$?
+[ "$rc" = 1 ] && ok "a claim on the path a live peer holds is refused (rc 1)" || bad "second claim rc=$rc"
+has "the refusal names the owner and its note" "$out" "brain-bb (firmware rework)"
+lacks "the refused claim is not written" "$(node "$G" show --session s-a)" '"mine too"'
+out=$(node "$G" claim "$P/firmware/drivers" --note "a sub-area" --session s-a 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "a deeper claim inside a peer's claim stays allowed (a handed-over sub-area)" || bad "deeper claim rc=$rc: $out"
+node "$G" release "$P/firmware/drivers" --session s-a >/dev/null
+out=$(node "$G" claim "$P/firmware" --note "firmware rework" --session s-b 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "the owner's own re-claim is no refusal" || bad "re-claim rc=$rc: $out"
 out=$(node "$G" release --session s-b)
 lacks "release drops the claim" "$out" "firmware rework"
+out=$(node "$G" claim "$P/firmware" --note "mine now" --session s-a 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "after the owner's release the path can be claimed" || bad "claim after release rc=$rc: $out"
+node "$G" release --session s-a >/dev/null
 
 bashc s-b "git add -A && git -C $P commit -m y -- firmware/main.c" >/dev/null
 out=$(node "$G" show --session s-b)

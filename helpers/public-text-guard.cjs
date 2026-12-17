@@ -209,7 +209,7 @@ function referencedFiles(cmd) {
   return out.filter((f) => f !== '-');
 }
 
-const { isGh, shellSegments, publishedText, nativePath, scriptBodies, ranTexts } = require('./published-text.cjs');
+const { isGh, ghWrites, shellSegments, publishedText, nativePath, scriptBodies, ranTexts } = require('./published-text.cjs');
 
 function slugFromRemote(dir) {
   try {
@@ -263,7 +263,9 @@ function ghCallRepos(w, g, env) {
     if ((m = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/?#]|$)/.exec(a))) { add(m[1]); continue; }
     if (w[g + 1] === 'api' && i > g + 1 && !endpoint && !a.startsWith('-')) {
       endpoint = true;
-      if ((m = /^\/?repos\/([^/\s]+\/[^/\s?]+)/.exec(a))) add(m[1]);
+      // gh api takes the full URL too; {owner}/{repo} (or :owner/:repo) is gh's own word for the repo it runs in
+      if ((m = /^(?:https?:\/\/api\.github\.com)?\/?repos\/([^/\s]+\/[^/\s?]+)/i.exec(a))
+        && !/^(?:\{owner\}\/\{repo\}|:owner\/:repo)$/.test(m[1])) add(m[1]);
     }
   }
   if (!out.length && env) add(env);
@@ -282,52 +284,57 @@ function ghCallWrites(w, g) {
     || /^(?:-X|--method=?)(?:POST|PATCH|PUT)$/i.test(t)
     || (/^(?:-X|--method)$/.test(t) && /^(?:POST|PATCH|PUT)$/i.test(a[i + 1] || '')));
 }
-const MOVES = /^(?:cd|pushd|chdir|sl|set-location|push-location)$/i;
+// The folders a command word at `at` of `text` may run in, by the shared reader (git-target.cjs: a probe `git` call put
+// in its place). Its start folder stays in where that reader does not follow the shell, or the `cd` may not have run
+// here: a variable it cannot expand, a folder that does not exist yet, a subshell, a function or block, `||`, a
+// background job, `cd -`, popd.
+function dirsAt(text, at, from, ps) {
+  const before = text.slice(0, at);
+  const c = (require('./git-target.cjs').gitCalls(`${before}\ngit status`, from, ps) || []).pop();
+  if (!c || c.unresolved || !fs.existsSync(c.dir)) return [from];
+  return /(?:^|[\s;&|])\(|\{\s|\b(?:then|else|do)\b|\|\||(?<![&>])&(?![&>])|\bcd\s+-(?=[\s;&|)]|$)|\bpopd\b/.test(before) ? [c.dir, from] : [c.dir];
+}
 // `why` (optional): an array the reasons for an unknown target are pushed to, for the refusal (measured 2026-12-13: a
 // refusal that said only "a repo whose visibility is unknown" left the agent guessing, and it changed the text).
 function targetRepos(cmd, cwd, ps, why = []) {
   const slugs = new Set();
   const unknown = (r) => { slugs.add('?'); if (!why.includes(r)) why.push(r); };
-  // `-R` and `repos/<owner>/<repo>` are read only from the WRITING gh calls of the command (2026-12-01 and 2026-12-03,
-  // macOS instance: a sed payload that wrote a ledger line naming `-R <public repo>` made the private brain's commit in
-  // the same command a post to that repo; 2026-12-13: a `gh pr list -R <public repo>` did the same). A read is no post.
-  const segs = shellSegments(cmd, ps) || null;
+  const atRunTime = 'the -R repo is a shell variable or no OWNER/REPO, chosen at run time';
+  const from = cwd || process.cwd();
+  const inner = new Set(); // the repos named by posts inside the command: targets more, never instead of a commit's folder
+  const bare = new Set(); // the folders of the gh posts that name no repo
+  let env = process.env.GH_REPO || null;
+  // the command and every text the shell runs inside it (`$( )`, backticks, `sh -c`, eval) - the same texts isWrite and
+  // publishedText read: judged a post there, its -R was looked for in the outer words only, and the post counted for the
+  // private folder of the session (2026-12-17, second review of #1048: `url=$(gh pr create -R <public> ...)` passed)
+  for (const text of [cmd, ...ranTexts(cmd)]) {
+  if (text !== cmd && /^\s*cat\s+<</.test(text)) continue; // a heredoc body is data
+  const into = text === cmd ? slugs : inner;
+  const segs = shellSegments(text) || null;
   if (segs) {
-    // the tokenized gh calls (#1048, above); a gh post that names no repo posts where it runs (gh's own default), even
-    // when another post of the command names one (a slug in a body hid the public clone before). A `cd` in the command
-    // makes that folder a guess: unknown (#1043).
-    const moved = segs.some((w) => MOVES.test(String(w[0] || '')));
-    let env = process.env.GH_REPO || null;
+    // the tokenized gh calls (above); a gh call that names no repo posts where it runs (gh's own default), even when
+    // another call of the command names one (a slug in a body hid the public clone before)
     for (const w of segs) {
       const ex = w.indexOf('export');
       if (ex >= 0) for (const t of w.slice(ex + 1)) { const m = /^GH_REPO=(.*)$/.exec(t); if (m) env = m[1]; }
       const g = w.findIndex(isGh);
       if (g < 0 || !ghCallWrites(w, g)) continue;
       const named = ghCallRepos(w, g, env);
-      named.forEach((s) => (s === '?' ? unknown('the -R repo is a shell variable or no OWNER/REPO, chosen at run time') : slugs.add(s)));
+      named.forEach((s) => { into.add(s); if (s === '?') unknown(atRunTime); });
       const sub = w[g + 1];
       if (!named.length && !(sub === 'gist' || (sub === 'repo' && ['create', 'new', 'edit'].includes(w[g + 2])))) {
-        const own = moved ? null : slugFromRemote(cwd || process.cwd());
-        if (own) slugs.add(own); else unknown('a gh post names no -R, and its folder is not a GitHub clone the guard can name');
+        // a text run inside the command starts where the command's own `cd` led
+        const starts = text === cmd ? [from] : dirsAt(cmd, cmd.length, from, ps);
+        for (const d of starts) for (const x of dirsAt(text, w.spans[0][0], d, ps)) bare.add(x);
       }
     }
   } else {
-    // ponytail: an unreadable command keeps the regex reading (quoted body text can count as a target there), over the
-    // writing gh calls only
-    const writes = ghWriteParts(cmd);
-    const ghRaw = writes.map((p) => p.raw).join('\n');
-    for (const m of ghRaw.matchAll(/(?:-R|--repo)(?:[=\s]+|(?=[\w.-]+\/))(["']?)([\w.-]+\/[\w.-]+)\1/g)) slugs.add(m[2]);
-    if (/(?:^|\s)(?:-R|--repo)[=\s]*["']?\$/.test(ghRaw) || /\brepos\/\$/.test(ghRaw) || /\bGH_REPO=/.test(ghRaw)) {
-      unknown('the -R repo is a shell variable, chosen at run time');
-    }
-    for (const m of ghRaw.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) slugs.add(m[1]);
-    // a post without its own repo beside one that names one posts to its folder's repo (#1043)
-    const bare = writes.filter((p) => !ownRepo(p.raw) && !/(?:^|\s)(?:-R|--repo)[=\s]*["']?\$/.test(p.raw)
-      && !/\bgh\s+(?:gist|repo)\s/.test(p.judge) && !/\bapi\s+graphql\b/.test(p.judge));
-    if (bare.length && slugs.size) {
-      const own = slugFromRemote(cwd);
-      if (own) slugs.add(own); else unknown('a gh post names no -R, and its folder is not a GitHub clone the guard can name');
-    }
+    // ponytail: an unreadable command keeps the regex reading of before (quoted body text can count as a target there)
+    const ghRaw = ghWriteParts(text).map((p) => p.raw).join('\n');   // the writing gh calls only
+    for (const m of ghRaw.matchAll(/(?:-R|--repo)(?:[=\s]+|(?=[\w.-]+\/))(["']?)([\w.-]+\/[\w.-]+)\1/g)) into.add(m[2]);
+    if (/(?:^|\s)(?:-R|--repo)[=\s]*["']?\$/.test(ghRaw) || /\brepos\/\$/.test(ghRaw) || /\bGH_REPO=/.test(ghRaw)) unknown(atRunTime);
+    for (const m of ghRaw.matchAll(/\brepos\/([\w.-]+\/[\w.-]+?)(?=\/|\s|$|["'?])/g)) into.add(m[1]);
+  }
   }
   // Targets that are no `-R` (weak-checks run 2026-11-29, finding 15): a gist belongs to no repo and can be public (its
   // visibility is unknown here, so public); `gh repo edit <owner/repo>` names its repo as a word; a new repo is
@@ -344,7 +351,10 @@ function targetRepos(cmd, cwd, ps, why = []) {
       else if (pos[0] && /^[\w.-]+\/[\w.-]+$/.test(pos[0])) slugs.add(pos[0]);
     }
   }
-  if (!slugs.size) {
+  // a gh post without a repo is one target more, never the only one: the folder of a git call that carries a text is
+  // asked below as before (2026-12-17: `cd <public> && git commit -m "<name>" && gh pr create` passed, the session's
+  // private folder had become the one target)
+  if (!slugs.size && (!(bare.size + inner.size) || textCalls(cmd, cwd, ps).length)) {
     // the shared reader of the git target; measured 2026-11-23: the regex took `-C reader` inside a quoted commit
     // message for `git -C <repo>` and blocked the commit as "visibility unknown".
     // Only a call that publishes text is a target (measured 2026-11-25, macOS instance: a private brain's update
@@ -362,6 +372,11 @@ function targetRepos(cmd, cwd, ps, why = []) {
       else if (!why.includes(lacks)) why.push(lacks);
     }
     if (!slugs.size && /(^|\s)gh\s/.test(cmd)) unknown('the gh call names no -R and its folder has no GitHub origin'); // gh without a resolvable repo
+  }
+  inner.forEach((s) => slugs.add(s));
+  for (const d of bare) {
+    const own = slugFromRemote(d);
+    if (own) slugs.add(own); else unknown('a gh post names no -R, and its folder is not a GitHub clone the guard can name');
   }
   return [...slugs];
 }
@@ -577,9 +592,9 @@ function gate(input, script) {
   const rx = new RegExp('(?<![\\p{L}\\p{N}\\p{M}_])(' + names.map((n) => n.normalize('NFC').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')s?(?![\\p{L}\\p{N}\\p{M}_])', 'giu');
   const found = new Map(); // word -> where
   const published = []; // the texts that reach GitHub, for the leak-scan patterns below
-  const scan = (text, where, isText = true) => {
+  const scan = (text, where, isText = true, masked = accounts) => {
     if (isText) published.push(String(text));
-    for (const m of maskAccounts(text, accounts).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
+    for (const m of maskAccounts(text, masked).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
   };
   const pub = publishedText(cmd, ps);
   const unreadable = []; // what the guard could not read: a shell variable, a file node cannot open
@@ -613,7 +628,11 @@ function gate(input, script) {
     try {
       const ident = execFileSync('git', ['-C', dir, 'var', 'GIT_AUTHOR_IDENT'],
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
-      scan(ident, 'the commit author - set git config --local user.name/user.email to the account and its noreply address', false);
+      const who = 'the commit author - set git config --local user.name/user.email to the account and its noreply address';
+      scan(ident, who, false);
+      // a private address is no login, also when it starts with one: only the noreply address is masked
+      const mail = (/<([^>]*)>\s*$/.exec(ident) || [])[1] || '';
+      if (!/@users\.noreply\.github\.com$/i.test(mail)) scan(mail, who, false, []);
     } catch (e) { /* no identity: git refuses the commit itself */ }
   }
   if (!found.size && !unreadable.length && !published.some((t) => t.trim())) return 0;

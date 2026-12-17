@@ -55,4 +55,48 @@ out="$(GH_RC=1 L)"; rc=$?
 if [ "$rc" = 0 ] && [ -f "$T/stamps/$head-$main.ok" ]; then ok "an unreadable base keeps the old reading: main"
 else bad "gh unreadable: rc=$rc out=$out"; fi
 
+# Two runs at once on two PRs (2026-12-15: in one shared tree they swapped each other's checkout mid-run - a false
+# RED). The base is NOT in the heads, so both take the full path. The synthetic core's lint reads the tree's `mark` file,
+# waits until BOTH lints have started, reads it again and names the busy mark of its own git dir; red when the tree
+# changed under it. With one shared tree the later run's checkout swaps the earlier one's mark.
+git init -q --bare -b main "$T/up2.git"
+git clone -q "$T/up2.git" "$T/seed2" 2>/dev/null
+mkdir -p "$T/seed2/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'R="$(cd "$(dirname "$0")/.." && pwd)"; m="$(cat "$R/mark")"; : > "$LINT_SYNC/$m"' \
+  'busy="$(cat "$(git -C "$R" rev-parse --absolute-git-dir)"/agent-busy/* 2>/dev/null)"' \
+  'i=0; while [ ! -f "$LINT_SYNC/A" ] || [ ! -f "$LINT_SYNC/B" ]; do i=$((i+1)); [ $i -gt 150 ] && break; sleep 0.2; done' \
+  'sleep 1; now="$(cat "$R/mark" 2>/dev/null)"' 'echo "ci-lint-local: tree $m, at the end $now, busy: $busy"' '[ "$now" = "$m" ]' \
+  > "$T/seed2/scripts/ci-lint-local.sh"
+printf 'base\n' > "$T/seed2/mark"
+git -C "$T/seed2" add -A; git -C "$T/seed2" commit -q -m base
+for p in A B; do
+  git -C "$T/seed2" checkout -q -b "feat/$p" main; printf '%s\n' "$p" > "$T/seed2/mark"
+  git -C "$T/seed2" commit -q -am "pr $p"; git -C "$T/seed2" push -q origin "HEAD:refs/heads/feat/$p"
+done
+git -C "$T/seed2" checkout -q main; printf 'later\n' > "$T/seed2/other"; git -C "$T/seed2" add other
+git -C "$T/seed2" commit -q -m "main moves on"; git -C "$T/seed2" push -q origin HEAD:main
+main2="$(git -C "$T/up2.git" rev-parse main)"
+git clone -q "$T/up2.git" "$T/clone2" 2>/dev/null
+# a run killed hard earlier: its worktree and ref stay behind under a pid that is gone
+dead="$(bash -c 'echo $$')"
+mkdir -p "$T/clone2.runs"
+git -C "$T/clone2" worktree add -q --detach "$T/clone2.runs/pr-9-$dead" main 2>/dev/null
+git -C "$T/clone2" update-ref "refs/merge-lint/pr-9-$dead/head" main
+mkdir -p "$T/sync"
+L2() { PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone2" CORE_MERGE_LINT_STAMPS="$T/stamps2" \
+  CLAUDE_PROJECT_DIR="$T" LINT_SYNC="$T/sync" GH_OUT="$2" bash "$S" "$1" > "$T/out-$1" 2>&1; echo $? > "$T/rc-$1"; }
+L2 11 'feat/A|main' &
+L2 12 'feat/B|main' &
+wait
+for c in "11 A" "12 B"; do
+  set -- $c; o="$(cat "$T/out-$1")"; r="$(cat "$T/rc-$1")"; h="$(git -C "$T/up2.git" rev-parse "feat/$2")"
+  if [ "$r" = 0 ] && [ -f "$T/stamps2/$h-$main2.ok" ] && case "$o" in *"tree $2, at the end $2, busy: core-merge-lint PR #$1"*) true;; *) false;; esac
+  then ok "two runs at once: PR #$1 lints its own tree ($2) to the end, the busy mark names it, stamp written"
+  else bad "parallel PR #$1: rc=$r out=$o"; fi
+done
+left="$(git -C "$T/clone2" worktree list | grep -ac '\.runs/')"; refs="$(git -C "$T/clone2" for-each-ref refs/merge-lint/ | wc -l | tr -d ' ')"
+if [ "$left" = 0 ] && [ "$refs" = 0 ] && [ ! -e "$T/clone2.runs/pr-9-$dead" ]; then
+  ok "no run leaves a worktree or ref behind, and the dead run's worktree and ref are gone"
+else bad "leftovers: worktrees=$left refs=$refs dead dir: $(ls "$T/clone2.runs" 2>/dev/null | tr '\n' ' ')"; fi
+
 fixture_end

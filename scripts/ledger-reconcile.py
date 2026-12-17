@@ -290,25 +290,77 @@ def permitted(cmd, allowed):
 # for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
 # curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
 RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
-           "powershell", "cargo", "go", "uv", "bash"}
-WRAPPERS = {"env", "command", "exec", "nohup", "time"}
+           "powershell", "cargo", "go", "uv", "ruby", "deno", "bash"}
+SELF_RUN = {"pytest", "make"}                 # bare, they run the repo's files (tests, a Makefile)
+# A wrapper starts the command after it; its options are skipped, with the argument of those that take one (review of
+# #1069: `timeout -s KILL 30 bash run.sh`, `env -i`, `sudo` fell through to FORM). `;` needs no rule here: permitted()
+# refuses any check carrying it before it runs.
+WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir"}, "command": set(), "exec": {"-a"}, "nohup": set(),
+            "time": {"-o", "-f"}, "sudo": {"-u", "-g", "-C", "-h", "-p", "-U"}, "nice": {"-n"},
+            "timeout": {"-s", "--signal", "-k", "--kill-after"}}
+SSH_ARG = {"-p", "-i", "-o", "-l", "-F", "-J", "-b", "-c", "-e", "-E", "-L", "-R", "-D", "-W", "-S", "-m", "-O", "-Q", "-w"}
 SCRIPT = re.compile(r"\.(?:sh|bash|py|cjs|mjs|js|ps1)$", re.I)
+
+
+# Options whose NEXT word is their argument, not the script (review of #1069: `python3 -X utf8 -c`, `bash -o pipefail
+# -c`, `node -r x -e` passed as runs because the argument ended the scan). PowerShell's are matched by prefix below.
+ARG_OPTS = {"python": {"-X", "-W"}, "sh": {"-o", "+o", "-O", "+O"}, "node": {"-r", "--require"}, "ruby": {"-r", "-I"}}
+PS_ARG = ("-executionpolicy", "-windowstyle", "-outputformat", "-inputformat", "-configurationname", "-psconsolefile",
+          "-version", "-workingdirectory", "-settingsfile")
+
+
+def ps_prefix(low, name, shortest=2):
+    """`low` abbreviates the PowerShell parameter `name` (PowerShell accepts any unambiguous prefix)."""
+    return len(low) >= shortest and name.startswith(low)
 
 
 def inline(head, opts):
     """True when the runner's leading options hand it inline text instead of a file (Windows review of #1069: a flag
-    clustered or not first - `bash -lc`, `sh -ec`, `python3 -I -c`, `pwsh -Command`, `node -pe` - passed as a run)."""
+    clustered or not first - `bash -lc`, `sh -ec`, `python3 -I -c`, `pwsh -Command`, `node -pe` - passed as a run).
+    The scan skips the argument of an option that takes one (ARG_OPTS); an option outside that list that takes an
+    argument still ends the scan there, and its argument is read as the script (a run - the safe side is a form)."""
+    fam = "python" if head in ("python", "python3", "py") else "sh" if head in ("sh", "zsh", "bash") else head
+    skip = False
     for o in opts:
-        if not o.startswith("-"):
-            return False                      # the first non-option is the script: a file
+        if skip:
+            skip = False
+            continue
         low = o.lower()
-        if head in ("sh", "zsh", "bash") and not o.startswith("--") and "c" in o[1:]:
+        if head in ("pwsh", "powershell"):
+            if not o.startswith("-"):
+                # Windows PowerShell 5.1 runs a positional argument as a command - but a positional script path as a
+                # file (`powershell ./x.ps1`, measured in the review of #1095); pwsh runs any positional as a file
+                return head == "powershell" and not SCRIPT.search(o.strip("'\""))
+            if ps_prefix(low, "-file"):
+                return False
+            if ps_prefix(low, "-command") or low == "-c" or low in ("-e", "-ec") or ps_prefix(low, "-encodedcommand", 3):
+                return True
+            # after -c/-e/-f: a two-letter prefix (`-w hidden`, `-v 2`) and the alias `-ep` take an argument too
+            skip = low == "-ep" or any(ps_prefix(low, p, 2) for p in PS_ARG)
+            continue
+        if not o.startswith(("-", "+")):
+            return False                      # the first non-option is the script: a file
+        if o in ARG_OPTS.get(fam, ()):
+            skip = True
+            continue
+        if fam == "sh" and not o.startswith("--") and o.startswith("-") and "c" in o[1:]:
             return True
-        if head in ("python", "python3", "py") and o == "-c":
+        # python: walk a short cluster as getopt does - `c` is inline text (`-Ic`, `-Sc`); `m`, `W`, `X` take the rest
+        # of the word as their argument (`-mcompileall` is a module run, `-Wdefault::ResourceWarning` a warning filter;
+        # review of #1095: a `c` inside that argument read as inline)
+        if fam == "python" and not o.startswith("--"):
+            for i, ch in enumerate(o[1:]):
+                if ch == "c":
+                    return True
+                if ch == "m":
+                    return False              # a module run, its name attached or next
+                if ch in "WX":
+                    skip = i == len(o) - 2    # the argument is the next word when nothing follows in the cluster
+                    break
+            continue
+        if fam == "node" and (low in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"})):
             return True
-        if head in ("pwsh", "powershell") and low in ("-command", "-c", "-encodedcommand", "-ec"):
-            return True
-        if head == "node" and (low in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"})):
+        if fam == "ruby" and not o.startswith("--") and "e" in o[1:]:
             return True
     return False
 FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
@@ -319,16 +371,62 @@ def form_only(cmd):
     """True unless some part of the check runs a program from a file or reads git/gh state beyond a word or a file."""
     for part in SPLIT.split(cmd.strip()):
         words = part.strip().lstrip("!").split()
-        while words and (re.match(r"^[A-Za-z_]\w*=", words[0]) or words[0] in WRAPPERS):
+        # a quoted program path with a space is one word (`"C:\Program Files\nodejs\node.exe" -e 1`, review of #1095)
+        if words and words[0][:1] in "'\"" and not (len(words[0]) > 1 and words[0].endswith(words[0][0])):
+            q = words[0][0]
+            end = next((i for i, w in enumerate(words[1:], 1) if w.endswith(q)), None)
+            if end is not None:
+                words = [" ".join(words[:end + 1])] + words[end + 1:]
+        base = lambda w: re.sub(r"\.exe$", "", re.split(r"[/\\]", w.strip("'\""))[-1], flags=re.I).lower()
+        while words:
+            if re.match(r"^[A-Za-z_]\w*=", words[0]):
+                words = words[1:]
+                continue
+            name = base(words[0])             # `/usr/bin/env`, `/usr/bin/timeout` too (review of #1095)
+            if name not in WRAPPERS:
+                break
             words = words[1:]
-        if words[:1] == ["timeout"] and len(words) > 2:
-            words = words[2:]
+            while words and words[0].startswith("-"):
+                o, words = words[0], words[1:]
+                if o == "--":
+                    break
+                # a cluster ending in an option that takes an argument (`sudo -iu ci`) takes the next word too
+                arg = o in WRAPPERS[name] or (not o.startswith("--") and len(o) > 2 and "-" + o[-1] in WRAPPERS[name])
+                if arg and words:
+                    words = words[1:]
+            if name == "timeout" and words:
+                words = words[1:]             # the duration
         if not words:
             continue
-        head = re.sub(r"\.exe$", "", re.split(r"[/\\]", words[0])[-1], flags=re.I).lower()
-        # a script executed directly (`./x.sh`, `scripts/x.sh`, `core/scripts/x.py`) is a run (Windows review of #1069)
-        if SCRIPT.search(words[0]) and re.search(r"[/\\]", words[0]):
+        w0 = words[0].strip("'\"")
+        head = base(w0)
+        # a script executed directly (`./x.sh`, `scripts/x.sh`, `core/scripts/x.py`) is a run (Windows review of #1069),
+        # and so is a relative path whose file name has no dot (`./scripts/brain-selftest`, `scripts/run`); a relative
+        # path to a document (`docs/x.md`) is not a program, and an absolute path (`/usr/bin/grep`, a quoted
+        # `"C:\Program Files\...\node.exe"`) is read by its head like any command (review of #1095)
+        if re.search(r"[/\\]", w0) and (SCRIPT.search(w0) or (
+                not re.match(r"^(?:/|[A-Za-z]:[/\\]|\\\\)", w0) and "." not in re.split(r"[/\\]", w0)[-1])):
             return False
+        if head in SELF_RUN or (head == "node" and "--test" in words[1:]):
+            return False                      # bare, they run the repo's files (`node --test` like pytest)
+        if head == "ssh":
+            # a remote run counts as a run when the remote command does (review of #1069): read it like a local check
+            rest = words[1:]
+            while rest and rest[0].startswith("-"):
+                o, rest = rest[0], rest[1:]
+                if o == "--":
+                    break
+                if o in SSH_ARG and rest:
+                    rest = rest[1:]
+            cmdw = rest[1:]
+            if cmdw[:1] == ["--"]:
+                cmdw = cmdw[1:]               # `ssh host -- cmd`
+            remote = " ".join(cmdw).strip("'\"")
+            if remote and not form_only(remote):
+                return False
+            continue
+        if head == "deno" and words[1:2] == ["eval"]:
+            continue                          # inline text
         if len(words) > 3 and head == "git" and words[1] == "-C":
             words = ["git"] + words[3:]
         if head == "git":
@@ -681,8 +779,10 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
 
 
 NETWORK_PART = re.compile(r"(?:^|&&|\|\||\|)\s*!?\s*gh\s")
+TICKED_REST_S = 24 * 3600   # a ticked entry's check runs once a day, an open one every start
 NET_JOBS = 8   # network checks of one run that wait at the same time
 NOT_RUN_STALE_S = 72 * 3600   # a check not reached is named once its last run is older (a full round took <= 60 h)
+NAMED = "\x1fnamed"   # suffix of a `ran` key: the check's last result was reported (REGRESSED or no answer)
 
 
 def is_network(cmd):
@@ -700,6 +800,23 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     lookups read the PR list once (pr_commits). The budget and "not reached is never done" hold as before."""
     pin_since = pin_date(pin, timeout) if pin else ""
     baseline = seen is not None and not seen
+    now = time.time()
+
+    def last_run(e, rel, chk):
+        """When the check last ran, 0 = never. A value that is no number (a hand-edited record) or lies in the future
+        (a clock that jumped back) counts as never run: it neither rests the check nor keeps it from being named."""
+        v = ran.get(f"{label(e, rel)}\x1f{chk}", 0) if ran is not None else 0
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= now else 0
+
+    def rests(e, rel, chk):
+        # A TICKED entry's check only guards against a regression: it rests for TICKED_REST_S after its last run
+        # (audit-audit 2026-12-14, AA-28: 96 % of the local time went to ticked entries); not counted as not run.
+        # Only after a run that reported nothing: a check found red (REGRESSED) or without an answer runs again at the
+        # next start, so the finding is named every start until it is fixed (review of #1085: it was named once and
+        # then dropped from the brief and from `regressed` for 24 h).
+        return (e["done"] and ran is not None and f"{label(e, rel)}\x1f{chk}{NAMED}" not in ran
+                and now - last_run(e, rel, chk) < TICKED_REST_S)
+
     deadline = time.monotonic() + budget
     _DEADLINE[:] = [deadline]
     local, network, pins = [], [], []
@@ -738,6 +855,8 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             if not e["done"] and form_proof(e, chk):
                 out["form_only"].append(label(e, rel))   # refused as proof of delivery, not run
                 continue
+            if rests(e, rel, chk):
+                continue
             (network if is_network(chk) else local).append((e, rel, chk))
 
     def judge(e, rel, chk, res):
@@ -761,6 +880,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                 first = seen[key] = "fail"   # red at the named commit: proven, judged as seen red once
         if res in ("timeout", "error"):
             out["broken"].append(f"{label(e, rel)} ({res})")
+            return True
         elif res == "pass" and not e["done"] and first == "pass":
             out["unproven"].append(label(e, rel))
             out.setdefault("unproven_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel)})
@@ -776,6 +896,8 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                                                        "where": "core main, not pinned"})
         elif res == "fail" and e["done"] and not on_main and (EXIT_KIND.findall(e["text"]) or [""])[-1] not in UNDELIVERED:
             out["regressed"].append(label(e, rel))
+            return True
+        return False
 
     # ROLLING (2026-12-12, macOS instance, start finding seen on 18 days): the checks ran in ledger order every time, so
     # the budget always cut the same tail - 444 of 510 checks were never run. Measured that day: 510 checks took 145 s
@@ -783,7 +905,14 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     # check last ran; the longest-unchecked go first, so every check comes round within a few starts and the budget
     # (the session start's wait) stays as it is. Without `ran` (an unregistered run) the order is the ledger's.
     if ran is not None:
-        last = lambda j: ran.get(f"{label(j[0], j[1])}\x1f{j[2]}", 0)
+        # Open entries first. A ticked check sorts with them, by the same age, once it is overdue (its last run
+        # NOT_RUN_STALE_S old, or never) or its last result was reported - review of #1085: open checks alone above
+        # the budget kept every ticked check from ever running, and a regression waited behind them.
+        def last(j):
+            t = last_run(*j)
+            rest_group = (j[0]["done"] and now - t < NOT_RUN_STALE_S
+                          and f"{label(j[0], j[1])}\x1f{j[2]}{NAMED}" not in ran)
+            return (rest_group, t)
         local.sort(key=last)
         network.sort(key=last)
 
@@ -792,12 +921,17 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     # (start finding on 21 days, "handled" 14 times). Measured that day: 521 of 522 checks had run within 24 h, the
     # oldest 60 h ago. Never run, or not for NOT_RUN_STALE_S, stays named; without a record (a hand run) every cut is.
     def not_reached(e, rel, chk):
-        if ran is None or time.time() - ran.get(f"{label(e, rel)}\x1f{chk}", 0) >= NOT_RUN_STALE_S:
+        if ran is None or now - last_run(e, rel, chk) >= NOT_RUN_STALE_S:
             out["not_run"].append(label(e, rel))
 
-    def stamp(e, rel, chk):
+    def stamp(e, rel, chk, named):
         if ran is not None:
-            ran[f"{label(e, rel)}\x1f{chk}"] = int(time.time())
+            key = f"{label(e, rel)}\x1f{chk}"
+            ran[key] = int(time.time())
+            if named:
+                ran[key + NAMED] = 1
+            else:
+                ran.pop(key + NAMED, None)
 
     # The network checks run NET_JOBS at a time WHILE the local ones run (2026-12-12: measured over six real runs with
     # the rolling order alone, the local queue used the whole budget every time and the network checks behind it never
@@ -816,16 +950,14 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
         if deadline - time.monotonic() < timeout:
             not_reached(e, rel, chk)
             continue
-        judge(e, rel, chk, run_check(chk, root, timeout, shell))
-        stamp(e, rel, chk)
+        stamp(e, rel, chk, judge(e, rel, chk, run_check(chk, root, timeout, shell)))
     pool.shutdown(wait=True)
     for (e, rel, chk), fut in zip(network, futures):
         res = fut.result()
         if res is None:
             not_reached(e, rel, chk)
             continue
-        judge(e, rel, chk, res)
-        stamp(e, rel, chk)
+        stamp(e, rel, chk, judge(e, rel, chk, res))
     for e, rel, text in pins:
         if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
             out["pin_met"].append(label(e, rel))

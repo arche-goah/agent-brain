@@ -563,7 +563,12 @@ const MEASURE_MISSING = 'own-items measurement (open-items.py as a command of it
 function measurers(root) {
   // Nothing may follow the view: measured on an instance, the list piped into a filter kept the counts and
   // dropped every item (and its open exit).
-  const out = [/open-items\.py\b[^\n|;&]*$/];
+  // The whole view written to a file counts too, whatever follows it (`open-items.py > f 2>&1; echo rc=$?; grep … f`):
+  // the house form "output to a file, then read the file" (measured 2026-12-15 on the macOS instance: 6 of 31 holds
+  // for this measurement with no plain reading in the session had run exactly that form). Not: stderr only (`2>…`),
+  // `/dev/null`, a pipe before the redirect.
+  const out = [/open-items\.py\b[^\n|;&]*$/,
+    /open-items\.py\b(?:[^\n|;&>]*[^\n|;&>0-9])?>\s*(?!\/dev\/null)[^\s&|;>]/];
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8'));
     for (const s of (d && d.own_items_commands) || []) { try { out.push(new RegExp(s)); } catch (e) { /* skip */ } }

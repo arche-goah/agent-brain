@@ -16,7 +16,7 @@
  * written in the last week (wired), at most REPLY_RECORD_WAIT_MS (7000) and never past 8 s of the caller's run (the
  * stop dispatcher kills a check at 10 s; a killed check judges nothing). Returns the model's object when it carries
  * `field` as a boolean, else null (no record in time, a failed call, an older classifier without the field): the
- * caller's words decide. The same matching as close-loss-gate's local reader (#1047), plus the time bound.
+ * caller's words decide. The same matching as close-loss-gate's local reader (#1047), plus the sha1 and the time bound.
  * `SEEN`: the classifier reads the first 6000 characters of the reply; a hit beyond them is the words' alone.
  */
 const crypto = require('crypto');
@@ -59,7 +59,11 @@ function recordOf(file, session, text, field) {
     const at = Date.parse(r.at);
     if (!(at >= T0 - LEAD_MS) || at > Date.now() + LEAD_MS) continue;
     // the same whole reply where the record names it (sha1): a re-issued reply's record landing after this check
-    // started shares the tail but not the reply (review #1081); a record of the older writer keeps the tail match
+    // started shares the tail but not the reply (review #1081). A record WITHOUT the field keeps the tail match: a
+    // transition branch for writer/reader skew only - the writer runs from the core submodule, this reader from the
+    // plugin cache, so after a plugin update the submodule's older writer can still write records without sha1 for a
+    // while. For such a record review #1081's regression (a late record of another reply with the same tail decides)
+    // stays open. Drop this branch (require r.sha1) once the pinned core carries the writer that writes sha1.
     if (r.sha1 !== undefined && r.sha1 !== id) continue;
     const got = fold(r.text);
     if (!got || !want.endsWith(got) || got.length < Math.min(want.length, 300)) continue;

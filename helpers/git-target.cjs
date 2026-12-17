@@ -40,12 +40,23 @@ function programWord(w) {
   while (i < w.length) {
     const t = String(w[i]);
     if (t === 'function') { i += 2; continue; }
-    if (PROGRAM_WRAPPERS.has(t) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i += 1; continue; }
+    if (PROGRAM_WRAPPERS.has(t)) { do i += 1; while (/^-/.test(String(w[i] || ''))); continue; }   // with its options: `command -p source f`
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i += 1; continue; }
     return t;
   }
   return '';
 }
 const SOURCES = /^(?:source|\.|eval)$/;
+const SOURCES_PS = /^(?:\.|iex|invoke-expression)$/i;
+// A PowerShell `$R = <dir>` counts only when it is the ONE thing in the command that can set R: its name appears nowhere
+// else but as a plain `$R` read (Windows review of #1043 at 870f50da: `Set-Variable R`, `$R='x'`, `${R} =`, `$script:R =`,
+// `foreach ($R in ..)`, a second `$R = ..` each left the first value standing). Over-matching only drops a value.
+function setOnce(text, n) {
+  if ((text.match(new RegExp(`\\$${n}\\s+=\\s`, 'gi')) || []).length !== 1) return false;
+  const rest = text.replace(new RegExp(`\\$${n}\\s+=\\s`, 'i'), ' ')
+    .replace(new RegExp(`\\$${n}(?![\\w:]|\\s*(?:[-+*/%?]{0,2}=|\\+\\+|--|,)|\\s+in\\b)`, 'gi'), ' ');
+  return !new RegExp(`(?<!\\w)${n}(?!\\w)`, 'i').test(rest);
+}
 
 function home() { return process.env.HOME || process.env.USERPROFILE || os.homedir(); }
 
@@ -101,12 +112,13 @@ function gitCalls(cmd, cwd, ps) {
     // a sourced file or `eval` may set any name: from here on no value counts that was known before - env seeds,
     // assignments of the command and PowerShell `$R = ..` alike, only the folder stays (delta review of #1043 at a679a0b3:
     // `$R = '<private>'; . .\f.ps1; git -C $R` and `R=<private>; source f; git -C "$R"` kept the value set before)
-    if (SOURCES.test(programWord(w))) {
+    if ((ps ? SOURCES_PS : SOURCES).test(programWord(w))) {
       for (const k of Object.keys(vars)) if (k !== 'PWD') delete vars[k];
       continue;
     }
     if (ps && w.length === 3 && w[1] === '=' && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(w[0])) {
-      vars[w[0].slice(1)] = expand(w[2], vars);
+      const n = w[0].slice(1);
+      if (setOnce(cmdText, n)) vars[n] = expand(w[2], vars);
       continue;
     }
     // a segment of only assignments (`W=<dir>`, `export W=<dir>`) sets shell variables for the rest of the command

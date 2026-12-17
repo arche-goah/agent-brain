@@ -376,6 +376,21 @@ expect "source f; R=<private>; git -C \$R commit passes (control)" allow "$T" "s
 printf '$R = %s\n' "'$NT/pubclone'" > "$NT/set-r.ps1"
 psdot=$(json=$(CMD="\$R = '$NT/privclone'; . $NT/set-r.ps1; git -C \$R commit -m 'zorbalina'" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
 [ "$psdot" = 2 ] && ok "PowerShell \$R = '<private>'; . f.ps1; git -C \$R with a name blocks" || bad "PowerShell \$R = '<private>'; . f.ps1; git -C \$R with a name blocks (rc=$psdot)"
+# review at 870f50da: a wrapper's options are skipped too, and a PowerShell value counts only when nothing else sets it
+for f in 'command -p source' 'command -- source' 'command -p .' 'time -p source'; do
+  R="$NT/privclone" expect "$f f; git -C \$R with a name blocks" block "$T" "$f $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'"
+done
+pwsh_rc() { json=$(CMD="$1" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?; }
+for f in "Set-Variable -Name R -Value '$NT/pubclone'" "sv R '$NT/pubclone'" "\$R='$NT/pubclone'" "\${R} = '$NT/pubclone'" "\$script:R = '$NT/pubclone'" \
+         "\$r = '$NT/pubclone'" "\$R = Get-Content f.txt" "iex (Get-Content f.ps1 -Raw)" "Invoke-Expression (Get-Content f.ps1 -Raw)"; do
+  rc=$(pwsh_rc "\$R = '$NT/privclone'; $f; git -C \$R commit -m 'zorbalina'")
+  [ "$rc" = 2 ] && ok "PowerShell \$R = '<private>'; ${f%%\'*}.. with a name blocks" || bad "PowerShell re-set ${f%%\'*}.. (rc=$rc, want 2)"
+done
+rc=$(pwsh_rc "\$R = '$NT/privclone'; foreach (\$R in @('$NT/pubclone')) { git -C \$R commit -m 'zorbalina' }")
+[ "$rc" = 2 ] && ok "PowerShell foreach (\$R in ..) with a name blocks" || bad "PowerShell foreach (rc=$rc, want 2)"
+rc=$(pwsh_rc "\$R = '$NT/privclone'; git -C \$R add .; git -C \$R commit -m 'zorbalina'")
+[ "$rc" = 0 ] && ok "PowerShell \$R = '<private>', only read after it, passes (control)" || bad "PowerShell control (rc=$rc, want 0)"
+expect "cd <public clone>; a gh post without -R blocks"     block "$T/privclone" "cd $NT/pubclone; gh pr comment 1 --body 'zorbalina'"
 # delta review of #1043 at 19e13e53: the class, not its members - a name that appears in the command as anything but
 # $NAME/${NAME} keeps no env value (unset R in a public cwd: git -C "" stays in the cwd)
 R="$NT/privclone" expect "env R private, unset R, then git -C \"\$R\" in a public cwd blocks" block "$T/pubclone" 'unset R; git -C "$R" commit -m "zorbalina asked"'
@@ -498,5 +513,60 @@ expect "gh.exe blocks"                                      block "$T" 'gh.exe p
 expect "GH_REPO=<private> prefix passes (control)"          allow "$T/pubclone" 'GH_REPO=o/priv gh pr comment 1 --body "zorbalina"'
 expect "a private PR URL passes (control)"                  allow "$T/pubclone" 'gh pr comment https://github.com/o/priv/pull/3 --body "zorbalina"'
 expect "--body-file - to a private repo passes (control)"   allow "$T" 'printf x | gh pr comment 1 -R o/priv --body-file -'
+
+# Second review of #1048 (2026-12-17): the target was read from the outer words only, `gh api` from a relative endpoint
+# only, and a gh call without a repo replaced the folder of a git commit beside it. Run from the PRIVATE clone: from a
+# folder without a repo the target is unknown, every case blocks and the gap stays invisible.
+BT='`'
+for repo in pub priv; do
+  if [ "$repo" = pub ]; then want=block; at="$T/privclone"; else want=allow; at="$T/pubclone"; fi
+  expect "url=\$(gh pr create -R o/$repo): $want"           $want "$at" "url=\$(gh pr create -R o/$repo --title fix --body \"zorbalina\")"
+  expect "url=\"\$(gh pr create -R o/$repo)\": $want"       $want "$at" "url=\"\$(gh pr create -R o/$repo --title fix --body \"zorbalina\")\"; echo \"\$url\""
+  expect "bash -c 'gh -R o/$repo': $want"                   $want "$at" "bash -c 'gh pr comment 1 -R o/$repo --body \"zorbalina\"'"
+  expect "eval \"gh -R o/$repo\": $want"                    $want "$at" "eval \"gh pr comment 1 -R o/$repo --body 'zorbalina'\""
+  expect "backticks around gh -R o/$repo: $want"            $want "$at" "u=${BT}gh pr comment 1 -R o/$repo --body 'zorbalina'${BT}"
+  expect "echo \"\$(gh api repos/o/$repo)\": $want"         $want "$at" "echo \"\$(gh api repos/o/$repo/issues/1/comments -f body='zorbalina')\""
+  printf 'url=$(gh pr create -R o/%s --title fix --body "zorbalina")\necho "$url"\n' "$repo" > "$T/inner-$repo.sh"
+  expect "a script with url=\$(gh -R o/$repo): $want"       $want "$at" "bash $NT/inner-$repo.sh"
+  expect "gh api with the full URL of o/$repo: $want"       $want "$at" "gh api https://api.github.com/repos/o/$repo/issues/1/comments -f body=\"zorbalina\""
+  expect "gh api -X POST, full URL of o/$repo: $want"       $want "$at" "gh api -X POST https://api.github.com/repos/o/$repo/issues/1/comments -f body=\"zorbalina\""
+  expect "cd, named commit, push, gh pr create ($repo): $want" $want "$at" "cd $NT/${repo}clone && git commit -m \"zorbalina\" && git push && gh pr create --title fix --body clean"
+  expect "cd, named commit, url=\$(gh pr create) ($repo): $want" $want "$at" "cd $NT/${repo}clone && git commit -m \"zorbalina\" && url=\$(gh pr create --title fix --body clean)"
+  expect "named git -C commit, then gh pr list ($repo): $want" $want "$at" "git -C $NT/${repo}clone commit -m \"zorbalina\"; gh pr list"
+  expect "gh auth status, then a named commit ($repo): $want" $want "$at" "gh auth status && git -C $NT/${repo}clone commit -m \"zorbalina\""
+done
+expect "cd, a commit with a named AUTHOR, gh pr create blocks" block "$T/privclone" "cd $NT/namedclone && git commit -m clean && git push && gh pr create --title fix --body clean"
+expect "a private commit, then gh pr list, outside a repo passes" allow "$T" "git -C $NT/privclone commit -m \"zorbalina\"; gh pr list"
+expect "gh api repos/{owner}/{repo} in a private clone passes"  allow "$T/privclone" 'gh api repos/{owner}/{repo}/issues/1/comments -f body="zorbalina"'
+expect "gh api repos/{owner}/{repo} in a public clone blocks"   block "$T/pubclone" 'gh api repos/{owner}/{repo}/issues/1/comments -f body="zorbalina"'
+expect "a named post in a public clone beside a private commit blocks" block "$T/pubclone" "git -C $NT/privclone commit -m clean; gh pr comment 1 --body \"zorbalina\""
+expect "  ... also after a cd inside a subshell"                block "$T/pubclone" "(cd $NT/privclone && git commit -m clean); gh pr comment 1 --body \"zorbalina\""
+expect "  ... also beside a private gh repo edit"               block "$T/pubclone" 'gh repo edit o/priv --description clean; gh pr comment 1 --body "zorbalina"'
+json=$(CWD="$(native "$T/privclone")" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: "$u = $(gh pr comment 1 -R o/pub --body \"zorbalina\")"}}))')
+printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "PowerShell \$u = \$(gh -R o/pub) blocks" || bad "PowerShell \$u = \$(gh -R o/pub) (rc=$rc, want block)"
+# a listed login is masked in the author with its noreply address only; a private address that starts with it is none
+git -C "$T/acctclone" config user.name "Zorbalina-lights"; git -C "$T/acctclone" config user.email "zorbalina-lights@example.org"
+expect "a listed account with a private address blocks"         block "$T/acctclone" 'git commit -m "clean message"'
+
+# Builder's second review of this fix (2026-12-17): a repo named by a call inside the command took the place of the
+# commit's folder, and a `cd` that did not run in this shell (subshell, function, block, background) moved the post.
+expect "x=\$(gh pr view -R <private>); a named public commit blocks" block "$T/pubclone" 'x=$(gh pr view 3 -R o/priv --json title); git commit -m "zorbalina"'
+expect "cd <public>, named commit, echo \$(gh -R <private>) blocks" block "$T/privclone" "cd $NT/pubclone && git commit -m \"zorbalina\" && echo \"\$(gh pr list -R o/priv)\""
+expect "named public commit; bash -c 'gh post -R <private>' blocks" block "$T/privclone" "git -C $NT/pubclone commit -m \"zorbalina\"; bash -c \"gh pr comment 1 -R o/priv --body done\""
+expect "x=\$(gh pr view -R <public>); a named private commit passes" allow "$T/privclone" 'x=$(gh pr view 3 -R o/pub --json title); git commit -m "zorbalina"'
+expect "n=\$(gh api <public>); a named private post passes"      allow "$T/privclone" 'n=$(gh api repos/o/pub/pulls --jq length); gh pr comment 1 --body "zorbalina"'
+expect "a cd later in a subshell does not move the post: blocks"  block "$T/pubclone" "(set -e; cd $NT/privclone; git status); gh pr comment 1 --body \"zorbalina\""
+expect "a cd in an uncalled function: blocks"                     block "$T/pubclone" "f() {
+cd $NT/privclone
+}
+gh pr comment 1 --body \"zorbalina\""
+expect "a cd in a then block: blocks"                             block "$T/pubclone" "if [ -d x ]; then
+cd $NT/privclone
+fi
+gh pr comment 1 --body \"zorbalina\""
+expect "a cd in the background: blocks"                           block "$T/pubclone" "cd $NT/privclone & gh pr comment 1 --body \"zorbalina\""
+expect "cd <private> && a named post passes (control)"            allow "$T/pubclone" "cd $NT/privclone && gh pr comment 1 --body \"zorbalina\""
+expect "a cd into a folder made by the command passes in private" allow "$T/privclone" 'mkdir -p sub2 && cd sub2 && gh pr comment 1 --body "zorbalina"'
 
 fixture_end

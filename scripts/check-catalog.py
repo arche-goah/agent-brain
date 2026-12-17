@@ -276,7 +276,12 @@ MANIFEST = [("shape", "Shape the path - a tool, a writer, a default, one reader:
 # `hookExit(rc)`, `process.exitCode = rc;`). A bare `return 2` alone is no hold: session-areas.cjs returns it for a CLI
 # usage error and its hook path always ends with 0 (review of #1079: 8 gates blocking by `return 2` read as record).
 # ponytail: a gate that blocks only through a library it loads and is not wired fail-closed still reads as record.
-BLOCKS = re.compile(r"process\.exit\(\s*2\s*\)|sys\.exit\(\s*2\s*\)|\bexit 2\b|permissionDecision|decision['\"]?\s*:\s*['\"]block")
+# ponytail: `return 2;` + an exit of an identifier is co-occurrence in the file, not data flow - it misses
+# `process.exit(BLOCK)` with a constant, `return 2` without `;`, `process.exit(main())`, and reads a CLI `return 2;`
+# next to an unrelated `process.exit(code)` as hold (review of #1079). Every core gate is also caught by its wiring;
+# read the flow if an unwired gate is ever misfiled.
+BLOCKS = re.compile(r"process\.exit\(\s*2\s*\)|process\.exitCode\s*=\s*2\b|sys\.exit\(\s*2\s*\)|\bexit 2\b|permissionDecision"
+                    r"|decision['\"]?\s*:\s*['\"]block")
 RETURNS_2 = re.compile(r"\breturn 2\s*;")
 EXITS_RC = re.compile(r"(?:process\.exit|hookExit)\(\s*[A-Za-z_$][\w$]*\s*\)|process\.exitCode\s*=\s*[A-Za-z_$][\w$]*\s*;")
 
@@ -307,6 +312,11 @@ def manifest_level(key, trig, path, closed=frozenset()):
     if key == "turn":
         return "hold" if trig.startswith("block") else "record"
     if key == "tool":
+        # a PostToolUse hook runs after the call and cannot refuse it: a note to the agent, never a hold (review of
+        # #1079). So only PreToolUse rows reach the wiring and file reads below, and `closed` keyed by script is
+        # enough - a script wired fail-closed in PreToolUse can no longer lend its level to its PostToolUse row.
+        if trig.startswith("PostToolUse"):
+            return "record"
         if any(path.endswith("/" + c) for c in closed):
             return "hold"
         try:

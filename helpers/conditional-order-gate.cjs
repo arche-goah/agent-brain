@@ -177,6 +177,11 @@ const BUILTIN_WAIT = [
   '\\bnot\\s+before\\b',
   '\\bonly\\s+(?:after|once|when|then)\\b',
   '\\bfirst\\b[^\\n]{0,120}\\bthen\\b',
+  // the delegated decision (BUILTIN_CONDITION): the event is the other one's answer, the sentence names no step
+  '\\b(?:clear|sort|settle|check)\\s+(?:it|that|this)\\s+(?:out\\s+)?with\\b',
+  '\\b(?:ask|consult)\\s+\\w+\\s+first\\b',
+  '\\b\\w+\\s+decides\\b',
+  '\\bup\\s+to\\s+\\w+\\s+to\\s+decide\\b',
 ];
 function waitRegex(cwd) {
   const patterns = [...BUILTIN_WAIT];
@@ -198,14 +203,19 @@ const ACTION_WORDS = {
 };
 const CALL_CLASS = {
   push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),
-  merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd),
+  // another branch pushed onto main is a merge without a PR; a bare `push origin main` cannot be told from a commit
+  merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd)
+    || /\bgit\b[^\n;|&]*\bpush\s[^\n;|&]*[^\s"':]:(?:refs\/heads\/)?(?:main|master)\b/.test(cmd),
   pr: (tool, cmd) => /\bgh\s+pr\s+(?:create|edit|ready|close|reopen|comment|review)\b/.test(cmd),
   // every form a tag reaches the remote in: --tags, --follow-tags (release.sh pushes main with its tag), a refs/tags/
   // refspec (release.sh's own form), a bare v<N> tag name (review of #1021 at ca2cb61, macOS instance), also quoted or
   // after a refspec colon - "v2.1.15", 'v2.1.15', HEAD:v2.1.15 (delta review at 152a97bf, Windows instance). A tag name
   // without a leading v cannot be told from a branch by its name.
+  // A ref this file cannot read - a variable, a substitution - is no branch on a guess; `--mirror`, `tag <t>`,
+  // `push.followTags` and a prefixed `core-v2.1.15` carry a tag too (deep review of e654e413, macOS instance).
   release: (tool, cmd) => /\bgh\s+release\b/.test(cmd)
-    || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--(?:follow-)?tags\b|refs\/tags\/|[\s"'+:]v\d)/.test(cmd),
+    || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--(?:follow-)?tags\b|refs\/tags\/|[\s"'+:]v\d)/.test(cmd)
+    || /\bgit\b[^\n;|&]*\bpush\s[^\n;|&]*(?:--mirror\b|\stag\s|[$`]|-v\d+\.\d)|\bpush\.followTags\b/i.test(cmd),
   // A GitHub class in a list (post, pr, merge, release) holds every gh write the list does not name - over-hold on the
   // safe side, the #686 rule "never release on a guess"; not a bug (delta review of #1021, Windows instance).
   post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
@@ -228,17 +238,18 @@ function actionClasses(cwd) {
 }
 
 /** True when the call belongs to none of the named action classes. */
-function outside(named, tool, cmd) {
+function outside(named, tool, raw) {
+  const cmd = raw.replace(/[\\`]\r?\n/g, ' ');   // a continued line is one command (Bash `\`, PowerShell backtick)
   // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
   // GitHub class: never released on a guess (review fixtures of #686)
   const gh = ['pr', 'merge', 'release', 'post'];
-  if (named.some((k) => gh.includes(k)) && ghExternal(cmd, tool === 'PowerShell')) return false;
+  if (named.some((k) => gh.includes(k)) && (ghExternal(raw, tool === 'PowerShell') || ghExternal(cmd, tool === 'PowerShell'))) return false;
   // a class name this file has no reader for holds: unknown is never released on a guess (Windows review of #1021)
   return !named.some((k) => !CALL_CLASS[k] || CALL_CLASS[k](tool, cmd));
 }
 
 /** True when the condition is not about this call: the sentence names action classes the call belongs to none of,
- *  or names none at all and does not say to wait. `confirmed`: the classifier's record of exactly this prompt read a
+ *  or names none at all and does not say to wait. `confirmed`: the classifier's record of this prompt read a
  *  condition - a sentence that names no step then cannot show the call is outside it, and it holds. */
 function otherAction(sentence, tool, cmd, cwd, confirmed) {
   const cls = actionClasses(cwd);
@@ -433,15 +444,21 @@ process.stdin.on('end', () => {
     // list with a condition is the model's "the held step is none of these"; a record without the list (an older
     // classifier, a model that left it out: `null`) leaves the words in charge.
     const bound = own && own.condition === true && Array.isArray(own.condition_action) ? own.condition_action : null;
-    // The list releases only a call whose class the condition's own words do not name: a model slip cannot release
-    // the very step the sentence names ("once CI is green, push it" with a list ["merge"]; Windows review of #1021).
-    const cls = actionClasses(cwd);
-    const worded = Object.keys(cls).filter((k) => cls[k].test(hit.sentence));
+    // The list releases only a call no condition sentence is about: a model slip cannot release the very step a
+    // sentence names ("once CI is green, push it" with a list ["merge"]; Windows review of #1021), also behind a
+    // particle sentence, nor any step while a sentence says to wait (#1038's two rules; deep review of e654e413).
+    // Without a word hit only the action words of the whole message are read: a wait word somewhere in it is not the
+    // condition (replay 2026-12-17: that reading would have brought back a hold passed by CONDITION-NONE, no real one).
     if (bound) {
-      if (outside(bound, tool, String(ti.command)) && (worded.length === 0 || outside(worded, tool, String(ti.command)))) return allow();
+      const cls = actionClasses(cwd);
+      const worded = Object.keys(cls).filter((k) => cls[k].test(hit.sentence));
+      const unnamed = hits.length ? hits.every((h) => otherAction(h.sentence, tool, String(ti.command), cwd, false))
+        : !worded.length || outside(worded, tool, String(ti.command));
+      if (unnamed && outside(bound, tool, String(ti.command))) return allow();
     } else if (!hit.classifier) {
       // every condition sentence is read (#1038): the call is held by the first one it does not stand outside of
-      const confirmed = !!(own && own.condition === true);
+      // the looser record confirms too: it only adds a hold, and without any condition word it already held (above)
+      const confirmed = !!(intent && intent.condition === true);
       const held = hits.filter((h) => !otherAction(h.sentence, tool, String(ti.command), cwd, confirmed));
       if (!held.length) return allow();
       hit = held[0];
