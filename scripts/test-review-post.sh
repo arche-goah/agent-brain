@@ -103,6 +103,10 @@ case "$out" in *"shared-memory-post.py reply --area core --to other-mac "*"--ans
 out=$(env SHARED_MEMORY_REPO="$(native "$T/sm")" SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1)
 case "$out" in *"shared-memory-post.py"*) bad "a review without --answers prints a closing line";; *) ok "  ... and without --answers no closing line";; esac
 refuses "--answers naming no request in the shared memory" "no such request" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-nowhere
+refuses "--answers with a glob character" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers 'request-*'
+refuses "--answers with a path" "not a file stem" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers ../core/request-review-5
+printf -- '---\nmetadata:\n  status: open\n---\nno author\n' > "$T/sm/core/request-anon.md"
+refuses "--answers naming a request without von:" "names no \`von:\`" SHARED_MEMORY_REPO="$(native "$T/sm")" -- "${C[@]}" --answers request-anon
 
 grep -anE '^[^#]*["'"'"']gh["'"'"'],\s*["'"'"']pr["'"'"'],\s*["'"'"']comment' "$WRITER" >/dev/null \
   && bad "the writer itself calls gh pr comment" || ok "the writer never posts (no gh pr comment call)"

@@ -1352,7 +1352,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=12
+known:     scripts/test-review-post.sh=15
 instances: 3
 repeat:    no
 status:    closed

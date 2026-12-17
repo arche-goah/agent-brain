@@ -247,12 +247,19 @@ def main():
     if asked:
         shared = Path(os.environ.get("SHARED_MEMORY_REPO") or Path.home() / "Projects" / "brain-shared-memory")
         for stem in asked:
+            # a file stem only: a glob character or a path would match another request (review of #1103, macOS instance)
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", stem) or stem.startswith("."):
+                errs.append(f"--answers '{stem}': not a file stem - give the request's file name without folder and .md")
+                continue
             hits = sorted(shared.glob(f"*/{stem}.md")) if shared.is_dir() else []
             if not hits:
                 errs.append(f"--answers '{stem}': no such request in {shared.as_posix()} - give the file stem as the start report names it")
                 continue
             von = re.search(r"^\s*von:\s*(\S+)", hits[0].read_text(encoding="utf-8-sig"), re.M)
-            closing.append((hits[0].parent.name, von.group(1) if von else "", stem))
+            if not von:
+                errs.append(f"--answers '{stem}': the request names no `von:` - the closing reply would have no addressee")
+                continue
+            closing.append((hits[0].parent.name, von.group(1), stem))
         if len({c[0] for c in closing}) > 1:
             errs.append("--answers names requests in more than one area - one review post closes requests of one area")
     if errs:
