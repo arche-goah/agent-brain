@@ -106,5 +106,16 @@ if hasattr(oi, "stale_for"):
 else:
     check("stale: open-items.py reads a stale PR cache fresh (stale_for)", False, "no stale_for() in open-items.py")
 
+# main() reads GitHub on several threads (2026-12-15): each thread's answer stays in the one cache file
+from concurrent.futures import ThreadPoolExecutor
+answer["rc"] = 0
+with tempfile.TemporaryDirectory() as tmp:
+    oi.GH_CACHE.update(file=Path(tmp) / "cache.json", ttl=300)
+    cmds = [GH + ["-f", f"thread={i}"] for i in range(16)]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(oi.run, cmds))
+    kept = oi.load_json(oi.GH_CACHE["file"], {})
+    check("sixteen gh calls on eight threads: all sixteen answers are kept", len(kept) == 16, f"{len(kept)} kept")
+
 print("open-items-gh-cache: all cases pass" if not fails else f"open-items-gh-cache: {fails} FAILURES")
 sys.exit(1 if fails else 0)

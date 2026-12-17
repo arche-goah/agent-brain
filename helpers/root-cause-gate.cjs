@@ -1014,7 +1014,12 @@ function callComment(ti, file) {
   }
   return [t.content, t.new_string, t.new_source, ...(Array.isArray(t.edits) ? t.edits.map((e) => e && e.new_string) : [])]
     .flatMap(lines).filter((l) => !old.has(l.trim()))
-    .map((l) => /^[ \t]*(?:#+|\/\/+|<!--|--|;+|\/?\*+)[ \t]*(.*)$/.exec(l)).filter(Boolean).map((m) => m[1]).join('\n');
+    .map((l) => {
+      const t = l.replace(/^[ \t]+/, '');
+      // the HTML lead by its text: CodeQL reads a regex with it as an HTML comment filter (release 2.1.16)
+      const m = t.startsWith('<!--') ? ['', t.slice(4)] : /^(?:#+|\/\/+|--|;+|\/?\*+)(.*)$/.exec(t);
+      return m && m[1].replace(/^[ \t]+/, '');
+    }).filter((x) => x !== null).join('\n');
 }
 
 function preGate(input) {
