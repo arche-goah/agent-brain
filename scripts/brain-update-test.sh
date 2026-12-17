@@ -447,7 +447,7 @@ else bad "declared branches: core/ at $at, pin $(git -C "$SB/alpha13" rev-parse 
   || bad "declared branches: demo-data.json is $(cat "$SB/alpha13/core/templates/rules-instance/demo-data.json")"
 case "$out" in *"feat/two"*"conflicts with the stack"*"demo-data.json"*"left out"*) ok "declared branches: a conflicting branch is left out, named with its file" ;;
   *) bad "declared branches: feat/two not named: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
-case "$out" in *"no declared branch carries it: undeclared-work"*) ok "declared branches: a commit no branch carries is named" ;;
+case "$out" in *"no declared branch carries it: "*" undeclared-work"*) ok "declared branches: a commit no branch carries is named" ;;
   *) bad "declared branches: undeclared work lost silently: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
 [ "$(c13 for-each-ref --format='%(objectname)' 'refs/heads/alpha-stack-before-*')" = "$OLD13" ] \
   && ok "declared branches: the stack before stays reachable as a branch" || bad "declared branches: old stack $OLD13 has no branch"
@@ -455,6 +455,33 @@ case "$out" in *"no declared branch carries it: undeclared-work"*) ok "declared 
 kept=$(c13 for-each-ref --format='%(objectname)' 'refs/heads/alpha-stack-before-*')
 case "$kept" in *"$OLD13"*) ok "declared branches: a second rebuild on the same tag keeps the first stack's branch" ;;
   *) bad "declared branches: a second rebuild moved the branch of the first stack: $kept" ;; esac
+# review of #1110 (Windows): decided by content, not by subject, and nothing lost without a line
+g13 checkout -q -b feat/same v1.0.0; echo p1 > "$W13/p1.txt"; g13 add p1.txt; g13 commit -q -m "gen part 1"
+echo p2 > "$W13/p2.txt"; g13 add p2.txt; g13 commit -q -m "$(g13 log -1 --format=%s v2.0.0)"; g13 push -q origin feat/same
+printf '%s\n' '{"alpha":{"a":{"kind":"unreleased","core_branch":"feat/one"},"d":{"kind":"unreleased","core_branch":"feat/same"}}}' > "$SB/alpha13/.claude/rules/local-machinery.json"
+c13 checkout -q --detach v1.0.0; c13 fetch -q origin; c13 merge -q --no-ff --no-commit origin/feat/one; echo hand > "$SB/alpha13/core/hand.txt"; c13 add hand.txt; c13 commit -q -m "stack one"
+out=$("$PY" "$HERE/alpha_catch_up.py" --repo "$SB/alpha13" --rebuild tags/v2.0.0 2>&1 | tr -d '\r'); st=$(printf '%s\n' "$out" | sed -n 's/^STACK //p')
+[ -n "$st" ] && c13 cat-file -e "$st:p2.txt" 2>/dev/null && ok "declared branches: a branch whose last subject repeats a released one is stacked" \
+  || bad "declared branches: feat/same not stacked: $(printf %s "$out" | tr "\n" "|")"
+case "$out" in *"edits made in the merge itself are not carried over (hand.txt)"*) ok "declared branches: an edit inside a merge commit is named with its file" ;;
+  *"git too old for --remerge-diff"*) ok "declared branches: an edit inside a merge commit cannot be read by this git, and that is said" ;;
+  *) bad "declared branches: the edit inside the merge is lost silently: $(printf %s "$out" | tr "\n" "|")" ;; esac
+# every declared branch is in the tag - the normal end of an alpha: core/ ends on the tag, the early version is no conflict
+mk_brain done13 v1.0.0 2.0.0 "mk" ""
+mkdir -p "$SB/done13/.claude/rules" "$SB/done13/core/templates/rules-instance"
+printf '%s\n' '{"alpha":{"c":{"kind":"unreleased","core_branch":"feat/rel"}}}' > "$SB/done13/.claude/rules/local-machinery.json"
+echo '{"early":1}' > "$SB/done13/core/templates/rules-instance/demo-data.json"; git -C "$SB/done13/core" add templates
+git -C "$SB/done13/core" -c user.name=t -c user.email=t@t commit -q -m early-version
+out=$(run_brain done13)
+[ "$(git -C "$SB/done13/core" rev-parse HEAD)" = "$V2" ] && [ "$(git -C "$SB/done13" rev-parse HEAD:core)" = "$V2" ] \
+  && ok "declared branches: all of them released - core/ ends on the tag" || bad "all released: core/ at $(git -C "$SB/done13/core" rev-parse HEAD); $(printf %s "$out" | grep -a core | tr "\n" "|" | cut -c1-600)"
+case "$out" in *"nothing left to stack"*) ok "  ... and says so" ;; *) bad "all released: not said: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
+# every declared branch conflicts: named on the update's own output
+printf '%s\n' '{"alpha":{"b":{"kind":"unreleased","core_branch":"feat/two"}}}' > "$SB/done13/.claude/rules/local-machinery.json"
+git -C "$SB/done13/core" checkout -q --detach v1.0.0; git -C "$SB/done13/core" -c user.name=t -c user.email=t@t commit -q --allow-empty -m running
+out=$(run_brain done13)
+case "$out" in *"alpha stack: !! feat/two"*"left out"*) ok "declared branches: all conflicting - the update names them" ;;
+  *) bad "all conflicting: not named: $(printf %s "$out" | grep -a 'core\|alpha' | tr "\n" "|" | cut -c1-600)" ;; esac
 [ "$(c13 worktree list | wc -l | tr -d " ")" = 1 ] && ok "declared branches: the build worktree is gone" || bad "worktree left: $(c13 worktree list)"
 
 rm -rf "$SB"

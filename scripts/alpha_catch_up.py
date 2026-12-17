@@ -27,8 +27,9 @@ guard denies. A guard that cannot be asked (no node, an error) refuses too: the 
 whose commits were earlier versions of what the tag carries - conflicts, a stack put together by hand). The stack is a
 derived thing: the declared branches a release does not carry yet, merged onto the tag one by one. It is built in a
 worktree of its own, core/ is not touched; a branch that conflicts is left out and named, the others stand. A commit of
-the running stack that neither the tag nor a declared branch carries is named too, and the running stack stays reachable
-as branch `alpha-stack-before-<base>`. Last line `STACK <sha>`; none when no declared branch is left to stack.
+the running stack that the new one does not carry, and an edit made inside one of its merge commits, is named too, and the
+running stack stays reachable as branch `alpha-stack-before-<base>`. Last line `STACK <sha>` - the base itself when the
+release carries every declared branch; none when no branch is declared or the build failed.
 brain-update.sh calls it when the pin moves.
 
 core/ with tracked local changes is refused (exit 1): the merge would mix them in. A merge that fails
@@ -179,66 +180,87 @@ def load(repo):
 
 
 def rebuild(core, decl, base):
-    """Build the alpha stack new on `base`; prints what went in, what stayed out, and `STACK <sha>`. Returns the exit code."""
+    """Build the alpha stack new on `base`; prints what went in, what stayed out, and `STACK <sha>`. Returns the exit code.
+    What a release or the new stack carries is decided by content (ancestor, patch-id, a merge that changes nothing), never
+    by a commit's subject (Windows review of #1110: a branch whose last subject repeats in the history was skipped)."""
     out = lambda *a: git(core, *a).stdout.strip()  # noqa: E731
+    names = branches(decl)
+    if not names:
+        return 0   # no declared branch: nothing to build from, the caller keeps its own way
     sha = out("rev-parse", "--verify", "-q", base + "^{commit}")
     if not sha:
         print(f"FAIL alpha stack: {base} is no commit in {core}")
         return 1
     old = out("rev-parse", "HEAD")
-    subjects = lambda *rev: out("log", "--no-merges", "--format=%s", *rev).splitlines()  # noqa: E731
-    released = set(subjects(sha))
-    names = branches(decl)
-    notes = fetch_all(core, list(names)) if names else {}
+    notes = fetch_all(core, list(names))
+    tips = {}
+    for b, keys in names.items():
+        # a branch gone on origin (merged into the next release, or closed): the commit its declaration names
+        gone = notes.get(b, "").endswith("gone on origin")
+        tip = "" if gone else out("rev-parse", "--verify", "-q", f"refs/remotes/origin/{b}^{{commit}}")
+        said = [str((decl["alpha"][k] or {}).get("core_commit") or "") for k in keys]
+        tip = tip or next((t for t in (out("rev-parse", "--verify", "-q", c + "^{commit}") for c in reversed(said) if c) if t), "")
+        if notes.get(b) and not gone:
+            if not tip:
+                print(f"FAIL alpha stack: {b} {notes[b]}, and no commit of it is here")
+                return 1
+            print(f"!! {b}: {notes[b]} - built from the last known {tip[:8]}")
+        tips[b] = (tip, gone)
+    lost = [b for b, (tip, _) in tips.items() if not tip]
+    if lost:
+        print(f"gone on origin, no commit named, nothing to stack: {', '.join(lost)}")
     tmp = tempfile.mkdtemp(prefix="alpha-stack-")
     tree = tmp + "/core"
     if git(core, "worktree", "add", "--detach", tree, sha, timeout=120).returncode:
         shutil.rmtree(tmp, ignore_errors=True)
         print("FAIL alpha stack: no worktree to build it in")
         return 1
-    put, gone, waiting = 0, [], set()   # waiting: subjects of the branches left out over a conflict
+    left_out = []   # tips left out over a conflict
     try:
-        for b, keys in names.items():
-            # a branch gone on origin (merged into the next release, or closed): the commit its declaration names
-            tip = "" if notes.get(b, "").endswith("gone on origin") else out("rev-parse", "--verify", "-q", f"refs/remotes/origin/{b}^{{commit}}")
-            said = [str((decl["alpha"][k] or {}).get("core_commit") or "") for k in keys]
-            tip = tip or next((t for t in (out("rev-parse", "--verify", "-q", c + "^{commit}") for c in reversed(said) if c) if t), "")
-            if not tip:
-                gone.append(b)
+        for b, (tip, gone) in tips.items():
+            if not tip or git(tree, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
                 continue
-            if git(core, "merge-base", "--is-ancestor", tip, sha).returncode == 0 or out("log", "-1", "--format=%s", tip) in released:
-                continue   # the release carries it (by commit, or squashed / picked under the same subject)
-            if git(tree, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
-                put += 1
-                continue   # in through another branch
+            picks = out("cherry", sha, tip).splitlines()
+            if picks and all(ln.startswith("-") for ln in picks):
+                continue   # every commit of it is in the release, picked or rebased
             m = git(tree, "-c", "user.name=alpha-catch-up", "-c", "user.email=alpha-catch-up@localhost",
                     "merge", "--no-ff", "--no-edit", "-m", f"alpha: stack {b} {tip[:8]} (rebuild on {base})", tip, timeout=120)
             if m.returncode:
                 files = git(tree, "diff", "--name-only", "--diff-filter=U").stdout.split()
                 git(tree, "merge", "--abort")
-                waiting.update(subjects(f"{sha}..{tip}"))
-                print(f"!! {b} {tip[:8]}: conflicts with the stack ({', '.join(files) or 'git: ' + (m.stderr or m.stdout).strip()[:120]}) - left out; bring the branch up to date")
-                continue
-            put += 1
-            print(f"stacked {b} {tip[:8]}")
+                left_out.append(tip)
+                print(f"!! {b} {tip[:8]}: conflicts with the stack ({', '.join(files) or 'git: ' + (m.stderr or m.stdout).strip()[:120]}) - left out; "
+                      + ("gone on origin: if the release carries it, drop its declaration" if gone else "bring the branch up to date"))
+            elif git(tree, "diff", "--quiet", "HEAD~1", "HEAD").returncode == 0:
+                git(tree, "reset", "-q", "--hard", "HEAD~1")   # its content stands already (squashed into the release)
+            else:
+                print(f"stacked {b} {tip[:8]}")
         new = git(tree, "rev-parse", "HEAD").stdout.strip()
     finally:
         git(core, "worktree", "remove", "--force", tree, timeout=120)
         shutil.rmtree(tmp, ignore_errors=True)
-    if gone:
-        print(f"gone on origin, no commit named, nothing to stack: {', '.join(gone)}")
-    if not put:
-        return 0
-    have = released | set(subjects(f"{sha}..{new}"))
-    lost = [s for s in subjects(f"{sha}..{old}") if s not in have and s not in waiting]
+    # what the running stack had and the new one has not: commits by patch-id, and edits made inside a merge commit
+    subjects = lambda rev: set(out("log", "--no-merges", "--format=%s", rev).splitlines())  # noqa: E731
+    have = subjects(new).union(*(subjects(t) for t in left_out))
+    waits = set(out("rev-list", *left_out, f"^{sha}").splitlines()) if left_out else set()
+    for ln in out("cherry", "-v", new, old).splitlines():
+        sign, c, subject = ln.split(" ", 2)
+        if sign == "+" and c not in waits:
+            print(f"another version of it stands or waits: {c[:8]} {subject}" if subject in have
+                  else f"!! not in the new stack, no declared branch carries it: {c[:8]} {subject}")
+    for c in out("rev-list", "--merges", f"{new}..{old}").splitlines():
+        r = git(core, "show", "--remerge-diff", "--format=", "--name-only", c)   # git 2.35+
+        if c not in waits and (r.returncode or r.stdout.strip()):
+            print(f"!! merge {c[:8]} of the stack before: " + ("its own edits were not checked (git too old for --remerge-diff)" if r.returncode
+                  else f"edits made in the merge itself are not carried over ({', '.join(r.stdout.split())})"))
     keep = "alpha-stack-before-" + base.replace("tags/", "").replace("/", "-")
     had = out("rev-parse", "--verify", "-q", f"refs/heads/{keep}")
     if had and had != old:   # a second rebuild on the same base: the first stack keeps its name
         keep += "-" + old[:8]
     git(core, "branch", "-f", keep, old)
-    for s in lost:
-        print(f"!! not in the new stack, no declared branch carries it: {s}")
     print(f"the stack before this one: branch {keep} ({old[:8]})")
+    if new == sha:
+        print(f"nothing left to stack: the alpha ends on {base}")
     print(f"STACK {new}")
     return 0
 

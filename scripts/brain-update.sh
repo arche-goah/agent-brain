@@ -476,8 +476,9 @@ if [ -n "$core_plugin" ] && [ -d core ] && [ -e core/.git ]; then
       elif git -C core merge-base --is-ancestor "$have" "$at" 2>/dev/null; then
         alpha_stack="$at"
       elif rebuilt=$("$PY" "$SELF/alpha_catch_up.py" --repo "$BRAIN" --rebuild "tags/$tag" 2>&1 | tr -d '\r'); \
+           [ -z "$rebuilt" ] || printf '%s\n' "$rebuilt" | sed -e '/^STACK /d' -e 's/^/     alpha stack: /'; \
            alpha_stack=$(printf '%s\n' "$rebuilt" | sed -n 's/^STACK //p'); [ -n "$alpha_stack" ]; then
-        printf '%s\n' "$rebuilt" | sed -e '/^STACK /d' -e 's/^/     alpha stack: /'
+        :   # built, or the tag itself when the release carries every declared branch
       elif git -C core checkout -q --detach "$at" 2>/dev/null \
            && git -C core -c user.name=brain-update -c user.email=brain-update@localhost \
                 merge -q --no-edit -m "merge $tag under the running alpha (brain-update)" "$have" >/dev/null 2>&1; then
