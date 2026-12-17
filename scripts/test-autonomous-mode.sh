@@ -413,5 +413,50 @@ mode "'ask me now' next to an off-word still ends the run" "$f" "$NONE" interact
 f="$T/pr4.jsonl"; { user "work through the open points autonomously"; user "I'm back"; } > "$f"
 mode "control: a presence word alone switches nothing off (the run stays, its window opens)" "$f" "$NONE" window
 
+# Every phrase the skills advertise, read by the patterns the core ships (coherence register 2026-12-17: the skill
+# called a word the switch that only opens the mode-confirm question, and duration orders switch nothing at all). The
+# phrases are taken from the skill texts, so a new one is read too. An order phrase that switches nothing must stand in
+# the skill's "switches nothing (...)" list and nowhere else; a close phrase ends the run without a question.
+CF="$T/cf"; mkdir -p "$CF/.claude/rules"; printf '%s\n' '{"mode_confirm": true}' > "$CF/.claude/rules/autonomous-patterns.json"
+node -e '
+const fs = require("fs"); const [helper, skills, tmp, cf, none] = process.argv.slice(1); const M = require(helper);
+const out = (good, s) => console.log((good ? "ok\t" : "bad\t") + s);
+const fold = (s) => s.replace(/\s+/g, " ");
+const quoted = (s) => [...String(s).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+const skill = (n) => fs.readFileSync(`${skills}/${n}/SKILL.md`, "utf8");
+const desc = (t) => t.match(/^description: (.*)$/m)[1];
+const read = (prompts, cwd) => {
+  const f = `${tmp}/phrase.jsonl`;
+  fs.writeFileSync(f, prompts.map((p) => JSON.stringify({ type: "user", message: { role: "user", content: p } })).join("\n") + "\n");
+  return { auto: M.autonomousMode(f, cwd), pending: M.confirmPending(f, cwd) };
+};
+delete process.env.MODE_READING;
+const run = skill("autonomous-run");
+const orders = [...desc(run).matchAll(/" \/ "([^"]+)"/g)].map((m) => m[1]);
+const words = quoted((run.match(/\*\*List run\*\*[^(]*\(([^)]*)\)/) || [])[1]);
+const silent = quoted(fold((run.match(/switches nothing \(([^)]*)\)/) || [])[1] || ""));
+out(orders.length >= 3 && words.length >= 3, `${orders.length} order phrases and ${words.length} list-run words read from the skill`);
+for (const p of [...orders, ...words]) {
+  const on = read([p], none).auto;
+  if (!on) { out(silent.includes(p), `order phrase that switches nothing is named so in the skill: ${p}`); continue; }
+  const c = read([p], cf);
+  out(!c.auto && c.pending && c.pending.direction === "autonomous", `switches, and with mode_confirm only opens the question: ${p}`);
+}
+for (const p of silent) out(orders.includes(p) && !read([p], none).auto, `named as switching nothing, and it does not: ${p}`);
+for (const p of words) out(read([p], none).auto, `list-run word switches with the core patterns alone: ${p}`);
+out(/mode_confirm/.test(run) && /on_patterns/.test(run), "the run skill names mode_confirm and the instance patterns");
+const close = skill("session-close"); const [other, english] = desc(close).split("English equivalents");
+const ends = (p) => !read(["work through the list autonomously", p], none).auto && !read(["work through the list autonomously", p], cf).pending;
+const eng = quoted(english);
+out(eng.length >= 6, `${eng.length} English close phrases read from the skill`);
+for (const p of eng) out(ends(p), `close phrase ends the run without a question: ${p}`);
+const left = quoted(other).filter((p) => !ends(p));
+out(left.length > 0 && /`close_patterns`/.test(close), `${left.length} close phrases need instance data, and the close skill names close_patterns`);
+' "$(native "$M")" "$(native "${SKILLS_DIR:-$_D/../skills}")" "$(native "$T")" "$(native "$CF")" "$(native "$NONE")" > "$T/phrases.txt" 2>&1 || bad "phrase reader: $(tail -3 "$T/phrases.txt")"
+while IFS="$(printf '\t')" read -r verdict what; do
+  case "$verdict" in ok) ok "$what";; bad) bad "$what";; esac
+done < "$T/phrases.txt"
+[ -s "$T/phrases.txt" ] || bad "no phrase was read"
+
 echo
 [ "$fail" -eq 0 ] && echo "autonomous-mode fixtures: ALL passed" || { echo "autonomous-mode fixtures: FAILURE"; exit 1; }

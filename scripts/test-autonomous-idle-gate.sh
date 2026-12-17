@@ -22,7 +22,7 @@ tool() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"
 B="$T/brain"; mkdir -p "$B/.claude"
 check() { # $1 label, $2 transcript, $3 block|allow, [$4 brain root]
   local out r="${4:-$B}"
-  out=$(printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$2")" "$(native "$r")" | CLAUDE_PROJECT_DIR="$(native "$r")" node "$(native "$G")" 2>&1)
+  out=$(printf '{"transcript_path":"%s","cwd":"%s"%s}' "$(native "$2")" "$(native "$r")" "${SID:+,\"session_id\":\"$SID\"}" | CLAUDE_PROJECT_DIR="$(native "$r")" node "$(native "$G")" 2>&1)
   case "$out" in
     *'"decision":"block"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}";;
     *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";;
@@ -244,12 +244,21 @@ check "interactive: every released entry named BLOCKED after measuring" "$f" all
 f="$T/i9.jsonl"; { user "go ahead with the plan"; asst "BLOCKED: pkg-a — the peer's merge"; } > "$f"
 check "interactive: the BLOCKED line without measuring the list (control)" "$f" block "$R"
 # One turn-end law for both modes (operator 2026-11-18): the build-now rule for pin/tag/Windows waits holds
-# interactively too; a HAND STEP line ends an autonomous turn as it ends an interactive one.
+# interactively too. A HAND STEP line in an autonomous run is judged like BLOCKED (coherence register 2026-12-17: it
+# passed with ordered work open and unnamed): the list measured, the other own items named; interactive as before.
 f="$T/i9p.jsonl"; { user "go ahead with the plan"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — waits for the next beta tag"; } > "$f"
 check "interactive: a BLOCKED line that waits on a beta tag is no build blocker (one law)" "$f" block "$R"
 f="$T/i9h.jsonl"; { user "work through everything autonomously"; asst "Done with Z.
 HAND STEP: plug the desk into port 4, then say go"; } > "$f"
-check "autonomous: a HAND STEP line ends it (one law)" "$f" allow "$R"
+check "autonomous: a HAND STEP line without measuring the list" "$f" block "$R"
+f="$T/i9m.jsonl"; { user "work through everything autonomously"; bash_cmd "$MEAS"; asst "Done with Z.
+HAND STEP: plug the desk into port 4, then say go"; } > "$f"
+check "autonomous: a HAND STEP line after measuring, nothing else open" "$f" allow "$R"
+f="$T/i9n.jsonl"; { user "go ahead with the plan, autonomously"; bash_cmd "$MEAS"; asst "HAND STEP: plug the desk into port 4, then say go"; } > "$f"
+check "autonomous: a HAND STEP line with a released entry open and unnamed" "$f" block "$R"
+f="$T/i9o.jsonl"; { user "go ahead with the plan, autonomously"; bash_cmd "$MEAS"; asst "BLOCKED: pkg-a — the desk on port 4, the operator's hand
+HAND STEP: plug the desk into port 4, then say go"; } > "$f"
+check "autonomous: the same with the entry named BLOCKED" "$f" allow "$R"
 f="$T/i9q.jsonl"; { user "work through everything autonomously"; asst "Which first?"; ask; } > "$f"
 check "autonomous: a question-tool call is no end (the one difference: autonomous collects)" "$f" block "$R"
 # Own start findings (2026-11-18, macOS instance): every released entry BLOCKED is no idle end while the session start
@@ -489,19 +498,53 @@ f="$T/wt14.jsonl"; { asst "The release-cut-now entry is ready. Shall I do it?"; 
 check "work-through: a yes to an offer naming an entry by id releases that entry" "$f" block "$WT"
 # The loop watchdog follows the mode (2026-11-03: a list run worked over an hour unarmed). No turn is held for it.
 W="$T/wd"; mkdir -p "$W/.claude"
-wdst() { sed -n 1p "$W/.claude-state/loop-watchdog.state" 2>/dev/null; }
+# One state per session (2026-12-17): wdst reads whatever is armed, so a wrong arm shows whatever its file is called.
+wdst() { local f; for f in "$W"/.claude-state/loop-watchdog*.state; do [ -f "$f" ] && sed -n 1p "$f"; done; }
+export SID=s-one
 f="$T/wd1.jsonl"; { user "work through the open points autonomously"; asst "Done with A."; tool ScheduleWakeup; } > "$f"
 check "autonomous turn end (watchdog case)" "$f" block "$W" >/dev/null
 [ "$(wdst)" = "auto-autonomous-run" ] && ok "an autonomous turn end arms the watchdog when nothing is armed" || bad "not armed: '$(wdst)'"
 f="$T/wd2.jsonl"; { user "hello, what is the state?"; asst "Here is the state."; } > "$f"
+SID=s-two check "interactive turn end of another session" "$f" allow "$W" >/dev/null
+[ "$(wdst)" = "auto-autonomous-run" ] && ok "another session's interactive turn end leaves the guard armed" || bad "another session disarmed it: '$(wdst)'"
 check "interactive turn end (watchdog case)" "$f" allow "$W" >/dev/null
 [ -z "$(wdst)" ] && ok "back in interactive mode the self-armed watchdog is disarmed" || bad "still armed: '$(wdst)'"
 mkdir -p "$W/.claude-state"; printf '%s\n' "night-run" 30 0 0 0 0 > "$W/.claude-state/loop-watchdog.state"
 check "interactive turn end, hand-armed run" "$f" allow "$W" >/dev/null
 [ "$(wdst)" = "night-run" ] && ok "a watchdog armed by hand is left alone (control)" || bad "hand-armed changed: '$(wdst)'"
+SID=s-two check "autonomous turn end beside an un-keyed state" "$T/wd1.jsonl" block "$W" >/dev/null
+[ "$(sed -n 3p "$W/.claude-state/loop-watchdog.state")" = 0 ] && ok "an autonomous turn end beats no state but its own" || bad "another state was beaten"
+rm -rf "$W/.claude-state"
+# A clean end is no life sign (coherence register 2026-12-17: the Stop of a BLOCKED end armed the guard it had just
+# disarmed, which then reports the session as dead). $1 label, $2 transcript, $3 gate verdict, $4 armed|none after.
+wdcase() {
+  check "$1" "$2" "$3" "$W" | grep -a FAIL && fail=1
+  local want=""; [ "$4" = armed ] && want=auto-autonomous-run
+  [ "$(wdst)" = "$want" ] && ok "watchdog: $1 - $4 after it" || bad "watchdog: $1 - expected $4, got '$(wdst)'"
+}
+WDB="core/scripts/loop-watchdog.sh disarm --blocked \"the bridge - a reconnect\""
+AUTO="work through the open points autonomously"
+f="$T/wd3.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; bash_cmd "$WDB"; asst "$BL"; } > "$f"
+wdcase "BLOCKED after disarm --blocked (the incident)" "$f" allow none
+f="$T/wd3u.jsonl"; { user "$AUTO"; bash_cmd "$WDB"; asst "$BL"; } > "$f"
+wdcase "the same end held as unmeasured" "$f" block none
+f="$T/wd3q.jsonl"; { user "$AUTO"; bash_at 5 "$MEAS"; bash_at 4 "$WDB"; asst "$BL"; user "<task-notification>CI green</task-notification>"; asst "Noted."; } > "$f"
+wdcase "a quiet turn while that end stands" "$f" allow none
+wdcase "a later turn that works" "$T/wd1.jsonl" block armed
+f="$T/wd4.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; asst "$BL"; } > "$f"
+wdcase "an accepted BLOCKED end without the disarm call" "$f" allow none
+f="$T/wd5.jsonl"; { user "$AUTO"; bash_cmd "core/scripts/loop-watchdog.sh disarm --session s-dead"; asst "Cleared the old alarm."; } > "$f"
+wdcase "a turn that cleared another session's leftover and works on" "$f" block armed
+rm -rf "$W/.claude-state"
+f="$T/wd6.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: item-c — the suite runs in the background, its notification reports the end"; } > "$f"
+wdcase "a RUNNING line, the run goes on" "$f" allow armed
+mkdir -p "$W/.claude-state"; rm -f "$W"/.claude-state/loop-watchdog*; printf '%s\n' "night-run" 30 0 0 0 0 > "$W/.claude-state/loop-watchdog.s-one.state"
+check "BLOCKED end of a hand-armed run" "$T/wd4.jsonl" allow "$W" >/dev/null
+[ "$(wdst)" = "night-run" ] && ok "a guard armed by hand is not ended by the gate at a BLOCKED end (control)" || bad "hand-armed: '$(wdst)'"
 rm -rf "$W/.claude-state"
 LOOP_WATCHDOG_AUTO=0 check "switch off" "$T/wd1.jsonl" block "$W" >/dev/null
 [ -z "$(wdst)" ] && ok "LOOP_WATCHDOG_AUTO=0 arms nothing (control)" || bad "armed although switched off"
+unset SID
 # A watcher event that reports only this instance's own doing ends the turn without a continuation (operator decision
 # 2026-11-05 after measuring the holds by kind of turn); a peer's event still needs one.
 K="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$_D/../helpers/instance-key-gate.cjs")")"

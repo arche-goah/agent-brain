@@ -239,8 +239,8 @@ or externally effective step, show it is met. Carrier
 `core/helpers/conditional-order-gate.cjs` (words: `.claude/rules/condition-patterns.json`).
 Named turn ends: **a hand step for the operator** — finish the independent work, arm the
 watcher, end with the command block; **a remark the operator repeats** about an artifact
-(thinking-protocol #5) — stop, mirror, get the yes; **a status message in a long run** —
-only with the continuation armed (`ScheduleWakeup` or a watcher).
+(thinking-protocol #5) — stop, mirror, get the yes. With own work open the idle gate's end
+lines decide (Order Fidelity, Carriers); an armed wakeup is none.
 
 **Mechanically secured:** `core/helpers/mechanism-guard.cjs` blocks shortcuts with a
 documented path unless a `# MECHANISM-OK: <reason>` marker is given; rules from the
@@ -326,8 +326,8 @@ History: core/docs/rule-history.md, "A Needed Reload Is Not a Wait State (operat
 10. **What the operator just criticised is not re-released unseen** (2026-08-19).
 
 **Carriers** (operator decision 2026-11-03, HARD needs a mechanical check): #3
-`core/helpers/autonomous-idle-gate.cjs` (an idle end with own work open - in either run mode since 2026-11-18 - needs one of the gate's
-end lines `BLOCKED:`, `POOL EMPTY:`, `LIST EMPTY:` or `RUNNING:` (only over a live background run), measured; the gate is their one source), #7 in its conditional part only — `core/helpers/conditional-order-gate.cjs` (a
+`core/helpers/autonomous-idle-gate.cjs` (an idle end with own work open - in either run mode since 2026-11-18 - needs one of the
+end lines in the gate's header, their one source, measured), #7 in its conditional part only — `core/helpers/conditional-order-gate.cjs` (a
 condition word holds the first expensive call). The rest of #7 ("own notes are not orders",
 "settle WHICH machine first") and the other items carry none and rank with the instance's rule
 files (`thinking-protocol.md`, Priority Hierarchy).
