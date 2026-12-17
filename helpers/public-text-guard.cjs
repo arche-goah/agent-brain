@@ -128,7 +128,10 @@ const QUOTED = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
 // review of #1043, 2026-12-14: each one was no write here, its post went out unread)
 const GH_WORD = /(^|[\s;&|(])(?:"(?:[^"]*[\\/])?gh(?:\.exe)?"|'(?:[^']*[\\/])?gh(?:\.exe)?'|[^\s;&|()'"]*[\\/]gh(?:\.exe)?|gh\.exe)(?=\s)/gi;
 const ghWord = (s) => s.replace(GH_WORD, '$1gh');
-function commandParts(cmd) {
+// A backslash at a line end continues the line: joined first, or a `gh api <endpoint>` with its `-f body=...` on the next line
+// falls into two parts and neither is a write (builder's deep review of #1043, 2026-12-17).
+function commandParts(text) {
+  const cmd = String(text).replace(/\\\r?\n/g, '');
   const outside = segments(cmd).map((s) => ({ judge: ghWord(s).replace(QUOTED, '""').trim(), raw: ghWord(s).trim() }));
   return [...outside, ...ranTexts(cmd).flatMap((t) => segments(t).map((s) => ({ judge: ghWord(s).trim(), raw: ghWord(s).trim() })))];
 }
@@ -568,8 +571,12 @@ function gate(input, script) {
     // its own repo literally and nothing else publishing, is judged post by post - a name in the private post is no text
     // for the public one. Anything else (a gh post without its own repo, a git text call, a push, a command the reader
     // cannot read) keeps the whole-command judgement: unsure means stricter.
-    const posts = shellSegments(cmd, ps) ? ghWriteParts(cmd) : [];
-    if (posts.length > 1 && posts.every((p) => ownRepo(p.raw)) && !allCalls(cmd, cwd, ps).some((c) => PUBLISHING.includes(c.sub))) {
+    // The posts are cut at the shell reader's own spans, and only when both readers count the same posts: cut at the plain
+    // splitter's, a text behind a line break, `$( )` or a quote idiom was in no post and went out unread. A `$` in a post may need
+    // an assignment before it: the whole command is judged then (builder's deep review of #1043, 2026-12-17).
+    const posts = (shellSegments(cmd, ps) || []).filter((w) => { const g = w.findIndex(isGh); return g >= 0 && ghCallWrites(w, g); })
+      .map((w) => ({ raw: cmd.slice(w.spans[0][0], w.spans[w.spans.length - 1][1]) }));
+    if (posts.length > 1 && posts.length === ghWriteParts(cmd).length && posts.every((p) => ownRepo(p.raw) && !/\$/.test(p.raw)) && !allCalls(cmd, cwd, ps).some((c) => PUBLISHING.includes(c.sub))) {
       for (const p of posts) {
         const rc = gate(Object.assign({}, input, { tool_input: { command: p.raw } }));
         if (rc) return rc;

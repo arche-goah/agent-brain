@@ -99,7 +99,9 @@ function gitCalls(cmd, cwd, ps) {
   // drops an env value - stricter, never looser. A sourced file or `eval` may set any name: see the loop below.
   const cmdText = String(cmd || '');
   const bare = new Set(cmdText.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*/g, ' ').match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
-  for (const k of Object.keys(vars)) if (bare.has(k)) delete vars[k];
+  // CLAUDE_*: the harness gives them to the hook, not to the shell the tool runs - there `git -C "$CLAUDE_PROJECT_DIR"` is
+  // `git -C ""`, the folder the command is in (builder's deep review of #1043, 2026-12-17: both unset in the tool shell).
+  for (const k of Object.keys(vars)) if (bare.has(k) || /^CLAUDE_/.test(k)) delete vars[k];
   // ...except what the shell keeps itself: `$PWD` is the folder the command is in, `$OLDPWD` the one before its last
   // `cd`, never the hook's (Windows review of #1043: with the hook's PWD a private folder, `git -C "$PWD" commit` in a
   // public tool cwd passed a named commit). Both follow every `cd` below; an OLDPWD the command never set is unknown.

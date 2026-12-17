@@ -569,4 +569,24 @@ expect "a cd in the background: blocks"                           block "$T/pubc
 expect "cd <private> && a named post passes (control)"            allow "$T/pubclone" "cd $NT/privclone && gh pr comment 1 --body \"zorbalina\""
 expect "a cd into a folder made by the command passes in private" allow "$T/privclone" 'mkdir -p sub2 && cd sub2 && gh pr comment 1 --body "zorbalina"'
 
+# Builder's deep review of #1043 (2026-12-17): a text behind a line continuation, a substitution or a quote idiom fell out
+# of the post it belongs to; a variable only the hook has named the wrong folder.
+expect "gh api, field on a continuation line: blocks"             block "$T/privclone" 'gh api repos/o/pub/issues/1/comments \
+  -f body="hi zorbalina"'
+expect "gh api, method and field on continuation lines: blocks"   block "$T/privclone" 'gh api \
+  --method POST repos/o/pub/issues/1/comments \
+  -f body="hi zorbalina"'
+expect "gh api on continuation lines to a private repo passes"    allow "$T/pubclone" 'gh api repos/o/priv/issues/1/comments \
+  -f body="hi zorbalina"'
+expect "two posts, the first text on a continuation line: blocks" block "$T/privclone" 'gh pr comment 1 -R o/pub \
+ --body "hi zorbalina"
+gh pr comment 2 -R o/pub --body "ok"'
+expect "two posts, the first text in a substitution: blocks"      block "$T/privclone" "gh pr comment 1 -R o/pub --body \$(cat $NT/named.md); gh pr comment 2 -R o/priv --body ok"
+expect "two posts sharing a folder variable, clean files: passes" allow "$T/privclone" "D=$NT; gh issue comment 1 -R o/pub --body-file \$D/clean.md; gh issue comment 2 -R o/pub --body-file \$D/clean.md"
+for v in 'git -C "$CLAUDE_PROJECT_DIR" commit -m "zorbalina"' 'cd "$CLAUDE_PROJECT_DIR" && git commit -m "zorbalina"' 'cd "${CLAUDE_PROJECT_DIR}" && gh pr comment 1 --body "zorbalina"'; do
+  json=$(CWD="$(native "$T/pubclone")" CMD="$v" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "a folder only the hook knows, public cwd: blocks ($v)" || bad "$v (rc=$rc, want block)"
+done
+
 fixture_end
