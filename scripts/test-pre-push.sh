@@ -22,6 +22,7 @@ PUSH_TEMP_ROOTS=$(native "$TMP"); export PUSH_TEMP_ROOTS   # native form: the ho
 
 B="$TMP/brain"; HOOKS="$B/core/helpers/git-hooks"; mkdir -p "$HOOKS" "$B/.claude/rules"
 cp "$HERE/../helpers/git-hooks/pre-push" "$HOOKS/pre-push"; chmod +x "$HOOKS/pre-push"
+mkdir -p "$B/core/scripts"; cp "$HERE/leak-scan.py" "$B/core/scripts/leak-scan.py"   # the hook imports the one mask rule from it
 export GIT_CONFIG_GLOBAL="$(native "$TMP/gitconfig")" GIT_CONFIG_NOSYSTEM=1
 printf '[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n[core]\n\thooksPath = %s\n' \
   "$(native "$HOOKS")" > "$GIT_CONFIG_GLOBAL"

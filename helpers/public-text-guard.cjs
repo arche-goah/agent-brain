@@ -92,6 +92,7 @@ function partiesList() {
 // account every PR shows, and a person name inside a login ("<name>-lights") is no leak of the name - masked before
 // matching, as leak-scan does (2026-12-14, Windows MA3 instance: its login holds a watch-list name and every core commit
 // of that side was refused as "the commit author").
+const AUTHOR_IN_CMD = /(?:--author[=\s]+|-c\s+["']?(?:user|author|committer)\.(?:name|email)=|\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)=|\$env:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=\s*)("[^"]*"|'[^']*'|[^\s;&|]+)/gi;
 function accountsOf(root) {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'leak-names.json'), 'utf8'));
@@ -100,8 +101,13 @@ function accountsOf(root) {
     return [];
   }
 }
-const maskAccounts = (text, accounts) => accounts.reduce((t, a) =>
-  t.replace(new RegExp(`(?<![\\w-])${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'gi'), '<account>'), String(text));
+// The JS copy of scripts/leak-scan.py mask_accounts(), the one rule (held equal by scripts/test-public-text-guard.sh):
+// a login masks only as a whole word; an account equal to a watched name masks nothing (review of #1051).
+const maskAccounts = (text, accounts, names = []) => {
+  const bare = new Set(names.map((n) => String(n).toLowerCase()));
+  return accounts.filter((a) => !bare.has(String(a).toLowerCase())).reduce((t, a) =>
+    t.replace(new RegExp(`(?<![\\w-])${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'gi'), '<account>'), String(text));
+};
 
 function watchList(root) {
   try {
@@ -530,7 +536,16 @@ function gate(input, script) {
   const published = []; // the texts that reach GitHub, for the leak-scan patterns below
   const scan = (text, where, isText = true, masked = accounts) => {
     if (isText) published.push(String(text));
-    for (const m of maskAccounts(text, masked).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
+    for (const m of maskAccounts(text, masked, names).normalize('NFC').matchAll(rx)) if (!found.has(m[1].toLowerCase())) found.set(m[1].toLowerCase(), where);
+  };
+  // An author, from git or named in the command: a private address is no login, also when it starts with one - only the
+  // noreply address is masked.
+  const scanAuthor = (who, where) => {
+    scan(who, where, false);
+    for (const m of who.matchAll(/<([^>]*)>|[^\s<>]+@[^\s<>]+/g)) {
+      const mail = m[1] === undefined ? m[0] : m[1];
+      if (!/@users\.noreply\.github\.com$/i.test(mail)) scan(mail, where, false, []);
+    }
   };
   const pub = publishedText(cmd, ps);
   const unreadable = []; // what the guard could not read: a shell variable, a file node cannot open
@@ -565,11 +580,14 @@ function gate(input, script) {
       const ident = execFileSync('git', ['-C', dir, 'var', 'GIT_AUTHOR_IDENT'],
         { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().replace(/\s+\d+\s+[+-]\d{4}\s*$/, '');
       const who = 'the commit author - set git config --local user.name/user.email to the account and its noreply address';
-      scan(ident, who, false);
-      // a private address is no login, also when it starts with one: only the noreply address is masked
-      const mail = (/<([^>]*)>\s*$/.exec(ident) || [])[1] || '';
-      if (!/@users\.noreply\.github\.com$/i.test(mail)) scan(mail, who, false, []);
+      scanAuthor(ident, who);
     } catch (e) { /* no identity: git refuses the commit itself */ }
+    // ...and an author the command names itself overrides the clone's: --author, -c user.name/user.email, a
+    // GIT_AUTHOR_*/GIT_COMMITTER_* prefix or a PowerShell $env: assignment (review of #1051, Windows instance: each
+    // passed a named author into a public repo - the guard read only git var). Rebasing over a named committer is not read.
+    for (const m of cmd.matchAll(AUTHOR_IN_CMD)) {
+      scanAuthor(unquote(m[1]), 'the commit author named in the command - use the account and its noreply address');
+    }
   }
   if (!found.size && !unreadable.length && !published.some((t) => t.trim())) return 0;
   const repos = targetRepos(cmd, cwd, ps);
@@ -616,4 +634,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, isWrite, referencedFiles, targetRepos, publishedText, shellSegments, nativePath, ownGuardFixture };
+module.exports = { gate, isWrite, maskAccounts, referencedFiles, targetRepos, publishedText, shellSegments, nativePath, ownGuardFixture };

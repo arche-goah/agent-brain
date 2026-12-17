@@ -12,6 +12,7 @@ native() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PY=python3; "$PY" -c "import sys" >/dev/null 2>&1 || PY=python
 . "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, assert_block/allow, RESULT line (fixture-lib.sh)
 if [ $# -ge 1 ]; then GATE="$1"; else
   need_subject GATE helpers/public-text-guard.cjs
@@ -94,6 +95,27 @@ expect "  ... its message still blocks with the bare name"     block "$T/acctclo
 expect "a post naming the listed account passes"              allow "$T" 'gh pr comment 1 -R o/pub --body "thanks @Zorbalina-lights"'
 git -C "$T/acctclone" config user.name "Zorbalina-other"; git -C "$T/acctclone" config user.email "124+Zorbalina-other@users.noreply.github.com"
 expect "a login that is not listed still blocks (control)"    block "$T/acctclone" 'git commit -m "clean message"'
+# Review of #1051 (Windows instance, non-blocking, follow-up): an author named IN the command - --author, -c user.name /
+# user.email, GIT_AUTHOR_*/GIT_COMMITTER_* as a prefix (bash) or $env: (PowerShell) - is the commit's author too; the
+# guard read only the clone's configuration (git var).
+expect "--author=<named> in a public clone blocks"           block "$T/pubclone" 'git commit --author="Zorbalina Example <z@example.org>" -m "clean"'
+expect "--author <named> (space) in a public clone blocks"   block "$T/pubclone" "git commit --author 'Zorbalina Example <z@example.org>' -m clean"
+expect "-c user.name=<named> in a public clone blocks"       block "$T/pubclone" 'git -c user.name="Zorbalina Example" commit -m "clean"'
+expect "-c user.email=<named> in a public clone blocks"      block "$T/pubclone" 'git -c user.email=zorbalina@example.org commit -m "clean"'
+expect "GIT_AUTHOR_NAME=<named> as a prefix blocks"          block "$T/pubclone" 'GIT_AUTHOR_NAME="Zorbalina Example" git commit -m "clean"'
+expect "GIT_COMMITTER_EMAIL=<named> as a prefix blocks"      block "$T/pubclone" 'GIT_COMMITTER_EMAIL=zorbalina@example.org git commit -m "clean"'
+expect "--author=<listed account> passes (control)"          allow "$T/pubclone" 'git commit --author="Zorbalina-lights <123+Zorbalina-lights@users.noreply.github.com>" -m "clean"'
+expect "--author=<listed account> with a private address blocks" block "$T/pubclone" 'git commit --author="Zorbalina-lights <Zorbalina-lights@example.org>" -m "clean"'
+expect "-c user.email=<private address> blocks"             block "$T/pubclone" 'git -c user.email=Zorbalina-lights@example.org commit -m "clean"'
+expect "--author=<named> in a private clone passes (control)" allow "$T/privclone" 'git commit --author="Zorbalina Example <z@example.org>" -m "clean"'
+pse=$(json=$(CMD='$env:GIT_AUTHOR_NAME = "Zorbalina Example"; git commit -m clean' CWD="$NT/pubclone" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
+[ "$pse" = 2 ] && ok "PowerShell \$env:GIT_AUTHOR_NAME = <named> blocks" || bad "PowerShell \$env:GIT_AUTHOR_NAME = <named> blocks (rc=$pse)"
+# The mask rule lives in ONE place, scripts/leak-scan.py mask_accounts(); the guard's JS copy is held equal to it here.
+for s in "thanks @Zorbalina-lights" "zorbalina-lights and zorbalina" "x-Zorbalina-lights" "Zorbalina-lightsx" "ZORBALINA-LIGHTS!"; do
+  js=$(node -e 'process.stdout.write(require(process.argv[1]).maskAccounts(process.argv[2], ["Zorbalina-lights", "zorbalina"], ["zorbalina"]))' "$(native "$GATE")" "$s")
+  py=$("$PY" -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("ls", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.stdout.write(m.mask_accounts(sys.argv[2], ["Zorbalina-lights", "zorbalina"], ["zorbalina"]))' "$(native "$ROOT/scripts/leak-scan.py")" "$s")
+  [ -n "$js" ] && [ "$js" = "$py" ] && ok "mask parity guard/leak-scan: '$s' -> '$js'" || bad "mask parity: '$s' js='$js' py='$py'"
+done
 # A write word INSIDE quotes is data (measured 2026-10-29 on the macOS instance: a grep pattern "a|git tag|b" in a
 # clone with a named author was refused as a tag); a quoted command that a shell RUNS stays a write.
 expect "write word inside a quoted grep pattern passes"     allow "$T/namedclone" 'git grep -n -E "heredoc|git tag|gh pr merge" -- x'
@@ -394,6 +416,13 @@ expect "a non-ASCII name (NFC) blocks"                      block "$T" "gh pr co
 expect "a non-ASCII name (NFD) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFD\""
 expect "a longer word around it is no hit (control)"        allow "$T" "gh pr comment 1 -R o/pub --body \"$(printf 'jozb\303\251x')\""
 
+# Review of #1051 (non-blocking): an `accounts` entry equal to a watched name would mask that name in every text -
+# ignored in all readers (the list says which login is public, never which name is free).
+cp "$B/.claude/rules/leak-names.json" "$T/leak-names.saved"
+printf '{"names": ["zorbalina"], "instances": ["zorba-rig"], "accounts": ["Zorbalina-lights", "ZORBALINA"]}\n' > "$B/.claude/rules/leak-names.json"
+expect "an account equal to a watched name masks nothing"   block "$T" 'gh pr comment 1 -R o/pub --body "thanks zorbalina"'
+expect "  ... the real login is still masked (control)"     allow "$T" 'gh pr comment 1 -R o/pub --body "thanks @Zorbalina-lights"'
+cp "$T/leak-names.saved" "$B/.claude/rules/leak-names.json"
 # Target forms the reader missed (macOS deep review of #1043, 2026-12-14; each passed at the base with a name):
 # repo by env, quoted or attached -R, a PR URL, a variable in repos/, a slug inside the body in a public clone,
 # text from stdin, gh by path, quoted or as gh.exe.
