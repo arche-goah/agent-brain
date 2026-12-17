@@ -630,6 +630,53 @@ run_case act-tag block Bash '{"command":"gh repo edit --description x"}' "$CIC"
 cls_rec act-merge '{"condition":true,"condition_action":[]}' "something else entirely"
 run_case act-merge block Bash '{"command":"gh pr merge 12 --merge"}' "$CIC"
 
+# --- deep review of train/next e654e413 (macOS instance): outward steps #1021 and #1038 let through
+dr() { # $1 session, $2 prompt, $3 model json or "" (no record), $4 command json, $5 block|allow
+  { printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+    printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":%s}}\n' "$(js "$2")"; } > "$T/$1.jsonl"
+  if [ -n "$3" ]; then cls_rec "$1" "$3" "$2"; else rm -f "$CIC/.claude-state/intent-classifier.jsonl"; fi
+  run_case "$1" "$5" Bash "$4" "$CIC"
+}
+REL='{"condition":true,"condition_action":["release"]}'; MRG='{"condition":true,"condition_action":["merge"]}'
+NIL='{"condition":true,"condition_action":[]}'
+# a tag push whose ref is a variable or stands on a continued line, and the forms that carry tags without naming one
+dr dr-tag-var "$TAGP" "$REL" '{"command":"git push origin \"$TAG\""}' block
+dr dr-tag-var-v "$TAGP" "$REL" '{"command":"git push origin v${V}"}' block
+dr dr-tag-var-quoted-v "$TAGP" "$REL" '{"command":"V=2.1.15; git push origin \"v$V\""}' block
+dr dr-tag-word-var "$TAGP" "$REL" '{"command":"git push origin tag \"$TAG\""}' block
+dr dr-tag-cont "$TAGP" "$REL" '{"command":"git push origin \\\n  v2.1.15"}' block
+dr dr-follow-cont "$TAGP" "$REL" '{"command":"git push \\\n  --follow-tags origin main"}' block
+dr dr-mirror "$TAGP" "$REL" '{"command":"git push --mirror origin"}' block
+dr dr-follow-config "$TAGP" "$REL" '{"command":"git -c push.followTags=true push origin main"}' block
+dr dr-tag-prefixed "$TAGP" "$REL" '{"command":"git push origin core-v2.1.15"}' block
+# controls: a variable outside the push's own arguments, and a plain branch, are no release
+dr dr-var-outside "$TAGP" "$REL" '{"command":"git -C \"$REPO\" push origin feat/x; echo rc=$?"}' allow
+dr dr-var-echo "$TAGP" "$REL" '{"command":"git commit -q -F m.txt && git push -q -u origin feat/x; echo \"push=$?\"; echo \"push $?\""}' allow
+# a branch pushed onto main is a merge without a PR; a bare push of main is not told from a commit
+dr dr-merge-refspec "$TAGP" "$MRG" '{"command":"git push origin staging:main"}' block
+dr dr-merge-bare-main "$TAGP" "$MRG" '{"command":"git push origin main"}' allow
+# the list never outvotes a condition sentence: one behind a particle sentence, or one that says to wait
+dr dr-second-push "That looks better then. Once CI is green, push it." "$MRG" '{"command":"git push origin feat/x"}' block
+dr dr-second-merge "That looks better then. Once CI is green, merge it." "$NIL" '{"command":"gh pr merge 12 --merge"}' block
+dr dr-second-other "That looks better then. Once CI is green, merge it." "$MRG" '{"command":"git push origin feat/x"}' allow
+dr dr-wait-empty "then wait until I am back" "$NIL" '{"command":"git push origin feat/x"}' block
+dr dr-hold-off-empty "Hold off until I am back, then go on." "$NIL" '{"command":"gh release create v2"}' block
+dr dr-particle-empty "that would look better aligned then" "$NIL" '{"command":"git push origin feat/x"}' allow
+# ... but a wait word in a message whose condition only the classifier read is not that condition (replay 2026-12-17)
+dr dr-wait-elsewhere "Nach #217 und #195 weiter, the others wait" "$NIL" '{"command":"git push origin feat/x"}' allow
+# a delegated decision without a record: the sentence names no step, the event is the other one's answer
+dr dr-clear-with "clear it with Alex first" "" '{"command":"gh pr merge 12 --merge"}' block
+dr dr-ask-first "ask Alex first" "" '{"command":"gh pr merge 12 --merge"}' block
+dr dr-decides "Alex decides" "" '{"command":"gh release create v2"}' block
+dr dr-up-to "that is up to Alex to decide" "" '{"command":"gh pr merge 12 --merge"}' block
+# the looser record (no prompt text kept) that reads a condition confirms a sentence naming no step; without it: released
+{ printf '{"message":{"role":"user","content":"earlier prompt"}}\n'
+  printf '{"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"user","content":"then it holds"}}\n'; } > "$T/dr-loose.jsonl"
+printf '{"at":"2026-12-12T10:00:03.000Z","session":"dr-loose","mode":"hook","model":{"condition":true}}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case dr-loose block Bash '{"command":"gh release create v2"}' "$CIC"
+rm -f "$CIC/.claude-state/intent-classifier.jsonl"
+run_case dr-loose allow Bash '{"command":"gh release create v2"}' "$CIC"
+
 # --- the record keeps the RAW first 160 characters; a long prompt with a whitespace run in its head met its own record
 # only after folding both the same way (2026-12-12: a 764-character answer, its record read no condition, a push held)
 WS="Should the other brain switch the reply classifier on too?   It costs one model call per turn end,  measured at under a cent.
