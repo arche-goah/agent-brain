@@ -36,6 +36,11 @@ tgt() { node -e 'const m=require(process.argv[1]);process.stdout.write(JSON.stri
   && ok "target: a PR URL in the subject is not the target" || bad "target with a subject URL"
 [ "$(tgt 'gh pr merge https://github.com/o/r/pull/67 --squash')" = '{"repo":"o/r","nr":"67"}' ] \
   && ok "target: the PR URL as the argument is the target (control)" || bad "target URL argument"
+# every form of the repo flag gh takes (Windows review of #1065: -R=V and a host returned no target, so nothing was checked)
+for f in '-R=o/core' '-Ro/core' '--repo=o/core' '-R github.com/o/core' '--repo=github.com/o/core'; do
+  [ "$(tgt "gh pr merge 8 $f --merge")" = '{"repo":"o/core","nr":"8"}' ] \
+    && ok "target: $f is read" || bad "target with $f: $(tgt "gh pr merge 8 $f --merge")"
+done
 grep -q "require('./merge-request-gate.cjs').target(cmd, ps)" "$ROOT/helpers/content-review-gate.cjs" \
   && grep -q "mrg.mergeTarget(calls\[0\])" "$ROOT/helpers/mechanism-guard.cjs" \
   && ok "content-review-gate and mechanism-guard read the merge target through it" || bad "a second merge-target reader is back"

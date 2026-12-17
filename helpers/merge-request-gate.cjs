@@ -59,14 +59,16 @@ function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh`
   let sel = '';
   for (let i = 3; i < w.length; i++) {
     const x = String(w[i]);
-    if (/^--repo=/.test(x)) { repo = x.slice(7); continue; }
+    const glued = /^(?:--repo=|-R=?)(.+)$/.exec(x);   // --repo=V, -R=V, -RV
+    if (glued) { repo = glued[1]; continue; }
     if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
     if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
     if (!x.startsWith('-') && !sel) sel = x;
   }
   const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
   if (url) return { repo: url[1], nr: url[2] };
-  return /^\d+$/.test(sel) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, nr: sel } : null;
+  const slug = /^(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+)$/.exec(repo);   // gh's [HOST/]OWNER/REPO
+  return /^\d+$/.test(sel) && slug ? { repo: slug[1], nr: sel } : null;
 }
 // The first merge call's target; a command the parser cannot read keeps the old line regex (ponytail: an unreadable
 // command, rare - the gate then checks what the line names, as before).
@@ -75,7 +77,7 @@ function target(cmd, ps) {
   if (calls) return calls.length ? mergeTarget(calls[0]) : null;
   const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(cmd);
   if (url) return { repo: url[1], nr: url[2] };
-  const repo = /(?:-R|--repo)[=\s]+["']?([\w.-]+\/[\w.-]+)/.exec(cmd);
+  const repo = /(?:-R|--repo)[=\s]+["']?(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+)/.exec(cmd);
   const nr = /\bgh\s+pr\s+merge\s+(?:(?:-R|--repo)[=\s]+\S+\s+)?["']?(\d+)\b/.exec(cmd);
   return repo && nr ? { repo: repo[1], nr: nr[1] } : null;
 }
