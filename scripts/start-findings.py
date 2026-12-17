@@ -23,7 +23,8 @@ State: <brain>/.claude-state/start-findings.json (instance state, never committe
                  stays the key, fp says whether what the start measures changed
   handled_at, handled_by, handled_how, handled_session, handled_fp, handled_day   set by `handled`; cleared (and
                  `reopened` counted) when the finding is back at a later session start WITH A CHANGED fp, or with the
-                 same fp on a later local day - a fix that did not hold is not a fix, but the same measurement
+                 same fp on a later local day from the second start since the mark on (handled_prints), or after
+                 a start that no longer printed it - a fix that did not hold is not a fix, but the same measurement
                  re-printed on the day of the mark is no new finding (2026-12-05, below; 2026-12-15 in update())
   waiting        {on, why, until, fp, at} set by `wait`: the finding waits on another party or a date and is neither
                  workable now nor done; it ends (and the finding is open again, `wait_ended` says why) when `until` has
@@ -292,19 +293,25 @@ def update(st, found, session, op_rx, day=None):
             e["sessions_seen"] = int(e.get("sessions_seen", 0)) + 1
             # handled stays handled while the start measures the same content ON THE DAY it was marked (a start can
             # print a result measured before the fix - 36e8a9eb six times in one day, 2026-12-05); a change reopens
-            # it, and so does the same content on a LATER day: by then every cached result was measured again, so a
-            # finding still printed is a fix that did not hold (2026-12-15, macOS instance: 55 of 341 findings came
-            # back after "handled", 224 times; 54f863f3 stood three days under a mark whose cause was another one).
+            # it, and so does the same content on a LATER day, from the second start since the mark on: a start prints
+            # the result the start before it measured, so the first one after the mark can still show the state before
+            # the fix, on the next day too (builder's deep review of #1058); the second one cannot. Still printed
+            # there, the fix did not hold (2026-12-15, macOS instance: 55 of 341 findings came back after "handled",
+            # 224 times; 54f863f3 stood three days under a mark whose cause was another one). A finding that a start
+            # since the mark no longer printed and that is back is a new occurrence, whatever its window says.
             # What is not done but waits goes through `wait`. An old mark without handled_fp keeps the old rule.
             # A finding that counts a window of history ("... (last 14 days)", gate-health) keeps its unchanged count
             # until the window has passed - unchanged means nothing new happened, so it is reopened only after that.
             marked = e.get("handled_day") or local_day(e.get("handled_at", ""))
             marked_day = e.get("handled_until") or (window_end(e["text"], marked) if marked else "") or marked
+            if e.get("handled_at"):
+                e["handled_prints"] = int(e.get("handled_prints", 0)) + 1
             if e.get("handled_at") and e.get("handled_session") != session and (
-                    e.get("handled_fp") != e["fp"] or marked_day < day):
+                    e.get("handled_fp") != e["fp"] or e.get("closed_at", "") >= e["handled_at"]
+                    or (marked_day < day and e["handled_prints"] >= 2)):
                 e["reopened"] = int(e.get("reopened", 0)) + 1
                 e["last_handled"] = {x: e.pop(x) for x in ("handled_at", "handled_by", "handled_how", "handled_session", "handled_fp",
-                                                          "handled_day", "handled_until") if x in e}
+                                                          "handled_day", "handled_until", "handled_prints") if x in e}
         w = e.get("waiting")
         if w:
             ended = "its date passed" if w.get("until") and w["until"] < day else (
@@ -431,7 +438,10 @@ def window_end(text, base=None):
     m = WINDOW.search(text)
     if not m:
         return ""
-    return (date.fromisoformat(base or today()) + timedelta(days=math.ceil(float(m.group(1))))).isoformat()
+    try:
+        return (date.fromisoformat(base or today()) + timedelta(days=math.ceil(float(m.group(1))))).isoformat()
+    except (ValueError, OverflowError):   # CHECK-OK: an old mark whose stamp is no date, or a window past the calendar's end - no window, the day rule applies
+        return ""
 
 
 def cmd_handled(a, root):
@@ -444,9 +454,10 @@ def cmd_handled(a, root):
         e.update(handled_at=now(), handled_by=a.by, handled_how=a.how, handled_session=st.get("last_session", ""),
                  handled_fp=e.get("fp", ""), handled_day=today(), handled_until=window_end(e.get("text", "")))
         e.pop("waiting", None)
+        e.pop("handled_prints", None)
         save(root, st)
     print(f"{a.id} handled: {a.how} - it counts as done once a start on a later day no longer prints it; still"
-          " printed then, it is reopened. A finding that waits on someone or a date: start-findings.py wait")
+          " printed on a later day by the second start since the mark, it is reopened. A finding that waits on someone or a date: start-findings.py wait")
     return 0
 
 
