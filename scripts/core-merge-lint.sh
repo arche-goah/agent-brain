@@ -125,6 +125,8 @@ fixtures_run "$PWD" "$MLOGS" < "$MLOGS/.list"
 while IFS= read -r t; do
   [ -n "$t" ] || continue
   fx_fail=$((fx_fail + 1)); echo "  FAIL fixture on the merged state: scripts/$(basename "$t")"
+  # the log is removed below: its tail is the only trace of WHY (until 2026-12-15 the file name alone)
+  [ -f "$MLOGS/$(basename "$t").log" ] && tail -n 8 "$MLOGS/$(basename "$t").log" | sed 's/^/      | /'
 done < <(sort "$MLOGS/.failed")
 rm -rf "$MLOGS"
 [ "$fx_fail" -eq 0 ] || rc=1
