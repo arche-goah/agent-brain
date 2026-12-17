@@ -1194,7 +1194,7 @@ MESSAGES = {
     "wrapper": "!! local machinery: {n} same-named instance wrapper(s) only call the core item: {x} — remove the wrapper and call the core one directly",
     "contradiction": "!! local machinery: {n} item(s) are declared in two contradicting places: {x} — decide which one is true and fix the other",
     "shadow": "!! local machinery: {n} instance item(s) shadow a core item of the same name: {x} — use the core one and remove the copy, or rename it if it is a different tool",
-    "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired: {x} — unwire the copy and its wiring now (the core carries it)",
+    "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired or declared: {x} — unwire the copy and its wiring now, and drop the declaration (the core carries it)",
     "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
     "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
@@ -1244,9 +1244,18 @@ def main(argv):
     # fetched is named even when an older remote ref exists (review of #864: a failed fetch looked like "carried").
     try:
         import alpha_catch_up
+        rows = alpha_catch_up.behind(a.repo, decl)
+        # A branch gone on origin whose last commit the PINNED core carries is released, not behind: only its declaration
+        # is left (2026-12-17, macOS instance: 71 of 80 "behind" branches were these, and stacking them does nothing).
+        # The pin, not the checkout: a member the running stack carries ahead of its release still needs its declaration.
+        pin = (git("-C", a.repo, "ls-tree", "HEAD", "core").split() + [""] * 3)[2]
+        core = str(C.root / "core")
+        released = {b for b, _k, _n, tip, note in rows if pin and tip and note.endswith("gone on origin")
+                    and git("-C", core, "merge-base", tip, pin).strip() == tip}
+        found["caughtup"] += [f"{', '.join(k)} (branch {b}, the pin carries it)" for b, k, *_ in rows if b in released]
         found["alphabehind"] = [f"{b} ({', '.join(k)}): " + (f"{n} commit(s) ahead" if n else "") + (", " if n and note else "")
                                 + (f"{note} (counted from the last fetched ref)" if note and n is not None else note)
-                                for b, k, n, _tip, note in alpha_catch_up.behind(a.repo, decl) if n is None or n > 0 or note]
+                                for b, k, n, _tip, note in rows if b not in released and (n is None or n > 0 or note)]
     except ImportError:  # a copy run outside scripts/ (fixture negative controls)
         found["alphabehind"] = []
     try:
