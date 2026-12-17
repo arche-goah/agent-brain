@@ -288,6 +288,28 @@ vpr '["Finding taken in 7cf25f02: **F2** fixed, the lock is freed\n@K"]'
 probe "  ... '**F2** fixed' on the answer line raises nothing (control)" "$M" allow
 vpr '["All findings taken in 7cf25f02, the `**F1**` form is quoted here only\n@K"]'
 probe "  ... a **F1** inside backticks raises nothing (control)" "$M" allow
+# Deep review of train/next e654e413 (macOS instance): any "fixed" on the line passed an own finding the line says is open
+while IFS= read -r l; do
+  vpr '["Author answer to the review at abc1234 - fixed in def5678.\n\n'"$l"'\n@K"]'
+  probe "an answer line '$l' raises" "$M" block
+done <<'LINES'
+- **F2** is not yet fixed, blocks the merge
+- **F2** isn't fixed
+- **F2** (blocking) cannot be fixed here
+- **F2** still to be fixed before the merge
+- **F2** partly fixed, the release path is open
+- **F1** fixed; **F2** still open (blocking)
+**Finding (builder: PR author) - the path** is not yet fixed
+LINES
+while IFS= read -r l; do
+  vpr '["Author answer to the review at abc1234 - fixed in def5678.\n\n'"$l"'\n@K"]'
+  probe "an answer line '$l' raises nothing (control)" "$M" allow
+done <<'LINES'
+- **F1** fixed; **F2** fixed
+- **F2** the lock was never freed - fixed in def5678
+- **F2** the count is not read. Fixed, with a fixture
+- **F1** fixed, **F2** (non-blocking) not yet fixed
+LINES
 # non-blocking finding: a markdown heading or quote before the answer words
 vpr '["## Author answer to the review\n\n**Finding (blocking) - the path:** fixed\n@K"]'
 probe "a '## Author answer' heading is an answer" "$M" allow

@@ -322,12 +322,15 @@ const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
 // instance): with the wider openings ('Finding taken', 'All findings taken', 'Author answer') an own **F2** still open, a
 // FAIL line or "Verdict: changes requested" passed the merge (R1-R4, R7).
 const ANSWER_FINDING_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*${FINDING_HEAD}|\*\*[FN]\d+\b`, 'i');
-const ANSWER_MARKED_RX = /(?<!not )\bfixed\b|non-blocking/i;
+// Judged per numbered finding, not per line ("**F1** fixed; **F2** still open"), and a negated or unfinished "fixed"
+// ("not yet fixed", "isn't fixed", "cannot be fixed", "to be fixed", "partly fixed") is open (deep review of e654e413).
+const ANSWER_OPEN_RX = /(?:\b(?:not|never|cannot|partly|partially|(?:to|will) be)|n['’]t)(?:\s+(?:yet|be|been|fully|completely|entirely))*\s+fixed\b/i;
+const ANSWER_MARKED_RX = { test: (s) => /non-blocking/i.test(s) || (/\bfixed\b/i.test(s) && !ANSWER_OPEN_RX.test(s)) };
 const ANSWER_RAISES_RX = { test: (b) => String(b).split(/\r?\n/).some((l) => {
   const t = l.replace(/`[^`]*`/g, '');
   if (/^\s*(?:[-*>|]\s*)*FAIL\b/.test(t)) return true;
   if (/(?:\*\*)?verdict(?:\*\*)?\s*[:—–-]?\s*(?:\*\*)?\s*(?:changes requested|not ok)\b/i.test(t)) return true;
-  return ANSWER_FINDING_RX.test(t) && !ANSWER_MARKED_RX.test(t);
+  return t.split(/(?=\*\*[FN]\d+\b)/i).some((s) => ANSWER_FINDING_RX.test(s) && !ANSWER_MARKED_RX.test(s));
 }) };
 function says(b) {
   const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
