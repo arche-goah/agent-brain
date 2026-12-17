@@ -653,6 +653,10 @@ dr dr-tag-prefixed "$TAGP" "$REL" '{"command":"git push origin core-v2.1.15"}' b
 dr dr-var-outside "$TAGP" "$REL" '{"command":"git -C \"$REPO\" push origin feat/x; echo rc=$?"}' allow
 dr dr-var-echo "$TAGP" "$REL" '{"command":"git commit -q -F m.txt && git push -q -u origin feat/x; echo \"push=$?\"; echo \"push $?\""}' allow
 # a branch pushed onto main is a merge without a PR; a bare push of main is not told from a commit
+# a comment that ends in a backtick or backslash continues nothing: the next line stays a command of its own
+dr dr-comment-tick "$TAGP" "$MRG" '{"command":"# see `x`\ngh api -X PUT repos/o/r/pulls/12/merge"}' block
+dr dr-comment-tick-release "$TAGP" "$REL" '{"command":"# see `x`\ngh.exe release create v2"}' block
+dr dr-comment-backslash "$TAGP" "$MRG" '{"command":"# path C:\\\ngh api -X PUT repos/o/r/pulls/12/merge"}' block
 dr dr-merge-refspec "$TAGP" "$MRG" '{"command":"git push origin staging:main"}' block
 dr dr-merge-bare-main "$TAGP" "$MRG" '{"command":"git push origin main"}' allow
 # the list never outvotes a condition sentence: one behind a particle sentence, or one that says to wait

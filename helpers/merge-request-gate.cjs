@@ -330,7 +330,8 @@ const ANSWER_RAISES_RX = { test: (b) => String(b).split(/\r?\n/).some((l) => {
   const t = l.replace(/`[^`]*`/g, '');
   if (/^\s*(?:[-*>|]\s*)*FAIL\b/.test(t)) return true;
   if (/(?:\*\*)?verdict(?:\*\*)?\s*[:—–-]?\s*(?:\*\*)?\s*(?:changes requested|not ok)\b/i.test(t)) return true;
-  return t.split(/(?=\*\*[FN]\d+\b)/i).some((s) => ANSWER_FINDING_RX.test(s) && !ANSWER_MARKED_RX.test(s));
+  // an enumeration (**F1**, **F2** and **F3** fixed) is one statement
+  return t.replace(/\*\*[FN]\d+\*\*\s*(?:,|and|to|&|\+|\/)\s*(?=\*\*[FN]\d)/gi, '').split(/(?=\*\*[FN]\d+\b)/i).some((s) => ANSWER_FINDING_RX.test(s) && !ANSWER_MARKED_RX.test(s));
 }) };
 function says(b) {
   const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';

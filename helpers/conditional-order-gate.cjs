@@ -243,7 +243,7 @@ function outside(named, tool, raw) {
   // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
   // GitHub class: never released on a guess (review fixtures of #686)
   const gh = ['pr', 'merge', 'release', 'post'];
-  if (named.some((k) => gh.includes(k)) && ghExternal(cmd, tool === 'PowerShell')) return false;
+  if (named.some((k) => gh.includes(k)) && (ghExternal(raw, tool === 'PowerShell') || ghExternal(cmd, tool === 'PowerShell'))) return false;
   // a class name this file has no reader for holds: unknown is never released on a guess (Windows review of #1021)
   return !named.some((k) => !CALL_CLASS[k] || CALL_CLASS[k](tool, cmd));
 }

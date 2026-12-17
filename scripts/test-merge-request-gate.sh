@@ -306,6 +306,7 @@ while IFS= read -r l; do
   probe "an answer line '$l' raises nothing (control)" "$M" allow
 done <<'LINES'
 - **F1** fixed; **F2** fixed
+- **F1**, **F2** and **F3** fixed in def5678
 - **F2** the lock was never freed - fixed in def5678
 - **F2** the count is not read. Fixed, with a fixture
 - **F1** fixed, **F2** (non-blocking) not yet fixed
