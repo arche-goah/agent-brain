@@ -7,6 +7,13 @@
         [--fit T --design T --cost T --gaps T]                (kinds content, content+os, release)
         [--finding <builder> blocking|non-blocking <what>]... (any kind)
         [--member <n> approve|changes-requested <reason>]...  (kind release: one per member)
+        [--answers <request stem>[,<stem>]]                    (shared-memory requests this review answers)
+
+--answers (2026-12-17, measured on the Windows instance: five review requests stayed open in the shared memory for two
+days although every review was posted at the PR's head - the review went to GitHub, the request was never closed, and
+each start report named them as "your move" again). Each stem must be a file in the shared-memory checkout
+(SHARED_MEMORY_REPO or ~/Projects/brain-shared-memory); the writer then prints a second line, the shared-memory-post.py
+reply that closes them, addressed to the request's `von:` in its area.
 
 It WRITES the body next to the details file (`<details>.review.md`) and PRINTS the post line
 `gh pr comment <n> -R <repo> --body-file <f>`; the session runs that line itself. It never posts: the text guards
@@ -41,6 +48,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -125,6 +133,7 @@ def main():
         ap.add_argument(f"--{label.lower()}", default="")
     ap.add_argument("--finding", nargs=3, action="append", default=[], metavar=("BUILDER", "BLOCKING", "WHAT"))
     ap.add_argument("--member", nargs=3, action="append", default=[], metavar=("N", "VERDICT", "REASON"))
+    ap.add_argument("--answers", default="", help="shared-memory request stem(s) this review answers, comma separated")
     a = ap.parse_args()
 
     errs = []
@@ -232,6 +241,27 @@ def main():
             errs.append(f"REVIEW_POST_HEAD {head[:12]} is not the head of {a.repo}#{a.pr} ({live[:12] or 'unreadable'}) - leave it unset")
     if not errs and not re.fullmatch(r"[0-9a-f]{40}", head):
         errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged; is the branch pushed?")
+    # answers: each request must exist in the shared-memory checkout; its area and author address the closing reply
+    asked = [x.strip() for x in a.answers.split(",") if x.strip()]
+    closing = []
+    if asked:
+        shared = Path(os.environ.get("SHARED_MEMORY_REPO") or Path.home() / "Projects" / "brain-shared-memory")
+        for stem in asked:
+            # a file stem only: a glob character or a path would match another request (review of #1103, macOS instance)
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", stem) or stem.startswith("."):
+                errs.append(f"--answers '{stem}': not a file stem - give the request's file name without folder and .md")
+                continue
+            hits = sorted(shared.glob(f"*/{stem}.md")) if shared.is_dir() else []
+            if not hits:
+                errs.append(f"--answers '{stem}': no such request in {shared.as_posix()} - give the file stem as the start report names it")
+                continue
+            von = re.search(r"^\s*von:\s*(\S+)", hits[0].read_text(encoding="utf-8-sig"), re.M)
+            if not von:
+                errs.append(f"--answers '{stem}': the request names no `von:` - the closing reply would have no addressee")
+                continue
+            closing.append((hits[0].parent.name, von.group(1), stem))
+        if len({c[0] for c in closing}) > 1:
+            errs.append("--answers names requests in more than one area - one review post closes requests of one area")
     if errs:
         die(errs)
 
@@ -273,6 +303,14 @@ def main():
         return 0
     print(f"review-post: body written to {path} - post it with this line, run directly so the text guards see it:")
     print(f"gh pr comment {a.pr} -R {a.repo} --body-file {path}")
+    if closing:
+        to = ",".join(sorted({c[1] for c in closing if c[1]}))
+        word = "approve" if a.verdict == "approve" else "changes requested"
+        print("review-post: then close the request(s) in the shared memory with this line (the review alone leaves them open):")
+        print(f"python3 {(Path(HERE) / 'shared-memory-post.py').as_posix()} reply --area {closing[0][0]} --to {to} "
+              f"--title \"Review {a.repo}#{a.pr}: {word} at {head[:8]}\" "
+              f"--body \"Review of {a.repo}#{a.pr} posted on the PR: {word} at {head}.\" "
+              f"--answers {','.join(c[2] for c in closing)} --status answered")
     return 0
 
 
