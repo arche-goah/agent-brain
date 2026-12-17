@@ -476,14 +476,33 @@ const realish = (p) => {
 };
 // macOS and Windows disks are case-insensitive by default: `.CLAUDE/Settings.json` is the protected file there
 const fold = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p).replace(/\\/g, '/');
-// Programs that only READ the files they name as plain arguments (no flag value, no redirect target); `source` runs them.
-const READERS = new Set(['cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'less', 'more', 'wc', 'diff', 'cmp', 'jq',
-  'stat', 'file', 'md5', 'md5sum', 'shasum', 'sha1sum', 'sha256sum', 'test', '[', 'du', 'nl', 'sort', 'source', '.']);
-// Programs that print the NAME they are given: a reader only while nothing runs on their output.
-const NAME_PRINTERS = new Set(['ls', 'echo', 'printf', 'realpath', 'readlink']);
+// Programs that cannot write a file they are given, and the options that would make some of them.
+const READERS = new Set(('cat head tail grep egrep fgrep rg wc diff cmp comm jq stat file md5 md5sum shasum sha1sum sha256sum test [ [[ du nl '
+  + 'sort uniq tr cut column rev tac paste fold od hexdump strings ls echo printf realpath readlink basename dirname pwd date true find').split(' '));
+const WRITING_OPTION = { sort: /^-[^-]*o|^--(?:o|com)/, rg: /^--pre/, printf: /^-v/, find: /^-(?:delete|exec|ok|fprint|fls)/,
+  git: /^--(?:output|ext-diff|open-files)|^-O/ };
+// Readers whose output carries the NAME they were given, not only a file's content.
+const NAME_PRINTERS = new Set(['ls', 'echo', 'printf', 'realpath', 'readlink', 'basename', 'dirname', 'find']);
 const GIT_READS = new Set(['diff', 'log', 'show', 'blame', 'status', 'ls-files', 'grep', 'add', 'commit', 'cat-file', 'ls-tree', 'check-ignore']);
-const PRE = /^(?:env|command|sudo|nice|time|nohup|exec|if|elif|while|until|then|else|do|!|\{)$/;
-const CHANGES_FOLDER = /(?:^|[\s;&|("'`{])(?:cd|pushd|popd|chdir)(?=[\s"';)]|$)|\s(?:-C|--chdir)/;
+const PRE = /^(?:env|command|sudo|nice|time|nohup|exec|if|elif|while|until|then|else|do|fi|done|esac|!|\{|\})$/;
+const CHANGES_FOLDER = /(?:^|[\s;&|("'`{])(?:cd|pushd|popd|chdir|sl|(?:set|push|pop)-location)(?=[\s"';)]|$)/i;
+const PS_READ = /^\s*(?:Get-Content|gc|cat|type|Select-String|sls|Test-Path|Get-Item|Get-FileHash|ConvertFrom-Json|Select-Object|Measure-Object|Format-List|Format-Table|Out-String)\b[^;&<>\n$(){}`]*$/i;
+// sed that only prints: line addresses with p, d, q, = or a plain s/a/b/ (its `w` writes, its `e` runs)
+const SED_ADDR = '(?:\\d+|\\$|/(?:[^/\\\\\\n]|\\\\.)*/)';
+const SED_STEP = `\\s*(?:${SED_ADDR}(?:\\s*,\\s*${SED_ADDR})?\\s*!?\\s*)?(?:[pdq=]|${['/', '\\|', '#', ',']
+  .map((d) => `s${d}(?:[^${d}\\\\\\n]|\\\\.)*${d}(?:[^${d}\\\\\\n]|\\\\.)*${d}[gpI\\d]*`).join('|')})?\\s*`;
+const SED_READS = new RegExp(`^${SED_STEP}(?:;${SED_STEP})*$`);
+// The index of the program text of an awk/sed call that only prints; -1: not proven (an option not known here included).
+function printingScript(prog, args) {
+  let j = 0;
+  if (prog === 'awk') {
+    while (args[j] && args[j][0] === '-') { if (!/^-[Fv]/.test(args[j])) return -1; j += args[j].length === 2 ? 2 : 1; }
+    return /[>|@]|system|getline/.test(String(args[j] || '>').replace(/\|\||>=?\s*\d/g, '')) ? -1 : j;
+  }
+  if (args.some((a) => a[0] === '-' && !/^-[nErsuz]+$/.test(a))) return -1;
+  j = args.findIndex((a) => a[0] !== '-');
+  return j >= 0 && SED_READS.test(args[j]) ? j : -1;
+}
 
 // Inline code passes only when EVERY call in it is a known read (deep review of #1073: a list of write calls missed
 // `open(f,'r+')`, `Path(f).open('w')`, cpSync, fileinput). Perl and ruby are never read.
@@ -515,109 +534,137 @@ function readsOnly(code) {
   return true;
 }
 
-// FAIL CLOSED (review of #1073): writeTargets reads a fixed set of write forms; every other form (`dd of=`, `git checkout
-// -- f`, `perl -pi`, PowerShell) would pass. So a call that NAMES a protected file holds unless each segment that names it
-// is a known reader using it as a plain argument. PowerShell: only a single plain read call passes.
-// The folder a name is relative to is never followed through the line (deep review of #1073: a `cd` in a subshell, `cd -`,
-// a backgrounded `cd`, `env -C` each sent a write to the wrong folder): one leading `cd <existing folder>` sets it; with any
-// other folder change a relative name counts as the file when the file's path ends in it.
-// Debt: a name built by an expansion (`${F%.bak}`) or read from a file's content is not seen.
-function namesOutsideReader(cmd, want, cwd, ps) {
+// FAIL CLOSED (three reviews of #1073: every list of write forms had a hole). THE RULE: a command that names a protected
+// file passes only when each stage naming it is a proven plain read, and each stage its output can reach is one too.
+// Reached: the rest of its pipeline - and, where the output carries the NAME and leaves the pipeline (into a file or a
+// substitution), every other stage of the command. A token ending in the name that cannot be resolved counts as the file.
+// The folder a name is relative to is never followed through the line: one leading `cd <existing folder>` sets it.
+// This stops an agent's shortcut, not an attacker. Debt: a name put together from pieces (`${F%.bak}`, `$_`, a glob, an 8.3
+// name), a whole folder as the target (`git checkout -- <dir>`), a script run from its own file.
+function namesOutsideReader(cmd, want, files, cwd, ps) {
   const ss = require('./shell-segments.cjs');
-  const home = os.homedir();
   const names = [...want].map((w) => w.slice(w.lastIndexOf('/') + 1));
+  const CUT = /[\s'"`()<>|;&=,]/;
   let base = cwd;
-  let rest = String(cmd).replace(/\\\r?\n/g, ' ');   // a continued line is one line
+  let rest = String(cmd).replace(/\\\r?\n/g, ' ').replace(/\|[ \t]*\r?\n/g, '| ');   // a continued line is one line
   const lead = /^\s*cd\s+(?:--\s+)?(?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\;&|()<>*?{~-][^\s"'$`\\;&|()<>*?{]*))\s*(?:&&|;|\n)/.exec(rest);
   if (lead && !ps) {
     const dir = path.resolve(cwd, ss.fromShellPath(lead[1] || lead[2] || lead[3]));
     if (fs.existsSync(dir)) { base = dir; rest = rest.slice(lead[0].length); }
   }
-  const moved = CHANGES_FOLDER.test(rest);
-  // the path-like tokens of a text that end in a protected file's name and resolve to it (or cannot be resolved)
+  const moved = CHANGES_FOLDER.test(rest) || /\s(?:-C|--chdir)/.test(rest);
+  const isFile = (p) => want.has(fold(realish(path.resolve(base, p))));
+  // does the text hold a path token that is a protected file, or one that ends in its name and cannot be resolved?
   const naming = (text) => {
-    const t = String(text).replace(/\\/g, '/');
+    const raw = String(text);
+    const t = raw.replace(/\\/g, '/');
     const low = fold(t);
     for (const b of names) {
-      let i = low.indexOf(b);
-      while (i >= 0) {
-        const end = i + b.length;
-        if (!/[^\s'"`()<>|;&=,{}]/.test(t[end] || ' ')) {
-          let s = i;
-          while (s > 0 && /[^\s'"`()<>|;&=,]/.test(t[s - 1])) s--;
-          const tok = t.slice(s, end);
-          if (/[$*?[{]/.test(tok)) return true;   // unresolvable ($VAR, glob): it may be the file
-          // a bare name with no folder (`find .claude -name settings.json`, `Join-Path .claude settings.json`,
-          // `path.join('.claude','settings.json')`) is joined to its folder elsewhere: it may be the file (review of #1073)
-          if (fold(tok) === b) return true;
-          const abs = tok.startsWith('~') ? path.join(home, tok.slice(1)) : ss.fromShellPath(tok);
-          if (want.has(fold(realish(path.resolve(base, abs))))) return true;
-          if (moved && !path.isAbsolute(abs)) {
-            const tail = '/' + path.posix.normalize(fold(abs)).replace(/^(?:\.\.\/)+/, '');
-            if ([...want].some((w) => w.endsWith(tail))) return true;
-          }
-        }
-        i = low.indexOf(b, i + 1);
+      for (let i = low.indexOf(b); i >= 0; i = low.indexOf(b, i + 1)) {
+        const stop = i + b.length;
+        let end = stop;
+        while (t[end] === '.') end++;   // Windows drops trailing dots
+        if (end < t.length && !/[\s'"`()<>|;&=,{}:*?[\\]/.test(raw[end])) continue;
+        let s = i;
+        while (s > 0 && !CUT.test(t[s - 1])) s--;
+        const tok = low.slice(s, stop);
+        // a bare name (joined to its folder elsewhere), an option with its value attached, an expansion
+        if (tok === b || tok[0] === '-' || /[$*?[{]/.test(tok)) return true;
+        if (isFile(tok[0] === '~' ? path.join(os.homedir(), t.slice(s + 1, stop)) : ss.fromShellPath(t.slice(s, stop)))) return true;
+        // text glued to the front of the project path: `1w<file>`, `HEAD:<file>`
+        if (files.some((f) => f.includes('/') && tok.length > f.length && tok.endsWith(fold(f)) && tok[tok.length - f.length - 1] !== '/')) return true;
+        // the file's path without its beginning: after `$(...)` or `'dir' +` (a leading /), after a folder change, or cut at
+        // a space in the project's own path
+        const tail = '/' + path.posix.normalize(tok).replace(/^(?:\.\.\/|\/)+/, '');
+        if ([...want].some((w) => ((moved || tok[0] === '/') && w.endsWith(tail)) || (w.endsWith(tok) && CUT.test(w[w.length - tok.length - 1])))) return true;
       }
     }
     return false;
   };
-  // PowerShell copies into a folder under the source's own name
-  if (ps && /\b(?:Copy-Item|Move-Item|cpi|mi|copy|move|cp|mv)\b/i.test(cmd) && names.some((b) => fold(cmd).includes(b))) return true;
-  if (ps) return naming(cmd) && !/^\s*(?:Get-Content|gc|type|Select-String|Test-Path|Get-Item)\b[^;|&<>\n$(){}`]*$/i.test(cmd);
-  // a text the splitter does not read ($'..\'..'), or one whose output another program runs on
-  if (naming(rest) && (/\$'[^']*\\'/.test(rest) || /\b(?:xargs|parallel|eval)\b|\|\s*(?:\S+\s+)*?(?:\S*\/)?(?:ba|z|da|k)?sh(?=\s|$)/.test(rest))) return true;
+  if (ps) {
+    if (/\b(?:Copy-Item|Move-Item|cpi|mi|copy|move|cp|mv)\b/i.test(cmd) && names.some((b) => fold(cmd).includes(b))) return true;   // into its folder
+    return naming(cmd) && !cmd.split('|').every((x) => PS_READ.test(x));
+  }
   // an interpreter reading its script from a heredoc: the body is code, read as code
   for (const m of rest.matchAll(ss.INTERP_HEREDOC)) {
     if (naming(m[3]) && !readsOnly(m[3])) return true;
     rest = rest.replace(m[3], '');
   }
-  for (const seg of ss.segments(rest)) {
-    const ws = ss.words(seg);
-    let k = 0;
-    while (ws[k] && (/^[A-Za-z_]\w*=/.test(ws[k].w) || PRE.test(ws[k].w))) k++;
-    const prog = ((ws[k] && ws[k].w) || '').split('/').pop().toLowerCase().replace(/\.exe$/, '');
-    const args = ws.slice(k + 1);
-    const pos = args.filter((a) => !a.redirect && !a.w.startsWith('-'));
-    // copied INTO a folder the file keeps its own name: `cp /tmp/x/settings.json .claude/`, `cp -t .claude ..`
-    if (/^(?:cp|mv|install|rsync|ln)$/.test(prog) && pos.length > 1) {
-      const bare = (w) => w.replace(/\\/g, '/').replace(/\/+$/, '');
-      if (pos.some((d) => pos.some((x) => x !== d && (d === pos[pos.length - 1] || args.some((a) => /^(?:-\w*t|--target-directory)/.test(a.w)))
-        && names.includes(fold(bare(x.w).split('/').pop()))
-        && naming(`${bare(d.w)}/${bare(x.w).split('/').pop()}`)))) return true;
+  // an array keeps the name for later; `$'..\'..'` is a quote the splitter does not read
+  if (naming(rest) && /[\w\]]\+?=\(|\$'[^']*\\'/.test(rest)) return true;
+  const seps = [];
+  const segs = ss.segments(rest, seps);
+  const named = (seg) => naming(seg) || ss.words(seg).some((a) => naming(a.w));
+  // the whole word is the file, not a text that mentions it
+  const exact = (w) => { const x = w.replace(/^<(?!<)|\{,\.\w+\}$/g, ''); return naming(w) && ((x[0] !== '-' && !CUT.test(x)) || isFile(x)); };
+  // '' = no proven plain read; 'text' = prints content; 'name' = prints the name too; 'end' = reads or runs it, prints neither
+  const kind = (seg) => {
+    while ((seg.match(/\)/g) || []).length > (seg.match(/\(/g) || []).length) {   // the `)` of a `$(` or `(` before this stage
+      if (/\)["']?[^\s"'()<>|;&][^)]*$/.test(seg)) return '';   // a path goes on after it
+      seg = seg.replace(/\)(?=[^)]*$)/, '');
     }
-    if (!naming(seg)) continue;
-    const hits = args.map((a, j) => ({ a, j })).filter(({ a }) => naming(a.w));
-    // a protected file as a redirect target, as or inside a flag's value (`--output f`, `of=f`), or in a quoted text
-    // that holds more than one line or a substitution: not a plain argument
-    const plain = hits.every(({ a, j }) => !a.redirect && !(args[j - 1] && (args[j - 1].redirect || /^(?:-o|-O|--output)$/.test(args[j - 1].w)))
-      && !a.w.startsWith('-') && !/\n|`|\$\(/.test(a.w));
-    if (!plain) return true;
-    if (!hits.length && ws[k] && naming(ws[k].w)) continue;   // the file is RUN, not written
-    if (/^(?:ba|z|da)?sh$/.test(prog) && pos[0] && hits.length === 1 && hits[0].a === pos[0] && !args.some((a) => /^-\w*c/.test(a.w))) continue;
-    if (READERS.has(prog)) { if (prog === 'grep' && /\$\(|`/.test(rest) && args.some((a) => /^-\w*l/.test(a.w))) return true; continue; }
-    if (NAME_PRINTERS.has(prog) && !/\$\(|`/.test(rest)) continue;
-    if (prog === 'sed' && args[0] && args[0].w === '-n' && args[1] && /^[\d,$p;\s]+$/.test(args[1].w)) continue;
-    if (prog === 'awk' && pos[0] && !naming(pos[0].w) && !args.some((a) => a.w.startsWith('-i')) && !/[>|]|system|getline/.test(pos[0].w)) continue;
-    if (prog === 'cp') {
-      const last = pos[pos.length - 1];
-      if (!hits.some(({ a }) => a === last) || /\{,\.\w+\}$/.test(last.w)) continue;   // the source, or `cp f{,.bak}`
-      return true;
+    const ws = ss.words(seg);
+    const names1 = named(seg);
+    let k = 0;
+    while (ws[k] && (/^[A-Za-z_]\w*=/.test(ws[k].w) || PRE.test(ws[k].w))) if (naming(ws[k++].w)) return '';
+    if (!ws[k]) return 'text';
+    if (ws.some((a, j) => (j && ws[j - 1].redirect && naming(a.w)) || (/\$\(|`/.test(a.w) && (!names1 || naming(a.w))))) return '';
+    const prog = ws[k].w.split('/').pop().toLowerCase().replace(/\.exe$/, '');
+    const args = ws.slice(k + 1).filter((a, j) => !a.redirect && !ws[k + j].redirect).map((a) => a.w);
+    const pos = args.filter((a) => a[0] !== '-');
+    const hits = args.filter(naming);
+    const plain = hits.every(exact);
+    if (names1 && !hits.length) return exact(ws[k].w) ? 'end' : '';   // the file itself is run
+    if (WRITING_OPTION[prog] && args.some((a) => WRITING_OPTION[prog].test(a))) return '';
+    if (READERS.has(prog)) {
+      if (prog === 'uniq' && pos.length > 1) return '';   // its second file is written
+      const lists = NAME_PRINTERS.has(prog) || (/grep$|^rg$/.test(prog) && args.some((a) => /^-[a-zA-Z]*[lL]|^--files/.test(a)));
+      return plain && !lists && !args.some((a) => a.startsWith('<<<')) ? 'text' : 'name';
+    }
+    if (prog === 'awk' || prog === 'sed') {
+      const j = printingScript(prog, args);
+      return j >= 0 && plain && !naming(args[j]) ? 'text' : '';
+    }
+    if (/^(?:ba|z|da)?sh$|^source$|^\.$/.test(prog)) return hits.length === 1 && exact(String(pos[0])) && !args.some((a) => /^-\w*c/.test(a)) ? 'end' : '';
+    if (prog === 'cp') {   // the source, or a backup beside it: `cp f{,.bak}`
+      const last = String(pos[pos.length - 1]);
+      return hits.length && plain && (!naming(last) || /\{,\.\w+\}$/.test(last)) ? 'end' : '';
     }
     if (prog === 'git') {
       let j = 0;
-      while (args[j] && args[j].w.startsWith('-')) j += /^-[Cc]$/.test(args[j].w) ? 2 : 1;
-      if (args[j] && GIT_READS.has(args[j].w)) continue;
-      return true;
+      while (args[j] && args[j][0] === '-') j += /^-[Cc]$/.test(args[j]) ? 2 : 1;
+      if (!GIT_READS.has(args[j]) || args.slice(0, j).some(naming)) return '';
+      return /^ls-/.test(args[j]) || args.some((a) => /^(?:-l|--name-.*)$/.test(a)) ? 'name' : 'text';
     }
     if (ss.INTERP.test(prog) && !/^(?:perl|ruby)/.test(prog)) {
-      if (args.length === 3 && args[0].w === '-m' && args[1].w === 'json.tool') continue;
-      const ci = args.findIndex((a) => a.w === '-c' || a.w === '-e');
-      if (ci >= 0 && hits.every(({ j }) => j === ci + 1) && readsOnly(args[ci + 1].w)) continue;
+      if (args[0] === '-m' && args[1] === 'json.tool' && args.length < 4) return 'text';
+      const ci = args.findIndex((a) => /^-[cep]$/.test(a));
+      if (ci >= 0 && readsOnly(args[ci + 1] || '[](')) return 'text';
     }
-    return true;
-  }
-  return false;
+    return '';
+  };
+  const closes = (seg) => /^\s*(?:\}|(?:done|fi|esac)\b)|\)/.test(seg);   // the end of a group: what follows reads all of it
+  return segs.some((seg, i) => {
+    const what = kind(seg);
+    // brought INTO its folder a file keeps its own name: `cp /tmp/x/locked.json guarded/`, `wget -P guarded <url>/locked.json`
+    if (!what || what === 'end') {
+      const ws = ss.words(seg).map((a) => a.w.replace(/^--?[\w-]+=|^--[\w-]*|^-\w/, '').replace(/\\/g, '/').replace(/[/)]+$/, '')).filter(Boolean);
+      const last = (w) => w.split('/').pop();
+      if (ws.some((x) => names.includes(fold(last(x))) && ws.some((d) => d !== x && naming(`${d}/${last(x)}`)))) return true;
+    }
+    if (!named(seg) || what === 'end') return false;
+    if (!what) return true;
+    const reached = [];
+    let leaves = /\$\(|`|[<>]\(/.test(rest);
+    for (let j = i, live = true; j < segs.length; j++) {
+      if (j > i) live = seps[j - 1] === '|' && (live || closes(segs[j - 1]));
+      if (j > i && live) reached.push(segs[j]);
+      const open = [];
+      if ((live || closes(segs[j])) && (ss.writeTargets(segs[j], '', open).length || open.length)) leaves = true;
+    }
+    const next = what === 'name' && leaves ? segs.filter((x) => x !== seg && x.trim()) : reached;
+    return next.some((x) => !x.trim() || !/^(?:text|name)$/.test(kind(x)));
+  });
 }
 function writesToHit(cmd, files, project, cwd, ps, scanText) {
   const unresolved = [];
@@ -629,14 +676,14 @@ function writesToHit(cmd, files, project, cwd, ps, scanText) {
   if (targets.some((t) => want.has(fold(realish(t.startsWith('~') ? path.join(home, t.slice(1)) : t))))) return true;
   const norm = (s) => fold(String(s)).replace(/["']/g, '');
   if (unresolved.some((u) => files.some((f) => norm(u) === norm(f) || norm(u).endsWith(`/${norm(f)}`)))) return true;
-  try { return namesOutsideReader(scanText || cmd, want, base, ps); } catch (_) { return true; }   // CHECK-OK: unreadable = held (strict side)
+  try { return namesOutsideReader(scanText || cmd, want, files, base, ps); } catch (_) { return true; }   // CHECK-OK: unreadable = held (strict side)
 }
-const HELP_READERS = new Set(['head', 'tail', 'less', 'more', 'grep', 'cat']);
+const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: its -o writes
 function helpOnly(cmd) {
   try {
     const ss = require('./shell-segments.cjs');
-    // one line, nothing substituted: a second command can hide in either (deep review of #1073)
-    if (/[\n`]|\$\(/.test(cmd.trim())) return false;
+    // one line, nothing substituted, no comment: a second command can hide in each (PowerShell `<# c #>; git stash` too)
+    if (/[\n`#]|\$\(/.test(cmd.trim())) return false;
     // a help call that writes (`gh --help > f`, `cat x > f; gh --help`) is no help-only call (review of #1073)
     const unresolved = [];
     if (ss.writeTargets(cmd, '', unresolved).length || unresolved.length) return false;

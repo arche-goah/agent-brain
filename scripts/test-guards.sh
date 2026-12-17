@@ -1176,6 +1176,51 @@ for c in "sed -n 1,5p $L" "awk '{print}' $L" "sort $L" "python3 -m json.tool $L"
   wt_probe "a read or a run: $c" "$c" allow
 done
 wt_probe "PowerShell Get-Content" 'Get-Content guarded\locked.json' allow "$WTP" PowerShell
+# third review of #1073 (Windows instance, 2026-12-17): one rule instead of a list of write forms - every stage that names the
+# file is a proven plain read, and so is every stage its output can reach. One case per class, both directions.
+W="open('$L','w').write('1')"
+for c in \
+  "echo \"$W\" | python3" "echo \"$W\" | py" "echo 'echo 1 > $L' | perl" "echo 'Set-Content $L 1' | pwsh" "echo 'echo 1 > $L' | source /dev/stdin" \
+  "printf 'echo 1 > $L\\n' | bash" "cat <<< \"$W\" | python3" "echo $L |& xargs rm" "echo $L |${NL} xargs rm" \
+  "echo $L | while read f; do echo 1 > \$f; done" "ls $L | awk '{print 1 > \$0}'" "cat $L | xargs rm" \
+  "(echo \"$W\") | python3" "(echo \"$W\"; ls) | python3" "{ echo \"$W\"; } | python3" \
+  "python3 <(echo \"$W\")" "bash <(echo 'echo 1 > $L')" "X=\$(ls $L); rm \$X" "X=\`echo $L\`; rm \$X" "rm \$(grep -l x $L)" \
+  "echo 'echo 1 > $L' > run.sh; bash run.sh" "{ echo 'echo 1 > $L'; } > run.sh; bash run.sh" "printf -v F %s $L; rm \$F" \
+  "F=($L); echo 1 > \"\${F[0]}\"" "F=(${NL} $L${NL}); rm \"\${F[0]}\"" "declare -A M=([a]=$L); echo 1 > \${M[a]}"; do
+  wt_probe "a name that is printed, kept or piped on: $c" "$c" block
+done
+for c in \
+  "awk -v n=1 'BEGIN{print n > \"$L\"}'" "awk -F : 'BEGIN{print 1 > \"$L\"}'" "awk -v n=1 'BEGIN{system(\"echo 1 > $L\")}'" \
+  "sed -n 1p x.json -e 'w $L'" "sed -n 1w$L x.json" "sed -n 1p --in-place=.bak $L" "sed s/a/b/w$L x.json" "sed '/a\\/p/w $L' x.json" \
+  "sort -ro $L x.json" "sort -o$L x.json" "curl -sLo$L http://x" "wget -O$L http://x" "less -o$L x.json" "wget -P guarded http://x/locked.json" \
+  "curl -O --output-dir guarded http://x/locked.json" "cp --target-directory=guarded /tmp/locked.json" "less -o $L x.json; gh --help" \
+  "rg --pre 'tee $L' x" "git -c core.pager='tee $L' log" "uniq x.json $L" "find guarded -name locked.json -exec rm {} +" "rm $L*"; do
+  wt_probe "a reader that writes through its script or an option: $c" "$c" block
+done
+for c in "echo 1 > \$(git rev-parse --show-toplevel)/$L" "echo 1 > \$(pwd)/$L" "echo 1 > \`pwd\`/$L" "echo 1 > \$(echo guarded)/locked.json" \
+         "echo 1 > \"\$(realpath guarded)/locked.json\"" "dd of=\"\$(git rev-parse --show-toplevel)/$L\"" "eval \"echo 1 > guarded/loc\"\"ked.json\""; do
+  wt_probe "a folder nobody resolved before the name: $c" "$c" block
+done
+for c in 'Set-Content "$((Get-Location).Path)\guarded\locked.json" 1' "Set-Content ('guarded' + '\\locked.json') 1" \
+         '$p = (Resolve-Path guarded).Path; Set-Content ($p + "\locked.json") 1' 'Set-Content guarded\locked.json. 1' \
+         'Set-Location sub; Set-Content ..\guarded\locked.json 1' 'sl sub; sc ..\guarded\locked.json 1' \
+         'Get-Item guarded\locked.json | Remove-Item' 'gh --help <# c #>; git stash'; do
+  wt_probe "PowerShell: $c" "$c" block "$WTP" PowerShell
+done
+WTS="$MG/my proj (2)"; cp -R "$WTP" "$WTS"
+out=$(CWD="$WTS" node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",cwd:process.env.CWD,tool_input:{command:`dd of="${process.env.CWD}/guarded/locked.json"`}}))' \
+  | CLAUDE_PROJECT_DIR="$WTS" node "$(native "$ROOT/helpers/mechanism-guard.cjs")" 2>/dev/null)
+[[ "$out" == *'"deny"'* ]] && ok "writes_to: a project path with a space blocks" || bad "writes_to: a project path with a space passed"
+wt_probe "a rev-parse flag that prints a second word" 'REV=$(git rev-parse --parents HEAD); git checkout $REV -- x' block
+for c in "cat $L | jq .a | head -20" "cat $L | python -c \"import json,sys; print(json.load(sys.stdin)['a'])\"" "cat $L | sed 's/^/  /'" \
+         "cat $L | sort | uniq -c" "cat $L | tr -d ' ' | cut -c1-80" "ls -l $L | awk '{print \$5}'" "awk -F: '\$3 > 5 {print \$1}' $L" \
+         "sed -n '/a/,/b/p' $L" "wc -l < $L" "find . -name locked.json | head" "V=\$(jq -r .a $L | head -1); npm test" "N=\$(wc -l < $L); npm test" \
+         "diff <(jq . $L) <(jq . x.json)" "git show HEAD:$L > /tmp/old.json" "echo '== $L'; cat $L; npm test" "echo '$L checked' >> /tmp/log" \
+         "if [ -f $L ]; then npm test; fi" "X=\$(bash $L --list); npm test" "cp $L /tmp/" "find guarded -name my-locked.json -delete" \
+         "echo 1 > /tmp/other/$L"; do
+  wt_probe "a plain read, its output read on: $c" "$c" allow
+done
+wt_probe "PowerShell Get-Content into a reader" 'Get-Content guarded\locked.json | ConvertFrom-Json | Select-Object -First 5' allow "$WTP" PowerShell
 rm -rf "$MG"
 
 echo

@@ -9,7 +9,8 @@
  */
 'use strict';
 
-function segments(cmd) {
+// `seps` (optional array) receives the separator behind each segment but the last (`|&` as `|`).
+function segments(cmd, seps = []) {
   const s = String(cmd || '');
   const out = [];
   let cur = '';
@@ -28,10 +29,10 @@ function segments(cmd) {
     if (c === '#' && (i === 0 || /[\s;|&()]/.test(s[i - 1]))) { while (i + 1 < s.length && s[i + 1] !== '\n') i++; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     const two = s.slice(i, i + 2);
-    if (two === '&&' || two === '||' || two === '$(') { out.push(cur); cur = ''; i++; continue; }
+    if (two === '&&' || two === '||' || two === '$(' || two === '|&') { out.push(cur); seps.push(two === '|&' ? '|' : two); cur = ''; i++; continue; }
     if (c === '|' && s[i - 1] === '>') { cur += c; continue; }   // `>|` is a redirect (clobber), not a pipe
     if (c === '&' && (s[i - 1] === '>' || s[i + 1] === '>')) { cur += c; continue; }   // `>&` and `&>` are redirects
-    if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(') { out.push(cur); cur = ''; continue; }
+    if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(') { out.push(cur); seps.push(c); cur = ''; continue; }
     cur += c;
   }
   out.push(cur);
@@ -46,7 +47,8 @@ function words(seg) {
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
     if (q) {
-      if (c === '\\' && q === '"' && i + 1 < seg.length) { cur += seg[++i]; continue; }
+      // in double quotes a backslash escapes only these and stays before anything else: "C:\x\y" (review of #1073)
+      if (c === '\\' && q === '"' && /[$`"\\]/.test(seg[i + 1] || '')) { cur += seg[++i]; continue; }
       if (c === q) { q = null; continue; }
       cur += c; continue;
     }
