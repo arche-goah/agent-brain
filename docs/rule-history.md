@@ -820,6 +820,10 @@ and the addressee, otherwise the agent's `--classify` — and the repeat counter
 `core/helpers/open-items-gate.cjs` (Stop: blocks a first reply without that form, with an
 unclassified item, or in a session whose bootup never arrived).
 
+Since 2026-12-17 the first reply REPORTS an item under a standing approval; its merge, push or post starts in
+the second turn. Until then the rule, the list heading and the session-start line said "handle", while
+`core/helpers/start-report-gate.cjs` denied exactly that call in the first turn (coherence scan 2026-12-17).
+
 ### Session End
 
 
