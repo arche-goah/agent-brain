@@ -547,8 +547,11 @@ def main() -> int:
                     ("Short repo name", "Please run on Windows at the head of core#7.", [], 2,
                      "'<repo>#n' without a space binds to that repo (a train head without the release commit)"),
                     ("Single PR with a reason", "Please run the fixtures on Windows at the head of #1.",
-                     ["--hand-check-ok", "touches the Windows hook path only a machine shows"], 0,
-                     "a stated reason lets a single-PR hand check go"),
+                     ["--hand-check-ok", "risk high, last fixes before the cut"], 2,
+                     "a reason of the sender's own does not let a single-PR hand check go (2026-12-17)"),
+                    ("Single PR on the operator's word", "Please run the fixtures on Windows at the head of #1.",
+                     ["--hand-check-ok", '"check that one by hand on Windows" 2026-12-17'], 0,
+                     "the operator's quoted words with a date let a single-PR hand check go"),
                     # 2026-11-20: the wordings of four requests that passed unseen
                     ("Review single PR", "Please review #1 at abc1234 on Windows.", [], 2,
                      "'please review' with Windows for a single PR is refused"),

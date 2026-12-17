@@ -518,8 +518,9 @@ def os_check_not_needed(text: str, extra=(), oses=(), area: str = "") -> str:
                      "commit is not measured; post again once gh reads it)")
     return ("an OS hand check is asked: " + "; ".join(found) + ". In this repo a merge rides the green OS jobs of the "
             "CI; the hand check comes once per OS per release, at the head that carries the release commit, and counts as the pin review too. Ask "
-            "there, or say why this head needs a hand check now: --hand-check-ok <reason>. A content review: leave the "
-            "OS out of the sentence that asks (\"Content review of #N: Fit, Design, Cost, Gaps\").")
+            "there; only the operator's quoted words with their date ask one earlier: --hand-check-ok '\"<words>\" "
+            "<YYYY-MM-DD>'. A content review: leave the OS out of the sentence that asks (\"Content review of #N: Fit, "
+            "Design, Cost, Gaps\") and drop --check-on; what the CI does not exercise goes in as a question to the review.")
 
 
 RELEASE_ONLY_JS = Path(__file__).resolve().parents[1] / "helpers" / "release-only.cjs"
@@ -547,7 +548,7 @@ def release_only_asked(text: str, title: str) -> str:
         return ""
     return (", ".join(hit) + " changes only changelog text and the version line: it inherits the content reviews and OS "
             "checks of the head it sits on - nothing to ask. If release-preflight.sh check 8 names a PR without its "
-            "proofs, ask for THAT PR, or say why this head needs a check: --hand-check-ok <reason>.")
+            "proofs, ask for THAT PR; the operator's quoted words with their date pass too: --hand-check-ok.")
 
 
 def os_check_not_ready(text: str, oses=(), area: str = "") -> str:
@@ -588,7 +589,8 @@ def main() -> int:
                     help="evidence for --one-machine: URL, existing file path[:line], or the operator's quoted words with date")
     ap.add_argument("--ci-not-green-ok", default="", help="an OS check request although the PR's CI is not green: why")
     ap.add_argument("--hand-check-ok", default="",
-                    help="an OS hand check for a single PR in a repo whose merge takes the CI as OS proof: why")
+                    help="an OS hand check for a single PR in a repo whose merge takes the CI as OS proof: the operator's quoted "
+                         "words with their date (a reason of one's own does not pass)")
     ap.add_argument("--check-on", default="",
                     help="a request that asks a check: the OS(es) it is asked on (" + ", ".join(OS_NAMES) +
                          "; comma separated) - declared here, never read from the words")
@@ -691,7 +693,10 @@ def main() -> int:
         if one:
             return refuse(f"this asks for a Windows check but goes to one machine ({one}) - address os:windows "
                           "(whoever comes first takes it); a check only that machine can do: --one-machine <reason>")
-    if a.kind == "request" and not a.hand_check_ok:
+    # The exit takes the operator's words, not the sender's reason: measured 2026-12-17 on the macOS instance, three
+    # requests for two PRs set it on the first call ("risk high, last fixes before the cut"), so this refusal was never
+    # even read and the other machine ran every suite by hand three times; the content review was all the merge needed.
+    if a.kind == "request" and _lint.evidence_kind(a.hand_check_ok.strip()) != "quote":
         needless = os_check_not_needed(a.title + "\n" + body, [a.title] if oses else [], oses, a.area)
         if needless:
             return refuse(needless)
