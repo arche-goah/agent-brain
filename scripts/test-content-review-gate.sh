@@ -59,6 +59,14 @@ transcript claude-opus-5-5
 probe "create without Risk line" "gh pr create -R o/r --body-file $N/body-none.md" block "docs/a.md"
 probe "create below the file floor" "gh pr create -R o/r --body-file $N/body-low.md" block "helpers/x-gate.cjs"
 probe "create with high risk on opus" "gh pr create -R o/r --body-file $N/body-high.md" allow "helpers/x-gate.cjs"
+# risk by effect: a gate that holds nothing outward is medium; one outward file in the same PR, or a gate nobody listed, is high
+printf 'Risk: medium - a gate on the wording of the closing message\n' > "$T/body-medium.md"
+probe "create medium: an inward gate and rule text" "gh pr create -R o/r --body-file $N/body-medium.md" allow $'helpers/stoppen-gate.cjs\nrules/techniques.md'
+probe "create low: an inward gate keeps the medium floor" "gh pr create -R o/r --body-file $N/body-low.md" block "helpers/stoppen-gate.cjs"
+probe "create medium: an inward gate next to an outward one" "gh pr create -R o/r --body-file $N/body-medium.md" block $'helpers/stoppen-gate.cjs\nhelpers/merge-request-gate.cjs'
+probe "create medium: a new gate nobody listed" "gh pr create -R o/r --body-file $N/body-medium.md" block "helpers/x-gate.cjs"
+gone=$(node -e 'const fs=require("fs"),r=process.argv[1];for(const p of JSON.parse(fs.readFileSync(r+"/pr-risk.json","utf8")).inward)if(!p.includes("*")&&!fs.existsSync(r+"/"+p))console.log(p)' "$(native "$ROOT")")
+[ -z "$gone" ] && ok "every inward file exists" || bad "pr-risk.json inward names a missing file: $gone"
 transcript claude-sonnet-5-5
 probe "create with high risk on sonnet" "gh pr create -R o/r --body-file $N/body-high.md" block "helpers/x-gate.cjs"
 probe "create low risk on sonnet" "gh pr create -R o/r --body-file $N/body-low.md" allow "docs/a.md"

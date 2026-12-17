@@ -96,7 +96,8 @@ function floor(files) {
   let best = 0, why = '';
   for (const f of CFG.floors || []) {
     const r = RISKS.indexOf(f.risk);
-    const hit = files.find((x) => (f.paths || []).some((g) => rx(g).test(x)));
+    const skip = f.risk === 'high' ? CFG.inward || [] : []; // no outward effect: falls through to the medium floor
+    const hit = files.find((x) => (f.paths || []).some((g) => rx(g).test(x)) && !skip.some((g) => rx(g).test(x)));
     if (hit && r > best) { best = r; why = hit; }
   }
   return { risk: best, why };
