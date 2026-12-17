@@ -136,6 +136,21 @@ expect "the machine step runs the shipped prep script" pass "$(machine_step "$WF
 grep -v 'brain-scan-prep.py' "$WF" > "$TMP/mut-machine.js"
 expect "a machine step without the script is caught" fail "$(machine_step "$TMP/mut-machine.js")"
 
+# 2026-12-17: the other audit workflows read args.models per stage, this one ignored it without a word.
+stage_models() { # $1 = workflow: every stage takes its model from args.models
+  for s in machine scan report; do
+    grep -q "\.\.\.modelFor(.$s." "$1" || echo "stage $s ignores args.models"
+  done
+  grep -E "^const (MODELS|modelFor) = " "$1" > "$TMP/models.js"
+  printf "%s\n" "console.log(JSON.stringify([modelFor(\"scan\", \"haiku\"), modelFor(\"machine\", \"haiku\"), modelFor(\"report\")]))" >> "$TMP/models.js"
+  { echo "const A = { models: { scan: \"sonnet\" } }"; cat "$TMP/models.js"; } > "$TMP/models-run.js"
+  got="$(node "$TMP/models-run.js" 2>&1)" # CHECK-OK: a crash is compared below and reads as a difference
+  [ "$got" = "[{\"model\":\"sonnet\"},{\"model\":\"haiku\"},{}]" ] || echo "args.models, default and inheritance do not resolve: $(printf %s "$got" | head -c 200)"
+}
+expect "every stage takes its model from args.models" pass "$(stage_models "$WF")"
+sed "s/\.\.\.modelFor(.scan., .haiku.)/model: \"haiku\"/" "$WF" > "$TMP/mut-models.js"
+expect "a stage with a fixed model is caught" fail "$(stage_models "$TMP/mut-models.js")"
+
 # ── 3. behaviour: the real helpers against synthetic files and indexes ─────
 sed -n '/Producer-writes helpers (begin)/,/Producer-writes helpers (end)/p' "$WF" > "$TMP/helpers.js"
 if ! grep -q 'const assertFiles' "$TMP/helpers.js" || ! grep -q 'const assertExits' "$TMP/helpers.js"; then
