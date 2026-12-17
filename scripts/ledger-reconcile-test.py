@@ -192,6 +192,66 @@ def main():
         names = set(re.findall(r"[\w-]+", ran2.split(":", 1)[-1].split(" - ")[0]))
         ok("hangs-too" in names and "hangs" not in names,
            "rolling: the check the last run did not reach runs first, the one it ran waits", out)
+        # overdue only (2026-12-15): "hangs" ran one run ago, so its cut now is the rolling design, not a finding.
+        # Every fixture check ran on the first run (never run = overdue, so a ticked one sorts with the open ones).
+        ok("not reached within" not in out, "rolling: a check cut this time but run recently is not named", out)
+        rp = R / ".claude-state" / "ledger-reconcile-ran.json"
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+        rp.write_text(json.dumps({k: v - 4 * 86400 for k, v in rec.items()}), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        nr = next((l for l in out.splitlines() if "not reached within" in l), "")
+        ok(re.search(r"\bhangs\b", nr) is not None,
+           "overdue: a check cut again whose last run is four days old is named", out)
+        # AA-28 (audit-audit 2026-12-14): open entries first, a ticked entry's check rests 24 h after its last run
+        mixed = ("# t\n\n- [x] **ticked hang** - derived (2026-10-15)\n  check: sleep 5\n  id: t-hang\n\n"
+                 "- [ ] **open hang** - derived (2026-10-15)\n  check: sleep 5\n  id: o-hang\n")
+        (R / "docs" / "orders.md").write_text(mixed, encoding="utf-8")
+        json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
+                  open(cfg, "w", encoding="utf-8"))
+        rp = R / ".claude-state" / "ledger-reconcile-ran.json"
+        # the ticked check last ran two days ago (its rest is over, it is not overdue), the open one never ran
+        rp.write_text(json.dumps({"t-hang\x1fsleep 5": int(time.time()) - 2 * 86400}), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        ran3 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
+        ok("o-hang" in ran3 and "t-hang" not in ran3, "AA-28: with the budget for one check the open entry runs first, the ticked one waits", out)
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+        rec["t-hang\x1fsleep 5"] = int(time.time())
+        rp.write_text(json.dumps(rec), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        ok("t-hang" not in out, "AA-28: a ticked check run just now rests - neither run nor named as not reached", out)
+        rec["t-hang\x1fsleep 5"] = int(time.time()) - 2 * 86400
+        rp.write_text(json.dumps(rec), encoding="utf-8")
+        json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 30, "allowed": allowed},
+                  open(cfg, "w", encoding="utf-8"))
+        rc, out = run(root, "--brief")
+        ok("t-hang" in out, "AA-28: a ticked check last run two days ago is checked again", out)
+
+        # Review of #1085. (1) a ticked check found red does not rest: the regression is named on the next run too
+        reg_ledger = "# t\n\n- [x] **ticked, red** - derived (2026-10-15)\n  check: test -f marker-absent\n  id: t-red\n"
+        (R / "docs" / "orders.md").write_text(reg_ledger, encoding="utf-8")
+        rp.unlink(missing_ok=True)
+        res_json = R / ".claude-state" / "ledger-reconcile.json"
+        for n in (1, 2):
+            rc, out = run(root, "--brief")
+            reg = next((l for l in out.splitlines() if "whose check fails" in l), "")
+            ok("t-red" in reg and "t-red" in json.loads(res_json.read_text(encoding="utf-8"))["regressed"],
+               f"review #1085: a regressed ticked check stays named on run {n} (brief and `regressed`)", out)
+        # (2) a stamp in the future does not rest the check; (5) a stamp that is no number does not crash the run
+        (R / "docs" / "orders.md").write_text(mixed, encoding="utf-8")
+        for bad, what in ((int(time.time()) + 3600, "a stamp an hour in the future"), ("yesterday", "a stamp that is no number")):
+            rp.write_text(json.dumps({"t-hang\x1fsleep 5": bad, "o-hang\x1fsleep 5": int(time.time())}), encoding="utf-8")
+            rc, out = run(root, "--brief")
+            ok(rc == 0 and "t-hang" in next((l for l in out.splitlines() if "could not give an answer" in l), ""),
+               f"review #1085: {what} counts as never run - the ticked check runs", out)
+        # (3) a ticked check overdue sorts with the open ones: open checks above the budget do not starve it
+        json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
+                  open(cfg, "w", encoding="utf-8"))
+        rp.write_text(json.dumps({"t-hang\x1fsleep 5": int(time.time()) - 4 * 86400,
+                                  "o-hang\x1fsleep 5": int(time.time()) - 60}), encoding="utf-8")
+        rc, out = run(root, "--brief")
+        ran4 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
+        ok("t-hang" in ran4 and "o-hang" not in ran4,
+           "review #1085: a ticked check four days unrun goes before an open one run a minute ago", out)
         (R / "docs" / "orders.md").write_text(LEDGER, encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "ratchet_since": "2026-10-19", "timeout_s": 1,
                    "budget_s": 30, "allowed": allowed}, open(cfg, "w", encoding="utf-8"))
@@ -647,6 +707,7 @@ def main():
     with tempfile.TemporaryDirectory() as root:
         R = pathlib.Path(root)
         (R / "marker-present").write_text("x\n", encoding="utf-8")
+        (R / "run-check.sh").write_text("exit 0\n", encoding="utf-8")
         (R / "docs").mkdir()
         (R / ".claude" / "rules").mkdir(parents=True)
         (R / "docs" / "orders.md").write_text("""# Orders
@@ -685,7 +746,7 @@ def main():
 - [ ] **proved by a run** (2026-11-30)
   id: run-open-own
   exit: ai-does-it 2026-11-30
-  check: test -f marker-present && sleep 0
+  check: test -f marker-present && bash run-check.sh
 
 - [ ] **proved by the merge** (2026-11-30)
   id: merge-open-own
@@ -720,11 +781,11 @@ def main():
 - [x] **ticked on a run** (2026-11-30)
   id: run-ticked
   exit: ai-does-it 2026-11-30
-  check: test -f marker-present && sleep 0
+  check: test -f marker-present && bash run-check.sh
 """, encoding="utf-8")
         with open(R / ".claude" / "rules" / "ledgers.json", "w", encoding="utf-8", newline="\n") as fh:
             json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 2, "budget_s": 30,
-                       "allowed": ["test", "grep", "ls", "sleep", "git grep", "git merge-base"]}, fh)
+                       "allowed": ["test", "grep", "ls", "sleep", "git grep", "git merge-base", "bash"]}, fh)
         subprocess.run(["git", "init", "-q", root], capture_output=True)
         subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
                         "--allow-empty", "-m", "c"], capture_output=True)
@@ -750,6 +811,48 @@ def main():
         for cmd in ("git show HEAD:docs/x.md | grep -q word", "git rev-parse --verify HEAD:docs/x.md",
                     "gh pr view 5 --json title | grep -q word", "gh pr view 5 --json title,body | grep -q x"):
             ok(lr.form_only(cmd), f"form_only: `{cmd}` is a word-or-file probe")
+        # audit-audit 2026-12-14 AA-2: the list is positive - any head that runs no program from a file is a form
+        for cmd in ("rg -q word x.cjs", "echo done", "true", "sed -n 1p x.cjs", "find scripts -name x.cjs",
+                    "jq -e .fixed state.json", "test -f a && sleep 0", "python3 -c 'print(1)'", "node -e 1",
+                    "bash -c 'grep -q x y'", "curl -s https://example.org | grep -q x",
+                    # Windows review of #1069: a clustered or later inline flag is still inline text
+                    "bash -lc 'grep -q x y'", "sh -ec 'true'", "python3 -I -c 'print(1)'", "pwsh -Command Get-Date",
+                    "node -pe 1", "powershell -c 'x'",
+                    # review of #1069 (follow-up): an option's argument no longer ends the scan; python clusters with
+                    # c; PowerShell 5.1 runs a positional argument and accepts prefixes; ruby -e, deno eval; a remote
+                    # check is read like a local one
+                    "python3 -X utf8 -c 'print(1)'", "python3 -W ignore -c 'print(1)'", "bash -o pipefail -c 'true'",
+                    "python3 -Ic 'print(1)'", "python -Sc 'print(1)'", "node -r dotenv/config -e 1",
+                    "powershell Get-Date", "powershell -Comm Get-Date", "powershell -e ZQBjAGgAbwA=",
+                    "powershell -ExecutionPolicy Bypass -Command Get-Date", "pwsh -co Get-Date", "pwsh -enc ZQBjAGgAbwA=",
+                    "ruby -e 'puts 1'", "deno eval 'console.log(1)'", "ssh host 'grep -q x y'",
+                    "/usr/bin/grep -q x y", "sudo -u root grep -q x y",
+                    # review of #1095: a relative path to a document is no program; a quoted spaced program path
+                    "grep -q x docs/x.md", "docs/x.md", "./README.md", '"C:\\Program Files\\nodejs\\node.exe" -e 1'):
+            ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
+        for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
+                    "timeout 30 bash run.sh", "test -f a && python3 check.py",
+                    # Windows review of #1069: a script executed directly, an interpreter by path or .exe, -File
+                    "./x.sh", "scripts/x.sh", "core/scripts/x.py --check", "python.exe scripts/x.py",
+                    "bash.exe scripts/x.sh", "C:\\Python\\python.exe x.py", "powershell -File x.ps1",
+                    "python3 -I scripts/x.py",
+                    # review of #1069 (follow-up): wrappers with options, sudo, a path without an extension, bare
+                    # pytest/make, ruby/deno, pwsh's positional file, a remote run, -m is a module run
+                    "timeout -s KILL 30 bash run.sh", "env -i bash run.sh", "sudo -u ci python3 scripts/x.py",
+                    "nice -n 5 make check", "./scripts/brain-selftest", "scripts/run --all", "pytest", "make",
+                    "ruby scripts/x.rb", "deno run scripts/x.ts", "pwsh scripts/x.ps1",
+                    "ssh -p 22 host bash scripts/x.sh", "python3 -X utf8 scripts/x.py", "python3 -m pytest",
+                    # review of #1095: PowerShell's positional script path and two-letter aliases; python's attached
+                    # option arguments; wrappers by path and clusters; ssh -e and --; node --test
+                    "powershell ./x.ps1", "powershell -ep Bypass -File x.ps1", "powershell -w hidden -File x.ps1",
+                    "python -mcompileall scripts", "python3 -Wdefault::ResourceWarning x.py",
+                    "python -Wignore::DeprecationWarning x.py", "python -Xpycache_prefix=/tmp x.py",
+                    "/usr/bin/env bash x.sh", "/usr/bin/timeout 30 bash x.sh", "sudo -iu ci bash x.sh",
+                    "ssh -e none host bash x.sh", "ssh host -- bash x.sh", "node --test",
+                    '"C:\\Program Files\\nodejs\\node.exe" scripts/x.cjs'):
+            ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
+        ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
+           "form-ok: three characters declare nothing, a reason does")
         for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
         rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")

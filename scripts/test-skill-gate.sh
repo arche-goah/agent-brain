@@ -87,6 +87,7 @@ readcall "$NT/somewhere/skills/lazy/SKILL.md" > "$T/sess-empty/subagents/agent-a
 
 run() { # engine tool transcript [file_path] [agent_id]
   local inp
+  [ -n "${KEEP_HANDED:-}" ] || rm -f "$P/.claude-state/skill-gate-handed.jsonl"   # each case starts with nothing handed
   # JSON built by node from argv (escaping; a printf-built input broke on a double quote, 2026-11-02)
   inp=$(node -e 'const a=process.argv;const o={tool_name:a[1],tool_input:{file_path:a[2]},transcript_path:a[3]};if(a[4])o.agent_id=a[4];process.stdout.write(JSON.stringify(o))' \
     "$2" "${4:-}" "$(native "$T/$3")" "${5:-}")
@@ -132,6 +133,7 @@ mkdir -p "$P/.claude/skills/probe-skill"
 printf -- '---\nname: probe-skill\ndescription: x\nmetadata:\n  load-before-tools: "^mcp__rig__"\n  load-before-commands: "osc-router|artnet"\n---\n' > "$P/.claude/skills/probe-skill/SKILL.md"
 skillcall "probe-skill" > "$T/loaded-probe.jsonl"
 cmdrun() { # tool command transcript
+  rm -f "$P/.claude-state/skill-gate-handed.jsonl"
   printf '{"tool_name":"%s","tool_input":{"command":"%s"},"transcript_path":"%s"}' "$1" "$2" "$(native "$T/$3")" \
     | CLAUDE_PROJECT_DIR="$NT/proj" SKILL_GATE_HOME="$NT/fakehome" node "$GATE" 2>/dev/null \
     | grep -aq '"permissionDecision":"deny"' && echo block || echo allow
@@ -144,6 +146,20 @@ cmdrun() { # tool command transcript
 [ "$(cmdrun Bash 'ls -la' empty.jsonl)" = allow ] && ok "negative control: an unrelated command passes" || bad "unrelated command blocked"
 [ "$(run "$GATE" mcp__rig__read empty.jsonl)" = block ] && ok "the same skill still gates its MCP tools" || bad "tools rule lost"
 rm -rf "$P/.claude/skills/probe-skill"
+
+# The hold hands the skill's text over (audit of the holds 2026-12-14): the refusal carries the SKILL.md text, and the
+# same caller's repeated call passes without a Skill call; another caller, or a skill without a file, still holds.
+rm -f "$P/.claude-state/skill-gate-handed.jsonl"
+: > "$T/handed.jsonl"; : > "$T/handed-other.jsonl"
+reason=$(printf '{"tool_name":"mcp__td__create_node","tool_input":{},"transcript_path":"%s"}' "$(native "$T/handed.jsonl")" \
+  | CLAUDE_PROJECT_DIR="$NT/proj" SKILL_GATE_HOME="$NT/fakehome" node "$GATE" 2>/dev/null)
+case "$reason" in *'Core rules for the td tool.'*) ok "the hold hands the skill's text over" ;; *) bad "the hold carries no skill text" ;; esac
+[ "$(KEEP_HANDED=1 run "$GATE" mcp__td__create_node handed.jsonl)" = allow ] && ok "the repeated call after a handed text passes" || bad "the repeated call is held again"
+[ "$(KEEP_HANDED=1 run "$GATE" mcp__td__create_node handed-other.jsonl)" = block ] && ok "a text handed to one caller does not count for another" || bad "handed text leaked to another caller"
+[ "$(KEEP_HANDED=1 run "$GATE" mcp__td__create_node handed.jsonl "" a7sub)" = block ] && ok "a sub-agent of the same session has its own handed list" || bad "handed text leaked to a sub-agent"
+KEEP_HANDED=1 run "$GATE" NotebookEdit handed.jsonl >/dev/null
+[ "$(KEEP_HANDED=1 run "$GATE" NotebookEdit handed.jsonl)" = block ] && ok "a skill with no SKILL.md on disk is never counted as handed" || bad "a skill without a file counted as handed"
+rm -f "$P/.claude-state/skill-gate-handed.jsonl"
 
 # fail-open: no transcript on disk
 got=$(printf '{"tool_name":"mcp__td__x","tool_input":{},"transcript_path":"%s"}' "$NT/missing.jsonl" \

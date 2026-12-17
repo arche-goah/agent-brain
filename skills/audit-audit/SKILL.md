@@ -15,7 +15,8 @@ full audit"; a coherence register answered "the corpus names none").
 
 **Only on the operator's OK; the AI proposes it with the reason and the measured price**, like the
 deep checks (`rules/intelligence.md`, "levels of self-check"). Price measured on the macOS instance:
-0.87 M tokens (three parts, 2026-10-09), ~1.4 M tokens (five parts, 2026-11-02) — about one brain-scan.
+0.87 M tokens (three parts, 2026-10-09), ~1.4 M tokens (five parts, 2026-11-02), ~2.5-3.0 M (2026-12-14,
+records missing then) — ask `python3 core/scripts/run-price.py audit-audit` for the measured one.
 
 ## Step 0 — read the last run, reflect the method
 
@@ -27,7 +28,10 @@ rule (`rules/intelligence.md`) applies: younger than 14 days and nothing structu
 ## Step 1 — five parts in parallel, each writes its own file
 
 Run folder `docs/research/audit-audit-<date>/` (file names may be in the instance's language). One agent
-per part, session model (every part judges); **only the producer writes** (`rules/intelligence.md`,
+per part, **the class per part** (the `Model:` line of each spawn names it and why): inventory and the
+efficiency part's collecting (counting, listing, reading records) on the small class; function,
+effectiveness and the findability probe's judging, and the synthesis, on the session model; the findability
+agent gets only the question and the loaded context, never the inventory. **Only the producer writes** (`rules/intelligence.md`,
 multi-agent invariant) — across the boundary only path, counts, verdict. A part's measurement scripts
 live in a subfolder of the run folder.
 
@@ -56,6 +60,13 @@ question tool: at most three, plus the plan's release.
 is covered by no plan row and not listed as without finding, or a row lacks a valid stage, exit, a
 resolving source or (for ai-does-it / operator-decision) its check. The synthesis is not done before it is
 green; its negative control (one row removed) is red.
+
+## Step 2b — write the run record, so the price is measured
+
+At the end of the run, with the sum of the tokens the agents reported:
+`python3 core/scripts/run-price.py --record audit-audit --tokens <sum> --parts 5`. `run-price.py` reads these
+records, so the next proposal quotes the median of measured runs instead of the fallback. The same script
+prints the model fit per agent type (class chosen against the task kind each spawn's reason names).
 
 ## Step 3 — evaluate with the operator, then build
 

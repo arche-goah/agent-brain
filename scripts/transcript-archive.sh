@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Trigger: by hand - before a reinstall, a machine move or a risky cleanup
 # transcript-archive.sh <destination-dir> — pack every Claude Code session transcript
 # into one dated archive and prove the archive is complete.
 #

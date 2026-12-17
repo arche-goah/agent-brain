@@ -275,6 +275,12 @@ probe "the incident: an OS review with fit/design/cost in one heading line" "gh 
 probe "an OS review with the four lines" "gh pr comment 5 -R o/r --body-file $N/os-full.md" allow
 probe "the author's own OS check needs no content review" "gh pr comment 5 -R o/r --body-file $N/os-author.md" allow
 probe "an author update without an OS verdict stays free" "gh pr comment 5 -R o/r --body-file $N/rev-thin.md" allow
+# 2026-12-13 (macOS instance): a merge note that RELAYS the author's result is no OS review of this instance - it was
+# held for Fit/Design/Cost/Gaps/Model. A sentence that opens with the OS (or labels it) is still one.
+printf '<!-- instance-key: %s -->\nMerged into train/next at abc1234 on two OKs - author: Windows fixtures green, CI green.\n' "$B" > "$T/os-relay.md"
+probe "the incident: a merge note relaying the author's Windows result" "gh pr comment 5 -R o/r --body-file $N/os-relay.md" allow
+printf '<!-- instance-key: %s -->\nWindows: OK at abc1234, all fixtures pass.\n' "$B" > "$T/os-colon.md"
+probe "control: a real 'Windows: OK at <sha>' by another instance still needs the lines" "gh pr comment 5 -R o/r --body-file $N/os-colon.md" block
 # Windows review of #508: the one OS check at a merge train's head carries no content lines - its members do
 pr "## Merge train train/x
 - #5 a/b 1234567

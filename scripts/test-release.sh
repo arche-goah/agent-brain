@@ -129,7 +129,7 @@ chmod +x "$T/bin/gh"
 G checkout -q -b train/next main
 # the wagon reads its members from the PR merges on train/next (helpers/train-members.cjs): the member rides in as one
 G checkout -q -b fix-b train/next
-printf 'import sys\nsys.exit(0)\n' > "$T/w/scripts/release-scope.py"
+printf 'import os, sys\nopen(os.environ.get("SCOPE_LOG", os.devnull), "a").write(" ".join(sys.argv[1:]) + "\\n")\n' > "$T/w/scripts/release-scope.py"
 printf -- '- **b fix** (test: T0)\n' > "$T/w/changelog.d/fix-b.md"; G add -A; G commit -q -m "fix: b"
 G checkout -q train/next; G merge -q --no-ff -m "Merge pull request #2 from o/fix-b" fix-b
 base="$(G rev-parse HEAD)"
@@ -167,6 +167,12 @@ out="$(GH_RUN=77 GH_RAN=3 GH_PUSH="completed failure https://x/runs/9" W)"; rc=$
 if [ $rc -eq 0 ] && [ "$(G rev-parse HEAD^)" = "$base" ] && grep -q '"version": "1.0.2"' "$T/w/.claude-plugin/plugin.json"; then
   ok "a green full run with all three portability checks: the wagon rides on the cut head"
 else bad "green full run rc=$rc: $out"; fi
+# the scope is cut in the brain, never with this clone as its root (2026-12-15: "no open release scope", twice)
+G reset -q --hard "$base"; : > "$T/scope.log"
+out="$(SCOPE_LOG="$T/scope.log" RELEASE_SCOPE_BRAIN="$T/brain" GH_RUN=77 GH_RAN=3 GH_PUSH="completed success https://x/runs/9" W)"; rc=$?
+if [ $rc -eq 0 ] && grep -q "^cut [0-9a-f]\{40\} --branch train/next --root .*/brain\$" "$T/scope.log"; then
+  ok "the wagon cuts the release scope in the brain (--root)"
+else bad "scope cut rc=$rc: $(cat "$T/scope.log") $out"; fi
 if grep -q "run view 77" "$T/gh.log" && grep -q 'portability (windows-latest)' "$T/gh.log" && grep -q 'portability (macos-latest)' "$T/gh.log" && grep -q 'portability (ubuntu-latest)' "$T/gh.log"; then
   ok "the job count reads the three exact required check names of that run"
 else bad "gh calls: $(cat "$T/gh.log")"; fi

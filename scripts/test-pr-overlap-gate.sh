@@ -114,6 +114,23 @@ startT "a read of ANOTHER repo" "$TR/other.jsonl" $((T0 + 600000)) block
 startT "a marker comment that names the search is no read" "$TR/comment.jsonl" $((T0 + 600000)) block
 startT "a request blob replaying the read is no read" "$TR/blob.jsonl" $((T0 + 600000)) block
 startT "an unreadable transcript" "$TR/missing.jsonl" $((T0 + 600000)) block
+# AA-14 (audit-audit 2026-12-14): a sub-agent's call carries the parent's transcript_path and its agent_id; its own read
+# stands in <session>/subagents/agent-<id>.jsonl
+mkdir -p "$TR/sess/subagents"; rec 2026-12-11T11:13:46Z "git status" > "$TR/sess.jsonl"
+cp "$TR/search.jsonl" "$TR/sess/subagents/agent-a1.jsonl"
+startA() { # $1 label, $2 agent id, $3 block|allow
+  local out
+  out=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",transcript_path:process.argv[2],agent_id:process.argv[3],tool_input:{command:process.argv[1]}}))' "$W" "$TR/sess.jsonl" "$2" \
+    | PR_OVERLAP_FIXTURE="$SF" PR_OVERLAP_NOW=$((T0 + 600000)) node "$G" 2>&1)
+  case "$out" in
+    *'"permissionDecision":"deny"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}";;
+    *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:200}'";;
+  esac
+}
+startA "a sub-agent's own read in its own transcript" a1 allow
+startA "another sub-agent of the session that read nothing (control)" a2 block
+cp "$TR/list.jsonl" "$TR/sess.jsonl"
+startA "the parent's read still counts for its sub-agent" a2 allow
 out=$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(js "$W")" | PR_OVERLAP_FIXTURE="$SF" node "$G")
 case "$out" in *"then the same command again"*"no marker"*) ok "the block names the read as the pass";; *) bad "read pass not named: ${out:0:400}";; esac
 rm -rf "$TR"

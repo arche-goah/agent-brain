@@ -159,21 +159,65 @@ function buildRegex(cwd) {
 // of another class than the one the sentence names - "once the pin is due, collect" held a branch push - and all 45
 // passed with CONDITION-NONE or with a CONDITION-MET about another action). When the condition sentence names an
 // action of some class and the held call belongs to none of the named classes, the condition is not about this call.
-// A sentence that names no action class still holds (the word alone decides, as before). English built-ins; the
-// instance adds its language as `action_patterns` {class: [regex]} in condition-patterns.json.
+// A sentence that names no action class holds a shell call only when it says to wait (WAIT_WORDS): replay 2026-12-13
+// (macOS instance, 227 holds in 30 days): 148 came from sentences naming no action class - "dann" as a particle
+// ("that would look better aligned then"), a decision to wait for others ("then we wait for more"), a device
+// describing itself ("... then the window reloads") - and none bound the held push, comment or merge; 3 of them
+// said to wait ("only once the helpers rest") and still hold. Every sentence of the message that carries a condition
+// word is read, not only the first (Windows review of #1038: "That looks better then. Once CI is green, push it."
+// released the push on its particle sentence). A stop form - "first X, then Y", "hold off" - is a wait form too: after
+// X the agent stops for the operator's OK. English built-ins; the instance adds its language as `action_patterns`
+// {class: [regex]} and `wait_patterns` [regex] in condition-patterns.json (the review's probes in the operator's
+// language: a first-X-then-Y stop form, inflected forms of "wait").
+const BUILTIN_WAIT = [
+  '\\bwait\\w*',
+  '\\buntil\\b',
+  '\\btill\\b',
+  '\\bhold\\s+off\\b',
+  '\\bnot\\s+before\\b',
+  '\\bonly\\s+(?:after|once|when|then)\\b',
+  '\\bfirst\\b[^\\n]{0,120}\\bthen\\b',
+  // the delegated decision (BUILTIN_CONDITION): the event is the other one's answer, the sentence names no step
+  '\\b(?:clear|sort|settle|check)\\s+(?:it|that|this)\\s+(?:out\\s+)?with\\b',
+  '\\b(?:ask|consult)\\s+\\w+\\s+first\\b',
+  '\\b\\w+\\s+decides\\b',
+  '\\bup\\s+to\\s+\\w+\\s+to\\s+decide\\b',
+];
+function waitRegex(cwd) {
+  const patterns = [...BUILTIN_WAIT];
+  try {
+    const extra = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'condition-patterns.json'), 'utf8'));
+    for (const s of Array.isArray(extra.wait_patterns) ? extra.wait_patterns : []) {
+      try { new RegExp(s); patterns.push(s); } catch (e) { /* skip broken regex */ }  // CHECK-OK: a broken instance regex is dropped; the built-in wait words still hold
+    }
+  } catch (e) { /* built-ins only */ }  // CHECK-OK: condition-patterns.json is optional; without it the built-in wait words judge
+  return new RegExp(patterns.join('|'), 'iu');
+}
 const ACTION_WORDS = {
   push: ['\\bpush\\w*', '\\bupload\\w*'],
   merge: ['\\bmerg\\w*'],
-  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b'],
+  pr: ['\\bprs?\\b', '\\bpull[- ]requests?\\b', '\\bready\\b', '\\bdraft\\b'],
   release: ['\\btag\\w*', '\\brelease\\w*', '\\bpin\\w*', '\\btrain\\b', '\\bbeta\\b', '\\bstable\\b', '\\bversion\\w*', '\\bcut\\b'],
   post: ['\\bcomment\\w*', '\\bpost\\w*', '\\banswer\\w*', '\\brepl\\w*', '\\bissue\\w*'],
   run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*', '\\brun\\b', '\\bstart\\w*'],
 };
 const CALL_CLASS = {
   push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),
-  merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd),
+  // another branch pushed onto main is a merge without a PR; a bare `push origin main` cannot be told from a commit
+  merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd)
+    || /\bgit\b[^\n;|&]*\bpush\s[^\n;|&]*[^\s"':]:(?:refs\/heads\/)?(?:main|master)\b/.test(cmd),
   pr: (tool, cmd) => /\bgh\s+pr\s+(?:create|edit|ready|close|reopen|comment|review)\b/.test(cmd),
-  release: (tool, cmd) => /\bgh\s+release\b/.test(cmd) || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--tags|\sv\d)/.test(cmd),
+  // every form a tag reaches the remote in: --tags, --follow-tags (release.sh pushes main with its tag), a refs/tags/
+  // refspec (release.sh's own form), a bare v<N> tag name (review of #1021 at ca2cb61, macOS instance), also quoted or
+  // after a refspec colon - "v2.1.15", 'v2.1.15', HEAD:v2.1.15 (delta review at 152a97bf, Windows instance). A tag name
+  // without a leading v cannot be told from a branch by its name.
+  // A ref this file cannot read - a variable, a substitution - is no branch on a guess; `--mirror`, `tag <t>`,
+  // `push.followTags` and a prefixed `core-v2.1.15` carry a tag too (deep review of e654e413, macOS instance).
+  release: (tool, cmd) => /\bgh\s+release\b/.test(cmd)
+    || /\bgit\b[^\n]*\bpush\b[^\n]*(?:--(?:follow-)?tags\b|refs\/tags\/|[\s"'+:]v\d)/.test(cmd)
+    || /\bgit\b[^\n;|&]*\bpush\s[^\n;|&]*(?:--mirror\b|\stag\s|[$`]|-v\d+\.\d)|\bpush\.followTags\b/i.test(cmd),
+  // A GitHub class in a list (post, pr, merge, release) holds every gh write the list does not name - over-hold on the
+  // safe side, the #686 rule "never release on a guess"; not a bug (delta review of #1021, Windows instance).
   post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
   run: (tool, cmd) => tool === 'Agent' || tool === 'Workflow' || /\bclaude\s+-p\b/.test(cmd),
 };
@@ -193,16 +237,25 @@ function actionClasses(cwd) {
   return out;
 }
 
-/** True when the sentence names an action class and the call belongs to none of the named ones. */
-function otherAction(sentence, tool, cmd, cwd) {
-  const cls = actionClasses(cwd);
-  const named = Object.keys(cls).filter((k) => cls[k].test(sentence));
-  if (!named.length) return false;
+/** True when the call belongs to none of the named action classes. */
+function outside(named, tool, raw) {
+  const cmd = raw.replace(/[\\`]\r?\n/g, ' ');   // a continued line is one command (Bash `\`, PowerShell backtick)
   // a gh write in a form the class regexes do not read (gh.exe, a quoted path, `gh repo edit`) counts for every
   // GitHub class: never released on a guess (review fixtures of #686)
   const gh = ['pr', 'merge', 'release', 'post'];
-  if (named.some((k) => gh.includes(k)) && ghExternal(cmd, tool === 'PowerShell')) return false;
-  return !named.some((k) => CALL_CLASS[k](tool, cmd));
+  if (named.some((k) => gh.includes(k)) && (ghExternal(raw, tool === 'PowerShell') || ghExternal(cmd, tool === 'PowerShell'))) return false;
+  // a class name this file has no reader for holds: unknown is never released on a guess (Windows review of #1021)
+  return !named.some((k) => !CALL_CLASS[k] || CALL_CLASS[k](tool, cmd));
+}
+
+/** True when the condition is not about this call: the sentence names action classes the call belongs to none of,
+ *  or names none at all and does not say to wait. `confirmed`: the classifier's record of this prompt read a
+ *  condition - a sentence that names no step then cannot show the call is outside it, and it holds. */
+function otherAction(sentence, tool, cmd, cwd, confirmed) {
+  const cls = actionClasses(cwd);
+  const named = Object.keys(cls).filter((k) => cls[k].test(sentence));
+  if (!named.length) return !confirmed && !waitRegex(cwd).test(sentence);
+  return outside(named, tool, cmd);
 }
 
 // Talk ABOUT a condition quotes it; an order is given bare. Same stripper as promise-gate.
@@ -351,13 +404,16 @@ process.stdin.on('end', () => {
   if (tool === 'Agent' && seen.agents + 1 < AGENT_THRESHOLD) return allow();
 
   const condition = buildRegex(cwd);
-  let hit = null;
+  // Every sentence with a condition word (Windows review of #1038): the first one decides an Agent or Workflow call;
+  // a shell call is released only when none of them is about it (below).
+  const hits = [];
   // Pasted text is not the operator's order (turn-kind.cjs operatorWords, 2026-10-28: the "then" of a
   // pasted trading plan held every push of a session); a prompt that is only a paste names no condition.
   for (const s of sentences(stripQuoted(operatorWords(seen.operator)))) {
     const m = s.match(condition);
-    if (m) { hit = { sentence: s, word: m[0] }; break; }
+    if (m) hits.push({ sentence: s, word: m[0] });
   }
+  let hit = hits[0] || null;
   // A classifier record of THIS prompt decides, in both directions; the words decide only without one (operator
   // decision 2026-11-26, question tool: "Ja, erst messen, dann bauen"). Measured the same day on the macOS instance,
   // 5730 records: the words read a condition 794 times, the model agreed 172 times; blind hand judgement of 40
@@ -379,7 +435,35 @@ process.stdin.on('end', () => {
   }
   if (!hit) return allow();
   // shell calls only: an agent run or a workflow is held as before (its cost is the model run, not the target)
-  if (!hit.classifier && (tool === 'Bash' || tool === 'PowerShell') && otherAction(hit.sentence, tool, String(ti.command), cwd)) return allow();
+  if (tool === 'Bash' || tool === 'PowerShell') {
+    // The steps the condition holds back, read by the classifier for exactly this prompt (`condition_action`, #988): a
+    // call in none of them is not the step the condition binds, whichever reader found the condition. Replay 2026-12-12,
+    // macOS instance, 50 holds in 14 days: 38 passed by CONDITION-NONE; the condition bound a session close, a train
+    // cut, a test, a ledger line - and the gate held a shared-memory or brain push. The word path could not see it:
+    // a classifier hit skipped the action-class test, and a sentence naming no class word held every call. An empty
+    // list with a condition is the model's "the held step is none of these"; a record without the list (an older
+    // classifier, a model that left it out: `null`) leaves the words in charge.
+    const bound = own && own.condition === true && Array.isArray(own.condition_action) ? own.condition_action : null;
+    // The list releases only a call no condition sentence is about: a model slip cannot release the very step a
+    // sentence names ("once CI is green, push it" with a list ["merge"]; Windows review of #1021), also behind a
+    // particle sentence, nor any step while a sentence says to wait (#1038's two rules; deep review of e654e413).
+    // Without a word hit only the action words of the whole message are read: a wait word somewhere in it is not the
+    // condition (replay 2026-12-17: that reading would have brought back a hold passed by CONDITION-NONE, no real one).
+    if (bound) {
+      const cls = actionClasses(cwd);
+      const worded = Object.keys(cls).filter((k) => cls[k].test(hit.sentence));
+      const unnamed = hits.length ? hits.every((h) => otherAction(h.sentence, tool, String(ti.command), cwd, false))
+        : !worded.length || outside(worded, tool, String(ti.command));
+      if (unnamed && outside(bound, tool, String(ti.command))) return allow();
+    } else if (!hit.classifier) {
+      // every condition sentence is read (#1038): the call is held by the first one it does not stand outside of
+      // the looser record confirms too: it only adds a hold, and without any condition word it already held (above)
+      const confirmed = !!(intent && intent.condition === true);
+      const held = hits.filter((h) => !otherAction(h.sentence, tool, String(ti.command), cwd, confirmed));
+      if (!held.length) return allow();
+      hit = held[0];
+    }
+  }
   // The line may also stand in the call itself (a `# CONDITION-NONE: …` comment in the command,
   // a line in an agent's prompt): the hook always sees its own input, while a text written in
   // the same response as the call reached the transcript as `thinking` (2.1.303, 2026-10-19) or

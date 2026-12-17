@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: a ledger check: line of an instance, or by hand before ending a session with own PRs open
 """own-pr-waiting: own open PRs with green CI and no review that nobody was asked to review.
 
 Why (an instance, 2026-11-29): a lab evening PR waited overnight with green CI. The merge gate wants a content

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Trigger: by hand - to measure whether skill-first and the Stop gates change behaviour
 """skill-first-measure — Skill calls per session and Stop-gate firings per turn kind.
 
 WHY: a rule like skill-first ("is there a skill for this? use it") and the Stop gates

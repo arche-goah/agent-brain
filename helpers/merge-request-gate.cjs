@@ -309,12 +309,30 @@ const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not 
 // gate held the merge on its own answer line; 2026-12-05 on #729: an answer opening "Thanks for the review." passed as
 // a review and its "green" closed). Both raising forms only at the start of a line, the way a review writes them: an
 // answer that QUOTES the form in prose or backticks raises nothing.
-const ANSWER_RX = /^\s*(?:\*\*)?(?:(?:answer|reply) to\b|thanks\b)/i;
+// "Author answer to the review" (2026-12-14, #1016/#1017) and "Finding taken in <sha>" / "Both findings taken" (2026-12-11,
+// #979/#982/#984) are the same answer - each was held as an open own finding (macOS instance).
+// A markdown heading or quote before the words is the same answer (delta review of #1049, Windows instance, non-blocking).
+const ANSWER_RX = /^\s*(?:[#>]+\s*)?(?:\*\*)?(?:(?:author(?:'s)?\s+)?(?:answer|reply) to\b|thanks\b|(?:(?:both|all)\s+)?findings?\s+taken\b)/i;
 // The finding form, ONE source for the three readers below: `**Finding (builder: …)` and the numbered
 // `**Finding 1 (builder: …)` the reviews also write (Windows review of #705, 2026-12-02: a numbered reopen passed).
 const FINDING_HEAD = String.raw`\*\*finding(?:\s+\d+)?\s*\(builder`;
-// In an answer, a finding-form line that reports it fixed or marks it non-blocking raises nothing ("not fixed" does).
-const ANSWER_RAISES_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*(?:${FINDING_HEAD}(?![^\n]*(?:(?<!not )\bfixed\b|non-blocking))|(?:\*\*)?verdict:(?:\*\*)?\s*not ok\b)`, 'im');
+// In an answer, a line raises a finding when it is a finding form - `**Finding (builder`, or a bold numbered `**F<n>` /
+// `**N<n>` anywhere on the line, outside backticks - that does not report itself fixed or non-blocking ("not fixed"
+// raises), a FAIL line, or a verdict "changes requested" / "not ok". Delta review of #1049 at 2aefbd32 (Windows
+// instance): with the wider openings ('Finding taken', 'All findings taken', 'Author answer') an own **F2** still open, a
+// FAIL line or "Verdict: changes requested" passed the merge (R1-R4, R7).
+const ANSWER_FINDING_RX = new RegExp(String.raw`^\s*(?:[-*>]\s*)*${FINDING_HEAD}|\*\*[FN]\d+\b`, 'i');
+// Judged per numbered finding, not per line ("**F1** fixed; **F2** still open"), and a negated or unfinished "fixed"
+// ("not yet fixed", "isn't fixed", "cannot be fixed", "to be fixed", "partly fixed") is open (deep review of e654e413).
+const ANSWER_OPEN_RX = /(?:\b(?:not|never|cannot|partly|partially|(?:to|will) be)|n['’]t)(?:\s+(?:yet|be|been|fully|completely|entirely))*\s+fixed\b/i;
+const ANSWER_MARKED_RX = { test: (s) => /non-blocking/i.test(s) || (/\bfixed\b/i.test(s) && !ANSWER_OPEN_RX.test(s)) };
+const ANSWER_RAISES_RX = { test: (b) => String(b).split(/\r?\n/).some((l) => {
+  const t = l.replace(/`[^`]*`/g, '');
+  if (/^\s*(?:[-*>|]\s*)*FAIL\b/.test(t)) return true;
+  if (/(?:\*\*)?verdict(?:\*\*)?\s*[:—–-]?\s*(?:\*\*)?\s*(?:changes requested|not ok)\b/i.test(t)) return true;
+  // an enumeration (**F1**, **F2** and **F3** fixed) is one statement
+  return t.replace(/\*\*[FN]\d+\*\*\s*(?:,|and|to|&|\+|\/)\s*(?=\*\*[FN]\d)/gi, '').split(/(?=\*\*[FN]\d+\b)/i).some((s) => ANSWER_FINDING_RX.test(s) && !ANSWER_MARKED_RX.test(s));
+}) };
 function says(b) {
   const first = b.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !(l.startsWith('<!--') && l.endsWith('-->'))) || '';
   if (ANSWER_RX.test(first)) return ANSWER_RAISES_RX.test(b) ? 'open' : null;

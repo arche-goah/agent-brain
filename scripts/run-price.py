@@ -14,6 +14,20 @@ an earlier attempt when the run was resumed. A resume rewrites the record with t
 (input + cache creation + output, each message once) is added. Failed runs count: they spent the tokens too.
 
   run-price.py [--repo DIR | --project-dir DIR] [--json] [NAME ...]
+  run-price.py --record NAME --tokens N [--parts K]      write the end-of-run record of a skill run (see below)
+
+A run that is no workflow (the audit-audit skill: agents spawned by the session) leaves its record at its end:
+one line in <repo>/.claude-state/run-records.jsonl (name, tokens = the sum of its agents' reported usage, parts).
+The price of that name is then the median of these records, no longer the fallback (audit-audit 2026-12-14, AA-30:
+the fallback said 1.4M, the run cost ~2.5-3.0M).
+
+Model fit (AA-27): `.claude-state/agent-spawns.jsonl` (agent-model-gate) holds the class each spawn chose and the
+reason it gave. The reason is read for the task kind - light (read, collect, copy, list, count, tag) or judging
+(judge, verify, review, synthesize, write, audit) - and set against the class the spawn RAN on (`ran`; older rows:
+the stated `model`; a full model id counts by its family): a light task on opus/fable or a session-model inherit is
+`over`, a judging task on haiku is `under`, the rest `ok`, no kind word `unclear`; rows with a `flaw` (Model line
+missing or not the call's) are counted too. Printed per agent type for the last 14 days. A measurement for the
+brain-scan, no gate.
 
 --repo: the brain whose records to read (default: cwd); its record dir is ~/.claude/projects/<path, every
 non-alphanumeric character as "-">. --project-dir names that dir directly. NAME limits the output to workflows.
@@ -27,6 +41,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")  # OS-9 stderr half (#524)
@@ -36,6 +53,83 @@ except (AttributeError, ValueError):
 # Measured on one brain, 2026-08/10 (rules/intelligence.md before this script). Only a fallback: a workflow
 # without a record on this machine is quoted with these, said as "fallback".
 FALLBACK = {"brain-scan": 1.5, "memory-dream": 0.6, "coherence-scan": 2.6, "full-audit": 6.0, "audit-audit": 1.4}
+
+
+LIGHT = re.compile(r"\b(read|reading|collect|collecting|copy|copying|list|listing|count|counting|tag|tagging|"
+                   r"gather|gathering|extract|extracting|grep|search|searching|fetch|inventory|scan|scanning)\b", re.I)
+JUDGE = re.compile(r"\b(judge|judging|judgment|verify|verifying|verification|review|reviewing|synthes\w+|write|"
+                   r"writing|audit|auditing|adversarial|refut\w+|weigh\w*|decid\w+|design\w*)\b", re.I)
+BIG = ("opus", "fable")
+
+
+def fit(model, why):
+    """over | under | ok | unclear for one spawn: class chosen against the task kind its reason names."""
+    light, judge = bool(LIGHT.search(why or "")), bool(JUDGE.search(why or ""))
+    if light == judge:
+        return "unclear"  # no kind word, or both: no verdict from a formula
+    if judge:
+        return "under" if model == "haiku" else "ok"
+    return "over" if model in BIG or model == "inherit" else "ok"
+
+
+def tiers():
+    """Class names from pr-risk.json `tiers` - the one list agent-model-gate and the content-review gate read."""
+    try:
+        t = (json_file.load(Path(__file__).resolve().parent.parent / "pr-risk.json", {}) or {}).get("tiers")
+    except json_file.Unreadable:  # CHECK-OK: same default list as agent-model-gate's fallback
+        t = None
+    return t or ["haiku", "sonnet", "opus", "fable"]
+
+
+def class_of(word, classes):
+    """A model word as its class, matched by family like agent-model-gate (`claude-opus-5-5` -> opus)."""
+    w = str(word or "").lower().strip()
+    if not w or w == "inherit":
+        return "inherit"
+    return next((c for c in classes if c in w), w)
+
+
+def run_class(r, classes):
+    """The class a spawn RAN on: `ran`, else (rows before #1087's review) the stated `model`, else the call's word."""
+    return class_of(r.get("ran") or r.get("model") or r.get("called"), classes)
+
+
+def spawn_fit(repo, days=14, now=None):
+    """{agent type: {n, over, under, ok, unclear, classes}} over the last `days` of agent-spawns.jsonl."""
+    f = Path(repo) / ".claude-state" / "agent-spawns.jsonl"
+    cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime((now or time.time()) - days * 86400))
+    out, classes = {}, tiers()
+    try:
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:  # CHECK-OK: no record file = "no agent spawns recorded" is printed, nothing invented
+        return out
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:  # CHECK-OK: a damaged line of an advisory record log is skipped, the counts printed show what was read
+            continue
+        if not isinstance(r, dict) or str(r.get("at") or "") < cut:
+            continue
+        t = out.setdefault(str(r.get("type") or "?"),
+                           {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "flaw": 0, "classes": {}})
+        c = run_class(r, classes)
+        t["n"] += 1
+        t[fit(c, r.get("why"))] += 1
+        t["flaw"] += 1 if r.get("flaw") else 0
+        t["classes"][c] = t["classes"].get(c, 0) + 1
+    return out
+
+
+def fit_lines(fits):
+    if not fits:
+        return ["model fit: no agent spawns recorded in the last 14 days"]
+    rows = ["model fit (last 14 days, class chosen against the task kind the reason names):"]
+    for t, v in sorted(fits.items()):
+        cl = ", ".join(f"{k} {n}" for k, n in sorted(v["classes"].items()))
+        rows.append(f"  {t}: {v['n']} spawn(s) [{cl}] - ok {v['ok']}, over {v['over']} (light task on a big class), "
+                    f"under {v['under']} (judging on haiku), unclear {v['unclear']}, "
+                    f"flawed {v['flaw']} (Model line missing or not the call's)")
+    return rows
 
 
 def record_dir(repo):
@@ -98,10 +192,28 @@ def runs(project_dir):
     return out
 
 
-def prices(project_dir):
-    """{name: {median, n, first, last, resumed, statuses}} over every record of the dir."""
+def own_records(repo):
+    """Records a skill run wrote at its end (`--record`): [{name, status, date, tokens, resumed_add}]."""
+    out = []
+    try:
+        lines = (Path(repo) / ".claude-state" / "run-records.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:  # CHECK-OK: no record file = no own records, the fallback price is said as such
+        return out
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:  # CHECK-OK: same, a damaged record line is skipped and the median names its run count
+            continue
+        if isinstance(r, dict) and r.get("name") and isinstance(r.get("tokens"), int) and r["tokens"] > 0:
+            out.append({"name": r["name"], "status": r.get("status") or "completed", "date": str(r.get("at") or "")[:10],
+                        "tokens": r["tokens"], "resumed_add": 0})
+    return out
+
+
+def prices(project_dir, extra=()):
+    """{name: {median, n, first, last, resumed, statuses}} over every record of the dir plus the skill-run records."""
     by = {}
-    for r in runs(project_dir):
+    for r in list(runs(project_dir)) + list(extra):
         by.setdefault(r["name"], []).append(r)
     res = {}
     for name, rs in by.items():
@@ -135,18 +247,36 @@ def main(argv=None):
     ap.add_argument("--repo", default=".")
     ap.add_argument("--project-dir")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--record", metavar="NAME")
+    ap.add_argument("--tokens", type=int)
+    ap.add_argument("--parts", type=int)
     ap.add_argument("names", nargs="*")
     a = ap.parse_args(argv)
+    if a.record:
+        if not a.tokens or a.tokens <= 0:
+            print("--record needs --tokens N (the sum of the run's agents' reported usage)", file=sys.stderr)
+            return 2
+        d = Path(a.repo) / ".claude-state"
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / "run-records.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), "name": a.record,
+                                 "tokens": a.tokens, "parts": a.parts, "status": "completed"}) + "\n")
+        print(f"recorded {a.record}: {a.tokens} tokens")
+        return 0
     pdir = Path(a.project_dir) if a.project_dir else record_dir(a.repo)
-    ps = prices(pdir) if pdir.is_dir() else {}
+    ps = prices(pdir if pdir.is_dir() else Path("/nonexistent-run-records"), own_records(a.repo))
+    fits = spawn_fit(a.repo)
     names = a.names or sorted(set(FALLBACK) | set(ps))
     if a.json:
-        print(json.dumps({n: ps.get(n) or ({"fallback": FALLBACK[n]} if n in FALLBACK else None) for n in names},
-                         ensure_ascii=False))
+        out = {n: ps.get(n) or ({"fallback": FALLBACK[n]} if n in FALLBACK else None) for n in names}
+        out["_model_fit"] = fits
+        print(json.dumps(out, ensure_ascii=False))
         return 0
     print(f"run records: {pdir} ({'read' if pdir.is_dir() else 'not found'}, {time.strftime('%Y-%m-%d')})")
     for n in names:
         print(price_line(n, ps.get(n)))
+    for ln in fit_lines(fits):
+        print(ln)
     return 0
 
 

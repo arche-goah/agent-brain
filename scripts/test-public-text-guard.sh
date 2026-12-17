@@ -26,7 +26,7 @@ printf '%s\n' "process.stdin.resume(); process.stdin.on('end', () => process.exi
 
 # --- layout: a brain with a watch list, a fake gh, a public and a private clone ---
 B="$T/brain"; mkdir -p "$B/.claude/rules" "$T/bin"
-printf '{"names": ["zorbalina", "jozb\\u00e9"], "instances": ["zorba-rig"]}\n' > "$B/.claude/rules/leak-names.json"
+printf '{"names": ["zorbalina", "jozb\\u00e9"], "instances": ["zorba-rig"], "accounts": ["Zorbalina-lights"]}\n' > "$B/.claude/rules/leak-names.json"
 cat > "$T/bin/fake-gh.cjs" <<'EOF'
 const a = process.argv.slice(2).join(' ');
 if (a.includes('repos/o/pub')) console.log('public');
@@ -84,6 +84,16 @@ expect "named commit AUTHOR in a public clone blocks"       block "$T/namedclone
 expect "named author via git -C, no message flag, blocks"   block "$T" "git -C $NT/namedclone commit --amend --no-edit"
 expect "named author in a private clone passes"             allow "$T/namedpriv" 'git commit -m "clean message"'
 expect "neutral author in a public clone passes"            allow "$T/pubclone" 'git commit -m "clean message"'
+# A collaborator's GitHub login (`accounts` in the watch list, the list leak-scan.py masks) is public on every PR; a
+# watch-list name inside it is no leak (2026-12-14, Windows MA3 instance: its login holds a watch-list name and every core
+# commit of that side was refused as "the commit author").
+git init -q "$T/acctclone" && git -C "$T/acctclone" remote add origin https://github.com/o/pub.git
+git -C "$T/acctclone" config user.name "Zorbalina-lights"; git -C "$T/acctclone" config user.email "123+Zorbalina-lights@users.noreply.github.com"
+expect "a listed account as author in a public clone passes"  allow "$T/acctclone" 'git commit -m "clean message"'
+expect "  ... its message still blocks with the bare name"     block "$T/acctclone" 'git commit -m "for zorbalina"'
+expect "a post naming the listed account passes"              allow "$T" 'gh pr comment 1 -R o/pub --body "thanks @Zorbalina-lights"'
+git -C "$T/acctclone" config user.name "Zorbalina-other"; git -C "$T/acctclone" config user.email "124+Zorbalina-other@users.noreply.github.com"
+expect "a login that is not listed still blocks (control)"    block "$T/acctclone" 'git commit -m "clean message"'
 # A write word INSIDE quotes is data (measured 2026-10-29 on the macOS instance: a grep pattern "a|git tag|b" in a
 # clone with a named author was refused as a tag); a quoted command that a shell RUNS stays a write.
 expect "write word inside a quoted grep pattern passes"     allow "$T/namedclone" 'git grep -n -E "heredoc|git tag|gh pr merge" -- x'
@@ -383,5 +393,98 @@ NFC="$(printf 'thanks jozb\303\251.')"; NFD="$(printf 'thanks jozbe\314\201.')"
 expect "a non-ASCII name (NFC) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFC\""
 expect "a non-ASCII name (NFD) blocks"                      block "$T" "gh pr comment 1 -R o/pub --body \"$NFD\""
 expect "a longer word around it is no hit (control)"        allow "$T" "gh pr comment 1 -R o/pub --body \"$(printf 'jozb\303\251x')\""
+
+# Target forms the reader missed (macOS deep review of #1043, 2026-12-14; each passed at the base with a name):
+# repo by env, quoted or attached -R, a PR URL, a variable in repos/, a slug inside the body in a public clone,
+# text from stdin, gh by path, quoted or as gh.exe.
+expect "GH_REPO=<public> prefix blocks"                     block "$T/privclone" 'GH_REPO=o/pub gh pr comment 1 --body "zorbalina"'
+expect "export GH_REPO=<public> before gh blocks"           block "$T/privclone" 'export GH_REPO=o/pub; gh pr comment 1 --body "zorbalina"'
+expect "-R single-quoted public blocks"                     block "$T/privclone" "gh pr comment 1 -R 'o/pub' --body \"zorbalina\""
+expect "-R attached (-Ro/pub) blocks"                       block "$T/privclone" 'gh pr comment 1 -Ro/pub --body "zorbalina"'
+expect "a public PR URL as the argument blocks"             block "$T/privclone" 'gh pr comment https://github.com/o/pub/pull/3 --body "zorbalina"'
+expect "repos/\$R in gh api is unknown, blocks"             block "$T/privclone" 'gh api repos/$R/issues/1/comments -f body="zorbalina"'
+expect "a private slug in the body, posted from a public clone, blocks" block "$T/pubclone" 'gh pr comment 1 --body "zorbalina, see repos/o/priv/pulls"'
+expect "a private PR URL in the body, from a public clone, blocks" block "$T/pubclone" 'gh pr comment 1 --body "zorbalina, see https://github.com/o/priv/pull/1"'
+expect "--body-file - (stdin) to a public repo blocks"      block "$T" 'printf x | gh pr comment 1 -R o/pub --body-file -'
+expect "gh by full path blocks"                             block "$T" '/opt/homebrew/bin/gh pr comment 1 -R o/pub --body "zorbalina"'
+expect "gh quoted as the command word blocks"               block "$T" '"gh" pr comment 1 -R o/pub --body "zorbalina"'
+# Delta review of #1048 at 8cef1d5e (Windows instance): each passed with a name into a public repo, held at train/next.
+expect "gh api -X POST before the endpoint blocks"          block "$T/privclone" 'gh api -X POST repos/o/pub/issues/1/comments -f body="zorbalina"'
+expect "gh api --method POST before the endpoint blocks"    block "$T/privclone" 'gh api --method POST repos/o/pub/issues/1/comments -f body="zorbalina"'
+expect "gh api -XPOST before the endpoint blocks"           block "$T/privclone" 'gh api -XPOST repos/o/pub/issues/1/comments -f body="zorbalina"'
+expect "gh api --method=POST before the endpoint blocks"    block "$T/privclone" 'gh api --method=POST repos/o/pub/issues/1/comments -f body="zorbalina"'
+expect "gh api -H <hdr> before the endpoint blocks"         block "$T/privclone" 'gh api -H "Accept: application/json" repos/o/pub/issues/1/comments -f body="zorbalina"'
+expect "gh pr create -d before -R <public> blocks"          block "$T/privclone" 'gh pr create -d -R o/pub -t x -b "zorbalina"'
+expect "gh pr create -f before -R <public> blocks"          block "$T/privclone" 'gh pr create -f -R o/pub -b "zorbalina"'
+expect "gh pr merge -m before -R <public> blocks"           block "$T/privclone" 'gh pr merge 3 -m -R o/pub --subject "zorbalina"'
+expect "gh pr merge -d before a public PR URL blocks"       block "$T/privclone" 'gh pr merge -d https://github.com/o/pub/pull/3 --subject "zorbalina"'
+expect "-R=o/pub blocks"                                    block "$T/privclone" 'gh pr comment 1 -R=o/pub --body "zorbalina"'
+expect "-R github.com/o/pub ([HOST/]OWNER/REPO) blocks"     block "$T/privclone" 'gh pr comment 1 -R github.com/o/pub --body "zorbalina"'
+expect "-Rgithub.com/o/pub blocks"                          block "$T/privclone" 'gh pr comment 1 -Rgithub.com/o/pub --body "zorbalina"'
+expect "GH_REPO=github.com/o/pub blocks"                    block "$T/privclone" 'GH_REPO=github.com/o/pub gh pr comment 1 --body "zorbalina"'
+expect "-R with an unreadable value is unknown, blocks"     block "$T/privclone" 'gh pr comment 1 -R o/pub/x/y --body "zorbalina"'
+expect "-R github.com/o/priv passes (control)"              allow "$T/pubclone" 'gh pr comment 1 -R github.com/o/priv --body "zorbalina"'
+expect "gh api -X POST to a private endpoint passes (control)" allow "$T/pubclone" 'gh api -X POST repos/o/priv/issues/1/comments -f body="zorbalina"'
+expect "GH.exe (any case) blocks"                           block "$T/privclone" 'GH.exe pr comment 1 -R o/pub --body "zorbalina"'
+expect "the quoted default Windows install path blocks"     block "$T/privclone" '"C:/Program Files/GitHub CLI/gh.exe" pr comment 1 -R o/pub --body "zorbalina"'
+expect "gh.exe blocks"                                      block "$T" 'gh.exe pr comment 1 -R o/pub --body "zorbalina"'
+expect "GH_REPO=<private> prefix passes (control)"          allow "$T/pubclone" 'GH_REPO=o/priv gh pr comment 1 --body "zorbalina"'
+expect "a private PR URL passes (control)"                  allow "$T/pubclone" 'gh pr comment https://github.com/o/priv/pull/3 --body "zorbalina"'
+expect "--body-file - to a private repo passes (control)"   allow "$T" 'printf x | gh pr comment 1 -R o/priv --body-file -'
+
+# Second review of #1048 (2026-12-17): the target was read from the outer words only, `gh api` from a relative endpoint
+# only, and a gh call without a repo replaced the folder of a git commit beside it. Run from the PRIVATE clone: from a
+# folder without a repo the target is unknown, every case blocks and the gap stays invisible.
+BT='`'
+for repo in pub priv; do
+  if [ "$repo" = pub ]; then want=block; at="$T/privclone"; else want=allow; at="$T/pubclone"; fi
+  expect "url=\$(gh pr create -R o/$repo): $want"           $want "$at" "url=\$(gh pr create -R o/$repo --title fix --body \"zorbalina\")"
+  expect "url=\"\$(gh pr create -R o/$repo)\": $want"       $want "$at" "url=\"\$(gh pr create -R o/$repo --title fix --body \"zorbalina\")\"; echo \"\$url\""
+  expect "bash -c 'gh -R o/$repo': $want"                   $want "$at" "bash -c 'gh pr comment 1 -R o/$repo --body \"zorbalina\"'"
+  expect "eval \"gh -R o/$repo\": $want"                    $want "$at" "eval \"gh pr comment 1 -R o/$repo --body 'zorbalina'\""
+  expect "backticks around gh -R o/$repo: $want"            $want "$at" "u=${BT}gh pr comment 1 -R o/$repo --body 'zorbalina'${BT}"
+  expect "echo \"\$(gh api repos/o/$repo)\": $want"         $want "$at" "echo \"\$(gh api repos/o/$repo/issues/1/comments -f body='zorbalina')\""
+  printf 'url=$(gh pr create -R o/%s --title fix --body "zorbalina")\necho "$url"\n' "$repo" > "$T/inner-$repo.sh"
+  expect "a script with url=\$(gh -R o/$repo): $want"       $want "$at" "bash $NT/inner-$repo.sh"
+  expect "gh api with the full URL of o/$repo: $want"       $want "$at" "gh api https://api.github.com/repos/o/$repo/issues/1/comments -f body=\"zorbalina\""
+  expect "gh api -X POST, full URL of o/$repo: $want"       $want "$at" "gh api -X POST https://api.github.com/repos/o/$repo/issues/1/comments -f body=\"zorbalina\""
+  expect "cd, named commit, push, gh pr create ($repo): $want" $want "$at" "cd $NT/${repo}clone && git commit -m \"zorbalina\" && git push && gh pr create --title fix --body clean"
+  expect "cd, named commit, url=\$(gh pr create) ($repo): $want" $want "$at" "cd $NT/${repo}clone && git commit -m \"zorbalina\" && url=\$(gh pr create --title fix --body clean)"
+  expect "named git -C commit, then gh pr list ($repo): $want" $want "$at" "git -C $NT/${repo}clone commit -m \"zorbalina\"; gh pr list"
+  expect "gh auth status, then a named commit ($repo): $want" $want "$at" "gh auth status && git -C $NT/${repo}clone commit -m \"zorbalina\""
+done
+expect "cd, a commit with a named AUTHOR, gh pr create blocks" block "$T/privclone" "cd $NT/namedclone && git commit -m clean && git push && gh pr create --title fix --body clean"
+expect "a private commit, then gh pr list, outside a repo passes" allow "$T" "git -C $NT/privclone commit -m \"zorbalina\"; gh pr list"
+expect "gh api repos/{owner}/{repo} in a private clone passes"  allow "$T/privclone" 'gh api repos/{owner}/{repo}/issues/1/comments -f body="zorbalina"'
+expect "gh api repos/{owner}/{repo} in a public clone blocks"   block "$T/pubclone" 'gh api repos/{owner}/{repo}/issues/1/comments -f body="zorbalina"'
+expect "a named post in a public clone beside a private commit blocks" block "$T/pubclone" "git -C $NT/privclone commit -m clean; gh pr comment 1 --body \"zorbalina\""
+expect "  ... also after a cd inside a subshell"                block "$T/pubclone" "(cd $NT/privclone && git commit -m clean); gh pr comment 1 --body \"zorbalina\""
+expect "  ... also beside a private gh repo edit"               block "$T/pubclone" 'gh repo edit o/priv --description clean; gh pr comment 1 --body "zorbalina"'
+json=$(CWD="$(native "$T/privclone")" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: "$u = $(gh pr comment 1 -R o/pub --body \"zorbalina\")"}}))')
+printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "PowerShell \$u = \$(gh -R o/pub) blocks" || bad "PowerShell \$u = \$(gh -R o/pub) (rc=$rc, want block)"
+# a listed login is masked in the author with its noreply address only; a private address that starts with it is none
+git -C "$T/acctclone" config user.name "Zorbalina-lights"; git -C "$T/acctclone" config user.email "zorbalina-lights@example.org"
+expect "a listed account with a private address blocks"         block "$T/acctclone" 'git commit -m "clean message"'
+
+# Builder's second review of this fix (2026-12-17): a repo named by a call inside the command took the place of the
+# commit's folder, and a `cd` that did not run in this shell (subshell, function, block, background) moved the post.
+expect "x=\$(gh pr view -R <private>); a named public commit blocks" block "$T/pubclone" 'x=$(gh pr view 3 -R o/priv --json title); git commit -m "zorbalina"'
+expect "cd <public>, named commit, echo \$(gh -R <private>) blocks" block "$T/privclone" "cd $NT/pubclone && git commit -m \"zorbalina\" && echo \"\$(gh pr list -R o/priv)\""
+expect "named public commit; bash -c 'gh post -R <private>' blocks" block "$T/privclone" "git -C $NT/pubclone commit -m \"zorbalina\"; bash -c \"gh pr comment 1 -R o/priv --body done\""
+expect "x=\$(gh pr view -R <public>); a named private commit passes" allow "$T/privclone" 'x=$(gh pr view 3 -R o/pub --json title); git commit -m "zorbalina"'
+expect "n=\$(gh api <public>); a named private post passes"      allow "$T/privclone" 'n=$(gh api repos/o/pub/pulls --jq length); gh pr comment 1 --body "zorbalina"'
+expect "a cd later in a subshell does not move the post: blocks"  block "$T/pubclone" "(set -e; cd $NT/privclone; git status); gh pr comment 1 --body \"zorbalina\""
+expect "a cd in an uncalled function: blocks"                     block "$T/pubclone" "f() {
+cd $NT/privclone
+}
+gh pr comment 1 --body \"zorbalina\""
+expect "a cd in a then block: blocks"                             block "$T/pubclone" "if [ -d x ]; then
+cd $NT/privclone
+fi
+gh pr comment 1 --body \"zorbalina\""
+expect "a cd in the background: blocks"                           block "$T/pubclone" "cd $NT/privclone & gh pr comment 1 --body \"zorbalina\""
+expect "cd <private> && a named post passes (control)"            allow "$T/pubclone" "cd $NT/privclone && gh pr comment 1 --body \"zorbalina\""
+expect "a cd into a folder made by the command passes in private" allow "$T/privclone" 'mkdir -p sub2 && cd sub2 && gh pr comment 1 --body "zorbalina"'
 
 fixture_end
