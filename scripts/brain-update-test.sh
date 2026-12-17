@@ -451,6 +451,10 @@ case "$out" in *"no declared branch carries it: undeclared-work"*) ok "declared 
   *) bad "declared branches: undeclared work lost silently: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
 [ "$(c13 for-each-ref --format='%(objectname)' 'refs/heads/alpha-stack-before-*')" = "$OLD13" ] \
   && ok "declared branches: the stack before stays reachable as a branch" || bad "declared branches: old stack $OLD13 has no branch"
+"$PY" "$HERE/alpha_catch_up.py" --repo "$SB/alpha13" --rebuild tags/v2.0.0 >/dev/null 2>&1
+kept=$(c13 for-each-ref --format='%(objectname)' 'refs/heads/alpha-stack-before-*')
+case "$kept" in *"$OLD13"*) ok "declared branches: a second rebuild on the same tag keeps the first stack's branch" ;;
+  *) bad "declared branches: a second rebuild moved the branch of the first stack: $kept" ;; esac
 [ "$(c13 worktree list | wc -l | tr -d " ")" = 1 ] && ok "declared branches: the build worktree is gone" || bad "worktree left: $(c13 worktree list)"
 
 rm -rf "$SB"

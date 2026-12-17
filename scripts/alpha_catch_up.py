@@ -232,6 +232,9 @@ def rebuild(core, decl, base):
     have = released | set(subjects(f"{sha}..{new}"))
     lost = [s for s in subjects(f"{sha}..{old}") if s not in have and s not in waiting]
     keep = "alpha-stack-before-" + base.replace("tags/", "").replace("/", "-")
+    had = out("rev-parse", "--verify", "-q", f"refs/heads/{keep}")
+    if had and had != old:   # a second rebuild on the same base: the first stack keeps its name
+        keep += "-" + old[:8]
     git(core, "branch", "-f", keep, old)
     for s in lost:
         print(f"!! not in the new stack, no declared branch carries it: {s}")
