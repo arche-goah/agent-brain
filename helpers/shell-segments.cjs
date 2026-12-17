@@ -22,10 +22,15 @@ function segments(cmd) {
       cur += c;
       continue;
     }
+    // an escaped quote opens nothing, and an apostrophe in a comment neither (deep review of #1073: `grep \\" x; ...` and
+    // `ls # don't` made the following commands one quoted argument)
+    if (c === '\\' && /[\\"']/.test(s[i + 1] || '')) { cur += c + s[++i]; continue; }
+    if (c === '#' && (i === 0 || /[\s;|&()]/.test(s[i - 1]))) { while (i + 1 < s.length && s[i + 1] !== '\n') i++; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     const two = s.slice(i, i + 2);
     if (two === '&&' || two === '||' || two === '$(') { out.push(cur); cur = ''; i++; continue; }
     if (c === '|' && s[i - 1] === '>') { cur += c; continue; }   // `>|` is a redirect (clobber), not a pipe
+    if (c === '&' && (s[i - 1] === '>' || s[i + 1] === '>')) { cur += c; continue; }   // `>&` and `&>` are redirects
     if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(') { out.push(cur); cur = ''; continue; }
     cur += c;
   }
@@ -45,6 +50,8 @@ function words(seg) {
       if (c === q) { q = null; continue; }
       cur += c; continue;
     }
+    if (c === '\\' && /["']/.test(seg[i + 1] || '')) { cur += seg[++i]; any = true; continue; }
+    if (c === '\\' && seg[i + 1] === '\\') { cur += c + seg[++i]; any = true; continue; }
     if (c === '"' || c === "'") { q = c; quoted = true; any = true; continue; }
     if (/\s/.test(c)) { push(); continue; }
     if (c === '>' ) {                       // a redirection is its own word: >, >>, 2>, &>
@@ -52,6 +59,7 @@ function words(seg) {
       let op = (any ? cur : '') + '>'; cur = ''; any = false; quoted = false;
       if (seg[i + 1] === '>') { op += '>'; i++; }
       else if (seg[i + 1] === '|') i++;   // `>|` writes like `>`
+      else if (seg[i + 1] === '&' && !/[\d-]/.test(seg[i + 2] || '')) i++;   // `>& f` too; `2>&1` is no file
       out.push({ w: op, q: false, redirect: true });
       continue;
     }

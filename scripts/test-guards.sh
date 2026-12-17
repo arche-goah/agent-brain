@@ -1134,5 +1134,49 @@ probe "freshness-gate/other tool" freshness-gate.cjs \
 probe "freshness-gate/workflow resume" freshness-gate.cjs \
   '{"tool_name":"Workflow","tool_input":{"resumeFromRunId":"wf_abc123"},"cwd":"'"$FG"'"}' allow
 
+# deep review of #1073 (macOS instance, 2026-12-17): each write below passed the reader although the older text pattern held it
+wt_probe() { # name, command, want, [cwd], [tool]
+  local out; out=$(CMD="$2" CWD="${4:-$WTP}" TOOL="${5:-Bash}" node -e 'process.stdout.write(JSON.stringify({tool_name: process.env.TOOL, cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))' \
+    | CLAUDE_PROJECT_DIR="$WTP" node "$(native "$ROOT/helpers/mechanism-guard.cjs")" 2>/dev/null)
+  local got=allow; [[ "$out" == *'"deny"'* ]] && got=block
+  [ "$got" = "$3" ] && ok "writes_to: $1 ${3}s" || bad "writes_to: $1 (got $got, want $3)"
+}
+WTP="$MG/wtp"; mkdir -p "$WTP/.claude/rules" "$WTP/guarded/sub" "$WTP/core"
+printf '{"a":1}' > "$WTP/guarded/locked.json"; printf 'x' > "$WTP/guarded/sub/notes.md"
+printf '[{"pattern":"zzz-never","writes_to":["guarded/locked.json","guarded/sub/notes.md"],"was":"protected file","instead":"Edit"}]' > "$WTP/.claude/rules/mechanism-rules.json"
+cp "$ROOT/mechanism-rules.json" "$WTP/core/mechanism-rules.json"
+L=guarded/locked.json; NL=$'\n'
+wt_probe "a cd in a subshell before the write" "(cd /tmp && ls); echo 1 > $L" block
+wt_probe "a cd in a substitution before the write" "HERE=\$(cd /tmp && pwd); cp /tmp/x $L" block
+wt_probe "cd - before the write" "cd /tmp; ls; cd -; echo 1 > $L" block
+wt_probe "a backgrounded cd before the write" "cd /tmp & echo 1 > $L" block
+wt_probe "env -C into the project" "env -C $WTP cp /tmp/x $L" block /tmp
+wt_probe "bash -c with its own cd" 'bash -c "cd guarded && echo 1 > sub/notes.md"' block
+wt_probe "cd into the project, then a python -c write" "cd $WTP && python3.12 -c \"open('$L','w').write('1')\"" block /tmp
+wt_probe "cd into a scratch folder, then a write to its copy" "cd /tmp && echo 1 > $L" allow
+wt_probe "an apostrophe in a comment before the write" "head -3 README.md # what's here${NL}echo 1 > $L" block
+wt_probe "an escaped quote before the write" "grep \\\" README.md; echo 1 > $L" block
+wt_probe "a help call with a comment, then a stash" "gh pr merge --help # what's it do${NL}git stash" block
+wt_probe "a stash in a substitution beside a help call" 'cat "$(git stash)"; gh --help' block
+wt_probe "a continued line" "cp /tmp/x \\${NL}  $L" block
+wt_probe "the >& redirect" "echo 1 >& $L" block
+wt_probe "python open r+" "python3 -c \"import json; f=open('$L','r+'); json.dump({}, f)\"" block
+wt_probe "python Path.open w" "python3 -c \"import json,pathlib; json.dump({}, pathlib.Path('$L').open('w'))\"" block
+wt_probe "node cpSync" "node -e \"require('fs').cpSync('/tmp/x','$L')\"" block
+wt_probe "perl unlink" "perl -e 'unlink \"$L\"'" block
+wt_probe "a copy into the file's folder" "cp /tmp/new/locked.json guarded/" block
+wt_probe "xargs rm on its name" "ls $L | xargs rm" block
+wt_probe "git diff --output" "git diff --output $L" block
+wt_probe "PowerShell Copy-Item into its folder" 'Copy-Item C:\t\locked.json guarded\' block "$WTP" PowerShell
+wt_probe "a rev-parse range as one path" 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
+wt_probe "a rev-parse parent list as one path" 'REV=$(git rev-parse HEAD^@); git checkout $REV -- x' block
+wt_probe "one rev" 'REV=$(git rev-parse --short HEAD); git checkout $REV' allow
+for c in "sed -n 1,5p $L" "awk '{print}' $L" "sort $L" "python3 -m json.tool $L" "git commit -m 'x' -- $L" "if grep -q x $L; then echo y; fi" \
+         "echo '$L is fine'" "bash $L --list" "cp $L{,.bak}" "jq .a $L > /tmp/o" "python3 -c \"import json; print(json.load(open('$L')))\""; do
+  wt_probe "a read or a run: $c" "$c" allow
+done
+wt_probe "PowerShell Get-Content" 'Get-Content guarded\locked.json' allow "$WTP" PowerShell
+rm -rf "$MG"
+
 echo
 fixture_end
