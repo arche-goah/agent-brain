@@ -195,7 +195,9 @@ process.stdout.write(JSON.stringify({
   same:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/y.py"]}}),par),
   cut:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/deep/z.cjs"]}}),sub),
   spec:f(s("x",{[r+"/scripts"]:{at,root:r,files:[]}}),sub),
-  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub)}));'
+  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub),
+  inClaim:f(par,s("c",{},[{path:r+"/scripts/hooks",at:new Date(now-36e5).toISOString()}])),
+  inClaimReach:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/q.cjs"]}}),s("c",{},[{path:r+"/scripts/hooks",at:new Date(now-36e5).toISOString()}]))}));'
 out=$(node -e "$NEST" "$G" "$B")
 has "a file in the parent folder is no overlap with the peer's sub folder (2026-12-07)" "$out" '"nest":[]'
 has "the same from the other side" "$out" '"nestRev":[]'
@@ -203,6 +205,8 @@ has "two sessions writing the same folder still overlap" "$out" '"same":["both w
 has "a parent record whose file lies in the sub folder still overlaps it" "$out" '"cut":["both write /scripts/hooks"]'
 has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"spec":["both write /scripts/hooks"]'
 has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
+has "a file in the parent folder does not meet a peer's claim on a sub folder (2026-12-18)" "$out" '"inClaim":[]'
+has "a write that reaches into the claimed sub folder still meets the claim" "$out" '"inClaimReach":["claimed by c /scripts"]'
 sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
 grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
 cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"
