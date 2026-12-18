@@ -90,8 +90,20 @@ process.stdin.on('end', () => {
   win('7d', d.rate_limits?.seven_day);
 
   const ctx = d.context_window?.used_percentage;
-  // over 50 % a red warning right beside the number (operator 2026-12-12)
-  if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%` + (ctx > 50 ? ' \x1b[1;31m⚠ context high\x1b[0m' : ''));
+  // the window the percentage counts against, beside it (operator 2026-12-18, translated: show the current maximum
+  // context instead of the warning, so it is clear what the percentage refers to). Measured 2026-12-18: with an
+  // autoCompactWindow in modelSettings the percentage is of THAT window while context_window_size still names the
+  // model's (409,615 tokens = 77 %, size 1000000, window 533000) - so the setting is read, the model's size follows
+  // in parentheses when it differs. The fixed 50 % warning (2026-12-12) read 266k as high once the window was 533k.
+  const modelWin = d.context_window?.context_window_size;
+  let compactWin = 0;
+  for (const f of [path.join(os.homedir(), '.claude', 'settings.json'), ...(d.workspace?.project_dir ? ['settings.json', 'settings.local.json']
+    .map((n) => path.join(d.workspace.project_dir, '.claude', n)) : [])]) {
+    try { const w = JSON.parse(fs.readFileSync(f, 'utf8')).modelSettings?.[d.model?.id]?.autoCompactWindow; if (w > 0) compactWin = w; } catch {} // CHECK-OK: a missing or unreadable settings file names no window, the percentage still shows
+  }
+  const fmtTok = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`;
+  const of = compactWin > 0 ? ` of ${fmtTok(compactWin)}` + (modelWin > 0 && modelWin !== compactWin ? ` (model ${fmtTok(modelWin)})` : '') : modelWin > 0 ? ` of ${fmtTok(modelWin)}` : '';
+  if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%${of}`);
 
   // the mode tile stands apart: two spaces before it, not the field separator
   const mode = runMode(d);
