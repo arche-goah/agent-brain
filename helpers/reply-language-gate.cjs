@@ -15,7 +15,11 @@
  * Read: the text of every reply part since the operator's last real message (a Stop feedback starts a new count),
  * without code blocks, inline code, links, paths, quoted strings, blockquote lines and command output
  * (`<bash-stdout>`, `<bash-stderr>`). Counted: unambiguous English function words against unambiguous function words
- * of the declared language. English = at least 12 English ones and more English than declared ones.
+ * of the declared language. English = at least 12 English ones and more than twice as many English as declared ones.
+ * A reply carrying both languages in comparable amounts is an ordered bilingual text (a page in both languages), not a
+ * reply in the wrong language: replay 2026-12-18 over 150 transcripts (8073 replies) - the one false alarm counted 206
+ * English against 185 declared words; the 32 true English replies carried at most 3 declared words, so the ratio keeps
+ * every one of them.
  *
  * Modes: Stop hook (stdin = hook input) · `--record` (writes the verdict to .claude-state/reply-language.jsonl, never
  * blocks) · `--replay <transcript dir>` (judges every main-thread reply, prints count and the flagged ones, so a
@@ -30,6 +34,7 @@ const EN = ('the and with from this that which is are were be been have has woul
   "it's i'll i'm they their there here what when where how why of to for on at by or if then than into only just about " +
   'after before because all any each every these those my we our now still already').split(' ');
 const MIN_EN = 12;
+const RATIO = 2;   // English must outweigh the declared language this many times over
 
 function config(root) {
   try {
@@ -91,7 +96,7 @@ function count(text, declared) {
 
 function judge(text, cfg) {
   const r = count(text, cfg.words);
-  return { ...r, english: r.en >= MIN_EN && r.en > r.declared };
+  return { ...r, english: r.en >= MIN_EN && r.en > RATIO * r.declared };
 }
 
 function replay(dir, cfg) {
@@ -129,6 +134,8 @@ function selftest() {
   assert(!judge('kaz:\n<bash-stdout>' + en + '</bash-stdout>\nlom miv.', zz).english, 'command output excluded');
   assert(!judge('kaz lom:\n> ' + en + '\nmiv nup.', zz).english, 'blockquote excluded');
   assert(!judge('Build green, tests green, two points open.', zz).english, 'a terse reply below the threshold passes');
+  assert(!judge(zzText + '\n' + en, zz).english, 'a bilingual text with both languages in comparable amounts passes');
+  assert(judge(en + ' ' + en + ' kaz lom miv.', zz).english, 'an English reply with a few declared words is still flagged');
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rlg-'));
   assert.strictEqual(config(tmp), null, 'no file: off');
   fs.mkdirSync(path.join(tmp, '.claude', 'rules'), { recursive: true });
@@ -144,7 +151,7 @@ function selftest() {
     JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: zzText }] } })];
   assert(!judge(replyText(lines), zz).english, 'a Stop feedback starts a new count');
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('reply-language-gate selftest: 11 ok');
+  console.log('reply-language-gate selftest: 13 ok');
 }
 
 if (require.main === module) {
