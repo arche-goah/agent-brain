@@ -38,6 +38,12 @@ check() { # $1 name, $2 transcript, $3 block|allow, $4 root, [$5 stop_hook_activ
   fi
 }
 fresh() { rm -rf "$1"; mkdir -p "$1"; }
+# The model that judges a re-raised question (repeatsKnown) is a stub: by default it calls every word hit the same matter,
+# so the cases below that predate it keep their verdict; REPEATS sets its answer (wortmuster-05-frage-2026-12-11).
+printf 'process.stdin.resume();process.stdin.on("end",()=>{process.stdout.write(process.env.REPEATS||JSON.stringify({repeats_known_question:[1,2,3,4,5]}))});\n' > "$T/repeats.cjs"
+export QUESTION_GATE_BIN="$(native "$T/repeats.cjs")"
+# a turn-end record of the reply classifier (reply-classifier.cjs): $1 root, $2 session, $3 asks_operator, $4 closing text
+rcrec() { mkdir -p "$1/.claude-state"; printf '{"at":"2026-12-18T10:00:00.000Z","mode":"hook","session":"%s","model":{"asks_operator":%s},"text":%s}\n' "$2" "$3" "$(js "$4")" >> "$1/.claude-state/reply-classifier.jsonl"; }
 cli() { CLAUDE_PROJECT_DIR="$(native "$1")" node "$G" "${@:2}"; }
 Q="Shall I build the clock check as a PR?"
 
@@ -410,5 +416,36 @@ sleep 1
 SID="$SIDQ" check "an added question of this session holds after the operator's next prompt" "$TQ" block "$R"
 idq="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) Release now?.*/\1/p')"
 case "$(cli "$R" resolve "$idq=deferred:later, not now")" in *'-> deferred'*) ok "an added question can be deferred with the operator's words";; *) bad "an added question could not be deferred";; esac
+# --- the classifier readings (wortmuster-05-frage-2026-12-11, replay 2026-12-18 in the gate's comments)
+# Stop: a question the words miss ("Is the year right?" - no pattern) is a question when the reply classifier read the
+# closing message as asking the operator; its "no question" never removes a word hit (the replay's one disagreement was
+# the model's miss); a record of another session, or none, leaves the words alone.
+C1="Title taken from the speaker text. The year 2026 I derived from the board name. Is the year right?"
+{ user "write the page"; asst "$C1"; user "now the images"; asst "ok"; } > "$T/tc1.jsonl"
+R="$T/r-cls1"; fresh "$R"; rcrec "$R" sess-c true "$C1"
+SID=sess-c check "a question the words miss, read as one by the reply classifier" "$T/tc1.jsonl" block "$R"
+R="$T/r-cls2"; fresh "$R"; rcrec "$R" sess-c false "$C1"
+SID=sess-c check "the same reply read as no question" "$T/tc1.jsonl" allow "$R"
+R="$T/r-cls3"; fresh "$R"; rcrec "$R" other-session true "$C1"
+SID=sess-c check "a record of another session decides nothing" "$T/tc1.jsonl" allow "$R"
+R="$T/r-cls4"; fresh "$R"; rcrec "$R" sess-c false "Done. $Q"
+SID=sess-c check "a word hit stays a question although the record says none" "$T/t1.jsonl" block "$R"
+R="$T/r-cls5"; fresh "$R"
+SID=sess-c check "no record at all: the words alone (no hit here)" "$T/tc1.jsonl" allow "$R"
+SID=""
+# PreToolUse: a record hit by shared words alone goes to the model; its "not the same" releases it, no verdict keeps the
+# hold, and the record's own sentence inside the new question holds without asking it.
+R="$T/r-rep"; fresh "$R"
+{ user "check the PRs"; asst "Checked the clock drift ledger entry and the launchd schedule. $Q"; user "later, not now please — first the show"; asst "Noted."; } > "$T/t-rep.jsonl"
+check "first run records the question (judge case)" "$T/t-rep.jsonl" block "$R" >/dev/null
+rid="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) .*/\1/p')"
+cli "$R" resolve "$rid=deferred:later, not now" >/dev/null
+P2="Shall we build the clock drift check now — the ledger entry and the launchd schedule say it is due?"
+REPEATS='{"repeats_known_question":[]}' ask "shared words, the model reads another matter" "$P2" allow "$R"
+REPEATS='{"repeats_known_question":[1]}' ask "shared words, the model reads the same matter" "$P2" deny "$R"
+REPEATS='not json' ask "shared words, no verdict from the model" "$P2" deny "$R"
+QUESTION_GATE_BIN="$T/no-such-binary" ask "shared words, no model binary" "$P2" deny "$R"
+REPEATS='{"repeats_known_question":[]}' ask "the record's own sentence, whatever the model says" "Clock check (deferred since Monday): $Q" deny "$R"
+
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
 exit "$fail"

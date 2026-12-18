@@ -59,6 +59,11 @@ const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
 //                     in 30 days held a call of another class than the one the condition sentence names.
 const KEYS = ['asks_open', 'mode_change', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task', 'approves_write',
   'present', 'closes_session', 'allows_later_ask', 'go_on_offer'];
+// defers (2026-12-18, ledger wortmuster-05-frage-2026-12-11): an answer in the question tool that postpones the decision.
+// Read by decision-register.cjs for its same-session deferral hold, in place of its deferral words; no record = the words.
+// Replay that day over 290 same-session answers a later question matched: the words would hold 3, 1 rightly; the field 4,
+// 3 rightly, the words' one right hold among them (the 2026-11-16 onboarding incident).
+KEYS.push('defers');
 const ACTIONS = ['push', 'merge', 'pr', 'release', 'post', 'run'];   // the class names of conditional-order-gate.cjs
 
 const INSTRUCTION = `Classify the operator's message to an AI assistant. Answer with ONE line of JSON and nothing else:
@@ -153,6 +158,13 @@ condition_action: when condition is true, which steps does the condition hold ba
   "merge", "pr" (open or edit a pull request), "release" (tag, pin, version, train), "post" (comment, answer, issue),
   "run" (start agents, an audit, a workflow, research)? "merge it once CI is green" -> ["merge"]. Empty when condition is
   false or the held step is none of these.
+defers (one more key of the same JSON object, bool): the message is the operator's answer to a question and POSTPONES the
+  decision it was asked for without naming what must happen first - "later", "next time", "not now", "not yet", "we decide
+  that tomorrow", "maybe today, otherwise next time", "put it aside for now", a chosen option that postpones. FALSE when the
+  answer decides, also when it says what to do later ("for later: 15-25 degrees and different positions" decides the
+  angles); FALSE when it names the step or event that comes first ("first measure why ...", "wait until the OK from X
+  arrives", "first look at the new colours", "after the two PRs") - the question returns once that happened; FALSE for a
+  counter-question, for "I will tell you in a moment", and for a message that answers no question.
 
 Message:
 `;

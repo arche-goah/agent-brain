@@ -77,6 +77,12 @@
  * (thresholds at `raisesAgain`, set by a replay over the history); the stamp is fresh for a day.
  * A record asked today by this session passes: the operator has not seen it yet.
  *
+ * Classifier readings beside the words (2026-12-18, ledger wortmuster-05-frage-2026-12-11; replay counts at `gate` and
+ * `repeatsKnown`): at the Stop, the reply classifier's record of an earlier reply (`asks_operator`) adds the "?"
+ * sentences of its closing message the patterns miss; the patterns keep their own hits. At the question tool, a record
+ * hit by shared words alone goes to a model that judges the matter (`repeats_known_question`); the record's own sentence
+ * inside the new question still holds without it, and no verdict keeps the hold.
+ *
  * Fixture: scripts/test-question-gate.sh.
  */
 const fs = require('fs');
@@ -163,8 +169,9 @@ function scan(tp) {
   try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
   const lines = buf.toString('utf8').split('\n');
   if (start > 0) lines.shift();
-  const replies = []; // { text, prompt: index of the operator prompt it belongs to }
-  let operator = 0; let last = null; let fired = false;
+  const replies = []; // { text, fin: its closing text block, end: its time, prompt: index of the operator prompt it belongs to }
+  let operator = 0; let last = null; let fin = ''; let end = ''; let fired = false;
+  const push = () => { replies.push({ text: last, fin, end, prompt: operator }); last = null; };
   let calls = []; let since = ''; // the running turn's shell calls and start (close stamp)
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -172,7 +179,7 @@ function scan(tp) {
     // A message typed while the agent works is a queued_command attachment, not a user record: an operator
     // prompt all the same (measured 2026-10-29 on the macOS instance: every word of one long turn came this way).
     if (queuedHumanPrompt(d)) {
-      if (last !== null) { replies.push({ text: last, prompt: operator }); last = null; }
+      if (last !== null) push();
       operator++; fired = false; calls = []; since = d.timestamp || '';
       continue;
     }
@@ -181,7 +188,7 @@ function scan(tp) {
       for (const b of msg.content) {
         // every text block of the turn, not only the last (outside review 2026-12-03: a question written between tool
         // calls of a long autonomous turn was never recorded - only the final block was kept)
-        if (b.type === 'text' && b.text) last = last === null ? b.text : `${last}\n${b.text}`;
+        if (b.type === 'text' && b.text) { last = last === null ? b.text : `${last}\n${b.text}`; fin = b.text; end = d.timestamp || end; }
         if (b.type === 'tool_use') calls.push({ cmd: String((b.input || {}).command || '') });
       }
       continue;
@@ -189,12 +196,12 @@ function scan(tp) {
     if (msg.role !== 'user') continue;
     const t = promptText(msg);
     if (t === null) continue;
-    if (last !== null) { replies.push({ text: last, prompt: operator }); last = null; }
+    if (last !== null) push();
     if (HOOK_ECHO.test(t)) { if (OWN_ECHO.test(t)) fired = true; continue; }
     if (isNotification(t)) continue;
     operator++; fired = false; calls = []; since = d.timestamp || '';
   }
-  if (last !== null) replies.push({ text: last, prompt: operator });
+  if (last !== null) push();
   return { replies, operator, fired, calls, since };
 }
 
@@ -207,8 +214,23 @@ function gate(input) {
   const state = load(r);
   let pending = [];
   let changed = false;
+  // The reply classifier's reading of a reply the operator has answered since (reply-classifier.cjs `asks_operator`,
+  // record only, read through reply-record.cjs) ADDS the questions the words miss: when it says the closing message asks
+  // the operator, every "?" sentence of that message outside code and quotes is a question. It never removes a word hit.
+  // Replay 2026-12-18, macOS instance (wortmuster-05-frage-2026-12-11), translated: 3997 turn-end records; 67 replies
+  // whose closing message asked the operator without a word hit ("Is the year right?", "Do the six quotes suit you?",
+  // "Which topic shall this session take?") - all of them questions to the operator. Of 145 questions the words held in
+  // 60 days the model read 2 as no question, both its misses ("Does that fit, or shall the page just be called ...?").
+  // So the words keep their hits; without a record (not wired, the call failed, a reply not yet read) they alone decide.
+  let reading = () => null; let seen = 6000;   // the classifier reads the first characters of the closing message only
+  try { const rr = require('./reply-record.cjs'); reading = rr.earlierReadings(r, input.session_id, 'asks_operator'); seen = rr.SEEN; } catch (e) { /* words alone */ }  // CHECK-OK: no reader = the words decide, as before the classifier
   for (const rep of replies) {
-    for (const q of questions(rep.text, rx)) {
+    const found = questions(rep.text, rx);
+    const m = rep.prompt < operator ? reading(rep.text, rep.end) : null;
+    if (m && m.asks_operator) {
+      for (const s of sentences(rep.fin.slice(0, seen))) if (s.endsWith('?') && !found.includes(s)) found.push(s);
+    }
+    for (const q of found) {
       const id = qid(q);
       if (!state[id]) {
         state[id] = { q: q.slice(0, 240), about: contextOf(rep.text, q), asked: new Date().toISOString(),
@@ -273,7 +295,8 @@ function operatorAfter(tp, q, rx, after) {
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       if (!seen) {
         for (const b of msg.content) {
-          if (b.type === 'text' && b.text && questions(b.text, rx).some((x) => qid(x) === want)) seen = true;
+          // any question sentence: one the reply classifier added has no word hit (gate above)
+          if (b.type === 'text' && b.text && sentences(b.text).some((x) => x.endsWith('?') && qid(x) === want)) seen = true;
         }
       }
       continue;
@@ -310,13 +333,56 @@ function contentWords(t) {
 function raisesAgain(record, text) {
   const hay = squash(text);
   const sentence = squash(record.q).replace(/[?.!\s]+$/u, '');
-  if (sentence && contentWords(sentence).size >= 4 && hay.includes(sentence)) return true;
+  if (sentence && contentWords(sentence).size >= 4 && hay.includes(sentence)) return 'sentence';
   const words = contentWords(`${record.q || ''} ${record.about || ''}`);
   if (words.size < 8) return false;
   let hit = 0;
   const have = contentWords(hay);
   for (const w of words) if (have.has(w)) hit++;
   return hit / words.size >= 0.7;
+}
+
+/**
+ * repeats_known_question: does the new question raise a recorded question's MATTER again? A model reads the new question
+ * against the records the words picked (raisesAgain) and names the ones it raises; it runs only when the words hit.
+ * Replay 2026-12-18, macOS instance (wortmuster-05-frage-2026-12-11): the words held 3 question-tool calls in 60 days and
+ * none raised its record's matter - "which topic shall this session take?" against "N points I can handle - shall I?",
+ * 17 UI findings against a calibration question of the same project, a core release against "shall I work through the
+ * web-design points?" (each shared generic words, 70 % and more). The incident behind the hold (2026-10-26: a postponed
+ * eSIM question re-asked from its own record) is a fixture case. Returns the ids judged the same, or null (no binary, a
+ * failed or unreadable call: the words' hold stands). Env QUESTION_GATE_BIN (a .cjs/.js runs through node - the
+ * fixture's stand-in), QUESTION_GATE_MODEL (default sonnet).
+ */
+const REPEAT_INSTRUCTION = `An AI assistant is about to put a NEW question to its operator. Below are EARLIER questions it put
+to the operator that are still on record unsettled (postponed, unanswered, or left open by an earlier session), each with the
+text that stood before it. For each earlier question decide: does the NEW question raise the SAME matter again - the same
+object (the same device, file, list, PR, purchase, step) and the same choice - in any wording or language? A restatement
+("still open: ...", "my question from yesterday: ...") counts.
+NOT the same: another object of the same kind (another list, project, PR, finding, part); a check-in asked anew in every
+session by design (which topic this session takes, whether to work through the open items, whether to continue); a question
+that only shares generic words ("shall I do that?", "work through the points").
+Answer with ONE line of JSON and nothing else: {"repeats_known_question": [<numbers of the EARLIER questions the NEW one raises again>]}
+`;
+function repeatsKnown(qs, hits) {
+  const { resolveBin } = require('./intent-classifier.cjs');
+  const [cmd, pre] = resolveBin(process.env.QUESTION_GATE_BIN || 'claude');
+  if (!cmd) return null;
+  const text = qs.map((q) => [q.question, ...((q.options || []).map((o) => o.label || ''))].join(' | ')).join('\n');
+  const body = `${REPEAT_INSTRUCTION}\nNEW: ${text.slice(0, 1500)}\n\n`
+    + hits.map(({ v }, k) => `EARLIER ${k + 1} (asked ${(v.asked || '').slice(0, 10)}, ${v.status}): ${v.q}\nTEXT BEFORE IT: ${v.about || '(none)'}`).join('\n\n');
+  // lean call, the same flags as intent-classifier.cjs (own system prompt, no tools, no MCP); cwd outside the brain
+  const r = require('child_process').spawnSync(cmd, [...pre, '-p', '--model', process.env.QUESTION_GATE_MODEL || 'sonnet',
+    '--settings', '{"disableAllHooks": true}', '--system-prompt', 'You classify text for a monitoring tool and answer with exactly one line of JSON.',
+    '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], {
+    input: body, encoding: 'utf8', timeout: 30000, cwd: require('os').tmpdir(), windowsHide: true,
+    env: { ...process.env, INTENT_CLASSIFIER_CHILD: '1' },
+  });
+  const m = r.status === 0 && /\{[^{}]*\}/.exec(r.stdout || '');
+  if (!m) return null;
+  let list;
+  try { list = JSON.parse(m[0]).repeats_known_question; } catch (e) { return null; }  // CHECK-OK: an unreadable answer is no verdict; the words' hold stands
+  if (!Array.isArray(list)) return null;
+  return list.map(Number).filter((k) => k >= 1 && k <= hits.length).map((k) => hits[k - 1].id);
 }
 
 function rechecked(v) {
@@ -525,9 +591,17 @@ function preTool(input) {
   for (const q of qs) {
     const text = [q.question, q.header, ...((q.options || []).map((o) => `${o.label || ''} ${o.description || ''}`))].join(' ');
     for (const [id, v] of staleRecords(state, input.session_id)) {
-      if (!rechecked(v) && raisesAgain(v, text) && !hits.some((h) => h.id === id)) hits.push({ id, v });
+      const how = !rechecked(v) && raisesAgain(v, text);
+      if (how && !hits.some((h) => h.id === id)) hits.push({ id, v, how });
     }
   }
+  if (!hits.length) return;
+  // The record's own sentence inside the new question holds as before - a restatement, not a guess. A hit by shared
+  // words only goes to a model that judges the matter (`repeats_known_question`): its "not the same" releases that
+  // record, no verdict keeps the words' hold.
+  const fuzzy = hits.filter((h) => h.how !== 'sentence');
+  const same = fuzzy.length ? repeatsKnown(qs, fuzzy) : null;
+  if (same) hits.splice(0, hits.length, ...hits.filter((h) => h.how === 'sentence' || same.includes(h.id)));
   if (!hits.length) return;
   const list = hits.slice(0, 3).map(({ id, v }) => `${id} [${v.status}, asked ${(v.asked || '').slice(0, 10)}] "${v.q}"`).join(' · ');
   process.stdout.write(JSON.stringify({
