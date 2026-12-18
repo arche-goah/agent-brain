@@ -5,7 +5,8 @@
 # pull_request, not pull_request_target: GitHub restricts pull_request_target on public repositories by default, and every
 # run of the first form ended in a startup failure with 0 jobs (2026-12-17..18, annotation: "GitHub restricts
 # `pull_request_target` on public repositories by default"). A PR from a branch of this repository gets the write token
-# below under pull_request; a fork PR gets a read-only one and stays on its base - forks are no place for work here.
+# below under pull_request; a fork PR gets a read-only one, its run ends red and the PR stays on its base - forks are no
+# place for work here. A PR that conflicts with main has no merge ref, so this event does not fire for it at all.
 # No code of the PR is checked out or run here.
 name: pr-base
 on:
