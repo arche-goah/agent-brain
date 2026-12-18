@@ -46,7 +46,7 @@ Declarations: `.claude/rules/local-machinery.json`
    "review_days": 90, "review_batch": 3}
 Every instance/external declaration carries "reviewed": "YYYY-MM-DD" — a deviation is judged again,
 not justified once for good. Missing or older than review_days = due; the session start names the
-review_batch oldest, `--review-all` (the brain-scan) lists every declaration.
+review_batch oldest, `--review-all` (the brain-scan) lists every due one.
 An item id is its repo-relative path (`~/` for the user's Claude dir, `<file>#<heading>` for a
 rule section, `plugin:<id>`, `mcp:<server>`, `launchd:<file>`, `schtasks:<task>`). A key
 matches when the id starts with it or a hook command contains it. The old string form
@@ -100,9 +100,9 @@ REVIEW_BATCH = 3
 def review_due(decl, today, review_all=False, since_core=None, touched=None):
     """Instance/external declarations whose `reviewed` date is missing or older than review_days,
     oldest first (never reviewed = oldest). Returns (total due, the batch to show). The session start
-    shows a few at a time (routine, never a wall); the brain-scan passes review_all: EVERY declaration,
-    due or not, is judged again there (operator order 2026-10-29: in a brain-scan all of them are
-    looked through). since_core (ISO date of the brain's last core update): a review older than it is due
+    shows a few at a time (routine, never a wall); the brain-scan passes review_all: every DUE one. Until
+    2026-12-17 it listed all of them, due or not: 200 of 360 findings of one scan were that list, 0 due.
+    Each one still comes up by its own cadence or a core update that touches it. since_core (ISO date of the brain's last core update): a review older than it is due
     too (operator rule 2026-11-18, translated: "90 days, plus at every core update check local deviations
     without an expiry")."""
     # Per deviation since 2026-11-18 (drift scan, agreed between the instances): its own cadence (`review_every_days`,
@@ -124,7 +124,7 @@ def review_due(decl, today, review_all=False, since_core=None, touched=None):
             days = int(decl.get("review_days") or 0) or td.cadence(key, d)
             limit = (day - datetime.timedelta(days=days)).isoformat()
             pin = bool(since_core and rev and rev < since_core and (touched is None or td.touches(key, touched)))
-            if review_all or not rev or rev < limit or pin:
+            if not rev or rev < limit or pin:
                 due.append((rev, sec, key, days))
     for key, d in (decl.get("alpha") or {}).items():
         until = str(d.get("until", "")) if isinstance(d, dict) else ""
@@ -1220,7 +1220,7 @@ def main(argv):
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--carriers", action="store_true", help="print the carrier types and exit")
     ap.add_argument("--review-all", action="store_true",
-                    help="brain-scan: list EVERY instance/external declaration for review, not the few due ones")
+                    help="brain-scan: list EVERY declaration due for review, not the oldest few")
     a = ap.parse_args(argv)
     if a.carriers:
         print("\n".join(CARRIERS))
@@ -1266,7 +1266,7 @@ def main(argv):
         cu = tc = None
     n_due, found["review"] = review_due(decl, a.today, a.review_all, cu.isoformat() if cu else None, tc)
     if a.review_all:
-        print(f"local machinery review: {n_due} declared deviation(s), all listed - judge each again "
+        print(f"local machinery review: {n_due} declared deviation(s) due, all listed - judge each again "
               "(reason still true? core or suite carries it by now? still used?), then core PR, unwire, "
               "or \"reviewed\": \"<today>\" with what was checked")
         for x in found["review"]:
