@@ -6,6 +6,8 @@
 # nothing; deliver after it prints the report once; a compaction runs the old way at once; a session without a background
 # start gets nothing. The report names the times and finds a line kind the old way had and the new report lacks.
 set -u
+# A fixture started from a background start report must not carry its child flag into the switch case below.
+unset BOOTUP_BG_CHILD
 _D="$(cd "$(dirname "$0")" && pwd)"
 H="$_D/../helpers/session-bootup-bg.sh"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
@@ -53,7 +55,7 @@ mkdir -p "$T/brain/.claude/rules"; printf '{"enabled": true}\n' > "$T/brain/.cla
 t0=$(date +%s); out=$(printf '%s\n' '{"session_id":"s-sw","source":"startup"}' | bash "$_D/../helpers/session-bootup.sh"); t1=$(date +%s)
 # Thresholds hold under the parallel brain-check (2026-12-07: hand-off 3 s and a child not done after a fixed 3 s
 # there, both green alone) - the hand-off stays far below a full start, the child is polled, not slept for.
-[ $((t1 - t0)) -lt 10 ] && case "$out" in *"in the background"*) true ;; *) false ;; esac \
+[ $((t1 - t0)) -lt 10 ] && case "$out" in *"local alpha bootup-bg"*) true ;; *) false ;; esac \
   && ok "session-bootup.sh with the opt-in hands a start to the background" || bad "switch: $((t1 - t0)) s, '${out:0:200}'"
 for _ in $(seq 1 60); do [ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && break; sleep 1; done
 [ -f "$T/brain/.claude-state/bootup-bg/s-sw.done" ] && grep -q 'END BOOTUP' "$T/brain/.claude-state/bootup-bg/s-sw.out" \
