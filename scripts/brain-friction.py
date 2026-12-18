@@ -100,6 +100,7 @@ def is_fixture(basename):
 
 
 # --- 2. a check that reads settings.json cannot see indirection ---------------
+HOOKS_READ = re.compile(r"""\[\s*['"]hooks['"]\s*\]|\.get\(\s*['"]hooks['"]|\.hooks\b|\.hooks\?\.""")
 # This is the exact class that was measured: the subject moved behind a dispatcher and
 # the check kept matching on the old shape.
 if checks:
@@ -123,7 +124,11 @@ if checks:
         # config, registered_via_dispatcher) was reported blind every session.
         if "stop-checks" in text:
             continue
-        if "settings.json" in text and re.search(r'hooks?\b', text):
+        # It must READ the hooks of settings.json - index or attribute `hooks` - not only name the file or a helper.
+        # Measured 2026-12-18 on a macOS instance: topic-session.py (reads settings.json for enabledPlugins, names
+        # session-mode.cjs in its docstring) and compact-handover.cjs (names settings.json for autoCompactWindow,
+        # require()s handover-context-gate.cjs as a library) were both reported blind; neither reads a hook entry.
+        if "settings.json" in text and HOOKS_READ.search(text):
             # The helper name must appear in CODE: a file that only mentions a helper in a
             # comment does not match on it. Measured 2026-10-19 on a macOS instance:
             # mechanism-guard.cjs names question-gate.cjs in one comment line and was
