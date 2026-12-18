@@ -188,6 +188,7 @@ warned_no_run=0
 ref_polls=0
 ref_warned=""
 REF_WARN_EVERY=${CI_WATCH_REF_WARN_EVERY:-10}
+[[ "$REF_WARN_EVERY" =~ ^[1-9][0-9]*$ ]] || REF_WARN_EVERY=10   # 0 or a non-number: the default (a modulo by 0 printed an error each poll)
 # An unparseable gh reply is a transient of the run being registered (measured 2026-10-10:
 # 'no checks yet' on one poll, unparseable on the next, 11 green checks a round later).
 # One or two such polls are a wait; three in a row are a verdict (UNKNOWN).
