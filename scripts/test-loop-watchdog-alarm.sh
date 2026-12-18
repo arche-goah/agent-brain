@@ -9,6 +9,7 @@ set -u
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 W="$(cd "$(dirname "$0")" && pwd)/loop-watchdog.sh"
+unset CLAUDE_CODE_SESSION_ID   # run from inside a session: the un-keyed cases mean a shell without an id
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -47,6 +48,55 @@ case "$(cat "$T/gh-calls")" in *"--title loop-watchdog: BLOCKED: run-d"*"needs t
 [ ! -f "$P/.claude-state/loop-watchdog.state" ] && ok "disarm --blocked still ends the run" || bad "state left after disarm --blocked"
 : > "$T/gh-calls"; wd arm run-e 30 >/dev/null; wd disarm >/dev/null
 [ ! -s "$T/gh-calls" ] && ok "negative control: a plain disarm opens no issue" || bad "plain disarm opened: $(cat "$T/gh-calls")"
+wd disarm --blocked "still no uplink" >/dev/null
+case "$(cat "$T/gh-calls")" in *"BLOCKED: not armed"*"still no uplink"*) ok "disarm --blocked sends the reason with nothing armed too";; *) bad "unarmed blocked gh: '$(cat "$T/gh-calls")'";; esac
+
+# One state per session (coherence register 2026-12-17): a command of one session leaves the other's guard alone, the
+# scheduler's check alarms for each of them, and the start line names the command that clears exactly that one.
+ST="$P/.claude-state"; S1=aaaa-1; S2=bbbb-2
+as() { local s="$1"; shift; CLAUDE_CODE_SESSION_ID="$s" wd "$@"; }
+old() { printf '%s\n' "$2" 30 "$(( $(date +%s) - 5400 ))" "$(( $(date +%s) - 7200 ))" 0 0 > "$ST/loop-watchdog$1.state"; }
+names() { cat "$ST"/loop-watchdog*.state 2>/dev/null | grep -a run- | tr '\n' ' '; }
+rm -f "$ST"/loop-watchdog*.state*; : > "$ST/loop-watchdog.log"; : > "$T/gh-calls"
+as $S1 arm run-1 30 >/dev/null; as $S2 arm run-2 30 120 >/dev/null
+[ "$(names)" = "run-1 run-2 " ] && ok "two sessions are armed side by side" || bad "armed: '$(names)'"
+as $S1 disarm >/dev/null
+[ "$(names)" = "run-2 " ] && ok "one session's disarm leaves the other armed" || bad "after disarm: '$(names)'"
+as $S1 beat >/dev/null; as $S1 disarm >/dev/null
+[ "$(names)" = "run-2 " ] && ok "a session with nothing armed touches no other session's state" || bad "after the second disarm: '$(names)'"
+case "$(as $S2 beat)" in *"REST "*) ok "beat prints the remaining time of its own session";; *) bad "beat of session 2: '$(as $S2 beat)'";; esac
+rm -f "$ST"/loop-watchdog*.state*
+old .$S1 run-1; old .$S2 run-2; old "" run-old; as cccc-3 arm run-3 30 >/dev/null
+wd check >/dev/null; rc=$?
+[ "$(grep -ac 'issue create' "$T/gh-calls")" = 3 ] && [ "$rc" -eq 0 ] && ok "check alarms for every silent session, an old un-keyed file included" || bad "rc=$rc alarms: $(cat "$T/gh-calls")"
+[ "$(names)" = "run-3 " ] && ok "the live session stays armed (control)" || bad "left armed: '$(names)'"
+wd check >/dev/null
+[ "$(grep -ac 'issue create' "$T/gh-calls")" = 3 ] && ok "a second check alarms no session twice (control)" || bad "spam: $(cat "$T/gh-calls")"
+out=$(as dddd-4 status --brief); rc=$?
+[ "$(printf '%s\n' "$out" | grep -ac 'raised an alarm')" = 3 ] && [ "$rc" -eq 1 ] && ok "the next start names each fired alarm" || bad "rc=$rc start: '$out'"
+case "$out" in *"'run-1' (session $S1)"*"Loop 'run-1'"*"disarm --session $S1"*) ok "the line carries its own alarm and its own command";; *) bad "start line: '$out'";; esac
+case "$out" in *"disarm --session -"*) ok "the un-keyed one is named with -";; *) bad "no un-keyed command: '$out'";; esac
+as cccc-3 disarm --session $S1 >/dev/null; as cccc-3 disarm --session - >/dev/null
+out=$(as cccc-3 status --brief)
+case "$out" in *run-1*|*run-old*) bad "not cleared: '$out'";; *run-2*) [ "$(names)" = "run-3 " ] && ok "the named commands clear exactly those two, not the caller's own guard" || bad "own guard: '$(names)'";; *) bad "run-2 lost: '$out'";; esac
+rm -f "$ST"/loop-watchdog*.state*
+# A file an earlier version left: the session that armed it has no state of its own and still reaches it ...
+old "" run-old; as $S1 beat >/dev/null
+[ -z "$(wd status --brief)" ] && [ "$(names)" = "run-old " ] && ok "an old un-keyed state is still beaten by its session" || bad "old state: '$(wd status --brief)'"
+# ... a session with its own state never does.
+old "" run-old; as $S2 arm run-2 30 >/dev/null; as $S2 beat >/dev/null; as $S2 disarm >/dev/null
+case "$(wd status --brief)" in *run-old*) ok "a session with its own state leaves the un-keyed one alone";; *) bad "un-keyed state touched: '$(names)'";; esac
+rm -f "$ST"/loop-watchdog*.state*; : > "$T/gh-calls"
+: > "$ST/loop-watchdog.aaaa-0.state"; old .$S2 run-2; wd check >/dev/null
+case "$(cat "$T/gh-calls")" in *run-2*) ok "a torn state file does not hide the next session's alarm";; *) bad "torn: '$(cat "$T/gh-calls")'";; esac
+rm -f "$ST"/loop-watchdog*.state*
+# A launchd job may start the script with zsh, which ends on a glob without a match.
+if command -v zsh >/dev/null 2>&1; then
+  CLAUDE_PROJECT_DIR="$(native "$P")" zsh "$W" check >/dev/null 2>&1 && ok "zsh: check with nothing armed exits 0" || bad "zsh: check with nothing armed failed"
+  : > "$T/gh-calls"; old .$S1 run-1; old .$S2 run-2
+  CLAUDE_PROJECT_DIR="$(native "$P")" LOOP_WATCHDOG_GH="$T/gh" LOOP_WATCHDOG_NO_NOTIFY=1 zsh "$W" check >/dev/null 2>&1
+  [ "$(grep -ac 'issue create' "$T/gh-calls")" = 2 ] && ok "zsh: check alarms for both sessions" || bad "zsh alarms: $(cat "$T/gh-calls")"
+else echo "  SKIP zsh cases - no zsh here"; fi
 
 echo
 [ "$fail" -eq 0 ] && echo "loop-watchdog-alarm: all cases pass" || echo "loop-watchdog-alarm: FAILURES"
