@@ -384,7 +384,11 @@ function repeatsKnown(qs, hits) {
   let list;
   try { list = JSON.parse(m[0]).repeats_known_question; } catch (e) { return null; }  // CHECK-OK: an unreadable answer is no verdict; the words' hold stands
   if (!Array.isArray(list)) return null;
-  return list.map(Number).filter((k) => k >= 1 && k <= hits.length).map((k) => hits[k - 1].id);
+  // any element that names no earlier question is no verdict: [9] of two filtered to [] and released every hit (Windows
+  // review of #1121)
+  const ks = list.map(Number);
+  if (ks.some((k) => !Number.isInteger(k) || k < 1 || k > hits.length)) return null;
+  return ks.map((k) => hits[k - 1].id);
 }
 
 function rechecked(v) {

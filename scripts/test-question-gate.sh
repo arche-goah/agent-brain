@@ -444,6 +444,7 @@ P2="Shall we build the clock drift check now — the ledger entry and the launch
 REPEATS='{"repeats_known_question":[]}' ask "shared words, the model reads another matter" "$P2" allow "$R"
 REPEATS='{"repeats_known_question":[1]}' ask "shared words, the model reads the same matter" "$P2" deny "$R"
 REPEATS='not json' ask "shared words, no verdict from the model" "$P2" deny "$R"
+REPEATS='{"repeats_known_question":[9]}' ask "shared words, an index naming no earlier question is no verdict" "$P2" deny "$R"
 QUESTION_GATE_BIN="$T/no-such-binary" ask "shared words, no model binary" "$P2" deny "$R"
 REPEATS='{"repeats_known_question":[]}' ask "the record's own sentence, whatever the model says" "Clock check (deferred since Monday): $Q" deny "$R"
 
