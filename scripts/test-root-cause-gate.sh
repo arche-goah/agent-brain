@@ -824,6 +824,15 @@ rcheck "no mishap, but a register entry written with gaps stays held for its gap
 { user "status?"; asst "$ST"; write "core/helpers/onpc-watch.cjs"; } > "$T/wm12.jsonl"
 rrec wm12 "$ST" "$NO"
 rcheck "no mishap read, but the turn wrote a mechanism: its cause is ours, the entry stays owed" "$T/wm12.jsonl" block
+# Windows review of #1119: the record reads only the closing text - a Traceback or a hook timeout of the turn still holds
+{ user "status?"; bashq x1; okres x1 true 'Traceback (most recent call last):
+  File "count.py", line 3, in <module>
+KeyError: rules'; asst "$ST"; } > "$T/wm13.jsonl"
+rrec wm13 "$ST" "$NO"
+rcheck "a released cause line does not release the turn's own Traceback" "$T/wm13.jsonl" block
+{ user "status?"; bashq x2; bres x2 '[command hook 29]: timed out; blocking because onFailure is "block"'; asst "$ST"; } > "$T/wm14.jsonl"
+rrec wm14 "$ST" "$NO"
+rcheck "a released cause line does not release a hook that timed out" "$T/wm14.jsonl" block
 SS='The vendor page I quoted turned out to be stale - the part is discontinued.'
 { user "check the parts list"; asst "$SS"; } > "$T/wm7.jsonl"
 rcheck "a self-surprise sentence, no record: the words hold" "$T/wm7.jsonl" block

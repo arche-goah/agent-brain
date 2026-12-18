@@ -1130,6 +1130,7 @@ function gate(input) {
       return;
     }
   }
+  let causeReleased = false;   // the record released the cause line: the checks below still run (Windows review of #1119)
   if (cause) {
     const reg = registerPath(cwd);
     const mech = writes.some(isMechanismWrite)
@@ -1148,7 +1149,10 @@ function gate(input) {
     // real catch the record alone would have released: a missing alias fixed in a rule file, no entry written).
     // Replayed 2026-12-18 on the macOS instance (changelog fragment feat-root-cause-gate-reads-reply-record).
     if (!fired && !corrected && !mech && noMishap(causeLines(texts, causeRx))) {
-      if (!gaps.length) return;
+      // released - but a refused own call, a malfunction or an anomaly of THIS turn is read below: the classifier reads
+      // only the closing text and never sees a tool result (a Traceback, a hook that timed out)
+      if (!gaps.length) causeReleased = true;
+      else {
       process.stdout.write(JSON.stringify(declare({
         decision: 'block',
         reason: `ROOT-CAUSE-GATE: this turn writes ${reg} - ${gaps.join(', ')}. An entry is a class entry: invariant `
@@ -1156,7 +1160,9 @@ function gate(input) {
           + 'count; when it cannot run yet: "none - <why> - recheck <YYYY-MM-DD>"). Complete the entry, then end the turn.',
       }, input)));
       return;
+      }
     }
+    if (!causeReleased) {
     // the answer to the operator's own question about a thing outside our work owes neither carrier nor entry
     if (!fired && !corrected && !registered && answersQuestion(group, texts, causeRx, cwd, turns)
       && !selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'))) return;
@@ -1176,6 +1182,7 @@ function gate(input) {
         + 'found-by (operator | work | ci | <the check that found it>; when not a check: should-have: <the check that should have>).',
     }, input)));
     return;
+    }
   }
   let self = hit || fired ? null : selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'));
   // "was stale" / "turned out wrong" about a document, a device or another party's record is no mishap of ours: the
