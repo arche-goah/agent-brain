@@ -1055,6 +1055,12 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/writes_to: read and dump to stdout (control)" Bash command "python3 -c \"import json,sys; json.dump(json.load(open('.claude/settings.json')), sys.stdout)\"" allow
   tr_probe "mechanism-guard/writes_to: cp into a scratch copy (control)" Bash command "cp .claude/settings.json /tmp/scratch-x3/.claude/settings.json" allow
   tr_probe "mechanism-guard/writes_to: grep naming it (control)" Bash command "grep -n x .claude/settings.json" allow
+  # Windows review of #1073 at c90d7460: the name printed into a variable, then written through it
+  tr_probe "mechanism-guard/writes_to: name into a variable, written through it" Bash command 'X=$(echo .claude/settings.json); echo 1 > $X' block
+  tr_probe "mechanism-guard/writes_to: name substituted into a redirect" Bash command 'echo 1 > $(echo .claude/settings.json)' block
+  tr_probe "mechanism-guard/writes_to: name into a variable, appended through it" Bash command 'X=$(ls .claude/settings.json) && cat /tmp/y >> "$X"' block
+  tr_probe "mechanism-guard/writes_to: name into a variable, only printed (control)" Bash command 'X=$(echo .claude/settings.json); echo "$X"' allow
+  tr_probe "mechanism-guard/writes_to: the name split by a backslash-newline" Bash command 'echo 1 > .claude/set\\\ntings.json' block
   # 2026-12-15 (review of #1073): fail closed - a call that NAMES the file in a form whose effect is not read with
   # certainty holds (PowerShell always; else a segment whose program is no known reader); a help call that redirects
   # into the file is no help-only call.

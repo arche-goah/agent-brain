@@ -516,7 +516,8 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
   const names = [...want].map((w) => w.slice(w.lastIndexOf('/') + 1));
   const CUT = /[\s'"`()<>|;&=,]/;
   let base = cwd;
-  let rest = String(cmd).replace(/\\\r?\n/g, ' ').replace(/\|[ \t]*\r?\n/g, '| ');   // a continued line is one line
+  // a continued line is one line; the shell drops backslash-newline, it puts no space (`set\<newline>tings.json` is the name)
+  let rest = String(cmd).replace(/\\\r?\n/g, '').replace(/\|[ \t]*\r?\n/g, '| ');
   const lead = /^\s*cd\s+(?:--\s+)?(?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\;&|()<>*?{~-][^\s"'$`\\;&|()<>*?{]*))\s*(?:&&|;|\n)/.exec(rest);
   if (lead && !ps) {
     const dir = path.resolve(cwd, ss.fromShellPath(lead[1] || lead[2] || lead[3]));
@@ -635,7 +636,11 @@ function namesOutsideReader(cmd, want, files, cwd, ps) {
       if ((live || closes(segs[j])) && (ss.writeTargets(segs[j], '', open).length || open.length)) leaves = true;
     }
     const next = what === 'name' && leaves ? segs.filter((x) => x !== seg && x.trim()) : reached;
-    return next.some((x) => !x.trim() || !/^(?:text|name)$/.test(kind(x)));
+    // a reached stage that writes anywhere is no plain read, whatever its program: `X=$(echo <file>); echo 1 > $X` wrote the
+    // file through a target the reader cannot resolve (Windows review of #1073 at c90d7460, 11 of 13 variants)
+    // a stage that ends in a redirect has its target in the substitution that follows (`echo 1 > $(echo <file>)`)
+    const writes = (x) => { const open = []; return ss.writeTargets(x, '', open).length > 0 || open.length > 0 || />\|?\s*$/.test(x); };
+    return next.some((x) => !x.trim() || !/^(?:text|name)$/.test(kind(x)) || writes(x));
   });
 }
 function writesToHit(cmd, files, project, cwd, ps, scanText) {
