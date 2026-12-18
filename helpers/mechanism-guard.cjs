@@ -456,7 +456,7 @@ function helpOnly(cmd) {
     const ok = segs.length > 0 && segs.every((s) => {
       const ws = ss.words(s).map((x) => x.w);
       if (/^[A-Za-z_]\w*=/.test(ws[0] || '')) return false;   // a leading assignment can name a pager or a viewer
-      const prog = (ws[0] || '').split('/').pop();
+      const prog = (ws[0] || '').includes('/') ? '' : (ws[0] || '');   // a path (scripts/git) runs that file: never a help call
       if (HELP_READERS.has(prog)) return true;
       if (prog !== 'gh' && prog !== 'git') return false;
       // `--help` after subcommand words only (and -C/-R/--repo with their value): `git commit -m --help` is a commit;

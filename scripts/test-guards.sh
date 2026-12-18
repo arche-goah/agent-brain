@@ -1067,6 +1067,7 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: git -C dir status --help (control)" Bash command "git -C core status scripts/x.sh --help" allow
   tr_probe "mechanism-guard/help: gh pr merge --help (control)" Bash command "gh pr merge scripts/x.sh --help" allow
   tr_probe "mechanism-guard/help: gh discussion list --help (control)" Bash command "gh discussion list scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: a path named git runs that file, no help call" Bash command "scripts/git log scripts/x.sh --help" block
   rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
   # a help call that writes is no help call; one that only prints passes (review of #1073)
   tr_probe "mechanism-guard/help: a help call redirected into a file" Bash command "gh run list --help > /tmp/h.txt | tail -3" block
