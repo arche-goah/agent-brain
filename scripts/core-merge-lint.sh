@@ -44,11 +44,20 @@ mkdir -p "$STAMPS" "$RUNS"
 # directory another run filled meanwhile - its clone serves; never `mv`, which would move the clone INTO it).
 if [ ! -d "$CLONE/.git" ]; then
   git clone --quiet --no-checkout "https://github.com/$REPO" "$CLONE.new-$$" || { rm -rf "$CLONE.new-$$"; exit 2; }
+  # an empty store folder (a run killed before its clone landed) would fail the rename on Windows, where it does not
+  # replace an existing folder; rmdir removes only an empty one (review of #1091)
+  rmdir "$CLONE" 2>/dev/null
   "$PY" -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$CLONE.new-$$" "$CLONE" 2>/dev/null || rm -rf "$CLONE.new-$$"
   [ -d "$CLONE/.git" ] || exit 2
 fi
 G() { git -C "$CLONE" -c gc.auto=0 -c maintenance.auto=false "$@"; }   # no auto gc under a parallel run's objects
+# ... and none from a git call this script does not make itself (a run's worktree, a hand call into the store): the
+# store's own config says it once (review of #1091: the -c flags reached only G's calls)
+[ "$(git -C "$CLONE" config --get gc.auto)" = 0 ] || git -C "$CLONE" config gc.auto 0
+[ "$(git -C "$CLONE" config --get maintenance.auto)" = false ] || git -C "$CLONE" config maintenance.auto false
 # A run's leftovers: its worktree and its refs. Removed at its own end, and for any run whose pid is gone (killed hard).
+# The pid is read in THIS shell's namespace: Git Bash, MSYS2 and WSL with one HOME share a store but not their pids, so
+# a run of another of them reads as gone and is swept - give each its own CORE_MERGE_LINT_CLONE (review of #1091).
 drop_run() {
   local r
   G worktree remove --force "$RUNS/$1" >/dev/null 2>&1 || rm -rf "${RUNS:?}/$1"
@@ -82,7 +91,10 @@ if G merge-base --is-ancestor "$basesha" "$head"; then
   echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $base is in the head, the merged state is the head (CI at the head counts)"
   exit 0
 fi
-G worktree add --quiet --detach "$WT" "$head" >/dev/null 2>&1 || exit 2
+# git's own reason is kept: a bare exit 2 said nothing about a locked index, a full disk or a stale path (review of #1091)
+if ! wterr="$(G worktree add --quiet --detach "$WT" "$head" 2>&1)"; then
+  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: ${wterr:-git gave no reason}" >&2; exit 2
+fi
 busy_tree_mark "$WT" "core-merge-lint PR #$PR"   # the mark sits in this worktree's own git dir: it names this tree
 # The merged state's leak scan with the brain's watch list (2026-11-04: a local scan without the list said 0
 # findings where the CI, reading its secret list, went red).
@@ -113,6 +125,8 @@ fixtures_run "$PWD" "$MLOGS" < "$MLOGS/.list"
 while IFS= read -r t; do
   [ -n "$t" ] || continue
   fx_fail=$((fx_fail + 1)); echo "  FAIL fixture on the merged state: scripts/$(basename "$t")"
+  # the log is removed below: its tail is the only trace of WHY (until 2026-12-15 the file name alone)
+  [ -f "$MLOGS/$(basename "$t").log" ] && tail -n 8 "$MLOGS/$(basename "$t").log" | sed 's/^/      | /'
 done < <(sort "$MLOGS/.failed")
 rm -rf "$MLOGS"
 [ "$fx_fail" -eq 0 ] || rc=1

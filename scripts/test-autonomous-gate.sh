@@ -315,4 +315,48 @@ p2 "g2: a shared common word (really) links nothing" AskUserQuestion '{"question
 G3="$T/g3.jsonl"; { user "work through the open points autonomously"; asst "$OPEN"; tend; user "what about the 0.2 gb?"; } > "$G3"
 p2 "g3: a bare shared number (0.2 now vs 0.2 gb) links nothing" AskUserQuestion '{"questions":[{"question":"Tag the plugin as 0.2 now?","header":"Tag"}]}' "$G3" block
 
+# Step 6 of the operator's order of 2026-12-11 (the classifier's reading beside the words wherever words hold something):
+# a session close is read by the words OR by the prompt's classifier record (closes_session) - the record only adds a close
+# the words missed. present and allows_later_ask stay with the words (the replay of 2026-12-18 found no hold the first would
+# release and a misread of the second): their records alone open nothing, pinned below.
+tu() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}\n' "$1" "$(js "$2")"; }
+crec() { # <session> <at> <prompt> <field> <bool>: the classifier's record of a prompt, carrying one of the three fields
+  printf '{"at":"%s","session":"%s","mode":"hook","prompt":%s,"model":{"asks_open":false,"mode_change":false,"mode_on":false,"mode_off":false,"%s":%s}}\n' "$2" "$1" "$(js "$3")" "$4" "$5"; }
+ORD="work through the open points autonomously"
+# present - the 2026-12-05 shape: the operator is at the machine and wants the dialogs, in words no presence pattern knows
+PW="ok, at my desk for a few minutes - give me what you have"
+PR1="$T/sess-pr1.jsonl"; { tu 2026-12-18T10:00:00Z "$ORD"; tu 2026-12-18T10:20:00Z "$PW"; } > "$PR1"
+crec sess-pr1 2026-12-18T10:20:03Z "$PW" present true > "$IC2"
+p2 "present (not switched): its record alone opens no window - the dialog edit stays held" Edit "$SE" "$PR1" block
+PR2="$T/sess-pr2.jsonl"; { tu 2026-12-18T10:00:00Z "$ORD"; tu 2026-12-18T10:20:00Z "questions to me now"; } > "$PR2"
+crec sess-pr2 2026-12-18T10:20:03Z "questions to me now" present false > "$IC2"
+p2 "present (not switched): a word hit stands against a record that reads none" Edit "$SE" "$PR2" allow
+rm -f "$IC2"
+# closes_session - the close said in words no close pattern knows ends the run at once, like a close word
+CW="that's it for today, please finish this session now"
+CS1="$T/sess-cs1.jsonl"; { tu 2026-12-18T11:00:00Z "$ORD"; tu 2026-12-18T11:30:00Z "$CW"; } > "$CS1"
+crec sess-cs1 2026-12-18T11:30:04Z "$CW" closes_session true > "$IC2"
+p2 "closes_session: its record reads the close - the run has ended, the question tool passes" AskUserQuestion "$QQ" "$CS1" allow
+case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$CS1")" "$(native "$B2")")" in interactive) ok "closes_session: the mode reads interactive";; *) bad "closes_session: the record's close did not end the run";; esac
+crec sess-cs1 2026-12-18T11:30:04Z "$CW" closes_session false > "$IC2"
+p2 "closes_session: control - its record reads no close, the run goes on: held" AskUserQuestion "$QQ" "$CS1" block
+rm -f "$IC2"
+p2 "closes_session: control - no record: held" AskUserQuestion "$QQ" "$CS1" block
+# Windows review of #1122: an earlier prompt's close record is no close of a later prompt ("ok" before its own record lands)
+CS2="$T/sess-cs2.jsonl"; { tu 2026-12-18T13:00:00Z "$ORD"; tu 2026-12-18T13:10:00Z "ok, wrap it up for today"; tu 2026-12-18T13:11:00Z "$ORD"; tu 2026-12-18T13:20:00Z "ok"; } > "$CS2"
+crec sess-cs2 2026-12-18T13:10:03Z "ok, wrap it up for today" closes_session true > "$IC2"
+case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$CS2")" "$(native "$B2")")" in autonomous) ok "closes_session: an earlier prompt's close record does not end the new run";; *) bad "closes_session: an earlier prompt's close record ended the new run";; esac
+# a record that reads a mode order AND a close keeps the order ("work autonomously, then close the session")
+OC="carry on autonomously; when everything is through we call it a day"
+CS3="$T/sess-cs3.jsonl"; { tu 2026-12-18T13:50:00Z "$ORD"; tu 2026-12-18T14:00:00Z "$OC"; } > "$CS3"
+printf '{"at":"2026-12-18T14:00:03Z","session":"sess-cs3","mode":"hook","prompt":%s,"model":{"asks_open":false,"mode_change":false,"mode_on":true,"mode_off":false,"closes_session":true}}\n' "$(js "$OC")" > "$IC2"
+case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$CS3")" "$(native "$B2")")" in autonomous) ok "closes_session: a record with a mode order keeps the order";; *) bad "closes_session: a mode order with a later close never started the run";; esac
+rm -f "$IC2"
+# allows_later_ask - the 2026-11-23 shape (a question allowed in advance) in words no defer pattern knows
+AW="keep going; when you get to the train build, ping me with that question"
+AL1="$T/sess-al1.jsonl"; { tu 2026-12-18T12:00:00Z "$ORD"; tu 2026-12-18T12:05:00Z "$AW"; asst "Working."; tend; tick "# Autonomous loop check  You're being invoked on a timer"; asst "Ready."; } > "$AL1"
+crec sess-al1 2026-12-18T12:05:03Z "$AW" allows_later_ask true > "$IC2"
+p2 "allows_later_ask (not switched): its record alone opens no deferred window - held" AskUserQuestion "$TQ" "$AL1" block
+rm -f "$IC2"
+
 [ "$fail" = 0 ] && echo "autonomous-gate: all cases pass" || { echo "autonomous-gate: FAILURES"; exit 1; }

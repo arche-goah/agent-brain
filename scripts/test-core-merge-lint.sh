@@ -99,4 +99,19 @@ if [ "$left" = 0 ] && [ "$refs" = 0 ] && [ ! -e "$T/clone2.runs/pr-9-$dead" ]; t
   ok "no run leaves a worktree or ref behind, and the dead run's worktree and ref are gone"
 else bad "leftovers: worktrees=$left refs=$refs dead dir: $(ls "$T/clone2.runs" 2>/dev/null | tr '\n' ' ')"; fi
 
+# review of #1091: the store itself says no auto gc (the -c flags reached only the script's own git calls), and a
+# worktree that cannot be made names git's reason instead of a bare exit 2
+if [ "$(git -C "$T/clone2" config --get gc.auto)" = 0 ] && [ "$(git -C "$T/clone2" config --get maintenance.auto)" = false ]; then
+  ok "the store's own config holds gc.auto=0 and maintenance.auto=false"
+else bad "store config: gc.auto=$(git -C "$T/clone2" config --get gc.auto) maintenance.auto=$(git -C "$T/clone2" config --get maintenance.auto)"; fi
+git clone -q "$T/up2.git" "$T/clone3" 2>/dev/null
+mkdir -p "$T/clone3.runs"; chmod a-w "$T/clone3.runs"
+o="$(PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone3" CORE_MERGE_LINT_STAMPS="$T/stamps3" \
+  CLAUDE_PROJECT_DIR="$T" LINT_SYNC="$T/sync" GH_OUT='feat/A|main' bash "$S" 13 2>&1)"; r=$?
+chmod u+w "$T/clone3.runs"
+if [ -w / ]; then ok "a worktree that cannot be made (skipped: running as root, the folder stays writable)"
+elif [ "$r" = 2 ] && case "$o" in *"no worktree for head"*:*[a-z]*) true;; *) false;; esac; then
+  ok "a worktree that cannot be made exits 2 with git's reason"
+else bad "worktree failure: rc=$r out=$o"; fi
+
 fixture_end

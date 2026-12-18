@@ -194,7 +194,9 @@ def gather(brain, cfg, core=None):
 
 def last_post(repo, dev):
     """Date of the newest shared-memory entry this device wrote (`von: <dev>` in its frontmatter), or "".
-    Operator order 2026-10-16: every AI reports findings on every level. Measured 2026-10-23: a device had posted
+    Operator order 2026-10-16: every AI reports findings on every level; since 2026-12-17 (rules/working-rules.md
+    Working Across Parties #7, by type) a private project's findings stay in its ledger, so silence is a prompt to look,
+    not a breach. Measured 2026-10-23: a device had posted
     nothing for a week, and from outside "no sessions ran" and "findings stayed unreported" looked the same —
     the report's own date says a session ran, this date says whether anything was reported."""
     best = ""
@@ -394,7 +396,8 @@ def problems(row):
         except (KeyError, TypeError, ValueError):
             pass
         if not lp or (quiet is not None and quiet >= SILENT_DAYS):
-            out.append(f"session on {r.get('reported')}, but no shared-memory entry " + (f"since {lp}" if lp else "ever"))
+            out.append(f"session on {r.get('reported')}, but no shared-memory entry " + (f"since {lp}" if lp else "ever")
+                       + " - look whether a finding stayed unposted (private-project work is rightly silent)")
     return out
 
 

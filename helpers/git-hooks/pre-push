@@ -111,18 +111,21 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 words = [str(w).casefold() for k in ("names", "instances") for w in (d.get(k) or []) if str(w).strip()]
 log = subprocess.run(["git", "log", "--format=%h%x09%an%x09%ae%x09%cn%x09%ce", sys.argv[2], "--not", sys.argv[3]],
                      capture_output=True, text=True, encoding="utf-8").stdout
-import re
+import importlib.util
 # the collaborators GitHub logins (`accounts`, the list leak-scan.py masks too) are public on every PR; a watched name
-# inside a login is no leak (2026-12-14: a side whose login holds a watched name could push no core commit)
+# inside a login is no leak (2026-12-14: a side whose login holds a watched name could push no core commit). The mask
+# rule is leak-scan.py mask_accounts(), imported - unreadable = nothing masked (stricter).
 accounts = [str(a) for a in (d.get("accounts") or []) if str(a).strip()]
-def mask(t):
-    for a in accounts:
-        t = re.sub(r"(?<![\w-])" + re.escape(a) + r"(?![\w-])", "<account>", t, flags=re.I)
-    return t
+try:
+    spec = importlib.util.spec_from_file_location("leak_scan", sys.argv[4])
+    ls = importlib.util.module_from_spec(spec); spec.loader.exec_module(ls)
+    mask = lambda t: ls.mask_accounts(t, accounts, words)
+except Exception:
+    mask = lambda t: t
 for line in log.splitlines():
     sha, *who = line.split("\t")
     if any(w in mask(" ".join(who)).casefold() for w in words):
-        print(sha)' "$names_file" "$local_sha" "$nrem" 2>/dev/null)
+        print(sha)' "$names_file" "$local_sha" "$nrem" "$here/../../scripts/leak-scan.py" 2>/dev/null)
     [ -n "$hit" ] && names_problems="$names_problems\n  ${remote_ref#refs/heads/} on $slug: commit identity carries a watched name in $(printf '%s' "$hit" | tr '\n' ' ')"
   fi
   if [ -n "${remote_sha//0/}" ]; then

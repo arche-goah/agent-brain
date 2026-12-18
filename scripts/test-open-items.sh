@@ -329,17 +329,16 @@ has "standing 4" "$(line "counts (fixture seam)" "$outs")" && ok "the counts sti
 outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p5 "$PS")
 [ "$(grep -c -F '[PR|standing]' <<<"$outs")" = 4 ] && ! has "[PR-standing]" "$outs" \
   && ok "negative control: few standing PRs keep their lines" || bad "below threshold: $outs"
-# A PR a CLOSED release scope left out for a later release waits on the next release, the operator's word -
-# never `standing` (measured 2026-11-11: 21 such PRs stood as "handle these, no question" in 24 session starts).
+# A PR a release scope left out is ordinary agent work again once that scope is closed: its next move is the merge into
+# train/next, which needs no word - only the cut of the next release does. Read as "the operator's" it was asked about
+# at a session start although the merge rules had answered it (2026-12-17; the class dates from before train/next).
 mkdir -p "$PS/.claude-state"
-printf '%s\n' '{"version":"9.9.9","repo":"core","status":"closed","items":[],"excluded":{"owned#4":"next train"}}' > "$PS/.claude-state/release-scope.json"
-outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p6 "$PS")
-has "[PR|human]" "$(line 'owned#4 ' "$outs")" && has "left out of release 9.9.9" "$(line 'owned#4 ' "$outs")" \
-  && ok "a PR left out of a closed release is the operator's (next release), not standing" || bad "left out of closed release: $(line 'owned#4 ' "$outs")"
-has "[PR|standing]" "$(line 'owned#9 ' "$outs")" && ok "negative control: a PR not excluded stays standing" || bad "not excluded: $(line 'owned#9 ' "$outs")"
-printf '%s\n' '{"version":"9.9.9","repo":"core","status":"open","items":[],"excluded":{"owned#4":"next train"}}' > "$PS/.claude-state/release-scope.json"
-outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run p7 "$PS")
-has "[PR|standing]" "$(line 'owned#4 ' "$outs")" && ok "negative control: an OPEN scope's exclusion stays the building session's work" || bad "open scope: $(line 'owned#4 ' "$outs")"
+for st in closed open; do
+  printf '{"version":"9.9.9","repo":"core","status":"%s","items":[],"excluded":{"owned#4":"next train"}}\n' "$st" > "$PS/.claude-state/release-scope.json"
+  outs=$(OWNER=me OPEN_ITEMS_WAIT_COLLAPSE=5 run "p6$st" "$PS")
+  has "[PR|standing]" "$(line 'owned#4 ' "$outs")" && ! has "operator's word" "$(line 'owned#4 ' "$outs")" \
+    && ok "a PR left out of a release ($st scope) stays the agent's work" || bad "left out, $st scope: $(line 'owned#4 ' "$outs")"
+done
 rm -rf "$PS/.claude-state"
 l1=$(line 'suite-x#1 ' "$out2")
 has "waiting on peer" "$l1" && ! has "reported in" "$l1" && ok "a wait does not count up" || bad "a wait was counted: $l1"
@@ -494,10 +493,19 @@ has "[request|?]" "$(line 'request-other' "$st")" && ok "negative control: same 
 has "[request|?]" "$(line 'request-pin' "$st")" && ok "negative control: an excluded text is not standing" || bad "excluded: $(line 'request-pin' "$st")"
 has "[request|human]" "$(line 'request-person' "$st")" && ok "negative control: an item the data gives to a person stays human" || bad "person: $(line 'request-person' "$st")"
 has "open for us: 5 — ai 0 · human 1 · unclassified 2 · standing 2" "$st" && ok "header counts the standing items" || bad "standing header: $(head -1 <<<"$st")"
-gl=$(grep -n -F -- '- standing approval — handle these, then report what was done' <<<"$st" | cut -d: -f1)
+gl=$(grep -n -F -- '- standing approval — no question needed: report these' <<<"$st" | cut -d: -f1)
 pl=$(grep -n -F -- '[request|human] 2026-10-14' <<<"$st" | cut -d: -f1)
 ml=$(grep -n -F -- 'request-mine' <<<"$st" | cut -d: -f1)
 [ -n "$gl" ] && [ "$gl" -gt "$pl" ] && [ "$ml" -gt "$gl" ] && ok "standing items form their own group after the others" || bad "standing group order: $st"
+# 2026-12-17: the heading ordered "handle these, then report", start-report-gate.cjs denies that merge in the first turn.
+# Every text that says what the first reply does with them names the limit.
+CORE_ROOT="$(dirname "$SRC")/.."
+for t in "open-items.py heading|$(sed -n "${gl:-1}p" <<<"$st")" \
+         "session-bootup.sh|$(grep -F 'items under a standing approval' "$CORE_ROOT/helpers/session-bootup.sh")" \
+         "template open-items-standing.json|$(grep -F '"_comment"' "$CORE_ROOT/templates/rules-instance/open-items-standing.json")" \
+         "rules/intelligence.md|$(grep -F -A2 'a class with a standing approval' "$CORE_ROOT/rules/intelligence.md")"; do
+  has "from the second turn" "${t#*|}" && ok "first turn limit named: ${t%%|*}" || bad "no first turn limit in ${t%%|*}: ${t#*|}"
+done
 ! grep -q "due for review" <<<"$st" && ok "a standing approval granted 18 days ago is not due" || bad "fresh approval named due: $st"
 st_old=$(OPEN_ITEMS_TODAY=2027-02-01 run st1b "$SR")
 grep -q "standing approval 'requests to this machine' due for review (granted 2026-10-11, reviewed never)" <<<"$st_old" \

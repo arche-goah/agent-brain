@@ -327,7 +327,12 @@ CHECK_WORD = re.compile(r"\b(?:re-?|gegen)?" + CHECK_PART, re.I)
 ENTRY_ID = (r"\b\w+/LOG@\S+|\b(?:request|reply|note|claim|info|decision|lesson)-[\w.-]+"
             r"|\b[\w.-]+-20\d\d-\d\d-\d\d\b")
 ENTRY_IDS = re.compile(ENTRY_ID, re.I)
-NAMES = re.compile(r"https?://\S+|" + ENTRY_ID, re.I)
+# A test or script named WITH its result ("test-public-text-guard 156/156", "`scripts/x-test.py`: green") is a report;
+# the "test" in its name asks nothing (2026-12-15, a Windows instance: a reply with its own Windows numbers was refused
+# twice). Without a result the name still counts: real asks carry their only check word in a script's name.
+SCRIPT_RESULT = (r"(?<![\w./-])(?:[\w.-]+/)*(?:test-[\w.-]*\w|[\w.-]+-test|[\w.-]+\.(?:sh|py|[cm]?js))`?:?\s+"
+                 r"(?:\d+/\d+|green|ok|passed)\b")
+NAMES = re.compile(r"https?://\S+|" + ENTRY_ID + "|" + SCRIPT_RESULT, re.I)
 QUESTION_ASK = re.compile(r"\b(?:please|bitte|(?:could|can|would|will) you|k(?:\xf6|oe)nntest du|kannst du)\b", re.I)
 # "Please, on Windows, at this head: ..." and "Ask: fixtures green on Windows" ask with the OS as the place of the run,
 # though the clause holds no check word or reads as a report ("green").
