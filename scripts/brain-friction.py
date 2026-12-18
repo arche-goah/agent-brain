@@ -195,7 +195,7 @@ for name in manual:
         # A MENTION IS NOT A CALL — third instance of that class in one day, this time
         # produced by the tool that looks for it. An invocation has a runner in front
         # of it; a docstring naming a script does not.
-        # The runner is a WORD of its own: "sh" inside another script's name ("rig-ssh.sh/<tool>" in a data table) is
+        # The runner is a WORD of its own: "sh" inside another script's name (a table row "other-ssh.sh/<tool>") is
         # no runner (2026-12-18, an inventory script listing two hand tools was reported as their caller).
         invoke = re.compile(
             r'(?:(?<![\w./$-])(?:bash|sh|node|python3?)\b|\$PY\b|\$PYTHON\b|\./|\bexec |subprocess[^\n]*?)'
