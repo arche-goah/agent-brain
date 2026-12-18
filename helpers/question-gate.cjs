@@ -374,7 +374,9 @@ function repeatsKnown(qs, hits) {
   const r = require('child_process').spawnSync(cmd, [...pre, '-p', '--model', process.env.QUESTION_GATE_MODEL || 'sonnet',
     '--settings', '{"disableAllHooks": true}', '--system-prompt', 'You classify text for a monitoring tool and answer with exactly one line of JSON.',
     '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], {
-    input: body, encoding: 'utf8', timeout: 30000, cwd: require('os').tmpdir(), windowsHide: true,
+    // the gate's row in hooks/pretool-gates.json gives it 10 s, and a gate the dispatcher kills fails open - the words'
+    // hold would be lost exactly when the judge is slow; the call ends first and no verdict keeps the hold
+    input: body, encoding: 'utf8', timeout: Number(process.env.QUESTION_GATE_JUDGE_MS || 7000), cwd: require('os').tmpdir(), windowsHide: true,
     env: { ...process.env, INTENT_CLASSIFIER_CHILD: '1' },
   });
   const m = r.status === 0 && /\{[^{}]*\}/.exec(r.stdout || '');
