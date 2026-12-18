@@ -27,6 +27,35 @@ probe() { # $1 label, $2 command, $3 block|allow, [$4 OS, default darwin]
 }
 M="gh pr merge 67 -R o/r --merge"
 
+# The ONE reader of a merge target (review of #1057, Windows instance): the call's own argument, never a PR URL elsewhere
+# in the line; content-review-gate and mechanism-guard read through it.
+tgt() { node -e 'const m=require(process.argv[1]);process.stdout.write(JSON.stringify(m.target(process.argv[2])))' "$(native "$GATE")" "$1"; }
+[ "$(tgt 'gh pr merge 8 -R o/core # https://github.com/o/core/pull/7')" = '{"repo":"o/core","nr":"8"}' ] \
+  && ok "target: a PR URL in a shell comment is not the target" || bad "target with a comment URL: $(tgt 'gh pr merge 8 -R o/core # https://github.com/o/core/pull/7')"
+[ "$(tgt "gh pr merge 5 -R o/r --merge --subject 'see https://github.com/o/r/pull/9'")" = '{"repo":"o/r","nr":"5"}' ] \
+  && ok "target: a PR URL in the subject is not the target" || bad "target with a subject URL"
+[ "$(tgt 'gh pr merge https://github.com/o/r/pull/67 --squash')" = '{"repo":"o/r","nr":"67"}' ] \
+  && ok "target: the PR URL as the argument is the target (control)" || bad "target URL argument"
+# every form of the repo flag gh takes (Windows review of #1065: -R=V and a host returned no target, so nothing was checked)
+for f in '-R=o/core' '-Ro/core' '--repo=o/core' '-R github.com/o/core' '--repo=github.com/o/core'; do
+  [ "$(tgt "gh pr merge 8 $f --merge")" = '{"repo":"o/core","nr":"8"}' ] \
+    && ok "target: $f is read" || bad "target with $f: $(tgt "gh pr merge 8 $f --merge")"
+done
+# the call names its number, the repo stands elsewhere in the line (builder's deep review of #1065: 2 of 1883 real commands)
+while IFS='|' read -r want c; do
+  [ "$(tgt "$c")" = "$want" ] && ok "target: $c" || bad "target of $c: $(tgt "$c"), want $want"
+done <<'CASES'
+{"repo":"o/r","nr":"67"}|env -C /tmp/x gh pr merge 67 --squash --match-head-commit "$(gh pr view 67 -R o/r --json headRefOid -q .headRefOid)"
+{"repo":"o/r","nr":"67"}|gh pr merge "https://github.com/o/r/pull/67#issuecomment-1" --merge
+{"repo":"o/r","nr":"67"}|gh pr merge https://github.com/o/r/pull/67/files --merge
+{"repo":"o/r","nr":"67"}|gh pr merge 67 --merge # reviewed: https://github.com/o/r/pull/67#issuecomment-1
+{"repo":"o/r","nr":"67"}|gh pr merge -st 9 67 -R o/r
+null|gh pr merge 67 --merge # like https://github.com/o/r/pull/9
+CASES
+grep -q "require('./merge-request-gate.cjs').target(cmd, ps)" "$ROOT/helpers/content-review-gate.cjs" \
+  && grep -q "mrg.mergeTarget(calls\[0\])" "$ROOT/helpers/mechanism-guard.cjs" \
+  && ok "content-review-gate and mechanism-guard read the merge target through it" || bad "a second merge-target reader is back"
+
 pr $'## Tests\nWindows green.\n**Please counter-check on macOS** at the head.' '[]'
 probe "unanswered macOS request" "$M" block
 probe "same request, this machine is Windows" "$M" allow win32

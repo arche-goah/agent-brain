@@ -398,7 +398,13 @@ function intentFor(list, ts, text, forwardOnly) {
   const t = Date.parse(ts || '');
   if (Number.isNaN(t)) return null;
   const want = norm(text);
-  const same = (r) => r.prompt === null || !want || norm(r.prompt).slice(0, want.length) === want.slice(0, norm(r.prompt).length);
+  const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  // An answer is found by its whole question, not by 40 characters: two questions of one dialog often begin alike, and
+  // each has a record of its own (2026-12-17). A record cut at its 160 characters is compared as far as it goes.
+  const q = /^Question: /.test(String(text || '')) ? fold(text) : null;
+  const same = (r) => (q && r.prompt !== null
+    ? fold(r.prompt).startsWith(q) || (r.prompt.length >= KEPT && q.startsWith(fold(r.prompt)))
+    : r.prompt === null || !want || norm(r.prompt).slice(0, want.length) === want.slice(0, norm(r.prompt).length));
   const hit = list.find((r) => r.at >= t && r.at - t <= INTENT_WINDOW_MS && same(r))
     || (forwardOnly ? null : list.filter((r) => r.prompt !== null && want && r.at < t && t - r.at <= INTENT_BEFORE_MS && same(r)).pop());
   return hit ? hit.model : null;
@@ -697,8 +703,20 @@ function promptModes(transcriptPath, cwd) {
     const running = state && !closedAfter(transcriptPath, cwd, lastOn);
     // An absence WITH an order switches at once, without the mode-confirm question (awayOrder below).
     const away = on && awayOrder(intent);
-    // a session close word ends the mode at once and asks nothing (BUILTIN_CLOSE above)
-    if (w.close.test(own)) { on = false; off = true; asks = false; confirm = null; }
+    // A session close ends the mode at once and asks nothing (BUILTIN_CLOSE above) - read by the close words OR by this
+    // prompt's classifier record (`closes_session`; step 6 of the operator's order of 2026-12-11 to read the classifier beside
+    // every word list that holds). The record only ADDS a close the words missed; it never removes a word hit. Replay on the
+    // macOS instance (prompts 2026-06-29..12-18, holds 2026-10-27..12-17): the instance's close words match only at a sentence start, so
+    // "then close the session", "ok, close the session" and a typo ended no run - 86 distinct prompt texts the record reads as
+    // a close and the words do not, 85 of them a close when read by hand; at the 367 recorded holds of the four mode gates it
+    // releases 2 (both false: a question tool refused during the close, the closing mode question demanded at the close) and
+    // keeps every other. `present` and `allows_later_ask` stay with the words: the same replay found no hold the first would
+    // release, and for the second a misread ("ask me later" taken as an allowance) that opens the window across turns.
+    // Read on the record of exactly THIS prompt (intentExact), never a looser match: an earlier prompt's close record ended a
+    // new run when the next prompt was a bare "ok" before its own record landed (Windows review of #1122). A record that also
+    // reads a mode order keeps the order ("work the points autonomously, then close the session").
+    const ownRec = intentExact(known, d.timestamp, t);
+    if (w.close.test(own) || (ownRec && ownRec.closes_session === true && !ownRec.mode_on)) { on = false; off = true; asks = false; confirm = null; }
     else if (confirming && on && !running && !away) { confirm = { direction: 'autonomous', text: own, at, unread: !intent }; on = false; }
     else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }
     else if (confirming && (on || off)) confirm = null; // the operator named the mode in force: nothing left to confirm

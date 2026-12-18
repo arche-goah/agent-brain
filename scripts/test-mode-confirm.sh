@@ -211,6 +211,23 @@ got="$(node "$M" "$(native "$f")" "$(native "$IC")")"; [ "$got" = interactive ] 
 { cat "$f"; } > "$T/mc7.jsonl"
 { arec 2026-12-10T14:26:26Z mc7 true true false; arec 2026-12-10T14:45:07Z mc7 true true false; } > "$IC/.claude-state/intent-classifier.jsonl"
 got="$(node "$M" "$(native "$T/mc7.jsonl")" "$(native "$IC")")"; [ "$got" = autonomous ] && ok "control: its own record (7 s later) still decides" || bad "own record: expected autonomous, got $got"
+# 2026-12-17, macOS instance: a mode word in the SECOND answer of a dialog, no order - its record lands seconds after it
+two17() {
+  printf '{"type":"user","timestamp":"2026-12-17T20:00:00Z","message":{"role":"user","content":"go on"}}\n'
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"d1","name":"AskUserQuestion","input":{"questions":[{"question":"Delete the old folder?","header":"a","options":[{"label":"Yes"},{"label":"No"}]},{"question":"Keep the context check?","header":"b","options":[{"label":"Yes"},{"label":"No"}]}]}}]}}\n'
+  printf '{"type":"user","timestamp":"2026-12-17T20:01:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"d1","content":%s}]}}\n' "$(js 'Your questions have been answered: "Delete the old folder?"="Yes", "Keep the context check?"="keep it; work on autonomously is what I say when I want it". You can now continue')"
+}
+rec17() { printf '{"at":"2026-12-17T20:01:04Z","session":"d17","mode":"answer","model":{"mode_change":%s,"mode_on":%s,"mode_off":false},"prompt":%s}\n' "$2" "$2" "$(js "Question: $1")"; }
+held17() { printf '{"tool_name":"Bash","transcript_path":%s,"session_id":"d17","cwd":%s}' "$(js "$(native "$T/d17.jsonl")")" "$(js "$(native "$IC")")" \
+  | CLAUDE_PROJECT_DIR="$(native "$IC")" node -e 'let d="";process.stdin.on("data",(c)=>{d+=c});process.stdin.on("end",()=>process.stdout.write(require(process.argv[1]).pre(JSON.parse(d))?"held":"free"))' "$(native "$C")"; }
+two17 > "$T/d17.jsonl"; rm -f "$IC/.claude-state/mode-confirm.json"
+rec17 "Delete the old folder?" false > "$IC/.claude-state/intent-classifier.jsonl"
+[ "$(held17)" = held ] && ok "a mode word in a later answer without its record: the words hold" || bad "later answer, no record: not held"
+rec17 "Keep the context check?" false >> "$IC/.claude-state/intent-classifier.jsonl"
+[ "$(held17)" = free ] && ok "its record lands and reads no mode change: the hold ends without a new prompt" || bad "later answer, its record says no: still held"
+rm -f "$IC/.claude-state/mode-confirm.json"
+{ rec17 "Delete the old folder?" false; rec17 "Keep the context check?" true; } > "$IC/.claude-state/intent-classifier.jsonl"
+[ "$(held17)" = held ] && ok "control: its record reads an order - the question is asked" || bad "later answer, its record says yes: not held"
 # finding 3: a misordered option list is held at ask time
 QM='{"questions":[{"question":"Mode?","header":"mode-confirm","options":[{"label":"Stay interactive"},{"label":"The open list"}]}]}'
 [ "$(hook AskUserQuestion "$T/1.jsonl" s12 "$QM" | pre)" = held ] && ok "pre: the interactive option first is held" || bad "pre: a misordered list passed"

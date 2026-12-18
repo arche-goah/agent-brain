@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Fixture for helpers/root-files-gate.cjs: an untracked, not ignored file directly in the repo
-# root that is not on the list holds the turn. Cases: clean root, a stray file (block, named),
+# Fixture for helpers/root-files-gate.cjs: an untracked, not ignored file or folder directly in the
+# repo root that is not on the list holds the turn. Cases: clean root, a stray file (block, named),
 # a listed root file, a file in a folder, an ignored file, a tracked file, the instance list,
-# the re-issue, no git repo.
+# the re-issue, no git repo; folders: untracked, declared, ignored, partly tracked, staged, nested
+# worktree, submodule, `.claude`, no commit yet.
 # The repo path goes to node through the hook payload, built with native() (OS-3).
 set -uo pipefail
 # A fixture that runs `git init` must not inherit the hook variables of a commit in progress.
@@ -40,13 +41,13 @@ run() { # name expect(block|allow) [extra payload] [dir]
 
 run "a clean root passes (a tracked extra file is the scan's matter)" allow
 
-printf 'x\n' > "$R/README.md"; printf 'x\n' > "$R/docs/new.md"; printf 'x\n' > "$R/run.log"; mkdir "$R/newdir"; printf 'x\n' > "$R/newdir/a.txt"
-run "a listed root file, a file in a folder, an ignored file and a new folder pass" allow
+printf 'x\n' > "$R/README.md"; printf 'x\n' > "$R/docs/new.md"; printf 'x\n' > "$R/run.log"
+run "a listed root file, a new file in a tracked folder and an ignored file pass" allow
 
 printf 'x\n' > "$R/capture.png"
 run "a stray file in the root blocks and is named" block
 out=$(printf '{"cwd":"%s"}' "$(native "$R")" | env -u CLAUDE_PROJECT_DIR node "$GATE")
-grep -q 'README.md\|run.log\|newdir\|legacy.txt' <<<"$out" && fail "the block names a file that is allowed: $out" || pass "the block names only the stray file"
+grep -q 'README.md\|run.log\|docs\|legacy.txt' <<<"$out" && fail "the block names a file that is allowed: $out" || pass "the block names only the stray file"
 
 run "the re-issue passes (one hold per turn)" allow ',"stop_hook_active":true'
 
@@ -70,6 +71,33 @@ git -C "$R" mv moved.md docs/note.md
 printf 'y\n' >> "$R/legacy.txt"; git -C "$R" add legacy.txt
 run "control: a staged change to a tracked root file passes" allow
 git -C "$R" reset -q legacy.txt; git -C "$R" checkout -q -- legacy.txt
+
+# Folders (2026-12-17): git prints an untracked folder as "name/", and the old filter dropped every path with a "/".
+names() { printf '{"cwd":"%s"}' "$(native "$1")" | env -u CLAUDE_PROJECT_DIR node "$GATE"; }
+mkdir -p "$R/renders/sub"; printf 'x\n' > "$R/renders/sub/a.bin"
+out=$(names "$R"); grep -q 'repo root: renders/\.' <<<"$out" && pass "an untracked folder in the root blocks, named once" || fail "untracked folder missed: $out"
+printf '{"allowed":["renders"]}\n' > "$R/.claude/rules/root-files.json"; run "a folder the instance declares passes" allow
+printf '{"allowed":["renders/"]}\n' > "$R/.claude/rules/root-files.json"; run "the same declared with its slash passes" allow
+rm "$R/.claude/rules/root-files.json"
+git -C "$R" add renders; run "a staged folder passes (it is being tracked)" allow; git -C "$R" reset -q renders
+printf '*.log\nrenders/\n' > "$R/.gitignore"; run "an ignored folder passes" allow; printf '*.log\n' > "$R/.gitignore"
+rm -r "$R/renders"
+mkdir "$R/logs"; printf 'x\n' > "$R/logs/a.log"; run "a folder that holds only ignored files passes" allow; rm -r "$R/logs"
+mkdir "$R/docs/sub"; printf 'x\n' > "$R/docs/sub/a.txt"; run "a new folder inside a tracked folder passes" allow
+printf '{}\n' > "$R/.claude/rules/own.json"; run "the untracked .claude folder passes" allow
+git -C "$R" worktree add -q "$R/wt" -b side
+out=$(names "$R"); grep -q 'repo root: wt/\.' <<<"$out" && pass "a nested git worktree blocks like any untracked folder" || fail "nested worktree missed: $out"
+git -C "$R" worktree remove --force "$R/wt"
+git init -q "$TMP/lib"; printf 'x\n' > "$TMP/lib/a.txt"; git -C "$TMP/lib" add a.txt
+git -C "$TMP/lib" -c user.email=fixture@example.invalid -c user.name=fixture commit -q -m lib
+git -C "$R" -c protocol.file.allow=always submodule --quiet add "$(native "$TMP/lib")" lib
+run "a staged submodule passes" allow
+git -C "$R" commit -q -m lib; printf 'y\n' > "$R/lib/b.txt"
+run "a committed submodule with new content passes" allow
+git init -q "$TMP/young"; mkdir "$TMP/young/docs"; printf 'x\n' > "$TMP/young/docs/a.md"
+run "a repo without a commit: no folder is judged" allow '' "$TMP/young"
+printf 'x\n' > "$TMP/young/capture.png"
+run "a repo without a commit: a stray file still blocks" block '' "$TMP/young"
 
 mkdir "$TMP/plain"; printf 'x\n' > "$TMP/plain/capture.png"
 run "a folder that is no git repo passes (cannot measure)" allow '' "$TMP/plain"
