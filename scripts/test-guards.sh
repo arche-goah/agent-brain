@@ -1044,60 +1044,25 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/purchase register: an append to an existing list (control)" Bash command "echo a >> docs/old-shopping-list.md" allow
   tr_probe "mechanism-guard/purchase register: Add-Content to an existing list (control)" PowerShell command "Add-Content -Path docs\\old-shopping-list.md -Value a" allow
   rm -f "$TR/proj/.claude/rules/purchase-register.json"
-  # 2026-12-15 (audit row AA-18): `writes_to` holds a WRITE into the project's own file, resolved against the cwd - not a
-  # read of it, nor a write into a copy of it elsewhere (both were held by the text pattern they replace).
-  printf '%s' '[{"writes_to":[".claude/settings.json"],"was":"fixture: the protected file written by shell","instead":"the Edit tool"}]' > "$TR/proj/.claude/rules/mechanism-rules.json"
-  tr_probe "mechanism-guard/writes_to: cp onto the project's file" Bash command "cp /tmp/x.json .claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: redirect to the absolute path" Bash command "echo 1 > $(native "$TR/proj")/.claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: inline python writes it" Bash command "python3 -c \"open('.claude/settings.json','w').write('1')\"" block
-  tr_probe "mechanism-guard/writes_to: interpreter heredoc writes it" Bash command "python3 - <<'X'\nopen('.claude/settings.json','w').write('1')\nX" block
-  tr_probe "mechanism-guard/writes_to: unresolved variable ending in the name" Bash command 'cp x $D/.claude/settings.json' block
-  tr_probe "mechanism-guard/writes_to: read and dump to stdout (control)" Bash command "python3 -c \"import json,sys; json.dump(json.load(open('.claude/settings.json')), sys.stdout)\"" allow
-  tr_probe "mechanism-guard/writes_to: cp into a scratch copy (control)" Bash command "cp .claude/settings.json /tmp/scratch-x3/.claude/settings.json" allow
-  tr_probe "mechanism-guard/writes_to: grep naming it (control)" Bash command "grep -n x .claude/settings.json" allow
-  # Windows review of #1073 at c90d7460: the name printed into a variable, then written through it
-  tr_probe "mechanism-guard/writes_to: name into a variable, written through it" Bash command 'X=$(echo .claude/settings.json); echo 1 > $X' block
-  tr_probe "mechanism-guard/writes_to: name substituted into a redirect" Bash command 'echo 1 > $(echo .claude/settings.json)' block
-  tr_probe "mechanism-guard/writes_to: name into a variable, appended through it" Bash command 'X=$(ls .claude/settings.json) && cat /tmp/y >> "$X"' block
-  tr_probe "mechanism-guard/writes_to: name into a variable, only printed (control)" Bash command 'X=$(echo .claude/settings.json); echo "$X"' allow
-  tr_probe "mechanism-guard/writes_to: the name split by a backslash-newline" Bash command 'echo 1 > .claude/set\\\ntings.json' block
-  # 2026-12-15 (review of #1073): fail closed - a call that NAMES the file in a form whose effect is not read with
-  # certainty holds (PowerShell always; else a segment whose program is no known reader); a help call that redirects
-  # into the file is no help-only call.
-  tr_probe "mechanism-guard/writes_to: cat redirect hidden behind gh --help" Bash command "cat /tmp/x.json > .claude/settings.json; gh --help" block
-  tr_probe "mechanism-guard/writes_to: gh --help redirected into it" Bash command "gh --help > .claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: head redirect behind git --help" Bash command "cat /tmp/x | head -1 > .claude/settings.json; git --help" block
-  tr_probe "mechanism-guard/writes_to: clobber redirect >|" Bash command "echo 1 >| .claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: dd of=" Bash command "dd if=/tmp/x of=.claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: git checkout -- file" Bash command "git -C . checkout HEAD~1 -- .claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: git restore file" Bash command "git restore .claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: perl -pi" Bash command "perl -pi -e 's/a/b/' .claude/settings.json" block
-  tr_probe "mechanism-guard/writes_to: py launcher -c" Bash command "py -c \"open('.claude/settings.json','w').write('1')\"" block
-  tr_probe "mechanism-guard/writes_to: python3.12 -c" Bash command "python3.12 -c \"open('.claude/settings.json','w').write('1')\"" block
-  tr_probe "mechanism-guard/writes_to: mv away (source deleted)" Bash command "mv .claude/settings.json /tmp/x.json" block
-  tr_probe "mechanism-guard/writes_to: interpreter heredoc writing through a variable" Bash command "python3 - <<'X'\np='.claude/settings.json'\nwith open(p,'w') as f: f.write('1')\nX" block
-  # macOS and Windows disks are case-insensitive by default: another case IS the protected file there and holds; on
-  # Linux it is another file and passes (CI on ubuntu, 2026-12-15: the case expected the macOS behaviour everywhere)
-  fold_expect=$(node -p '["darwin","win32"].includes(process.platform) ? "block" : "allow"')
-  tr_probe "mechanism-guard/writes_to: other case of the name ($fold_expect on $(node -p process.platform))" Bash command "echo 1 > .CLAUDE/Settings.json" "$fold_expect"
-  tr_probe "mechanism-guard/writes_to: PowerShell Set-Content" PowerShell command "Set-Content .claude/settings.json 1" block
-  tr_probe "mechanism-guard/writes_to: PowerShell Out-File" PowerShell command "\"1\" | Out-File .claude\\settings.json" block
-  tr_probe "mechanism-guard/writes_to: PowerShell Copy-Item" PowerShell command "Copy-Item C:\\x.json .claude\\settings.json" block
-  tr_probe "mechanism-guard/writes_to: find -name with the bare name -delete" Bash command "find .claude -name settings.json -delete" block
-  tr_probe "mechanism-guard/writes_to: PowerShell Join-Path with the bare name" PowerShell command "Set-Content (Join-Path .claude settings.json) 1" block
-  tr_probe "mechanism-guard/writes_to: node path.join with the bare name" Bash command "node -e \"require('fs').writeFileSync(require('path').join('.claude','settings.json'),'1')\"" block
-  tr_probe "mechanism-guard/writes_to: python string concat ending in the bare name" Bash command "python3 -c \"import shutil; shutil.copy('/tmp/x', '.claude/' + 'settings.json')\"" block
-  tr_probe "mechanism-guard/writes_to: find -name with another base name (control)" Bash command "find .claude -name local-settings.json -delete" allow
-  tr_probe "mechanism-guard/writes_to: bare name read by cat (control)" Bash command "cd .claude && cat settings.json" allow
-  tr_probe "mechanism-guard/writes_to: plain cat (control)" Bash command "cat .claude/settings.json" allow
-  tr_probe "mechanism-guard/writes_to: jq read piped to head (control)" Bash command "jq . .claude/settings.json | head -20" allow
-  tr_probe "mechanism-guard/writes_to: git diff of it (control)" Bash command "git -C . diff -- .claude/settings.json" allow
-  tr_probe "mechanism-guard/writes_to: interpreter heredoc reading it (control)" Bash command "python3 -I - <<'X'\nimport json\nprint(json.load(open('.claude/settings.json')))\nX" allow
-  tr_probe "mechanism-guard/writes_to: diff into a scratch file (control)" Bash command "diff .claude/settings.json /tmp/a.json > /tmp/d.txt" allow
-  tr_probe "mechanism-guard/writes_to: a write into another tree's copy (control)" Bash command "echo 1 > /tmp/other/.claude/settings.json" allow
-  tr_probe "mechanism-guard/writes_to: gh --help alone (control)" Bash command "gh --help" allow
-  tr_probe "mechanism-guard/writes_to: a commit message naming it (control)" Bash command "git commit -m \"fix .claude/settings.json\" -- a.md" allow
+  # review of #1073: a subcommand that runs another program is no help call - its --help goes to that program
+  printf '%s' '[{"pattern":"scripts/x\\.sh","was":"fixture: a script run","instead":"the documented path"}]' > "$TR/proj/.claude/rules/mechanism-rules.json"
+  tr_probe "mechanism-guard/help: git submodule foreach ... --help is no help call" Bash command "git submodule foreach sh scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git -C dir bisect run ... --help is no help call" Bash command "git -C core bisect run sh scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a gh extension's --help is no help call" Bash command "gh x-ext run scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a gh built-in subcommand's --help (control)" Bash command "gh run view scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: git log --help (control)" Bash command "git -C core log scripts/x.sh --help" allow
   rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
+  # a help call that writes is no help call; one that only prints passes (review of #1073)
+  tr_probe "mechanism-guard/help: a help call redirected into a file" Bash command "gh run list --help > /tmp/h.txt | tail -3" block
+  tr_probe "mechanism-guard/help: a help call cut by tail (control)" Bash command "gh run list --help | tail -3" allow
+  # deep review of #1073 (2026-12-17): a second command beside a help call still meets its rule
+  tr_probe "mechanism-guard/help: a help call with a comment, then a stash" Bash command "gh pr merge --help # what's it do\ngit stash" block
+  tr_probe "mechanism-guard/help: a stash in a substitution beside a help call" Bash command 'cat "$(git stash)"; gh --help' block
+  tr_probe "mechanism-guard/help: PowerShell comment, then a stash" PowerShell command 'gh --help <# c #>; git stash' block
+  tr_probe "mechanism-guard/core rule: a rev-parse range as one path" Bash command 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
+  tr_probe "mechanism-guard/core rule: a rev-parse parent list as one path" Bash command 'REV=$(git rev-parse HEAD^@); git checkout $REV -- x' block
+  tr_probe "mechanism-guard/core rule: a rev-parse flag that prints a second word" Bash command 'REV=$(git rev-parse --parents HEAD); git checkout $REV -- x' block
+  tr_probe "mechanism-guard/core rule: one rev (control)" Bash command 'REV=$(git rev-parse --short HEAD); git checkout $REV' allow
   out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bash core/scripts/ci-watch.sh pr o/r 5","run_in_background":true}}' \
         | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$(resolve helpers/mechanism-guard.cjs)" 2>&1)
   if printf '%s' "$out" | grep -aq '"permissionDecision": *"deny"'; then
@@ -1139,102 +1104,6 @@ probe "freshness-gate/other tool" freshness-gate.cjs \
   '{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"'"$FG"'"}' allow
 probe "freshness-gate/workflow resume" freshness-gate.cjs \
   '{"tool_name":"Workflow","tool_input":{"resumeFromRunId":"wf_abc123"},"cwd":"'"$FG"'"}' allow
-
-# deep review of #1073 (macOS instance, 2026-12-17): each write below passed the reader although the older text pattern held it
-wt_probe() { # name, command, want, [cwd], [tool]
-  local out; out=$(CMD="$2" CWD="${4:-$WTP}" TOOL="${5:-Bash}" node -e 'process.stdout.write(JSON.stringify({tool_name: process.env.TOOL, cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))' \
-    | CLAUDE_PROJECT_DIR="$WTP" node "$(native "$ROOT/helpers/mechanism-guard.cjs")" 2>/dev/null)
-  local got=allow; [[ "$out" == *'"deny"'* ]] && got=block
-  [ "$got" = "$3" ] && ok "writes_to: $1 ${3}s" || bad "writes_to: $1 (got $got, want $3)"
-}
-WTP="$MG/wtp"; mkdir -p "$WTP/.claude/rules" "$WTP/guarded/sub" "$WTP/core"
-printf '{"a":1}' > "$WTP/guarded/locked.json"; printf 'x' > "$WTP/guarded/sub/notes.md"
-printf '[{"pattern":"zzz-never","writes_to":["guarded/locked.json","guarded/sub/notes.md"],"was":"protected file","instead":"Edit"}]' > "$WTP/.claude/rules/mechanism-rules.json"
-cp "$ROOT/mechanism-rules.json" "$WTP/core/mechanism-rules.json"
-L=guarded/locked.json; NL=$'\n'
-wt_probe "a cd in a subshell before the write" "(cd /tmp && ls); echo 1 > $L" block
-wt_probe "a cd in a substitution before the write" "HERE=\$(cd /tmp && pwd); cp /tmp/x $L" block
-wt_probe "cd - before the write" "cd /tmp; ls; cd -; echo 1 > $L" block
-wt_probe "a backgrounded cd before the write" "cd /tmp & echo 1 > $L" block
-wt_probe "env -C into the project" "env -C $WTP cp /tmp/x $L" block /tmp
-wt_probe "bash -c with its own cd" 'bash -c "cd guarded && echo 1 > sub/notes.md"' block
-wt_probe "cd into the project, then a python -c write" "cd $WTP && python3.12 -c \"open('$L','w').write('1')\"" block /tmp
-wt_probe "cd into a scratch folder, then a write to its copy" "cd /tmp && echo 1 > $L" allow
-wt_probe "an apostrophe in a comment before the write" "head -3 README.md # what's here${NL}echo 1 > $L" block
-wt_probe "an escaped quote before the write" "grep \\\" README.md; echo 1 > $L" block
-wt_probe "a help call with a comment, then a stash" "gh pr merge --help # what's it do${NL}git stash" block
-wt_probe "a stash in a substitution beside a help call" 'cat "$(git stash)"; gh --help' block
-wt_probe "a continued line" "cp /tmp/x \\${NL}  $L" block
-wt_probe "the >& redirect" "echo 1 >& $L" block
-wt_probe "python open r+" "python3 -c \"import json; f=open('$L','r+'); json.dump({}, f)\"" block
-wt_probe "python Path.open w" "python3 -c \"import json,pathlib; json.dump({}, pathlib.Path('$L').open('w'))\"" block
-wt_probe "node cpSync" "node -e \"require('fs').cpSync('/tmp/x','$L')\"" block
-wt_probe "perl unlink" "perl -e 'unlink \"$L\"'" block
-wt_probe "a copy into the file's folder" "cp /tmp/new/locked.json guarded/" block
-wt_probe "xargs rm on its name" "ls $L | xargs rm" block
-wt_probe "git diff --output" "git diff --output $L" block
-wt_probe "PowerShell Copy-Item into its folder" 'Copy-Item C:\t\locked.json guarded\' block "$WTP" PowerShell
-wt_probe "a rev-parse range as one path" 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
-wt_probe "a rev-parse parent list as one path" 'REV=$(git rev-parse HEAD^@); git checkout $REV -- x' block
-wt_probe "one rev" 'REV=$(git rev-parse --short HEAD); git checkout $REV' allow
-for c in "sed -n 1,5p $L" "awk '{print}' $L" "sort $L" "python3 -m json.tool $L" "git commit -m 'x' -- $L" "if grep -q x $L; then echo y; fi" \
-         "echo '$L is fine'" "bash $L --list" "cp $L{,.bak}" "jq .a $L > /tmp/o" "python3 -c \"import json; print(json.load(open('$L')))\""; do
-  wt_probe "a read or a run: $c" "$c" allow
-done
-wt_probe "PowerShell Get-Content" 'Get-Content guarded\locked.json' allow "$WTP" PowerShell
-# 2026-12-17: a protected script that is RUN was held as "brought into its folder" when an argument held a quote, `$` or `[`
-for c in "bash $L site-1 '/file print where name~\"delta\"'" "$L site-1 '/log print where time>[:timestamp]-5m'" "for s in a b; do bash $L \$s '/system print'; done"; do
-  wt_probe "a protected script is run: $c" "$c" allow
-done
-for c in "$L site-1 print > $L" "bash $L /tmp/locked.json guarded/" "python3 -c \"import os as o; o.replace('/tmp/x.json','$L')\"" "python3 -c \"from os import replace; replace('/tmp/x.json','$L')\""; do
-  wt_probe "a write beside a run, or os under another name: $c" "$c" block
-done
-# third review of #1073 (Windows instance, 2026-12-17): one rule instead of a list of write forms - every stage that names the
-# file is a proven plain read, and so is every stage its output can reach. One case per class, both directions.
-W="open('$L','w').write('1')"
-for c in \
-  "echo \"$W\" | python3" "echo \"$W\" | py" "echo 'echo 1 > $L' | perl" "echo 'Set-Content $L 1' | pwsh" "echo 'echo 1 > $L' | source /dev/stdin" \
-  "printf 'echo 1 > $L\\n' | bash" "cat <<< \"$W\" | python3" "echo $L |& xargs rm" "echo $L |${NL} xargs rm" \
-  "echo $L | while read f; do echo 1 > \$f; done" "ls $L | awk '{print 1 > \$0}'" "cat $L | xargs rm" \
-  "(echo \"$W\") | python3" "(echo \"$W\"; ls) | python3" "{ echo \"$W\"; } | python3" \
-  "python3 <(echo \"$W\")" "bash <(echo 'echo 1 > $L')" "X=\$(ls $L); rm \$X" "X=\`echo $L\`; rm \$X" "rm \$(grep -l x $L)" \
-  "echo 'echo 1 > $L' > run.sh; bash run.sh" "{ echo 'echo 1 > $L'; } > run.sh; bash run.sh" "printf -v F %s $L; rm \$F" \
-  "F=($L); echo 1 > \"\${F[0]}\"" "F=(${NL} $L${NL}); rm \"\${F[0]}\"" "declare -A M=([a]=$L); echo 1 > \${M[a]}"; do
-  wt_probe "a name that is printed, kept or piped on: $c" "$c" block
-done
-for c in \
-  "awk -v n=1 'BEGIN{print n > \"$L\"}'" "awk -F : 'BEGIN{print 1 > \"$L\"}'" "awk -v n=1 'BEGIN{system(\"echo 1 > $L\")}'" \
-  "sed -n 1p x.json -e 'w $L'" "sed -n 1w$L x.json" "sed -n 1p --in-place=.bak $L" "sed s/a/b/w$L x.json" "sed '/a\\/p/w $L' x.json" \
-  "sort -ro $L x.json" "sort -o$L x.json" "curl -sLo$L http://x" "wget -O$L http://x" "less -o$L x.json" "wget -P guarded http://x/locked.json" \
-  "curl -O --output-dir guarded http://x/locked.json" "cp --target-directory=guarded /tmp/locked.json" "less -o $L x.json; gh --help" \
-  "rg --pre 'tee $L' x" "git -c core.pager='tee $L' log" "uniq x.json $L" "find guarded -name locked.json -exec rm {} +" "rm $L*"; do
-  wt_probe "a reader that writes through its script or an option: $c" "$c" block
-done
-for c in "echo 1 > \$(git rev-parse --show-toplevel)/$L" "echo 1 > \$(pwd)/$L" "echo 1 > \`pwd\`/$L" "echo 1 > \$(echo guarded)/locked.json" \
-         "echo 1 > \"\$(realpath guarded)/locked.json\"" "dd of=\"\$(git rev-parse --show-toplevel)/$L\"" "eval \"echo 1 > guarded/loc\"\"ked.json\""; do
-  wt_probe "a folder nobody resolved before the name: $c" "$c" block
-done
-for c in 'Set-Content "$((Get-Location).Path)\guarded\locked.json" 1' "Set-Content ('guarded' + '\\locked.json') 1" \
-         '$p = (Resolve-Path guarded).Path; Set-Content ($p + "\locked.json") 1' 'Set-Content guarded\locked.json. 1' \
-         'Set-Location sub; Set-Content ..\guarded\locked.json 1' 'sl sub; sc ..\guarded\locked.json 1' \
-         'Get-Item guarded\locked.json | Remove-Item' 'gh --help <# c #>; git stash'; do
-  wt_probe "PowerShell: $c" "$c" block "$WTP" PowerShell
-done
-WTS="$MG/my proj (2)"; cp -R "$WTP" "$WTS"
-out=$(CWD="$WTS" node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",cwd:process.env.CWD,tool_input:{command:`dd of="${process.env.CWD}/guarded/locked.json"`}}))' \
-  | CLAUDE_PROJECT_DIR="$WTS" node "$(native "$ROOT/helpers/mechanism-guard.cjs")" 2>/dev/null)
-[[ "$out" == *'"deny"'* ]] && ok "writes_to: a project path with a space blocks" || bad "writes_to: a project path with a space passed"
-wt_probe "a rev-parse flag that prints a second word" 'REV=$(git rev-parse --parents HEAD); git checkout $REV -- x' block
-for c in "cat $L | jq .a | head -20" "cat $L | python -c \"import json,sys; print(json.load(sys.stdin)['a'])\"" "cat $L | sed 's/^/  /'" \
-         "cat $L | sort | uniq -c" "cat $L | tr -d ' ' | cut -c1-80" "ls -l $L | awk '{print \$5}'" "awk -F: '\$3 > 5 {print \$1}' $L" \
-         "sed -n '/a/,/b/p' $L" "wc -l < $L" "find . -name locked.json | head" "V=\$(jq -r .a $L | head -1); npm test" "N=\$(wc -l < $L); npm test" \
-         "diff <(jq . $L) <(jq . x.json)" "git show HEAD:$L > /tmp/old.json" "echo '== $L'; cat $L; npm test" "echo '$L checked' >> /tmp/log" \
-         "if [ -f $L ]; then npm test; fi" "X=\$(bash $L --list); npm test" "cp $L /tmp/" "find guarded -name my-locked.json -delete" \
-         "echo 1 > /tmp/other/$L"; do
-  wt_probe "a plain read, its output read on: $c" "$c" allow
-done
-wt_probe "PowerShell Get-Content into a reader" 'Get-Content guarded\locked.json | ConvertFrom-Json | Select-Object -First 5' allow "$WTP" PowerShell
-rm -rf "$MG"
 
 echo
 fixture_end

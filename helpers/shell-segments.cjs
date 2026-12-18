@@ -195,7 +195,7 @@ function codeTargets(code, add, python) {
 }
 
 // `unresolved` (optional array): a target word left out because it holds `$VAR`, `~` or a glob is pushed there, so a
-// reader that must fail closed (mechanism-guard `writes_to`) can still see it.
+// reader that must fail closed (mechanism-guard helpOnly) can still see it.
 function writeTargets(cmd, cwd, unresolved) {
   const out = new Set();
   // with a cwd, targets come back absolute; a `cd <dir>` segment moves the base for the segments after it
@@ -284,4 +284,4 @@ function commandWords(cmd) {
   return out;
 }
 
-module.exports = { segments, words, writeTargets, readsOnly, fromShellPath, commandWords, INTERP, INTERP_HEREDOC };
+module.exports = { segments, words, writeTargets, fromShellPath, commandWords };
