@@ -421,9 +421,27 @@ function ownPr(cmd, project, ps) {
 // HELP, NOT THE ACT (audit 2026-12-14, row AA-18): rules read the command text, so `gh pr merge --help` was held like the
 // merge itself. helpOnly: every segment is a gh/git call with --help (or a pager/filter of its output) - it prints text,
 // nothing else. A subcommand that runs another program (`git submodule foreach`, `git bisect run`, a gh extension) is no
-// help call: its --help goes to that program, which may ignore it (review of #1073).
-const GH_BUILTIN = new Set(('alias api attestation auth browse cache codespace completion config extension gist gpg-key help '
-  + 'issue label org pr preview project release repo ruleset run search secret ssh-key status variable workflow').split(' '));
+// help call: its --help goes to that program, which may ignore it (review of #1073). Strict allowlist (fresh review of
+// #1073 at 3ad9471b): the subcommand is one of gh's or git's own (an alias, an external `git-<x>`, a gh extension is
+// not); no `-c`/`--config-env` (config can name a program: alias.*, man.<tool>.cmd, core.pager) and no leading
+// NAME=value (MANPAGER, PAGER, GH_PAGER name one too). gh: built-ins of gh 2.97 without `copilot` (runs another CLI).
+const GH_BUILTIN = new Set(('agent-task alias api attestation auth browse cache codespace completion config discussion '
+  + 'extension gist gpg-key help issue label licenses org pr preview project release repo ruleset run search secret '
+  + 'skill ssh-key status variable workflow').split(' '));
+// git: its built-in porcelain and plumbing (git 2.54 --list-cmds=builtins, plus the scripted submodule and mergetool),
+// without the internal daemons and helpers and without the ones that run a given program (for-each-repo, remote-ext)
+const GIT_BUILTIN = new Set(('add am annotate apply archive backfill bisect blame branch bugreport bundle cat-file '
+  + 'check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column '
+  + 'commit commit-graph commit-tree config count-objects credential describe diagnose diff diff-files diff-index '
+  + 'diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref format-patch fsck '
+  + 'gc get-tar-commit-id grep hash-object help history hook index-pack init interpret-trailers last-modified log '
+  + 'ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-tree mergetool mktag '
+  + 'mktree multi-pack-index mv name-rev notes pack-objects pack-refs patch-id prune prune-packed pull push range-diff '
+  + 'read-tree rebase reflog refs remote repack replace replay repo rerere reset restore rev-list rev-parse revert rm '
+  + 'shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule switch '
+  + 'symbolic-ref tag unpack-file unpack-objects update-index update-ref var verify-commit verify-pack verify-tag version '
+  + 'whatchanged worktree write-tree').split(' '));
+const GIT_PASS_THROUGH = /^(?:submodule foreach|bisect run|hook run)\b/;   // the rest of the line is another program's
 const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: its -o writes
 function helpOnly(cmd) {
   try {
@@ -436,21 +454,25 @@ function helpOnly(cmd) {
     const segs = ss.segments(cmd).filter((s) => s.trim());
     let help = false;
     const ok = segs.length > 0 && segs.every((s) => {
-      const ws = ss.words(s).map((x) => x.w).filter((w) => !/^[A-Za-z_]\w*=/.test(w));
+      const ws = ss.words(s).map((x) => x.w);
+      if (/^[A-Za-z_]\w*=/.test(ws[0] || '')) return false;   // a leading assignment can name a pager or a viewer
       const prog = (ws[0] || '').split('/').pop();
       if (HELP_READERS.has(prog)) return true;
       if (prog !== 'gh' && prog !== 'git') return false;
-      // `--help` after subcommand words only (and -C/-R/--repo with their value): `git commit -m --help` is a commit
+      // `--help` after subcommand words only (and -C/-R/--repo with their value): `git commit -m --help` is a commit;
+      // any other option before it (-c, --config-env, --exec-path, --git-dir) is refused
       let j = 1;
       while (j < ws.length && ws[j] !== '--help') {
-        if (/^(?:-C|-c|-R|--repo)$/.test(ws[j])) j += 2;
+        if (/^(?:-C|-R|--repo)$/.test(ws[j])) j += 2;
         else if (ws[j].startsWith('-')) return false;
         else j++;
       }
       if (ws[j] !== '--help') return false;
-      const sub = ws.slice(1, j).filter((w, n, all) => !/^-/.test(w) && !/^(?:-C|-c|-R|--repo)$/.test(all[n - 1] || ''));
+      const sub = ws.slice(1, j).filter((w, n, all) => !/^-/.test(w) && !/^(?:-C|-R|--repo)$/.test(all[n - 1] || ''));
       if (prog === 'gh' && sub.length && !GH_BUILTIN.has(sub[0])) return false;   // an extension: its own program
-      if (prog === 'git' && /^(?:submodule foreach|bisect run)\b/.test(sub.join(' '))) return false;
+      if (prog === 'gh' && /^ext(?:ension)? exec\b/.test(sub.join(' '))) return false;   // runs the extension
+      if (prog === 'git' && sub.length && !GIT_BUILTIN.has(sub[0])) return false;   // an alias or git-<x>
+      if (prog === 'git' && GIT_PASS_THROUGH.test(sub.join(' '))) return false;
       help = true;
       return true;
     });

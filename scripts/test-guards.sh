@@ -1051,6 +1051,22 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: a gh extension's --help is no help call" Bash command "gh x-ext run scripts/x.sh --help" block
   tr_probe "mechanism-guard/help: a gh built-in subcommand's --help (control)" Bash command "gh run view scripts/x.sh --help" allow
   tr_probe "mechanism-guard/help: git log --help (control)" Bash command "git -C core log scripts/x.sh --help" allow
+  # fresh review of #1073 at 3ad9471b: a strict allowlist - only gh's and git's own subcommands, no config, no env
+  tr_probe "mechanism-guard/help: gh extension exec ... --help runs the extension" Bash command "gh extension exec x-ext scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: gh ext exec ... --help runs the extension" Bash command "gh ext exec x-ext scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a -c alias that names a program" Bash command 'git -c alias.z=!scripts/x.sh z a --help' block
+  tr_probe "mechanism-guard/help: a git alias or git-<x> is no git subcommand" Bash command "git x-alias scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: -c man.<tool>.cmd names the viewer" Bash command "git -c man.viewer=z -c man.z.cmd=scripts/x.sh log --help" block
+  tr_probe "mechanism-guard/help: --config-env before the help call" Bash command "git --config-env=man.z.cmd=X log scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a leading MANPAGER names the pager" Bash command "MANPAGER=scripts/x.sh git log --help" block
+  tr_probe "mechanism-guard/help: a leading GH_PAGER names the pager" Bash command "GH_PAGER=scripts/x.sh gh pr --help" block
+  tr_probe "mechanism-guard/help: an a=b option value is no assignment" Bash command "git -C a=b bisect run scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: an escaped subcommand word" Bash command 'git sub\module foreach scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: git hook run ... --help runs the hook" Bash command "git hook run scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git log --help, no option (control)" Bash command "git log scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: git -C dir status --help (control)" Bash command "git -C core status scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: gh pr merge --help (control)" Bash command "gh pr merge scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: gh discussion list --help (control)" Bash command "gh discussion list scripts/x.sh --help" allow
   rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
   # a help call that writes is no help call; one that only prints passes (review of #1073)
   tr_probe "mechanism-guard/help: a help call redirected into a file" Bash command "gh run list --help > /tmp/h.txt | tail -3" block
