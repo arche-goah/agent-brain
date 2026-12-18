@@ -363,10 +363,12 @@ History: core/docs/rule-history.md, "Order Fidelity (Auftragstreue) (HARD)".
    wrong assumption, a needless question). By type (2026-12-17): a defect another instance can
    hit in the core, a suite or the harness is a shared-memory `note` (what happened verbatim,
    measured, level, what it blocks, a proposal); a private project's goes to its ledger, its core
-   part unnamed into the note; a design proposal is its PR alone; a `request` only when the
+   part unnamed into the note; a device-private one (one machine's RAM, a driver, an app only
+   it runs) in its owner's device channel or ledger; a design proposal is its PR alone; a `request` only when the
    other side must act now; a GitHub review, approval or merge gets a `reply` naming the request
    in `answers:`. Offline: ledger now, post at the next start, `open end:` at the close.
-   Silence is measured: `core/scripts/device-status.py --brief` names a device that ran a
-   session but posted nothing for a week.
+   Silence is measured, not judged: `core/scripts/device-status.py --brief` names a device that
+   ran a session but posted nothing for a week - a prompt to look, since a week of private-project
+   work is rightly silent.
 
 History: core/docs/rule-history.md, "Working Across Parties".
