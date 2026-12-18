@@ -10,7 +10,11 @@
 #   start    (SessionStart; payload on stdin)  starts session-bootup.sh detached with the same payload, its output into
 #            .claude-state/bootup-bg/<session>.out, returns at once with one line saying the report is on its way
 #   deliver  (UserPromptSubmit; payload on stdin)  once per session: waits up to BOOTUP_BG_WAIT seconds (default 3) for the
-#            finished report and prints it as this prompt's context; not finished yet = one line, the next prompt delivers
+#            finished report and prints it as this prompt's context; not finished yet = one line naming `fetch`
+#   fetch <session>  the AI's own way to the report (2026-12-18): waits up to BOOTUP_BG_FETCH_WAIT seconds (default 600)
+#            for it, prints it and marks it delivered. Run in the background by the AI the moment the report is still
+#            missing - the operator never sends a message only to carry the report in (incident 2026-12-18: the AI
+#            relayed "it comes with the next message" to the operator as "send any message").
 #
 # The measurement is the record .claude-state/bootup-bg.jsonl (one line per start and per delivery: session, epoch
 # seconds, ready, waited, bytes) - read by scripts/bootup-bg-report.py, which adds the question time from the transcript
@@ -29,6 +33,7 @@ mode="${1:-}"
 payload=""
 [[ -t 0 ]] || IFS= read -r -t 2 payload 2>/dev/null || true  # CHECK-OK: no payload = session "nosession", the report still runs
 sid=$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' | head -1)
+[[ "$mode" == fetch && -n "${2:-}" ]] && sid="$2"
 [[ -n "$sid" ]] || sid="nosession"
 mkdir -p "$DIR" 2>/dev/null || true  # CHECK-OK: without the folder no .done appears, and deliver says the report is still missing
 rec() { printf '{"session":"%s","event":"%s","t":%s%s}\n' "$sid" "$1" "$(date +%s)" "${2:-}" >> "$REC" 2>/dev/null || true; }  # CHECK-OK: the record measures the alpha, a failed line never stops a start
@@ -45,7 +50,7 @@ case "$mode" in
     # outlives the hook under each system's harness is what the alpha measures (a start without a .done never delivers).
     ( printf '%s\n' "$payload" | BOOTUP_BG_CHILD=1 bash "$SCRIPT" > "$DIR/$sid.out" 2>&1; date +%s > "$DIR/$sid.done" ) </dev/null >/dev/null 2>&1 &
     disown 2>/dev/null || true  # CHECK-OK: a shell without job control has nothing to disown
-    printf '%s\n' "-> Claude: the session start report is being built in the background (local alpha bootup-bg); it arrives with the operator's first message. Ask the mode question first."
+    printf '%s\n' "-> Claude: the session start report is being built in the background (local alpha bootup-bg). Ask the mode question first. If the report has not arrived with the operator's answer, fetch it yourself (Bash, run_in_background): bash \"$HERE/session-bootup-bg.sh\" fetch $sid - never ask the operator for a message to carry it."
     ;;
   deliver)
     [[ -f "$DIR/$sid.delivered" || ! -f "$REC" ]] && exit 0
@@ -59,9 +64,25 @@ case "$mode" in
       rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes"
     else
       rec deliver ",\"ready\":false,\"waited\":$waited"
-      printf '%s\n' "-> Claude: the session start report is still being built in the background; it comes with the next message."
+      printf '%s\n' "-> Claude: the session start report is still being built in the background. Fetch it yourself now (Bash, run_in_background): bash \"$HERE/session-bootup-bg.sh\" fetch $sid - never ask the operator for a message to carry it."
     fi
     ;;
-  *) echo "usage: session-bootup-bg.sh start|deliver  (hook payload on stdin)" >&2; exit 2 ;;
+  fetch)
+    [[ "$sid" != nosession ]] || { echo "usage: session-bootup-bg.sh fetch <session>" >&2; exit 2; }
+    [[ -f "$DIR/$sid.delivered" ]] && { echo "session start report already delivered: $DIR/$sid.out"; exit 0; }
+    wait_s="${BOOTUP_BG_FETCH_WAIT:-600}"; waited=0
+    while [[ ! -f "$DIR/$sid.done" && "$waited" -lt "$wait_s" ]]; do sleep 1; waited=$((waited + 1)); done
+    if [[ -f "$DIR/$sid.done" ]]; then
+      bytes=$(wc -c < "$DIR/$sid.out" | tr -d ' ')
+      cat "$DIR/$sid.out"
+      : > "$DIR/$sid.delivered"
+      rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes,\"by\":\"fetch\""
+    else
+      rec deliver ",\"ready\":false,\"waited\":$waited,\"by\":\"fetch\""
+      echo "session start report not done after $waited s: $DIR/$sid.out has no .done - the background child did not finish" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "usage: session-bootup-bg.sh start|deliver|fetch <session>  (start/deliver: hook payload on stdin)" >&2; exit 2 ;;
 esac
 exit 0

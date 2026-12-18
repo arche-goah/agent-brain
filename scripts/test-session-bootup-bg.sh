@@ -27,6 +27,16 @@ t0=$(date +%s); out=$(printf '%s\n' "$P" | bash "$H" start); t1=$(date +%s)
 out=$(printf '%s\n' '{"session_id":"s-new","prompt":"hi"}' | BOOTUP_BG_WAIT=0 bash "$H" deliver)
 case "$out" in *"still being built"*) ok "deliver before the report is done says so" ;; *) bad "early deliver: '$out'" ;; esac
 case "$out" in *"BRAIN BOOTUP"*) bad "early deliver printed a report" ;; *) ok "early deliver prints no report" ;; esac
+case "$out" in *"fetch s-new"*"never ask the operator"*) ok "early deliver names the AI's own fetch, not a message from the operator" ;; *) bad "early deliver hint: '$out'" ;; esac
+# fetch: the AI's own way, no operator message needed; a second session's fetch delivers once, then says delivered
+printf '%s\n' '{"session_id":"s-fx","source":"startup"}' | bash "$H" start >/dev/null
+out=$(BOOTUP_BG_FETCH_WAIT=10 bash "$H" fetch s-fx </dev/null)
+case "$out" in *"memory: 12/200 lines"*"END BOOTUP"*) ok "fetch waits for the report and prints it" ;; *) bad "fetch: '$out'" ;; esac
+out=$(printf '%s\n' '{"session_id":"s-fx","prompt":"after"}' | bash "$H" deliver)
+[ -z "$out" ] && ok "  ... and the next prompt does not deliver it again" || bad "fetch then deliver twice: '$out'"
+printf '%s\n' '{"session_id":"s-fy","source":"startup"}' | bash "$H" start >/dev/null
+BOOTUP_BG_FETCH_WAIT=0 bash "$H" fetch s-fy </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && ok "fetch on an unfinished report exits 1" || bad "fetch unfinished rc=$rc"
 out=$(printf '%s\n' '{"session_id":"s-new","prompt":"next"}' | BOOTUP_BG_WAIT=5 bash "$H" deliver)
 case "$out" in *"memory: 12/200 lines"*"END BOOTUP"*) ok "deliver after it prints the whole report" ;; *) bad "deliver: '$out'" ;; esac
 out=$(printf '%s\n' '{"session_id":"s-new","prompt":"third"}' | bash "$H" deliver)
