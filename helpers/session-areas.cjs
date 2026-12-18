@@ -220,7 +220,10 @@ function claimMeets(c, area, v, intoOnly) {
   const claimed = Date.parse(c.at || ''); const wrote = Date.parse(t || '');
   if (!Number.isNaN(claimed) && !Number.isNaN(wrote) && wrote < claimed) return false;
   if (c.file) return (v.files || []).includes(c.path);
-  return inside(area, c.path) || (!intoOnly && inside(c.path, area));
+  // a claim INSIDE the written folder meets only when the write reaches into it (reachesInto): a file written directly
+  // in a parent folder is no write into a claimed sub folder (2026-12-18, macOS instance: an edit of ~/.zshrc, record
+  // ~ outside any repo, was reported as "claimed by" against two peers whose claims lay under ~)
+  return inside(area, c.path) || (!intoOnly && inside(c.path, area) && reachesInto(area, v, c.path));
 }
 
 /** Does a write record of folder `outer` reach into the folder `inner` it contains? Only when one of its written
