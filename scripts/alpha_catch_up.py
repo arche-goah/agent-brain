@@ -14,6 +14,7 @@ An alpha declaration in `.claude/rules/local-machinery.json` names its core bran
     alpha_catch_up.py           merge every branch that is ahead into core/ (one merge commit each,
                                 "alpha: stack <branch> <sha> (alpha-catch-up)"); a conflict aborts
                                 the merge, core/ stays where it was, exit 1 and a FAIL line
+    alpha_catch_up.py --rebuild <base>   build the stack new on <base> from the declared branches (below)
     --mechanism-ok "<why>"      hands the marker to the shared-working-copy guard (see below)
 
 The merge runs in core/ through subprocess, out of sight of the PreToolUse shared-working-copy guard
@@ -21,6 +22,15 @@ The merge runs in core/ through subprocess, out of sight of the PreToolUse share
 script hands the guard the very call it is about to make (`git -C <core> merge --no-ff <tip>`, guard
 helpers/shared-working-copy-guard.cjs, the same hook input) and refuses with the guard's own text when the
 guard denies. A guard that cannot be asked (no node, an error) refuses too: the merge never runs unjudged.
+
+--rebuild (operator 2026-12-17, twice the same failure: at 2.1.15 and 2.1.16 the new tag was merged UNDER the old stack,
+whose commits were earlier versions of what the tag carries - conflicts, a stack put together by hand). The stack is a
+derived thing: the declared branches a release does not carry yet, merged onto the tag one by one. It is built in a
+worktree of its own, core/ is not touched; a branch that conflicts is left out and named, the others stand. A commit of
+the running stack that the new one does not carry, and an edit made inside one of its merge commits, is named too, and the
+running stack stays reachable as branch `alpha-stack-before-<base>`. Last line `STACK <sha>` - the base itself when the
+release carries every declared branch; none when no branch is declared or the build failed.
+brain-update.sh calls it when the pin moves.
 
 core/ with tracked local changes is refused (exit 1): the merge would mix them in. A merge that fails
 for another reason than a conflict (an untracked file in the way) is reported with git's own message.
@@ -38,6 +48,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
@@ -168,10 +179,97 @@ def load(repo):
     return d if isinstance(d, dict) else {}
 
 
+def rebuild(core, decl, base):
+    """Build the alpha stack new on `base`; prints what went in, what stayed out, and `STACK <sha>`. Returns the exit code.
+    What a release or the new stack carries is decided by content (ancestor, patch-id, a merge that changes nothing), never
+    by a commit's subject (Windows review of #1110: a branch whose last subject repeats in the history was skipped)."""
+    out = lambda *a: git(core, *a).stdout.strip()  # noqa: E731
+    names = branches(decl)
+    if not names:
+        return 0   # no declared branch: nothing to build from, the caller keeps its own way
+    sha = out("rev-parse", "--verify", "-q", base + "^{commit}")
+    if not sha:
+        print(f"FAIL alpha stack: {base} is no commit in {core}")
+        return 1
+    old = out("rev-parse", "HEAD")
+    notes = fetch_all(core, list(names))
+    tips = {}
+    for b, keys in names.items():
+        # a branch gone on origin (merged into the next release, or closed): the commit its declaration names
+        gone = notes.get(b, "").endswith("gone on origin")
+        tip = "" if gone else out("rev-parse", "--verify", "-q", f"refs/remotes/origin/{b}^{{commit}}")
+        said = [str((decl["alpha"][k] or {}).get("core_commit") or "") for k in keys]
+        tip = tip or next((t for t in (out("rev-parse", "--verify", "-q", c + "^{commit}") for c in reversed(said) if c) if t), "")
+        if notes.get(b) and not gone:
+            if not tip:
+                print(f"FAIL alpha stack: {b} {notes[b]}, and no commit of it is here")
+                return 1
+            print(f"!! {b}: {notes[b]} - built from the last known {tip[:8]}")
+        tips[b] = (tip, gone)
+    lost = [b for b, (tip, _) in tips.items() if not tip]
+    if lost:
+        print(f"gone on origin, no commit named, nothing to stack: {', '.join(lost)}")
+    tmp = tempfile.mkdtemp(prefix="alpha-stack-")
+    tree = tmp + "/core"
+    if git(core, "worktree", "add", "--detach", tree, sha, timeout=120).returncode:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print("FAIL alpha stack: no worktree to build it in")
+        return 1
+    left_out = []   # tips left out over a conflict
+    try:
+        for b, (tip, gone) in tips.items():
+            if not tip or git(tree, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
+                continue
+            picks = out("cherry", sha, tip).splitlines()
+            if picks and all(ln.startswith("-") for ln in picks):
+                continue   # every commit of it is in the release, picked or rebased
+            m = git(tree, "-c", "user.name=alpha-catch-up", "-c", "user.email=alpha-catch-up@localhost",
+                    "merge", "--no-ff", "--no-edit", "-m", f"alpha: stack {b} {tip[:8]} (rebuild on {base})", tip, timeout=120)
+            if m.returncode:
+                files = git(tree, "diff", "--name-only", "--diff-filter=U").stdout.split()
+                git(tree, "merge", "--abort")
+                left_out.append(tip)
+                print(f"!! {b} {tip[:8]}: conflicts with the stack ({', '.join(files) or 'git: ' + (m.stderr or m.stdout).strip()[:120]}) - left out; "
+                      + ("gone on origin: if the release carries it, drop its declaration" if gone else "bring the branch up to date"))
+            elif git(tree, "diff", "--quiet", "HEAD~1", "HEAD").returncode == 0:
+                git(tree, "reset", "-q", "--hard", "HEAD~1")   # its content stands already (squashed into the release)
+            else:
+                print(f"stacked {b} {tip[:8]}")
+        new = git(tree, "rev-parse", "HEAD").stdout.strip()
+    finally:
+        git(core, "worktree", "remove", "--force", tree, timeout=120)
+        shutil.rmtree(tmp, ignore_errors=True)
+    # what the running stack had and the new one has not: commits by patch-id, and edits made inside a merge commit
+    subjects = lambda rev: set(out("log", "--no-merges", "--format=%s", rev).splitlines())  # noqa: E731
+    have = subjects(new).union(*(subjects(t) for t in left_out))
+    waits = set(out("rev-list", *left_out, f"^{sha}").splitlines()) if left_out else set()
+    for ln in out("cherry", "-v", new, old).splitlines():
+        sign, c, subject = ln.split(" ", 2)
+        if sign == "+" and c not in waits:
+            print(f"another version of it stands or waits: {c[:8]} {subject}" if subject in have
+                  else f"!! not in the new stack, no declared branch carries it: {c[:8]} {subject}")
+    for c in out("rev-list", "--merges", f"{new}..{old}").splitlines():
+        r = git(core, "show", "--remerge-diff", "--format=", "--name-only", c)   # git 2.35+
+        if c not in waits and (r.returncode or r.stdout.strip()):
+            print(f"!! merge {c[:8]} of the stack before: " + ("its own edits were not checked (git too old for --remerge-diff)" if r.returncode
+                  else f"edits made in the merge itself are not carried over ({', '.join(r.stdout.split())})"))
+    keep = "alpha-stack-before-" + base.replace("tags/", "").replace("/", "-")
+    had = out("rev-parse", "--verify", "-q", f"refs/heads/{keep}")
+    if had and had != old:   # a second rebuild on the same base: the first stack keeps its name
+        keep += "-" + old[:8]
+    git(core, "branch", "-f", keep, old)
+    print(f"the stack before this one: branch {keep} ({old[:8]})")
+    if new == sha:
+        print(f"nothing left to stack: the alpha ends on {base}")
+    print(f"STACK {new}")
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", default=os.environ.get("CLAUDE_PROJECT_DIR") or ".")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--rebuild", default="", metavar="BASE", help="build the stack new on BASE (a tag or commit)")
     ap.add_argument("--mechanism-ok", default="", metavar="WHY",
                     help="the marker the shared-working-copy guard names, with its justification")
     a = ap.parse_args(argv)
@@ -180,6 +278,8 @@ def main(argv):
     if not is_checkout(core):
         print(f"alpha-catch-up: {core} is not a git checkout - nothing to compare (Windows review of #864)")
         return 0
+    if a.rebuild:
+        return rebuild(core, load(repo), a.rebuild)
     rows = behind(repo, load(repo))
     if not rows:
         print("alpha-catch-up: no alpha names a core_branch")
