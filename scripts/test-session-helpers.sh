@@ -97,11 +97,18 @@ out=$(printf '{"session_id":"fix","cwd":"%s","model":{"display_name":"test"}}' "
 [ -n "$out" ] && ok "statusline produces output" || bad "statusline produced nothing"
 [ "$(printf '%s' "$out" | wc -l | tr -d ' ')" -le 1 ] \
   && ok "statusline stays one line" || bad "statusline printed multiple lines"
-# context over 50 %: a red warning beside the percentage; at 50 % or below none (operator 2026-12-12)
-ctxline() { printf '{"model":{"display_name":"test"},"context_window":{"used_percentage":%s}}' "$1" \
+# the window the percentage counts against stands beside it; no fixed warning (operator 2026-12-18)
+ctxline() { local x=''; [ -n "${2:-}" ] && x=",\"context_window_size\":$2"
+  printf '{"model":{"display_name":"test"},"context_window":{"used_percentage":%s%s}}' "$1" "$x" \
   | CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
-case "$(ctxline 63)" in *"Ctx 63% "*"context high"*) ok "statusline warns beside Ctx over 50 %";; *) bad "no context warning at 63 %";; esac
-case "$(ctxline 50)" in *"context high"*) bad "context warning at 50 %";; *) ok "statusline gives no context warning at 50 %";; esac
+case "$(ctxline 62 533000)" in *"Ctx 62% of 533k"*) ok "statusline names the window beside Ctx";; *) bad "no window beside Ctx: $(ctxline 62 533000)";; esac
+case "$(ctxline 30 1000000)" in *"Ctx 30% of 1M"*) ok "statusline writes a million as 1M";; *) bad "1M not written: $(ctxline 30 1000000)";; esac
+# measured 2026-12-18: an autoCompactWindow makes the percentage count against it while context_window_size stays the model's
+CW="$X/cw"; mkdir -p "$CW/.claude"; printf '%s\n' '{"modelSettings":{"m-1":{"autoCompactWindow":533000}}}' > "$CW/.claude/settings.json"
+cwline="$(printf '{"model":{"id":"m-1"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":77,"context_window_size":1000000}}' "$XN/cw" | node "$(resolve helpers/statusline.cjs)" 2>/dev/null)"
+case "$cwline" in *"Ctx 77% of 533k (model 1M)"*) ok "statusline names the compact window and the model's beside it";; *) bad "compact window not named: $cwline";; esac
+rm -rf "$CW"
+case "$(ctxline 63)" in *"context high"*|*" of "*) bad "warning or window without a size: $(ctxline 63)";; *"Ctx 63%"*) ok "statusline without a window size shows the percentage alone, no warning";; *) bad "no Ctx at 63 %";; esac
 
 # --- statusline run mode (2026-10-29): the latch of autonomous-mode.cjs at the right end ---------
 SL="$(resolve helpers/statusline.cjs)"
