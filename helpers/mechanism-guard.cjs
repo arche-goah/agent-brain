@@ -141,37 +141,8 @@ function readJson(p, rulesFile) {
   }
 }
 
-// COMMAND WORDS (2026-12-12, macOS instance): a rule about RUNNING a script reads the programs the line runs, not its
-// text. The foreground rule for the two lint wrappers matched a script name that stood only in a quoted register value
-// after "(" ("... (core-push-lint.sh writes <sha>.red; ...)") - three holds that day, none ran a lint; the regex took the
-// "(" inside the quotes for a subshell. A rule with `command_word` (a regex on the program's file name) is tested
-// against the first word of every segment (shell-segments.cjs: split only outside quotes) after assignments and the
-// wrappers env/command/exec/nohup/time/bash/sh/zsh and the loop keywords. A quoted word in that place is the program
-// too (review of #1030: excluding it let `bash "core/scripts/x.sh"` pass); `$X` / `${X}` inside the word is expanded
-// from an assignment of the same line (`L=<path>; bash "$L"`, `D=<dir>; bash "$D/x.sh"`), a variable left unresolved
-// names no program; a subshell's `(` `)` and backticks around the word are dropped (`(x.sh)`, `$(x.sh)`).
-const WRAPPER_WORDS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'bash', 'sh', 'zsh', 'until', 'while', 'if',
-  'then', 'do', 'else', '!']);
-function commandWords(cmd) {
-  const { segments, words } = require('./shell-segments.cjs');
-  const vars = {}; const out = [];
-  for (const seg of segments(cmd)) {
-    const ws = words(seg);
-    let i = 0, afterWrapper = false;
-    for (; i < ws.length; i++) {
-      const a = /^([A-Za-z_]\w*)=(.*)$/.exec(ws[i].w);
-      if (a) { vars[a[1]] = a[2]; afterWrapper = false; continue; }
-      if (!ws[i].q && WRAPPER_WORDS.has(ws[i].w)) { afterWrapper = true; continue; }
-      if (afterWrapper && !ws[i].q && ws[i].w.startsWith('-')) continue;   // env -i, bash -x
-      break;
-    }
-    if (i >= ws.length) continue;
-    const w = ws[i].w.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, n) => (vars[n] !== undefined ? vars[n] : m))
-      .replace(/^[(`]+/, '').replace(/[)`;]+$/, '');
-    if (w && !/^\$\{?[A-Za-z_]\w*\}?$/.test(w)) out.push(w);
-  }
-  return out;
-}
+// COMMAND WORDS: the program word of every segment - one reader, helpers/shell-segments.cjs commandWords.
+const { commandWords } = require('./shell-segments.cjs');
 
 function compile(list, source) {
   if (!Array.isArray(list)) return [];
@@ -432,22 +403,7 @@ function operatorWordMissing(justification, project, transcript) {
 // comments dropped by the one parser), its target is that call's own argument (a number with --repo, or a PR URL), and
 // "own" is scripts/instance_key.py is_self - the author is the viewer's login AND the body's FIRST key is ours (no key =
 // not own, stricter than is_self, as before).
-const MERGE_VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
-  '--author-email', '--match-head-commit']);
-function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh` on
-  let repo = '';
-  let sel = '';
-  for (let i = 3; i < w.length; i++) {
-    const x = String(w[i]);
-    if (/^--repo=/.test(x)) { repo = x.slice(7); continue; }
-    if (x === '-R' || x === '--repo') { repo = w[++i] || ''; continue; }
-    if (MERGE_VALUE_FLAGS.has(x)) { i++; continue; }
-    if (!x.startsWith('-') && !sel) sel = x;
-  }
-  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
-  if (url) return { repo: url[1], nr: url[2] };
-  return /^\d+$/.test(sel) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, nr: sel } : null;
-}
+// the target reader is merge-request-gate's mergeTarget(), the one reader of a `gh pr merge` target
 function ownPr(cmd, project, ps) {
   try {
     const mrg = require('./merge-request-gate.cjs');
@@ -456,7 +412,7 @@ function ownPr(cmd, project, ps) {
     const key = keyFor(selfId(project));
     const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
     if (!key || !calls || calls.length !== 1) return false;
-    const t = mergeTarget(calls[0]);
+    const t = mrg.mergeTarget(calls[0]);
     if (!t) return false;
     const pr = mrg.readPr(t);
     const author = String((pr.author && pr.author.login) || '').toLowerCase();

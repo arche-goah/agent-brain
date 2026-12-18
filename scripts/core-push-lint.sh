@@ -157,7 +157,9 @@ if [ "$FAST" -eq 1 ]; then
     fixtures_run "$DIR" "$FLOGS" < "$FLOGS/.list"   # side by side, fixture_jobs() at a time (reader-fixtures.sh)
     while IFS= read -r f; do
       [ -n "$f" ] && { rc=1; out="$out
-  FAIL touched fixture $f"; }
+  FAIL touched fixture $f"
+        [ -f "$FLOGS/$(basename "$f").log" ] && out="$out
+$(tail -n 8 "$FLOGS/$(basename "$f").log" | sed 's/^/      | /')"; }
     done < <(sort "$FLOGS/.failed")
   fi
   if [ "$n" -gt 0 ] && [ -f "$DIR/scripts/fixture-counts.py" ]; then
@@ -239,7 +241,7 @@ if [ "$rc" -eq 0 ]; then
   echo "core-push-lint: GREEN ${head:0:7} — $summary"
   exit 0
 fi
-printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
+printf '%s\n' "$out" | grep -aE '^ *FAIL|^      \| |ci-lint-local:'
 # A measured red is written down (2026-12-12): a train member owes no stamp, so without this record the push gate could
 # not tell "not linted" from "linted red", and a red head read in the same call as its push went out.
 # Only FAIL lines are a measured red (content review of #1029, 2026-12-12: a stub exiting 3 - a missing tool, NOT

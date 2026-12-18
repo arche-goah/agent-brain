@@ -83,6 +83,7 @@ def _instance_list(root):
         names += [str(n).lower() for n in d.get("names", []) if str(n).strip()]
         instances += [str(i).lower() for i in d.get("instances", []) if str(i).strip()]
         ACCOUNTS.extend(str(a) for a in d.get("accounts", []) if str(a).strip())
+    NAMES_ALL[:] = names + instances
     return (names, instances)
 
 
@@ -92,10 +93,24 @@ def _instance_list(root):
 ACCOUNTS: list[str] = []
 
 
+def mask_accounts(text: str, accounts, names=()) -> str:
+    """The ONE mask rule for a collaborator's login, read by leak-scan, the pre-push hook (imports it) and the
+    public-text guard (its JS copy is held equal to this by scripts/test-public-text-guard.sh). A login masks only as a
+    whole word; an account equal to a watched name masks nothing - the list says which login is public, never which
+    name is free (review of #1051, Windows instance)."""
+    bare = {str(n).casefold() for n in names}
+    for a in accounts:
+        if str(a).casefold() in bare:
+            continue
+        text = re.sub(rf"(?<![\w-]){re.escape(str(a))}(?![\w-])", "<account>", text, flags=re.I)
+    return text
+
+
+NAMES_ALL: list[str] = []
+
+
 def _mask_accounts(line: str) -> str:
-    for a in ACCOUNTS:
-        line = re.sub(rf"(?<![\w-]){re.escape(a)}(?![\w-])", "<account>", line, flags=re.I)
-    return line
+    return mask_accounts(line, ACCOUNTS, NAMES_ALL)
 
 
 # /Users/Shared is a real macOS system path used for IPC with the console, not a

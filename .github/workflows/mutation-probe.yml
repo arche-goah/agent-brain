@@ -6,6 +6,8 @@
 # pairs, 432 mutants, 1134 s with 4 jobs - about 19 minutes):
 #   pull_request  only the pairs whose subject or suite the PR changes (`--changed`), seconds to minutes
 #   train/*, the weekly schedule, workflow_dispatch   every pair
+# The release commit on train/next (text and version only, helpers/release-only.cjs) whose parent this probe passed runs
+# nothing: same code, same answer (release 2.1.16: 29 min again on identical code, and the merge gate waited for it).
 name: mutation-probe
 
 on:
@@ -16,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # the parent's probe run
 
 concurrency:
   group: mutation-probe-${{ github.ref }}
@@ -32,7 +35,23 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - id: proven
+        name: is this the release commit on a train/next head this probe already passed?
+        if: github.event_name == 'pull_request' && github.head_ref == 'train/next' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # the base's reader judges, never the head's (as job `proven` in ci.yml)
+          reader="$RUNNER_TEMP/release-only.cjs"; parent=$(git rev-parse "$HEAD^"); same=false
+          if git show "$BASE_SHA:helpers/release-only.cjs" > "$reader" && node "$reader" . "$parent" "$HEAD"; then
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow mutation-probe --branch train/next --commit "$parent" --status success --json databaseId -q '.[0].databaseId')
+            if [ -n "$run" ]; then same=true; echo "run $run passed on $parent, this commit adds text only"; fi
+          fi
+          echo "same=$same" >> "$GITHUB_OUTPUT"
       - name: mutation probe (changed pairs on a PR, every pair on a train, the schedule and by hand)
+        if: steps.proven.outputs.same != 'true'
         env:
           BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
           FULL: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'train/') }}

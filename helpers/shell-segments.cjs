@@ -250,4 +250,38 @@ function writeTargets(cmd, cwd, unresolved) {
   return [...out];
 }
 
-module.exports = { segments, words, writeTargets, readsOnly, fromShellPath, INTERP, INTERP_HEREDOC };
+// COMMAND WORDS (2026-12-12, macOS instance): a rule about RUNNING a script reads the programs the line runs, not its
+// text. The foreground rule for the two lint wrappers matched a script name that stood only in a quoted register value
+// after "(" ("... (core-push-lint.sh writes <sha>.red; ...)") - three holds that day, none ran a lint; the regex took the
+// "(" inside the quotes for a subshell. A rule with `command_word` (a regex on the program's file name) is tested
+// against the first word of every segment (shell-segments.cjs: split only outside quotes) after assignments and the
+// wrappers env/command/exec/nohup/time/bash/sh/zsh and the loop keywords. A quoted word in that place is the program
+// too (review of #1030: excluding it let `bash "core/scripts/x.sh"` pass); `$X` / `${X}` inside the word is expanded
+// from an assignment of the same line (`L=<path>; bash "$L"`, `D=<dir>; bash "$D/x.sh"`), a variable left unresolved
+// names no program; a subshell's `(` `)` and backticks around the word are dropped (`(x.sh)`, `$(x.sh)`).
+// Moved here from mechanism-guard.cjs for its second reader, git-target.cjs (delta review of #1043 at 6e042391: a
+// first-word test missed `{ source f; }`, `then . f`, `builtin source f`, `x=1 source f`); `{`, `elif` and `builtin`
+// joined the wrappers then.
+const WRAPPER_WORDS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'bash', 'sh', 'zsh', 'until', 'while', 'if',
+  'then', 'elif', 'do', 'else', '!', '{', 'builtin']);
+function commandWords(cmd) {
+  const vars = {}; const out = [];
+  for (const seg of segments(cmd)) {
+    const ws = words(seg);
+    let i = 0, afterWrapper = false;
+    for (; i < ws.length; i++) {
+      const a = /^([A-Za-z_]\w*)=(.*)$/.exec(ws[i].w);
+      if (a) { vars[a[1]] = a[2]; afterWrapper = false; continue; }
+      if (!ws[i].q && WRAPPER_WORDS.has(ws[i].w)) { afterWrapper = true; continue; }
+      if (afterWrapper && !ws[i].q && ws[i].w.startsWith('-')) continue;   // env -i, bash -x
+      break;
+    }
+    if (i >= ws.length) continue;
+    const w = ws[i].w.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, n) => (vars[n] !== undefined ? vars[n] : m))
+      .replace(/^[(`]+/, '').replace(/[)`;]+$/, '');
+    if (w && !/^\$\{?[A-Za-z_]\w*\}?$/.test(w)) out.push(w);
+  }
+  return out;
+}
+
+module.exports = { segments, words, writeTargets, readsOnly, fromShellPath, commandWords, INTERP, INTERP_HEREDOC };
