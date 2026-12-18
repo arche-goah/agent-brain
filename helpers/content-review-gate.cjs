@@ -529,9 +529,11 @@ const block = (msg) => { console.error(`BLOCKED (content-review-gate): ${msg}`);
 // The shaped path for a held review (2026-12-15, register content-review-kurze-kostenzeile: a review on arche-ui #32 was
 // posted as prose, its "Cost: text only." read under MIN_ANSWER and the merge was held - the writer that checks each
 // line against missing() before it posts existed, the hold text did not name it).
-const WRITER = `The writer checks each line before it posts and adds the review block the readers trust: python3 ` +
+// One wording, built per kind (second review of #1131: a .replace on the text and a charAt/slice would drift silently).
+const writerTail = (kind) => `writer checks each line before it posts and adds the review block the readers trust: python3 ` +
   `"${path.join(__dirname, '..', 'scripts', 'review-post.py').replace(/\\/g, '/')}" (or \`python\`) <owner/repo> <pr> ` +
-  '--kind content --verdict approve|changes-requested --model <id> --details-file <file> --fit ... --design ... --cost ... --gaps ...';
+  `--kind ${kind} --verdict approve|changes-requested --model <id> --details-file <file> --fit ... --design ... --cost ... --gaps ...`;
+const WRITER = `The ${writerTail('content')}`;
 
 const HANDOFF =
   'Hand the build to the right model, chosen by the work, not asked of the operator:\n' +
@@ -693,7 +695,7 @@ function checkReviewComment(cmd, text, blk) {
   if (!gone.length) return 0;
   return block(`this comment is an OS review of ${t.repo}#${t.nr} by another instance, but the content review the merge counts is missing: `
     + `${gone.join(', ')}.\nEach on a line of its own, at least ${MIN_ANSWER} characters (a heading like "fit: yes, design: partly" is not read):\n`
-    + QUESTIONS + `\n${WRITER.replace('--kind content ', '--kind content+os --os <the OS> ')}\nWhy: 2026-11-12 - a review in another form was posted, counted nowhere, and found only at the train merge.`);
+    + QUESTIONS + `\nThe ${writerTail('content+os --os <the OS>')}\nWhy: 2026-11-12 - a review in another form was posted, counted nowhere, and found only at the train merge.`);
 }
 
 /**
@@ -968,7 +970,7 @@ function checkMerge(cmd, ps, cwd) {
   if (!open.length) return block(`${t.repo}#${t.nr} - ${staleText}Why: 2026-11-28 - a member that moved after its review merged on the stale review.`);
   return block(`${t.repo}#${t.nr} - no content review by another instance on: ${open.join(', ')}.\n` + staleText +
     `A merge needs, besides the OS and CI checks, a review (with its instance key, not the author's) carrying:\n${QUESTIONS}\n` +
-    `A review written as prose is read line by line (a short line does not count); the reviewer's ${WRITER.charAt(4).toLowerCase()}${WRITER.slice(5)}\n` +
+    `A review written as prose is read line by line (a short line does not count); the reviewer's ${writerTail('content')}\n` +
     'A repo with no second reviewer or a pure data PR: add `# CONTENT-REVIEW-OK: <why>` to the call.\n' +
     'Why: operator order 2026-11-10 - three PRs were approved on green fixtures; one carried a second copy of a rule.');
 }

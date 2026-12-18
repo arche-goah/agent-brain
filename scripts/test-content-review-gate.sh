@@ -295,6 +295,7 @@ probe "the incident: a merge note relaying the author's Windows result" "gh pr c
 printf '<!-- instance-key: %s -->\nWindows: OK at abc1234, all fixtures pass.\n' "$B" > "$T/os-colon.md"
 probe "control: a real 'Windows: OK at <sha>' by another instance still needs the lines" "gh pr comment 5 -R o/r --body-file $N/os-colon.md" block
 case "$LAST_OUT" in *review-post.py*) ok "the OS-review hold names review-post.py" ;; *) bad "OS-review hold: ${LAST_OUT:0:200}" ;; esac
+case "$LAST_OUT" in *"--kind content+os --os"*) ok "the OS-review hold names the content+os kind" ;; *) bad "OS-review hold kind: ${LAST_OUT:0:300}" ;; esac
 # Windows review of #508: the one OS check at a merge train's head carries no content lines - its members do
 pr "## Merge train train/x
 - #5 a/b 1234567
