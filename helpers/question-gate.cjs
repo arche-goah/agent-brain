@@ -345,11 +345,11 @@ function raisesAgain(record, text) {
 /**
  * repeats_known_question: does the new question raise a recorded question's MATTER again? A model reads the new question
  * against the records the words picked (raisesAgain) and names the ones it raises; it runs only when the words hit.
- * Replay 2026-12-18, macOS instance (wortmuster-05-frage-2026-12-11): the words held 3 question-tool calls in 60 days and
- * none raised its record's matter - "which topic shall this session take?" against "N points I can handle - shall I?",
- * 17 UI findings against a calibration question of the same project, a core release against "shall I work through the
- * web-design points?" (each shared generic words, 70 % and more). The incident behind the hold (2026-10-26: a postponed
- * eSIM question re-asked from its own record) is a fixture case. Returns the ids judged the same, or null (no binary, a
+ * Replay 2026-12-18, macOS instance (wortmuster-05-frage-2026-12-11): the words held 3 question-tool calls in 60 days.
+ * One was false - "which topic shall this session take?" against "N points I can handle - shall I?" (shared generic
+ * words); the judge releases it. Two were right and stay held in 4 of 4 runs: two firmware/UI findings re-asked from
+ * their records (judge), and "question of yesterday, still open: ..." (the record's own sentence). The incident behind
+ * the hold (2026-10-26: a postponed eSIM question re-asked from its own record), rebuilt, holds. Returns the ids judged the same, or null (no binary, a
  * failed or unreadable call: the words' hold stands). Env QUESTION_GATE_BIN (a .cjs/.js runs through node - the
  * fixture's stand-in), QUESTION_GATE_MODEL (default sonnet).
  */
