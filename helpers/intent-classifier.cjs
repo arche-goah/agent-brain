@@ -50,7 +50,8 @@ const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
 //   present           autonomous-mode.cjs BUILTIN_PRESENT. 2026-12-05, macOS instance: "I am here, let us enter it now"
 //                     (translated) was neither asks_open nor an off-word, and every dialog of that turn was held.
 //   closes_session    autonomous-mode.cjs BUILTIN_CLOSE. Operator 2026-11-25: "closing always closes"; the instance's close
-//                     words match only at a sentence start, so a close said mid-sentence ends no run.
+//                     words match only at a sentence start, so a close said mid-sentence ends no run. READ since
+//                     2026-12-18 by autonomous-mode.cjs beside the close words (it adds a close they missed; replay there).
 //   allows_later_ask  autonomous-mode.cjs BUILTIN_DEFER. 2026-11-23: the gate refused the very question the operator had
 //                     allowed in advance ("switch to interactive as soon as you want to put the train question to me").
 //   go_on_offer       the goahead words of open-items-gate.cjs, read by autonomous-idle-gate.cjs. 2026-12-07: a go
