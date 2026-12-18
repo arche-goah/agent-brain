@@ -792,5 +792,53 @@ pre_agent "a sub-agent's edit under a parent's correction passes (its own turn h
 pre_agent "control: the sub-agent's own correction still holds" "$T/p1.jsonl" a2 "mcp/server.py" deny
 pre_agent "no agent transcript: not measured, never the parent's" "$T/p1.jsonl" a3 "mcp/server.py" allow
 
+# --- wortmuster-03 (2026-12-18): the reply classifier's record of THIS closing reply (helpers/reply-record.cjs) releases
+# a cause-line or self-surprise word hit when it reads no mishap; the words trigger and decide without a record. A
+# correction turn and a register entry's gaps keep their hold whatever the record says.
+RL="$T/rc-reply.jsonl"; : > "$RL"
+# rrec <session> <closing reply> <model JSON>: one hook record as reply-classifier.cjs writes it (tail + sha1)
+rrec() { node -e 'const [s,t,m]=process.argv.slice(1);const r={at:new Date(Date.now()+900).toISOString(),mode:"hook",session:s,model:JSON.parse(m),text:t.slice(-600),sha1:require("crypto").createHash("sha1").update(t.replace(/\s+/g," ").trim()).digest("hex")};process.stdout.write(JSON.stringify(r)+"\n")' "$1" "$2" "$3" >> "$RL"; }
+rcheck() { # $1 name, $2 transcript, $3 block|allow
+  local out
+  out="$(printf '{"transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$2")" "$(native "$CWD")" \
+    | CLAUDE_PROJECT_DIR="$(native "$CWD")" REPLY_CLASSIFIER_LOG="$(native "$RL")" REPLY_RECORD_WAIT_MS=300 node "${GATE:-$G}" 2>&1)"
+  if [ "$3" = block ]; then case "$out" in *'"decision":"block"'*) ok "$1 blocks";; *) bad "$1 did not block: '$out'";; esac
+  else [ -z "$out" ] && ok "$1 allows" || bad "$1 blocked wrongly: '$out'"; fi
+}
+NO='{"mishap":false,"mishap_unworked":false,"mishap_kinds":[],"cause_claim":true}'
+YES='{"mishap":true,"mishap_unworked":true,"mishap_kinds":["own_mistake"],"cause_claim":true}'
+ST='onPC is off. It quit three times today; the cause is not measured yet.'
+{ user "status?"; asst "$ST"; } > "$T/wm1.jsonl"
+rcheck "a status cause line, no record: the words hold" "$T/wm1.jsonl" block
+rrec wm2 "$ST" "$NO"; cp "$T/wm1.jsonl" "$T/wm2.jsonl"
+rcheck "a status cause line the record reads as no mishap passes" "$T/wm2.jsonl" allow
+rrec wm3 "$ST" "$YES"; cp "$T/wm1.jsonl" "$T/wm3.jsonl"
+rcheck "a status cause line the record reads as a mishap holds" "$T/wm3.jsonl" block
+rrec wm4 "$ST" null; cp "$T/wm1.jsonl" "$T/wm4.jsonl"
+rcheck "a failed classifier call leaves the words in charge" "$T/wm4.jsonl" block
+rrec other "$ST" "$NO"; cp "$T/wm1.jsonl" "$T/wm5.jsonl"
+rcheck "another session's record decides nothing" "$T/wm5.jsonl" block
+{ user "status?"; asst "$ST"; NORUN=1 write "$CWD/docs/maintenance/carrier-register.md" "incident: onPC quit"; } > "$T/wm6.jsonl"
+rrec wm6 "$ST" "$NO"
+rcheck "no mishap, but a register entry written with gaps stays held for its gaps" "$T/wm6.jsonl" block
+{ user "status?"; asst "$ST"; write "core/helpers/onpc-watch.cjs"; } > "$T/wm12.jsonl"
+rrec wm12 "$ST" "$NO"
+rcheck "no mishap read, but the turn wrote a mechanism: its cause is ours, the entry stays owed" "$T/wm12.jsonl" block
+SS='The vendor page I quoted turned out to be stale - the part is discontinued.'
+{ user "check the parts list"; asst "$SS"; } > "$T/wm7.jsonl"
+rcheck "a self-surprise sentence, no record: the words hold" "$T/wm7.jsonl" block
+rrec wm8 "$SS" "$NO"; cp "$T/wm7.jsonl" "$T/wm8.jsonl"
+rcheck "a self-surprise sentence the record reads as no mishap passes" "$T/wm8.jsonl" allow
+rrec wm9 "$SS" "$YES"; cp "$T/wm7.jsonl" "$T/wm9.jsonl"
+rcheck "a self-surprise sentence the record reads as a mishap holds" "$T/wm9.jsonl" block
+LONG2="$(printf 'Every listed part was rechecked against the order sheet and the counts stayed the same. %.0s' $(seq 1 80)) $SS"
+{ user "check the parts list"; asst "$LONG2"; } > "$T/wm10.jsonl"
+rrec wm10 "$LONG2" "$NO"
+rcheck "a hit beyond the part the classifier read keeps the words" "$T/wm10.jsonl" block
+CR='Cause: the page was stale.'
+{ user "go"; asst "ok"; user "why did you quote the old page? that was wrong"; asst "$CR"; } > "$T/wm11.jsonl"
+rrec wm11 "$CR" "$NO"
+rcheck "a correction turn keeps its hold whatever the record says" "$T/wm11.jsonl" block
+
 [ "$fail" = 0 ] && echo "root-cause-gate: all checks passed" || echo "root-cause-gate: FAILURES"
 exit "$fail"

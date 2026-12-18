@@ -47,6 +47,14 @@
  * Frequency design: fires only on a hit, once per turn; a conversation ABOUT corrections
  * (quoted words) stays silent.
  *
+ * The reply classifier's record (2026-12-18, ledger wortmuster-03; helpers/reply-record.cjs): after a cause-line word hit
+ * in a turn with no correction and no first block, and after a self-surprise word hit, the record of THIS closing reply
+ * decides whether there is a mishap at all - `mishap: false` releases the hit, a register entry written anyway is still
+ * held for its gaps. The words stay the trigger and the fallback (no record, a failed call, a hit outside the part of
+ * the reply the classifier read). Not switched, each for its replay: the correction turn's cause and own-conduct lines
+ * (`mishap_kinds` own_mistake would have released 3 of 9 real own-conduct holds), and the correction itself (the prompt
+ * classifier decides it already, firstCorrection).
+ *
  * Fixture: scripts/test-root-cause-gate.sh.
  */
 const fs = require('fs');
@@ -59,6 +67,7 @@ const { ownEcho, declare } = require('./stop-echo.cjs');
 const { intents, intentFor } = require('./autonomous-mode.cjs');
 const { nativePath } = require('./published-text.cjs');
 const { repeatIn, namesEarlier, entries: registerEntries } = require('./refusal-register.cjs');
+const { replyReading, seenAll } = require('./reply-record.cjs');
 
 let OWN_ECHO = /ROOT-CAUSE-GATE/;
 const HOOK_ECHO = /^Stop hook feedback:/;
@@ -931,6 +940,10 @@ function selfSurprise(texts, rx) {
 function causeIn(texts, rx) {
   return texts.some((t) => rx.test(stripQuoted(t)));
 }
+/** The raw lines of the turn's texts that carry a cause (the line as written, for the reply record's seen-check). */
+function causeLines(texts, rx) {
+  return texts.flatMap((t) => String(t || '').split('\n')).filter((l) => rx.test(stripQuoted(l)));
+}
 
 /** A cause line (or the two lines after it) that speaks about the agent's own conduct - BUILTIN_OWN_CAUSE above. */
 function ownCauseIn(texts, causeRx, ownRx) {
@@ -1080,6 +1093,18 @@ function gate(input) {
   // cause line from that message on answers it.
   const causeRx = loadPatterns(cwd, 'cause_patterns', BUILTIN_CAUSE, 'imu');
   const cause = causeIn(texts, causeRx);
+  // The reply classifier's reading of THIS closing reply (helpers/reply-record.cjs; ledger wortmuster-03, operator
+  // 2026-12-11: the word-versus-classifier reading wherever word patterns hold something). The words stay the trigger
+  // and the fallback: the record is read only after a word hit, only when every hit line stands in the part of the
+  // closing reply the classifier read, and its `mishap: false` releases that hit - nothing else. No record = the words.
+  const reply = String(input.last_assistant_message || texts[texts.length - 1] || '');
+  const sid = String(input.session_id || path.basename(String(input.transcript_path), '.jsonl'));
+  let rec;
+  const noMishap = (hits) => {
+    if (!hits.length || !seenAll(reply, hits)) return false;
+    if (rec === undefined) rec = replyReading(cwd, sid, reply, 'mishap');
+    return Boolean(rec && rec.mishap === false);
+  };
   // A block passes on its re-issue (frequency design) - but a block for a MISSING cause is no release of the carrier
   // owed once the cause is named after it (2026-11-11, macOS instance: a correction turn was held for its cause, the
   // re-issued reply named the cause, the turn ended without a mechanism; the operator had to ask a second time why the
@@ -1116,6 +1141,22 @@ function gate(input) {
       loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
     const own = !corrected || ownCauseIn(texts, causeRx, loadPatterns(cwd, 'own_cause_patterns', BUILTIN_OWN_CAUSE, 'imu'));
     if (mech && registered && !gaps.length && own) return;
+    // No correction, no first block: a cause line the reply classifier reads with NO mishap on our side (the answer to
+    // the operator's question about a device or a site, a status line "cause not measured" about a running process)
+    // owes neither carrier nor entry; an entry written anyway is still held for its gaps. A turn that wrote a mechanism
+    // fixed a tool of ours - its cause is ours, whatever the record reads, and the entry stays owed (the replay's one
+    // real catch the record alone would have released: a missing alias fixed in a rule file, no entry written).
+    // Replayed 2026-12-18 on the macOS instance (changelog fragment feat-root-cause-gate-reads-reply-record).
+    if (!fired && !corrected && !mech && noMishap(causeLines(texts, causeRx))) {
+      if (!gaps.length) return;
+      process.stdout.write(JSON.stringify(declare({
+        decision: 'block',
+        reason: `ROOT-CAUSE-GATE: this turn writes ${reg} - ${gaps.join(', ')}. An entry is a class entry: invariant `
+          + '(the broken rule without the instance\'s names) and replay (the invariant run over the history, with its '
+          + 'count; when it cannot run yet: "none - <why> - recheck <YYYY-MM-DD>"). Complete the entry, then end the turn.',
+      }, input)));
+      return;
+    }
     // the answer to the operator's own question about a thing outside our work owes neither carrier nor entry
     if (!fired && !corrected && !registered && answersQuestion(group, texts, causeRx, cwd, turns)
       && !selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'))) return;
@@ -1136,7 +1177,10 @@ function gate(input) {
     }, input)));
     return;
   }
-  const self = hit || fired ? null : selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'));
+  let self = hit || fired ? null : selfSurprise(texts, loadPatterns(cwd, 'self_surprise_patterns', BUILTIN_SELF_SURPRISE, 'iu'));
+  // "was stale" / "turned out wrong" about a document, a device or another party's record is no mishap of ours: the
+  // reply classifier's `mishap: false` on this reply releases the word hit (see noMishap above)
+  if (self && noMishap([self])) self = null;
   let refused = null; let malf = null;
   if (!hit && !self && !fired) { try { refused = refusedAsk(group, cwd, input.transcript_path); } catch (e) { refused = null; } }
   if (!hit && !self && !refused && !fired) { try { malf = malfunctionIn(group); } catch (e) { malf = null; } }
