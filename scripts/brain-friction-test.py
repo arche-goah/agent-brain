@@ -106,6 +106,23 @@ with tempfile.TemporaryDirectory() as td:
        and "test-aaa-handtool.sh" not in line,
        f"reported line was: {line.strip() or '(none)'}")
 
+# 3b. a name in a data table is no call: "sh" inside another script's name ("rig-ssh.sh/handtool.sh") is no runner
+#     (2026-12-18, one instance: an inventory script listing two hand tools in a table was reported as their caller)
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    build_brain(root, {"build_inventory.py": 'ROWS = """\nK33|guard.py|other-ssh.sh/handtool.sh (tool)|H\nK13|handtool.sh|-|hand\n"""\n',
+                       "runner.sh": CALL})
+    out = scan(root)
+    line = next((l for l in out.splitlines() if "invoked by" in l), "")
+    ok("a name inside a data table is no caller; a real runner still is",
+       "runner.sh" in line and "build_inventory.py" not in out,
+       f"reported: {line.strip() or '(none)'}")
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    build_brain(root, {"build_inventory.py": 'ROWS = """\nK33|guard.py|other-ssh.sh/handtool.sh (tool)|H\n"""\n'})
+    out = scan(root)
+    ok("a table alone raises no contradiction", "allowlist-contradiction" not in out, out[-300:])
+
 # 4. the sibling branch of the same block still works
 with tempfile.TemporaryDirectory() as td:
     root = Path(td)
