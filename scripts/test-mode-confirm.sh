@@ -319,5 +319,63 @@ omode "switch off: a close word still ends the run at once" "$f" interactive
 f="$T/o2.jsonl"; { cat "$T/12a.jsonl"; } > "$f"
 [ "$(node "$M" "$(native "$f")" "$(native "$OFF")" --window)" = "$(node "$M" "$(native "$f")" "$(native "$EN")" --window)" ] && ok "switch off: the ask window reads as with the switch on" || bad "switch off: the ask window differs"
 
+# An absence WITH an order switches at once, without the mode-confirm question (operator decision 2026-12-17, question
+# tool: "Yes, start directly (Recommended)") - the operator who has left never answers it. The classifier's record decides
+# (autonomous-mode.cjs awayOrder: absent + orders_task + mode_change + mode_on); no word list reads an absence.
+AW="$T/aw"; mkdir -p "$AW/.claude/rules" "$AW/.claude-state"; cp "$EN/.claude/rules/autonomous-patterns.json" "$AW/.claude/rules/"
+tuser() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}\n' "$1" "$(js "$2")"; }
+# prec <session> <at> <prompt> <mode_change> <mode_on> <absent> <orders_task>: the classifier's record of a prompt
+prec() { printf '{"at":"%s","session":"%s","mode":"hook","model":{"asks_open":false,"mode_change":%s,"mode_on":%s,"mode_off":false,"orders_task":%s,"absent":%s},"prompt":%s}\n' "$2" "$1" "$4" "$5" "$7" "$6" "$(js "$3")"; }
+amode() { local got; got="$(node "$M" "$(native "$2")" "$(native "$AW")")"; [ "$got" = "$3" ] && ok "$1: $3" || bad "$1: expected $3, got $got"; }
+apend() { local got; got="$(node -e 'const p=require(process.argv[1]).confirmPending(process.argv[2],process.argv[3]);process.stdout.write(p?p.direction:"none")' "$(native "$M")" "$(native "$2")" "$(native "$AW")")"
+  [ "$got" = "$3" ] && ok "$1: pending $3" || bad "$1: expected pending $3, got $got"; }
+P1="I'm away now, work through the open list"
+tuser 2026-12-17T22:00:00Z "$P1" > "$T/aw1.jsonl"
+prec aw1 2026-12-17T22:00:03Z "$P1" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "an absence with an order switches at once" "$T/aw1.jsonl" autonomous
+apend "an absence with an order leaves no question waiting" "$T/aw1.jsonl" none
+cp "$T/aw1.jsonl" "$T/aw1b.jsonl"
+apend "control: the same words without a record of their own open the question" "$T/aw1b.jsonl" autonomous
+P2="I'm away"
+tuser 2026-12-17T22:10:00Z "$P2" > "$T/aw2.jsonl"
+prec aw2 2026-12-17T22:10:03Z "$P2" true true true false > "$AW/.claude-state/intent-classifier.jsonl"
+amode "an absence alone switches nothing, even read as a mode order" "$T/aw2.jsonl" interactive
+apend "an absence alone keeps today's question" "$T/aw2.jsonl" autonomous
+P3="if I want autonomous, I will say so"
+tuser 2026-12-17T21:08:30Z "$P3" > "$T/aw3.jsonl"
+prec aw3 2026-12-17T21:08:36Z "$P3" false false false false > "$AW/.claude-state/intent-classifier.jsonl"
+amode "the 2026-12-17 sentence about autonomy switches nothing" "$T/aw3.jsonl" interactive
+apend "the 2026-12-17 sentence opens no question" "$T/aw3.jsonl" none
+prec aw3 2026-12-17T21:08:36Z "$P3" false true true true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "the 2026-12-17 sentence: a record that reads no mode change wins over absent/orders_task" "$T/aw3.jsonl" interactive
+P4="work through the open list autonomously"
+tuser 2026-12-17T22:20:00Z "$P4" > "$T/aw4.jsonl"
+prec aw4 2026-12-17T22:20:03Z "$P4" true true false true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "an order without an absence switches nothing by itself" "$T/aw4.jsonl" interactive
+apend "an order without an absence opens the question" "$T/aw4.jsonl" autonomous
+# an answer to another question that says the operator leaves and orders the work
+QA="Which item first?"
+{ tuser 2026-12-17T22:30:00Z "go on"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w1","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"a"},{"label":"b"}]}]}}]}}\n' "$(js "$QA")"
+  printf '{"type":"user","timestamp":"2026-12-17T22:31:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w1","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QA\"=\"a; going to bed now, work the rest of the list autonomously\". You can now continue")"
+} > "$T/aw5.jsonl"
+printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+amode "an answer with an absence and an order switches at once" "$T/aw5.jsonl" autonomous
+printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":false},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+amode "control: the same answer without an absence only opens the question" "$T/aw5.jsonl" interactive
+# the hold waits for the record: the agent's first call comes before the classifier has written it
+apre() { printf '{"tool_name":"Bash","transcript_path":%s,"session_id":"%s","cwd":%s,"tool_input":{}}' "$(js "$(native "$1")")" "$2" "$(js "$(native "$AW")")" \
+  | CLAUDE_PROJECT_DIR="$(native "$AW")" node -e 'let r="";process.stdin.on("data",c=>r+=c).on("end",()=>{const x=require(process.argv[1]).pre(JSON.parse(r));process.stdout.write(x?(/not read these words yet/.test(x)?"held-unread":"held"):"pass")})' "$(native "$C")"; }
+NOW="$(node -e 'process.stdout.write(new Date(Date.now()-1000).toISOString())')"
+tuser "$NOW" "$P1" > "$T/aw6.jsonl"
+printf '%s\n' '{"at":"2026-12-01T00:00:00Z","session":"other","mode":"hook","model":{},"prompt":"x"}' > "$AW/.claude-state/intent-classifier.jsonl"
+rm -f "$AW/.claude-state/mode-confirm.json"
+LATER="$(node -e 'process.stdout.write(new Date(Date.now()+1500).toISOString())')"
+( sleep 1; prec aw6 "$LATER" "$P1" true true true true >> "$AW/.claude-state/intent-classifier.jsonl" ) &
+[ "$(apre "$T/aw6.jsonl" s-aw6)" = pass ] && ok "pre: a call before the record waits for it, and the absence with an order passes" || bad "pre: the call before the record was held"
+wait
+tuser "$NOW" "$P1" > "$T/aw7.jsonl"; rm -f "$AW/.claude-state/mode-confirm.json"
+[ "$(MODE_CONFIRM_RECORD_WAIT_MS=600 apre "$T/aw7.jsonl" s-aw7)" = held-unread ] && ok "pre: no record within the wait - held, and the hold says the record is not read yet" || bad "pre: no record: not held with the unread note"
+
 echo
 [ "$fail" -eq 0 ] && echo "mode-confirm fixtures: ALL passed" || { echo "mode-confirm fixtures: FAILURE"; exit 1; }

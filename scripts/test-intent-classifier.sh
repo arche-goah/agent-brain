@@ -116,6 +116,12 @@ grep -qF 'WRITE-PLAN: sw-1:x run a $& b' "$T/seen.txt" && ok "a plan line first 
 grep -q "never a consent itself" "$T/seen.txt" && ok "the plan context is framed as the assistant's claim, not as consent" || bad "plan context not framed: $(head -c 300 "$T/seen.txt")"
 [ "$(grep -c "Classify" "$T/seen.txt")" = 1 ] && ok "the instruction appears once (no \$& expansion)" || bad "the instruction was spliced into the plan"
 
+# 2026-12-18 (operator decision 2026-12-17): `absent` - the operator leaves now. No word list stands beside it (null), and
+# the instruction asks for it with its own question and names the absence-with-order case under mode_on
+vstub '{mode_change:true,mode_on:true,orders_task:true,absent:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'const c=require(process.argv[1]);const t="I am away now, work the list";process.stdout.write(JSON.stringify([c.modelVerdict(t).absent,c.wordVerdict(t).absent]))' "$H")
+[ "$out" = "[true,null]" ] && ok "the record carries absent; no word verdict for it" || bad "absent: $out"
+grep -q '"absent": bool' "$H" && grep -q '^absent: ' "$H" && grep -q 'leaving or away NOW (absent)' "$H" && ok "the instruction asks for absent and ties it to mode_on" || bad "instruction lacks absent"
 # Windows review of #594 (2026-11-18): an npm install leaves claude.cmd, which spawnSync cannot start without a shell
 WB="$T/winbin"; mkdir -p "$WB/node_modules/@anthropic-ai/claude-code"; : > "$WB/claude.cmd"; : > "$WB/node_modules/@anthropic-ai/claude-code/cli.js"
 r="$(node -e 'const {resolveBin}=require(process.argv[1]);const [c,a]=resolveBin("claude","win32",process.argv[2]);process.stdout.write((c===process.execPath?"node":c)+" "+a.join(" "))' "$H" "$WB")"

@@ -447,6 +447,20 @@ function modelSays(key, transcriptPath, cwd, ts, text) {
 }
 
 /**
+ * An absence WITH an order: the classifier's record reads that the operator leaves now (`absent`), orders work
+ * (`orders_task`) and the run to go on without asking (`mode_change` + `mode_on`). Such words switch to autonomous at once,
+ * also with `mode_confirm: true` - the operator who has left never answers the mode-confirm question (operator decision
+ * 2026-12-17, question tool, translated: "When you write 'I'm away, work the list', nothing starts today: I first ask
+ * whether autonomous is meant and wait for your answer, all night if need be. Shall such an unambiguous sentence count as
+ * a yes from now on?" - "Yes, start directly (Recommended)"). The record alone decides: no word list reads an absence,
+ * so without a record (no classifier, or its record not written yet) the mode word opens the question as before. An
+ * absence alone, an order alone, and a sentence ABOUT the mode (mode_change false) switch nothing new.
+ */
+function awayOrder(m) {
+  return Boolean(m && m.absent === true && m.orders_task === true && m.mode_change !== false && m.mode_on === true && m.mode_off !== true);
+}
+
+/**
  * Every operator word of the transcript in order, each with the latch AFTER it:
  * [{text, autonomous, queued, asks, answer}]. `asks`: the prompt asks what is open. `answer`: the
  * entry is a yes/no to an autonomy question, not a prompt. The last entry is the mode now.
@@ -588,6 +602,7 @@ function promptModes(transcriptPath, cwd) {
         const wants = byModel && ia.mode_change !== false;
         const labels = labelsOf.get(q) || [];
         const wordsOn = asksMode(w.on, q) ? modeAnswer(w, a, labels, labels.multi) === true : ordersOn(w.on, a);
+        let aAway = false;   // an absence with an order (awayOrder), read only in an answer to another question
         if (asksMode(w.on, q)) {
           // The mode question itself ("continue autonomously?") is a question: its answer switches (#672).
           if (pending) { pending.window = false; pending = null; } // the dialog's last question: the window ends here
@@ -605,7 +620,9 @@ function promptModes(transcriptPath, cwd) {
           let aOff;
           let aOn;
           if (byModel) {
-            if (!wants || (ia.mode_on && !wordsOn)) continue;   // no mode order in it, or model on and words not
+            // an absence with an order (awayOrder below) is the model's alone: no word list stands beside it
+            aAway = awayOrder(ia);
+            if (!wants || (ia.mode_on && !wordsOn && !aAway)) continue;   // no mode order in it, or model on and words not
             aOff = Boolean(ia.mode_off);
             aOn = !aOff && Boolean(ia.mode_on);
           } else {
@@ -616,13 +633,14 @@ function promptModes(transcriptPath, cwd) {
             if (confirming && state) { confirm = { direction: 'interactive', text: a, at: Date.parse(d.timestamp) || null }; continue; }
             state = false;
           } else if (aOn) {
-            if (confirming && !state) { confirm = { direction: 'autonomous', text: a, at: Date.parse(d.timestamp) || null }; continue; }
+            if (confirming && !state && !aAway) { confirm = { direction: 'autonomous', text: a, at: Date.parse(d.timestamp) || null }; continue; }
+            if (aAway) confirm = null;
             state = true;
           } else continue;
         }
         if (state) lastOn = Date.parse(d.timestamp) || null;
         out.push({ text: a, autonomous: state, queued: false, asks: false, answer: true, ordered: state, by: byModel ? 'model' : 'words',
-          at: Date.parse(d.timestamp) || null });
+          away: aAway && state, at: Date.parse(d.timestamp) || null });
       }
     }
     const t = queued || promptText(d.message);
@@ -677,9 +695,11 @@ function promptModes(transcriptPath, cwd) {
     // changes nothing and asks nothing (an order after this session's close counts as a change).
     const at = Date.parse(d.timestamp) || null;
     const running = state && !closedAfter(transcriptPath, cwd, lastOn);
+    // An absence WITH an order switches at once, without the mode-confirm question (awayOrder below).
+    const away = on && awayOrder(intent);
     // a session close word ends the mode at once and asks nothing (BUILTIN_CLOSE above)
     if (w.close.test(own)) { on = false; off = true; asks = false; confirm = null; }
-    else if (confirming && on && !running) { confirm = { direction: 'autonomous', text: own, at }; on = false; }
+    else if (confirming && on && !running && !away) { confirm = { direction: 'autonomous', text: own, at, unread: !intent }; on = false; }
     else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }
     else if (confirming && (on || off)) confirm = null; // the operator named the mode in force: nothing left to confirm
     // "Continue autonomously, unless there are questions that need me - then bring them" asks for the questions AND
@@ -713,7 +733,7 @@ function promptModes(transcriptPath, cwd) {
     if (pending && pending.deferred && (off || asks || ordered || deferred)) closeWindow(true);
     if (deferred) window = true;
     const row = { text, autonomous: state, queued: Boolean(queued), asks, answer: false, by: intent ? 'model' : 'words',
-      ordered, window, deferred, confirm: confirm && confirm.at === at && confirm.text === own ? confirm.direction : null,
+      ordered, away: away && state, window, deferred, confirm: confirm && confirm.at === at && confirm.text === own ? confirm.direction : null,
       at: Date.parse(d.timestamp) || null };
     out.push(row);
     if (window) pending = row;
@@ -862,7 +882,7 @@ function switches(transcriptPath, cwd) {
 }
 
 module.exports = { autonomousMode, promptModes, words, initialState, asksMode, modeAnswer, switches, intents, intentFor, intentExact, modelSays, answers, promptText, HOOK_ECHO, askWindow, modeReason,
-  confirmPending, dialogGrant, answersOwnQuestion, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER, deferAsk };
+  confirmPending, dialogGrant, answersOwnQuestion, confirmChoice, interactiveAt, misordered, isConfirm, CONFIRM_HEADER, deferAsk, awayOrder };
 
 if (require.main === module) {
   // The bare call prints ONE word: other scripts and the fixtures compare it. `--why` adds the last switch, `--trace`
