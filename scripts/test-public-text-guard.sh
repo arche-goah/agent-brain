@@ -350,6 +350,88 @@ expect "the same as one command passes"                                         
 expect "a -R <public repo> inside a sed payload, then a private commit, passes"   allow "$T/namedpriv" "sed -i '' 's/x/check: gh pr list -R o\/pub --state merged/' notes.md; git commit -q -m \"ledger\" -- notes.md"
 expect "a repos/<public repo> inside an echo, then a private commit, passes"      allow "$T/namedpriv" 'echo "see repos/o/pub/pulls" >> notes.md; git commit -q -m ledger -- notes.md'
 expect "a real gh call to the public repo in the same command still counts (control)" block "$T/namedpriv" 'git commit -q -m ledger -- notes.md; gh pr comment 5 -R o/pub --body "thanks zorbalina"'
+# 2026-12-13 (macOS instance, 4 of 13 false refusals in 30 days): a gh READ in the same command named the target - `gh pr
+# list -R <public repo>` made a private commit a post there, and the agent deleted dated quotes from private commits to
+# pass. -R and repos/ come from WRITING gh calls only.
+expect "a gh pr list -R <public>, then a named private commit, passes"  allow "$T" "gh pr list -R o/pub --state open; git -C $NT/namedpriv commit -m \"zorbalina asked\""
+expect "a gh api read of repos/<public>, then a private commit, passes" allow "$T" "gh api repos/o/pub/pulls --jq '.[].number'; git -C $NT/privclone commit -m \"zorbalina\""
+expect "a gh read of a private repo does not hide a public post (control)" block "$T" 'gh pr list -R o/priv; gh pr comment 1 -R o/pub --body "thanks zorbalina"'
+expect "a gh api write to repos/<public> still names it (control)"    block "$T/privclone" 'gh api -X POST repos/o/pub/issues/1/comments -f body="hi zorbalina"'
+# Each text against the call that carries it: two posts with their own repo are judged post by post
+expect "a named private post next to a clean public post passes"      allow "$T" 'gh pr comment 1 -R o/priv --body "thanks zorbalina"; gh pr comment 2 -R o/pub --body "thanks"'
+expect "a named public post next to a clean private post blocks (control)" block "$T" 'gh pr comment 1 -R o/priv --body "thanks"; gh pr comment 2 -R o/pub --body "thanks zorbalina"'
+expect "a post without -R goes to its folder even beside a private -R" block "$T/pubclone" 'gh pr comment 1 -R o/priv --body "thanks"; gh pr comment 2 --body "thanks zorbalina"'
+# The folder as a shell variable (Windows report 2026-12-14, `git -C $R commit` held as "visibility unknown"): the
+# environment's value counts as the shell's; one nobody sets stays unknown, and the refusal says why.
+R="$NT/privclone" expect "git -C \$R with R from the environment, private, passes" allow "$T" 'git -C $R commit -m "zorbalina asked"'
+R="$NT/pubclone" expect "git -C \$R with R from the environment, public, blocks (control)" block "$T" 'git -C $R commit -m "zorbalina asked"'
+printf 'R=%s\n' "$NT/pubclone" > "$NT/set-r.sh"
+# deep review of #1043: R exported private, the command re-sets it to the public clone in a form the reader does not parse -
+# the stale env value must not win (each passed on the first head, the base held them)
+for form in "for R in $NT/pubclone; do git -C \$R commit -m 'zorbalina asked'; done" \
+            "declare R=$NT/pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "R+=/../pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "{ R=$NT/pubclone; }; git -C \$R commit -m 'zorbalina asked'" \
+            "readonly R=$NT/pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "if true; then R=$NT/pubclone; fi; git -C \$R commit -m 'zorbalina asked'" \
+            "read R <<< $NT/pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "printf -v R '%s' $NT/pubclone; git -C \$R commit -m 'zorbalina asked'" \
+            "select R in $NT/pubclone; do git -C \$R commit -m 'zorbalina asked'; break; done <<< 1" \
+            "source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            ". $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "eval \"R=$NT/pubclone\"; git -C \$R commit -m 'zorbalina asked'" \
+            "{ source $NT/set-r.sh; }; git -C \$R commit -m 'zorbalina asked'" \
+            "if true; then . $NT/set-r.sh; fi; git -C \$R commit -m 'zorbalina asked'" \
+            "builtin source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "x=1 source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "case 1 in 1) source $NT/set-r.sh;; esac; git -C \$R commit -m 'zorbalina asked'" \
+            "\\source $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'" \
+            "g() { . $NT/set-r.sh; }; g; git -C \$R commit -m 'zorbalina asked'" \
+            "function g { source $NT/set-r.sh; }; g; git -C \$R commit -m 'zorbalina asked'"; do
+  R="$NT/privclone" expect "env R private, re-set unparsed: ${form%%;*}" block "$T" "$form"
+done
+# delta review of #1043 at a679a0b3: a source/./eval clears every variable known at that point, positionally - an
+# assignment in the command before it does not win, one after it and a call before it keep theirs
+expect "R=<private>; source f; git -C \"\$R\" commit with a name blocks" block "$T" "R=$NT/privclone; source $NT/set-r.sh; git -C \"\$R\" commit -m 'zorbalina asked'"
+expect "R=<private>; git -C \$R commit; then source f, passes (control)" allow "$T" "R=$NT/privclone; git -C \$R commit -m 'zorbalina asked'; source $NT/set-r.sh"
+expect "source f; R=<private>; git -C \$R commit passes (control)" allow "$T" "source $NT/set-r.sh; R=$NT/privclone; git -C \$R commit -m 'zorbalina asked'"
+printf '$R = %s\n' "'$NT/pubclone'" > "$NT/set-r.ps1"
+psdot=$(json=$(CMD="\$R = '$NT/privclone'; . $NT/set-r.ps1; git -C \$R commit -m 'zorbalina'" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
+[ "$psdot" = 2 ] && ok "PowerShell \$R = '<private>'; . f.ps1; git -C \$R with a name blocks" || bad "PowerShell \$R = '<private>'; . f.ps1; git -C \$R with a name blocks (rc=$psdot)"
+# review at 870f50da: a wrapper's options are skipped too, and a PowerShell value counts only when nothing else sets it
+for f in 'command -p source' 'command -- source' 'command -p .' 'time -p source'; do
+  R="$NT/privclone" expect "$f f; git -C \$R with a name blocks" block "$T" "$f $NT/set-r.sh; git -C \$R commit -m 'zorbalina asked'"
+done
+pwsh_rc() { json=$(CMD="$1" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?; }
+for f in "Set-Variable -Name R -Value '$NT/pubclone'" "sv R '$NT/pubclone'" "\$R='$NT/pubclone'" "\${R} = '$NT/pubclone'" "\$script:R = '$NT/pubclone'" \
+         "\$r = '$NT/pubclone'" "\$R = Get-Content f.txt" "iex (Get-Content f.ps1 -Raw)" "Invoke-Expression (Get-Content f.ps1 -Raw)"; do
+  rc=$(pwsh_rc "\$R = '$NT/privclone'; $f; git -C \$R commit -m 'zorbalina'")
+  [ "$rc" = 2 ] && ok "PowerShell \$R = '<private>'; ${f%%\'*}.. with a name blocks" || bad "PowerShell re-set ${f%%\'*}.. (rc=$rc, want 2)"
+done
+rc=$(pwsh_rc "\$R = '$NT/privclone'; foreach (\$R in @('$NT/pubclone')) { git -C \$R commit -m 'zorbalina' }")
+[ "$rc" = 2 ] && ok "PowerShell foreach (\$R in ..) with a name blocks" || bad "PowerShell foreach (rc=$rc, want 2)"
+rc=$(pwsh_rc "\$R = '$NT/privclone'; git -C \$R add .; git -C \$R commit -m 'zorbalina'")
+[ "$rc" = 0 ] && ok "PowerShell \$R = '<private>', only read after it, passes (control)" || bad "PowerShell control (rc=$rc, want 0)"
+expect "cd <public clone>; a gh post without -R blocks"     block "$T/privclone" "cd $NT/pubclone; gh pr comment 1 --body 'zorbalina'"
+# delta review of #1043 at 19e13e53: the class, not its members - a name that appears in the command as anything but
+# $NAME/${NAME} keeps no env value (unset R in a public cwd: git -C "" stays in the cwd)
+R="$NT/privclone" expect "env R private, unset R, then git -C \"\$R\" in a public cwd blocks" block "$T/pubclone" 'unset R; git -C "$R" commit -m "zorbalina asked"'
+R="$NT/privclone" expect "env R private, only \${R} in the command, passes (control)" allow "$T" 'git -C "${R}" commit -m "zorbalina asked"'
+# Windows review of #1043: the measured case `R=~/<private clone>; git -C $R commit` (the shell expands the tilde of an
+# assignment), and `$PWD` is the tool's folder, never the hook's (the hook's PWD a private clone, the cwd public).
+HOME="$NT" USERPROFILE="$NT" expect "R=~/<private clone>; git -C \$R commit with a name passes" allow "$T" 'R=~/privclone; git -C $R commit -m "zorbalina asked"'
+HOME="$NT" USERPROFILE="$NT" expect "R=~/<public clone>; git -C \$R commit with a name blocks (control)" block "$T" 'R=~/pubclone; git -C $R commit -m "zorbalina asked"'
+PWD="$NT/privclone" expect "git -C \"\$PWD\" in a public cwd, the hook's PWD private, blocks" block "$T/pubclone" 'git -C "$PWD" commit -m "zorbalina asked"'
+PWD="$NT/pubclone" expect "git -C \"\$PWD\" in a private cwd passes (control)" allow "$T/privclone" 'git -C "$PWD" commit -m "zorbalina asked"'
+pswhy=$(json=$(CMD="\$R = '$NT/privclone'; git -C \$R commit -m 'zorbalina'" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
+[ "$pswhy" = 0 ] && ok "PowerShell \$R = '<private>' then git -C \$R passes" || bad "PowerShell \$R = '<private>' then git -C \$R passes (rc=$pswhy)"
+why=$(reason "$T" 'git -C "$NO_SUCH_VAR_HERE" commit -m "zorbalina"')
+case "$why" in *"unknown because: the folder of the git commit is a shell variable"*) ok "an unset folder variable: the refusal names why the target is unknown" ;;
+  *) bad "an unset folder variable: no reason named ($why)" ;; esac
+why=$(reason "$T" 'gh pr comment 1 -R o/gone --body "zorbalina"')
+case "$why" in *"GitHub gave no visibility for o/gone"*) ok "an unreadable visibility: the refusal names why" ;; *) bad "unreadable visibility: no reason ($why)" ;; esac
+why=$(reason "$T" 'gh pr comment 1 -R "$X" --body "zorbalina"')
+case "$why" in *"the -R repo is a shell variable"*) ok "-R from a variable: the refusal names why" ;; *) bad "-R from a variable: no reason ($why)" ;; esac
 # A script the shell reader cannot read whole is read line by line, not judged by the cwd: a named commit into a public
 # clone from a private folder passed before.
 printf '%s\n' '#!/usr/bin/env bash' 'while read -r l; do echo "$l"; done <<< "$x"' 'git -C ../namedclone commit -q -m "chore: update"' > "$T/namedpriv/scripts/hs.sh"
@@ -515,5 +597,25 @@ gh pr comment 1 --body \"zorbalina\""
 expect "a cd in the background: blocks"                           block "$T/pubclone" "cd $NT/privclone & gh pr comment 1 --body \"zorbalina\""
 expect "cd <private> && a named post passes (control)"            allow "$T/pubclone" "cd $NT/privclone && gh pr comment 1 --body \"zorbalina\""
 expect "a cd into a folder made by the command passes in private" allow "$T/privclone" 'mkdir -p sub2 && cd sub2 && gh pr comment 1 --body "zorbalina"'
+
+# Builder's deep review of #1043 (2026-12-17): a text behind a line continuation, a substitution or a quote idiom fell out
+# of the post it belongs to; a variable only the hook has named the wrong folder.
+expect "gh api, field on a continuation line: blocks"             block "$T/privclone" 'gh api repos/o/pub/issues/1/comments \
+  -f body="hi zorbalina"'
+expect "gh api, method and field on continuation lines: blocks"   block "$T/privclone" 'gh api \
+  --method POST repos/o/pub/issues/1/comments \
+  -f body="hi zorbalina"'
+expect "gh api on continuation lines to a private repo passes"    allow "$T/pubclone" 'gh api repos/o/priv/issues/1/comments \
+  -f body="hi zorbalina"'
+expect "two posts, the first text on a continuation line: blocks" block "$T/privclone" 'gh pr comment 1 -R o/pub \
+ --body "hi zorbalina"
+gh pr comment 2 -R o/pub --body "ok"'
+expect "two posts, the first text in a substitution: blocks"      block "$T/privclone" "gh pr comment 1 -R o/pub --body \$(cat $NT/named.md); gh pr comment 2 -R o/priv --body ok"
+expect "two posts sharing a folder variable, clean files: passes" allow "$T/privclone" "D=$NT; gh issue comment 1 -R o/pub --body-file \$D/clean.md; gh issue comment 2 -R o/pub --body-file \$D/clean.md"
+for v in 'git -C "$CLAUDE_PROJECT_DIR" commit -m "zorbalina"' 'cd "$CLAUDE_PROJECT_DIR" && git commit -m "zorbalina"' 'cd "${CLAUDE_PROJECT_DIR}" && gh pr comment 1 --body "zorbalina"'; do
+  json=$(CWD="$(native "$T/pubclone")" CMD="$v" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "a folder only the hook knows, public cwd: blocks ($v)" || bad "$v (rc=$rc, want block)"
+done
 
 fixture_end

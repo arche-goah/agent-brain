@@ -56,6 +56,15 @@ probe "--git-dir=<dir> names the repository" "git --git-dir=/gdir/.git commit -m
 probe "a -C through a variable set in the same command is expanded (2026-12-06)" 'W=/work/wt; git -C $W commit -m x' "/work/wt|commit"
 probe "an exported \${VAR} for cd is expanded" 'export R=/work/r && cd ${R} && git status' "/work/r|status"
 node -e 'const {gitCalls}=require(process.argv[1]);const c=gitCalls("git -C $NOT_SET_HERE commit -m x","/cwd")[0];const d=gitCalls("W=/w; git -C $W commit","/cwd")[0];process.exit(c.unresolved===true&&!d.unresolved?0:1)' "$GT" && ok "a variable the command does not set marks the call unresolved, a set one does not" || bad "unresolved mark"
+# 2026-12-14 (macOS instance, a Windows report on the same day): a variable only the ENVIRONMENT sets is the shell's too,
+# and PowerShell's `$R = '<dir>'` is an assignment; before, both left the call in `<cwd>/$R` (a public-text-guard
+# "visibility unknown" on a private commit). The command's own assignment beats the environment; PowerShell reads no env.
+node -e 'process.env.GT_ENV_DIR="/env/r";const {gitCalls}=require(process.argv[1]);const c=gitCalls("git -C $GT_ENV_DIR commit -m x","/cwd")[0];const d=gitCalls("GT_ENV_DIR=/own; git -C $GT_ENV_DIR commit","/cwd")[0];const p=gitCalls("git -C $GT_ENV_DIR commit","/cwd",true)[0];process.exit(c.dir.replace(/\\/g,"/").endsWith("/env/r")&&!c.unresolved&&d.dir.replace(/\\/g,"/").endsWith("/own")&&p.unresolved===true?0:1)' "$GT" && ok "an environment variable is expanded; the command's own assignment wins; PowerShell reads no env" || bad "environment variable"
+probe "PowerShell \$R = '<dir>' then git -C \$R is expanded" "\$R = '/work/ps'; git -C \$R commit -m x" "/work/ps|commit" true
+# Windows review of #1043: a `~` that opens an assignment's value is the home folder; `$PWD` is the command's folder
+# (after a cd too), never the hook's; an `$OLDPWD` the command never set is unknown
+probe "R=~/<dir>; git -C \$R is under the home folder" 'R=~/repos/p; git -C $R commit -m x' "$H/repos/p|commit"
+node -e 'process.env.PWD="/hook/elsewhere";process.env.OLDPWD="/hook/older";const {gitCalls}=require(process.argv[1]);const n=(d)=>d.replace(/\\/g,"/");const a=gitCalls("git -C \"$PWD\" commit -m x","/cwd")[0];const b=gitCalls("cd /work/b && git -C $PWD commit","/cwd")[0];const c=gitCalls("git -C $OLDPWD commit","/cwd")[0];const d=gitCalls("cd /work/b; git -C $OLDPWD commit","/cwd")[0];process.exit(n(a.dir).endsWith("/cwd")&&!a.unresolved&&n(b.dir).endsWith("/work/b")&&c.unresolved===true&&n(d.dir).endsWith("/cwd")&&!d.unresolved?0:1)' "$GT" && ok "\$PWD is the command's folder (after cd too), never the hook's; \$OLDPWD only after a cd" || bad "PWD/OLDPWD"
 probe "a git -C in a comment line is no call" "$(printf '# see git -C /nodir status\ngit status')" "/cwd|status"
 case "${OSTYPE:-}" in
   msys*|cygwin*)
