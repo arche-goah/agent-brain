@@ -342,6 +342,16 @@ crec sess-cs1 2026-12-18T11:30:04Z "$CW" closes_session false > "$IC2"
 p2 "closes_session: control - its record reads no close, the run goes on: held" AskUserQuestion "$QQ" "$CS1" block
 rm -f "$IC2"
 p2 "closes_session: control - no record: held" AskUserQuestion "$QQ" "$CS1" block
+# Windows review of #1122: an earlier prompt's close record is no close of a later prompt ("ok" before its own record lands)
+CS2="$T/sess-cs2.jsonl"; { tu 2026-12-18T13:00:00Z "$ORD"; tu 2026-12-18T13:10:00Z "ok, wrap it up for today"; tu 2026-12-18T13:11:00Z "$ORD"; tu 2026-12-18T13:20:00Z "ok"; } > "$CS2"
+crec sess-cs2 2026-12-18T13:10:03Z "ok, wrap it up for today" closes_session true > "$IC2"
+case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$CS2")" "$(native "$B2")")" in autonomous) ok "closes_session: an earlier prompt's close record does not end the new run";; *) bad "closes_session: an earlier prompt's close record ended the new run";; esac
+# a record that reads a mode order AND a close keeps the order ("work autonomously, then close the session")
+OC="carry on autonomously; when everything is through we call it a day"
+CS3="$T/sess-cs3.jsonl"; { tu 2026-12-18T13:50:00Z "$ORD"; tu 2026-12-18T14:00:00Z "$OC"; } > "$CS3"
+printf '{"at":"2026-12-18T14:00:03Z","session":"sess-cs3","mode":"hook","prompt":%s,"model":{"asks_open":false,"mode_change":false,"mode_on":true,"mode_off":false,"closes_session":true}}\n' "$(js "$OC")" > "$IC2"
+case "$(node "$(native "$_D/../helpers/autonomous-mode.cjs")" "$(native "$CS3")" "$(native "$B2")")" in autonomous) ok "closes_session: a record with a mode order keeps the order";; *) bad "closes_session: a mode order with a later close never started the run";; esac
+rm -f "$IC2"
 # allows_later_ask - the 2026-11-23 shape (a question allowed in advance) in words no defer pattern knows
 AW="keep going; when you get to the train build, ping me with that question"
 AL1="$T/sess-al1.jsonl"; { tu 2026-12-18T12:00:00Z "$ORD"; tu 2026-12-18T12:05:00Z "$AW"; asst "Working."; tend; tick "# Autonomous loop check  You're being invoked on a timer"; asst "Ready."; } > "$AL1"

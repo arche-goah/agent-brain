@@ -686,7 +686,11 @@ function promptModes(transcriptPath, cwd) {
     // releases 2 (both false: a question tool refused during the close, the closing mode question demanded at the close) and
     // keeps every other. `present` and `allows_later_ask` stay with the words: the same replay found no hold the first would
     // release, and for the second a misread ("ask me later" taken as an allowance) that opens the window across turns.
-    if (w.close.test(own) || (intent && intent.closes_session === true)) { on = false; off = true; asks = false; confirm = null; }
+    // Read on the record of exactly THIS prompt (intentExact), never a looser match: an earlier prompt's close record ended a
+    // new run when the next prompt was a bare "ok" before its own record landed (Windows review of #1122). A record that also
+    // reads a mode order keeps the order ("work the points autonomously, then close the session").
+    const ownRec = intentExact(known, d.timestamp, t);
+    if (w.close.test(own) || (ownRec && ownRec.closes_session === true && !ownRec.mode_on)) { on = false; off = true; asks = false; confirm = null; }
     else if (confirming && on && !running) { confirm = { direction: 'autonomous', text: own, at }; on = false; }
     else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }
     else if (confirming && (on || off)) confirm = null; // the operator named the mode in force: nothing left to confirm
