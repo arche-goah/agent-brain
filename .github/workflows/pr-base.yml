@@ -2,10 +2,15 @@
 # Measured 2026-12-13: two PRs (one per OS instance) were opened against main, the GitHub default, three days after
 # train/next became the fixed train branch. This moves such a PR onto train/next when it is opened, on GitHub's side,
 # for every party and every way of opening it (gh, the web form) - no gate in any session holds a call for it.
-# pull_request_target: the token may edit the PR; no code of the PR is checked out or run here.
+# pull_request, not pull_request_target: GitHub restricts pull_request_target on public repositories by default, and every
+# run of the first form ended in a startup failure with 0 jobs (2026-12-17..18, annotation: "GitHub restricts
+# `pull_request_target` on public repositories by default"). A PR from a branch of this repository gets the write token
+# below under pull_request; a fork PR gets a read-only one, its run ends red and the PR stays on its base - forks are no
+# place for work here. A PR that conflicts with main has no merge ref, so this event does not fire for it at all.
+# No code of the PR is checked out or run here.
 name: pr-base
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened]
     branches: [main]
 permissions:
