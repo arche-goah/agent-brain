@@ -144,21 +144,37 @@ function levelFindings(cmd, cwd, ps) {
   const named = b < 0 ? '' : (seg[b].startsWith('--base=') ? seg[b].slice(7) : seg[b + 1] || '');
   // the base is read on the remote the PR goes to: a fork's own main may lag behind it. An unfetched base reads as null
   // in changedFragments, which is the whole-folder check.
-  const base = named || remote !== 'origin' ? `${remote}/${named || 'main'}` : '';
+  const base = named || remote !== 'origin' ? `${remote}/${named || defaultBranch(repo, remote)}` : '';
+  // `--head <branch>` (or `<user>:<branch>`) names the PR's branch: where this checkout has it and stands elsewhere, its
+  // fragments count, not the checked-out ones. A branch this checkout does not know keeps the reading of the checkout.
+  const h = seg.findIndex((t) => t === '-H' || t === '--head' || /^--head=/.test(t));
+  const branch = h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || '').replace(/^[^:]*:/, '');
+  const tip = branch ? git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${branch}^{commit}`]) : '';
+  if (tip && tip !== git(repo, ['rev-parse', '-q', '--verify', 'HEAD'])) return lv.checkAt(repo, tip, base).findings;
   const only = lv.changedFragments(repo, base);
   return lv.check(repo, only === null ? undefined : only).findings;
 }
 
-/** The checkout's remote that is `slug` (owner/name, or gh's HOST/owner/name), origin first; '' when none is. */
-function remoteOf(dir, slug) {
-  const want = slug.split('/').slice(-2).join('/').toLowerCase();
-  let out = '';
+/** One line of git output, '' when git says no. */
+function git(dir, args) {
   try {
-    out = require('child_process').execFileSync('git', ['-C', dir, 'remote', '-v'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch (e) { return ''; }  // CHECK-OK: no checkout = no remote; the caller then holds the create as out of sight
-  const hit = out.split('\n').map((l) => /^(\S+)\s+(\S+)/.exec(l)).filter(Boolean)
-    .filter((m) => m[2].toLowerCase().replace(/\.git$/, '').split(/[:/]/).slice(-2).join('/') === want).map((m) => m[1]);
+    return require('child_process').execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch (e) { return ''; }  // CHECK-OK: no checkout, no ref = ''; the callers hold or keep the checkout's reading
+}
+
+/** The remote's default branch as last fetched (`<remote>/HEAD`), else the one of main and master it has, else main. */
+function defaultBranch(dir, remote) {
+  const head = git(dir, ['symbolic-ref', '-q', '--short', `refs/remotes/${remote}/HEAD`]).slice(remote.length + 1);
+  return head || ['main', 'master'].find((b) => git(dir, ['rev-parse', '-q', '--verify', `refs/remotes/${remote}/${b}`])) || 'main';
+}
+
+/** The checkout's remote that is `named` (any form gh takes: owner/name, HOST/owner/name, a URL), origin first; '' when
+ * none is. Both sides go through the one address reader, pr-repo.cjs `slug`. */
+function remoteOf(dir, named) {
+  const { slug } = require('./pr-repo.cjs');
+  const want = slug(`/${named}`);
+  const hit = git(dir, ['remote', '-v']).split('\n').map((l) => /^(\S+)\t(.+?) \((?:fetch|push)\)/.exec(l))
+    .filter((m) => m && want && slug(m[2]) === want).map((m) => m[1]);
   return hit.includes('origin') ? 'origin' : hit[0] || '';
 }
 
