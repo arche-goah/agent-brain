@@ -448,8 +448,10 @@ const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: it
 function helpOnly(cmd) {
   try {
     const ss = require('./shell-segments.cjs');
-    // one line, nothing substituted, no comment: a second command can hide in each (PowerShell `<# c #>; git stash` too)
-    if (/[\n`#]|\$\(/.test(cmd.trim())) return false;
+    // one line of plain ASCII, nothing substituted, no comment: a second command can hide in each (PowerShell `<# c #>; git
+    // stash` too). ASCII because the shells and words() split differently outside it: PowerShell takes curly quotes as
+    // quotes, bash keeps a no-break blank inside the word (review of #1073)
+    if (/[^\t\x20-\x7e]|[`#]|\$\(/.test(cmd.replace(/^[ \t\n]+|[ \t\n]+$/g, ''))) return false;
     // a help call that writes (`gh --help > f`, `cat x > f; gh --help`) is no help-only call (review of #1073)
     const unresolved = [];
     if (ss.writeTargets(cmd, '', unresolved).length || unresolved.length) return false;
@@ -530,7 +532,9 @@ process.stdin.on('end', () => {
     transcript = hin.transcript_path || '';
     hinCwd = hin.cwd || '';
     const ti = hin.tool_input || {};
-    cmd = ti.command || '';
+    // a lone CR ends a command in PowerShell: every rule and reader below sees one kind of line end (in bash it is a word
+    // character, there this only splits more) (review of #1073)
+    cmd = (ti.command || '').replace(/\r\n?/g, '\n');
     // Monitor always runs detached; Bash only with run_in_background.
     monitor = hin.tool_name === 'Monitor';
     background = monitor || ti.run_in_background === true;

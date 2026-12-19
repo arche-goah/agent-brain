@@ -1086,6 +1086,13 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: a help call with a comment, then a stash" Bash command "gh pr merge --help # what's it do\ngit stash" block
   tr_probe "mechanism-guard/help: a stash in a substitution beside a help call" Bash command 'cat "$(git stash)"; gh --help' block
   tr_probe "mechanism-guard/help: PowerShell comment, then a stash" PowerShell command 'gh --help <# c #>; git stash' block
+  # characters the shells read another way than words(): red with the helpOnly of e111b0c9
+  tr_probe "mechanism-guard/help: PowerShell ends a command at a lone CR" PowerShell command $'gh pr merge 1 --help\rgit stash' block
+  tr_probe "mechanism-guard/core rule: a stash behind a lone CR, no help call beside it" PowerShell command $'Get-Date\rgit stash' block
+  tr_probe "mechanism-guard/help: a help call with a CRLF line end (control)" PowerShell command $'git stash --help\r\n' allow
+  tr_probe "mechanism-guard/help: PowerShell closes a string at a curly quote" PowerShell command $'gh pr merge --help "a\xe2\x80\x9c; git stash; \xe2\x80\x9cb"' block
+  tr_probe "mechanism-guard/help: bash keeps a no-break blank in the word" Bash command $'git stash\xc2\xa0--help' block
+  tr_probe "mechanism-guard/help: a help call with a line end (control)" Bash command $'git stash --help\n' allow
   tr_probe "mechanism-guard/core rule: a rev-parse range as one path" Bash command 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
   tr_probe "mechanism-guard/core rule: a rev-parse parent list as one path" Bash command 'REV=$(git rev-parse HEAD^@); git checkout $REV -- x' block
   tr_probe "mechanism-guard/core rule: a rev-parse flag that prints a second word" Bash command 'REV=$(git rev-parse --parents HEAD); git checkout $REV -- x' block
