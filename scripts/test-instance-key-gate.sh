@@ -179,6 +179,23 @@ out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$NOCL")\",\"tool_
       | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac node "$(native "$GATE")" 2>&1); rc=$?
 [ "$rc" -eq 2 ] && [[ "$out" == *"is a shell variable"* ]] && ok "env -C with a shell variable is named as such" || bad "env -C \$W: rc=$rc ${out:0:160}"
 lvprobe "negative control: --repo matching the checkout's origin" "$CO" "gh pr create --repo=o/core --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+# A fork clone: origin is the fork, upstream the target (2026-12-19, Windows instance: a pin PR held twice as "not that
+# repo", in a repo without changelog.d). Every remote counts; the level is still asked where there are fragments.
+FK="$T/fork"; git init -q -b main "$FK"; git -C "$FK" remote add origin https://github.com/me/market.git
+git -C "$FK" remote add upstream git@github.com:o/market.git
+lvprobe "fork clone, target is the upstream remote, no changelog.d" "$FK" "gh pr create -R o/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "fork clone, -R with the host in front" "$FK" "gh pr create -R github.com/o/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "fork clone, a target that is none of its remotes" "$FK" "gh pr create -R o/other --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "a remote whose owner only ends like the target's" "$FK" "gh pr create -R e/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" block
+git -C "$FK" -c user.email=t@t -c user.name=t commit -q --allow-empty -m old; git -C "$FK" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$FK/changelog.d"; printf '%s\n' '- **theirs.** (test: T0)' > "$FK/changelog.d/theirs.md"
+git -C "$FK" add -A; git -C "$FK" -c user.email=t@t -c user.name=t commit -qm upstream
+git -C "$FK" update-ref refs/remotes/upstream/main HEAD; git -C "$FK" checkout -q -b b
+printf '%s\n' '- **mine.** (test: T0) (level: writer; higher: design — not needed yet; debt: none)' > "$FK/changelog.d/mine.md"
+lvprobe "fork behind upstream: a fragment already on the upstream base does not hold" "$FK" "gh pr create -R o/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "the same with --base main" "$FK" "gh pr create -R o/market --base main --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+printf '%s\n' '- **mine.** (test: T0)' > "$FK/changelog.d/mine.md"
+lvprobe "negative control: the fork PR's own fragment without a level blocks" "$FK" "gh pr create -R o/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" block
 # The PR's own fragments, not the base's (2026-11-06, macOS instance, pin v2.1.3: a one-file suite PR
 # was held for eleven fragments already on the suite's main). Base = origin/HEAD, else origin/main.
 SU="$T/suite"; git init -q -b main "$SU"; mkdir -p "$SU/changelog.d"
