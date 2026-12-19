@@ -169,7 +169,7 @@ function scan(tp) {
   try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
   const lines = buf.toString('utf8').split('\n');
   if (start > 0) lines.shift();
-  const replies = []; // { text, fin: its closing text block, end: its time, prompt: index of the operator prompt it belongs to }
+  const replies = []; // { text, fin: the text of its closing record, as the reply classifier joins it, end: its time, prompt: index of the operator prompt it belongs to }
   let operator = 0; let last = null; let fin = ''; let end = ''; let fired = false;
   const push = () => { replies.push({ text: last, fin, end, prompt: operator }); last = null; };
   let calls = []; let since = ''; // the running turn's shell calls and start (close stamp)
@@ -188,9 +188,10 @@ function scan(tp) {
       for (const b of msg.content) {
         // every text block of the turn, not only the last (outside review 2026-12-03: a question written between tool
         // calls of a long autonomous turn was never recorded - only the final block was kept)
-        if (b.type === 'text' && b.text) { last = last === null ? b.text : `${last}\n${b.text}`; fin = b.text; end = d.timestamp || end; }
+        if (b.type === 'text' && b.text) { last = last === null ? b.text : `${last}\n${b.text}`; end = d.timestamp || end; }
         if (b.type === 'tool_use') calls.push({ cmd: String((b.input || {}).command || '') });
       }
+      fin = msg.content.filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n').trim() || fin;
       continue;
     }
     if (msg.role !== 'user') continue;
@@ -376,7 +377,7 @@ function repeatsKnown(hits) {
   // the gate's row in hooks/pretool-gates.json gives it 10 s, and a gate the dispatcher kills fails open - the words'
   // hold would be lost exactly when the judge is slow. The call gets what is left of 9 s (the ledger checks ran before
   // it), 7 at most, and ends hard; no verdict keeps the hold.
-  const ms = Math.min(Number(process.env.QUESTION_GATE_JUDGE_MS || 7000), 9000 - process.uptime() * 1000);
+  const ms = Math.min(Number(process.env.QUESTION_GATE_JUDGE_MS) || 7000, 9000 - process.uptime() * 1000);
   if (text.length > JUDGE_MAX || ms < 500) return null;
   const body = `${REPEAT_INSTRUCTION}\nNEW: ${text}\n\n`
     + hits.map(({ v }, k) => `EARLIER ${k + 1} (asked ${(v.asked || '').slice(0, 10)}, ${v.status}): ${v.q}\nTEXT BEFORE IT: ${v.about || '(none)'}`).join('\n\n');

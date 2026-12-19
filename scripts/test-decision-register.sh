@@ -108,6 +108,13 @@ out="$(STUB_OUT='{"same":[]}' pre s-def "$DQ2")"
 case "$out" in *'"permissionDecision":"deny"'*"deferred"*"some other day"*) ok "same-session deferral asked again in other words is held";; *) bad "deferred matter re-asked passed: $out";; esac
 out="$(STUB_OUT='{"same":[]}' pre s-def "$DQ2")"
 case "$out" in *'"deny"'*) bad "deferral held twice for the same earlier answer";; *) ok "re-issue after the deferral hold passes";; esac
+# 10f2. the same deferral after other sessions answered the same question word for word: theirs do not crowd it out
+for s in s-o1 s-o2 s-o3 s-o4 s-o5 s-o6; do
+  printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"%s","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"Yes, start now"}}}' "$s" "$DQ2" "$DQ2" | run
+done
+printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"s-crowd","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"%s"}}}' "$DQ1" "$DQ1" "$DA1" | run
+out="$(STUB_OUT='{"same":[]}' pre s-crowd "$DQ2")"
+case "$out" in *'"permissionDecision":"deny"'*"deferred"*) ok "an own deferral holds beside six other sessions' answers";; *) bad "other sessions' answers crowded the own deferral out: $out";; esac
 # 10g. same topic, but the earlier answer was a yes -> no deferral, passes
 DA2='Yes, start now'
 printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"s-yes","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"%s"}}}' "$DQ1" "$DQ1" "$DA2" | run
