@@ -226,7 +226,7 @@ function gate(input) {
   try { const rr = require('./reply-record.cjs'); reading = rr.earlierReadings(r, input.session_id, 'asks_operator'); seen = rr.SEEN; } catch (e) { /* words alone */ }  // CHECK-OK: no reader = the words decide, as before the classifier
   for (const rep of replies) {
     const found = questions(rep.text, rx);
-    const m = rep.prompt < operator ? reading(rep.text, rep.end) : null;
+    const m = rep.prompt < operator ? reading(rep.fin, rep.end) : null;
     if (m && m.asks_operator) {
       for (const s of sentences(rep.fin.slice(0, seen))) if (s.endsWith('?') && !found.includes(s)) found.push(s);
     }
@@ -363,20 +363,28 @@ session by design (which topic this session takes, whether to work through the o
 that only shares generic words ("shall I do that?", "work through the points").
 Answer with ONE line of JSON and nothing else: {"repeats_known_question": [<numbers of the EARLIER questions the NEW one raises again>]}
 `;
-function repeatsKnown(qs, hits) {
+// The text of one question as the word match reads it; the judge gets the same (second review of #1121: it saw question
+// and labels only, all questions of the call cut at 1500 characters - a re-ask in the fourth question, or in an option's
+// description, was judged on a text that did not hold it, and "not the same" released the hold).
+const askText = (q) => [q.question, q.header, ...((q.options || []).map((o) => `${o.label || ''} ${o.description || ''}`))].join(' ');
+const JUDGE_MAX = 12000;   // a longer text is not cut and judged: no verdict
+function repeatsKnown(hits) {
   const { resolveBin } = require('./intent-classifier.cjs');
   const [cmd, pre] = resolveBin(process.env.QUESTION_GATE_BIN || 'claude');
   if (!cmd) return null;
-  const text = qs.map((q) => [q.question, ...((q.options || []).map((o) => o.label || ''))].join(' | ')).join('\n');
-  const body = `${REPEAT_INSTRUCTION}\nNEW: ${text.slice(0, 1500)}\n\n`
+  const text = [...new Set(hits.flatMap((h) => h.texts))].join('\n');   // only the questions that hit
+  // the gate's row in hooks/pretool-gates.json gives it 10 s, and a gate the dispatcher kills fails open - the words'
+  // hold would be lost exactly when the judge is slow. The call gets what is left of 9 s (the ledger checks ran before
+  // it), 7 at most, and ends hard; no verdict keeps the hold.
+  const ms = Math.min(Number(process.env.QUESTION_GATE_JUDGE_MS || 7000), 9000 - process.uptime() * 1000);
+  if (text.length > JUDGE_MAX || ms < 500) return null;
+  const body = `${REPEAT_INSTRUCTION}\nNEW: ${text}\n\n`
     + hits.map(({ v }, k) => `EARLIER ${k + 1} (asked ${(v.asked || '').slice(0, 10)}, ${v.status}): ${v.q}\nTEXT BEFORE IT: ${v.about || '(none)'}`).join('\n\n');
   // lean call, the same flags as intent-classifier.cjs (own system prompt, no tools, no MCP); cwd outside the brain
   const r = require('child_process').spawnSync(cmd, [...pre, '-p', '--model', process.env.QUESTION_GATE_MODEL || 'sonnet',
     '--settings', '{"disableAllHooks": true}', '--system-prompt', 'You classify text for a monitoring tool and answer with exactly one line of JSON.',
     '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], {
-    // the gate's row in hooks/pretool-gates.json gives it 10 s, and a gate the dispatcher kills fails open - the words'
-    // hold would be lost exactly when the judge is slow; the call ends first and no verdict keeps the hold
-    input: body, encoding: 'utf8', timeout: Number(process.env.QUESTION_GATE_JUDGE_MS || 7000), cwd: require('os').tmpdir(), windowsHide: true,
+    input: body, encoding: 'utf8', timeout: Math.round(ms), killSignal: 'SIGKILL', cwd: require('os').tmpdir(), windowsHide: true,
     env: { ...process.env, INTENT_CLASSIFIER_CHILD: '1' },
   });
   const m = r.status === 0 && /\{[^{}]*\}/.exec(r.stdout || '');
@@ -595,10 +603,13 @@ function preTool(input) {
   const state = load(root(input.cwd));
   const hits = [];
   for (const q of qs) {
-    const text = [q.question, q.header, ...((q.options || []).map((o) => `${o.label || ''} ${o.description || ''}`))].join(' ');
+    const text = askText(q);
     for (const [id, v] of staleRecords(state, input.session_id)) {
       const how = !rechecked(v) && raisesAgain(v, text);
-      if (how && !hits.some((h) => h.id === id)) hits.push({ id, v, how });
+      if (!how) continue;
+      const known = hits.find((h) => h.id === id);
+      if (!known) hits.push({ id, v, how, texts: [text] });
+      else { known.texts.push(text); if (how === 'sentence') known.how = how; }
     }
   }
   if (!hits.length) return;
@@ -606,7 +617,7 @@ function preTool(input) {
   // words only goes to a model that judges the matter (`repeats_known_question`): its "not the same" releases that
   // record, no verdict keeps the words' hold.
   const fuzzy = hits.filter((h) => h.how !== 'sentence');
-  const same = fuzzy.length ? repeatsKnown(qs, fuzzy) : null;
+  const same = fuzzy.length ? repeatsKnown(fuzzy) : null;
   if (same) hits.splice(0, hits.length, ...hits.filter((h) => h.how === 'sentence' || same.includes(h.id)));
   if (!hits.length) return;
   const list = hits.slice(0, 3).map(({ id, v }) => `${id} [${v.status}, asked ${(v.asked || '').slice(0, 10)}] "${v.q}"`).join(' · ');

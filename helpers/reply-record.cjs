@@ -91,8 +91,8 @@ function replyReading(cwd, session, text, field, waitMs = Number(process.env.REP
  *  One read of the log tail; returns (replyText, endedAt) => the model object when a record of that reply carries `field`
  *  as a boolean, else null (not wired, no record, an older classifier without the field). Matched by the 600-character
  *  tail (the closing message ends the reply) and by time: the FIRST such record written after the reply ended (less 1 s),
- *  not the newest - a later reply re-issued with the same tail is another reply. No sha1: the caller holds the whole
- *  reply, the record's sha1 is of the closing message alone. Without `endedAt` the newest match. */
+ *  not the newest - a later reply re-issued with the same tail is another reply. The caller passes the
+ *  closing message, the part the record holds. Without `endedAt` the newest match. */
 function earlierReadings(cwd, session, field) {
   const none = () => null;
   if (!session) return none;

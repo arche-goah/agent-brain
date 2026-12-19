@@ -69,7 +69,7 @@ const ACTIONS = ['push', 'merge', 'pr', 'release', 'post', 'run'];   // the clas
 
 const INSTRUCTION = `Classify the operator's message to an AI assistant. Answer with ONE line of JSON and nothing else:
 {"asks_open": bool, "mode_change": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool, "approves_write": bool,
- "present": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..]}
+ "present": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..], "defers": bool}
 asks_open: the operator asks what is open, pending or needed from them, or asks for the open questions or decisions to be put
   to them now ("any other open questions to me now", "what do you need from me") (any wording, any language).
   TRUE also when an order to go on working asks in the same message for the questions that block the work ("go on with the
@@ -159,7 +159,7 @@ condition_action: when condition is true, which steps does the condition hold ba
   "merge", "pr" (open or edit a pull request), "release" (tag, pin, version, train), "post" (comment, answer, issue),
   "run" (start agents, an audit, a workflow, research)? "merge it once CI is green" -> ["merge"]. Empty when condition is
   false or the held step is none of these.
-defers (one more key of the same JSON object, bool): the message is the operator's answer to a question and POSTPONES the
+defers: the message is the operator's answer to a question and POSTPONES the
   decision it was asked for without naming what must happen first - "later", "next time", "not now", "not yet", "we decide
   that tomorrow", "maybe today, otherwise next time", "put it aside for now", a chosen option that postpones. FALSE when the
   answer decides, also when it says what to do later ("for later: 15-25 degrees and different positions" decides the
@@ -262,6 +262,9 @@ function modelVerdict(text, context) {
     // the first decision gates the other two; a model that answers without the key intends a change when it names one
     if (typeof o.mode_change !== 'boolean') v.mode_change = v.mode_on || v.mode_off;
     if (!v.mode_change) { v.mode_on = false; v.mode_off = false; }
+    // `defers` overrules the deferral words in decision-register.cjs, so an answer without it, or with no bool, records
+    // `null` - unknown, not "decided" (second review of #1121)
+    if (typeof o.defers !== 'boolean') v.defers = null;
     // the classes a condition holds back: only known class names, none without a condition. A condition whose answer
     // carries no list records `null` - unknown, not "holds nothing back": conditional-order-gate.cjs releases a call on
     // an empty list and leaves `null` to the words.

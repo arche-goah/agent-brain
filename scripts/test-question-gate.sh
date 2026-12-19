@@ -430,6 +430,10 @@ R="$T/r-cls3"; fresh "$R"; rcrec "$R" other-session true "$C1"
 SID=sess-c check "a record of another session decides nothing" "$T/tc1.jsonl" allow "$R"
 R="$T/r-cls4"; fresh "$R"; rcrec "$R" sess-c false "Done. $Q"
 SID=sess-c check "a word hit stays a question although the record says none" "$T/t1.jsonl" block "$R"
+R="$T/r-cls6"; fresh "$R"; rcrec "$R" sess-c true "$C1"
+LT="$(node -e 'process.stdout.write("Text between two tool calls of the same turn. ".repeat(10))')"
+{ user "write the page"; asst "$LT"; tres; asst "$C1"; user "next thing"; asst "ok"; } > "$T/tc6.jsonl"
+SID=sess-c check "the same question after a long text between tool calls of its turn" "$T/tc6.jsonl" block "$R"
 R="$T/r-cls5"; fresh "$R"
 SID=sess-c check "no record at all: the words alone (no hit here)" "$T/tc1.jsonl" allow "$R"
 SID=""
@@ -446,6 +450,26 @@ REPEATS='{"repeats_known_question":[1]}' ask "shared words, the model reads the 
 REPEATS='not json' ask "shared words, no verdict from the model" "$P2" deny "$R"
 REPEATS='{"repeats_known_question":[9]}' ask "shared words, an index naming no earlier question is no verdict" "$P2" deny "$R"
 QUESTION_GATE_BIN="$T/no-such-binary" ask "shared words, no model binary" "$P2" deny "$R"
+# What the judge is shown (second review of #1121): the text the words matched, so a re-ask late in a long call or in an
+# option's description is in it. This stub says "same" only when the NEW part names the matter.
+printf 'let s="";process.stdin.on("data",(d)=>s+=d);process.stdin.on("end",()=>{const n=s.slice(s.indexOf("NEW: "),s.indexOf("EARLIER 1 "));process.stdout.write(JSON.stringify({repeats_known_question:/clock drift/.test(n)?[1]:[]}))});\n' > "$T/reads.cjs"
+askraw() { # $1 name, $2 questions as JSON, $3 deny|allow
+  local out
+  out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":%s}}' "$2" \
+    | CLAUDE_PROJECT_DIR="$(native "$R")" QUESTION_GATE_BIN="$(native "$T/reads.cjs")" node "$G" 2>&1)"
+  case "$3 $out" in "deny "*'"permissionDecision":"deny"'*|"allow ") ok "$1";; *) bad "$1: '${out:0:200}'";; esac
+}
+LONG="$(node -e 'process.stdout.write("Which colour suits the poster wall in the hall? ".repeat(12))')"
+askraw "a re-ask as the fourth question of a long call is judged on its own text" \
+  "[{\"question\":\"$LONG\"},{\"question\":\"$LONG 2\"},{\"question\":\"$LONG 3\"},{\"question\":$(js "$P2")}]" deny
+askraw "a re-ask that stands only in the option descriptions is shown to the judge" \
+  "[{\"question\":\"What next?\",\"options\":[{\"label\":\"A\",\"description\":$(js "$P2")},{\"label\":\"B\",\"description\":\"nothing\"}]}]" deny
+askraw "a text too long for the judge is no verdict" \
+  "[{\"question\":$(js "$P2 $(node -e 'process.stdout.write("x ".repeat(6500))')")}]" deny
+# a judge that ignores the stop signal ends with the call all the same, inside the row's 10 s
+printf 'process.on("SIGTERM",()=>{});setTimeout(()=>{},30000);\n' > "$T/deaf.cjs"
+t0=$(date +%s); QUESTION_GATE_JUDGE_MS=1000 QUESTION_GATE_BIN="$(native "$T/deaf.cjs")" ask "shared words, a judge that hangs and ignores the stop signal" "$P2" deny "$R"
+[ $(( $(date +%s) - t0 )) -lt 8 ] && ok "the hanging judge is ended at its bound" || bad "the hanging judge ran $(( $(date +%s) - t0 )) s"
 REPEATS='{"repeats_known_question":[]}' ask "the record's own sentence, whatever the model says" "Clock check (deferred since Monday): $Q" deny "$R"
 
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
