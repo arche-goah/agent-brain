@@ -462,7 +462,7 @@ const HELP_LINE = new RegExp('^(?:(?:' + [
 function helpOnly(cmd) {
   try {
     const ss = require('./shell-segments.cjs');
-    const line = cmd.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+    const line = cmd.replace(/^[ \t\n]+|(?<![ \t\n])[ \t\n]+$/g, '');
     if (/[^\t\x20-\x7e]/.test(line) || !HELP_LINE.test(line)) return false;
     const seps = [];
     const segs = ss.segments(cmd, seps);
@@ -481,7 +481,7 @@ function helpOnly(cmd) {
       const sub = [];
       while (j < ws.length && ws[j] !== '--help') {
         if (EXPANDS.test(ws[j])) return false;
-        if (prog === 'git' ? ws[j] === '-C' && !sub.length : /^(?:-R|--repo)$/.test(ws[j])) { if (EXPANDS.test(ws[j + 1] || '')) return false; j += 2; }
+        if (prog === 'git' ? ws[j] === '-C' && !sub.length : /^(?:-R|--repo)$/.test(ws[j])) { if (EXPANDS.test(ws[j + 1] || '') || /[<>]/.test(ws[j + 1] || '')) return false; j += 2; }   // a redirect is no value: the shell takes it out
         else if (ws[j].startsWith('-') || ws[j].includes('\\')) return false;
         else sub.push(ws[j++]);
       }

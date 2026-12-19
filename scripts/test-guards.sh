@@ -1111,6 +1111,7 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
       process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$line" \
       && ok "mechanism-guard/help: a verdict in time on ${line:0:14}..." || bad "mechanism-guard/help: no verdict within 8 s on ${line:0:14}..."
   done
+  tr_probe "mechanism-guard/help: a redirect where the repo value belongs" Bash command "gh run watch 5 -R 2>/dev/null --help" block
   tr_probe "mechanism-guard/help: output merged and filtered (control)" Bash command "git stash --help 2>&1 | grep -aE 'a\\|b' | head -5" allow
   tr_probe "mechanism-guard/help: a quoted Windows path (control)" Bash command 'git -C "C:\Program Files\x" stash --help 2>/dev/null' allow
   tr_probe "mechanism-guard/core rule: a rev-parse range as one path" Bash command 'REV=$(git rev-parse main..HEAD); git checkout $REV' block

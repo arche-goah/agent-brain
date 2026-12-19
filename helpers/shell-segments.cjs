@@ -114,7 +114,9 @@ function readsOnly(code) {
   if (/[\])]\s*\(|\w`|\*\*?\w+\s*\)/.test(code)) return false;   // a computed callee, a tagged template, unpacked arguments
   const osByName = /\bos\s+as\b|\bfrom\s+os\s+import\b|=\s*os\s*(?:[;\n]|$)/.test(code);   // `import os as o; o.replace(a, b)` writes
   const own = new Set([...code.matchAll(/\b(?:def|function)\s+(\w+)/g)].map((m) => m[1]));
-  for (const m of code.matchAll(/([\w.]*?)(\w+)\s*\(/g)) {
+  // one start per word: without the lookbehind every split of a long word is tried (3000 hex digits took 15 s, the
+  // claim gate ran into its time limit and the write passed)
+  for (const m of code.matchAll(/(?<![\w.])((?:[\w.]*\.)?)(\w+)\s*\(/g)) {
     const [, on, fn] = m;
     let depth = 1; let i = m.index + m[0].length; const from = i;
     while (i < code.length && depth) { if (code[i] === '(') depth++; else if (code[i] === ')') depth--; i++; }
@@ -194,16 +196,13 @@ function codeTargets(code, add, python) {
   else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
 }
 
-// `unresolved` (optional array): a target word left out because it holds `$VAR`, `~` or a glob is pushed there, so a
-// reader that must fail closed (mechanism-guard helpOnly) can still see it.
-function writeTargets(cmd, cwd, unresolved) {
+function writeTargets(cmd, cwd) {
   const out = new Set();
   // with a cwd, targets come back absolute; a `cd <dir>` segment moves the base for the segments after it
   const path = require('path');
   let base = cwd || '';
   const add = (w) => {
     w = String(w || '').replace(/\)+$/, '');
-    if (w && !SKIP_TARGET.test(w) && !PATHLIKE.test(w) && unresolved) unresolved.push(w);
     if (!w || SKIP_TARGET.test(w) || !PATHLIKE.test(w)) return;
     w = fromShellPath(w);
     if (base && !w.startsWith('~')) w = path.resolve(base, w);

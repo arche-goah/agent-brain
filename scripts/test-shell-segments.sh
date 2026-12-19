@@ -40,8 +40,11 @@ te "node: every literal stays a target" "node -e \"const p='out/a.js', q='in/a.j
 te "a clobber redirect >| names its target" 'echo 1 >| out/c.json' '["out/c.json"]'
 te "py -c that writes names its target" "py -c \"open('out/p.json','w').write('1')\"" '["out/p.json"]'
 te "python3.12 -c that writes names its target" "python3.12 -c \"open('out/q.json','w').write('1')\"" '["out/q.json"]'
-got=$(node -e 'const u=[];require(process.argv[1]).writeTargets(process.argv[2],"",u);process.stdout.write(JSON.stringify(u))' "$S" 'cp a $D/x.json')
-[ "$got" = '["$D/x.json"]' ] && ok "an unresolvable target is handed to the caller's list" || bad "unresolved list: got $got"
+# fourth review of #1073: a long word in inline code (a hash, hex data) is read in time - with the cubic search the claim
+# gate ran into its limit and the write passed
+got=$(node -e 'const child=`const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27d=\\""+"a".repeat(20000)+"\\"; open(\\"docs/x.md\\",\\"w\\").write(d)\x27")))`;
+  process.stdout.write(require("child_process").spawnSync(process.execPath,["-e",child,process.argv[1]],{timeout:8000,encoding:"utf8"}).stdout||"no answer in 8 s")' "$S")
+[ "$got" = '["docs/x.md"]' ] && ok "inline code with a 20000-character word: its target, in time" || bad "a long word in inline code: got $got"
 # third review of #1073: the separators on request, and a Windows path in double quotes keeps its backslashes
 got=$(node -e 'const p=[];require(process.argv[1]).segments(process.argv[2],p);process.stdout.write(p.join(" "))' "$S" 'a | b |& c; d $(e) && (f "|")')
 [ "$got" = '| | ; $( && (' ] && ok "segments hands back its separators" || bad "separators: got $got"
