@@ -434,6 +434,13 @@ R="$T/r-cls6"; fresh "$R"; rcrec "$R" sess-c true "$C1"
 LT="$(node -e 'process.stdout.write("Text between two tool calls of the same turn. ".repeat(10))')"
 { user "write the page"; asst "$LT"; tres; asst "$C1"; user "next thing"; asst "ok"; } > "$T/tc6.jsonl"
 SID=sess-c check "the same question after a long text between tool calls of its turn" "$T/tc6.jsonl" block "$R"
+# a closing message stored as ONE record with two text blocks: the classifier read both, joined
+R="$T/r-cls7"; fresh "$R"; rcrec "$R" sess-c true "$C1
+Both pages are saved."
+{ user "write the page"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s},{"type":"text","text":"Both pages are saved."}]}}\n' "$(js "$C1")"
+  user "now the images"; asst "ok"; } > "$T/tc7.jsonl"
+SID=sess-c check "a closing message of two text blocks in one record is read whole" "$T/tc7.jsonl" block "$R"
 R="$T/r-cls5"; fresh "$R"
 SID=sess-c check "no record at all: the words alone (no hit here)" "$T/tc1.jsonl" allow "$R"
 SID=""
@@ -466,6 +473,13 @@ askraw "a re-ask that stands only in the option descriptions is shown to the jud
   "[{\"question\":\"What next?\",\"options\":[{\"label\":\"A\",\"description\":$(js "$P2")},{\"label\":\"B\",\"description\":\"nothing\"}]}]" deny
 askraw "a text too long for the judge is no verdict" \
   "[{\"question\":$(js "$P2 $(node -e 'process.stdout.write("x ".repeat(6500))')")}]" deny
+REPEATS='{"repeats_known_question":[]}' ask "a text too long for the judge keeps the hold, whatever the model would say" \
+  "$P2 $(node -e 'process.stdout.write("x ".repeat(6500))')" deny "$R"
+QUESTION_GATE_JUDGE_MS=abc REPEATS='{"repeats_known_question":[1]}' ask "a mistyped judge time is the default, not a crash" "$P2" deny "$R"
+P3="Shall we build the drift check for the clock now — the ledger entry and the launchd schedule say it is due?"
+askraw "two questions that hit one record: the judge sees both texts" "[{\"question\":$(js "$P3")},{\"question\":$(js "$P2")}]" deny
+askraw "the record's own sentence in a second question holds, whatever the model says" \
+  "[{\"question\":$(js "$P3")},{\"question\":$(js "Deferred since Monday: $Q")}]" deny
 # a judge that ignores the stop signal ends with the call all the same, inside the row's 10 s
 printf 'process.on("SIGTERM",()=>{});setTimeout(()=>{},30000);\n' > "$T/deaf.cjs"
 t0=$(date +%s); QUESTION_GATE_JUDGE_MS=1000 QUESTION_GATE_BIN="$(native "$T/deaf.cjs")" ask "shared words, a judge that hangs and ignores the stop signal" "$P2" deny "$R"
