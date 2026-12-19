@@ -83,7 +83,10 @@ end of a question dialog ("continue autonomously?") takes the same form: a mode 
 the operator is leaving now AND order the work to go on ("I'm away now, work through the list") switch to autonomous
 without the question - nobody would answer it. The intent classifier's record of those words decides (fields `absent`,
 `orders_task`, `mode_change`, `mode_on`; `helpers/autonomous-mode.cjs` `awayOrder`), never a word list: without a record
-the words open the question as above, and the hold waits a few seconds for the record first. An absence alone ("I'm
+the words open the question as above, and the hold waits a few seconds for the record first. Words beside them that say
+the opposite keep the question, whatever the record reads: a word that ends the mode ("normal mode"), the interactive mode
+by name (also as a topic: "the interactive installation"), a close word, a pasted block; in a question-tool answer also
+another answer of the same call that stays interactive. An absence alone ("I'm
 away"), an order alone, and a remark about the mode ("if I want autonomous, I will say so") switch nothing new.
 **Closing the session is no mode switch** (operator 2026-11-25: "closing always closes"): a close word ("close the
 session", "we're done for today"; the operator's language: `close_patterns`) ends the autonomous mode at once, with no
@@ -108,7 +111,7 @@ asked "which words switch the mode here?" reads those two files of its own brain
 |---|---|
 | the latch | `helpers/autonomous-mode.cjs` (`promptModes`, `autonomousMode`) |
 | a mode word only opens the mode-confirm question | `helpers/autonomous-mode.cjs` (`confirmPending`), `helpers/mode-confirm.cjs` (hold + Stop row MODE-CONFIRM) |
-| leaving with an order switches at once | `helpers/intent-classifier.cjs` (field `absent`), `helpers/autonomous-mode.cjs` (`awayOrder`) |
+| leaving with an order switches at once | `helpers/intent-classifier.cjs` (field `absent`), `helpers/autonomous-mode.cjs` (`leavesWithOrder`) |
 | no question tool, no ask dialog | `helpers/autonomous-gate.cjs` (PreToolUse) |
 | no closing question in prose; questions only when asked | `helpers/stoppen-gate.cjs`, `helpers/decision-presentation-gate.cjs`, `helpers/question-gate.cjs` |
 | open items in the first reply / no "shall I?" in the mode | `helpers/open-items-gate.cjs` |
