@@ -152,7 +152,7 @@ function selftest() {
     JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: zzText }] } })];
   assert(!judge(replyText(lines), zz).english, 'a Stop feedback starts a new count');
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('reply-language-gate selftest: 13 ok');
+  console.log('reply-language-gate selftest: 15 ok');
 }
 
 if (require.main === module) {
