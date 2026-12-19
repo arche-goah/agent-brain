@@ -9,6 +9,7 @@ running session itself, a transcript that may still be live, anything before the
 anything acknowledged. Synthetic transcripts only.
 Usage: python3 scripts/session-audit-test.py   (exit 0 = pass)
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -104,6 +105,15 @@ def main():
         capped = tmp / "boot-capped.txt"
         capped.write_text("x\n   --classify 'a=ai|h\n[... truncated at 32 KiB]", encoding="utf-8")
         write(tdir, "aaaa0011-capped", [boot(text=preview.format(capped)), user("w"), close_skill()])
+        # the background alpha hands the start off and delivers it with the first prompt (2026-12-07)
+        handoff = "-> Claude: the session start report is being built in the background (local alpha bootup-bg)"
+        deliver = rec(type="attachment", timestamp="2026-10-05T08:01:00Z", entrypoint="cli", attachment={
+            "type": "hook_success", "hookEvent": "UserPromptSubmit",
+            "command": 'bash "$CLAUDE_PROJECT_DIR/core/helpers/session-bootup-bg.sh" deliver',
+            "content": "x\n=== END BOOTUP ===\n"})
+        write(tdir, "aaaa0012-bg-delivered", [boot(text=handoff), user("w"), deliver, close_skill()])
+        lost_dir = tmp / "bg-lost"; lost_dir.mkdir()   # judged alone: the run's finding counts stay as they are
+        write(lost_dir, "aaaa0013-bg-lost", [boot(text=handoff), user("w"), close_skill()])
         hook = {"session_id": "aaaa0008-current", "transcript_path": str(tdir / "aaaa0008-current.jsonl")}
 
         rc, out = run(["--json"], root, hook)
@@ -115,6 +125,11 @@ def main():
         ok("start:aaaa0006-incomplete" in found, "an incomplete session start is reported")
         ok(not any("aaaa0010" in f for f in found), "a complete start whose output was saved to a file stays silent")
         ok(not any("aaaa0011" in f for f in found), "a start cut by the 32 KiB cap without an abort note stays silent")
+        ok(not any("aaaa0012" in f for f in found), "a background start delivered with the first prompt stays silent")
+        spec = importlib.util.spec_from_file_location("sa", str(SA))
+        sa = importlib.util.module_from_spec(spec); spec.loader.exec_module(sa)
+        lost = sa.judge(str(lost_dir / "aaaa0013-bg-lost.jsonl"))["start"]["state"]
+        ok(lost == "incomplete", f"a background start never delivered though a prompt came is incomplete (got {lost})")
         ok(not any("aaaa0001" in f for f in found), "a closed session stays silent (negative control)")
         ok(not any("aaaa0003" in f for f in found), "a session without a prompt stays silent")
         ok(not any("aaaa0004" in f for f in found), "a headless run is not 'ended without close'")
