@@ -449,12 +449,16 @@ const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: it
 // with no escape before a quote, `;` `|` `||` `&&`, and output dropped or merged. Anything else (another redirect, $,
 // `, #, &, a line end, --%, a glued or curly quote, non-ASCII) is no help line and meets the rules. Four reviews of
 // #1073 each found a new form one shell splits another way than segments(); so the forms are listed, not the traps.
+// Windows PowerShell 5.1 hands a `"` inside '...' to the program unescaped and drops an empty string, so `'a"' --help`
+// arrives as one argument and `-R '' --help` as a repo named --help: neither is a listed form.
+// One blank and one `|` per step, never a run: a repeat inside the outer one tries every split of a run of blanks, and
+// this reads every shell command (40 blanks before a `#` never ended).
 const HELP_LINE = new RegExp('^(?:(?:' + [
   String.raw`[\w./:+=~-]+`,
-  String.raw`"(?:[^"\\$` + '`' + String.raw`]|\\(?!["'\\]))*"`,
-  String.raw`'(?:[^'\\]|\\(?!["'\\]))*'`,
+  String.raw`"(?:[^"\\$` + '`' + String.raw`]|\\(?!["'\\]))+"`,
+  String.raw`'(?:[^'"\\]|\\(?!["'\\]))+'`,
   String.raw`[12]?>(?:&[12]|[ \t]?/dev/null)`,
-].join('|') + String.raw`)(?=[ \t;|&]|$)|[ \t]+|;|\|\|?|&&)+$`);
+].join('|') + String.raw`)(?=[ \t;|&]|$)|[ \t]|;|\||&&)+$`);
 function helpOnly(cmd) {
   try {
     const ss = require('./shell-segments.cjs');
@@ -470,13 +474,14 @@ function helpOnly(cmd) {
       const prog = (ws[0] || '').includes('/') ? '' : (ws[0] || '');   // a path (scripts/git) runs that file: never a help call
       if (HELP_READERS.has(prog)) return n > 0 && seps[n - 1] === '|';   // reads the help text, not a file of its own
       if (prog !== 'gh' && prog !== 'git') return false;
-      // `--help` after subcommand words only (and -C/-R/--repo with their value): `git commit -m --help` is a commit;
-      // any other option before it (-c, --config-env, --exec-path, --git-dir) is refused
+      if (ws.some((x) => x.startsWith('--help='))) return false;   // gh takes the last one: `--help --help=false` acts
+      // `--help` after subcommand words only (and git's leading -C, gh's -R/--repo, with their value): `git commit -m
+      // --help` is a commit; any other option before it (-c, --config-env, --exec-path, --git-dir) is refused
       let j = 1;
       const sub = [];
       while (j < ws.length && ws[j] !== '--help') {
         if (EXPANDS.test(ws[j])) return false;
-        if (/^(?:-C|-R|--repo)$/.test(ws[j])) { if (EXPANDS.test(ws[j + 1] || '')) return false; j += 2; }
+        if (prog === 'git' ? ws[j] === '-C' && !sub.length : /^(?:-R|--repo)$/.test(ws[j])) { if (EXPANDS.test(ws[j + 1] || '')) return false; j += 2; }
         else if (ws[j].startsWith('-') || ws[j].includes('\\')) return false;
         else sub.push(ws[j++]);
       }

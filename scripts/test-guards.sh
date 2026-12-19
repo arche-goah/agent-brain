@@ -1099,6 +1099,18 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: --help as an input file" Bash command 'gh run watch 5 < --help' block
   tr_probe "mechanism-guard/help: a backslash before the closing quote in PowerShell" PowerShell command 'gh pr merge --help "C:\\"; git stash' block
   tr_probe "mechanism-guard/help: PowerShell stop-parsing token" PowerShell command "gh run watch 5 --help --% ' | git stash" block
+  # Windows PowerShell 5.1 rebuilds the program's command line: red with the helpOnly of 0d61d62c
+  tr_probe "mechanism-guard/help: a double quote inside a single-quoted string" PowerShell command "gh run watch 'a\\\"' --help" block
+  tr_probe "mechanism-guard/help: an empty string before --help" PowerShell command "gh run watch 5 -R '' --help" block
+  tr_probe "mechanism-guard/help: --help taken back by a later --help=false" Bash command "gh run watch 5 --help --help=false" block
+  # the guard reads every shell command: a long run of blanks or pipes must not stall it (40 blanks never ended at 0d61d62c)
+  blanks="$(printf '%40s' '')"; pipes="$(printf '%40s' '' | tr ' ' '|')"
+  for line in "ls -la$blanks# list" "gh pr view --help$blanks\$X" "gh --help $pipes#"; do
+    MSYS2_ARG_CONV_EXCL='*' CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node -e '
+      const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[2]}})});
+      process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$line" \
+      && ok "mechanism-guard/help: a verdict in time on ${line:0:14}..." || bad "mechanism-guard/help: no verdict within 8 s on ${line:0:14}..."
+  done
   tr_probe "mechanism-guard/help: output merged and filtered (control)" Bash command "git stash --help 2>&1 | grep -aE 'a\\|b' | head -5" allow
   tr_probe "mechanism-guard/help: a quoted Windows path (control)" Bash command 'git -C "C:\Program Files\x" stash --help 2>/dev/null' allow
   tr_probe "mechanism-guard/core rule: a rev-parse range as one path" Bash command 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
