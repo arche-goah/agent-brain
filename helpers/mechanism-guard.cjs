@@ -441,7 +441,9 @@ const GIT_BUILTIN = new Set(('add am annotate apply archive backfill bisect blam
   + 'shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule switch '
   + 'symbolic-ref tag unpack-file unpack-objects update-index update-ref var verify-commit verify-pack verify-tag version '
   + 'whatchanged worktree write-tree').split(' '));
-const GIT_PASS_THROUGH = /^(?:submodule foreach|bisect run|hook run)\b/;   // the rest of the line is another program's
+// git takes a later `--help` as a value or hands it on (measured on git 2.54: `git config k v --help` writes k, `git
+// mergetool f --help` and `git bisect run x --help` run the program), so for git it counts only right behind the subcommand.
+const EXPANDS = /[$*?{}[\]]/;   // the shell rewrites the word before git or gh reads it: what stands here is not what runs
 const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: its -o writes
 function helpOnly(cmd) {
   try {
@@ -451,28 +453,30 @@ function helpOnly(cmd) {
     // a help call that writes (`gh --help > f`, `cat x > f; gh --help`) is no help-only call (review of #1073)
     const unresolved = [];
     if (ss.writeTargets(cmd, '', unresolved).length || unresolved.length) return false;
-    const segs = ss.segments(cmd).filter((s) => s.trim());
+    const seps = [];
+    const segs = ss.segments(cmd, seps);
     let help = false;
-    const ok = segs.length > 0 && segs.every((s) => {
+    const ok = segs.every((s, n) => {
+      if (!s.trim()) return true;
       const ws = ss.words(s).map((x) => x.w);
       if (/^[A-Za-z_]\w*=/.test(ws[0] || '')) return false;   // a leading assignment can name a pager or a viewer
       const prog = (ws[0] || '').includes('/') ? '' : (ws[0] || '');   // a path (scripts/git) runs that file: never a help call
-      if (HELP_READERS.has(prog)) return true;
+      if (HELP_READERS.has(prog)) return n > 0 && seps[n - 1] === '|';   // reads the help text, not a file of its own
       if (prog !== 'gh' && prog !== 'git') return false;
       // `--help` after subcommand words only (and -C/-R/--repo with their value): `git commit -m --help` is a commit;
       // any other option before it (-c, --config-env, --exec-path, --git-dir) is refused
       let j = 1;
+      const sub = [];
       while (j < ws.length && ws[j] !== '--help') {
-        if (/^(?:-C|-R|--repo)$/.test(ws[j])) j += 2;
-        else if (ws[j].startsWith('-')) return false;
-        else j++;
+        if (EXPANDS.test(ws[j])) return false;
+        if (/^(?:-C|-R|--repo)$/.test(ws[j])) { if (EXPANDS.test(ws[j + 1] || '')) return false; j += 2; }
+        else if (ws[j].startsWith('-') || ws[j].includes('\\')) return false;
+        else sub.push(ws[j++]);
       }
       if (ws[j] !== '--help') return false;
-      const sub = ws.slice(1, j).filter((w, n, all) => !/^-/.test(w) && !/^(?:-C|-R|--repo)$/.test(all[n - 1] || ''));
       if (prog === 'gh' && sub.length && !GH_BUILTIN.has(sub[0])) return false;   // an extension: its own program
       if (prog === 'gh' && /^ext(?:ension)? exec\b/.test(sub.join(' '))) return false;   // runs the extension
-      if (prog === 'git' && sub.length && !GIT_BUILTIN.has(sub[0])) return false;   // an alias or git-<x>
-      if (prog === 'git' && GIT_PASS_THROUGH.test(sub.join(' '))) return false;
+      if (prog === 'git' && (sub.length > 1 || (sub.length && !GIT_BUILTIN.has(sub[0])))) return false;   // an alias, git-<x>, or a late --help
       help = true;
       return true;
     });

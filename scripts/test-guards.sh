@@ -1050,7 +1050,7 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: git -C dir bisect run ... --help is no help call" Bash command "git -C core bisect run sh scripts/x.sh --help" block
   tr_probe "mechanism-guard/help: a gh extension's --help is no help call" Bash command "gh x-ext run scripts/x.sh --help" block
   tr_probe "mechanism-guard/help: a gh built-in subcommand's --help (control)" Bash command "gh run view scripts/x.sh --help" allow
-  tr_probe "mechanism-guard/help: git log --help (control)" Bash command "git -C core log scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: git log --help (control)" Bash command "git -C scripts/x.sh log --help" allow
   # fresh review of #1073 at 3ad9471b: a strict allowlist - only gh's and git's own subcommands, no config, no env
   tr_probe "mechanism-guard/help: gh extension exec ... --help runs the extension" Bash command "gh extension exec x-ext scripts/x.sh --help" block
   tr_probe "mechanism-guard/help: gh ext exec ... --help runs the extension" Bash command "gh ext exec x-ext scripts/x.sh --help" block
@@ -1063,10 +1063,20 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: an a=b option value is no assignment" Bash command "git -C a=b bisect run scripts/x.sh --help" block
   tr_probe "mechanism-guard/help: an escaped subcommand word" Bash command 'git sub\module foreach scripts/x.sh --help' block
   tr_probe "mechanism-guard/help: git hook run ... --help runs the hook" Bash command "git hook run scripts/x.sh --help" block
-  tr_probe "mechanism-guard/help: git log --help, no option (control)" Bash command "git log scripts/x.sh --help" allow
-  tr_probe "mechanism-guard/help: git -C dir status --help (control)" Bash command "git -C core status scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: git log <path> --help - git reads a late --help its own way" Bash command "git log scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git -C dir status --help (control)" Bash command "git -C scripts/x.sh status --help" allow
   tr_probe "mechanism-guard/help: gh pr merge --help (control)" Bash command "gh pr merge scripts/x.sh --help" allow
   tr_probe "mechanism-guard/help: gh discussion list --help (control)" Bash command "gh discussion list scripts/x.sh --help" allow
+  # fresh review of #1073 at 9deb75a0: a late --help is a value or another program's, and a word the shell rewrites
+  tr_probe "mechanism-guard/help: git config <key> <value> --help writes the key" Bash command "git config demo.value scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git mergetool <file> --help runs the tool" Bash command "git mergetool scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: an escaped second word" Bash command 'git bisect r\\un scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: a second word from a variable" Bash command 'git bisect ${Z:-run} scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: a brace list is more than one word" Bash command 'git {submodule,foreach,scripts/x.sh} --help' block
+  tr_probe "mechanism-guard/help: a brace list as the -C value" Bash command 'git -C {a,bisect,run,scripts/x.sh} log --help' block
+  tr_probe "mechanism-guard/help: a gh word the shell rewrites" Bash command 'gh extension ex\\ec scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: -C as the value of -C" Bash command "git -C -C z log scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: cat of a file beside a help call" Bash command "cat scripts/x.sh; gh --help" block
   tr_probe "mechanism-guard/help: a path named git runs that file, no help call" Bash command "scripts/git log scripts/x.sh --help" block
   rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
   # a help call that writes is no help call; one that only prints passes (review of #1073)
