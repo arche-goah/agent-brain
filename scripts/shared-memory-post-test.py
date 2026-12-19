@@ -387,6 +387,17 @@ def main() -> int:
             ("reply", "608 reviewed",
              "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
              2, "NEGATIVE: the same demand inside a reply is still refused (the 2026-10-28 class)"),
+            # 2026-12-15 (a Windows instance): the "test" in a script's name, next to its result, was the only check word
+            ("reply", "both answers taken",
+             "Measured on Windows: test-public-text-guard 156/156, test-pre-push green; merge-tree clean against "
+             "train/next.", 0, "a reply reporting its own Windows results by script name is no Windows check"),
+            ("reply", "both answers taken, second half",
+             "On Windows `scripts/test-pre-push.sh`: 12/12, scripts/suite-check-test.py ok.",
+             0, "the same with a path, a code span and a colon"),
+            ("reply", "both answers taken", "For Windows at head abc1234: bash scripts/test-pre-push.sh",
+             2, "NEGATIVE: a script name without a result is still an ask"),
+            ("reply", "both answers taken", "On macOS test-pre-push 12/12. Please run it on Windows too.",
+             2, "NEGATIVE: an ask next to a reported result is still refused"),
         ):
             extra = ("--answers", req.stem) if kind == "reply" else ()
             r = post(repo, kind, "--area", "core", "--to", "alex-win", "--title", title, "--body", body, *extra,

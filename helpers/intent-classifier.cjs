@@ -32,7 +32,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { isNotification, projectTranscriptDir } = require('./turn-kind.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 
@@ -50,7 +50,8 @@ const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
 //   present           autonomous-mode.cjs BUILTIN_PRESENT. 2026-12-05, macOS instance: "I am here, let us enter it now"
 //                     (translated) was neither asks_open nor an off-word, and every dialog of that turn was held.
 //   closes_session    autonomous-mode.cjs BUILTIN_CLOSE. Operator 2026-11-25: "closing always closes"; the instance's close
-//                     words match only at a sentence start, so a close said mid-sentence ends no run.
+//                     words match only at a sentence start, so a close said mid-sentence ends no run. READ since
+//                     2026-12-18 by autonomous-mode.cjs beside the close words (it adds a close they missed; replay there).
 //   allows_later_ask  autonomous-mode.cjs BUILTIN_DEFER. 2026-11-23: the gate refused the very question the operator had
 //                     allowed in advance ("switch to interactive as soon as you want to put the train question to me").
 //   go_on_offer       the goahead words of open-items-gate.cjs, read by autonomous-idle-gate.cjs. 2026-12-07: a go
@@ -318,18 +319,39 @@ function replay(n) {
   console.log(`intent replay: ${seen} prompts · model unreadable ${failed} · words and model disagree ${dis}`);
 }
 
-/** The operator's answers in the question tool as one text; each answer keeps its question and its note. */
-function answerText(inp) {
+/** The operator's answers in the question tool, one text per question; each keeps its question and its note. */
+function answerTexts(inp) {
   const r = (inp && (inp.tool_response || inp.tool_input)) || {};
   const answers = r.answers || (inp && inp.tool_input && inp.tool_input.answers) || {};
   const notes = r.annotations || (inp && inp.tool_input && inp.tool_input.annotations) || {};
   return Object.entries(answers).map(([q, a]) => {
     const n = notes[q] && notes[q].notes ? `\nNote: ${notes[q].notes}` : '';
     return `Question: ${q}\nAnswer: ${a}${n}`;
-  }).join('\n\n');
+  });
 }
 
-module.exports = { resolveBin, wordVerdict, modelVerdict, differ, prompts, answerText, planContext };
+/** One dialog, several questions: each answer gets a run and a record of its own. Measured 2026-12-17 on the macOS
+ *  instance: one record per dialog, its prompt cut to 160 characters, named the first question only - 493 of 494 later
+ *  answers (306 of 1366 dialogs) met no record, the word lists decided, and a subordinate clause with the mode word in a second answer
+ *  held every call although the model had read no mode change. Side by side, so a dialog takes as long as one answer. */
+function eachAnswer(inp, done) {
+  const r = inp.tool_response || inp.tool_input || {};
+  const notes = r.annotations || (inp.tool_input && inp.tool_input.annotations) || {};
+  const all = Object.entries(r.answers || (inp.tool_input && inp.tool_input.answers) || {});
+  let left = all.length;
+  const end = () => { left -= 1; if (left === 0) done(); };
+  for (const [q, a] of all) {
+    const one = { tool_name: inp.tool_name, session_id: inp.session_id, tool_response: { answers: { [q]: a }, annotations: notes[q] ? { [q]: notes[q] } : {} } };
+    const c = spawn(process.execPath, [__filename], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    let over = false;
+    const once = () => { if (!over) { over = true; end(); } };
+    c.on('error', once); c.on('close', once);
+    c.stdin.on('error', () => {});   // CHECK-OK: a child that died early is counted by its close event; its answer has no record, the words decide
+    c.stdin.end(JSON.stringify(one));
+  }
+}
+
+module.exports = { resolveBin, wordVerdict, modelVerdict, differ, prompts, answerTexts, planContext };
 
 if (require.main === module) {
   const a = process.argv.slice(2);
@@ -344,7 +366,9 @@ if (require.main === module) {
         const inp = JSON.parse(data || '{}');
         // mode "answer": conditional-order-gate.cjs reads it for a question-tool answer (the other gates read mode "hook")
         const answer = inp.tool_name === 'AskUserQuestion';
-        const text = answer ? answerText(inp) : String(inp.prompt || '');
+        const parts = answer ? answerTexts(inp) : [];
+        if (parts.length > 1) { eachAnswer(inp, () => hookExit(0)); return; }
+        const text = answer ? parts.join('') : String(inp.prompt || '');
         if (!text.trim()) hookExit(0);
         if (!answer && (NOT_OPERATOR.test(text) || isNotification(text))) hookExit(0);
         const w = wordVerdict(text), m = modelVerdict(text, answer ? '' : planContext(inp.transcript_path));

@@ -118,7 +118,7 @@ printf 'STATE="${CLAUDE_PROJECT_DIR:-.}/.claude-state/x.json"\n' > "$TMP/planted
 
 # loop-watchdog: state in the brain, not in core/ (the old `cd "$(dirname "$0")/.."` target).
 mkdir -p "$SUB"; cp "$HERE/loop-watchdog.sh" "$SUB/"
-( cd "$TMP" && unset CLAUDE_PROJECT_DIR; bash "$SUB/loop-watchdog.sh" arm testloop 30 >/dev/null 2>&1 )
+( cd "$TMP" && unset CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID; bash "$SUB/loop-watchdog.sh" arm testloop 30 >/dev/null 2>&1 )
 [[ -f "$BRAIN/.claude-state/loop-watchdog.state" && ! -e "$BRAIN/core/.claude-state" ]] \
   && pass "loop-watchdog keeps its state in the brain" \
   || fail "loop-watchdog state not in the brain (core/.claude-state exists: $([[ -e "$BRAIN/core/.claude-state" ]] && echo yes || echo no))"

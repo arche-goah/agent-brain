@@ -46,7 +46,7 @@ Declarations: `.claude/rules/local-machinery.json`
    "review_days": 90, "review_batch": 3}
 Every instance/external declaration carries "reviewed": "YYYY-MM-DD" — a deviation is judged again,
 not justified once for good. Missing or older than review_days = due; the session start names the
-review_batch oldest, `--review-all` (the brain-scan) lists every declaration.
+review_batch oldest, `--review-all` (the brain-scan) lists every due one.
 An item id is its repo-relative path (`~/` for the user's Claude dir, `<file>#<heading>` for a
 rule section, `plugin:<id>`, `mcp:<server>`, `launchd:<file>`, `schtasks:<task>`). A key
 matches when the id starts with it or a hook command contains it. The old string form
@@ -100,9 +100,9 @@ REVIEW_BATCH = 3
 def review_due(decl, today, review_all=False, since_core=None, touched=None):
     """Instance/external declarations whose `reviewed` date is missing or older than review_days,
     oldest first (never reviewed = oldest). Returns (total due, the batch to show). The session start
-    shows a few at a time (routine, never a wall); the brain-scan passes review_all: EVERY declaration,
-    due or not, is judged again there (operator order 2026-10-29: in a brain-scan all of them are
-    looked through). since_core (ISO date of the brain's last core update): a review older than it is due
+    shows a few at a time (routine, never a wall); the brain-scan passes review_all: every DUE one. Until
+    2026-12-17 it listed all of them, due or not: 200 of 360 findings of one scan were that list, 0 due.
+    Each one still comes up by its own cadence or a core update that touches it. since_core (ISO date of the brain's last core update): a review older than it is due
     too (operator rule 2026-11-18, translated: "90 days, plus at every core update check local deviations
     without an expiry")."""
     # Per deviation since 2026-11-18 (drift scan, agreed between the instances): its own cadence (`review_every_days`,
@@ -124,7 +124,7 @@ def review_due(decl, today, review_all=False, since_core=None, touched=None):
             days = int(decl.get("review_days") or 0) or td.cadence(key, d)
             limit = (day - datetime.timedelta(days=days)).isoformat()
             pin = bool(since_core and rev and rev < since_core and (touched is None or td.touches(key, touched)))
-            if review_all or not rev or rev < limit or pin:
+            if not rev or rev < limit or pin:
                 due.append((rev, sec, key, days))
     for key, d in (decl.get("alpha") or {}).items():
         until = str(d.get("until", "")) if isinstance(d, dict) else ""
@@ -1194,7 +1194,7 @@ MESSAGES = {
     "wrapper": "!! local machinery: {n} same-named instance wrapper(s) only call the core item: {x} — remove the wrapper and call the core one directly",
     "contradiction": "!! local machinery: {n} item(s) are declared in two contradicting places: {x} — decide which one is true and fix the other",
     "shadow": "!! local machinery: {n} instance item(s) shadow a core item of the same name: {x} — use the core one and remove the copy, or rename it if it is a different tool",
-    "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired: {x} — unwire the copy and its wiring now (the core carries it)",
+    "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired or declared: {x} — unwire the copy and its wiring now, and drop the declaration (the core carries it)",
     "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
     "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
@@ -1220,7 +1220,7 @@ def main(argv):
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--carriers", action="store_true", help="print the carrier types and exit")
     ap.add_argument("--review-all", action="store_true",
-                    help="brain-scan: list EVERY instance/external declaration for review, not the few due ones")
+                    help="brain-scan: list EVERY declaration due for review, not the oldest few")
     a = ap.parse_args(argv)
     if a.carriers:
         print("\n".join(CARRIERS))
@@ -1244,9 +1244,18 @@ def main(argv):
     # fetched is named even when an older remote ref exists (review of #864: a failed fetch looked like "carried").
     try:
         import alpha_catch_up
+        rows = alpha_catch_up.behind(a.repo, decl)
+        # A branch gone on origin whose last commit the PINNED core carries is released, not behind: only its declaration
+        # is left (2026-12-17, macOS instance: 71 of 80 "behind" branches were these, and stacking them does nothing).
+        # The pin, not the checkout: a member the running stack carries ahead of its release still needs its declaration.
+        pin = (git("-C", a.repo, "ls-tree", "HEAD", "core").split() + [""] * 3)[2]
+        core = str(C.root / "core")
+        released = {b for b, _k, _n, tip, note in rows if pin and tip and note.endswith("gone on origin")
+                    and git("-C", core, "merge-base", tip, pin).strip() == tip}
+        found["caughtup"] += [f"{', '.join(k)} (branch {b}, the pin carries it)" for b, k, *_ in rows if b in released]
         found["alphabehind"] = [f"{b} ({', '.join(k)}): " + (f"{n} commit(s) ahead" if n else "") + (", " if n and note else "")
                                 + (f"{note} (counted from the last fetched ref)" if note and n is not None else note)
-                                for b, k, n, _tip, note in alpha_catch_up.behind(a.repo, decl) if n is None or n > 0 or note]
+                                for b, k, n, _tip, note in rows if b not in released and (n is None or n > 0 or note)]
     except ImportError:  # a copy run outside scripts/ (fixture negative controls)
         found["alphabehind"] = []
     try:
@@ -1257,7 +1266,7 @@ def main(argv):
         cu = tc = None
     n_due, found["review"] = review_due(decl, a.today, a.review_all, cu.isoformat() if cu else None, tc)
     if a.review_all:
-        print(f"local machinery review: {n_due} declared deviation(s), all listed - judge each again "
+        print(f"local machinery review: {n_due} declared deviation(s) due, all listed - judge each again "
               "(reason still true? core or suite carries it by now? still used?), then core PR, unwire, "
               "or \"reviewed\": \"<today>\" with what was checked")
         for x in found["review"]:

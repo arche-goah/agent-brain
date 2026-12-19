@@ -6,7 +6,7 @@
  * lists while reply-classifier.cjs already reads the same message for the same shapes. A check switches one field at a
  * time, each only after a replay shows the field keeps every earlier real catch; the words stay the trigger (a check
  * waits only on its own hit) and the fallback. Readers: stoppen-gate (`announces_undone`), commitment-carrier-gate
- * (`future_promise`).
+ * (`future_promise`), root-cause-gate (`mishap`).
  *
  * The record (async Stop hook, written ~4 s later: median 4.2 s, p90 7.6 s over 3852 hook records on the macOS instance)
  * is matched by session, by the sha1 of the whole folded reply where the record carries one (`sha1`; older records

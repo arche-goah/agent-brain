@@ -13,14 +13,36 @@
 #   Check:      scripts/loop-watchdog.sh check     (launchd, every 5 min)
 #   Start:      scripts/loop-watchdog.sh status --brief   (session-bootup: one line + exit 1
 #               when an armed state is stale, silent otherwise)
-# State: .claude-state/loop-watchdog.state (not in git).
+# State: .claude-state/loop-watchdog.<session id>.state (not in git), one per session: until 2026-12-17 one file
+#   served them all, so one session's turn end could beat or end another's guard. The session is
+#   CLAUDE_CODE_SESSION_ID, or `--session <id>` right after the command (`-` = the state without an id). Without an id
+#   (a terminal, an older harness, a file of an earlier version) it is .claude-state/loop-watchdog.state; a command
+#   typed in a session that has no state of its own acts on that one. `check` and `status --brief` read every state.
 set -euo pipefail
 # The state lives in the BRAIN, not in the directory above this script: mounted as the
 # submodule `core/`, that parent is core/ itself (measured 2026-10-11 for the watchers).
 . "$(cd "$(dirname "$0")" && pwd)/project-dir.sh"
 STATE_DIR="$(resolve_project_dir "$(cd "$(dirname "$0")" && pwd)")/.claude-state"
-STATE="$STATE_DIR/loop-watchdog.state"
+CMD="${1:-check}"; [ "$#" -eq 0 ] || shift
+state_of() { printf '%s' "$STATE_DIR/loop-watchdog${1:+.$1}.state"; }
+if [ "${1:-}" = "--session" ]; then
+  SID="${2:?--session needs an id, or - for the state without one}"; shift 2
+  if [ "$SID" = "-" ]; then SID=""; fi
+  SID="${SID//[^A-Za-z0-9_-]/_}"
+else
+  SID="${CLAUDE_CODE_SESSION_ID:-}"; SID="${SID//[^A-Za-z0-9_-]/_}"
+  own="$(state_of "$SID")"; bare="$(state_of "")"
+  if [ "$CMD" != arm ] && [ ! -f "$own" ] && [ ! -f "$own.stale" ] && { [ -f "$bare" ] || [ -f "$bare.stale" ]; }; then SID=""; fi
+fi
+STATE="$(state_of "$SID")"
+# Point SID, STATE and LABEL at one state file (the loops of `check` and `status --brief`).
+use_state() {
+  STATE="$1"; SID="${1##*/loop-watchdog}"; SID="${SID%.state}"; SID="${SID#.}"
+  LABEL="${SID:+ (session $SID)}"
+}
 mkdir -p "$STATE_DIR"
+# A scheduler may start this file with zsh, where a glob without a match ends the script.
+if [ -n "${ZSH_VERSION:-}" ]; then setopt nonomatch; fi
 
 notify() {  # macOS notification + log; Telegram deliberately NOT wired (rig chain stays separate)
   # A fixture must not put a notification on the operator's screen (LOOP_WATCHDOG_NO_NOTIFY).
@@ -36,7 +58,7 @@ notify() {  # macOS notification + log; Telegram deliberately NOT wired (rig cha
 # opened. launchd starts this script without the shell's PATH, so gh is also looked for at the
 # usual install places. Every outcome is a log line — a failed issue is never silent.
 issue_alarm() {  # $1 title, $2 optional body
-  local cfg repo gh="" c body="${2:-Raised by core/scripts/loop-watchdog.sh check at $(date '+%Y-%m-%d %H:%M'): the session that armed the loop stopped writing its heartbeat. The next session start reports it as well; clear it there with core/scripts/loop-watchdog.sh disarm.}"
+  local cfg repo gh="" c body="${2:-Raised by core/scripts/loop-watchdog.sh check at $(date '+%Y-%m-%d %H:%M'): the session that armed the loop stopped writing its heartbeat. The next session start reports it as well and names the command that clears it.}"
   cfg="$(dirname "$STATE_DIR")/.claude/rules/loop-watchdog.json"
   [ -f "$cfg" ] || return 0
   repo=$(sed -n 's/.*"issue_repo"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" | head -1)
@@ -74,23 +96,23 @@ hm() {  # epoch -> HH:MM. `date -r` means TWO things: BSD takes seconds, GNU tak
 # As long as the CORE TASK is still running, overrunning it is correct and must not
 # trigger an alarm — the deadline alarm only fires once the core has been reported
 # DONE and is still running anyway.
-case "${1:-check}" in
+case "$CMD" in
   arm)
-    dur="${4:-0}"                      # minimum runtime in minutes, 0 = no deadline
+    dur="${3:-0}"                      # minimum runtime in minutes, 0 = no deadline
     now=$(date +%s)
     dl=0; [ "$dur" -gt 0 ] 2>/dev/null && dl=$(( now + dur * 60 ))
-    printf '%s\n%s\n%s\n%s\n%s\n%s\n' "${2:?name missing}" "${3:-30}" "$now" "$now" "$dl" "0" > "$STATE"
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n' "${1:?name missing}" "${2:-30}" "$now" "$now" "$dl" "0" > "$STATE"
     if [ "$dl" -gt 0 ]; then
-      echo "armed: ${2} (max ${3:-30} min silence, runtime ${dur} min, end $(hm "$dl"))"
+      echo "armed: ${1} (max ${2:-30} min silence, runtime ${dur} min, end $(hm "$dl"))"
     else
-      echo "armed: ${2} (max ${3:-30} min silence, NO deadline)"
+      echo "armed: ${1} (max ${2:-30} min silence, NO deadline)"
     fi ;;
   beat)
     [ -f "$STATE" ] || { echo "no armed loop — beat ignored"; exit 0; }
     cd_flag=$(sed -n 6p "$STATE" 2>/dev/null || echo 0); cd_flag=${cd_flag:-0}
     { head -2 "$STATE"; date +%s; sed -n '4p;5p' "$STATE"; echo "$cd_flag"; } > "$STATE.tmp" \
       && mv "$STATE.tmp" "$STATE"
-    "$0" remaining ;;
+    "$0" remaining --session "${SID:--}" ;;
   core-done)
     # Marks: the CORE TASK is done. Only from now on is the deadline binding
     # (before that, overrunning is correct, see header). After this: remaining
@@ -98,7 +120,7 @@ case "${1:-check}" in
     [ -f "$STATE" ] || { echo "no loop armed"; exit 0; }
     { head -5 "$STATE"; echo "1"; } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
     echo "core task marked DONE"
-    "$0" remaining ;;
+    "$0" remaining --session "${SID:--}" ;;
   remaining)
     # IMPORTANT for the autonomous run: query after EVERY work step and only stop
     # once this reads 0 — not once the task list merely looks empty.
@@ -124,11 +146,13 @@ case "${1:-check}" in
   disarm)
     # `disarm --blocked "<reason>"`: a run that ends BLOCKED while nobody watches switched its only away-channel
     # off with a plain disarm (coherence register 2026-11-02 P1-13, fifth round after KS-110). The reason goes out
-    # on the alarm channel first, then the run ends as usual.
-    if [ "${2:-}" = "--blocked" ] && [ -f "$STATE" ]; then
-      reason="${3:-no reason given}"
-      echo "$(date '+%Y-%m-%d %H:%M:%S') loop '$(sed -n 1p "$STATE")' ended BLOCKED: $reason" >> "$STATE_DIR/loop-watchdog.log"
-      issue_alarm "BLOCKED: $(sed -n 1p "$STATE")" "The autonomous run '$(sed -n 1p "$STATE")' ended BLOCKED at $(date '+%Y-%m-%d %H:%M'): $reason. It needs a hand step or a decision; the next session start lists the open items."
+    # on the alarm channel first, then the run ends as usual. It goes out with nothing armed too: after a first
+    # BLOCKED end nothing is armed until the next working turn ends, and that turn may itself end BLOCKED.
+    if [ "${1:-}" = "--blocked" ]; then
+      reason="${2:-no reason given}"; name="not armed"
+      if [ -f "$STATE" ]; then name=$(sed -n 1p "$STATE"); fi
+      echo "$(date '+%Y-%m-%d %H:%M:%S') loop '$name' ended BLOCKED: $reason" >> "$STATE_DIR/loop-watchdog.log"
+      issue_alarm "BLOCKED: $name" "The autonomous run '$name' ended BLOCKED at $(date '+%Y-%m-%d %H:%M'): $reason. It needs a hand step or a decision; the next session start lists the open items."
     fi
     if [ -f "$STATE" ]; then
       start=$(sed -n 4p "$STATE" 2>/dev/null || echo 0); start=${start:-0}
@@ -145,37 +169,48 @@ case "${1:-check}" in
     else echo "no loop armed"; fi
     rm -f "$STATE.stale" ;;
   check)
-    [ -f "$STATE" ] || exit 0
+   for f in "$STATE_DIR"/loop-watchdog*.state; do
+    [ -f "$f" ] || continue
+    use_state "$f"
     name=$(sed -n 1p "$STATE"); maxmin=$(sed -n 2p "$STATE"); last=$(sed -n 3p "$STATE")
     dl=$(sed -n 5p "$STATE" 2>/dev/null || echo 0); dl=${dl:-0}
+    # a torn state file alarms (silent since 0); it must not end the loop before the other sessions are read
+    last=${last:-0}; maxmin=${maxmin:-30}
     silent=$(( ( $(date +%s) - last ) / 60 ))
     if [ "$silent" -ge "$maxmin" ]; then
-      notify "Loop '$name' silent for ${silent} min (limit ${maxmin}) — session presumably dead."
+      notify "Loop '$name'$LABEL silent for ${silent} min (limit ${maxmin}) — session presumably dead."
       mv "$STATE" "$STATE.stale"   # only ONE notification, no spam (lesson netwatch v2)
     elif [ "$dl" -gt 0 ] && [ "$(date +%s)" -ge "$dl" ] \
          && [ "$(sed -n 6p "$STATE" 2>/dev/null || echo 0)" = "1" ]; then
       # second alarm class: minimum time up, CORE reported DONE — and still running
       # anyway. With an OPEN core, overrunning is correct and deliberately stays quiet.
-      notify "Loop '$name': minimum time up and core done, but still running — check."
+      notify "Loop '$name'${LABEL}: minimum time up and core done, but still running — check."
       mv "$STATE" "$STATE.stale"
-    fi ;;
+    fi
+   done ;;
   status)
-    if [ "${2:-}" = "--brief" ]; then
+    if [ "${1:-}" = "--brief" ]; then
       # Session-start form (measured 2026-10-12: a crashed autonomous run leaves the state
       # file "armed", and without the instance's scheduler nothing ever says so). Same two
       # alarm classes as `check`, without notification or rename: silent (exit 0) when no
       # loop is armed or the last beat is within its own limit — a live run in a parallel
-      # session is not a finding; ONE line and exit 1 when the beat is older than the limit,
+      # session is not a finding; ONE line per state and exit 1 when the beat is older than the limit,
       # or the deadline passed with the core reported done (an open core may overrun, see
       # header). The caller prints the line as is.
       # An alarm `check` already raised moved the state to .stale — without this line the next
       # start said nothing about it (measured 2026-10-28 on the macOS instance: the bootup read
       # only the armed state, so the alarm that fired was the one case it never reported).
-      if [ ! -f "$STATE" ] && [ -f "$STATE.stale" ]; then
-        echo "!! loop-watchdog raised an alarm while no session watched: '$(sed -n 1p "$STATE.stale")' — $(grep -a 'Loop ' "$STATE_DIR/loop-watchdog.log" 2>/dev/null | tail -1 | cut -c1-160); read loop-watchdog.log, then clear it: core/scripts/loop-watchdog.sh disarm"
-        exit 1
+     # The line names the state's own session: a plain disarm of the reading session would end ITS guard.
+     found=0
+     for f in "$STATE_DIR"/loop-watchdog*.state "$STATE_DIR"/loop-watchdog*.state.stale; do
+      [ -f "$f" ] || continue
+      use_state "${f%.stale}"
+      if [ "$f" != "$STATE" ]; then
+        [ ! -f "$STATE" ] || continue   # armed again since: the armed state speaks for this session
+        name=$(sed -n 1p "$f"); found=1
+        echo "!! loop-watchdog raised an alarm while no session watched: '$name'$LABEL — $(grep -aF "Loop '$name'$LABEL" "$STATE_DIR/loop-watchdog.log" 2>/dev/null | tail -1 | cut -c1-200); read loop-watchdog.log, then clear it: core/scripts/loop-watchdog.sh disarm --session ${SID:--}"
+        continue
       fi
-      [ -f "$STATE" ] || exit 0
       name=$(sed -n 1p "$STATE"); maxmin=$(sed -n 2p "$STATE"); last=$(sed -n 3p "$STATE")
       dl=$(sed -n 5p "$STATE" 2>/dev/null || echo 0); dl=${dl:-0}
       cd_flag=$(sed -n 6p "$STATE" 2>/dev/null || echo 0); cd_flag=${cd_flag:-0}
@@ -187,13 +222,15 @@ case "${1:-check}" in
       stale=0
       [ "$silent" -ge "$maxmin" ] && stale=1
       [ "$dl" -gt 0 ] && [ "$now" -ge "$dl" ] && [ "$cd_flag" = "1" ] && stale=1
-      [ "$stale" -eq 1 ] || exit 0
-      echo "!! loop-watchdog still armed: '$name', last beat ${silent} min ago (limit ${maxmin} min), ${dl_txt} — an earlier autonomous run never disarmed it; if no such run is live, run: core/scripts/loop-watchdog.sh disarm"
-      exit 1
+      [ "$stale" -eq 1 ] || continue
+      found=1
+      echo "!! loop-watchdog still armed: '$name'$LABEL, last beat ${silent} min ago (limit ${maxmin} min), ${dl_txt} — an earlier autonomous run never disarmed it; if no such run is live, run: core/scripts/loop-watchdog.sh disarm --session ${SID:--}"
+     done
+     exit "$found"
     fi
     if [ -f "$STATE" ]; then
       echo "armed: $(sed -n 1p "$STATE"), last beat $(( ( $(date +%s) - $(sed -n 3p "$STATE") ) / 60 )) min ago"
-      "$0" remaining
+      "$0" remaining --session "${SID:--}"
     else echo "no loop armed"; fi ;;
-  *) echo "usage: $0 {arm <name> <max-silence-min> [runtime-min]|beat|remaining|disarm [--blocked <reason>]|check|status [--brief]}"; exit 2 ;;
+  *) echo "usage: $0 {arm <name> <max-silence-min> [runtime-min]|beat|remaining|disarm [--blocked <reason>]|check|status [--brief]} (--session <id|-> after the command)"; exit 2 ;;
 esac

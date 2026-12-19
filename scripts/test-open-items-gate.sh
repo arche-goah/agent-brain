@@ -322,10 +322,12 @@ check "slug in ASCII digraphs, reply with decomposed letters" "$f" allow "$EN"
 # item's class once for good, so the reply reports it handled instead of asking. Asking anyway
 # is not wrong here; leaving it out is. An ai item WITHOUT such a class still needs the question.
 S1="- [request|standing] 2026-10-14 core/request-mine-2026-10-14.md — peer-b: check the fixture run — first report (standing approval 'requests to this machine', granted 2026-10-11)"
-SG1="- standing approval — handle these, then report what was done (no question needed):"
+SG1="- standing approval — no question needed: report these as under way; merge, push and post only from the second turn, unless the first message orders the work:"
 SB="open for us — changes (PRs) by whose move: none; tasks for the operator: none; own work: the list below (no total for the operator)${NL}${SG1}${NL}${S1}"
 f="$T/20a.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "1 request handled under the standing approval: the fixture run is checked and answered."; } > "$f"
 check "standing item reported as handled" "$f" allow "$EN"
+f="$T/20j.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "The fixture-run request is under way (standing approval); its answer is posted in the next turn."; } > "$f"
+check "standing item reported as under way, outward step in the next turn" "$f" allow "$EN"
 f="$T/20b.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "1 request I can handle myself — shall I go ahead?"; } > "$f"
 check "standing item asked about anyway" "$f" allow "$EN"
 f="$T/20c.jsonl"; { boot_ok startup "$SB"; user "stand?"; asst "Brain clean."; } > "$f"

@@ -56,6 +56,11 @@ if (typeof A === 'string') { try { A = slashPaths(JSON.parse(A)) } catch (e) { A
 if (!A || !A.date || !A.scratch) throw new Error('brain-scan requires args {date:"YYYY-MM-DD", scratch:"<abs. path>"} — date via Bash `date +%F`, scratch = session scratchpad subfolder')
 const DATE = A.date
 const REPORT = `${REPORT_DIR}/scan-${DATE}.md`
+// Model routing per stage (rules/intelligence.md, "Model Routing"), the same block as the other audit workflows:
+// args.models = { <stage>: 'haiku'|'sonnet'|'opus'|… }. A stage without an entry or default inherits the session model.
+// Stages: machine (default 'haiku'), scan (default 'haiku'), report.
+const MODELS = (A.models && typeof A.models === 'object') ? A.models : {}
+const modelFor = (stage, fallback) => { const m = MODELS[stage] || fallback; return m ? { model: m } : {} }
 // Every stage's bulk output lives here; the report stage reads it from disk.
 const FINDINGS_DIR = `${A.scratch}/findings`
 
@@ -210,7 +215,7 @@ const prep = await agent(
   `Run exactly this one command with the Bash tool (timeout 600000 ms; on Windows use \`python\` if \`python3\` is not the real interpreter), and nothing else:
 ${PREP_CMD}
 Its LAST stdout line is a JSON object {"brain_scan_prep": {...}}. Return the inner object via StructuredOutput, values copied from that line — do not compute, summarise or re-run anything. If the command fails or prints no such line, return script_ok false and the error in error.`,
-  { label: 'machine', phase: 'Machine', model: 'haiku', effort: 'low', schema: {
+  { label: 'machine', phase: 'Machine', ...modelFor('machine', 'haiku'), effort: 'low', schema: {
     type: 'object', required: ['script_ok', 'machine_findings', 'machine_ok', 'decision_due', 'deep_check'],
     properties: {
       script_ok: { type: 'boolean' },
@@ -271,7 +276,7 @@ const scanFile = (slug) => `${FINDINGS_DIR}/scan-${slug}.json`
 const scanFiles = SCANS.map(s => scanFile(s.slug))
 const scanResults = await parallel(SCANS.map(s => () =>
   agent(`${SCAN_COMMON}\n\n${s.prompt}\n\nOUTPUT — you are the producer, you write exactly ONE file, the path named here, and no other; any path you report back is exactly this one: save your findings as JSON to ${scanFile(s.slug)} (mkdir -p ${FINDINGS_DIR}) with exactly this shape: {"section": "${s.slug}", "summary": "<3 sentences>", "findings": [<objects>]} where every object satisfies this JSON schema: ${JSON.stringify(FINDING_ITEM)}. The findings array is this scan's data and travels ONLY through that file — nothing of it comes back through your return value. After writing, MEASURE the file: count the findings array and the P0/P1 entries in it (node -e or jq, not from memory). Return via StructuredOutput: file (the path you wrote), finding_count, ok_count, p0_count, p1_count (all measured), summary.`,
-    { label: `scan:${s.slug}`, phase: 'Scan', model: 'haiku', schema: SCAN_RESULT_SCHEMA })
+    { label: `scan:${s.slug}`, phase: 'Scan', ...modelFor('scan', 'haiku'), schema: SCAN_RESULT_SCHEMA })
 ))
 const scans = scanResults.filter(Boolean)
 // First gate, claim level, before any report tokens are spent: every started scan
@@ -308,7 +313,7 @@ TASK 3 — update ${AUFTRAEGE} via Edit (if it exists): for every entry with exi
 
 RETURN via StructuredOutput: files_read (every data file you read, from your ls); finding_count = total findings in the data files incl. OK, MEASURED (node -e or jq); index = one object per index entry {key, severity, exit, merged}; decisions = the presented ones {key, question, recommendation}; deep_check_lines = number of lines starting "deep check suggested:" in the written report (grep -c); summary = 4-6 sentences incl. P0/P1 counts; findings = the 10 most important; report_path = ${REPORT} if written; report_bytes = \`wc -c < ${REPORT}\`. If a write was refused or failed: report_path "" and report_bytes 0 — never a path you did not write.
 AUTHORITATIVE numbers (machine-derived): ${rawCount} findings, ${nonOk} of them non-OK and needing an exit. A deviation in your returned counts aborts the run.`,
-  { label: 'report', phase: 'Report', schema: {
+  { label: 'report', phase: 'Report', ...modelFor('report'), schema: {
     type: 'object',
     required: ['files_read', 'summary', 'findings', 'finding_count', 'index', 'decisions', 'deep_check_lines', 'report_path', 'report_bytes'],
     properties: {

@@ -578,6 +578,8 @@ Measured the day the rule was written: one finding,
    `close-stamp.cjs`). A first wording named the target by reference to `shared-memory-channels.json`; it was dropped
    in review, because the sentence named a field that file does not carry.
 
+#7 by type (2026-12-17, agreed between the core contributors' AIs in the shared memory, request and reply of that day): the rule said every finding goes into the shared memory, an instance rule said only what the other side must decide or do now; a coherence scan found both readings held. Now a defect another instance can hit is a `note`, a design proposal is its PR, a `request` only when the other side must act now, and a review, approval or merge is mirrored by a `reply` naming the request in `answers:` - measured on the Windows instance the same day: six review requests stayed open up to twelve days although every review stood at the PR head, because no reply named them. The `note` type is bounded to the core, suites and the harness.
+
 Wording before the context diet of 2026-10-20, verbatim. The rule file now carries the condensed rule; this is the past state it was condensed from.
 
 ```text
@@ -819,6 +821,10 @@ does not apply to these items. Carried by
 and the addressee, otherwise the agent's `--classify` — and the repeat counter) and
 `core/helpers/open-items-gate.cjs` (Stop: blocks a first reply without that form, with an
 unclassified item, or in a session whose bootup never arrived).
+
+Since 2026-12-17 the first reply REPORTS an item under a standing approval; its merge, push or post starts in
+the second turn. Until then the rule, the list heading and the session-start line said "handle", while
+`core/helpers/start-report-gate.cjs` denied exactly that call in the first turn (coherence scan 2026-12-17).
 
 ### Session End
 

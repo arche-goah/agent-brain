@@ -145,6 +145,7 @@ out=$(ask s-b "the report says parallel sessions overlap — coordinate with the
 mkdir -p "$T/mut/helpers"; cp "$_D/../session-areas.json" "$T/mut/"   # the mutant reads the core's word list beside it
 cp "$_D/../helpers/published-text.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/published-text.cjs" "$T/"   # and its parser
 cp "$_D/../helpers/git-target.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/git-target.cjs" "$T/"   # and the shared git-target reader
+cp "$_D/../helpers/shell-segments.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/shell-segments.cjs" "$T/"   # and its command-word reader
 cp "$_D/../helpers/turn-kind.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/turn-kind.cjs" "$T/"   # and the transcript-folder rule
 sed -e 's/ || PEER_TEXT\.test(text)//' -e 's/|<agent-message|/|/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas.cjs"
 out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process.argv[1],prompt:process.argv[2]}))' "$B" "$HB" | node "$(native "$T/mut/helpers/session-areas.cjs")" prompt 2>&1)
@@ -194,7 +195,9 @@ process.stdout.write(JSON.stringify({
   same:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/y.py"]}}),par),
   cut:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/deep/z.cjs"]}}),sub),
   spec:f(s("x",{[r+"/scripts"]:{at,root:r,files:[]}}),sub),
-  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub)}));'
+  claim:f(s("x",{},[{path:r+"/scripts",at:new Date(now-36e5).toISOString()}]),sub),
+  inClaim:f(par,s("c",{},[{path:r+"/scripts/hooks",at:new Date(now-36e5).toISOString()}])),
+  inClaimReach:f(s("x",{[r+"/scripts"]:{at,root:r,files:[r+"/scripts/hooks/q.cjs"]}}),s("c",{},[{path:r+"/scripts/hooks",at:new Date(now-36e5).toISOString()}]))}));'
 out=$(node -e "$NEST" "$G" "$B")
 has "a file in the parent folder is no overlap with the peer's sub folder (2026-12-07)" "$out" '"nest":[]'
 has "the same from the other side" "$out" '"nestRev":[]'
@@ -202,6 +205,8 @@ has "two sessions writing the same folder still overlap" "$out" '"same":["both w
 has "a parent record whose file lies in the sub folder still overlaps it" "$out" '"cut":["both write /scripts/hooks"]'
 has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"spec":["both write /scripts/hooks"]'
 has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
+has "a file in the parent folder does not meet a peer's claim on a sub folder (2026-12-18)" "$out" '"inClaim":[]'
+has "a write that reaches into the claimed sub folder still meets the claim" "$out" '"inClaimReach":["claimed by c /scripts"]'
 sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
 grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
 cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"

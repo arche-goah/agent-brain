@@ -90,8 +90,12 @@ def class_of(word, classes):
 
 
 def run_class(r, classes):
-    """The class a spawn RAN on: `ran`, else (rows before #1087's review) the stated `model`, else the call's word."""
-    return class_of(r.get("ran") or r.get("model") or r.get("called"), classes)
+    """The class a spawn RAN on: `ran` where the row carries the field - null there (a call word that names no class,
+    agent-model-gate) means the call's word, never the stated `model` (review of #1087); rows before #1087's review,
+    without the field, read the stated `model`, else the call's word."""
+    if "ran" in r:
+        return class_of(r["ran"] or r.get("called"), classes)
+    return class_of(r.get("model") or r.get("called"), classes)
 
 
 def spawn_fit(repo, days=14, now=None):
