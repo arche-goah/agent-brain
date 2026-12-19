@@ -445,16 +445,21 @@ const GIT_BUILTIN = new Set(('add am annotate apply archive backfill bisect blam
 // mergetool f --help` and `git bisect run x --help` run the program), so for git it counts only right behind the subcommand.
 const EXPANDS = /[$*?{}[\]]/;   // the shell rewrites the word before git or gh reads it: what stands here is not what runs
 const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: its -o writes
+// The whole line in the part of the syntax bash, zsh and PowerShell read alike: plain words, one-piece quoted strings
+// with no escape before a quote, `;` `|` `||` `&&`, and output dropped or merged. Anything else (another redirect, $,
+// `, #, &, a line end, --%, a glued or curly quote, non-ASCII) is no help line and meets the rules. Four reviews of
+// #1073 each found a new form one shell splits another way than segments(); so the forms are listed, not the traps.
+const HELP_LINE = new RegExp('^(?:(?:' + [
+  String.raw`[\w./:+=~-]+`,
+  String.raw`"(?:[^"\\$` + '`' + String.raw`]|\\(?!["'\\]))*"`,
+  String.raw`'(?:[^'\\]|\\(?!["'\\]))*'`,
+  String.raw`[12]?>(?:&[12]|[ \t]?/dev/null)`,
+].join('|') + String.raw`)(?=[ \t;|&]|$)|[ \t]+|;|\|\|?|&&)+$`);
 function helpOnly(cmd) {
   try {
     const ss = require('./shell-segments.cjs');
-    // one line of plain ASCII, nothing substituted, no comment: a second command can hide in each (PowerShell `<# c #>; git
-    // stash` too). ASCII because the shells and words() split differently outside it: PowerShell takes curly quotes as
-    // quotes, bash keeps a no-break blank inside the word (review of #1073)
-    if (/[^\t\x20-\x7e]|[`#]|\$\(/.test(cmd.replace(/^[ \t\n]+|[ \t\n]+$/g, ''))) return false;
-    // a help call that writes (`gh --help > f`, `cat x > f; gh --help`) is no help-only call (review of #1073)
-    const unresolved = [];
-    if (ss.writeTargets(cmd, '', unresolved).length || unresolved.length) return false;
+    const line = cmd.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+    if (/[^\t\x20-\x7e]/.test(line) || !HELP_LINE.test(line)) return false;
     const seps = [];
     const segs = ss.segments(cmd, seps);
     let help = false;

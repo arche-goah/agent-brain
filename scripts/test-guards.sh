@@ -1093,6 +1093,14 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/help: PowerShell closes a string at a curly quote" PowerShell command $'gh pr merge --help "a\xe2\x80\x9c; git stash; \xe2\x80\x9cb"' block
   tr_probe "mechanism-guard/help: bash keeps a no-break blank in the word" Bash command $'git stash\xc2\xa0--help' block
   tr_probe "mechanism-guard/help: a help call with a line end (control)" Bash command $'git stash --help\n' allow
+  # plain ASCII the shells split another way than segments(): red with the helpOnly of 5c3d1425
+  tr_probe "mechanism-guard/help: an escaped quote in an ANSI-C string" Bash command "gh pr merge --help \$'it\\'s'; git stash" block
+  tr_probe "mechanism-guard/help: --help as a here-string" Bash command 'gh run watch 5 <<< --help' block
+  tr_probe "mechanism-guard/help: --help as an input file" Bash command 'gh run watch 5 < --help' block
+  tr_probe "mechanism-guard/help: a backslash before the closing quote in PowerShell" PowerShell command 'gh pr merge --help "C:\\"; git stash' block
+  tr_probe "mechanism-guard/help: PowerShell stop-parsing token" PowerShell command "gh run watch 5 --help --% ' | git stash" block
+  tr_probe "mechanism-guard/help: output merged and filtered (control)" Bash command "git stash --help 2>&1 | grep -aE 'a\\|b' | head -5" allow
+  tr_probe "mechanism-guard/help: a quoted Windows path (control)" Bash command 'git -C "C:\Program Files\x" stash --help 2>/dev/null' allow
   tr_probe "mechanism-guard/core rule: a rev-parse range as one path" Bash command 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
   tr_probe "mechanism-guard/core rule: a rev-parse parent list as one path" Bash command 'REV=$(git rev-parse HEAD^@); git checkout $REV -- x' block
   tr_probe "mechanism-guard/core rule: a rev-parse flag that prints a second word" Bash command 'REV=$(git rev-parse --parents HEAD); git checkout $REV -- x' block
