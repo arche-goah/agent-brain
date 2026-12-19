@@ -9,10 +9,8 @@
 set -u
 _D="$(cd "$(dirname "$0")" && pwd)"; ROOT="$_D/.."
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-fail=0
+. "$_D/fixture-lib.sh"
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
-ok()  { echo "  OK   $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
 cat > "$TMP/throwing-input.cjs" <<'JS'
 const parse = JSON.parse;
 JSON.parse = function (s, ...a) {
@@ -27,7 +25,6 @@ while IFS= read -r g; do
   if [ "$rc" -ne 0 ]; then ok "$g: a crash leaves with exit $rc"; else bad "$g: a crash leaves with exit 0 - the call passes unseen"; fi
   case "$rc" in 0) ;; *) case "$err" in *'probe: crash'*) ok "$g: the crash is named";; *) bad "$g: exit $rc without the crash: ${err:0:200}";; esac;; esac
   printf 'no json' | CLAUDE_PROJECT_DIR="$(native "$TMP")" node "$(native "$ROOT/helpers/$g.cjs")" >/dev/null 2>&1; rc=$?
-  [ "$rc" -eq 0 ] && ok "$g: unparsable input is nothing to check" || echo "  NOTE $g: unparsable input leaves with exit $rc"
+  [ "$rc" -eq 0 ] && ok "$g: unparsable input is nothing to check" || bad "$g: unparsable input leaves with exit $rc"
 done <<< "$gates"
-echo
-[ "$fail" -eq 0 ] && echo "gate-crash: all cases pass" || { echo "gate-crash: FAILURE"; exit 1; }
+fixture_end
