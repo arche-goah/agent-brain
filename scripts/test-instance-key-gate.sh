@@ -196,6 +196,35 @@ lvprobe "fork behind upstream: a fragment already on the upstream base does not 
 lvprobe "the same with --base main" "$FK" "gh pr create -R o/market --base main --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 printf '%s\n' '- **mine.** (test: T0)' > "$FK/changelog.d/mine.md"
 lvprobe "negative control: the fork PR's own fragment without a level blocks" "$FK" "gh pr create -R o/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" block
+# The branch the PR carries (second review of #1133): `--head` names one this checkout has while it stands on another.
+gc() { git -C "$FK" -c user.email=t@t -c user.name=t "$@"; }
+rm "$FK/changelog.d/mine.md"
+for k in bad good; do
+  gc checkout -q -b "$k" upstream/main
+  [ "$k" = bad ] && l='' || l=' (level: writer; higher: design — not needed yet; debt: none)'
+  printf '%s\n' "- **$k.** (test: T0)$l" > "$FK/changelog.d/$k.md"; gc add -A; gc commit -qm "$k"
+done
+gc checkout -q main
+lvprobe "--head names a branch with a fragment without level, the checkout stands on main" "$FK" "gh pr create -R o/market --head me:bad --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "--head names a branch with a good fragment" "$FK" "gh pr create -R o/market --head=good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+printf '%s\n' '- **stray.** (test: T0)' > "$FK/changelog.d/stray.md"
+lvprobe "--head names another branch: a stray file of the checkout is not the PR's" "$FK" "gh pr create -R o/market -H good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "--head names a branch this checkout does not know: the checkout is read" "$FK" "gh pr create -R o/market --head me:gone --title t --body \"b <!-- instance-key: $KEY -->\"" block
+rm "$FK/changelog.d/stray.md"
+# Every address form gh and git take, through the one reader (pr-repo.cjs slug)
+lvprobe "-R as a URL" "$FK" "gh pr create -R https://github.com/o/market.git --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "-R in the scp form" "$FK" "gh pr create -R git@github.com:o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+git -C "$FK" remote set-url upstream https://github.com/o/market/
+lvprobe "a remote address with a slash at its end" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+git -C "$FK" remote set-url upstream "$T/a b/o/market"
+lvprobe "a remote that is a local path with a space" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "the same remote, another target" "$FK" "gh pr create -R o/other --head good --title t --body \"b <!-- instance-key: $KEY -->\"" block
+# The target's default branch, where it is not main; and origin before another remote of the same repo
+git -C "$FK" update-ref refs/remotes/upstream/master refs/remotes/upstream/main; git -C "$FK" update-ref -d refs/remotes/upstream/main
+lvprobe "the target's default branch is master" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+git -C "$FK" remote add aaa https://github.com/o/market.git; git -C "$FK" remote set-url origin https://github.com/o/market.git
+git -C "$FK" update-ref refs/remotes/origin/main refs/remotes/upstream/master
+lvprobe "two remotes are the target: the base is read on origin" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 # The PR's own fragments, not the base's (2026-11-06, macOS instance, pin v2.1.3: a one-file suite PR
 # was held for eleven fragments already on the suite's main). Base = origin/HEAD, else origin/main.
 SU="$T/suite"; git init -q -b main "$SU"; mkdir -p "$SU/changelog.d"
