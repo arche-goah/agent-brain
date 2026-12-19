@@ -460,8 +460,10 @@ function modelSays(key, transcriptPath, cwd, ts, text) {
  * whether autonomous is meant and wait for your answer, all night if need be. Shall such an unambiguous sentence count as
  * a yes from now on?" - "Yes, start directly (Recommended)"). The record alone decides: no word list reads an absence,
  * so without a record (no classifier, or its record not written yet) the mode word opens the question as before. An
- * absence alone, an order alone, and a sentence ABOUT the mode (mode_change false) switch nothing new.
+ * absence alone, an order alone, and a sentence ABOUT the mode (mode_change false) switch nothing new. Words that ask for
+ * the opposite (staysAsked) win over the record: a disagreement is never resolved towards autonomous (2026-11-17).
  */
+const staysAsked = (w, s) => w.off.test(s) || INTER.test(s);   // an off-word, or the interactive mode by name
 function awayOrder(m) {
   return Boolean(m && m.absent === true && m.orders_task === true && m.mode_change !== false && m.mode_on === true && m.mode_off !== true);
 }
@@ -628,7 +630,7 @@ function promptModes(transcriptPath, cwd) {
           if (byModel) {
             // an absence with an order (awayOrder below) is the model's alone: no word list stands beside it
             // ... read on THIS answer's own record (forwardOnly): an earlier answer to the same question matches by text
-            aAway = awayOrder(intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true));
+            aAway = awayOrder(intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true)) && !staysAsked(w, a);
             if (!wants || (ia.mode_on && !wordsOn && !aAway)) continue;   // no mode order in it, or model on and words not
             aOff = Boolean(ia.mode_off);
             aOn = !aOff && Boolean(ia.mode_on);
@@ -706,7 +708,8 @@ function promptModes(transcriptPath, cwd) {
     // exactly THIS prompt (intentExact): the loose match let an earlier prompt's order switch on a bare "I'm away" or
     // "go on" whose own record was missing (Windows review of #1118).
     const ownRec = intentExact(known, d.timestamp, t);
-    const away = on && awayOrder(ownRec);
+    // Pasted text beside the words keeps the question: the record was made from both, so the order may be the paste's.
+    const away = on && awayOrder(ownRec) && !staysAsked(w, own) && own.trim() === text.trim();
     // A session close ends the mode at once and asks nothing (BUILTIN_CLOSE above) - read by the close words OR by this
     // prompt's classifier record (`closes_session`; step 6 of the operator's order of 2026-12-11 to read the classifier beside
     // every word list that holds). The record only ADDS a close the words missed; it never removes a word hit. Replay on the
@@ -720,7 +723,7 @@ function promptModes(transcriptPath, cwd) {
     // new run when the next prompt was a bare "ok" before its own record landed (Windows review of #1122). A record that also
     // reads a mode order keeps the order ("work the points autonomously, then close the session").
     if (w.close.test(own) || (ownRec && ownRec.closes_session === true && !ownRec.mode_on)) { on = false; off = true; asks = false; confirm = null; }
-    else if (confirming && on && !running && !away) { confirm = { direction: 'autonomous', text: own, at, unread: !intent }; on = false; }
+    else if (confirming && on && !running && !away) { confirm = { direction: 'autonomous', text: own, at, unread: !ownRec }; on = false; }
     else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }
     else if (confirming && (on || off)) confirm = null; // the operator named the mode in force: nothing left to confirm
     // "Continue autonomously, unless there are questions that need me - then bring them" asks for the questions AND

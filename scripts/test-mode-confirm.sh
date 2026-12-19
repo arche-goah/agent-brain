@@ -380,6 +380,25 @@ printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"a
 amode "an answer with an absence and an order switches at once" "$T/aw5.jsonl" autonomous
 printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":false},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
 amode "control: the same answer without an absence only opens the question" "$T/aw5.jsonl" interactive
+# words that ask for the opposite win over the record, and a paste beside the words keeps the question (second review of #1118)
+P5="I'm away now, work through the open list, but back to normal mode"
+tuser 2026-12-17T22:40:00Z "$P5" > "$T/aw10.jsonl"
+prec aw10 2026-12-17T22:40:03Z "$P5" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "an off-word beside an absence with an order switches nothing" "$T/aw10.jsonl" interactive
+{ printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w2","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"The list"},{"label":"Stay interactive"}]}]}}]}}\n' "$(js "$QA")"
+  printf '{"type":"user","timestamp":"2026-12-17T22:41:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w2","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QA\"=\"Stay interactive\". You can now continue")"
+} > "$T/aw11.jsonl"
+printf '{"at":"2026-12-17T22:41:03Z","session":"aw11","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+amode "the chosen option 'Stay interactive' stays interactive against an absence record" "$T/aw11.jsonl" interactive
+P6="$(printf '%s\n<pasted_content id="1">\nnotes of another day\n</pasted_content id="1">' "$P1")"
+tuser 2026-12-17T22:50:00Z "$P6" > "$T/aw12.jsonl"
+prec aw12 2026-12-17T22:50:03Z "$P6" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "an absence with an order beside a paste does not switch by itself" "$T/aw12.jsonl" interactive
+apend "... it opens the question" "$T/aw12.jsonl" autonomous
+# an earlier prompt's loose match is not this prompt's record: the hold still says the record is not read yet
+{ tuser 2026-12-17T22:55:00Z "I'm away now, work the list"; tuser 2026-12-17T22:56:00Z "I'm away now"; } > "$T/aw13.jsonl"
+prec aw13 2026-12-17T22:55:03Z "I'm away now, work the list" true true false false > "$AW/.claude-state/intent-classifier.jsonl"
+[ "$(node -e 'const p=require(process.argv[1]).confirmPending(process.argv[2],process.argv[3]);process.stdout.write(p&&p.unread?"unread":"read")' "$(native "$M")" "$(native "$T/aw13.jsonl")" "$(native "$AW")")" = unread ] && ok "an earlier prompt's record does not count as this prompt's: still unread" || bad "an earlier prompt's record was taken as this prompt's own"
 # a record of an EARLIER prompt never switches this one (Windows review of #1118): the own record is missing or failed
 P8="I'm away now, work the list"; P8B="I'm away now"
 { tuser 2026-12-17T23:00:00Z "$P8"; tuser 2026-12-17T23:03:00Z "close the session"; tuser 2026-12-17T23:10:00Z "$P8B"; } > "$T/aw8.jsonl"
