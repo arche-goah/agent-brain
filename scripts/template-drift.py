@@ -32,6 +32,7 @@ The invariants:
      (Windows instance 2026-11-05: MODE-LOG was missing and nothing said so) - a note, not a `!!`;
   5. every top-level setting of `core/templates/settings.json` with a plain value (`viewMode`) is set in the brain's
      project settings, to the template's value or its own (operator 2026-11-26: focus view as the core default) - a note.
+     The same for every variable of the template's `env` block.
 Anything else is named at every session start, loudly, as long as it stands.
 
 Usage:
@@ -154,7 +155,8 @@ def project_drift(repo, template):
 
 def key_drift(repo, template):
     """Invariant 5: a top-level setting of the template with a plain value (string, number, bool - `viewMode`) that the
-    brain's .claude/settings.json does not set at all. A brain that sets its own value is not behind; it chose."""
+    brain's .claude/settings.json does not set at all, and every variable of its `env` block likewise. A brain that sets
+    its own value is not behind; it chose."""
     tpl = load(template) or {}
     here = load(pathlib.Path(repo) / ".claude" / "settings.json")
     if here is None:
@@ -163,6 +165,8 @@ def key_drift(repo, template):
     local = load(pathlib.Path(repo) / ".claude" / "settings.local.json") or {}
     gone = [f'"{k}": {json.dumps(v)}' for k, v in tpl.items()
             if not k.startswith("_") and isinstance(v, (str, int, float, bool)) and k not in here and k not in local]
+    env_set = {**(here.get("env") or {}), **(local.get("env") or {})}
+    gone += [f'env "{k}": {json.dumps(v)}' for k, v in (tpl.get("env") or {}).items() if k not in env_set]
     if not gone:
         return None
     return (f"note: settings: {len(gone)} setting(s) of the core template are not in this brain's .claude/settings.json "
