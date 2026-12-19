@@ -367,6 +367,17 @@ FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a
 DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
 
 
+def node_test(opts):
+    """`--test` among node's LEADING options only - after inline text or the script it is that program's argv
+    (`node -e 1 --test`, review of #1095 at 680de967)."""
+    for o in opts:
+        if o == "--test":
+            return True
+        if not o.startswith("-") or o in ("--eval", "--print") or (not o.startswith("--") and set(o[1:]) & {"e", "p"}):
+            return False
+    return False
+
+
 def form_only(cmd):
     """True unless some part of the check runs a program from a file or reads git/gh state beyond a word or a file."""
     for part in SPLIT.split(cmd.strip()):
@@ -404,10 +415,13 @@ def form_only(cmd):
         # and so is a relative path whose file name has no dot (`./scripts/brain-selftest`, `scripts/run`); a relative
         # path to a document (`docs/x.md`) is not a program, and an absolute path (`/usr/bin/grep`, a quoted
         # `"C:\Program Files\...\node.exe"`) is read by its head like any command (review of #1095)
+        # a relative path to an interpreter (`.venv/bin/python -c 1`, `./node_modules/.bin/node -e 1`) is read by its
+        # head, so inline() sees the flag (review of #1095 at 680de967)
         if re.search(r"[/\\]", w0) and (SCRIPT.search(w0) or (
-                not re.match(r"^(?:/|[A-Za-z]:[/\\]|\\\\)", w0) and "." not in re.split(r"[/\\]", w0)[-1])):
+                head not in RUNNERS and not re.match(r"^(?:/|[A-Za-z]:[/\\]|\\\\)", w0)
+                and "." not in re.split(r"[/\\]", w0)[-1])):
             return False
-        if head in SELF_RUN or (head == "node" and "--test" in words[1:]):
+        if head in SELF_RUN or (head == "node" and node_test(words[1:])):
             return False                      # bare, they run the repo's files (`node --test` like pytest)
         if head == "ssh":
             # a remote run counts as a run when the remote command does (review of #1069): read it like a local check

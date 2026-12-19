@@ -152,6 +152,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check(f3.get("flaw") == 3, f"#1087: rows with a flaw counted per agent type (got {f3.get('flaw')})")
     rc, out = run("--repo", str(repo3), "--project-dir", miss)
     check("flawed 3" in out, "#1087: the flaw count is printed in the model-fit line")
+    # review of #1087 (follow-up): `ran: null` (a call word naming no class) is the call's word, never the stated class
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rp", Path(__file__).resolve().parent / "run-price.py")
+    rp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rp)
+    cls = ["haiku", "sonnet", "opus", "fable"]
+    got = rp.run_class({"model": "haiku", "called": "gpt-x", "ran": None}, cls)
+    check(got == "gpt-x", f"ran: null falls back to the call's word, not the stated class (got {got})")
+    check(rp.run_class({"model": "sonnet", "called": "haiku"}, cls) == "sonnet",
+          "control: a row without `ran` still reads the stated class")
 
 print(f"\nrun-price:{'FAIL' if fails else 'all passed'} ({fails} failure(s))")
 sys.exit(1 if fails else 0)

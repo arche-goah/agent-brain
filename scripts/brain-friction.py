@@ -100,6 +100,7 @@ def is_fixture(basename):
 
 
 # --- 2. a check that reads settings.json cannot see indirection ---------------
+HOOKS_READ = re.compile(r"""\[\s*['"]hooks['"]\s*\]|\.get\(\s*['"]hooks['"]|\.hooks\b|\.hooks\?\.""")
 # This is the exact class that was measured: the subject moved behind a dispatcher and
 # the check kept matching on the old shape.
 if checks:
@@ -123,7 +124,11 @@ if checks:
         # config, registered_via_dispatcher) was reported blind every session.
         if "stop-checks" in text:
             continue
-        if "settings.json" in text and re.search(r'hooks?\b', text):
+        # It must READ the hooks of settings.json - index or attribute `hooks` - not only name the file or a helper.
+        # Measured 2026-12-18 on a macOS instance: topic-session.py (reads settings.json for enabledPlugins, names
+        # session-mode.cjs in its docstring) and compact-handover.cjs (names settings.json for autoCompactWindow,
+        # require()s handover-context-gate.cjs as a library) were both reported blind; neither reads a hook entry.
+        if "settings.json" in text and HOOKS_READ.search(text):
             # The helper name must appear in CODE: a file that only mentions a helper in a
             # comment does not match on it. Measured 2026-10-19 on a macOS instance:
             # mechanism-guard.cjs names question-gate.cjs in one comment line and was
@@ -195,8 +200,10 @@ for name in manual:
         # A MENTION IS NOT A CALL — third instance of that class in one day, this time
         # produced by the tool that looks for it. An invocation has a runner in front
         # of it; a docstring naming a script does not.
+        # The runner is a WORD of its own: "sh" inside another script's name (a table row "other-ssh.sh/<tool>") is
+        # no runner (2026-12-18, an inventory script listing two hand tools was reported as their caller).
         invoke = re.compile(
-            r'(?:bash|sh|node|python3?|\$PY|\$PYTHON|\./|exec |subprocess[^\n]*?)'
+            r'(?:(?<![\w./$-])(?:bash|sh|node|python3?)\b|\$PY\b|\$PYTHON\b|\./|\bexec |subprocess[^\n]*?)'
             r'[^\n]{0,40}' + re.escape(name))
         # A FIXTURE IS NOT A SCHEDULER. The note below already says being USED by
         # another tool is fine — and then this check reported exactly that case,

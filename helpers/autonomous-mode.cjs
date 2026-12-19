@@ -467,6 +467,13 @@ const staysAsked = (w, s) => w.off.test(s) || INTER.test(s);   // an off-word, o
 function awayOrder(m) {
   return Boolean(m && m.absent === true && m.orders_task === true && m.mode_change !== false && m.mode_on === true && m.mode_off !== true);
 }
+// ... and nothing in the words against it - one reader for a prompt and for a question-tool answer, so a guard never
+// stands in only one of the two (second review of #1118): an off-word or the interactive mode, a close word, and pasted
+// text beside the words (the record was made from both, so the order may be the paste's).
+function leavesWithOrder(w, record, text) {
+  const own = operatorWords(text);
+  return awayOrder(record) && !staysAsked(w, own) && !w.close.test(own) && own.trim() === text.trim();
+}
 
 /**
  * Every operator word of the transcript in order, each with the latch AFTER it:
@@ -630,7 +637,9 @@ function promptModes(transcriptPath, cwd) {
           if (byModel) {
             // an absence with an order (awayOrder below) is the model's alone: no word list stands beside it
             // ... read on THIS answer's own record (forwardOnly): an earlier answer to the same question matches by text
-            aAway = awayOrder(intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true)) && !staysAsked(w, a);
+            // ... and never against a mode-confirm question answered in the same call: that answer decides for the call
+            aAway = !pairs.some(([pq, , pid]) => pid === id && confirmQs.has(`${pid}\n${pq}`))
+              && leavesWithOrder(w, intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true), a);
             if (!wants || (ia.mode_on && !wordsOn && !aAway)) continue;   // no mode order in it, or model on and words not
             aOff = Boolean(ia.mode_off);
             aOn = !aOff && Boolean(ia.mode_on);
@@ -708,8 +717,7 @@ function promptModes(transcriptPath, cwd) {
     // exactly THIS prompt (intentExact): the loose match let an earlier prompt's order switch on a bare "I'm away" or
     // "go on" whose own record was missing (Windows review of #1118).
     const ownRec = intentExact(known, d.timestamp, t);
-    // Pasted text beside the words keeps the question: the record was made from both, so the order may be the paste's.
-    const away = on && awayOrder(ownRec) && !staysAsked(w, own) && own.trim() === text.trim();
+    const away = on && leavesWithOrder(w, ownRec, text);
     // A session close ends the mode at once and asks nothing (BUILTIN_CLOSE above) - read by the close words OR by this
     // prompt's classifier record (`closes_session`; step 6 of the operator's order of 2026-12-11 to read the classifier beside
     // every word list that holds). The record only ADDS a close the words missed; it never removes a word hit. Replay on the

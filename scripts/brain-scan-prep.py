@@ -465,6 +465,22 @@ def new_holds(repo, last_date):
                     "(a record line, not a hold: Manifest 3, the lowest level that carries it)")]
 
 
+def model_fit(repo):
+    """The model-fit record's reader, run by the scan (review of #1087: run-price's fit and `flaw` count reached a reader
+    only by hand). One line: a finding where spawns ran over or under the class their task needs or wrote no fitting
+    Model line, else a note with the count."""
+    fits = RUN_PRICE.spawn_fit(repo)
+    if not fits:
+        return []
+    tot = {k: sum(v[k] for v in fits.values()) for k in ("n", "over", "under", "flaw")}
+    per = "; ".join(f"{t} {v['n']} (over {v['over']}, under {v['under']}, flawed {v['flaw']})" for t, v in sorted(fits.items()))
+    if tot["over"] or tot["under"] or tot["flaw"]:
+        return [F("P2", f"model fit, last 14 days: {tot['over']} spawn(s) over and {tot['under']} under the class their task "
+                        f"needs, {tot['flaw']} with a missing or mismatched Model line, of {tot['n']} - {per} "
+                        "(details: scripts/run-price.py)")]
+    return [F("INFO", f"model fit, last 14 days: {tot['n']} spawn(s), every one on a fitting class with its Model line")]
+
+
 def machine(repo, core, last_date, today):
     py = sys.executable or "python3"
     bash = shutil.which("bash") or "bash"
@@ -553,6 +569,7 @@ def machine(repo, core, last_date, today):
         findings += map_root_cause(*out["root-cause-gate.cjs"])
     findings += unread_logs(repo, core)
     findings += new_holds(repo, last_date)
+    findings += model_fit(repo)
     if missing:
         findings.append(F("INFO", f"not available in this core checkout: {', '.join(missing)}"))
     return findings, sorted(run_jobs)

@@ -116,6 +116,25 @@ case "$out" in *'"deny"'*) bad "a yes was read as a deferral: $out";; *) ok "sam
 # 10h. a deferral on ANOTHER subject in the same session does not hold an unrelated question
 out="$(STUB_OUT='{"same":[]}' pre s-def 'DMX termination at the end of the chain: standard terminator or self-built, later or now?')"
 case "$out" in *'"deny"'*) bad "unrelated question held by a deferral: $out";; *) ok "unrelated question passes";; esac
+# 10i. the prompt classifier's record of the answer (intent-classifier.cjs, mode "answer", field `defers`) decides in place
+#      of the deferral words (wortmuster-05-frage-2026-12-11); no record = the words (10f)
+irec() { node -e 'const [s,q,a,d]=process.argv.slice(1);require("fs").appendFileSync(process.env.CLAUDE_PROJECT_DIR+"/.claude-state/intent-classifier.jsonl",JSON.stringify({at:new Date().toISOString(),mode:"answer",session:s,model:{defers:d==="null"?null:d==="true"},prompt:`Question: ${q}\nAnswer: ${a}`.slice(0,160)})+"\n")' "$@"; }
+mkdir -p "$P/.claude-state"
+printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"s-cls","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"%s"}}}' "$DQ1" "$DQ1" "$DA1" | run
+irec s-cls "$DQ1" "$DA1" false
+out="$(STUB_OUT='{"same":[]}' pre s-cls "$DQ2")"
+case "$out" in *'"deny"'*) bad "a deferral word the classifier read as a decision still held: $out";; *) ok "the classifier's no-deferral releases a deferral word";; esac
+DA3='plan first; the onboarding waits for another round'
+printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"s-cls2","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"%s"}}}' "$DQ1" "$DQ1" "$DA3" | run
+out="$(STUB_OUT='{"same":[]}' pre s-cls2 "$DQ2")"
+case "$out" in *'"deny"'*) bad "an answer without deferral words and without a record held: $out";; *) ok "no deferral word, no record: passes";; esac
+irec s-cls2 "$DQ1" "$DA3" true
+out="$(STUB_OUT='{"same":[]}' pre s-cls2 "$DQ2")"
+case "$out" in *'"permissionDecision":"deny"'*"deferred"*) ok "a postponement in other words, read by the classifier, holds";; *) bad "the classifier's deferral did not hold: $out";; esac
+printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"s-cls3","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"%s"}}}' "$DQ1" "$DQ1" "$DA1" | run
+irec s-cls3 "$DQ1" "$DA1" null
+out="$(STUB_OUT='{"same":[]}' pre s-cls3 "$DQ2")"
+case "$out" in *'"permissionDecision":"deny"'*) ok "a record that does not know (defers null) leaves the deferral words in charge";; *) bad "an unknown reading released the hold: $out";; esac
 printf '{"register":"reg.jsonl"}' > "$P/.claude/rules/decision-register.json"
 
 # 11. backfill from a transcript, dedupe on the second run

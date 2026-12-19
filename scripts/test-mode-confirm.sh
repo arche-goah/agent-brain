@@ -395,6 +395,31 @@ tuser 2026-12-17T22:50:00Z "$P6" > "$T/aw12.jsonl"
 prec aw12 2026-12-17T22:50:03Z "$P6" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
 amode "an absence with an order beside a paste does not switch by itself" "$T/aw12.jsonl" interactive
 apend "... it opens the question" "$T/aw12.jsonl" autonomous
+# ... and the same guards stand in an ANSWER (third review of #1118): red with the helper of 8312766e
+awans() { # <session> <answer>: an answer to QA whose own record reads an absence with an order
+  { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w3","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"a"},{"label":"b"}]}]}}]}}\n' "$(js "$QA")"
+    printf '{"type":"user","timestamp":"2026-12-17T22:52:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w3","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QA\"=\"$2\". You can now continue")"
+  } > "$T/$1.jsonl"
+  awrec "$1"; }
+awrec() { printf '{"at":"2026-12-17T22:52:03Z","session":"%s","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$1" "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"; }
+awans aw14 "a <pasted_content id=\"1\">I'm away now, work the list</pasted_content id=\"1\">"
+amode "a paste inside an answer does not switch by itself" "$T/aw14.jsonl" interactive
+awans aw15 "a; I'm away, work the rest. Close the session"
+amode "a close word inside an answer wins over the absence" "$T/aw15.jsonl" interactive
+awans aw16 "a; I'm away, work the rest of the list"
+amode "control: the same answer without them switches" "$T/aw16.jsonl" autonomous
+# one call, two answers: the answered mode-confirm question decides for the call, in either order
+awtwo() { # <session> <first question json> <second question json> <answers text>
+  { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w4","name":"AskUserQuestion","input":{"questions":[%s,%s]}}]}}\n' "$2" "$3"
+    printf '{"type":"user","timestamp":"2026-12-17T22:52:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w4","content":%s}]}}\n' "$(js "Your questions have been answered: $4. You can now continue")"
+  } > "$T/$1.jsonl"
+  awrec "$1"; }
+JM='{"question":"Mode?","header":"mode-confirm","options":[{"label":"The open list"},{"label":"Stay interactive"}]}'
+JQ="{\"question\":$(js "$QA"),\"header\":\"order\",\"options\":[{\"label\":\"a\"},{\"label\":\"b\"}]}"
+awtwo aw17 "$JM" "$JQ" "\"Mode?\"=\"Stay interactive\", \"$QA\"=\"a; I'm away, work on\""
+amode "'Stay interactive' decides for its call against a later answer" "$T/aw17.jsonl" interactive
+awtwo aw18 "$JQ" "$JM" "\"$QA\"=\"a; I'm away, work on\", \"Mode?\"=\"Stay interactive\""
+amode "... and against an earlier one" "$T/aw18.jsonl" interactive
 # an earlier prompt's loose match is not this prompt's record: the hold still says the record is not read yet
 { tuser 2026-12-17T22:55:00Z "I'm away now, work the list"; tuser 2026-12-17T22:56:00Z "I'm away now"; } > "$T/aw13.jsonl"
 prec aw13 2026-12-17T22:55:03Z "I'm away now, work the list" true true false false > "$AW/.claude-state/intent-classifier.jsonl"
