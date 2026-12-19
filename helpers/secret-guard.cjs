@@ -368,8 +368,10 @@ async function main() {
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
 
+  let data = null;
+  try { data = JSON.parse(input); } catch (e) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+  if (!data) return console.log('{}');
   try {
-    const data = JSON.parse(input);
     const { tool_name, tool_input, session_id, cwd, permission_mode } = data;
 
     if (!PATH_TOOLS.concat(['Bash', 'PowerShell', 'Monitor']).includes(tool_name)) {
@@ -399,7 +401,7 @@ async function main() {
     console.log('{}');
   } catch (e) {
     log({ decision: 'error', error: e.message });
-    console.log('{}');
+    throw e;   // a crash is no verdict: exit 1, and pretool-dispatcher.cjs holds the call and names it
   }
 }
 
