@@ -106,6 +106,16 @@ vstub '{condition:false,condition_action:["merge"]}'
 out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it")))' "$H")
 case "$out" in *'"condition_action":[]'*'' ) ok "no condition, no held action (control)";; *) bad "condition_action without condition: $out";; esac
 case "$out" in *'"present":false'*'"go_on_offer":false'*) ok "an answer without the new keys records them false (control)";; *) bad "missing keys: $out";; esac
+# 2026-12-18 (wortmuster-05-frage-2026-12-11): `defers`, read by decision-register.cjs for an answer that postpones
+for v in '{asks_open:false,mode_change:false}' '{defers:"true"}'; do
+  vstub "$v"
+  out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("later")))' "$H")
+  case "$out" in *'"defers":null'*) ok "an answer without a bool for defers records null, not false ($v)";; *) bad "defers unknown: $out";; esac
+done
+vstub '{defers:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("Question: start the onboarding now?\nAnswer: plan first, another round")))' "$H")
+case "$out" in *'"defers":true'*) ok "the verdict carries defers";; *) bad "defers missing: $out";; esac
+grep -q '^defers: ' "$H" && grep -q '"defers": bool' "$H" && ok "the instruction asks for defers" || bad "the instruction lacks defers"
 vstub '{condition:true}'
 out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it once CI is green")))' "$H")
 case "$out" in *'"condition_action":null'*) ok "a condition without a list records null, not 'holds nothing back' (the gate releases on [])";; *) bad "condition without list: $out";; esac

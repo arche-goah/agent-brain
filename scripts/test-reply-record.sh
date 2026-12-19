@@ -89,6 +89,16 @@ wait
 # an unwired log (not written for a week) is not waited for: the words decide at once
 U='Fine. I will run the replay next.'
 rec s1 "$U" "$M_NO"
+# earlierReadings (question-gate, wortmuster-05-frage-2026-12-11): an EARLIER reply's record - the first one written
+# after that reply ended, not a later re-issue with the same tail; no wait.
+E="Earlier reply. Is the year right?"
+rec sess-e "$E" '{"asks_operator":true}' 600
+rec sess-e "$E" '{"asks_operator":false}' 60
+er() { node -e 'const [h,c,s,t,end]=process.argv.slice(1);const m=require(h).earlierReadings(c,s,"asks_operator")(t,end||undefined);process.stdout.write(String(m&&m.asks_operator))' "$(native "$ROOT/helpers/reply-record.cjs")" "$(native "$CWD")" "$@"; }
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ "$(er sess-e "$E" "$(node -e 'process.stdout.write(new Date(Date.now()-700000).toISOString())')")" = true ] && ok "earlier reply: the first record after it ended" || bad "earlier reply read the wrong record"
+[ "$(er sess-e "$E")" = false ] && ok "earlier reply without its end time: the newest record" || bad "newest record not read"
+[ "$(er other "$E")" = null ] && ok "earlier reply of another session: no reading" || bad "another session's record read"
 touch -t 202001010000 "$LOG"
 run unwired-log "$SG" "$U" block
 
