@@ -101,15 +101,15 @@ note-2026-12-12: scripts/carrier-audit-test.py +3 - read: fixture files written 
 known:     scripts/carrier-audit-test.py=25
 known:     scripts/carrier-audit.py=14
 known:     scripts/caveman-armed.py=6
-note-2026-12-19: scripts/check-catalog.py +23, scripts/check-catalog-test.py +6 - read: --norm-map joins paths only to open
+note-2026-12-19: scripts/check-catalog.py +19, scripts/check-catalog-test.py +17 (fixture: temp brains, plugin installs and state files) - read: --norm-map joins paths only to open
            core, brain and plugin files; every path it prints or compares is built with forward slashes (relpath .replace(os.sep, "/"))
-known:     scripts/check-catalog-test.py=22
-known:     scripts/check-catalog.py=48
+known:     scripts/check-catalog-test.py=33
+known:     scripts/check-catalog.py=44
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
 known:     scripts/gh-conditional.py=1
-known:     scripts/hook-coverage.py=30
+known:     scripts/hook-coverage.py=29
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
 known:     scripts/lesson-carriers.py=5

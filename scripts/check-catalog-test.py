@@ -254,7 +254,7 @@ with tempfile.TemporaryDirectory() as t:
     check("norm-map changes: the first run is the baseline", "Baseline: first run" in out)
     rc, out = norm(core, brain, "--state", state, "--changes")
     check("norm-map changes: an unchanged second run says so, and --changes prints only that section",
-          "Nothing changed since the last run." in out and "## Mechanisms" not in out and "## Rules" not in out)
+          "Nothing changed since the last run (compared:" in out and "## Mechanisms" not in out and "## Rules" not in out)
     # negative control: the old instance gate (refuses only a missing model) and a gate on another tool are no pair
     w("brain/scripts/agent-model-gate.cjs", "/**\n * PreToolUse on Agent.\n */\nif (!i.model) process.exit(2);\n")
     w("brain/.claude/rules/feedback.md", "# Feedback\n\n### 2026-11-16 - HARD: never X\n\n- Nothing carries it.\n\n### 2026-11-17 - HARD: never Y\n\n- Nothing.\n")
@@ -276,6 +276,91 @@ with tempfile.TemporaryDirectory() as t:
           "`scripts/level-gate.cjs` (instance, PreToolUse `Bash`, exit 2) refuses high" in pairs and "`core/levels.json` read by `core/helpers/level-reader.cjs`" in pairs)
     check("norm-map: a model-class refusal on Bash meets no model floor read on Bash - no pair", "bash-model-gate" not in pairs)
     check("norm-map: without --state it says there is nothing to compare", "No state file given" in out)
+
+# review of #1134: each blocking finding (red at ed0b37ed) and the two mutants that survived
+with tempfile.TemporaryDirectory() as t:
+    core, brain = os.path.join(t, "core"), os.path.join(t, "brain")
+    cfg = os.path.join(brain, "no-user-config")   # norm() points CLAUDE_CONFIG_DIR here
+    w = lambda rel, text: (os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True),
+                           open(os.path.join(t, rel), "w", encoding="utf-8", newline="\n").write(text))
+    cmd = lambda rel: {"type": "command", "command": f'node "$CLAUDE_PROJECT_DIR/{rel}"'}
+    w("core/hooks/hooks.json", json.dumps({"hooks": {}}))
+    w("core/hooks/pretool-gates.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [
+        {"type": "command", "command": 'node "$CLAUDE_PROJECT_DIR/core/helpers/agent-model-gate.cjs"'}]}]}}))
+    w("core/helpers/agent-model-gate.cjs", "/**\n * records the class.\n */\nconst f = 'pr-risk.json';\n")
+    w("core/pr-risk.json", json.dumps({"tiers": ["haiku", "sonnet", "opus", "fable"], "minimum": {"high": {"review": "opus"}}}))
+    w("core/templates/rules-instance/stop-checks.json", json.dumps({"checks": []}))
+    w("core/helpers/commitment-carrier-gate.cjs", "/**\n * Stop: a promise without a carrier.\n */\n")
+    w("core/rules/forms.md", "# Forms\n\n## Section\n\n1. **Date first** (2026-12-01, HARD, operator) no carrier.\n"
+      "2. **Bold mark** **HARD** no carrier.\n3. **Semicolon** - a rule; HARD only here.\n"
+      "4. **HARD: never send** to `localhost:9981`.\n5. **Plugin skill** (HARD) runs `suite:my-skill`.\n"
+      "6. **Wrong path** (HARD) reads `.claude-state/pr-risk.json`.\n\n## Proactive part (order fidelity HARD)\n\nProse only.\n")
+    gate = "/**\n * PreToolUse: refuses the top class.\n */\nif (/^(fable)/.test(m)) process.exit(2);\n"
+    w("brain/scripts/model-gate.cjs", gate)
+    w("brain/scripts/my-stop.cjs", "/**\n * Stop: a check.\n */\n")
+    w("brain/.claude/rules/stop-checks.json", json.dumps({"checks": [{"marker": "MY-STOP", "cmd": "scripts/my-stop.cjs", "mode": "block"}]}))
+    settings = {"enabledPlugins": {"off@m": False}, "hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("scripts/model-gate.cjs")]}, {"matcher": "Agent", "hooks": [cmd("scripts/model-gate.cjs")]}],
+        "SessionStart": [{"hooks": [cmd("core/helpers/only-here.cjs")]}]}}
+    w("brain/.claude/settings.json", json.dumps(settings))
+    w("brain/core/helpers/only-here.cjs", "/**\n * Session start: only this brain wires it.\n */\n")
+    for name in ("old", "new", "off"):
+        w(f"plugins/{name}/hooks/hooks.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": f'node "${{CLAUDE_PLUGIN_ROOT}}/hooks/{name}-guard.cjs"'}]}]}}))
+        w(f"plugins/{name}/hooks/{name}-guard.cjs", "process.exit(2);\n")
+    w("brain/no-user-config/settings.json", json.dumps({"enabledPlugins": {"suite@m": True, "off@m": True}}))
+    w("brain/no-user-config/plugins/installed_plugins.json", json.dumps({"plugins": {
+        "suite@m": [{"projectPath": os.path.join(t, "other-project"), "installPath": os.path.join(t, "plugins", "old")},
+                    {"projectPath": brain, "installPath": os.path.join(t, "plugins", "new")}],
+        "off@m": [{"installPath": os.path.join(t, "plugins", "off")}]}}))
+    state = os.path.join(t, "state.json")
+    rc, out = norm(core, brain, "--state", state)
+    hard = out.split("## HARD rules without a named carrier", 1)[-1].split("\n## ", 1)[0]
+    check("review 1: a required template stop check the instance file lacks has its row (stop-dispatcher.cjs --list)",
+          "`core/helpers/commitment-carrier-gate.cjs` | core | Stop `(stop-dispatcher: COMMITMENT-CARRIER-GATE)` | block (stop-checks.json)" in out)
+    check("review 1: a core script wired only in the brain's settings has its row", "| `core/helpers/only-here.cjs` | instance | SessionStart" in out)
+    check("review 1 (surviving mutant): the plugin hooks come from this project's install record",
+          "| `suite:hooks/new-guard.cjs` | suite | PreToolUse" in out and "old-guard" not in out)
+    check("review 1: a plugin the project switched off runs no hook, whatever the user enabled", "off-guard" not in out)
+    check("review 1: a gate wired on Bash and on Agent keeps both rows - the red pair is named",
+          "`scripts/model-gate.cjs` (instance, PreToolUse `Agent`, exit 2) refuses fable" in out)
+    for title in ("Date first", "Bold mark", "Semicolon", "HARD: never send", "Proactive part (order fidelity HARD)", "Wrong path"):
+        check(f"review 2: a HARD marker form is read and its rule is a finding: {title}", title in hard)
+    check("review 2: `x:y` under an enabled plugin is a skill carrier", "Plugin skill" not in hard)
+    check("first run: the baseline", "Baseline: first run" in out and os.path.isfile(state))
+    w("brain/scripts/model-gate.cjs", gate.replace("process.exit(2)", "console.log('x')"))
+    w("brain/.claude/rules/stop-checks.json", json.dumps({"checks": [{"marker": "MY-STOP", "cmd": "scripts/my-stop.cjs", "mode": "record"}]}))
+    w("core/rules/forms.md", open(os.path.join(core, "rules", "forms.md"), encoding="utf-8").read().replace("Prose only.", "Prose, rewritten."))
+    rc, out = norm(core, brain, "--state", state, "--changes")
+    check("review 3: a gate that lost its exit 2 is a changed mechanism",
+          "- changed mechanism: scripts/model-gate.cjs@PreToolUse[Agent] - exit 2 -> header only" in out)
+    check("review 3: a stop check from block to record is reported",
+          "- gone mechanism: scripts/my-stop.cjs@Stop[(stop-dispatcher: MY-STOP)]/block" in out
+          and "- new mechanism: scripts/my-stop.cjs@Stop[(stop-dispatcher: MY-STOP)]/record" in out)
+    check("review 3: a rewritten rule text is reported", "- changed rule: core/rules/forms.md#proactive part order fidelity hard - its text" in out)
+    rc, out = norm(core, brain, "--state", state, "--changes")
+    check("review 3 (surviving mutant): a third run after the change is quiet again, naming what it compared",
+          "Nothing changed since the last run (compared:" in out)
+    before = open(state, encoding="utf-8").read()
+    w("brain/.claude/settings.json", "{ broken")
+    w("core/pr-risk.json", "{ broken")
+    rc, out = norm(core, brain, "--state", state)
+    check("review 4: a broken settings.json is named, exit 1, the state is not written",
+          rc == 1 and "could not read:" in out and "settings.json" in out.split("## Could not read", 1)[-1].split("\n## ", 1)[0]
+          and open(state, encoding="utf-8").read() == before)
+    check("review 4: a broken pr-risk.json is named", "pr-risk.json" in out.split("## Could not read", 1)[-1].split("\n## ", 1)[0])
+    w("brain/.claude/settings.json", json.dumps(settings))
+    w("core/pr-risk.json", json.dumps({"tiers": ["haiku", "sonnet", "opus", "fable"], "minimum": {"high": {"review": "opus"}}}))
+    w("other-state.json", json.dumps({"brain": "/another/brain", "mechanisms": {}, "rules": {}}))
+    rc, out = norm(core, brain, "--state", os.path.join(t, "other-state.json"), "--changes")
+    check("non-blocking: a state of another brain is a named new baseline", "New baseline: the state file was written for another brain" in out)
+    w("list-state.json", "[]")
+    rc, out = norm(core, brain, "--state", os.path.join(t, "list-state.json"), "--changes")
+    check("non-blocking: a state in another format is a named new baseline, no traceback", rc == 0 and "New baseline: the state file could not be used" in out)
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=cfg)
+    p = subprocess.run([sys.executable, TOOL, "--norm-map", "--root", core, "--brain", "brain"], cwd=t,
+                       capture_output=True, text=True, encoding="utf-8", env=env)
+    check("non-blocking: a relative --brain is read from where it is", "| `scripts/model-gate.cjs` | instance | PreToolUse `Agent` | header says" in p.stdout)
 
 rc, out = run(ROOT, "--norm-map")
 check("real core --norm-map: exit 0, the core's gates and pr-risk.json are in it",
