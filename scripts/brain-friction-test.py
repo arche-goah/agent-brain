@@ -193,6 +193,20 @@ with tempfile.TemporaryDirectory() as td:
        "test-blind-check.sh" not in out and "blind-live.py" in out,
        f"output was: {out.strip()[:300]}")
 
+# 9. a file that reads settings.json for something else and uses a helper as a library reads no hook entry
+#    (the false hits of 2026-12-18: topic-session.py and compact-handover.cjs)
+NO_HOOKS = ("const fs = require('fs');\n"
+            "const s = JSON.parse(fs.readFileSync('.claude/settings.json'));\n"
+            "const win = s.autoCompactWindow; // the window, not the hooks\n"
+            "const size = require('./class-gate.cjs').contextSize;\n")
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    build_dispatcher_brain(root, {"no-hooks.cjs": NO_HOOKS, "blind-live.py": BLIND})
+    out = scan(root)
+    ok("a settings.json reader that reads no hook entry is not reported, a hooks reader is",
+       "no-hooks.cjs" not in out and "blind-live.py" in out,
+       f"output was: {out.strip()[:300]}")
+
 print("brain-friction: write-only recorders and frequency design")
 
 REC_CHECKS = {"checks": [
