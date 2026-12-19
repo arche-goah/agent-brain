@@ -202,8 +202,33 @@ with tempfile.TemporaryDirectory() as t:
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": 'node "$CLAUDE_PROJECT_DIR/scripts/quiet-hint.cjs"'}]}]}}))
     w("brain/.claude/rules/feedback.md", "# Feedback\n\n### 2026-11-15 - Helper agents on cheap models\n\n"
       "- Every agent names its model. Carrier: `scripts/agent-model-gate.cjs`.\n\n### 2026-11-16 - HARD: never X\n\n- Nothing carries it.\n")
+    # coordinator review of the alpha 2026-12-19: carriers a section, a sub-item or a carrier line names, and items the
+    # rule text declares carrier-less, are no findings
+    w("core/rules/carriers.md", "# Carriers\n\n## Section Wide (HARD)\n\n1. **First wide item** with no own carrier.\n\n"
+      "**Mechanically secured:** `core/helpers/agent-model-gate.cjs` holds it.\n\n## Numbered (HARD)\n\n"
+      "1. **Numbered one** no carrier.\n2. **Numbered two** no carrier.\n3. **Numbered three** no carrier.\n\n"
+      "**Carriers** (HARD needs a check): #2 `core/helpers/level-reader.cjs`. The other items carry none.\n\n"
+      "## Evidence\n\n0. **PARENT RULE (HARD, test):**\n   - **Child a:** plain.\n   - **Child b:** carried by `level-reader.cjs`.\n\n"
+      "## External\n\n### 2026-10-11 - HARD: no mail in commits\n\n- Author only noreply.\n- Bearer: the host's push protection.\n\n"
+      "### 2026-10-12 - HARD: never Z\n\n- Carrier: prose, because nothing can see it.\n")
+    w("brain/.claude/rules/lesson-carriers.json", json.dumps({"carrier_keys": ["Bearer"]}))   # the brain's own key word
     state = os.path.join(t, "state.json")
     rc, out = norm(core, brain, "--state", state)
+    hard = out.split("## HARD rules without a named carrier", 1)[-1].split("\n## ", 1)[0]
+    rules = out.split("## Rules", 1)[-1]
+    row = lambda title: next((l for l in rules.splitlines() if "| " + title in l), "")
+    check("norm-map review 1: a section's carrier paragraph without item numbers carries every item of the section",
+          "First wide item" not in hard and row("First wide item").endswith("| agent-model-gate.cjs |"))
+    check("norm-map review 1: a carrier paragraph with #N carries item N", row("Numbered two").endswith("| level-reader.cjs |"))
+    check("norm-map review 2: items the carrier paragraph declares carrier-less are counted, not findings",
+          "Numbered one" not in hard and "Numbered three" not in hard and row("Numbered three").endswith("| declared without carrier |"))
+    check("norm-map review 2: an item HARD only by its heading, its section naming no carrier for it, ranks with the instance rules",
+          "Reviews run on the floor of the risk" not in hard and row("Reviews run on the floor").endswith("| HARD by heading only, ranks with the instance rules |"))
+    check("norm-map review 3: carriers named in sub-items carry their parent", "PARENT RULE" not in hard and "level-reader.cjs" in row("PARENT RULE"))
+    check("norm-map review 4: a carrier line (the brain's own key word from lesson-carriers.json) naming no file is an external carrier",
+          "no mail in commits" not in hard and row("2026-10-11 - HARD: no mail in commits").endswith("| external carrier: the host's push protection. |"))
+    check("norm-map review 4: `Carrier: prose, because ...` is declared without carrier, not a finding",
+          "never Z" not in hard and row("2026-10-12 - HARD: never Z").endswith("| declared without carrier |"))
     pairs = out.split("## Friction pairs", 1)[-1].split("\n## ", 1)[0]
     check("norm-map: exit 0 and the opening line counts rules, mechanisms and pairs", rc == 0 and "rules," in out and "friction pairs" in out)
     check("norm-map red case: the brain's Agent gate refusing fable is paired with the core's pr-risk.json floor",
@@ -212,9 +237,10 @@ with tempfile.TemporaryDirectory() as t:
     check("norm-map: the pair says which floor admits what", "`minimum.medium.review` = opus admits fable" in pairs)
     check("norm-map: a hook without a readable hold says what its header says", "header says: Prompt hint: says something friendly." in out)
     hard = out.split("## HARD rules without a named carrier", 1)[-1].split("\n## ", 1)[0]
-    check("norm-map orphans: a HARD rule naming no carrier is a finding", "Reviews run on the floor of the risk" in hard and "HARD: never X" in hard)
+    check("norm-map orphans: a rule marked HARD itself naming no carrier is a finding", "HARD: never X" in hard)
     check("norm-map orphans: a HARD rule naming its carrier is none", "Every spawn names its class" not in hard)
-    check("norm-map orphans: a plain rule without a carrier is only counted", "A plain rule" not in hard and "## Other rules without a named carrier: 1 " in out)
+    check("norm-map orphans: a plain rule without a carrier is only counted", "A plain rule" not in hard and "## Other rules without a named carrier: " in out
+          and row("A plain rule").endswith("| - |"))
     check("norm-map: a wrapped line starting with ** is no rule", "this bold wrap" not in out)
     rules = out.split("## Rules", 1)[-1]
     check("norm-map: a path-qualified name links the core helper only",

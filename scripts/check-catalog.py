@@ -517,7 +517,8 @@ def rule_files(root, brain):
 
 def parse_rules(rel, text, level):
     lines, rules, path, fence = text.splitlines(), [], [], False
-    cur, sec = None, None   # the open rule; the open heading section (a rule if no item falls in it)
+    cur, sec, top = None, None, None   # the open rule; the open heading section (a rule if no item falls in it); the
+                                       # open top-level item
 
     def close():
         nonlocal cur
@@ -544,7 +545,9 @@ def parse_rules(rel, text, level):
             path = path[:depth - 1] + [h.group(2).strip()]
             if depth >= 2:
                 sec = {"items": 0, "rule": {"file": rel, "line": i, "level": level, "path": path[:], "title": h.group(2).strip(),
-                                            "text": line, "hard": bool(HARD.search(" ".join(path)))}}
+                                            "text": line, "hard": bool(HARD.search(" ".join(path))),
+                                            "own_hard": bool(HARD.search(h.group(2))), "num": None, "parent": None}}
+            top = None
             continue
         # a bold-led line starts a rule only at a paragraph start or as a list item - a wrapped line that happens to
         # begin with `**` continues the rule above it
@@ -554,8 +557,15 @@ def parse_rules(rel, text, level):
             if sec:
                 sec["items"] += 1
             title = re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", line)).strip()
+            num = re.match(r"^\s{0,3}(\d+)[.)]\s", line)
+            indent = len(line) - len(line.lstrip())
+            # an indented item under a top-level one is its sub-item: its carriers count for the parent too
+            parent = top if indent >= 2 and top else None
             cur = {"file": rel, "line": i, "level": level, "path": path[:], "title": title, "text": line,
-                   "hard": bool(HARD.search(line) or HARD.search(" ".join(path)))}
+                   "hard": bool(HARD.search(line) or HARD.search(" ".join(path))), "own_hard": bool(HARD.search(line)),
+                   "num": num.group(1) if num else None, "parent": parent}
+            if indent < 2:
+                top = cur
             continue
         if cur:
             cur["text"] += "\n" + line
@@ -757,24 +767,90 @@ def cell(s, n=None):
     return (s[:n - 3] + "...") if n and len(s) > n else s
 
 
+CARRIER_PARA = r"^(?:Carriers?|Mechanically secured|%s)\b"
+CARRIER_LINE = r"^\s*(?:[-*]\s+)?\**(?:Carriers?|%s)\**\s*:\s*(.+)$"
+# `Carrier: prose, because <why>` is the declared form scripts/lesson-carriers.py documents
+DECLARED_NONE = re.compile(r"\bcarr(?:y|ies) none\b|\bno carrier\b|^(?:none|prose, because|only this rule)\b", re.I)
+
+
+def carrier_keys(brain):
+    """The words that open a carrier line in this brain: lesson-carriers.py's `carrier_keys` (instance data, read by its
+    own load_config - one reader), with the English built in. A brain writing its rules in another language lists its
+    word there."""
+    if not brain:
+        return ["Carrier"]
+    spec = importlib.util.spec_from_file_location("lesson_carriers", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lesson-carriers.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return list(dict.fromkeys(["Carrier"] + [str(k) for k in mod.load_config(brain).get("carrier_keys") or []]))
+
+
+def link_carriers(rules, files, skills, keys=("Carrier",)):
+    """Each rule's carriers and status: named (its own text), by its sub-items, by its section's carrier paragraph
+    ("Carriers ... #3 x, #7 y" links by item number; one that names no number links the whole section, e.g.
+    "Mechanically secured: ..."), external (a carrier line naming no file), declared (the rule text says it carries
+    none), ranks-low (HARD only by its heading and its section names no carrier for it - it ranks with the instance's
+    rule files, thinking-protocol.md Priority Hierarchy item 2), or none. Coordinator review of the alpha, 2026-12-19."""
+    words = "|".join(re.escape(k) for k in keys)
+    para_rx, line_rx = re.compile(CARRIER_PARA % words, re.I), re.compile(CARRIER_LINE % words, re.I | re.M)
+    for r in rules:
+        r["carriers"], r["status"] = set(named_carriers(r["text"], files, skills)), ""
+    for r in rules:
+        if r["parent"]:
+            r["parent"]["carriers"] |= r["carriers"]
+    for para in [r for r in rules if para_rx.match(r["title"])]:
+        members = [r for r in rules if r is not para and not r["parent"] and r["file"] == para["file"] and r["path"] == para["path"]]
+        refs = list(re.finditer(r"#(\d+)\b", para["text"]))
+        if not refs:
+            for r in members:
+                r["carriers"] |= para["carriers"]
+            continue
+        for k, ref in enumerate(refs):
+            seg = para["text"][ref.start():refs[k + 1].start() if k + 1 < len(refs) else None]
+            found = named_carriers(seg, files, skills)
+            for r in members:
+                if found and r["num"] == ref.group(1):
+                    r["carriers"] |= found
+        if DECLARED_NONE.search(para["text"]):
+            for r in members:
+                if not r["carriers"]:
+                    r["status"] = "declared without carrier"
+    for r in rules:
+        line = line_rx.search(r["text"])
+        if r["carriers"]:
+            r["status"] = "carried"
+        elif r["status"]:
+            pass
+        elif line and DECLARED_NONE.search(line.group(1).strip()):
+            r["status"] = "declared without carrier"
+        elif line:
+            r["status"] = "external carrier: " + cell(line.group(1), 60)
+        elif r["hard"] and not r["own_hard"]:
+            r["status"] = "HARD by heading only, ranks with the instance rules"
+        r["carriers"] = sorted(r["carriers"])
+
+
 def norm_map(root, brain, state_path=None, changes_only=False):
     mechs = mechanisms(root, brain)
     files, skills = carrier_names(root, brain, mechs)
     rules = []
     for rel, path, level in rule_files(root, brain):
         rules += parse_rules(rel, _read(path), level)
+    link_carriers(rules, files, skills, carrier_keys(brain))
     named_by = {}
     for r in rules:
-        r["carriers"] = sorted(named_carriers(r["text"], files, skills))
         for c in r["carriers"]:
             named_by.setdefault(c, []).append(f"{r['file']}:{r['line']}")
     datas = data_files(root, brain, mechs)
     pairs = friction_pairs(mechs, datas)
-    hard_orphans = [r for r in rules if r["hard"] and not r["carriers"]]
-    loose = {}
+    hard_orphans = [r for r in rules if r["hard"] and not r["status"]]
+    loose, other = {}, {}
     for r in rules:
-        if not r["hard"] and not r["carriers"]:
+        if not r["hard"] and not r["status"]:
             loose[r["file"]] = loose.get(r["file"], 0) + 1
+        elif r["status"] and r["status"] != "carried":
+            k = r["status"].split(":")[0]
+            other[k] = other.get(k, 0) + 1
     unnamed = [m for m in mechs if not named_by.get(m["file"])]
 
     def pair_line(p):
@@ -835,7 +911,8 @@ def norm_map(root, brain, state_path=None, changes_only=False):
     out += [f"## HARD rules without a named carrier ({len(hard_orphans)}) - findings", ""]
     out += [f"- {r['file']}:{r['line']} {cell(r['title'], 110)}" for r in hard_orphans] + [""]
     out += [f"## Other rules without a named carrier: {sum(loose.values())} (a count, not a to-do: most rules carry none on purpose)", "",
-            ", ".join(f"{f} {n}" for f, n in sorted(loose.items())), ""]
+            ", ".join(f"{f} {n}" for f, n in sorted(loose.items())), "",
+            "Not findings either: " + (", ".join(f"{k} {n}" for k, n in sorted(other.items())) or "none") + ".", ""]
     out += [f"## Mechanisms no rule names ({len(unnamed)})", "", ", ".join(f"`{m['file']}` ({m['event']})" for m in unnamed), ""]
     out += [f"## Mechanisms ({len(mechs)})", "", "| Mechanism | Level | Event `matcher` | Effect | Data read | Named by |", "|---|---|---|---|---|---|"]
     for m in mechs:
@@ -854,7 +931,7 @@ def norm_map(root, brain, state_path=None, changes_only=False):
     for r in rules:
         sect = r["path"][-2 if r["path"] and r["path"][-1] == r["title"] else -1:][:1] if r["path"] else []
         out.append(f"| {r['file']}:{r['line']} | {'H' if r['hard'] else ''} | {cell(sect[0] if sect else '', 40)} | "
-                   f"{cell(r['title'], 80)} | {', '.join(c.rsplit('/', 1)[-1] for c in r['carriers']) or '-'} |")
+                   f"{cell(r['title'], 80)} | {', '.join(dict.fromkeys(c.rsplit('/', 1)[-1] for c in r['carriers'])) or r['status'] or '-'} |")
     return "\n".join(out)
 
 
