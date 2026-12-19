@@ -109,6 +109,8 @@ function checkoutOf(dir) {
 // measured 2026-11-03 (Windows instance), `gh pr create -R <core> --head <branch>` ran from the
 // brain folder, whose checkout has no changelog.d - nothing was found, the PR opened, and the
 // CI lint went red on the undeclared level a minute later. Such a create is held, not passed.
+// Since 2026-12-19 every remote of the checkout counts, not only origin: a pin PR from a fork clone (origin = the fork,
+// upstream = the target) was refused twice as "not that repo", in a repo that has no changelog.d at all.
 function levelFindings(cmd, cwd, ps) {
   if (!creates(cmd, ps)) return [];
   const seg = (invocations(cmd, ps) || []).find((t) => t.join(' ').includes('gh pr create')) || [];
@@ -126,13 +128,10 @@ function levelFindings(cmd, cwd, ps) {
   const repo = checkoutOf(call ? call.dir : cwd);
   const r = seg.findIndex((t) => t === '-R' || t === '--repo' || /^--repo=/.test(t));
   const slug = r < 0 ? '' : (seg[r].startsWith('--repo=') ? seg[r].slice(7) : seg[r + 1] || '');
+  let remote = 'origin';
   if (slug) {
-    let origin = '';
-    try {
-      origin = require('child_process').execFileSync('git', ['-C', repo || cwd, 'remote', 'get-url', 'origin'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch (e) { /* no checkout, no origin */ }
-    if (!origin.toLowerCase().replace(/\.git\s*$/, '').trim().endsWith(slug.toLowerCase())) {
+    remote = remoteOf(repo || cwd, slug);
+    if (!remote) {
       return [`gh pr create names --repo ${slug}, but the checkout it runs in (${repo || cwd}) is not that repo - ` +
         `its changelog fragments are out of sight. Run it in the PR's checkout: env -C <that checkout> gh pr create ...`];
     }
@@ -142,9 +141,25 @@ function levelFindings(cmd, cwd, ps) {
   // named keeps the whole-folder check. `--base <branch>` names the base when the PR gives one.
   const lv = require('./change-level.cjs');
   const b = seg.findIndex((t) => t === '-B' || t === '--base' || /^--base=/.test(t));
-  const base = b < 0 ? '' : `origin/${seg[b].startsWith('--base=') ? seg[b].slice(7) : seg[b + 1] || ''}`;
-  const only = lv.changedFragments(repo, base === 'origin/' ? '' : base);
+  const named = b < 0 ? '' : (seg[b].startsWith('--base=') ? seg[b].slice(7) : seg[b + 1] || '');
+  // the base is read on the remote the PR goes to: a fork's own main may lag behind it. An unfetched base reads as null
+  // in changedFragments, which is the whole-folder check.
+  const base = named || remote !== 'origin' ? `${remote}/${named || 'main'}` : '';
+  const only = lv.changedFragments(repo, base);
   return lv.check(repo, only === null ? undefined : only).findings;
+}
+
+/** The checkout's remote that is `slug` (owner/name, or gh's HOST/owner/name), origin first; '' when none is. */
+function remoteOf(dir, slug) {
+  const want = slug.split('/').slice(-2).join('/').toLowerCase();
+  let out = '';
+  try {
+    out = require('child_process').execFileSync('git', ['-C', dir, 'remote', '-v'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (e) { return ''; }  // CHECK-OK: no checkout = no remote; the caller then holds the create as out of sight
+  const hit = out.split('\n').map((l) => /^(\S+)\s+(\S+)/.exec(l)).filter(Boolean)
+    .filter((m) => m[2].toLowerCase().replace(/\.git$/, '').split(/[:/]/).slice(-2).join('/') === want).map((m) => m[1]);
+  return hit.includes('origin') ? 'origin' : hit[0] || '';
 }
 
 // A commit the text points another instance at must be one the remote has (operator approval
