@@ -676,7 +676,8 @@ function checkReviewComment(cmd, text, blk) {
     return block('this review counts findings but writes none in the form the merge gate reads. Write each one as '
       + '`**Finding (builder: <who builds the fix>) - <what>**` (add `non-blocking` inside the parentheses when it does '
       + 'not hold the merge), at the head it was measured on.\nWhy: 2026-11-18 - four reviews stated a finding in prose, '
-      + 'and merge-request-gate would have let each PR through.');
+      + `and merge-request-gate would have let each PR through.\n${WRITER} `
+      + '--finding "<who builds the fix>" blocking|non-blocking "<what>" (one per finding)');
   }
   const { handReview } = require('./os-review.cjs');
   const reviewer = ['macOS', 'Windows', 'Linux'].map((os) => handReview(text, os)).find(Boolean);
@@ -823,7 +824,8 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
     (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
     (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
     `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +
-    `head with a line for every member. Needed: ${form}.`);
+    `head with a line for every member. Needed: ${form}.\nThe ${writerTail('release')} ` +
+    '--member <n> approve|changes-requested "<reason>" (one per member)');
 }
 
 // `gh pr merge` flags that take a value: their value is never read as a method flag.

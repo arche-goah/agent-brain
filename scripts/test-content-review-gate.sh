@@ -235,6 +235,7 @@ probe "a prose Model line claiming opus on a sonnet session" "gh pr comment 5 -R
 # CHECK 3c - a review that counts findings writes them in the merge gate's form (Windows review of #591, 2026-11-18)
 printf 'Content review at abc1234 from the Windows workstation instance. One finding, read from the code.\nFit: x\n' > "$N/rev-prose-finding.md"
 probe "a review that says 'One finding' in prose only" "gh pr comment 5 -R o/r --body-file $N/rev-prose-finding.md" block
+case "$LAST_OUT" in *review-post.py*--finding*) ok "the finding-form hold names review-post.py --finding" ;; *) bad "finding-form hold: ${LAST_OUT:0:200}" ;; esac
 printf 'Content review at abc1234. One finding.\n**Finding (builder: the author side) - x misses y**\n' > "$N/rev-form-finding.md"
 probe "the same with the structured finding line" "gh pr comment 5 -R o/r --body-file $N/rev-form-finding.md" allow
 printf 'Content review at abc1234. No finding.\n' > "$N/rev-no-finding.md"
@@ -736,6 +737,7 @@ SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: a member missing from t
 out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
   | SHARED_MEMORY_REPO="$SM" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
 case "$out" in *"no verdict line: #8"*) ok "  ... the deny names #8";; *) bad "  ... deny text: ${out:0:300}";; esac
+case "$out" in *"review-post.py"*"--kind release"*"--member"*) ok "the member hold names review-post.py --kind release --member";; *) bad "member hold: ${out:0:300}";; esac
 mpr 8 "$b1" "$T/th-m8-b1.md"; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the missing member with its own rolling review at its merged head passes (#981)" "$TH" allow
 rm -f "$T/pr-8.json"
