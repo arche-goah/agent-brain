@@ -9,7 +9,8 @@
  */
 'use strict';
 
-function segments(cmd) {
+// `seps` (optional array) receives the separator behind each segment but the last (`|&` as `|`).
+function segments(cmd, seps = []) {
   const s = String(cmd || '');
   const out = [];
   let cur = '';
@@ -22,10 +23,16 @@ function segments(cmd) {
       cur += c;
       continue;
     }
+    // an escaped quote opens nothing, and an apostrophe in a comment neither (deep review of #1073: `grep \\" x; ...` and
+    // `ls # don't` made the following commands one quoted argument)
+    if (c === '\\' && /[\\"']/.test(s[i + 1] || '')) { cur += c + s[++i]; continue; }
+    if (c === '#' && (i === 0 || /[\s;|&()]/.test(s[i - 1]))) { while (i + 1 < s.length && s[i + 1] !== '\n') i++; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     const two = s.slice(i, i + 2);
-    if (two === '&&' || two === '||' || two === '$(') { out.push(cur); cur = ''; i++; continue; }
-    if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(') { out.push(cur); cur = ''; continue; }
+    if (two === '&&' || two === '||' || two === '$(' || two === '|&') { out.push(cur); seps.push(two === '|&' ? '|' : two); cur = ''; i++; continue; }
+    if (c === '|' && s[i - 1] === '>') { cur += c; continue; }   // `>|` is a redirect (clobber), not a pipe
+    if (c === '&' && (s[i - 1] === '>' || s[i + 1] === '>')) { cur += c; continue; }   // `>&` and `&>` are redirects
+    if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(') { out.push(cur); seps.push(c); cur = ''; continue; }
     cur += c;
   }
   out.push(cur);
@@ -40,16 +47,21 @@ function words(seg) {
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
     if (q) {
-      if (c === '\\' && q === '"' && i + 1 < seg.length) { cur += seg[++i]; continue; }
+      // in double quotes a backslash escapes only these and stays before anything else: "C:\x\y" (review of #1073)
+      if (c === '\\' && q === '"' && /[$`"\\]/.test(seg[i + 1] || '')) { cur += seg[++i]; continue; }
       if (c === q) { q = null; continue; }
       cur += c; continue;
     }
+    if (c === '\\' && /["']/.test(seg[i + 1] || '')) { cur += seg[++i]; any = true; continue; }
+    if (c === '\\' && seg[i + 1] === '\\') { cur += c + seg[++i]; any = true; continue; }
     if (c === '"' || c === "'") { q = c; quoted = true; any = true; continue; }
     if (/\s/.test(c)) { push(); continue; }
     if (c === '>' ) {                       // a redirection is its own word: >, >>, 2>, &>
       if (any && !/^[0-9&]$/.test(cur)) push();
       let op = (any ? cur : '') + '>'; cur = ''; any = false; quoted = false;
       if (seg[i + 1] === '>') { op += '>'; i++; }
+      else if (seg[i + 1] === '|') i++;   // `>|` writes like `>`
+      else if (seg[i + 1] === '&' && !/[\d-]/.test(seg[i + 2] || '')) i++;   // `>& f` too; `2>&1` is no file
       out.push({ w: op, q: false, redirect: true });
       continue;
     }
@@ -66,6 +78,10 @@ const looksPath = (w) => PATHLIKE.test(w) && (w.includes('/') || /\.[A-Za-z0-9]{
 // inline code that writes a file (python -c / node -e): the literal paths in it are its targets
 const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.write_bytes\s*\(|writeFileSync\s*\(|appendFileSync\s*\(|shutil\.(copy|move)|os\.(remove|rename|replace)\s*\(/;
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
+// interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
+const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
+// an interpreter reading its script from a heredoc: m[3] is the body
+const INTERP_HEREDOC = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
 
 /**
  * The files a command line WRITES (2026-12-05, machinery reduction plan: gates read a path or pattern anywhere in the
@@ -84,6 +100,100 @@ function fromShellPath(p, platform = process.platform) {
   if (m) return `${m[1].toUpperCase()}:${m[2] || '/'}`;
   const t = /^\/tmp(\/.*)?$/.exec(p);
   return t ? require('os').tmpdir().replace(/\\/g, '/') + (t[1] || '') : p;
+}
+
+// Inline code passes only when EVERY call in it is a known read (deep review of #1073: a list of write calls missed
+// `open(f,'r+')`, `Path(f).open('w')`, cpSync, fileinput). Perl and ruby are never read.
+const READ_CALLS = new Set(('if for while in and or not return with as assert elif except lambda switch catch function def import from '
+  + 'print load loads dumps read read_text read_bytes readline readlines readFileSync parse stringify log len str int float bool list dict '
+  + 'set tuple sorted reversed enumerate range zip map filter forEach sum min max any all next iter repr type isinstance items keys '
+  + 'values entries get join split strip lstrip rstrip splitlines startswith endswith lower upper format count index find search match '
+  + 'fullmatch findall finditer group groups compile sub test includes slice trim append push extend exists is_file basename dirname resolve '
+  + 'Path expanduser require exit toString').split(' '));
+function readsOnly(code) {
+  if (/[\])]\s*\(|\w`|\*\*?\w+\s*\)/.test(code)) return false;   // a computed callee, a tagged template, unpacked arguments
+  const osByName = /\bos\s+as\b|\bfrom\s+os\s+import\b|=\s*os\s*(?:[;\n]|$)/.test(code);   // `import os as o; o.replace(a, b)` writes
+  const own = new Set([...code.matchAll(/\b(?:def|function)\s+(\w+)/g)].map((m) => m[1]));
+  // one start per word: without the lookbehind every split of a long word is tried (3000 hex digits took 15 s, the
+  // claim gate ran into its time limit and the write passed)
+  for (const m of code.matchAll(/(?<![\w.])((?:[\w.]*\.)?)(\w+)\s*\(/g)) {
+    const [, on, fn] = m;
+    let depth = 1; let i = m.index + m[0].length; const from = i;
+    while (i < code.length && depth) { if (code[i] === '(') depth++; else if (code[i] === ')') depth--; i++; }
+    const args = code.slice(from, i - 1);
+    if (fn === 'open') {
+      let flat = args; while (/\([^()]*\)/.test(flat)) flat = flat.replace(/\([^()]*\)/g, '');
+      const opts = flat.split(',').slice(/\.$/.test(on) && !/\b(?:io|codecs)\.$/.test(on) ? 0 : 1).map((x) => x.trim()).filter(Boolean);
+      if (opts.every((o) => /^(?:["']r[bt]?["']|(?:encoding|errors|newline)\s*=\s*["'][\w-]*["'])$/.test(o))) continue;
+      return false;
+    }
+    if (fn === 'dump' && /,\s*sys\.stdout\b/.test(args)) continue;
+    if (fn === 'write' && /stdout\.$/.test(on)) continue;
+    if (fn === 'replace' && !osByName && !/\bos\.$/.test(on) && /^\s*(?:["'][^"'\n]*["']|\/[^\n]+\/\w*)\s*,/.test(args)) continue;   // str.replace(a, b)
+    if (!READ_CALLS.has(fn) && !own.has(fn)) return false;
+  }
+  return true;
+}
+
+// The files Python code writes, when that is PROVEN: every `open(<path>, "w")` in it has a path put together from literals
+// and from names bound once to such a path, and every other call in it is a known read (readsOnly). null = not proven.
+// Strings are blanked first (text about code is no code); an f-string stays, what it runs is read.
+function constantWrites(code) {
+  const strings = [];
+  let text = code.replace(/(?:\b([rbuf]{1,2}))?("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')|#[^\n]*/gi, (m, pre, str) => {
+    if (!str) return '';
+    if (/f/i.test(pre || '')) return /open|write/.test(m) ? '$' : `[${m.replace(/["'`]/g, ' ')}]`;
+    const val = str.slice(/^(?:"""|''')/.test(str) ? 3 : 1, /^(?:"""|''')/.test(str) ? -3 : -1);
+    if (/^[\w-]*$/.test(val)) return `${pre || ''}'${val}'`;
+    strings.push(val);
+    return `${pre || ''}'@${strings.length - 1}'`;
+  });
+  // the shell fills something in, a line goes on, or a quote has no partner
+  if (/[$`\\]/.test(text) || /["']/.test(text.replace(/'@?[\w-]*'/g, ''))) return null;
+  const bound = new Map([...text.matchAll(/(?:^|[;\n])[ \t]*(\w+)[ \t]*=(?!=)([^;\n]*)/g)].map((m) => [m[1], m[2]]));
+  // bound by this one assignment and nowhere else: no second one, no tuple, loop, parameter, import or `as`
+  const once = (n) => (text.match(new RegExp(`\\b${n}[ \\t]*[)\\]]*[ \\t]*(?:[-+*/%&|^@<>]{1,2}|:[^=\\n;]*)?=(?!=)|:=`, 'g')) || []).length === 1
+    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)|\\bfor\\b[^:;\\n]*\\b${n}\\b[^:;\\n]*\\bin\\b`
+      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text);
+  const value = (expr, depth = 0) => {
+    let out = '';
+    for (const t of expr.split('+').map((x) => x.trim())) {
+      const lit = /^(["'])(@?)([\w-]*)\1$/.exec(t);
+      const v = lit ? (lit[2] ? strings[Number(lit[3])] : lit[3])
+        : /^[A-Za-z_]\w*$/.test(t) && bound.has(t) && depth < 5 && once(t) ? value(bound.get(t), depth + 1) : null;
+      if (v === null || !/^[^\\$`{}*?~\n]*$/.test(v)) return null;
+      out += v;
+    }
+    return out;
+  };
+  const targets = [];
+  let proven = true;
+  text = text.replace(/(?<![\w.])open\s*\(([^()]*)\)/g, (m, inner) => {
+    const [file, mode, ...opts] = inner.split(',').map((x) => x.trim());
+    if (!/^(?:mode\s*=\s*)?["'][wax][bt+]*["']$/.test(mode || '') || !opts.every((o) => /^(?:encoding|errors|newline)\s*=\s*["'][@\w-]*["']$/.test(o))) return m;
+    const v = value(file);
+    if (v) targets.push(v); else proven = false;
+    return 'sys.stdout';
+  });
+  // the only handles left that can be written are the resolved ones; a str.replace(a, b) has two arguments, Path.replace one
+  text = text.replace(/\.(?:write|writelines|dump|close|flush)\s*\(/g, '.str(').replace(/(?<!\bos)\.replace\(\s*\w+\s*,(?!\s*\))/g, ".replace('',");
+  return proven && readsOnly(text) ? targets : null;
+}
+
+// The literal paths inline code writes (python -c / node -e, or an interpreter reading its script from a heredoc).
+function codeTargets(code, add, python) {
+  if (!CODE_WRITES.test(code)) return;
+  // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
+  // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
+  const proven = python && constantWrites(code);
+  if (proven) { proven.forEach(add); return; }
+  // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
+  // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
+  const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
+    .filter((m) => !/open\s*\(\s*[rbuf]?["\x27][^"\x27]+["\x27]\s*\)/.test(m[0]) && (/writeFileSync|appendFileSync/.test(m[0]) || /["\x27][wax]/.test(m[0].slice(m[0].lastIndexOf(',')))))
+    .map((m) => m[1]);
+  if (direct.length) direct.forEach(add);
+  else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
 }
 
 function writeTargets(cmd, cwd) {
@@ -125,19 +235,16 @@ function writeTargets(cmd, cwd) {
       }
       f.forEach(add);
     }
-    else if (/^(python3?|node|perl|ruby)$/.test(prog)) {
+    else if (INTERP.test(prog)) {
       const ci = rest.findIndex((w) => w === '-c' || w === '-e');
-      const code = ci >= 0 ? rest[ci + 1] || '' : '';
-      if (CODE_WRITES.test(code)) {
-        // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
-        // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
-        const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
-          .filter((m) => !/open\s*\(\s*[rbuf]?["\x27][^"\x27]+["\x27]\s*\)/.test(m[0]) && (/writeFileSync|appendFileSync/.test(m[0]) || /["\x27][wax]/.test(m[0].slice(m[0].lastIndexOf(',')))))
-          .map((m) => m[1]);
-        if (direct.length) direct.forEach(add);
-        else for (const m of code.matchAll(CODE_LITERALS)) if (looksPath(m[1])) add(m[1]);
-      }
+      codeTargets(ci >= 0 ? rest[ci + 1] || '' : '', add, /^py/i.test(prog));
     }
+  }
+  // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
+  // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
+  for (const m of String(cmd).matchAll(INTERP_HEREDOC)) {
+    base = cwd || '';
+    codeTargets(m[3], add, !/(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(m[0].slice(0, m[0].indexOf('<<'))));
   }
   return [...out];
 }

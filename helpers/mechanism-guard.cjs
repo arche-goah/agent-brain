@@ -418,6 +418,84 @@ function ownPr(cmd, project, ps) {
   } catch (_) { return false; }   // CHECK-OK: unreadable = not own, the rule holds (strict side)
 }
 
+// HELP, NOT THE ACT (audit 2026-12-14, row AA-18): rules read the command text, so `gh pr merge --help` was held like the
+// merge itself. helpOnly: every segment is a gh/git call with --help (or a pager/filter of its output) - it prints text,
+// nothing else. A subcommand that runs another program (`git submodule foreach`, `git bisect run`, a gh extension) is no
+// help call: its --help goes to that program, which may ignore it (review of #1073). Strict allowlist (fresh review of
+// #1073 at 3ad9471b): the subcommand is one of gh's or git's own (an alias, an external `git-<x>`, a gh extension is
+// not); no `-c`/`--config-env` (config can name a program: alias.*, man.<tool>.cmd, core.pager) and no leading
+// NAME=value (MANPAGER, PAGER, GH_PAGER name one too). gh: built-ins of gh 2.97 without `copilot` (runs another CLI).
+const GH_BUILTIN = new Set(('agent-task alias api attestation auth browse cache codespace completion config discussion '
+  + 'extension gist gpg-key help issue label licenses org pr preview project release repo ruleset run search secret '
+  + 'skill ssh-key status variable workflow').split(' '));
+// git: its built-in porcelain and plumbing (git 2.54 --list-cmds=builtins, plus the scripted submodule and mergetool),
+// without the internal daemons and helpers and without the ones that run a given program (for-each-repo, remote-ext)
+const GIT_BUILTIN = new Set(('add am annotate apply archive backfill bisect blame branch bugreport bundle cat-file '
+  + 'check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column '
+  + 'commit commit-graph commit-tree config count-objects credential describe diagnose diff diff-files diff-index '
+  + 'diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref format-patch fsck '
+  + 'gc get-tar-commit-id grep hash-object help history hook index-pack init interpret-trailers last-modified log '
+  + 'ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-tree mergetool mktag '
+  + 'mktree multi-pack-index mv name-rev notes pack-objects pack-refs patch-id prune prune-packed pull push range-diff '
+  + 'read-tree rebase reflog refs remote repack replace replay repo rerere reset restore rev-list rev-parse revert rm '
+  + 'shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule switch '
+  + 'symbolic-ref tag unpack-file unpack-objects update-index update-ref var verify-commit verify-pack verify-tag version '
+  + 'whatchanged worktree write-tree').split(' '));
+// git takes a later `--help` as a value or hands it on (measured on git 2.54: `git config k v --help` writes k, `git
+// mergetool f --help` and `git bisect run x --help` run the program), so for git it counts only right behind the subcommand.
+const EXPANDS = /[$*?{}[\]]/;   // the shell rewrites the word before git or gh reads it: what stands here is not what runs
+const HELP_READERS = new Set(['head', 'tail', 'grep', 'cat']);   // not less: its -o writes
+// The whole line in the part of the syntax bash, zsh and PowerShell read alike: plain words, one-piece quoted strings
+// with no escape before a quote, `;` `|` `||` `&&`, and output dropped or merged. Anything else (another redirect, $,
+// `, #, &, a line end, --%, a glued or curly quote, non-ASCII) is no help line and meets the rules. Four reviews of
+// #1073 each found a new form one shell splits another way than segments(); so the forms are listed, not the traps.
+// Windows PowerShell 5.1 hands a `"` inside '...' to the program unescaped and drops an empty string, so `'a"' --help`
+// arrives as one argument and `-R '' --help` as a repo named --help: neither is a listed form.
+// One blank and one `|` per step, never a run: a repeat inside the outer one tries every split of a run of blanks, and
+// this reads every shell command (40 blanks before a `#` never ended).
+const HELP_LINE = new RegExp('^(?:(?:' + [
+  String.raw`[\w./:+=~-]+`,
+  String.raw`"(?:[^"\\$` + '`' + String.raw`]|\\(?!["'\\]))+"`,
+  String.raw`'(?:[^'"\\]|\\(?!["'\\]))+'`,
+  String.raw`[12]?>(?:&[12]|[ \t]?/dev/null)`,
+].join('|') + String.raw`)(?=[ \t;|&]|$)|[ \t]|;|\||&&)+$`);
+function helpOnly(cmd) {
+  try {
+    const ss = require('./shell-segments.cjs');
+    const line = cmd.replace(/^[ \t\n]+|(?<![ \t\n])[ \t\n]+$/g, '');
+    if (/[^\t\x20-\x7e]/.test(line) || !HELP_LINE.test(line)) return false;
+    const seps = [];
+    const segs = ss.segments(cmd, seps);
+    let help = false;
+    const ok = segs.every((s, n) => {
+      if (!s.trim()) return true;
+      const ws = ss.words(s).map((x) => x.w);
+      if (/^[A-Za-z_]\w*=/.test(ws[0] || '')) return false;   // a leading assignment can name a pager or a viewer
+      const prog = (ws[0] || '').includes('/') ? '' : (ws[0] || '');   // a path (scripts/git) runs that file: never a help call
+      if (HELP_READERS.has(prog)) return n > 0 && seps[n - 1] === '|';   // reads the help text, not a file of its own
+      if (prog !== 'gh' && prog !== 'git') return false;
+      if (ws.some((x) => x.startsWith('--help='))) return false;   // gh takes the last one: `--help --help=false` acts
+      // `--help` after subcommand words only (and git's leading -C, gh's -R/--repo, with their value): `git commit -m
+      // --help` is a commit; any other option before it (-c, --config-env, --exec-path, --git-dir) is refused
+      let j = 1;
+      const sub = [];
+      while (j < ws.length && ws[j] !== '--help') {
+        if (EXPANDS.test(ws[j])) return false;
+        if (prog === 'git' ? ws[j] === '-C' && !sub.length : /^(?:-R|--repo)$/.test(ws[j])) { if (EXPANDS.test(ws[j + 1] || '') || /[<>]/.test(ws[j + 1] || '')) return false; j += 2; }   // a redirect is no value: the shell takes it out
+        else if (ws[j].startsWith('-') || ws[j].includes('\\')) return false;
+        else sub.push(ws[j++]);
+      }
+      if (ws[j] !== '--help') return false;
+      if (prog === 'gh' && sub.length && !GH_BUILTIN.has(sub[0])) return false;   // an extension: its own program
+      if (prog === 'gh' && /^ext(?:ension)? exec\b/.test(sub.join(' '))) return false;   // runs the extension
+      if (prog === 'git' && (sub.length > 1 || (sub.length && !GIT_BUILTIN.has(sub[0])))) return false;   // an alias, git-<x>, or a late --help
+      help = true;
+      return true;
+    });
+    return ok && help;
+  } catch (_) { return false; }   // CHECK-OK: unreadable = no help call, every rule reads the command (strict side)
+}
+
 // One `BROKEN RULE` line per rule and day: the log is read only while a rule is broken, so a clean rules file costs
 // nothing here.
 function logBroken(project) {
@@ -464,7 +542,9 @@ process.stdin.on('end', () => {
     transcript = hin.transcript_path || '';
     hinCwd = hin.cwd || '';
     const ti = hin.tool_input || {};
-    cmd = ti.command || '';
+    // a lone CR ends a command in PowerShell: every rule and reader below sees one kind of line end (in bash it is a word
+    // character, there this only splits more) (review of #1073)
+    cmd = (ti.command || '').replace(/\r\n?/g, '\n');
     // Monitor always runs detached; Bash only with run_in_background.
     monitor = hin.tool_name === 'Monitor';
     background = monitor || ti.run_in_background === true;
@@ -486,7 +566,9 @@ process.stdin.on('end', () => {
   // (published-text.cjs). A line it cannot read to the end keeps the two older cuts.
   const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)));
   let held = false;
+  const onlyHelp = !!cmd && helpOnly(cmd);
   for (const r of rules) {
+    if (onlyHelp && r.target !== 'path') continue;
     const hit = r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));

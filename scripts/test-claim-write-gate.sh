@@ -36,6 +36,23 @@ out="$(runb "cd $S && python -c 'p=\"list.md\"; s=open(p).read(); open(p,\"w\").
 [[ "$out" == *'"deny"'* ]] && ok "a python -c write into a peer's claim (after cd): deny" || bad "python -c: deny ($out)"
 [ -z "$(runb "grep -n \"$S/list.md\" notes.md")" ] && ok "a grep naming the claimed path: pass (no write)" || bad "grep: pass"
 [ -z "$(runb "echo x > $ROOT/docs/other.md")" ] && ok "a shell write beside the claim: pass" || bad "shell beside: pass"
+# 2026-12-17: a script that READS a claimed file and writes a copy into a scratch folder was held - its write path was put
+# together (`S + 'scan.js'`), so every literal in it counted as a target. A path made of constants names its file.
+NL=$'\n'
+py() { printf "python3 - <<'X'\n%s\nX" "$1"; }
+C="S='$T/out/'${NL}def sub(t, a, b):${NL}    assert t.count(a) == 1, a; return t.replace(a, b)${NL}t=open('$S/list.md').read()"
+C="$C${NL}t=sub(t, \"phase: 'a', f('x')\", 'b/c.md')${NL}open(S+'list.md','w').write(t)"
+out="$(runb "$(py "$C")")"
+[ -z "$out" ] && ok "python reads a claimed file and writes elsewhere, path from constants: pass" || bad "claimed file only read: pass ($out)"
+out="$(runb "python3 -c \"p='$T/out/x.json'; s=open('$S/list.md').read(); open(p,'w').write(s)\"")"
+[ -z "$out" ] && ok "the same as python -c, through a variable: pass" || bad "python -c, claimed file only read: pass ($out)"
+for c in "d='$S/'; s=open('$S/list.md').read(); open(d+'list.md','w').write(s)" "p='$T/x'; p='$S/list.md'; open(p,'w').write('1')" \
+         "p='$T/x'${NL}for p in ['$S/list.md']:${NL}  open(p,'w').write('1')" "p='$T/x'${NL}def w(p):${NL}  open(p,'w').write('1')${NL}w('$S/list.md')" \
+         "q='$T/x'; p='$S/list.md'; open(q,'w'); open(p,'a').write('1')" "import os as o; q='$T/x'; p='$S/list.md'; f=open(q,'w'); o.replace(q,p)" \
+         "import shutil; q='$T/x'; p='$S/list.md'; open(q,'w'); shutil.copy(q,p)" "x='$S/list.md'; p=x if x else '$T/x'; open(p,'w').write('1')"; do
+  out="$(runb "$(py "$c")")"
+  [[ "$out" == *'"deny"'* ]] && ok "still a write into the claim, deny: ${c//$NL/ }" || bad "python write into the claim passed: $c"
+done
 # Paths every closing session writes by construction (working-rules #12: session log, handoff, memory snapshot) stay
 # writable inside a peer's claim (2026-12-14: a project session's close was held from appending its session-log lines
 # because the main session had claimed docs/maintenance - session-close step 4 says every closing session commits them)
