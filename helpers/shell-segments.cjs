@@ -151,10 +151,21 @@ function constantWrites(code) {
   // the shell fills something in, a line goes on, or a quote has no partner
   if (/[$`\\]/.test(text) || /["']/.test(text.replace(/'@?[\w-]*'/g, ''))) return null;
   const bound = new Map([...text.matchAll(/(?:^|[;\n])[ \t]*(\w+)[ \t]*=(?!=)([^;\n]*)/g)].map((m) => [m[1], m[2]]));
+  // `for ... n ... in` inside one stretch without : ; or a line end. Each word is looked for once, behind the one before: as
+  // one pattern, 8 kB of `for p for p` took 7.7 s and the gate that asked ran into its limit (review of #1073)
+  const looped = (n) => text.split(/[:;\n]/).some((part) => {
+    let at = 0;
+    return ['for', n, 'in'].every((w) => {
+      const re = new RegExp(`\\b${w}\\b`, 'g'); re.lastIndex = at;
+      const m = re.exec(part);
+      if (m) at = re.lastIndex;
+      return !!m;
+    });
+  });
   // bound by this one assignment and nowhere else: no second one, no tuple, loop, parameter, import or `as`
   const once = (n) => (text.match(new RegExp(`\\b${n}[ \\t]*[)\\]]*[ \\t]*(?:[-+*/%&|^@<>]{1,2}|:[^=\\n;]*)?=(?!=)|:=`, 'g')) || []).length === 1
-    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)|\\bfor\\b[^:;\\n]*\\b${n}\\b[^:;\\n]*\\bin\\b`
-      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text);
+    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)`
+      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text) && !looped(n);
   const value = (expr, depth = 0) => {
     let out = '';
     for (const t of expr.split('+').map((x) => x.trim())) {
