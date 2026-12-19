@@ -101,8 +101,10 @@ note-2026-12-12: scripts/carrier-audit-test.py +3 - read: fixture files written 
 known:     scripts/carrier-audit-test.py=25
 known:     scripts/carrier-audit.py=14
 known:     scripts/caveman-armed.py=6
-known:     scripts/check-catalog-test.py=16
-known:     scripts/check-catalog.py=25
+note-2026-12-19: scripts/check-catalog.py +22, scripts/check-catalog-test.py +6 - read: --norm-map joins paths only to open
+           core, brain and plugin files; every path it prints or compares is built with forward slashes (relpath .replace(os.sep, "/"))
+known:     scripts/check-catalog-test.py=22
+known:     scripts/check-catalog.py=47
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
@@ -249,6 +251,9 @@ note-2026-12-12: scripts/local-machinery.py +1 - read: the day cache under the g
 known:     scripts/local-machinery.py=1
 note-2026-12-15: scripts/hook-runtime-trend.py +1 - read: the per-day summary under the gitignored .claude-state, newline pinned all the same
 known:     scripts/hook-runtime-trend.py=1
+note-2026-12-19: scripts/check-catalog.py +1 - read: the --norm-map state file (--state, a gitignored .claude-state path by
+           intent), newline pinned all the same
+known:     scripts/check-catalog.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1

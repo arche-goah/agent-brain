@@ -165,5 +165,96 @@ for g in ("decision-register", "mode-owed", "live-watchdog"):
     check(f"real core --by-level: PostToolUse {g} is a record", f"`helpers/{g}.cjs` | Every tool call | PostToolUse" in record
           and f"`helpers/{g}.cjs` | Every tool call | PostToolUse" not in hold)
 
+# --norm-map (shared memory 2026-12-19, norm map as an extension of coherence-scan): rules, mechanisms and rule data
+# joined; the red case is a brain's own Agent gate refusing a model class the core's pr-risk.json floor admits
+def norm(core, brain, *extra):
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(brain, "no-user-config"))   # no user settings leak in
+    p = subprocess.run([sys.executable, TOOL, "--norm-map", "--root", core, "--brain", brain, *extra],
+                       capture_output=True, text=True, encoding="utf-8", env=env)
+    return p.returncode, p.stdout
+
+
+with tempfile.TemporaryDirectory() as t:
+    core, brain = os.path.join(t, "core"), os.path.join(t, "brain")
+    w = lambda rel, text: (os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True),
+                           open(os.path.join(t, rel), "w", encoding="utf-8", newline="\n").write(text))
+    hook = lambda f, **kw: {"type": "command", "command": f'node "$CLAUDE_PROJECT_DIR/core/helpers/{f}"', **kw}
+    w("core/hooks/hooks.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook("level-reader.cjs")]}]}}))
+    w("core/hooks/pretool-gates.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [hook("agent-model-gate.cjs")]}]}}))
+    w("core/helpers/agent-model-gate.cjs", "/**\n * agent-model-gate - records the model class of a spawn.\n */\n"
+      "const t = require('path').join(__dirname, '..', 'pr-risk.json');\n")
+    w("core/helpers/level-reader.cjs", "/**\n * level-reader - reads the levels.\n */\nconst f = 'levels.json';\n")
+    w("core/pr-risk.json", json.dumps({"_doc": "x", "tiers": ["haiku", "sonnet", "opus", "fable"],
+                                       "minimum": {"medium": {"build": "sonnet", "review": "opus"}}}))
+    w("core/levels.json", json.dumps({"levels": ["low", "mid", "high"], "minimum": {"x": "mid"}}))
+    w("core/templates/rules-instance/stop-checks.json", json.dumps({"checks": []}))
+    w("core/rules/working-rules.md", "# Working rules\n\n## Model Routing (HARD)\n\n"
+      "1. **Every spawn names its class** - carrier `core/helpers/agent-model-gate.cjs`.\n"
+      "2. **Reviews run on the floor of the risk** with no carrier named.\n\n## Plain\n\n"
+      "**A plain rule** without a carrier, and a similar word: agent model gate.\nThe paragraph wraps and\n"
+      "**this bold wrap** is no rule of its own.\n")
+    agent_gate = ("/**\n * PreToolUse on Agent: a spawn names its model.\n */\nconst EXPENSIVE = /^(fable|mythos)/i;\n"
+                  "const MARK = /SESSION-MODEL-OK:\\s*\\S/;\nif (EXPENSIVE.test(m) && !MARK.test(p)) process.exit(2);\n")
+    w("brain/scripts/agent-model-gate.cjs", agent_gate)
+    w("brain/scripts/quiet-hint.cjs", "/**\n * Prompt hint: says something friendly.\n */\nconsole.log('hi');\n")
+    w("brain/.claude/settings.json", json.dumps({"hooks": {
+        "PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": 'node "$CLAUDE_PROJECT_DIR/scripts/agent-model-gate.cjs"'}]}],
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": 'node "$CLAUDE_PROJECT_DIR/scripts/quiet-hint.cjs"'}]}]}}))
+    w("brain/.claude/rules/feedback.md", "# Feedback\n\n### 2026-11-15 - Helper agents on cheap models\n\n"
+      "- Every agent names its model. Carrier: `scripts/agent-model-gate.cjs`.\n\n### 2026-11-16 - HARD: never X\n\n- Nothing carries it.\n")
+    state = os.path.join(t, "state.json")
+    rc, out = norm(core, brain, "--state", state)
+    pairs = out.split("## Friction pairs", 1)[-1].split("\n## ", 1)[0]
+    check("norm-map: exit 0 and the opening line counts rules, mechanisms and pairs", rc == 0 and "rules," in out and "friction pairs" in out)
+    check("norm-map red case: the brain's Agent gate refusing fable is paired with the core's pr-risk.json floor",
+          "`scripts/agent-model-gate.cjs` (instance, PreToolUse `Agent`, exit 2) refuses fable" in pairs
+          and "`core/pr-risk.json` read by `core/helpers/agent-model-gate.cjs`" in pairs and "SESSION-MODEL-OK" in pairs)
+    check("norm-map: the pair says which floor admits what", "`minimum.medium.review` = opus admits fable" in pairs)
+    check("norm-map: a hook without a readable hold says what its header says", "header says: Prompt hint: says something friendly." in out)
+    hard = out.split("## HARD rules without a named carrier", 1)[-1].split("\n## ", 1)[0]
+    check("norm-map orphans: a HARD rule naming no carrier is a finding", "Reviews run on the floor of the risk" in hard and "HARD: never X" in hard)
+    check("norm-map orphans: a HARD rule naming its carrier is none", "Every spawn names its class" not in hard)
+    check("norm-map orphans: a plain rule without a carrier is only counted", "A plain rule" not in hard and "## Other rules without a named carrier: 1 " in out)
+    check("norm-map: a wrapped line starting with ** is no rule", "this bold wrap" not in out)
+    rules = out.split("## Rules", 1)[-1]
+    check("norm-map: a path-qualified name links the core helper only",
+          "| Every spawn names its class - carrier core/helpers/agent-model-gate.cjs. | agent-model-gate.cjs |" in rules
+          and "`core/helpers/agent-model-gate.cjs` | core | PreToolUse `Agent` | header says" in out and "working-rules.md:5" in out.split("`core/helpers/agent-model-gate.cjs` | core", 1)[-1].split("\n", 1)[0]
+          and "working-rules.md" not in out.split("`scripts/agent-model-gate.cjs` | instance", 1)[-1].split("\n", 1)[0])
+    check("norm-map: a similar word is no link (\"agent model gate\" names nothing)", "| A plain rule without a carrier, and a similar word: agent model gate. | - |" in rules)
+    unnamed = out.split("## Mechanisms no rule names", 1)[-1].split("\n## ", 1)[0]
+    check("norm-map orphans: a mechanism no rule names is listed", "`scripts/quiet-hint.cjs`" in unnamed and "`scripts/agent-model-gate.cjs`" not in unnamed)
+    check("norm-map: the rule data a gate reads is a row", "| `core/pr-risk.json` | core/helpers/agent-model-gate.cjs |" in out)
+    check("norm-map changes: the first run is the baseline", "Baseline: first run" in out)
+    rc, out = norm(core, brain, "--state", state, "--changes")
+    check("norm-map changes: an unchanged second run says so, and --changes prints only that section",
+          "Nothing changed since the last run." in out and "## Mechanisms" not in out and "## Rules" not in out)
+    # negative control: the old instance gate (refuses only a missing model) and a gate on another tool are no pair
+    w("brain/scripts/agent-model-gate.cjs", "/**\n * PreToolUse on Agent.\n */\nif (!i.model) process.exit(2);\n")
+    w("brain/.claude/rules/feedback.md", "# Feedback\n\n### 2026-11-16 - HARD: never X\n\n- Nothing carries it.\n\n### 2026-11-17 - HARD: never Y\n\n- Nothing.\n")
+    w("brain/scripts/bash-model-gate.cjs", agent_gate)
+    s = json.load(open(os.path.join(brain, ".claude", "settings.json"), encoding="utf-8"))
+    s["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": 'node "$CLAUDE_PROJECT_DIR/scripts/bash-model-gate.cjs"'}]})
+    w("brain/.claude/settings.json", json.dumps(s))
+    rc, out = norm(core, brain, "--state", state)
+    check("norm-map negative control: the old gate (no class refused) is no pair", "refuses fable" not in out.split("## Friction pairs", 1)[-1].split("\n## ", 1)[0])
+    check("norm-map changes: the pair that went is reported", "- gone friction pair: `scripts/agent-model-gate.cjs`" in out)
+    check("norm-map changes: a new HARD rule without a carrier is reported", "- new HARD rule without a named carrier: .claude/rules/feedback.md#2026 11 17 hard never y" in out)
+    # not tuned to model names: any ordered word list with a floor, refused by a hold on the same event and tool
+    w("brain/scripts/level-gate.cjs", "/**\n * PreToolUse on Bash.\n */\nif (/\\b(high)\\b/.test(c)) process.exit(2);\n")
+    s["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": 'node "$CLAUDE_PROJECT_DIR/scripts/level-gate.cjs"'}]})
+    w("brain/.claude/settings.json", json.dumps(s))
+    rc, out = norm(core, brain)
+    pairs = out.split("## Friction pairs", 1)[-1].split("\n## ", 1)[0]
+    check("norm-map: another vocabulary (levels low/mid/high) is paired the same way",
+          "`scripts/level-gate.cjs` (instance, PreToolUse `Bash`, exit 2) refuses high" in pairs and "`core/levels.json` read by `core/helpers/level-reader.cjs`" in pairs)
+    check("norm-map: a model-class refusal on Bash meets no model floor read on Bash - no pair", "bash-model-gate" not in pairs)
+    check("norm-map: without --state it says there is nothing to compare", "No state file given" in out)
+
+rc, out = run(ROOT, "--norm-map")
+check("real core --norm-map: exit 0, the core's gates and pr-risk.json are in it",
+      rc == 0 and "`helpers/content-review-gate.cjs` | core |" in out.replace("`core/helpers/", "`helpers/") and "pr-risk.json" in out)
+check("real core --norm-map: fits one context (under 240 kB, about 60k tokens)", len(out.encode("utf-8")) < 240000)
+
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)
