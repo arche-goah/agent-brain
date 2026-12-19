@@ -85,7 +85,7 @@ Irreversible means at least E.
 
 | Script | Does |
 |---|---|
-| `shared-memory-post.py` | writes a request, note, reply or claim — ONE way, with its state fields |
+| `shared-memory-post.py` | writes a request, note, reply or claim — ONE way, with its state fields; `--push` also commits and pushes it, past a race with another party |
 | `shared-memory-lint.py` | the deterministic checks: fields, vocabulary, dead links, LOG headings (also `--staged` at commit) |
 | `shared-memory-index.py` | generates `INDEX.md`, `<area>/INDEX.md`, `<area>/OPEN.md`; `--since` for fresh entries, `--mine` for "your move" (with #196) |
 | `shared-memory-inbox.py` | what was pushed FOR this device, as readable lines (session start) |
