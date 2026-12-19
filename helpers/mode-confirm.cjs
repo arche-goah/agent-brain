@@ -156,14 +156,42 @@ function pre(input, r) {
     }
     return null;
   }
-  const p = pending(input, rt);
+  let p = pending(input, rt);
   // a `soft` question (an asking prompt with an on-word, read by words alone - autonomous-mode.cjs) holds no call:
   // only the turn end asks for it (stop below), so a remark about the mode costs one dialog, not a held turn
   if (!p || p.soft) return null;
+  // Words towards autonomous that the classifier has not read yet may be an absence WITH an order, which its record switches
+  // at once (autonomous-mode.cjs `awayOrder`, operator decision 2026-12-17). The record lands seconds after the prompt
+  // (median 3.2 s, p90 5.7 s - #1112), the agent's first call often sooner: wait for it briefly, inside the hook's 10 s.
+  if (p.direction === 'autonomous' && p.unread && records(rt) > 0 && p.at && Date.now() - p.at < RECORD_WAIT_AGE_MS) {
+    p = awaitRecord(input, rt, p);
+    if (!p || p.soft) return null;
+  }
+  const unread = p.direction === 'autonomous' && p.unread && records(rt) > 0
+    ? ' The intent classifier has not read these words yet: if they say the operator is leaving and order work, its record '
+      + 'switches the run by itself - repeat this call once before you ask.'
+    : '';
   return `MODE-CONFIRM: the operator's words "${String(p.text || '').replace(/\s+/g, ' ').slice(0, 80)}" read as a switch to `
     + `${p.direction.toUpperCase()} - a mode word never switches by itself, only the answer to the mode-confirm question does `
     + '(operator order 2026-11-25). Not issued. First ' + ask(p) + '. The question text carries this short explanation, in '
-    + `the operator's language: ${EXPLAIN} The mode stays as it is until the answer comes; then repeat this call.`;
+    + `the operator's language: ${EXPLAIN} The mode stays as it is until the answer comes; then repeat this call.${unread}`;
+}
+
+const RECORD_WAIT_AGE_MS = 60 * 1000;
+const RECORD_WAIT_MS = Number(process.env.MODE_CONFIRM_RECORD_WAIT_MS || 5000);
+/** Poll the classifier log until it grows, then read again; give up after RECORD_WAIT_MS. */
+function awaitRecord(input, r, p) {
+  const until = Date.now() + RECORD_WAIT_MS;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  let rec = records(r);
+  while (p && p.unread && Date.now() < until) {
+    Atomics.wait(nap, 0, 0, 250);
+    const now = records(r);
+    if (now === rec) continue;
+    rec = now;
+    p = pending(input, r);   // the cache re-reads: a record was written while a mode word is pending
+  }
+  return p;
 }
 
 function stop(input) {

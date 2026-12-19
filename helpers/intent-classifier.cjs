@@ -58,8 +58,11 @@ const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
 //                     narrowed to a part ("only core things") was read as no go; three turn ends stopped on the list.
 //   condition_action  a LIST: conditional-order-gate.cjs ACTION_WORDS. Replay 2026-12-05, macOS instance: 45 of 176 holds
 //                     in 30 days held a call of another class than the one the condition sentence names.
+// absent (2026-12-18, operator decision of 2026-12-17, question tool): the operator says they are leaving or away NOW. Read
+// by autonomous-mode.cjs together with mode_on and orders_task: an absence WITH an order switches to autonomous without the
+// mode-confirm question - an operator who has left never answers it. No word list stands beside it (word verdict null).
 const KEYS = ['asks_open', 'mode_change', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task', 'approves_write',
-  'present', 'closes_session', 'allows_later_ask', 'go_on_offer'];
+  'present', 'absent', 'closes_session', 'allows_later_ask', 'go_on_offer'];
 // defers (2026-12-18, ledger wortmuster-05-frage-2026-12-11): an answer in the question tool that postpones the decision.
 // Read by decision-register.cjs for its same-session deferral hold, in place of its deferral words; no record = the words.
 // Replay that day over 290 same-session answers a later question matched: the words would hold 3, 1 rightly; the field 4,
@@ -69,7 +72,7 @@ const ACTIONS = ['push', 'merge', 'pr', 'release', 'post', 'run'];   // the clas
 
 const INSTRUCTION = `Classify the operator's message to an AI assistant. Answer with ONE line of JSON and nothing else:
 {"asks_open": bool, "mode_change": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool, "approves_write": bool,
- "present": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..], "defers": bool}
+ "present": bool, "absent": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..], "defers": bool}
 asks_open: the operator asks what is open, pending or needed from them, or asks for the open questions or decisions to be put
   to them now ("any other open questions to me now", "what do you need from me") (any wording, any language).
   TRUE also when an order to go on working asks in the same message for the questions that block the work ("go on with the
@@ -90,7 +93,11 @@ mode_change: decide this FIRST, before mode_on and mode_off. The assistant works
   it asks for an analysis of a mode switch ("analyse that properly"); it discusses how the modes or their detection should
   work ("the classifier must see whether there is any intention to change the mode at all"); or it says HOW something
   should be put to the operator ("questions interactively" = put the questions through the question tool - that is
-  asks_open, no mode). When in doubt between "talks about the mode" and "sets the mode": FALSE - a missed switch costs one
+  asks_open, no mode); or it says when or how the operator would order a mode ("if I want autonomous, I will say so",
+  "when I am away you may work autonomously") - a remark about a future or possible order sets nothing.
+  TRUE when the operator says they are leaving or away now and orders work to go on meanwhile ("I'm away now, work through
+  the list", "going to bed, carry on with the open points") - nobody is there to answer, so the mode changes.
+  When in doubt between "talks about the mode" and "sets the mode": FALSE - a missed switch costs one
   more sentence from the operator, a wrong switch silently changes how the assistant works.
   An answer in the question tool to a question that asked WHAT is to be handled autonomously (a mode confirmation after the
   operator asked for the autonomous mode) names the scope: a scope in free text ("from now on only the main session's
@@ -122,6 +129,9 @@ mode_on: the operator ORDERS the assistant to work on its own without asking, no
   names autonomy as what was ordered or wanted. A message that says autonomy was never ordered ("I never said you should
   work autonomously") is mode_on FALSE and mode_off TRUE; a complaint that the assistant stopped or left items open names no
   mode (FALSE); a complaint that the assistant switched TO autonomous is mode_on FALSE and mode_off TRUE (2026-11-18).
+  TRUE when the operator says they are leaving or away NOW (absent) and in the same message orders work to go on meanwhile
+  ("I'm away now, work the list", "off to bed - go on with the open points") - the rule above on releasing a set of work
+  does not apply, since nobody stays reachable. An absence alone ("I'm away", "back in ten minutes") orders nothing: FALSE.
   TRUE when the order is limited to a scope or a role ("work only these tasks on your own", "helper session: take the
   tasks of the other sessions and work them autonomously") - a narrow scope is still the order.
 mode_off: the operator ends that autonomous mode - the short word "ask mode" always does; or orders interactive or normal work
@@ -145,6 +155,12 @@ approves_write: a write plan stands before the message (a line "WRITE-PLAN: <dev
 present: does the operator say they are at the machine NOW and want the questions or dialogs now, without asking for a mode
   change ("I am here, let us enter it now", "questions to me now", "what do you need")? FALSE when they only report that
   they were away, or say when they will be back.
+absent: does the operator say they are leaving now or are away and will not answer for a while - leaving the desk, going to
+  bed, out until a time ("I'm away now", "off to sleep, see you tomorrow", "back in an hour") (any wording, any language)?
+  FALSE when SOMEONE ELSE is away or leaving (a colleague, a customer, another person whose AI works on) - only the
+  operator's own absence counts ("he is away now, his AI works the list on its own" is FALSE here and orders nothing).
+  FALSE when they say they are here or back, report an absence that is over, speak of a future or possible absence ("when
+  I am away ...", "tomorrow I will be out"), ask about it, or only tell the assistant to pause or wait until a time.
 closes_session: does the operator want THIS session closed now - an order to close or end it, or the question whether it may
   be closed now ("close the session", "we're done for today", "can I end the session?")? FALSE when the message talks about
   closing another session, about how closing works, or about a close that already happened.
@@ -192,7 +208,7 @@ function wordVerdict(text) {
     orders_task: t(rxOf('start-report-patterns.json', 'order_patterns', 'i')),
     // the new fields beside the words that hold today (go_on_offer and condition_action: their words live in gates
     // that export nothing - no word verdict, no disagreement counted)
-    present: t(w.present), closes_session: t(w.close), allows_later_ask: am.deferAsk(w.defer, text) };
+    present: t(w.present), absent: null, closes_session: t(w.close), allows_later_ask: am.deferAsk(w.defer, text) };
 }
 
 /** The command that starts `bin`, without a shell. A .cjs/.js stub runs through node (the fixture's stand-in for the
