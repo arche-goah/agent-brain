@@ -627,7 +627,8 @@ function promptModes(transcriptPath, cwd) {
           let aOn;
           if (byModel) {
             // an absence with an order (awayOrder below) is the model's alone: no word list stands beside it
-            aAway = awayOrder(ia);
+            // ... read on THIS answer's own record (forwardOnly): an earlier answer to the same question matches by text
+            aAway = awayOrder(intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true));
             if (!wants || (ia.mode_on && !wordsOn && !aAway)) continue;   // no mode order in it, or model on and words not
             aOff = Boolean(ia.mode_off);
             aOn = !aOff && Boolean(ia.mode_on);
@@ -701,8 +702,11 @@ function promptModes(transcriptPath, cwd) {
     // changes nothing and asks nothing (an order after this session's close counts as a change).
     const at = Date.parse(d.timestamp) || null;
     const running = state && !closedAfter(transcriptPath, cwd, lastOn);
-    // An absence WITH an order switches at once, without the mode-confirm question (awayOrder below).
-    const away = on && awayOrder(intent);
+    // An absence WITH an order switches at once, without the mode-confirm question (awayOrder above) - on the record of
+    // exactly THIS prompt (intentExact): the loose match let an earlier prompt's order switch on a bare "I'm away" or
+    // "go on" whose own record was missing (Windows review of #1118).
+    const ownRec = intentExact(known, d.timestamp, t);
+    const away = on && awayOrder(ownRec);
     // A session close ends the mode at once and asks nothing (BUILTIN_CLOSE above) - read by the close words OR by this
     // prompt's classifier record (`closes_session`; step 6 of the operator's order of 2026-12-11 to read the classifier beside
     // every word list that holds). The record only ADDS a close the words missed; it never removes a word hit. Replay on the
@@ -715,7 +719,6 @@ function promptModes(transcriptPath, cwd) {
     // Read on the record of exactly THIS prompt (intentExact), never a looser match: an earlier prompt's close record ended a
     // new run when the next prompt was a bare "ok" before its own record landed (Windows review of #1122). A record that also
     // reads a mode order keeps the order ("work the points autonomously, then close the session").
-    const ownRec = intentExact(known, d.timestamp, t);
     if (w.close.test(own) || (ownRec && ownRec.closes_session === true && !ownRec.mode_on)) { on = false; off = true; asks = false; confirm = null; }
     else if (confirming && on && !running && !away) { confirm = { direction: 'autonomous', text: own, at, unread: !intent }; on = false; }
     else if (confirming && off && state) { confirm = { direction: 'interactive', text: own, at }; off = false; }

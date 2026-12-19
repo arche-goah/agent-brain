@@ -380,6 +380,20 @@ printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"a
 amode "an answer with an absence and an order switches at once" "$T/aw5.jsonl" autonomous
 printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":false},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
 amode "control: the same answer without an absence only opens the question" "$T/aw5.jsonl" interactive
+# a record of an EARLIER prompt never switches this one (Windows review of #1118): the own record is missing or failed
+P8="I'm away now, work the list"; P8B="I'm away now"
+{ tuser 2026-12-17T23:00:00Z "$P8"; tuser 2026-12-17T23:03:00Z "close the session"; tuser 2026-12-17T23:10:00Z "$P8B"; } > "$T/aw8.jsonl"
+prec aw8 2026-12-17T23:00:03Z "$P8" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
+printf '{"at":"2026-12-17T23:03:03Z","session":"aw8","mode":"hook","model":{"closes_session":true,"mode_change":true,"mode_on":false,"mode_off":true},"prompt":"close the session"}\n' >> "$AW/.claude-state/intent-classifier.jsonl"
+amode "an earlier prompt's order does not switch a later absence without a record of its own" "$T/aw8.jsonl" interactive
+printf '{"at":"2026-12-17T23:10:03Z","session":"aw8","mode":"hook","model":null,"prompt":%s}\n' "$(js "$P8B")" >> "$AW/.claude-state/intent-classifier.jsonl"
+amode "... nor one whose own classifier call failed" "$T/aw8.jsonl" interactive
+ask8() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"a"},{"label":"b"}]}]}}]}}\n' "$1" "$(js "$QA")"
+  printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$2" "$1" "$(js "Your questions have been answered: \"$QA\"=\"$3\". You can now continue")"; }
+{ ask8 x1 2026-12-17T23:20:00Z "a; I'm away, work the list"; tuser 2026-12-17T23:23:00Z "close the session"; ask8 x2 2026-12-17T23:30:00Z "b"; } > "$T/aw9.jsonl"
+printf '{"at":"2026-12-17T23:20:03Z","session":"aw9","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+printf '{"at":"2026-12-17T23:23:03Z","session":"aw9","mode":"hook","model":{"closes_session":true,"mode_change":true,"mode_on":false,"mode_off":true},"prompt":"close the session"}\n' >> "$AW/.claude-state/intent-classifier.jsonl"
+amode "an earlier answer's order does not switch a later answer to the same question" "$T/aw9.jsonl" interactive
 # the hold waits for the record: the agent's first call comes before the classifier has written it
 apre() { printf '{"tool_name":"Bash","transcript_path":%s,"session_id":"%s","cwd":%s,"tool_input":{}}' "$(js "$(native "$1")")" "$2" "$(js "$(native "$AW")")" \
   | CLAUDE_PROJECT_DIR="$(native "$AW")" node -e 'let r="";process.stdin.on("data",c=>r+=c).on("end",()=>{const x=require(process.argv[1]).pre(JSON.parse(r));process.stdout.write(x?(/not read these words yet/.test(x)?"held-unread":"held"):"pass")})' "$(native "$C")"; }
