@@ -213,7 +213,10 @@ Every PR body carries `Risk: low|medium|high — <why>`:
 - **low** — docs, changelog, data rows, a fixture case: nothing runs differently.
 
 The changed files set a floor the author cannot declare below (`pr-risk.json`, `floors`); the reviewer may
-raise the risk in the review. Risk follows the effect, not the file name: `inward` lists the gates and rule
+raise the risk in the review. **An author who declares `high` above that floor names the harm** (operator
+2026-12-20): a line `High because: <what goes wrong outward or cannot be undone>`, written by
+`scripts/pr-form.cjs --high-because`, which refuses a high without it. The author often knows more than the file
+list; the reviewer reads the line and says when it names no such harm. Risk follows the effect, not the file name: `inward` lists the gates and rule
 texts the high floor skips; a gate not listed there is high, so a new one is high until someone decides. `pr-risk.json` `minimum` sets per risk the least model for the build and for
 the review. The model is MEASURED from the session transcript, never taken from a claim: at the first
 `git commit` in the core, at `gh pr create`, and at the approval, whose `Model:` line must name the model
