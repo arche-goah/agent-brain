@@ -91,14 +91,15 @@
       "instead": "Start it with Bash run_in_background (or Monitor for a stream), never with '&'. Its OUTPUT is the report path: no >/dev/null. Afterwards check that it runs."
     },
     {
-      "pattern": "(?:^|[\\n;&|(])\\s*(?:(?:sudo(?:\\s+-\\S+)*|env|command|exec|nohup|time)\\s+|[A-Za-z_]\\w*=\\S*\\s+)*(?:\\S*/)?gh\\s+(?:pr\\s+checks|run\\s+(?:list|view|watch))[^|;\\n]*\\|\\s*(?:tail|head)\\b",
+      "pattern": "(?:^|[\\n;&|(])\\s*(?:(?:sudo(?:\\s+-\\S+)*|env|command|exec|nohup|time)\\s+|[A-Za-z_]\\w*=\\S*\\s+)*(?:\\S*/)?gh\\s+(?:pr\\s+checks|run\\s+(?:list|watch|view(?![^|;\\n]*\\s--log(?:-failed)?\\b)))[^|;\\n]*\\|\\s*(?:tail|head)\\b",
       "was": "a CI or check status cut down by tail/head - a part is read as the whole; measured 2026-08-10 on the macOS instance: `gh pr checks --watch | tail -3` showed the last (green) lines, the red run above was cut off",
-      "instead": "Read the verdict from the machine state, never from a filtered subset: the exit code of `gh pr checks`, or `--json conclusion` per run; look at the full output or the exit code."
+      "instead": "Read the verdict from the machine state, never from a filtered subset: the exit code of `gh pr checks`, or `--json conclusion` per run; look at the full output or the exit code. A run's log (`gh run view --log` / `--log-failed`) is no status and may be read by its tail (2026-12-15, audit row AA-18)."
     },
     {
-      "pattern": "(?:^|[\\n;&|(]\\s*)(?!(?:\\S*/)?(?:python3?|node)\\s+-\\s+<<-?\\s*['\\\"]?[A-Za-z_][\\w-]*['\\\"]?[ \\t]*\\n)[A-Za-z0-9_/.\\\"'$-]+[ \\t]+[^\\n;&|]*(?:<<HEREDOC-STRIPPED>>|(?<!<)<<(?!<)-?\\s*(['\\\"]?)([A-Za-z_][\\w-]*)\\1[^\\n]*\\n(?:[\\s\\S]*?\\n)?[ \\t]*\\2[ \\t]*(?:$|[\\n)]))",
+      "pattern": "(?:^|[\\n;&|(]\\s*)(?!(?:\\S*/)?(?:python3?|node)(?:\\s+-[A-Za-z]+)*\\s+-(?:\\s+[^\\s<>|;&]+)*\\s+<<-?\\s*['\\\"]?[A-Za-z_][\\w-]*['\\\"]?[ \\t]*\\n)[A-Za-z0-9_/.\\\"'$-]+[ \\t]+[^\\n;&|]*(?:<<HEREDOC-STRIPPED>>|(?<!<)<<(?!<)-?\\s*(['\\\"]?)([A-Za-z_][\\w-]*)\\1[^\\n]*\\n(?:[\\s\\S]*?\\n)?[ \\t]*\\2[ \\t]*(?:$|[\\n)]))",
       "was": "a shell heredoc (<<MARKER) - Working Rule #8 (multi-line content goes into a file): it trips the obfuscation heuristics and bypasses the file tools; measured 2026-08-13 on the macOS instance: four heredocs in one day despite the rule and two announcements to stop",
       "_interpreter_2026_12_06": "Operator order 2026-12-03 (relayed, translated): look at whether this is sensible and needed, and why it keeps being caught - 334 of 590 heredoc holds on the macOS instance were `python3 - <<X`. An interpreter reading its script from a heredoc (`python3 -`, `node -`, nothing after the marker on that line) runs what `python3 <file>` runs - the same reach as running a script file, no more; measured 2026-12-06 on the macOS instance in auto and in accept-edits mode: no dialog. It passes; a heredoc that writes a file, feeds a shell, or an interpreter heredoc redirected into a file still holds.",
+      "_interpreter_args_2026_12_15": "Audit-audit 2026-12-14 row AA-18: `python3 -I - <<X` (the isolated mode the harness asks for on foreign files) and `python3 - <args> <<X` were held - flags before the `-` and script arguments after it change nothing about what the heredoc is. Both pass; a redirect still holds.",
       "instead": "Write the content to a file in the scratchpad (the Write tool), then run or append it: a script = Write <scratchpad>/x.py + python3 <scratchpad>/x.py (or `python`); an append = Edit/Write on the target file. A one-line `python3 -c '...'` (or `python`) is fine. A here-string (<<<) is no heredoc."
     },
     {
@@ -128,7 +129,7 @@
       "instead": "Multi-line or quoted text goes into a file (Working Rule #8): write the script with the Write tool and run the file, or quote the argument in single quotes. An escaped backtick (\\`) is no hit."
     },
     {
-      "pattern": "(?:^|[\\n;&|(])\\s*git(?:\\s+-C\\s+(?:\"[^\"]*\"|'[^']*'|\\S+))?\\s+(?:add|commit|rm|restore|checkout)\\b[^\\n;&|]*\\s\\$\\{?(?<v>[A-Za-z_]\\w*)\\}?(?=\\s|$)(?<!(?:^|[\\s;&|(])\\k<v>=(?:\"[^\"\\s$*?\\[\\\\]*\"|'[^'\\s*?\\[]*'|[^\\s\"'$*?\\[\\\\;&|()]+)[ \\t]*(?:;|&&|\\n)[\\s\\S]*)",
+      "pattern": "(?:^|[\\n;&|(])\\s*git(?:\\s+-C\\s+(?:\"[^\"]*\"|'[^']*'|\\S+))?\\s+(?:add|commit|rm|restore|checkout)\\b[^\\n;&|]*\\s\\$\\{?(?<v>[A-Za-z_]\\w*)\\}?(?=\\s|$)(?<!(?:^|[\\s;&|(])\\k<v>=(?:\"[^\"\\s$*?\\[\\\\]*\"|'[^'\\s*?\\[]*'|[^\\s\"'$*?\\[\\\\;&|()]+|\"?\\$\\(git(?:\\s+-C\\s+(?:'[^']*'|[^\\s'\"()]+))?\\s+rev-parse(?:\\s+(?:-q|--(?:verify|quiet|short|abbrev-ref|symbolic-full-name)))*\\s+(?![^\\s)]*(?:\\.\\.|\\^[@!-]))[^\\s()$;&|\"-][^\\s()$;&|\"]*\\)\"?)[ \\t]*(?:;|&&|\\n)[\\s\\S]*)",
       "was": "a path list passed to git as an unquoted shell variable (`git add $F`): zsh does not split it into words, so it arrives as ONE path with spaces; bash splits it, PowerShell does neither - the same command means three things. Measured 2026-11-02 on the macOS instance, twice in one project (\"pathspec ... did not match any files\"). A variable the same command sets to ONE word (no space, no glob, no other variable, as a statement of its own: `F=a.md; git add -- $F`) is one path in every shell and passes (2026-12-07: 2 of 4 holds in a month were such single paths).",
       "instead": "Write the paths out (one call, by path - Working Rule #12). In a script of your own use an array (\"${ARR[@]}\" in bash, ${=VAR} only in zsh)."
     },

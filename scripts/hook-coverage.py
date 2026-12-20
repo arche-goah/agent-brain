@@ -321,32 +321,42 @@ def demanded_hooks(root, template):
     return {"hooks": merged}
 
 
+def enabled_plugins(root, cfg):
+    """plugin id -> enabled, with Claude Code's precedence: the user settings, then the project's, then the project-local
+    ones - a later scope's value wins, so a project's `false` switches off a plugin the user enabled (review of #1134:
+    a union of every `true` listed a plugin the project had switched off)."""
+    out = {}
+    for p in (os.path.join(cfg, "settings.json"), os.path.join(root, ".claude", "settings.json"),
+              os.path.join(root, ".claude", "settings.local.json")):
+        out.update(load(p).get("enabledPlugins") or {})
+    return out
+
+
+def plugin_install(root, cfg, pid):
+    """The installPath of the install record of `pid` that loads in this project: a record with a projectPath of
+    another project is skipped (it is that project's, maybe an older version). None when no record fits."""
+    for rec in (load(os.path.join(cfg, "plugins", "installed_plugins.json")).get("plugins") or {}).get(pid) or []:
+        if not isinstance(rec, dict):
+            continue
+        pp = rec.get("projectPath")
+        if pp and os.path.realpath(pp) != os.path.realpath(root):
+            continue
+        if rec.get("installPath"):
+            return rec["installPath"]
+    return None
+
+
 def plugin_shipped_hooks(root, cfg):
     """(plugin id, hooks settings) of the enabled brain-core plugin whose install ships
     hooks/hooks.json — Claude Code registers those when the plugin loads, so they RUN in this
-    brain without a settings line. Both halves are required: enabled in a settings scope
-    (project or user), AND an install record with the file; a cache from before 2.0.4 has no
-    hooks/ and ships nothing. Nothing enabled or nothing shipped -> (None, {})."""
-    enabled = set()
-    for p in (os.path.join(root, ".claude", "settings.json"),
-              os.path.join(root, ".claude", "settings.local.json"),
-              os.path.join(cfg, "settings.json")):
-        for k, v in ((load(p).get("enabledPlugins") or {}).items()):
-            if v and re.match(r"brain-core(-\w+)?@", k):
-                enabled.add(k)
-    if not enabled:
-        return None, {}
-    records = (load(os.path.join(cfg, "plugins", "installed_plugins.json")).get("plugins") or {})
-    for pid in sorted(enabled):
-        for rec in records.get(pid) or []:
-            if not isinstance(rec, dict):
-                continue
-            pp = rec.get("projectPath")
-            if pp and os.path.realpath(pp) != os.path.realpath(root):
-                continue  # a project-scope record of another project does not load here
-            shipped = with_dispatched(load(os.path.join(rec.get("installPath") or "", "hooks", "hooks.json")), root)
-            if shipped.get("hooks"):
-                return pid, shipped
+    brain without a settings line. Both halves are required: enabled (enabled_plugins), AND an
+    install record with the file (plugin_install); a cache from before 2.0.4 has no hooks/ and
+    ships nothing. Nothing enabled or nothing shipped -> (None, {})."""
+    for pid in sorted(k for k, v in enabled_plugins(root, cfg).items() if v and re.match(r"brain-core(-\w+)?@", k)):
+        ip = plugin_install(root, cfg, pid)
+        shipped = with_dispatched(load(os.path.join(ip, "hooks", "hooks.json")), root) if ip else {}
+        if shipped.get("hooks"):
+            return pid, shipped
     return None, {}
 
 

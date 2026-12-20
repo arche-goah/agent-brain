@@ -205,14 +205,19 @@ a bigger model on a small change is allowed, only wasteful.
 
 Every PR body carries `Risk: low|medium|high — <why>`:
 
-- **high** — wide reach or a hard failure: a hook or gate every brain runs, a rule, the release or merge
-  chain, the contract, security, anything irreversible or live. A wrong change blocks or misleads every brain.
-- **medium** — a script's or helper's logic, a workflow, a skill: wrong output in one place, caught by a
-  fixture or a later check.
+- **high** — a wrong change can do something outward or irreversible: a gate on public text, merge, push,
+  release, deletion, secrets or a live system, a reader those gates share, the hook wiring, the contract, the
+  release and update chain.
+- **medium** — a gate or rule text whose effect stays inside the session (turn end, wording, bookkeeping), a
+  script's or helper's logic, a workflow, a skill: wrong output in one place, caught by a fixture or a later check.
 - **low** — docs, changelog, data rows, a fixture case: nothing runs differently.
 
 The changed files set a floor the author cannot declare below (`pr-risk.json`, `floors`); the reviewer may
-raise the risk in the review. `pr-risk.json` `minimum` sets per risk the least model for the build and for
+raise the risk in the review. **An author who declares `high` above that floor names the harm** (operator
+2026-12-20): a line `High because: <what goes wrong outward or cannot be undone>`, written by
+`scripts/pr-form.cjs --high-because`, which refuses a high without it. The author often knows more than the file
+list; the reviewer reads the line and says when it names no such harm. Risk follows the effect, not the file name: `inward` lists the gates and rule
+texts the high floor skips; a gate not listed there is high, so a new one is high until someone decides. `pr-risk.json` `minimum` sets per risk the least model for the build and for
 the review. The model is MEASURED from the session transcript, never taken from a claim: at the first
 `git commit` in the core, at `gh pr create`, and at the approval, whose `Model:` line must name the model
 the review ran on. Models are matched by family (`tiers`: haiku < sonnet < opus < fable), never by version,

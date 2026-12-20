@@ -387,6 +387,17 @@ def main() -> int:
             ("reply", "608 reviewed",
              "Please review it and post the structured Windows OK. Run it in a linked worktree too.",
              2, "NEGATIVE: the same demand inside a reply is still refused (the 2026-10-28 class)"),
+            # 2026-12-15 (a Windows instance): the "test" in a script's name, next to its result, was the only check word
+            ("reply", "both answers taken",
+             "Measured on Windows: test-public-text-guard 156/156, test-pre-push green; merge-tree clean against "
+             "train/next.", 0, "a reply reporting its own Windows results by script name is no Windows check"),
+            ("reply", "both answers taken, second half",
+             "On Windows `scripts/test-pre-push.sh`: 12/12, scripts/suite-check-test.py ok.",
+             0, "the same with a path, a code span and a colon"),
+            ("reply", "both answers taken", "For Windows at head abc1234: bash scripts/test-pre-push.sh",
+             2, "NEGATIVE: a script name without a result is still an ask"),
+            ("reply", "both answers taken", "On macOS test-pre-push 12/12. Please run it on Windows too.",
+             2, "NEGATIVE: an ask next to a reported result is still refused"),
         ):
             extra = ("--answers", req.stem) if kind == "reply" else ()
             r = post(repo, kind, "--area", "core", "--to", "alex-win", "--title", title, "--body", body, *extra,
@@ -883,6 +894,87 @@ def main() -> int:
         check("behind and diverged: ff-only refused, the message names `git pull --rebase`",
               r.returncode != 0 and "git pull --rebase" in (r.stdout + r.stderr) and files(a_dir) == before,
               r.stdout + r.stderr)
+    # --push (2026-12-19): commit and push in one call, also when another party pushes in between
+    with tempfile.TemporaryDirectory() as tmp:
+        def g(d, *c):
+            return subprocess.run(["git", "-C", str(d), *c], capture_output=True, text=True, encoding="utf-8")
+        origin, a_dir, b_dir = Path(tmp) / "origin.git", Path(tmp) / "a", Path(tmp) / "b"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], capture_output=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(a_dir)], capture_output=True)
+        g(a_dir, "checkout", "-q", "-b", "main")
+        (a_dir / "core").mkdir()
+        (a_dir / "core" / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        (a_dir / ".gitattributes").write_text("* text=auto eol=lf\n*/LOG.md merge=union\n", encoding="utf-8")
+        (a_dir / "parties.json").write_text(json.dumps({"people": {
+            "kim": {"github": "k", "devices": {"kim-pc": {"os": "windows"}}},
+            "alex": {"github": "a", "devices": {"alex-mac": {"os": "macos"}}}}}), encoding="utf-8")
+        subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(a_dir), "--write"], capture_output=True)
+        g(a_dir, "add", "-A"); g(a_dir, "commit", "-qm", "seed"); g(a_dir, "push", "-q", "-u", "origin", "main")
+        subprocess.run(["git", "clone", "-q", str(origin), str(b_dir)], capture_output=True)
+
+        def req(d, title, *more, me="kim-pc"):
+            return post(d, "request", "--area", "core", "--to", "alex-mac", "--title", title, "--body", "x", *more, me=me)
+
+        def remote(path):
+            return g(origin, "show", f"main:{path}")
+        (a_dir / "core" / "draft.md").write_text("another session's untracked draft\n", encoding="utf-8")
+        r = req(a_dir, "Push one", "--push", "--trailer", "X-Test: yes")
+        head = g(origin, "log", "-1", "--format=%B", "main").stdout
+        check("--push: the entry is on the remote, with its trailer",
+              r.returncode == 0 and remote(f"core/request-push-one-{STATE}.md").returncode == 0 and "X-Test: yes" in head,
+              r.stdout + r.stderr + head)
+        check("--push: a file it did not write stays out", remote("core/draft.md").returncode != 0
+              and (a_dir / "core" / "draft.md").is_file(), g(a_dir, "status", "--short").stdout)
+
+        # the race: a hook of a's checkout lets b push first, right before a's push leaves
+        def race(times: int, script: str) -> None:
+            hook = a_dir / ".git" / "hooks" / "pre-push"
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_bytes(("#!/bin/sh\n" + f'n=$(cat "{Path(tmp).as_posix()}/n" 2>/dev/null || echo 0)\n[ "$n" -ge {times} ] && exit 0\n'
+                            + f'echo $((n+1)) > "{Path(tmp).as_posix()}/n"\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n'
+                            + script + "\nexit 0\n").encode("utf-8"))
+            hook.chmod(0o755)
+            (Path(tmp) / "n").unlink(missing_ok=True)
+        env = f'SHARED_MEMORY_SELF=alex-mac CLAUDE_PROJECT_DIR="{BRAIN.as_posix()}"'
+        other = (f'{env} "{Path(sys.executable).as_posix()}" "{POST.as_posix()}" note --area core --to kim-pc --title "Other $n" '
+                 f'--body y --repo "{b_dir.as_posix()}" --date {STATE} --push >> "{Path(tmp).as_posix()}/b.log" 2>&1')
+        race(2, other)
+        r = req(a_dir, "Push two", "--push")
+        blog = (Path(tmp) / "b.log").read_text(encoding="utf-8") if (Path(tmp) / "b.log").is_file() else "b never ran"
+        check("--push: rejected twice, rebased, pushed", r.returncode == 0 and "after 2 rebase(s)" in r.stdout, r.stdout + r.stderr + blog)
+        idx, log = remote("core/INDEX.md").stdout, remote("core/LOG.md").stdout
+        check("--push: index and LOG on the remote carry every entry",
+              all(t in idx and t in log for t in ("Push one", "Push two", "Other 0", "Other 1")) and "<<<<" not in idx + log, idx + log)
+        subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(a_dir), "--write"], capture_output=True)
+        check("--push: the pushed pages are the ones the generator writes",
+              not g(a_dir, "status", "--short", "--untracked-files=no").stdout, g(a_dir, "diff").stdout)
+
+        # a conflict outside the generated pages is never resolved here: both sides write the same entry file
+        race(1, f'cd "{b_dir.as_posix()}" && git pull -q && echo theirs > core/request-push-three-{STATE}.md && git add -A '
+                '&& git commit -qm theirs && git push -q')
+        r = req(a_dir, "Push three", "--push")
+        check("--push: a conflict in an entry is left to the caller, exit 3, the commit kept",
+              r.returncode == 3 and "yours to merge" in r.stdout and g(a_dir, "rev-list", "--count", "@{u}..HEAD").stdout.strip() == "1"
+              and not (a_dir / ".git" / "rebase-merge").exists(), r.stdout + r.stderr)
+        check("--push: the other side's file is untouched on the remote",
+              remote(f"core/request-push-three-{STATE}.md").stdout == "theirs\n", "")
+        before = files(a_dir)
+        r = req(a_dir, "Push four", "--push")
+        check("--push: refused beside an unpushed commit, nothing written", r.returncode == 2 and files(a_dir) == before, r.stdout + r.stderr)
+        (b_dir / "core" / "LOG.md").write_text("# Log\nchanged by another session\n", encoding="utf-8")
+        g(b_dir, "pull", "-q")
+        before = files(b_dir)
+        r = req(b_dir, "Push five", "--push", me="alex-mac")
+        check("--push: refused over another session's changed file, nothing written",
+              r.returncode == 2 and "changed files" in r.stdout and files(b_dir) == before, r.stdout + r.stderr)
+        g(b_dir, "checkout", "-q", "--", "core/LOG.md")
+        # no race: the remote refuses. One try, no rebase
+        hook = origin / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(("#!/bin/sh\necho no right to push >&2\nexit 1\n").encode("utf-8"))
+        hook.chmod(0o755)
+        r = req(b_dir, "Push six", "--push", me="alex-mac")
+        check("--push: a refusal by the remote is named, exit 3", r.returncode == 3 and "NOT pushed" in r.stdout, r.stdout + r.stderr)
     print("shared-memory-post: all cases pass" if not fails else f"shared-memory-post: {fails} FAILURES")
     return 1 if fails else 0
 

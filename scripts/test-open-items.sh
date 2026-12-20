@@ -89,6 +89,19 @@ OWNER= run "" >/dev/null; run "" >/dev/null
 [ "$(cat "$S")" = "$before" ] && ok "hand runs leave the counter file untouched" || bad "hand run rewrote the counter"
 out=$(run e1)
 has "!! reported in 5 sessions" "$out" && ok "history survives hand runs" || bad "history lost: $out"
+# One read per transcript and run, however many items name the session (2026-12-20: a session that never reached a human
+# was read again for every item - 50 of the 56 s of a real start). Two items name `nobody` here.
+reads=$("$PY" -c 'import runpy, sys
+n = [0]
+sys.addaudithook(lambda e, a: n.__setitem__(0, n[0] + 1) if e == "open" and str(a[0]).endswith("nobody.jsonl") else None)
+sys.argv = sys.argv[1:]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit:
+    pass
+print("reads of nobody:", n[0])' "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/repo")" --root "$(native "$T/root")" \
+  --hook-input "{\"session_id\":\"e1\",\"transcript_path\":\"$(native "$T/tx/e1.jsonl")\"}" 2>&1 | tail -1)
+[ "$reads" = "reads of nobody: 1" ] && ok "an unconfirmed session's transcript is read once per run" || bad "transcript reads: $reads"
 
 # Capped list: the inbox says 3, prints 2 — must read as NOT checked.
 sed -i.bak 's/instance: 2/instance: 3/' "$T/inbox.txt"
@@ -493,10 +506,19 @@ has "[request|?]" "$(line 'request-other' "$st")" && ok "negative control: same 
 has "[request|?]" "$(line 'request-pin' "$st")" && ok "negative control: an excluded text is not standing" || bad "excluded: $(line 'request-pin' "$st")"
 has "[request|human]" "$(line 'request-person' "$st")" && ok "negative control: an item the data gives to a person stays human" || bad "person: $(line 'request-person' "$st")"
 has "open for us: 5 — ai 0 · human 1 · unclassified 2 · standing 2" "$st" && ok "header counts the standing items" || bad "standing header: $(head -1 <<<"$st")"
-gl=$(grep -n -F -- '- standing approval — handle these, then report what was done' <<<"$st" | cut -d: -f1)
+gl=$(grep -n -F -- '- standing approval — no question needed: report these' <<<"$st" | cut -d: -f1)
 pl=$(grep -n -F -- '[request|human] 2026-10-14' <<<"$st" | cut -d: -f1)
 ml=$(grep -n -F -- 'request-mine' <<<"$st" | cut -d: -f1)
 [ -n "$gl" ] && [ "$gl" -gt "$pl" ] && [ "$ml" -gt "$gl" ] && ok "standing items form their own group after the others" || bad "standing group order: $st"
+# 2026-12-17: the heading ordered "handle these, then report", start-report-gate.cjs denies that merge in the first turn.
+# Every text that says what the first reply does with them names the limit.
+CORE_ROOT="$(dirname "$SRC")/.."
+for t in "open-items.py heading|$(sed -n "${gl:-1}p" <<<"$st")" \
+         "session-bootup.sh|$(grep -F 'items under a standing approval' "$CORE_ROOT/helpers/session-bootup.sh")" \
+         "template open-items-standing.json|$(grep -F '"_comment"' "$CORE_ROOT/templates/rules-instance/open-items-standing.json")" \
+         "rules/intelligence.md|$(grep -F -A2 'a class with a standing approval' "$CORE_ROOT/rules/intelligence.md")"; do
+  has "from the second turn" "${t#*|}" && ok "first turn limit named: ${t%%|*}" || bad "no first turn limit in ${t%%|*}: ${t#*|}"
+done
 ! grep -q "due for review" <<<"$st" && ok "a standing approval granted 18 days ago is not due" || bad "fresh approval named due: $st"
 st_old=$(OPEN_ITEMS_TODAY=2027-02-01 run st1b "$SR")
 grep -q "standing approval 'requests to this machine' due for review (granted 2026-10-11, reviewed never)" <<<"$st_old" \

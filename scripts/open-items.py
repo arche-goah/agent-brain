@@ -22,8 +22,8 @@ usually starts for another reason. So the first reply SPLITS them by who has to 
               good (full-audit 2026-10-15 on the Windows instance: an instance carried "requests
               addressed to this machine are handled without asking", and the first reply asked
               anyway, because the core knew no such class). The class and the operator's words
-              live in instance data `.claude/rules/open-items-standing.json`; the reply handles
-              these and reports what was done, no question. An entry without the operator's
+              live in instance data `.claude/rules/open-items-standing.json`; the first reply
+              reports these, no question; outward steps start in the second turn. An entry without the operator's
               quoted words and a date is refused with a line — the agent cannot grant itself one.
 
 This script is the ONE list of open points at session start:
@@ -1248,15 +1248,20 @@ def main():
     waits = cfg.get("waiting") or {}  # instance data: {"<id>": {"until": "YYYY-MM-DD", "why": "..."}}
     standing, refused = standing_classes(root)
 
+    known = {}
+
     def counts(s):
         """A session counts as a report only once its transcript shows the list reached a human.
         The running session counts now — it is the one reporting."""
         if s == sid or s in confirmed:
             return True
-        if tdir is not None and reached_a_human(tdir / f"{s}.jsonl"):
-            confirmed.add(s)
-            return True
-        return False
+        # One read per session and run, a "no" included: asked per item, 67 unconfirmed transcripts were read again for
+        # every item, 50 of the 56 s of this run (2026-12-20, macOS instance).
+        if s not in known:
+            known[s] = tdir is not None and reached_a_human(tdir / f"{s}.jsonl")
+            if known[s]:
+                confirmed.add(s)
+        return known[s]
 
     owner = a.owner
     if owner is None:  # a hand run asks the resolver the session start asked
@@ -1469,7 +1474,9 @@ def main():
             continue
         if i["cls"] == "standing" and not group:
             group = True
-            print("- standing approval — handle these, then report what was done (no question needed):")
+            # what start-report-gate.cjs lets through: the old "handle these, then report" ordered a merge it denies
+            print("- standing approval — no question needed: report these as under way; merge, push and post only "
+                  "from the second turn, unless the first message orders the work:")
         if i in fold:
             continue
         if i["n"] > 1 and i.get("ours", "")[:10] >= i["first"]:

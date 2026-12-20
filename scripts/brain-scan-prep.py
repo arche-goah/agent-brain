@@ -465,6 +465,22 @@ def new_holds(repo, last_date):
                     "(a record line, not a hold: Manifest 3, the lowest level that carries it)")]
 
 
+def model_fit(repo):
+    """The model-fit record's reader, run by the scan (review of #1087: run-price's fit and `flaw` count reached a reader
+    only by hand). One line: a finding where spawns ran over or under the class their task needs or wrote no fitting
+    Model line, else a note with the count."""
+    fits = RUN_PRICE.spawn_fit(repo)
+    if not fits:
+        return []
+    tot = {k: sum(v[k] for v in fits.values()) for k in ("n", "over", "under", "flaw")}
+    per = "; ".join(f"{t} {v['n']} (over {v['over']}, under {v['under']}, flawed {v['flaw']})" for t, v in sorted(fits.items()))
+    if tot["over"] or tot["under"] or tot["flaw"]:
+        return [F("P2", f"model fit, last 14 days: {tot['over']} spawn(s) over and {tot['under']} under the class their task "
+                        f"needs, {tot['flaw']} with a missing or mismatched Model line, of {tot['n']} - {per} "
+                        "(details: scripts/run-price.py)")]
+    return [F("INFO", f"model fit, last 14 days: {tot['n']} spawn(s), every one on a fitting class with its Model line")]
+
+
 def machine(repo, core, last_date, today):
     py = sys.executable or "python3"
     bash = shutil.which("bash") or "bash"
@@ -485,8 +501,7 @@ def machine(repo, core, last_date, today):
         # whole prep step runs inside ONE tool call capped at 600 s (workflows/brain-scan.js) —
         # the old 420 s limit cut it, and no limit under that cap can hold a cold run.
         "brain-selftest.sh": ([bash, str(S / "brain-selftest.sh"), str(repo)], 420, {"BRAIN_SELFTEST_BG": "1"}),
-        # --review-all: EVERY declared deviation is judged again in the scan, not only the few the
-        # session start shows (operator order 2026-10-29: in a brain-scan every one of them is looked through).
+        # --review-all: every declared deviation DUE for review, not only the oldest few the session start shows.
         "local-machinery.py": ([py, str(S / "local-machinery.py"), "--repo", str(repo), "--review-all"], 120),
         "commitments.py": ([py, str(S / "commitments.py"), "--repo", str(repo), "--days", str(days)], 120),
         # Operator corrections without a carrier line (2026-10-25): every entry of the feedback
@@ -531,7 +546,7 @@ def machine(repo, core, last_date, today):
         findings += map_lines("local-machinery", *out["local-machinery.py"], "!!", "local machinery summary:", "P1")
         rc_lm, out_lm = out["local-machinery.py"][:2]
         if rc_lm == 0:
-            # One finding per declared deviation: the scan judges each again (reason, carrier, use);
+            # One finding per due deviation: the scan judges each again (reason, carrier, use);
             # map_lines caps at ten, a review must not.
             findings += [F("P2", f"local-machinery review: {l.strip()[len('review: '):]} — judge again: reason still true, "
                                  "core or suite carries it by now, still used? then core PR, unwire, or reviewed: <today>")
@@ -554,6 +569,7 @@ def machine(repo, core, last_date, today):
         findings += map_root_cause(*out["root-cause-gate.cjs"])
     findings += unread_logs(repo, core)
     findings += new_holds(repo, last_date)
+    findings += model_fit(repo)
     if missing:
         findings.append(F("INFO", f"not available in this core checkout: {', '.join(missing)}"))
     return findings, sorted(run_jobs)

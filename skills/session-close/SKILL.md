@@ -17,8 +17,11 @@ then an explicit release follows.
    the mode still on, those steps were collected as prose and the release could not be given.
    The `memory-sync.cjs prune` of step 2 is NOT one of them: it drops only the snapshot copies
    of memory files this session deleted, merged or renamed, and git keeps them — it runs
-   without asking, as step 2 says. The close prompt itself ends the mode where the instance's off-patterns carry
-   the close words; otherwise say in the first close line that the run ends here. **The switch takes no question**
+   without asking, as step 2 says. The close prompt itself ends the mode when it carries a close word: the core's
+   English ones or the instance's `close_patterns` (not `off_patterns`: an off-word opens a question under `mode_confirm`).
+   A phrase that fires this skill and matches neither - any other language without instance data, a bare "shutdown" -
+   leaves the mode on until the close stamp of step 2 ends it: say in the first close line that the run ends here, and
+   put no question before that stamp. **The switch takes no question**
    (operator decision 2026-11-25): a close word is no mode change to confirm - a close stuck in the autonomous mode
    cannot finish. **And the close asks only when a clean close is impossible without it** (same decision): what
    the agent can settle itself (a commit its instance rule allows, a ledger state, a log line, a memory pointer)

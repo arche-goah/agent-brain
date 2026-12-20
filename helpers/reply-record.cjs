@@ -6,7 +6,7 @@
  * lists while reply-classifier.cjs already reads the same message for the same shapes. A check switches one field at a
  * time, each only after a replay shows the field keeps every earlier real catch; the words stay the trigger (a check
  * waits only on its own hit) and the fallback. Readers: stoppen-gate (`announces_undone`), commitment-carrier-gate
- * (`future_promise`).
+ * (`future_promise`), root-cause-gate (`mishap`).
  *
  * The record (async Stop hook, written ~4 s later: median 4.2 s, p90 7.6 s over 3852 hook records on the macOS instance)
  * is matched by session, by the sha1 of the whole folded reply where the record carries one (`sha1`; older records
@@ -17,6 +17,7 @@
  * stop dispatcher kills a check at 10 s; a killed check judges nothing). Returns the model's object when it carries
  * `field` as a boolean, else null (no record in time, a failed call, an older classifier without the field): the
  * caller's words decide. The same matching as close-loss-gate's local reader (#1047), plus the sha1 and the time bound.
+ * `earlierReadings`: the replies BEFORE this turn end (question-gate, `asks_operator`), matched by tail and time, no wait.
  * `SEEN`: the classifier reads the first 6000 characters of the reply; a hit beyond them is the words' alone.
  */
 const crypto = require('crypto');
@@ -85,10 +86,41 @@ function replyReading(cwd, session, text, field, waitMs = Number(process.env.REP
   }
 }
 
+/** The readings of EARLIER replies of a session, for a Stop check that looks back over the session (question-gate: a
+ *  question asked several replies ago). No wait - the record of a reply the operator has answered since landed long ago.
+ *  One read of the log tail; returns (replyText, endedAt) => the model object when a record of that reply carries `field`
+ *  as a boolean, else null (not wired, no record, an older classifier without the field). Matched by the 600-character
+ *  tail (the closing message ends the reply) and by time: the FIRST such record written after the reply ended (less 1 s),
+ *  not the newest - a later reply re-issued with the same tail is another reply. The caller passes the
+ *  closing message, the part the record holds. Without `endedAt` the newest match. */
+function earlierReadings(cwd, session, field) {
+  const none = () => null;
+  if (!session) return none;
+  const file = process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+  let lines;
+  try {
+    if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return none;
+    lines = tailLines(file, 2 * 1024 * 1024);
+  } catch (e) { return none; }  // CHECK-OK: not wired or unreadable = no reading; the caller's words decide
+  const recs = [];
+  for (const l of lines) {
+    let r; try { r = JSON.parse(l); } catch (e) { continue; }
+    if (r && r.mode === 'hook' && r.session === session && r.model && typeof r.model[field] === 'boolean') recs.push(r);
+  }
+  return (text, endedAt) => {
+    const want = fold(text);
+    if (!want) return null;
+    const from = Date.parse(endedAt || '') - LEAD_MS;
+    const fits = (r) => { const got = fold(r.text); return got && want.endsWith(got) && got.length >= Math.min(want.length, 300); };
+    const hit = Number.isNaN(from) ? recs.filter(fits).pop() : recs.find((r) => Date.parse(r.at) >= from && fits(r));
+    return hit ? hit.model : null;
+  };
+}
+
 /** Is every hit sentence inside the part of the reply the classifier read? */
 function seenAll(reply, hits) {
   const seen = fold(String(reply || '').slice(0, SEEN)).toLowerCase();
   return hits.length > 0 && hits.every((h) => seen.includes(fold(h).toLowerCase()));
 }
 
-module.exports = { replyReading, recordOf, seenAll, replySha1, SEEN };
+module.exports = { replyReading, recordOf, earlierReadings, seenAll, replySha1, SEEN };

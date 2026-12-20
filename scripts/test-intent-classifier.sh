@@ -56,6 +56,19 @@ case "$(tail -n 1 "$LOG")" in *'"model":null'*) ok "a failed call is logged with
 printf '{"tool_name":"AskUserQuestion","session_id":"sess-a","tool_input":{"questions":[]},"tool_response":{"answers":{"Tag now?":"After the two PRs"},"annotations":{"Tag now?":{"notes":"only then"}}}}' \
   | INTENT_CLASSIFIER_BIN="$S" node "$H"
 case "$(tail -n 1 "$LOG")" in *'"mode":"answer"'*'Answer: After the two PRs'*'Note: only then'*) ok "a question-tool answer is logged as mode answer, with its question and note";; *) bad "answer line: $(tail -n 1 "$LOG")";; esac
+# 2026-12-17: a dialog with two questions that begin alike - each answer is judged alone, by a record found by its question
+printf '%s\n' 'let d="";process.stdin.on("data",(c)=>{d+=c});process.stdin.on("end",()=>{const on=/Answer: yes, work on autonomously/.test(d);console.log(JSON.stringify({asks_open:false,mode_change:on,mode_on:on,mode_off:false}))});' > "$T/two.cjs"
+q1="What shall happen with the old list once the new one stands?"; q2="What shall happen with the old context check at the turn end?"
+n1=$(lines)
+printf '{"tool_name":"AskUserQuestion","session_id":"sess-two","tool_input":{"questions":[]},"tool_response":{"answers":{"%s":"yes, work on autonomously","%s":"keep it, I say so when I want autonomous"},"annotations":{"%s":{"notes":"only here"}}}}' "$q1" "$q2" "$q2" \
+  | INTENT_CLASSIFIER_BIN="$(native "$T/two.cjs")" node "$H"; rc=$?
+[ "$rc" = 0 ] && [ "$(lines)" = $((n1 + 2)) ] && ok "a dialog with two questions writes one record per answer" || bad "two questions: rc=$rc, $n1 to $(lines) lines"
+got=$(node -e '
+const am = require(process.argv[1]), [b, q1, q2] = process.argv.slice(2);
+const l = am.intents("/x/sess-two.jsonl", b, "answer"), ts = new Date(Math.min(...l.map((r) => r.at)) - 1000).toISOString();
+process.stdout.write([q1, q2, "What shall happen with the old"].map((q) => { const m = am.intentFor(l, ts, `Question: ${q}`); return m ? m.mode_on : "none"; }).join(","));' "$AM" "$B" "$q1" "$q2")
+[ "${got#true,false}" != "$got" ] && ok "each answer is read by its own record, though both questions begin alike" || bad "own records: $got"
+grep -q "Note: only here" "$LOG" && ok "the note goes with its own question" || bad "note lost"
 n1=$(lines)
 printf '{"tool_name":"AskUserQuestion","session_id":"sess-a","tool_input":{"questions":[]},"tool_response":{"answers":{}}}' | INTENT_CLASSIFIER_BIN="$S" node "$H"
 [ "$n1" = "$(lines)" ] && ok "a question-tool call without answers logs nothing" || bad "empty answers wrote a line"
@@ -93,6 +106,16 @@ vstub '{condition:false,condition_action:["merge"]}'
 out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it")))' "$H")
 case "$out" in *'"condition_action":[]'*'' ) ok "no condition, no held action (control)";; *) bad "condition_action without condition: $out";; esac
 case "$out" in *'"present":false'*'"go_on_offer":false'*) ok "an answer without the new keys records them false (control)";; *) bad "missing keys: $out";; esac
+# 2026-12-18 (wortmuster-05-frage-2026-12-11): `defers`, read by decision-register.cjs for an answer that postpones
+for v in '{asks_open:false,mode_change:false}' '{defers:"true"}'; do
+  vstub "$v"
+  out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("later")))' "$H")
+  case "$out" in *'"defers":null'*) ok "an answer without a bool for defers records null, not false ($v)";; *) bad "defers unknown: $out";; esac
+done
+vstub '{defers:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("Question: start the onboarding now?\nAnswer: plan first, another round")))' "$H")
+case "$out" in *'"defers":true'*) ok "the verdict carries defers";; *) bad "defers missing: $out";; esac
+grep -q '^defers: ' "$H" && grep -q '"defers": bool' "$H" && ok "the instruction asks for defers" || bad "the instruction lacks defers"
 vstub '{condition:true}'
 out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).modelVerdict("merge it once CI is green")))' "$H")
 case "$out" in *'"condition_action":null'*) ok "a condition without a list records null, not 'holds nothing back' (the gate releases on [])";; *) bad "condition without list: $out";; esac
@@ -116,6 +139,12 @@ grep -qF 'WRITE-PLAN: sw-1:x run a $& b' "$T/seen.txt" && ok "a plan line first 
 grep -q "never a consent itself" "$T/seen.txt" && ok "the plan context is framed as the assistant's claim, not as consent" || bad "plan context not framed: $(head -c 300 "$T/seen.txt")"
 [ "$(grep -c "Classify" "$T/seen.txt")" = 1 ] && ok "the instruction appears once (no \$& expansion)" || bad "the instruction was spliced into the plan"
 
+# 2026-12-18 (operator decision 2026-12-17): `absent` - the operator leaves now. No word list stands beside it (null), and
+# the instruction asks for it with its own question and names the absence-with-order case under mode_on
+vstub '{mode_change:true,mode_on:true,orders_task:true,absent:true}'
+out=$(INTENT_CLASSIFIER_BIN="$(native "$T/v.cjs")" node -e 'const c=require(process.argv[1]);const t="I am away now, work the list";process.stdout.write(JSON.stringify([c.modelVerdict(t).absent,c.wordVerdict(t).absent]))' "$H")
+[ "$out" = "[true,null]" ] && ok "the record carries absent; no word verdict for it" || bad "absent: $out"
+grep -q '"absent": bool' "$H" && grep -q '^absent: ' "$H" && grep -q 'leaving or away NOW (absent)' "$H" && grep -q 'FALSE when SOMEONE ELSE is away' "$H" && ok "the instruction asks for absent and ties it to mode_on" || bad "instruction lacks absent"
 # Windows review of #594 (2026-11-18): an npm install leaves claude.cmd, which spawnSync cannot start without a shell
 WB="$T/winbin"; mkdir -p "$WB/node_modules/@anthropic-ai/claude-code"; : > "$WB/claude.cmd"; : > "$WB/node_modules/@anthropic-ai/claude-code/cli.js"
 r="$(node -e 'const {resolveBin}=require(process.argv[1]);const [c,a]=resolveBin("claude","win32",process.argv[2]);process.stdout.write((c===process.execPath?"node":c)+" "+a.join(" "))' "$H" "$WB")"

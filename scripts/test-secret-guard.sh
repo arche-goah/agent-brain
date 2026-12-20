@@ -87,6 +87,21 @@ sh_ "node code reads process.env" "node -e \"console.log(process.env.HOME)\"" al
 sh_ "a normal pipeline" 'git log --oneline -5 | head -3' allow
 case_ "Grep in src" Grep '{"pattern":"TODO","path":"src"}' allow
 case_ "Read README" Read '{"file_path":"/x/README.md"}' allow
+echo "secret-guard: jq's program is code, its files are files (2026-12-17: a filter on the field .key was held as a key file)"
+sh_ "jq select(.key<60)" "jq -r '.findings|to_entries[]|select(.key<60)|\"\\(.key) \\(.value.a)\"' scan.json" allow
+sh_ "jq .key, bare" 'jq -r .key scan.json' allow
+sh_ "jq after a pipe, with --arg" "cat scan.json | jq --arg k x '.[\$k].key'" allow
+ps_ "PowerShell: jq program" "jq -r '.key' scan.json" allow
+sh_ "jq on a key file" "jq -R '.key' server.key" block
+sh_ "jq, the key file redirected in before the program" 'jq -R <server.key .' block
+sh_ "jq, the redirect glued to the program" 'jq -R .<server.key' block
+sh_ "jq --rawfile of a key file" "jq -n --rawfile k server.key '\$k'" block
+sh_ "jq -f takes the program from a file" 'jq -rf server.key scan.json' block
+sh_ "jq with an option not known here" 'jq --new x server.key' block
+sh_ "jq program filled from a key file by the shell" 'jq "$(cat server.key)" scan.json' block
+sh_ "jq on .env" "jq -R '.' .env" block
+sh_ "a key file after a jq call" "jq '.key' scan.json; base64 server.key" block
+ps_ "PowerShell: jq on a key file" "jq -R '.key' server.key" block
 
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

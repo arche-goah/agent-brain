@@ -13,10 +13,15 @@
  * the instance's own-open gate judged WORDING (its phrases missed "still with me, not started") and let
  * any running waiter count as continuation, although a CI watch continues nothing but its PR.
  *
- * So this gate judges STATE, not wording. In autonomous mode (autonomous-mode.cjs) the turn may end only:
+ * So this gate judges STATE, not wording. THE END LINES - the one statement of what ends an autonomous turn; every
+ * other passage (skill autonomous-run, docs/run-modes.md, rules) points here. In autonomous mode (autonomous-mode.cjs)
+ * the turn may end only:
  *   - with a line `BLOCKED: <item> — <what restores it, who>` (every item left is blocked; the item named by a handle,
  *     the restorer not empty - since 2026-12-08, see bareBlocked), or
- *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do), or
+ *   - with a line `HAND STEP: <what the operator does>`, judged as a BLOCKED line is: the list measured, every other own
+ *     item named (since 2026-12-17; until then it passed with ordered work open and unnamed), or
+ *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do), or `LIST EMPTY: <the order, how measured>`
+ *     for an ordered list, or
  *   - with a line `RUNNING: <item> — <what runs, how its end arrives>` (the item is being worked right now by a
  *     background run: one THIS turn started - a Bash/PowerShell or Agent call with run_in_background, a Monitor, or a
  *     SendMessage that resumed an agent - or one an earlier turn started that has not reported its end (since
@@ -28,7 +33,7 @@
  * event only. The skill still sets the wakeup before every turn end - it keeps the run alive, it does not
  * end the turn. (This list named the wakeup as a third end form until 2026-11-02; measured that day on the
  * Windows instance: a turn ended on a wakeup alone, trusting this header, and was blocked.)
- * Every end line (BLOCKED, POOL EMPTY, LIST EMPTY, RUNNING) is a claim about the list, so the same turn must have MEASURED the list:
+ * Every end line is a claim about the list, so the same turn must have MEASURED the list:
  * a call of `core/scripts/open-items.py`, or of an instance command named as data
  * (`own_items_commands`, regexes, in .claude/rules/autonomous-patterns.json). Measured 2026-10-28 on the
  * macOS instance: a turn ended on "BLOCKED: waiting on the CI watchers, the peer, the operator" while the
@@ -589,23 +594,35 @@ function exemptWords(root) {
 
 // The loop watchdog follows the mode, not the agent's memory (coherence register 2026-11-02 P1-12: "watchdog arming
 // in prose only"; measured 2026-11-03 on the macOS instance: a list run ordered autonomous worked for over an hour with
-// no watchdog armed). Every turn end of an autonomous run is a life sign: armed when nothing is armed, a beat otherwise.
+// no watchdog armed). A turn end of a run that goes on is a life sign: armed when nothing is armed, a beat otherwise.
 // Back in interactive mode a watchdog this gate armed itself (name `auto-…`) is disarmed; one the agent armed by hand
 // (a time-boxed run with its deadline) is left alone. No turn is held for it. LOOP_WATCHDOG_AUTO=0 switches it off.
+// A clean end is no life sign (coherence register 2026-12-17: BLOCKED, `disarm --blocked`, the same Stop armed it again;
+// left alone, that guard reports the cleanly ended session as presumably dead after 45 minutes):
+//   - an accepted end line ends the guard this gate armed; RUNNING does not - that run goes on and can still die;
+//   - an accepted turn without an end line (an own event, an end that still stands) arms nothing;
+//   - a turn that ran `disarm` is not armed again. The next turn that works is.
+// Only THIS session's state is touched (one state per session, loop-watchdog.sh).
 const AUTO_PREFIX = 'auto-';
-function keepWatchdog(root, autonomous) {
+const DISARMED = /loop-watchdog\.sh["']?\s+disarm\b(?!\s+--session)/;   // `--session` clears another session's leftover
+function keepWatchdog(root, input, autonomous, t, accepted) {
   if (process.env.LOOP_WATCHDOG_AUTO === '0') return;
   const script = require('path').join(__dirname, '..', 'scripts', 'loop-watchdog.sh');
-  const state = require('path').join(root, '.claude-state', 'loop-watchdog.state');
+  const key = String(input.session_id || path.basename(input.transcript_path, '.jsonl')).replace(/[^\w-]/g, '_');
+  const state = require('path').join(root, '.claude-state', `loop-watchdog.${key}.state`);
   if (!fs.existsSync(script)) return;
   let name = '';
   try { name = fs.readFileSync(state, 'utf8').split('\n')[0].trim(); } catch (_) {}
-  const run = (...args) => require('child_process').spawnSync('bash', [script, ...args],
+  const run = (cmd, ...args) => require('child_process').spawnSync('bash', [script, cmd, '--session', key, ...args],
     { env: { ...process.env, CLAUDE_PROJECT_DIR: root }, stdio: 'ignore', timeout: 5000 });
+  const text = t && t.text ? effective(t.text, t.started || t.waiting) : '';
+  const goesOn = !accepted || !text || text.split('\n').some((l) => RUNNING_LINE.test(l));
+  const ended = !goesOn && (END_LINE.test(text) || HAND_STEP_LINE.test(text));
+  const disarmed = Boolean(t) && t.cmds.some((c) => DISARMED.test(c));
   try {
-    if (autonomous && !name) run('arm', AUTO_PREFIX + 'autonomous-run', process.env.LOOP_WATCHDOG_AUTO_MINUTES || '45');
-    else if (autonomous) run('beat');
-    else if (name.startsWith(AUTO_PREFIX)) run('disarm');
+    if (name.startsWith(AUTO_PREFIX) && (!autonomous || ended)) run('disarm');
+    else if (autonomous && name) run('beat');
+    else if (autonomous && goesOn && !disarmed) run('arm', AUTO_PREFIX + 'autonomous-run', process.env.LOOP_WATCHDOG_AUTO_MINUTES || '45');
   } catch (_) { /* fail open: the watchdog never holds a turn */ }
 }
 
@@ -615,7 +632,7 @@ function keepWatchdog(root, autonomous) {
  *  session-start findings. While any is open the turn ends only in an allowed form, judged at every stop (the re-issue
  *  included; the end forms are the valve, not a quiet period):
  *    - a question through the question tool - interactive only, the one difference: autonomous files it and goes on;
- *    - a line `HAND STEP: <what the operator does>`;
+ *    - a line `HAND STEP: <what the operator does>` (autonomous: measured and named like BLOCKED, see the header);
  *    - a measured `BLOCKED:` / `POOL EMPTY:` / `LIST EMPTY:` / `RUNNING:` line - every released entry named in a BLOCKED
  *      or RUNNING line, and the own start findings worked on (a `start-findings.py handled` call) or each named; a
  *      RUNNING line counts only over a background run: one this turn started (startsRun), or an earlier one still alive;
@@ -628,14 +645,19 @@ function judge(input, now) {
   if (!input.transcript_path) return null;
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
   const autonomous = autonomousMode(input.transcript_path, root);
-  keepWatchdog(root, autonomous);
+  const seen = {}; let reason;
+  try { reason = judgeTurn(input, now, root, autonomous, seen); return reason; } finally {
+    keepWatchdog(root, input, autonomous, seen.t, reason === null);   // after the verdict: an accepted end arms nothing
+  }
+}
+function judgeTurn(input, now, root, autonomous, seen) {
   // A HELPER session works only the orders of the session it helps (session-scope.cjs, set by the operator's typed message):
   // the brain's ledger releases and start findings are that session's, and the orders in this transcript are the list.
   const scope = require('./session-scope.cjs').scopeOf(root, input.transcript_path, operatorMessages(input.transcript_path));
   const rel = scope ? [] : releasedOpen(root, input.transcript_path);
   const own = !scope && (autonomous || startReleased(root, input.transcript_path)) ? ownStartFindings(root) : [];
   if (!autonomous && !rel.length && !own.length) return null; // no own work open: nothing to hold
-  const t = turnOf(input.transcript_path);
+  const t = seen.t = turnOf(input.transcript_path);
   if (!t || !t.text) return null;
   // The session close ends every run (measured 2026-10-31 / 11-01): a close stamp written in THIS turn.
   if (closeOpenEnds(root, { sessionId: input.session_id, since: t.since, calls: t.cmds.map((cmd) => ({ cmd })) }) !== null) return null;
@@ -657,7 +679,9 @@ function judge(input, now) {
   // ran in the background - after the first hold the next turn had no start of its own, so every end line was refused):
   // a background run this turn started, or one an earlier turn started that has not reported its end yet.
   const running = t.started || t.waiting;
-  if (HAND_STEP_LINE.test(t.text)) {
+  // That is the interactive law. In an autonomous run nobody reads the step for hours, so it takes the path of the end
+  // lines below: the list measured, every released entry and own finding named (coherence register 2026-12-17).
+  if (!autonomous && HAND_STEP_LINE.test(t.text)) {
     const named = namingLines(t.text, running);   // BLOCKED, and RUNNING over a live background run
     const refs = listRefs(named, t.since, path.resolve(ownList(root, input.session_id)));
     const isNamed = namedBy(named, refs);
@@ -675,16 +699,17 @@ function judge(input, now) {
   // A helper's list is its orders, read here from the transcript - no own-items command measures it.
   const measured = Boolean(scope) || t.cmds.some((c) => m.some((r) => r.test(c))) || standingMeasurement(t.all, m, now);
   // RUNNING stands only on a background run - started in this turn, or still alive from an earlier one.
-  if (END_LINE.test(t.text) && !END_LINE.test(effective(t.text, running))) {
+  const ends = (s) => END_LINE.test(s) || (autonomous && HAND_STEP_LINE.test(s));
+  if (ends(t.text) && !ends(effective(t.text, running))) {
     return 'IDLE: this turn ends on a RUNNING line, but no background run stands behind it - this turn started none (no '
       + 'Bash/PowerShell or Agent call with run_in_background, no Monitor, no SendMessage that resumed an agent) and every '
       + 'earlier one has reported its end. Start the run now, or, if the item waits '
       + 'on something else, name it in a line `BLOCKED: <item> — <what restores it, who>`. '
       + 'Missing: the background start the RUNNING line stands on';
   }
-  if (END_LINE.test(t.text)) {
+  if (ends(t.text)) {
     if (!measured) {
-      return 'IDLE: this turn ends on a BLOCKED / POOL EMPTY / LIST EMPTY / RUNNING line, but the list behind it was not measured ' +
+      return 'IDLE: this turn ends on a BLOCKED / HAND STEP / POOL EMPTY / LIST EMPTY / RUNNING line, but the list behind it was not measured ' +
         'in this turn — the line is a recollection, not a reading. Run the brain\'s own-items measurement now ' +
         '(core/scripts/open-items.py, or the instance command in .claude/rules/autonomous-patterns.json ' +
         '`own_items_commands`) as a command of its own, without a pipe or a filter after it (`| head` keeps the counts and drops ' +

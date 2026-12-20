@@ -41,7 +41,7 @@ stage.
    prompt ("only the producer writes", `rules/intelligence.md`). One subfolder per
    stage keeps the file names of two stages from colliding.
    Decide the model tier per stage at launch (`rules/intelligence.md`, "Model Routing"):
-   stages 2-4 take `args.models = {<stage>: 'haiku'|'sonnet'|'opus'|…}` — collecting
+   every stage takes `args.models = {<stage>: 'haiku'|'sonnet'|'opus'|…}` — collecting
    and counting stages small, judging stages the session model or one tier below it,
    the adversarial verify stage never below the session model. A stage without an
    entry inherits the session model; that inheritance is a choice, say it in the

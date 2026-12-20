@@ -45,6 +45,11 @@ expect "no argument is a usage error" 3 "$rc" "usage" "$out"
 out="$(bash "$S" "$T/stamp" soon 2>&1)"; rc=$?
 expect "a non-numeric timeout is a usage error" 3 "$rc" "whole seconds" "$out"
 
+# Skill autonomous-run tells an unattended run to pass a longer timeout than the default; the number it names is this one.
+d="$(sed -n 's/^TMO="${2:-\([0-9]*\)}".*/\1/p' "$S")"
+[ -n "$d" ] && grep -q "after $d s by default" "${AUTORUN_SKILL:-$HERE/../skills/autonomous-run/SKILL.md}" \
+  && ok "the autonomous-run skill names the default timeout ($d s) and the re-arm" || bad "skill text" "no 'after $d s by default'"
+
 echo "process mode"
 if ! command -v pgrep >/dev/null 2>&1 || command -v cygpath >/dev/null 2>&1; then
   out="$(bash "$S" --process anything 5 2>&1)"; rc=$?

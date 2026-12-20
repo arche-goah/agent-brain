@@ -45,7 +45,7 @@ do, and the deadline lives in the watchdog state. None of them replaces the othe
 | Core done **exactly** at expiry | end |
 | **No reserve pool agreed**, core done early | report and stop — invent nothing (order fidelity #3, `core/rules/working-rules.md`) |
 | **No duration named**, only tasks ("push R3-R6 through") | **not an autonomous run** — normal mode: do the order, then check in (hard gate 1). No pool, no wakeup loop |
-| **List run** — a task LIST plus the operator's explicit word that the agent continues without them ("I'm away", "work the list alone", "autonomous" / the instance language's word for it — that word IS the explicit word, ask no duration); without that word the row above applies and hard gate 1 stands. A skill with its own list loop needs the same word | wakeup yes (a forced turn end arms `ScheduleWakeup`), pool **no**, end of the WORK = list empty or BLOCKED (hard gate 6, with its reconnect watcher): a prose report whose end line is `LIST EMPTY: <the order, how measured>` or `BLOCKED: …` (the idle gate's tokens; the pool is the ordered list, never the rest of the ledger — Order Fidelity #3), the wakeup loop stops, armed watches stay armed — the MODE ends only when the operator ends it, asks interactively themselves, or closes the session (hard gate 7); watchdog armed with a silence limit, no deadline; a skill with its own list loop points here instead of defining its own continuation |
+| **List run** — a task LIST plus the operator's explicit word that the agent continues without them ("I'm away", "work the list alone", "autonomous" / the instance language's word for it — that word IS the explicit word, ask no duration; whether it also switches the mode: step 1); without that word the row above applies and hard gate 1 stands. A skill with its own list loop needs the same word | wakeup yes (a forced turn end arms `ScheduleWakeup`), pool **no**, end of the WORK = list empty or BLOCKED (hard gate 6, with its reconnect watcher): a prose report whose end line is `LIST EMPTY: <the order, how measured>` or `BLOCKED: …` (the idle gate's tokens; the pool is the ordered list, never the rest of the ledger — Order Fidelity #3 — plus the AI's own open session-start findings, which the gate counts in every run), the wakeup loop stops, armed watches stay armed — the MODE ends only when the operator ends it, asks interactively themselves, or closes the session (hard gate 7); watchdog armed with a silence limit, no deadline; a skill with its own list loop points here instead of defining its own continuation |
 
 ⚠ **Never stop just because the minimum time is reached.** The number says "autonomous
 for at least this long", not "stop then".
@@ -65,6 +65,13 @@ there. `remaining` in that case explicitly says "CORE STILL OPEN: KEEP WORKING
   Admission only if ALL four hold: documented as open · doable without operator/hardware ·
   no pending operator decision (there: only measure/prepare) · same order space.
 - Clarify the **approval frame**: what I may write/change, what stops the run.
+- **Settle the MODE while the operator is there.** The run needs the mode (hard gate 7), and an order that fires this
+  skill does not always switch it. The core's words are English (`docs/run-modes.md`, "Switching"); every other language
+  needs the instance's `on_patterns`. A duration without such a word switches nothing ("work through the next 2 h on
+  your own", "push it through for 2h"). With `mode_confirm: true` in `.claude/rules/autonomous-patterns.json` a mode word
+  opens the mode-confirm question instead of switching, and until that is answered the mode
+  stays interactive and the autonomous gate holds every call but reads. So ask the mode-confirm question at once, as
+  the first call; nobody there to answer it = the run has not started, and the reply says so.
 
 ### 2. Start
 ```
@@ -106,9 +113,9 @@ The `disarm` output is the evidence that belongs in the report:
 5. **Do not finish because the work feels done** — the run ends at `remaining` = 0, or
    earlier ONLY through the explicit "pool empty, time was still left" report of step 4
    (that is order fidelity #3 applied inside a time-boxed run, not a contradiction of it),
-   or through the BLOCKED end below. Nothing else ends it. The end lines are the idle gate's
-   tokens, its one source (`helpers/autonomous-idle-gate.cjs`): `POOL EMPTY:` (time-boxed
-   run), `LIST EMPTY:` (list run), `BLOCKED:` (either), `RUNNING:` (an item a live background run works on - never `BLOCKED:` for running work). Ending is the WORK's end, never the
+   or through the BLOCKED end below. Nothing else ends it. Which lines end a turn, and what each must
+   show, stands in one place, the header of `helpers/autonomous-idle-gate.cjs`. A `HAND STEP:` is a BLOCKED
+   end (gate 6, `disarm --blocked` included): the other open items are worked on or named first. Ending is the WORK's end, never the
    session's or the run mode's.
 6. **BLOCKED end — items remain, none can run** (coherence finding 2026-09-18): every
    remaining item, main order and pool alike, depends on a defined path that is
@@ -120,9 +127,11 @@ The `disarm` output is the evidence that belongs in the report:
    resume when it comes back, then `disarm --blocked "<path> — <what restores it, who>"` and
    `ScheduleWakeup(stop: true)`. A plain `disarm` would switch the only away-channel off;
    `--blocked` sends the reason through it (the instance's `issue_repo`) and then ends the run.
+   The reconnect waiter refuses a server with no boot stamp on disk (end BLOCKED without it and say so) and gives up
+   after 1800 s by default: with nobody there, pass a timeout that covers the absence and re-arm it when it times out.
    **Resume after BLOCKED** (the watcher fires, or the next session or wake reads the
    report): first re-measure the blocker itself — is the path really back? Still down:
-   stay blocked, say so, nothing else. Back: re-read the plan document, `arm` again with
+   stay blocked, say so, re-arm a watcher that timed out, nothing else. Back: re-read the plan document, `arm` again with
    the remaining minutes of the original duration (from the `disarm` evidence), and
    continue with the next open item — main order first, then the pool, which is not
    extended on resume.

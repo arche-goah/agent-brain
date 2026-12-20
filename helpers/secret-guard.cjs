@@ -238,6 +238,21 @@ function isIdentityArg(verb, prev, word) {
   return prev === '-i' || /^-oIdentityFile=/i.test(word) || (prev === '-o' && /^IdentityFile=/i.test(word));
 }
 
+// jq's program is code, not a file: `select(.key<60)` read as a key file (2026-12-17). The index of that word: the first
+// word after options known here, and only when the shell hands it over as written - one quoted string without an expansion,
+// or a bare word of filter characters. -1 in any other case (-f takes the program from a file): every word stays a candidate.
+const JQ_FLAG = /^(?:-[acCeHjMnrRsS]+|--(?:ascii-output|color-output|compact-output|exit-status|join-output|monochrome-output|null-input|raw-input|raw-output|raw-output0|slurp|sort-keys|seq|stream|tab|unbuffered))$/;
+const JQ_VALUES = { '--arg': 2, '--argjson': 2, '--slurpfile': 2, '--rawfile': 2, '--indent': 1 };
+function jqProgram(w, i, cmd) {
+  let k = i + 1;
+  while (k < w.length && w[k][0] === '-') {
+    if (JQ_VALUES[w[k]]) k += JQ_VALUES[w[k]] + 1;
+    else if (JQ_FLAG.test(w[k])) k++;
+    else return -1;
+  }
+  return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
+}
+
 let PT = null;
 function pt() {
   if (PT === null) { try { PT = require('./published-text.cjs'); } catch (e) { PT = false; } }
@@ -283,8 +298,9 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
       }
     }
     const interp = INTERP.test(verb);
+    const program = verb === 'jq' ? jqProgram(w, i, blanked) : -1;
     for (let k = i; k < w.length; k++) {
-      if (k > i && isIdentityArg(verb, w[k - 1], w[k])) continue;
+      if (k === program || (k > i && isIdentityArg(verb, w[k - 1], w[k]))) continue;
       for (const c of wordCandidates(w[k])) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
       if (interp || /[\s(]/.test(w[k])) {
         for (const m of String(w[k]).matchAll(QUOTED)) {

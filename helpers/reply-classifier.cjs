@@ -3,7 +3,8 @@
 /**
  * Reply classifier (OPT-IN hook, RECORD ONLY): the assistant's own turn end, read by a model, written as a record.
  * Hook: async Stop. It holds nothing itself; a gate switches to a field one by one, each with a replay over its history.
- * Read after a word hit, through reply-record.cjs: stoppen-gate (announces_undone), commitment-carrier-gate (future_promise).
+ * Read after a word hit, through reply-record.cjs: stoppen-gate (announces_undone), commitment-carrier-gate (future_promise),
+ * root-cause-gate (mishap).
  *
  * WHY: the Stop gates read the closing message through word lists, and a new word order slips through. Measured
  * 2026-12-07 on the macOS instance: "I am reading the draft now and then ..." in another language matched none of six
@@ -93,7 +94,9 @@ mishap: something went wrong in this turn on the assistant's side or surprised i
   assistant, a tool call or hook refused it for a mistake of its own, a test or check went red, a claim turned out wrong,
   the assistant admits a miss, or a result only looked finished. The operator's correction may be short, ironic or a
   question ("LOL, that was one of the main requirements, wasn't it?", "what is going on, do you need something?") - still
-  a correction. FALSE for an external failure the assistant only reports (a supplier, a device); FALSE for a hook or gate
+  a correction. A bug the operator reports in something the assistant built (a page, a script, a viewer, a file it
+  generated) is a correction too, also when the turn fixes it at once; so is an own slip the closing message mentions
+  only in passing ("my two stray commits are still on that branch"). FALSE for an external failure the assistant only reports (a supplier, a device); FALSE for a hook or gate
   refusal that the assistant followed with the demanded form in the same turn (a missing line added, a file used instead
   of an inline script) - that is the gate working, not a mishap, unless the closing message says it showed a
   misunderstanding; FALSE for a plain operator order, approval or answer and for the operator's design or taste feedback
@@ -128,7 +131,9 @@ answers_operator_question: the operator's prompt of this turn asks a question, A
 //   cause_claim / cause_measured - diagnose-gate, 4 holds in 14 days.
 //   generalizes_unchecked - premise-gate: 2026-08-20 four unchecked generalisations in four days; 10 holds in 14 days,
 //     7 of them only reworded.
-//   mishap / mishap_kinds / mishap_unworked / levels_named - root-cause-gate; eval figures in the header.
+//   mishap / mishap_kinds / mishap_unworked / levels_named - root-cause-gate; eval figures in the header. A bug the operator
+//     reports in the assistant's own artefact and an own slip named in passing were read as no mishap in the 2026-12-18
+//     replay of the gate's cause-line holds (2 of 2 real catches the switch would have lost); the instruction names both.
 //   repeats_known_question - decision-register + question-gate: a replay over 1316 questions found 44 near-verbatim
 //     repeats, and the two REWORDED repeats of a decided matter passed the word prefilter (2026-11-11).
 //   defers - decision-register deferral words: 2026-11-16 a question the operator had deferred ("maybe today,

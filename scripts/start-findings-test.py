@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -254,6 +255,55 @@ with tempfile.TemporaryDirectory() as td:
     st = state(root)["findings"]
     ok(not st[k_cnt].get("handled_at") and st[k_cnt].get("reopened") == 1, "handled, back with a grown count: reopened")
     ok(st[k_age].get("handled_at") and not st[k_age].get("reopened"), "handled, back with a grown age only: stays handled")
+    # 2026-12-15: the same content on a LATER day is a fix that did not hold - reopened; the day of the mark keeps it
+    run(root, ["handled", k_age, "--how", "asked"], env={"START_FINDINGS_TODAY": DAYS["s2"]})
+    record(root, "s3", body(CNT, AGE))
+    ok(state(root)["findings"][k_age].get("handled_at"),
+       "handled, the first start of the next day prints the result from before the fix: stays handled")
+    record(root, "s3b", body(CNT, AGE), env={"START_FINDINGS_TODAY": DAYS["s3"]})
+    st = state(root)["findings"]
+    ok(not st[k_age].get("handled_at") and st[k_age].get("reopened") == 1,
+       "handled, back unchanged on a later day: reopened (the fix did not hold)")
+    run(root, ["handled", k_age, "--how", "again"], env={"START_FINDINGS_TODAY": DAYS["s3"]})
+    record(root, "s3x", body(CNT, AGE), env={"START_FINDINGS_TODAY": DAYS["s3"]})
+    ok(state(root)["findings"][k_age].get("handled_at"), "handled, back unchanged on the day of the mark: stays handled")
+    # `list` reads, never records: a handled finding listed on a later day stays handled (only a start re-measures)
+    run(root, ["list", "--all"], env={"START_FINDINGS_TODAY": DAYS["s5"]})
+    ok(state(root)["findings"][k_age].get("handled_at"), "handled, then listed on a later day: stays handled")
+    record(root, "s4", body(CNT))
+    ok(state(root)["findings"][k_age].get("closed_at") and state(root)["findings"][k_age].get("handled_at"),
+       "handled, then no longer printed: closed and done")
+    # a finding that counts a window of history keeps its unchanged count until the window has passed
+    WIN = "!! gate-health: x-gate timed out 4x in 3 session(s) (last 14 days) - measure why"
+    record(root, "s5", body(WIN))
+    k_win = sf.fid(WIN)
+    run(root, ["handled", k_win, "--how", "fixed the gate"], env={"START_FINDINGS_TODAY": DAYS["s5"]})
+    record(root, "s6", body(WIN))
+    ok(state(root)["findings"][k_win].get("handled_at"), "window finding, unchanged on a later day inside its window: stays handled")
+    run(root, ["handled", k_win, "--how", "fixed"], env={"START_FINDINGS_TODAY": DAYS["s6"]})
+    record(root, "s6b", body(CNT), env={"START_FINDINGS_TODAY": DAYS["s6"]})
+    record(root, "s6c", body(WIN), env={"START_FINDINGS_TODAY": DAYS["s6"]})
+    ok(not state(root)["findings"][k_win].get("handled_at"), "window finding, gone and back inside its window: reopened")
+    run(root, ["handled", k_win, "--how", "fixed"], env={"START_FINDINGS_TODAY": DAYS["s6"]})
+    record(root, "s6d", body(WIN), env={"START_FINDINGS_TODAY": DAYS["s6"]})
+    record(root, "s7", body(WIN), env={"START_FINDINGS_TODAY": "2026-11-25"})
+    ok(not state(root)["findings"][k_win].get("handled_at"), "window finding, unchanged after its window: reopened")
+    # every form gate-health prints its window in (Windows review of #1058: the Stop-check form had none)
+    for form, want in (("held 12 turn ends of one session (ab12cd34, last 14 days) - a hold", "2026-11-15"),
+                       ("held 12 turn ends of one session (ab12cd34, and 2 more session(s) above 5, last 14 days) - a", "2026-11-15"),
+                       ("5 of 6 refusals (last 0.5 days) - a gate", "2026-11-02"), ("brain-scan: last 14 days", "")):
+        ok(sf.window_end(form, "2026-11-01") == want, f"window read from: {form[:60]}")
+    if hasattr(time, "tzset"):   # an old mark's UTC stamp is read as the local day (no tzset on Windows)
+        tz = os.environ.get("TZ")
+        for zone, want in (("UTC-2", "2026-11-02"), ("UTC", "2026-11-01"), ("UTC+2", "2026-11-01")):
+            os.environ["TZ"] = zone
+            time.tzset()
+            ok(sf.local_day("2026-11-01T23:30:00Z") == want, f"old mark's UTC stamp in zone {zone} is {want}")
+        os.environ.pop("TZ") if tz is None else os.environ.update(TZ=tz)
+        time.tzset()
+    ok(sf.local_day("") == "", "no stamp, no day")
+    ok(sf.window_end("x (last 14 days)", "yesterday") == sf.window_end("x (last 99999999999 days)", "2026-11-01") == "",
+       "a mark that is no date, a window past the calendar: no window, no abort")
     ok(sf.fingerprint("!! x: 2 rules missing", []) != sf.fingerprint("!! x: 3 rules missing", []), "a count is part of the fingerprint")
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")

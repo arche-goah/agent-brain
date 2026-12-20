@@ -16,6 +16,10 @@
  * without code blocks, inline code, links, paths, quoted strings, blockquote lines and command output
  * (`<bash-stdout>`, `<bash-stderr>`). Counted: unambiguous English function words against unambiguous function words
  * of the declared language. English = at least 12 English ones and more English than declared ones.
+ * A text ordered IN English (a mail, a page in both languages) is quoted - every line starting with `> `, or a closed
+ * fence of ``` or ~~~ - which the count leaves out; the hold says so. No word ratio can tell it from English narration between lines of the declared
+ * language: ordered texts measured 1.11 and 1.36 English per declared word, real slips 1.03 to 1.98 (2026-12-18/19, two
+ * instances; review of #1126).
  *
  * Modes: Stop hook (stdin = hook input) · `--record` (writes the verdict to .claude-state/reply-language.jsonl, never
  * blocks) · `--replay <transcript dir>` (judges every main-thread reply, prints count and the flagged ones, so a
@@ -71,7 +75,7 @@ function replyText(lines) {
 function count(text, declared) {
   const clean = String(text)
     .replace(/<bash-(stdout|stderr)>[\s\S]*?<\/bash-\1>/g, ' ')
-    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/(```|~~~)[\s\S]*?\1/g, ' ')
     .replace(/`[^`]*`/g, ' ')
     .replace(/^\s*>.*$/gm, ' ')
     .replace(/\]\([^)]*\)/g, ']')
@@ -126,9 +130,13 @@ function selftest() {
   assert(judge(en, zz).english, 'an English reply is flagged');
   assert(!judge(zzText, zz).english, 'a reply in the declared language passes');
   assert(!judge('kaz lom:\n```\n' + en + '\n```\nmiv nup pek.', zz).english, 'code block excluded');
+  assert(!judge('kaz lom:\n~~~text\n' + en + '\n~~~\nmiv nup pek.', zz).english, 'a ~~~ fence is a code block too');
+  assert(judge('kaz lom:\n~~~\nmiv\n~~~\n' + en, zz).english, 'English after a closed ~~~ fence still counts');
   assert(!judge('kaz:\n<bash-stdout>' + en + '</bash-stdout>\nlom miv.', zz).english, 'command output excluded');
   assert(!judge('kaz lom:\n> ' + en + '\nmiv nup.', zz).english, 'blockquote excluded');
   assert(!judge('Build green, tests green, two points open.', zz).english, 'a terse reply below the threshold passes');
+  assert(judge(zzText + '\n' + en, zz).english, 'English narration beside lines of the declared language is flagged');
+  assert(!judge(zzText + '\n' + en.replace(/^/gm, '> '), zz).english, 'the same English as blockquote lines (an ordered text) passes');
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rlg-'));
   assert.strictEqual(config(tmp), null, 'no file: off');
   fs.mkdirSync(path.join(tmp, '.claude', 'rules'), { recursive: true });
@@ -144,7 +152,7 @@ function selftest() {
     JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: zzText }] } })];
   assert(!judge(replyText(lines), zz).english, 'a Stop feedback starts a new count');
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('reply-language-gate selftest: 11 ok');
+  console.log('reply-language-gate selftest: 15 ok');
 }
 
 if (require.main === module) {
@@ -176,7 +184,8 @@ if (require.main === module) {
     if (r.english) {
       console.log(JSON.stringify({ decision: 'block', reason: `REPLY-LANGUAGE-GATE: the reply is English (${r.en} English, ` +
         `${r.declared} ${cfg.lang} function words); this instance declares "${cfg.lang}" (.claude/rules/reply-language.json). ` +
-        'Write the reply again in that language.' }));
+        'Write the reply again in that language. A text the operator ordered in English: quote it - every line ' +
+        'starting with `> `, or the whole text between two ``` lines. An indented block or a `> ` only on the first line still counts.' }));
     }
     exit(0);
   });

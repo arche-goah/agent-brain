@@ -115,4 +115,21 @@ mv "$T/b/core/.git-away" "$T/b/core/.git"
 printf '{"alpha":{"k":{"kind":"test"}}}' > "$T/b/.claude/rules/local-machinery.json"
 out=$(ACU --check); [[ $out == *"no alpha names a core_branch"* ]] && ok "no core_branch: nothing to do" || bad "none: $out"
 
+# 2026-12-17 (macOS instance, 71 of 80 "behind" branches): a branch gone on origin whose last commit the PINNED core
+# carries is released - its declaration is what is left, not a branch to stack. Carried by the checkout alone (a member
+# ahead of its release) it stays named as before.
+git clone -q "$T/origin.git" "$T/rel" 2>/dev/null
+git -C "$T/rel" checkout -q -b feat/rel; git -C "$T/rel" commit -q --allow-empty -m rel; git -C "$T/rel" push -q origin feat/rel
+mkdir -p "$T/p/.claude/rules"; git clone -q "$T/origin.git" "$T/p/core" 2>/dev/null
+old=$(git -C "$T/p/core" rev-parse HEAD)
+git -C "$T/p/core" merge -q --no-edit origin/feat/rel; git -C "$T/rel" push -q origin --delete feat/rel
+git -C "$T/p" init -q
+printf '{"alpha":{"core/changelog.d/r.md#pr1":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#1","core_branch":"feat/rel"}}}' > "$T/p/.claude/rules/local-machinery.json"
+pin() { git -C "$T/p" update-index --add --cacheinfo "160000,$1,core"; git -C "$T/p" commit -q -m pin; }
+LMP() { "$PY" "$HERE/local-machinery.py" --repo "$T/p" --home "$T/home" --today 2026-12-17; }
+pin "$old"; out=$(LMP)
+[[ $out == *"alpha core branch(es) ahead"*"feat/rel"* && $out != *"caught up"* ]] && ok "gone on origin, carried by the checkout only: still named as behind" || bad "ahead of the pin: $out"
+pin "$(git -C "$T/p/core" rev-parse HEAD)"; out=$(LMP)
+[[ $out == *"caught up"*"branch feat/rel, the pin carries it"* && $out != *"alpha core branch(es) ahead"* ]] && ok "gone on origin, carried by the pin: its declaration is named to drop" || bad "released: $out"
+
 fixture_end

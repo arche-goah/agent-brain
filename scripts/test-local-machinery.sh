@@ -567,8 +567,8 @@ out=$(run)
 grep -q 'local machinery: 5 declared deviation(s) due for review (oldest 3 shown)' <<< "$out" && ! grep -q 'c/ (instance' <<< "$out" \
   && grep -q 'review=5' <<< "$out" && ok "review-batch-of-the-oldest" || bad "review-batch-of-the-oldest: $out"
 TODAY=2026-10-08 out=$(run --review-all)
-grep -q 'local machinery review: 6 declared deviation(s), all listed' <<< "$out" && grep -q 'c/ (instance, reviewed 2026-10-01, cadence 90 days)' <<< "$out" \
-  && ok "review-all-lists-every-declaration" || bad "review-all-lists-every-declaration: $out"
+grep -q 'local machinery review: 5 declared deviation(s) due, all listed' <<< "$out" && [ "$(grep -c '^  review: ' <<< "$out")" = 5 ] \
+  && ! grep -q 'c/ (instance' <<< "$out" && ok "review-all-lists-every-due-one-and-no-other" || bad "review-all-lists-every-due-one-and-no-other: $out"
 decl '{"instance":{"c/":{"reviewed":"2026-10-01","why":"w","evidence":"x"}}}'
 out=$(run); ! grep -q 'due for review' <<< "$out" && ok "review-fresh-silent" || bad "review-fresh-silent: $out"
 # --- per-deviation cadence (2026-11-18, drift scan agreed between the instances) --------------------

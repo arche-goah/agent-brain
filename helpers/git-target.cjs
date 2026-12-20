@@ -14,8 +14,9 @@
  *   dir   the directory git runs in: the last `cd/pushd <dir>` earlier in the same command (PowerShell: cd, chdir,
  *         sl, Set-Location, Push-Location), then `env -C <dir>`, then each `git -C <dir>` in turn (git applies them
  *         relative to each other); `~` and `$HOME` are the home folder, a Git Bash drive path is made native (OS-19)
- *         `$VAR`/`${VAR}` set by an assignment earlier in the same command is expanded; a variable it does not set
- *         leaves the call marked `unresolved: true` (its dir is then a guess)
+ *         `$VAR`/`${VAR}` set by an assignment earlier in the same command (PowerShell `$VAR = <dir>`) is expanded,
+ *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
+ *         `unresolved: true` (its dir is then a guess)
  *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
@@ -29,6 +30,33 @@ const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
 // git's global options that take the next word as their value
 const WITH_VALUE = new Set(['-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 const SH_KEYWORD = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'time', '{']);
+// The program word of one shellSegments segment, past keywords, `{`, the wrappers that run their next word as the
+// command, `VAR=x` prefixes and `function <name>` - read on the SAME words the loop below walks (delta review of #1043 at
+// a679a0b3: a second splitter, shell-segments.cjs, did not split at `)` nor drop a leading `\`, and `case ..) source f;;`
+// and `\source f` passed where the base held them).
+const PROGRAM_WRAPPERS = new Set([...SH_KEYWORD, 'env', 'command', 'exec', 'nohup', 'builtin', 'sudo']);
+function programWord(w) {
+  let i = 0;
+  while (i < w.length) {
+    const t = String(w[i]);
+    if (t === 'function') { i += 2; continue; }
+    if (PROGRAM_WRAPPERS.has(t)) { do i += 1; while (/^-/.test(String(w[i] || ''))); continue; }   // with its options: `command -p source f`
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i += 1; continue; }
+    return t;
+  }
+  return '';
+}
+const SOURCES = /^(?:source|\.|eval)$/;
+const SOURCES_PS = /^(?:\.|iex|invoke-expression)$/i;
+// A PowerShell `$R = <dir>` counts only when it is the ONE thing in the command that can set R: its name appears nowhere
+// else but as a plain `$R` read (Windows review of #1043 at 870f50da: `Set-Variable R`, `$R='x'`, `${R} =`, `$script:R =`,
+// `foreach ($R in ..)`, a second `$R = ..` each left the first value standing). Over-matching only drops a value.
+function setOnce(text, n) {
+  if ((text.match(new RegExp(`\\$${n}\\s+=\\s`, 'gi')) || []).length !== 1) return false;
+  const rest = text.replace(new RegExp(`\\$${n}\\s+=\\s`, 'i'), ' ')
+    .replace(new RegExp(`\\$${n}(?![\\w:]|\\s*(?:[-+*/%?]{0,2}=|\\+\\+|--|,)|\\s+in\\b)`, 'gi'), ' ');
+  return !new RegExp(`(?<!\\w)${n}(?!\\w)`, 'i').test(rest);
+}
 
 function home() { return process.env.HOME || process.env.USERPROFILE || os.homedir(); }
 
@@ -59,20 +87,53 @@ function gitCalls(cmd, cwd, ps) {
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
   let dirUnresolved = false;
-  const vars = {};
+  // A variable the command does not set is the environment's: the shell the tool runs inherits it, and so does the hook
+  // (measured 2026-12-14, macOS instance: `git -C $R commit` with R exported was judged in `<cwd>/$R` - no repo, "visibility
+  // unknown" - where #835 covered only `R=<dir>; git -C $R`). PowerShell's `$R` is no environment variable: there only
+  // an assignment in the command counts (`$R = '<dir>'`, the same measurement on the Windows form).
+  const vars = ps ? {} : Object.assign({}, process.env);
+  // ...but only for a name the command uses solely as `$NAME`/`${NAME}`: any other appearance of the bare name may set
+  // it (`R=`, `R+=`, `for R in`, `read R`, `printf -v R`, `select R in`, `unset R`, `declare -n R`). The class, not its
+  // members (deep review of #1043: `for R in <public clone>`; delta review at 19e13e53, Windows instance: `printf -v`,
+  // `select`, `unset` each passed a named commit the base held). Over-matching (the name as a word in quoted text) only
+  // drops an env value - stricter, never looser. A sourced file or `eval` may set any name: see the loop below.
+  const cmdText = String(cmd || '');
+  const bare = new Set(cmdText.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*/g, ' ').match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
+  // CLAUDE_*: the harness gives them to the hook, not to the shell the tool runs - there `git -C "$CLAUDE_PROJECT_DIR"` is
+  // `git -C ""`, the folder the command is in (builder's deep review of #1043, 2026-12-17: both unset in the tool shell).
+  for (const k of Object.keys(vars)) if (bare.has(k) || /^CLAUDE_/.test(k)) delete vars[k];
+  // ...except what the shell keeps itself: `$PWD` is the folder the command is in, `$OLDPWD` the one before its last
+  // `cd`, never the hook's (Windows review of #1043: with the hook's PWD a private folder, `git -C "$PWD" commit` in a
+  // public tool cwd passed a named commit). Both follow every `cd` below; an OLDPWD the command never set is unknown.
+  delete vars.OLDPWD;
+  vars.PWD = dir;
   const out = [];
-  const unknown = (d) => !ps && /\$/.test(expand(d, vars));
+  const unknown = (d) => /\$/.test(expand(d, vars));
   for (const w of segs) {
     if (!w.length) continue;
+    // a sourced file or `eval` may set any name: from here on no value counts that was known before - env seeds,
+    // assignments of the command and PowerShell `$R = ..` alike, only the folder stays (delta review of #1043 at a679a0b3:
+    // `$R = '<private>'; . .\f.ps1; git -C $R` and `R=<private>; source f; git -C "$R"` kept the value set before)
+    if ((ps ? SOURCES_PS : SOURCES).test(programWord(w))) {
+      for (const k of Object.keys(vars)) if (k !== 'PWD') delete vars[k];
+      continue;
+    }
+    if (ps && w.length === 3 && w[1] === '=' && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(w[0])) {
+      const n = w[0].slice(1);
+      if (setOnce(cmdText, n)) vars[n] = expand(w[2], vars);
+      continue;
+    }
     // a segment of only assignments (`W=<dir>`, `export W=<dir>`) sets shell variables for the rest of the command
     const aw = !ps && w[0] === 'export' ? w.slice(1) : w;
     if (!ps && aw.length && aw.every((x) => ASSIGN.test(x))) {
-      for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2], vars); }
+      // the shell expands a `~` that opens an assignment's value (Windows review of #1043: `R=~/<private clone>; git -C
+      // $R commit` stayed `<cwd>/~/...`, "no GitHub origin", and the measured private commit was still held)
+      for (const x of aw) { const m = x.match(ASSIGN); vars[m[1]] = expand(m[2].replace(/^~(?=$|[\\/])/, home()), vars); }
       continue;
     }
     if (ps ? DIR_PS.test(w[0]) : DIR_SH.test(w[0])) {
       const to = w.slice(1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
-      if (to && to !== '-') { dirUnresolved = unknown(to); dir = abs(dir, to, vars); }
+      if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; dir = abs(dir, to, vars); vars.PWD = dir; }
       continue;
     }
     // prefixes before git: env [-C dir] [-u x] [VAR=x]..., sudo, VAR=x
