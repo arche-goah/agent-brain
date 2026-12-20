@@ -1248,15 +1248,20 @@ def main():
     waits = cfg.get("waiting") or {}  # instance data: {"<id>": {"until": "YYYY-MM-DD", "why": "..."}}
     standing, refused = standing_classes(root)
 
+    known = {}
+
     def counts(s):
         """A session counts as a report only once its transcript shows the list reached a human.
         The running session counts now — it is the one reporting."""
         if s == sid or s in confirmed:
             return True
-        if tdir is not None and reached_a_human(tdir / f"{s}.jsonl"):
-            confirmed.add(s)
-            return True
-        return False
+        # One read per session and run, a "no" included: asked per item, 67 unconfirmed transcripts were read again for
+        # every item, 50 of the 56 s of this run (2026-12-20, macOS instance).
+        if s not in known:
+            known[s] = tdir is not None and reached_a_human(tdir / f"{s}.jsonl")
+            if known[s]:
+                confirmed.add(s)
+        return known[s]
 
     owner = a.owner
     if owner is None:  # a hand run asks the resolver the session start asked
