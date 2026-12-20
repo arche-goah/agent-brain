@@ -16,9 +16,12 @@
  * Usage (every argument is one line - nothing multi-line goes into the command):
  *   node scripts/pr-form.cjs body --text <content.md> --out <body.md> --risk-why "<what breaks if wrong>"
  *        [--risk low|medium|high] [--origin <word> ...] [--model "<family version>"] [--base <branch>]
- *        [--repo <checkout>] [--trailer "<last line>"]
+ *        [--repo <checkout>] [--trailer "<last line>"] [--high-because "<the outward or irreversible harm>"]
  *     <content.md> holds the sections (## Cause ...); the writer puts Origin/Model/Risk on top and the
- *     instance key + trailer at the end. Risk = the higher of --risk and the files' floor.
+ *     instance key + trailer at the end. Risk = the higher of --risk and the files' floor. `--risk high` above that
+ *     floor needs --high-because: the author may know more than the file list, and the body then says what (operator
+ *     2026-12-20, translated: "yes, high has to be justified, the author did not decide it without a reason either. But
+ *     it should be documented and justified cleanly").
  *     Then: gh pr create --body-file <body.md> ...
  *   node scripts/pr-form.cjs fragment --entry "**<headline>** <why>" --test "<T1 - fixture>" --level <l>
  *        --higher "<level> - <why not> | none" --debt "<what stays open> | none" [--slug <s>] [--repo <checkout>]
@@ -70,11 +73,15 @@ function body(o) {
   try { fl = crg.floor(branchFiles(repo, one(o, 'base'))); } catch (e) { console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
   const asked = one(o, 'risk') ? crg.RISKS.indexOf(one(o, 'risk')) : 0;
   if (asked < 0) return usage();
+  const above = crg.RISKS[asked] === 'high' && asked > fl.risk, harm = (one(o, 'high-because') || '').trim();
+  if (above && harm.length < 20) return refuse('high is above what the changed files ask for: name the harm with --high-because "<what goes wrong '
+    + 'outward or cannot be undone>" (20 characters or more; criteria: docs/content-review.md, Risk). No such harm = --risk medium.');
   if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`);
   const head = [];
   if (o.origin) head.push(`Origin: ${o.origin.join(' ')}`);
   if (one(o, 'model')) head.push(`Model: ${one(o, 'model')}`);
   head.push(`Risk: ${crg.RISKS[Math.max(asked, fl.risk)]} - ${why}`);
+  if (above) head.push(`High because: ${harm}`);
   const ik = require(path.join(CORE, 'helpers', 'instance-key-gate.cjs'));
   const key = ik.keyFor(ik.selfId(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
   if (!key) console.error('pr-form: SHARED_MEMORY_SELF unset - no instance key written');
@@ -120,7 +127,7 @@ function commit(o) {
 
 function refuse(msg) { console.error('pr-form: ' + msg); return 1; }
 function usage() {
-  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T]\n' +
+  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."]\n' +
     '       pr-form.cjs fragment --entry "..." --test "..." --level L --higher "..." --debt "..." [--slug S] [--repo D]\n' +
     '       pr-form.cjs commit --out F --subject "..." [--para "..."]... [--trailer "..."]...');
   return 2;

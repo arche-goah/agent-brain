@@ -45,6 +45,19 @@ node "$W" body --text "$T/own.md" --out "$T/own-body.md" --risk-why "a reason lo
 node "$W" body --text "$T/content.md" --out "$T/short.md" --risk-why "short" --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "10 characters" "$T/err" && ok "body: refuses a risk reason content-review-gate would not count" || bad "body: short risk reason accepted"
 
+# high above the files' floor names its harm; at or below the floor nothing more is asked (operator 2026-12-20)
+G checkout -qb feat/plain origin/main; mkdir -p "$T/repo/scripts"; printf 'z\n' > "$T/repo/scripts/plain.py"; G add -A; G commit -qm plain
+B() { node "$W" body --text "$T/content.md" --out "$T/$1" --risk "$2" --risk-why "a reason long enough" --repo "$T/repo" "${@:3}" >/dev/null 2>"$T/err"; }
+B high.md high; rc=$?
+[ "$rc" = 1 ] && grep -q -- "--high-because" "$T/err" && [ ! -e "$T/high.md" ] && ok "body: high above the files' floor without its harm is refused" || bad "body: unjustified high written (rc $rc)"
+B high.md high --high-because "a wrong write lands in the shared repo of every party"; rc=$?
+[ "$rc" = 0 ] && grep -q '^Risk: high - ' "$T/high.md" && grep -q '^High because: a wrong write lands' "$T/high.md" && ok "body: high with its harm is written, the harm on a line of its own" || bad "body: justified high (rc $rc)"
+B medium.md medium; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^High because' "$T/medium.md" && ok "body: medium needs no harm line (control)" || bad "body: medium (rc $rc)"
+G checkout -q feat/some-thing
+B floor.md high; rc=$?
+[ "$rc" = 0 ] && ok "body: high the files ask for needs no harm line (control)" || bad "body: high at the floor refused (rc $rc)"
+
 node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher none --debt none --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "level field: higher: none" "$T/err" && [ ! -e "$T/repo/changelog.d/feat-some-thing.md" ] && ok "fragment: refuses higher none below design" || bad "fragment: invalid level field written"
 node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" >/dev/null 2>&1
