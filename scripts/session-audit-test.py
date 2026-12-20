@@ -114,6 +114,10 @@ def main():
         write(tdir, "aaaa0012-bg-delivered", [boot(text=handoff), user("w"), deliver, close_skill()])
         lost_dir = tmp / "bg-lost"; lost_dir.mkdir()   # judged alone: the run's finding counts stay as they are
         write(lost_dir, "aaaa0013-bg-lost", [boot(text=handoff), user("w"), close_skill()])
+        # ... or the AI fetched it: only the helper's delivery marker says so (2026-12-20)
+        write(tdir, "aaaa0014-bg-fetched", [boot(text=handoff), user("w"), close_skill()])
+        marks = root / ".claude-state" / "bootup-bg"; marks.mkdir(parents=True)
+        (marks / "aaaa0014-bg-fetched.delivered").touch()
         hook = {"session_id": "aaaa0008-current", "transcript_path": str(tdir / "aaaa0008-current.jsonl")}
 
         rc, out = run(["--json"], root, hook)
@@ -126,10 +130,13 @@ def main():
         ok(not any("aaaa0010" in f for f in found), "a complete start whose output was saved to a file stays silent")
         ok(not any("aaaa0011" in f for f in found), "a start cut by the 32 KiB cap without an abort note stays silent")
         ok(not any("aaaa0012" in f for f in found), "a background start delivered with the first prompt stays silent")
+        ok(not any("aaaa0014" in f for f in found), "a background start the AI fetched stays silent")
         spec = importlib.util.spec_from_file_location("sa", str(SA))
         sa = importlib.util.module_from_spec(spec); spec.loader.exec_module(sa)
         lost = sa.judge(str(lost_dir / "aaaa0013-bg-lost.jsonl"))["start"]["state"]
         ok(lost == "incomplete", f"a background start never delivered though a prompt came is incomplete (got {lost})")
+        unmarked = sa.scan(lost_dir, {}, "", None, delivered=marks)[0][0][1]["start"]["state"]
+        ok(unmarked == "incomplete", f"without its delivery marker it stays incomplete in the scan (control, got {unmarked})")
         ok(not any("aaaa0001" in f for f in found), "a closed session stays silent (negative control)")
         ok(not any("aaaa0003" in f for f in found), "a session without a prompt stays silent")
         ok(not any("aaaa0004" in f for f in found), "a headless run is not 'ended without close'")

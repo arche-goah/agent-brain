@@ -222,7 +222,9 @@ def running_sessions():
     return ids
 
 
-def scan(tdir, state, current, window_start, use_cache=True, now=None):
+def scan(tdir, state, current, window_start, use_cache=True, now=None, delivered=None):
+    """`delivered`: the folder where session-bootup-bg.sh marks a report it handed over (<sid>.delivered). A report the
+    AI fetched leaves no readable trace in the transcript (2026-12-20: four delivered starts listed as aborted)."""
     now = now or datetime.datetime.now().timestamp()
     cache = state.setdefault("cache", {}) if use_cache else {}
     out, live = [], 0
@@ -252,6 +254,9 @@ def scan(tdir, state, current, window_start, use_cache=True, now=None):
             except OSError:
                 continue
             cache[sid] = {"key": key, "v": v}
+        # outside the cache: a verdict cached before the marker was read is corrected too
+        if delivered and (v.get("start") or {}).get("state") == "incomplete" and (delivered / f"{sid}.delivered").is_file():
+            v = {**v, "start": {**v["start"], "state": "ok"}}
         out.append((sid, v))
     return out, live
 
@@ -332,7 +337,8 @@ def main():
             state["since"] = (now - datetime.timedelta(days=days)).isoformat(timespec="seconds")
         window_start = datetime.datetime.fromisoformat(state["since"]).timestamp()
 
-    verdicts, live = scan(tdir, state, current, window_start, use_cache=not a.dry_run)
+    verdicts, live = scan(tdir, state, current, window_start, use_cache=not a.dry_run,
+                          delivered=root / ".claude-state" / "bootup-bg")
     if verdicts is None:
         print(f"!! session audit: NOT checked — no transcript directory ({tdir.name})")
         return 2
