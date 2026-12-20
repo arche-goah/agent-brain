@@ -25,8 +25,12 @@ Every message carries `os:` and `core:` — the writing device's system and core
 Every message also gets one LOG line in the area (`## <date> · <von> — AN <to> (status: s):
 <title>` plus the file path), so the conversation stream stays readable; the file carries the
 state. Addressees are checked against parties.json, an `answers:` target against the repo;
-a refusal writes nothing. It writes files and regenerates the index — committing and pushing
-stay the caller's step.
+a refusal writes nothing. It writes files and regenerates the index. With `--push` it also commits
+exactly the paths it wrote and pushes them; without it, committing and pushing stay the caller's step.
+When another party pushed in between, it rebases its one commit, writes the generated pages anew and
+tries again, at most PUSH_TRIES times (2026-12-19, two Windows sessions on one day: three of four
+pushes made by hand after the post were rejected, two rebases stopped in a generated index page).
+It never forces, never takes a path it did not write, and leaves a conflict in any other file to you.
 
 A request may name what "done" will look like: `--done "pr <owner/repo>#<n> merged, tag <v>"`
 writes the `done:` field; open-items.py and shared-memory-index.py measure it
@@ -35,8 +39,8 @@ condition reads met - no reply needed. A form request_done.py cannot read is ref
 
 Usage: shared-memory-post.py request|reply|note|claim --area AREA --to A[,B] --title TEXT
          [--body TEXT | --body-file PATH] [--answers ID[,ID]] [--status S] [--repo DIR]
-         [--date YYYY-MM-DD] [--check-on OS[,OS]] [--done COND[,COND]]
-Exit 0 = written, 2 = refused (nothing written).
+         [--date YYYY-MM-DD] [--check-on OS[,OS]] [--done COND[,COND]] [--push [--trailer LINE]...]
+Exit 0 = written (with --push: and pushed), 2 = refused (nothing written), 3 = written, but not pushed.
 """
 from __future__ import annotations
 
@@ -594,6 +598,8 @@ def main() -> int:
                          "; comma separated) - declared here, never read from the words")
     ap.add_argument("--done", default="",
                     help="a request's own condition for done: 'pr <owner/repo>#<n> merged' or 'tag <v>' (comma separated)")
+    ap.add_argument("--push", action="store_true", help="also commit exactly the written paths and push them")
+    ap.add_argument("--trailer", action="append", default=[], help="with --push: a trailer line of the commit (repeatable)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -634,6 +640,11 @@ def main() -> int:
     stale = pull_first(a.repo)
     if stale:
         return refuse(stale)
+    before = set(changed_paths(a.repo))
+    if a.push:
+        unready = push_unready(a.repo)
+        if unready:
+            return refuse(unready)
     parties = _parties.load(a.repo)
     to = [t.strip().lower() for t in a.to.split(",") if t.strip()]
     if parties:
@@ -814,11 +825,16 @@ def main() -> int:
     # pages behind — three `pull --ff-only` blocked on one day (measured 2026-10-22). The list
     # comes from git, not from a guess about what the index writer touched.
     changed = changed_paths(a.repo)
+    if a.push:
+        if r.returncode != 0:
+            print("NOT pushed: the index pages are not regenerated")
+            return 3
+        return commit_and_push(a.repo, [p for p in changed if p not in before], f"{a.area}: {a.kind} - {a.title}", a.trailer)
     if changed:
         print("commit these paths (everything this run changed, index pages included):")
         for p in changed:
             print(f"  {p}")
-        print(f"next: git -C {a.repo} add -- {' '.join(changed)} && commit && push")
+        print(f"next: git -C {a.repo} add -- {' '.join(changed)} && commit && push (`--push` on the post does all of it)")
     else:
         print("next: commit and push the shared-memory repo")
     return 0
@@ -861,6 +877,85 @@ def pull_first(repo: Path) -> str:
                 + ((p.stderr or "").strip().splitlines() or ["(no output)"])[-1]
                 + " - with an own commit: `git pull --rebase`, the repo's README form, then post again")
     print(f"pulled {behind} commit(s) before writing", file=sys.stderr)
+    return ""
+
+
+PUSH_TRIES = 6
+GENERATED = ("INDEX.md", "OPEN.md")   # written by shared-memory-index.py alone: never merged, always written anew
+
+
+def push_unready(repo: Path) -> str:
+    """Why `--push` cannot work here; asked before anything is written. '' = it can."""
+    u = _git(repo, "rev-list", "--count", "@{u}..HEAD")
+    if u is None or u.returncode != 0:
+        return "--push needs a branch with an upstream"
+    if u.stdout.strip() != "0":
+        return f"--push would also push {u.stdout.strip()} commit(s) that are already here - push or settle those first"
+    d = _git(repo, "status", "--porcelain", "--untracked-files=no")
+    if d is None or d.returncode != 0 or d.stdout.strip():
+        return "--push needs a checkout without changed files (another session's work?) - post without it, or settle them first"
+    return ""
+
+
+def _last(r: subprocess.CompletedProcess | None) -> str:
+    lines = ((r.stderr or "") + "\n" + (r.stdout or "")).strip().splitlines() if r else []
+    return " | ".join(x.strip() for x in lines[-3:]) or "no answer from git"
+
+
+def commit_and_push(repo: Path, paths: list[str], subject: str, trailers: list[str]) -> int:
+    msg = subject + ("\n\n" + "\n".join(t.strip() for t in trailers) if trailers else "")
+    r = _git(repo, "add", "--", *paths)
+    if r is not None and r.returncode == 0:
+        r = _git(repo, "commit", "-q", "-m", msg, "--", *paths, timeout=300)
+    if r is None or r.returncode != 0:
+        print(f"NOT pushed: the commit failed - {_last(r)}")
+        print("the written files are in place: " + " ".join(paths))
+        return 3
+    why = ""
+    for n in range(PUSH_TRIES):
+        r = _git(repo, "push", "-q", timeout=120)
+        if r is not None and r.returncode == 0:
+            print(f"pushed{f' after {n} rebase(s)' if n else ''}: {(_git(repo, 'rev-parse', '--short', 'HEAD') or r).stdout.strip()}")
+            return 0
+        why = _last(r)
+        if r is None or not re.search(r"non-fast-forward|fetch first|cannot lock ref|failed to update ref", r.stderr or ""):
+            break                                    # no race: a missing right, no net, a hook
+        stuck = rebase_own(repo)
+        if stuck:
+            why = stuck
+            break
+    print(f"NOT pushed: {why}")
+    print(f"your entry is committed here; next: git -C {repo} pull --rebase, then push")
+    return 3
+
+
+def rebase_own(repo: Path) -> str:
+    """The one own commit onto the new upstream, generated pages written anew. '' = done, or worth another try."""
+    f = _git(repo, "fetch", "-q")
+    if f is None or f.returncode != 0:
+        return "the push was rejected and the fetch failed - " + _last(f)
+    r = _git(repo, "-c", "rebase.autoStash=false", "rebase", "-q", "@{u}", timeout=300)
+    if r is None or r.returncode != 0:
+        u = _git(repo, "diff", "--name-only", "--diff-filter=U")
+        conflicts = u.stdout.split("\n")[:-1] if u and u.returncode == 0 else []
+        other = [p for p in conflicts if p.rsplit("/", 1)[-1] not in GENERATED]
+        if not conflicts or other:
+            _git(repo, "rebase", "--abort")
+            return f"the rebase stopped in {', '.join(other)} - yours to merge" if other else "the rebase failed - " + _last(r)
+        _git(repo, "checkout", "--ours", "--", *conflicts)      # in a rebase "ours" is the upstream's page
+        _git(repo, "add", "--", *conflicts)
+        c = _git(repo, "-c", "core.editor=true", "rebase", "--continue", timeout=300)
+        if c is None or c.returncode != 0:
+            _git(repo, "rebase", "--abort")
+            return ""                                # a commit hook that saw the upstream move again: next try
+    subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(repo), "--write"],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace")
+    pages = [p for p in changed_paths(repo) if p.rsplit("/", 1)[-1] in GENERATED]
+    if pages:
+        _git(repo, "add", "--", *pages)
+        c = _git(repo, "commit", "-q", "--amend", "--no-edit", "--", *pages, timeout=300)
+        if c is None or c.returncode != 0:           # the same hook: give the pages back, the next try writes them again
+            _git(repo, "restore", "--staged", "--worktree", "--", *pages)
     return ""
 
 
