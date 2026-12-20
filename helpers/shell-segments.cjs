@@ -161,7 +161,8 @@ function constantWrites(code) {
       const lit = /^(["'])(@?)([\w-]*)\1$/.exec(t);
       const v = lit ? (lit[2] ? strings[Number(lit[3])] : lit[3])
         : /^[A-Za-z_]\w*$/.test(t) && bound.has(t) && depth < 5 && once(t) ? value(bound.get(t), depth + 1) : null;
-      if (v === null || !/^[^\\$`{}*?~\n]*$/.test(v)) return null;
+      // `~` only leads a home path; inside a word it is a name (Windows 8.3: RUNNER~1/...)
+      if (v === null || !/^(?!~)[^\\$`{}*?\n]*$/.test(v)) return null;
       out += v;
     }
     return out;
