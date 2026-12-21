@@ -24,7 +24,14 @@
  *
  * Opt-in, not in hooks/hooks.json: every turn end costs a model call. Wire it in the brain's .claude/settings.json:
  *   Stop: {"type":"command","command":"node \"$CLAUDE_PROJECT_DIR/core/helpers/reply-classifier.cjs\"","async":true,"timeout":120}
- * Env: REPLY_CLASSIFIER_MODEL (default sonnet), REPLY_CLASSIFIER_BIN (default claude; a .cjs/.js runs through node -
+ * `--on-demand` (audit-audit 2026-12-21 AA-10): the model runs only for a reply some reader needs. Measured on the macOS
+ *   instance 2026-12-15..21: 3194 runs, 17.5M tokens, about 20 decisions that differed from the words; every Stop reader
+ *   asks only after its own hit, while the run started at every turn end, 43 % of them turns opened by a background notice.
+ *   Two triggers: a reader's request for THIS reply (reply-record.cjs requestReading; polled for DEMAND_MS), or a `?` in
+ *   the part the model reads - question-gate reads `asks_operator` of an EARLIER reply without a hit of its own, and only
+ *   takes up sentences that end in a question mark. Without the flag every turn end is read, as before: readers older than
+ *   the request (a plugin cache behind the core) would otherwise fall back to their words in silence.
+ * Env: REPLY_CLASSIFIER_DEMAND_MS (default 9000), REPLY_CLASSIFIER_MODEL (default sonnet), REPLY_CLASSIFIER_BIN (default claude; a .cjs/.js runs through node -
  * the fixture's stand-in for the model), REPLY_CLASSIFIER_LOG.
  * Data (optional, .claude/rules/root-cause-patterns.json): `carrier_register` (the register path, as root-cause-gate
  * reads it) and `register_writers` (regexes for a command that writes a register entry without naming the file).
@@ -38,7 +45,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { resolveBin } = require('./intent-classifier.cjs');
 const { isNotification, operatorPrompt, operatorWords, questionAnswers, answerText, isTurnEnd, projectTranscriptDir } = require('./turn-kind.cjs');
-const { replySha1 } = require('./reply-record.cjs');   // the reader's identity of the whole reply, one definition
+const { replySha1, requestFile, requestDir, SEEN } = require('./reply-record.cjs');   // the reader's identity of the whole reply, one definition
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -278,6 +285,28 @@ function replay(n) {
     + `median ${ms[Math.floor(ms.length / 2)] || 0} ms, max ${ms[ms.length - 1] || 0} ms`);
 }
 
+const DEMAND_MS = Number(process.env.REPLY_CLASSIFIER_DEMAND_MS || 9000);   // the stop dispatcher ends a check at 10 s
+const REQUEST_TTL_MS = 3600 * 1000;
+
+/** Does a reader need this reply? The request is taken (removed); older leftovers go with it. */
+function wanted(session, text) {
+  const mine = requestFile(LOG, session, text);
+  const until = Date.now() + DEMAND_MS;
+  try {
+    if (!fs.existsSync(LOG)) { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.writeFileSync(LOG, '', { flag: 'a' }); }
+    for (const f of fs.readdirSync(requestDir(LOG))) {
+      const p = path.join(requestDir(LOG), f);
+      if (p !== mine && Date.now() - fs.statSync(p).mtimeMs > REQUEST_TTL_MS) fs.unlinkSync(p);
+    }
+  } catch (e) { /* CHECK-OK: no request folder yet, or another run took a leftover */ }
+  if (text.slice(0, SEEN).includes('?')) return true;
+  for (;;) {
+    try { fs.unlinkSync(mine); return true; } catch (e) { /* CHECK-OK: not asked for yet */ }
+    if (Date.now() >= until) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+}
+
 module.exports = { KEYS, LIST_KEYS, INSTRUCTION, turnsOf, digestOf, modelVerdict };
 
 if (require.main === module) {
@@ -296,7 +325,7 @@ if (require.main === module) {
         const turns = turnsOf(lines);
         const t = turns[turns.length - 1];
         const text = String(inp.last_assistant_message || (t && t.last) || '');
-        if (text.trim()) {
+        if (text.trim() && (!a.includes('--on-demand') || wanted(inp.session_id || '', text))) {
           const { verdict, ms, usage, why } = modelVerdict(text, t ? digestOf(t) : '');
           record({ mode: 'hook', session: inp.session_id || '', ms, usage, model: verdict, ...(why ? { why } : {}), text: text.slice(-600), sha1: replySha1(text) });
         }

@@ -239,6 +239,10 @@ to an agent or a session on that family; an approval or merge needs a review by 
 what came out (operator order 2026-11-15). Carrier `core/helpers/content-review-gate.cjs`; questions and
 criteria `core/docs/content-review.md`.
 
+**Two model readers run beside the work** (opt-in, wired per brain): `intent-classifier` reads each operator prompt (run
+mode, conditions, corrections), `reply-classifier` the closing replies a Stop check asks about. Their verdict beats the word
+lists; no verdict = the words. **A check that timed out has not run**: neither passed nor failed, and reported as such.
+
 History: core/docs/rule-history.md, "Model Routing".
 
 ## Repeat Runs (CANONICAL place — skills point here)

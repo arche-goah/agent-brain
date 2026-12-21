@@ -103,4 +103,31 @@ printf '{"session_id":"s3","transcript_path":"/nowhere/x.jsonl"}' | REPLY_CLASSI
 input "$TPN" | INTENT_CLASSIFIER_CHILD=1 REPLY_CLASSIFIER_BIN="$S" node "$H"; rc=$?
 [ "$rc" = 0 ] && [ "$(lines)" = "$n" ] && ok "inside the nested call (child guard) the hook does nothing" || bad "child guard rc=$rc lines=$(lines)"
 
+# 5. --on-demand: the model runs only for a reply a reader needs (audit-audit 2026-12-21 AA-10)
+RR="$(native "$ROOT/helpers/reply-record.cjs")"
+od() { printf '{"session_id":"%s","transcript_path":"/nowhere/x.jsonl","last_assistant_message":"%s"}' "$1" "$2" | REPLY_CLASSIFIER_DEMAND_MS="$3" REPLY_CLASSIFIER_BIN="$S" node "$H" --on-demand; }
+ask() { node -e 'const [h,l,s,t]=process.argv.slice(1);require(h).requestReading(l,s,t)' "$RR" "$LOG" "$1" "$2"; }
+stub '{announces_undone:true}'
+n=$(lines); od d1 "The report is written." 300; rc=$?
+[ "$rc" = 0 ] && [ "$(lines)" = "$n" ] && ok "on demand: a reply nobody asks about runs no model" || bad "unasked rc=$rc lines=$(lines) want $n"
+ask d1 "The report is written."; od d1 "The report is written." 300
+[ "$(lines)" = $((n + 1)) ] && ok "on demand: a reader's request runs it" || bad "asked: lines=$(lines) want $((n + 1))"
+od d1 "The report is written." 300
+[ "$(lines)" = $((n + 1)) ] && ok "on demand: a request is taken once" || bad "taken once: lines=$(lines)"
+ask d1 "Another reply."; od d1 "The report is written." 300
+[ "$(lines)" = $((n + 1)) ] && ok "on demand: a request for another reply does not run it" || bad "other reply: lines=$(lines)"
+( sleep 1; ask d2 "The late one." ) & od d2 "The late one." 6000; wait
+[ "$(lines)" = $((n + 2)) ] && ok "on demand: a request that comes while it waits runs it" || bad "late request: lines=$(lines)"
+od d3 "Shall the page be called that?" 300
+[ "$(lines)" = $((n + 3)) ] && ok "on demand: a question mark runs it, question-gate reads it later without asking" || bad "question: lines=$(lines)"
+# the whole path: a reader with a hit gets its reading from an on-demand run
+( printf '{"session_id":"d4","transcript_path":"/nowhere/x.jsonl","last_assistant_message":"Next I read the draft."}' | REPLY_CLASSIFIER_BIN="$S" node "$H" --on-demand ) &
+got=$(node -e 'const r=require(process.argv[1]).replyReading(process.argv[2],"d4","Next I read the draft.","announces_undone");process.stdout.write(String(r&&r.announces_undone))' "$RR" "$B"); wait
+[ "$got" = true ] && ok "on demand: replyReading asks and gets the reading of this reply" || bad "end to end: $got"
+# a log older than a week still gets its request, or an on-demand brain would never read again
+touch -t 202601010000 "$LOG"
+node -e 'require(process.argv[1]).replyReading(process.argv[2],"d5","Next I read the draft.","announces_undone")' "$RR" "$B"
+od d5 "Next I read the draft." 300
+case "$(last)" in *'"session":"d5"'*) ok "on demand: a stale log does not stop the request";; *) bad "stale log: $(last)";; esac
+
 fixture_end
