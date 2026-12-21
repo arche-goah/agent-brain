@@ -36,6 +36,15 @@ sid=$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*
 [[ "$mode" == fetch && -n "${2:-}" ]] && sid="$2"
 [[ -n "$sid" ]] || sid="nosession"
 mkdir -p "$DIR" 2>/dev/null || true  # CHECK-OK: without the folder no .done appears, and deliver says the report is still missing
+# The report ends with its closing tag (session-bootup.sh, last line). Without it the script died on the way, and the half
+# report was handed over as a whole one (audit-audit 2026-12-21, AA-15): said now, first line and record.
+END_MARK='</session-bootup>'
+print_report() {
+  whole=true
+  tail -n 3 "$DIR/$sid.out" 2>/dev/null | grep -aqF "$END_MARK" || whole=false
+  [[ "$whole" == true ]] || printf '%s\n' "!! session start report INCOMPLETE: its script ended early, checks after its last line did NOT run - run it again: bash \"$SCRIPT\"; until then nothing missing below counts as green."
+  cat "$DIR/$sid.out"
+}
 rec() { printf '{"session":"%s","event":"%s","t":%s%s}\n' "$sid" "$1" "$(date +%s)" "${2:-}" >> "$REC" 2>/dev/null || true; }  # CHECK-OK: the record measures the alpha, a failed line never stops a start
 
 case "$mode" in
@@ -59,9 +68,9 @@ case "$mode" in
     while [[ ! -f "$DIR/$sid.done" && "$waited" -lt "$wait_s" ]]; do sleep 1; waited=$((waited + 1)); done
     if [[ -f "$DIR/$sid.done" ]]; then
       bytes=$(wc -c < "$DIR/$sid.out" | tr -d ' ')
-      cat "$DIR/$sid.out"
+      print_report
       : > "$DIR/$sid.delivered"
-      rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes"
+      rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes,\"complete\":$whole"
     else
       rec deliver ",\"ready\":false,\"waited\":$waited"
       printf '%s\n' "-> Claude: the session start report is still being built in the background. Fetch it yourself now (Bash, run_in_background): bash \"$HERE/session-bootup-bg.sh\" fetch $sid - never ask the operator for a message to carry it."
@@ -74,9 +83,9 @@ case "$mode" in
     while [[ ! -f "$DIR/$sid.done" && "$waited" -lt "$wait_s" ]]; do sleep 1; waited=$((waited + 1)); done
     if [[ -f "$DIR/$sid.done" ]]; then
       bytes=$(wc -c < "$DIR/$sid.out" | tr -d ' ')
-      cat "$DIR/$sid.out"
+      print_report
       : > "$DIR/$sid.delivered"
-      rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes,\"by\":\"fetch\""
+      rec deliver ",\"ready\":true,\"waited\":$waited,\"bytes\":$bytes,\"complete\":$whole,\"by\":\"fetch\""
     else
       rec deliver ",\"ready\":false,\"waited\":$waited,\"by\":\"fetch\""
       echo "session start report not done after $waited s: $DIR/$sid.out has no .done - the background child did not finish" >&2

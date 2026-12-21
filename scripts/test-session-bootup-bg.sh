@@ -15,7 +15,7 @@ fail=0; pass=0; total=0
 ok()  { echo "  OK   $1"; pass=$((pass+1)); total=$((total+1)); }
 bad() { echo "  FAIL $1"; fail=1; total=$((total+1)); }
 mkdir -p "$T/brain" "$T/tr/s-old/tool-results"
-printf '#!/usr/bin/env bash\nsleep 2\nprintf "%%s\\n" "=== BRAIN BOOTUP CHECK (x) ===" "git: branch=main uncommitted=3" "memory: 12/200 lines" "=== END BOOTUP ==="\n' > "$T/fake-bootup.sh"
+printf '#!/usr/bin/env bash\nsleep 2\nprintf "%%s\\n" "=== BRAIN BOOTUP CHECK (x) ===" "git: branch=main uncommitted=3" "memory: 12/200 lines" "=== END BOOTUP ===" "</session-bootup>"\n' > "$T/fake-bootup.sh"
 # a home of its own: the switch case runs session-bootup.sh (test-fixture-own-home.sh; its selfheal writes ~/.claude)
 mkdir -p "$T/hm"; export HOME="$(native "$T/hm")" USERPROFILE="$(native "$T/hm")"
 export CLAUDE_PROJECT_DIR="$(native "$T/brain")" BOOTUP_BG_SCRIPT="$T/fake-bootup.sh"
@@ -45,8 +45,21 @@ out=$(printf '%s\n' '{"session_id":"s-other","prompt":"hi"}' | bash "$H" deliver
 [ -z "$out" ] && ok "a session without a background start gets nothing" || bad "foreign deliver: '$out'"
 out=$(printf '%s\n' '{"session_id":"s-new","source":"compact"}' | bash "$H" start)
 case "$out" in *"END BOOTUP"*) ok "a compaction runs the old way at once" ;; *) bad "compact: '$out'" ;; esac
+# a report whose script died on the way says so, by deliver and by fetch; a whole one carries no such line (AA-15)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "=== BRAIN BOOTUP CHECK (x) ===" "git: branch=main"\nexit 1\n' > "$T/dead-bootup.sh"
+printf '%s\n' '{"session_id":"s-dead","source":"startup"}' | BOOTUP_BG_SCRIPT="$T/dead-bootup.sh" bash "$H" start >/dev/null
+out=$(printf '%s\n' '{"session_id":"s-dead","prompt":"hi"}' | BOOTUP_BG_WAIT=20 bash "$H" deliver)
+case "$out" in "!! session start report INCOMPLETE"*"git: branch=main"*) ok "a report cut off on the way says so, first, and still shows what it has" ;; *) bad "dead report: '$out'" ;; esac
+grep -q '"session":"s-dead".*"complete":false' "$T/brain/.claude-state/bootup-bg.jsonl" && grep -q '"session":"s-new".*"complete":true' "$T/brain/.claude-state/bootup-bg.jsonl" \
+  && ok "the record says which report was whole" || bad "record complete: $(cat "$T/brain/.claude-state/bootup-bg.jsonl")"
+grep -q INCOMPLETE "$T/brain/.claude-state/bootup-bg/s-new.out" && bad "a whole report is called incomplete" || ok "a whole report carries no such line (control)"
+grep -q '^printf .*</session-bootup>' "$_D/../helpers/session-bootup.sh" && ok "session-bootup.sh writes the end mark the reader looks for" || bad "end mark not written by session-bootup.sh"
+
 grep -q '"event":"deliver","t":[0-9]*,"ready":true' "$T/brain/.claude-state/bootup-bg.jsonl" && grep -q '"ready":false' "$T/brain/.claude-state/bootup-bg.jsonl" \
   && ok "the record holds the start and both deliveries" || bad "record: $(cat "$T/brain/.claude-state/bootup-bg.jsonl")"
+
+# the cut-off session served its cases; the measurement below reads complete ones
+grep -v '"s-dead"' "$T/brain/.claude-state/bootup-bg.jsonl" > "$T/rec" && mv "$T/rec" "$T/brain/.claude-state/bootup-bg.jsonl"
 
 # the opt-in switch in session-bootup.sh hands a START over (and only with the instance's data file)
 mkdir -p "$T/brain/.claude/rules"; printf '{"enabled": true}\n' > "$T/brain/.claude/rules/bootup-background.json"
