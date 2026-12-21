@@ -216,10 +216,10 @@ function checkFilePath(filePath, safetyLevel, instance) {
 }
 
 // The candidate paths one shell word carries: the word itself and its parts around `=`, `,`, `:`,
-// `<`, `>` (`--env-file=.env`, `host:.env`, `<.env`, `C:/x/.env`).
+// `<`, `>`, `(`, `)` (`--env-file=.env`, `host:.env`, `<.env`, `C:/x/.env`, a word that carries a bracket).
 function wordCandidates(word) {
   const w = String(word);
-  return [w, ...w.split(/[=,:<>]/)].map(s => s.replace(/^[0-9&]+/, '')).filter(Boolean);
+  return [w, ...w.split(/[=,:<>()]/)].map(s => s.replace(/^[0-9&]+/, '')).filter(Boolean);
 }
 
 // A key PATH handed over as an identity argument is named, not read (heavy-metal bench, 2026-12-02: `scp -i <key>`
@@ -253,6 +253,15 @@ function jqProgram(w, i, cmd) {
   return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
 }
 
+// The field `.key` of a filter or a search pattern, in every place jqProgram does not see: `gh --jq`, a jq call inside
+// `$(...)` of a for list, a command with a heredoc, `grep "pem|\\.key"` (2026-12-21, macOS instance: two reading commands of
+// one evening). Right after a `|`, a `(` or an empty `[]` a bare `.key` is no file argument: the shell would RUN it there,
+// and no glob holds empty brackets. A name in front (`server.key`), a path behind and `cat .key` stay what they were.
+// Blanked in place, the length stays (the word spans point into this text).
+function withoutKeyField(cmd) {
+  return String(cmd).replace(/([|(]\s*|\[\])(\\?\.key)(?![\w./-])/gi, (m, before, field) => before + '_'.repeat(field.length));
+}
+
 let PT = null;
 function pt() {
   if (PT === null) { try { PT = require('./published-text.cjs'); } catch (e) { PT = false; } }
@@ -270,7 +279,7 @@ function pt() {
  */
 function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
   const lib = pt();
-  const blanked = lib ? (lib.withoutPublished(cmd, ps) || cmd) : cmd;
+  const blanked = withoutKeyField(lib ? (lib.withoutPublished(cmd, ps) || cmd) : cmd);
   const segs = lib ? lib.shellSegments(blanked, ps) : null;
   // Unreadable to its end (heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
   if (!segs) {

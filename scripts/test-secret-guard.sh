@@ -102,6 +102,20 @@ sh_ "jq program filled from a key file by the shell" 'jq "$(cat server.key)" sca
 sh_ "jq on .env" "jq -R '.' .env" block
 sh_ "a key file after a jq call" "jq '.key' scan.json; base64 server.key" block
 ps_ "PowerShell: jq on a key file" "jq -R '.key' server.key" block
+# 2026-12-21: the same field where the jq reader does not look; each form beside the key file it must not open
+sh_ "gh --jq with the field .key" "gh api x --jq 'to_entries[] | .key'" allow
+sh_ "... after empty brackets" "gh api x --jq '.[].key'" allow
+sh_ "a jq call inside a for list" "for k in \$(jq -r 'keys[] as \$k | .key' a.json); do echo x; done" allow
+sh_ "a jq program beside a heredoc" "$(printf "jq -r '.[] | .key' a.json; cat <<X\na\nX")" allow
+sh_ "a search pattern naming the ending" 'grep -nE "pem|\.key" notes.md' allow
+sh_ "gh --jq beside a key file" "gh api x --jq '.[] | .key'; base64 server.key" block
+sh_ "a key file, word with a bracket" "for k in \$(base64 server.key); do echo x; done" block
+sh_ "a key file beside a heredoc" "$(printf "base64 server.key; cat <<X\na\nX")" block
+sh_ "a search in a key file" 'grep -nE "BEGIN|\.key" server.key' block
+sh_ "a key file fed to a process substitution" 'diff <(base64 server.key) a' block
+sh_ "a glob over key files" 'base64 certs[12].key' block
+sh_ "a file that is only the ending" 'base64 .key' block
+sh_ "a path behind a pipe sign without a name in front" 'cat a |./.key/id_rsa' block
 
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]
