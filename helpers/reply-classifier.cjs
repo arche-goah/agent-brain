@@ -36,7 +36,7 @@
  * Data (optional, .claude/rules/root-cause-patterns.json): `carrier_register` (the register path, as root-cause-gate
  * reads it) and `register_writers` (regexes for a command that writes a register entry without naming the file).
  * Replay: `node reply-classifier.cjs --replay [N]` - the newest N turn ends of this brain's transcripts, recorded as
- * mode "replay", label counts and the median duration printed. Fixture: scripts/test-reply-classifier.sh.
+ * mode "replay", label counts and the median duration printed; counted by helpers/replay-budget.cjs. Fixture: scripts/test-reply-classifier.sh.
  */
 'use strict';
 const fs = require('fs');
@@ -44,6 +44,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { resolveBin } = require('./intent-classifier.cjs');
+const { spend } = require('./replay-budget.cjs');
 const { isNotification, operatorPrompt, operatorWords, questionAnswers, answerText, isTurnEnd, projectTranscriptDir } = require('./turn-kind.cjs');
 const { replySha1, requestFile, requestDir, SEEN } = require('./reply-record.cjs');   // the reader's identity of the whole reply, one definition
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
@@ -220,6 +221,7 @@ function digestOf(t) {
 }
 
 function modelVerdict(text, digest) {
+  if (require.main !== module || process.argv[2] === '--replay') spend(ROOT, 'reply');
   // LEAN call (measured 2026-12-07 on the macOS instance): a plain `claude -p` loads the default system prompt, every
   // tool and MCP server - 108 652 tokens, 0.44 USD and 2.6 s for a one-line answer; own system prompt, no tools, no MCP:
   // 2 993 tokens, 0.012 USD, 1.3 s. `--bare` is no option: it skips the keychain login ("Not logged in").

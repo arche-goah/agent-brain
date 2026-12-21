@@ -231,6 +231,41 @@ def prices(project_dir, extra=()):
     return res
 
 
+def classifier_lines(repo, days=7, now=None):
+    """Runs and tokens of the model classifiers beside the session, from their own logs (audit-audit 2026-12-21, AA-11)."""
+    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime((now or time.time()) - days * 86400))
+    out = []
+    for name, log in (("reply-classifier", "reply-classifier.jsonl"), ("intent-classifier", "intent-classifier.jsonl"),
+                      ("classifier replays", "classifier-replays.jsonl")):
+        rows = []
+        try:
+            with (Path(repo) / ".claude-state" / log).open(encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:  # CHECK-OK: a damaged log line is skipped, the run count shows what was read
+                        continue
+                    if isinstance(r, dict) and str(r.get("at", "")) >= since and r.get("mode") != "replay":
+                        rows.append(r)
+        except OSError:  # CHECK-OK: a brain without this log runs no such classifier; no line is the answer
+            continue
+        if not rows:
+            continue
+        line = f"{name}: {len(rows)} model calls in {days} days"
+        used = [u.get("in", 0) + u.get("out", 0) for u in (r.get("usage") for r in rows) if isinstance(u, dict)]
+        if used:
+            line += f", median {int(statistics.median(used))} tokens each, {millions(sum(used))} together"
+        elif name == "classifier replays":
+            by = {}
+            for r in rows:
+                by[r.get("script")] = by.get(r.get("script"), 0) + 1
+            line += " outside the live hooks: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1])[:5])
+        else:
+            line += ", tokens not recorded"
+        out.append(line)
+    return out
+
+
 def millions(n):
     return f"~{n / 1e6:.1f}M"
 
@@ -279,7 +314,7 @@ def main(argv=None):
     print(f"run records: {pdir} ({'read' if pdir.is_dir() else 'not found'}, {time.strftime('%Y-%m-%d')})")
     for n in names:
         print(price_line(n, ps.get(n)))
-    for ln in fit_lines(fits):
+    for ln in fit_lines(fits) + ([] if a.names else classifier_lines(a.repo)):
         print(ln)
     return 0
 

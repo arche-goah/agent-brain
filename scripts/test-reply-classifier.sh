@@ -130,4 +130,15 @@ node -e 'require(process.argv[1]).replyReading(process.argv[2],"d5","Next I read
 od d5 "Next I read the draft." 300
 case "$(last)" in *'"session":"d5"'*) ok "on demand: a stale log does not stop the request";; *) bad "stale log: $(last)";; esac
 
+# 6. replay budget: calls outside the hook are recorded with their script; past the limit a stated number is needed
+RP="$B/.claude-state/classifier-replays.jsonl"; rm -f "$RP"
+call() { REPLY_CLASSIFIER_BIN="$S" node -e 'try{require(process.argv[1]).modelVerdict("x","");process.stdout.write("ran")}catch(e){process.stdout.write(e.message)}' "$H"; }
+[ "$(call)" = ran ] && grep -q '"classifier":"reply"' "$RP" && ok "replay budget: a call from a script is recorded" || bad "budget record: $(cat "$RP" 2>&1)"
+node -e 'const l=JSON.stringify({at:new Date().toISOString(),classifier:"reply",script:"x.cjs"})+"\n";require("fs").writeFileSync(process.argv[1],l.repeat(300))' "$RP"
+case "$(call)" in *CLASSIFIER_REPLAY_MAX*) ok "replay budget: call 301 of the day stops and names the number it needs";; *) bad "budget limit did not stop";; esac
+[ "$(CLASSIFIER_REPLAY_MAX=301 call)" = ran ] && ok "replay budget: a stated number lets it go on" || bad "stated number refused"
+case "$(CLASSIFIER_REPLAY_MAX=301 call)" in *"stated maximum"*) ok "replay budget: the stated number is a limit too";; *) bad "stated maximum passed";; esac
+n=$(lines); ask d6 "The report is done."; od d6 "The report is done." 300
+[ "$(lines)" = $((n + 1)) ] && [ "$(grep -c . "$RP")" = 301 ] && ok "replay budget: the live hook is neither counted nor stopped" || bad "live hook: lines=$(lines) budget=$(grep -c . "$RP")"
+
 fixture_end

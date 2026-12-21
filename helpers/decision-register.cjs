@@ -19,7 +19,7 @@
  *                per answered question to the register. The producer writes; no agent step.
  *   PreToolUse   (AskUserQuestion) — each new question is matched against earlier answers: a cheap
  *                word prefilter (shared rare words, weighted by how rare they are in the register)
- *                picks up to three candidates, a small model judges whether the new question asks
+ *                picks up to three candidates, a model (opus, see config()) judges whether the new question asks
  *                the operator to decide a matter an earlier answer already decided. Same matter:
  *                deny ONCE with the earlier answer, its date and session ("act on it, or say what
  *                changed"); the same question re-issued passes. Candidates the model rejects, or
@@ -246,6 +246,7 @@ Answer with ONE line of JSON and nothing else: {"same": [{"n": <number>, "object
 `;
 const BUDGET_MS = Number(process.env.DECISION_REGISTER_BUDGET_MS) || 40000;
 function ask(body, cfg, model = cfg.model) {
+  if (require.main !== module || process.argv.includes('--replay')) require('./replay-budget.cjs').spend(ROOT, 'decision-register');
   // a .cjs/.js bin runs under this node (fixtures on every OS; a shell script would not start on Windows)
   const js = /\.c?js$/.test(cfg.bin);
   const r = spawnSync(js ? process.execPath : cfg.bin, [...(js ? [cfg.bin] : []), '-p', '--model', model, '--settings', '{"disableAllHooks": true}'], {
