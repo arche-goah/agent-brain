@@ -62,6 +62,15 @@ R="$T/r1t"; fresh "$R"
 { user "check the PRs"; asst "Done. $Q"; printf '{"type":"attachment","attachment":{"type":"queued_command","prompt":"tick","origin":{"kind":"task"}}}\n'; tres; asst "ok"; } > "$T/t1t.jsonl"
 check "a queued command not typed by a human is no operator prompt" "$T/t1t.jsonl" allow "$R"
 
+# another session's message and a timer's prompt are user records too, but not the operator's (measured 2026-12-22)
+peer() { printf '{"type":"user","isMeta":true,"origin":{"kind":"peer","name":"helper"},"message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+tick() { printf '{"type":"user","isMeta":true,"promptSource":"system","queuePriority":"later","message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+R="$T/r1p"; fresh "$R"
+{ user "check the PRs"; asst "Done. $Q"; peer "Another Claude session sent a message: the lint is green"; tres; asst "ok"; tick "go on with the list"; asst "ok"; } > "$T/t1p.jsonl"
+check "a peer message and a timer prompt are no operator prompt" "$T/t1p.jsonl" allow "$R"
+{ cat "$T/t1p.jsonl"; user "are your watches running?"; asst "Yes."; } > "$T/t1p2.jsonl"
+check "the operator's own prompt after a peer message" "$T/t1p2.jsonl" block "$R"
+
 # notifications between question and prompt do not hide it
 R="$T/r2"; fresh "$R"
 { user "go"; asst "Done. $Q"; user "<task-notification>ci done</task-notification>"; asst "CI green."; user "next thing"; asst "ok"; } > "$T/t2.jsonl"
