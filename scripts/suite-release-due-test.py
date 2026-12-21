@@ -9,10 +9,12 @@ from pathlib import Path
 
 TOOL = Path(__file__).resolve().parent / "suite-release-due.py"
 fails = 0
+total = 0
 
 
 def check(cond, what):
-    global fails
+    global fails, total
+    total += 1
     fails += not cond
     print(("  OK   " if cond else "  FAIL ") + what)
 
@@ -77,5 +79,6 @@ with tempfile.TemporaryDirectory() as t:
     check(rc == 2 and "NOT measured" in out, "a broken state file is said, not read as no deferral")
     check(run(repo=t / "absent")[0] == 2, "a missing repo is not measured")
 
+print(f"RESULT {total - fails}/{total}")
 print("suite-release-due: " + ("all passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)
