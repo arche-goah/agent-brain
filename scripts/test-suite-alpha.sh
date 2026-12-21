@@ -32,6 +32,9 @@ cat > "$T/claude" <<'EOF'
 echo "$*" >> "$FAKE_LOG"
 if [ "$1 $2 $3" = "plugin marketplace list" ]; then cat "$FAKE_MKTS" 2>/dev/null; exit 0; fi
 if [ "$1 $2 $3" = "plugin marketplace add" ]; then echo suite-alpha >> "$FAKE_MKTS"; exit 0; fi
+# like the harness: disabling what is disabled and enabling what is enabled is an error (measured 2026-12-21)
+case "$2" in disable) grep -q "\"$3\": false" "$FAKE_LOCAL" 2>/dev/null && { echo "already disabled" >&2; exit 1; } ;; esac
+[ -z "${FAKE_DISABLE_FAILS:-}" ] || [ "$2" != disable ] || exit 1
 case "$2" in install|enable) v=true ;; disable) v=false ;; uninstall) v=drop ;; *) exit 0 ;; esac
 P=python3; $P -c "import sys" >/dev/null 2>&1 || P=python   # a Windows python3 can be the Store alias (the script itself falls back the same way)
 ID="$3" V="$v" L="$FAKE_LOCAL" $P -c '
@@ -104,6 +107,8 @@ g -C "$T/remote" update-ref refs/pull/7/head HEAD; h1=$(git -C "$T/remote" rev-p
 at() { git -C "$T/alpha/demo-suite" rev-parse HEAD; }
 out=$(run demo-suite on --pr 7); rc=$?
 [ "$rc" = 0 ] && [ "$(at)" = "$h1" ] && ok "on --pr checks the PR head out" || bad "on --pr: rc=$rc $out"
+out=$(run demo-suite on --pr 7); rc=$?
+[ "$rc" = 0 ] && ok "on is repeatable: the marketplace plugin already disabled is no failure" || bad "second on --pr: rc=$rc $out"
 case "$(run demo-suite status)" in *"PR #7 (OPEN)"*) ok "status names the PR and its state" ;; *) bad "status pr: $(run demo-suite status)" ;; esac
 g -C "$T/remote" checkout -q feat; g -C "$T/remote" commit -q --amend -m pr-one-rebased; g -C "$T/remote" update-ref refs/pull/7/head HEAD
 h2=$(git -C "$T/remote" rev-parse HEAD); g -C "$T/remote" checkout -q main
@@ -128,6 +133,8 @@ grep -q 'plugin:demo-alpha' "$T/brain/.claude/rules/local-machinery.json" && bad
 grep -qE '^plugin (install|uninstall) demo-next|marketplace (update|remove)|example-mkt/\.claude-plugin' "$FAKE_LOG" \
   && bad "a call touched the -next plugin's install or a marketplace pin: $(cat "$FAKE_LOG")" || ok "no call installs, uninstalls or moves the -next plugin (its pin stays)"
 grep -q '"result":"on"\|"cmd":"on"' "$T/brain/.claude-state/suite-alpha.jsonl" && ok "every run writes the alpha's record" || bad "no record"
+out=$(FAKE_DISABLE_FAILS=1 run demo-suite on); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"disable of demo-next@example-mkt failed"*) true ;; *) false ;; esac && ok "a disable that fails while the plugin is on is still an error (control)" || bad "failed disable: rc=$rc $out"
 
 echo
 echo "RESULT $pass/$total"

@@ -157,7 +157,9 @@ case "$CMD" in
     write_marketplace
     known_marketplace || "$CLAUDE" plugin marketplace add "$(native "$HOMEDIR")" --scope user || die "marketplace add failed"
     "$CLAUDE" plugin install "$ALPHA" --scope local || die "install of $ALPHA failed"
-    "$CLAUDE" plugin disable "$NEXT" --scope local || die "disable of $NEXT failed - the alpha and the marketplace plugin ship the same tools; run off"
+    # the CLI refuses to disable what is already disabled (measured 2026-12-21: a second `on --pr` switched the clone, then
+    # ended rc 2 undeclared): the state decides, not the exit code
+    "$CLAUDE" plugin disable "$NEXT" --scope local || [ "$(enabled_state "$NEXT")" = disabled ] || die "disable of $NEXT failed - the alpha and the marketplace plugin ship the same tools; run off"
     declare_alpha on
     c=$(git -C "$CLONE" rev-parse --short=8 HEAD); record "$c" on
     echo "suite-alpha $SUITE: ON at $c (${PR:+PR #}${PR:-origin/main}) as $ALPHA; $NEXT disabled for this brain. Takes effect at the next session start or /reload-plugins." ;;
@@ -177,7 +179,7 @@ case "$CMD" in
     echo "suite-alpha $SUITE: clone at $c ($src). Loaded in place: /reload-plugins or a new session picks it up." ;;
   off)
     "$CLAUDE" plugin uninstall "$ALPHA" --scope local || echo "suite-alpha: uninstall of $ALPHA reported an error - check status" >&2
-    "$CLAUDE" plugin enable "$NEXT" --scope local || die "enable of $NEXT failed"
+    "$CLAUDE" plugin enable "$NEXT" --scope local || [ "$(enabled_state "$NEXT")" = enabled ] || die "enable of $NEXT failed"
     [ -d "$CLONE/.git" ] && [ -z "$(git -C "$CLONE" status --porcelain)" ] && back_to_main
     declare_alpha off
     record "" off
