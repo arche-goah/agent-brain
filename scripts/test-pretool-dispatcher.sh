@@ -72,6 +72,20 @@ cfg 'mcp__.*;deny-a.cjs;10;block'; call mcp__td__write; assert_block "a regex ma
 call Read; assert_silent "a regex matcher that does not fit" "$out" "$rc"
 cfg '.*;deny-a.cjs;10;block'; call Glob; assert_block "the matcher .* fires on every tool" "$out" "$rc"
 
+# 2b. record mode per instance: only a row marked recordable, only while the instance names it, always written first
+recordable() { node -e 'const f=process.env.GF,d=JSON.parse(require("fs").readFileSync(f,"utf8"));d.hooks.PreToolUse[0].hooks[0].recordable=true;require("fs").writeFileSync(f,JSON.stringify(d));'; }
+GM="$T/.claude/rules/gate-modes.json"; GR="$T/.claude-state/gate-records.jsonl"
+cfg 'Bash;deny-a.cjs;10;block'; recordable; call Bash; assert_block "a recordable gate holds while no instance file names it" "$out" "$rc"
+printf '{"record":{"deny-a.cjs":"test"}}\n' > "$GM"; call Bash; assert_silent "a recordable gate the instance set to record" "$out" "$rc"
+grep -q '"gate":"deny-a.cjs".*"reason":"A says no"' "$GR" && ok "  ... its hold is in the record with its reason" || bad "record: $(cat "$GR" 2>&1)"
+cfg 'Bash;deny-a.cjs;10;block' 'Bash;deny-b.cjs;10;block'; recordable; call Bash
+[[ "$out" == *'B says no'* ]] && ok "  ... the next gate's deny still holds" || bad "second gate: $out"
+cfg 'Bash;deny-a.cjs;10;block'; call Bash; assert_block "a gate not marked recordable holds although the file names it" "$out" "$rc"
+cfg 'Bash;deny-a.cjs;10;block'; recordable; rm -f "$GR"; mkdir "$GR"; call Bash; assert_block "a hold that cannot be recorded stays a hold" "$out" "$rc"; rmdir "$GR"
+printf '{broken' > "$GM"; call Bash; assert_block "an unreadable gate-modes.json switches nothing" "$out" "$rc"; rm -f "$GM"
+m="$(node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(g.hooks.PreToolUse.flatMap(x=>x.hooks).filter(h=>h.recordable).map(h=>h.command.match(/([\w-]+)\.cjs"( --\w+)?$/)[0]).join("|"))' "$(native "$GATES")")"
+[ "$m" = 'root-cause-gate.cjs" --pre|conditional-order-gate.cjs"' ] && ok "shipped: exactly the two form gates are recordable, no safety gate" || bad "recordable rows: $m"
+
 # 3. exit 2: the gate's stderr is the reason, the dispatcher exits 2 with it
 cfg 'Bash;quiet.cjs;10;block' 'Bash;exit2.cjs;10;block' 'Bash;deny-a.cjs;10;block'; call Bash
 assert_block "a gate that exits 2" "$out" "$rc"
