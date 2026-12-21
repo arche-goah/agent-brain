@@ -50,6 +50,10 @@ if [[ -z "${BOOTUP_BG_CHILD:-}" && -n "$HOOK_INPUT" && -f "${CLAUDE_PROJECT_DIR:
   printf '%s\n' "$HOOK_INPUT" | bash "$(dirname "${BASH_SOURCE[0]:-$0}")/session-bootup-bg.sh" start
   exit 0
 fi
+# The flag marks THIS process as the background child and nothing below it: every script this report starts (brain-check,
+# its self-test, the bootup-bg fixture's own switch case) inherited it and took the old way (2026-12-15: brain-check
+# started from a background start showed "switch child: no done/out" in 178 sessions; green when run by hand).
+unset BOOTUP_BG_CHILD
 # Own directory for the parallel-session check — MUST stay top-level: inside a
 # function, $0 in zsh returns the function name instead of the script path.
 PSC_SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
