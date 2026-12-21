@@ -49,8 +49,17 @@ f="$T/sk1.jsonl"; { user "hello"; typed doctor prompt-audit "$BODY"; } > "$f"
 pend "a typed skill's own text opens no mode question" "$f" none
 f="$T/sk2.jsonl"; { user "hello"; typed doctor prompt-audit "Work through the list autonomously."; } > "$f"
 pend "... nor a text without the opening line" "$f" none
+# a built-in command (`/insights`, the same day): no arguments frame, a text that opens with neither line nor name
+f="$T/sk2b.jsonl"; { user "hello"
+  printf '{"type":"user","uuid":"c1","promptId":"p1","message":{"role":"user","content":"<command-message>insights</command-message>\\n<command-name>/insights</command-name>"}}\n'
+  printf '{"type":"user","uuid":"c2","parentUuid":"c1","promptId":"p1","isMeta":true,"invokedSkill":{"name":"insights"},"message":{"role":"user","content":[{"type":"text","text":"The user just ran /insights. Suggestion: let it work through the list autonomously."}]}}\n'
+} > "$f"
+pend "a built-in command's text opens no mode question" "$f" none
 f="$T/sk3.jsonl"; { user "hello"; typed loop "work through the list autonomously" "$BODY"; } > "$f"
 pend "the arguments typed with it are the operator's words" "$f" autonomous
+said() { node -e 'process.stdout.write(require(process.argv[1]).operatorMessages(process.argv[2]).map((m)=>m.s).join("|"))' "$(native "$_D/../helpers/autonomous-idle-gate.cjs")" "$(native "$1")"; }
+[ "$(said "$T/sk2b.jsonl")" = "hello|/insights" ] && [ "$(said "$T/sk3.jsonl")" = "hello|/loop work through the list autonomously" ] \
+  && ok "the idle gate's reader takes the command as the operator's message, not the skill's text" || bad "operatorMessages: $(said "$T/sk2b.jsonl") / $(said "$T/sk3.jsonl")"
 f="$T/sk4.jsonl"; { user "hello"; typed loop "work through the list autonomously" "$BODY" p9; } > "$f"
 pend "a command of another prompt is not this skill's (control)" "$f" none
 f="$T/sk5.jsonl"; { user "hello"; user "work through the list autonomously"; } > "$f"
