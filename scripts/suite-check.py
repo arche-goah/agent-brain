@@ -330,10 +330,13 @@ def server_version_findings(repo: Path, files, plugin_version) -> list:
 
 
 # The context index (contract 1.5.0, CONVENTIONS §2): one file per suite that names every mandatory reading with
-# its trigger and every task route with its evidence. Measured 2026-12-21 on the macOS instance: a session handed the
-# operator hand steps that had a headless way, because no page said which list to search first. WARN while the
-# suites catch up.
+# its trigger, and two registers - ways that work, ways that are missing - with one cell per OS. Measured 2026-12-21
+# on the macOS instance: a session handed the operator hand steps that had a headless way, because no page said which
+# list to search first. WARN while the suites catch up.
 CONTEXT_INDEX = "references/context-index.md"
+REGISTERS = ("Ways that work", "Ways that are missing")
+OS_COLUMNS = ("macOS", "Windows", "Linux")
+OS_STATE = re.compile(r"\b(measured|derived|not tried)\b", re.I)
 UNFILLED = re.compile(r"^\s*(-|—|\?|tbd|todo|n/a)?\s*$|<[^>]*>", re.I)
 TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml))`")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -359,7 +362,8 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
     doc = repo / rel
     if not doc.is_file():
         return [("WARN", f"{rel}: missing - the suite's one context file (mandatory readings with their trigger, "
-                         "task routes with evidence; CONVENTIONS §2, skeleton templates/suite/" + CONTEXT_INDEX + ")")]
+                         "ways that work and ways that are missing, one cell per OS; CONVENTIONS §2, skeleton "
+                         "templates/suite/" + CONTEXT_INDEX + ")")]
     text = doc.read_text(encoding="utf-8", errors="replace")
     out = []
     tables = list(md_tables(text))
@@ -374,14 +378,29 @@ def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
         bad = [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
         if not rows or bad:
             out.append(("WARN", f"{rel}: mandatory reading without a when (row {', '.join(map(str, bad)) or 'none'})"))
-    routes = [t for t in tables if t not in reading and any(h.lower() == "evidence" for h in t[1])]
-    if not routes:
-        out.append(("WARN", f"{rel}: no task-route table with an Evidence column"))
-    for heading, head, rows in routes:
-        col = [h.lower() for h in head].index("evidence")
-        bad = [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
-        if not rows or bad:
-            out.append(("WARN", f"{rel}: `{heading}` route without evidence (row {', '.join(map(str, bad)) or 'none'})"))
+    # Two registers, one cell per OS (operator 2026-12-21): an empty cell = not tried; a row with no cell filled
+    # stands on assumption.
+    for name in REGISTERS:
+        regs = [t for t in tables if t[0].lower().startswith(name.lower())]
+        if not regs:
+            out.append(("WARN", f"{rel}: no `## {name}` register"))
+        for _, head, rows in regs:
+            low = [h.lower() for h in head]
+            cols = [low.index(o.lower()) for o in OS_COLUMNS if o.lower() in low]
+            if len(cols) < len(OS_COLUMNS):
+                out.append(("WARN", f"{rel}: `{name}` lacks a column per OS ({', '.join(OS_COLUMNS)})"))
+                continue
+            if name == REGISTERS[0] and not rows:
+                out.append(("WARN", f"{rel}: `{name}` has no row"))
+            cells = lambda r: [r[c] if c < len(r) else "" for c in cols]
+            empty = [i + 1 for i, r in enumerate(rows) if not any(c.strip() for c in cells(r))]
+            bad = [i + 1 for i, r in enumerate(rows) if i + 1 not in empty
+                   and any(c.strip() and (UNFILLED.search(c) or not OS_STATE.search(c)) for c in cells(r))]
+            if empty:
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, empty))} has no OS cell - nothing tried"))
+            if bad:
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, bad))}: an OS cell names no state "
+                                    "(date · version · measured / measured once / derived / not tried)"))
     dead = []
     for m in TICK_PATH.finditer(text):
         if not ((repo / m.group(1)).exists() or (doc.parent / m.group(1)).exists()):

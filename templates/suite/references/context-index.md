@@ -1,8 +1,10 @@
 # <suite> context index — read before any step in this domain
 
-> The one page for every session in this domain (CONVENTIONS §2): what to read when, which way each task takes,
-> and what is measured to need the operator's hand. It points, it does not copy: skill text stays in the skills.
-> Paths in backticks are relative to the repo root. The main skill names this file in its first section.
+> The one page for every session in this domain (CONVENTIONS §2): what to read when, which ways work, and which are
+> missing. It points, it does not copy: skill text stays in the skills. Paths in backticks are relative to the repo
+> root. The main skill names this file in its first section.
+>
+> OS cells: `date · version · measured / measured once / derived / not tried`; an empty cell = not tried.
 
 ## Mandatory reading
 
@@ -11,14 +13,20 @@
 | <trigger: every session, before the first tool call> | `<skills/<main-skill>/SKILL.md>` |
 | <trigger: before X> | `<references/<file>.md>` |
 
-## Task routes
+## Ways that work
 
-| Task | Way | Evidence |
-|---|---|---|
-| <task> | <tool / skill / procedure, or "hand only: why"> | <date · system · measured / derived> |
+| Task | Way | macOS | Windows | Linux |
+|---|---|---|---|---|
+| <task> | <tool / skill / procedure> | <date · version · measured> | | |
 
-Add a row whenever a route is measured; never on assumption.
+## Ways that are missing
 
-<!-- Optional: a lookup generated from the suite's own sources (tool list, API list) between
-     GENERATED:BEGIN / GENERATED:END markers, written by a suite script with --write and held by its
+| Task | Missing access | macOS | Windows | Linux |
+|---|---|---|---|---|
+| <task> | <what is missing; hand only: why> | <date · version · measured> | | |
+
+Add a row whenever a way is measured; never on assumption.
+
+<!-- Optional: a lookup generated from the suite's own sources (tool list, API list) under its own heading,
+     between GENERATED:BEGIN / GENERATED:END markers, written by a suite script with --write and held by its
      --check in CI. Delete this comment if the suite has none. -->

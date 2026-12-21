@@ -226,12 +226,17 @@ with tempfile.TemporaryDirectory() as td:
 | Every session, before the first tool call | `skills/main/SKILL.md` |
 | Before a release | [the release notes](../docs/release.md) |
 
-## Task routes
+## Ways that work
 
-| Task | Way | Evidence |
-|---|---|---|
-| Read the device state | tool `ex_state` | 2026-12-21 - measured |
-| Import a vendor file | hand only: the API answers false | 2026-12-21 - measured |
+| Task | Way | macOS | Windows | Linux |
+|---|---|---|---|---|
+| Read the device state | tool `ex_state` | 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |
+
+## Ways that are missing
+
+| Task | Missing access | macOS | Windows | Linux |
+|---|---|---|---|---|
+| Import a vendor file | the API answers false; hand only | 2026-12-21 · 2.5 · measured | derived | |
 """
 
     def ci_repo(name, doc=GOOD, pointer=True):
@@ -249,7 +254,7 @@ with tempfile.TemporaryDirectory() as td:
     def cx(r):
         return sc.context_index_findings(r)
 
-    ok(cx(ci_repo("cx-good")) == [], "context index with when per reading, evidence per route, live links, a pointer: no finding")
+    ok(cx(ci_repo("cx-good")) == [], "context index with when per reading, both registers with OS cells, live links, a pointer: no finding")
     f = cx(ci_repo("cx-none", doc=None))
     ok([l for l, _ in f] == ["WARN"] and "missing" in f[0][1], "no context index: WARN (not ERROR - existing suites lack it)")
     f = cx(ci_repo("cx-nowhen", doc=GOOD.replace("| Before a release |", "|  |")))
@@ -266,16 +271,28 @@ with tempfile.TemporaryDirectory() as td:
     ok([l for l, _ in f] == ["WARN"] and "docs/gone.md" in f[0][1], "a markdown link that does not resolve: WARN")
     ok(cx(ci_repo("cx-ext", doc=GOOD + "\nSee [the vendor](https://example.com/x.md) and `<suite>/config.json`.\n")) == [],
        "a web link and a <placeholder> path are not checked as files (control)")
-    f = cx(ci_repo("cx-noevid", doc=GOOD.replace("| 2026-12-21 - measured |\n| Import", "|  |\n| Import")))
-    ok([l for l, _ in f] == ["WARN"] and "evidence" in f[0][1].lower(), "a task route without evidence: WARN")
-    f = cx(ci_repo("cx-noroutes", doc=GOOD.split("## Task routes")[0]))
-    ok([l for l, _ in f] == ["WARN"] and "Evidence" in f[0][1], "no task-route table with an Evidence column: WARN")
+    f = cx(ci_repo("cx-noos", doc=GOOD.replace("| 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |", "| | | |")))
+    ok([l for l, _ in f] == ["WARN"] and "no OS cell" in f[0][1], "a way that works with no OS cell filled (nothing tried): WARN")
+    f = cx(ci_repo("cx-noosmiss", doc=GOOD.replace("| 2026-12-21 · 2.5 · measured | derived | |", "| | | |")))
+    ok([l for l, _ in f] == ["WARN"] and "no OS cell" in f[0][1], "a missing way with no OS cell filled: WARN")
+    f = cx(ci_repo("cx-nostate", doc=GOOD.replace("2026-12-20 · 2.5 · measured once", "works fine")))
+    ok([l for l, _ in f] == ["WARN"] and "state" in f[0][1], "an OS cell that names no state (measured / derived / not tried): WARN")
+    f = cx(ci_repo("cx-oscol", doc=GOOD.replace("| macOS | Windows | Linux |\n|---|---|---|---|---|\n| Read", "| macOS | Windows | Evidence |\n|---|---|---|---|---|\n| Read")))
+    ok([l for l, _ in f] == ["WARN"] and "column per OS" in f[0][1], "a register without a column per OS: WARN")
+    f = cx(ci_repo("cx-nowork", doc=GOOD.replace("## Ways that work", "## Routes")))
+    ok([l for l, _ in f] == ["WARN"] and "Ways that work" in f[0][1], "no Ways that work register: WARN")
+    f = cx(ci_repo("cx-nomiss", doc=GOOD.split("## Ways that are missing")[0]))
+    ok([l for l, _ in f] == ["WARN"] and "Ways that are missing" in f[0][1], "no Ways that are missing register: WARN")
+    ok(cx(ci_repo("cx-missempty", doc=GOOD.split("| Import")[0])) == [],
+       "an empty Ways that are missing register (nothing found missing): no finding (control)")
+    f = cx(ci_repo("cx-workempty", doc=GOOD.replace("| Read the device state | tool `ex_state` | 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |\n", "")))
+    ok([l for l, _ in f] == ["WARN"] and "no row" in f[0][1], "an empty Ways that work register: WARN")
     f = cx(ci_repo("cx-nopointer", pointer=False))
     ok([l for l, _ in f] == ["WARN"] and "points" in f[0][1], "no skill, AGENTS.md, CLAUDE.md or README.md points at it: WARN")
     f = cx(ci_repo("cx-gen", doc=GOOD + "\n<!-- GENERATED:BEGIN -->\n| a | b |\n"))
     ok([l for l, _ in f] == ["WARN"] and "GENERATED" in f[0][1], "a generated block opened and never closed: WARN")
-    ok(cx(ci_repo("cx-genok", doc=GOOD + "\n<!-- GENERATED:BEGIN -->\n| a | b |\n|---|---|\n| x | y |\n<!-- GENERATED:END -->\n")) == [],
-       "a closed generated block without Evidence columns is a lookup, not a route table (control)")
+    ok(cx(ci_repo("cx-genok", doc=GOOD + "\n## Lookup (generated)\n\n<!-- GENERATED:BEGIN -->\n| a | b |\n|---|---|\n| x | y |\n<!-- GENERATED:END -->\n")) == [],
+       "a closed generated lookup under its own heading is no register (control)")
     skel = HERE.parent / "templates" / "suite" / "references" / "context-index.md"
     ok(skel.is_file(), "the suite template carries the context-index skeleton")
     if skel.is_file():
