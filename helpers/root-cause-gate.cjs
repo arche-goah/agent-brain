@@ -302,11 +302,14 @@ function repoCarriers(p) {
   }
   return { top: '', rx: [] };
 }
-function isMechanismWrite(p) {
+// `base`: the folder a relative path is relative to - the session's cwd, never the hook process's own (2026-12-21: a
+// relative file_path resolved against the hook's cwd, the core checkout - a plugin repo - and every file read as a carrier).
+function isMechanismWrite(p, base) {
   if (isFolderMechanism(p)) return true;
-  const { top, rx } = repoCarriers(p);
+  const abs = base ? path.resolve(base, String(p)) : path.resolve(String(p));
+  const { top, rx } = repoCarriers(abs);
   if (!top || !rx.length) return false;
-  const rel = path.relative(top, path.resolve(String(p))).split(path.sep).join('/');
+  const rel = path.relative(top, abs).split(path.sep).join('/');
   return rx.some((r) => r.test(rel));
 }
 // Every cause with its carrier — or the reason none can carry it — goes into ONE register the review
@@ -1068,9 +1071,9 @@ function preGate(input) {
   const tool = input.tool_name || '';
   if (!/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) || !input.transcript_path) return;
   const target = String((input.tool_input || {}).file_path || (input.tool_input || {}).notebook_path || '');
-  if (!target || isMechanismWrite(target) || /\.(md|markdown|txt)$/i.test(target)) return;
-  if (path.isAbsolute(target) && inTempArea(target)) return;
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  if (!target || isMechanismWrite(target, cwd) || /\.(md|markdown|txt)$/i.test(target)) return;
+  if (path.isAbsolute(target) && inTempArea(target)) return;
   // The CALLER's turn: a sub-agent's call carries the parent's `transcript_path` plus `agent_id`; its own turn is
   // `<session>/subagents/agent-<id>.jsonl` (the path rule of content-review-gate.cjs callerTranscript). Measured
   // 2026-12-13 on the macOS instance: an agent briefed to fix a suite PR was held four times on the parent's correction
@@ -1089,7 +1092,7 @@ function preGate(input) {
   const hit = firstCorrection(group, cwd, tp,
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
   if (!hit) return;
-  if (writes.some(isMechanismWrite)) return;
+  if (writes.some((w) => isMechanismWrite(w, cwd))) return;
   const rxNone = loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu');
   if (causeIn(texts, rxNone) || causeIn([callComment(input.tool_input, path.resolve(cwd, target))], rxNone)) return;
   if (escapeOnlyRemoval(input.tool_input, rxNone)) return;
@@ -1163,7 +1166,7 @@ function gate(input) {
   let causeReleased = false;   // the record released the cause line: the checks below still run (Windows review of #1119)
   if (cause) {
     const reg = registerPath(cwd);
-    const mech = writes.some(isMechanismWrite)
+    const mech = writes.some((w) => isMechanismWrite(w))
       || noCarrierAgreed(texts, loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu'), turns);
     const registered = writesTo(writes, reg);
     const gaps = registered ? entryGaps(writeTexts, reg, loadPatterns(cwd, 'invariant_forbidden', ['(?!)'], 'iu'), cwd, input.transcript_path) : [];
@@ -1343,7 +1346,7 @@ function review(args) {
       // the cause-needs-a-carrier check (2026-10-28), replayed: every turn that names a cause
       if (causeIn(t.texts, rxZ)) {
         causeTurns++;
-        if (!t.writes.some(isMechanismWrite) && !causeIn(t.texts, rxN)) {
+        if (!t.writes.some((w) => isMechanismWrite(w)) && !causeIn(t.texts, rxN)) {
           causeNoMech++;
           // the answer to the operator's own question (the live gate's pass, 2026-12-09), marked so it can be judged by hand
           const ans = correctionIn(t.prompt, rxC) || selfSurprise(t.texts, rxS) ? null : answersQuestion([t], t.texts, rxZ, cwd, turns.slice(0, i + 1));
