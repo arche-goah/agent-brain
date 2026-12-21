@@ -3,7 +3,7 @@
  "counts": {
   "test-absence-gate.sh": 21,
   "test-alpha-catch-up.sh": 21,
-  "test-case-register.sh": 31,
+  "test-case-register.sh": 32,
   "test-change-level.sh": 26,
   "test-check-idiom-lint.sh": 30,
   "test-conditional-order-gate.sh": 82,

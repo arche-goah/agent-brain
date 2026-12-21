@@ -256,7 +256,10 @@ def wired_carrier(root, rel):
             texts.append(open(f, encoding="utf-8").read().replace("\\\\", "/"))
         except OSError:
             pass
-    core_rel = os.path.relpath(os.path.join(root, rel), CORE).replace("\\", "/")
+    try:
+        core_rel = os.path.relpath(os.path.join(root, rel), CORE).replace("\\", "/")
+    except ValueError:  # Windows: brain and core on two drives have no relative path, so the carrier is not in the core
+        core_rel = ".."
     names = {rel} | ({core_rel} if not core_rel.startswith("..") else set())
     if any(n in t for t in texts for n in names):
         return True
