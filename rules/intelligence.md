@@ -41,12 +41,11 @@ and never starts it on its own (AI side handed over: those AIs decide, `working-
 Across Parties #6). Reasons: five or more new dated rules since the last coherence register; memory
 index near its limit or contradictions found; a restructuring ahead; a brain-scan finding back for
 the third time. The price is measured, not recalled (2026-11-10): `python3 core/scripts/run-price.py` gives
-the median per run from this machine's run records; only without a record the fallback (one brain, 2026-08/10:
-brain-scan ~1.5M tokens, memory-dream ~0.6M, coherence-scan ~2.6M, full audit ~6M) — said in plain words
+the median per run from this machine's run records; without a record its fallback, said as such, in plain words
 ("about four times a brain-scan").
 **Above them, the audit-audit** (operator decision 2026-11-02, skill `audit-audit`): it checks the checks
 — function, cost, effect, findability — and ends with an action plan in which every finding has an exit
-(`core/scripts/audit-audit-plan-check.py`); same rule, proposed with reason and price (~1.4M), never started
+(`core/scripts/audit-audit-plan-check.py`); same rule, proposed with reason and price, never started
 alone. Reasons: three or more new analyses or check levels since its last run, or a question "which
 checks exist / what is above the full audit" the rules cannot answer.
 
