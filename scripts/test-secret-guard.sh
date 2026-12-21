@@ -110,12 +110,42 @@ sh_ "a jq program beside a heredoc" "$(printf "jq -r '.[] | .key' a.json; cat <<
 sh_ "a search pattern naming the ending" 'grep -nE "pem|\.key" notes.md' allow
 sh_ "gh --jq beside a key file" "gh api x --jq '.[] | .key'; base64 server.key" block
 sh_ "a key file, word with a bracket" "for k in \$(base64 server.key); do echo x; done" block
+sh_ "a key file in a nested command" 'echo "$(base64 server.key)"' block
+sh_ "... two levels deep" 'x=$(echo $(base64 server.key))' block
+sh_ "... in an argument of a name-only command" 'ls "$(base64 server.key)"' block
+sh_ "... in backticks" 'echo `base64 server.key`' block
+sh_ "text that shows such a command, single quotes" "node x.js --text 'see \$(base64 server.key) there'" allow
+sh_ "... behind a backslash" 'node x.js --text "the form \`grep x.key\` is held"' allow
+sh_ "an environment dump in a nested command" 'for v in $(env | sort); do echo $v; done' block
+sh_ "... two levels down" 'echo "$(echo $(env))"' block
+sh_ "a nested command run with a variable set by env" 'echo $(env LC_ALL=C sort a.txt)' allow
+sh_ "a nested command that only names it" 'echo $(ls -l server.key)' allow
+sh_ "a field .key before a bracket in quoted code" "python3 -c \"s=s.replace('a','x.map((t) => t.key)')\"" allow
+sh_ "... beside a nested command" "echo \$(date); node -e 'f(sec.key)'" allow
 sh_ "a key file beside a heredoc" "$(printf "base64 server.key; cat <<X\na\nX")" block
 sh_ "a search in a key file" 'grep -nE "BEGIN|\.key" server.key' block
 sh_ "a key file fed to a process substitution" 'diff <(base64 server.key) a' block
 sh_ "a glob over key files" 'base64 certs[12].key' block
 sh_ "a file that is only the ending" 'base64 .key' block
 sh_ "a path behind a pipe sign without a name in front" 'cat a |./.key/id_rsa' block
+# 2026-12-21 (audit-audit AA-18): one heredoc made the whole command a list of words; now it is read as a command, and each
+# body by who gets it. Every form that is let through stands beside the one it must not open.
+sh_ "a script from a heredoc beside a jq program" "$(printf "python3 - <<'X'\nprint(1)\nX\njq -r '.a[] as \$e | .key as \$k | \$e' s.json")" allow
+sh_ "a field .key in the code of a heredoc" "$(printf "python3 - <<'X'\nfor row in rows:\n    total += row.key\nX")" allow
+sh_ "text for tee that names a key file" "$(printf "tee notes.md <<'X'\nthe file server.key stays out\nX")" allow
+sh_ "a key file opened in the code of a heredoc" "$(printf "python3 - <<'X'\nprint(open('server.key').read())\nX")" block
+sh_ "... in a string over several lines" "$(printf "python3 - <<'X'\nrun('''\nbase64 server.key\n''')\nX")" block
+sh_ "... behind an apostrophe in a comment" "$(printf "python3 - <<'X'\n# don't\nprint(open('server.key').read())\nX")" block
+sh_ "a shell reading its commands from a heredoc" "$(printf "bash <<'X'\nbase64 server.key\nX")" block
+sh_ "... over ssh" "$(printf "ssh host <<'X'\nbase64 server.key\nX")" block
+sh_ "text piped into a shell" "$(printf "cat <<'X' | bash\nbase64 server.key\nX")" block
+sh_ "text written to a script that then runs" "$(printf "cat > x.sh <<'X'\nbase64 server.key\nX\n./x.sh")" block
+sh_ "a command the shell expands in an unquoted body" "$(printf "cat <<X\nsee '\$(base64 server.key)'\nX")" block
+sh_ "... the same text in a quoted body" "$(printf "tee n.md <<'X'\nsee \$(base64 server.key)\nX")" allow
+sh_ "a key file as the input next to a heredoc" "$(printf "cat - server.key <<'X'\na\nX")" block
+sh_ "a heredoc written onto .env" "$(printf "cat > .env <<'X'\na\nX")" block
+sh_ "a command behind the end line" "$(printf "cat <<'X'\na\nX\nbase64 server.key")" block
+sh_ "a heredoc without an end line" "$(printf "cat <<'X'\nbase64 server.key")" block
 
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

@@ -283,4 +283,52 @@ function commandWords(cmd) {
   return out;
 }
 
-module.exports = { segments, words, writeTargets, fromShellPath, commandWords };
+/**
+ * A command taken apart at its heredocs: { text, docs: [{ body, quoted, before }] }. `text` is the command the shell reads
+ * without the bodies and their `<<WORD`; `before` is what stands on the line in front of it (the consumer), `quoted` says
+ * the body is taken as written. null when a heredoc has no end line. A heredoc inside quotes (`"$(cat <<X ...)"`) and a
+ * here-string `<<<` stay in `text` as they are. (Audit-audit 2026-12-21, AA-18: one heredoc made a whole command
+ * unreadable, and each guard cut it its own way.)
+ */
+function splitHeredocs(cmd) {
+  const s = String(cmd || '');
+  const docs = [];
+  let text = '', q = null, waiting = [], line = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '\\' && q === '"') { text += c + (s[i + 1] || ''); i++; continue; }
+      if (c === q) q = null;
+      text += c; continue;
+    }
+    if (c === '\\') { text += c + (s[i + 1] || ''); i++; continue; }
+    if (c === '#' && (i === 0 || /[\s;|&()]/.test(s[i - 1]))) { while (i < s.length && s[i] !== '\n') text += s[i++]; i--; continue; }
+    if (c === '"' || c === "'") { q = c; text += c; continue; }
+    if (s.startsWith('<<<', i)) { text += '<<<'; i += 2; continue; }
+    const m = c === '<' && /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|(\\?)([\w.-]+))/.exec(s.slice(i, i + 200));
+    if (m) {
+      waiting.push({ dash: !!m[1], word: m[2] || m[3] || m[5], quoted: !!(m[2] || m[3] || m[4]), before: text.slice(line) });
+      text += ' '; i += m[0].length - 1; continue;
+    }
+    text += c;
+    if (c !== '\n') continue;
+    line = text.length;
+    for (const w of waiting) {
+      const body = [];
+      let from = i + 1, ended = false;
+      while (from < s.length && !ended) {
+        const nl = s.indexOf('\n', from);
+        const row = s.slice(from, nl < 0 ? s.length : nl).replace(/\r$/, '');
+        from = nl < 0 ? s.length : nl + 1;
+        if ((w.dash ? row.replace(/^\t+/, '') : row) === w.word) ended = true; else body.push(row);
+      }
+      if (!ended) return null;
+      docs.push({ body: body.join('\n'), quoted: w.quoted, before: w.before });
+      i = from - 1;
+    }
+    waiting = [];
+  }
+  return waiting.length ? null : { text, docs };
+}
+
+module.exports = { segments, splitHeredocs, words, writeTargets, fromShellPath, commandWords };

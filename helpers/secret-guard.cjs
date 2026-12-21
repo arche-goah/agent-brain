@@ -216,10 +216,10 @@ function checkFilePath(filePath, safetyLevel, instance) {
 }
 
 // The candidate paths one shell word carries: the word itself and its parts around `=`, `,`, `:`,
-// `<`, `>`, `(`, `)` (`--env-file=.env`, `host:.env`, `<.env`, `C:/x/.env`, a word that carries a bracket).
+// `<`, `>` (`--env-file=.env`, `host:.env`, `<.env`, `C:/x/.env`).
 function wordCandidates(word) {
   const w = String(word);
-  return [w, ...w.split(/[=,:<>()]/)].map(s => s.replace(/^[0-9&]+/, '')).filter(Boolean);
+  return [w, ...w.split(/[=,:<>]/)].map(s => s.replace(/^[0-9&]+/, '')).filter(Boolean);
 }
 
 // A key PATH handed over as an identity argument is named, not read (heavy-metal bench, 2026-12-02: `scp -i <key>`
@@ -262,6 +262,66 @@ function withoutKeyField(cmd) {
   return String(cmd).replace(/([|(]\s*|\[\])(\\?\.key)(?![\w./-])/gi, (m, before, field) => before + '_'.repeat(field.length));
 }
 
+// The commands nested in a command as written: `$(...)`, `<(...)`, `>(...)` and backticks, where the shell
+// runs them - not inside single quotes, not behind a backslash (code that only holds such text runs nothing). The segment
+// reader hands them over as words (2026-12-21). In PowerShell the backtick is the escape character.
+function nestedCommands(raw, ps) {
+  const s = String(raw), out = [];
+  let dq = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === (ps ? '`' : '\\')) { i++; continue; }
+    if (c === '"') { dq = !dq; continue; }
+    if (c === "'" && !dq) { i = s.indexOf("'", i + 1); if (i < 0) break; continue; }
+    if (c === '`') {
+      let k = i + 1;
+      while (k < s.length && s[k] !== '`') k += s[k] === '\\' ? 2 : 1;
+      out.push(s.slice(i + 1, k)); i = k; continue;
+    }
+    if (s[i + 1] === '(' && s[i + 2] !== '(' && (c === '$' || (!dq && (c === '<' || c === '>')))) {
+      let open = 1, k = i + 2;
+      while (k < s.length && open) { if (s[k] === '(') open++; else if (s[k] === ')') open--; k++; }
+      out.push(s.slice(i + 2, open ? k : k - 1)); i = k - 1;
+    }
+  }
+  return out;
+}
+
+function heredocs(cmd) {
+  try { return require('./shell-segments.cjs').splitHeredocs(cmd); } catch (e) { return null; }   // CHECK-OK: null = the stricter reading below
+}
+
+// Every whitespace-free run of a text as a candidate path.
+function protectedRun(text, threshold, instance) {
+  for (const t of String(text).split(/[\s'"`;&|()]+/)) {
+    for (const c of wordCandidates(t)) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+  }
+  return null;
+}
+
+// The heredoc bodies of a command. A body is text only when every program of the command is a known one that takes text -
+// no shell, no interpreter, no script of its own that could run it; then only what the shell expands in an unquoted body
+// runs. In any other case every run of the body is a candidate, as before. Left out is one thing: a field in code
+// (`row.key`) on a line without a quote, in a body without a string over several lines - that is no path.
+const TAKES_TEXT = new Set(['cat', 'tee', 'git', 'gh', 'jq', 'grep', 'wc', 'head', 'tail', 'sort', 'uniq', 'echo', 'printf', 'cd', 'ls', 'mkdir', 'true']);
+function protectedInBodies(docs, segs, threshold, instance, depth) {
+  const verbs = segs.map((w) => w.find((x) => !/^[A-Za-z_]\w*=/.test(x) && !PREFIX.has(x)) || '');
+  const text = verbs.every((v) => !v || TAKES_TEXT.has(v));
+  for (const d of docs) {
+    if (text && d.quoted) continue;
+    if (text) {
+      // quotes mean nothing inside a heredoc: `'$(cat x)'` runs there
+      if (depth < 3) for (const n of nestedCommands(d.body.replace(/["']/g, ' '), false)) { const p = protectedInCommand(n, threshold, instance, false, depth + 1); if (p) return p; }
+      continue;
+    }
+    const code = /"{3}|'{3}|`/.test(d.body) || !verbs.some((v) => INTERP.test(v)) ? d.body
+      : d.body.split('\n').map((l) => (/["']/.test(l) ? l : l.replace(/\b[A-Za-z_]\w*(?:\.\w+)*\.key(?![\w./-])/g, 'field'))).join('\n');
+    const p = protectedRun(code, threshold, instance);
+    if (p) return p;
+  }
+  return null;
+}
+
 let PT = null;
 function pt() {
   if (PT === null) { try { PT = require('./published-text.cjs'); } catch (e) { PT = false; } }
@@ -281,13 +341,16 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
   const lib = pt();
   const blanked = withoutKeyField(lib ? (lib.withoutPublished(cmd, ps) || cmd) : cmd);
   const segs = lib ? lib.shellSegments(blanked, ps) : null;
-  // Unreadable to its end (heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
-  if (!segs) {
-    for (const t of String(blanked).split(/[\s'"`;&|()]+/)) {
-      for (const c of wordCandidates(t)) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
-    }
-    return null;
+  // A heredoc does not make the whole command unreadable: the command is read without the bodies, each body by who gets it.
+  const split = !segs && !ps && lib ? heredocs(blanked) : null;
+  const rest = split && split.docs.length ? lib.shellSegments(split.text, ps) : null;
+  if (rest) {
+    return protectedInCommand(split.text, threshold, instance, ps, depth) || protectedInBodies(split.docs, rest, threshold, instance, depth);
   }
+  // Unreadable to its end (heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
+  if (!segs) return protectedRun(blanked, threshold, instance);
+  // A command nested anywhere - in an assignment, in an argument of a name-only command - runs as a command of its own.
+  if (depth < 3) for (const n of nestedCommands(blanked, ps)) { const p = protectedInCommand(n, threshold, instance, ps, depth + 1); if (p) return p; }
   for (const w of segs) {
     let i = 0;
     while (i < w.length && (/^[A-Za-z_]\w*=/.test(w[i]) || PREFIX.has(w[i]) || (i > 0 && PREFIX.has(w[i - 1]) && /^-/.test(w[i])))) i++;
@@ -343,6 +406,11 @@ function checkBashCommand(cmd, safetyLevel, instance, ps) {
   for (const p of patterns) {
     if (LEVELS[p.level] <= threshold && p.regex.test(text)) return { blocked: true, pattern: p };
   }
+  // A nested command starts where the outer one does not: its own beginning is a beginning (audit-audit 2026-12-21, AA-4).
+  // Only the pattern anchored there needs it; the others search the whole text and saw nested commands already.
+  const dump = patterns.find((p) => p.id === 'env-dump');
+  const starts = (raw, depth) => (depth > 3 ? [] : nestedCommands(raw, ps).flatMap((n) => [n, ...starts(n, depth + 1)]));
+  if (dump && LEVELS[dump.level] <= threshold && starts(text, 0).some((n) => dump.regex.test(n.trim()))) return { blocked: true, pattern: dump };
   const hit = protectedInCommand(cmd, threshold, instance, ps);
   if (hit) {
     return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it, and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };

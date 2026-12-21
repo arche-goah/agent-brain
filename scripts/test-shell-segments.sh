@@ -50,6 +50,12 @@ got=$(node -e 'const p=[];require(process.argv[1]).segments(process.argv[2],p);p
 [ "$got" = '| | ; $( && (' ] && ok "segments hands back its separators" || bad "separators: got $got"
 te "a double-quoted backslash path keeps its backslashes" 'echo 1 > "out\new\c.json"' '["out\\new\\c.json"]'
 te "an escaped quote in double quotes is still a quote" 'echo "a \" > b.txt" > c.txt' '["c.txt"]'
+# audit-audit 2026-12-21, AA-18: a command taken apart at its heredocs
+hd() { got=$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).splitHeredocs(process.argv[2])))' "$S" "$(printf "$2")"); [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got"; }
+hd "a heredoc: the text without it, the body, the consumer" "cat <<'X' > o\na b\nX\nls" '{"text":"cat   > o\nls","docs":[{"body":"a b","quoted":true,"before":"cat "}]}'
+hd "two heredocs on one line, the second with tabs" "a <<X; b <<-Y\n1\nX\n\t2\n\tY\nc" '{"text":"a  ; b  \nc","docs":[{"body":"1","quoted":false,"before":"a "},{"body":"\t2","quoted":false,"before":"a  ; b "}]}'
+hd "no end line: not readable" "cat <<X\n1" 'null'
+hd "quoted text, a here-string and a comment are no heredoc" "echo '<<X' <<<y # <<Z" '{"text":"echo '"'<<X'"' <<<y # <<Z","docs":[]}'
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
 SS="$(dirname "$0")/../helpers/shell-segments.cjs"
 got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")
