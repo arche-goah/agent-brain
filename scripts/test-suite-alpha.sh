@@ -126,6 +126,12 @@ echo MERGED > "$FAKE_PR_STATE"; out=$(run demo-suite update); rc=$?
 out=$(run demo-suite on --pr 7); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"not open"*) true ;; *) false ;; esac && ok "on --pr refuses a PR that is not open" || bad "closed pr: rc=$rc $out"
 
+# all update: what the session start runs - an alpha that is on follows, one that is off stays where it is
+printf 'z\n' > "$T/remote/z.txt"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm z
+out=$(run all update); rc=$?
+[ "$rc" = 0 ] && [ "$(at)" = "$(git -C "$T/remote" rev-parse main)" ] && ok "all update moves a suite whose alpha is on" || bad "all update: rc=$rc $out"
+out=$(run all on); rc=$?
+[ "$rc" = 2 ] && ok "all takes no other command" || bad "all on: rc=$rc $out"
 out=$(run demo-suite off); rc=$?
 [ "$rc" = 0 ] && grep -q '^plugin uninstall demo-alpha@suite-alpha --scope local$' "$FAKE_LOG" && grep -q '^plugin enable demo-next@example-mkt --scope local$' "$FAKE_LOG" \
   && ok "off uninstalls the alpha and enables the -next plugin again" || bad "off: rc=$rc $out"
@@ -133,6 +139,9 @@ grep -q 'plugin:demo-alpha' "$T/brain/.claude/rules/local-machinery.json" && bad
 grep -qE '^plugin (install|uninstall) demo-next|marketplace (update|remove)|example-mkt/\.claude-plugin' "$FAKE_LOG" \
   && bad "a call touched the -next plugin's install or a marketplace pin: $(cat "$FAKE_LOG")" || ok "no call installs, uninstalls or moves the -next plugin (its pin stays)"
 grep -q '"result":"on"\|"cmd":"on"' "$T/brain/.claude-state/suite-alpha.jsonl" && ok "every run writes the alpha's record" || bad "no record"
+h3="$(at)"; printf 'q\n' > "$T/remote/q.txt"; g -C "$T/remote" add -A; g -C "$T/remote" commit -qm q
+out=$(run all update); rc=$?
+[ "$rc" = 0 ] && [ "$(at)" = "$h3" ] && ok "all update leaves a suite whose alpha is off (control)" || bad "all update, alpha off: rc=$rc $out"
 out=$(FAKE_DISABLE_FAILS=1 run demo-suite on); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"disable of demo-next@example-mkt failed"*) true ;; *) false ;; esac && ok "a disable that fails while the plugin is on is still an error (control)" || bad "failed disable: rc=$rc $out"
 

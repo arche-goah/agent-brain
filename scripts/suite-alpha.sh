@@ -21,6 +21,7 @@
 #                                          a PR is tried as a local alpha before it merges); the clone is detached at it
 #   suite-alpha.sh <suite> update          fast-forward the clone to origin/main (then /reload-plugins or a new session);
 #                                          in PR mode: follow the PR head, and back to main once it is merged or closed
+#   suite-alpha.sh all update              every suite whose alpha is on; the session start runs it detached
 #   suite-alpha.sh <suite> off             uninstall the alpha, enable the marketplace plugin again, drop the declaration
 #
 # <suite> is a key of config/ecosystem.json `repos` (kind suite: `remote`, `consumer_plugin` = <plugin>-next@<mkt>).
@@ -45,6 +46,17 @@ die() { echo "suite-alpha: $*" >&2; exit 2; }
 SUITE="$1"; CMD="$2"; shift 2
 UNTIL=""; PR=""
 while [ $# -gt 0 ]; do case "$1" in --until) UNTIL="${2:-}"; shift 2 ;; --pr) PR="${2:-}"; shift 2 ;; *) die "unknown argument $1" ;; esac; done
+# Every alpha that is on (2026-12-21: nothing ran `update`, an alpha switched on 2026-12-07 stood 14 days on that commit).
+if [ "$SUITE" = all ]; then
+  [ "$CMD" = update ] || die "all goes with update"
+  rc=0
+  for d in "$HOMEDIR"/*/.git; do
+    [ -d "$d" ] || continue
+    s="$(basename "$(dirname "$d")")"
+    case "$(bash "$0" "$s" status 2>/dev/null)" in *"-alpha@$MKT enabled,"*) bash "$0" "$s" update || rc=1 ;; esac
+  done
+  exit "$rc"
+fi
 [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || die "--pr takes a PR number"
 [ -z "$PR" ] || [ "$CMD" = on ] || die "--pr goes with on"
 

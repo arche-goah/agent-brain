@@ -359,6 +359,8 @@ known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+known:     scripts/test-bootup-suite-alpha.sh=1
+note-2026-12-21: scripts/test-bootup-suite-alpha.sh +1 - read: the temp paths reach bash and its stub scripts only, no native process
 note-2026-12-15: scripts/test-hook-runtime-trend.sh +1 - read: every path given to the script goes through native() (cygpath -m)
 known:     scripts/test-hook-runtime-trend.sh=1
 known:     scripts/test-bootup-manifest-import.sh=1
