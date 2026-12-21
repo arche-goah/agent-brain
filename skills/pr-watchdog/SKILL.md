@@ -18,6 +18,9 @@ A merged state is to be shipped AND the instance's release rules allow this rele
 - a beta tag and a suite release follow the rules the instance states for them
   (who may cut, when a strand is ripe, which checks per OS).
 
+Whether a suite has anything to release: `python3 core/scripts/suite-release-due.py <suite clone>` (exit 0 = due) -
+read from what changed since the newest tag, never from how long ago that was; it proposes, the release rules decide.
+
 Without that release: prepare everything below up to the tag, present it, and stop.
 
 ## Where the repos come from
