@@ -486,5 +486,32 @@ t0=$(date +%s); QUESTION_GATE_JUDGE_MS=1000 QUESTION_GATE_BIN="$(native "$T/deaf
 [ $(( $(date +%s) - t0 )) -lt 8 ] && ok "the hanging judge is ended at its bound" || bad "the hanging judge ran $(( $(date +%s) - t0 )) s"
 REPEATS='{"repeats_known_question":[]}' ask "the record's own sentence, whatever the model says" "Clock check (deferred since Monday): $Q" deny "$R"
 
+# --- the question in the operator's language (2026-12-21, macOS instance: a decision went out in English, the operator
+# asked for their own language). The reader, word lists and config are reply-language-gate.cjs's; a made-up declared
+# language "zz" stands in for the instance's words, as in that gate's selftest (the core ships English only).
+ZZW='["kaz","lom","miv","nup","pek","riv","tov","wex","yul","zon"]'
+langroot() { fresh "$1"; [ -n "${2:-}" ] && { mkdir -p "$1/.claude/rules"; printf '%s\n' "$2" > "$1/.claude/rules/reply-language.json"; }; }
+asklang() { # $1 name, $2 question, $3 deny|allow, $4 root
+  local out
+  out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s,"header":"Kalibrierung","options":[{"label":"kaz lom","description":"miv nup pek"},{"label":"riv tov","description":"wex yul zon"}]}]}}' "$(js "$2")" \
+    | CLAUDE_PROJECT_DIR="$(native "$4")" node "$G" 2>&1)"
+  if [ "$3" = deny ]; then
+    case "$out" in *'"permissionDecision":"deny"'*'question is English'*'declares'*'zz'*) ok "$1 is refused";; *) bad "$1 was not refused: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 passes" || bad "$1 was refused wrongly: '$out'"
+  fi
+}
+EQ="Measurement on the desk: it ignores the brightness calibration in the fixture file, but it does use the colour values. Should we keep the correction in the file, or move it to the patch where all the other offsets are, before the next show?"
+ZQ="kaz lom miv nup pek riv tov wex yul zon kaz lom - miv nup pek riv tov?"
+R="$T/rl-zz"; langroot "$R" "{\"language\":\"zz\",\"words\":$ZZW}"
+asklang "an English question to an operator whose instance declares zz" "$EQ" deny "$R"
+asklang "a question in the declared language" "$ZQ" allow "$R"
+asklang "the declared language with English code, paths, PR numbers and tool names" \
+  "$ZQ \`if the file is there then it should be read and the value of it is used\` /core/helpers/the/and/with/from.cjs #1151 AskUserQuestion TouchDesigner \"the and with from this that which is are\" kaz lom?" allow "$R"
+R="$T/rl-none"; langroot "$R"
+asklang "no declared language (another instance): an English question" "$EQ" allow "$R"
+R="$T/rl-en"; langroot "$R" '{"language":"en","words":["the"]}'
+asklang "English declared: an English question" "$EQ" allow "$R"
+
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
 exit "$fail"
