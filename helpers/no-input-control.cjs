@@ -26,6 +26,8 @@ const fs = require('fs');
 const path = require('path');
 
 const j = (...p) => p.join('');
+const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], ['SetCursor', 'Pos'], ['Send', 'Keys'],
+  ['SetForeground', 'Window'], ['App', 'Activate']].map((p) => j(...p)).join('|')})`;
 // [id, regex source, reason]; regexes are case-insensitive.
 const DEFAULTS = [
   ['py-gui-automation', `\\b(?:${j('py', 'auto', 'gui')}|${j('py', 'nput')}|${j('auto', 'py')})\\b`,
@@ -36,13 +38,18 @@ const DEFAULTS = [
     'a Node library that moves the pointer or types keys'],
   ['macos-events', `\\b(?:${j('CGEvent', 'Post')}|${j('CGEvent', 'Create')}(?:Mouse|Keyboard)Event|${j('cli', 'click')})\\b`,
     'a macOS call or tool that posts mouse or keyboard events'],
-  ['applescript-keys', `${j('System ', 'Events')}[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
+  // The name in quotes, as every script has to write it (`tell application "...`, `Application('...')`, a variable set to
+  // it), or its bundle id. A sentence ABOUT the click form, inside a program that writes documentation, was held (measured
+  // 2026-12-21, macOS instance: a translation script whose text said the form does nothing; the same day twice on running it).
+  ['applescript-keys', `(?:["']${j('System ', 'Events')}|${j('com.apple.', 'systemevents')})[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
     'AppleScript that types or clicks through System Events'],
   ['x11-wayland-tools', `\\b(?:${j('xdo', 'tool')}|${j('ydo', 'tool')}|${j('wty', 'pe')})\\b`,
     'a Linux tool that injects key or mouse events'],
   // The foreground-window switch is the operator's own rule word next to mouse and keys; the NirSoft
   // command-line tool sends keys and moves the pointer (both carried by the Windows alpha, 2026-10-26).
-  ['windows-input', `\\b(?:${j('Send', 'Input')}|${j('keybd', '_event')}|${j('mouse', '_event')}|${j('SetCursor', 'Pos')}|${j('Send', 'Keys')}|${j('Auto', 'Hotkey')}|${j('SetForeground', 'Window')}|${j('App', 'Activate')}|${j('nir', 'cmd')})\\b|\\b${j('WM', '_')}(?:KEY(?:DOWN|UP)|[LRM]BUTTON(?:DOWN|UP))\\b`,
+  // The API names count where code uses them - called `X(`, reached `.X` / `::X` / `X]::`, or named in quotes (getattr,
+  // a P/Invoke entry point); a name between backticks or in a sentence is text about it (2026-12-21, same incident).
+  ['windows-input', `(?:[.:"']${WIN_API}\\b|\\b${WIN_API}(?:\\s*\\(|\\]::))|\\b(?:${j('Auto', 'Hotkey')}|${j('nir', 'cmd')})\\b|\\b${j('WM', '_')}(?:KEY(?:DOWN|UP)|[LRM]BUTTON(?:DOWN|UP))\\b`,
     'a Windows call or tool that injects key or mouse input or switches the focused window'],
 ];
 // A hotkey-tool script run directly is input automation whatever its lines say: its own commands

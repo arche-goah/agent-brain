@@ -151,6 +151,19 @@ printf '{"allow":{"py-gui-automation":"kiosk test rig, operator 2026-10-26"}}\n'
 expect "declared allow with a reason" allow "$(call Write "$(wr /x/y.py "import $(w py auto gui)")" "$T/brain")"
 printf '{"allow":{"py-gui-automation":""}}\n' > "$T/brain/.claude/rules/no-input-control.json"
 expect "declared allow without a reason" deny "$(call Write "$(wr /x/y.py "import $(w py auto gui)")" "$T/brain")"
+# --- 2026-12-21 (macOS instance): a program that WRITES documentation holds a sentence about the click form and the API
+# names; as a scratch script it is no doc file, and both writing and running it were held. Code always writes the
+# application's name in quotes and calls, reaches or quotes an API name.
+MEV="$(w mouse _event)"; SCP="$(w SetCursor Pos)"; BT='`'
+printf "r(O, 'old', 'AppleScript's ${BT}%s -> click at${BT} does nothing; Win32 ${BT}%s${BT}+${BT}%s${BT} for clicks, ${BT}%s${BT} for text')\n" "$SE" "$SCP" "$MEV" "$SK" > "$T/t5.py"
+expect "a program holding a sentence about the click form" allow "$(call Write "$(wr /x/t5.py "$(cat "$T/t5.py")")")"
+expect "  ... and running it" allow "$(call Bash "{\"command\":$(js "$P3 t5.py")}")"
+expect "  ... the application named by a quoted variable value still counts (control)" deny "$(call Write "$(wr /x/a.py "app = '$SE'; run(f'tell application \"{app}\" to $KS \"a\"')")")"
+expect "  ... the application named by its bundle id" deny "$(call Write "$(wr /x/a.applescript "tell application id \"$(w com.apple. systemevents)\" to $KS \"a\"")")"
+expect "  ... an API called (control)" deny "$(call Write "$(wr /x/a.cs "$SCP(10, 10);")")"
+expect "  ... an API reached as an attribute (control)" deny "$(call Write "$(wr /x/a.py "f = ctypes.windll.user32.$MEV")")"
+expect "  ... an API named in quotes, getattr (control)" deny "$(call Write "$(wr /x/a.py "getattr(u, '$SCP')")")"
+expect "  ... a .NET type used (control)" deny "$(call Write "$(wr /x/a.ps1 "[System.Windows.Forms.$SK]::SendWait('a')")")"
 # --- the hook's own data file is never a target (it holds the words by design)
 expect "writing the hook's own data file" allow "$(call Write "$(wr /b/.claude/rules/no-input-control.json "$(w xdo tool)")")"
 # --- an agent brief that names an API is text about it, not a call
