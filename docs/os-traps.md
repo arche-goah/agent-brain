@@ -133,6 +133,9 @@ known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
+note-2026-12-21: scripts/case-register.py +11 - read: paths are joined only to open files; the register path and the
+           carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
+known:     scripts/case-register.py=11
 instances: 5
 repeat:    yes
 status:    closed
@@ -283,6 +286,8 @@ known:     scripts/template-drift.py=1
 known:     scripts/check-idiom-lint.py=1
 known:     scripts/fixture-counts.py=1
 known:     scripts/mutation-probe.py=3
+note-2026-12-21: scripts/case-register.py +1 - read: the one writer write() pins newline="\n"
+known:     scripts/case-register.py=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -508,6 +513,8 @@ note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in
 known:     scripts/test-train-members.sh=1
 note-2026-12-11: scripts/test-core-merge-lint.sh +1 - a temp bare repo, clone and stamp folder read by the bash script under test (`[ -f ]`, `git -C` arguments); no temp path reaches a native process as data.
 known:     scripts/test-core-merge-lint.sh=1
+note-2026-12-21: scripts/test-case-register.sh +1 - read: the temp brain goes to python only through nat() (cygpath -m)
+known:     scripts/test-case-register.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -742,6 +749,8 @@ known:     scripts/test-shared-working-copy-guard.sh=1
 known:     scripts/test-stop-dispatcher.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=1
 known:     scripts/test-text-leaks-notice.sh=12
+note-2026-12-21: scripts/test-case-register.sh +2 - read: both are `grep -q` deciding a case, no report line is rendered
+known:     scripts/test-case-register.sh=2
 instances: 3
 repeat:    yes
 status:    closed
@@ -937,6 +946,8 @@ known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=6
 known:     scripts/start-findings.py=4
 known:     scripts/transcript-recall.py=1
+note-2026-12-21: scripts/case-register.py +1 - read: stdout is pinned in __main__ (reconfigure utf-8, newline \n)
+known:     scripts/case-register.py=1
 check:     the stderr half — scripts/text-encoding-test.py (AST scan of every git-tracked .py file): a script
 that calls `sys.stdout.reconfigure` must also call `sys.stderr.reconfigure`; negative control inside.
 instances: 1
