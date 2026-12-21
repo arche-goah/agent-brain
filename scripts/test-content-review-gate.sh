@@ -51,6 +51,52 @@ probe "a newer opus version counts as opus" "git commit -m x" allow "helpers/x-g
 transcript claude-sonnet-5-5
 probe "not a commit (git status)" "git status" allow "hooks/hooks.json"
 
+# CHECK 1b - who wanted the PR and which model wrote it (helpers/pr-origin.cjs), only in a brain with ai-prs.json
+B1="$T/brain1b"; mkdir -p "$B1/.claude/rules"
+sw() { printf '{"autonomous_prs":"%s","on_word":"%s"}' "$1" "$2" > "$B1/.claude/rules/ai-prs.json"; }
+origin() { # $1 label, $2 block|allow, $3 needle in the hold ("" = none), $4... body lines after Risk
+  local label="$1" want="$2" needle="$3" out rc; shift 3
+  printf '%s\n' "Risk: low - one doc line" "$@" > "$T/body-origin.md"
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"${OCMD:-gh pr create -R o/r --body-file $N/body-origin.md}\"}}" \
+        | CLAUDE_PROJECT_DIR="$(native "$B1")" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="docs/a.md" \
+          node "$(native "$GATE")" 2>&1); rc=$?
+  if [ "$want" = block ]; then { [ "$rc" -eq 2 ] && case "$out" in *"$needle"*) true ;; *) false ;; esac; } && ok "$label" || bad "$label (rc=$rc): ${out:0:200}"
+  else [ "$rc" -ne 2 ] && ok "$label" || bad "$label: ${out:0:200}"; fi
+}
+SIX="$(printf "%s\nx\n" "## Cause" "## Necessity" "## Alternatives considered" "## Risk and rollback" "## Tests" "## Reflection")"
+transcript claude-opus-5-6
+origin "no ai-prs.json: neither line is asked" allow "" "text"
+sw on "on (day 1)"
+origin "no Origin line is held" block "Origin: operator-ordered" "Model: Opus 5.6"
+origin "  ... and the hold names the writer" block "scripts/pr-form.cjs body" "text"
+origin "an unknown origin is held" block "none of the three" "Origin: myself" "Model: Opus 5.6"
+origin "no Model line is held, the measured one named" block "claude-opus-5-6" "Origin: operator-ordered"
+origin "another family than the session's is held" block "opus 5.6" "Origin: operator-ordered" "Model: Sonnet 5.6"
+origin "another version of the family is held" block "opus 5.6" "Origin: operator-ordered" "Model: Opus 5.5"
+origin "a family without a version is held" block "opus 5.6" "Origin: operator-ordered" "Model: Opus"
+origin "ordered with family and version passes" allow "" "Origin: operator-ordered - in the session" "Model: Claude Opus 5.6 (claude-opus-5-6)"
+origin "the bare model id names both" allow "" "Origin: operator-ordered" "Model: claude-opus-5-6"
+origin "autonomous without the sections is held, the missing ones named" block "Necessity, Alternatives, Risk, Reflection" "Origin: ai-autonomous" "Model: Opus 5.6" "## Cause" x "## Tests" x
+origin "autonomous with the six sections passes" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+origin "a template placeholder left is held" block "placeholder" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX" "<The measured cause.>"
+OCMD="gh pr create -R o/r --body-file $N/body-origin.md # CONTENT-REVIEW-OK: pure data" origin "the review override does not lift the origin" block "Origin:" "text"
+OCMD="gh pr view 5 -R o/r" origin "another gh call is not asked" allow "" "text"
+OCMD="git commit -m 'gh pr create needs Origin'" origin "a commit message that quotes the command is not asked" allow "" "text"
+sw off "on (day 1)"
+OCMD="ls" origin "the switch-off is seen by a plain shell call" allow "" "text"
+origin "switched off: autonomous is held" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+printf "{broken" > "$B1/.claude/rules/ai-prs.json"
+origin "an unreadable switch file counts as off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+sw off "on (day 1)"
+origin "switched off: prompted passes" allow "" "Origin: operator-prompted" "Model: Opus 5.6"
+sw on "on (day 1)"
+origin "on again with the old word is held" block "without a new word" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+rm "$B1/.claude/rules/ai-prs.json"
+origin "the file deleted after a switch-off is no way back on" block "without a new word" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+sw on "on again (day 9)"
+origin "on again with a new word passes" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+origin "  ... and stays open on the next call" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+
 # CHECK 1 - gh pr create
 printf 'Fix it.\n' > "$T/body-none.md"
 printf 'Risk: low - one doc line\n' > "$T/body-low.md"
