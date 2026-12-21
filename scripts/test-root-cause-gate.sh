@@ -765,6 +765,14 @@ pre_in "control: a comment line kept from old_string frees nothing" "$T/p1.jsonl
   '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 1","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}' deny
 pre_in "control: a MultiEdit comment line kept from its old_string frees nothing" "$T/p1.jsonl" \
   '{"file_path":"models/card_holder.py","edits":[{"old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 1","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}]}' deny MultiEdit
+# 2026-12-21 (macOS instance, a suite worktree): the hold says "remove it with the next edit", and the edit that removes
+# exactly the escape line was held again - it adds no comment, so nothing freed it. Removing the escape alone passes.
+pre_in "an edit that only removes the escape comment passes" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2","new_string":"LIP = 2"}' allow
+pre_in "control: removing the escape AND changing code still holds" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2","new_string":"LIP = 3"}' deny
+pre_in "control: removing another comment line still holds" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# tab width\nLIP = 2","new_string":"LIP = 2"}' deny
 mkdir -p "$CWD/models"
 printf '# Carrier: none - a one-off typo in a label, no tool produced it\r\nLIP = 1\r\n' > "$CWD/models/stale_holder.py"
 pre_in "control: a full Write keeping an earlier turn's comment (on disk, CRLF) frees nothing" "$T/p1.jsonl" \
