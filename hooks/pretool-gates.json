@@ -143,7 +143,9 @@
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/core-merge-lint-gate.cjs\"",
-            "timeout": 30
+            "timeout": 30,
+            "onFailure": "block",
+            "failClosedOn": "\\bgh\\s+pr\\s+merge\\b|\\bgit\\b[^\\n]*\\bpush\\b"
           },
           {
             "type": "command",
