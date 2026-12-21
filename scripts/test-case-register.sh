@@ -67,6 +67,11 @@ out=$(NEW r1 root-now "test -f fixed" "$SH"); rc=$?
 printf '// gate\n' > "$B/scripts/zz-fixture-gate.cjs"
 out=$(NEW r2 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "git rev-parse --git-dir"); rc=$?
 [[ $rc == 1 && $out == *"(2)"*"never triggered"* ]] && ok "root-now with an unwired carrier is refused" || bad "r2: rc=$rc $out"
+# Windows CI 2026-12-21: brain on C:, core on D: - relpath raises ValueError, root-now died with a traceback
+out=$("$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('cr',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+def two_drives(*a): raise ValueError('path is on mount C:, start on mount D:')
+m.os.path.relpath=two_drives; print(m.wired_carrier(sys.argv[2],'scripts/zz-fixture-gate.cjs'))" "$(nat "$CR")" "$(nat "$B")" 2>&1)
+[[ $out == False ]] && ok "brain and core on two drives: judged, no traceback" || bad "two drives: $out"
 printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node scripts/zz-fixture-gate.cjs"}]}]}}\n' > "$B/.claude/settings.json"
 out=$(NEW r3 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "test -f scripts/zz-fixture-gate.cjs"); rc=$?
 [[ $rc == 1 && $out == *"(3)"*"probe"* ]] && ok "root-now with a probe as carrier-test is refused" || bad "r3: rc=$rc $out"
