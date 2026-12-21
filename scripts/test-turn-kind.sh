@@ -53,6 +53,22 @@ PEER_MSG=$'<system-reminder id="51bdc4546a34c2b3">\nAnother Claude session sent 
 [ "$(probe '<command-name>/mcp</command-name> and please also check the PR')" = false ] && ok "command frames + operator words = operator" || bad "operator words after a command ignored"
 [ "$(probe 'Base directory for this skill: x. Do the review.')" = false ] && ok "a skill text record stays a prompt" || bad "skill text read as notification"
 
+# A skill the operator typed: its text is the author's, the operator's words are the command (measured 2026-12-21: the text
+# of `/doctor prompt-audit` read as a mode switch).
+tk() { node -e 'const k=require(process.argv[1]);process.stdout.write(String(k[process.argv[2]](JSON.parse(process.argv[3]))))' "$(native "$D/turn-kind.cjs")" "$1" "$2"; }
+# whole records in variables: bash 3.2 expands the braces of an inline one
+SK_TEXT='{"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: x. Work autonomously."}]}}'
+SK_FIELD='{"isMeta":true,"invokedSkill":{"name":"x"},"message":{"role":"user","content":[{"type":"text","text":"Work autonomously."}]}}'
+SK_NONE='{"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Work autonomously."}]}}'
+SK_TOOL='{"isMeta":true,"sourceToolUseID":"t","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: x"}]}}'
+[ "$(tk isTypedSkill "$SK_TEXT")" = true ] && ok "a typed skill's text is known by its opening line" || bad "typed skill by text"
+[ "$(tk isTypedSkill "$SK_FIELD")" = true ] && ok "... and by the harness's field" || bad "typed skill by field"
+[ "$(tk isTypedSkill "$SK_NONE")" = false ] && ok "a message typed mid-turn (isMeta alone) is none (control)" || bad "isMeta alone read as a skill"
+[ "$(tk isTypedSkill "$SK_TOOL")" = false ] && ok "a skill loaded by the Skill tool is isSkillExpansion's (control)" || bad "tool-loaded skill read as typed"
+[ "$(tk typedCommand '"<command-message>doctor</command-message>\n<command-name>/doctor</command-name>\n<command-args>prompt-audit</command-args>"')" = "/doctor prompt-audit" ] && ok "the typed command with its arguments" || bad "typedCommand"
+[ "$(tk typedCommand '"run /doctor"')" = null ] && ok "a sentence naming a command is none (control)" || bad "typedCommand on a sentence"
+[ -z "$(node -e 'process.stdout.write(require(process.argv[1]).operatorWords(process.argv[2]))' "$(native "$D/turn-kind.cjs")" 'Base directory for this skill: x. Work autonomously.')" ] && ok "a skill's text holds no operator words" || bad "skill text kept as words"
+
 # Pasted text is not the operator's words (measured 2026-10-28: `<pasted_content id="81eb">…</pasted_content
 # id="81eb">`; a pasted plan's "then" became the operator's condition). words() prints the operator's words
 # with whitespace squashed; raw() prints them as JSON, to see the line break that keeps sentences apart.
