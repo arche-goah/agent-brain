@@ -11,6 +11,9 @@
  * Rule: at a turn end, every live session in the same project root (session-areas registry) that this session's
  * transcript never sent a SendMessage to (by ListAgents name or by its reply address) holds the turn. The block
  * names the peers and the one step: SendMessage what you work on and which area you take, then claim it.
+ * Only a peer whose area MEETS this session's counts (2026-12-22): both write one place, or one writes into the other's
+ * claim. Before, every live peer did - on the macOS instance the hits read out of 343 asked for messages between
+ * sessions on unrelated topics, one of them already closed. A session that has written nothing yet meets nobody.
  * Frequency design: once per turn (the re-issue passes, stop_hook_active), and a cooldown of COOLDOWN_MIN per
  * peer after a block - a session that read the block and decided the peer only reads is not held again on every
  * turn. One SendMessage to the peer ends it for the session for good.
@@ -22,7 +25,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { sessions, talkedTo, talkedWith, claimCmd } = require('./session-areas.cjs');
+const { sessions, overlaps, talkedTo, talkedWith, claimCmd } = require('./session-areas.cjs');
 
 const COOLDOWN_MIN = 30;
 
@@ -39,7 +42,12 @@ function log(root, rec) {
 function decide(input, now) {
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
   let peers = [];
-  try { peers = sessions(root, now).filter((s) => s.id !== input.session_id); } catch (e) { return null; }
+  try {
+    const all = sessions(root, now);
+    const me = all.find((s) => s.id === input.session_id);
+    if (!me) return null;
+    peers = all.filter((s) => s.id !== input.session_id && overlaps(me, [s], now).length);
+  } catch (e) { return null; }
   if (!peers.length) return null;
   const talked = talkedTo(input.transcript_path);
   const silent = peers.filter((p) => !talkedWith(talked, p));

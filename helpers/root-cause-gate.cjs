@@ -55,6 +55,10 @@
  * (`mishap_kinds` own_mistake would have released 3 of 9 real own-conduct holds), and the correction itself (the prompt
  * classifier decides it already, firstCorrection).
  *
+ * Narrowed by an instance (2026-12-22): `"scope": "correction"` in root-cause-patterns.json judges only a turn that holds
+ * an operator correction. Read on the macOS instance: of 14 hits out of 486, the two real misses were operator
+ * corrections, most of the rest asked for entries and form parts. Without the key every branch runs as before.
+ *
  * Fixture: scripts/test-root-cause-gate.sh.
  */
 const fs = require('fs');
@@ -1110,6 +1114,11 @@ function preGate(input) {
   }));
 }
 
+/** The instance's `scope` (root-cause-patterns.json); '' = every branch. */
+function scopeOf(cwd) {
+  try { return JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8')).scope || ''; } catch (e) { return ''; }   // CHECK-OK: no data = every branch judges
+}
+
 function gate(input) {
   OWN_ECHO = ownEcho(input, OWN_ECHO);
   if (input.stop_hook_active || !input.transcript_path) return;
@@ -1146,6 +1155,8 @@ function gate(input) {
   if (fired && (fires >= 2 || causeIn(preEcho, causeRx) || !cause)) return;
   const hit = fired ? null : firstCorrection(group, cwd, input.transcript_path,
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), causeRx);
+  if (scopeOf(cwd) === 'correction' && !hit && !firstCorrection(group, cwd, input.transcript_path,
+    loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null)) return;
   // A register entry is judged whenever it is written, not only in the turn that names the cause (root-cause review
   // 2026-11-16, class "instance fixed, class never searched": entries written in a later turn or taken over from a
   // delegated agent kept "replay: pending" for weeks - the check ran only behind `if (cause)`). One block per turn.
