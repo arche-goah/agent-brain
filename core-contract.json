@@ -11,8 +11,13 @@
     "Every bump gets a line in the history below with WHY. A bump without a reason cannot",
     "be judged by the other person."
   ],
-  "contract_version": "1.4.0",
+  "contract_version": "1.5.0",
   "history": [
+    {
+      "version": "1.5.0",
+      "date": "2026-12-21",
+      "why": "New warning check: every suite carries one context file at references/context-index.md (CONVENTIONS section 2) - a Mandatory reading table where every row names its trigger (When), task-route tables where every row names its evidence, live backticked paths and relative links, paired GENERATED markers, and a skill/AGENTS.md/CLAUDE.md/README.md that points at it. Reason (operator order 2026-12-21): a session handed the operator hand steps that had a headless way, because no page said which list to search first; the first instance is a suite's capability index (grandma3-suite PR 279). Minor by the rule above: WARN only, no suite has the file yet."
+    },
     {
       "version": "1.4.0",
       "date": "2026-11-06",

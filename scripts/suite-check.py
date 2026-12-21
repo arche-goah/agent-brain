@@ -329,6 +329,77 @@ def server_version_findings(repo: Path, files, plugin_version) -> list:
     return out
 
 
+# The context index (contract 1.5.0, CONVENTIONS §2): one file per suite that names every mandatory reading with
+# its trigger and every task route with its evidence. Measured 2026-12-21 on the macOS instance: a session handed the
+# operator hand steps that had a headless way, because no page said which list to search first. WARN while the
+# suites catch up.
+CONTEXT_INDEX = "references/context-index.md"
+UNFILLED = re.compile(r"^\s*(-|—|\?|tbd|todo|n/a)?\s*$|<[^>]*>", re.I)
+TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml))`")
+MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def md_tables(text: str):
+    """(heading, header cells, rows) for every pipe table; heading = the last `##` line above it."""
+    heading, table = "", []
+    for line in text.splitlines() + [""]:
+        if line.lstrip().startswith("|"):
+            table.append([c.strip() for c in line.strip().strip("|").split("|")])
+            continue
+        if len(table) >= 2:
+            yield heading, table[0], table[2:]
+        table = []
+        if line.startswith("## "):
+            heading = line[3:].strip()
+
+
+def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
+    if (repo / "templates" / "suite").is_dir():
+        return []  # the core carries the template, it is no suite
+    doc = repo / rel
+    if not doc.is_file():
+        return [("WARN", f"{rel}: missing - the suite's one context file (mandatory readings with their trigger, "
+                         "task routes with evidence; CONVENTIONS §2, skeleton templates/suite/" + CONTEXT_INDEX + ")")]
+    text = doc.read_text(encoding="utf-8", errors="replace")
+    out = []
+    tables = list(md_tables(text))
+    reading = [t for t in tables if t[0].lower().startswith("mandatory reading")]
+    if not reading:
+        out.append(("WARN", f"{rel}: no `## Mandatory reading` table"))
+    for _, head, rows in reading:
+        col = next((i for i, h in enumerate(head) if h.lower().startswith("when")), None)
+        if col is None:
+            out.append(("WARN", f"{rel}: the Mandatory reading table has no When column"))
+            continue
+        bad = [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
+        if not rows or bad:
+            out.append(("WARN", f"{rel}: mandatory reading without a when (row {', '.join(map(str, bad)) or 'none'})"))
+    routes = [t for t in tables if t not in reading and any(h.lower() == "evidence" for h in t[1])]
+    if not routes:
+        out.append(("WARN", f"{rel}: no task-route table with an Evidence column"))
+    for heading, head, rows in routes:
+        col = [h.lower() for h in head].index("evidence")
+        bad = [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
+        if not rows or bad:
+            out.append(("WARN", f"{rel}: `{heading}` route without evidence (row {', '.join(map(str, bad)) or 'none'})"))
+    dead = []
+    for m in TICK_PATH.finditer(text):
+        if not ((repo / m.group(1)).exists() or (doc.parent / m.group(1)).exists()):
+            dead.append(m.group(1))
+    for m in MD_LINK.finditer(text):
+        target = m.group(1).split("#", 1)[0]
+        if target and not re.match(r"[a-z]+:", target) and "<" not in target and not (doc.parent / target).exists():
+            dead.append(target)
+    if dead:
+        out.append(("WARN", f"{rel}: does not resolve: {', '.join(sorted(set(dead))[:5])}"))
+    if text.count("GENERATED:BEGIN") != text.count("GENERATED:END"):
+        out.append(("WARN", f"{rel}: GENERATED:BEGIN and GENERATED:END do not pair"))
+    readers = list(repo.glob("skills/*/SKILL.md")) + [repo / n for n in ("AGENTS.md", "CLAUDE.md", "README.md")]
+    if not any(p.is_file() and rel in p.read_text(encoding="utf-8", errors="replace") for p in readers):
+        out.append(("WARN", f"{rel}: no skill, AGENTS.md, CLAUDE.md or README.md points at it - nothing leads a session there"))
+    return out
+
+
 def check(repo: Path, contract: dict):
     """Return a list of (level, message)."""
     out = []
@@ -354,6 +425,7 @@ def check(repo: Path, contract: dict):
             add("ERROR", f".claude-plugin/plugin.json does not parse: {e}")
     out.extend(marketplace_findings(repo))
     out.extend(hook_template_findings(repo))
+    out.extend(context_index_findings(repo))
 
     # dependency manifest + the core declaration
     dj = repo / "dependencies.json"

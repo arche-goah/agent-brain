@@ -49,6 +49,7 @@ Every suite is a Claude Code plugin. Verified layout (2026-08-03, CLI 2.1.220):
   README.md                    # purpose, install, configuration, limits
   CHANGELOG.md
   skills/<skill-name>/SKILL.md
+  references/context-index.md  # the suite's one context file (below)
   commands/*.md                # optional
   agents/*.md                  # optional
   hooks/hooks.json             # optional; a suite with an npm MCP server copies hooks.json,
@@ -72,6 +73,19 @@ Rules:
   core or to a private brain.
 - Third-party or proprietary content (vendored skill packs, licensed bundles) is
   **never** re-published inside a suite or the core. Reference it, do not copy it.
+- **One context file per suite: `references/context-index.md`** (operator order 2026-12-21). The one
+  page a session in the domain reads first; lightweight, it points and never copies skill or README
+  text. It holds (1) `## Mandatory reading` — a table `When | Read`, every reading with its trigger
+  (when to read it); (2) task routes — a table `Task | Way | Evidence`: each task to its tool, skill or
+  procedure, or `hand only: <why>` where no headless way is measured, each row with its evidence (date ·
+  system · measured / derived); a row is added when a route is measured, never on assumption; (3)
+  optionally a lookup generated from the suite's own sources between `GENERATED:BEGIN` / `GENERATED:END`
+  markers, written by a suite script and held by its `--check` in CI. The main skill (or `AGENTS.md`)
+  names the file, so a session is led there. Skeleton: `templates/suite/references/context-index.md`.
+  `suite-check.py` warns when the file is missing, a reading has no when, a route has no evidence, a
+  backticked path or relative link does not resolve, the markers do not pair, or nothing points at it.
+  Why: a session handed the operator hand steps that had a headless way, because no page said which
+  list to search first (measured 2026-12-21).
 
 ## 3. Naming and language
 
@@ -399,8 +413,9 @@ Prose is not the contract; `suite-check.py` is. Sections 1–11 describe what it
   breaking by definition — `>=1.0.0` does not accept a 2.x core.
 - **`suite-check.py <path>`** runs from either side: from a brain over the suites it mounts,
   or inside a suite's own CI before anything merges. It checks required files, plugin and
-  dependency manifests, that the leak scan actually runs in CI, and that no absolute home
-  path is in a tracked file. ERROR blocks, WARN does not.
+  dependency manifests, that the leak scan actually runs in CI, that the context index (§2)
+  carries its whens, evidence and live links, and that no absolute home path is in a tracked
+  file. ERROR blocks, WARN does not.
 - **`ecosystem-sync.py` + `config/ecosystem.json`** answer "something changed somewhere":
   one file per brain recording which repo is pinned at which version and commit. Run it
   without arguments to see drift, with `--write` to record an intended state. It is
