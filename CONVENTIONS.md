@@ -54,6 +54,7 @@ Every suite is a Claude Code plugin. Verified layout (2026-08-03, CLI 2.1.220):
   hooks/hooks.json             # optional; a suite with an npm MCP server copies hooks.json,
   hooks/ensure-deps.cjs        #   ensure-deps.cjs and ensure-link.cjs from the core's
   hooks/ensure-link.cjs        #   templates/suite/hooks/ unchanged
+  .gitignore                   #   ... with `node_modules`, no slash: ensure-link.cjs makes a symlink
   .mcp.json                    # optional: the suite's MCP server; an npm server starts as
                                #   node --require ${CLAUDE_PLUGIN_ROOT}/hooks/ensure-link.cjs <server>
                                #   (a .ts <server> needs a node that runs .ts directly; else the built .js)
