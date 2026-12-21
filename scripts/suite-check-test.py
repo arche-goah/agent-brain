@@ -244,5 +244,74 @@ ok(not sc.runs_step(OFF.replace("        if: false\n        continue-on-error: t
 ok(not sc.runs_step(RUN.replace("--root .", "--root . || true"), "leak-scan.py"), "`|| true` on the run line does not run")
 ok(sc.runs_step(RUN, "leak-scan.py"), "control: a plain run step runs (an `if: false` on ANOTHER step does not count)")
 
+# contract 1.6.0: a suite without a copy of the scan runs the CORE's, over its own tree, with a required name list
+CORE_RUN = """env:
+  X: y
+jobs:
+  other:
+    steps:
+      - run: echo
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: core checkout
+        uses: actions/checkout@v4
+        with:
+          repository: o/agent-brain
+          ref: v9.9.9
+          path: .core-checks
+      - name: scan
+        env:
+          LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}
+          LEAK_NAMES_REQUIRED: ${{ github.actor == 'dependabot[bot]' && '0' || '1' }}
+        run: python3 "$RUNNER_TEMP/core/scripts/leak-scan.py" --root .
+      - name: last
+        run: echo
+"""
+REQ = "          LEAK_NAMES_REQUIRED: ${{ github.actor == 'dependabot[bot]' && '0' || '1' }}\n"
+SEC = "          LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}\n"
+gaps = sc.core_scan_gaps
+ok(gaps(CORE_RUN) == [], f"the core's scan with a required list: no gap ({gaps(CORE_RUN)})")
+ok(gaps(CORE_RUN.replace(REQ, "          LEAK_NAMES_REQUIRED: '1'\n")) == [], "LEAK_NAMES_REQUIRED '1' is enough")
+JOBENV = CORE_RUN.replace("        env:\n" + SEC + REQ, "").replace("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    env:\n"
+                          "      LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}\n      LEAK_NAMES_REQUIRED: 1\n")
+ok(gaps(JOBENV) == [], f"the list on the job reaches the step ({gaps(JOBENV)})")
+for what, bad_ci in {
+        "no required list": CORE_RUN.replace(REQ, ""),
+        "required set to 0": CORE_RUN.replace(REQ, "          LEAK_NAMES_REQUIRED: '0'\n"),
+        "required only in a comment": CORE_RUN.replace(REQ, "          # LEAK_NAMES_REQUIRED: '1'\n"),
+        "an expression that is never 1": CORE_RUN.replace("|| '1'", "|| '0'"),
+        "no secret": CORE_RUN.replace(SEC, ""),
+        "the list on another step": CORE_RUN.replace("        env:\n" + SEC + REQ, "").replace(
+            "      - name: last\n", "      - name: last\n        env:\n" + SEC + REQ),
+        "the list on another job": JOBENV.replace("    env:\n      LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}\n"
+                                                  "      LEAK_NAMES_REQUIRED: 1\n", "").replace(
+            "  other:\n", "  other:\n    env:\n      LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}\n      LEAK_NAMES_REQUIRED: 1\n"),
+        "no core checkout": CORE_RUN.replace("o/agent-brain", "o/other"),
+        "no --root (scans the core checkout)": CORE_RUN.replace(" --root .", ""),
+        "only the step's name says leak-scan.py": CORE_RUN.replace("- name: scan", "- name: leak-scan.py").replace(
+            'python3 "$RUNNER_TEMP/core/scripts/leak-scan.py" --root .', "echo"),
+        "the step is switched off": CORE_RUN.replace(" --root .", " --root . || true")}.items():
+    ok(bad_ci != CORE_RUN and gaps(bad_ci) != [], f"gap named: {what}")
+
+with tempfile.TemporaryDirectory() as td:
+    contract = json.loads((HERE.parent / "core-contract.json").read_text(encoding="utf-8"))
+    r = make_repo(Path(td), "scan")
+    wf = r / ".github" / "workflows"
+    wf.mkdir(parents=True)
+
+    def scan_msgs(ci_text: str, copy: bool):
+        (wf / "ci.yml").write_text(ci_text, encoding="utf-8")
+        (r / "scripts").mkdir(exist_ok=True)
+        own = r / "scripts" / "leak-scan.py"
+        own.write_text("x\n", encoding="utf-8") if copy else own.unlink(missing_ok=True)
+        return [(lvl, m) for lvl, m in sc.check(r, contract) if "leak-scan" in m]
+
+    ok(scan_msgs(CORE_RUN, False) == [], "no copy, the core's scan in CI: no finding")
+    ok([lvl for lvl, _ in scan_msgs(RUN, False)] == ["ERROR"], "no copy, CI only names leak-scan.py: ERROR")
+    ok([lvl for lvl, _ in scan_msgs(RUN, True)] == ["WARN"], "a suite that still has its copy stays green, with a WARN")
+    ok([lvl for lvl, _ in scan_msgs("jobs:\n", False)] == ["ERROR"], "no copy and no scan step at all: ERROR")
+
 print(f"\n{'FAIL' if fails else 'OK'}: suite-check marketplace fixture ({fails} failing)")
 sys.exit(1 if fails else 0)

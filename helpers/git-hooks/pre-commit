@@ -59,14 +59,34 @@ fi
 # 1. Instance data in a tool repo: only where the repo ships its own scanner (core, suites). The
 #    brain's watch list goes along for the names; without one the generic classes still apply.
 #    Runs in lint mode too: it is the commit-side twin of the lint's tree step (see step 0).
-if [ -f "$root/scripts/leak-scan.py" ]; then
+#    A suite without a copy of its own (contract 1.6.0; a suite = plugin.json + dependencies.json) is checked with THIS
+#    core's scan. Not reachable = the commit is held: a copy that went away must not take the check with it in silence.
+scan="$root/scripts/leak-scan.py"
+if [ ! -f "$scan" ]; then
+  scan=""
+  if [ -f "$root/.claude-plugin/plugin.json" ] && [ -f "$root/dependencies.json" ] && [ "$root" != "$brain" ]; then
+    scan="$core/scripts/leak-scan.py"
+    if [ ! -f "$scan" ]; then
+      echo ""
+      echo "pre-commit: leak-scan BLOCKS the commit"
+      echo "  this suite carries no scripts/leak-scan.py and the core's scan is missing at $scan"
+      echo "  restore the core checkout this hook runs from (git submodule update --init core), then commit again"
+      fail=1; scan=""
+    fi
+  fi
+fi
+if [ -n "$scan" ]; then
   # The staged blobs, where the repo's copy knows the switch (a suite may ship an older one; 2026-11-12, Windows review of #511)
   ls_args=()
-  grep -q -- '"--staged"' "$root/scripts/leak-scan.py" && ls_args=(--root "$root" --staged)
+  grep -q -- '"--staged"' "$scan" && ls_args=(--root "$root" --staged)
   if [ -f "$brain/.claude/rules/leak-names.json" ] && [ "$root" != "$brain" ]; then
-    LEAK_NAMES_JSON="$(cat "$brain/.claude/rules/leak-names.json")" run_check "leak-scan" "$py" "$root/scripts/leak-scan.py" ${ls_args[@]+"${ls_args[@]}"}
+    LEAK_NAMES_JSON="$(cat "$brain/.claude/rules/leak-names.json")" run_check "leak-scan" "$py" "$scan" ${ls_args[@]+"${ls_args[@]}"}
+    # a list that names nobody or does not parse passes the scan; its message would stay in run_check's captured output
+    "$py" -c 'import json, sys; sys.exit(0 if any(str(n).strip() for n in json.load(open(sys.argv[1], encoding="utf-8")).get("names", [])) else 1)' \
+      "$brain/.claude/rules/leak-names.json" 2>/dev/null || \
+      echo "pre-commit: note - person names not checked: $brain/.claude/rules/leak-names.json names nobody or does not parse" >&2
   else
-    run_check "leak-scan" "$py" "$root/scripts/leak-scan.py" ${ls_args[@]+"${ls_args[@]}"}
+    run_check "leak-scan" "$py" "$scan" ${ls_args[@]+"${ls_args[@]}"}
     # Said, not silent (2026-12-06): this hook finds the brain as the folder above the core it runs from; where none
     # carries a watch list, person names are not checked in this commit. A brain's own repo has its own list.
     [ -f "$root/.claude/rules/leak-names.json" ] || [ -n "${LEAK_NAMES_JSON:-}" ] || \

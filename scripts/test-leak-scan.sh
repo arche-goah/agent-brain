@@ -43,6 +43,19 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
   || fail "private address in file missed: $OUT"
 rm "$R/leak.md"
 
+# a very long run of address characters with no @ (an embedded blob on one line) ends in seconds, and an address behind it
+# is still found
+"$PY" -c 'import sys; open(sys.argv[1], "w").write("A" * 1000000 + "\n" + "B" * 1000000 + " " + sys.argv[2] + "\n")' "$R/blob.html" "$PRIV"
+OUT=$(run "$PY" -c 'import subprocess, sys
+try:
+    p = subprocess.run([sys.executable, *sys.argv[1:]], capture_output=True, text=True, timeout=60)
+    print(p.stdout + p.stderr); sys.exit(p.returncode)
+except subprocess.TimeoutExpired:
+    print("TIMEOUT"); sys.exit(9)' "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'blob.html:2' <<<"$OUT" && pass "a long line without @ is scanned in time, the address behind one is found" \
+  || fail "long line: rc=$rc ${OUT:0:300}"
+rm "$R/blob.html"
+
 OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree --commits "$BASE..HEAD" 2>&1); rc=$?
 grep -q 'author:1' <<<"$OUT" && grep -q 'committer:1' <<<"$OUT" && pass "a private commit identity is found (author and committer)" \
   || fail "commit identity missed: $OUT"

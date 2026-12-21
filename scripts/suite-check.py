@@ -64,6 +64,55 @@ def runs_step(text: str, step: str) -> bool:
     return False
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def core_scan_gaps(text: str) -> list:
+    """What keeps a workflow's leak-scan step from being the CORE's scan with a required name list. [] = it is.
+
+    For a suite without a copy of its own (contract 1.6.0): naming leak-scan.py is not enough, the job has to check out
+    the core, scan THIS repo (`--root`; without it the scan reads the core checkout), and get the list from the secret
+    with LEAK_NAMES_REQUIRED=1 (or the dependabot exception the core's own CI uses). Read is the step itself, its job and
+    the workflow's head - an env block on another step or another job does not reach the scan. Several scan steps: one
+    complete step is enough, else the gaps of the best one. No YAML parser in the stdlib, hence by indent."""
+    lines = [re.sub(r"(^|\s)#.*$", "", ln) for ln in text.splitlines()]
+    jobs = next((i for i, ln in enumerate(lines) if re.match(r"jobs:\s*$", ln)), None)
+    if jobs is None:
+        return ["no jobs"]
+    job_indent = next((_indent(ln) for ln in lines[jobs + 1:] if ln.strip()), 2)
+    best = None
+    for i, ln in enumerate(lines):
+        if i <= jobs or "leak-scan.py" not in ln or re.search(r"\bname:", ln):
+            continue
+        js = max((k for k in range(jobs + 1, i) if lines[k].strip() and _indent(lines[k]) == job_indent), default=jobs + 1)
+        je = next((k for k in range(i, len(lines)) if lines[k].strip() and _indent(lines[k]) <= job_indent), len(lines))
+        steps = next((k for k in range(js, i) if re.match(r"\s*steps:\s*$", lines[k])), js)
+        dash = next((_indent(x) for x in lines[steps + 1:je] if x.strip()), 0)   # the indent of this job's `- ` items
+        marks = [k for k in range(steps + 1, je) if lines[k].startswith(" " * dash + "- ")]
+        s = max((k for k in marks if k <= i), default=steps + 1)
+        e = min((k for k in marks if k > i), default=je)
+        step = "\n".join(lines[s:e])
+        if not runs_step(step, "leak-scan.py"):
+            continue
+        after = next((k for k in range(steps + 1, je) if lines[k].strip() and _indent(lines[k]) < dash), je)
+        reach = "\n".join([step] + lines[:jobs] + lines[js:steps] + lines[after:je])   # step, workflow head, job head
+        job = "\n".join(lines[:jobs] + lines[js:je])
+        gaps = []
+        if not (re.search(r"^\s*repository:\s*\S", job, re.M) and re.search(r"[\w.-]+/agent-brain\b", job)):
+            gaps.append("its job does not check out the core (agent-brain)")
+        if re.search(r"--no-tree\b", step) or not re.search(r"--root[ =]", step):
+            gaps.append("the scan does not read this repo's tree (--root .)")
+        if not re.search(r"^\s*LEAK_NAMES_JSON:\s*\$\{\{\s*secrets\.\w+\s*\}\}\s*$", reach, re.M):
+            gaps.append("LEAK_NAMES_JSON does not come from a secret")
+        if not re.search(r"""^\s*LEAK_NAMES_REQUIRED:\s*(['"]?1['"]?|\$\{\{\s*github\.actor\s*==\s*'dependabot\[bot\]'\s*&&"""
+                         r"""\s*'0'\s*\|\|\s*'1'\s*\}\})\s*$""", reach, re.M):
+            gaps.append("LEAK_NAMES_REQUIRED is not 1")
+        if best is None or len(gaps) < len(best):
+            best = gaps
+    return ["no step runs leak-scan.py"] if best is None else best
+
+
 def git_out(repo: Path, *args: str) -> str:
     try:
         return subprocess.run(["git", "-C", str(repo), *args],
@@ -390,6 +439,15 @@ def check(repo: Path, contract: dict):
             if not runs_step(text, step):
                 add("ERROR", f"no CI step runs {step} (a comment, `|| true`, `continue-on-error: true` "
                              "or `if: false` does not count)")
+        if (repo / "scripts" / "leak-scan.py").exists():
+            if not (repo / "core-contract.json").exists():   # the core's own scan IS the original
+                add("WARN", "carries its own scripts/leak-scan.py - run the core's in CI and drop the copy "
+                            "(contract 1.6.0, CONVENTIONS section 9)")
+        elif runs_step(text, "leak-scan.py"):   # none at all is the error above
+            gaps = min((core_scan_gaps(f.read_text(encoding="utf-8", errors="replace")) for f in ci.glob("*.yml")), key=len)
+            if gaps:
+                add("ERROR", "no own scripts/leak-scan.py, and CI does not run the core's scan with the name list: "
+                             + "; ".join(gaps))
         if live_docs_declared and "live-doc-lint.py" not in text:
             add("WARN", "dependencies.json declares live_docs but no CI step runs live-doc-lint.py "
                         "(core scripts/live-doc-lint.py --changed <base-ref>)")
