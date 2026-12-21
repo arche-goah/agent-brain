@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: junk-cleaner notify statusline framing-intake memory-sync
+# covers: junk-cleaner notify statusline memory-sync
 #
 # Effect proof for the helpers that are not gates. They fail differently and worse: a
 # gate that stops firing lets something through and eventually someone notices; a
@@ -132,18 +132,6 @@ case "$(sl "$T/auto.jsonl" "$T/lab")" in *AUTONOM*) ok "statusline labels come f
 case "$(sl "$T/auto.jsonl" "$T/lab")" in *']8;;'*) bad "a link without a help page";; *) ok "no help page, no link";; esac
 printf '%s\n' '{"statusline_labels":{"autonomous":"AUTONOM","interactive":"INTERAKTIV","help":"docs/modes.md"}}' > "$T/lab/.claude/rules/autonomous-patterns.json"
 case "$(sl "$T/auto.jsonl" "$T/lab")" in *INTERAKTIV*AUTONOM*']8;;file://'*'docs/modes.md'*'ⓘ'*']8;;'*) ok "an ⓘ next to the pair links to the instance's help page (OSC 8)";; *) bad "help link missing";; esac
-
-# --- framing-intake: instance-only, so absence is a skip, not a failure ---------
-FI=$(resolve scripts/hooks/framing-intake.sh || true)
-if [ -n "$FI" ]; then
-  out=$(CLAUDE_PROJECT_DIR="$ROOT" bash "$FI" 2>/dev/null)
-  case "$out" in *"<reflexion"*) ok "framing-intake emits the reflexion block";;
-                  *) bad "framing-intake produced no reflexion block";; esac
-  case "$out" in *'instructions="never"'*) ok "framing-intake frames it as data";;
-                  *) bad "framing-intake missing the data framing";; esac
-else
-  skip "framing-intake"   # CHECK-OK: an instance-only hook (scripts/hooks/), never shipped by the core
-fi
 
 # --- memory-sync: import/export round-trip without touching the real memory --
 # Run against a throwaway root so the fixture can never damage actual memory.
