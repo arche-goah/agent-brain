@@ -53,6 +53,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -84,11 +85,17 @@ def register_path(root, notes):
     return os.path.join(root, rel if isinstance(rel, str) and rel else DEFAULT_REGISTER)
 
 
-def runner(root, notes):
-    """run(cmd) -> 'pass'|'fail'|'timeout'|'error'|'not permitted'."""
+def reconciler():
+    """ledger-reconcile.py as a module: one runner and one reading of "is this a run" for ledger and register."""
     spec = importlib.util.spec_from_file_location("ledger_reconcile", os.path.join(HERE, "ledger-reconcile.py"))
     lr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lr)
+    return lr
+
+
+def runner(root, notes):
+    """run(cmd) -> 'pass'|'fail'|'timeout'|'error'|'not permitted'."""
+    lr = reconciler()
     cfg = json_file.load(rules(root, "ledgers.json"), {}, notes=notes) or {}
     allowed = cfg.get("allowed") or lr.ALLOWED
     timeout = int(cfg.get("register_timeout_s") or 30)
@@ -210,7 +217,7 @@ def check_refusal(value, run):
 INSTANCE_WIRING = (".claude/settings.json", ".claude/settings.local.json", ".claude/rules/stop-checks.json")
 CORE_WIRING = ("hooks/hooks.json", "hooks/pretool-gates.json")
 REPLAY_N = re.compile(r"\b(\d+)\s*(?:of|/)\s*(\d+)\b")
-PROBE_ONLY = {"test", "[", "grep", "ls", "cat", "wc", "head", "tail", "diff", "true", ":"}
+NOTE_KEY = re.compile(r"^(?:_|(?:note|why|reason|comment|description)$)")   # prose beside the wiring, not wiring
 SCRIPT_IN = re.compile(r"[\w$./{}\"-]*?([\w./-]+\.(?:cjs|js|mjs|py|sh))")
 
 
@@ -220,9 +227,13 @@ def root_fix_unproven(root, carrier, carrier_test, replay, run):
     missing:
     (1) EXISTS   - --carrier names the file of the mechanism (relative to the brain root);
     (2) WIRED    - a hook or stop check names it, or a script one of those names reads it (a carrier without a trigger
-                   is the second-to-last step);
-    (3) TESTED   - --carrier-test is a fixture command that RUNS green now, not a probe of a file or a word;
-    (4) REPLAYED - --replay states "<n> of <m>" with n >= 1: run over the history, the fix catches the incident and kin."""
+                   is the second-to-last step); a note or a reason beside the wiring is prose and wires nothing;
+    (3) TESTED   - --carrier-test is a fixture command that RUNS green now, not a probe of a file or a word, and it is
+                   THIS mechanism's fixture: the command or a script it starts names the carrier's file;
+    (4) REPLAYED - --replay states "<n> of <m>" with n >= 1 and m >= 2: run over the history, the fix catches the
+                   incident and kin. "1 of 1" is the incident itself.
+    (2)-(4) sharpened by audit-audit 2026-12-21 AA-7: an empty gate named only in a `_note`, with `git status` as its
+    test and "1 of 1" as its replay, read as proven all four ways."""
     car = carrier.split()[0] if carrier and carrier.split() else ""
     if not car or not os.path.isfile(os.path.join(root, car)):
         return "(1) --carrier names no existing FILE"
@@ -232,17 +243,54 @@ def root_fix_unproven(root, carrier, carrier_test, replay, run):
                 "~/.claude/settings.json), and no script those wire reads it - built but never triggered")
     if not carrier_test:
         return "(3) --carrier-test, the fixture command of the mechanism, is missing"
-    head = carrier_test.split()[0] if carrier_test.split() else ""
-    if head in PROBE_ONLY:
-        return f"(3) --carrier-test `{head} ...` is a probe of a file or a word, no fixture - name the suite that runs the mechanism"
+    if reconciler().form_only(carrier_test):
+        return f"(3) --carrier-test `{carrier_test[:60]}` is a probe of a file or a word, no fixture - name the suite that runs the mechanism"
+    if not tests_carrier(root, carrier_test, rel):
+        return (f"(3) --carrier-test `{carrier_test[:60]}` names {os.path.basename(rel)} nowhere, neither in the command nor in a "
+                "script it starts - it is another mechanism's fixture")
     res = run(carrier_test)
     if res != "pass":
         return f"(3) --carrier-test did not pass ({res})"
     pairs = [(int(n), int(m)) for n, m in REPLAY_N.findall(replay or "")]
-    if not pairs or any(n < 1 for n, _ in pairs):
-        return ('(4) --replay names no "<n> of <m>" with n >= 1, or one of its counts is 0 (the fix run over the history, '
-                'the incident among the hits)')
+    if not pairs or any(n < 1 or m < 2 for n, m in pairs):
+        return ('(4) --replay names no "<n> of <m>" with n >= 1 and m >= 2, or one of its counts is 0 (the fix run over the '
+                'history, the incident among the hits; "1 of 1" is the incident itself)')
     return None
+
+
+def tests_carrier(root, cmd, rel):
+    """The fixture names the carrier: in the command (`node <carrier> --selftest`) or in a script the command starts."""
+    base = os.path.basename(rel)
+    if base in cmd:
+        return True
+    for m in SCRIPT_IN.finditer(cmd):
+        try:
+            if base in open(os.path.join(root, m.group(1)), encoding="utf-8", errors="replace").read():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def wiring_text(raw):
+    """The strings of a wiring file without its prose (NOTE_KEY). A file that is no JSON is read as it stands."""
+    try:
+        data = json.loads(raw.lstrip("\ufeff"))
+    except ValueError:
+        return raw
+    out, todo = [], [data]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if not NOTE_KEY.match(k):
+                    out.append(k)
+                    todo.append(v)
+        elif isinstance(x, list):
+            todo += x
+        elif isinstance(x, str):
+            out.append(x)
+    return "\n".join(out)
 
 
 def wired_carrier(root, rel):
@@ -253,7 +301,7 @@ def wired_carrier(root, rel):
     texts = []
     for f in files:
         try:
-            texts.append(open(f, encoding="utf-8").read().replace("\\\\", "/"))
+            texts.append(wiring_text(open(f, encoding="utf-8").read()).replace("\\", "/"))
         except OSError:
             pass
     try:

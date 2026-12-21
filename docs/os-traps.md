@@ -133,9 +133,9 @@ known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
-note-2026-12-21: scripts/case-register.py +11 - read: paths are joined only to open files; the register path and the
+note-2026-12-21: scripts/case-register.py +12 - read: paths are joined only to open files; the register path and the
            carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
-known:     scripts/case-register.py=11
+known:     scripts/case-register.py=12
 instances: 5
 repeat:    yes
 status:    closed

@@ -831,7 +831,11 @@ def main():
                     "grep -q x docs/x.md", "docs/x.md", "./README.md", '"C:\\Program Files\\nodejs\\node.exe" -e 1',
                     # review of #1095 at 680de967: an interpreter by relative path keeps its inline flag; --test after
                     # inline text is that program's argv
-                    ".venv/bin/python -c 1", "./node_modules/.bin/node -e 1", "node -e 1 --test"):
+                    ".venv/bin/python -c 1", "./node_modules/.bin/node -e 1", "node -e 1 --test",
+                    # audit-audit 2026-12-21 AA-6: a mention in a PR's text, a git call that always exits 0, a JSON parse
+                    "gh pr list -R o/r --state merged --search '\"my-id\" in:body' --json number --jq length | grep -qvx 0",
+                    "gh pr list --search 'my-id in:title' --json number", "grep -q x y.cjs && git status",
+                    "git -C core status --porcelain", "python3 -m json.tool state.json"):
             ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
         for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
                     "timeout 30 bash run.sh", "test -f a && python3 check.py",
@@ -854,11 +858,14 @@ def main():
                     "ssh -e none host bash x.sh", "ssh host -- bash x.sh", "node --test",
                     '"C:\\Program Files\\nodejs\\node.exe" scripts/x.cjs',
                     # review of #1095 at 680de967: the same interpreters with a script stay runs
-                    ".venv/bin/python scripts/x.py", "./node_modules/.bin/node scripts/x.cjs", "node --test --watch"):
+                    ".venv/bin/python scripts/x.py", "./node_modules/.bin/node scripts/x.cjs", "node --test --watch",
+                    # audit-audit 2026-12-21 AA-6: the answer of a running service
+                    "curl -s -o /dev/null -w '%{http_code}' https://example.org/x | grep -qx 200"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
         ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
            "form-ok: three characters declare nothing, a reason does")
-        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
+        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "gh pr list --state open --json number --jq length | grep -qx 0",
+                    "git show HEAD --stat", "git merge-base --is-ancestor a b"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
         rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")
         res = json.loads(out)
