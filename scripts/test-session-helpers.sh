@@ -107,6 +107,10 @@ case "$(ctxline 30 1000000)" in *"Ctx 30% of 1M"*) ok "statusline writes a milli
 CW="$X/cw"; mkdir -p "$CW/.claude"; printf '%s\n' '{"modelSettings":{"m-1":{"autoCompactWindow":533000}}}' > "$CW/.claude/settings.json"
 cwline="$(printf '{"model":{"id":"m-1"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":77,"context_window_size":1000000}}' "$XN/cw" | node "$(resolve helpers/statusline.cjs)" 2>/dev/null)"
 case "$cwline" in *"Ctx 77% of 533k (model 1M)"*) ok "statusline names the compact window and the model's beside it";; *) bad "compact window not named: $cwline";; esac
+# measured 2026-12-21: with no compact window set for the model, used_percentage counted against an unnamed default (100 at 427k of 1M)
+usage() { printf '{"model":{"id":"%s"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":100,"context_window_size":1000000,"current_usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":426330}}}' "$1" "$XN/cw" | node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
+case "$(usage m-2)" in *"Ctx 42% of 1M"*) ok "statusline computes the percentage against the model's window it names";; *) bad "percentage not of the named window: $(usage m-2)";; esac
+case "$(usage m-1)" in *"Ctx 80% of 533k (model 1M)"*) ok "statusline computes the percentage against the compact window it names";; *) bad "percentage not of the compact window: $(usage m-1)";; esac
 rm -rf "$CW"
 case "$(ctxline 63)" in *"context high"*|*" of "*) bad "warning or window without a size: $(ctxline 63)";; *"Ctx 63%"*) ok "statusline without a window size shows the percentage alone, no warning";; *) bad "no Ctx at 63 %";; esac
 

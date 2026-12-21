@@ -89,7 +89,7 @@ process.stdin.on('end', () => {
   win('5h', d.rate_limits?.five_hour);
   win('7d', d.rate_limits?.seven_day);
 
-  const ctx = d.context_window?.used_percentage;
+  let ctx = d.context_window?.used_percentage;
   // the window the percentage counts against, beside it (operator 2026-12-18, translated: show the current maximum
   // context instead of the warning, so it is clear what the percentage refers to). Measured 2026-12-18: with an
   // autoCompactWindow in modelSettings the percentage is of THAT window while context_window_size still names the
@@ -101,6 +101,13 @@ process.stdin.on('end', () => {
     .map((n) => path.join(d.workspace.project_dir, '.claude', n)) : [])]) {
     try { const w = JSON.parse(fs.readFileSync(f, 'utf8')).modelSettings?.[d.model?.id]?.autoCompactWindow; if (w > 0) compactWin = w; } catch {} // CHECK-OK: a missing or unreadable settings file names no window, the percentage still shows
   }
+  // the percentage is computed against the window named beside it, never taken over: a model without its own
+  // autoCompactWindow entry gets a harness default no field names (measured 2026-12-21, Opus 5.6: 427k tokens read
+  // used_percentage 100 with context_window_size 1000000, so the line said "100% of 1M" where 42% was true)
+  const u = d.context_window?.current_usage;
+  const tokens = u ? (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) : 0;
+  const win0 = compactWin > 0 ? (modelWin > 0 ? Math.min(compactWin, modelWin) : compactWin) : modelWin;
+  if (tokens > 0 && win0 > 0) ctx = Math.min(100, tokens / win0 * 100);
   const fmtTok = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`;
   const of = compactWin > 0 ? ` of ${fmtTok(compactWin)}` + (modelWin > 0 && modelWin !== compactWin ? ` (model ${fmtTok(modelWin)})` : '') : modelWin > 0 ? ` of ${fmtTok(modelWin)}` : '';
   if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%${of}`);
