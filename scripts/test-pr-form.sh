@@ -45,6 +45,14 @@ node "$W" body --text "$T/own.md" --out "$T/own-body.md" --risk-why "a reason lo
 node "$W" body --text "$T/content.md" --out "$T/short.md" --risk-why "short" --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "10 characters" "$T/err" && ok "body: refuses a risk reason content-review-gate would not count" || bad "body: short risk reason accepted"
 
+# a checkout standing on the base is not the PR's: its floor is refused, never applied (2026-12-21)
+G checkout -q -B main origin/main
+node "$W" body --text "$T/content.md" --out "$T/onbase.md" --risk-why "a reason long enough" --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "give --repo" "$T/err" && [ ! -e "$T/onbase.md" ] && ok "body: a checkout on the base is refused, naming --repo" || bad "body: floor read from a checkout on the base"
+G checkout -q feat/some-thing
+node "$W" body --text "$T/content.md" --out "$T/onbranch.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+[ $? = 0 ] && ok "body: control - the branch checkout still writes" || bad "body: branch checkout refused"
+
 # high above the files' floor names its harm; at or below the floor nothing more is asked (operator 2026-12-20)
 G checkout -qb feat/plain origin/main; mkdir -p "$T/repo/scripts"; printf 'z\n' > "$T/repo/scripts/plain.py"; G add -A; G commit -qm plain
 B() { node "$W" body --text "$T/content.md" --out "$T/$1" --risk "$2" --risk-why "a reason long enough" --repo "$T/repo" "${@:3}" >/dev/null 2>"$T/err"; }

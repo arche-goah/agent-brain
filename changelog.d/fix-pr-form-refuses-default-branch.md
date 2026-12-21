@@ -1,0 +1,1 @@
+- pr-form body refuses a checkout that stands on the base (test: T1 - scripts/test-pr-form.sh: a checkout on the base is refused naming --repo (red before the fix), control: the branch checkout still writes) (level: writer; higher: design — which checkout a PR lives in is known only to the caller; the writer can only refuse the one that cannot be it; debt: none)
