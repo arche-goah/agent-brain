@@ -44,6 +44,9 @@ if [ "${1:-}" = "--fixtures-only" ]; then FIXTURES_ONLY=1; shift; fi
 
 ROOT="${1:-${CLAUDE_PROJECT_DIR:-$DEFAULT_ROOT}}"
 cd "$ROOT" || exit 1
+# The start choice of the session that runs this (topic, kind, tool profile) is no property of the subject: a fixture that
+# inherits it is red in a topic session and green by hand (audit-audit 2026-12-21, AA-13). Taken off once, for all of them.
+for v in $(compgen -e | grep -aE '^(CLAUDE_SESSION_|TOPIC_SESSION_)'); do unset "$v"; done
 fail=0
 unproven=0
 
