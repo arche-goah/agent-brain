@@ -83,6 +83,10 @@
  * hit by shared words alone goes to a model that judges the matter (`repeats_known_question`); the record's own sentence
  * inside the new question still holds without it, and no verdict keeps the hold.
  *
+ * Language (2026-12-21): the question tool's text is judged by reply-language-gate.cjs (`config` + `judge`, its word
+ * lists and stripping), so a question in English to an operator whose instance declares another language is refused
+ * before it is shown. No declared language = no check.
+ *
  * Fixture: scripts/test-question-gate.sh.
  */
 const fs = require('fs');
@@ -499,10 +503,42 @@ function doneLedgerIds(input, qs) {
   return [];
 }
 
+/** The question tool's text in the instance's declared chat language, judged by reply-language-gate.cjs - the one
+ *  reader, word lists and config of the reply check. null = passes (no declared language, or not English). */
+function wrongLanguage(input, qs) {
+  try {
+    const rl = require('./reply-language-gate.cjs');
+    const cfg = rl.config(root(input.cwd));
+    if (!cfg) return null;
+    // fields one per line, so the reader's line rules (a `> ` quote line) stay per field
+    const text = qs.map((q) => [q.question, q.header, ...((q.options || []).map((o) => `${o.label || ''}\n${o.description || ''}`))].join('\n')).join('\n');
+    const r = rl.judge(text, cfg);
+    return r.english ? { ...r, lang: cfg.lang } : null;
+  } catch (e) { return null; }  // CHECK-OK: no reader = the question goes on, as before this check
+}
+
 function preTool(input) {
   if (String(input.tool_name || '') !== 'AskUserQuestion') return;
   const qs = ((input.tool_input || {}).questions || []);
   if (!Array.isArray(qs) || !qs.length) return;
+  // The question in the operator's language (2026-12-21, macOS instance: a decision went out through this tool in
+  // English right after English peer messages and code; the operator: "German please". The reply-language Stop check
+  // reads only the closing reply, never this tool's input. Replay over that instance's question calls since
+  // 2026-11-01: 1977 calls, 27 English, 0 false alarms). First, before the checks that call out to other processes.
+  const wl = wrongLanguage(input, qs);
+  if (wl) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason:
+          `QUESTION-GATE: the question is English (${wl.en} English, ${wl.declared} ${wl.lang} function words); this instance `
+          + `declares "${wl.lang}" as the operator's language (.claude/rules/reply-language.json). Ask it again in that language - `
+          + 'question, header and options. Code, paths and names in backticks do not count.',
+      },
+    }));
+    return;
+  }
   // The mode question ("continue autonomously?") is asked ALONE, after every step that opens a
   // dialog. Measured 2026-10-26 on the macOS instance: the operator answered "yes, change the rule
   // file" and "continue autonomously" in ONE call; the edit ran afterwards, its permission dialog
