@@ -833,8 +833,8 @@ def main():
                     # inline text is that program's argv
                     ".venv/bin/python -c 1", "./node_modules/.bin/node -e 1", "node -e 1 --test",
                     # audit-audit 2026-12-21 AA-6: a mention in a PR's text, a git call that always exits 0, a JSON parse
-                    "gh pr list -R o/r --state merged --search '\"my-id\" in:body' --json number --jq length | grep -qvx 0",
-                    "gh pr list --search 'my-id in:title' --json number", "grep -q x y.cjs && git status",
+                    "gh pr list -R o/r --limit 100 --state merged --search '\"my-id\" in:body' --json number --jq length | grep -qvx 0",
+                    "gh pr list --limit 100 --search 'my-id in:title' --json number", "grep -q x y.cjs && git status",
                     "git -C core status --porcelain", "python3 -m json.tool state.json"):
             ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
         for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
@@ -864,7 +864,7 @@ def main():
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
         ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
            "form-ok: three characters declare nothing, a reason does")
-        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "gh pr list --state open --json number --jq length | grep -qx 0",
+        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "gh pr list --limit 100 --state open --json number --jq length | grep -qx 0",
                     "git show HEAD --stat", "git merge-base --is-ancestor a b"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
         rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")
