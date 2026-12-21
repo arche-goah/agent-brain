@@ -779,6 +779,22 @@ pre_in "control: a full Write keeping an earlier turn's comment (on disk, CRLF) 
   '{"file_path":"models/stale_holder.py","content":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2\n"}' deny Write
 pre_in "a full Write adding the comment to a file without it frees it" "$T/p1.jsonl" \
   '{"file_path":"models/new_holder.py","content":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2\n"}' allow Write
+# 2026-12-21 (macOS instance, a suite worktree): the MCP server's own source (mcp/src/*.ts) of a tool suite was held as an
+# instance file - the folder list knows no mcp/, and no suite ships a carrier-paths.json. A repo whose git top carries a
+# plugin manifest is a tool repo: its code is the carrier by construction; a carrier-paths.json still decides where present.
+PLG="$T/plg"; git init -q "$PLG" && mkdir -p "$PLG/.claude-plugin" "$PLG/mcp/src"
+printf '%s\n' '{"name": "demo-suite"}' > "$PLG/.claude-plugin/plugin.json"
+pre "the MCP source of a plugin repo is the carrier" "$T/p1.jsonl" "$(native "$PLG")/mcp/src/x.ts" allow
+NPL="$T/npl"; git init -q "$NPL" && mkdir -p "$NPL/mcp/src"
+pre "control: the same file in a repo without a plugin manifest still holds" "$T/p1.jsonl" "$(native "$NPL")/mcp/src/x.ts" deny
+PLC="$T/plc"; git init -q "$PLC" && mkdir -p "$PLC/.claude-plugin" "$PLC/.claude/rules" "$PLC/mcp/src"
+printf '%s\n' '{"name": "demo-suite"}' > "$PLC/.claude-plugin/plugin.json"
+printf '%s\n' '{"carrier_paths": ["lib/**"]}' > "$PLC/.claude/rules/carrier-paths.json"
+pre "control: a plugin repo whose carrier-paths.json lists only lib/** holds mcp/src" "$T/p1.jsonl" "$(native "$PLC")/mcp/src/x.ts" deny
+PLD="$T/pld"; git init -q "$PLD" && mkdir -p "$PLD/.claude-plugin/plugin.json" "$PLD/mcp/src"
+pre "control: a plugin.json that is no file (an empty folder of that name) makes no plugin repo" "$T/p1.jsonl" "$(native "$PLD")/mcp/src/x.ts" deny
+{ user "go"; asst "Cause: the save tool did not mark the show unsaved."; write "$PLG/mcp/src/unsaved.ts"; write "$CWD/$REG"; } > "$T/t14.jsonl"
+check "Stop check: a plugin repo's source counts as the mechanism write" "$T/t14.jsonl" allow "$CWD"
 { user "make the tab narrower"; asst "ok"; } > "$T/p4.jsonl"
 pre "negative control: an order, no correction" "$T/p4.jsonl" "models/card-holder/card_holder.py" allow
 # 2026-12-13: a sub-agent's call carries the PARENT's transcript_path plus agent_id; its turn is its own file. The parent's
