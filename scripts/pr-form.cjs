@@ -55,6 +55,9 @@ const git = (dir, a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8
 function branchFiles(repo, base) {
   let ref = base ? `origin/${base}` : '';
   if (!ref) try { ref = git(repo, ['rev-parse', '--abbrev-ref', 'origin/HEAD']); } catch (e) { ref = 'origin/main'; }
+  // a checkout standing on the base itself is not the PR's: its files would set a floor for some other change
+  // (2026-12-21: run from the brain checkout on main, the floor read low and refused the high that ci.yml asked for)
+  if (`origin/${git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])}` === ref) throw new Error(`stands on ${ref.slice(7)}, the base`);
   const names = new Set(git(repo, ['diff', '--name-only', '--no-renames', `${ref}...HEAD`]).split('\n'));
   for (const l of git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n')) if (l.length > 3) names.add(l.slice(3).trim());
   return [...names].filter(Boolean);
@@ -70,7 +73,9 @@ function body(o) {
   const crg = require(path.join(CORE, 'helpers', 'content-review-gate.cjs'));
   const repo = one(o, 'repo') || process.cwd();
   let fl = { risk: 0, why: '' };
-  try { fl = crg.floor(branchFiles(repo, one(o, 'base'))); } catch (e) { console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
+  try { fl = crg.floor(branchFiles(repo, one(o, 'base'))); } catch (e) {
+    if (/the base$/.test(e.message)) return refuse(`${repo} ${e.message} - not the PR's checkout: give --repo <the PR's checkout>`);
+    console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
   const asked = one(o, 'risk') ? crg.RISKS.indexOf(one(o, 'risk')) : 0;
   if (asked < 0) return usage();
   const above = crg.RISKS[asked] === 'high' && asked > fl.risk, harm = (one(o, 'high-because') || '').trim();
