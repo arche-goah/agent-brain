@@ -195,4 +195,25 @@ check "the deferred order's own turn owes no decisions" "$T/dfr1.jsonl" "$B" all
 check "a timer turn inside the deferred window owes no decisions" "$T/dfr2.jsonl" "$B" allow
 { user "work through the open points autonomously"; user "what is open for me? and once you are ready for the train build, put the train-build question to me"; asst "Two decisions are open: the worktrees and the release."; } > "$T/dfr3.jsonl"
 check "a prompt that asks what is open AND defers still owes the question tool" "$T/dfr3.jsonl" "$B" block
+# A topic session counts only the ledgers inside the paths it claimed (2026-12-21, macOS instance: asked "did you need
+# anything else in TD?" in a light-installation session, the check demanded three website decisions from another topic's
+# ledger; the operator: "is that your topic?"). A session without claims still sees every ledger.
+TS="$T/topic"; mkdir -p "$TS/.claude/rules" "$TS/docs/web" "$TS/docs/light" "$TS/.claude-state/session-areas"
+printf '%s\n' '{"ledgers":["docs/web/open.md","docs/light/open.md"]}' > "$TS/.claude/rules/ledgers.json"
+printf '%s\n' '- [ ] Phone layout of the start page' '  - class: decision' '  - circle: B' > "$TS/docs/web/open.md"
+printf '%s\n' '- [ ] Tune the fade' '  - class: todo' > "$TS/docs/light/open.md"
+claim() { printf '{"id":"%s","areas":{},"claims":[{"path":"%s","note":"topic"}],"told":[]}' "$1" "$(native "$2")" > "$TS/.claude-state/session-areas/$1.json"; }
+claim s-light "$TS/docs/light"; claim s-web "$TS/docs/web"
+checks() { # $1 label, $2 transcript, $3 session id, $4 block|allow
+  local out
+  out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"%s"}' "$(native "$2")" "$(native "$TS")" "$3" | CLAUDE_PROJECT_DIR="$(native "$TS")" node "$(native "$G")" 2>&1)
+  case "$out" in
+    *'"decision":"block"'*) [ "$4" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}";;
+    *) [ "$4" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";;
+  esac
+}
+f="$T/topic.jsonl"; { user "fade done"; asst "done"; user "anything open for me?"; asst "Nothing for the light."; } > "$f"
+checks "a topic session: another topic's decision does not count" "$f" s-light allow
+checks "the topic session that claimed that ledger still owes it (control)" "$f" s-web block
+checks "a session without claims still sees every ledger (control)" "$f" s-none block
 [ "$fail" = 0 ] && echo "decision-presentation-gate: all cases pass" || { echo "decision-presentation-gate: FAILURES"; exit 1; }
