@@ -1035,6 +1035,28 @@ function callComment(ti, file) {
     }).filter((x) => x !== null).join('\n');
 }
 
+/** An Edit or MultiEdit whose only change is removing escape comment lines (`# Carrier: none - ...`): the cleanup the
+ *  hold itself asks for ("remove it with the next edit"). Measured 2026-12-21 on the macOS instance (a suite worktree):
+ *  that edit adds no comment, so nothing freed it and the escape line stayed in the file. Every removed line must be such
+ *  a comment, nothing may be added, and no other line may change. */
+function escapeOnlyRemoval(ti, rxNone) {
+  const t = ti || {};
+  const pairs = Array.isArray(t.edits) ? t.edits : [t];
+  let removed = 0;
+  const escape = (l) => {
+    const m = /^\s*(?:<!--|#+|\/\/+|--|;+|\/?\*+)[ \t]*(.*?)(?:\s*-->)?\s*$/.exec(l);
+    return Boolean(m) && rxNone.test(m[1]);
+  };
+  for (const e of pairs) {
+    if (!e || typeof e.old_string !== 'string' || typeof e.new_string !== 'string') return false;
+    const oldL = e.old_string.split(/\r?\n/);
+    const kept = oldL.filter((l) => !escape(l));
+    if (kept.join('\n') !== e.new_string.split(/\r?\n/).join('\n')) return false;
+    removed += oldL.length - kept.length;
+  }
+  return removed > 0;
+}
+
 function preGate(input) {
   const tool = input.tool_name || '';
   if (!/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) || !input.transcript_path) return;
@@ -1063,6 +1085,7 @@ function preGate(input) {
   if (writes.some(isMechanismWrite)) return;
   const rxNone = loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu');
   if (causeIn(texts, rxNone) || causeIn([callComment(input.tool_input, path.resolve(cwd, target))], rxNone)) return;
+  if (escapeOnlyRemoval(input.tool_input, rxNone)) return;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
