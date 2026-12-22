@@ -86,7 +86,7 @@ finding count, "our two findings" read as open, a Cost line under 25 characters)
 (#970, #979). So the form is checked once, when the review is WRITTEN:
 
 ```
-python3 scripts/review-post.py <owner/repo> <pr> --kind content|os|content+os|release \
+python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release \
   --verdict approve|changes-requested --model <the model it ran on> --details-file <what you read and ran> \
   [--os macOS|Windows|Linux] [--fit … --design … --cost … --gaps …] \
   [--finding <builder> blocking|non-blocking <what>]… [--member <n> approve|changes-requested <reason>]…
@@ -94,7 +94,10 @@ python3 scripts/review-post.py <owner/repo> <pr> --kind content|os|content+os|re
 
 It refuses, with the fix, every form a reader would not count: a missing or thin label (the gate's own `missing()`),
 a model of no known family, a finding without a builder, a member reason under 10 characters, an approve over a
-blocking finding, no full head, no instance key, a content review of your own PR. It writes the body next to the
+blocking finding, no instance key, a content review of your own PR - and a `--head` that is not the PR's head any
+more: the verdict names the head that was READ, so a PR that moved between the read and the post is refused with the
+command that shows what came in (2026-12-22: 3 of 72 reviews of one run had named a head nobody had read, a merge of
+the base had landed in between). It writes the body next to the
 details file and prints the `gh pr comment … --body-file …` line; you run that line (the text guards read only the
 command the tool runs). The body carries the usual lines for older readers, then ONE review block, then the key:
 

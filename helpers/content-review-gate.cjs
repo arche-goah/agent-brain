@@ -536,7 +536,7 @@ const block = (msg) => { console.error(`BLOCKED (content-review-gate): ${msg}`);
 // line against missing() before it posts existed, the hold text did not name it).
 // One wording, built per kind (second review of #1131: a .replace on the text and a charAt/slice would drift silently).
 const writerTail = (kind) => `writer checks each line before it posts and adds the review block the readers trust: python3 ` +
-  `"${path.join(__dirname, '..', 'scripts', 'review-post.py').replace(/\\/g, '/')}" (or \`python\`) <owner/repo> <pr> ` +
+  `"${path.join(__dirname, '..', 'scripts', 'review-post.py').replace(/\\/g, '/')}" (or \`python\`) <owner/repo> <pr> --head <the sha you read> ` +
   `--kind ${kind} --verdict approve|changes-requested --model <id> --details-file <file> --fit ... --design ... --cost ... --gaps ...`;
 const WRITER = `The ${writerTail('content')}`;
 
