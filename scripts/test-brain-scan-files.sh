@@ -132,6 +132,14 @@ expect "every checklist template section has an executor" pass "$(sections_cover
 { cat "$TEMPLATE"; printf '\n## 11. Planted section\n\n- [ ] nobody runs this\n'; } > "$TMP/mut-template.md"
 expect "a section without an executor is caught" fail "$(sections_covered "$WF" "$TMP/mut-template.md")"
 
+instance_sections() { # $1 = workflow: what prep names as extra reaches an agent of its own
+  grep -q "required: \[.*'extra_sections'\]" "$1" || echo "the machine step may leave extra_sections out"
+  grep -qE "^if \(EXTRA\.length\) SCANS\.push\(" "$1" || echo "no agent takes the sections only the instance has"
+}
+expect "sections only the instance has get an agent" pass "$(instance_sections "$WF")"
+grep -v '^if (EXTRA.length)' "$WF" > "$TMP/mut-extra.js"
+expect "a workflow that drops the instance's sections is caught" fail "$(instance_sections "$TMP/mut-extra.js")"
+
 expect "the machine step runs the shipped prep script" pass "$(machine_step "$WF")"
 grep -v 'brain-scan-prep.py' "$WF" > "$TMP/mut-machine.js"
 expect "a machine step without the script is caught" fail "$(machine_step "$TMP/mut-machine.js")"

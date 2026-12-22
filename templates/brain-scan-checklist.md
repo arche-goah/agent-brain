@@ -21,9 +21,10 @@
 > operator decisions are presented, and a finding seen a third time without a fix is settled -
 > source closed or accepted, by the AI unless the operator decides it better - not another line. Fixing happens in the session with the operator.
 >
-> **Every section has an executor** — a section nobody runs is a wish, measured twice. If you
-> add a section, give it one in `core/workflows/brain-scan.js` (`SECTION_EXECUTORS`); the
-> core fixture fails on a template section without one.
+> **Every section has an executor** — a section nobody runs is a wish, measured twice. A
+> section you add here under a number of its own (`## 7c. ...`, `## 12. ...`) is run by the scan's
+> "instance-sections" agent. A section added to this template needs an executor in
+> `core/workflows/brain-scan.js` (`SECTION_EXECUTORS`); the core fixture fails without one.
 
 ## 0. State model: `configured` vs. `verified`
 

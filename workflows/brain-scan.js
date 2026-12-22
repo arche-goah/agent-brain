@@ -24,6 +24,7 @@ export const meta = {
 //   commitments)                                         -> Machine (scripts/brain-scan-prep.py)
 //   1+3 permissions-hooks · 2 skills · 4 docs · 5 memory · 6 git-hygiene
 //   7 sota-claude-code + sota-mcp-security · 8 shared-memory   -> Scan agents
+//   any other numbered section the instance added (7c, 12)      -> Scan agent "instance-sections"
 // SECTION_EXECUTORS: 0=machine 1=permissions-hooks 2=skills 3=permissions-hooks 4=docs 5=memory 6=git-hygiene 7=sota 8=shared-memory 9=machine 10=machine
 
 // ── Configuration ──────────────────────────────────────────────────────────
@@ -221,7 +222,7 @@ const prep = await agent(
 ${PREP_CMD}
 Its LAST stdout line is a JSON object {"brain_scan_prep": {...}}. Return the inner object via StructuredOutput, values copied from that line — do not compute, summarise or re-run anything. If the command fails or prints no such line, return script_ok false and the error in error.`,
   { label: 'machine', phase: 'Machine', ...modelFor('machine', 'haiku'), effort: 'low', schema: {
-    type: 'object', required: ['script_ok', 'machine_findings', 'machine_ok', 'decision_due', 'deep_check'],
+    type: 'object', required: ['script_ok', 'machine_findings', 'machine_ok', 'decision_due', 'deep_check', 'extra_sections'],
     properties: {
       script_ok: { type: 'boolean' },
       error: { type: 'string' },
@@ -230,6 +231,7 @@ Its LAST stdout line is a JSON object {"brain_scan_prep": {...}}. Return the inn
       states: { type: 'object' },
       decision_due: { type: 'array', items: { type: 'string' }, maxItems: 200 },
       deep_check: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+      extra_sections: { type: 'array', items: { type: 'string' }, maxItems: 40 },
       ordered_open: { type: 'number' },
       machine_findings: { type: 'number' },
       machine_ok: { type: 'number' },
@@ -275,6 +277,10 @@ STEP 2 — only research with this list: MCP spec changes/deprecations since ${L
 STEP 3 — check the installation path of the found servers: lockfile respected? Lifecycle scripts allowed? Floating ranges? A server that reinstalls itself unpinned on every start is a finding.
 Name explicitly WHICH servers you found in the result — a section about servers that do not exist here is worthless.` },
 ]
+// Sections only this instance has. Without this agent they were skipped in silence (measured 2026-12-22: 7c, 7d).
+const EXTRA = prep.extra_sections || []
+if (EXTRA.length) SCANS.push({ slug: 'instance-sections', prompt: `These sections exist only in this instance's checklist: ${relay(EXTRA, 3000, 'extra_sections')}. Work through each one, all its checks. You may run the commands a section itself names, also when such a command updates its own record file; every other write stays forbidden. NOT started: a command the section says calls a model or needs the operator. A check you did not run is one INFO finding "not run: <section> - <why>", never silence; a section whose own end date has passed is one P2 finding.` })
+log(`sections only this instance has: ${EXTRA.length ? EXTRA.join(' | ') : 'none'}`)
 
 phase('Scan')
 const scanFile = (slug) => `${FINDINGS_DIR}/scan-${slug}.json`
