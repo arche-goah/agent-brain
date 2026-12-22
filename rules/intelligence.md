@@ -239,8 +239,8 @@ what came out (operator order 2026-11-15). Carrier `core/helpers/content-review-
 criteria `core/docs/content-review.md`.
 
 **Two model readers run beside the work** (opt-in, wired per brain): `intent-classifier` reads each operator prompt (run
-mode, conditions, corrections), `reply-classifier` the closing replies a Stop check asks about. Their verdict beats the word
-lists; no verdict = the words. **A check that timed out has not run**: neither passed nor failed, and reported as such.
+mode, conditions, corrections), `reply-classifier` the closing replies a Stop check asks about. Where a check reads
+one, its verdict can release or add to a word hit, as that check's header says; no verdict = the words. **A check that timed out has not run**: neither passed nor failed, and reported as such.
 
 History: core/docs/rule-history.md, "Model Routing".
 

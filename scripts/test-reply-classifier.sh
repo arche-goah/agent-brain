@@ -130,6 +130,13 @@ node -e 'require(process.argv[1]).replyReading(process.argv[2],"d5","Next I read
 od d5 "Next I read the draft." 300
 case "$(last)" in *'"session":"d5"'*) ok "on demand: a stale log does not stop the request";; *) bad "stale log: $(last)";; esac
 
+# without the flag the readers still ask, and nothing took the requests away (deep read of #1172, 2026-12-22)
+RD=$(node -e 'process.stdout.write(require(process.argv[1]).requestDir(process.argv[2]))' "$RR" "$LOG")
+rm -f "$RD"/*; ask d6 "An old one."; touch -t 202601010000 "$RD"/*; ask d6 "A fresh one."
+printf '{"session_id":"d7","transcript_path":"/nowhere/x.jsonl","last_assistant_message":"Done."}' | REPLY_CLASSIFIER_BIN="$S" node "$H"
+[ "$(find "$RD" -type f | wc -l | tr -d ' ')" = 1 ] && ok "without the flag: an old request is removed, a fresh one stays" || bad "leftovers: $(find "$RD" -type f | wc -l)"
+rm -f "$RD"/*
+
 # 6. replay budget: calls outside the hook are recorded with their script; past the limit a stated number is needed
 RP="$B/.claude-state/classifier-replays.jsonl"; rm -f "$RP"
 call() { REPLY_CLASSIFIER_BIN="$S" node -e 'try{require(process.argv[1]).modelVerdict("x","");process.stdout.write("ran")}catch(e){process.stdout.write(e.message)}' "$H"; }

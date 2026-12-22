@@ -290,17 +290,23 @@ function replay(n) {
 const DEMAND_MS = Number(process.env.REPLY_CLASSIFIER_DEMAND_MS || 9000);   // the stop dispatcher ends a check at 10 s
 const REQUEST_TTL_MS = 3600 * 1000;
 
-/** Does a reader need this reply? The request is taken (removed); older leftovers go with it. */
-function wanted(session, text) {
-  const mine = requestFile(LOG, session, text);
-  const until = Date.now() + DEMAND_MS;
+/** Requests nobody took, older than an hour. The readers write them with and without --on-demand, so both runs clear them. */
+function dropLeftovers(mine) {
   try {
-    if (!fs.existsSync(LOG)) { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.writeFileSync(LOG, '', { flag: 'a' }); }
     for (const f of fs.readdirSync(requestDir(LOG))) {
       const p = path.join(requestDir(LOG), f);
       if (p !== mine && Date.now() - fs.statSync(p).mtimeMs > REQUEST_TTL_MS) fs.unlinkSync(p);
     }
   } catch (e) { /* CHECK-OK: no request folder yet, or another run took a leftover */ }
+}
+
+/** Does a reader need this reply? The request is taken (removed). */
+function wanted(session, text) {
+  const mine = requestFile(LOG, session, text);
+  const until = Date.now() + DEMAND_MS;
+  try {
+    if (!fs.existsSync(LOG)) { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.writeFileSync(LOG, '', { flag: 'a' }); }
+  } catch (e) { /* CHECK-OK: without a log no reader asks; the wait below ends by its own limit */ }
   if (text.slice(0, SEEN).includes('?')) return true;
   for (;;) {
     try { fs.unlinkSync(mine); return true; } catch (e) { /* CHECK-OK: not asked for yet */ }
@@ -327,6 +333,7 @@ if (require.main === module) {
         const turns = turnsOf(lines);
         const t = turns[turns.length - 1];
         const text = String(inp.last_assistant_message || (t && t.last) || '');
+        dropLeftovers(requestFile(LOG, inp.session_id || '', text));
         if (text.trim() && (!a.includes('--on-demand') || wanted(inp.session_id || '', text))) {
           const { verdict, ms, usage, why } = modelVerdict(text, t ? digestOf(t) : '');
           record({ mode: 'hook', session: inp.session_id || '', ms, usage, model: verdict, ...(why ? { why } : {}), text: text.slice(-600), sha1: replySha1(text) });
