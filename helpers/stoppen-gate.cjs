@@ -264,6 +264,11 @@ function analyze(transcriptPath) {
   const events = [];
   const armed = new Set();
   const ended = new Set();
+  // The harness reports an end mostly in an `attachment` or `queue-operation` record, and a TaskStop may bring no report at
+  // all (deep review of #1200: 82 of 571 reported ends stood in a user record). So the raw lines are read for it, and what
+  // each start's result said is kept to match the task id a TaskStop names - as autonomous-idle-gate does.
+  for (const line of lines) for (const m of line.matchAll(WAITER_END)) ended.add(m[1]);
+  const said = new Map(); const stops = new Map();
   for (const line of lines) {
     if (!line.trim()) continue;
     let d;
@@ -271,16 +276,22 @@ function analyze(transcriptPath) {
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'user') {
-      for (const m of textOf(msg.content).matchAll(WAITER_END)) ended.add(m[1]);
       for (const id of asyncLaunches(msg.content)) armed.add(id);
       // a foreground command the harness moved itself (its time limit, auto-background): only its own result field says so
       if (d.toolUseResult && d.toolUseResult.backgroundTaskId && Array.isArray(msg.content)) {
         for (const b of msg.content) if (b && b.type === 'tool_result') armed.add(b.tool_use_id);
       }
+      for (const b of Array.isArray(msg.content) ? msg.content : []) {
+        if (!b || b.type !== 'tool_result') continue;
+        if (armed.has(b.tool_use_id)) { if (b.is_error) ended.add(b.tool_use_id); else said.set(b.tool_use_id, textOf([b])); }
+        const task = !b.is_error && stops.get(b.tool_use_id);
+        if (task) for (const [id, txt] of said) if (txt.split(/[^\w-]+/).includes(task)) ended.add(id);
+      }
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
         if (isWaiter(b)) armed.add(b.id);
+        if (b.type === 'tool_use' && b.name === 'TaskStop') stops.set(b.id, String((b.input && (b.input.task_id || b.input.shell_id)) || ''));
         // A wakeup never reports an end; it counts only inside the turn that set it.
         if (b.type === 'tool_use' && b.name === 'ScheduleWakeup') events.push({ wake: true });
         if (b.type === 'tool_use' && b.name === QUESTION_TOOL) events.push({ ask: true });

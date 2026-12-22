@@ -123,7 +123,8 @@ out="$(runv e2)"
 brain e3 '{"permissions":{"allow":["Bash(git status*)"]}}'; printf '%s\n' '{"env":{"X_MS":"0"}}' > "$T/e3/.claude/settings.local.json"
 out="$(runv e3)"
 [ -z "$out" ] && ok "an env value in settings.local.json is silent" || bad "local env value reported: '$out'"
-out="$("$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
+# env -u: a shell of a brain that took the template over exports the variable, and a set one is silent
+out="$(env -u CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS "$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
 case "$out" in *'CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS'*) ok "the shipped template moves long commands to the background";; *) bad "shipped template lacks the background time: '$out'";; esac
 
 # 7-11 the user half: autoMode lives only in ~/.claude/settings.json (classifier docs, 2026-10-26)

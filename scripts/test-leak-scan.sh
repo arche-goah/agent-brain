@@ -72,6 +72,12 @@ rm "$R/glued.md"
 printf 'drop %s.0.0/8 %s.0.0/12 %s.0.0/16\n' "10.0" "172.16" "192.168" > "$R/ranges.md"
 OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "the three RFC1918 range addresses are allowed" || fail "range address flagged: $OUT"
+printf 'drop %s.0.0/255.0.0.0 %s.0.0/255.240.0.0 %s.0.0/255.255.0.0\n' "10.0" "172.16" "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "the range's own dotted mask is allowed" || fail "range with its mask flagged: $OUT"
+printf 'net %s.0.0/255.255.255.0\n' "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && pass "a narrower dotted mask names a subnet and is found" || fail "narrow mask passed: $OUT"
 printf 'host %s.0.5\n' "192.168" > "$R/ranges.md"
 OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
 [[ $rc -eq 1 ]] && grep -q 'ranges.md:1' <<<"$OUT" && pass "a host beside the range address is still found" || fail "host passed: $OUT"

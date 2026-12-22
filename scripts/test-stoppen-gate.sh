@@ -175,6 +175,20 @@ run_case_turn waiter-moved-by-harness '"CI laeuft. Mache das jetzt, sobald sie g
 run_case_turn moved-only-quoted '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGQUOTED"
 run_case_turn moved-and-ended '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
 ${END/toolu_bg1/toolu_f1}"
+# The harness writes most ends as an attachment or a queue-operation record, and a TaskStop may bring none (deep review of #1200).
+NOTE='<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_f1</tool-use-id>\n<status>completed</status>\n</task-notification>'
+stopped() { printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_s1","name":"TaskStop","input":{"task_id":"'"$1"'"}}]}}' \
+  '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1","is_error":'"$2"',"content":"TaskStop b1"}]}}'; }
+run_case_turn moved-ended-attachment '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"$NOTE\"}}"
+run_case_turn moved-ended-queue '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"$NOTE\"}"
+run_case_turn moved-ended-taskstop '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+$(stopped b1 false)"
+run_case_turn moved-other-task-stopped '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$FGMOVED
+$(stopped b2 false)"
+run_case_turn moved-stop-refused '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$FGMOVED
+$(stopped b1 true)"
 # A Workflow always runs in the background; an Agent counts only when started in the
 # background (review finding from the Windows instance).
 WF='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_wf1","name":"Workflow","input":{"name":"x"}}]}}'

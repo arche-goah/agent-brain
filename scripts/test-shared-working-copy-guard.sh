@@ -211,6 +211,24 @@ probe "a later merge there with no owner is held (control)" "$TWO" "git -C $NEW_
 rm -f "$NGD/MERGE_HEAD"; tip swcg-other > "$NGD/MERGE_HEAD"
 printf '%s STARTS sess-B {"repo":"%s","sub":"merge","words":["swcg-other"]}\n' "$(node -p 'new Date().toISOString()')" "$NEW_N" >> "$TMP/.claude-state/shared-working-copy-guard.log"
 probe "a peer's later start in the same place wins (control)" "$TWO" "git -C $NEW_N add a.txt"        block sess-A
+# the value of an option names no commit (deep review of #1200): only swcg-other is taken in by these calls
+rm -f "$NGD/claude-op-owner"
+named() { # $1 what is really open there, $2 block|allow, $3... the git words
+  local open="$1" want="$2"; shift 2; rm -f "$TMP/.claude-state/shared-working-copy-guard.log" "$NGD/claude-op-owner" "$NGD/MERGE_HEAD"
+  git -C "$REPO" worktree remove --force "$NEW"
+  probe "start: $*" "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N $*" allow sess-A
+  git -C "$REPO" worktree add -q --detach "$NEW"; NGD="$(git -C "$NEW" rev-parse --absolute-git-dir)"
+  if [ "${*#rebase}" != "$*" ]; then mkdir -p "$NGD/rebase-merge"; tip "$open" > "$NGD/rebase-merge/onto"; else tip "$open" > "$NGD/MERGE_HEAD"; fi
+  probe "  ... with $open taken in" "$TWO" "git -C $NEW_N add a.txt" "$want" sess-A
+}
+for v in "-m swcg-foreign" "-qm swcg-foreign" "--into-name swcg-foreign" "-s ort -m swcg-foreign"; do
+  named swcg-foreign block merge $v swcg-other
+  named swcg-other allow merge $v swcg-other
+done
+named swcg-foreign block rebase swcg-other swcg-foreign
+named swcg-other allow rebase swcg-other swcg-foreign
+named swcg-other allow rebase --onto=swcg-other HEAD~1
+named swcg-foreign block rebase --onto swcg-other swcg-foreign
 git -C "$REPO" worktree remove --force "$NEW"
 # the other operations, each really run by git into a conflict after the same one-command start
 GF() { git -C "$NEW" -c user.name=fixture -c user.email=f@x "$@" >/dev/null 2>&1; }

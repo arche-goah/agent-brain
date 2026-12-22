@@ -298,6 +298,25 @@ function logLine(project, line) {
   try { fs.appendFileSync(path.join(project, '.claude-state', 'shared-working-copy-guard.log'), `${new Date().toISOString()} ${line}\n`); } catch (_) {}
 }
 const OPENS = { 'rebase-merge': ['rebase', 'pull'], 'rebase-apply': ['rebase', 'pull'], MERGE_HEAD: ['merge', 'pull'], CHERRY_PICK_HEAD: ['cherry-pick'], REVERT_HEAD: ['revert'] };
+/** The words of a call that can name what it takes in: no option, no value of one (`merge -m foreign own` names only
+ *  `own`), and of a rebase only its new base (`--onto`, else the first word). */
+const VALUE_OPTION = {
+  merge: /^(?:-[nqve]*[mFsX]|--(?:message|file|strategy|strategy-option|into-name|cleanup))$/,
+  rebase: /^(?:-[iqvf]*[sXx]|--(?:strategy|strategy-option|exec|whitespace))$/,
+  'cherry-pick': /^(?:-[enx]*[mX]|--(?:mainline|strategy|strategy-option|cleanup))$/,
+};
+VALUE_OPTION.pull = VALUE_OPTION.merge; VALUE_OPTION.revert = VALUE_OPTION['cherry-pick'];
+function namingWords(sub, args) {
+  const words = []; let onto = '';
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (sub === 'rebase' && a === '--onto') onto = args[++i] || '';
+    else if (sub === 'rebase' && a.startsWith('--onto=')) onto = a.slice(7);
+    else if (VALUE_OPTION[sub] && VALUE_OPTION[sub].test(a)) i++;
+    else if (!a.startsWith('-')) words.push(a);
+  }
+  return sub !== 'rebase' ? words : onto ? [onto] : words.slice(0, 1);
+}
 /** Does the open operation take in what the logged call names? Merge heads, the picked commit, or a rebase's `onto`. */
 function takesIn(top, opPath, call) {
   const op = path.basename(opPath);
@@ -363,7 +382,7 @@ process.stdin.on('end', () => {
   for (const call of calls) {
     const top = topLevel(call.repo);
     if (!top) {
-      if (sid && !fs.existsSync(call.repo) && (judge(call) || {}).starts) logLine(project, `STARTS ${sid} ${JSON.stringify({ repo: call.repo, sub: call.sub, words: call.args.filter((a) => !a.startsWith('-')) })}`);
+      if (sid && !fs.existsSync(call.repo) && (judge(call) || {}).starts) logLine(project, `STARTS ${sid} ${JSON.stringify({ repo: call.repo, sub: call.sub, words: namingWords(call.sub, call.args) })}`);
       continue;
     }
     const gd = gitDir(top);
