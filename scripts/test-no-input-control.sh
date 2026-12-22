@@ -7,6 +7,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 G="$HERE/../helpers/no-input-control.cjs"
+. "$HERE/git-sandbox.sh"   # no git runs here; test-git-sandbox.sh reads the push lines in the case texts as calls
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 fail=0
