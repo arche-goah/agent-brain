@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PREP = str(Path(__file__).resolve().parent / "brain-scan-prep.py")
@@ -385,6 +386,31 @@ with tempfile.TemporaryDirectory() as d:
     commit("2026-10-25", base + [{"mode": "block"}, {"mode": None}])
     got = bsp.new_holds(h, "2026-10-21")
     check(got == [], "a new row with no label, marker or cmd is not counted")
+
+    # review of #1087: the model-fit record is read by the scan, one line
+    mf = Path(d) / "mf"
+    (mf / ".claude-state").mkdir(parents=True)
+    nowi = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+    rows = [{"at": nowi, "type": "Explore", "model": "haiku", "called": "claude-opus-5-5", "ran": "opus",
+             "why": "collecting file names", "flaw": "says haiku"},
+            {"at": nowi, "type": "Explore", "model": "haiku", "called": "haiku", "ran": "haiku", "why": "reading the listing"}]
+    (mf / ".claude-state" / "agent-spawns.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    got = bsp.model_fit(mf)
+    check(len(got) == 1 and got[0]["severity"] == "P2" and "1 spawn(s) over" in got[0]["title"] and "1 with a missing" in got[0]["title"],
+          "the scan names spawns over their class and with a flawed Model line, one line")
+    (mf / ".claude-state" / "agent-spawns.jsonl").write_text(json.dumps(rows[1]) + "\n", encoding="utf-8")
+    got = bsp.model_fit(mf)
+    check(len(got) == 1 and got[0]["severity"] == "INFO", "control: fitting spawns only give a note")
+    check(bsp.model_fit(Path(d) / "nothing-here") == [], "no record: no line")
+
+    # 2026-12-22: sections an instance added (7c, 7d) were skipped without a word
+    wf = "// SECTION_EXECUTORS: 0=machine 7=sota 8=shared-memory\n"
+    cl = ("## 0. State\n## 5b. Shared memory (repo)\n## 7. SOTA\n## 7b. Invariant register\n"
+          "## 7c. Case register\n## 12. Own section\n## Deep check\n")
+    check(bsp.extra_sections(cl, wf) == ["7c. Case register", "12. Own section"],
+          "sections without an executor are named; numbered, titled and unnumbered ones that have one are not")
+    check(bsp.extra_sections("## 7. SOTA\n", wf) == [], "control: a checklist with the core's sections names none")
+    check(len(bsp.extra_sections("## 7. SOTA\n", "no executor line")) == 1, "an unreadable executor list covers nothing")
 
 print(f"brain-scan-prep-test: {'all checks passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

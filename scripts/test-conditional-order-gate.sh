@@ -93,6 +93,21 @@ mk "$T/commit-says-push.jsonl" '"after the mac answers, push it"' 0 ''
 run_case commit-says-push allow Bash '{"command":"git commit -q -m \"push after review\""}'
 mk "$T/push-via-C.jsonl" '"after the mac answers, push it"' 0 ''
 run_case push-via-C block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
+# shared-memory-post.py --push pushes without a `git push` in the line (review of #1141, 2026-12-21)
+SMP='python''3 core/scripts/shared-memory-post.py reply --area core --to mac --title t --answers x'
+mk "$T/sm-post.jsonl" '"after the mac answers, push it"' 0 ''
+run_case sm-post block Bash "{\"command\":\"$SMP --push\"}"
+run_case sm-post block Bash "{\"command\":\"env -C /x/brain $SMP --push\"}"
+run_case sm-post block PowerShell "{\"command\":\"$SMP --push\"}"
+run_case sm-post allow Bash "{\"command\":\"$SMP\"}"
+run_case sm-post allow Bash "{\"command\":\"$SMP --push --help\"}"
+run_case sm-post allow Bash '{"command":"grep -n -- --push core/scripts/shared-memory-post.py"}'
+run_case sm-post allow Bash "{\"command\":\"git commit -q -m '$SMP --push'\"}"
+# ... it is a post too, and no release
+mk "$T/sm-post-answer.jsonl" '"once the check is green, answer him"' 0 ''
+run_case sm-post-answer block Bash "{\"command\":\"$SMP --push\"}"
+mk "$T/sm-post-release.jsonl" '"once a pin is due, cut the release"' 0 ''
+run_case sm-post-release allow Bash "{\"command\":\"$SMP --push\"}"
 mk "$T/merge-delegated.jsonl" '"clear it with Alex first, and merge once he answers"' 0 ''
 run_case merge-delegated block Bash '{"command":"gh pr merge 12 -R o/r --merge"}'
 # 2026-11-26 (macOS, fallback run): a push was held while `gh pr edit … --body-file` in the same message went through -
@@ -505,6 +520,17 @@ run_case cls-answer allow Bash '{"command":"git push origin feat/x"}' "$CIC"
 # main; if it needs the other side's feedback, then a PR" - model and words agreed)
 printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"answer","model":{"condition":true},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"
+# ... a dialog with two questions: waived only when each answer's own record reads no condition (2026-12-17)
+mk "$T/cls-two.jsonl" '"run the scan"' 0 ''
+printf '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q3","name":"AskUserQuestion","input":{}}]}}\n' >> "$T/cls-two.jsonl"
+printf '{"timestamp":"2026-12-06T21:11:09.000Z","toolUseResult":{"questions":[{"question":"Scan?"},{"question":"Push to main?"}],"answers":{"Scan?":"yes","Push to main?":"fine, then push it"},"annotations":{}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_q3","content":"The user answered: \\"Scan?\\"=\\"yes\\", \\"Push to main?\\"=\\"fine, then push it\\"."}]}}\n' >> "$T/cls-two.jsonl"
+r2() { printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-two","mode":"answer","model":{"condition":%s},"prompt":"%s"}\n' "$2" "$1"; }
+r2 'Question: Scan?\nAnswer: yes' false > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-two block Bash '{"command":"git push origin feat/x"}' "$CIC"
+r2 'Question: Push to main?\nAnswer: fine, then push it' false >> "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-two allow Bash '{"command":"git push origin feat/x"}' "$CIC"
+{ r2 'Question: Scan?\nAnswer: yes' false; r2 'Question: Push to main?\nAnswer: fine, then push it' true; } > "$CIC/.claude-state/intent-classifier.jsonl"
+run_case cls-two block Bash '{"command":"git push origin feat/x"}' "$CIC"
 # ... a PROMPT record with the same text does not waive an answer, and an answer record does not waive a typed prompt
 printf '{"at":"2026-12-06T21:11:12.000Z","session":"cls-answer","mode":"hook","model":{"condition":false},"prompt":"Question: Push to main?\\nAnswer: fine, then push it"}\n' > "$CIC/.claude-state/intent-classifier.jsonl"
 run_case cls-answer block Bash '{"command":"git push origin feat/x"}' "$CIC"

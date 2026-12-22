@@ -212,6 +212,10 @@ printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixtur
 mg_probe "mechanism-guard/leading (?s) translated: dot crosses the line" 'fixture-a\nfixture-b' block
 mg_probe "mechanism-guard/leading (?i) translated: case ignored" "FIXTURE-UP now" block
 mg_probe "mechanism-guard/leading flags translated: unrelated command" "git status --short" allow
+# (?u): an optional character outside the Basic Multilingual Plane is one atom, not a word the text needs (review of #1140)
+printf '%s' '[{"id":"py-uni","pattern":"(?u)fixture-ship\uD83D\uDE80?","was":"fixture","stattdessen":"the documented path"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/leading (?u) translated: an optional astral character may be missing" "fixture-ship now" block
 printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?x) fixture  -up","was":"fixture","stattdessen":"x"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 mg_probe "mechanism-guard/broken rule holds nothing: ls" "ls" allow
@@ -868,6 +872,17 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   # interpreter exception against the wrong command
   tr_probe "mechanism-guard/core rule: two interpreter heredocs in a row" Bash command "node - <<'A'\nconsole.log(1)\nA\nnode - <<'B'\nconsole.log(2)\nB" allow
   tr_probe "mechanism-guard/core rule: interpreter heredoc after a pipe and a ;" Bash command "bash t.sh 2>&1 | wc -l; sed -n 1p f; node - <<'X'\nconsole.log(1)\nX" allow
+  # 2026-12-15 (audit row AA-18): an interpreter flag (-I, which the harness asks for on foreign files) and script
+  # arguments do not change what the heredoc is - the script; a redirect after the arguments still holds.
+  tr_probe "mechanism-guard/core rule: python3 -I - heredoc (control)" Bash command "python3 -I - <<'X'\nprint(1)\nX" allow
+  tr_probe "mechanism-guard/core rule: python3 - with arguments heredoc (control)" Bash command "python3 - docs/x.md \"\$F\" <<'X'\nimport sys\nX" allow
+  tr_probe "mechanism-guard/core rule: interpreter heredoc with arguments redirected into a file" Bash command "python3 -I - a.md <<'X' > out.txt\nprint(1)\nX" block
+  # a log is no status: the failed run's log read by its tail passes; a status cut by tail still holds (above)
+  tr_probe "mechanism-guard/core rule: failed-run log cut by tail (control)" Bash command "gh run view 123 -R o/r --log-failed | tail -80" allow
+  tr_probe "mechanism-guard/core rule: run view status cut by tail" Bash command "gh run view 123 -R o/r | tail -3" block
+  # a gh/git help call prints text and nothing else, whatever rule its subcommand would meet
+  tr_probe "mechanism-guard/core rule: gh run list --help (control)" Bash command "gh run list --help" allow
+  tr_probe "mechanism-guard/core rule: help call followed by the real call still holds" Bash command "gh run list --help; gh run list -R o/r" block
   tr_probe "mechanism-guard/core rule: cat heredoc after a ; still holds" Bash command "ls; cat <<'X' > notes.md\nhi\nX" block
   tr_probe "mechanism-guard/core rule: here-string is no heredoc (control)" Bash command 'cat <<< "x"' allow
   tr_probe "mechanism-guard/core rule: commit message naming a heredoc (control)" Bash command 'git commit -m "no <<EOF here"' allow
@@ -977,6 +992,12 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: second variable holds a list still blocks" Bash command 'F=a.md; G="x y"; git add $F $G' block
   tr_probe "mechanism-guard/core rule: variable set from another variable still blocks" Bash command 'F=$G; git add $F' block
   tr_probe "mechanism-guard/core rule: variable with an escaped space still blocks" Bash command 'F=a\\ b; git add $F' block
+  # 2026-12-15 (audit row AA-18): a variable set from `git rev-parse <one rev>` is one SHA in every shell
+  tr_probe "mechanism-guard/core rule: rev-parse into a variable, then checkout (control)" Bash command 'REV=$(git rev-parse HEAD~1); git -C core checkout $REV -- README.md' allow
+  tr_probe "mechanism-guard/core rule: rev-parse of two revs into a variable still blocks" Bash command 'REV=$(git rev-parse A B); git checkout $REV -- x' block
+  # review of #1073: `--help` as a flag's value is no help call - the commit still meets the variable rule
+  tr_probe "mechanism-guard/core rule: --help as a message value is no help call" Bash command 'git commit -m --help $F' block
+  tr_probe "mechanism-guard/core rule: git -C dir log --help (control)" Bash command 'git -C core log --help' allow
   tr_probe "mechanism-guard/core rule: git stash" Bash command "git stash" block
   tr_probe "mechanism-guard/core rule: git -C stash push" Bash command "git -C /r stash push -m x" block
   tr_probe "mechanism-guard/core rule: git stash list (control)" Bash command "git stash list" allow
@@ -1027,6 +1048,88 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/purchase register: an append to an existing list (control)" Bash command "echo a >> docs/old-shopping-list.md" allow
   tr_probe "mechanism-guard/purchase register: Add-Content to an existing list (control)" PowerShell command "Add-Content -Path docs\\old-shopping-list.md -Value a" allow
   rm -f "$TR/proj/.claude/rules/purchase-register.json"
+  # review of #1073: a subcommand that runs another program is no help call - its --help goes to that program
+  printf '%s' '[{"pattern":"scripts/x\\.sh","was":"fixture: a script run","instead":"the documented path"}]' > "$TR/proj/.claude/rules/mechanism-rules.json"
+  tr_probe "mechanism-guard/help: git submodule foreach ... --help is no help call" Bash command "git submodule foreach sh scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git -C dir bisect run ... --help is no help call" Bash command "git -C core bisect run sh scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a gh extension's --help is no help call" Bash command "gh x-ext run scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a gh built-in subcommand's --help (control)" Bash command "gh run view scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: git log --help (control)" Bash command "git -C scripts/x.sh log --help" allow
+  # fresh review of #1073 at 3ad9471b: a strict allowlist - only gh's and git's own subcommands, no config, no env
+  tr_probe "mechanism-guard/help: gh extension exec ... --help runs the extension" Bash command "gh extension exec x-ext scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: gh ext exec ... --help runs the extension" Bash command "gh ext exec x-ext scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a -c alias that names a program" Bash command 'git -c alias.z=!scripts/x.sh z a --help' block
+  tr_probe "mechanism-guard/help: a git alias or git-<x> is no git subcommand" Bash command "git x-alias scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: -c man.<tool>.cmd names the viewer" Bash command "git -c man.viewer=z -c man.z.cmd=scripts/x.sh log --help" block
+  tr_probe "mechanism-guard/help: --config-env before the help call" Bash command "git --config-env=man.z.cmd=X log scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: a leading MANPAGER names the pager" Bash command "MANPAGER=scripts/x.sh git log --help" block
+  tr_probe "mechanism-guard/help: a leading GH_PAGER names the pager" Bash command "GH_PAGER=scripts/x.sh gh pr --help" block
+  tr_probe "mechanism-guard/help: an a=b option value is no assignment" Bash command "git -C a=b bisect run scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: an escaped subcommand word" Bash command 'git sub\module foreach scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: git hook run ... --help runs the hook" Bash command "git hook run scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git log <path> --help - git reads a late --help its own way" Bash command "git log scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git -C dir status --help (control)" Bash command "git -C scripts/x.sh status --help" allow
+  tr_probe "mechanism-guard/help: gh pr merge --help (control)" Bash command "gh pr merge scripts/x.sh --help" allow
+  tr_probe "mechanism-guard/help: gh discussion list --help (control)" Bash command "gh discussion list scripts/x.sh --help" allow
+  # fresh review of #1073 at 9deb75a0: a late --help is a value or another program's, and a word the shell rewrites
+  tr_probe "mechanism-guard/help: git config <key> <value> --help writes the key" Bash command "git config demo.value scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: git mergetool <file> --help runs the tool" Bash command "git mergetool scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: an escaped second word" Bash command 'git bisect r\\un scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: a second word from a variable" Bash command 'git bisect ${Z:-run} scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: a brace list is more than one word" Bash command 'git {submodule,foreach,scripts/x.sh} --help' block
+  tr_probe "mechanism-guard/help: a brace list as the -C value" Bash command 'git -C {a,bisect,run,scripts/x.sh} log --help' block
+  tr_probe "mechanism-guard/help: a gh word the shell rewrites" Bash command 'gh extension ex\\ec scripts/x.sh --help' block
+  tr_probe "mechanism-guard/help: -C as the value of -C" Bash command "git -C -C z log scripts/x.sh --help" block
+  tr_probe "mechanism-guard/help: cat of a file beside a help call" Bash command "cat scripts/x.sh; gh --help" block
+  tr_probe "mechanism-guard/help: a path named git runs that file, no help call" Bash command "scripts/git log scripts/x.sh --help" block
+  rm -f "$TR/proj/.claude/rules/mechanism-rules.json"
+  # a help call that writes is no help call; one that only prints passes (review of #1073)
+  tr_probe "mechanism-guard/help: a help call redirected into a file" Bash command "gh run list --help > /tmp/h.txt | tail -3" block
+  tr_probe "mechanism-guard/help: a help call cut by tail (control)" Bash command "gh run list --help | tail -3" allow
+  # deep review of #1073 (2026-12-17): a second command beside a help call still meets its rule
+  tr_probe "mechanism-guard/help: a help call with a comment, then a stash" Bash command "gh pr merge --help # what's it do\ngit stash" block
+  tr_probe "mechanism-guard/help: a stash in a substitution beside a help call" Bash command 'cat "$(git stash)"; gh --help' block
+  tr_probe "mechanism-guard/help: PowerShell comment, then a stash" PowerShell command 'gh --help <# c #>; git stash' block
+  # characters the shells read another way than words(): red with the helpOnly of e111b0c9
+  tr_probe "mechanism-guard/help: PowerShell ends a command at a lone CR" PowerShell command $'gh pr merge 1 --help\rgit stash' block
+  tr_probe "mechanism-guard/core rule: a stash behind a lone CR, no help call beside it" PowerShell command $'Get-Date\rgit stash' block
+  tr_probe "mechanism-guard/help: a help call with a CRLF line end (control)" PowerShell command $'git stash --help\r\n' allow
+  tr_probe "mechanism-guard/help: PowerShell closes a string at a curly quote" PowerShell command $'gh pr merge --help "a\xe2\x80\x9c; git stash; \xe2\x80\x9cb"' block
+  tr_probe "mechanism-guard/help: bash keeps a no-break blank in the word" Bash command $'git stash\xc2\xa0--help' block
+  tr_probe "mechanism-guard/help: a help call with a line end (control)" Bash command $'git stash --help\n' allow
+  # plain ASCII the shells split another way than segments(): red with the helpOnly of 5c3d1425
+  tr_probe "mechanism-guard/help: an escaped quote in an ANSI-C string" Bash command "gh pr merge --help \$'it\\'s'; git stash" block
+  tr_probe "mechanism-guard/help: --help as a here-string" Bash command 'gh run watch 5 <<< --help' block
+  tr_probe "mechanism-guard/help: --help as an input file" Bash command 'gh run watch 5 < --help' block
+  tr_probe "mechanism-guard/help: a backslash before the closing quote in PowerShell" PowerShell command 'gh pr merge --help "C:\\"; git stash' block
+  tr_probe "mechanism-guard/help: PowerShell stop-parsing token" PowerShell command "gh run watch 5 --help --% ' | git stash" block
+  # Windows PowerShell 5.1 rebuilds the program's command line: red with the helpOnly of 0d61d62c
+  tr_probe "mechanism-guard/help: a double quote inside a single-quoted string" PowerShell command "gh run watch 'a\\\"' --help" block
+  tr_probe "mechanism-guard/help: an empty string before --help" PowerShell command "gh run watch 5 -R '' --help" block
+  tr_probe "mechanism-guard/help: --help taken back by a later --help=false" Bash command "gh run watch 5 --help --help=false" block
+  # the guard reads every shell command: a long run of blanks or pipes must not stall it (40 blanks never ended at 0d61d62c)
+  blanks="$(printf '%40s' '')"; pipes="$(printf '%40s' '' | tr ' ' '|')"
+  for line in "ls -la$blanks# list" "gh pr view --help$blanks\$X" "gh --help $pipes#"; do
+    MSYS2_ARG_CONV_EXCL='*' CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node -e '
+      const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[2]}})});
+      process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$line" \
+      && ok "mechanism-guard/help: a verdict in time on ${line:0:14}..." || bad "mechanism-guard/help: no verdict within 8 s on ${line:0:14}..."
+  done
+  # a rule's pattern runs only on text with its words: 4000 parentheses that name no pin took over 15 s (2026-12-19)
+  for unit in '(' '$(' 'a/' '/'; do
+    MSYS2_ARG_CONV_EXCL='*' CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node -e '
+      const c="node - <<\x27X\x27\n"+process.argv[2].repeat(4000)+"\n1\nX";
+      const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:c}})});
+      process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$unit" \
+      && ok "mechanism-guard/core rule: a verdict in time on 4000 x $unit" || bad "mechanism-guard/core rule: no verdict within 8 s on 4000 x $unit"
+  done
+  tr_probe "mechanism-guard/help: a redirect where the repo value belongs" Bash command "gh run watch 5 -R 2>/dev/null --help" block
+  tr_probe "mechanism-guard/help: output merged and filtered (control)" Bash command "git stash --help 2>&1 | grep -aE 'a\\|b' | head -5" allow
+  tr_probe "mechanism-guard/help: a quoted Windows path (control)" Bash command 'git -C "C:\Program Files\x" stash --help 2>/dev/null' allow
+  tr_probe "mechanism-guard/core rule: a rev-parse range as one path" Bash command 'REV=$(git rev-parse main..HEAD); git checkout $REV' block
+  tr_probe "mechanism-guard/core rule: a rev-parse parent list as one path" Bash command 'REV=$(git rev-parse HEAD^@); git checkout $REV -- x' block
+  tr_probe "mechanism-guard/core rule: a rev-parse flag that prints a second word" Bash command 'REV=$(git rev-parse --parents HEAD); git checkout $REV -- x' block
+  tr_probe "mechanism-guard/core rule: one rev (control)" Bash command 'REV=$(git rev-parse --short HEAD); git checkout $REV' allow
   out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bash core/scripts/ci-watch.sh pr o/r 5","run_in_background":true}}' \
         | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$(resolve helpers/mechanism-guard.cjs)" 2>&1)
   if printf '%s' "$out" | grep -aq '"permissionDecision": *"deny"'; then

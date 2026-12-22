@@ -264,6 +264,21 @@ def deep_checks(repo, rc, orders, mem_dir, prices=None):
 
 
 # ── machine checks ─────────────────────────────────────────────────────────
+# Sections an instance checklist may number its own way: their executor finds them by title or runs them by name
+# (the shared-memory agent; invariant-check in machine()).
+COVERED_BY_TITLE = re.compile(r"shared[ -]memory|invarian", re.I)
+
+
+def extra_sections(checklist, workflow):
+    """Numbered sections of the instance's checklist that no executor of the workflow names ("7c", "12").
+    Measured 2026-12-22: an instance had added 7c and 7d; the scan skipped both without a word, because the fixture
+    compares only the core template with the executor line."""
+    line = re.search(r"^// SECTION_EXECUTORS:(.*)$", workflow, re.M)
+    known = set(re.findall(r"(\w+)=", line.group(1))) if line else set()
+    return [f"{n}. {t.strip()}" for n, t in re.findall(r"^## (\d+[a-z]?)\.[ \t]+(.+)$", checklist, re.M)
+            if n not in known and not COVERED_BY_TITLE.search(t)]
+
+
 def run(cmd, cwd, timeout, env=None):
     try:
         p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
@@ -465,6 +480,22 @@ def new_holds(repo, last_date):
                     "(a record line, not a hold: Manifest 3, the lowest level that carries it)")]
 
 
+def model_fit(repo):
+    """The model-fit record's reader, run by the scan (review of #1087: run-price's fit and `flaw` count reached a reader
+    only by hand). One line: a finding where spawns ran over or under the class their task needs or wrote no fitting
+    Model line, else a note with the count."""
+    fits = RUN_PRICE.spawn_fit(repo)
+    if not fits:
+        return []
+    tot = {k: sum(v[k] for v in fits.values()) for k in ("n", "over", "under", "flaw")}
+    per = "; ".join(f"{t} {v['n']} (over {v['over']}, under {v['under']}, flawed {v['flaw']})" for t, v in sorted(fits.items()))
+    if tot["over"] or tot["under"] or tot["flaw"]:
+        return [F("P2", f"model fit, last 14 days: {tot['over']} spawn(s) over and {tot['under']} under the class their task "
+                        f"needs, {tot['flaw']} with a missing or mismatched Model line, of {tot['n']} - {per} "
+                        "(details: scripts/run-price.py)")]
+    return [F("INFO", f"model fit, last 14 days: {tot['n']} spawn(s), every one on a fitting class with its Model line")]
+
+
 def machine(repo, core, last_date, today):
     py = sys.executable or "python3"
     bash = shutil.which("bash") or "bash"
@@ -553,6 +584,7 @@ def machine(repo, core, last_date, today):
         findings += map_root_cause(*out["root-cause-gate.cjs"])
     findings += unread_logs(repo, core)
     findings += new_holds(repo, last_date)
+    findings += model_fit(repo)
     if missing:
         findings.append(F("INFO", f"not available in this core checkout: {', '.join(missing)}"))
     return findings, sorted(run_jobs)
@@ -575,8 +607,8 @@ def render(rc, deep, orders_open, supp=None):
         for r in rc["earlier"]:
             L.append(f"- {r['state']}: `{r['key']}` ({r['severity']}, exit was {r['exit']}, seen {r['seen']}x) — {r['title']}")
         if rc["decision_due"]:
-            L += ["", "Seen twice without a fix — if this run finds them again they are operator decisions, "
-                      "not findings: " + ", ".join(f"`{k}`" for k in rc["decision_due"])]
+            L += ["", "Seen twice without a fix — if this run finds them again each is settled (source closed, "
+                      "accepted, or the operator's decision where they decide it better), not repeated: " + ", ".join(f"`{k}`" for k in rc["decision_due"])]
     L += ["", "## Ordered items (not executed by the scan — fixing happens in the session)", ""]
     L += [f"- {title_of(e)}" for e in orders_open] or ["None open."]
     L += ["", "## Deep check", ""]
@@ -650,6 +682,8 @@ def main(argv=None):
         "earlier": len(rc["earlier"]), "states": states,
         "decision_due": rc["decision_due"],
         "deep_check": deep,
+        "extra_sections": extra_sections(read(repo / "docs/maintenance/brain-scan-checklist.md"),
+                                         read(core / "workflows/brain-scan.js")),
         "ordered_open": len(oo),
         "machine_findings": len(findings),
         "machine_ok": sum(1 for f in findings if f["severity"] == "OK"),

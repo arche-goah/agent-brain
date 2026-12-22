@@ -101,13 +101,15 @@ note-2026-12-12: scripts/carrier-audit-test.py +3 - read: fixture files written 
 known:     scripts/carrier-audit-test.py=25
 known:     scripts/carrier-audit.py=14
 known:     scripts/caveman-armed.py=6
-known:     scripts/check-catalog-test.py=16
-known:     scripts/check-catalog.py=25
+note-2026-12-19: scripts/check-catalog.py +19, scripts/check-catalog-test.py +17 (fixture: temp brains, plugin installs and state files) - read: --norm-map joins paths only to open
+           core, brain and plugin files; every path it prints or compares is built with forward slashes (relpath .replace(os.sep, "/"))
+known:     scripts/check-catalog-test.py=33
+known:     scripts/check-catalog.py=44
 known:     scripts/commitments.py=6
 known:     scripts/device-status.py=19
 known:     scripts/freshness-gate-test.py=9
 known:     scripts/gh-conditional.py=1
-known:     scripts/hook-coverage.py=30
+known:     scripts/hook-coverage.py=29
 known:     scripts/ledger-fields-test.py=2
 known:     scripts/ledger_fields.py=1
 known:     scripts/lesson-carriers.py=5
@@ -131,6 +133,10 @@ known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
+note-2026-12-21: scripts/case-register.py +12 - read: paths are joined only to open files; the register path and the
+           carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
+note-2026-12-22: scripts/case-register.py +2 - read: the audit report and the record files are joined only to be opened
+known:     scripts/case-register.py=14
 instances: 5
 repeat:    yes
 status:    closed
@@ -249,10 +255,14 @@ note-2026-12-12: scripts/local-machinery.py +1 - read: the day cache under the g
 known:     scripts/local-machinery.py=1
 note-2026-12-15: scripts/hook-runtime-trend.py +1 - read: the per-day summary under the gitignored .claude-state, newline pinned all the same
 known:     scripts/hook-runtime-trend.py=1
+note-2026-12-19: scripts/check-catalog.py +1 - read: the --norm-map state file (--state, a gitignored .claude-state path by
+           intent), newline pinned all the same
+known:     scripts/check-catalog.py=1
 known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
 known:     scripts/review-post.py=1  # the body file is written with newline="\n"; 2026-12-11
+known:     scripts/suite-release-due.py=1  # untracked state in .claude-state/, written with newline="\n"; 2026-12-22
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
@@ -278,6 +288,8 @@ known:     scripts/template-drift.py=1
 known:     scripts/check-idiom-lint.py=1
 known:     scripts/fixture-counts.py=1
 known:     scripts/mutation-probe.py=3
+note-2026-12-21: scripts/case-register.py +1 - read: the one writer write() pins newline="\n"
+known:     scripts/case-register.py=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -343,12 +355,16 @@ known:     scripts/test-autonomy-diagnose-run.sh=1
 known:     scripts/test-mode-confirm.sh=1
 known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
+known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+note-2026-12-22: scripts/test-core-push-lint-member.sh - read: node gets the worktree as an argument (MSYS converts it); the env paths are read by bash only, GIT_CONFIG_GLOBAL goes through nat()
+known:     scripts/test-bootup-suite-alpha.sh=1
+note-2026-12-21: scripts/test-bootup-suite-alpha.sh +1 - read: the temp paths reach bash and its stub scripts only, no native process
 note-2026-12-15: scripts/test-hook-runtime-trend.sh +1 - read: every path given to the script goes through native() (cygpath -m)
 known:     scripts/test-hook-runtime-trend.sh=1
 known:     scripts/test-bootup-manifest-import.sh=1
@@ -384,6 +400,7 @@ known:     scripts/test-fixture-own-home.sh=1
 known:     scripts/test-effect-check-e5.sh=1
 known:     scripts/test-foreign-entry-gate.sh=1
 known:     scripts/test-full-audit-synthesis-files.sh=1
+known:     scripts/test-gate-crash.sh=1
 known:     scripts/test-git-hooks.sh=1
 known:     scripts/test-git-sandbox.sh=1
 known:     scripts/test-guards.sh=7
@@ -431,6 +448,7 @@ known:     scripts/test-pre-commit-os-traps.sh=1
 known:     scripts/test-pre-commit-backprop.sh=1
 known:     scripts/test-pre-commit-covers.sh=1
 known:     scripts/test-pre-commit-hardcode.sh=1
+known:     scripts/test-pre-commit-large-file.sh=1  # no python of its own; the shell only creates files for git; 2026-12-22
 known:     scripts/test-pre-commit-names.sh=1  # python gets the root from git rev-parse in the hook (native); the shell only copies; 2026-12-06
 known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
@@ -503,6 +521,8 @@ note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in
 known:     scripts/test-train-members.sh=1
 note-2026-12-11: scripts/test-core-merge-lint.sh +1 - a temp bare repo, clone and stamp folder read by the bash script under test (`[ -f ]`, `git -C` arguments); no temp path reaches a native process as data.
 known:     scripts/test-core-merge-lint.sh=1
+note-2026-12-21: scripts/test-case-register.sh +1 - read: the temp brain goes to python only through nat() (cygpath -m)
+known:     scripts/test-case-register.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -737,6 +757,9 @@ known:     scripts/test-shared-working-copy-guard.sh=1
 known:     scripts/test-stop-dispatcher.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=1
 known:     scripts/test-text-leaks-notice.sh=12
+note-2026-12-21: scripts/test-case-register.sh +2 - read: both are `grep -q` deciding a case, no report line is rendered
+note-2026-12-22: scripts/test-case-register.sh +5 - read: the same, `grep -q` / `grep -o | wc` deciding a case
+known:     scripts/test-case-register.sh=7
 instances: 3
 repeat:    yes
 status:    closed
@@ -932,6 +955,9 @@ known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=6
 known:     scripts/start-findings.py=4
 known:     scripts/transcript-recall.py=1
+note-2026-12-21: scripts/case-register.py +1 - read: stdout is pinned in __main__ (reconfigure utf-8, newline \n)
+note-2026-12-22: scripts/case-register.py +1 - read: the same pinned stdout
+known:     scripts/case-register.py=2
 check:     the stderr half — scripts/text-encoding-test.py (AST scan of every git-tracked .py file): a script
 that calls `sys.stdout.reconfigure` must also call `sys.stderr.reconfigure`; negative control inside.
 instances: 1

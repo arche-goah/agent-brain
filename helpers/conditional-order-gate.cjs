@@ -20,7 +20,7 @@
  *   - `Workflow` always;
  *   - `Agent` from the third call in the turn (one or two agents are a lookup, nine are a
  *     scan — the collaborator's threshold);
- *   - a shell command that leaves the machine or starts a model: `claude -p`, `git push`,
+ *   - a shell command that leaves the machine or starts a model: `claude -p`, `git push`, `shared-memory-post.py … --push`,
  *     a writing `gh pr|issue|release|repo|workflow|secret|variable|label` verb (list: GH_EXTERNAL), `gh api` with a
  *     method other than GET, or without a method with a field or an input file (an explicit GET stays a read;
  *     `gh api graphql` only with a mutation, a query file or `--input`) - read through the shared gh parser
@@ -47,9 +47,9 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 const { isNotification, isTranscriptRecord, isAgentOrigin, isSkillExpansion, queuedHumanPrompt, operatorPrompt, operatorWords, questionAnswers } = require('./turn-kind.cjs');
 // The classifier's own form of a question-tool answer: its record of the answer is matched on this text.
-const { answerText: classifierAnswerText } = require('./intent-classifier.cjs');
+const { answerTexts: classifierAnswerTexts } = require('./intent-classifier.cjs');
 // A push is git's push SUBCOMMAND, not "git … push" anywhere in the line (git-push.cjs, 2026-10-26).
-const { isGitPush } = require('./git-push.cjs');
+const { isGitPush, isSharedMemoryPush } = require('./git-push.cjs');
 const { answerHalves, invocations } = require('./published-text.cjs');
 const { intents, intentFor, intentExact } = require('./autonomous-mode.cjs');
 
@@ -202,7 +202,7 @@ const ACTION_WORDS = {
   run: ['\\bagents?\\b', '\\baudit\\w*', '\\bworkflow\\w*', '\\bresearch\\w*', '\\banaly\\w*', '\\bscan\\w*', '\\brun\\b', '\\bstart\\w*'],
 };
 const CALL_CLASS = {
-  push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd),
+  push: (tool, cmd) => /\bgit\b[^\n|;&]*\bpush\b/.test(cmd) || isSharedMemoryPush(cmd, tool === 'PowerShell'),
   // another branch pushed onto main is a merge without a PR; a bare `push origin main` cannot be told from a commit
   merge: (tool, cmd) => /\bgh\s+pr\s+merge\b/.test(cmd)
     || /\bgit\b[^\n;|&]*\bpush\s[^\n;|&]*[^\s"':]:(?:refs\/heads\/)?(?:main|master)\b/.test(cmd),
@@ -218,7 +218,8 @@ const CALL_CLASS = {
     || /\bgit\b[^\n;|&]*\bpush\s[^\n;|&]*(?:--mirror\b|\stag\s|[$`]|-v\d+\.\d)|\bpush\.followTags\b/i.test(cmd),
   // A GitHub class in a list (post, pr, merge, release) holds every gh write the list does not name - over-hold on the
   // safe side, the #686 rule "never release on a guess"; not a bug (delta review of #1021, Windows instance).
-  post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd),
+  post: (tool, cmd) => /\bgh\s+(?:pr|issue)\s+comment\b|\bgh\s+issue\s+create\b|\bgh\s+api\b/.test(cmd)
+    || isSharedMemoryPush(cmd, tool === 'PowerShell'),   // a push AND a post: "once X is green, answer him" binds it
   run: (tool, cmd) => tool === 'Agent' || tool === 'Workflow' || /\bclaude\s+-p\b/.test(cmd),
 };
 
@@ -319,7 +320,7 @@ function analyze(transcriptPath) {
       operator = answerText(msg); operatorAt = d.timestamp || ''; texts = []; agents = 0;
       // The classifier's text of this answer (its record keeps the same "Question: … Answer: …" form), so the answer's
       // own record can decide like a typed prompt's (below).
-      answerKey = d.toolUseResult && typeof d.toolUseResult === 'object' ? classifierAnswerText({ tool_response: d.toolUseResult }) : '';
+      answerKey = d.toolUseResult && typeof d.toolUseResult === 'object' ? classifierAnswerTexts({ tool_response: d.toolUseResult }) : [];
       continue;
     }
     if (msg.role === 'user') {
@@ -391,7 +392,8 @@ process.stdin.on('end', () => {
   let why = '';
   if (tool === 'Workflow') why = 'a workflow (an audit-sized run)';
   else if (tool === 'Agent') why = `agent number ${AGENT_THRESHOLD} or more in this turn`;
-  else if ((tool === 'Bash' || tool === 'PowerShell') && typeof ti.command === 'string' && (EXTERNAL.test(ti.command) || ghExternal(ti.command, tool === 'PowerShell') || isGitPush(ti.command))) {
+  else if ((tool === 'Bash' || tool === 'PowerShell') && typeof ti.command === 'string' && (EXTERNAL.test(ti.command) || ghExternal(ti.command, tool === 'PowerShell') || isGitPush(ti.command)
+    || isSharedMemoryPush(ti.command, tool === 'PowerShell'))) {
     why = 'externally effective (it leaves the machine or starts a model run)';
   } else return allow();
   if (!input.transcript_path) return allow();
@@ -426,10 +428,15 @@ process.stdin.on('end', () => {
   // answer was matched against prompt records only and never found its own: the words alone decided it.
   const answer = seen.answerKey !== null && seen.answerKey !== undefined;
   const list = intents(input.transcript_path, cwd, answer ? 'answer' : 'hook');
-  const key = answer ? seen.answerKey : seen.operator;
-  const own = key ? intentExact(list, seen.operatorAt, key) : null;
-  if (own && own.condition === false) return allow();
-  const intent = own || (key ? intentFor(list, seen.operatorAt, key) : null);
+  // Each answer of a dialog has its record: one that reads a condition holds; waived only when every answer's own record
+  // reads none.
+  const keys = (answer ? seen.answerKey : [seen.operator]).filter(Boolean);
+  const owns = keys.map((k) => intentExact(list, seen.operatorAt, k));
+  const bind = owns.filter((o) => o && o.condition === true);
+  const own = bind.length ? { condition: true, condition_action: bind.every((o) => Array.isArray(o.condition_action)) ? bind.flatMap((o) => o.condition_action) : null }
+    : owns.length && owns.every(Boolean) ? owns[0] : null;
+  if (own && own.condition !== true && owns.every((o) => o.condition === false)) return allow();
+  const intent = own || keys.map((k) => intentFor(list, seen.operatorAt, k)).find((o) => o && o.condition === true) || null;
   if (intent && intent.condition === true && !hit) {
     hit = { sentence: stripQuoted(seen.operator).replace(/\s+/g, ' ').trim(), word: 'the prompt classifier read a condition', classifier: true };
   }

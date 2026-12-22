@@ -17,6 +17,7 @@
  * stop dispatcher kills a check at 10 s; a killed check judges nothing). Returns the model's object when it carries
  * `field` as a boolean, else null (no record in time, a failed call, an older classifier without the field): the
  * caller's words decide. The same matching as close-loss-gate's local reader (#1047), plus the sha1 and the time bound.
+ * `earlierReadings`: the replies BEFORE this turn end (question-gate, `asks_operator`), matched by tail and time, no wait.
  * `SEEN`: the classifier reads the first 6000 characters of the reply; a hit beyond them is the words' alone.
  */
 const crypto = require('crypto');
@@ -31,6 +32,21 @@ const SEEN = 6000;
 const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 /** The record's identity of the whole reply, written by reply-classifier.cjs next to the 600-character tail. */
 const replySha1 = (s) => crypto.createHash('sha1').update(fold(s)).digest('hex');
+
+/** ON DEMAND (audit-audit 2026-12-21 AA-10): a reader that has a hit asks for the reading of THIS reply by dropping an
+ * empty file; reply-classifier.cjs --on-demand runs its model only for a reply that was asked for. The reader's own hit is
+ * the trigger, so no second copy of its words decides whether the model runs. Written before the reader looks whether the
+ * log is fresh: a week without a request would otherwise age the log and no request would ever be made again. */
+const requestDir = (log) => path.join(path.dirname(log), 'reply-requests');
+const requestFile = (log, session, text) => path.join(requestDir(log),
+  crypto.createHash('sha256').update(`${session}\n${fold(text)}`).digest('hex'));
+function requestReading(log, session, text) {
+  try {
+    if (!fs.existsSync(log)) return;   // no classifier writes here
+    fs.mkdirSync(requestDir(log), { recursive: true });
+    fs.writeFileSync(requestFile(log, session, text), '');
+  } catch (e) { /* CHECK-OK: no request = no record in time; the caller's words decide */ }
+}
 
 function tailLines(file, bytes) {
   const size = fs.statSync(file).size;
@@ -75,6 +91,7 @@ function recordOf(file, session, text, field) {
 function replyReading(cwd, session, text, field, waitMs = Number(process.env.REPLY_RECORD_WAIT_MS || 7000)) {
   if (!session || !fold(text)) return null;
   const file = process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+  requestReading(file, session, text);
   try { if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return null; } catch (e) { return null; }  // CHECK-OK: not wired = words
   const until = Math.min(Date.now() + waitMs, T0 + BUDGET_MS);
   for (;;) {
@@ -85,10 +102,41 @@ function replyReading(cwd, session, text, field, waitMs = Number(process.env.REP
   }
 }
 
+/** The readings of EARLIER replies of a session, for a Stop check that looks back over the session (question-gate: a
+ *  question asked several replies ago). No wait - the record of a reply the operator has answered since landed long ago.
+ *  One read of the log tail; returns (replyText, endedAt) => the model object when a record of that reply carries `field`
+ *  as a boolean, else null (not wired, no record, an older classifier without the field). Matched by the 600-character
+ *  tail (the closing message ends the reply) and by time: the FIRST such record written after the reply ended (less 1 s),
+ *  not the newest - a later reply re-issued with the same tail is another reply. The caller passes the
+ *  closing message, the part the record holds. Without `endedAt` the newest match. */
+function earlierReadings(cwd, session, field) {
+  const none = () => null;
+  if (!session) return none;
+  const file = process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+  let lines;
+  try {
+    if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return none;
+    lines = tailLines(file, 2 * 1024 * 1024);
+  } catch (e) { return none; }  // CHECK-OK: not wired or unreadable = no reading; the caller's words decide
+  const recs = [];
+  for (const l of lines) {
+    let r; try { r = JSON.parse(l); } catch (e) { continue; }
+    if (r && r.mode === 'hook' && r.session === session && r.model && typeof r.model[field] === 'boolean') recs.push(r);
+  }
+  return (text, endedAt) => {
+    const want = fold(text);
+    if (!want) return null;
+    const from = Date.parse(endedAt || '') - LEAD_MS;
+    const fits = (r) => { const got = fold(r.text); return got && want.endsWith(got) && got.length >= Math.min(want.length, 300); };
+    const hit = Number.isNaN(from) ? recs.filter(fits).pop() : recs.find((r) => Date.parse(r.at) >= from && fits(r));
+    return hit ? hit.model : null;
+  };
+}
+
 /** Is every hit sentence inside the part of the reply the classifier read? */
 function seenAll(reply, hits) {
   const seen = fold(String(reply || '').slice(0, SEEN)).toLowerCase();
   return hits.length > 0 && hits.every((h) => seen.includes(fold(h).toLowerCase()));
 }
 
-module.exports = { replyReading, recordOf, seenAll, replySha1, SEEN };
+module.exports = { replyReading, recordOf, earlierReadings, seenAll, replySha1, SEEN, requestReading, requestFile, requestDir };

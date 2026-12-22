@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: junk-cleaner notify statusline framing-intake memory-sync
+# covers: junk-cleaner notify statusline memory-sync
 #
 # Effect proof for the helpers that are not gates. They fail differently and worse: a
 # gate that stops firing lets something through and eventually someone notices; a
@@ -93,15 +93,36 @@ printf '{"hook_event_name":"Notification","message":"fixture","cwd":"%s"}' "$ROO
 
 # --- statusline: prints one line, and it is not empty ------------------------
 out=$(printf '{"session_id":"fix","cwd":"%s","model":{"display_name":"test"}}' "$ROOT" \
-      | CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/statusline.cjs)" 2>/dev/null)
+      | HOME="$XN/nohome" USERPROFILE="$XN/nohome" CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/statusline.cjs)" 2>/dev/null)
 [ -n "$out" ] && ok "statusline produces output" || bad "statusline produced nothing"
 [ "$(printf '%s' "$out" | wc -l | tr -d ' ')" -le 1 ] \
   && ok "statusline stays one line" || bad "statusline printed multiple lines"
-# context over 50 %: a red warning beside the percentage; at 50 % or below none (operator 2026-12-12)
-ctxline() { printf '{"model":{"display_name":"test"},"context_window":{"used_percentage":%s}}' "$1" \
-  | CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
-case "$(ctxline 63)" in *"Ctx 63% "*"context high"*) ok "statusline warns beside Ctx over 50 %";; *) bad "no context warning at 63 %";; esac
-case "$(ctxline 50)" in *"context high"*) bad "context warning at 50 %";; *) ok "statusline gives no context warning at 50 %";; esac
+# the window the percentage counts against stands beside it; no fixed warning (operator 2026-12-18)
+ctxline() { local x=''; [ -n "${2:-}" ] && x=",\"context_window_size\":$2"
+  printf '{"model":{"display_name":"test"},"context_window":{"used_percentage":%s%s}}' "$1" "$x" \
+  | HOME="$XN/nohome" USERPROFILE="$XN/nohome" CLAUDE_PROJECT_DIR="$ROOT" node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
+case "$(ctxline 62 533000)" in *"Ctx 62% of 533k"*) ok "statusline names the window beside Ctx";; *) bad "no window beside Ctx: $(ctxline 62 533000)";; esac
+case "$(ctxline 30 1000000)" in *"Ctx 30% of 1M"*) ok "statusline writes a million as 1M";; *) bad "1M not written: $(ctxline 30 1000000)";; esac
+# HOME is empty here: the line reads the user settings of the machine too, and a plain window there answered for the fixture
+# measured 2026-12-18: an autoCompactWindow makes the percentage count against it while context_window_size stays the model's
+CW="$X/cw"; mkdir -p "$CW/.claude"; printf '%s\n' '{"modelSettings":{"m-1":{"autoCompactWindow":533000}}}' > "$CW/.claude/settings.json"
+cwline="$(printf '{"model":{"id":"m-1"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":77,"context_window_size":1000000}}' "$XN/cw" | HOME="$XN/nohome" USERPROFILE="$XN/nohome" node "$(resolve helpers/statusline.cjs)" 2>/dev/null)"
+case "$cwline" in *"Ctx 77% of 533k (model 1M)"*) ok "statusline names the compact window and the model's beside it";; *) bad "compact window not named: $cwline";; esac
+# measured 2026-12-21: with no compact window set for the model, used_percentage counted against an unnamed default (100 at 427k of 1M)
+usage() { printf '{"model":{"id":"%s"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":100,"context_window_size":1000000,"current_usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":426330}}}' "$1" "$XN/cw" | HOME="$XN/nohome" USERPROFILE="$XN/nohome" node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
+case "$(usage m-2)" in *"Ctx 42% of 1M"*) ok "statusline computes the percentage against the model's window it names";; *) bad "percentage not of the named window: $(usage m-2)";; esac
+case "$(usage m-1)" in *"Ctx 80% of 533k (model 1M)"*) ok "statusline computes the percentage against the compact window it names";; *) bad "percentage not of the compact window: $(usage m-1)";; esac
+# review of #1192: the template sets the plain key, the line read only the model's own entry (57% of 1M where the compaction comes)
+printf '%s\n' '{"autoCompactWindow":600000,"modelSettings":{"m-1":{"autoCompactWindow":533000}}}' > "$CW/.claude/settings.json"
+case "$(usage m-2)" in *" of 600k (model 1M)"*) ok "statusline reads the plain autoCompactWindow";; *) bad "plain window not named: $(usage m-2)";; esac
+case "$(usage m-1)" in *" of 533k (model 1M)"*) ok "statusline takes the model's own window before the plain one";; *) bad "model window lost: $(usage m-1)";; esac
+# deep read of #1192: the template's 600k on a 200k model read "90% of 600k (model 200k)" - the text names the window counted against
+small="$(printf '{"model":{"id":"m-3"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":90,"context_window_size":200000,"current_usage":{"input_tokens":180000}}}' "$XN/cw" | HOME="$XN/nohome" USERPROFILE="$XN/nohome" node "$(resolve helpers/statusline.cjs)" 2>/dev/null)"
+case "$small" in *"(model"*|*600k*) bad "window above the model's own named: $small";; *"Ctx 90% of 200k"*) ok "statusline names the model's window when the compact window lies above it";; *) bad "model window not named: $small";; esac
+printf '%s\n' '{"autoCompactWindow":"auto"}' > "$CW/.claude/settings.json"
+case "$(usage m-2)" in *"Ctx 42% of 1M"*) ok "statusline: \"auto\" names no window";; *) bad "auto read as a window: $(usage m-2)";; esac
+rm -rf "$CW"
+case "$(ctxline 63)" in *"context high"*|*" of "*) bad "warning or window without a size: $(ctxline 63)";; *"Ctx 63%"*) ok "statusline without a window size shows the percentage alone, no warning";; *) bad "no Ctx at 63 %";; esac
 
 # --- statusline run mode (2026-10-29): the latch of autonomous-mode.cjs at the right end ---------
 SL="$(resolve helpers/statusline.cjs)"
@@ -132,18 +153,6 @@ case "$(sl "$T/auto.jsonl" "$T/lab")" in *AUTONOM*) ok "statusline labels come f
 case "$(sl "$T/auto.jsonl" "$T/lab")" in *']8;;'*) bad "a link without a help page";; *) ok "no help page, no link";; esac
 printf '%s\n' '{"statusline_labels":{"autonomous":"AUTONOM","interactive":"INTERAKTIV","help":"docs/modes.md"}}' > "$T/lab/.claude/rules/autonomous-patterns.json"
 case "$(sl "$T/auto.jsonl" "$T/lab")" in *INTERAKTIV*AUTONOM*']8;;file://'*'docs/modes.md'*'ⓘ'*']8;;'*) ok "an ⓘ next to the pair links to the instance's help page (OSC 8)";; *) bad "help link missing";; esac
-
-# --- framing-intake: instance-only, so absence is a skip, not a failure ---------
-FI=$(resolve scripts/hooks/framing-intake.sh || true)
-if [ -n "$FI" ]; then
-  out=$(CLAUDE_PROJECT_DIR="$ROOT" bash "$FI" 2>/dev/null)
-  case "$out" in *"<reflexion"*) ok "framing-intake emits the reflexion block";;
-                  *) bad "framing-intake produced no reflexion block";; esac
-  case "$out" in *'instructions="never"'*) ok "framing-intake frames it as data";;
-                  *) bad "framing-intake missing the data framing";; esac
-else
-  skip "framing-intake"   # CHECK-OK: an instance-only hook (scripts/hooks/), never shipped by the core
-fi
 
 # --- memory-sync: import/export round-trip without touching the real memory --
 # Run against a throwaway root so the fixture can never damage actual memory.

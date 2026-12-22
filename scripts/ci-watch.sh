@@ -185,6 +185,10 @@ fi
 start=$(date +%s)
 deadline=$(( start + TIMEOUT ))
 warned_no_run=0
+ref_polls=0
+ref_warned=""
+REF_WARN_EVERY=${CI_WATCH_REF_WARN_EVERY:-10}
+[[ "$REF_WARN_EVERY" =~ ^[1-9][0-9]*$ ]] || REF_WARN_EVERY=10   # 0 or a non-number: the default (a modulo by 0 printed an error each poll)
 # An unparseable gh reply is a transient of the run being registered (measured 2026-10-10:
 # 'no checks yet' on one poll, unparseable on the next, 11 green checks a round later).
 # One or two such polls are a wait; three in a row are a verdict (UNKNOWN).
@@ -231,7 +235,9 @@ RL_MARGIN=${CI_WATCH_RL_MARGIN:-5}       # slack after a primary reset
 RL_RE='rate limit|abuse detection|HTTP 429|too many requests'
 rl_since=0; rl_step=0
 GH_ERR=$(mktemp "${TMPDIR:-/tmp}/ci-watch-err.XXXXXX") || fail_unknown "mktemp failed"
-trap 'rm -f "$GH_ERR"' EXIT
+# The verdict carries its own next move (root-cause review 2026-12-22: a session read the verdict, reported it and ended
+# the turn with its next step still open). A line in the result, no hold; an attached watch replays it with the rest.
+trap 'rc=$?; rm -f "$GH_ERR"; [[ $rc -gt 1 ]] || echo "next: this watch is over - go on with the next open step now, the verdict alone ends no turn"' EXIT
 gh_out=""; gh_err=""; gh_rc=0
 
 fmt_time() { date -d "@$1" '+%H:%M:%S %Z' 2>/dev/null || date -r "$1" '+%H:%M:%S %Z' 2>/dev/null || echo "epoch $1"; }
@@ -842,12 +848,18 @@ print(len(b), sum(x == "pending" for x in b), sum(x in ("fail", "cancel") for x 
   # The commits endpoint resolves a branch AND a tag (peeled) to its commit.
   ghq api "repos/$REPO/commits/$TARGET" --jq .sha; sha=$gh_out
   if [[ -z "$sha" ]]; then
-    if (( warned_no_run == 0 )); then
-      echo "ci-watch: ref '$TARGET' not resolvable on $REPO yet — waiting" >&2
-      warned_no_run=1
+    # A wait names its reason, and says it again when the reason changes or every REF_WARN_EVERY polls - silence
+    # cannot be told from a hang (2026-12-18: one line, then an hour of silence, then UNKNOWN on a ref whose run had
+    # gone green; the gh error behind the empty answer was never written).
+    ref_reason="gh rc=$gh_rc${gh_err:+: $(head -1 <<<"$gh_err")}"
+    ref_polls=$(( ref_polls + 1 ))
+    if [[ "$ref_reason" != "$ref_warned" ]] || (( ref_polls % REF_WARN_EVERY == 0 )); then
+      echo "ci-watch: ref '$TARGET' not resolvable on $REPO yet ($ref_reason) — waiting, poll $ref_polls" >&2
+      ref_warned=$ref_reason
     fi
     sleep "$POLL"; continue
   fi
+  ref_polls=0; ref_warned=""
   # The ref moved: the run of the old commit is superseded (GitHub cancels it when the
   # workflow uses a concurrency group, or it finishes for a commit nobody asked about).
   # The watch is for "the CI of what the ref points at", so it follows the new commit and

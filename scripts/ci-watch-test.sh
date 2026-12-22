@@ -591,6 +591,9 @@ check "gh hard error in ref mode"       gh_broken  2 ref v9.9.9
 grep -q "not resolvable on owner/repo yet" "$TMP/out" && grep -q "timeout after 5s" "$TMP/out" \
   && echo "  OK   ref mode: a gh hard error on the ref ends on the deadline, naming the unresolvable ref (named debt)" \
   || { echo "  FAIL ref mode: the gh hard error no longer ends as the named deadline UNKNOWN - read the output, update the case"; sed 's/^/       /' "$TMP/out"; fails=$((fails+1)); }
+grep -q "not resolvable on owner/repo yet (gh rc=[1-9]" "$TMP/out" \
+  && echo "  OK   ref mode: the wait names the gh failure behind the empty answer" \
+  || { echo "  FAIL ref mode: the wait does not name the gh failure behind it"; fails=$((fails+1)); }
 check "pr: repo without workflows = NO-CI(3) at once" pr_noci          3 pr 12 30
 grep -q "not green" "$TMP/out" && echo "  OK   no-CI verdict says not green" \
   || { echo "  FAIL no-CI verdict does not say not green"; fails=$((fails+1)); }
@@ -715,6 +718,9 @@ first=$!
 "$REAL_SLEEP" 0.3
 CI_WATCH_STUB=pr_slow CI_WATCH_STATE="$TMP/state-pr_slow" bash "$WATCH" pr owner/repo 78 30 >"$TMP/second" 2>&1
 wait "$first"
+if [[ "$(grep -c '^next: this watch is over' "$TMP/second")" == 1 ]]; then
+  echo "  OK   a verdict names the next move, once"
+else echo "  FAIL the verdict does not name the next move exactly once"; fails=$((fails+1)); fi
 if ! grep -q "CI-WATCH SHARED" "$TMP/second" && grep -q "CI-WATCH GREEN" "$TMP/second"; then
   echo "  OK   a watch on another PR polls on its own (control)"
 else

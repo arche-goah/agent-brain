@@ -26,7 +26,7 @@ probe() { # $1 label, $2 command, $3 block|allow, [$4 staged/branch files, newli
   local out rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",${AGENT:+\"agent_id\":\"$AGENT\",}\"cwd\":\"$(native "${PCWD:-$T/core}")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="${4-}" \
-          node "$(native "$GATE")" 2>&1); rc=$?
+          node "$(native "$GATE")" 2>&1); rc=$?; LAST_OUT="$out"
   if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:200}"
   else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
 }
@@ -50,6 +50,72 @@ transcript claude-opus-6
 probe "a newer opus version counts as opus" "git commit -m x" allow "helpers/x-gate.cjs"
 transcript claude-sonnet-5-5
 probe "not a commit (git status)" "git status" allow "hooks/hooks.json"
+
+# CHECK 1b - who wanted the PR and which model wrote it (helpers/pr-origin.cjs), only in a brain with ai-prs.json
+B1="$T/brain1b"; mkdir -p "$B1/.claude/rules"
+sw() { printf '{"autonomous_prs":"%s","on_word":"%s"}' "$1" "$2" > "$B1/.claude/rules/ai-prs.json"; }
+origin() { # $1 label, $2 block|allow, $3 needle in the hold ("" = none), $4... body lines after Risk
+  local label="$1" want="$2" needle="$3" out rc; shift 3
+  printf '%s\n' "Risk: low - one doc line" "$@" > "$T/body-origin.md"
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"${OCMD:-gh pr create -R o/r --body-file $N/body-origin.md}\"}}" \
+        | CLAUDE_PROJECT_DIR="$(native "$B1")" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="docs/a.md" \
+          node "$(native "$GATE")" 2>&1); rc=$?
+  printf '%s' "$out" > "$T/last-origin"
+  if [ "$want" = block ]; then { [ "$rc" -eq 2 ] && case "$out" in *"$needle"*) true ;; *) false ;; esac; } && ok "$label" || bad "$label (rc=$rc): ${out:0:200}"
+  else [ "$rc" -ne 2 ] && ok "$label" || bad "$label: ${out:0:200}"; fi
+}
+SIX="$(printf "%s\nx\n" "## Cause" "## Necessity" "## Alternatives considered" "## Risk and rollback" "## Tests" "## Reflection")"
+transcript claude-opus-5-6
+origin "no ai-prs.json: neither line is asked" allow "" "text"
+sw on "on (day 1)"
+origin "no Origin line is held" block "Origin: operator-ordered" "Model: Opus 5.6"
+origin "  ... and the hold names the writer" block "scripts/pr-form.cjs body" "text"
+origin "an unknown origin is held" block "none of the three" "Origin: myself" "Model: Opus 5.6"
+origin "no Model line is held, the measured one named" block "claude-opus-5-6" "Origin: operator-ordered"
+origin "another family than the session's is held" block "opus 5.6" "Origin: operator-ordered" "Model: Sonnet 5.6"
+origin "another version of the family is held" block "opus 5.6" "Origin: operator-ordered" "Model: Opus 5.5"
+origin "a family without a version is held" block "opus 5.6" "Origin: operator-ordered" "Model: Opus"
+origin "ordered with family and version passes" allow "" "Origin: operator-ordered - in the session" "Model: Claude Opus 5.6 (claude-opus-5-6)"
+origin "the bare model id names both" allow "" "Origin: operator-ordered" "Model: claude-opus-5-6"
+origin "autonomous without the sections is held, the missing ones named" block "Necessity, Alternatives, Risk, Reflection" "Origin: ai-autonomous" "Model: Opus 5.6" "## Cause" x "## Tests" x
+origin "autonomous with the six sections passes" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+origin "a template placeholder left is held" block "placeholder" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX" "<The measured cause.>"
+OCMD="gh pr create -R o/r --body-file $N/body-origin.md # CONTENT-REVIEW-OK: pure data" origin "the review override does not lift the origin" block "Origin:" "text"
+# 2026-12-22: a text the shell reader cannot read whole that only MENTIONS the create
+OCMD="node - <<'X'\\nconsole.log('gh pr create')\\nX" origin "an unreadable text that mentions the create is held" block "Origin:" "text"
+# review of #1200: data or a real create is not decidable in an unreadable command, so the override lifts none of them
+OCMD="node - <<'X' # CONTENT-REVIEW-OK: words only\\nconsole.log('gh pr create')\\nX" origin "  ... with the override too, and the hold names the way out" block "write the script to a file" "text"
+OCMD="node - <<'X' # CONTENT-REVIEW-OK: x\\nrequire('child_process').execSync('gh pr create -R o/r --body-file $N/body-origin.md')\\nX" origin "a create node runs from a heredoc is not lifted" block "Origin:" "text"
+OCMD="python - <<'X' # CONTENT-REVIEW-OK: x\\nimport os; os.system('gh pr create -R o/r --fill')\\nX" origin "  ... nor one python runs" block "Origin:" "text"
+OCMD="bash -c 'gh pr create -R o/r --fill' <<'X' # CONTENT-REVIEW-OK: x\\ntext\\nX" origin "  ... nor one in bash -c with a heredoc" block "Origin:" "text"
+OCMD="node $N/say-create.cjs" origin "the way out, a script file in a call of its own, passes (control)" allow "" "text"
+origin "a readable create gets no word about unreadable commands (control)" block "Origin:" "text"; case "$(cat "$T/last-origin")" in *"cannot be read whole"*) bad "  ... but it did" ;; *) ok "  ... and it did not" ;; esac
+OCMD="gh pr create -R o/r --title x --body-file - <<'X' # CONTENT-REVIEW-OK: x\\nRisk: low - one line\\nX" origin "a real create with a heredoc body is not lifted (control)" block "Origin:" "text"
+OCMD="cat <<'X' > n.md\\nit's text\\nX\\ncd d && GH_REPO=o/r gh pr create --fill # CONTENT-REVIEW-OK: x" origin "a real create behind a heredoc is not lifted (control)" block "Origin:" "text"
+OCMD="if true; then env -C d gh pr create --body-file - <<'X' # CONTENT-REVIEW-OK: x\\nRisk: low - one line\\nX\\nfi" origin "  ... nor one behind then and env -C (control)" block "Origin:" "text"
+OCMD="gh pr view 5 -R o/r" origin "another gh call is not asked" allow "" "text"
+OCMD="git commit -m 'gh pr create needs Origin'" origin "a commit message that quotes the command is not asked" allow "" "text"
+sw off "on (day 1)"
+OCMD="ls" origin "the switch-off is seen by a plain shell call" allow "" "text"
+origin "switched off: autonomous is held" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+OCMD="node - <<'X' # CONTENT-REVIEW-OK: x\\nrequire('child_process').execSync('gh pr create -R o/r --body-file $N/body-origin.md')\\nX" origin "  ... also from a heredoc with the review override" block "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+for v in false '"false"' '"no"' 0 null '"off "' '[]'; do
+  printf '{"autonomous_prs":%s}' "$v" > "$B1/.claude/rules/ai-prs.json"
+  origin "the switch at $v is off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+done
+printf '{}' > "$B1/.claude/rules/ai-prs.json"
+origin "a switch file without the key is off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+printf "{broken" > "$B1/.claude/rules/ai-prs.json"
+origin "an unreadable switch file counts as off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+sw off "on (day 1)"
+origin "switched off: prompted passes" allow "" "Origin: operator-prompted" "Model: Opus 5.6"
+sw on "on (day 1)"
+origin "on again with the old word is held" block "without a new word" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+rm "$B1/.claude/rules/ai-prs.json"
+origin "the file deleted after a switch-off is no way back on" block "without a new word" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+sw on "on again (day 9)"
+origin "on again with a new word passes" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+origin "  ... and stays open on the next call" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
 
 # CHECK 1 - gh pr create
 printf 'Fix it.\n' > "$T/body-none.md"
@@ -215,6 +281,8 @@ probe "approve with empty answers" "gh pr review 5 -R o/r --approve --body-file 
 # was `ok`, which EMPTY_RX catches on its own): every answer present, none of them "ok", each under 25 characters
 printf 'Fit: fits the plan.\nDesign: one place.\nCost: none here.\nGaps: fed a typo.\nModel: claude-opus-5-5\n' > "$T/rev-short.md"
 probe "approve with short answers that are not empty words" "gh pr review 5 -R o/r --approve --body-file $N/rev-short.md" block
+# register content-review-kurze-kostenzeile (2026-12-15): every hold for a missing or short line names the writer
+case "$LAST_OUT" in *review-post.py*) ok "the short-answer hold names review-post.py" ;; *) bad "short-answer hold: ${LAST_OUT:0:200}" ;; esac
 probe "a plain comment needs no block" "gh pr comment 5 -R o/r --body-file $N/rev-thin.md" allow
 transcript claude-sonnet-5-5
 probe "Model line claims opus, session is sonnet" "gh pr comment 5 -R o/r --body-file $N/rev-opus.md" block
@@ -233,6 +301,7 @@ probe "a prose Model line claiming opus on a sonnet session" "gh pr comment 5 -R
 # CHECK 3c - a review that counts findings writes them in the merge gate's form (Windows review of #591, 2026-11-18)
 printf 'Content review at abc1234 from the Windows workstation instance. One finding, read from the code.\nFit: x\n' > "$N/rev-prose-finding.md"
 probe "a review that says 'One finding' in prose only" "gh pr comment 5 -R o/r --body-file $N/rev-prose-finding.md" block
+case "$LAST_OUT" in *review-post.py*--finding*) ok "the finding-form hold names review-post.py --finding" ;; *) bad "finding-form hold: ${LAST_OUT:0:200}" ;; esac
 printf 'Content review at abc1234. One finding.\n**Finding (builder: the author side) - x misses y**\n' > "$N/rev-form-finding.md"
 probe "the same with the structured finding line" "gh pr comment 5 -R o/r --body-file $N/rev-form-finding.md" allow
 printf 'Content review at abc1234. No finding.\n' > "$N/rev-no-finding.md"
@@ -292,6 +361,8 @@ printf '<!-- instance-key: %s -->\nMerged into train/next at abc1234 on two OKs 
 probe "the incident: a merge note relaying the author's Windows result" "gh pr comment 5 -R o/r --body-file $N/os-relay.md" allow
 printf '<!-- instance-key: %s -->\nWindows: OK at abc1234, all fixtures pass.\n' "$B" > "$T/os-colon.md"
 probe "control: a real 'Windows: OK at <sha>' by another instance still needs the lines" "gh pr comment 5 -R o/r --body-file $N/os-colon.md" block
+case "$LAST_OUT" in *review-post.py*) ok "the OS-review hold names review-post.py" ;; *) bad "OS-review hold: ${LAST_OUT:0:200}" ;; esac
+case "$LAST_OUT" in *"--kind content+os --os"*) ok "the OS-review hold names the content+os kind" ;; *) bad "OS-review hold kind: ${LAST_OUT:0:300}" ;; esac
 # Windows review of #508: the one OS check at a merge train's head carries no content lines - its members do
 pr "## Merge train train/x
 - #5 a/b 1234567
@@ -315,6 +386,7 @@ pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-smal
 probe "merge reviewed on a too small model" "$M" block
 pr "Risk: high - gate <!-- instance-key: $A -->" "helpers/x-gate.cjs" "$T/c-os.md"
 probe "merge with an OS check only" "$M" block
+case "$LAST_OUT" in *review-post.py*) ok "the merge hold without a content review names review-post.py" ;; *) bad "merge hold: ${LAST_OUT:0:200}" ;; esac
 probe "override names why" "$M # CONTENT-REVIEW-OK: data PR, no second reviewer in this repo" allow
 # DELTA REVIEW (2026-12-10, #935): a later review by the same key with only a Verdict counts on its earlier full review
 printf 'Fit: the change belongs here and replaces the old reader in one place.\nDesign: fixed at the writer, the level is right.\nCost: one more read per merge, measured under a second.\nGaps: fed the other OS form and a look-alike name, both held as they should.\nVerdict: changes-requested at abc1234\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "$B" > "$T/c-full-neg.md"
@@ -659,6 +731,16 @@ rel "$REL" main train/next "$H1" "$T/rel-cr.md"
 PCWD="$G" probe "release PR: one member with changes-requested holds" "$TH" block
 rel "$REL" main train/next "$H1" "$T/rel-short.md"
 PCWD="$G" probe "release PR: a member line without a reason holds" "$TH" block
+# a blanket approval names no member (2026-12-21): "all members read, OK" at the head is a form without a finding
+rr rel-blanket.md "All members read, every diff is fine: approve"
+rel "$REL" main train/next "$H1" "$T/rel-blanket.md"
+PCWD="$G" probe "release PR: a blanket approval without member lines holds" "$TH" block
+# GitHub gives no answer: held, not passed (2026-12-21: "PR unreadable, nothing checked" went to a stderr nobody sees)
+printf 'process.stderr.write("dial tcp: i/o timeout\\n"); process.exit(1)\n' > "$T/gh-down.js"
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh-down.js")" node "$(native "$GATE")" 2>&1); rc=$?
+[ $rc -eq 2 ] && case "$out" in *"could not be read from GitHub"*) true;; *) false;; esac \
+  && ok "merge of an unreadable PR is held and says so" || bad "unreadable PR: rc=$rc ${out:0:200}"
 rel "$REL" main train/next "$H1" "$T/rel-self.md"
 PCWD="$G" probe "release PR: the review by the release PR's own author does not count" "$TH" block
 rel "$REL" main train/next "$H1" "$T/rel-neg.md"
@@ -731,6 +813,7 @@ SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: a member missing from t
 out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
   | SHARED_MEMORY_REPO="$SM" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" node "$(native "$GATE")" 2>&1)
 case "$out" in *"no verdict line: #8"*) ok "  ... the deny names #8";; *) bad "  ... deny text: ${out:0:300}";; esac
+case "$out" in *"review-post.py"*"--kind release"*"--member"*) ok "the member hold names review-post.py --kind release --member";; *) bad "member hold: ${out:0:300}";; esac
 mpr 8 "$b1" "$T/th-m8-b1.md"; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 SHARED_MEMORY_REPO="$SM" PCWD="$G" probe "release block: the missing member with its own rolling review at its merged head passes (#981)" "$TH" allow
 rm -f "$T/pr-8.json"

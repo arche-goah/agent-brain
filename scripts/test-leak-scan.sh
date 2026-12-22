@@ -43,6 +43,46 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
   || fail "private address in file missed: $OUT"
 rm "$R/leak.md"
 
+# a very long run of address characters with no @ (an embedded blob on one line) ends in seconds, and an address behind it
+# is still found
+"$PY" -c 'import sys; open(sys.argv[1], "w").write("A" * 1000000 + "\n" + "B" * 1000000 + " " + sys.argv[2] + "\n")' "$R/blob.html" "$PRIV"
+OUT=$(run "$PY" -c 'import subprocess, sys
+try:
+    p = subprocess.run([sys.executable, *sys.argv[1:]], capture_output=True, text=True, timeout=60)
+    print(p.stdout + p.stderr); sys.exit(p.returncode)
+except subprocess.TimeoutExpired:
+    print("TIMEOUT"); sys.exit(9)' "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'blob.html:2' <<<"$OUT" && pass "a long line without @ is scanned in time, the address behind one is found" \
+  || fail "long line: rc=$rc ${OUT:0:300}"
+rm "$R/blob.html"
+
+# an address glued behind an allowed one (review of #1181): the allowed one ends the first match, not the reading
+for glue in + _ %; do
+  printf 'user@example.com%s%s\n' "$glue" "$PRIV" > "$R/glued.md"
+  OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+  [[ $rc -eq 1 ]] && grep -q 'glued.md:1' <<<"$OUT" && pass "an address glued behind an allowed one by $glue is found" \
+    || fail "glued by $glue missed (rc=$rc): $OUT"
+done
+printf 'user@example.com+other@example.org and a run_of+address.chars\n' > "$R/glued.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "control: two allowed addresses glued, and a run without @, are clean" || fail "allowed pair flagged: $OUT"
+rm "$R/glued.md"
+
+# the base address of each RFC1918 range names the range, any other address in it is somebody's network
+printf 'drop %s.0.0/8 %s.0.0/12 %s.0.0/16\n' "10.0" "172.16" "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "the three RFC1918 range addresses are allowed" || fail "range address flagged: $OUT"
+printf 'drop %s.0.0/255.0.0.0 %s.0.0/255.240.0.0 %s.0.0/255.255.0.0\n' "10.0" "172.16" "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "the range's own dotted mask is allowed" || fail "range with its mask flagged: $OUT"
+printf 'net %s.0.0/255.255.255.0\n' "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && pass "a narrower dotted mask names a subnet and is found" || fail "narrow mask passed: $OUT"
+printf 'host %s.0.5\n' "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'ranges.md:1' <<<"$OUT" && pass "a host beside the range address is still found" || fail "host passed: $OUT"
+rm "$R/ranges.md"
+
 OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree --commits "$BASE..HEAD" 2>&1); rc=$?
 grep -q 'author:1' <<<"$OUT" && grep -q 'committer:1' <<<"$OUT" && pass "a private commit identity is found (author and committer)" \
   || fail "commit identity missed: $OUT"
@@ -98,6 +138,27 @@ grep -q 'NOT scanned (binary): blob.dat' <<<"$OUT" && pass "a binary file is nam
 printf 'plain\n' > "$E/plain.txt"; rm -f "$E/blob.dat"
 OUT=$(run LEAK_NAMES_JSON='{"names":["zorbanek"]}' "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && ! grep -q 'NOT scanned' <<<"$OUT" && pass "control: a clean UTF-8 tree names nothing as not scanned" || fail "clean tree (rc=$rc): $OUT"
+
+# A range base with a narrower prefix names one subnet, and one host per range (built from parts, the text guard reads this)
+ip_case() { # $1 want rc, $2 label, $3 address
+  printf 'net %s end\n' "$3" > "$E/plain.txt"
+  OUT=$(run "$PY" "$SCAN" --root "$E" 2>&1); rc=$?
+  [[ $rc -eq $1 ]] && pass "$2" || fail "$2 (rc=$rc): $OUT"
+}
+for r in "10.0 8" "172.16 12" "192.168 16"; do
+  b="${r% *}.0"; p="${r#* }"
+  ip_case 0 "the $p-bit range base alone is allowed (control)" "$b.0"
+  ip_case 0 "the $p-bit range base with its own prefix is allowed (control)" "$b.0/$p"
+  ip_case 1 "the $p-bit range base with /24 is found" "$b.0/24"
+  ip_case 1 "the $p-bit range base with /${p}0 is found" "$b.0/${p}0"
+  ip_case 1 "a host that begins like the $p-bit range base is found" "$b.05"
+  ip_case 1 "a host in the $p-bit range is found" "$b.5"
+done
+printf 'plain\n' > "$E/plain.txt"
+DOC=$("$PY" -c 'import ast,sys; print(ast.get_docstring(ast.parse(open(sys.argv[1], encoding="utf-8").read())).split("Deliberately allowed")[1])' "$SCAN" | tr -d '\r')
+for r in "10.0 8" "172.16 12" "192.168 16"; do
+  case "$DOC" in *"${r% *}.0.0/${r#* }"*) pass "the docstring names the ${r#* }-bit range base as allowed" ;; *) fail "docstring lacks the ${r#* }-bit range base" ;; esac
+done
 
 OUT=$(run LEAK_NAMES_REQUIRED=1 "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 2 ]] && pass "a required watch list that is missing fails (exit 2)" || fail "missing list passed silently (rc=$rc): $OUT"

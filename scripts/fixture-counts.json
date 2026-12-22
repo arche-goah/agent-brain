@@ -3,6 +3,7 @@
  "counts": {
   "test-absence-gate.sh": 21,
   "test-alpha-catch-up.sh": 21,
+  "test-case-register.sh": 62,
   "test-change-level.sh": 26,
   "test-check-idiom-lint.sh": 30,
   "test-conditional-order-gate.sh": 82,
@@ -93,7 +94,6 @@
   "release-preflight-test.sh",
   "release-scope-test.py",
   "repo-check-test.py",
-  "report-coverage-test.py",
   "run-price-test.py",
   "session-audit-test.py",
   "session-log-fold-test.py",
@@ -234,7 +234,6 @@
   "test-suite-plugin-linkage.sh",
   "test-template-drift.sh",
   "test-text-leaks-notice.sh",
-  "test-tokens-per-request.cjs",
   "test-topic-sources.sh",
   "test-transcript-archive.sh",
   "test-turn-kind.sh",

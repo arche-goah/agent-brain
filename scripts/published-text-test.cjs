@@ -47,6 +47,12 @@ ok('a quoted PR command is no invocation',
 ok('a real one after ; is found',
   p.invocations(`true; ${G} pr create -t x`, false, G, ['pr'], ['create']).length === 1);
 
+// a call in a heredoc is never "no call": the answer is null, and the caller searches the raw text (reviews of #1174)
+for (const c of [`cat > n.md <<'X'\n${G} pr create -t x\nX\nB='A[\`sh n.md\`]'\nA=1\necho $A[B]`, `python3 - <<'X'\nimport os\nos._execvpe("sh", ["sh", "-c", "${G} pr create -t x"], None)\nX`,
+  `cat > n.md <<'X'\n${G} pr create -t x\nX\nA=--filter=md:sh\ngrep $A x n.md`, `cat > m.sh <<'X'\n${G} pr create -t x\nX\ntimeout 60 bash m.sh`]) {
+  ok(`a heredoc gives no answer: ${JSON.stringify(c).slice(0, 60)}`, p.invocations(c, false, G, ['pr'], ['create']) === null);
+}
+
 // withoutPublished
 ok('a message value is blanked, the rest stays byte for byte',
   p.withoutPublished(`git commit -m "rm -rf x" && ls -la`, false) === 'git commit -m MESSAGE-STRIPPED && ls -la');

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# covers: open-items
 # Fixture test for scripts/open-items.py — both directions, no network.
 # A fake shared-memory-inbox.py next to a copy of the script stands in for the real inbox;
 # --owner "" skips the PR search. Proves: the repeat counter (same session once, a new
@@ -89,6 +90,19 @@ OWNER= run "" >/dev/null; run "" >/dev/null
 [ "$(cat "$S")" = "$before" ] && ok "hand runs leave the counter file untouched" || bad "hand run rewrote the counter"
 out=$(run e1)
 has "!! reported in 5 sessions" "$out" && ok "history survives hand runs" || bad "history lost: $out"
+# One read per transcript and run, however many items name the session (2026-12-20: a session that never reached a human
+# was read again for every item - 50 of the 56 s of a real start). Two items name `nobody` here.
+reads=$("$PY" -c 'import runpy, sys
+n = [0]
+sys.addaudithook(lambda e, a: n.__setitem__(0, n[0] + 1) if e == "open" and str(a[0]).endswith("nobody.jsonl") else None)
+sys.argv = sys.argv[1:]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit:
+    pass
+print("reads of nobody:", n[0])' "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/repo")" --root "$(native "$T/root")" \
+  --hook-input "{\"session_id\":\"e1\",\"transcript_path\":\"$(native "$T/tx/e1.jsonl")\"}" 2>&1 | tail -1)
+[ "$reads" = "reads of nobody: 1" ] && ok "an unconfirmed session's transcript is read once per run" || bad "transcript reads: $reads"
 
 # Capped list: the inbox says 3, prints 2 — must read as NOT checked.
 sed -i.bak 's/instance: 2/instance: 3/' "$T/inbox.txt"

@@ -19,7 +19,7 @@
  *                per answered question to the register. The producer writes; no agent step.
  *   PreToolUse   (AskUserQuestion) — each new question is matched against earlier answers: a cheap
  *                word prefilter (shared rare words, weighted by how rare they are in the register)
- *                picks up to three candidates, a small model judges whether the new question asks
+ *                picks up to three candidates, a model (opus, see config()) judges whether the new question asks
  *                the operator to decide a matter an earlier answer already decided. Same matter:
  *                deny ONCE with the earlier answer, its date and session ("act on it, or say what
  *                changed"); the same question re-issued passes. Candidates the model rejects, or
@@ -31,9 +31,10 @@
  *                touches an earlier operator decision (register, plus the instance's dated protocol `protocol`),
  *                exit 1 on a hit - the skills root-cause-review and coherence-scan run it before they report.
  *
- *   Same session: an answer that DEFERS a matter ("later", "next time", the operator's words as `deferral_patterns`)
- *                holds a new question of the same session that the rare-word prefilter (`candidates`, weights over
- *                the whole register) matches to it - deterministic, no model, once per earlier answer (incident
+ *   Same session: an answer that DEFERS a matter - read by the prompt classifier's record of the answer
+ *                (intent-classifier.cjs `defers`; without a record the words: "later", "next time", the operator's
+ *                words as `deferral_patterns`) - holds a new question of the same session that the rare-word prefilter
+ *                (`candidates`, weights over the whole register) matches to it - no model call here, once per earlier answer (incident
  *                2026-11-16: a deferred onboarding asked again in other words). The other "operator postponed it":
  *                question-gate.cjs's `deferred:<words>` state for the agent's OWN open questions - a change to what
  *                counts as deferred touches both.
@@ -102,11 +103,41 @@ const deferred = (a, cfg) => cfg.deferral.some((r) => {
 // cross-session prefilter, weighted over the whole register (the deferral words themselves are stripped from the
 // question - "next time" in both texts is no shared subject). A plain two-shared-words test held 36 of 51 deferrals
 // in the replay of 2026-11-16, most of them on generic words; the weighted score is the measured prefilter.
-function deferrals(question, all, session, cfg) {
+function deferrals(question, all, session, cfg, reading = () => null) {
   if (!session || recurring(question, cfg)) return [];
   const pool = all.filter((e) => !recurring(e.question, cfg));
-  return candidates(stripDeferral(question, cfg), pool, cfg.minScore, 5)
-    .filter((c) => c.session === session && deferred(c.answer, cfg));
+  // the five best of THIS session: the cut came before the session filter, so five other sessions that had answered the
+  // same question pushed the own deferral out (Windows review of #1121)
+  return candidates(stripDeferral(question, cfg), pool, cfg.minScore, Infinity).filter((c) => c.session === session).slice(0, 5)
+    .filter((c) => { const r = reading(c); return r === null ? deferred(c.answer, cfg) : r; });
+}
+
+// Whether an answer postponed is read by the prompt classifier (intent-classifier.cjs, mode "answer", field `defers`);
+// the deferral words above decide only where it left no record (not wired, the call failed, the record not landed yet,
+// an older classifier without the field). Replay 2026-12-18, macOS instance (ledger wortmuster-05-frage-2026-12-11), 60
+// days, 290 same-session answers a later question matched: the words would hold 3 - the 2026-11-16 onboarding (right), a
+// counter-question read as "not now" and "for later: 15-25 degrees ..." (a decision for the later renders); the field
+// 4 - the onboarding, a bare "not yet" and a "put it aside" the words miss, and one false. Returns (entry) => true |
+// false | null.
+function defersReadings(session) {
+  const none = () => null;
+  const file = process.env.INTENT_CLASSIFIER_LOG || path.join(ROOT, '.claude-state', 'intent-classifier.jsonl');
+  let text = '';
+  try {
+    const size = fs.statSync(file).size, start = Math.max(0, size - 2 * 1024 * 1024);
+    const fd = fs.openSync(file, 'r');
+    try { const buf = Buffer.alloc(size - start); fs.readSync(fd, buf, 0, buf.length, start); text = buf.toString('utf8'); } finally { fs.closeSync(fd); }
+  } catch (e) { return none; }  // CHECK-OK: no classifier record = the deferral words decide, as before the field
+  const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const recs = text.split('\n').map((l) => { try { return JSON.parse(l); } catch (e) { return null; } })
+    .filter((r) => r && r.mode === 'answer' && r.session === session && r.model && typeof r.model.defers === 'boolean' && r.prompt);
+  if (!recs.length) return none;
+  // the record keeps the first 160 characters of "Question: <q>\nAnswer: <a>"; the register keeps question and answer
+  return (e) => {
+    const want = fold(`Question: ${e.question}\nAnswer: ${e.answer}`);
+    const hit = recs.filter((r) => { const p = fold(r.prompt); return p.startsWith(want) || want.startsWith(p); }).pop();
+    return hit ? hit.model.defers : null;
+  };
 }
 
 // Recurring check-ins are asked every session BY DESIGN — their answer holds for that moment only, so they are
@@ -215,6 +246,7 @@ Answer with ONE line of JSON and nothing else: {"same": [{"n": <number>, "object
 `;
 const BUDGET_MS = Number(process.env.DECISION_REGISTER_BUDGET_MS) || 40000;
 function ask(body, cfg, model = cfg.model) {
+  if (require.main !== module || process.argv.includes('--replay')) require('./replay-budget.cjs').spend(ROOT, 'decision-register');
   // a .cjs/.js bin runs under this node (fixtures on every OS; a shell script would not start on Windows)
   const js = /\.c?js$/.test(cfg.bin);
   const r = spawnSync(js ? process.execPath : cfg.bin, [...(js ? [cfg.bin] : []), '-p', '--model', model, '--settings', '{"disableAllHooks": true}'], {
@@ -279,16 +311,18 @@ function pre(input, cfg) {
   const all = load(cfg.register);
   const entries = all.filter((e) => e.session !== input.session_id || e.date < new Date().toISOString().slice(0, 10));
   const own = input.session_id ? all.filter((e) => e.session === input.session_id) : [];
-  if (!qs.length || (!entries.length && !own.some((e) => deferred(e.answer, cfg)))) return null;
+  if (!qs.length || (!entries.length && !own.length)) return null;
   const seen = denied(cfg);
   const hard = [], soft = [];
   // The once-state is keyed on the EARLIER ANSWER, not the new wording (Windows review of #490): the deny asks to say
   // what changed, and a reworded question must not be denied a second time for the same earlier answer.
   const ekey = (h) => qhash(input.session_id, 'entry\n' + h.session + '\n' + h.question);
-  // Same-session deferral first: deterministic, no model (a postponement is "not the same matter" to the judge).
+  // Same-session deferral first, no model call here (a postponement is "not the same matter" to the judge); whether an
+  // answer postponed comes from its classifier record, else from the deferral words.
   const held = [];
+  const reading = defersReadings(input.session_id);
   for (const q of qs) {
-    const d = deferrals(q, all, input.session_id, cfg).filter((h) => !seen[ekey(h)]);
+    const d = deferrals(q, all, input.session_id, cfg, reading).filter((h) => !seen[ekey(h)]);
     if (d.length) held.push({ q, hits: d });
   }
   if (held.length) {

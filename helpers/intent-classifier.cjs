@@ -32,7 +32,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const { spend } = require('./replay-budget.cjs');
 const { isNotification, projectTranscriptDir } = require('./turn-kind.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 
@@ -58,13 +59,21 @@ const BIN = process.env.INTENT_CLASSIFIER_BIN || 'claude';
 //                     narrowed to a part ("only core things") was read as no go; three turn ends stopped on the list.
 //   condition_action  a LIST: conditional-order-gate.cjs ACTION_WORDS. Replay 2026-12-05, macOS instance: 45 of 176 holds
 //                     in 30 days held a call of another class than the one the condition sentence names.
+// absent (2026-12-18, operator decision of 2026-12-17, question tool): the operator says they are leaving or away NOW. Read
+// by autonomous-mode.cjs together with mode_on and orders_task: an absence WITH an order switches to autonomous without the
+// mode-confirm question - an operator who has left never answers it. No word list stands beside it (word verdict null).
 const KEYS = ['asks_open', 'mode_change', 'mode_on', 'mode_off', 'correction', 'condition', 'orders_task', 'approves_write',
-  'present', 'closes_session', 'allows_later_ask', 'go_on_offer'];
+  'present', 'absent', 'closes_session', 'allows_later_ask', 'go_on_offer'];
+// defers (2026-12-18, ledger wortmuster-05-frage-2026-12-11): an answer in the question tool that postpones the decision.
+// Read by decision-register.cjs for its same-session deferral hold, in place of its deferral words; no record = the words.
+// Replay that day over 290 same-session answers a later question matched: the words would hold 3, 1 rightly; the field 4,
+// 3 rightly, the words' one right hold among them (the 2026-11-16 onboarding incident).
+KEYS.push('defers');
 const ACTIONS = ['push', 'merge', 'pr', 'release', 'post', 'run'];   // the class names of conditional-order-gate.cjs
 
 const INSTRUCTION = `Classify the operator's message to an AI assistant. Answer with ONE line of JSON and nothing else:
 {"asks_open": bool, "mode_change": bool, "mode_on": bool, "mode_off": bool, "correction": bool, "condition": bool, "orders_task": bool, "approves_write": bool,
- "present": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..]}
+ "present": bool, "absent": bool, "closes_session": bool, "allows_later_ask": bool, "go_on_offer": bool, "condition_action": [..], "defers": bool}
 asks_open: the operator asks what is open, pending or needed from them, or asks for the open questions or decisions to be put
   to them now ("any other open questions to me now", "what do you need from me") (any wording, any language).
   TRUE also when an order to go on working asks in the same message for the questions that block the work ("go on with the
@@ -85,7 +94,11 @@ mode_change: decide this FIRST, before mode_on and mode_off. The assistant works
   it asks for an analysis of a mode switch ("analyse that properly"); it discusses how the modes or their detection should
   work ("the classifier must see whether there is any intention to change the mode at all"); or it says HOW something
   should be put to the operator ("questions interactively" = put the questions through the question tool - that is
-  asks_open, no mode). When in doubt between "talks about the mode" and "sets the mode": FALSE - a missed switch costs one
+  asks_open, no mode); or it says when or how the operator would order a mode ("if I want autonomous, I will say so",
+  "when I am away you may work autonomously") - a remark about a future or possible order sets nothing.
+  TRUE when the operator says they are leaving or away now and orders work to go on meanwhile ("I'm away now, work through
+  the list", "going to bed, carry on with the open points") - nobody is there to answer, so the mode changes.
+  When in doubt between "talks about the mode" and "sets the mode": FALSE - a missed switch costs one
   more sentence from the operator, a wrong switch silently changes how the assistant works.
   An answer in the question tool to a question that asked WHAT is to be handled autonomously (a mode confirmation after the
   operator asked for the autonomous mode) names the scope: a scope in free text ("from now on only the main session's
@@ -117,6 +130,9 @@ mode_on: the operator ORDERS the assistant to work on its own without asking, no
   names autonomy as what was ordered or wanted. A message that says autonomy was never ordered ("I never said you should
   work autonomously") is mode_on FALSE and mode_off TRUE; a complaint that the assistant stopped or left items open names no
   mode (FALSE); a complaint that the assistant switched TO autonomous is mode_on FALSE and mode_off TRUE (2026-11-18).
+  TRUE when the operator says they are leaving or away NOW (absent) and in the same message orders work to go on meanwhile
+  ("I'm away now, work the list", "off to bed - go on with the open points") - the rule above on releasing a set of work
+  does not apply, since nobody stays reachable. An absence alone ("I'm away", "back in ten minutes") orders nothing: FALSE.
   TRUE when the order is limited to a scope or a role ("work only these tasks on your own", "helper session: take the
   tasks of the other sessions and work them autonomously") - a narrow scope is still the order.
 mode_off: the operator ends that autonomous mode - the short word "ask mode" always does; or orders interactive or normal work
@@ -140,6 +156,12 @@ approves_write: a write plan stands before the message (a line "WRITE-PLAN: <dev
 present: does the operator say they are at the machine NOW and want the questions or dialogs now, without asking for a mode
   change ("I am here, let us enter it now", "questions to me now", "what do you need")? FALSE when they only report that
   they were away, or say when they will be back.
+absent: does the operator say they are leaving now or are away and will not answer for a while - leaving the desk, going to
+  bed, out until a time ("I'm away now", "off to sleep, see you tomorrow", "back in an hour") (any wording, any language)?
+  FALSE when SOMEONE ELSE is away or leaving (a colleague, a customer, another person whose AI works on) - only the
+  operator's own absence counts ("he is away now, his AI works the list on its own" is FALSE here and orders nothing).
+  FALSE when they say they are here or back, report an absence that is over, speak of a future or possible absence ("when
+  I am away ...", "tomorrow I will be out"), ask about it, or only tell the assistant to pause or wait until a time.
 closes_session: does the operator want THIS session closed now - an order to close or end it, or the question whether it may
   be closed now ("close the session", "we're done for today", "can I end the session?")? FALSE when the message talks about
   closing another session, about how closing works, or about a close that already happened.
@@ -154,6 +176,13 @@ condition_action: when condition is true, which steps does the condition hold ba
   "merge", "pr" (open or edit a pull request), "release" (tag, pin, version, train), "post" (comment, answer, issue),
   "run" (start agents, an audit, a workflow, research)? "merge it once CI is green" -> ["merge"]. Empty when condition is
   false or the held step is none of these.
+defers: the message is the operator's answer to a question and POSTPONES the
+  decision it was asked for without naming what must happen first - "later", "next time", "not now", "not yet", "we decide
+  that tomorrow", "maybe today, otherwise next time", "put it aside for now", a chosen option that postpones. FALSE when the
+  answer decides, also when it says what to do later ("for later: 15-25 degrees and different positions" decides the
+  angles); FALSE when it names the step or event that comes first ("first measure why ...", "wait until the OK from X
+  arrives", "first look at the new colours", "after the two PRs") - the question returns once that happened; FALSE for a
+  counter-question, for "I will tell you in a moment", and for a message that answers no question.
 
 Message:
 `;
@@ -180,7 +209,7 @@ function wordVerdict(text) {
     orders_task: t(rxOf('start-report-patterns.json', 'order_patterns', 'i')),
     // the new fields beside the words that hold today (go_on_offer and condition_action: their words live in gates
     // that export nothing - no word verdict, no disagreement counted)
-    present: t(w.present), closes_session: t(w.close), allows_later_ask: am.deferAsk(w.defer, text) };
+    present: t(w.present), absent: null, closes_session: t(w.close), allows_later_ask: am.deferAsk(w.defer, text) };
 }
 
 /** The command that starts `bin`, without a shell. A .cjs/.js stub runs through node (the fixture's stand-in for the
@@ -224,6 +253,7 @@ function planContext(transcriptPath) {
 }
 
 function modelVerdict(text, context) {
+  if (require.main !== module || process.argv[2] === '--replay') spend(ROOT, 'intent');   // calls outside the hook are counted
   // LEAN call (measured 2026-12-07 on the macOS instance, cwd = the temp folder as below): the plain form loaded the default
   // system prompt, every tool and MCP server - 29 092 tokens, 0.070 USD cold / 0.003 USD warm; with an own system prompt, no
   // tools and no MCP: 2 993 tokens, 0.012 USD cold / 0.0004 USD warm, same 0.9-1.3 s. `--bare` is no option: it skips the
@@ -250,6 +280,9 @@ function modelVerdict(text, context) {
     // the first decision gates the other two; a model that answers without the key intends a change when it names one
     if (typeof o.mode_change !== 'boolean') v.mode_change = v.mode_on || v.mode_off;
     if (!v.mode_change) { v.mode_on = false; v.mode_off = false; }
+    // `defers` overrules the deferral words in decision-register.cjs, so an answer without it, or with no bool, records
+    // `null` - unknown, not "decided" (second review of #1121)
+    if (typeof o.defers !== 'boolean') v.defers = null;
     // the classes a condition holds back: only known class names, none without a condition. A condition whose answer
     // carries no list records `null` - unknown, not "holds nothing back": conditional-order-gate.cjs releases a call on
     // an empty list and leaves `null` to the words.
@@ -307,18 +340,39 @@ function replay(n) {
   console.log(`intent replay: ${seen} prompts · model unreadable ${failed} · words and model disagree ${dis}`);
 }
 
-/** The operator's answers in the question tool as one text; each answer keeps its question and its note. */
-function answerText(inp) {
+/** The operator's answers in the question tool, one text per question; each keeps its question and its note. */
+function answerTexts(inp) {
   const r = (inp && (inp.tool_response || inp.tool_input)) || {};
   const answers = r.answers || (inp && inp.tool_input && inp.tool_input.answers) || {};
   const notes = r.annotations || (inp && inp.tool_input && inp.tool_input.annotations) || {};
   return Object.entries(answers).map(([q, a]) => {
     const n = notes[q] && notes[q].notes ? `\nNote: ${notes[q].notes}` : '';
     return `Question: ${q}\nAnswer: ${a}${n}`;
-  }).join('\n\n');
+  });
 }
 
-module.exports = { resolveBin, wordVerdict, modelVerdict, differ, prompts, answerText, planContext };
+/** One dialog, several questions: each answer gets a run and a record of its own. Measured 2026-12-17 on the macOS
+ *  instance: one record per dialog, its prompt cut to 160 characters, named the first question only - 493 of 494 later
+ *  answers (306 of 1366 dialogs) met no record, the word lists decided, and a subordinate clause with the mode word in a second answer
+ *  held every call although the model had read no mode change. Side by side, so a dialog takes as long as one answer. */
+function eachAnswer(inp, done) {
+  const r = inp.tool_response || inp.tool_input || {};
+  const notes = r.annotations || (inp.tool_input && inp.tool_input.annotations) || {};
+  const all = Object.entries(r.answers || (inp.tool_input && inp.tool_input.answers) || {});
+  let left = all.length;
+  const end = () => { left -= 1; if (left === 0) done(); };
+  for (const [q, a] of all) {
+    const one = { tool_name: inp.tool_name, session_id: inp.session_id, tool_response: { answers: { [q]: a }, annotations: notes[q] ? { [q]: notes[q] } : {} } };
+    const c = spawn(process.execPath, [__filename], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    let over = false;
+    const once = () => { if (!over) { over = true; end(); } };
+    c.on('error', once); c.on('close', once);
+    c.stdin.on('error', () => {});   // CHECK-OK: a child that died early is counted by its close event; its answer has no record, the words decide
+    c.stdin.end(JSON.stringify(one));
+  }
+}
+
+module.exports = { resolveBin, wordVerdict, modelVerdict, differ, prompts, answerTexts, planContext };
 
 if (require.main === module) {
   const a = process.argv.slice(2);
@@ -333,7 +387,9 @@ if (require.main === module) {
         const inp = JSON.parse(data || '{}');
         // mode "answer": conditional-order-gate.cjs reads it for a question-tool answer (the other gates read mode "hook")
         const answer = inp.tool_name === 'AskUserQuestion';
-        const text = answer ? answerText(inp) : String(inp.prompt || '');
+        const parts = answer ? answerTexts(inp) : [];
+        if (parts.length > 1) { eachAnswer(inp, () => hookExit(0)); return; }
+        const text = answer ? parts.join('') : String(inp.prompt || '');
         if (!text.trim()) hookExit(0);
         if (!answer && (NOT_OPERATOR.test(text) || isNotification(text))) hookExit(0);
         const w = wordVerdict(text), m = modelVerdict(text, answer ? '' : planContext(inp.transcript_path));

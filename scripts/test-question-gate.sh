@@ -38,6 +38,12 @@ check() { # $1 name, $2 transcript, $3 block|allow, $4 root, [$5 stop_hook_activ
   fi
 }
 fresh() { rm -rf "$1"; mkdir -p "$1"; }
+# The model that judges a re-raised question (repeatsKnown) is a stub: by default it calls every word hit the same matter,
+# so the cases below that predate it keep their verdict; REPEATS sets its answer (wortmuster-05-frage-2026-12-11).
+printf 'process.stdin.resume();process.stdin.on("end",()=>{process.stdout.write(process.env.REPEATS||JSON.stringify({repeats_known_question:[1,2,3,4,5]}))});\n' > "$T/repeats.cjs"
+export QUESTION_GATE_BIN="$(native "$T/repeats.cjs")"
+# a turn-end record of the reply classifier (reply-classifier.cjs): $1 root, $2 session, $3 asks_operator, $4 closing text
+rcrec() { mkdir -p "$1/.claude-state"; printf '{"at":"2026-12-18T10:00:00.000Z","mode":"hook","session":"%s","model":{"asks_operator":%s},"text":%s}\n' "$2" "$3" "$(js "$4")" >> "$1/.claude-state/reply-classifier.jsonl"; }
 cli() { CLAUDE_PROJECT_DIR="$(native "$1")" node "$G" "${@:2}"; }
 Q="Shall I build the clock check as a PR?"
 
@@ -55,6 +61,15 @@ check "question scrolled past a message typed mid-turn" "$T/t1q.jsonl" block "$R
 R="$T/r1t"; fresh "$R"
 { user "check the PRs"; asst "Done. $Q"; printf '{"type":"attachment","attachment":{"type":"queued_command","prompt":"tick","origin":{"kind":"task"}}}\n'; tres; asst "ok"; } > "$T/t1t.jsonl"
 check "a queued command not typed by a human is no operator prompt" "$T/t1t.jsonl" allow "$R"
+
+# another session's message and a timer's prompt are user records too, but not the operator's (measured 2026-12-22)
+peer() { printf '{"type":"user","isMeta":true,"origin":{"kind":"peer","name":"helper"},"message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+tick() { printf '{"type":"user","isMeta":true,"promptSource":"system","queuePriority":"later","message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+R="$T/r1p"; fresh "$R"
+{ user "check the PRs"; asst "Done. $Q"; peer "Another Claude session sent a message: the lint is green"; tres; asst "ok"; tick "go on with the list"; asst "ok"; } > "$T/t1p.jsonl"
+check "a peer message and a timer prompt are no operator prompt" "$T/t1p.jsonl" allow "$R"
+{ cat "$T/t1p.jsonl"; user "are your watches running?"; asst "Yes."; } > "$T/t1p2.jsonl"
+check "the operator's own prompt after a peer message" "$T/t1p2.jsonl" block "$R"
 
 # notifications between question and prompt do not hide it
 R="$T/r2"; fresh "$R"
@@ -410,5 +425,107 @@ sleep 1
 SID="$SIDQ" check "an added question of this session holds after the operator's next prompt" "$TQ" block "$R"
 idq="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) Release now?.*/\1/p')"
 case "$(cli "$R" resolve "$idq=deferred:later, not now")" in *'-> deferred'*) ok "an added question can be deferred with the operator's words";; *) bad "an added question could not be deferred";; esac
+# --- the classifier readings (wortmuster-05-frage-2026-12-11, replay 2026-12-18 in the gate's comments)
+# Stop: a question the words miss ("Is the year right?" - no pattern) is a question when the reply classifier read the
+# closing message as asking the operator; its "no question" never removes a word hit (the replay's one disagreement was
+# the model's miss); a record of another session, or none, leaves the words alone.
+C1="Title taken from the speaker text. The year 2026 I derived from the board name. Is the year right?"
+{ user "write the page"; asst "$C1"; user "now the images"; asst "ok"; } > "$T/tc1.jsonl"
+R="$T/r-cls1"; fresh "$R"; rcrec "$R" sess-c true "$C1"
+SID=sess-c check "a question the words miss, read as one by the reply classifier" "$T/tc1.jsonl" block "$R"
+R="$T/r-cls2"; fresh "$R"; rcrec "$R" sess-c false "$C1"
+SID=sess-c check "the same reply read as no question" "$T/tc1.jsonl" allow "$R"
+R="$T/r-cls3"; fresh "$R"; rcrec "$R" other-session true "$C1"
+SID=sess-c check "a record of another session decides nothing" "$T/tc1.jsonl" allow "$R"
+R="$T/r-cls4"; fresh "$R"; rcrec "$R" sess-c false "Done. $Q"
+SID=sess-c check "a word hit stays a question although the record says none" "$T/t1.jsonl" block "$R"
+R="$T/r-cls6"; fresh "$R"; rcrec "$R" sess-c true "$C1"
+LT="$(node -e 'process.stdout.write("Text between two tool calls of the same turn. ".repeat(10))')"
+{ user "write the page"; asst "$LT"; tres; asst "$C1"; user "next thing"; asst "ok"; } > "$T/tc6.jsonl"
+SID=sess-c check "the same question after a long text between tool calls of its turn" "$T/tc6.jsonl" block "$R"
+# a closing message stored as ONE record with two text blocks: the classifier read both, joined
+R="$T/r-cls7"; fresh "$R"; rcrec "$R" sess-c true "$C1
+Both pages are saved."
+{ user "write the page"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s},{"type":"text","text":"Both pages are saved."}]}}\n' "$(js "$C1")"
+  user "now the images"; asst "ok"; } > "$T/tc7.jsonl"
+SID=sess-c check "a closing message of two text blocks in one record is read whole" "$T/tc7.jsonl" block "$R"
+R="$T/r-cls5"; fresh "$R"
+SID=sess-c check "no record at all: the words alone (no hit here)" "$T/tc1.jsonl" allow "$R"
+SID=""
+# PreToolUse: a record hit by shared words alone goes to the model; its "not the same" releases it, no verdict keeps the
+# hold, and the record's own sentence inside the new question holds without asking it.
+R="$T/r-rep"; fresh "$R"
+{ user "check the PRs"; asst "Checked the clock drift ledger entry and the launchd schedule. $Q"; user "later, not now please — first the show"; asst "Noted."; } > "$T/t-rep.jsonl"
+check "first run records the question (judge case)" "$T/t-rep.jsonl" block "$R" >/dev/null
+rid="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) .*/\1/p')"
+cli "$R" resolve "$rid=deferred:later, not now" >/dev/null
+P2="Shall we build the clock drift check now — the ledger entry and the launchd schedule say it is due?"
+REPEATS='{"repeats_known_question":[]}' ask "shared words, the model reads another matter" "$P2" allow "$R"
+REPEATS='{"repeats_known_question":[1]}' ask "shared words, the model reads the same matter" "$P2" deny "$R"
+REPEATS='not json' ask "shared words, no verdict from the model" "$P2" deny "$R"
+REPEATS='{"repeats_known_question":[9]}' ask "shared words, an index naming no earlier question is no verdict" "$P2" deny "$R"
+QUESTION_GATE_BIN="$T/no-such-binary" ask "shared words, no model binary" "$P2" deny "$R"
+# What the judge is shown (second review of #1121): the text the words matched, so a re-ask late in a long call or in an
+# option's description is in it. This stub says "same" only when the NEW part names the matter.
+printf 'let s="";process.stdin.on("data",(d)=>s+=d);process.stdin.on("end",()=>{const n=s.slice(s.indexOf("NEW: "),s.indexOf("EARLIER 1 "));process.stdout.write(JSON.stringify({repeats_known_question:/clock drift/.test(n)?[1]:[]}))});\n' > "$T/reads.cjs"
+askraw() { # $1 name, $2 questions as JSON, $3 deny|allow
+  local out
+  out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":%s}}' "$2" \
+    | CLAUDE_PROJECT_DIR="$(native "$R")" QUESTION_GATE_BIN="$(native "$T/reads.cjs")" node "$G" 2>&1)"
+  case "$3 $out" in "deny "*'"permissionDecision":"deny"'*|"allow ") ok "$1";; *) bad "$1: '${out:0:200}'";; esac
+}
+LONG="$(node -e 'process.stdout.write("Which colour suits the poster wall in the hall? ".repeat(12))')"
+askraw "a re-ask as the fourth question of a long call is judged on its own text" \
+  "[{\"question\":\"$LONG\"},{\"question\":\"$LONG 2\"},{\"question\":\"$LONG 3\"},{\"question\":$(js "$P2")}]" deny
+askraw "a re-ask that stands only in the option descriptions is shown to the judge" \
+  "[{\"question\":\"What next?\",\"options\":[{\"label\":\"A\",\"description\":$(js "$P2")},{\"label\":\"B\",\"description\":\"nothing\"}]}]" deny
+askraw "a text too long for the judge is no verdict" \
+  "[{\"question\":$(js "$P2 $(node -e 'process.stdout.write("x ".repeat(6500))')")}]" deny
+REPEATS='{"repeats_known_question":[]}' ask "a text too long for the judge keeps the hold, whatever the model would say" \
+  "$P2 $(node -e 'process.stdout.write("x ".repeat(6500))')" deny "$R"
+QUESTION_GATE_JUDGE_MS=abc REPEATS='{"repeats_known_question":[1]}' ask "a mistyped judge time is the default, not a crash" "$P2" deny "$R"
+P3="Shall we build the drift check for the clock now — the ledger entry and the launchd schedule say it is due?"
+askraw "two questions that hit one record: the judge sees both texts" "[{\"question\":$(js "$P3")},{\"question\":$(js "$P2")}]" deny
+askraw "the record's own sentence in a second question holds, whatever the model says" \
+  "[{\"question\":$(js "$P3")},{\"question\":$(js "Deferred since Monday: $Q")}]" deny
+# a judge that ignores the stop signal ends with the call all the same, inside the row's 10 s
+printf 'process.on("SIGTERM",()=>{});setTimeout(()=>{},30000);\n' > "$T/deaf.cjs"
+t0=$(date +%s); QUESTION_GATE_JUDGE_MS=1000 QUESTION_GATE_BIN="$(native "$T/deaf.cjs")" ask "shared words, a judge that hangs and ignores the stop signal" "$P2" deny "$R"
+[ $(( $(date +%s) - t0 )) -lt 8 ] && ok "the hanging judge is ended at its bound" || bad "the hanging judge ran $(( $(date +%s) - t0 )) s"
+REPEATS='{"repeats_known_question":[]}' ask "the record's own sentence, whatever the model says" "Clock check (deferred since Monday): $Q" deny "$R"
+
+# --- the question in the operator's language (2026-12-21, macOS instance: a decision went out in English, the operator
+# asked for their own language). The reader, word lists and config are reply-language-gate.cjs's; a made-up declared
+# language "zz" stands in for the instance's words, as in that gate's selftest (the core ships English only).
+ZZW='["kaz","lom","miv","nup","pek","riv","tov","wex","yul","zon"]'
+langroot() { fresh "$1"; [ -n "${2:-}" ] && { mkdir -p "$1/.claude/rules"; printf '%s\n' "$2" > "$1/.claude/rules/reply-language.json"; }; }
+asklang() { # $1 name, $2 question, $3 deny|allow, $4 root
+  local out
+  out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s,"header":"Kalibrierung","options":[{"label":"kaz lom","description":"miv nup pek"},{"label":"riv tov","description":"wex yul zon"}]}]}}' "$(js "$2")" \
+    | CLAUDE_PROJECT_DIR="$(native "$4")" node "$G" 2>&1)"
+  if [ "$3" = deny ]; then
+    case "$out" in *'"permissionDecision":"deny"'*'question is English'*'declares'*'zz'*) ok "$1 is refused";; *) bad "$1 was not refused: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 passes" || bad "$1 was refused wrongly: '$out'"
+  fi
+}
+EQ="Measurement on the desk: it ignores the brightness calibration in the fixture file, but it does use the colour values. Should we keep the correction in the file, or move it to the patch where all the other offsets are, before the next show?"
+ZQ="kaz lom miv nup pek riv tov wex yul zon kaz lom - miv nup pek riv tov?"
+R="$T/rl-zz"; langroot "$R" "{\"language\":\"zz\",\"words\":$ZZW}"
+asklang "an English question to an operator whose instance declares zz" "$EQ" deny "$R"
+asklang "a question in the declared language" "$ZQ" allow "$R"
+asklang "the declared language with English code, paths, PR numbers and tool names" \
+  "$ZQ \`if the file is there then it should be read and the value of it is used\` /core/helpers/the/and/with/from.cjs #1151 AskUserQuestion TouchDesigner \"the and with from this that which is are\" kaz lom?" allow "$R"
+# Review of #1152: an English draft offered as an option passes in double quotes; the refusal names that way, not only backticks
+asklang "the declared language around an English draft in double quotes" "$ZQ \"$(printf %s "$EQ" | cut -c1-190)\"" allow "$R"
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s}]}}' "$(js "$EQ")" \
+  | CLAUDE_PROJECT_DIR="$(native "$R")" node "$G" 2>&1)"
+case "$out" in *'"permissionDecision":"deny"'*'double quotes'*) ok "the refusal names double quotes for an ordered English text";; *) bad "the refusal names no way for an ordered English text: '$out'";; esac
+R="$T/rl-none"; langroot "$R"
+asklang "no declared language (another instance): an English question" "$EQ" allow "$R"
+R="$T/rl-en"; langroot "$R" '{"language":"en","words":["the"]}'
+asklang "English declared: an English question" "$EQ" allow "$R"
+
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
 exit "$fail"
