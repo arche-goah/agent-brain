@@ -608,19 +608,16 @@ function checkCreate(cmd, ps, cwd, getModel) {
 function checkOrigin(cmd, ps, cwd, getModel) {
   const sw = PO.observe(process.env.CLAUDE_PROJECT_DIR || cwd);   // on every shell call: a switch-off must be seen
   if (!sw || !/\bgh\b/.test(cmd)) return 0;
-  const creates = (t) => invocations(t, ps, 'gh', ['pr'], ['create']);
-  const hits = creates(cmd);
+  const hits = invocations(cmd, ps, 'gh', ['pr'], ['create']);
   if (hits === null ? !/\bgh\s+pr\s+create\b/.test(cmd) : !hits.length) return 0;
-  // Unreadable as a whole (a heredoc, an open quote): the words may be data, so the override counts - unless a line of it
-  // runs the create itself; a line unreadable on its own counts as one when the words stand where a command does.
-  if (hits === null && ESCAPE.test(cmd) && !cmd.split('\n').some((l) => {
-    const h = creates(l);
-    return h ? h.length : /(?:^|[;&|({]|\b(?:then|else|do|env\s[^;&|'"]*|sh\s+-\w*c\s+['"]))\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(l);
-  })) return 0;
+  // Unreadable as a whole (a heredoc, an open quote): whether the words are data or run (`execSync('gh pr create')` in a
+  // heredoc for node) is not decidable here, so no override lifts it and the hold names the way out (review of #1200).
   const gone = PO.problems(postedText(cmd, ps, callDir(cmd, ps, cwd, ['create'])), getModel(), sw);
   return gone.length ? block(`the PR body needs:\n  - ${gone.join('\n  - ')}\n` +
     `The writer fills Origin, Model, Risk and the instance key: node ${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')} body --text <sections.md> ` +
-    '--out <body.md> --origin <word> --model "<family version>" --risk-why "..." (then gh pr create --body-file <body.md>)') : 0;
+    '--out <body.md> --origin <word> --model "<family version>" --risk-why "..." (then gh pr create --body-file <body.md>)' +
+    (hits === null ? '\nThis command cannot be read whole (a heredoc, an open quote), so the words `gh pr create` in it count as a real create ' +
+      'and no marker lifts that. If they are only text: write the script to a file and run that file in a call of its own.' : '')) : 0;
 }
 
 function checkReviewPost(cmd, ps, cwd, getModel) {

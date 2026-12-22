@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * shared-working-copy-guard.cjs — PreToolUse(Bash|Monitor): two sessions, one working
+ * shared-working-copy-guard.cjs — PreToolUse(Bash|PowerShell|Monitor): two sessions, one working
  * copy — git writes that act on the WHOLE index or HEAD are refused while another session
  * works in the same checkout, and a merge/rebase another session started is not touched.
  *
@@ -161,10 +161,10 @@ const { segments } = require('./shell-segments.cjs');
 
 // Split a shell line into the git invocations at command position: start of line or after
 // ; & | ( — with an optional sudo/env/VAR= prefix. Returns [{repo, sub, args[]}].
-function gitCalls(cmd, project) {
+function gitCalls(cmd, project, ps) {
   // The shared reader of the git target (`cd <dir> &&`, `env -C`, quoted `-C`, `~`, Git Bash drive form); the local
   // split below stays only for a line the shell parser cannot read to its end (a heredoc, an open quote).
-  const shared = require('./git-target.cjs').gitCalls(cmd, project);
+  const shared = require('./git-target.cjs').gitCalls(cmd, project, ps);
   if (shared) return shared.map((c) => ({ repo: c.dir, sub: c.sub, args: c.args }));
   const calls = [];
   for (const seg of segments(cmd)) {
@@ -289,18 +289,37 @@ function openOperation(gd) {
 
 // `git worktree add X && git -C X merge Y` in ONE command: when the hook runs, X does not exist, so there is no git dir to
 // write the owner into, and the session's next call met its own merge as "no owner recorded". The start is written to
-// this guard's log instead. The LAST such line for the checkout names who started it (a peer's later start wins), and
-// only for an operation opened within ten minutes of it: a later one, begun there by a peer's script, stays held.
+// this guard's log instead, with what it takes in. The line is written BEFORE the command runs, so it proves no start on
+// its own (a later hook refuses the call, the folder is made again by a script - review of #1200): it counts only when the
+// open operation takes in a commit the logged call names, opened within ten minutes. The LAST such line wins.
+// ponytail: names are resolved at the lookup, so a branch that moved meanwhile holds; the same commit merged there by
+// somebody else within the ten minutes passes. Exact needs a hook after the command.
 function logLine(project, line) {
   try { fs.appendFileSync(path.join(project, '.claude-state', 'shared-working-copy-guard.log'), `${new Date().toISOString()} ${line}\n`); } catch (_) {}
+}
+const OPENS = { 'rebase-merge': ['rebase', 'pull'], 'rebase-apply': ['rebase', 'pull'], MERGE_HEAD: ['merge', 'pull'], CHERRY_PICK_HEAD: ['cherry-pick'], REVERT_HEAD: ['revert'] };
+/** Does the open operation take in what the logged call names? Merge heads, the picked commit, or a rebase's `onto`. */
+function takesIn(top, opPath, call) {
+  const op = path.basename(opPath);
+  if (!OPENS[op].includes(call.sub)) return false;
+  const open = fs.readFileSync(op.startsWith('rebase') ? path.join(opPath, 'onto') : opPath, 'utf8').split(/\s+/).filter(Boolean);
+  // `pull <remote> <branch>` names the remote branch; a call that names nothing takes the upstream
+  const words = call.sub !== 'pull' ? call.words : call.words.length > 1 ? [call.words.slice(0, 2).join('/')] : [];
+  const named = (words.length ? words : ['@{upstream}']).flatMap((w) =>
+    (spawnSync('git', ['-C', top, 'rev-list', '--no-walk', w, '--'], { encoding: 'utf8', timeout: 5000 }).stdout || '').split('\n'));
+  return open.length > 0 && open.every((c) => named.includes(c));
 }
 function startedBy(project, top, opPath) {
   let lines = [];
   try { lines = fs.readFileSync(path.join(project, '.claude-state', 'shared-working-copy-guard.log'), 'utf8').split('\n'); } catch (_) { return ''; }  // CHECK-OK: no log = nobody recorded a start = the hold stands
   for (const l of lines.reverse()) {
-    const m = /^(\d{4}-\S+Z) STARTS (\S+) (.+)$/.exec(l);
-    if (!m || !fs.existsSync(m[3]) || topLevel(m[3]) !== top) continue;
-    try { return Math.abs(fs.statSync(opPath).mtimeMs - Date.parse(m[1])) < 10 * 60 * 1000 ? m[2] : ''; } catch (_) { return ''; }  // CHECK-OK: the operation ended meanwhile = nobody's = the hold stands
+    const m = /^(\d{4}-\S+Z) STARTS (\S+) (\{.+\})$/.exec(l);
+    if (!m) continue;
+    try {
+      const call = JSON.parse(m[3]);
+      if (Math.abs(fs.statSync(opPath).mtimeMs - Date.parse(m[1])) < 10 * 60 * 1000 && fs.existsSync(call.repo)
+          && topLevel(call.repo) === top && takesIn(top, opPath, call)) return m[2];
+    } catch (_) {}  // CHECK-OK: a broken line or an operation that ended meanwhile names nobody = the hold stands
   }
   return '';
 }
@@ -326,7 +345,7 @@ process.stdin.on('end', () => {
   const sid = String(data.session_id || '');
   const marker = /MECHANISM-OK:/.test(cmd);
   let calls;
-  try { calls = gitCalls(cmd, shellCwd); } catch (_) { process.exit(0); }  // CHECK-OK: an unparsable command line is no git call this guard can judge; the other permission layers still apply
+  try { calls = gitCalls(cmd, shellCwd, data.tool_name === 'PowerShell'); } catch (_) { process.exit(0); }  // CHECK-OK: an unparsable command line is no git call this guard can judge; the other permission layers still apply
   if (!calls.length) process.exit(0);
 
   // Sessions on this machine, this one included — counted once, only when a call needs it.
@@ -344,7 +363,7 @@ process.stdin.on('end', () => {
   for (const call of calls) {
     const top = topLevel(call.repo);
     if (!top) {
-      if (sid && !fs.existsSync(call.repo) && (judge(call) || {}).starts) logLine(project, `STARTS ${sid} ${call.repo}`);
+      if (sid && !fs.existsSync(call.repo) && (judge(call) || {}).starts) logLine(project, `STARTS ${sid} ${JSON.stringify({ repo: call.repo, sub: call.sub, words: call.args.filter((a) => !a.startsWith('-')) })}`);
       continue;
     }
     const gd = gitDir(top);

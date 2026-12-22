@@ -187,19 +187,67 @@ rm -f "$GD/MERGE_HEAD"
 # 2026-12-22 (Windows instance, a review agent): `worktree add X && git -C X merge Y` in one command - X does not exist when
 # the hook runs, no owner could be written, and the next call held the session's own merge as foreign.
 NEW="$TMP/throwaway/wt"; NEW_N="$(native "$TMP")/throwaway/wt"; mkdir -p "$TMP/throwaway" "$TMP/.claude-state"
-probe "worktree add and merge in one command"            "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N merge --no-commit other" allow sess-A
+# two branches the worktree can really merge: MERGE_HEAD is written with their tips, as git does
+for b in other foreign; do
+  git -C "$REPO" branch "swcg-$b" "$(git -C "$REPO" -c user.name=fixture -c user.email=f@x commit-tree -m "$b" -p HEAD 'HEAD^{tree}')"
+done
+tip() { git -C "$REPO" rev-parse "$1"; }
+probe "worktree add and merge in one command"            "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N merge --no-commit -m \"a note\" swcg-other" allow sess-A
 git -C "$REPO" worktree add -q --detach "$NEW"; NGD="$(git -C "$NEW" rev-parse --absolute-git-dir)"
-git -C "$NEW" rev-parse HEAD > "$NGD/MERGE_HEAD"
+# review of #1200: the start was logged but refused by a later hook, or the folder was made again - somebody else's merge
+tip swcg-foreign > "$NGD/MERGE_HEAD"
+probe "  ... a merge of ANOTHER branch opened there holds" "$TWO" "git -C $NEW_N add a.txt"           block sess-A
+{ tip swcg-other; tip swcg-foreign; } > "$NGD/MERGE_HEAD"
+probe "  ... also when it takes in one more branch"        "$TWO" "git -C $NEW_N add a.txt"           block sess-A
+rm -f "$NGD/MERGE_HEAD"; tip swcg-other > "$NGD/CHERRY_PICK_HEAD"
+probe "  ... and a cherry-pick of the same commit"         "$TWO" "git -C $NEW_N add a.txt"           block sess-A
+rm -f "$NGD/CHERRY_PICK_HEAD"; tip swcg-other > "$NGD/MERGE_HEAD"
 probe "  ... another session's write there still holds"    "$TWO" "git -C $NEW_N add a.txt"           block sess-B
 probe "  ... the session's own next call passes"           "$TWO" "git -C $NEW_N add a.txt"           allow sess-A
 [ "$(cat "$NGD/claude-op-owner" 2>/dev/null)" = "sess-A" ] && ok "  ... and the owner is written down" || bad "owner not written after the first own call"
 probe "  ... and the other session is still held"          "$TWO" "git -C $NEW_N add a.txt"           block sess-B
 rm -f "$NGD/claude-op-owner"; touch -t 203001010000 "$NGD/MERGE_HEAD"
 probe "a later merge there with no owner is held (control)" "$TWO" "git -C $NEW_N add a.txt"          block sess-A
-git -C "$NEW" rev-parse HEAD > "$NGD/MERGE_HEAD"; rm -f "$NGD/MERGE_HEAD"; git -C "$NEW" rev-parse HEAD > "$NGD/MERGE_HEAD"
-printf '%s STARTS sess-B %s\n' "$(node -p 'new Date().toISOString()')" "$NEW_N" >> "$TMP/.claude-state/shared-working-copy-guard.log"
+rm -f "$NGD/MERGE_HEAD"; tip swcg-other > "$NGD/MERGE_HEAD"
+printf '%s STARTS sess-B {"repo":"%s","sub":"merge","words":["swcg-other"]}\n' "$(node -p 'new Date().toISOString()')" "$NEW_N" >> "$TMP/.claude-state/shared-working-copy-guard.log"
 probe "a peer's later start in the same place wins (control)" "$TWO" "git -C $NEW_N add a.txt"        block sess-A
 git -C "$REPO" worktree remove --force "$NEW"
+# the other operations, each really run by git into a conflict after the same one-command start
+GF() { git -C "$NEW" -c user.name=fixture -c user.email=f@x "$@" >/dev/null 2>&1; }
+git clone -q "$REPO" "$TMP/up"; git -C "$REPO" remote add swcgup "$(native "$TMP/up")"
+git -C "$TMP/up" switch -q -c swcg-side; printf 'theirs\n' > "$TMP/up/a.txt"
+git -C "$TMP/up" -c user.name=fixture -c user.email=f@x commit -qam side; git -C "$REPO" fetch -q swcgup
+starts() { # $1 label, $2... the git words after -C <new checkout>
+  local label="$1"; shift; rm -f "$TMP/.claude-state/shared-working-copy-guard.log"
+  probe "$label in the command that creates the checkout" "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N $*" allow sess-A
+  git -C "$REPO" worktree add -q --detach "$NEW"; printf 'ours\n' > "$NEW/a.txt"; GF commit -am ours
+  GF "$@"; git -C "$NEW" status | grep -aqiE 'rebas|unmerged|cherry-pick|revert' || bad "$label: the fixture opened no operation"
+  probe "  ... another session's write there holds"  "$TWO" "git -C $NEW_N add a.txt" block sess-B
+  probe "  ... the session's own next call passes"   "$TWO" "git -C $NEW_N add a.txt" allow sess-A
+  git -C "$REPO" worktree remove --force "$NEW"
+}
+starts "merge"       merge swcgup/swcg-side
+starts "rebase"      rebase swcgup/swcg-side
+starts "pull"        pull --no-rebase swcgup swcg-side
+starts "pull rebase" pull --rebase swcgup swcg-side
+starts "cherry-pick" cherry-pick swcgup/swcg-side
+git -C "$REPO" remote remove swcgup
+# PowerShell: an unquoted backslash is part of the path, not an escape. Elsewhere than on Windows a folder may carry one
+# in its name, so the case runs on every platform.
+psprobe() { # $1 name, $2 command, $3 block|allow, $4 session
+  local out
+  out=$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:"PowerShell",session_id:a[1],cwd:a[2],tool_input:{command:a[3]}}))' "$4" "$TMP_N" "$2" \
+        | SHARED_COPY_FIXTURE_SESSIONS="$TWO" CLAUDE_PROJECT_DIR="$TMP_N" CLAUDE_CONFIG_DIR="$TMP_N/nocfg" node "$HELPER" 2>&1)
+  case "$out" in *'"deny"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: $out" ;; *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: $out" ;; esac
+}
+if command -v cygpath >/dev/null 2>&1; then BSL="$TMP/bsl/repo"; BSL_N="$(cygpath -w "$TMP")\\bsl\\repo"; else BSL="$TMP/bsl\\repo"; BSL_N="$BSL"; fi
+mkdir -p "$TMP/bsl"; git clone -q "$REPO" "$BSL"
+psprobe "PowerShell, backslash path: commit -a" "git -C $BSL_N commit -a -m x" block sess-A
+psprobe "PowerShell, backslash path: commit by path (control)" "git -C $BSL_N commit a.txt -m x" allow sess-A
+rm -f "$TMP/.claude-state/shared-working-copy-guard.log"
+psprobe "PowerShell, backslash path: worktree add and merge" "git -C $BSL_N worktree add ${BSL_N}2; git -C ${BSL_N}2 merge other" allow sess-A
+node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8");const c=JSON.parse(/STARTS \S+ (.+)/.exec(l)[1]);process.exit(c.repo===process.argv[2]?0:1)' "$TMP_N/.claude-state/shared-working-copy-guard.log" "${BSL_N}2" 2>/dev/null \
+  && ok "  ... and the logged path is whole" || bad "logged path mangled: $(cat "$TMP/.claude-state/shared-working-copy-guard.log" 2>&1)"
 
 echo "one session, uncommitted work in the checkout (2026-11-03):"
 # measured: `git switch -c` ran in the operator's project checkout over their uncommitted settings — the guard held only

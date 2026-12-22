@@ -124,6 +124,10 @@ for r in "10.0 8" "172.16 12" "192.168 16"; do
   ip_case 1 "a host in the $p-bit range is found" "$b.5"
 done
 printf 'plain\n' > "$E/plain.txt"
+DOC=$("$PY" -c 'import ast,sys; print(ast.get_docstring(ast.parse(open(sys.argv[1], encoding="utf-8").read())).split("Deliberately allowed")[1])' "$SCAN" | tr -d '\r')
+for r in "10.0 8" "172.16 12" "192.168 16"; do
+  case "$DOC" in *"${r% *}.0.0/${r#* }"*) pass "the docstring names the ${r#* }-bit range base as allowed" ;; *) fail "docstring lacks the ${r#* }-bit range base" ;; esac
+done
 
 OUT=$(run LEAK_NAMES_REQUIRED=1 "$PY" "$SCAN" --root "$R" --no-tree 2>&1); rc=$?
 [[ $rc -eq 2 ]] && pass "a required watch list that is missing fails (exit 2)" || fail "missing list passed silently (rc=$rc): $OUT"

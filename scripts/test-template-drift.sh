@@ -102,11 +102,13 @@ out="$(runv v3)"
 # 2026-12-22: a value the person set in their own ~/.claude/settings.json counts too - the project file would override it
 mkdir -p "$T/user-view"; TPLE="$T/template-env.json"
 printf '%s\n' '{"viewMode":"focus","env":{"LIMIT_MS":"30000"},"permissions":{"allow":["Bash(git status*)"]}}' > "$TPLE"
-rune() { CLAUDE_CONFIG_DIR="$(native "$T/user-view")" "$PY" "$S" --repo "$(native "$T/v1")" --template "$(native "$TPLE")" --rules-template "$(native "$T/no-rules")" --org none 2>&1 | grep 'note: settings'; }
+rune() { env -u LIMIT_MS ${1+"$1"} CLAUDE_CONFIG_DIR="$(native "$T/user-view")" "$PY" "$S" --repo "$(native "$T/v1")" --template "$(native "$TPLE")" --rules-template "$(native "$T/no-rules")" --org none 2>&1 | grep 'note: settings'; }
 printf '%s\n' '{"viewMode":"default","env":{"LIMIT_MS":"60000"}}' > "$T/user-view/settings.json"
 out="$(rune)"; [ -z "$out" ] && ok "a setting and an env variable in the user settings are silent" || bad "user value reported: '$out'"
 printf '%s\n' '{"env":{"OTHER":"1"}}' > "$T/user-view/settings.json"
 out="$(rune)"; case "$out" in *'2 setting(s)'*'viewMode'*'LIMIT_MS'*) ok "control: neither set anywhere, both are still named";; *) bad "unset values not named: '$out'";; esac
+# review of #1200: a variable the person exports in the shell reaches the program the same way
+out="$(rune LIMIT_MS=60000)"; case "$out" in *LIMIT_MS*) bad "a variable of the environment is named: '$out'";; *viewMode*) ok "a variable set in the process environment is silent, the unset setting is still named";; *) bad "environment case: '$out'";; esac
 out="$("$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
 case "$out" in *'"viewMode": "focus"'*) ok "the shipped template carries viewMode focus";; *) bad "shipped template lacks viewMode: '$out'";; esac
 

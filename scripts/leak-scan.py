@@ -30,7 +30,9 @@ CI logs of a public repo are public. LEAK_NAMES_REQUIRED=1 makes a missing list 
 names check had no list there.
 
 Deliberately allowed: loopback, 0.0.0.0, the RFC 5737 documentation ranges (192.0.2.x,
-198.51.100.x, 203.0.113.x) and RFC 3849 (2001:db8::) — those exist to be written down.
+198.51.100.x, 203.0.113.x) and RFC 3849 (2001:db8::) — those exist to be written down. Also the base
+addresses of the three RFC1918 ranges, bare or with the range's own prefix (10.0.0.0/8, 172.16.0.0/12,
+192.168.0.0/16): they name the range, nobody's network. A narrower prefix is a finding.
 
 Usage: scripts/leak-scan.py [--json] [--root DIR] [--only PATH ...] [--commits RANGE] [--text FILE ...]
 Exit 0 = clean, 1 = findings, 2 = bad --root, or no watch list while LEAK_NAMES_REQUIRED=1.

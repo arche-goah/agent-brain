@@ -167,13 +167,13 @@ def key_drift(repo, template):
     user = load(user_settings_path()) or {}
     gone = [f'"{k}": {json.dumps(v)}' for k, v in tpl.items()
             if not k.startswith("_") and isinstance(v, (str, int, float, bool)) and not any(k in s for s in (here, local, user))]
-    env_set = {k for s in (here, local, user) for k in s.get("env") or {}}
+    env_set = {k for s in (here, local, user) for k in s.get("env") or {}} | set(os.environ)   # exported by the shell counts too
     gone += [f'env "{k}": {json.dumps(v)}' for k, v in (tpl.get("env") or {}).items() if k not in env_set]
     if not gone:
         return None
     return (f"note: settings: {len(gone)} setting(s) of the core template are not in this brain's .claude/settings.json "
             f"- {', '.join(gone)}. Take them over (a settings edit is the operator's), or set the brain's own value; "
-            f"a per-person value goes into .claude/settings.local.json or the user's own settings.json and counts as that choice")
+            f"a per-person value goes into .claude/settings.local.json or the user's own settings.json and counts as that choice, as does an env variable set in the environment")
 
 
 def wanted_auto(user_template, org, key="autoMode"):
