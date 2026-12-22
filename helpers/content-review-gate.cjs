@@ -109,8 +109,9 @@ function floor(files) {
 
 /** Declared risk index from a body's `Risk:` line, -1 when there is none with a reason. */
 function declared(body) {
-  const m = /^\s*(?:[-*>]\s*)*(?:\*\*)?risk(?:\*\*)?\s*:\s*(?:\*\*)?\s*(low|medium|high)\b\W*(.*)$/im.exec(String(body || ''));
-  return m && m[2].trim().length >= 10 ? RISKS.indexOf(m[1].toLowerCase()) : -1;
+  // the HIGHEST readable line: a quoted or fenced low example above the real high line read as low (review of #1194)
+  const rx = /^\s*(?:[-*>]\s*)*(?:\*\*)?risk(?:\*\*)?\s*:\s*(?:\*\*)?\s*(low|medium|high)\b\W*(.*)$/gim;
+  return Math.max(-1, ...[...String(body || '').matchAll(rx)].filter((m) => m[2].trim().length >= 10).map((m) => RISKS.indexOf(m[1].toLowerCase())));
 }
 
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -142,7 +143,7 @@ const labelsAt = (c) => (String((c && (c.createdAt || c.submittedAt)) || '9') < 
 function modelLine(text) {
   const rest = (/^\s*(?:[-*>]\s*)*(?:\*\*)?model(?:\*\*)?(?:[ \t]*\([^)\n]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?([^\n]*)/im.exec(String(text || '')) || [])[1];
   if (rest === undefined) return undefined;
-  const words = rest.replace(/<!--[\s\S]*?-->/g, ' ').replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
+  const words = require('./os-review.cjs').withoutComments(rest).replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
   return words.find((w) => tier(w) >= 0) || words[0];
 }
 

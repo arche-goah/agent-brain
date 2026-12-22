@@ -126,6 +126,23 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run("--repo", str(Path(tmp) / "repo2"), "--project-dir", miss)
     check("no agent spawns recorded" in out, "no record: said, nothing invented")
 
+    # AA-11 (audit-audit 2026-12-21): the model classifiers' own calls are a price too
+    st = Path(tmp) / "repo-classifiers" / ".claude-state"
+    st.mkdir(parents=True)
+    old = "2020-01-01T00:00:00Z"
+    (st / "reply-classifier.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"at": now_iso, "mode": "hook", "usage": {"in": 5000, "out": 400}},
+        {"at": now_iso, "mode": "hook", "usage": {"in": 7000, "out": 400}},
+        {"at": now_iso, "mode": "replay", "usage": {"in": 9000000, "out": 0}},
+        {"at": old, "mode": "hook", "usage": {"in": 9000000, "out": 0}}]) + "\nbroken\n", encoding="utf-8")
+    (st / "classifier-replays.jsonl").write_text(
+        json.dumps({"at": now_iso, "classifier": "reply", "script": "judge.cjs"}) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(st.parent), "--project-dir", miss)
+    check("reply-classifier: 2 model calls in 7 days, median 6400 tokens each" in out,
+          "AA-11: hook calls of 7 days with their tokens; replays, old and damaged lines stay out")
+    check("classifier replays: 1 model calls in 7 days outside the live hooks: judge.cjs 1" in out, "AA-12: replays by script")
+    check("intent-classifier" not in out, "a classifier without a log gets no line")
+
     # review of #1087: the fit is judged on the class that RAN (`ran`), not on the class the Model line states;
     # a full model id counts by its family; rows with `flaw` are counted (the field's named reader)
     repo3 = Path(tmp) / "repo3"

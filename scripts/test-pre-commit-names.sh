@@ -33,4 +33,39 @@ case "$out" in *"names not checked"*) bad "a hook with a brain list still says n
 out=$(hook lone); rc=$?
 [ "$rc" = 0 ] && case "$out" in *"person names not checked"*) true ;; *) false ;; esac && ok "without a brain list the hook says names were not checked" || bad "no-brain case silent: rc=$rc $out"
 
+# a list that names nobody or does not parse passes the scan: said, not silent
+for bad_list in '{"names":[]}' '{"names":'; do
+  mkdir -p "$T/lone/.claude/rules"; printf '%s\n' "$bad_list" > "$T/lone/.claude/rules/leak-names.json"
+  out=$(hook lone)
+  case "$out" in *"person names not checked"*) ok "a watch list like $bad_list is named as no check" ;; *) bad "a useless watch list is silent: $out" ;; esac
+done
+rm -r "$T/lone/.claude"
+
+# a suite without a copy of the scan (contract 1.6.0): the core the hook runs from scans it
+suite() { # suite <name> : a repo that is a suite by its two manifests, no scripts/leak-scan.py
+  g init -q "$T/$1"; mkdir -p "$T/$1/.claude-plugin"; echo '{}' > "$T/$1/.claude-plugin/plugin.json"; echo '{}' > "$T/$1/dependencies.json"
+  g -C "$T/$1" add -A; g -C "$T/$1" commit -qm base
+}
+hook_in() { (cd "$T/$2" && env -u LEAK_NAMES_JSON -u GIT_DIR -u GIT_INDEX_FILE bash "$T/$1/core/helpers/git-hooks/pre-commit" 2>&1); }
+suite nocopy
+printf 'otherwise Zorbanek feels addressed\n' > "$T/nocopy/b.md"; g -C "$T/nocopy" add b.md
+
+out=$(hook_in brain nocopy); rc=$?
+[ "$rc" = 1 ] && case "$out" in *"core's scan is missing"*) true ;; *) false ;; esac && ok "no copy and no core scan: the commit is held and says what is missing" || bad "no copy, no core scan: rc=$rc $out"
+
+mkdir -p "$T/brain/core/scripts"; cp "$_D/leak-scan.py" "$T/brain/core/scripts/"
+out=$(hook_in brain nocopy); rc=$?
+[ "$rc" = 1 ] && case "$out" in *"b.md:1"*) true ;; *) false ;; esac && ok "no copy: the core's scan holds a staged name" || bad "no copy, name passed: rc=$rc $out"
+case "$out" in *Zorbanek*|*zorbanek*) bad "the core's scan repeats the name" ;; *) ok "the core's scan does not repeat the name" ;; esac
+
+g -C "$T/nocopy" rm -q --cached b.md
+printf 'clean\n' > "$T/nocopy/c.md"; g -C "$T/nocopy" add c.md
+out=$(hook_in brain nocopy); rc=$?
+[ "$rc" = 0 ] && ok "no copy: a clean commit passes, the unstaged name beside it is no part of it" || bad "no copy, clean held: rc=$rc $out"
+
+# no suite (one manifest only): nothing is scanned, as before
+g init -q "$T/plain"; echo '{}' > "$T/plain/dependencies.json"; printf 'Zorbanek\n' > "$T/plain/a.md"; g -C "$T/plain" add -A
+out=$(hook_in brain plain); rc=$?
+[ "$rc" = 0 ] && ok "a repo that is no suite is not scanned" || bad "no suite, held: rc=$rc $out"
+
 fixture_end

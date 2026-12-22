@@ -126,7 +126,7 @@ its prose still HOLDS (a negative verdict, a finding), it no longer passes.
 ## Merge trains — one review at the train head
 
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
-"no loose features, the review traceable").** A PR into `train/next` merges on its automatic
+"no loose features, the review traceable").** A PR into `train/next` goes in by its risk. The gates let every one through on its automatic
 PR CI — no local lint (a member owes no stamp), no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
 This is the ONE place for what a member needs before it goes in; the skills, the rules and an instance's own release
 rules point here:
@@ -134,7 +134,10 @@ rules point here:
 - **`Risk: low` or `medium`:** green PR CI, then in. The other side reads it afterwards, rolling (below).
 - **`Risk: high`:** the other side's content review comes FIRST, at the member's head, and its findings are fixed; then
   the builder's side has a fresh agent read it in depth, in this order and never the other way round (operator
-  2026-12-13, 2026-12-15: "only high risk in the core needs a renewed review, also by the builder"). Then in.
+  2026-12-13, 2026-12-15: "only high risk in the core needs a renewed review, also by the builder"). Then in. The deep read leaves a trace: a
+  plain comment on the PR that names the head sha, the model and what it found (`scripts/review-post.py` refuses a
+  content review of one's own PR, and this comment does not count as one). The risk is the higher of the `Risk:` line and
+  the files' floor (`pr-risk.json`); `scripts/release-scope.py queue` prints no merge command for a high one.
 - No merge over an open finding, at any risk.
 
 No gate holds a high-risk member at the door of `train/next`: a member without a counting review by another instance
