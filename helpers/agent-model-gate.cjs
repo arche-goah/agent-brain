@@ -78,7 +78,7 @@ function modelLines(prompt, classes) {
  * finding count in one of them, so no check could say what a finding costs). No flaw - the Model line may be right. */
 function countNote(input, why) {
   const p = String(input && input.tool_input && input.tool_input.prompt || '');
-  if (!CHECKING.test(why || '') || /findings[*`]*:/i.test(p)) return '';
+  if (!CHECKING.test(why || '') || /findings[*`]*:[*`]*[ \t]*(?:<|\d|n\b)/i.test(p)) return '';   // the asked form, not "list the findings: one per line"
   return 'this agent checks something, but its brief asks for no count. End such a brief with: "Last line of your report: findings: <n>" - run-price.py counts it. For the running agent, count its findings yourself.';
 }
 

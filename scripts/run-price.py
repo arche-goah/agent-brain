@@ -34,10 +34,13 @@ The model that RAN (audit-audit 2026-12-21, AA-29): the gate writes before the s
 recorded as `inherit` and names no model. The agent's own transcript does (<project>/<session>/subagents/agent-*.jsonl,
 its `.meta.json` carries the call id). It is read here, at the time of the question, and never written back: by the
 row's `call` id, or for rows without one by agent type plus the reason standing in the agent's prompt, and only when
-every agent that matches ran on the same class. What stays unresolved is counted as `inherit` and said.
+every agent that matches ran on the same class. What stays unresolved is counted as `inherit` and said. A spawn asked
+for one class that ran on another is fitted on the one that ran, and the difference is counted (`differs`).
 
 Findings per checking agent (AA-30): an agent that reviews, verifies or audits ends its report with one line
 `findings: <n>` (docs/content-review.md; the gate says so when the brief does not ask for it); the sum, the price per finding and the agents without the line are printed.
+The report is the agent's last text, plus the input of the tool call it ended on: on a harness with a hand-back tool the
+report stands there and in no text (review of #1165: 36 of 37 agents on one machine; 414 of 460 on another).
 
 --repo: the brain whose records to read (default: cwd); its record dir is ~/.claude/projects/<path, every
 non-alphanumeric character as "-">. --project-dir names that dir directly. NAME limits the output to workflows.
@@ -121,6 +124,14 @@ def text_of(content):
     return "\n".join(str(b.get("text") or "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
 
 
+def strings_in(v):
+    """Every string value of a tool call's input, one per line."""
+    if isinstance(v, str):
+        return v
+    vals = v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()
+    return "\n".join(filter(None, map(strings_in, vals)))
+
+
 def session_agents(project_dir, session, classes):
     """Every agent the session spawned: [{call, type, cls, prompt, last, path}], read from its own transcript."""
     out = []
@@ -131,7 +142,7 @@ def session_agents(project_dir, session, classes):
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except (OSError, ValueError, json_file.Unreadable):  # CHECK-OK: an agent without a readable record leaves its row unresolved, counted
             continue
-        prompt, last, models = "", "", {}
+        prompt, last, call, models = "", "", "", {}
         for ln in lines:
             try:
                 r = json.loads(ln)
@@ -143,11 +154,15 @@ def session_agents(project_dir, session, classes):
             if r.get("type") == "user" and not prompt:
                 prompt = text_of(msg.get("content"))
             elif r.get("type") == "assistant":
-                last = text_of(msg.get("content")) or last
+                content = msg.get("content")
+                last = text_of(content) or last
+                if content:  # only the call the agent ENDED on is its report; an earlier one is work
+                    end = content[-1] if isinstance(content, list) and isinstance(content[-1], dict) else {}
+                    call = strings_in(end.get("input")) if end.get("type") == "tool_use" else ""
                 c = class_of(msg.get("model"), classes)
                 if c in classes:  # "<synthetic>" is a harness message, no model
                     models[c] = models.get(c, 0) + 1
-        out.append({"call": m.get("toolUseId"), "type": m.get("agentType"), "prompt": prompt, "last": last,
+        out.append({"call": m.get("toolUseId"), "type": m.get("agentType"), "prompt": prompt, "last": f"{last}\n{call}",
                     "cls": max(models, key=models.get) if models else None, "path": path})
     return out
 
@@ -178,14 +193,15 @@ def spawn_fit(repo, days=14, now=None, project_dir=None):
             continue
         t = out.setdefault(str(r.get("type") or "?"),
                            {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "flaw": 0, "classes": {},
-                            "checking": 0, "counted": 0, "findings": 0, "tokens": 0})
+                            "differs": 0, "checking": 0, "counted": 0, "findings": 0, "tokens": 0})
         c, s = run_class(r, classes), str(r.get("session") or "")
         if project_dir and s and s not in seen:
             seen[s] = session_agents(project_dir, s, classes)
         mine = agents_for(r, seen.get(s, []))
         ran = {a["cls"] for a in mine if a["cls"]}
         if len(ran) == 1:
-            c = ran.pop()
+            asked, c = c, ran.pop()
+            t["differs"] += 1 if asked not in ("inherit", c) else 0
         if CHECKING.search(r.get("why") or ""):
             for a in mine:
                 if a["path"] in counted:
@@ -215,6 +231,8 @@ def fit_lines(fits):
                     f"flawed {v['flaw']} (Model line missing or not the call's)")
         if v["classes"].get("inherit"):
             rows.append(f"    {v['classes']['inherit']} inherit: the model that ran is not known (no transcript names it)")
+        if v["differs"]:
+            rows.append(f"    {v['differs']} spawn(s) ran on another class than the call asked for")
         if v["checking"]:
             price = f", {v['findings'] / v['tokens'] * 1e5:.1f} per 100k tokens" if v["tokens"] else ""
             rows.append(f"    findings: {v['findings']} from {v['counted']} checking agent(s){price}; "
