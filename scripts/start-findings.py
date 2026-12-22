@@ -76,7 +76,15 @@ OPERATOR = [r"\bask the operator\b", r"\bthe operator'?s (edit|word|call|decisio
 # Lines session-audit.py reads back from the transcript as proof of a finished or broken start: printed as they are.
 KEEP = re.compile(r"^!! (session-bootup aborted early|session start took)")
 FINDING = re.compile(r"^!!\s")
-OWN_BLOCK = re.compile(r"^!! open for us:")
+# Lines with a home of their own, printed as they are and never tracked here: the open-items block, and the queue of PRs
+# that wait (scripts/pr-ball.py) - its PRs change while the line stays, so ONE id for it never ended: marked handled 14
+# times in 33 days, each time reopened by the next PR (audit-audit 2026-12-21, AA-14). open-items.py tracks each PR.
+OWN_BLOCK = re.compile(r"^!! (?:open for us:|PR waiting on you\b)")
+# brain-check's brief is a heading over failing checks. Each cause is a finding of its own: under the one heading every
+# new red took over the id, the age and the "handled" of the last one (29 times; the same audit).
+CHECK_HEAD = re.compile(r"^!! brain-check: needs a look\s*$")
+CAUSE = re.compile(r"^brain-check: (.+?) \[([^\]]+)\]")
+SCRIPT = re.compile(r"[\w./-]+\.(?:sh|cjs|mjs|js|py)\b")
 
 
 def norm(line):
@@ -93,6 +101,9 @@ def key_text(line):
     item without a space) is keyed by its head only: `ledger: 2 open entries …: a, b` and `…: a, c` are one finding
     whose list changed (replay 2026-11-12: one such line split into 21 variants). The list stays in the stored text."""
     s = re.sub(r"^!!\s*", "", line.strip())
+    c = CAUSE.match(s)
+    if c:
+        return f"brain-check: {norm(c.group(1))} [{c.group(2)}]"
     i = s.rfind(": ")
     if i > 0:
         tail = s[i + 2:].strip()
@@ -233,8 +244,39 @@ def today():
     return os.environ.get("START_FINDINGS_TODAY") or datetime.now().date().isoformat()
 
 
+def causes(line, sub):
+    """[(line, [sub-lines])]: the brain-check heading as one finding per cause - the failing check and, where its FAIL lines
+    name them, each failing script. Lines about the run (reused, measured, FAILURE) name no cause and stay out of the
+    content. Any other finding, and a heading whose sub-lines name no check, comes back as it is."""
+    if not CHECK_HEAD.match(line):
+        return [(line, sub)]
+    out = []
+    check, fails = None, []
+
+    def close():
+        if check is None:
+            return
+        by = {}
+        for f in fails:
+            m = SCRIPT.search(f)
+            by.setdefault(m.group(0) if m else norm(f)[:60].replace("]", ")"), []).append(f)
+        for name, ls in (by or {"no detail": []}).items():
+            out.append((f"!! brain-check: {check} [{name}]" + (f" {ls[0]}" if ls else ""), ls[1:]))
+
+    for s in sub:
+        m = re.match(r"\s*!!\s+(.*)$", s)
+        if m:
+            close()
+            check, fails = m.group(1).strip().rstrip(":").replace("[", "(").replace("]", ")"), []
+        elif re.match(r"\s*FAIL\b", s):
+            fails.append(s.strip())
+    close()
+    return out or [(line, sub)]
+
+
 def parse(body):
-    """[(index, line, [sub-lines])] for every top-level finding outside the open-items block."""
+    """[(first line, end, line, [sub-lines])] for every top-level finding outside the lines with a home of their own;
+    the causes of one heading share its place in the body."""
     lines = body.split("\n")
     out = []
     i = 0
@@ -244,7 +286,7 @@ def parse(body):
             j = i + 1
             while j < len(lines) and lines[j][:1] in (" ", "\t") and lines[j].strip():
                 j += 1
-            out.append((i, j, l, lines[i + 1:j]))
+            out.extend((i, j, ln, sub) for ln, sub in causes(l, lines[i + 1:j]))
             i = j
             continue
         i += 1

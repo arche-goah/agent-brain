@@ -736,14 +736,14 @@ lg=$(grep -lE 'autonomer-lauf|kohaerenz-scan' .claude/rules/*.md 2>/dev/null)
 # PSC_SELF comes from the top level: $0 HERE in zsh would be the function name, not the path.
 boot_mark memory+settings+small-checks
 if [[ -n "${PSC_SELF:-}" && -f "$PSC_SELF/../scripts/parallel-sessions.sh" ]]; then
-  # Exit 1 carries its own warning (^!! lines). Exit 2 has meant "check not
+  # Exit 1 carries its own line (^note:). Exit 2 has meant "check not
   # performable" since PR #19 — that is NOT green and must be voiced here,
-  # otherwise the ^!! filter swallows exactly the case the check is meant to report.
+  # otherwise the filter below swallows exactly the case the check is meant to report.
   ps_out=$(bash "$PSC_SELF/../scripts/parallel-sessions.sh" "$R" 2>/dev/null); ps_rc=$?
   if [[ $ps_rc -eq 2 ]]; then
     echo "!! parallel-sessions: check not performable — collision state UNKNOWN, do not count as green"
   else
-    # `note:` = the machine-wide count without lsof (Windows): says what it knows, no `!!`.
+    # `note:` = a state (sessions here, or the machine-wide count without lsof on Windows), no `!!` finding.
     grep -E '^!!|^note:' <<<"$ps_out" || true
   fi
 fi
@@ -1045,7 +1045,10 @@ boot_mark log-lint+deadlines
 if [[ -f "$HERE/../scripts/brain-check.sh" ]]; then
   # --cached (2026-10-16): the previous run's result now, the next run in the background —
   # 15 s of a 42 s Windows start were this line even with the self-test verdict reused.
-  CLAUDE_PROJECT_DIR="$R" bash "$HERE/../scripts/brain-check.sh" --cached 2>/dev/null || true
+  # A compaction is no start: it shows the stored result and starts no run. Every long session compacts several times,
+  # and each time the full self-test began in the background, once in the middle of a timing measurement (2026-12-21).
+  bc_no_run=""; [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"compact\" ]] && bc_no_run=1
+  BRAIN_CHECK_NO_RUN="$bc_no_run" CLAUDE_PROJECT_DIR="$R" bash "$HERE/../scripts/brain-check.sh" --cached 2>/dev/null || true
 fi
 
 boot_mark brain-check
