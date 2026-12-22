@@ -136,5 +136,8 @@
       "Edit(.claude-state/**)"
     ]
   },
-  "env": {}
+  "_env": "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS: a foreground shell command of the main conversation moves to the background by itself after this time (docs env-vars, read 2026-12-19). It carries working rule #13 for every command, whatever its name; the named rules in mechanism-rules.json catch only scripts somebody listed.",
+  "env": {
+    "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS": "30000"
+  }
 }
