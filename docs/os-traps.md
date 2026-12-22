@@ -353,12 +353,14 @@ known:     scripts/test-autonomy-diagnose-run.sh=1
 known:     scripts/test-mode-confirm.sh=1
 known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
+known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+note-2026-12-22: scripts/test-core-push-lint-member.sh - read: node gets the worktree as an argument (MSYS converts it); the env paths are read by bash only, GIT_CONFIG_GLOBAL goes through nat()
 note-2026-12-15: scripts/test-hook-runtime-trend.sh +1 - read: every path given to the script goes through native() (cygpath -m)
 known:     scripts/test-hook-runtime-trend.sh=1
 known:     scripts/test-bootup-manifest-import.sh=1
