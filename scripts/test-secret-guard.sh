@@ -103,5 +103,56 @@ sh_ "jq on .env" "jq -R '.' .env" block
 sh_ "a key file after a jq call" "jq '.key' scan.json; base64 server.key" block
 ps_ "PowerShell: jq on a key file" "jq -R '.key' server.key" block
 
+echo "secret-guard: a nested command is a command of its own (2026-12-21)"
+sh_ "a key file in a nested command" 'echo "$(base64 server.key)"' block
+sh_ "... in the list of a loop" "for k in \$(base64 server.key); do echo x; done" block
+sh_ "... two levels deep" 'x=$(echo $(base64 server.key))' block
+sh_ "... in an argument of a name-only command" 'ls "$(base64 server.key)"' block
+sh_ "... in backticks" 'echo `base64 server.key`' block
+sh_ "... in a process substitution" 'diff <(base64 server.key) a' block
+sh_ "... behind a comment with an apostrophe" $'ls # don\'t\necho "$(base64 server.key)"' block
+sh_ "... behind a # inside a word" 'echo a#b $(base64 server.key)' block
+sh_ "... behind an escaped blank and a #" 'echo \ # $(base64 server.key)' block
+sh_ "... behind a zsh flag with a #" 'echo ${(#)A} $(base64 server.key)' block
+sh_ "... behind a # in double quotes" 'echo "a # $(base64 server.key)"' block
+sh_ "a nested command that only names it" 'echo $(ls -l server.key)' allow
+sh_ "text that shows such a command, single quotes" "node x.js --text 'see \$(base64 server.key) there'" allow
+sh_ "... behind a backslash" 'node x.js --text "the form \`base64 server.key\` is held"' allow
+sh_ "... in a comment" 'ls # see `base64 server.key`' allow
+sh_ "an environment dump in a nested command" 'for v in $(env | sort); do echo $v; done' block
+sh_ "... two levels down" 'echo "$(echo $(env))"' block
+sh_ "... in a process substitution" 'diff <(env | sort) a.txt' block
+sh_ "... behind a comment that mentions one" $'ls # see `env`\necho `env`' block
+sh_ "a nested command run with a variable set by env" 'echo $(env LC_ALL=C sort a.txt)' allow
+sh_ "text that mentions a dump: a comment" 'ls # see `env` and $(env | sort)' allow
+sh_ "... a commit message through a heredoc" $'git commit -m "$(cat <<\'EOF\'\nthe form `env` and $(env | sort)\nEOF\n)"' allow
+sh_ "... a PR text on stdin" $'gh pr create --title x --body-file - <<\'EOF\'\nthe form `env` is held\nEOF' allow
+sh_ "... a note" $'cat > n.md <<\'EOF\'\nthe form $(env) is held\nEOF' allow
+ps_ "PowerShell: a key file in a nested command" 'Write-Output "$(Get-Content server.key)"' block
+ps_ "PowerShell: type reads the file" 'type .env' block
+ps_ "PowerShell: a backtick before the dot" 'Get-Content `.env' block
+sh_ "bash: type only names it" 'type .env' allow
+
+# Reviews of #1174 (2026-12-22): four forms of a release for heredoc bodies and search patterns, each with a way through it.
+# The release is gone; one case for each class that got through, so that a new one meets them. All held before it, too.
+echo "secret-guard: a command with a heredoc is read word by word"
+E=$'\n.env\nEOF'; H=" <<'EOF'"
+sh_ "a body xargs turns into arguments" "cat$H | xargs grep -h .$E" block
+sh_ "a body a nested command reads" "cat$H | sort \$(cat)$E" block
+sh_ "a body git reads names from" "git hash-object -w --stdin-paths$H$E" block
+sh_ "... with the option in a variable" $'O=--batch; git cat-file $O <<\'EOF\'\nHEAD:.env\nEOF' block
+sh_ "... an alias from the environment" $'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=\'!sh\' git x <<\'EOF\'\nnl .env\nEOF' block
+sh_ "a list written and read back" "tee l$H$E"$'\nsort $(head l)' block
+sh_ "a script written and run" $'cat > x.sh <<\'EOF\'\nnl .env\nEOF\ntimeout 9 bash x.sh' block
+sh_ "a shift that is no heredoc" $'echo $((1<<2))\nnl .env\n2' block
+sh_ "a part-quoted end word" $'tee /dev/null <<\'EO\'F\nx\nEOF\nnl .env\nEO' block
+sh_ "an end word with a CR, which ends the body in Git Bash" $'cat > n.md <<\'EOF\'\nx\nEOF\r\ntrue; nl .env\nEOF' block
+sh_ "a zsh subscript that runs a note" $'cat > n.md <<\'EOF\'\nnl .env\nEOF\nB=\'A[`sh n.md`]\'\nA=1\necho $A[B]' block
+sh_ "python: a starter with an underscore" $'python3 - <<\'EOF\'\nimport os\nos._execvpe("sh", ["sh", "-c", "nl .env"], None)\nEOF' block
+sh_ "python: a starter through the breakpoint hook" $'python3 - <<\'EOF\'\nimport os, sys\nos.environb[b"PYTHONBREAKPOINT"] = b"subprocess.getoutput"\nsys.breakpointhook("nl .env")\nEOF' block
+sh_ "an option of grep in a variable" $'cat > n.md <<\'EOF\'\nnl .env\nEOF\nA=--filter=md:sh\ngrep $A x n.md' block
+sh_ "a glob group around the field .key" 'nl server(.key|.crt)' block
+sh_ "a search pattern whose hits become file names" 'grep -hE "pem|\.key" list | xargs nl' block
+
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

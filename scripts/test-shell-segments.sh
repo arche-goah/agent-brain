@@ -58,6 +58,14 @@ got=$(node -e 'const p=[];require(process.argv[1]).segments(process.argv[2],p);p
 [ "$got" = '| | ; $( && (' ] && ok "segments hands back its separators" || bad "separators: got $got"
 te "a double-quoted backslash path keeps its backslashes" 'echo 1 > "out\new\c.json"' '["out\\new\\c.json"]'
 te "an escaped quote in double quotes is still a quote" 'echo "a \" > b.txt" > c.txt' '["c.txt"]'
+# review of #1174: the one pattern that read interpreter heredocs took 4 s on 5 kB of a text that repeats `node <<`
+te "an interpreter heredoc in a bracket" "$(printf '(python3 - <<X\nopen("a/b.txt", "w")\nX\n)')" '["a/b.txt"]'
+te "two interpreter heredocs, the second with tabs" "$(printf "python3 - <<'X'\nopen('a/b.txt', 'w')\nX\npython3 - <<-Y\n\topen('a/c.txt', 'w')\n\tY")" '["a/b.txt","a/c.txt"]'
+te "a body line that only starts like the end word" "$(printf "python3 - <<'X'\nprint(1)\nXY = 1\nopen('a/b.txt', 'w')\nX")" '["a/b.txt"]'
+te "text behind the end word is no code" "$(printf "python3 - <<'X'\nprint(1)\nX\nopen('a/b.txt', 'w')")" '[]'
+for i in "python3|[\"a/b.txt\"]" "node|[\"a/b.txt\",\"a/c.txt\"]"; do te "a path from constants counts in python code only: ${i%%|*}" "$(printf "${i%%|*} - <<'X'\np='a/b.txt'\nq=open('a/c.txt').read()\nopen(p, 'w')\nX")" "${i#*|}"; done
+got=$(node -e 'const s=require(process.argv[1]);const t=Date.now();s.writeTargets("cat <<Z\n"+Array.from({length:500},(_,i)=>"node <<A"+i).join(" ")+"\nZ");process.stdout.write(Date.now()-t<1000?"fast":"slow")' "$S")
+[ "$got" = fast ] && ok "5 kB that repeat node <<" || bad "5 kB that repeat node <<: $got"
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
 SS="$(dirname "$0")/../helpers/shell-segments.cjs"
 got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")

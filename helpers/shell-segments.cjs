@@ -80,8 +80,24 @@ const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.wr
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
-// an interpreter reading its script from a heredoc: m[3] is the body
-const INTERP_HEREDOC = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
+// The interpreters reading their script from a heredoc: [{ node, body }]. Line by line, an end line looked up by its first
+// word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
+function interpHeredocs(cmd) {
+  const lines = String(cmd).split('\n'), ends = new Map(), out = [];
+  lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
+  for (let i = 0; i < lines.length; i++) {
+    const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
+    if (!at) continue;
+    const rest = lines[i].slice(at.index);
+    for (const m of rest.matchAll(/<<-?\s*(['"]?)(\w+)\1/g)) {
+      const end = m.index < at[0].length ? undefined : (ends.get(m[2]) || []).find((k) => k > i + 1);
+      if (end === undefined) continue;
+      out.push({ node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      i = end - 1; break;   // the end line may open the next one
+    }
+  }
+  return out;
+}
 
 /**
  * The files a command line WRITES (2026-12-05, machinery reduction plan: gates read a path or pattern anywhere in the
@@ -257,9 +273,9 @@ function writeTargets(cmd, cwd) {
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
-  for (const m of String(cmd).matchAll(INTERP_HEREDOC)) {
+  for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
-    codeTargets(m[3], add, !/(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(m[0].slice(0, m[0].indexOf('<<'))));
+    codeTargets(d.body, add, !d.node);
   }
   return [...out];
 }
