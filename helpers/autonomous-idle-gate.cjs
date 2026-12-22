@@ -77,7 +77,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
-const { isTranscriptRecord, isNotification, isSkillExpansion, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const { newestExitKind } = require('./ledger-exit.cjs');
 
@@ -280,7 +280,7 @@ const operatorSaid = (tp) => operatorMessages(tp).map((m) => m.s).join('\n');
 function operatorMessages(tp) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }
-  const out = []; const askIds = new Set();
+  const out = []; const askIds = new Set(); let command = '';
   for (const line of lines) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
@@ -293,8 +293,11 @@ function operatorMessages(tp) {
       continue;
     }
     if (msg.role !== 'user') continue;
+    // a typed skill: the operator's message is the command, not the author's text after it (`/insights`, 2026-12-21)
+    if (isTypedSkill(d)) { if (command) out.push({ s: command }); command = ''; continue; }
     for (const [, a] of answers(msg, askIds)) out.push({ s: a, ans: true });
     const t = promptText(msg);
+    command = typedCommand(t) || '';
     if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
     out.push({ s: operatorWords(t.replace(FRAMES, ' ').replace(LOCAL, ' ')) });
   }
