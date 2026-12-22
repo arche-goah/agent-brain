@@ -536,8 +536,11 @@ process.stdin.on('end', () => {
   let transcript = '';
   let hinCwd = '';
   let monitor = false;
-  try {
-    const hin = JSON.parse(input);
+  let hin = null;
+  try { hin = JSON.parse(input); } catch (_) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+  if (!hin) hookExit(0);
+  // a crash below is not caught: it leaves with exit 1, and pretool-dispatcher.cjs holds the call and names it
+  {
     hinTool = hin.tool_name || '';
     transcript = hin.transcript_path || '';
     hinCwd = hin.cwd || '';
@@ -549,8 +552,6 @@ process.stdin.on('end', () => {
     monitor = hin.tool_name === 'Monitor';
     background = monitor || ti.run_in_background === true;
     filePath = (ti.file_path || ti.notebook_path || '').replace(/\\/g, '/');
-  } catch (_) {
-    hookExit(0);
   }
   // A marker is a deliberate, justified deviation. It opens every rule as before — except a
   // rule that needs the operator's word, which reads the justification before it opens.
