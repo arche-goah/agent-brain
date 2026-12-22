@@ -50,15 +50,29 @@ const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
-const BUILTIN_SESSION = ['\\b(you (can|may) ((now|safely|simply|just|also) ){0,3}|feel free to )(close|end) ((this|the) (session|window|tab|terminal)|claude code)\\b',
-  '\\b(this|the) session (can|may) ((now|safely|simply|just|also) ){0,3}be (closed|ended)\\b', '\\bsafe to (close|end) (this|the) session\\b'];
-const BUILTIN_LATER = ['\\b(after that|afterwards|then|once(?! more\\b| again\\b)|when|until)\\b'];
+// "this", "the" or "your" session; a window, a tab, a terminal only as "this" one ("you can close the window" is about a
+// login page), and "can be closed" of "the" session only at
+// the end of the sentence ("the session can be closed by the server after 30 minutes" is not).
+const OWN_SESSION = '(?:(?:this|the|your) (?:session|chat|conversation)|this (?:window|tab|terminal)|claude code)\\b';
+const BUILTIN_SESSION = [`\\b(?:you (?:can|may) (?:(?:now|safely|simply|just|also) ){0,3}|feel free to |go ahead and )(?:close|end) ${OWN_SESSION}`,
+  '\\bthis session (?:(?:is|has)\\b[^.]{0,40}\\band )?(?:can|may) (?:(?:now|safely|simply|just|also) ){0,3}be (?:closed|ended)\\b',
+  '\\bthe session can (?:now )?be closed(?: now)?\\s*[.!]?$', '\\bsafe to (?:close|end) (?:this|the|your) session\\b'];
+const BUILTIN_LATER = ['\\b(?:after that|afterwards|once(?! more\\b| again\\b)|when(?!ever\\b| you(?: are|\u2019re|\'re)? (?:ready|like|want|done)\\b)|if(?! you (?:like|want)\\b)|until|before)\\b',
+  '\\bthen,?\\s+(?:you|feel|go|this|the)\\b', "(?:\\bnot|n['\u2019]t|\\bnever|\\bcannot)(?:\\s+[\\w'\u2019-]+){0,3}\\s*$"];
+// a condition that follows the phrase: "you can close this session once CI is green"
+const CONDITION_AFTER = /^[\s,]*(?:only\s+)?(?:once|when|until|if|as soon as|after)\b(?! you (?:like|want)\b)/i;
 const QUOTED = /„[^“”"\n]*[“”"]|"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
 /** The sentence that releases this session now, or ''. */
 function sessionRelease(text, inst) {
   const re = rx(BUILTIN_SESSION, inst.session_release_patterns), later = rx(BUILTIN_LATER, inst.later_words);
   return String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(QUOTED, ' ').split(/(?<=[.!?])\s+|\n/)
-    .find((s) => { const m = re.exec(s); return m && !later.test(s.slice(0, m.index + m[0].length)); }) || '';
+    .find((s) => {
+      const m = re.exec(s);
+      if (!m || CONDITION_AFTER.test(s.slice(m.index + m[0].length))) return false;
+      // what stands before a ", so" is the reason, not a condition: "I checked it when CI was done, so you can close ..."
+      const lead = s.slice(0, m.index).replace(/^.*,?\s+so\b/i, '');
+      return !later.test(lead) && !later.test(lead + m[0]);
+    }) || '';
 }
 // "no hand step" names none (2026-10-28: a negated hand word blocked a clean close)
 const BUILTIN_HAND = ['(?<!\\bno )(?<!\\bwithout )\\bhand step\\b(?!-)'];
@@ -226,7 +240,8 @@ function judge(input) {
   if (!ends && !rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
   const own = String(input.session_id || path.basename(input.transcript_path, '.jsonl'));
-  if (ends && !closeRan(root, own, sessionBegan(input.transcript_path))) {
+  // session-closing.sh writes to CLAUDE_PROJECT_DIR or its own folder: a close made in a worktree leaves its stamp there
+  if (ends && ![root, cwd].some((d) => closeRan(d, own, sessionBegan(input.transcript_path)))) {
     open.push('no close ran in this session (skill session-close) - run it if the operator asked for the end, else drop the sentence and say what the close would still save');
   }
   const home = os.homedir();
