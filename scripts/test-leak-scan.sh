@@ -56,6 +56,18 @@ except subprocess.TimeoutExpired:
   || fail "long line: rc=$rc ${OUT:0:300}"
 rm "$R/blob.html"
 
+# an address glued behind an allowed one (review of #1181): the allowed one ends the first match, not the reading
+for glue in + _ %; do
+  printf 'user@example.com%s%s\n' "$glue" "$PRIV" > "$R/glued.md"
+  OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+  [[ $rc -eq 1 ]] && grep -q 'glued.md:1' <<<"$OUT" && pass "an address glued behind an allowed one by $glue is found" \
+    || fail "glued by $glue missed (rc=$rc): $OUT"
+done
+printf 'user@example.com+other@example.org and a run_of+address.chars\n' > "$R/glued.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "control: two allowed addresses glued, and a run without @, are clean" || fail "allowed pair flagged: $OUT"
+rm "$R/glued.md"
+
 OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree --commits "$BASE..HEAD" 2>&1); rc=$?
 grep -q 'author:1' <<<"$OUT" && grep -q 'committer:1' <<<"$OUT" && pass "a private commit identity is found (author and committer)" \
   || fail "commit identity missed: $OUT"

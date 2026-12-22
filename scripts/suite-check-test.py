@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -258,7 +259,7 @@ jobs:
       - name: core checkout
         uses: actions/checkout@v4
         with:
-          repository: o/agent-brain
+          repository: arche-goah/agent-brain
           ref: v9.9.9
           path: .core-checks
       - name: scan
@@ -288,12 +289,133 @@ for what, bad_ci in {
         "the list on another job": JOBENV.replace("    env:\n      LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}\n"
                                                   "      LEAK_NAMES_REQUIRED: 1\n", "").replace(
             "  other:\n", "  other:\n    env:\n      LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}\n      LEAK_NAMES_REQUIRED: 1\n"),
-        "no core checkout": CORE_RUN.replace("o/agent-brain", "o/other"),
+        "no core checkout": CORE_RUN.replace("arche-goah/agent-brain", "o/other"),
         "no --root (scans the core checkout)": CORE_RUN.replace(" --root .", ""),
         "only the step's name says leak-scan.py": CORE_RUN.replace("- name: scan", "- name: leak-scan.py").replace(
             'python3 "$RUNNER_TEMP/core/scripts/leak-scan.py" --root .', "echo"),
         "the step is switched off": CORE_RUN.replace(" --root .", " --root . || true")}.items():
     ok(bad_ci != CORE_RUN and gaps(bad_ci) != [], f"gap named: {what}")
+
+# review of #1181: a --root that is there but points elsewhere, a narrowed scan, another directory, a red nobody sees -
+# each came out with no gap while the suite's tree was not scanned
+RUNLINE = '        run: python3 "$RUNNER_TEMP/core/scripts/leak-scan.py" --root .\n'
+CMD = RUNLINE.split("run: ")[1].rstrip("\n")
+CHECKOUT = "      - uses: actions/checkout@v4\n      - name: core checkout\n"
+JOBTOP = "  check:\n    runs-on: ubuntu-latest\n"
+HEAD_ENV = "env:\n  X: y\n"
+
+
+def root_is(value):
+    return CORE_RUN.replace("--root .", "--root " + value)
+
+
+def run_is(*script):
+    return CORE_RUN.replace(RUNLINE, "        run: |\n" + "".join(f"          {ln}\n" for ln in script))
+
+
+def step_has(*keys):
+    return CORE_RUN.replace(RUNLINE, "".join(f"        {k}\n" for k in keys) + RUNLINE)
+
+
+def job_has(*keys):
+    return CORE_RUN.replace(JOBTOP, JOBTOP + "".join(f"    {k}\n" for k in keys))
+
+
+for what, good_ci in {
+        "CRLF line ends": CORE_RUN.replace("\n", "\r\n"),
+        "a 4-space indent": re.sub(r"^( +)(- )?", lambda m: m.group(1) * 2 + ("-   " if m.group(2) else ""), CORE_RUN, flags=re.M),
+        "a multi-line run": run_is("set -e", "echo scanning", CMD),
+        "a multi-line run with a line continuation": run_is('python3 "$RUNNER_TEMP/core/scripts/leak-scan.py" \\', "  --root ."),
+        "a folded run": CORE_RUN.replace(RUNLINE, "        run: >-\n          python3 $RUNNER_TEMP/core/scripts/leak-scan.py\n"
+                                                  "          --root .\n"),
+        "a quoted run value": CORE_RUN.replace(RUNLINE, "        run: 'python3 \"$RUNNER_TEMP/core/scripts/leak-scan.py\" --root .'\n"),
+        "--root ./": root_is("./"),
+        "--root=.": CORE_RUN.replace("--root .", "--root=."),
+        "--root ${{ github.workspace }}": root_is("${{ github.workspace }}"),
+        '--root "$GITHUB_WORKSPACE"': root_is('"$GITHUB_WORKSPACE"'),
+        "a commit range on top of the tree": root_is('. --commits "${{ github.event.before }}..HEAD"'),
+        "working-directory: .": step_has("working-directory: ."),
+        "a job default that the step sets back to the workspace": job_has("defaults:", "  run:", "    working-directory: mcp").replace(
+            RUNLINE, "        working-directory: ${{ github.workspace }}\n" + RUNLINE),
+        "working-directory on another step": CORE_RUN.replace("        run: echo\n", "        working-directory: mcp\n        run: echo\n"),
+        "if: ${{ !cancelled() }}": step_has("if: ${{ !cancelled() }}"),
+        "a head env that the step sets to 1": CORE_RUN.replace(HEAD_ENV, "env:\n  LEAK_NAMES_REQUIRED: 0\n"),
+        "the core named in the workflow's env (templates/repo)": CORE_RUN.replace(
+            HEAD_ENV, "env:\n  CORE_REPO: arche-goah/agent-brain\n  CORE_REF: v1.4.1\n").replace(
+            "repository: arche-goah/agent-brain", "repository: ${{ env.CORE_REPO }}").replace("ref: v9.9.9", "ref: ${{ env.CORE_REF }}"),
+        "the scan run from the checkout path": CORE_RUN.replace('"$RUNNER_TEMP/core/scripts', '".core-checks/scripts'),
+        "a second, narrowed scan beside the complete one": CORE_RUN + '      - run: python3 .core-checks/scripts/leak-scan.py --only a\n',
+        }.items():
+    ok((good_ci != CORE_RUN) and gaps(good_ci) == [], f"no gap: {what} ({gaps(good_ci)})")
+
+for what, bad_ci in {
+        "--root at the core checkout": root_is(".core-checks"),
+        "--root at an empty folder": root_is("/tmp"),
+        "--root at a subfolder": root_is("./docs"),
+        "--root from a variable": root_is('"$DIR"'),
+        "a second --root wins": root_is(". --root /tmp"),
+        "--only one file": root_is(". --only README.md"),
+        "--staged (CI stages nothing)": root_is(". --staged"),
+        "--no-tree": root_is(". --no-tree"),
+        "an abbreviated switch (argparse takes --stag)": root_is(". --stag"),
+        "switches from a variable": root_is(". $ARGS"),
+        "--only on a continued line": run_is('python3 "$RUNNER_TEMP/core/scripts/leak-scan.py" --root . \\', "  --only README.md"),
+        "--root . only in an echo beside the scan": run_is("echo --root .", CMD.replace(" --root .", "")),
+        "working-directory on the step": step_has("working-directory: .core-checks"),
+        "working-directory behind the run line": CORE_RUN.replace(RUNLINE, RUNLINE + "        working-directory: .core-checks\n"),
+        "a default working-directory on the job": job_has("defaults:", "  run:", "    working-directory: .core-checks"),
+        "a default working-directory in flow style": job_has("defaults: {run: {working-directory: .core-checks}}"),
+        "a default working-directory on the workflow": CORE_RUN.replace(
+            HEAD_ENV, HEAD_ENV + "defaults:\n  run:\n    working-directory: .core-checks\n"),
+        "a workflow default behind the jobs": CORE_RUN + "defaults:\n  run:\n    working-directory: .core-checks\n",
+        "a cd on the scan's line": run_is("cd .core-checks && python3 scripts/leak-scan.py --root ."),
+        "a cd on the line before": run_is("cd .core-checks", CMD),
+        "the core checked out over the workspace": CORE_RUN.replace("          path: .core-checks\n", ""),
+        "the suite never checked out": CORE_RUN.replace(CHECKOUT, CHECKOUT.split("\n", 1)[1]),
+        "the suite checked out behind the scan": CORE_RUN.replace(CHECKOUT, CHECKOUT.split("\n", 1)[1])
+                                                 + "      - uses: actions/checkout@v4\n",
+        "a sparse checkout of the suite": CORE_RUN.replace(
+            CHECKOUT, CHECKOUT.replace("v4\n", "v4\n        with:\n          sparse-checkout: docs\n", 1)),
+        "a scanner that is not the core's": CORE_RUN.replace('"$RUNNER_TEMP/core/scripts', '"tools'),
+        "the scan only compiled, not run": CORE_RUN.replace("run: python3 ", "run: python3 -m py_compile "),
+        "the scan only printed": CORE_RUN.replace("run: python3 ", "run: echo python3 "),
+        "a fork's scanner": CORE_RUN.replace("arche-goah/agent-brain", "o/agent-brain"),
+        "the core at a branch": CORE_RUN.replace("ref: v9.9.9", "ref: main"),
+        "the core with no ref": CORE_RUN.replace("          ref: v9.9.9\n", ""),
+        "a step value 0 over a job value 1": job_has("env:", "  LEAK_NAMES_REQUIRED: 1").replace(
+            REQ, "          LEAK_NAMES_REQUIRED: 0\n"),
+        "a job value 0 over a workflow value 1": job_has("env:", "  LEAK_NAMES_REQUIRED: 0").replace(REQ, "").replace(
+            HEAD_ENV, "env:\n  LEAK_NAMES_REQUIRED: 1\n"),
+        "a step list that is no secret over a job's secret": job_has("env:", "  LEAK_NAMES_JSON: ${{ secrets.LEAK_NAMES_JSON }}").replace(
+            SEC, "          LEAK_NAMES_JSON: '{\"names\": [\"x\"]}'\n"),
+        "required set only inside the script text": CORE_RUN.replace(REQ, "").replace(
+            RUNLINE, "        run: |\n          " + CMD + "\n          LEAK_NAMES_REQUIRED: 1\n"),
+        "required reset on the command": CORE_RUN.replace("run: python3 ", "run: LEAK_NAMES_REQUIRED=0 python3 "),
+        "job-level if: false": job_has("if: false"),
+        "job-level continue-on-error": job_has("continue-on-error: true"),
+        "job-level continue-on-error behind the steps": CORE_RUN + "    continue-on-error: ${{ true }}\n",
+        "step-level continue-on-error from an expression": step_has("continue-on-error: ${{ true }}"),
+        "|| echo skipped": root_is(". || echo skipped"),
+        "; exit 0": root_is(". ; exit 0"),
+        "a pipe without pipefail": root_is(". | tee out.txt"),
+        "&& on the scan's line": run_is(CMD + " && echo ok", "echo done"),
+        "in the background": root_is(". &"),
+        "set +e before the scan": run_is("set +e", CMD, "echo done"),
+        "inside an if": run_is('if [ -n "$X" ]; then', "  " + CMD, "fi"),
+        "an exit before the scan": run_is("exit 0", CMD),
+        "a shell without -e": step_has("shell: bash {0}"),
+        }.items():
+    ok(bad_ci != CORE_RUN and gaps(bad_ci) != [], f"gap named (review of #1181): {what}")
+ok("--only" in " ".join(gaps(root_is(". --only README.md"))), "the gap names the switch that narrows the scan")
+ok(".core-checks" in " ".join(gaps(step_has("working-directory: .core-checks"))), "the gap names the directory")
+
+# the same gaps in runs_step, which is all that judges a suite that still has its copy
+for off in ("if: false", "continue-on-error: true"):
+    ok(not sc.runs_step(RUN.replace("  leaks:\n", f"  leaks:\n    {off}\n"), "leak-scan.py"), f"runs_step: job-level {off} does not run")
+    ok(sc.runs_step(RUN + f"  other:\n    {off}\n    steps:\n      - run: echo\n", "leak-scan.py"),
+       f"runs_step control: {off} on another job does not count")
+ok(not sc.runs_step(RUN.replace("--root .", "--root . || echo skipped"), "leak-scan.py"), "runs_step: `|| echo` does not run")
+ok(sc.runs_step(RUN.replace("--root .", "--root . || exit 1"), "leak-scan.py"), "runs_step control: `|| exit 1` stays red, runs")
 
 with tempfile.TemporaryDirectory() as td:
     contract = json.loads((HERE.parent / "core-contract.json").read_text(encoding="utf-8"))
@@ -313,5 +435,7 @@ with tempfile.TemporaryDirectory() as td:
     ok([lvl for lvl, _ in scan_msgs(RUN, True)] == ["WARN"], "a suite that still has its copy stays green, with a WARN")
     ok([lvl for lvl, _ in scan_msgs("jobs:\n", False)] == ["ERROR"], "no copy and no scan step at all: ERROR")
 
+ok(sc.CORE_REPO == sc.repo_slug(json.loads((HERE.parent / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+                                ["plugins"][0]["source"]["url"]), "the core repository asked for is the one the core's marketplace names")
 print(f"\n{'FAIL' if fails else 'OK'}: suite-check marketplace fixture ({fails} failing)")
 sys.exit(1 if fails else 0)
