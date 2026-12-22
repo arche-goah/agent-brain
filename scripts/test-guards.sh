@@ -212,6 +212,10 @@ printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixtur
 mg_probe "mechanism-guard/leading (?s) translated: dot crosses the line" 'fixture-a\nfixture-b' block
 mg_probe "mechanism-guard/leading (?i) translated: case ignored" "FIXTURE-UP now" block
 mg_probe "mechanism-guard/leading flags translated: unrelated command" "git status --short" allow
+# (?u): an optional character outside the Basic Multilingual Plane is one atom, not a word the text needs (review of #1140)
+printf '%s' '[{"id":"py-uni","pattern":"(?u)fixture-ship\uD83D\uDE80?","was":"fixture","stattdessen":"the documented path"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/leading (?u) translated: an optional astral character may be missing" "fixture-ship now" block
 printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?x) fixture  -up","was":"fixture","stattdessen":"x"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 mg_probe "mechanism-guard/broken rule holds nothing: ls" "ls" allow
@@ -1110,6 +1114,14 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
       const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[2]}})});
       process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$line" \
       && ok "mechanism-guard/help: a verdict in time on ${line:0:14}..." || bad "mechanism-guard/help: no verdict within 8 s on ${line:0:14}..."
+  done
+  # a rule's pattern runs only on text with its words: 4000 parentheses that name no pin took over 15 s (2026-12-19)
+  for unit in '(' '$(' 'a/' '/'; do
+    MSYS2_ARG_CONV_EXCL='*' CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node -e '
+      const c="node - <<\x27X\x27\n"+process.argv[2].repeat(4000)+"\n1\nX";
+      const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:c}})});
+      process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$unit" \
+      && ok "mechanism-guard/core rule: a verdict in time on 4000 x $unit" || bad "mechanism-guard/core rule: no verdict within 8 s on 4000 x $unit"
   done
   tr_probe "mechanism-guard/help: a redirect where the repo value belongs" Bash command "gh run watch 5 -R 2>/dev/null --help" block
   tr_probe "mechanism-guard/help: output merged and filtered (control)" Bash command "git stash --help 2>&1 | grep -aE 'a\\|b' | head -5" allow

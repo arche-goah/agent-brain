@@ -37,6 +37,7 @@ Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-ref
 """
 from __future__ import annotations
 
+import calendar
 import glob
 import hashlib
 import json
@@ -51,7 +52,7 @@ import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is
 
 HERE = Path(__file__).resolve().parent
 LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
-                   r'''\[(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
+                   r'''\[(?:(?:[^\]\n]|\](?!:)){0,400}?[;&|]\s*)??(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
@@ -458,11 +459,44 @@ def unread_records(root, template, now=None, days=7):
     return out
 
 
+def recorded_holds(root, now=None, days=14):
+    """4. RECORDED HOLDS - a PreToolUse gate this brain runs as record (.claude/rules/gate-modes.json): how often it would
+    have held in the last `days`, so the numbers decide between holding again and removing it. This is the reader of
+    .claude-state/gate-records.jsonl (writer: helpers/pretool-dispatcher.cjs). One line per gate, 0 included."""
+    now = now or time.time()
+    f = Path(root) / ".claude" / "rules" / "gate-modes.json"
+    if not f.is_file():
+        return []
+    try:
+        named = json.loads(f.read_text(encoding="utf-8-sig")).get("record") or {}
+        named.items()   # a list or a string switches nothing in the dispatcher either
+    except (OSError, ValueError, AttributeError) as e:
+        return [f"gate-health: gate-modes.json unreadable ({e}) - every gate holds as shipped"]
+    # the dispatcher's own rule: only a row marked recordable can be switched
+    rows = json_file.load(str(HERE.parent / "hooks" / "pretool-gates.json"), {}).get("hooks", {}).get("PreToolUse", [])
+    can = {m for g in rows for h in g["hooks"] if h.get("recordable") is True for m in re.findall(r"([\w-]+\.cjs)\"", h["command"])[-1:]}
+    modes = {g: why for g, why in named.items() if g in can}
+    n = dict.fromkeys(modes, 0)
+    log = Path(root) / ".claude-state" / "gate-records.jsonl"
+    if log.is_file():
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                r = json.loads(line)
+                t = calendar.timegm(time.strptime(r["at"][:19], "%Y-%m-%dT%H:%M:%S"))
+            except (ValueError, KeyError, TypeError):  # CHECK-OK: one torn record line is skipped, the others are counted
+                continue
+            if r.get("gate") in n and now - t <= days * 86400:
+                n[r["gate"]] += 1
+    return [f"gate-health: {g} runs as record here ({str(why)[:120]}): it would have held {n[g]} calls in {days} days - "
+            f"read a sample, then hold again or remove it" for g, why in modes.items()] + [
+            f"gate-health: gate-modes.json names {g}, which cannot be set to record - it holds as shipped" for g in named if g not in can]
+
+
 def main(argv):
     root = opt(argv, "--root", os.environ.get("CLAUDE_PROJECT_DIR", "."))
     if "--dir" not in argv or "--root" in argv:
         tpl = HERE.parent / "templates" / "rules-instance" / "stop-checks.json"
-        for line in unread_records(root, opt(argv, "--template", str(tpl))):
+        for line in unread_records(root, opt(argv, "--template", str(tpl))) + recorded_holds(root):
             print(line)
     days = float(opt(argv, "--days", "14"))
     least = int(opt(argv, "--min-sessions", "2"))
