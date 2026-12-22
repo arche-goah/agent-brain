@@ -149,13 +149,15 @@ function levelFindings(cmd, cwd, ps) {
   // checked-out ones. gh opens the PR from the REMOTE branch (Windows review of #1136: the local one was a commit behind
   // the pushed tip), so the remote-tracking ref is read first, the local branch only where there is none (not pushed or
   // fetched yet). `<user>:<branch>` lies on that user's remote of the same repo name, not on the target's.
-  // The ref is as old as the last fetch or push here: a hook asks no network, so a branch pushed from another clone, or
-  // by this same command, is judged by the older state. The hold names the ref it read; CI checks what the PR carries.
+  // The ref is as old as the last fetch or push here: a hook asks no network, so a branch pushed from another clone is
+  // judged by the older state. What this same command pushes first is read before it (pushedRef). The hold names the ref
+  // it read; CI checks what the PR carries.
   // A branch this checkout does not know keeps the reading of the checkout.
   const h = seg.findIndex((t) => t === '-H' || t === '--head' || /^--head=/.test(t));
   const [, user, branch] = /^(?:([^:]*):)?(.*)$/.exec(h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || ''));
   const on = user && branch ? remoteOf(repo, `${user}/${require('./pr-repo.cjs').slug(git(repo, ['remote', 'get-url', remote])).split('/')[1]}`) : remote;
-  for (const ref of branch ? [`refs/remotes/${on}/${branch}`, `refs/heads/${branch}`] : []) {
+  const pushed = branch ? pushedRef(cmd, ps, repo, branch) : '';
+  for (const ref of branch ? [...(pushed ? [pushed] : []), `refs/remotes/${on}/${branch}`, `refs/heads/${branch}`] : []) {
     const tip = git(repo, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]);
     if (!tip) continue;
     if (tip === git(repo, ['rev-parse', '-q', '--verify', 'HEAD'])) break;
@@ -164,6 +166,24 @@ function levelFindings(cmd, cwd, ps) {
   }
   const only = lv.changedFragments(repo, base);
   return lv.check(repo, only === null ? undefined : only).findings;
+}
+
+/** What a `git push` in front of the `gh pr create` of the same command puts on <branch>: the commit of `<src>:<branch>`, else
+ *  the local branch; '' = no such push from this clone. Read before the remote-tracking ref, which still shows the state
+ *  before that push (deep read of #1136: a new bad fragment passed, a repaired one held; 240 of 2378 calls push first). */
+function pushedRef(cmd, ps, repo, branch) {
+  const all = invocations(cmd, ps) || [];
+  const clone = (dir) => { const c = git(dir, ['rev-parse', '--git-common-dir']); return c && path.resolve(dir, c); };
+  let ref = '';
+  for (const w of all.slice(0, all.findIndex((t) => t.join(' ').includes('gh pr create')))) {
+    let i = w.indexOf('git') + 1, dir = w[0] === 'env' && w[1] === '-C' ? w[2] : repo;
+    if (!i) continue;
+    for (; /^-/.test(w[i] || ''); i += /^-[Cc]$/.test(w[i]) ? 2 : 1) if (w[i] === '-C') dir = path.resolve(dir, w[i + 1] || '');
+    if (w[i] !== 'push' || !clone(dir) || clone(dir) !== clone(repo)) continue;
+    const src = w.slice(i + 1).map((x) => /^\+?([^:]+):(?:refs\/heads\/)?(.+)$/.exec(x)).find((m) => m && m[2] === branch);
+    ref = (src && git(dir, ['rev-parse', '-q', '--verify', `${src[1]}^{commit}`])) || `refs/heads/${branch}`;
+  }
+  return ref;
 }
 
 /** One line of git output, '' when git says no. */

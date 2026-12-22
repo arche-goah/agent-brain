@@ -226,6 +226,16 @@ lvprobe "standing on the clean local branch, the pushed one is bad" "$FK" "gh pr
 case "$out" in *"read at refs/remotes/upstream/feat"*) ok "the hold names the ref it read" ;; *) bad "the hold does not name the ref: ${out:0:300}" ;; esac
 gc checkout -q main; gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
 lvprobe "mirror: the pushed branch is clean, the local one has an unpushed bad fragment" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+# deep read of #1136: the command pushes first, so the remote-tracking ref shows the state before its own push
+lvprobe "the same with a push in front: the PR carries the bad fragment" "$FK" "git push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "control: the push comes after the create" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\" && git push" allow
+lvprobe "control: a commit message that says push" "$FK" "git commit -m push; gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "control: a push in another clone" "$FK" "git -C '$(native "$NOCL")' push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "<src>:<branch> pushed in front: the commit it names is read, not the local branch" "$FK" "git push upstream good:refs/heads/feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc branch -q -f feat good; gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "a push in front that repairs the bad fragment" "$FK" "git -c push.default=current push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "the pushed commit is bad, the local branch clean" "$FK" "git push upstream +$TIP:feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+gc update-ref refs/remotes/upstream/feat good
 # <user>:<branch> is the branch on that user's remote, not the one of the same name on the target
 gc branch -q -f feat good; gc update-ref refs/remotes/origin/feat "$TIP"
 lvprobe "me:feat is bad on my remote, clean on the target and locally" "$FK" "gh pr create -R o/market --head me:feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
