@@ -44,6 +44,9 @@ if [ "${1:-}" = "--fixtures-only" ]; then FIXTURES_ONLY=1; shift; fi
 
 ROOT="${1:-${CLAUDE_PROJECT_DIR:-$DEFAULT_ROOT}}"
 cd "$ROOT" || exit 1
+# The start choice of the session that runs this (topic, kind, tool profile) is no property of the subject: a fixture that
+# inherits it is red in a topic session and green by hand (audit-audit 2026-12-21, AA-13). Taken off once, for all of them.
+for v in $(compgen -e | grep -aE '^(CLAUDE_SESSION_|TOPIC_SESSION_)'); do unset "$v"; done
 fail=0
 unproven=0
 
@@ -374,14 +377,15 @@ fi
 if [ -f core/scripts/invariant-check.py ] && [ -f docs/maintenance/invariants.md ]; then
   ic=$("$PY" core/scripts/invariant-check.py docs/maintenance/invariants.md 2>&1); ic_rc=$?
   drift=$(printf '%s' "$ic" | grep -ac 'NEW site' || true)
+  moved=$(printf '%s' "$ic" | grep -acE '^ +(drift|vanished): ' || true)  # CHECK-OK: grep -c ends 1 on a count of 0; the count is what is read
   # Its exit code is read (weak-checks audit 2026-11-29: a register path that did not exist ended rc 1 "search failed"
-  # and this line still printed "ok ... ran"). rc 1 with new sites is the normal open-class state; a failed search,
+  # and this line still printed "ok ... ran"). rc 1 with drift (new, changed or vanished sites) is the normal state of a register; a failed search,
   # a search over nothing, or any other rc is no run.
-  if printf '%s' "$ic" | grep -aqiE 'search failed|search spans nothing|Traceback' || { [ "$ic_rc" -ne 0 ] && [ "$drift" -eq 0 ]; }; then
+  if printf '%s' "$ic" | grep -aqiE 'search failed|search spans nothing|Traceback' || { [ "$ic_rc" -ne 0 ] && [ "$((drift + moved))" -eq 0 ]; }; then
     echo "  !!  invariant-check did not run cleanly (rc=$ic_rc): $(printf '%s\n' "$ic" | grep -aiE 'search failed|search spans nothing|error' | head -1)"
     fail=1
   else
-    echo "  ok  invariant-check ran ($drift new sites — open classes are normal)"
+    echo "  ok  invariant-check ran ($drift new sites — open classes are normal; $moved baseline line(s) to update)"
   fi
 fi
 echo

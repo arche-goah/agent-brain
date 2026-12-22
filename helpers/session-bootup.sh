@@ -407,6 +407,20 @@ if [[ -n "$supd" ]]; then
   echo "!! suite update available: $supd — ask the operator; consumer checkouts: bash core/scripts/suite-install.sh SUITE (a developer checkout refuses safely — pull it by hand)"
 fi
 
+# Suite alphas (scripts/suite-alpha.sh) follow their source at a real start, detached: loaded in place, the next session
+# reads the new state. Same standing holds as the core update (one reader, closed on no answer); a refusal is said at the
+# next start. 2026-12-21: nothing called `update`, an alpha stood 14 days on the commit it was switched on with.
+SA_LOG=".claude-state/suite-alpha-auto.log"
+sa_bad=$(grep -a '^suite-alpha: ' "$SA_LOG" 2>/dev/null | head -n 3 | tr '\n' ' ')
+[[ -n "$sa_bad" ]] && echo "!! suite alpha not updated at the last start: ${sa_bad}(log $SA_LOG)"
+sa_src=""; [[ "${HOOK_INPUT:-}" =~ \"source\"[[:space:]]*:[[:space:]]*\"([A-Za-z_-]*)\" ]] && sa_src="${BASH_REMATCH[1]}"
+if [[ -z "$sa_src" || "$sa_src" == startup ]] && compgen -G "${SUITE_ALPHA_HOME:-$HOME/.agent-brain-suite-alpha}/*/.git" >/dev/null \
+   && [[ "$(bash "$HERE/../scripts/core-update-hold.sh" 2>/dev/null | tr -d '\r')" == "-" ]]; then
+  mkdir -p .claude-state
+  ( bash "$HERE/../scripts/suite-alpha.sh" all update < /dev/null > "$SA_LOG.tmp" 2>&1; mv -f "$SA_LOG.tmp" "$SA_LOG" ) >/dev/null 2>&1 &
+fi
+# end suite alphas (scripts/test-bootup-suite-alpha.sh runs the block from SA_LOG= to here)
+
 # Open PRs across the ecosystem (operator order 2026-08-13): NAME them at session
 # start — visibility only. Merging is maintainer work through the review pipeline;
 # this line never offers it. ONE owner for every GitHub question below (PR search, whose
@@ -722,14 +736,14 @@ lg=$(grep -lE 'autonomer-lauf|kohaerenz-scan' .claude/rules/*.md 2>/dev/null)
 # PSC_SELF comes from the top level: $0 HERE in zsh would be the function name, not the path.
 boot_mark memory+settings+small-checks
 if [[ -n "${PSC_SELF:-}" && -f "$PSC_SELF/../scripts/parallel-sessions.sh" ]]; then
-  # Exit 1 carries its own warning (^!! lines). Exit 2 has meant "check not
+  # Exit 1 carries its own line (^note:). Exit 2 has meant "check not
   # performable" since PR #19 — that is NOT green and must be voiced here,
-  # otherwise the ^!! filter swallows exactly the case the check is meant to report.
+  # otherwise the filter below swallows exactly the case the check is meant to report.
   ps_out=$(bash "$PSC_SELF/../scripts/parallel-sessions.sh" "$R" 2>/dev/null); ps_rc=$?
   if [[ $ps_rc -eq 2 ]]; then
     echo "!! parallel-sessions: check not performable — collision state UNKNOWN, do not count as green"
   else
-    # `note:` = the machine-wide count without lsof (Windows): says what it knows, no `!!`.
+    # `note:` = a state (sessions here, or the machine-wide count without lsof on Windows), no `!!` finding.
     grep -E '^!!|^note:' <<<"$ps_out" || true
   fi
 fi
@@ -1031,7 +1045,10 @@ boot_mark log-lint+deadlines
 if [[ -f "$HERE/../scripts/brain-check.sh" ]]; then
   # --cached (2026-10-16): the previous run's result now, the next run in the background —
   # 15 s of a 42 s Windows start were this line even with the self-test verdict reused.
-  CLAUDE_PROJECT_DIR="$R" bash "$HERE/../scripts/brain-check.sh" --cached 2>/dev/null || true
+  # A compaction is no start: it shows the stored result and starts no run. Every long session compacts several times,
+  # and each time the full self-test began in the background, once in the middle of a timing measurement (2026-12-21).
+  bc_no_run=""; [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"compact\" ]] && bc_no_run=1
+  BRAIN_CHECK_NO_RUN="$bc_no_run" CLAUDE_PROJECT_DIR="$R" bash "$HERE/../scripts/brain-check.sh" --cached 2>/dev/null || true
 fi
 
 boot_mark brain-check

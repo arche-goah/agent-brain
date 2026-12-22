@@ -19,6 +19,10 @@ Cost:   <answer>
 Gaps:   <answer>
 ```
 
+An agent that does the reading for a review — or any other check: a verification, an audit part, fresh eyes — ends its
+report with one line `findings: <n>` (0 is a count). `scripts/run-price.py` reads it from the agent's transcript and
+prints findings per 100k tokens; `helpers/agent-model-gate.cjs` says so when a brief does not ask for it.
+
 ## Fit — does it belong, and does it already exist?
 
 - What already does this, or part of it — a rule, a gate, a script, a skill, a data file? Search, do not
@@ -122,8 +126,23 @@ its prose still HOLDS (a negative verdict, a finding), it no longer passes.
 ## Merge trains — one review at the train head
 
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
-"no loose features, the review traceable").** A PR into `train/next` merges on the author's fast lint and its
-automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
+"no loose features, the review traceable").** A PR into `train/next` goes in by its risk. The gates let every one through on its automatic
+PR CI — no local lint (a member owes no stamp), no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
+This is the ONE place for what a member needs before it goes in; the skills, the rules and an instance's own release
+rules point here:
+
+- **`Risk: low` or `medium`:** green PR CI, then in. The other side reads it afterwards, rolling (below).
+- **`Risk: high`:** the other side's content review comes FIRST, at the member's head, and its findings are fixed; then
+  the builder's side has a fresh agent read it in depth, in this order and never the other way round (operator
+  2026-12-13, 2026-12-15: "only high risk in the core needs a renewed review, also by the builder"). Then in. The deep read leaves a trace: a
+  plain comment on the PR that names the head sha, the model and what it found (`scripts/review-post.py` refuses a
+  content review of one's own PR, and this comment does not count as one). The risk is the higher of the `Risk:` line and
+  the files' floor (`pr-risk.json`); `scripts/release-scope.py queue` prints no merge command for a high one.
+- No merge over an open finding, at any risk.
+
+No gate holds a high-risk member at the door of `train/next`: a member without a counting review by another instance
+holds the release merge (below), so an early merge costs a late fix, it does not reach main unread.
+
 Before the cut, ONE content review by the other instance judges the `train/next` head, and ONE full 3-OS run
 proves it. Findings from that round are fixed as PRs into `train/next` and re-checked only in their delta. A red push
 run on `train/next` is narrowed by bisecting the merges since the last green head. The

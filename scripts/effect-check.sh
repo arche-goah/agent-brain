@@ -137,6 +137,8 @@ seen=" "
 for p in $(grep -aoE '([^ "\\=;&|(]*=\\?"?)?\$CLAUDE_PROJECT_DIR/[^" \\]+' "$PROJ_SET" 2>/dev/null | sort -u); do
   [[ $p =~ $assign_re ]] && continue
   rel=${p#*\$CLAUDE_PROJECT_DIR/}
+  # A state folder is made when it is first needed; a hook that looks into it is no missing script (2026-12-21).
+  case "$rel" in .claude-state/*) continue ;; esac
   case "$seen" in *" $rel "*) continue ;; esac
   seen="$seen$rel "
   count=$((count + 1))
@@ -172,7 +174,7 @@ fi
 #    script cannot.
 dangling=""
 checked=0
-for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$CORE"/rules/*.md; do
+for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$BRAIN"/.claude/rules/*/*.md "$CORE"/rules/*.md; do
   [ -f "$f" ] || continue
   for p in $(grep -oE '`[A-Za-z0-9_.@/-]+\.(md|json|sh|cjs|py)`' "$f" 2>/dev/null | tr -d '`' | sort -u); do
     case "$p" in

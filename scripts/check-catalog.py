@@ -261,7 +261,9 @@ def rows_called(root, listed):
         # 2026-12-02: invariant-index.py read "named by docs/os-traps.md" - its line in a lint allow-list).
         runners = [c for c in callers if not DOC_ONLY.match(c)]
         # A tool only a person (or an opt-in hook) starts says so in its own head: `# Trigger: <when>` in the first
-        # lines - the writer states the trigger, the catalog reads it (audit-audit 2026-12-14 AA-32).
+        # lines - the writer states the trigger, the catalog reads it (audit-audit 2026-12-14 AA-32). That line is the
+        # script's word about itself, no trigger: three scripts carried it, ran never and read as covered (audit-audit
+        # 2026-12-21 AA-28). So the row says first that it has no caller, and the head of the list counts such rows.
         path_of_rel = os.path.join(root, rel)
         try:
             with open(path_of_rel, encoding="utf-8", errors="replace") as fh:
@@ -272,7 +274,7 @@ def rows_called(root, listed):
         if runners:
             trig = "named by " + ", ".join(runners[:3]) + (f" (+{len(runners) - 3} more)" if len(runners) > 3 else "")
         elif declared:
-            trig = "declared: " + declared.group(1).strip()
+            trig = "no caller in the core - its own head says: " + declared.group(1).strip()
         elif callers:
             trig = "only mentioned in " + ", ".join(callers[:3]) + " - nothing runs it"
         else:
@@ -366,13 +368,15 @@ def render(root, by_level=False):
             if m:
                 listed.add(m.group(1))
     rows["called"] = rows_called(root, listed)
+    idle = sum(t.startswith(("no caller", "only mentioned", "nothing in the core")) for _n, t, _w in rows["called"])
     if by_level:
         return render_by_level(root, rows)
     out = ["# Check catalog", "",
            "Generated now by `scripts/check-catalog.py` from the files that wire the checks.", "",
            f"Every check the core ships, by the moment it runs: {total} checks wired to a moment, {len(rows['called'])} more "
            f"scripts and helpers that another check, a skill, a release step or a hand runs (or loads), and {len(tests)} "
-           "self-tests that test them. A brain adds its own in its instance "
+           f"self-tests that test them. {idle} of them have no caller in the core: they run only when a person or an "
+           "instance starts them, and one that nobody has started for weeks is a candidate for removal. A brain adds its own in its instance "
            "files (`.claude/settings.json`, `.claude/rules/stop-checks.json`); those are not listed here.", ""]
     for key, title, trigger, result in LEVELS:
         if key == "selftest":
@@ -658,7 +662,7 @@ def named_carriers(text, files, skills):
 # holds whose demands are prose, are not read here - the judged lens in coherence-scan covers them.
 WORD = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 FLOOR_KEY = re.compile(r"^(?:min|minimum|floor|at_least)$", re.I)
-REGEX_LIT = re.compile(r"(?<![\w)\]'\"`/])/((?:\\.|\[[^\]\n]*\]|[^/\n\\])+)/[dgimsuy]*")
+REGEX_LIT = re.compile(r"(?<![\w)\]'\"`/])/((?:\\.|\[[^\]\n]*\]|[^/\n\\\[])+)/[dgimsuy]*")
 PY_RE = re.compile(r"re\.(?:compile|search|match|fullmatch)\(\s*r?(['\"])(.+?)\1")
 MARKER = re.compile(r"\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*-OK\b")
 

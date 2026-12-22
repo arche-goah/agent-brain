@@ -117,7 +117,7 @@ out=$(ACU --check); [[ $out == *"no alpha names a core_branch"* ]] && ok "no cor
 
 # 2026-12-17 (macOS instance, 71 of 80 "behind" branches): a branch gone on origin whose last commit the PINNED core
 # carries is released - its declaration is what is left, not a branch to stack. Carried by the checkout alone (a member
-# ahead of its release) it stays named as before.
+# ahead of its release) it is neither: nothing to stack, and its declaration is still needed (2026-12-22).
 git clone -q "$T/origin.git" "$T/rel" 2>/dev/null
 git -C "$T/rel" checkout -q -b feat/rel; git -C "$T/rel" commit -q --allow-empty -m rel; git -C "$T/rel" push -q origin feat/rel
 mkdir -p "$T/p/.claude/rules"; git clone -q "$T/origin.git" "$T/p/core" 2>/dev/null
@@ -128,8 +128,78 @@ printf '{"alpha":{"core/changelog.d/r.md#pr1":{"kind":"unreleased","until":"2099
 pin() { git -C "$T/p" update-index --add --cacheinfo "160000,$1,core"; git -C "$T/p" commit -q -m pin; }
 LMP() { "$PY" "$HERE/local-machinery.py" --repo "$T/p" --home "$T/home" --today 2026-12-17; }
 pin "$old"; out=$(LMP)
-[[ $out == *"alpha core branch(es) ahead"*"feat/rel"* && $out != *"caught up"* ]] && ok "gone on origin, carried by the checkout only: still named as behind" || bad "ahead of the pin: $out"
+[[ $out != *"feat/rel"* && $out != *"caught up"* ]] && ok "gone on origin, carried by the checkout only: neither behind nor caught up" || bad "ahead of the pin: $out"
 pin "$(git -C "$T/p/core" rev-parse HEAD)"; out=$(LMP)
 [[ $out == *"caught up"*"branch feat/rel, the pin carries it"* && $out != *"alpha core branch(es) ahead"* ]] && ok "gone on origin, carried by the pin: its declaration is named to drop" || bad "released: $out"
+
+# 2026-12-22 (macOS instance, 51 of 55 branches "ahead", 8 really): core/ is wired by cherry-pick and a branch merges
+# train/next in. Counted is what the branch itself brings and core/ does not carry, by content.
+D="$T/pick"; git clone -q "$T/origin.git" "$D" 2>/dev/null
+put() { printf '%s\n' "$2" > "$D/$1"; git -C "$D" add "$1"; git -C "$D" commit -q -m "$3"; }
+git -C "$D" checkout -q -b train/next; put t1.txt t "t1"; git -C "$D" push -q origin train/next
+git -C "$D" checkout -q -b feat/p main; put p1.txt p "p1"; p1=$(git -C "$D" rev-parse HEAD)
+git -C "$D" merge -q --no-edit train/next; git -C "$D" push -q origin feat/p
+mkdir -p "$T/q/.claude/rules"; git clone -q "$T/origin.git" "$T/q/core" 2>/dev/null; git -C "$T/q" init -q
+printf '{"alpha":{"core/changelog.d/p.md#pr2":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#2","core_branch":"feat/p"}}}' > "$T/q/.claude/rules/local-machinery.json"
+ACUQ() { "$PY" "$HERE/alpha_catch_up.py" --repo "$T/q" --check; }
+LMQ() { "$PY" "$HERE/local-machinery.py" --repo "$T/q" --home "$T/home" --today 2026-12-22; }
+out=$(ACUQ); [[ $out == *"feat/p"*"1 commit(s) ahead"* ]] && ok "train commits merged into the branch are not its own" || bad "own commits: $out"
+printf 'own\n' > "$T/q/core/own.txt"; git -C "$T/q/core" add own.txt; git -C "$T/q/core" commit -q -m own
+git -C "$T/q/core" cherry-pick "$p1" >/dev/null
+out=$(ACUQ); [[ $out == *"ok feat/p"* ]] && ok "a commit wired by cherry-pick is carried" || bad "picked: $out"
+# the same subject with other content is not carried (Windows review of #1110)
+put p1.txt p-new "p1"; p2=$(git -C "$D" rev-parse HEAD); git -C "$D" push -q origin feat/p
+out=$(ACUQ); [[ $out == *"feat/p"*"1 commit(s) ahead"* ]] && ok "same subject, new content: named as missing" || bad "subject: $out"
+# merged into the train and deleted on origin while core/ lacks the last commit: still named, then silent once wired
+git -C "$D" checkout -q train/next; git -C "$D" merge -q --no-ff --no-edit feat/p; put t2.txt t "t2"
+git -C "$D" push -q origin train/next; git -C "$D" push -q origin --delete feat/p; git -C "$T/q/core" fetch -q origin train/next
+out=$(LMQ); [[ $out == *"alpha core branch(es) ahead"*"feat/p"*"1 commit(s) ahead"* ]] && ok "merged and gone, not carried by core/: named with its one commit" || bad "merged, missing: $out"
+git -C "$T/q/core" cherry-pick "$p2" >/dev/null
+out=$(LMQ); [[ $out != *"feat/p"* ]] && ok "merged and gone, carried: silent at the session start" || bad "merged, carried: $out"
+out=$(ACUQ); rc=$?; [[ $rc == 0 && $out == *"ok feat/p"*"gone on origin"* ]] && ok "merged and gone, carried: --check says ok" || bad "check gone: rc=$rc $out"
+
+# review of #1182: a branch merged into the train that then grew is no ancestor of the train - its merged commit was
+# excluded with the train, and core/ lacking it read "carries it". Both ways into the train: its own merge (feat/g), and
+# through a branch stacked on it (feat/s). core/ picks the new commit first, then the merged one.
+grow() { # $1 branch, $2 the branch that is merged into the train
+  local b="$1" c="${1#feat/}" c1 c2
+  git -C "$D" checkout -q -b "$b" main; put "${c}1.txt" 1 "${c}1"; c1=$(git -C "$D" rev-parse HEAD)
+  [ "$2" = "$b" ] || { git -C "$D" checkout -q -b "$2"; put "${c}top.txt" t "${c}top"; }
+  git -C "$D" checkout -q train/next; git -C "$D" merge -q --no-ff --no-edit "$2"; put "${c}after.txt" a "${c}after"
+  # a foreign branch comes into the train after that, and with the train into the branch: not its own
+  git -C "$D" checkout -q -b "feat/other-$c"; put "${c}other.txt" o "${c}other"; git -C "$D" checkout -q train/next
+  git -C "$D" merge -q --no-ff --no-edit "feat/other-$c"
+  git -C "$D" checkout -q "$b"; git -C "$D" merge -q --no-ff --no-edit train/next; put "${c}2.txt" 2 "${c}2"; c2=$(git -C "$D" rev-parse HEAD)
+  git -C "$D" push -q origin train/next "$b"; git -C "$T/q/core" fetch -q origin train/next
+  printf '{"alpha":{"x#1":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#3","core_branch":"%s"}}}' "$b" > "$T/q/.claude/rules/local-machinery.json"
+  out=$(ACUQ); [[ $out == *"$b"*"2 commit(s) ahead"* ]] && ok "$3, then grew: both commits missing" || bad "$3, grew, none: $out"
+  git -C "$T/q/core" cherry-pick "$c2" >/dev/null
+  out=$(ACUQ); [[ $out == *"$b"*"1 commit(s) ahead"* ]] && ok "$3, then grew: only the new one wired, the merged one is missing" || bad "$3, grew, new only: $out"
+  git -C "$T/q/core" cherry-pick "$c1" >/dev/null
+  out=$(ACUQ); [[ $out == *"ok $b"* ]] && ok "$3, then grew: both wired, carried (control)" || bad "$3, grew, both: $out"
+}
+grow feat/g feat/g "merged into the train"
+grow feat/s feat/s-top "merged through a stacked branch"
+
+# deep check of #1199: merged into the train, then the train taken in as a FAST-FORWARD (git's default there), then grown.
+# The graph is that of a branch freshly cut from the train; only the declaration's core_commit names the earlier commit.
+git -C "$D" checkout -q -b feat/f main; put f1.txt 1 f1; f1=$(git -C "$D" rev-parse HEAD)
+git -C "$D" checkout -q train/next; git -C "$D" merge -q --no-ff --no-edit feat/f; fm=$(git -C "$D" rev-parse HEAD)
+git -C "$D" checkout -q feat/f; git -C "$D" merge -q --ff-only train/next; put f2.txt 2 f2; f2=$(git -C "$D" rev-parse HEAD)
+git -C "$D" push -q origin train/next feat/f; git -C "$T/q/core" fetch -q origin train/next feat/f
+git -C "$T/q/core" cherry-pick "$f2" >/dev/null
+declf() { printf '{"alpha":{"x#1":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#4","core_branch":"feat/f"%s}}}' "$1" > "$T/q/.claude/rules/local-machinery.json"; }
+declf ",\"core_commit\":\"$f1\""
+out=$(ACUQ); [[ $out == *"feat/f"*"1 commit(s) ahead"* ]] && ok "fast-forwarded to the train, then grew: core_commit names the merged one, it is missing" || bad "ff, named: $out"
+declf ""
+out=$(ACUQ); [[ $out == *"ok feat/f"*"(*)"*"as far as the graph shows"*"core_commit"* ]] && ok "  ... no core_commit: --check says what it cannot see" || bad "ff, unnamed: $out"
+declf ",\"core_commit\":\"$fm\""
+out=$(ACUQ); [[ $out == *"ok feat/f"*"as far as the graph shows"* ]] && ok "  ... a core_commit that is a step of the train counts nothing foreign" || bad "ff, train commit: $out"
+declf ",\"core_commit\":\"$f2\""   # the usual value after re-wiring (review of #1199: the note went silent exactly then)
+out=$(ACUQ); [[ $out == *"ok feat/f"*"(*)"*"as far as the graph shows"* ]] && ok "  ... core_commit names the newest wired commit: the note stays" || bad "ff, newest: $out"
+git -C "$T/q/core" cherry-pick "$f1" >/dev/null; declf ",\"core_commit\":\"$f1\""
+out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... both wired, carried, nothing left to say (control)" || bad "ff, both: $out"
+declf ""; git -C "$T/q/core" merge -q --no-edit "$f2" >/dev/null 2>&1
+out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... core/ contains the tip itself: nothing unseen (control)" || bad "ff, merged: $out"
 
 fixture_end

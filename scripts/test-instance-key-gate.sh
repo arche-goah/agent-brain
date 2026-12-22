@@ -40,6 +40,10 @@ probe "comment with own key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-k
 probe "comment with ANOTHER instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 -->\"" block
 # 2026-12-07 (grandma3-suite #260): a key copied from another instance's comment next to our own
 probe "comment with own AND another instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 --> <!-- instance-key: $KEY -->\"" block
+# a trailing shell comment is never posted (Windows review of #1136)
+probe "own key only in a trailing shell comment" "gh pr comment 5 -R o/r --body hi # <!-- instance-key: $KEY -->" block
+probe "control: own key in the body, a comment behind it" "gh pr comment 5 -R o/r --body \"see #5 <!-- instance-key: $KEY -->\" # note" allow
+probe "control: own key in a variable the body names" "B=\"x <!-- instance-key: $KEY -->\"; gh pr comment 5 -R o/r --body \"\$B\"" allow
 probe "control: own key twice" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY --> <!-- instance-key: $KEY -->\"" allow
 # what the shell runs is published too (2026-11-18, review of #615: a post through bash -c or $( ) skipped every text gate)
 probe "comment without key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK to merge\"'" block
@@ -149,8 +153,8 @@ out=$(printf '%s' '{"tool_name":"PowerShell","tool_input":{"command":"gh pr comm
 # Every change declares its level (2026-10-19): `gh pr create` from a checkout whose changelog
 # fragment lacks the field is held BEFORE the PR exists; other posts and repos without
 # changelog.d/ are untouched.
-lvprobe() { # $1 label, $2 checkout dir, $3 command, $4 block|allow
-  local out rc
+lvprobe() { # $1 label, $2 checkout dir, $3 command, $4 block|allow; leaves the gate's words in $out
+  local rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$2")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$3")}}" \
         | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac node "$(native "$GATE")" 2>&1); rc=$?
   if [ "$rc" -eq 2 ]; then [ "$4" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
@@ -196,6 +200,79 @@ lvprobe "fork behind upstream: a fragment already on the upstream base does not 
 lvprobe "the same with --base main" "$FK" "gh pr create -R o/market --base main --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 printf '%s\n' '- **mine.** (test: T0)' > "$FK/changelog.d/mine.md"
 lvprobe "negative control: the fork PR's own fragment without a level blocks" "$FK" "gh pr create -R o/market --head me:b --title t --body \"b <!-- instance-key: $KEY -->\"" block
+# The branch the PR carries (second review of #1133): `--head` names one this checkout has while it stands on another.
+gc() { git -C "$FK" -c user.email=t@t -c user.name=t "$@"; }
+rm "$FK/changelog.d/mine.md"
+for k in bad good; do
+  gc checkout -q -b "$k" upstream/main
+  [ "$k" = bad ] && l='' || l=' (level: writer; higher: design — not needed yet; debt: none)'
+  printf '%s\n' "- **$k.** (test: T0)$l" > "$FK/changelog.d/$k.md"; gc add -A; gc commit -qm "$k"
+done
+gc checkout -q main
+lvprobe "--head names a branch with a fragment without level, the checkout stands on main" "$FK" "gh pr create -R o/market --head me:bad --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "--head names a branch with a good fragment" "$FK" "gh pr create -R o/market --head=good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+printf '%s\n' '- **stray.** (test: T0)' > "$FK/changelog.d/stray.md"
+lvprobe "--head names another branch: a stray file of the checkout is not the PR's" "$FK" "gh pr create -R o/market -H good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "--head names a branch this checkout does not know: the checkout is read" "$FK" "gh pr create -R o/market --head me:gone --title t --body \"b <!-- instance-key: $KEY -->\"" block
+rm "$FK/changelog.d/stray.md"
+# gh opens the PR from the remote branch, so its remote-tracking ref counts before the local branch (Windows review of
+# #1136): a worktree that pushes HEAD:refs/heads/<b> leaves the shared local branch one commit behind the pushed tip.
+gc branch -q feat good; gc checkout -q --detach good
+printf '%s\n' '- **pushed.** (test: T0)' > "$FK/changelog.d/pushed.md"; gc add -A; gc commit -qm pushed; TIP="$(gc rev-parse HEAD)"
+gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "detached at the pushed tip (bad), the local branch one behind (clean)" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+gc checkout -q feat
+lvprobe "standing on the clean local branch, the pushed one is bad" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+case "$out" in *"read at refs/remotes/upstream/feat"*) ok "the hold names the ref it read" ;; *) bad "the hold does not name the ref: ${out:0:300}" ;; esac
+gc checkout -q main; gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
+lvprobe "mirror: the pushed branch is clean, the local one has an unpushed bad fragment" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+# deep read of #1136: the command pushes first, so the remote-tracking ref shows the state before its own push
+lvprobe "the same with a push in front: the PR carries the bad fragment" "$FK" "git push upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "control: the push comes after the create" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\" && git push" allow
+lvprobe "control: a commit message that says push" "$FK" "git commit -m push; gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "control: a push in another clone" "$FK" "git -C '$(native "$NOCL")' push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "<src>:<branch> pushed in front: the commit it names is read, not the local branch" "$FK" "git push upstream good:refs/heads/feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc branch -q -f feat good; gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "a push in front that repairs the bad fragment" "$FK" "git -c push.default=current push -u upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "the pushed commit is bad, the local branch clean" "$FK" "git push upstream +$TIP:feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+gc update-ref refs/remotes/upstream/feat good
+# Windows review of #1136: a push that does not put feat on upstream leaves the PR as it was - standing on main, the pushed
+# feat bad, the local one clean
+gc branch -q -f feat good; gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "push of another branch" "$FK" "git push upstream main && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push without a refspec from main" "$FK" "git push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "dry run" "$FK" "git push --dry-run upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "dry run, short and joined" "$FK" "git push -un upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "feat under another name" "$FK" "git push upstream feat:other && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push to another remote" "$FK" "git push origin feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push of tags" "$FK" "git push --tags upstream && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push of HEAD from main" "$FK" "git push upstream HEAD && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "control: --all takes feat along" "$FK" "git push --all upstream && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "control: --tags beside a refspec" "$FK" "git push --tags upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "control: refs/heads/feat by its full name" "$FK" "git push -o ci.skip upstream refs/heads/feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
+lvprobe "mirror: another branch pushed, the unpushed bad commit is not in the PR" "$FK" "git push upstream main && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc branch -q -f feat good
+# <user>:<branch> is the branch on that user's remote, not the one of the same name on the target
+gc branch -q -f feat good; gc update-ref refs/remotes/origin/feat "$TIP"
+lvprobe "me:feat is bad on my remote, clean on the target and locally" "$FK" "gh pr create -R o/market --head me:feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "the same without the user: the target's branch is read" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "a user no remote belongs to: the local branch is read" "$FK" "gh pr create -R o/market --head you:feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+# Every address form gh and git take, through the one reader (pr-repo.cjs slug)
+lvprobe "-R as a URL" "$FK" "gh pr create -R https://github.com/o/market.git --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "-R in the scp form" "$FK" "gh pr create -R git@github.com:o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+git -C "$FK" remote set-url upstream https://github.com/o/market/
+lvprobe "a remote address with a slash at its end" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+git -C "$FK" remote set-url upstream "$T/a b/o/market"
+lvprobe "a remote that is a local path with a space" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "the same remote, another target" "$FK" "gh pr create -R o/other --head good --title t --body \"b <!-- instance-key: $KEY -->\"" block
+# The target's default branch, where it is not main; and origin before another remote of the same repo
+git -C "$FK" update-ref refs/remotes/upstream/master refs/remotes/upstream/main; git -C "$FK" update-ref -d refs/remotes/upstream/main
+lvprobe "the target's default branch is master" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+git -C "$FK" remote add aaa https://github.com/o/market.git; git -C "$FK" remote set-url origin https://github.com/o/market.git
+git -C "$FK" update-ref refs/remotes/origin/main refs/remotes/upstream/master
+lvprobe "two remotes are the target: the base is read on origin" "$FK" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 # The PR's own fragments, not the base's (2026-11-06, macOS instance, pin v2.1.3: a one-file suite PR
 # was held for eleven fragments already on the suite's main). Base = origin/HEAD, else origin/main.
 SU="$T/suite"; git init -q -b main "$SU"; mkdir -p "$SU/changelog.d"
@@ -213,6 +290,14 @@ rm "$SU/changelog.d/bad.md"
 printf '%s\n' '- **new.** (test: T0)' > "$SU/changelog.d/new.md"
 git -C "$SU" -c user.email=t@t -c user.name=t commit -qam bad
 lvprobe "negative control: a committed malformed fragment of the PR blocks" "$SU" "gh pr create --title t --body \"b <!-- instance-key: $KEY -->\"" block
+# git quotes a non-ASCII path by default, and the quoted name does not end in .md (Windows review of #1136)
+git -C "$SU" checkout -q -b accent origin/main
+printf '%s\n' '- **accent.** (test: T0)' > "$SU/changelog.d/$(printf 'fix-\303\251').md"
+lvprobe "an untracked malformed fragment with a non-ASCII name blocks" "$SU" "gh pr create --title t --body \"b <!-- instance-key: $KEY -->\"" block
+git -C "$SU" add -A; git -C "$SU" -c user.email=t@t -c user.name=t commit -qm accent
+lvprobe "the same committed" "$SU" "gh pr create --title t --body \"b <!-- instance-key: $KEY -->\"" block
+git -C "$SU" checkout -q main
+lvprobe "the same through --head" "$SU" "gh pr create --head accent --title t --body \"b <!-- instance-key: $KEY -->\"" block
 
 # A commit the text points at must be on the remote (2026-11-12, macOS instance: nine comments named
 # a train commit that was only local; the Windows instance got 422 "No commit found"). gh is a node

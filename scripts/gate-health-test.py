@@ -49,6 +49,19 @@ with tempfile.TemporaryDirectory() as d:
     ok("7x" not in out, "a transcript older than the window is not counted", out)
     out = run("--all")
     ok("command hook 7 timed out 1x in 1 session(s)" in out, "--all lists every gate, a numbered hook too", out)
+    # a hook cut off at its limit lets the call pass and writes no refusal text: read from the harness's record (AA-2)
+    def cancelled(cmd, timed_out=True):
+        return json.dumps({"type": "attachment", "attachment": {"type": "hook_cancelled", "hookEvent": "PreToolUse",
+                                                               "command": cmd, "timedOut": timed_out}}) + "\n"
+    ok("cut off" not in run(), "no hook cut off: no line", run())
+    preload = 'node -r "/x/hooks/lead.cjs" "/x/helpers/open-gate.cjs"'
+    (d / "s3.jsonl").write_text(cancelled(preload) * 2 + cancelled("python3 /x/once.py --hook"), encoding="utf-8")
+    (d / "s4.jsonl").write_text(cancelled(preload) + cancelled("node /x/esc-gate.cjs", False), encoding="utf-8")
+    out = run()
+    ok("open-gate (PreToolUse) 3x in 2 session(s)" in out, "a hook cut off in two sessions is named, not its preload", out)
+    ok("once" not in out, "cut off in one session: below the threshold", out)
+    ok("once (PreToolUse) 1x" in run("--all"), "--all names it", run("--all"))
+    ok("esc-gate" not in run("--all"), "a hook the operator interrupted is no timeout", run("--all"))
     empty = d / "empty"
     empty.mkdir()
     out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(empty), "--no-cache"],
@@ -430,6 +443,31 @@ py_labels = [gh_mod.label_of(t, gate_rx) for t in PARITY]
 ok(len(node_labels) == len(PARITY), "parity: gate-label.cjs answered for every sample", js.stderr)
 for t, n, p in zip(PARITY, node_labels, py_labels):
     ok(n == p, f"parity: gate-label.cjs and gate-health.py name the same gate ({n!r})", f"node {n!r} vs python {p!r} for {t[:90]!r}")
+
+# recorded holds of a PreToolUse gate in record mode (gate-modes.json): counted per gate, old and torn lines left out
+import tempfile, time as _t  # noqa: E402
+with tempfile.TemporaryDirectory() as td:
+    r = Path(td)
+    ok(gh_mod.recorded_holds(td) == [], "no gate-modes.json: no line")
+    (r / ".claude" / "rules").mkdir(parents=True)
+    (r / ".claude-state").mkdir()
+    (r / ".claude" / "rules" / "gate-modes.json").write_text("{\"record\": {\"root-cause-gate.cjs\": \"test\", \"conditional-order-gate.cjs\": \"test\", \"secret-guard.cjs\": \"test\"}}", encoding="utf-8")
+    at = lambda d: _t.strftime("%Y-%m-%dT%H:%M:%S.000Z", _t.gmtime(_t.time() - d * 86400))
+    (r / ".claude-state" / "gate-records.jsonl").write_text(
+        "".join(json.dumps({"at": at(d), "gate": g}) + "\n" for d, g in ((1, "root-cause-gate.cjs"), (2, "root-cause-gate.cjs"), (30, "root-cause-gate.cjs"), (1, "x.cjs"))) + "{torn\n",
+        encoding="utf-8")
+    got = gh_mod.recorded_holds(td)
+    ok("root-cause-gate.cjs" in got[0] and "held 2 calls" in got[0] and "held 0 calls" in got[1], "recorded holds per gate, 14 days", got)
+    # the dispatcher's own rule (review of #1156): a row not marked recordable holds as shipped, a record that is no object switches nothing
+    ok(len(got) == 3 and "secret-guard.cjs" in got[2] and "holds as shipped" in got[2] and "runs as record" not in got[2],
+       "a gate that cannot be switched is not reported as switched", got)
+    for bad_record in ('["root-cause-gate.cjs"]', '"root-cause-gate.cjs"'):
+        (r / ".claude" / "rules" / "gate-modes.json").write_text('{"record": %s}' % bad_record, encoding="utf-8")
+        try:
+            got = gh_mod.recorded_holds(td)
+        except AttributeError as e:
+            got = [f"crashed: {e}"]
+        ok(len(got) == 1 and "every gate holds as shipped" in got[0], f"record is no object ({bad_record[0]}): named, no crash", got)
 
 print("gate-health-test: all checks passed" if not fails else f"gate-health-test: {fails} FAILURE(S)")
 sys.exit(1 if fails else 0)

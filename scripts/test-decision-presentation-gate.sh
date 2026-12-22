@@ -216,4 +216,17 @@ f="$T/topic.jsonl"; { user "fade done"; asst "done"; user "anything open for me?
 checks "a topic session: another topic's decision does not count" "$f" s-light allow
 checks "the topic session that claimed that ledger still owes it (control)" "$f" s-web block
 checks "a session without claims still sees every ledger (control)" "$f" s-none block
+# Review of #1147: claims that cover no registered ledger name no topic of this brain - a project repo outside it, or a
+# few files inside it (measured 2026-12-22: a live session claimed three hook files) - and counted no ledger at all.
+mkdir -p "$T/project"; claim s-outside "$T/project"; claim s-files "$TS/scripts/x-gate.cjs"; claim s-below "$TS/docs/web/drafts"
+checks "claims that all lie outside the brain leave every ledger counted" "$f" s-outside block
+checks "a claim on files inside the brain without a ledger leaves every ledger counted" "$f" s-files block
+checks "a claim on a folder below the ledger leaves every ledger counted" "$f" s-below block
+# ... and on win32 the comparison ignores the case (a lower-case drive letter); the platform is forced, the folders are real
+count() { node -e 'Object.defineProperty(process, "platform", { value: process.argv[4] });
+  process.stdout.write(String(require(process.argv[1]).ledgerDecisions(process.argv[2], process.argv[3]).length))' "$(native "$G")" "$(native "$TS")" "$1" "$2"; }
+claim s-LIGHT "$TS/DOCS/LIGHT"
+[ "$(count s-LIGHT win32)" = 0 ] && ok "win32: a claim in another case still names its topic" || bad "win32: a claim in another case read as no topic ($(count s-LIGHT win32))"
+claim s-WEB "$TS/DOCS/WEB"
+[ "$(count s-WEB win32)" = 1 ] && ok "win32: the topic's own decision counts under a claim in another case" || bad "win32: the topic's own decision is lost ($(count s-WEB win32))"
 [ "$fail" = 0 ] && echo "decision-presentation-gate: all cases pass" || { echo "decision-presentation-gate: FAILURES"; exit 1; }

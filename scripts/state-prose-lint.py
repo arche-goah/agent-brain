@@ -61,7 +61,7 @@ def main(argv=None):
     alphas = (load(root / ".claude/rules/local-machinery.json", {}).get("alpha") or {})
     declared = {k: str((v or {}).get("until", "")) for k, v in alphas.items() if isinstance(v, dict)}
 
-    files = [root / "CLAUDE.md"] + sorted((root / ".claude/rules").glob("*.md"))
+    files = [root / "CLAUDE.md"] + sorted((root / ".claude/rules").rglob("*.md"))
     seen = expired = drift = 0
     for f in files:
         try:

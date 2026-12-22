@@ -17,12 +17,14 @@ export const meta = {
 // was a one-way funnel: proposals piled up unread, done items stayed unticked, the same
 // finding came back up to ten times without ever becoming a decision. Every finding
 // leaves with exactly one exit (skill backlog-catch-up); a finding seen a third time is
-// an operator decision. Checklist section -> executor (fixture: every template section
+// settled, not repeated: its source is closed or it is accepted. WHO settles it is the comparative
+// test (rules/intelligence.md): the operator only for what they decide better than the AI. Checklist section -> executor (fixture: every template section
 // has one; a section without an executor is a wish, measured twice):
 //   0 effect, 9 invariant register, 10 self-check, boundary (local machinery,
 //   commitments)                                         -> Machine (scripts/brain-scan-prep.py)
 //   1+3 permissions-hooks · 2 skills · 4 docs · 5 memory · 6 git-hygiene
 //   7 sota-claude-code + sota-mcp-security · 8 shared-memory   -> Scan agents
+//   any other numbered section the instance added (7c, 12)      -> Scan agent "instance-sections"
 // SECTION_EXECUTORS: 0=machine 1=permissions-hooks 2=skills 3=permissions-hooks 4=docs 5=memory 6=git-hygiene 7=sota 8=shared-memory 9=machine 10=machine
 
 // ── Configuration ──────────────────────────────────────────────────────────
@@ -174,13 +176,17 @@ const assertReport = (expected, claimedPath, bytes, what) => {
 // `index` is the report's validated list of non-OK findings; an entry may merge several
 // raw findings (`merged`, the same matter seen by two sections), but every raw finding
 // must be accounted for. A key the return channel marked decision-due (seen twice before,
-// unfixed) that comes back is an operator decision — not a fourth identical line. At most
+// unfixed) that comes back carries a decision - `settles`: close the source or accept it - or goes
+// to the operator, never a fourth identical line. Until 2026-12-22 it HAD to go to the operator, whatever it
+// was: on the macOS instance six of seven such entries were the AI's own mechanics, three of them already judged
+// "not an operator decision" five days earlier. At most
 // three decisions are presented; more means the cut is wrong (the rest is offered as a list).
 // A deep check the script head suggested may be presented as its own due decision, keyed
 // `deep-check-<name>`: no finding, so no index entry, and not one of the three (measured: a
 // run threw "0 operator decision(s) in the index, 1 presented" after report and ledger were
 // written, because the report asked the deep-check question the head had raised).
 const EXITS = ['done-already', 'ai-does-it', 'other-side', 'parked', 'later-at-system', 'drop', 'operator-decision']
+const SETTLES = /^(close-source|accept): \S.{14,}/
 const assertExits = (index, nonOk, decisionDue, decisions, what, deepChecks) => {
   const items = index || []
   const bad = items.filter(i => !EXITS.includes(i.exit))
@@ -190,8 +196,8 @@ const assertExits = (index, nonOk, decisionDue, decisions, what, deepChecks) => 
   if (dup.length) throw new Error(`${what}: key(s) used twice (${[...new Set(dup)].join(', ')}) — one key, one exit.`)
   const covered = items.reduce((n, i) => n + (Number(i.merged) > 0 ? Number(i.merged) : 1), 0)
   if (covered !== nonOk) throw new Error(`${what}: the index accounts for ${covered} raw finding(s), the scan files hold ${nonOk} non-OK finding(s) — a finding without an exit is the leak this stage exists to close.`)
-  const recur = items.filter(i => (decisionDue || []).includes(i.key) && i.exit !== 'operator-decision')
-  if (recur.length) throw new Error(`${what}: ${recur.map(i => i.key).join(', ')} came back a third time without a fix but left as "${recur[0].exit}" — a third recurrence is an operator decision (close the source or accept it), never another line.`)
+  const recur = items.filter(i => (decisionDue || []).includes(i.key) && i.exit !== 'operator-decision' && !SETTLES.test(i.settles || ''))
+  if (recur.length) throw new Error(`${what}: ${recur.map(i => i.key).join(', ')} came back a third time without a fix but left as "${recur[0].exit}" — a third recurrence is settled: settles = "close-source: <the part that stops producing it>" or "accept: <why, until when>", or operator-decision when the operator decides it better. Never another line.`)
   const opdec = items.filter(i => i.exit === 'operator-decision').map(i => i.key)
   const deepKeys = (deepChecks || []).map(n => `deep-check-${n}`)
   const deep = (decisions || []).filter(d => deepKeys.includes(d.key))
@@ -216,7 +222,7 @@ const prep = await agent(
 ${PREP_CMD}
 Its LAST stdout line is a JSON object {"brain_scan_prep": {...}}. Return the inner object via StructuredOutput, values copied from that line — do not compute, summarise or re-run anything. If the command fails or prints no such line, return script_ok false and the error in error.`,
   { label: 'machine', phase: 'Machine', ...modelFor('machine', 'haiku'), effort: 'low', schema: {
-    type: 'object', required: ['script_ok', 'machine_findings', 'machine_ok', 'decision_due', 'deep_check'],
+    type: 'object', required: ['script_ok', 'machine_findings', 'machine_ok', 'decision_due', 'deep_check', 'extra_sections'],
     properties: {
       script_ok: { type: 'boolean' },
       error: { type: 'string' },
@@ -225,6 +231,7 @@ Its LAST stdout line is a JSON object {"brain_scan_prep": {...}}. Return the inn
       states: { type: 'object' },
       decision_due: { type: 'array', items: { type: 'string' }, maxItems: 200 },
       deep_check: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+      extra_sections: { type: 'array', items: { type: 'string' }, maxItems: 40 },
       ordered_open: { type: 'number' },
       machine_findings: { type: 'number' },
       machine_ok: { type: 'number' },
@@ -254,7 +261,9 @@ StructuredOutput per schema; return value = raw data.`
 const CVE_RULE = `CVE DISCIPLINE: a CVE identifier may only be reported as fact if you read it IN THIS RUN from an official source — FIRST the global GitHub advisory database by ID (\`gh api "/advisories?cve_id=<CVE>"\` — it covers advisories the affected repo does not publish itself), else the affected repo's GitHub Security Advisories (\`gh api repos/<owner>/<repo>/security-advisories\`), an NVD/MITRE record fetched by its ID, or the vendor's own advisory page. A confirmed CVE takes its severity from the advisory, not from a search result, and is only P0/P1 if the INSTALLED version (read it: \`.mcp.json\` pin, \`~/.claude/plugins/installed_plugins.json\`, \`claude --version\`) lies inside the advisory's affected range — installed version outside the range, or the range not determinable, is INFO with both versions named. A number that appears only in web-search results (blogs, news, aggregators) is reported with "UNCONFIRMED" in the title, state "configured" (never "verified"), its search source named, and severity at most P2. (2026-08-13: a scan reported five CVE numbers as P0/verified that exist in no official source. 2026-09-24: the same class came back despite this rule — two of those numbers again as P1, and a third as P0 "CVSS 9.0" whose global advisory existed all along, rated MEDIUM, affecting "through 2.1.2" while 4.1.1 was installed.)`
 
 const SCANS = [
-  { slug: 'permissions-hooks', prompt: `Sections 1 (Permissions & security) + 3 (Hooks & settings). Files: ${REPO}/.claude/settings.json, ${REPO}/.claude/settings.local.json and EVERY script wired inside them — since the core split the hook helpers live under ${REPO}/core/helpers/, not under .claude/helpers/. Check the paths that actually appear in the settings instead of expecting a location.` },
+  // The one section whose questions are judgement: asked what a gate holds wrongly, the small class answered "none" where the
+  // next one named the case an operator had hit (measured 2026-12-22, one gate, same prompt, about the same tokens).
+  { slug: 'permissions-hooks', model: 'sonnet', prompt: `Sections 1 (Permissions & security) + 3 (Hooks & settings). Files: ${REPO}/.claude/settings.json, ${REPO}/.claude/settings.local.json and EVERY script wired inside them — since the core split the hook helpers live under ${REPO}/core/helpers/, not under .claude/helpers/. Check the paths that actually appear in the settings instead of expecting a location.` },
   { slug: 'skills', prompt: `Section 2 (Skills). Two sources, both count: instance skills under ${REPO}/.claude/skills/ (may be empty — instance skills are optional) AND the core skills under ${REPO}/core/skills/, which are loaded as brain-core:<name>. Measure listing size (sum of frontmatter descriptions in characters), check symlinks, reconcile against the auto-fire table in ${REPO}/.claude/rules/intelligence-instance.md (legacy name in not-yet-migrated brains: intelligence-instanz.md — use whichever exists). An empty .claude/skills/ is NOT a finding; an auto-fire row without an existing skill is.` },
   { slug: 'docs', prompt: `Section 4 (Docs vs. reality). ${REPO}/CLAUDE.md + ${REPO}/.claude/rules/*.md against system reality (check versions via Bash), reference files, .mcp.json reconciliation.` },
   { slug: 'memory', prompt: `Section 5 (Memory). The auto-memory directory ($HOME/.claude/projects/<project path, "/" replaced by "-">/memory/) + ${REPO}/docs/memory-snapshot/ (measure limits, diff, manifest, index completeness).` },
@@ -270,13 +279,17 @@ STEP 2 — only research with this list: MCP spec changes/deprecations since ${L
 STEP 3 — check the installation path of the found servers: lockfile respected? Lifecycle scripts allowed? Floating ranges? A server that reinstalls itself unpinned on every start is a finding.
 Name explicitly WHICH servers you found in the result — a section about servers that do not exist here is worthless.` },
 ]
+// Sections only this instance has. Without this agent they were skipped in silence (measured 2026-12-22: 7c, 7d).
+const EXTRA = prep.extra_sections || []
+if (EXTRA.length) SCANS.push({ slug: 'instance-sections', prompt: `These sections exist only in this instance's checklist: ${relay(EXTRA, 3000, 'extra_sections')}. Work through each one, all its checks. You may run the commands a section itself names, also when such a command updates its own record file; every other write stays forbidden. NOT started: a command the section says calls a model or needs the operator. A check you did not run is one INFO finding "not run: <section> - <why>", never silence; a section whose own end date has passed is one P2 finding.` })
+log(`sections only this instance has: ${EXTRA.length ? EXTRA.join(' | ') : 'none'}`)
 
 phase('Scan')
 const scanFile = (slug) => `${FINDINGS_DIR}/scan-${slug}.json`
 const scanFiles = SCANS.map(s => scanFile(s.slug))
 const scanResults = await parallel(SCANS.map(s => () =>
   agent(`${SCAN_COMMON}\n\n${s.prompt}\n\nOUTPUT — you are the producer, you write exactly ONE file, the path named here, and no other; any path you report back is exactly this one: save your findings as JSON to ${scanFile(s.slug)} (mkdir -p ${FINDINGS_DIR}) with exactly this shape: {"section": "${s.slug}", "summary": "<3 sentences>", "findings": [<objects>]} where every object satisfies this JSON schema: ${JSON.stringify(FINDING_ITEM)}. The findings array is this scan's data and travels ONLY through that file — nothing of it comes back through your return value. After writing, MEASURE the file: count the findings array and the P0/P1 entries in it (node -e or jq, not from memory). Return via StructuredOutput: file (the path you wrote), finding_count, ok_count, p0_count, p1_count (all measured), summary.`,
-    { label: `scan:${s.slug}`, phase: 'Scan', ...modelFor('scan', 'haiku'), schema: SCAN_RESULT_SCHEMA })
+    { label: `scan:${s.slug}`, phase: 'Scan', ...modelFor('scan', s.model || 'haiku'), schema: SCAN_RESULT_SCHEMA })
 ))
 const scans = scanResults.filter(Boolean)
 // First gate, claim level, before any report tokens are spent: every started scan
@@ -301,7 +314,7 @@ STEP 1: ls ${FINDINGS_DIR} — if one of these files is missing, STOP: return fi
 
 TASK 1 — give every non-OK finding EXACTLY ONE exit (skill backlog-catch-up; one key per matter, findings of the same matter from several sections are ONE entry with merged = how many raw findings it covers):
   done-already (a later session already built it — say with which evidence) · ai-does-it (clear, reversible, own brain / own suite / a core PR — the session does it after the scan) · other-side (a collaborator's domain or decision — a shared-memory note) · parked (the operator parked the domain or named a later date; a request from another side still gets a receipt) · later-at-system (a hand-step at a device, raised when work on that system starts) · drop (superseded, without subject, or a false alarm — with the reason) · operator-decision (goal, money, hardware, risk, external effect, release — and NOT answerable by measurement; the operator decides it better than the AI).
-  KEYS: ${fileName(RETURN_FILE)} lists the earlier findings with their key and state. When a finding is the same matter as an earlier one, REUSE its key — that is how the next run traces it. A new matter gets a new kebab-case key (stable, about the matter, not the momentary number). These keys are decision-due — seen twice before without a fix; if one comes back now it MUST leave as operator-decision ("close the source mechanically, or accept it consciously" — with a recommendation), never as another line: ${relay(prep.decision_due, 3000, 'decision_due')}.
+  KEYS: ${fileName(RETURN_FILE)} lists the earlier findings with their key and state. When a finding is the same matter as an earlier one, REUSE its key — that is how the next run traces it. A new matter gets a new kebab-case key (stable, about the matter, not the momentary number). These keys are decision-due — seen twice before without a fix; if one comes back now it is SETTLED, never another line. Read its order-list entry first, an earlier judgment there ("not an operator decision", a quoted word of the operator) stands. Then the comparative test: does the operator decide it better than the AI (goal, taste, money, hardware, risk, external effect)? Yes: operator-decision with a recommendation. No: the exit that fits plus the index field settles = "close-source: <the part that stops producing it>" or "accept: <why, until when>", and the same words after the date on the entry's exit line. The keys: ${relay(prep.decision_due, 3000, 'decision_due')}.
   At most THREE operator decisions are presented, each with a recommendation, answerable by number. More than three means the cut is wrong: re-check each (is it a decision, does it block now, can only the operator make it?); what fails goes to another exit; if more remain, present three and offer the rest as a list.
   DEEP CHECK: a deep check the head suggests is no finding and gets NO index entry. If you present it as a decision, its key is exactly \`deep-check-<name>\` (suggested now: ${DEEP_NAMES.length ? DEEP_NAMES.map(n => `deep-check-${n}`).join(', ') : 'none'}), with a recommendation; it does not count against the three. Any other presented decision MUST be an index entry with exit operator-decision.
 
@@ -311,7 +324,7 @@ TASK 2 — write the report BODY directly to ${REPORT} with the Write tool (mkdi
 
 TASK 3 — update ${AUFTRAEGE} via Edit (if it exists): for every entry with exit ai-does-it, other-side, parked, later-at-system or operator-decision: if an entry with \`id: <key>\` exists, set its field line to \`exit: <exit> ${DATE}\` (replace an older \`exit:\` line, add one if there is none) and append one line "  seen again ${DATE} (brain-scan)"; otherwise append a new entry under "Proposed (derived)" (or the list's own heading for derived items) in the list's field convention — \`id: <key>\`, class, reach, \`origin: derived\`, plus a field line \`exit: <exit> ${DATE}\` (the exit and the date it was assigned — the ledger aggregator counts ai-does-it items by that date; an exit only in the report is no carrier) and a field line \`check: <a shell command that is RED while the work is missing - run it now, it must fail>\` or \`check: none — <why not machine-checkable>\` (measured 2026-11-30: the scan filed its findings without a check, and nothing ever measured whether one was done). For an entry whose delivery is behaviour (exit ai-does-it or in-pr: a gate, a script, a fix) the check is a PROOF OF DELIVERY - a run that fails without it (a fixture or probe the instance lists under \`allowed\` in .claude/rules/ledgers.json), \`git -C core merge-base --is-ancestor <sha> HEAD\` or \`gh pr view <n> --json state | grep -q MERGED\` - never a word or file probe alone (\`grep -q\`, \`test -f\`, \`ls\`): the word stays when the delivery breaks, and ledger-reconcile.py refuses such a check as proof (FORM-ONLY). Only where the text itself IS the delivery (a rule line, a document) a probe counts, with a field line \`form-ok: <why>\`. For exit done-already with an existing entry: tick it ([x]) and add "done — measured ${DATE} by brain-scan: <evidence>" plus the field line \`exit: done-already ${DATE}\`. NEVER fill the ordered section, never tick anything you did not measure.
 
-RETURN via StructuredOutput: files_read (every data file you read, from your ls); finding_count = total findings in the data files incl. OK, MEASURED (node -e or jq); index = one object per index entry {key, severity, exit, merged}; decisions = the presented ones {key, question, recommendation}; deep_check_lines = number of lines starting "deep check suggested:" in the written report (grep -c); summary = 4-6 sentences incl. P0/P1 counts; findings = the 10 most important; report_path = ${REPORT} if written; report_bytes = \`wc -c < ${REPORT}\`. If a write was refused or failed: report_path "" and report_bytes 0 — never a path you did not write.
+RETURN via StructuredOutput: files_read (every data file you read, from your ls); finding_count = total findings in the data files incl. OK, MEASURED (node -e or jq); index = one object per index entry {key, severity, exit, merged, settles for a decision-due key}; decisions = the presented ones {key, question, recommendation}; deep_check_lines = number of lines starting "deep check suggested:" in the written report (grep -c); summary = 4-6 sentences incl. P0/P1 counts; findings = the 10 most important; report_path = ${REPORT} if written; report_bytes = \`wc -c < ${REPORT}\`. If a write was refused or failed: report_path "" and report_bytes 0 — never a path you did not write.
 AUTHORITATIVE numbers (machine-derived): ${rawCount} findings, ${nonOk} of them non-OK and needing an exit. A deviation in your returned counts aborts the run.`,
   { label: 'report', phase: 'Report', ...modelFor('report'), schema: {
     type: 'object',
@@ -326,6 +339,7 @@ AUTHORITATIVE numbers (machine-derived): ${rawCount} findings, ${nonOk} of them 
           severity: { type: 'string', enum: ['P0', 'P1', 'P2', 'INFO'] },
           exit: { type: 'string', enum: EXITS },
           merged: { type: 'number', description: 'raw findings this entry covers (>=1)' },
+          settles: { type: 'string', description: 'decision-due key that is not the operator\'s: "close-source: ..." or "accept: ..."' },
         },
       } },
       decisions: { type: 'array', maxItems: 3, items: {

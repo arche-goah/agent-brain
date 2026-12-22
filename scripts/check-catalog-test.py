@@ -3,6 +3,7 @@
 small fake core (a new hook appears, a file without a header says so, a non-check skill stays out)."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,7 +98,7 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: a script only its own suite runs has no caller - a test triggers nothing",
           "| `scripts/lonely.py` | nothing in the core names it | Nobody runs this. |" in called)
     check("fake core: a tool that declares its trigger in its head is listed with it, not as unnamed (AA-32)",
-          "| `scripts/by-hand.py` | declared: by hand, after a merge round | Started by a person. |" in called)
+          "| `scripts/by-hand.py` | no caller in the core - its own head says: by hand, after a merge round | Started by a person. |" in called)
     check("fake core: a script only a doc or register names is said as mentioned, not run (Windows review of #733)",
           "| `scripts/listed-only.py` | only mentioned in docs/register.md - nothing runs it |" in called)
     check("fake core: a file wired above is not listed a second time", "new-gate.cjs" not in called and "push-check.py" not in called)
@@ -105,6 +106,7 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: a $root script the core does not ship is the committing repo's file, not a missing one",
           "| `scripts/brain-only.py` | git pre-commit | (a file of the repo that commits" in out)
     check("fake core: a $core script that is gone IS a missing file", "| `scripts/gone.py` | git pre-commit | (missing file) |" in out)
+    check("fake core: the opening line counts the scripts without a caller (AA-28)", re.search(r"\b(\d+) of them have no caller in the core", out).group(1) == str(sum(m in ln for ln in called.splitlines() for m in ("| no caller in", "| only mentioned", "| nothing in the core"))) != "0")
     check("fake core: the opening line counts the called files apart", "more scripts and helpers that another check" in out)
     # audit-audit 2026-12-14 AA-25: --by-level sorts by the manifest's levels (shape, record, hold)
     w("helpers/new-gate.cjs", "#!/usr/bin/env node\n/**\n * PreToolUse Hook (Bash): holds a fake call. More text.\n */\nprocess.exit(2);\n")
@@ -366,6 +368,16 @@ rc, out = run(ROOT, "--norm-map")
 check("real core --norm-map: exit 0, the core's gates and pr-risk.json are in it",
       rc == 0 and "`helpers/content-review-gate.cjs` | core |" in out.replace("`core/helpers/", "`helpers/") and "pr-risk.json" in out)
 check("real core --norm-map: fits one context (under 240 kB, about 60k tokens)", len(out.encode("utf-8")) < 240000)
+
+# code scanning 2026-12-22 (release 2.1.18): a bracket pair could be read two ways, so the time doubled with every pair
+probe = ("import importlib.util as u,sys\n"
+         "s=u.spec_from_file_location('c',sys.argv[1]);m=u.module_from_spec(s);s.loader.exec_module(m)\n"
+         "print(m.REGEX_LIT.search('/'+'[]'*60),m.REGEX_LIT.findall('x = /a[/b]c/i;'))")
+try:
+    p = subprocess.run([sys.executable, "-c", probe, TOOL], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    check("regex literal: 60 open bracket pairs end at once, a class with a slash is still read", p.stdout.strip() == "None ['a[/b]c']")
+except subprocess.TimeoutExpired:
+    check("regex literal: 60 open bracket pairs end at once, a class with a slash is still read", False)
 
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)

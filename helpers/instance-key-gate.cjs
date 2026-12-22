@@ -144,21 +144,86 @@ function levelFindings(cmd, cwd, ps) {
   const named = b < 0 ? '' : (seg[b].startsWith('--base=') ? seg[b].slice(7) : seg[b + 1] || '');
   // the base is read on the remote the PR goes to: a fork's own main may lag behind it. An unfetched base reads as null
   // in changedFragments, which is the whole-folder check.
-  const base = named || remote !== 'origin' ? `${remote}/${named || 'main'}` : '';
+  const base = named || remote !== 'origin' ? `${remote}/${named || defaultBranch(repo, remote)}` : '';
+  // `--head <branch>` names the PR's branch: where this checkout has it and stands elsewhere, its fragments count, not the
+  // checked-out ones. gh opens the PR from the REMOTE branch (Windows review of #1136: the local one was a commit behind
+  // the pushed tip), so the remote-tracking ref is read first, the local branch only where there is none (not pushed or
+  // fetched yet). `<user>:<branch>` lies on that user's remote of the same repo name, not on the target's.
+  // The ref is as old as the last fetch or push here: a hook asks no network, so a branch pushed from another clone is
+  // judged by the older state. What this same command pushes first is read before it (pushedRef). The hold names the ref
+  // it read; CI checks what the PR carries.
+  // A branch this checkout does not know keeps the reading of the checkout.
+  const h = seg.findIndex((t) => t === '-H' || t === '--head' || /^--head=/.test(t));
+  const [, user, branch] = /^(?:([^:]*):)?(.*)$/.exec(h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || ''));
+  const on = user && branch ? remoteOf(repo, `${user}/${require('./pr-repo.cjs').slug(git(repo, ['remote', 'get-url', remote])).split('/')[1]}`) : remote;
+  const pushed = branch ? pushedRef(cmd, ps, repo, branch, on) : '';
+  for (const ref of branch ? [...(pushed ? [pushed] : []), `refs/remotes/${on}/${branch}`, `refs/heads/${branch}`] : []) {
+    const tip = git(repo, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]);
+    if (!tip) continue;
+    if (tip === git(repo, ['rev-parse', '-q', '--verify', 'HEAD'])) break;
+    return lv.checkAt(repo, tip, base).findings.map((f) => `${f} (read at ${ref}${ref.startsWith('refs/remotes/')
+      ? ', as last fetched or pushed here - if that is old, fetch or push first, in a command of its own' : ''})`);
+  }
   const only = lv.changedFragments(repo, base);
   return lv.check(repo, only === null ? undefined : only).findings;
 }
 
-/** The checkout's remote that is `slug` (owner/name, or gh's HOST/owner/name), origin first; '' when none is. */
-function remoteOf(dir, slug) {
-  const want = slug.split('/').slice(-2).join('/').toLowerCase();
-  let out = '';
+/** What a `git push` in front of the `gh pr create` of the same command puts on <branch> of the remote <on>: the commit of
+ *  `<src>:<branch>`, else the local branch; '' = no push from this clone does. Read before the remote-tracking ref, which
+ *  still shows the state before that push (deep read of #1136: a new bad fragment passed, a repaired one held; 240 of 2378
+ *  calls push first). Only a push that lands there counts: another branch, another remote, a dry run or a push of tags
+ *  leaves the PR as it was (Windows review of #1136: five such forms switched the gate to the local branch). */
+function pushedRef(cmd, ps, repo, branch, on) {
+  const all = invocations(cmd, ps) || [];
+  const clone = (dir) => { const c = git(dir, ['rev-parse', '--git-common-dir']); return c && path.resolve(dir, c); };
+  let ref = '';
+  for (const w of all.slice(0, all.findIndex((t) => t.join(' ').includes('gh pr create')))) {
+    let i = w.indexOf('git') + 1, dir = w[0] === 'env' && w[1] === '-C' ? w[2] : repo;
+    if (!i) continue;
+    for (; /^-/.test(w[i] || ''); i += /^-[Cc]$/.test(w[i]) ? 2 : 1) if (w[i] === '-C') dir = path.resolve(dir, w[i + 1] || '');
+    if (w[i] !== 'push' || !clone(dir) || clone(dir) !== clone(repo)) continue;
+    const flags = [], words = [];
+    let to = '';
+    for (let k = i + 1; k < w.length; k++) {
+      if (w[k] === '--repo') to = w[++k] || '';
+      else if (/^--repo=/.test(w[k])) to = w[k].slice(7);
+      else if (/^(-o|--push-option|--receive-pack|--exec)$/.test(w[k])) k++;
+      else (/^-/.test(w[k]) ? flags : words).push(w[k]);
+    }
+    if (flags.some((f) => /^(--dry-run|--delete|-[a-zA-Z]*[nd][a-zA-Z]*)$/.test(f))) continue;
+    const cur = git(dir, ['symbolic-ref', '-q', '--short', 'HEAD']);
+    const conf = (key) => git(dir, ['config', '--get', key]);
+    to = words.shift() || to || (cur && conf(`branch.${cur}.pushRemote`)) || conf('remote.pushDefault') || (cur && conf(`branch.${cur}.remote`)) || 'origin';
+    if (flags.includes('--tags') && !words.length) continue;   // tags alone; a refspec beside it is pushed too
+    if (to !== on && to !== git(dir, ['remote', 'get-url', '--push', on])) continue;
+    const every = flags.some((f) => /^--(all|branches|mirror)$/.test(f));
+    const put = (words.length || every ? words : ['HEAD']).map((x) => /^\+?([^:]+)(?::(.+))?$/.exec(x)).filter(Boolean)
+      .map(([, src, dst]) => [src, (dst || (/^(HEAD|@)$/.test(src) ? cur : src)).replace(/^refs\/heads\//, '')]).find(([, dst]) => dst === branch);
+    if (put || every) ref = (put && git(dir, ['rev-parse', '-q', '--verify', `${put[0]}^{commit}`])) || `refs/heads/${branch}`;
+  }
+  return ref;
+}
+
+/** One line of git output, '' when git says no. */
+function git(dir, args) {
   try {
-    out = require('child_process').execFileSync('git', ['-C', dir, 'remote', '-v'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch (e) { return ''; }  // CHECK-OK: no checkout = no remote; the caller then holds the create as out of sight
-  const hit = out.split('\n').map((l) => /^(\S+)\s+(\S+)/.exec(l)).filter(Boolean)
-    .filter((m) => m[2].toLowerCase().replace(/\.git$/, '').split(/[:/]/).slice(-2).join('/') === want).map((m) => m[1]);
+    return require('child_process').execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch (e) { return ''; }  // CHECK-OK: no checkout, no ref = ''; the callers hold or keep the checkout's reading
+}
+
+/** The remote's default branch as last fetched (`<remote>/HEAD`), else the one of main and master it has, else main. */
+function defaultBranch(dir, remote) {
+  const head = git(dir, ['symbolic-ref', '-q', '--short', `refs/remotes/${remote}/HEAD`]).slice(remote.length + 1);
+  return head || ['main', 'master'].find((b) => git(dir, ['rev-parse', '-q', '--verify', `refs/remotes/${remote}/${b}`])) || 'main';
+}
+
+/** The checkout's remote that is `named` (any form gh takes: owner/name, HOST/owner/name, a URL), origin first; '' when
+ * none is. Both sides go through the one address reader, pr-repo.cjs `slug`. */
+function remoteOf(dir, named) {
+  const { slug } = require('./pr-repo.cjs');
+  const want = slug(`/${named}`);
+  const hit = git(dir, ['remote', '-v']).split('\n').map((l) => /^(\S+)\t(.+?) \((?:fetch|push)\)/.exec(l))
+    .filter((m) => m && want && slug(m[2]) === want).map((m) => m[1]);
   return hit.includes('origin') ? 'origin' : hit[0] || '';
 }
 
@@ -327,7 +392,9 @@ function gate(input, script) {
   const key = keyFor(selfId(root));
   const mark = `<!-- instance-key: ${key} -->`;
   const cwd = input.cwd || process.cwd();
-  let text = cmd;
+  // the command without its shell comments, which are never posted (Windows review of #1136); unreadable = the whole line
+  const segs = invocations(cmd, ps);
+  let text = segs ? segs.map((w) => w.join(' ')).join('\n') : cmd;
   const read = [];
   const unread = [];
   const pub = require('./published-text.cjs').publishedText(cmd, ps);
@@ -383,8 +450,10 @@ if (require.main === module) {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => { data += c; });
   process.stdin.on('end', () => {
-    let rc = 0;
-    try { rc = gate(JSON.parse(data)); } catch (e) { rc = 0; /* unparsable input: nothing to check */ }
+    let input = null;
+    try { input = JSON.parse(data); } catch (e) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+    // gate() is not caught: its crash leaves with exit 1, and pretool-dispatcher.cjs names it and holds a call in this gate's subject
+    const rc = input ? gate(input) : 0;
     process.exit(rc);
   });
   process.stdin.resume();

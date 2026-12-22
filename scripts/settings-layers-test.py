@@ -47,7 +47,7 @@ check("an unreadable layer counts as empty", sl.enabled_plugins(root, home) == {
 # (it moved to settings_layers), never join it - a new reader uses the module.
 KNOWN = {
     "helpers/mechanism-guard.cjs", "helpers/session-bootup.sh", "helpers/skill-gate.cjs",
-    "scripts/auto-fire-coverage.py", "scripts/device-status.py", "scripts/hook-coverage.py",
+    "scripts/device-status.py", "scripts/hook-coverage.py",
     "scripts/local-machinery.py", "scripts/mcp-table-check.py",
 }
 core = HERE.parent

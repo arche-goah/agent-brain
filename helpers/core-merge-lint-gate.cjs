@@ -17,8 +17,8 @@
  *
  * Ported 2026-11-17 from an instance alpha (in use since 2026-10-28, 129 sessions). THE CORE REPO is data, never a
  * name in this file: CORE_LINT_REPO=<owner/name>, else the origin of the core checkout this helper lives in (in a
- * brain: its core/ submodule). No readable repo = inert. A network read that fails = allow (the merge itself and
- * merge-request-gate still hold). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
+ * brain: its core/ submodule). No readable repo = inert. A merge whose PR heads cannot be read
+ * is held (since 2026-12-21). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
  * needs no stamp. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.
@@ -212,9 +212,12 @@ function judge(input) {
   // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
   // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
   if (info.base === RELEASE_BRANCH) return null;
-  let head, main;
-  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
-  if (!head || !main) return null;
+  let head = null, main = null;
+  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { /* held below */ } // CHECK-OK: null heads are refused in the next line
+  if (!head || !main) {
+    return `CORE-MERGE-LINT: the heads of core PR #${pr} and main could not be read from GitHub, so no lint stamp can be ` +
+      'matched. Run the same merge again once `git ls-remote` answers.';
+  }
   const stamps = process.env.CORE_MERGE_LINT_STAMPS || path.join(root, '.claude-state', 'core-merge-lint');
   if (fs.existsSync(path.join(stamps, `${head}-${main}.ok`))) return null;
   // main already in the head: the merged tree IS the head's and the CI at the head judged it; core-merge-lint.sh
@@ -225,15 +228,16 @@ function judge(input) {
     'The ruleset does not demand an up-to-date branch; this lint on the merged state carries what that rule caught.';
 }
 
-module.exports = { judge, target, pushTarget, coreRepo, slug };
+module.exports = { judge, target, pushTarget, coreRepo, slug, releaseMember };
 
 if (require.main === module) {
   let raw = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => { raw += c; });
   process.stdin.on('end', () => {
-    let reason = null;
-    try { reason = judge(JSON.parse(raw)); } catch (e) { reason = null; }
+    let input = null;
+    try { input = JSON.parse(raw); } catch (e) { /* unparsable input: nothing to check */ } // CHECK-OK: only the parse is caught; a crash in judge() ends the hook, and onFailure block holds the call
+    const reason = judge(input);
     if (reason) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: {
         hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));

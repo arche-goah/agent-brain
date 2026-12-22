@@ -28,6 +28,11 @@
  *    passes. Every failure that passes is named to the agent in additionalContext (and on stderr), never silent. Safety
  *    gates (file, secret, live system, input control) and mechanism-guard name no subject and stay closed on every call;
  *    question-gate and start-report-gate (order and form, nothing irreversible) fail open.
+ *  - RECORD MODE PER INSTANCE (operator order 2026-11-24 on the macOS instance: 95 holds in 14 days, 0 of 7 sampled
+ *    justified): a row marked `"recordable": true` may be set to record in `.claude/rules/gate-modes.json`
+ *    ({"record": {"<gate>.cjs": "<why, whose word, until when>"}}). Its hold then lets the call pass and is written to
+ *    .claude-state/gate-records.jsonl; scripts/gate-health.py reads it. A gate the row does not mark (file, secret, live
+ *    system, merge) cannot be switched here: the entry is ignored and named. An unreadable file switches nothing.
  *  - THE DISPATCHER'S OWN TIMEOUT in hooks.json is the SUM of the gates' timeouts (505 s), never shorter; each gate keeps
  *    its own limit inside. The dispatcher itself is wired with onFailure "block": if it dies, the call is held.
  *  - TIMING PER GATE (hooks/hook-timing.cjs, #903): one start and one end line per gate in the same log, `via` set to
@@ -109,6 +114,7 @@ function dueGates(gatesData, tool, env) {
         name: cmd ? path.basename(cmd.script) : String(h.command || '').slice(0, 80),
         timeout: Number(h.timeout) > 0 ? Number(h.timeout) : 60, // the harness's default when a row names none
         block: h.onFailure === 'block',
+        recordable: h.recordable === true,
         // the row's subject for a malfunction (audit-audit 2026-12-14, AA-15): a failing block gate holds only a call
         // whose tool input this regex finds; any other call passes with the failure named. No field = held, as before.
         failClosedOn: typeof h.failClosedOn === 'string' ? h.failClosedOn : null,
@@ -121,6 +127,42 @@ function dueGates(gatesData, tool, env) {
 function record(rec) {
   if (!timing || typeof timing.append !== 'function' || process.env.BRAIN_HOOK_TIMING === '0') return;
   try { timing.append(timing.logFile(), { t: new Date().toISOString(), ...rec, via: SELF }); } catch (e) { /* a record, never a reason */ } // CHECK-OK: see above
+}
+
+const projectDir = () => process.env.CLAUDE_PROJECT_DIR || process.cwd();
+
+/** The gates this instance runs as record: { '<gate>.cjs': '<why>' }. Missing or unreadable = none, every gate holds. */
+function recordModes() {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(projectDir(), '.claude', 'rules', 'gate-modes.json'), 'utf8').replace(/^\uFEFF/, '')).record;
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+  } catch (e) { return {}; } // CHECK-OK: no readable switch = the strict side, every gate holds as shipped
+}
+
+/** A hold of a gate in record mode becomes a line in the record and an empty result; everything else stays as it is - a
+ *  crash or a timeout too: a malfunction is no verdict, decide() names it and holds it where the row fails closed.
+ *  The record is written BEFORE the hold is dropped: a hold that cannot be recorded stays a hold. */
+function applyRecordMode(gates, results, input) {
+  const modes = recordModes();
+  return results.map((r, i) => {
+    const g = gates[i];
+    if (!Object.prototype.hasOwnProperty.call(modes, g.name)) return r;
+    if (!g.recordable) {
+      r.stderr = `${r.stderr || ''}gate-modes.json: ${g.name} cannot be set to record (its row is not marked recordable) - it holds as shipped\n`;
+      return r;
+    }
+    const o = parseJson(r.stdout);
+    const failed = r.timedOut || r.error || (r.code !== 0 && r.code !== 2);
+    if (failed || (r.code !== 2 && !isDeny(o))) return r;
+    const reason = r.code === 2 ? r.stderr : (o.hookSpecificOutput || {}).permissionDecisionReason || o.reason || '';
+    try {
+      const dir = path.join(projectDir(), '.claude-state');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(path.join(dir, 'gate-records.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), gate: g.name,
+        session: (input && input.session_id) || '', tool: (input && input.tool_name) || '', reason: String(reason).slice(0, 300) })}\n`);
+    } catch (e) { return r; } // CHECK-OK: not recordable now = it holds as shipped, never a silent pass
+    return { ...r, code: 0, stdout: '', stderr: '' };
+  });
 }
 
 /** Run one gate in its own worker; resolves {code, stdout, stderr, ms, timedOut, error}. Never rejects. */
@@ -287,7 +329,7 @@ async function main(data) {
   }
   const gates = dueGates(gatesData, tool, process.env);
   if (!gates.length) { hookExit(0); return; }
-  const results = await Promise.all(gates.map((g) => runGate(g, data)));
+  const results = applyRecordMode(gates, await Promise.all(gates.map((g) => runGate(g, data))), input);
   const v = decide(gates, results, subjectText(input, data));
   // A failure that did not hold is named to the agent too, not only on stderr (the harness shows that nobody on exit 0):
   // a malfunction is a finding, never silence (audit-audit 2026-12-14, AA-15).

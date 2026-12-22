@@ -62,6 +62,15 @@ R="$T/r1t"; fresh "$R"
 { user "check the PRs"; asst "Done. $Q"; printf '{"type":"attachment","attachment":{"type":"queued_command","prompt":"tick","origin":{"kind":"task"}}}\n'; tres; asst "ok"; } > "$T/t1t.jsonl"
 check "a queued command not typed by a human is no operator prompt" "$T/t1t.jsonl" allow "$R"
 
+# another session's message and a timer's prompt are user records too, but not the operator's (measured 2026-12-22)
+peer() { printf '{"type":"user","isMeta":true,"origin":{"kind":"peer","name":"helper"},"message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+tick() { printf '{"type":"user","isMeta":true,"promptSource":"system","queuePriority":"later","message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+R="$T/r1p"; fresh "$R"
+{ user "check the PRs"; asst "Done. $Q"; peer "Another Claude session sent a message: the lint is green"; tres; asst "ok"; tick "go on with the list"; asst "ok"; } > "$T/t1p.jsonl"
+check "a peer message and a timer prompt are no operator prompt" "$T/t1p.jsonl" allow "$R"
+{ cat "$T/t1p.jsonl"; user "are your watches running?"; asst "Yes."; } > "$T/t1p2.jsonl"
+check "the operator's own prompt after a peer message" "$T/t1p2.jsonl" block "$R"
+
 # notifications between question and prompt do not hide it
 R="$T/r2"; fresh "$R"
 { user "go"; asst "Done. $Q"; user "<task-notification>ci done</task-notification>"; asst "CI green."; user "next thing"; asst "ok"; } > "$T/t2.jsonl"
@@ -485,6 +494,38 @@ printf 'process.on("SIGTERM",()=>{});setTimeout(()=>{},30000);\n' > "$T/deaf.cjs
 t0=$(date +%s); QUESTION_GATE_JUDGE_MS=1000 QUESTION_GATE_BIN="$(native "$T/deaf.cjs")" ask "shared words, a judge that hangs and ignores the stop signal" "$P2" deny "$R"
 [ $(( $(date +%s) - t0 )) -lt 8 ] && ok "the hanging judge is ended at its bound" || bad "the hanging judge ran $(( $(date +%s) - t0 )) s"
 REPEATS='{"repeats_known_question":[]}' ask "the record's own sentence, whatever the model says" "Clock check (deferred since Monday): $Q" deny "$R"
+
+# --- the question in the operator's language (2026-12-21, macOS instance: a decision went out in English, the operator
+# asked for their own language). The reader, word lists and config are reply-language-gate.cjs's; a made-up declared
+# language "zz" stands in for the instance's words, as in that gate's selftest (the core ships English only).
+ZZW='["kaz","lom","miv","nup","pek","riv","tov","wex","yul","zon"]'
+langroot() { fresh "$1"; [ -n "${2:-}" ] && { mkdir -p "$1/.claude/rules"; printf '%s\n' "$2" > "$1/.claude/rules/reply-language.json"; }; }
+asklang() { # $1 name, $2 question, $3 deny|allow, $4 root
+  local out
+  out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s,"header":"Kalibrierung","options":[{"label":"kaz lom","description":"miv nup pek"},{"label":"riv tov","description":"wex yul zon"}]}]}}' "$(js "$2")" \
+    | CLAUDE_PROJECT_DIR="$(native "$4")" node "$G" 2>&1)"
+  if [ "$3" = deny ]; then
+    case "$out" in *'"permissionDecision":"deny"'*'question is English'*'declares'*'zz'*) ok "$1 is refused";; *) bad "$1 was not refused: '$out'";; esac
+  else
+    [ -z "$out" ] && ok "$1 passes" || bad "$1 was refused wrongly: '$out'"
+  fi
+}
+EQ="Measurement on the desk: it ignores the brightness calibration in the fixture file, but it does use the colour values. Should we keep the correction in the file, or move it to the patch where all the other offsets are, before the next show?"
+ZQ="kaz lom miv nup pek riv tov wex yul zon kaz lom - miv nup pek riv tov?"
+R="$T/rl-zz"; langroot "$R" "{\"language\":\"zz\",\"words\":$ZZW}"
+asklang "an English question to an operator whose instance declares zz" "$EQ" deny "$R"
+asklang "a question in the declared language" "$ZQ" allow "$R"
+asklang "the declared language with English code, paths, PR numbers and tool names" \
+  "$ZQ \`if the file is there then it should be read and the value of it is used\` /core/helpers/the/and/with/from.cjs #1151 AskUserQuestion TouchDesigner \"the and with from this that which is are\" kaz lom?" allow "$R"
+# Review of #1152: an English draft offered as an option passes in double quotes; the refusal names that way, not only backticks
+asklang "the declared language around an English draft in double quotes" "$ZQ \"$(printf %s "$EQ" | cut -c1-190)\"" allow "$R"
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s}]}}' "$(js "$EQ")" \
+  | CLAUDE_PROJECT_DIR="$(native "$R")" node "$G" 2>&1)"
+case "$out" in *'"permissionDecision":"deny"'*'double quotes'*) ok "the refusal names double quotes for an ordered English text";; *) bad "the refusal names no way for an ordered English text: '$out'";; esac
+R="$T/rl-none"; langroot "$R"
+asklang "no declared language (another instance): an English question" "$EQ" allow "$R"
+R="$T/rl-en"; langroot "$R" '{"language":"en","words":["the"]}'
+asklang "English declared: an English question" "$EQ" allow "$R"
 
 [ "$fail" = 0 ] && echo "question-gate: all checks passed" || echo "question-gate: FAILURES"
 exit "$fail"

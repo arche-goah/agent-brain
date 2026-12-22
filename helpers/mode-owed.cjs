@@ -19,7 +19,7 @@
  *   pre    called by autonomous-gate.cjs on every tool call (no extra process): while owed, the question tool and
  *          reading tools pass uncounted; after BUDGET other calls (recording the answers, the steps they set off)
  *          the next one is held ONCE per answer round: ask the remaining collected questions now, all at once, the
- *          mode question last.
+ *          mode question last, in a call of its own.
  *   stop   Stop check (stop-dispatcher row MODE-OWED): a turn end with the mode question owed is held once; a newer
  *          operator prompt that did not ask what is open ends the debt instead.
  * Frequency design: one hold per answer round in `pre`, one per round at the turn end; a re-issued call or turn end

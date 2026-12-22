@@ -21,6 +21,9 @@
  * language: ordered texts measured 1.11 and 1.36 English per declared word, real slips 1.03 to 1.98 (2026-12-18/19, two
  * instances; review of #1126).
  *
+ * Second reader: question-gate.cjs judges the question tool's input with `config` + `judge` from here (2026-12-21) - the
+ * closing reply is not where a question to the operator stands. One config, one word list, one stripping for both.
+ *
  * Modes: Stop hook (stdin = hook input) · `--record` (writes the verdict to .claude-state/reply-language.jsonl, never
  * blocks) · `--replay <transcript dir>` (judges every main-thread reply, prints count and the flagged ones, so a
  * brain measures its false alarms before it switches the check on) · `--selftest`.
