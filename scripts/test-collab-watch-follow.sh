@@ -170,6 +170,29 @@ CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_STATE="$T/other/state2" bash "$CW" > "$T/ou
 wait_for "$T/out7" "NOTE: collaboration watch armed" 50 && ok "a state dir outside the brain's .claude-state keeps its own set (control)" || bad "outside state not armed: $(cat "$T/out7")"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
 
+echo "5c. only a holder that watches this session's repos is its set (2026-12-22: a one-repo holder blinded every other session)"
+printf '%s\n' '{"parallel_sessions": {"interval": 3600}, "parties": [], "repo_watches": [{"tag": "core", "repos": ["acme/core", "acme/suite"], "interval": 3600}]}' > "$T/cfg-repos.json"
+mkdir -p "$T/nogh"; printf '#!/usr/bin/env bash\nexit 1\n' > "$T/nogh/gh"; chmod +x "$T/nogh/gh"   # no network from a fixture
+covered() { # $1 the holder's repos ("-" = no file), $2 out file
+  sleep 300 & FAKE=$!
+  rm -rf "$I/.claude-state/collab-watch-topic"; rm -f "$I/.claude-state/collab-watch/repos"
+  [[ "$1" == "-" ]] || printf '%s\n' $1 > "$I/.claude-state/collab-watch/repos"
+  echo "$FAKE" > "$I/.claude-state/collab-watch/collab-watch.pid"
+  PATH="$T/nogh:$PATH" CLAUDE_PROJECT_DIR="$I" COLLAB_WATCH_CONFIG="$T/cfg-repos.json" COLLAB_WATCH_STATE="$I/.claude-state/collab-watch-topic" bash "$CW" > "$2" 2>&1 & RUN=$!
+}
+uncover() { kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""; kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""; }
+covered "acme/core acme/other" "$T/out8"
+wait_for "$T/out8" "NOTE: collaboration watch armed" 50 && ok "a holder without acme/suite is not followed, the session arms its own set" || bad "followed a holder that misses a repo: $(head -3 "$T/out8")"
+grep -q "does not cover acme/suite - not followed" "$T/out8" && ok "the missing repo is named" || bad "missing repo not named: $(head -3 "$T/out8")"
+[[ "$(tr '\n' ' ' < "$I/.claude-state/collab-watch-topic/repos")" == "acme/core acme/suite " ]] && ok "a holder writes the repos it watches" || bad "repos file: $(cat "$I/.claude-state/collab-watch-topic/repos" 2>&1)"
+uncover
+covered "acme/suite acme/other acme/core" "$T/out9"
+wait_for "$T/out9" "no second set" 50 && ! grep -q "NOTE: collaboration watch armed" "$T/out9" && ok "a holder that watches more is followed (control)" || bad "covering holder not followed: $(head -3 "$T/out9")"
+uncover
+covered "-" "$T/out10"
+wait_for "$T/out10" "NOTE: collaboration watch armed" 50 && ok "a holder that names no repos is not followed" || bad "followed an unknown holder: $(head -3 "$T/out10")"
+uncover
+
 echo "6. a slow tail start loses no line (portability windows-latest 2026-11-12: cases 1 and 5 flaky on Git Bash)"
 mkdir -p "$T/slowbin"
 REAL_TAIL="$(command -v tail)"
