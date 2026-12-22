@@ -16,7 +16,7 @@ nat() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }   # OS-3: a path hand
 B="$T/brain"
 mkdir -p "$B/.claude/rules" "$B/docs/maintenance" "$B/scripts"
 git init -q "$B"
-printf '{"allowed": ["test", "grep", "git rev-parse"]}\n' > "$B/.claude/rules/ledgers.json"
+printf '{"allowed": ["test", "grep", "git rev-parse", "node scripts/zz-fixture-test.cjs", "node scripts/zz-other-test.cjs"]}\n' > "$B/.claude/rules/ledgers.json"
 printf '# Carrier register\n\n## 2026-01-01 — an old entry without a status\nid: old-one\ncause: x\n' > "$B/docs/maintenance/carrier-register.md"
 REG="$B/docs/maintenance/carrier-register.md"
 CRR() { "$PY" "$CR" --root "$(nat "$B")" --today 2026-12-01 "$@"; }
@@ -65,7 +65,13 @@ out=$(NEW t9 todo "audit: how often a later audit finds the behaviour in a sessi
 out=$(NEW r1 root-now "test -f fixed" "$SH"); rc=$?
 [[ $rc == 1 && $out == *"(1) --carrier names no existing FILE"* ]] && ok "root-now without a carrier file is refused" || bad "r1: rc=$rc $out"
 printf '// gate\n' > "$B/scripts/zz-fixture-gate.cjs"
-out=$(NEW r2 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "git rev-parse --git-dir"); rc=$?
+printf "require('./zz-fixture-gate.cjs')\n" > "$B/scripts/zz-fixture-test.cjs"
+printf '// another suite\n' > "$B/scripts/zz-other-test.cjs"
+# audit-audit 2026-12-21 AA-7: an empty gate named only in a note, an unrelated test and "1 of 1" read as proven
+printf '{"_note":"scripts/zz-fixture-gate.cjs was removed","hooks":{}}\n' > "$B/.claude/settings.json"
+out=$(NEW n1 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "node scripts/zz-fixture-test.cjs"); rc=$?
+[[ $rc == 1 && $out == *"(2)"*"never triggered"* ]] && ok "root-now with a carrier named only in a note is refused" || bad "n1: rc=$rc $out"
+out=$(NEW r2 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "node scripts/zz-fixture-test.cjs"); rc=$?
 [[ $rc == 1 && $out == *"(2)"*"never triggered"* ]] && ok "root-now with an unwired carrier is refused" || bad "r2: rc=$rc $out"
 # Windows CI 2026-12-21: brain on C:, core on D: - relpath raises ValueError, root-now died with a traceback
 out=$("$PY" -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('cr',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
@@ -76,10 +82,18 @@ printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node scripts/zz
 out=$(NEW r3 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "test -f scripts/zz-fixture-gate.cjs"); rc=$?
 [[ $rc == 1 && $out == *"(3)"*"probe"* ]] && ok "root-now with a probe as carrier-test is refused" || bad "r3: rc=$rc $out"
 out=$(CRR new --id r4 --title x --incident x --cause x --invariant x --replay "0 of 40 sessions" --way root-now --why y \
-  --thinking x --class c --check "test -f fixed" --should-have "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "git rev-parse --git-dir"); rc=$?
+  --thinking x --class c --check "test -f fixed" --should-have "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "node scripts/zz-fixture-test.cjs"); rc=$?
 [[ $rc == 1 && $out == *"(4)"* ]] && ok "root-now with a zero replay count is refused" || bad "r4: rc=$rc $out"
-out=$(NEW r5 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "git rev-parse --git-dir"); rc=$?
+out=$(NEW r5 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "node scripts/zz-fixture-test.cjs"); rc=$?
 [[ $rc == 0 && $out == *"status built"* ]] && ok "root-now with its proof and a red check is built" || bad "r5: rc=$rc $out"
+
+out=$(NEW n2 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "node scripts/zz-other-test.cjs"); rc=$?
+[[ $rc == 1 && $out == *"(3)"*"another mechanism"* ]] && ok "root-now with another mechanism's fixture is refused" || bad "n2: rc=$rc $out"
+out=$(NEW n3 root-now "test -f fixed" "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "git status"); rc=$?
+[[ $rc == 1 && $out == *"(3)"*"probe"* ]] && ok "root-now with git status as its test is refused" || bad "n3: rc=$rc $out"
+out=$(CRR new --id n4 --title x --incident x --cause x --invariant x --replay "1 of 1" --way root-now --why y \
+  --thinking x --class c --check "test -f fixed" --should-have "$SH" --carrier scripts/zz-fixture-gate.cjs --carrier-test "node scripts/zz-fixture-test.cjs"); rc=$?
+[[ $rc == 1 && $out == *"(4)"* ]] && ok "root-now replayed over the incident alone is refused" || bad "n4: rc=$rc $out"
 
 # --- check: built -> effective, effective + red -> open (exit 1), todo green is never effective
 touch "$B/fixed" "$B/symptom-gone"

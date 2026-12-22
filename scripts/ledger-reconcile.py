@@ -288,7 +288,7 @@ def permitted(cmd, allowed):
 # Since 2026-12-15 (audit-audit 2026-12-14 AA-2) the list is POSITIVE: a check counts as a run only when one of its
 # parts starts a program from a file (RUNNERS with a script argument, not `-c`/`-e` inline text), or asks git or gh
 # for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
-# curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
+# curl without the status code, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
 RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
            "powershell", "cargo", "go", "uv", "ruby", "deno", "bash"}
 SELF_RUN = {"pytest", "make"}                 # bare, they run the repo's files (tests, a Makefile)
@@ -363,7 +363,13 @@ def inline(head, opts):
         if fam == "ruby" and not o.startswith("--") and "e" in o[1:]:
             return True
     return False
-FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
+FORM_GIT = {"grep", "ls-files", "cat-file",    # the same probes, asked of git: a word, a path, an object
+            "status"}                          # exits 0 whatever the tree holds: `grep -q x f && git status` passed as a run
+# A search in the text a PR's author wrote finds a MENTION, not a delivery (audit-audit 2026-12-21 AA-6, macOS instance:
+# 97 ledger entries asked `gh pr list --search '"<id>" in:body'`; six package checks were red with 19 of 24 merges
+# shipped, and seven open entries would have read green over a PR that only names them).
+PR_TEXT = re.compile(r"\bin:(?:title|body|comments)\b")
+FORM_MODULES = {"json.tool"}                   # `python3 -m json.tool f` parses a file, it runs none of the repo's
 DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
 
 
@@ -451,9 +457,17 @@ def form_only(cmd):
                 return False
         elif head == "gh":
             # `gh pr view N --json title|body|comments` reads text the PR's author wrote, never a merge or a check
+            if PR_TEXT.search(part):
+                continue
             fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
             if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
                 return False
+        elif head == "curl":
+            # the status code comes from the running service; a word in the page it returns is still a word
+            if "%{http_code}" in part or "%{response_code}" in part:
+                return False
+        elif head in RUNNERS and any(a == "-m" and b in FORM_MODULES for a, b in zip(words[1:], words[2:])):
+            continue
         elif head in RUNNERS and len(words) > 1 and not inline(head, words[1:]):
             if any(not w.startswith("-") for w in words[1:]):
                 return False
