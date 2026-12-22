@@ -43,6 +43,31 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
   || fail "private address in file missed: $OUT"
 rm "$R/leak.md"
 
+# a very long run of address characters with no @ (an embedded blob on one line) ends in seconds, and an address behind it
+# is still found
+"$PY" -c 'import sys; open(sys.argv[1], "w").write("A" * 1000000 + "\n" + "B" * 1000000 + " " + sys.argv[2] + "\n")' "$R/blob.html" "$PRIV"
+OUT=$(run "$PY" -c 'import subprocess, sys
+try:
+    p = subprocess.run([sys.executable, *sys.argv[1:]], capture_output=True, text=True, timeout=60)
+    print(p.stdout + p.stderr); sys.exit(p.returncode)
+except subprocess.TimeoutExpired:
+    print("TIMEOUT"); sys.exit(9)' "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'blob.html:2' <<<"$OUT" && pass "a long line without @ is scanned in time, the address behind one is found" \
+  || fail "long line: rc=$rc ${OUT:0:300}"
+rm "$R/blob.html"
+
+# an address glued behind an allowed one (review of #1181): the allowed one ends the first match, not the reading
+for glue in + _ %; do
+  printf 'user@example.com%s%s\n' "$glue" "$PRIV" > "$R/glued.md"
+  OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+  [[ $rc -eq 1 ]] && grep -q 'glued.md:1' <<<"$OUT" && pass "an address glued behind an allowed one by $glue is found" \
+    || fail "glued by $glue missed (rc=$rc): $OUT"
+done
+printf 'user@example.com+other@example.org and a run_of+address.chars\n' > "$R/glued.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "control: two allowed addresses glued, and a run without @, are clean" || fail "allowed pair flagged: $OUT"
+rm "$R/glued.md"
+
 # the base address of each RFC1918 range names the range, any other address in it is somebody's network
 printf 'drop %s.0.0/8 %s.0.0/12 %s.0.0/16\n' "10.0" "172.16" "192.168" > "$R/ranges.md"
 OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
