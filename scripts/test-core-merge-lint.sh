@@ -114,4 +114,37 @@ elif [ "$r" = 2 ] && case "$o" in *"no worktree for head"*:*[a-z]*) true;; *) fa
   ok "a worktree that cannot be made exits 2 with git's reason"
 else bad "worktree failure: rc=$r out=$o"; fi
 
+# A step that could not run on this machine is no red (2026-12-23, a Windows machine without shellcheck: 16 steps
+# passed, the verdict said RED and the one line that names the missing tool was not printed).
+git init -q --bare -b main "$T/up4.git"
+git clone -q "$T/up4.git" "$T/seed4" 2>/dev/null
+mkdir -p "$T/seed4/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'R="$(cd "$(dirname "$0")/.." && pwd)"' 'case "$(cat "$R/mode")" in' \
+  '  tool) echo "  NOT CHECKED shellcheck / shellcheck over helpers/ (not installed here: shellcheck)"' \
+  '        echo "ci-lint-local: 16 step(s) passed, 1 NOT checked here (lines above)"; exit 3 ;;' \
+  '  fail) echo "  FAIL lint / a step"; echo "ci-lint-local: 1 of 17 step(s) FAILED (0 skipped)"; exit 1 ;;' \
+  'esac' > "$T/seed4/scripts/ci-lint-local.sh"
+printf 'base\n' > "$T/seed4/mode"
+git -C "$T/seed4" add -A; git -C "$T/seed4" commit -q -m base; git -C "$T/seed4" push -q origin HEAD:main
+for m in tool fail; do
+  git -C "$T/seed4" checkout -q -b "feat/$m" main; printf '%s\n' "$m" > "$T/seed4/mode"
+  git -C "$T/seed4" commit -q -am "pr $m"; git -C "$T/seed4" push -q origin "HEAD:refs/heads/feat/$m"
+done
+# main moves on, so the base is not in the heads and the lint really runs (as in the two-runs case above)
+git -C "$T/seed4" checkout -q main; printf 'later\n' > "$T/seed4/other"; git -C "$T/seed4" add other
+git -C "$T/seed4" commit -q -m "main moves on"; git -C "$T/seed4" push -q origin HEAD:main
+git clone -q "$T/up4.git" "$T/clone4" 2>/dev/null
+L4() { PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone4" CORE_MERGE_LINT_STAMPS="$T/stamps4" \
+  CLAUDE_PROJECT_DIR="$T" GH_OUT="$2" bash "$S" "$1" 2>&1; }
+o="$(L4 21 'feat/tool|main')"; r=$?
+if [ "$r" = 2 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
+   && case "$o" in *"not installed here: shellcheck"*"core-merge-lint: NOT CHECKED PR #21"*) true;; *) false;; esac \
+   && case "$o" in *"core-merge-lint: RED"*) false;; *) true;; esac; then
+  ok "a step that could not run here: NOT CHECKED with the line that names the tool, exit 2, no stamp, not RED"
+else bad "not checked: rc=$r out=$o"; fi
+o="$(L4 22 'feat/fail|main')"; r=$?
+if [ "$r" = 1 ] && case "$o" in *"FAIL lint / a step"*"core-merge-lint: RED PR #22"*) true;; *) false;; esac; then
+  ok "control: a FAIL line stays RED, exit 1"
+else bad "control red: rc=$r out=$o"; fi
+
 fixture_end

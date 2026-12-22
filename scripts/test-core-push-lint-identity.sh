@@ -26,6 +26,7 @@ run() { # name, author name, expect RED|GREEN, [stub body of ci-lint-local.sh fo
   git -C "$T/repo" -c "user.name=$2" -c user.email=151987871+arche-goah@users.noreply.github.com add -A
   git -C "$T/repo" -c "user.name=$2" -c user.email=151987871+arche-goah@users.noreply.github.com commit -q -m "change"
   local out; out="$(CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock" CORE_PUSH_LINT_NAMES="$T/names.json" bash "$HERE/core-push-lint.sh" --fast "$T/repo" 2>&1)"
+  LAST_OUT="$out"
   case "$out" in *"core-push-lint: $3"*) echo "  OK  $1";; *) echo "  FAIL $1 (got: ${out:0:200})"; fail=1;; esac
 }
 run "author carries a watch-listed name -> RED before the lint" "Watched Person" RED
@@ -35,12 +36,18 @@ run "author carries a watch-listed name -> RED before the lint" "Watched Person"
 run "neutral identity -> passes the commit scan (stub lint GREEN)" "arche-goah" GREEN
 # content review of #1029: only FAIL lines leave .red - a lint that could not check (exit 3, NOT CHECKED) or a red
 # without FAIL lines leaves none, so the push gate does not hold a member push for something nobody can fix
-noredcase() { # name, stub body
-  run "$1" "arche-goah" RED "$2"
+noredcase() { # name, stub body, [the verdict word, default RED]
+  run "$1" "arche-goah" "${3:-RED}" "$2"
   [ ! -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  $1: no .red" \
     || { echo "  FAIL $1: left a .red"; fail=1; }
 }
-noredcase "a lint that could not check (exit 3)" 'echo "ci-lint-local: 1 step NOT CHECKED (tool missing)"; exit 3'
+# 2026-12-23: a step that could not run here is said as NOT CHECKED, with the line that names the tool - it read RED,
+# and that line was left out (a Windows machine without shellcheck; 16 steps had passed)
+noredcase "a lint that could not check (exit 3) is NOT CHECKED, not RED" \
+  'echo "  NOT CHECKED shellcheck / shellcheck (not installed here: shellcheck)"; echo "ci-lint-local: 1 step NOT CHECKED (tool missing)"; exit 3' "NOT CHECKED"
+case "$LAST_OUT" in *"not installed here: shellcheck"*) echo "  OK  ... and the line that names the missing tool is printed";;
+  *) echo "  FAIL the NOT CHECKED line is not printed (got: ${LAST_OUT:0:200})"; fail=1;; esac
+case "$LAST_OUT" in *"core-push-lint: RED"*) echo "  FAIL a run that could not check still says RED"; fail=1;; *) echo "  OK  ... and nothing says RED";; esac
 noredcase "a red without FAIL lines" 'echo "ci-lint-local: aborted"; exit 1'
 run "a red with a FAIL line" "arche-goah" RED 'echo "  FAIL lint / something"; echo "ci-lint-local: 1 of 1 step(s) FAILED"; exit 1'
 [ -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  a red with a FAIL line leaves .red" \

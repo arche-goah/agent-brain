@@ -18,7 +18,8 @@
 # The repo is the origin of the core checkout this script lives in (in a brain: its core/ submodule);
 # CORE_LINT_REPO=<owner/name> overrides. Clone cache: CORE_MERGE_LINT_CLONE (default
 # ~/.cache/agent-brain/core-merge-lint). Leak watch list: <brain>/.claude/rules/leak-names.json.
-# Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run.
+# Run it detached (Working Rule #13); exit 0 = green and stamped, 1 = red, 2 = could not run - also when a lint step
+# could not run on this machine (a tool not installed): the verdict line then says NOT CHECKED, never RED, no stamp.
 #
 # One tree per run (2026-12-15, measured on the macOS instance): every run used to check out its merged state in the
 # ONE shared clone (`checkout --force` + `clean`, no lock). Runs started side by side swapped each other's tree
@@ -136,6 +137,14 @@ if [ "$rc" -eq 0 ]; then
   echo "core-merge-lint: GREEN PR #$PR head ${head:0:7} + $base ${basesha:0:7} — $summary"
   exit 0
 fi
-printf '%s\n' "$out" | grep -aE '^ *FAIL|ci-lint-local:'
+printf '%s\n' "$out" | grep -aE '^ *FAIL|^ *NOT CHECKED|ci-lint-local:'
+# A step that could not run on this machine is no red: nothing in the PR is to fix, the machine lacks a tool. Measured
+# 2026-12-23 on a Windows machine without shellcheck: 16 steps passed, the verdict said RED, and the one line naming
+# the tool was not printed (another machine recorded on 2026-12-09 that core-push-lint.sh could not turn green there
+# until shellcheck was installed). ci-lint-local exits 3 only when nothing failed, and a failed fixture above sets 1.
+if [ "$rc" -eq 3 ]; then
+  echo "core-merge-lint: NOT CHECKED PR #$PR head ${head:0:7} + $base ${basesha:0:7} - no stamp: a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
+  exit 2
+fi
 echo "core-merge-lint: RED PR #$PR head ${head:0:7} + $base ${basesha:0:7}"
 exit 1

@@ -17,7 +17,8 @@
 # The commit scan below still runs for it. --member lints it anyway. Until 2026-12-22 only the push itself said so:
 # six member branches of three sessions stood in this queue for a stamp nobody asks, one run for over 23 minutes.
 # A red with FAIL lines (or a watch-listed identity) leaves <sha>.red, which the push gate reads for a train member;
-# a run that could not check (a missing tool, NOT CHECKED) leaves none - there is nothing to fix in the branch.
+# a run that could not check (a missing tool, NOT CHECKED) leaves none - there is nothing to fix in the branch; its
+# verdict line says NOT CHECKED and it exits 2, with the line that names the tool (until 2026-12-23: RED, exit 1).
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/project-dir.sh"
@@ -252,12 +253,18 @@ if [ "$rc" -eq 0 ]; then
   echo "core-push-lint: GREEN ${head:0:7} — $summary"
   exit 0
 fi
-printf '%s\n' "$out" | grep -aE '^ *FAIL|^      \| |ci-lint-local:'
+printf '%s\n' "$out" | grep -aE '^ *FAIL|^ *NOT CHECKED|^      \| |ci-lint-local:'
 # A measured red is written down (2026-12-12): a train member owes no stamp, so without this record the push gate could
 # not tell "not linted" from "linted red", and a red head read in the same call as its push went out.
 # Only FAIL lines are a measured red (content review of #1029, 2026-12-12: a stub exiting 3 - a missing tool, NOT
 # CHECKED - left a .red, and the gate then held a member push with "fix it" when there was nothing to fix).
 fails="$(printf '%s\n' "$out" | grep -aE '^ *FAIL')"
 [ -n "$fails" ] && printf '%s\n' "$fails" > "$STAMPS/$head.red"
+# The same case said as what it is (2026-12-23, as in core-merge-lint.sh): a step that could not run here and no FAIL
+# line is NOT CHECKED, exit 2 (could not run) - before, it read RED with the line naming the tool left out.
+if [ "$rc" -eq 3 ] && [ -z "$fails" ]; then
+  echo "core-push-lint: NOT CHECKED ${head:0:7} - no stamp: a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
+  exit 2
+fi
 echo "core-push-lint: RED ${head:0:7}"
 exit 1
