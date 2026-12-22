@@ -32,7 +32,22 @@ on every screen.
    }
    ```
 
-   With it, set `"resume_command": "claude --resume {name}"`.
+   For PowerShell, in the file `$PROFILE` names (not yet run on a Windows machine):
+
+   ```powershell
+   function claude {
+     $brain = "$HOME\brain"
+     $here = "$PWD\".StartsWith("$brain\", [StringComparison]::OrdinalIgnoreCase)
+     if ($here -and ($args.Count -eq 0 -or $args[0] -cin '-r', '--resume')) {
+       node "$brain\core\helpers\session-start.cjs" start - @args
+     } else {
+       $exe = Get-Command claude -CommandType Application | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1
+       & $exe.Source @args
+     }
+   }
+   ```
+
+   With either one, set `"resume_command": "claude --resume {name}"`.
 3. Name projects and areas when a session should load less:
 
    ```json
@@ -50,8 +65,9 @@ on every screen.
    ```
 
    What a project does not load of the areas is off for that one session; nothing on disk changes. What stands in no area is
-   always there, and a project without `loads` gets everything. `off` in an area takes any further setting that switches
-   something off, for example `{"disableClaudeAiConnectors": true}`. Skills inside a plugin cannot be hidden one by one.
+   always there, and a project without `loads` gets everything. `off` in an area takes one further setting,
+   `{"disableClaudeAiConnectors": true}`. Anything else there, and the core's own plugin in `plugins`, is left out and named in one
+   line at the start: this file cannot switch off a gate or a permission. Skills inside a plugin cannot be hidden one by one.
 
 Projects are also every `docs/<name>/` of a registered ledger and every project confirmed in an earlier start.
 

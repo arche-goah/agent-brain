@@ -107,6 +107,19 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   write(path.join(B, '.claude', 'settings.local.json'), { disabledMcpjsonServers: ['old'] });
   r = await go(['technical', 'website'], []); ok("the brain's own switched-off servers are not copied, claude merges the lists", r.set.disabledMcpjsonServers.join() === 'desk', r.set);
 
+  console.log('- an area cannot switch the core or a gate off');
+  const gate = { plugins: ['brain-core@m', 'brain-core-next@m', 'print@m'], off: { disableAllHooks: true, permissions: { allow: ['Bash'] }, enabledPlugins: { 'brain-core@m': false }, disableClaudeAiConnectors: true } };
+  const warned = []; const err = console.error; console.error = (t) => warned.push(String(t));
+  write(rules, { ...DATA, areas: { ...DATA.areas, print: gate } }); r = await go(['technical', 'website'], []);
+  const again = await go(['-', '--resume', r.env.CLAUDE_SESSION_RECORD], []);
+  write(rules, { ...DATA, areas: { ...DATA.areas, print: { off: { disableClaudeAiConnectors: false } } } }); const wrong = await go(['technical', 'website'], []);
+  write(rules, DATA); const lines = warned.splice(0); await go(['technical', 'website'], []); console.error = err;
+  ok('the core plugin and every key outside the list stay out, the session starts', JSON.stringify(r.set) === JSON.stringify({ enabledPlugins: { 'stage@m': false, 'shared@m': false, 'print@m': false }, disabledMcpjsonServers: ['desk'], disableClaudeAiConnectors: true }) && r.args.includes('--session-id'), r.set);
+  ok('a resume leaves them out too', JSON.stringify(again.set) === JSON.stringify(r.set), again.set);
+  ok('one line names what was left out', lines.length === 3 && ['brain-core@m', 'brain-core-next@m', 'disableAllHooks', 'permissions', 'enabledPlugins'].every((x) => lines[0].includes(x)) && !lines[0].includes('\n') && !lines[0].includes('Connectors'), lines);
+  ok('a listed key with another value stays out', !('disableClaudeAiConnectors' in wrong.set) && (lines[2] || '').includes('disableClaudeAiConnectors'), wrong.set);
+  ok('nothing left out: no line', warned.length === 0, warned);
+
   console.log('- more later, other kind');
   write(path.join(CFG, 'plugins', 'installed_plugins.json'), { plugins: { 'stage@m': [{ installPath: path.join(T, 'stage') }] } });
   write(path.join(T, 'stage', 'skills', 'dimmer', 'SKILL.md'), 'x');
@@ -173,6 +186,30 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   write(rules, { ...DATA, screens: { kind: 'Neue Session?' }, kinds: { technical: { label: 'Technisch', words: ['technisch'] } }, words: { filler: ['bitte'] } });
   r = await go(['-'], ['bitte web technisch']); ok("the brain's texts and words", r.text.includes('Neue Session?') && r.rec.name === 'technisch-website', r);
   write(rules, DATA);
+
+  console.log('- the Windows start: what spawn gets (the real run on Windows is not measured here)');
+  const exe = 'C:\\Program Files\\claude.exe'; const shim = 'C:\\npm dir (x)\\claude.cmd';
+  r = S.winStart(exe, ['%PATH%', 'dir\\', 'x" & echo INJECTED']);
+  ok('an exe gets the arguments as they are, without a shell', r.file === exe && r.args.join('|') === '%PATH%|dir\\|x" & echo INJECTED' && !r.options.shell, r);
+  for (const [name, arg, want] of [
+    ['a plain word', 'web', '^^^"web^^^"'],
+    ['a blank', 'a b', '^^^"a^^^ b^^^"'],
+    ['%VAR%', '%PATH%', '^^^"^^^%PATH^^^%^^^"'],
+    ['%VAR:~0,5%', '%PATH:~0,5%', '^^^"^^^%PATH^^^:~0^^^,5^^^%^^^"'],
+    ['a trailing backslash', 'dir\\', '^^^"dir\\\\^^^"'],
+    ['an embedded quote', 'say "hi"', '^^^"say^^^ \\^^^"hi\\^^^"^^^"'],
+    ['a backslash before a quote', 'a\\"b', '^^^"a\\\\\\^^^"b^^^"'],
+    ['a quote that would end the argument', 'x" & echo INJECTED & rem "', '^^^"x\\^^^"^^^ ^^^&^^^ echo^^^ INJECTED^^^ ^^^&^^^ rem^^^ \\^^^"^^^"'],
+    ['an empty argument', '', '^^^"^^^"'],
+  ]) {
+    r = S.winStart(shim, [arg]);
+    ok(`a .cmd: ${name}`, r.args.join(' ') === `/d /s /c "C:\\npm^ dir^ ^(x^)\\claude.cmd ${want}"` && r.options.windowsVerbatimArguments === true && !r.options.shell, r.args);
+  }
+  for (const f of ['one/claude', 'one/claude.cmd', 'two/claude.cmd', 'two/claude.exe']) write(path.join(T, 'win', f), 'x');
+  const dir = (n) => path.join(T, 'win', n);
+  ok('the first folder on PATH wins, a file without extension does not count', S.winClaude([dir('none'), dir('one'), dir('two')].join(';')) === path.join(dir('one'), 'claude.cmd'));
+  ok('in one folder the exe wins', S.winClaude([`"${dir('two')}"`, dir('one')].join(';')) === path.join(dir('two'), 'claude.exe'));
+  ok('none on PATH: the bare name, so the start says what failed', S.winClaude(dir('none')) === 'claude');
 
   if (process.platform !== 'win32') {
     console.log('- the real start, with a stub claude');

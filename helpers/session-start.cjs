@@ -99,7 +99,13 @@ function areasOf(kind, topic, added, root, data) {
   const on = Object.keys(data.areas).filter((a) => loads.includes(a) || (added || []).includes(a));
   return { on, off: Object.keys(data.areas).filter((a) => !on.includes(a)), unknown: loads.filter((a) => !data.areas[a]) };
 }
-/** The settings that leave the off areas out of this one session. What an area that is on also names stays. Only the areas'
+/** All an area's `off` may set, with this value only. This data file must not loosen a gate or a permission: no hooks,
+ *  permissions, env or plugin list here, and never the core's own plugin, which carries the gates (review of #1209). */
+const OFF = { disableClaudeAiConnectors: true };
+const isCore = (plugin) => /^\s*brain-core/i.test(plugin);
+
+/** -> {set, refused}. set = the settings that leave the off areas out of this one session; refused = what they may
+ *  not name. What an area that is on also names stays. Only the areas'
  *  own names: claude adds this file's lists to those of the brain's settings files (docs, "Lists merge instead of
  *  overriding"; measured for disabledMcpjsonServers 2026-12-22, claude 2.1.356, macOS). */
 function settings(split, data) {
@@ -107,11 +113,12 @@ function settings(split, data) {
   const out = (key) => uniq(pick(split.off, key)).filter((x) => !pick(split.on, key).includes(x));
   const s = {};
   const all = (names, v) => Object.fromEntries(names.map((n) => [n, v]));
-  if (out('plugins').length) s.enabledPlugins = all(out('plugins'), false);
+  const plugins = out('plugins').filter((p) => !isCore(p)); const refused = out('plugins').filter(isCore);
+  if (plugins.length) s.enabledPlugins = all(plugins, false);
   if (out('skills').length) s.skillOverrides = all(out('skills'), 'user-invocable-only');
   if (out('servers').length) s.disabledMcpjsonServers = out('servers');
-  for (const a of split.off) for (const [k, v] of Object.entries(data.areas[a].off || {})) s[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...s[k], ...v } : v;
-  return s;
+  for (const a of split.off) for (const [k, v] of Object.entries(data.areas[a].off || {})) { if (Object.hasOwn(OFF, k) && v === OFF[k]) s[k] = v; else refused.push(k); }
+  return { set: s, refused: uniq(refused) };
 }
 const areaLabel = (a, data) => data.areas[a].label || a;
 const command = (what, id) => `node "${__filename}" ${what} --session ${id}`;
@@ -275,7 +282,9 @@ async function plan(argv, root, data, ask, say) {
     if (!split) return { split, args: [] };
     const file = path.join(root, '.claude-state', 'session-start', `${id}.json`);  // a file: no shell has to quote JSON
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(settings(split, data)));
+    const { set, refused } = settings(split, data);
+    if (refused.length) console.error(`session-start: an area in session-kinds.json may not switch this off, left out: ${refused.join(', ')}`);
+    fs.writeFileSync(file, JSON.stringify(set));
     return { split, args: ['--settings', file] };
   };
   if (['-r', '--resume'].includes(rest[0]) && rest[1] && !rest[1].startsWith('-')) {
@@ -310,11 +319,30 @@ async function plan(argv, root, data, ask, say) {
   return { args: [...args, '--session-id', id, '--name', rec.name], env: { CLAUDE_SESSION_RECORD: id }, rec };
 }
 
+/** The claude that cmd would take from this PATH: the first folder that has one, in it the exe before a shim. */
+function winClaude(searchPath) {
+  for (const d of String(searchPath || '').split(';').map((x) => x.replace(/"/g, '')).filter(Boolean)) {
+    for (const ext of ['.exe', '.bat', '.cmd']) if (fs.existsSync(path.join(d, `claude${ext}`))) return path.join(d, `claude${ext}`);
+  }
+  return 'claude';
+}
+/** What spawn gets on Windows. An exe needs no shell. A .cmd runs only through cmd, which reads the line twice (its own
+ *  line, then the shim's %*): each argument is quoted for the program (backslashes before a quote doubled), then every
+ *  sign cmd knows, the quotes too, gets a caret for each reading. The caret before the closing % (and before a colon)
+ *  leaves no variable of that name, so nothing expands. A line break in an argument cannot be passed through cmd. */
+function winStart(file, args) {
+  if (!/\.(cmd|bat)$/i.test(file)) return { file, args, options: {} };
+  const caret = (s) => s.replace(/[()[\]%!^"`<>&|;, *?]/g, '^$&');
+  const quoted = args.map((a) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`);
+  const line = [caret(file), ...quoted.map((q) => caret(caret(q)).replace(/:/g, '^^^:'))].join(' ');
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], options: { windowsVerbatimArguments: true } };
+}
+
 function run(args, env, root) {
   const e = { ...process.env };
   for (const k of ['CLAUDE_SESSION_KIND', 'CLAUDE_SESSION_TOPIC', 'CLAUDE_SESSION_RECORD']) delete e[k];  // a start from another session's shell inherits nothing
-  const win = process.platform === 'win32';  // claude may be a .cmd there, which only a shell runs
-  const child = spawn('claude', win ? args.map((a) => `"${a.replace(/"/g, '\\"')}"`) : args, { stdio: 'inherit', shell: win, cwd: env.CLAUDE_SESSION_RECORD ? root : process.cwd(), env: { ...e, ...env } });
+  const c = process.platform === 'win32' ? winStart(winClaude(process.env.PATH), args) : { file: 'claude', args, options: {} };
+  const child = spawn(c.file, c.args, { ...c.options, stdio: 'inherit', cwd: env.CLAUDE_SESSION_RECORD ? root : process.cwd(), env: { ...e, ...env } });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (sig !== 'SIGINT') child.kill(sig); });  // Ctrl-C is claude's own
   child.on('error', (x) => { console.error(`claude did not start: ${x.message}`); process.exitCode = 127; });
   child.on('exit', (code, sig) => { process.exitCode = code === null ? (sig ? 1 : 0) : code; });
@@ -371,7 +399,7 @@ function confirmNew(id, root) {
   return `"${rec.label}" is a project of this brain now.`;
 }
 
-module.exports = { projects, resolve, related, areasOf, settings, context, makeRecord, read, dialog, plan, nameOf, area, change, confirmNew };
+module.exports = { projects, resolve, related, areasOf, settings, winClaude, winStart, context, makeRecord, read, dialog, plan, nameOf, area, change, confirmNew };
 
 if (require.main === module) {
   const argv = process.argv.slice(2); const verb = argv.shift();
