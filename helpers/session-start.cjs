@@ -99,18 +99,17 @@ function areasOf(kind, topic, added, root, data) {
   const on = Object.keys(data.areas).filter((a) => loads.includes(a) || (added || []).includes(a));
   return { on, off: Object.keys(data.areas).filter((a) => !on.includes(a)), unknown: loads.filter((a) => !data.areas[a]) };
 }
-/** The settings that leave the off areas out of this one session. What an area that is on also names stays. */
-function settings(split, root, data) {
+/** The settings that leave the off areas out of this one session. What an area that is on also names stays. Only the areas'
+ *  own names: claude adds this file's lists to those of the brain's settings files (docs, "Lists merge instead of
+ *  overriding"; measured for disabledMcpjsonServers 2026-12-22, claude 2.1.356, macOS). */
+function settings(split, data) {
   const pick = (ids, key) => ids.flatMap((a) => data.areas[a][key] || []);
   const out = (key) => uniq(pick(split.off, key)).filter((x) => !pick(split.on, key).includes(x));
   const s = {};
   const all = (names, v) => Object.fromEntries(names.map((n) => [n, v]));
   if (out('plugins').length) s.enabledPlugins = all(out('plugins'), false);
   if (out('skills').length) s.skillOverrides = all(out('skills'), 'user-invocable-only');
-  if (out('servers').length) {
-    const had = ['settings.json', 'settings.local.json'].flatMap((f) => (readJson(path.join(root, '.claude', f)) || {}).disabledMcpjsonServers || []);
-    s.disabledMcpjsonServers = uniq([...had, ...out('servers')]);
-  }
+  if (out('servers').length) s.disabledMcpjsonServers = out('servers');
   for (const a of split.off) for (const [k, v] of Object.entries(data.areas[a].off || {})) s[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...s[k], ...v } : v;
   return s;
 }
@@ -276,7 +275,7 @@ async function plan(argv, root, data, ask, say) {
     if (!split) return { split, args: [] };
     const file = path.join(root, '.claude-state', 'session-start', `${id}.json`);  // a file: no shell has to quote JSON
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(settings(split, root, data)));
+    fs.writeFileSync(file, JSON.stringify(settings(split, data)));
     return { split, args: ['--settings', file] };
   };
   if (['-r', '--resume'].includes(rest[0]) && rest[1] && !rest[1].startsWith('-')) {

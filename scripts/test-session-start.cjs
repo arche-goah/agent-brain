@@ -105,7 +105,7 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   r = await go(['creative', 'river light'], []); ok('per kind: the creative one loads none', r.set.enabledPlugins['stage@m'] === false, r.set);
   r = await go(['technical', 'garden'], []); ok('a project without areas loads everything', !r.set && !context(r.env.CLAUDE_SESSION_RECORD).includes('NOT LOADED'), r);
   write(path.join(B, '.claude', 'settings.local.json'), { disabledMcpjsonServers: ['old'] });
-  r = await go(['technical', 'website'], []); ok('a server the brain has switched off stays off', r.set.disabledMcpjsonServers.join() === 'old,desk', r.set);
+  r = await go(['technical', 'website'], []); ok("the brain's own switched-off servers are not copied, claude merges the lists", r.set.disabledMcpjsonServers.join() === 'desk', r.set);
 
   console.log('- more later, other kind');
   write(path.join(CFG, 'plugins', 'installed_plugins.json'), { plugins: { 'stage@m': [{ installPath: path.join(T, 'stage') }] } });
