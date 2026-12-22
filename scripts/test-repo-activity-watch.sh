@@ -281,6 +281,27 @@ seed og4; mkdir -p "$T/state/github-outage.d"; echo 3 > "$T/state/github-outage.
 out=$(run og4 "acme/o1" FAKE_FAIL="o1.open" FAKE_FAIL_MSG="HTTP 502: Bad Gateway")
 has   "a dead run's outage file does not silence the next outage" "WATCH-ERROR GitHub unreachable or degraded" "$out"
 out=$(run og4 "acme/o1")
+# 2026-12-22 (macOS instance): GitHub refused with a rate limit while its counter showed 3352 of 5000 free - one line per
+# repo and channel, and every watch kept its pace.
+RL="GraphQL: API rate limit already exceeded for user ID 1."
+seed og5; out=$(run og5 "acme/o1 acme/o2" FAKE_FAIL="$FAILS" FAKE_FAIL_MSG="$RL" FAKE_RATE="$full")
+[[ $(count "WATCH-ERROR" "$out") -eq 1 ]] && ok || bad "a refused rate limit is one outage line" "$out"
+has   "the line carries GitHub's own words" "API rate limit already exceeded" "$out"
+out=$(run og5 "acme/o1 acme/o2")
+[[ $(count "readable again" "$out") -eq 1 ]] && ok || bad "and one line when it reads again" "$out"
+# The pace: a stand-in sleep logs each 5 s step and ends the watch at the 12th. Steps before the second round = the wait.
+mkdir -p "$T/pace"
+printf '%s\n' '#!/usr/bin/env bash' 'echo step >> "$FAKE_LOG"' '[ "$(grep -c step "$FAKE_LOG")" -lt 12 ] || kill "$PPID"' > "$T/pace/sleep"
+chmod +x "$T/pace/sleep"
+pace() {  # pace <tag> <gh error>: 5 s steps between the first and the second round, interval 5, stretch 4
+  seed "$1"; : > "$T/pace.log"
+  env PATH="$T/pace:$T/bin:$PATH" FAKE_DIR="$D" FAKE_LOG="$T/pace.log" FAKE_FAIL="o1.open" FAKE_FAIL_MSG="$2" \
+      FAKE_RATE="$full" WATCH_RATE_STRETCH=4 REPO_ACTIVITY_STATE_DIR="$T/state" REPO_ACTIVITY_TAG="$1" GH_WATCH_REPOS="acme/o1" \
+      COLLAB_WATCH_CLONE_ROOT="$T/clones" bash "$W" 5 >/dev/null 2>&1
+  awk '/step/ { n++ } /^api/ && n { print n; exit }' "$T/pace.log"
+}
+n=$(pace og6 "$RL"); [[ "$n" == 4 ]] && ok || bad "a refused rate limit stretches the wait although the counter is full" "steps: $n"
+n=$(pace og7 "HTTP 502: Bad Gateway"); [[ "$n" == 1 ]] && ok || bad "another outage keeps the pace (control)" "steps: $n"
 
 echo "120 comments across rounds with a page of 50: all of them, none twice"
 # 70 now, 50 more after the first round, a tie (two comments in one second) on the page boundary,
