@@ -102,7 +102,7 @@ Arming IS the order. Observation mode ("only report", "do not merge") is the exp
 opt-out and holds for that session only.
 
 0. **A PR into `train/next` goes in by its risk** (`docs/content-review.md`, "Merge trains", the one place for the
-   rule): low and medium once the author's fast lint is done and its PR CI is green (`ci-watch.sh`, exit 0) — no
+   rule): low and medium once its PR CI is green (`ci-watch.sh`, exit 0) — no local lint, no
    content review before it, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`,
    `merge-request-gate.cjs` pass it); `Risk: high` only after the two reviews named there. The gates pass a high one
    too, so the watch reads the `Risk:` line before it merges. Members are reviewed rolling or at the train head;

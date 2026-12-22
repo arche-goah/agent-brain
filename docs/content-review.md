@@ -122,8 +122,8 @@ its prose still HOLDS (a negative verdict, a finding), it no longer passes.
 ## Merge trains — one review at the train head
 
 **The release path `train/next` (operator, translated - 2026-12-08: "a review of the whole train by the second side"; 2026-12-10:
-"no loose features, the review traceable").** A PR into `train/next` merges on the author's fast lint and its
-automatic PR CI — no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
+"no loose features, the review traceable").** A PR into `train/next` merges on its automatic
+PR CI — no local lint (a member owes no stamp), no content review of its own, no merge lint (the merged tree is the head the PR CI judged), no hand OS check at its head (`merge-request-gate.cjs`).
 This is the ONE place for what a member needs before it goes in; the skills, the rules and an instance's own release
 rules point here:
 
