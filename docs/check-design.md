@@ -49,7 +49,8 @@ The same ten classes as questions to an EXISTING check, and the form a finding t
    the line or the line above - `exit 0` on a missing subject, a catch/except that allows or returns empty, `|| true`,
    a block asserted by the gate's name. The sites that existed when the lint arrived are its baseline
    (`scripts/check-idiom-baseline.json`), which only shrinks. On a PR CI judges only the files the PR changes
-   (`--changed <base>`), so a file the branch does not touch is never red for a baseline another branch rewrote.
+   (`--changed <base>`), so a file the branch does not touch is never red for a baseline another branch rewrote; the full run on
+   `train/next` and a tag judge all files.
 3. **Counts against main** (`scripts/fixture-counts.py`, the fixture step of CI): every suite prints
    `RESULT <pass>/<total>`; a suite main counts that prints no line, or fewer cases than main counts, is red, and a new
    suite without the line is red. A deliberate drop is said under `lowered` with its reason. The same step finds every

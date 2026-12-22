@@ -31,6 +31,13 @@ while IFS= read -r repo; do
   line=$(gh api "repos/$owner/$repo/code-scanning/alerts?state=open&per_page=100" \
     --jq '"\(length) \([.[].most_recent_instance.location.path | split("/")[:2] | join("/")] | unique | join(","))"' \
     2>/dev/null) || continue
+  # the default branch only, without a ref: the core scans its rolling branch too, a finding there shows nowhere else
+  if [ "${line%% *}" = 0 ]; then
+    line=$(gh api "repos/$owner/$repo/code-scanning/alerts?state=open&per_page=100&ref=refs/heads/train/next" \
+      --jq '"\(length) \([.[].most_recent_instance.location.path | split("/")[:2] | join("/")] | unique | join(","))"' \
+      2>/dev/null) || continue
+    line="$line, train/next"
+  fi
   n=${line%% *}
   [ "${n:-0}" -gt 0 ] 2>/dev/null || continue
   total=$((total + n))
