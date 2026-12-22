@@ -19,6 +19,8 @@ eq "a subshell splits (control)" 'echo $(git log) (cd x)' '["echo","git log)","c
 wt() { node -e 'const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets(process.argv[2]).sort()))' "$S" "$1"; }
 te() { local got; got="$(wt "$2")"; [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got, wanted $3"; }
 te "a redirection is a target" 'make > build/out.log 2>&1' '["build/out.log"]'
+# deep read of #1143: from the second file on, forEach's index counted as proven and the unresolved word became a target
+te "an unresolved word is no target behind another file either" 'mkdir -p out/a "$OUT/b"; rm -f out/c "$TMPDIR/d"; ls | tee out/e "$LOG"' '["out/a","out/c","out/e"]'
 te "an append and tee are targets" 'ls >> a.txt; ls | tee -a b/c.txt' '["a.txt","b/c.txt"]'
 te "the destination of cp is the target, not the source" 'cp docs/a.md out/b.md' '["out/b.md"]'
 te "sed -i edits its files, not its script" "sed -i '' 's/a/b/' f.sh g.sh" '["f.sh","g.sh"]'
