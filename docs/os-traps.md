@@ -135,7 +135,8 @@ known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
 note-2026-12-21: scripts/case-register.py +11 - read: paths are joined only to open files; the register path and the
            carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
-known:     scripts/case-register.py=11
+note-2026-12-22: scripts/case-register.py +2 - read: the audit report and the record files are joined only to be opened
+known:     scripts/case-register.py=13
 instances: 5
 repeat:    yes
 status:    closed
@@ -750,7 +751,8 @@ known:     scripts/test-stop-dispatcher.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=1
 known:     scripts/test-text-leaks-notice.sh=12
 note-2026-12-21: scripts/test-case-register.sh +2 - read: both are `grep -q` deciding a case, no report line is rendered
-known:     scripts/test-case-register.sh=2
+note-2026-12-22: scripts/test-case-register.sh +5 - read: the same, `grep -q` / `grep -o | wc` deciding a case
+known:     scripts/test-case-register.sh=7
 instances: 3
 repeat:    yes
 status:    closed
@@ -947,7 +949,8 @@ known:     scripts/shared-reach-check.py=6
 known:     scripts/start-findings.py=4
 known:     scripts/transcript-recall.py=1
 note-2026-12-21: scripts/case-register.py +1 - read: stdout is pinned in __main__ (reconfigure utf-8, newline \n)
-known:     scripts/case-register.py=1
+note-2026-12-22: scripts/case-register.py +1 - read: the same pinned stdout
+known:     scripts/case-register.py=2
 check:     the stderr half — scripts/text-encoding-test.py (AST scan of every git-tracked .py file): a script
 that calls `sys.stdout.reconfigure` must also call `sys.stderr.reconfigure`; negative control inside.
 instances: 1

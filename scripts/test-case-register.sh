@@ -121,6 +121,70 @@ out=$(CRR list); rc=$?
 printf 'status: way-chosen\n' >> "$REG"
 out=$(CRR list); [[ $out == *"carry a field twice"*"r5 (status)"* ]] && ok "list: a field written twice is named" || bad "list dup: $out"
 
+# --- audit: a later audit's count
+RD=docs/maintenance/case-audit-runs
+mkdir -p "$B/$RD"
+for r in r1 r2 r3 r4; do echo "judged t9: ..." > "$B/$RD/$r.md"; done
+echo "judged t9-other only" > "$B/$RD/other.md"
+echo "t9" > "$B/README.md"
+AUD() { local d="$1"; shift; "$PY" "$CR" --root "$(nat "$B")" --today "$d" audit "$@"; }
+before=$(cat "$REG")
+out=$(AUD 2026-12-02 --id t9 --count 0 --of "1 turn" --run README.md); rc=$?
+[[ $rc == 1 && $out == *"no audit run"* && "$(cat "$REG")" == "$before" ]] && ok "audit: a file outside the runs folder is refused, nothing written" || bad "audit outside: rc=$rc $out"
+out=$(AUD 2026-12-02 --id t9 --count 0 --of "1 turn" --run "$RD/other.md"); rc=$?
+[[ $rc == 1 && $out == *"does not name t9"* && "$(cat "$REG")" == "$before" ]] && ok "audit: a run that names only t9-other is refused for t9" || bad "audit unnamed: rc=$rc $out"
+out=$(AUD 2026-12-02 --id t9 --count 0 --of "1 turn" --run "$RD/none.md"); rc=$?
+[[ $rc == 1 && $out == *"cannot be read"* ]] && ok "audit: a missing report is refused" || bad "audit missing: rc=$rc $out"
+out=$(AUD 2026-12-02 --id r5 --count 0 --of "1 turn" --run "$RD/r1.md"); rc=$?
+[[ $rc == 1 && $out == *"measured by a command"* ]] && ok "audit: a case with a command check takes no count" || bad "audit command: rc=$rc $out"
+out=$(AUD 2026-12-02 --id t9 --count 0 --of "session z" --run "$RD/r1.md"); rc=$?
+[[ $rc == 0 && $out == "t9: effective 2026-12-02 (audit: 0 of session z)" ]] && ok "audit: no hit makes the case effective" || bad "audit zero: rc=$rc $out"
+out=$(AUD 2026-12-03 --id t9 --count 2 --of "session a" --run "$RD/r2.md"); rc=$?
+[[ $rc == 1 && $out == *"open — audit found 2 of session z + session a since 2026-11-19 (was effective 2026-12-02"* ]] \
+  && ok "audit: a hit opens an effective case, exit 1" || bad "audit hit: rc=$rc $out"
+out=$(AUD 2026-12-03 --id t9 --count 1 --of "session a" --run "$RD/r2.md")
+[[ $out == *"found 1 of session z + session a "* && "$(grep '^audit-log:' "$REG" | grep -o 'r2.md' | wc -l | tr -d ' ')" == 1 ]] \
+  && ok "audit: the same run again replaces only its own count" || bad "audit same run: $out"
+out=$(AUD 2026-12-04 --id t9 --count 0 --of "1 turn" --run "$RD/r3.md"); rc=$?
+[[ $rc == 0 && $out == *"open — audit found 1 of"* ]] && ok "audit: yesterday's hit is not erased by a zero run today" || bad "audit window: rc=$rc $out"
+out=$(AUD 2026-12-25 --id t9 --count 0 --of "session d" --run "$RD/r4.md"); rc=$?
+[[ $rc == 0 && $out == "t9: effective 2026-12-25 (audit: 0 of session d)" && "$(grep -c '^audit-log:.*r1.md.*r2.md.*r3.md.*r4.md' "$REG")" == 1 ]] \
+  && ok "audit: hits older than the window no longer count, their record stays" || bad "audit old: rc=$rc $out"
+
+# --- dup: one case under two ids
+out=$(CRR dup --id t7x --of t9); rc=$?
+[[ $rc == 1 && $out == *"both ids must stand"* ]] && ok "dup: an unknown id is refused" || bad "dup unknown: rc=$rc $out"
+out=$(CRR dup --id t1 --of t9); rc=$?
+[[ $rc == 0 ]] && grep -A14 '^id: t1$' "$REG" | grep -q '^status: duplicate of t9 2026-12-01$' && grep -q '^related: t9$' "$REG" && grep -q '^related: t1$' "$REG" \
+  && grep -A1 '^related: t9$' "$REG" | tail -1 | grep -qv '^## ' \
+  && ok "dup: the twin is marked, both name each other" || bad "dup: rc=$rc $out"
+out=$(CRR dup --id t9 --of t1); rc=$?
+[[ $rc == 1 && $out == *"itself a duplicate"* ]] && ok "dup: no circle of duplicates" || bad "dup circle: rc=$rc $out"
+
+# --- apply: a decision file goes through the tests of set
+rm -f "$B/symptom-gone"
+NEW a1 todo "test -f nope" "$SH" > /dev/null; NEW a2 todo "test -f nope" "$SH" > /dev/null
+printf 'id\taction\twhy\na1\tcommand: test -f symptom-gone\tmeasures the symptom\na2\tretired: the part was removed on a decision\tremoved\na1\tcommand: rm -f x\twrites\na2\tretired: short\tw\na1\tcommand: test -f nope\t\na1\tdrop: x\ty\n' > "$T/dec.tsv"
+before=$(cat "$REG")
+out=$(CRR apply "$(nat "$T/dec.tsv")"); rc=$?
+[[ $rc == 1 && $out == *"6 line(s) · 2 would be set, nothing written (--write) · 4 refused"* && "$(cat "$REG")" == "$before" ]] \
+  && ok "apply: without --write the register stays, refusals are named" || bad "apply dry: rc=$rc $out"
+out=$(CRR apply "$(nat "$T/dec.tsv")" --write)
+[[ $out == *"2 set · 4 refused"* ]] && grep -A14 '^id: a1$' "$REG" | grep -q '^check: test -f symptom-gone$' \
+  && grep -A14 '^id: a2$' "$REG" | grep -q '^status: retired 2026-12-01 — the part was removed on a decision$' \
+  && ok "apply: --write sets what passes" || bad "apply write: $out"
+
+# --- list: sessions a check would have held, without an entry
+mkdir -p "$B/.claude-state"
+printf '%s\n' '{"at":"2026-11-28T10:00:00Z","session":"aaaaaaaa-1","would_block":true}' '{"at":"2026-11-28T10:00:00Z","session":"bbbbbbbb-1","would_block":false}' \
+  '{"at":"2026-11-10T10:00:00Z","session":"cccccccc-1","would_block":true}' '{"at":"2026-12-01T10:00:00Z","session":"dddddddd-1","would_block":true}' 'no json' \
+  > "$B/.claude-state/root-cause-gate.jsonl"
+out=$(CRR list)
+[[ $out == *"1 session(s) of the last 7 days"*"aaaaaaaa"* && $out != *bbbbbbbb* && $out != *cccccccc* && $out != *dddddddd* ]] \
+  && ok "list: only held sessions of the last 7 days without an entry are named" || bad "list holds: $out"
+printf '\n## note\nid: h1\nincident: session aaaaaaaa\n' >> "$REG"
+out=$(CRR list); [[ $out != *"session(s) of the last 7 days"* ]] && ok "list: an entry that names the session settles it" || bad "list settled: $out"
+
 # --- the register path is instance data; no register is exit 2
 mkdir -p "$B/docs/other"; printf '# r\n' > "$B/docs/other/reg.md"
 printf '{"carrier_register": "docs/other/reg.md"}\n' > "$B/.claude/rules/root-cause-patterns.json"
