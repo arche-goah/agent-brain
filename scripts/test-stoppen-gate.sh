@@ -166,6 +166,15 @@ run_case_turn waiter-bash-live '"CI laeuft. Mache das jetzt, sobald sie gruen is
 run_case_turn waiter-powershell-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$PSBG"
 run_case_turn waiter-monitor-live '"Watcher scharf. Once it reports, I will read the answer."' allow "$CWD" "$MON"
 run_case_turn waiter-wakeup '"Wakeup gesetzt. Arbeite weiter, sobald er feuert."' allow "$DE" "$WAKE"
+# A foreground command the harness moved to the background itself carries no flag; its result record says so.
+FGMOVED="$FG
+"'{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_f1","content":"Command did not complete within its 30s timeout and was moved to the background (ID: b1)."}]},"toolUseResult":{"stdout":"","backgroundTaskId":"b1"}}'
+FGQUOTED="$FG
+"'{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_f1","content":"log: was moved to the background (ID: b1), backgroundTaskId b1"}]},"toolUseResult":{"stdout":"backgroundTaskId"}}'
+run_case_turn waiter-moved-by-harness '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$FGMOVED"
+run_case_turn moved-only-quoted '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGQUOTED"
+run_case_turn moved-and-ended '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+${END/toolu_bg1/toolu_f1}"
 # A Workflow always runs in the background; an Agent counts only when started in the
 # background (review finding from the Windows instance).
 WF='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_wf1","name":"Workflow","input":{"name":"x"}}]}}'

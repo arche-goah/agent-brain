@@ -396,6 +396,16 @@ answers "gh: Not Found (HTTP 404)" > "$T/gh-404.js"
 down "an unreadable PR is held" gh-down.js 2 "the PR of o/r#67 could not be read"
 down "an unreadable dependencies.json is held" gh-nodeps.js 2 "the dependencies.json"
 down "control: a repo without dependencies.json is no suite and passes" gh-404.js 0 ""
+# 2026-12-22: read but broken is told apart from no answer - trying again never clears it, the ways out are named
+content() { printf 'if (process.argv[2] === "api" && /dependencies/.test(process.argv[3])) { process.stdout.write("%s\\n"); process.exit(0); }\nprocess.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"))\n' "$1"; }
+content "$(printf '{broken' | base64)" > "$T/gh-broken.js"; content "" > "$T/gh-empty.js"
+answers "expected an object but got: array ([{])" > "$T/gh-folder.js"
+for k in broken empty folder; do down "a dependencies.json that is no JSON ($k) is held, the way out named" "gh-$k.js" 2 "BETA-MERGE:"; done
+down "  ... and is not called unanswered" gh-broken.js 2 "GitHub answered, but"
+down "no answer names GitHub's own reason, not the command" gh-nodeps.js 2 "dial tcp: i/o timeout"
+down "no answer still says to run the merge again (control)" gh-nodeps.js 2 "Run the same merge again"
+MB="$M"; M="$M # BETA-MERGE: macOS checked, Windows open"
+down "the named way out passes a broken file" gh-broken.js 0 ""; M="$MB"
 
 echo
 [ "$fail" -eq 0 ] && echo "test-merge-request-gate: all checks passed" || echo "test-merge-request-gate: FAILURES"

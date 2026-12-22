@@ -136,6 +136,15 @@ f="$T/run12.jsonl"; { user "work through the open points autonomously"; bash_cmd
 check "a RUNNING line over the real array-shaped async result ends the turn (P6)" "$f" allow
 f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground command only is held (control)" "$f" block
+# 2026-12-22: a foreground command the harness moved to the background itself (its time limit) carries no flag in the call
+moved() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_mv1","content":"was moved to the background (ID: b1)"}]},"toolUseResult":{"stdout":""%s}}\n' "$1"; }
+fgcall() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_mv1","name":"Bash","input":{"command":"bash scripts/x.sh"}}]}}\n'; }
+f="$T/mv1.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ',"backgroundTaskId":"b1"'; asst "$RUN"; } > "$f"
+check "a RUNNING line over a command the harness moved to the background ends the turn" "$f" allow
+f="$T/mv2.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ''; asst "$RUN"; } > "$f"
+check "a RUNNING line over a result that only says so in its text is held (control)" "$f" block
+f="$T/mv3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ',"backgroundTaskId":"b1"'; asst "$RUN"; user "<task-notification><tool-use-id>toolu_mv1</tool-use-id><status>completed</status></task-notification>"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a moved command that reported its end carries no RUNNING line (control)" "$f" block
 # 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
 # after the first hold had no start of its own. A run an EARLIER turn started carries the line while it is alive.
 bgrun() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg1","name":"Bash","input":{"command":"x","run_in_background":true}}]}}\n'; }

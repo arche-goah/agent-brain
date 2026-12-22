@@ -608,8 +608,15 @@ function checkCreate(cmd, ps, cwd, getModel) {
 function checkOrigin(cmd, ps, cwd, getModel) {
   const sw = PO.observe(process.env.CLAUDE_PROJECT_DIR || cwd);   // on every shell call: a switch-off must be seen
   if (!sw || !/\bgh\b/.test(cmd)) return 0;
-  const hits = invocations(cmd, ps, 'gh', ['pr'], ['create']);
+  const creates = (t) => invocations(t, ps, 'gh', ['pr'], ['create']);
+  const hits = creates(cmd);
   if (hits === null ? !/\bgh\s+pr\s+create\b/.test(cmd) : !hits.length) return 0;
+  // Unreadable as a whole (a heredoc, an open quote): the words may be data, so the override counts - unless a line of it
+  // runs the create itself; a line unreadable on its own counts as one when the words stand where a command does.
+  if (hits === null && ESCAPE.test(cmd) && !cmd.split('\n').some((l) => {
+    const h = creates(l);
+    return h ? h.length : /(?:^|[;&|({]|\b(?:then|else|do|env\s[^;&|'"]*|sh\s+-\w*c\s+['"]))\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(l);
+  })) return 0;
   const gone = PO.problems(postedText(cmd, ps, callDir(cmd, ps, cwd, ['create'])), getModel(), sw);
   return gone.length ? block(`the PR body needs:\n  - ${gone.join('\n  - ')}\n` +
     `The writer fills Origin, Model, Risk and the instance key: node ${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')} body --text <sections.md> ` +
@@ -883,7 +890,7 @@ function checkMerge(cmd, ps, cwd) {
   let pr;
   // Held, not passed: on a slow GitHub the review demand vanished in silence (stderr of a passing gate is not shown).
   try { pr = readPr(t.repo, t.nr); } catch (e) {  // CHECK-OK: an unreadable PR is held, not passed
-    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.message).split('\n')[0].slice(0, 120)}), so ` +
+    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.stderr || e.message).trim().split('\n')[0].slice(0, 120)}), so ` +
       'no review of it is checked. Run the same merge again once `gh pr view` answers.');
   }
   // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its

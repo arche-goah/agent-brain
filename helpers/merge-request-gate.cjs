@@ -129,14 +129,16 @@ function readDeps(t) {
   if (seam !== undefined) return seam === 'none' ? null : JSON.parse(require('fs').readFileSync(seam, 'utf8'));
   const fake = process.env.MERGE_REQUEST_GATE_GH;
   if (fake && !process.env.MERGE_REQUEST_GATE_GH_DEPS) return null; // fixture without the seam: not a suite
+  let b64;
   try {
-    const b64 = execFileSync(fake ? process.execPath : 'gh', [...(fake ? [fake] : []), 'api', `repos/${t.repo}/contents/dependencies.json`, '--jq', '.content'],
+    b64 = execFileSync(fake ? process.execPath : 'gh', [...(fake ? [fake] : []), 'api', `repos/${t.repo}/contents/dependencies.json`, '--jq', '.content'],
       { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
-    return JSON.parse(Buffer.from(b64.replace(/\s/g, ''), 'base64').toString('utf8'));
   } catch (e) {
     if (/HTTP 404/.test(String(e.stderr || ''))) return null;
+    if (/expected an object but got/.test(String(e.stderr || ''))) e.broken = true;   // a folder of that name
     throw e;
   }
+  try { return JSON.parse(Buffer.from(b64.replace(/\s/g, ''), 'base64').toString('utf8')); } catch (e) { e.broken = true; throw e; }
 }
 
 const BASE_MERGE_RX = /^Merge branch '[^']+' into /;
@@ -243,10 +245,13 @@ function uncovered(pr, deps, repo, nr) {
 /** A merge whose PR cannot be read is held: passing it dropped every check below in silence (the dispatcher shows a
  * gate's stderr only on a refusal), exactly while GitHub answered slowly (2026-12-21). */
 function unread(t, what, e) {
-  console.error(
-    `BLOCKED (merge-request-gate): ${what} of ${t.repo}#${t.nr} could not be read from GitHub ` +
-    `(${String((e && (e.code || e.message)) || e).split('\n')[0].slice(0, 120)}), so nothing about this merge is checked.\n` +
-    'Run the same merge again once `gh pr view` answers.');
+  const why = String((e && (e.code || e.stderr || e.message)) || e).trim().split('\n')[0].slice(0, 120);
+  console.error(e && e.broken
+    ? `BLOCKED (merge-request-gate): GitHub answered, but ${what} of ${t.repo}#${t.nr} is no readable JSON file (${why}).\n` +
+      'The same merge again changes nothing: repair the file on the default branch first, or merge as a beta - add ' +
+      '`# BETA-MERGE: <system checked>, <other> open` to the call and say the same in the PR.'
+    : `BLOCKED (merge-request-gate): ${what} of ${t.repo}#${t.nr} could not be read from GitHub (${why}), ` +
+      'so nothing about this merge is checked.\nRun the same merge again once `gh pr view` answers.');
   return 2;
 }
 

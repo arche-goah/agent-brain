@@ -184,6 +184,22 @@ rm -f "$PGD/claude-op-owner" "$PGD/MERGE_HEAD"
 git -C "$REPO" rev-parse HEAD > "$GD/MERGE_HEAD"
 probe "shared checkout, merge open, no owner"           "$TWO" "git -C $REPO_N add a.txt"           block sess-B
 rm -f "$GD/MERGE_HEAD"
+# 2026-12-22 (Windows instance, a review agent): `worktree add X && git -C X merge Y` in one command - X does not exist when
+# the hook runs, no owner could be written, and the next call held the session's own merge as foreign.
+NEW="$TMP/throwaway/wt"; NEW_N="$(native "$TMP")/throwaway/wt"; mkdir -p "$TMP/throwaway" "$TMP/.claude-state"
+probe "worktree add and merge in one command"            "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N merge --no-commit other" allow sess-A
+git -C "$REPO" worktree add -q --detach "$NEW"; NGD="$(git -C "$NEW" rev-parse --absolute-git-dir)"
+git -C "$NEW" rev-parse HEAD > "$NGD/MERGE_HEAD"
+probe "  ... another session's write there still holds"    "$TWO" "git -C $NEW_N add a.txt"           block sess-B
+probe "  ... the session's own next call passes"           "$TWO" "git -C $NEW_N add a.txt"           allow sess-A
+[ "$(cat "$NGD/claude-op-owner" 2>/dev/null)" = "sess-A" ] && ok "  ... and the owner is written down" || bad "owner not written after the first own call"
+probe "  ... and the other session is still held"          "$TWO" "git -C $NEW_N add a.txt"           block sess-B
+rm -f "$NGD/claude-op-owner"; touch -t 203001010000 "$NGD/MERGE_HEAD"
+probe "a later merge there with no owner is held (control)" "$TWO" "git -C $NEW_N add a.txt"          block sess-A
+git -C "$NEW" rev-parse HEAD > "$NGD/MERGE_HEAD"; rm -f "$NGD/MERGE_HEAD"; git -C "$NEW" rev-parse HEAD > "$NGD/MERGE_HEAD"
+printf '%s STARTS sess-B %s\n' "$(node -p 'new Date().toISOString()')" "$NEW_N" >> "$TMP/.claude-state/shared-working-copy-guard.log"
+probe "a peer's later start in the same place wins (control)" "$TWO" "git -C $NEW_N add a.txt"        block sess-A
+git -C "$REPO" worktree remove --force "$NEW"
 
 echo "one session, uncommitted work in the checkout (2026-11-03):"
 # measured: `git switch -c` ran in the operator's project checkout over their uncommitted settings — the guard held only

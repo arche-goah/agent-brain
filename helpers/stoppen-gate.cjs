@@ -273,6 +273,10 @@ function analyze(transcriptPath) {
     if (msg.role === 'user') {
       for (const m of textOf(msg.content).matchAll(WAITER_END)) ended.add(m[1]);
       for (const id of asyncLaunches(msg.content)) armed.add(id);
+      // a foreground command the harness moved itself (its time limit, auto-background): only its own result field says so
+      if (d.toolUseResult && d.toolUseResult.backgroundTaskId && Array.isArray(msg.content)) {
+        for (const b of msg.content) if (b && b.type === 'tool_result') armed.add(b.tool_use_id);
+      }
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {

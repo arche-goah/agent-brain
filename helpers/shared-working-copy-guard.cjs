@@ -287,11 +287,26 @@ function openOperation(gd) {
   return OP_STATES.find((s) => fs.existsSync(path.join(gd, s))) || null;
 }
 
+// `git worktree add X && git -C X merge Y` in ONE command: when the hook runs, X does not exist, so there is no git dir to
+// write the owner into, and the session's next call met its own merge as "no owner recorded". The start is written to
+// this guard's log instead. The LAST such line for the checkout names who started it (a peer's later start wins), and
+// only for an operation opened within ten minutes of it: a later one, begun there by a peer's script, stays held.
+function logLine(project, line) {
+  try { fs.appendFileSync(path.join(project, '.claude-state', 'shared-working-copy-guard.log'), `${new Date().toISOString()} ${line}\n`); } catch (_) {}
+}
+function startedBy(project, top, opPath) {
+  let lines = [];
+  try { lines = fs.readFileSync(path.join(project, '.claude-state', 'shared-working-copy-guard.log'), 'utf8').split('\n'); } catch (_) { return ''; }  // CHECK-OK: no log = nobody recorded a start = the hold stands
+  for (const l of lines.reverse()) {
+    const m = /^(\d{4}-\S+Z) STARTS (\S+) (.+)$/.exec(l);
+    if (!m || !fs.existsSync(m[3]) || topLevel(m[3]) !== top) continue;
+    try { return Math.abs(fs.statSync(opPath).mtimeMs - Date.parse(m[1])) < 10 * 60 * 1000 ? m[2] : ''; } catch (_) { return ''; }  // CHECK-OK: the operation ended meanwhile = nobody's = the hold stands
+  }
+  return '';
+}
+
 function deny(reason, project, cmd) {
-  try {
-    fs.appendFileSync(path.join(project, '.claude-state', 'shared-working-copy-guard.log'),
-      `${new Date().toISOString()} BLOCKED: ${cmd.slice(0, 200)}\n`);
-  } catch (_) {}
+  logLine(project, `BLOCKED: ${cmd.slice(0, 200)}`);
   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
   process.exit(0);
 }
@@ -328,7 +343,10 @@ process.stdin.on('end', () => {
   const startedHere = new Set();
   for (const call of calls) {
     const top = topLevel(call.repo);
-    if (!top) continue;
+    if (!top) {
+      if (sid && !fs.existsSync(call.repo) && (judge(call) || {}).starts) logLine(project, `STARTS ${sid} ${call.repo}`);
+      continue;
+    }
     const gd = gitDir(top);
     if (!gd) continue;
     const isPrivate = SCRATCHPAD_RE.test(top + path.sep);
@@ -361,6 +379,10 @@ process.stdin.on('end', () => {
       // a checkout in ANOTHER session's scratchpad keeps holding.
       const pathSession = (/[\\/]([0-9a-f-]{36})[\\/]/.exec(top + path.sep) || [])[1] || '';
       const ownPrivate = isPrivate && !owner && (!pathSession || !sid || pathSession === sid);
+      if (!owner && sid && !ownPrivate && startedBy(project, top, path.join(gd, op)) === sid) {
+        owner = sid;
+        try { fs.writeFileSync(ownerPath, sid + '\n'); } catch (_) {}  // CHECK-OK: only saves the next lookup; unwritten = the log is read again
+      }
       if (owner !== sid && !marker && !ownPrivate) {
         deny(`SHARED WORKING COPY (${top}): a ${op.replace(/_HEAD$/, '').toLowerCase()} is in progress that THIS session did not start` +
           (owner ? ` (owner session ${owner.slice(0, 8)}…)` : ' (no owner recorded — started outside a guarded session)') +
