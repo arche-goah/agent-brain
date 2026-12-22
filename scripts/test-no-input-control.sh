@@ -265,6 +265,8 @@ $P "old form => $SI now held"
 cd /x && git -C /x add a && git -C /x commit -q -am "f = $SI is held; $SK \"a\" too" 2>&1 | tail -2
 gh api repos/o/r/issues/1/comments -f body="calls($SI, $KE)" --jq .id
 git commit --message="calls($SI, $KE)" -- a.md
+gh pr comment 1 -b "calls($SI, $KE)"
+gh pr create -t "f = $SI" -b "calls($SI, $KE)"
 git.exe commit --message "it's f = $SI, for 5 \$ or \$x"
 gh pr create -R o/r --title 'f = $SI' --body 'the '' calls($SI, $KE)'
 git -C "/a b" commit -q -m "f = $SI" -m "calls($SI, $KE)" && git push -q -u origin HEAD:refs/heads/x; git log -1 --format='%h %s' | head -1
@@ -310,6 +312,12 @@ $C "u.$SI(1)"; git diff "--ext-diff"
 $C "u.$SI(1)"; git push "ext::sh -c x"
 $C "u.$SI(1)"; git push --receive-pack=k origin
 $C "u.$SI(1)" -e
+$C "u.$SI(1)" && git log -1 -b --output=.git/config --format=%B && git status
+$C "u.$SI(1)" && git log -1 -m --output=.git/config --format=%B && git status
+$C "u.$SI(1)" && git diff -b --output=k
+$C "u.$SI(1)" && git status -m --exec-path=/x
+$C -m --template=k -m "u.$SI(1)"
+$C "u.$SI(1)" -b --template=k
 $C "u.$SI(1)"; X=git; unknown
 $C \$'it\\'s'; powershell -Command "u.$SI(1)" #'
 CODE

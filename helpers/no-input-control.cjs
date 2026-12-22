@@ -163,7 +163,9 @@ const GIT_VERB = /^(?:add|commit|diff|log|merge|push|status|tag)$/;
 const GIT_OPTION = /^(?:-[aAbmqsu]+|-\d+|--(?:message|amend|quiet|short|oneline|stat|no-edit|no-ff|no-verify)?|--format=.*)$/s;
 const GH_VERB = /^(?:pr|issue) (?:close|comment|create|edit|merge|review)$|^api \S*\/(?:comments|issues|pulls)\b\S*$/;
 const GH_OPTION = /^(?:-[bfFqRtX]|--(?:approve|base|body|body-file|comment|draft|head|jq|repo|request-changes|squash|title))$/;
-const TEXT_FLAG = /^(?:-[aqs]*m|-b|-t|--message|--body|--title)$/;
+// Which word takes the next one as its text. In git only where -m does: in `git log`, `diff` and `status` -m and -b take no
+// value, and an option stood uncut behind them (`git log -1 -b --output=.git/config`, deep review of #1199).
+const GIT_TEXT = /^(?:commit|merge|tag)$/, GIT_FLAG = /^(?:-[aqs]*m|--message)$/, GH_FLAG = /^(?:-b|-t|--body|--title)$/;
 const TEXT_INLINE = /^(?:--(?:message|body|title)|["']?(?:body|title))=/;
 const ARGUMENT = /^["']?[\w./:](?!.*::)/s;   // no option in quotes, no variable, no `ext::<program>` remote
 function withoutMessages(cmd, ps) {
@@ -180,9 +182,11 @@ function withoutMessages(cmd, ps) {
     if (!git && !/^gh(?:\.exe)?$/.test(w[0])) return cmd;
     const verb = git && w[1] === '-C' ? 3 : 1;
     if (!(git ? GIT_VERB.test(w[verb]) : GH_VERB.test(`${w[1]} ${w[2]}`))) return cmd;
-    for (let i = verb + 1; i < w.length; i++) {
-      if (TEXT_FLAG.test(w[i - 1]) || TEXT_INLINE.test(w[i])) cuts.push(seg[i]);
-      else if (!(git ? GIT_OPTION : GH_OPTION).test(w[i]) && !ARGUMENT.test(w[i])) return cmd;
+    const takesText = (x) => (git ? GIT_TEXT.test(w[verb]) && GIT_FLAG.test(x) : GH_FLAG.test(x));
+    for (let i = verb + 1, text = false; i < w.length; i++) {
+      if (text || TEXT_INLINE.test(w[i])) { cuts.push(seg[i]); text = false; continue; }   // a text is no flag itself (`-m -m <word>`)
+      text = takesText(w[i]);
+      if (!(git ? GIT_OPTION : GH_OPTION).test(w[i]) && !ARGUMENT.test(w[i])) return cmd;
     }
   }
   let out = '', from = 0;
