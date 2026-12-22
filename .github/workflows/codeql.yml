@@ -1,0 +1,45 @@
+# The security scan, on every PR into the train and not only on the release PR.
+#
+# GitHub's default setup scans the default branch and the PRs into it. Members merge into train/next, so their code met
+# the scan for the first time on the release PR: releases 2.1.16 and 2.1.18 each got their findings after the full
+# three-OS run was green, and the fix made a new head and a second full run.
+#
+# Languages, query suite and threat model are the ones the default setup ran. The default setup has to be off: GitHub
+# refuses the upload of this workflow while it is on.
+name: CodeQL
+
+on:
+  push:
+    branches: [main, train/next]
+  pull_request:
+    branches: [main, train/next]
+  schedule:
+    - cron: "41 4 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write   # upload the result, nothing else
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
