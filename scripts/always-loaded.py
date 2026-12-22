@@ -5,7 +5,7 @@ WHY (proving brain 2026-10-08): CLAUDE.md had crept to 258 lines with state, tod
 that belong in ledgers; a recurring diet review cut it back, but nothing showed the creep
 between reviews — growth costs every session and never fails. A bare line limit on CLAUDE.md
 misses the rule files and the memory index loaded beside it, so the measure is the TOTAL:
-CLAUDE.md + .claude/rules/*.md + core/rules/*.md + the MEMORY.md index.
+CLAUDE.md + .claude/rules/**/*.md + core/rules/*.md + the MEMORY.md index.
 
 The baseline is ACCEPTED, not rolled: `--accept` sets it (at the diet review). Every start
 compares against it, so slow creep adds up instead of hiding in small daily steps.
@@ -54,7 +54,7 @@ except (AttributeError, ValueError):
 
 def measure(repo, memory):
     files = [os.path.join(repo, "CLAUDE.md")]
-    files += sorted(glob.glob(os.path.join(repo, ".claude", "rules", "*.md")))
+    files += sorted(glob.glob(os.path.join(repo, ".claude", "rules", "**", "*.md"), recursive=True))
     files += sorted(glob.glob(os.path.join(repo, "core", "rules", "*.md")))
     if memory:
         files.append(memory)
