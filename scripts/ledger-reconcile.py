@@ -1107,6 +1107,7 @@ def main():
         ran = json_file.load(ran_path, missing={}, notes=[]) or {}
     pin = pathlib.Path(a.root) / cfg.get("pin_repo", "core")
     pin = str(pin) if (pin / ".git").exists() else None
+    began = time.time()   # the ledgers are read now: a file edited while the checks run is newer than this result
     r = reconcile(a.root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran)
     if seen is not None:
         seen_path.parent.mkdir(exist_ok=True)
@@ -1123,7 +1124,7 @@ def main():
         res_path = seen_path.with_name("ledger-reconcile.json")
         tmp = res_path.with_name(f"{res_path.name}.{os.getpid()}")
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"at": time.time(), "done_open": r.get("done_open_at", []),
+            json.dump({"at": began, "done_open": r.get("done_open_at", []),
                        "unproven": r.get("unproven_at", []), "regressed": list(r.get("regressed", []))},
                       f, ensure_ascii=False, sort_keys=True)
         os.replace(tmp, res_path)

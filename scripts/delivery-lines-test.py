@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -103,6 +104,20 @@ with tempfile.TemporaryDirectory() as tmp:
     done = {d["id"]: d.get("where") for d in json.loads((root / ".claude-state" / "ledger-reconcile.json").read_text(encoding="utf-8"))["done_open"]}
     check(set(done) == {"shipped", "by-commit", "in-a-suite"} and all("effect not measured" in w for w in done.values()),
           "the start list gets them, with what the line does not prove", done)
+
+    # A ledger edited while the checks run: the result's line numbers are those of the old text (2026-12-22, macOS instance:
+    # an entry with a red check was listed "check green - tick it" after lines had been inserted above it).
+    slow = json.loads((root / ".claude" / "rules" / "ledgers.json").read_text(encoding="utf-8"))
+    (root / ".claude" / "rules" / "ledgers.json").write_text(json.dumps({**slow, "allowed": ["test", "sleep"]}), encoding="utf-8")
+    text = (root / "l.md").read_text(encoding="utf-8")
+    (root / "l.md").write_text(text + ENTRY.format(id="slow", box=" ", check="sleep 2 && test -f absent", exit="other-side"), encoding="utf-8")
+    p = subprocess.Popen([sys.executable, str(HERE / "ledger-reconcile.py"), "--root", str(root)], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, env={**os.environ, "LEDGER_RECONCILE_DELIVERY": str(prs)})
+    time.sleep(1.2)
+    (root / "l.md").write_text("an inserted line\n\n" + text, encoding="utf-8")
+    p.wait()
+    at = json.loads((root / ".claude-state" / "ledger-reconcile.json").read_text(encoding="utf-8"))["at"]
+    check(at < (root / "l.md").stat().st_mtime, "a ledger edited while the checks run is newer than the result", at)
 
     rc, out = run({"": None, "some/suite": PRS["some/suite"]})
     check("the pinned core" in line(out, "could not be read"), "network gone: said once, by repo", out)
