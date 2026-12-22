@@ -45,7 +45,8 @@ They depend on the model and the plan, so they stay instance data.
 - **`threshold_tokens`:** far enough below the window to write the handover in time, about 100k in the measured brain.
 - **`step_tokens`:** larger than the gap from the threshold to the compaction asks once per cycle.
 - **`hard_tokens`:** the hold gives way here even without a handover. It has to lie below the model's real window: about 90 %.
-  A brain that mixes models takes the smallest window it uses.
+  A brain that mixes models takes the smallest window it uses. Set too high, the hold can cost a request: per the harness
+  documentation (read 2026-12-22, not measured here) a blocked compaction that answers a context-limit error makes that request fail.
 
 ## What happens
 
@@ -54,7 +55,7 @@ They depend on the model and the plan, so they stay instance data.
 3. The next auto-compaction goes ahead. The summary is told what the handover does not hold.
 4. After the compaction the session reads the whole handover first. The mark is used up; the next cycle needs a new one.
 
-A manual `/compact` is never held. `off --session <id>` keeps one session from auto-compacting, `on` switches it back.
+A manual `/compact` and the compaction of a sub-agent are never held. `off --session <id>` keeps one session from auto-compacting, `on` switches it back.
 
 ## When the hold gives way
 

@@ -98,6 +98,14 @@ ok(stop(low) === null, 'below the threshold and not held: silent');
 ok(pre(low).code === 2 && nudge(low) !== null, 'a hold below the threshold (a smaller window) asks at once');
 ok(nudge(low) === null, 'and only once');
 
+console.log('[sub-agent]');
+const par = at('par', 120000);
+ok(pre({ ...par, agent_id: 'x' }).code === 0 && !fs.existsSync(path.join(HELD, 'par')) && nudge(par) === null,
+  'its compaction is not held, and the parent is asked for nothing');
+run(['ready', '--session', 'par', HO]);
+ok(run(['post'], { ...par, agent_id: 'x', source: 'compact' }).out === '' && run(['post'], { ...par, source: 'compact' }).out.includes(HO),
+  'and it does not use up the mark of the parent');
+
 console.log('[ended sessions and torn state]');
 pre(at('ended', 500000)); pre(at('waits', 500000));
 const old = (f, days) => { const t = Date.now() / 1000 - days * 86400; fs.utimesSync(f, t, t); };
@@ -113,6 +121,12 @@ const before = fs.readFileSync(SF + '.reader', 'utf8');
 pre(at('waits', 510000));
 ok(fs.readFileSync(SF + '.reader', 'utf8') === before && fs.readFileSync(SF, 'utf8') !== before, 'a save replaces the state file, a reader never sees half of it');
 ok(!fs.readdirSync(path.dirname(SF)).some((f) => f.endsWith('.tmp')), 'and leaves no temp file');
+
+const race = path.join(T, 'race.cjs');   // another session clears `held/` between the two steps of a hold
+fs.writeFileSync(race, `const fs = require('fs'), m = fs.mkdirSync;\nfs.mkdirSync = (d, o) => { const r = m(d, o); if (/held$/.test(String(d))) fs.rmdirSync(d); return r; };\n`);
+fs.rmSync(HELD, { recursive: true, force: true });
+const raced = spawnSync(process.execPath, ['-r', race, HELPER, 'pre'], { input: JSON.stringify({ ...at('race', 500000), trigger: 'auto' }), env, encoding: 'utf8' });
+ok(raced.status === 2 && !fs.existsSync(HELD), `a folder cleared in the middle of a hold does not let the compaction through (exit ${raced.status})`);
 
 console.log('[valves]');
 const hard = pre(at('h', 900000));

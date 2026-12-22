@@ -149,7 +149,7 @@ function nudge(input) {
 function pre(input) {
   const cfg = config();
   const s = sessionOf(input);
-  if (!cfg || !s) return { code: 0 };
+  if (!cfg || !s || input.agent_id) return { code: 0 };   // a sub-agent never hands over; the context read here is its parent's
   const st = load(s);
   const mark = markOf(st);
   const keep = mark ? `Keep everything the handover ${mark} does not hold: running agents, watches and background jobs with their ` +
@@ -166,14 +166,15 @@ function pre(input) {
   }
   save(s, { ...st, ctx, same });
   if (same === 1) record({ session: s, event: 'pre', allowed: false, ctx, off: !!st.off });
-  if (!st.off) hold(s, true);
+  // another session may clear the folder between its two steps: without the marker the hold still stands
+  if (!st.off) try { hold(s, true); } catch (e) { /* the next hold writes it */ } // CHECK-OK: only the mid-turn reminder waits for it
   return { code: 2, err: st.off ? 'compact-handover: auto-compaction is switched off for this session (`on --session <id>` switches it back).'
     : 'compact-handover: auto-compaction held - no handover is marked ready for this session yet. The session goes on uncompacted.' };
 }
 
 function post(input) {
   const s = sessionOf(input);
-  if (input.source !== 'compact' || !config() || !s) return '';
+  if (input.agent_id || input.source !== 'compact' || !config() || !s) return '';
   const st = load(s);
   const mark = markOf(st);
   record({ session: s, event: 'compact', handover: mark || null });

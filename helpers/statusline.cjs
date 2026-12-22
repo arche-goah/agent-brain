@@ -114,7 +114,7 @@ process.stdin.on('end', () => {
   const win0 = compactWin > 0 ? (modelWin > 0 ? Math.min(compactWin, modelWin) : compactWin) : modelWin;
   if (tokens > 0 && win0 > 0) ctx = Math.min(100, tokens / win0 * 100);
   const fmtTok = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`;
-  const of = compactWin > 0 ? ` of ${fmtTok(compactWin)}` + (modelWin > 0 && modelWin !== compactWin ? ` (model ${fmtTok(modelWin)})` : '') : modelWin > 0 ? ` of ${fmtTok(modelWin)}` : '';
+  const of = win0 > 0 ? ` of ${fmtTok(win0)}` + (modelWin > 0 && modelWin !== win0 ? ` (model ${fmtTok(modelWin)})` : '') : '';
   if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%${of}`);
 
   // the mode tile stands apart: two spaces before it, not the field separator

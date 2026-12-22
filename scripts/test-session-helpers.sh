@@ -116,6 +116,9 @@ case "$(usage m-1)" in *"Ctx 80% of 533k (model 1M)"*) ok "statusline computes t
 printf '%s\n' '{"autoCompactWindow":600000,"modelSettings":{"m-1":{"autoCompactWindow":533000}}}' > "$CW/.claude/settings.json"
 case "$(usage m-2)" in *" of 600k (model 1M)"*) ok "statusline reads the plain autoCompactWindow";; *) bad "plain window not named: $(usage m-2)";; esac
 case "$(usage m-1)" in *" of 533k (model 1M)"*) ok "statusline takes the model's own window before the plain one";; *) bad "model window lost: $(usage m-1)";; esac
+# deep read of #1192: the template's 600k on a 200k model read "90% of 600k (model 200k)" - the text names the window counted against
+small="$(printf '{"model":{"id":"m-3"},"workspace":{"project_dir":"%s"},"context_window":{"used_percentage":90,"context_window_size":200000,"current_usage":{"input_tokens":180000}}}' "$XN/cw" | HOME="$XN/nohome" USERPROFILE="$XN/nohome" node "$(resolve helpers/statusline.cjs)" 2>/dev/null)"
+case "$small" in *"(model"*|*600k*) bad "window above the model's own named: $small";; *"Ctx 90% of 200k"*) ok "statusline names the model's window when the compact window lies above it";; *) bad "model window not named: $small";; esac
 printf '%s\n' '{"autoCompactWindow":"auto"}' > "$CW/.claude/settings.json"
 case "$(usage m-2)" in *"Ctx 42% of 1M"*) ok "statusline: \"auto\" names no window";; *) bad "auto read as a window: $(usage m-2)";; esac
 rm -rf "$CW"
