@@ -263,6 +263,10 @@ $P "input calls($SI, $KE) stay held"
 $P "old form => $SI now held"
 cd /x && git -C /x add a && git -C /x commit -q -am "f = $SI is held; $SK \"a\" too" 2>&1 | tail -2
 gh api repos/o/r/issues/1/comments -f body="calls($SI, $KE)" --jq .id
+git commit --message="calls($SI, $KE)" -- a.md
+git.exe commit --message "it's f = $SI, for 5 \$ or \$x"
+gh pr create -R o/r --title 'f = $SI' --body 'the '' calls($SI, $KE)'
+git -C "/a b" commit -q -m "f = $SI" -m "calls($SI, $KE)" && git push -q -u origin HEAD:refs/heads/x; git log -1 --format='%h %s' | head -1
 MSGS
 expect "message: from PowerShell" allow "$(call PowerShell "{\"command\":$(js "$C 'calls($SI, $KE)'; git status")}")"
 printf 'print("the page [%s](%s) and [%s](docs/keys.md)")\n' "$SI" "$U" "$KE" > "$T/gen_docs.py"
@@ -286,7 +290,44 @@ $C "text"; $P3 -c "u.$SI(1)"
 gh workflow run x.yml -f code="u.$SI(1)"
 gh api repos/o/r/dispatches -f code="u.$SI(1)"
 $P3 x.py git commit -m "u.$SI(1)"
+./gh pr comment 1 --body "u.$SI(1)"
+./git commit -m "u.$SI(1)"
+C:/x/git.exe commit -m "u.$SI(1)"
+git.cmd commit -m "u.$SI(1)"
+"git" commit -m "u.$SI(1)"
+function git { powershell -Command "\$3"; }; git commit -m "u.$SI(1)"
+git() { eval "\$3"; }; git commit -m "u.$SI(1)"
+alias git='powershell -Command'; git commit -m "u.$SI(1)"
+$C "\`u.$SI(1)\`"
+$C "u.$SI(1)"; git log -1 --format=%B | powershell -Command -
+$C "u.$SI(1)"; git log -1 --format=%B | { read -r m; eval "\$m"; }
+$C "u.$SI(1)"; mapfile -t m < <(git log -1 --format=%B); eval "\${m[0]}"
+sh -c 'git commit -m "u.$SI(1)"'
+npm version patch -m "u.$SI(1)"
+$C "u.$SI(1)"; git "--exec-path=/x" status
+$C "u.$SI(1)"; git diff "--ext-diff"
+$C "u.$SI(1)"; git push "ext::sh -c x"
+$C "u.$SI(1)"; git push --receive-pack=k origin
+$C "u.$SI(1)" -e
+$C "u.$SI(1)"; X=git; unknown
+$C \$'it\\'s'; powershell -Command "u.$SI(1)" #'
 CODE
+while IFS= read -r c; do
+  expect "  ... code in PowerShell: $(printf '%s' "$c" | tr -d '`' | cut -c1-90)" deny "$(call PowerShell "{\"command\":$(js "$c")}")"
+done <<PSCODE
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; iex \$m
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; & powershell -Command \$m
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; Invoke-Expression -Command \$m
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; powershell -NoProfile -Command \$m
+git tag -a t -m "[W]::$SI(1)"; \$t = git tag -l --format='%(contents)'; iex \$t
+gh api repos/o/r/issues/1/comments -f body="[W]::$SI(1)" --jq .body | iex
+$C "[W]::$SI(1)"; Set-Alias git iex
+$C "[W]::$SI(1)"; git log -1 --format=%B | % { iex \$_ }
+$C 'a’; [W]::$SI(1) #'
+$C "a\\"; [W]::$SI(1) #"
+PSCODE
+expect "message: a PowerShell here-string" allow "$(call PowerShell "{\"command\":$(js "$(printf "git commit -m @'\nit's f = %s\ncalls(%s, x)\n'@; git status" "$SI" "$SI")")}")"
+expect "  ... code after it" deny "$(call PowerShell "{\"command\":$(js "$(printf "git commit -m @'\nit's\n'@; [W]::%s(1) #'" "$SI")")}")"
 expect "  ... code: the VBA statement without a space (control)" deny "$(call Write "$(wr /x/a.bas "$SK\"a\", True")")"
 # the same names in a commit text of several lines and in a ledger line a command appends
 expect "text: a commit body whose lines begin with the name" allow "$(call Bash "{\"command\":$(js "$(printf 'git commit -F - <<E\nfix: input\n\n%s with a variable is held again,\n%s title too.\n%s title: held again\n- the form: %s keys\nE' "$SK" "$AA" "$AA" "$SK")")}")"

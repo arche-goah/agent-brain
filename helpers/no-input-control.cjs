@@ -24,7 +24,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { shellSegments, withoutPublished, ghWrites } = require('./published-text.cjs');
 
 const j = (...p) => p.join('');
 const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], ['SetCursor', 'Pos'], ['Send', 'Keys'],
@@ -150,43 +149,45 @@ function readsOnly(cmd) {
 }
 
 // The text a command hands to git or gh as a message, a title or a body runs nowhere, so no pattern reads it (review of
-// #1199: a commit message that ended in a name, a comment with a list of names were held as code). It stays code - the
-// whole command is read as before - where the text could go on to something that runs it: a `$(…)` or backtick in it or
-// anywhere outside it, a pipe into anything but a reader, a file written, an editor, pager, hooks path,
-// alias or git's own folder named, or a command the shared reader (published-text.cjs) cannot read to its end (a heredoc).
-const GIT_TEXT = /^(?:commit|tag|notes|stash|merge)$/;
-const GH_TEXT = /^(?:pr|issue|release)$/;
-function messageSegment(w) {
-  const prog = String(w[0]).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '');
-  if (prog === 'git') {
-    let i = 1;
-    while (w[i] === '-C') i += 2;
-    return GIT_TEXT.test(w[i] || '');
-  }
-  if (prog !== 'gh') return false;
-  if (w[1] !== 'api') return !!(ghWrites(w) && GH_TEXT.test(w[1]));
-  // an API call: only a comment, review, issue, pull or release, and only its body and title
-  return /\/(?:comments|reviews|issues|pulls|releases)\b/.test(w[2] || '')
-    && w.every((a, i) => !/^(?:-f|-F|--field|--raw-field)$/.test(w[i - 1] || '') || /^(?:body|title)=/.test(a));
-}
+// #1199: a commit message that ended in a name was held as code). It is cut only when ALL of the command is known to be
+// harmless, down to every word: a list of what could carry the message on to a runner misses one every time (second
+// review: a PowerShell variable, `./gh`, a function named git). A substitution, a variable outside a quoted text, a
+// redirect into a file, an assignment, a path in front of git, a program or an option not named here: the command is read
+// as it stands. The lists are what stands beside real messages (18954 commands of one machine, 2026-12-22).
+const SH_TEXT = '\'[^\']*\'|"(?:[^"\\\\`$]|\\\\[\\s\\S]|\\$(?![({[\'"]))*"';
+// PowerShell takes a curly quote for a straight one, and a backslash for a letter
+const PS_TEXT = '@\'\\n(?:(?!\\n[\'‘’‚‛]@)[\\s\\S])*\\n\'@|@"\\n(?:(?!\\n["“”„]@)[^`$]|\\$(?![({[\'"]))*\\n"@|\'[^\'‘’‚‛]*\'|"(?:[^"“”„`$]|\\$(?![({[\'"]))*"';
+const tokens = (text, extra) => `[ \\t]+|(?:2>&1|\\d?>[ \\t]*/dev/null)(?=[\\s;|&]|$)|(&&|\\|\\|?|;|\\n)|((?:[\\w./:+^~=%${extra}-]|${text})+)`;
+const PLAIN = /^(?:cd|echo|grep|head|tail)$/;
+const GIT_VERB = /^(?:add|commit|diff|log|merge|push|status|tag)$/;
+const GIT_OPTION = /^(?:-[aAbmqsu]+|-\d+|--(?:message|amend|quiet|short|oneline|stat|no-edit|no-ff|no-verify)?|--format=.*)$/s;
+const GH_VERB = /^(?:pr|issue) (?:close|comment|create|edit|merge|review)$|^api \S*\/(?:comments|issues|pulls)\b\S*$/;
+const GH_OPTION = /^(?:-[bfFqRtX]|--(?:approve|base|body|body-file|comment|draft|head|jq|repo|request-changes|squash|title))$/;
+const TEXT_FLAG = /^(?:-[aqs]*m|-b|-t|--message|--body|--title)$/;
+const TEXT_INLINE = /^(?:--(?:message|body|title)|["']?(?:body|title))=/;
+const ARGUMENT = /^["']?[\w./:](?!.*::)/s;   // no option in quotes, no variable, no `ext::<program>` remote
 function withoutMessages(cmd, ps) {
-  if (!/\b(?:git|gh)\b/.test(cmd)) return cmd;
-  const segs = shellSegments(cmd, ps);
-  if (!segs) return cmd;
-  const out = [];
-  let at = 0;
-  for (const w of segs.filter(messageSegment)) {
-    const from = w.spans[0][0], to = w.spans[w.length - 1][1], seg = cmd.slice(from, to);
-    out.push(cmd.slice(at, from), withoutPublished(seg, ps) || seg);
-    at = to;
+  const token = new RegExp(ps ? tokens(PS_TEXT, '\\\\') : tokens(SH_TEXT, ''), 'y');
+  const segs = [[]], cuts = [];
+  while (token.lastIndex < cmd.length) {
+    const m = token.exec(cmd);
+    if (!m) return cmd;
+    if (m[1]) segs.push([]); else if (m[2]) segs[segs.length - 1].push({ t: m[2], at: m.index });
   }
-  const rest = out.join('') + cmd.slice(at);
-  if (rest === cmd) return cmd;
-  const bare = rest.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' "" ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/g, ' ');
-  if (/[(`]/.test(ps ? rest : bare) || /\$\(|`/.test(rest) || /EDITOR|PAGER|HOOKSPATH|ALIAS\.|\bGIT_\w+=|\.git\b/i.test(rest)) return cmd;
-  if (bare.replace(/\|\|/g, ';').split(/[;&\n]/).some((part) => part.split('|').slice(1).some((p) => !READ_ONLY.test(p.trim().split(/\s+/)[0])))) return cmd;
-  if (/[<>]|\s--output\b/.test(bare)) return cmd;
-  return rest;
+  for (const seg of segs) {
+    const w = seg.map((x) => x.t), git = /^git(?:\.exe)?$/.test(w[0]);
+    if (!w.length || PLAIN.test(w[0])) continue;
+    if (!git && !/^gh(?:\.exe)?$/.test(w[0])) return cmd;
+    const verb = git && w[1] === '-C' ? 3 : 1;
+    if (!(git ? GIT_VERB.test(w[verb]) : GH_VERB.test(`${w[1]} ${w[2]}`))) return cmd;
+    for (let i = verb + 1; i < w.length; i++) {
+      if (TEXT_FLAG.test(w[i - 1]) || TEXT_INLINE.test(w[i])) cuts.push(seg[i]);
+      else if (!(git ? GIT_OPTION : GH_OPTION).test(w[i]) && !ARGUMENT.test(w[i])) return cmd;
+    }
+  }
+  let out = '', from = 0;
+  for (const c of cuts) { out += cmd.slice(from, c.at) + 'MESSAGE'; from = c.at + c.t.length; }
+  return out + cmd.slice(from);
 }
 
 function texts(toolName, ti, cwd) {
