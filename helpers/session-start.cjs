@@ -48,11 +48,12 @@ function save(root, id, rec) {
 }
 function running(root) {
   const recs = new Map(sessions(root).map((r) => [r.id, r]));
-  return registry().filter((r) => alive(r.pid) && recs.has(r.sessionId)).map((r) => ({ ...recs.get(r.sessionId), status: r.status || '' }));
+  return registry().filter((r) => alive(r.pid) && recs.has(r.sessionId)).map((r) => { const rec = recs.get(r.sessionId); return { ...rec, name: r.name || rec.name, status: r.status || '' }; });
 }
-/** The name other sessions reach this one by. */
+/** The name other sessions reach this one by: while it runs the registry's, a `switch` renames only the record until the resume. */
 function nameOf(id, root = ROOT()) {
-  return launched(id, root).name || (registry().find((r) => r.sessionId === id) || {}).name || id;
+  const reg = registry().filter((r) => r.sessionId === id);
+  return (reg.find((r) => alive(r.pid)) || {}).name || launched(id, root).name || (reg[0] || {}).name || id;
 }
 /** id -> {id, label, words, loads, repos}: the brain's data, its ledger folders (docs/<id>/), earlier confirmed sessions. */
 function projects(root, data) {
@@ -123,23 +124,25 @@ function settings(split, data) {
 const areaLabel = (a, data) => data.areas[a].label || a;
 const command = (what, id) => `node "${__filename}" ${what} --session ${id}`;
 
-/** What only a launched session is told, next to its kind's text (session-kind.cjs gives it once). */
-function context(id, rec, data, root = ROOT()) {
+/** What only a launched session is told, next to its kind's text (session-kind.cjs gives it once). `opening` = false after
+ *  a compaction: the session is in the middle of its work, what belongs to its first turn is left out. */
+function context(id, rec, data, root = ROOT(), opening = true) {
   const kind = data.kinds[rec.kind]; const out = [];
-  if (!rec.topic && !rec.isNew) out.push(kind.general.context);
-  if (rec.helps) out.push(fill(data.helper_context, { main: nameOf(rec.helps, root) }));
+  if (!rec.topic && !rec.isNew && opening) out.push(kind.general.context);
+  if (rec.helps) out.push(fill(data.helper_context, { main: nameOf(rec.helps, root) }), opening ? data.helper_opening : '');
   else if (kind.helpers) out.push(data.main_context);
   if (rec.isNew) {
     const near = related(rec.topic, projects(root, data), root).map((p) => p.label).join(', ') || '-';
     out.push(fill(data.new_project_context, { word: rec.label, near, switch: command(`switch ${rec.kind} <project>`, id), yes: command('yes', id) }));
   }
-  const split = areasOf(rec.kind, rec.topic, rec.areas, root, data);
+  const split = areasOf(rec.kind, rec.topic, rec.loaded, root, data);  // what runs, not what is only noted for the next resume
   if (split && split.off.length) out.push(fill(data.not_loaded_context, { areas: split.off.map((a) => `${areaLabel(a, data)} (${a})`).join(', '), command: command('area <name>', id) }));
   if (kind.vision) {
     const v = data.vision; let text = '';
     try { text = fs.readFileSync(path.join(root, v.file), 'utf8'); } catch (e) { text = ''; }  // CHECK-OK: no file = no confirmed vision, the session then asks
     const has = (mark) => text.split(/\r?\n/).some((l) => l.trim().startsWith(mark) && /\d{4}-\d\d-\d\d/.test(l));
-    out.push(fill(has(v.confirmed) ? v.context : has(v.later) ? v.postponed : v.missing, { file: v.file }));
+    const known = has(v.confirmed) ? v.context : has(v.later) ? v.postponed : opening ? v.missing : '';
+    out.push(fill(known, { file: v.file }));
   }
   return out;
 }
@@ -290,6 +293,7 @@ async function plan(argv, root, data, ask, say) {
   if (['-r', '--resume'].includes(rest[0]) && rest[1] && !rest[1].startsWith('-')) {
     const was = sessions(root).find((r) => r.id === rest[1] || r.name === rest[1]);
     if (!was || !data.kinds[was.kind]) return { args: rest, env: {} };
+    const { id: _, ...rec } = was; save(root, was.id, { ...rec, loaded: rec.areas || [] });
     return { args: [...withSettings(was.kind, was.topic, was.areas, was.id).args, '--name', was.name, '--resume', was.id, ...rest.slice(2)], env: { CLAUDE_SESSION_RECORD: was.id } };
   }
   if (rest.length) return { args: [...(words ? [words] : []), ...rest], env: first ? { CLAUDE_SESSION_KIND: first } : {} };
@@ -329,9 +333,11 @@ function winClaude(searchPath) {
 /** What spawn gets on Windows. An exe needs no shell. A .cmd runs only through cmd, which reads the line twice (its own
  *  line, then the shim's %*): each argument is quoted for the program (backslashes before a quote doubled), then every
  *  sign cmd knows, the quotes too, gets a caret for each reading. The caret before the closing % (and before a colon)
- *  leaves no variable of that name, so nothing expands. A line break in an argument cannot be passed through cmd. */
+ *  leaves no variable of that name, so nothing expands. A line break in an argument cannot be passed through cmd: the
+ *  start is refused, half an argument would run as if it were the whole. */
 function winStart(file, args) {
   if (!/\.(cmd|bat)$/i.test(file)) return { file, args, options: {} };
+  if (args.some((a) => /[\r\n]/.test(a))) return { refused: `${path.basename(file)} cannot take an argument with a line break - put it on one line` };
   const caret = (s) => s.replace(/[()[\]%!^"`<>&|;, *?]/g, '^$&');
   const quoted = args.map((a) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`);
   const line = [caret(file), ...quoted.map((q) => caret(caret(q)).replace(/:/g, '^^^:'))].join(' ');
@@ -342,14 +348,20 @@ function run(args, env, root) {
   const e = { ...process.env };
   for (const k of ['CLAUDE_SESSION_KIND', 'CLAUDE_SESSION_TOPIC', 'CLAUDE_SESSION_RECORD']) delete e[k];  // a start from another session's shell inherits nothing
   const c = process.platform === 'win32' ? winStart(winClaude(process.env.PATH), args) : { file: 'claude', args, options: {} };
+  if (c.refused) { console.error(`claude was not started: ${c.refused}`); process.exitCode = 2; return; }
   const child = spawn(c.file, c.args, { ...c.options, stdio: 'inherit', cwd: env.CLAUDE_SESSION_RECORD ? root : process.cwd(), env: { ...e, ...env } });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (sig !== 'SIGINT') child.kill(sig); });  // Ctrl-C is claude's own
   child.on('error', (x) => { console.error(`claude did not start: ${x.message}`); process.exitCode = 127; });
   child.on('exit', (code, sig) => { process.exitCode = code === null ? (sig ? 1 : 0) : code; });
 }
 
+/** The arguments meant for claude itself: everything from the first option on. */
+const claudeArgs = (argv) => { const a = argv[0] === '-' ? argv.slice(1) : argv; const i = a.findIndex((x) => x.startsWith('-')); return i < 0 ? [] : a.slice(i); };
+
 async function start(argv) {
   const root = ROOT(); const data = load(root);
+  const file = path.join(root, '.claude', 'rules', 'session-kinds.json');
+  if (!data && fs.existsSync(file)) console.error(`session-start: ${file} is no readable JSON - starting claude as without it`);
   let ask = null; let rl = null; let closed = null;
   if (data && process.stdin.isTTY && process.stdout.isTTY) {
     rl = require('readline').createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
@@ -358,13 +370,17 @@ async function start(argv) {
     rl.on('close', () => { if (closed === null) { console.log('\n' + data.screens.cancelled); process.exit(1); } });
     ask = async () => { rl.prompt(); while (!lines.length) await new Promise((r) => { wake = r; }); return lines.shift(); };
   }
-  const p = await plan(argv, root, data, ask, ask ? (t) => console.log(t) : () => {});
-  if (rl) { closed = true; rl.close(); }
+  let p;
+  try { p = await plan(argv, root, data, ask, ask ? (t) => console.log(t) : () => {}); } catch (e) {
+    console.error(`session-start: ${e.message} - starting claude as it is`);
+    p = { args: claudeArgs(argv), env: {} };
+  } finally { if (rl) { closed = true; rl.close(); } }  // an open reader keeps the keyboard from claude (review of #1209)
   run(p.args, p.env, root);
 }
 
 // ---------- in a running session
-function resumeText(name, data) { return `Give the operator this hand step: leave with /exit, then in the same tab\n\n${fill(data.resume_command, { name })}\n\nIt is the same session with its conversation; it then has the right tools.`; }
+/** By id: two sessions can carry one name, the command must mean this one. */
+function resumeText(id, data) { return `Give the operator this hand step: leave with /exit, then in the same tab\n\n${fill(data.resume_command, { name: id })}\n\nIt is the same session with its conversation; it then has the right tools.`; }
 
 function area(word, id, root, data) {
   const a = Object.keys(data.areas).find((k) => [k, data.areas[k].label, ...(data.areas[k].words || [])].some((n) => n && norm(n) === norm(word)));
@@ -379,7 +395,7 @@ function area(word, id, root, data) {
   }
   if ((data.areas[a].skills || []).length) out.push(`Skills the operator can call by name at once: ${data.areas[a].skills.map((s) => '/' + s).join(', ')}.`);
   if (split.off.includes(a)) save(root, id, { ...rec, areas: uniq([...(rec.areas || []), a]) });
-  out.push(split.off.includes(a) || (rec.areas || []).includes(a) ? `${areaLabel(a, data)} is noted for this session. When its tools are needed: ${resumeText(rec.name, data)}` : `${areaLabel(a, data)} is loaded already.`);
+  out.push(split.off.includes(a) || ((rec.areas || []).includes(a) && !(rec.loaded || []).includes(a)) ? `${areaLabel(a, data)} is noted for this session. When its tools are needed: ${resumeText(id, data)}` : `${areaLabel(a, data)} is loaded already.`);
   return out.join('\n');
 }
 function change(kindArg, words, id, root, data) {
@@ -387,9 +403,11 @@ function change(kindArg, words, id, root, data) {
   if (!rec.launched || !kind) return `usage: switch <${Object.keys(data.kinds).join('|')}> [project] --session <id of a session started here>`;
   const p = words ? resolve(words, all) : null;
   if (words && !p) return `"${words}" is no known project. Related: ${related(words, all, root).map((x) => x.label).join(', ') || '-'}. Ask the operator; a new one is started from the start screens.`;
-  const next = makeRecord({ kind, topic: p ? p.id : rec.topic, label: rec.label, isNew: !p && rec.isNew }, root, data, running(root).filter((r) => r.id !== id));
-  save(root, id, { ...next, ...(rec.areas ? { areas: rec.areas } : {}) });  // without `context`: the next prompt gives the new kind's text
-  return `This session is now ${next.name}. Build and decide nothing more in the old kind. ${resumeText(next.name, data)}`;
+  const topic = p ? p.id : rec.topic;
+  const helps = rec.helps && data.kinds[kind].helpers && topic === rec.topic ? rec.helps : undefined;  // the same project: still its main's helper
+  const next = makeRecord({ kind, topic, helps, label: rec.label, isNew: !p && rec.isNew }, root, data, running(root).filter((r) => r.id !== id));
+  save(root, id, { ...next, ...(rec.areas ? { areas: rec.areas } : {}), ...(rec.loaded ? { loaded: rec.loaded } : {}), ...(rec.start_id ? { start_id: rec.start_id } : {}) });  // without `context`: the next prompt gives the new kind's text
+  return `This session is now ${next.name}. Build and decide nothing more in the old kind. ${resumeText(id, data)}`;
 }
 function confirmNew(id, root) {
   const rec = launched(id, root);
@@ -405,7 +423,7 @@ if (require.main === module) {
   const argv = process.argv.slice(2); const verb = argv.shift();
   const i = argv.indexOf('--session'); const id = i >= 0 ? argv.splice(i, 2)[1] : null;
   const root = ROOT();
-  if (verb === 'start') start(argv).catch((e) => { console.error(`session-start: ${e.message} - starting claude as it is`); run([], {}, root); });
+  if (verb === 'start') start(argv).catch((e) => { console.error(`session-start: ${e.message} - starting claude as it is`); run(claudeArgs(argv), {}, root); });
   else {
     const data = load(root);
     const out = !data || !id ? null : verb === 'area' ? area(argv.join(' '), id, root, data) : verb === 'switch' ? change(argv[0], argv.slice(1).join(' '), id, root, data) : verb === 'yes' ? confirmNew(id, root) : null;

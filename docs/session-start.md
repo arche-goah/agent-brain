@@ -24,11 +24,11 @@ on every screen.
 
    ```bash
    claude() {
-     case "$PWD/ $#${1:-}" in
-       "$HOME/brain/"*" 0"|"$HOME/brain/"*" "[0-9]*-r|"$HOME/brain/"*" "[0-9]*--resume)
-         node "$HOME/brain/core/helpers/session-start.cjs" start - "$@" ;;
-       *) command claude "$@" ;;
-     esac
+     if [[ "$PWD/" == "$HOME/brain/"* && ( $# -eq 0 || "$1" == "-r" || "$1" == "--resume" ) ]]; then
+       node "$HOME/brain/core/helpers/session-start.cjs" start - "$@"
+     else
+       command claude "$@"
+     fi
    }
    ```
 
@@ -46,6 +46,9 @@ on every screen.
      }
    }
    ```
+
+   A session started this way always runs in the brain's root, from a subfolder too. If other repos or worktrees lie inside
+   the brain's folder, leave them out in the condition.
 
    With either one, set `"resume_command": "claude --resume {name}"`.
 3. Name projects and areas when a session should load less:
@@ -67,7 +70,8 @@ on every screen.
    What a project does not load of the areas is off for that one session; nothing on disk changes. What stands in no area is
    always there, and a project without `loads` gets everything. `off` in an area takes one further setting,
    `{"disableClaudeAiConnectors": true}`. Anything else there, and the core's own plugin in `plugins`, is left out and named in one
-   line at the start: this file cannot switch off a gate or a permission. Skills inside a plugin cannot be hidden one by one.
+   line at the start: this file cannot switch off the core's gates or a permission. A suite's plugin goes with
+   everything it carries, a guard of its own too. Skills inside a plugin cannot be hidden one by one.
 
 Projects are also every `docs/<name>/` of a registered ledger and every project confirmed in an earlier start.
 

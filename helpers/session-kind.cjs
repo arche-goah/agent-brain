@@ -40,7 +40,8 @@
  * asked, and the context also says what a helper is, which areas are not loaded, that an unknown project needs a yes and
  * whether a confirmed vision exists. After /clear the session has a new id: the `again` hook copies the record named by the
  * launcher's CLAUDE_SESSION_RECORD. Only that hook reads the variable: a `claude` started from the session's own shell
- * inherits it and is not that session. Without a record this helper does what it did before.
+ * inherits it and is not that session. The launcher takes no CLAUDE_SESSION_KIND from outside (a start from another session's
+ * shell would carry that one's kind); there the kind is a word: `start creative`. Without a record this helper does what it did before.
  * Fails silent: any error, no data, a peer message, a notification or a scheduled prompt = no output.
  * Fixture: scripts/test-session-kind.sh.
  */
@@ -57,6 +58,24 @@ const uniq = (a) => [...new Set(a)];
 const fill = (s, v) => String(s || '').replace(/\{(\w+)\}/g, (m, k) => (v[k] !== undefined ? v[k] : m));
 /** core text + the brain's addition; a verbatim copy of the template, also of an older and shorter one, adds nothing */
 const joined = (c, i) => [c, !(c && i && c.includes(i)) && i].filter(Boolean).join(' ');
+
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const words = (v) => (typeof v === 'string' ? [v] : arr(v));  // "words": "web" is one word, not three letters
+/** The entries of `projects` / `areas` in the shape every reader counts on; what is no entry is left out. */
+function entries(v, lists) {
+  const out = {};
+  for (const [k, e] of Object.entries(obj(v) || {})) {
+    if (!obj(e)) continue;
+    out[k] = { ...e };
+    for (const l of lists) if (e[l] !== undefined) out[k][l] = words(e[l]);
+  }
+  return out;
+}
+/** `loads`: a list, or one list per kind. */
+function withLoads(ps) {
+  for (const p of Object.values(ps)) if (p.loads !== undefined) p.loads = obj(p.loads) ? Object.fromEntries(Object.entries(p.loads).map(([k, v]) => [k, words(v)])) : words(p.loads);
+  return ps;
+}
 
 /** Core defaults merged with the brain's data; null when the brain has no file (opt-in). */
 function load(root = ROOT()) {
@@ -90,8 +109,8 @@ function load(root = ROOT()) {
     shared_context: joined(core.shared_context, inst.shared_context),
     kinds,
     default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
-    areas: pick('areas', {}), projects: pick('projects', {}), resume_command: pick('resume_command', ''),
-    helper_context: pick('helper_context', ''), main_context: pick('main_context', ''),
+    areas: entries(pick('areas', {}), ['plugins', 'servers', 'skills', 'words']), projects: withLoads(entries(pick('projects', {}), ['words', 'repos'])), resume_command: pick('resume_command', ''),
+    helper_context: pick('helper_context', ''), helper_opening: pick('helper_opening', ''), main_context: pick('main_context', ''),
     new_project_context: pick('new_project_context', ''), not_loaded_context: pick('not_loaded_context', ''),
     vision: { ...core.vision, ...inst.vision },
     screens: { ...core.screens, ...inst.screens },
@@ -146,12 +165,18 @@ function launched(sid, root = ROOT()) {
   const own = readJson(stateFile(root, sid));
   return own && own.launched ? own : {};
 }
-/** After /clear (a new id, the launcher's env stays): the record the session started from, for the new id. */
+/** After /clear (a new id, the launcher's env stays): the newest record of this start, for the new id. The env names the
+ *  first id for good, so a second /clear would lose what `switch`, `area` and `yes` wrote since the first one. */
 function inherited(root = ROOT()) {
-  const from = process.env.CLAUDE_SESSION_RECORD && readJson(stateFile(root, process.env.CLAUDE_SESSION_RECORD));
-  if (!from || !from.launched) return {};
-  const { context, files, ...rest } = from;
-  return { ...rest, launched: new Date().toISOString() };  // the newer of the two is the one a resume by name means
+  const start = process.env.CLAUDE_SESSION_RECORD;
+  if (!start) return {};
+  const dir = path.dirname(stateFile(root, 'x'));
+  let files = []; try { files = fs.readdirSync(dir); } catch (e) { files = []; }  // CHECK-OK: no folder = no record, the session then goes on without one
+  const from = [launched(start, root), ...files.map((f) => readJson(path.join(dir, f))).filter((r) => r && r.launched && r.start_id === start)]
+    .filter((r) => r.launched).sort((a, b) => (a.launched < b.launched ? 1 : -1))[0];
+  if (!from) return {};
+  const { context, files: given, ...rest } = from;
+  return { ...rest, start_id: start, launched: new Date().toISOString() };  // the newer of the two is the one a resume by name means
 }
 const sidOf = (tp, id) => String(path.basename(tp || '', '.jsonl') || id || 'unknown');
 
@@ -248,7 +273,7 @@ function onPrompt(input, root = ROOT()) {
 }
 
 /** The kind's context and start files, ONCE per session each, as soon as they can be given ('' = nothing new). */
-function giveOnce(tp, sessionId, st, data, root = ROOT()) {
+function giveOnce(tp, sessionId, st, data, root = ROOT(), opening = true) {
   if (!st.kind) return '';
   const parts = [];
   const sid = sidOf(tp, sessionId);
@@ -258,7 +283,7 @@ function giveOnce(tp, sessionId, st, data, root = ROOT()) {
   let changed = false;
   if (!given.context) {
     parts.push([`SESSION KIND ${st.label} (fixed for this session${st.topic ? `, topic "${st.topic}"` : ''}).`, data.kinds[st.kind].context, data.shared_context,
-      ...(rec.launched ? require('./session-start.cjs').context(sid, rec, data, root) : [])].filter(Boolean).join(' '));
+      ...(rec.launched ? require('./session-start.cjs').context(sid, rec, data, root, opening) : [])].filter(Boolean).join(' '));
     given.context = st.kind; changed = true;
   }
   if (!given.files) {
@@ -292,7 +317,7 @@ if (require.main === module) {
       if (data && data.kinds[rec.kind]) {
         const { context, files, ...rest } = rec;
         fs.writeFileSync(stateFile(ROOT(), sid), JSON.stringify(rest));
-        console.log(giveOnce(input.transcript_path, sid, state(input.transcript_path, data), data));
+        console.log(giveOnce(input.transcript_path, sid, state(input.transcript_path, data), data, ROOT(), input.source !== 'compact'));
       }
     } catch (e) { /* fail silent */ }  // CHECK-OK: a SessionStart context hook only adds text; a broken record gives none and allows nothing
     hookExit(0);

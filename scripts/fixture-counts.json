@@ -36,9 +36,9 @@
   "test-session-helpers.sh": 53,
   "test-session-kind.sh": 43,
   "test-session-start.cjs": {
-   "Linux": 96,
-   "Windows": 91,
-   "macOS": 96
+   "Linux": 110,
+   "Windows": 101,
+   "macOS": 111
   },
   "test-shared-working-copy-guard.sh": 72,
   "test-skill-gate.sh": 30,

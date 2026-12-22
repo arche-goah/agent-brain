@@ -27,9 +27,13 @@ const MAX = 20;
 const FIRST_SIGHT = 10;
 const KEEP_DAYS = Number(process.env.INBOX_KEEP_DAYS) > 0 ? Number(process.env.INBOX_KEEP_DAYS) : 14;
 const EVENT = /^(?:COMMENT|PR|MERGED|CI-RED|FOUND|ERROR|WATCHER-DIED|WATCH-ERROR|REVIEW|\s*- \d{4}-\d{2}-\d{2})\b/;  // shared-memory lines stand indented in the log
-// Shown in every session and past MAX: red CI, reviews, a comment that names a finding, review or request (the log keeps 160
+// Shown in every session, a project's too: red CI, reviews, a comment that names a finding, review or request (the log keeps 160
 // signs of it, so a review's findings are not visible here), a shared-memory line that does or that is not settled.
 const DUTY = /^(?:CI-RED|REVIEW)\b|^(?:COMMENT|\s*- \d{4}-).*(?:finding|request|review)|^\s*- \d{4}-(?!.*\(status: (?!open))/i;
+
+// Past MAX, up to as many again: only red CI and review verdicts. DUTY as a whole matches most comments of a busy log
+// (225 of 531 lines, measured 2026-12-23), so it lifted the bound for every brain: 68 KB in front of one prompt.
+const PAST_MAX = /^(?:CI-RED|REVIEW)\b/;
 
 function logs(root) {
   const dirs = [path.join(root, '.claude-state', 'collab-watch')];
@@ -77,7 +81,7 @@ function hint(root, session) {
   for (const f of logs(root)) {
     const r = unread(f, mine[f]);
     mine[f] = r.offset;
-    for (const l of r.lines) { const duty = DUTY.test(l); if (own && !duty && !own(l)) { others++; continue; } if (duty || out.length < MAX) out.push(l.slice(0, 300)); else more++; }
+    for (const l of r.lines) { const duty = DUTY.test(l); if (own && !duty && !own(l)) { others++; continue; } if (out.length < MAX || (PAST_MAX.test(l) && out.length < 2 * MAX)) out.push(l.slice(0, 300)); else more++; }
   }
   cur[session] = mine;
   // One cursor set per session id, kept forever, grew without bound (macOS self-review of release 2.1.12,
@@ -171,8 +175,12 @@ function selftest() {
   fs.appendFileSync(log, Array.from({ length: 25 }, (_, i) => `PR o/core #${i}: x`).join('\n') + '\n' + duty[0] + '\n');
   const late = hint(root, 'all');
   assert(late.includes(duty[0]) && late.includes('and 5 more'), 'the cap never drops a red CI');
+  fs.appendFileSync(log, Array.from({ length: 300 }, (_, i) => `COMMENT o/core https://x/${i} [a] t :: review finding`).join('\n') + '\n');
+  assert.strictEqual(hint(root, 'all').split('\n').filter((l) => l.startsWith('  COMMENT')).length, MAX, 'comments that name a finding stay under the cap');
+  fs.appendFileSync(log, Array.from({ length: 300 }, () => duty[0]).join('\n') + '\n');
+  assert.strictEqual(hint(root, 'all').split('\n').filter((l) => l.startsWith('  CI-RED')).length, 2 * MAX, 'a storm of red CI is bounded too');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 20 ok');
+  console.log('inbox-hint selftest: 22 ok');
 }
 
 if (require.main === module) {

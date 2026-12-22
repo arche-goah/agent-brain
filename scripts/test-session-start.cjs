@@ -124,9 +124,11 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   write(path.join(CFG, 'plugins', 'installed_plugins.json'), { plugins: { 'stage@m': [{ installPath: path.join(T, 'stage') }] } });
   write(path.join(T, 'stage', 'skills', 'dimmer', 'SKILL.md'), 'x');
   const rr = () => K.launched(web, B);
-  let t = S.area('Stage', web, B, K.load(B)); ok('names the readable skill files and the resume', t.includes('dimmer') && t.includes('--resume technical-website'), t);
+  let t = S.area('Stage', web, B, K.load(B)); ok('names the readable skill files and the resume', t.includes('dimmer') && t.includes(`--resume ${web}`), t);
+  ok('noted is not loaded: still named as missing', !rr().loaded && S.context(web, rr(), K.load(B), B).join(' ').includes('Stage (stage)'), rr());
   ok('an unknown area names those there are', S.area('nope', web, B, K.load(B)).includes('browser, stage, print') && rr().areas.join() === 'stage');
   r = await go(['-', '--resume', web], []); ok('the resume has the area', !('stage@m' in r.set.enabledPlugins) && r.set.enabledPlugins['print@m'] === false && r.args.slice(-2).join(' ') === `--resume ${web}`, r);
+  t = S.area('stage', web, B, K.load(B)); ok('after the resume it is loaded, no second hand step', t.includes('is loaded already') && !S.context(web, rr(), K.load(B), B).join(' ').includes('Stage (stage)'), t);
   ok('the text is not given again without a reason', context(web) === '', context(web));
   t = S.change('creative', '', web, B, K.load(B)); ok('switch keeps project and areas, renames', rr().kind === 'creative' && rr().topic === 'website' && rr().name === 'creative-website' && rr().areas.join() === 'stage', rr());
   c = context(web); ok('the new kind gives its text', c.includes('The subject is the EFFECT') && !c.includes('The subject is the FUNCTION'), c);
@@ -147,6 +149,10 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   r = await go(['-'], ['2 helper web']); ok('a helper is never creative', r.rec.kind === 'technical' && r.rec.helps === A, r);
   r = await go(['technical', 'helper garden'], []); ok('nobody to help: it becomes the session itself, and says so', !r.rec.helps && r.rec.topic === 'garden' && r.text.includes('could be helped'), r);
   process.env.SESSION_AREAS_ALIVE = '11'; r = await go(['technical', 'website'], []); ok('a closed main is not running', !r.error && !r.rec.helps, r); process.env.SESSION_AREAS_ALIVE = '11,12,13';
+  t = S.change('technical', 'website', h, B, K.load(B)); ok('a switch to the same project leaves a helper a helper', K.launched(h, B).helps === A, K.launched(h, B));
+  write(path.join(recDir, `${A}.json`), { ...K.launched(A, B), name: 'technical-garden' });
+  ok('a switched session is reached by the name it still runs under', S.nameOf(A, B) === 'technical-website', S.nameOf(A, B));
+  write(path.join(recDir, `${A}.json`), { ...K.launched(A, B), name: 'technical-website' });
   const tp = path.join(T, `${h}.jsonl`); fs.writeFileSync(tp, '<system-reminder id="m1">from-name="technical-website"</system-reminder>');
   let sc = scope.scopeOf(B, tp, [{ s: 'hello' }]); ok('the scope reader sees the choice and counts its orders', sc && sc.of === 'technical-website' && sc.orders === 1, sc);
   ok('a typed clearing ends it', scope.scopeOf(B, tp, [{ s: 'you are no longer a helper' }]) === null);
@@ -172,14 +178,26 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   const compactHooks = JSON.parse(fs.readFileSync(path.join(CORE, 'hooks', 'hooks.json'))).hooks.SessionStart.filter((e) => (e.matcher || '').split('|').includes('compact')).flatMap((e) => e.hooks);
   ok('the plugin calls it after a compaction', compactHooks.some((x) => x.command.endsWith('session-kind.cjs" again')), compactHooks);
   ok('then silent again', hook('prompt', id) === '');
+  c = hook('again', gen.env.CLAUDE_SESSION_RECORD); ok('after a compaction nothing is opened again', c.includes('SESSION KIND Creative') && !c.includes('No project was chosen') && !c.includes('NO CONFIRMED VISION'), c);
+  const hc = (opening) => S.context('x', { kind: 'technical', topic: 'website', helps: 'y' }, K.load(B), B, opening).join(' ');
+  ok('a helper reports in once, not after a compaction', hc(true).includes('Report in to it once') && !hc(false).includes('Report in to it once') && hc(false).includes('HELPER SESSION'), hc(false));
   const n = '99999999-0000-4000-8000-000000000009'; c = hook('prompt', n, { CLAUDE_SESSION_RECORD: id });
   ok('a claude started from the shell of a session is not that session', !c.includes('SESSION KIND Technical') && !K.launched(n, B).name, c);
   fs.rmSync(path.join(recDir, `${n}.json`), { force: true });
   ok('the plugin calls it after /clear', JSON.parse(fs.readFileSync(path.join(CORE, 'hooks', 'hooks.json'))).hooks.SessionStart.some((e) => (e.matcher || '').split('|').includes('clear') && e.hooks.some((x) => x.command.endsWith('session-kind.cjs" again'))));
   c = hook('again', n, { CLAUDE_SESSION_RECORD: id }, 'clear');
   ok('after /clear the new id takes the record', c.includes('SESSION KIND Technical') && K.launched(n, B).name === 'technical-website', c);
+  S.change('creative', 'garden', n, B, K.load(B));
+  const n2 = '99999999-0000-4000-8000-000000000010'; hook('again', n2, { CLAUDE_SESSION_RECORD: id }, 'clear');
+  ok('a second /clear keeps what changed since the first', K.launched(n2, B).kind === 'creative' && K.launched(n2, B).topic === 'garden', K.launched(n2, B));
+  for (const f of [n, n2]) fs.rmSync(path.join(recDir, `${f}.json`), { force: true });
   ok('a session not started here is asked as before', hook('prompt', 'plain').includes('"Session kind"'));
   ok('and gets nothing after a compaction', hook('again', 'plain') === '');
+  write(rules, { projects: { website: null, tour: { words: 'web', loads: 'browser' } }, areas: { browser: { servers: 'playwright' }, stage: null } });
+  const md = K.load(B); r = await go(['technical', 'tour'], []);
+  ok('a malformed entry is left out, a single word is a list of one', !md.projects.website && !md.areas.stage && md.projects.tour.words.join() === 'web' && !r.error && r.rec.inbox.includes('web') && !r.rec.inbox.includes('w'), r);
+  ok('and the hook of an ordinary session still speaks', hook('prompt', 'plain2').includes('"Session kind"'));
+  write(rules, DATA);
   const old = JSON.parse(fs.readFileSync(path.join(CORE, 'templates', 'rules-instance', 'session-kinds.json'))).kinds.creative.context;
   write(rules, { ...DATA, kinds: { creative: { context: old.slice(0, old.indexOf(' The recorded vision')) } } });
   ok('a copy of the older, shorter core text is not doubled', K.load(B).kinds.creative.context === old);
@@ -211,7 +229,21 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   ok('in one folder the exe wins', S.winClaude([`"${dir('two')}"`, dir('one')].join(';')) === path.join(dir('two'), 'claude.exe'));
   ok('none on PATH: the bare name, so the start says what failed', S.winClaude(dir('none')) === 'claude');
 
+  ok('a line break for a .cmd is refused, not cut', !!S.winStart('C:\\x\\claude.cmd', ['a\nb']).refused && !S.winStart('C:\\x\\claude.exe', ['a\nb']).refused && !S.winStart('C:\\x\\claude.cmd', ['a b']).refused);
+
   if (process.platform !== 'win32') {
+    console.log('- the shell function of docs/session-start.md, cut out of the document');
+    const doc = fs.readFileSync(path.join(CORE, 'docs', 'session-start.md'), 'utf8').split('```bash')[1].split('```')[0];
+    const H = path.join(fs.realpathSync(T), 'home'); fs.mkdirSync(path.join(H, 'brain', 'sub'), { recursive: true }); fs.mkdirSync(path.join(H, 'brainstorm'), { recursive: true });
+    for (const n of ['node', 'claude']) { write(path.join(T, 'fn', n), `#!/bin/sh\necho "${n} $*"\n`); fs.chmodSync(path.join(T, 'fn', n), 0o755); }
+    const L = `node ${H}/brain/core/helpers/session-start.cjs start -`;
+    for (const sh of ['bash', 'zsh']) {
+      if (spawnSync(sh, ['-c', ':']).error) { console.log(`  SKIP no ${sh} here`); continue; }
+      const call = (d, line) => spawnSync(sh, ['-c', `${doc}\n${line}`], { cwd: path.join(H, d), encoding: 'utf8', env: { HOME: H, PATH: `${path.join(T, 'fn')}:${process.env.PATH}` } }).stdout.trim();
+      const got = [call('brain', 'claude'), call('brain/sub', 'claude -r x'), call('brain', 'claude --resume'), call('brain', 'claude "reset it to 0"'), call('brain', 'claude "the option -r"'), call('brainstorm', 'claude')];
+      ok(`${sh}: a bare start and a resume in the brain go to the launcher, prompts and other folders do not`,
+        got.join('|') === [L, `${L} -r x`, `${L} --resume`, 'claude reset it to 0', 'claude the option -r', 'claude '].map((x) => x.trim()).join('|'), got);
+    }
     console.log('- the real start, with a stub claude');
     const bin = path.join(T, 'bin'); write(path.join(bin, 'claude'), '#!/bin/sh\necho "ARGS $*"\necho "REC $CLAUDE_SESSION_RECORD KIND $CLAUDE_SESSION_KIND"\nexit 7\n'); fs.chmodSync(path.join(bin, 'claude'), 0o755);
     const real = (args) => spawnSync('node', [startFile, 'start', ...args], { encoding: 'utf8', input: '', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, CLAUDE_SESSION_KIND: 'creative' } });
@@ -224,6 +256,12 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
     write(path.join(T, 'terminal.py'), 'import os,pty,sys\npid,fd=pty.fork()\nif pid==0: os.execvp("node",["node",sys.argv[1],"start","-"])\nout=b""\nkeys=[k.encode().decode("unicode_escape").encode() for k in sys.argv[2:]]\nwhile True:\n  try: d=os.read(fd,4096)\n  except OSError: break\n  if not d: break\n  out+=d\n  if keys and out.count(b"> ")>=sys.argv[2:].__len__()-len(keys)+1: os.write(fd,keys.pop(0))\nsys.stdout.write(out.decode())\nsys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))\n');
     const tty = (keys) => spawnSync('python3', [path.join(T, 'terminal.py'), startFile, ...keys], { encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
     p = tty(['2\\n', 'web\\n']); ok('on a terminal: both screens, then claude', /Creative\. Which project\?[\s\S]*ARGS .*--name creative-website/.test(p.stdout) && p.status === 7, p);
+    write(path.join(bin, 'claude'), '#!/bin/sh\necho "ARGS $*"\nprintf "> "\nread x\necho "GOT=[$x]"\nexit 7\n');
+    const st = path.join(B, '.claude-state'); const aside = path.join(T, 'aside'); fs.renameSync(st, aside); write(st, 'a file where the folder should be');
+    p = tty(['1 website\\n', 'abcdef\\n']); ok('the start fails after the questions: claude still gets the keyboard', p.stdout.includes('starting claude as it is') && p.stdout.includes('GOT=[abcdef]') && p.status === 7, p);
+    p = real(['-', '--resume', 'x']); ok('  ... and its own arguments', p.stdout.includes('ARGS --resume x'), p);
+    fs.rmSync(st); fs.renameSync(aside, st);
+    const kindsFile = fs.readFileSync(rules); write(rules, '{"ask": false,}'); p = real(['-', '--model', 'x']); ok('a kinds file that is no JSON is named, claude starts', p.stderr.includes('no readable JSON') && p.stdout.includes('ARGS --model x'), p); fs.writeFileSync(rules, kindsFile);
     const before = recs().length; p = tty(['\\x04']); ok('input closed: no session, no record', p.stdout.includes('Cancelled') && !p.stdout.includes('ARGS') && p.status === 1 && recs().length === before, p);
   }
   console.log(`RESULT ${pass}/${total}`);
