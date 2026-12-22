@@ -17,8 +17,8 @@
  *
  * Ported 2026-11-17 from an instance alpha (in use since 2026-10-28, 129 sessions). THE CORE REPO is data, never a
  * name in this file: CORE_LINT_REPO=<owner/name>, else the origin of the core checkout this helper lives in (in a
- * brain: its core/ submodule). No readable repo = inert. A network read that fails = allow (the merge itself and
- * merge-request-gate still hold). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
+ * brain: its core/ submodule). No readable repo = inert. A merge whose PR heads cannot be read
+ * is held (since 2026-12-21). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
  * needs no stamp. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.

@@ -163,15 +163,17 @@ def key_drift(repo, template):
         return None   # project_drift names a missing or broken file already
     # A person's own value in settings.local.json is a choice too (Windows review of #685, 2026-11-26)
     local = load(pathlib.Path(repo) / ".claude" / "settings.local.json") or {}
+    # ... and so is one in the user's own settings: the project file would override it (deep read of #1135, 2026-12-22)
+    user = load(user_settings_path()) or {}
     gone = [f'"{k}": {json.dumps(v)}' for k, v in tpl.items()
-            if not k.startswith("_") and isinstance(v, (str, int, float, bool)) and k not in here and k not in local]
-    env_set = {**(here.get("env") or {}), **(local.get("env") or {})}
+            if not k.startswith("_") and isinstance(v, (str, int, float, bool)) and not any(k in s for s in (here, local, user))]
+    env_set = {k for s in (here, local, user) for k in s.get("env") or {}} | set(os.environ)   # exported by the shell counts too
     gone += [f'env "{k}": {json.dumps(v)}' for k, v in (tpl.get("env") or {}).items() if k not in env_set]
     if not gone:
         return None
     return (f"note: settings: {len(gone)} setting(s) of the core template are not in this brain's .claude/settings.json "
             f"- {', '.join(gone)}. Take them over (a settings edit is the operator's), or set the brain's own value; "
-            f"a per-person value goes into .claude/settings.local.json and counts as that choice")
+            f"a per-person value goes into .claude/settings.local.json or the user's own settings.json and counts as that choice, as does an env variable set in the environment")
 
 
 def wanted_auto(user_template, org, key="autoMode"):

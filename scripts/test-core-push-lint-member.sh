@@ -27,11 +27,15 @@ out=$(run --fast); rc=$?
   && ok "a member ends at once: exit 3, no lint, no stamp" || bad "member: rc=$rc ran=$(ran) $out"
 out=$(run --fast --member); rc=$?
 [[ $rc == 0 && $out == *"GREEN"* && $(ran) == 1 ]] && ok "--member lints it" || bad "--member: rc=$rc ran=$(ran) $out"
+# 2026-12-22: a red mark from an earlier run, its cause gone - the push gate refuses the head until a green run stamps it
+git -C "$W" commit -q --allow-empty -m m2; mark="$T/stamps/$(git -C "$W" rev-parse HEAD)"; echo "FAIL x" > "$mark.red"
+out=$(run --fast); rc=$?
+[[ $rc == 0 && $out == *"GREEN"* && $(ran) == 2 && -f $mark.fast.ok ]] && ok "a member marked red is linted again and stamped" || bad "red mark: rc=$rc ran=$(ran) $out"
 printf '{"names": ["Watched Person"], "instances": []}' > "$T/names.json"
 git -C "$W" checkout -q -b fix/named train/next; git -C "$W" -c user.name="Watched Person" commit -q --allow-empty -m n1
 out=$(run --fast); rc=$?
-[[ $rc == 1 && $out == *"RED"* && $(ran) == 1 ]] && ok "a member commit with a watch-listed name is still red" || bad "named: rc=$rc ran=$(ran) $out"
+[[ $rc == 1 && $out == *"RED"* && $(ran) == 2 ]] && ok "a member commit with a watch-listed name is still red" || bad "named: rc=$rc ran=$(ran) $out"
 git -C "$W" checkout -q -b fix/plain main; git -C "$W" commit -q --allow-empty -m p1
 out=$(run --fast); rc=$?
-[[ $rc == 0 && $out == *"GREEN"* && $(ran) == 2 ]] && ok "a branch built on main is linted as before" || bad "main: rc=$rc ran=$(ran) $out"
+[[ $rc == 0 && $out == *"GREEN"* && $(ran) == 3 ]] && ok "a branch built on main is linted as before" || bad "main: rc=$rc ran=$(ran) $out"
 fixture_end

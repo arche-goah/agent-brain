@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: pretool-gates content-review-gate merge-request-gate instance-key-gate public-text-guard release-freeze-gate pr-close-gate check-request-gate review-claim-gate
+# covers: pretool-gates content-review-gate merge-request-gate instance-key-gate public-text-guard release-freeze-gate pr-close-gate check-request-gate review-claim-gate file-guard mechanism-guard secret-guard
 # A crash inside a fail-closed gate must leave the process with a code other than 0, or pretool-dispatcher.cjs cannot see it.
 # WHY (2026-12-19): content-review-gate threw a ReferenceError for hours and let release merges pass; a `catch` around
 # gate() turned every crash into exit 0, so the dispatcher's onFailure never fired. The same line stood in eight gates.
@@ -11,6 +11,8 @@ _D="$(cd "$(dirname "$0")" && pwd)"; ROOT="$_D/.."
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 . "$_D/fixture-lib.sh"
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
+# a home of its own: secret-guard writes its crash into ~/.claude/hooks-logs, and there it reads as a real one
+export HOME="$TMP" USERPROFILE="$(native "$TMP")"
 cat > "$TMP/throwing-input.cjs" <<'JS'
 const parse = JSON.parse;
 JSON.parse = function (s, ...a) {
@@ -27,4 +29,5 @@ while IFS= read -r g; do
   printf 'no json' | CLAUDE_PROJECT_DIR="$(native "$TMP")" node "$(native "$ROOT/helpers/$g.cjs")" >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 0 ] && ok "$g: unparsable input is nothing to check" || bad "$g: unparsable input leaves with exit $rc"
 done <<< "$gates"
+grep -rqs 'probe: crash' "$TMP/.claude/hooks-logs" && ok "the probe's log line lands in the fixture's own home" || bad "no probe line in $TMP/.claude/hooks-logs - it went into the machine's log"
 fixture_end
