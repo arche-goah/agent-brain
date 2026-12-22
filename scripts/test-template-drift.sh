@@ -101,6 +101,7 @@ out="$(runv v3)"
 [ -z "$out" ] && ok "a person's own view in settings.local.json is silent" || bad "local value reported: '$out'"
 out="$("$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
 case "$out" in *'"viewMode": "focus"'*) ok "the shipped template carries viewMode focus";; *) bad "shipped template lacks viewMode: '$out'";; esac
+case "$out" in *'"autoCompactWindow": 600000'*) ok "a brain on the harness default for the context window is named";; *) bad "unset autoCompactWindow not named: '$out'";; esac
 
 # 7-11 the user half: autoMode lives only in ~/.claude/settings.json (classifier docs, 2026-10-26)
 UT="$T/user-template.json"
