@@ -205,7 +205,14 @@ p2 "and the closing mode question no longer waits for it" AskUserQuestion "$MQ" 
 # question passes; a dialog held after that is named anew
 p2 "a dialog edit is held mid-run, a third time" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "the closing mode question names the open dialog" AskUserQuestion "$MQ" "$PRES" block
-p2 "asked again, the dialog is no longer wanted: it passes" AskUserQuestion "$MQ" "$PRES" allow
+# deep read of #1195: another gate refused the same call and the dispatcher passed on only that text
+p2 "the text never reached the transcript: the dialog is named again" AskUserQuestion "$MQ" "$PRES" block
+shown() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","is_error":true,"tool_use_id":"m1","content":%s}]}}\n' \
+  "$(js 'PreToolUse:AskUserQuestion hook error: AUTONOMOUS-GATE: the closing mode question comes after every dialog - 1 held earlier in this session still open')"; }
+PRESN="$T/presn.jsonl"; { cat "$PRES"; shown; } > "$PRESN"
+LATER="$T/later.jsonl"; { cat "$PRESN"; user "go on with the list"; asst "Going on."; user "what is open for me?"; } > "$LATER"
+p2 "named in an earlier window only: a later window names it again" AskUserQuestion "$MQ" "$LATER" block
+p2 "named in this window and asked again, the dialog is no longer wanted: it passes" AskUserQuestion "$MQ" "$PRESN" allow
 p2 "a dialog held after that" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "is named again before the closing question" AskUserQuestion "$MQ" "$PRES" block
 p2 "made now, it passes (cleanup)" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow

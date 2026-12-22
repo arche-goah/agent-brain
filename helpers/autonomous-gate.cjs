@@ -260,13 +260,16 @@ function heldOpen(root, sid) {
 }
 
 /** The open held dialogs, named ONCE before the closing mode question; asked again, they are dropped as no longer wanted: an
- *  answer can make a held call obsolete, and no form of the question passed then (review of #1195, 2026-12-22). */
-function heldToName(root, sid) {
+ *  answer can make a held call obsolete, and no form of the question passed then (review of #1195, 2026-12-22). Named counts
+ *  only when this turn's transcript shows the hold: beside another gate's refusal the dispatcher drops this text, and a naming
+ *  in an earlier window is not one in this (deep read of #1195). */
+function heldToName(root, sid, transcriptPath) {
   const open = heldOpen(root, sid);
   if (!open.length) return [];
   try {
     const st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8'));
-    const fresh = open.filter((k) => !st[sid][k].named);
+    const shown = promptModes(transcriptPath, root).heldNamed;
+    const fresh = open.filter((k) => !shown || !st[sid][k].named);
     const now = new Date().toISOString();
     for (const k of open) st[sid][k][fresh.length ? 'named' : 'done'] = now;
     fs.writeFileSync(heldFile(root), JSON.stringify(st));
@@ -290,7 +293,7 @@ function judge(input) {
   const sid = String(input.session_id || 'no-session').replace(/[^\w-]/g, '');
   if (isQuestion && onlyModeQuestion(input.tool_input, root)) {
     // the closing mode question waits while dialogs held earlier in this session are still open and the operator is here
-    const open = heldOpen(root, sid).length && askWindow(input.transcript_path || '', root) === 'turn' ? heldToName(root, sid) : [];
+    const open = heldOpen(root, sid).length && askWindow(input.transcript_path || '', root) === 'turn' ? heldToName(root, sid, input.transcript_path || '') : [];
     if (open.length) {
       return `AUTONOMOUS-GATE: the closing mode question comes after every dialog - ${open.length} held earlier in this session ` +
         `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it. ` +

@@ -508,10 +508,11 @@ function promptModes(transcriptPath, cwd) {
   let lastHeld = null;
   let command = null; // the newest typed command: its words are the operator's, the skill text after it is not
   let dialogNow = null;
+  let heldNamed = false;   // this turn's transcript shows the hold that names the open dialogs (autonomous-gate.cjs, heldToName)
   // The operator's newest prompt when it is a question and its turn still runs ("what about the 0.2 GB?"): a question-tool
   // call about the item it names may come in that turn (autonomous-gate.cjs). Ends like the grant.
   let lastQuestion = null;
-  const endTurn = () => { lastHeld = null; dialogNow = null; lastQuestion = null; };
+  const endTurn = () => { lastHeld = null; dialogNow = null; lastQuestion = null; heldNamed = false; };
   // The classifier also reads every question-tool ANSWER (records with mode "answer", prompt "Question: <q> …").
   // Until 2026-11-24 the answers were decided by the word lists alone. Measured on a macOS instance in one
   // session: an answer about how the AI may open pull requests on its own carried an on-word and switched the run
@@ -564,6 +565,7 @@ function promptModes(transcriptPath, cwd) {
         const s = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : '';
         const h = HELD_RULE.exec(s);
         if (h) lastHeld = h[1] || h[2];
+        if (s.includes('AUTONOMOUS-GATE: the closing mode question comes after every dialog')) heldNamed = true;
       }
       if (c.some((b) => b && b.type === 'tool_result' && confirmIds.has(b.tool_use_id) && answers({ content: [b] }, null, qsById).length === 0)) confirm = null;
       // pairs with their call id: a mode-confirm answer is matched by the call that asked it, never by its text alone
@@ -783,6 +785,7 @@ function promptModes(transcriptPath, cwd) {
   // a mode word still waiting for its mode-confirm answer at the end of the transcript
   out.confirmPending = confirm;
   out.dialogNow = dialogNow;
+  out.heldNamed = heldNamed;
   out.lastQuestion = lastQuestion;
   return out;
 }
