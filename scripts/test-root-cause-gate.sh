@@ -773,6 +773,17 @@ pre_in "control: removing the escape AND changing code still holds" "$T/p1.jsonl
   '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2","new_string":"LIP = 3"}' deny
 pre_in "control: removing another comment line still holds" "$T/p1.jsonl" \
   '{"file_path":"models/card_holder.py","old_string":"# tab width\nLIP = 2","new_string":"LIP = 2"}' deny
+# Review of #1149: one reader of the comment lead for the line added and the line removed. Two copies had already drifted:
+# the reason below counts when it is added, but its removal was held.
+SHORT='<!-- Carrier: none - typo -->'
+pre_in "a short html escape frees the edit that adds it" "$T/p1.jsonl" \
+  '{"file_path":"site/card.html","old_string":"<p>1</p>","new_string":"'"$SHORT"'\n<p>2</p>"}' allow
+pre_in "  ... and the edit that only removes it passes too" "$T/p1.jsonl" \
+  '{"file_path":"site/card.html","old_string":"'"$SHORT"'\n<p>2</p>","new_string":"<p>2</p>"}' allow
+pre_in "control: removing an html comment that is no escape still holds" "$T/p1.jsonl" \
+  '{"file_path":"site/card.html","old_string":"<!-- tab width -->\n<p>2</p>","new_string":"<p>2</p>"}' deny
+# CodeQL reads a regex with the html comment opener among its alternatives as an html filter (release 2.1.16)
+grep -nE '<!--\||\|<!--' "$G" >/dev/null && bad "a regex of the gate lists the html comment opener" || ok "no regex of the gate lists the html comment opener"
 mkdir -p "$CWD/models"
 printf '# Carrier: none - a one-off typo in a label, no tool produced it\r\nLIP = 1\r\n' > "$CWD/models/stale_holder.py"
 pre_in "control: a full Write keeping an earlier turn's comment (on disk, CRLF) frees nothing" "$T/p1.jsonl" \
@@ -793,6 +804,22 @@ printf '%s\n' '{"carrier_paths": ["lib/**"]}' > "$PLC/.claude/rules/carrier-path
 pre "control: a plugin repo whose carrier-paths.json lists only lib/** holds mcp/src" "$T/p1.jsonl" "$(native "$PLC")/mcp/src/x.ts" deny
 PLD="$T/pld"; git init -q "$PLD" && mkdir -p "$PLD/.claude-plugin/plugin.json" "$PLD/mcp/src"
 pre "control: a plugin.json that is no file (an empty folder of that name) makes no plugin repo" "$T/p1.jsonl" "$(native "$PLD")/mcp/src/x.ts" deny
+# Review of #1153: a leading UTF-8 BOM (some Windows editors and shells write one) is no broken file
+PLB="$T/plb"; git init -q "$PLB" && mkdir -p "$PLB/.claude-plugin" "$PLB/mcp/src"
+printf '\357\273\277%s\n' '{"name": "demo-suite"}' > "$PLB/.claude-plugin/plugin.json"
+pre "a plugin manifest with a BOM still makes a plugin repo" "$T/p1.jsonl" "$(native "$PLB")/mcp/src/x.ts" allow
+printf '%s\n' '{"name": "demo-suite"}' > "$PLB/.claude-plugin/plugin.json"   # a clean manifest: only the list has the BOM
+mkdir -p "$PLB/.claude/rules"; printf '\357\273\277%s\n' '{"carrier_paths": ["lib/*.ts"]}' > "$PLB/.claude/rules/carrier-paths.json"
+pre "a carrier-paths.json with a BOM still decides: mcp/src holds" "$T/p1.jsonl" "$(native "$PLB")/mcp/src/x.ts" deny
+pre "  ... and its own lib/ passes (control)" "$T/p1.jsonl" "$(native "$PLB")/lib/x.ts" allow
+# Review of #1153: a relative write belongs to the session's cwd, wherever the hook process or the review stands
+{ user "go"; asst "Cause: the lip was measured at one ray."; write "models/card_holder.py"; write "$CWD/$REG"; } > "$T/t15.jsonl"
+( cd "$PLG" && check "Stop check: a relative write is no carrier because the hook runs in a plugin repo" "$T/t15.jsonl" block "$CWD"; exit "$fail" ) || fail=1
+RB="$T/review-base"; mkdir -p "$RB"
+{ WHEN=2026-10-01T10:00:00.000Z user "something went wrong"; asst "Cause: the lip was measured at one ray."; write "models/card_holder.py"; } > "$RB/a.jsonl"
+out="$(cd "$PLG" && CLAUDE_PROJECT_DIR="$(native "$CWD")" node "$G" --review 10 --dir "$(native "$RB")" 2>&1)"
+case "$out" in *'within 5 turns 0 (0 %)'*'without a mechanism write in the same turn 1 (100 %)'*) ok "review: a relative write is no carrier because the review runs in a plugin repo";;
+  *) bad "review base: ${out:0:300}";; esac
 { user "go"; asst "Cause: the save tool did not mark the show unsaved."; write "$PLG/mcp/src/unsaved.ts"; write "$CWD/$REG"; } > "$T/t14.jsonl"
 check "Stop check: a plugin repo's source counts as the mechanism write" "$T/t14.jsonl" allow "$CWD"
 { user "make the tab narrower"; asst "ok"; } > "$T/p4.jsonl"
