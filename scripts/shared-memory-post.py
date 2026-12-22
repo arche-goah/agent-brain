@@ -641,7 +641,7 @@ def main() -> int:
     stale = pull_first(a.repo)
     if stale:
         return refuse(stale)
-    before = set(changed_paths(a.repo))
+    before = {p: _bytes(a.repo / p) for p in changed_paths(a.repo)}   # read once, before anything is written
     if a.push:
         unready = push_unready(a.repo)
         if unready:
@@ -825,20 +825,36 @@ def main() -> int:
     # caller committing by path (working rule #12) took only entry + LOG and left the generated
     # pages behind — three `pull --ff-only` blocked on one day (measured 2026-10-22). The list
     # comes from git, not from a guess about what the index writer touched.
+    # Only what THIS run wrote: a path that was changed before the run and holds the same bytes after it is another
+    # session's work in the same checkout (measured 2026-12-22 on the Windows instance: the list named three files of
+    # another session's unsaved entry, and the printed `git add` would have committed them). A path changed before
+    # AND written by this run - the root index, an area's LOG - stays in the list and is named: it carries both now.
     changed = changed_paths(a.repo)
+    own = [p for p in changed if p not in before or _bytes(a.repo / p) != before[p]]
     if a.push:
         if r.returncode != 0:
             print("NOT pushed: the index pages are not regenerated")
             return 3
-        return commit_and_push(a.repo, [p for p in changed if p not in before], f"{a.area}: {a.kind} - {a.title}", a.trailer)
-    if changed:
-        print("commit these paths (everything this run changed, index pages included):")
-        for p in changed:
+        return commit_and_push(a.repo, own, f"{a.area}: {a.kind} - {a.title}", a.trailer)
+    if own:
+        print("commit these paths (what this run wrote, index pages included):")
+        for p in own:
             print(f"  {p}")
-        print(f"next: git -C {a.repo} add -- {' '.join(changed)} && commit && push (`--push` on the post does all of it)")
+        both = [p for p in own if p in before]
+        if both:
+            print(f"changed here before this run too: {', '.join(both)} - each carries that change and yours now; keep it in "
+                  "your commit (a page left out lags behind on the remote)")
+        theirs = [p for p in changed if p not in own]
+        if theirs:
+            print(f"not written by this run, left out: {', '.join(theirs)} - changed here before it (another session's work?)")
+        print(f"next: git -C {a.repo} add -- {' '.join(own)} && commit && push (`--push` on the post does all of it)")
     else:
         print("next: commit and push the shared-memory repo")
     return 0
+
+
+def _bytes(p: Path) -> bytes | None:
+    return p.read_bytes() if p.is_file() else None
 
 
 def _git(repo: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess | None:
