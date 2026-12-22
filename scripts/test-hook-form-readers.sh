@@ -73,6 +73,9 @@ form render-review-gate 'node "${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.cjs" render-
 form held-gate 'find "$CLAUDE_PROJECT_DIR/.claude-state/held" -name "*.held" 2>/dev/null | read -r _ || exit 0; node "$CLAUDE_PROJECT_DIR/scripts/hooks/held-gate.cjs" nudge'
 form folder-gate '[ -d "$CLAUDE_PROJECT_DIR/x" ] || exit 0; bash "$CLAUDE_PROJECT_DIR/core/helpers/folder-gate.sh"'
 form pr-class 'python3 "$CLAUDE_PROJECT_DIR/scripts/pr-class.py" --hook'
+# a second runner behind the gate: a pipe or a fallback (review of #1193); the gate is the first runner's script
+form piped-gate 'node "/d/core/helpers/piped-gate.cjs" | python "/d/scripts/log-it.py"'
+form first-gate 'node "/d/core/helpers/first-gate.cjs" || node "/d/core/helpers/fallback.cjs"'
 
 # 1. gate-label
 node -e '
