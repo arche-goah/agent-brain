@@ -21,7 +21,13 @@
  *     by the reply classifier (field `hand_step` of its record of THIS reply, .claude-state/reply-classifier.jsonl);
  *     without such a record, a hand-step word (built-in "hand step", instance `hand_patterns`, negation guard);
  *   - a path inside a session scratchpad named in the reply (it ends with the session).
- * Instance data: .claude/rules/close-loss.json {"release_patterns", "hand_patterns"} - regexes;
+ *   - a release of THIS SESSION ("you can close this session") although no close ran in it: skill session-close leaves
+ *     `.claude-state/session-close.<session id>.stamp` (scripts of step 2). Operator, 2026-12-22 (translated): "sessions
+ *     sometimes say 'you can close this session' although no close ran at all"; measured the same day over 8 days: 2 real
+ *     cases in 83 sessions, one with two unpushed commits. A phrase in quotes, or one that hangs on something still to
+ *     come ("after that you can close ..."), releases nothing now. A device ("you can shut down the Mac") is no session.
+ * Instance data: .claude/rules/close-loss.json {"release_patterns", "session_release_patterns", "later_words",
+ * "hand_patterns"} - regexes;
  * "repos" - more repo paths to measure (a leading ~ is the home directory).
  * Output: {"decision":"block","reason":"CLOSE-LOSS: ... Open: <items>"}. Fails open on unreadable input.
  *
@@ -43,6 +49,16 @@ const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
+const BUILTIN_SESSION = ['\\byou (can|may) (now |safely )?(close|end) (this|the) (session|window|tab|terminal)\\b',
+  '\\b(this|the) session (can|may) (now |safely )?be (closed|ended)\\b', '\\bsafe to (close|end) (this|the) session\\b'];
+const BUILTIN_LATER = ['\\b(after that|afterwards|then|once|when|until)\\b'];
+const QUOTED = /„[^“”"\n]*[“”"]|"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
+/** The sentence that releases this session now, or ''. */
+function sessionRelease(text, inst) {
+  const re = rx(BUILTIN_SESSION, inst.session_release_patterns), later = rx(BUILTIN_LATER, inst.later_words);
+  return String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(QUOTED, ' ').split(/(?<=[.!?])\s+|\n/)
+    .find((s) => { const m = re.exec(s); return m && !later.test(s.slice(0, m.index + m[0].length)); }) || '';
+}
 // "no hand step" names none (2026-10-28: a negated hand word blocked a clean close)
 const BUILTIN_HAND = ['(?<!\\bno )(?<!\\bwithout )\\bhand step\\b(?!-)'];
 // A line that starts with "! <command>" is a command for the operator's prompt by its form, in any language: it holds
@@ -193,8 +209,13 @@ function judge(input) {
   const text = replyText(input.transcript_path);
   let inst = {};
   try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
-  if (!rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
+  const ends = sessionRelease(text, inst);
+  if (!ends && !rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
+  const own = String(input.session_id || path.basename(input.transcript_path, '.jsonl'));
+  if (ends && !fs.existsSync(path.join(cwd, '.claude-state', `session-close.${own}.stamp`))) {
+    open.push('no close ran in this session (skill session-close) - run it if the operator asked for the end, else drop the sentence and say what the close would still save');
+  }
   const home = os.homedir();
   const repos = [cwd, process.env.SHARED_MEMORY_REPO || path.join(home, 'Projects', 'brain-shared-memory'),
     ...(inst.repos || []).map((r) => String(r).replace(/^~(?=$|[\\/])/, home))];
@@ -219,7 +240,7 @@ function judge(input) {
     `or withhold the release and say what is awaited. Open: ${open.join('; ')}`;
 }
 
-module.exports = { judge, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
+module.exports = { judge, sessionRelease, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
 
 if (require.main === module) {
   let raw = '';

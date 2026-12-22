@@ -145,6 +145,19 @@ t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router, bitte me
 turn "$T/c9.jsonl" "$t"; rec other "$t" false
 expect "a record of another session does not decide" block "$(runc "$T/c9.jsonl" "$C")"
 
+# This session released without a close (operator 2026-12-22): the stamp of skill session-close is the proof.
+S="$T/sess"; mkdir -p "$S/.claude/rules" "$S/.claude-state"
+printf '%s\n' '{"session_release_patterns":["\\bthis tab is all yours\\b"],"later_words":["\\bfollowing that\\b"]}' > "$S/.claude/rules/close-loss.json"
+sr() { turn "$T/sr$1.jsonl" "$2"; printf '%s' "$(run "$T/sr$1.jsonl" "$S")"; }
+expect "you can close this session, no close ran" block "$(sr 1 "All done. You can close this session.")"
+expect "the instance's own words, no close ran" block "$(sr 2 "Done. This tab is all yours.")"
+expect "a condition still to come releases nothing (control)" allow "$(sr 3 "Following that: this tab is all yours.")"
+expect "the phrase in quotes is talked about (control)" allow "$(sr 4 "The other one wrote \"you can close this session\" too early.")"
+expect "a device is no session (control)" allow "$(sr 5 "You can turn off the projector.")"
+: > "$S/.claude-state/session-close.sr6.stamp"
+expect "the same sentence after a close passes (control)" allow "$(sr 6 "All done. You can close this session.")"
+expect "the stamp of another session does not count" block "$(sr 7 "All done. You can close this session.")"
+
 # Neighbor repos (class search after #149): the shared-memory repo and the instance's `repos` list.
 git init -q --bare "$T/sm-origin.git"
 git clone -q "$T/sm-origin.git" "$T/sm" 2>/dev/null
