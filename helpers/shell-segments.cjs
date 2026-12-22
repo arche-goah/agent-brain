@@ -319,26 +319,24 @@ function commandWords(cmd) {
 // is read only when ALL of it has a shape listed here; any other gives null, and the caller reads every word as before. The
 // list is what real commands of 21 days needed. A new line needs such a command AND the reason why nothing in the command
 // can run the text or take file names from it.
-//   a body:    `cat > x.md <<'X'` (or `>>`, or a .json) - the text goes into a document;
-//              `python3 - <<'X'` - code that starts no program (startsNothing). It may read names from a document beside it,
-//              so with python in the command every body is handed back in `code`, for a caller that looks for names.
-//   beside it: assignments to a name of one or two capitals (no variable of a shell, git or python has such a name), and the
-//              programs of BESIDE with exactly those arguments: they run no file and write none.
-//   ACTS:      only when every body goes into a .md file. A hook or a script may read a .json as its configuration, and what
-//              python wrote is not known here; a .md file is run by nothing unless a script gets it by name or on stdin.
-// SCAN knows no nested command, bracket, brace, comment, `<`, other variable or unquoted end word: those give null.
+//   a document: `cat > x.md <<'X'` or `>>`. Beside it the programs of BESIDE with exactly those arguments. None of them loads
+//              a .md as its configuration or as code. A .md the harness loads (LOADED: a dot folder, a skill, a command, an
+//              agent) is no document: its text can name what to run.
+//   python:    `python3 - <<'X'` whose code starts no program (startsNothing), and beside it only `cd`. What it wrote is
+//              not known here, and a program loads files it could have written: git its config, scp the ssh config, a second
+//              python its modules - and is itself a file on the PATH.
+//   both:      assignments to a name of one or two capitals (no variable of a shell, git or python has such a name).
+// SCAN knows no nested command, bracket, brace, comment, `<`, other variable or unquoted end word: those give null. So does a
+// CR anywhere: Git Bash ends a body at the end word plus CR and runs the lines behind it, bash on macOS and zsh do not.
 const ANY = /^/;
 const ARG = String.raw`[\w./~][\w./~-]*`;
 const BESIDE = {
-  cd: ANY, cat: ANY, echo: ANY, ls: ANY, mkdir: ANY, rm: ANY, grep: ANY, head: ANY, tail: ANY, cut: ANY, jq: ANY,
-  bash: new RegExp(`^-n ${ARG}$`),             // the syntax check
-  scp: new RegExp(`^(?:-i ${ARG} |-o (?:IdentitiesOnly|BatchMode)=yes )*${ARG} [\\w@][\\w.@:/~-]*$`),
-  git: new RegExp(`^(?:status|diff|check-ignore)(?: (?:-[a-z]+|--(?:stat|short)?|${ARG}))*$`),
-};
-const ACTS = {
-  git: new RegExp(`^(?:push|commit(?: (?:-q|-m \\S+|--|${ARG}))*)$`),
+  cd: /^[\w./~$-]*$/, echo: ANY, ls: ANY, rm: ANY, head: ANY, tail: ANY, cut: ANY,
+  grep: /^(?!(?:.* )?--)/,                     // ugrep, which some machines run as grep, has --filter=<command>
+  git: new RegExp(`^(?:push|commit(?: (?:-q|-m \\S+|--|${ARG}))*|(?:status|check-ignore)(?: (?:-[a-z]+|--short|${ARG}))*)$`),
   node: new RegExp(`^${ARG}\\.[cm]?js(?: [\\w./~=-]+)*$`),
 };
+const LOADED = /(?:^|[/=])(?:\.[^./]|(?:skills|commands|agents)(?:\/|$))|[^/=]\$|\$\w+[^\w/]/i;   // also a name put together from variables
 const SCAN = /'[^']*'|"(?:[^"\\$`]|\\[\w.]|\$(?:\?|[A-Z][A-Z0-9]?(?!\w)))*"|\$(?:\?|[A-Z][A-Z0-9]?(?!\w))|[\w \t\n.\/~*?=:,@%+[\]^;&|>-]|<<'(\w+)'\n/y;
 
 // Python code that can start no program: only these modules, and none of the words that reach another one or run a text.
@@ -352,11 +350,11 @@ function startsNothing(body) {
     .filter((m) => (m[1] || m[2]).split(',').every((x) => PY_MODULES.test(x.trim()))).length;
 }
 
-/** { text: the command without its heredocs, code: the bodies python may read, values: the assignments }, or null when it
+/** { text: the command without its heredocs, code: the python body, values: the assignments }, or null when it
  * is no command of the list above. */
 function knownShape(cmd) {
   const s = String(cmd || '');
-  if (s.includes('\x01')) return null;
+  if (/[\0\x01\r]/.test(s)) return null;
   const bodies = [];
   let text = '';
   for (let i = 0; i < s.length;) {
@@ -370,7 +368,7 @@ function knownShape(cmd) {
     bodies.push(s.slice(i, at));
     text += '\x01\n'; i = at + end.length;
   }
-  const seps = [], written = [], values = [], acts = [];
+  const seps = [], written = [], values = [], places = [], beside = [];
   let n = 0, python = false, piped = false, blank = false;
   for (const [k, seg] of segments(text, seps).entries()) {
     const all = words(seg);
@@ -382,20 +380,22 @@ function knownShape(cmd) {
     // one blank between the words and a blank inside a word marked: the lists above see where a word ends
     const line = ws.map((x) => x.w.replace(/\s/g, '\x02')).join(' ');
     if (line.endsWith('\x01')) {
-      const file = /^cat >>? (?:\S*\/)?([\w.-]+\.(?:md|json)) \x01$/.exec(line);
-      if (file) written.push(file[1].toLowerCase());
-      else if (/^python3(?: -)? \x01$/.test(line) && startsNothing(bodies[n])) python = true;
+      const file = /^cat >>? ((?:[\w./~$-]*\/)?([\w.-]+\.md)) \x01$/.exec(line);
+      if (file) { places.push(file[1]); written.push(file[2].toLowerCase()); }
+      else if (/^python3(?: -)? \x01$/.test(line) && bodies.length === 1 && startsNothing(bodies[n])) python = true;
       else return null;
       n++; continue;
     }
     if (ws.some((x) => x.redirect)) return null;
     const [, prog, args] = /^(\S+) ?(.*)$/.exec(line) || [];
-    if (Object.hasOwn(BESIDE, prog) && BESIDE[prog].test(args)) continue;
-    if (!Object.hasOwn(ACTS, prog) || !ACTS[prog].test(args)) return null;
-    acts.push({ prog, args, piped });
+    if (!Object.hasOwn(BESIDE, prog) || !BESIDE[prog].test(args)) return null;
+    if (prog === 'cd') places.push(args);
+    beside.push({ prog, args, piped });
   }
-  if (acts.length && (python || written.some((f) => !f.endsWith('.md')))) return null;
-  if (acts.some((a) => a.prog === 'node' && (a.piped || written.some((f) => a.args.toLowerCase().includes(f))))) return null;
+  if (python && beside.some((x) => x.prog !== 'cd')) return null;
+  if (written.length && [...places, ...values].some((p) => LOADED.test(p))) return null;
+  // a script gets a document by name or on stdin
+  if (beside.some((x) => x.prog === 'node' && (x.piped || written.some((f) => x.args.toLowerCase().includes(f))))) return null;
   return { text: text.replace(/\x01/g, ''), code: python ? bodies : [], values };
 }
 

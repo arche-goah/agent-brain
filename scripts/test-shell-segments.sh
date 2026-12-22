@@ -61,10 +61,10 @@ te "an escaped quote in double quotes is still a quote" 'echo "a \" > b.txt" > c
 # audit-audit 2026-12-21, AA-18, and the reviews of #1174: a command read to its end, heredoc included - only in a listed shape
 ks() { got=$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).knownShape(process.argv[2])))' "$S" "$(printf "$2")"); [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got"; }
 ks "a document: the text without the body" "cat > o.md <<'X'\na b\nX\nls" '{"text":"cat > o.md \nls","code":[],"values":[]}'
-ks "python beside a document: every body is handed back" "A=1; cat > o.md <<'X'\na\nX\npython3 - <<'Y'\nb\nY" '{"text":"A=1; cat > o.md \npython3 - \n","code":["a","b"],"values":["A=1"]}'
+ks "python: its body is handed back" "A=1; cd /x\npython3 - <<'Y'\nb\nY" '{"text":"A=1; cd /x\npython3 - \n","code":["b"],"values":["A=1"]}'
 ks "a body line that only looks like the end" "cat > o.md <<'X'\n X\nX \nX\nls" '{"text":"cat > o.md \nls","code":[],"values":[]}'
 ks "quoted text is no heredoc" "echo '<<X' \"<<Y\"" '{"text":"echo '"'<<X'"' \"<<Y\"","code":[],"values":[]}'
-for c in "cat > o.md <<'X'\n1" "cat > o.md <<X\n1\nX" "cat > o.md <<-'X'\n1\nX" "cat > o.md <<'E'F\n1\nEF" "cat <<'X'\n1\nX" "(cat > o.md <<'X'\n1\nX\n)" 'echo $((1<<2))\n1\n2' "cat <<<x" "ls # a" "ls \$HOME" "ls > a.sh" "tool"; do ks "no listed shape: $c" "$c" null; done
+for c in "cat > o.md <<'X'\n1" "cat > o.md <<X\n1\nX" "cat > o.md <<-'X'\n1\nX" "cat > o.md <<'E'F\n1\nEF" "cat <<'X'\n1\nX" "cat > o.md <<'X'\n1\nX\npython3 - <<'Y'\nb\nY" "cat > o.md <<'X'\n1\nX\r\nls\nX" "cat > o.json <<'X'\n1\nX" "(cat > o.md <<'X'\n1\nX\n)" 'echo $((1<<2))\n1\n2' "cat <<<x" "ls # a" "ls \$HOME" "ls > a.sh" "tool"; do ks "no listed shape: $c" "$c" null; done
 # review of #1174: the heredoc pattern of writeTargets took 4 s on 5 kB of such a text
 te "an interpreter heredoc writes what its code writes" "$(printf '(python3 - <<X\nopen("a/b.txt", "w")\nX\n)')" '["a/b.txt"]'
 got=$(node -e 'const s=require(process.argv[1]);const t=Date.now();s.writeTargets("cat <<Z\n"+Array.from({length:1700},(_,i)=>"node <<A"+i).join(" ")+"\nZ");process.stdout.write(Date.now()-t<2000?"fast":"slow")' "$S")

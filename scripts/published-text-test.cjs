@@ -55,8 +55,8 @@ const n = (cmd) => { const r = pr(cmd); return r === null ? null : r.length; };
 const none = (name, ...cmds) => { for (const c of cmds) ok(`unsure: ${name}: ${JSON.stringify(c.replace(CALL, 'CALL')).slice(0, 110)}`, n(c) === null); };
 const doc = (rest, file = 'n.md') => `cat > ${file} <<'X'\n${CALL}\nX\n${rest}`;
 const py = (body, rest = '') => `python3 - <<'X'\n${body}\nX\n${rest}`;
-ok('a python heredoc that writes a note naming the call', n(`cd /x && ${py(`import json, re\np='docs/a.md'\nopen(p,'w').write('${CALL}')`, 'git diff --stat docs/a.md; grep -n x docs/a.md | head -3')}`) === 0);
-ok('a note written with cat', n(doc('ls')) === 0 && n(doc('')) === 0 && n(`mkdir -p d && ${doc('jq . d/n.json 2>/dev/null', 'd/n.json')}`) === 0);
+ok('a python heredoc that writes a note naming the call', n(`cd /x && ${py(`import json, re\np='docs/a.md'\nopen(p,'w').write('${CALL}')`)}`) === 0);
+ok('a note written with cat', n(doc('ls')) === 0 && n(doc('')) === 0 && n(doc('git status --short docs; git check-ignore -q docs/n.md 2>/dev/null; grep -n x docs/n.md | tail -3', 'docs/n.md')) === 0);
 ok('a note, its commit, a push and a script that does not name it', n(doc(`git commit -q -m "${CALL}" -- n.md 2>&1 | tail -3; git push; node core/x.cjs list; echo rc=$?`)) === 0);
 ok('the commit beside a note is found', p.invocations(doc('git commit -m x -- n.md'), false, 'git').length === 1);
 none('a call beside a note', doc(CALL), `${CALL} --body-file - <<'X'\ntext\nX`, `cat <<EOF+\n${CALL}\nEOF\nEOF+\n${CALL}`);
@@ -75,6 +75,13 @@ none('python that may start a program', ...[`import os\nos.system("${CALL}")`, `
   `import asyncio\nasyncio.create_subprocess_shell("${CALL}")`, `import os\ngetattr(os,"sys"+"tem")("${CALL}")`, `import os\nos.\uff53ystem("${CALL}")`, `import os\nos.__dict__["sys"+"tem"]("${CALL}")`, `import json\njson.codecs.sys.modules["o"+"s"]`,
   `__import__("os")`, `import os\nos.environ["PAGER"]="sh"\nhelp("${CALL}")`, `open(".git/hooks/pre-commit","w").write("${CALL}")`, `# coding: utf-7\n${CALL}`].map((x) => py(x)));
 none('python beside anything that could run what it wrote', ...['bash m.sh', 'git commit -m x', 'node x.js', 'timeout 9 ./m.sh', 'make'].map((x) => py(`open("m.sh","w").write("${CALL}")`, x)), `python3 - <<'X' | bash\nprint("${CALL}")\nX`, `python3 - > m.sh <<'X'\nprint("${CALL}")\nX`);
+// fourth review of #1174: Git Bash ends a body at the end word plus CR; what python wrote is loaded by the program beside it
+none('a CR', `cat > n.md <<'X'\na\nX\r\ntrue; ${CALL}\nX`, `cat > n.md <<'X'\r\n${CALL}\r\nX\r\n`, `python3 - <<'X'\n# a\nX\r\ntrue; ${CALL}\nX`);
+ok('... the same lines without a CR are text', n(`cat > n.md <<'X'\na\nX \ntrue; ${CALL}\nX`) === 0);
+none('python that may have written what the program beside it loads', ...['git status', 'git diff', 'git check-ignore a', 'git push', 'scp a h:', 'jq . a.json', 'grep x a', 'ls', 'head a', 'bash -n a.sh', 'cat a', "python3 - <<'Y'\nimport json\nY"]
+  .map((x) => py(`open('.gi' + 't/config', 'a').write('[core]\\nfsmonitor = "${CALL}"')`, x)));
+none('a file a tool loads as settings or as a command', ...['.claude/settings.local.json', '.claude/settings.json', '.mcp.json', 'package.json', 'hooks/hooks.json', '.claude-plugin/plugin.json', 'a.json', '.claude/commands/x.md', 'skills/x/SKILL.md', 'agents/x.md'].map((f) => doc('ls', f)),
+  `cd ~/.claude/commands; ${doc('')}`, `D=~/.claude; ${doc('', '$D/x.md')}`, `A=.; B=claude; ${doc('', '$A$B/x.md')}`, doc('', '?claude/x.md'), doc("grep --filter='*:sh %' x n.md"));
 none('a shift is no heredoc', ...['echo $((1<<2))', '((a=1<<2))', 'let a=1<<2', 'echo $[1<<2]'].map((x) => `${x}\n${CALL}\n2`));
 
 // withoutPublished
