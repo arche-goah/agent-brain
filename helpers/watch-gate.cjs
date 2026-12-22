@@ -438,13 +438,25 @@ function smChannels(root) {
  * A Monitor expires after 30 minutes; its locks then read as dead and the next turn end blocks again,
  * so re-arming is mechanical, not memory. A brain without the file, or with template placeholders
  * left in it, is not judged here — `core/scripts/watch-readiness.py` names that state at session start.
+ * A brain that runs several sessions side by side names the one that watches: `"standing_watch_session": "<regex of the
+ * session's name>"` - the others owe no standing watch (2026-12-22, macOS instance: 276 of 797 recorded hits asked topic
+ * sessions for it). A session whose name cannot be read still owes it.
  * Declared off: `"standing_watch": "off: <why>"` (an off without a reason blocks).
  */
 function standingConfig(root) {
   let raw;
   try { raw = fs.readFileSync(path.join(root, '.claude', 'rules', 'collab-watch.json'), 'utf8'); } catch (e) { return null; }
   if (/<[a-z][\w-]*>/i.test(raw.replace(/"_comment"\s*:\s*\[[\s\S]*?\]\s*,?/, ''))) return null;
-  try { const v = JSON.parse(raw).standing_watch; return { setting: typeof v === 'string' ? v.trim() : '' }; } catch (e) { return null; }
+  try { const d = JSON.parse(raw); const v = d.standing_watch; const s = d.standing_watch_session; return { setting: typeof v === 'string' ? v.trim() : '', session: typeof s === 'string' ? s : '' }; } catch (e) { return null; }
+}
+
+/** True when the brain names its watching session and this one is known by another name. */
+function watchesElsewhere(root, standing, id) {
+  if (!standing.session || !id) return false;
+  try {
+    const me = require('./session-areas.cjs').sessions(root, Date.now()).find((s) => s.id === id);
+    return Boolean(me && me.name && me.name !== id.slice(0, 8) && !new RegExp(standing.session, 'iu').test(me.name));
+  } catch (e) { return false; }   // CHECK-OK: an unreadable pattern or registry keeps the duty, nothing is released
 }
 
 function standingWatched(root, calls) {
@@ -863,7 +875,7 @@ function main(input) {
     if (off && !standing.setting.replace(/^off\s*:?\s*/i, '')) {
       missing.push({ text: '.claude/rules/collab-watch.json says "standing_watch": "off" without a reason — write '
         + '"off: <why>" (a machine without collaborators, for example), or remove the key', covered: null });
-    } else if (!off && !standingWatched(root, calls)) {
+    } else if (!off && !watchesElsewhere(root, standing, input.session_id) && !standingWatched(root, calls)) {
       missing.push({ text: 'no standing watch lives (never armed, or its Monitor expired) — arm '
         + 'Monitor({command: "bash core/scripts/collab-watch.sh", timeout_ms: 1800000}) and re-arm at every expiry '
         + 'notice; a brain that must not watch declares "standing_watch": "off: <why>" in .claude/rules/collab-watch.json',

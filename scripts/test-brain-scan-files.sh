@@ -132,6 +132,14 @@ expect "every checklist template section has an executor" pass "$(sections_cover
 { cat "$TEMPLATE"; printf '\n## 11. Planted section\n\n- [ ] nobody runs this\n'; } > "$TMP/mut-template.md"
 expect "a section without an executor is caught" fail "$(sections_covered "$WF" "$TMP/mut-template.md")"
 
+instance_sections() { # $1 = workflow: what prep names as extra reaches an agent of its own
+  grep -q "required: \[.*'extra_sections'\]" "$1" || echo "the machine step may leave extra_sections out"
+  grep -qE "^if \(EXTRA\.length\) SCANS\.push\(" "$1" || echo "no agent takes the sections only the instance has"
+}
+expect "sections only the instance has get an agent" pass "$(instance_sections "$WF")"
+grep -v '^if (EXTRA.length)' "$WF" > "$TMP/mut-extra.js"
+expect "a workflow that drops the instance's sections is caught" fail "$(instance_sections "$TMP/mut-extra.js")"
+
 expect "the machine step runs the shipped prep script" pass "$(machine_step "$WF")"
 grep -v 'brain-scan-prep.py' "$WF" > "$TMP/mut-machine.js"
 expect "a machine step without the script is caught" fail "$(machine_step "$TMP/mut-machine.js")"
@@ -148,7 +156,7 @@ stage_models() { # $1 = workflow: every stage takes its model from args.models
   [ "$got" = "[{\"model\":\"sonnet\"},{\"model\":\"haiku\"},{}]" ] || echo "args.models, default and inheritance do not resolve: $(printf %s "$got" | head -c 200)"
 }
 expect "every stage takes its model from args.models" pass "$(stage_models "$WF")"
-sed "s/\.\.\.modelFor(.scan., .haiku.)/model: \"haiku\"/" "$WF" > "$TMP/mut-models.js"
+sed "s/\.\.\.modelFor(.scan., s\.model || .haiku.)/model: \"haiku\"/" "$WF" > "$TMP/mut-models.js"
 expect "a stage with a fixed model is caught" fail "$(stage_models "$TMP/mut-models.js")"
 
 # ── 3. behaviour: the real helpers against synthetic files and indexes ─────
@@ -204,6 +212,11 @@ loud('exits: a finding without an exit is caught', ex([...idx, { key: 'd', sever
 loud('exits: an index short of the raw findings is caught', ex(idx, 5, [], dec), 'accounts for 4')
 loud('exits: a key used twice is caught', ex([...idx, { key: 'a', severity: 'P2', exit: 'drop' }], 5, [], dec), 'used twice')
 loud('exits: a third recurrence left as a normal line is caught', ex(idx, 4, ['a'], dec), 'third time')
+const settled = (settles, exit) => idx.map(i => i.key === 'a' ? { ...i, exit: exit || i.exit, settles } : i)
+quiet('exits: a third recurrence the AI settles by closing the source passes', ex(settled('close-source: one shared reader with a size limit'), 4, ['a'], dec))
+quiet('exits: a third recurrence the AI accepts with a reason passes', ex(settled('accept: false alarm of the counter, until 2027-03', 'drop'), 4, ['a'], dec))
+loud('exits: a settling word without its content is caught', ex(settled('close-source: '), 4, ['a'], dec), 'third time')
+loud('exits: a free remark is no settlement', ex(settled('still open, will be handled later on'), 4, ['a'], dec), 'third time')
 const idx3 = idx.map(i => i.key === 'a' ? { ...i, exit: 'operator-decision' } : i)
 quiet('exits: a third recurrence as an operator decision passes', ex(idx3, 4, ['a'], [...dec, { key: 'a', question: 'q', recommendation: 'r' }]))
 const many = ['w', 'x', 'y', 'z'].map(k => ({ key: k, severity: 'P2', exit: 'operator-decision' }))

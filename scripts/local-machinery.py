@@ -1255,7 +1255,9 @@ def main(argv):
         found["caughtup"] += [f"{', '.join(k)} (branch {b}, the pin carries it)" for b, k, *_ in rows if b in released]
         found["alphabehind"] = [f"{b} ({', '.join(k)}): " + (f"{n} commit(s) ahead" if n else "") + (", " if n and note else "")
                                 + (f"{note} (counted from the last fetched ref)" if note and n is not None else note)
-                                for b, k, n, _tip, note in rows if b not in released and (n is None or n > 0 or note)]
+                                for b, k, n, _tip, note in rows if b not in released
+                                # gone on origin and carried by core/: merged, waits for the release - nothing to stack
+                                and (n is None or n > 0 or (note and not note.endswith("gone on origin")))]
     except ImportError:  # a copy run outside scripts/ (fixture negative controls)
         found["alphabehind"] = []
     try:

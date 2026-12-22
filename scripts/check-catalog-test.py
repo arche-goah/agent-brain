@@ -3,6 +3,7 @@
 small fake core (a new hook appears, a file without a header says so, a non-check skill stays out)."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,7 +98,7 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: a script only its own suite runs has no caller - a test triggers nothing",
           "| `scripts/lonely.py` | nothing in the core names it | Nobody runs this. |" in called)
     check("fake core: a tool that declares its trigger in its head is listed with it, not as unnamed (AA-32)",
-          "| `scripts/by-hand.py` | declared: by hand, after a merge round | Started by a person. |" in called)
+          "| `scripts/by-hand.py` | no caller in the core - its own head says: by hand, after a merge round | Started by a person. |" in called)
     check("fake core: a script only a doc or register names is said as mentioned, not run (Windows review of #733)",
           "| `scripts/listed-only.py` | only mentioned in docs/register.md - nothing runs it |" in called)
     check("fake core: a file wired above is not listed a second time", "new-gate.cjs" not in called and "push-check.py" not in called)
@@ -105,6 +106,7 @@ with tempfile.TemporaryDirectory() as t:
     check("fake core: a $root script the core does not ship is the committing repo's file, not a missing one",
           "| `scripts/brain-only.py` | git pre-commit | (a file of the repo that commits" in out)
     check("fake core: a $core script that is gone IS a missing file", "| `scripts/gone.py` | git pre-commit | (missing file) |" in out)
+    check("fake core: the opening line counts the scripts without a caller (AA-28)", re.search(r"\b(\d+) of them have no caller in the core", out).group(1) == str(sum(m in ln for ln in called.splitlines() for m in ("| no caller in", "| only mentioned", "| nothing in the core"))) != "0")
     check("fake core: the opening line counts the called files apart", "more scripts and helpers that another check" in out)
     # audit-audit 2026-12-14 AA-25: --by-level sorts by the manifest's levels (shape, record, hold)
     w("helpers/new-gate.cjs", "#!/usr/bin/env node\n/**\n * PreToolUse Hook (Bash): holds a fake call. More text.\n */\nprocess.exit(2);\n")

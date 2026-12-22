@@ -543,6 +543,19 @@ check "(g) template placeholders left: not judged here" "$T/g1.jsonl" allow "$SW
 check "(g) no collab-watch.json: not judged here" "$T/g1.jsonl" allow "$R"
 printf '{"_comment": ["a <placeholder> only in the comment"], "repo_watches": []}\n' > "$SW/.claude/rules/collab-watch.json"
 check "(g) a placeholder only in _comment still judges" "$T/g1.jsonl" block "$SW"
+# one session of several watches (2026-12-22): the brain names it, the others owe no standing watch
+mkdir -p "$T/swcfg/sessions"
+swname() { # $1 the session's registered name, $2 the pattern -> the gate's answer
+  printf '{"pid":4242,"sessionId":"sw-session-1","cwd":"%s","name":"%s"}\n' "$(native "$SW")" "$1" > "$T/swcfg/sessions/s.json"
+  printf '{"standing_watch_session": "%s", "repo_watches": []}\n' "$2" > "$SW/.claude/rules/collab-watch.json"
+  printf '{"session_id":"sw-session-1","transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$T/g1.jsonl")" "$(native "$SW")" \
+    | CLAUDE_CONFIG_DIR="$(native "$T/swcfg")" SESSION_AREAS_ALIVE=4242 CLAUDE_PROJECT_DIR="$(native "$SW")" node "$G" 2>&1
+}
+[ -z "$(swname brain-helper-1 'main-core$')" ] && ok "(g) another session is the watching one: pass" || bad "(g) a session that is not the watching one was held"
+case "$(swname brain-main-core 'main-core$')" in *'"decision":"block"'*) ok "(g) the named session still owes the watch";; *) bad "(g) the named session passed";; esac
+case "$(swname brain-helper-1 '([')" in *'"decision":"block"'*) ok "(g) an unreadable pattern keeps the duty";; *) bad "(g) an unreadable pattern released it";; esac
+rm -f "$T/swcfg/sessions/s.json"; printf '{"standing_watch_session": "main-core$", "repo_watches": []}\n' > "$SW/.claude/rules/collab-watch.json"
+check "(g) a session without a readable name keeps the duty" "$T/g1.jsonl" block "$SW"
 
 # --- (h) "nothing open" while a CI verdict of this session is unread (measured 2026-10-18: a
 # watch on main armed after a merge, then "nothing open, our work is through" twice while that

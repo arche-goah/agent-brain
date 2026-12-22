@@ -93,7 +93,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const crypto = require('crypto');
-const { isNotification, isTranscriptRecord, operatorWords, queuedHumanPrompt } = require('./turn-kind.cjs');
+const { isNotification, isPeerMessage, isScheduledPrompt, isTranscriptRecord, operatorWords, queuedHumanPrompt } = require('./turn-kind.cjs');
 const { closeOpenEnds, listed } = require('./close-stamp.cjs');
 
 // Own echo: legacy token or, behind the dispatcher, the label line (stop-echo.cjs).
@@ -203,7 +203,9 @@ function scan(tp) {
     if (t === null) continue;
     if (last !== null) push();
     if (HOOK_ECHO.test(t)) { if (OWN_ECHO.test(t)) fired = true; continue; }
-    if (isNotification(t)) continue;
+    // Another session's message or a timer's prompt is no operator prompt: the operator has not had the chance to
+    // answer (measured 2026-12-22, macOS instance: messages of helper sessions held two turns over fresh questions).
+    if (isNotification(t) || isPeerMessage(d) || isScheduledPrompt(d)) continue;
     operator++; fired = false; calls = []; since = d.timestamp || '';
   }
   if (last !== null) push();
@@ -308,7 +310,7 @@ function operatorAfter(tp, q, rx, after) {
     }
     if (!seen || msg.role !== 'user') continue;
     const t = promptText(msg);
-    if (t === null || HOOK_ECHO.test(t) || isNotification(t)) continue;
+    if (t === null || HOOK_ECHO.test(t) || isNotification(t) || isPeerMessage(d) || isScheduledPrompt(d)) continue;
     out.push(t.trim());
   }
   return seen ? out : null;

@@ -16,7 +16,11 @@ CHECKS:
                    reject (a plain value with ': ' or ' #' in it) — Claude Code then
                    loads the skill with NO description, invisible to auto-fire
   2. budget        sum of name+description against skillListingBudgetFraction —
-                   over the limit the listing gets cut off SILENTLY
+                   over the limit the listing gets cut off SILENTLY. Linting a brain's own
+                   .claude/skills, the skills of its enabled plugins are counted too: they
+                   share the one budget. Over it only WITH them = `budget_plugins`, an info
+                   (nothing in this folder can fix it). Not counted: skills the host itself
+                   or an MCP server brings
   3. collisions    pairwise trigger similarity of the descriptions (jaccard over
                    meaningful tokens) — two skills that fire on the same thing
   4. dead_refs     references/*, scripts/* referenced in the SKILL.md exist
@@ -73,6 +77,13 @@ REF_RE = re.compile(r"(?<![\w/.-])(?:references|scripts|assets)/[A-Za-z0-9._/-]*
 REG_LINK = re.compile(r"`?([a-z0-9][a-z0-9-]*)/SKILL\.md`?|\|\s*`?([a-z0-9][a-z0-9-]*)`?\s*\|")
 MAX_NAME, MAX_DESC, MAX_BODY_LINES = 64, 1024, 500
 DRAFT_PREFIX = "_draft-"
+# Host facts (code.claude.com/docs/en/skills, read 2026-12-22): the listing gets 1 % of the context window unless
+# skillListingBudgetFraction says otherwise; description plus when_to_use are cut at 1,536 characters; a skill with
+# disable-model-invocation is not in the listing.
+DEFAULT_FRACTION, MAX_LISTED = 0.01, 1536
+# A suite's or the core's shipped folder has no window and no settings: this share is the ceiling for its size.
+PAYLOAD_FRACTION = 0.04
+INFO = ("body_size", "budget_plugins")  # named, never part of the exit code
 # Instance data, not core knowledge: WHICH tool domains this brain has suites for, and
 # WHICH pre-existing skills the ratchet exempts. Same split as premise-patterns.json /
 # time-patterns.json — vocabulary is instance-owned, the mechanism is not.
@@ -228,11 +239,48 @@ def domain_hits(haystack: str, domains: list[str]) -> list[str]:
                    if re.search(rf"(?<![a-z0-9]){re.escape(d)}(?![a-z0-9])", low)})
 
 
+def listing_cost(name: str, fm: dict) -> int:
+    """Characters this skill takes in the listing."""
+    if fm.get("disable-model-invocation", "").lower() == "true":
+        return 0
+    return len(name) + min(len(f"{fm.get('description', '')}{fm.get('when_to_use', '')}"), MAX_LISTED)
+
+
+def is_brains_own(skills: Path) -> bool:
+    """A brain's own folder shares the listing with its plugins; a suite or the core linting what it ships does not."""
+    return skills.resolve() == (ROOT / ".claude/skills").resolve()
+
+
+def plugin_costs(skills: Path) -> dict[str, int]:
+    """{plugin:skill -> characters} of the plugins enabled for this brain; {} for a shipped folder."""
+    if not is_brains_own(skills):
+        return {}
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import plugin_records
+    return {f"{plugin}:{skill}": listing_cost(f"{plugin}:{skill}", frontmatter(md.read_text(encoding="utf-8", errors="replace")))
+            for plugin, found in plugin_records.plugin_skills(ROOT).items() for skill, md in found.items()}
+
+
+def budget_fraction(skills: Path) -> float:
+    """skillListingBudgetFraction of the settings layers (a later layer wins), else the host's default."""
+    if not is_brains_own(skills):
+        return PAYLOAD_FRACTION
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import settings_layers
+    frac = DEFAULT_FRACTION
+    for path, _ in settings_layers.layers(ROOT):
+        try:
+            frac = float((settings_layers.read(path) or {}).get("skillListingBudgetFraction", frac))
+        except (TypeError, ValueError):
+            pass  # CHECK-OK: a value that is no number is ignored, the layer below stands
+    return frac
+
+
 def lint(skills: Path, thresh: float, ctx: int) -> dict:
     # `body_size` is INFO, not a defect — deliberately does NOT feed into the exit code.
     # A linter that stays permanently red over non-defects gets ignored.
     f: dict[str, list] = {k: [] for k in
-                          ("frontmatter", "budget", "collisions", "dead_refs", "registry",
+                          ("frontmatter", "budget", "budget_plugins", "collisions", "dead_refs", "registry",
                            "placement", "provenance", "evidence", "body_size")}
     meta: dict[str, dict] = {}
     domains, legacy, opted_in = placement_cfg(PLACEMENT_CFG)
@@ -312,7 +360,7 @@ def lint(skills: Path, thresh: float, ctx: int) -> dict:
             if not (d / ref).exists():
                 f["dead_refs"].append({"skill": d.name, "ref": ref})
 
-        meta[d.name] = {"name": name, "desc": desc, "cost": len(name) + len(desc),
+        meta[d.name] = {"name": name, "desc": desc, "cost": listing_cost(name, fm),
                         "tok": tokens(desc),
                         # A skill mounted from a suite is a SYMLINK here; a skill born in
                         # this brain is a real directory. That is the whole placement
@@ -325,11 +373,7 @@ def lint(skills: Path, thresh: float, ctx: int) -> dict:
     # 2. listing budget
     total = sum(m["cost"] for m in meta.values())
     approx_tok = total // 4
-    try:
-        cfg = json.loads((ROOT / ".claude/settings.json").read_text(encoding="utf-8"))
-        frac = float(cfg.get("skillListingBudgetFraction", 0.04))
-    except Exception:
-        frac = 0.04
+    frac = budget_fraction(skills)
     budget_tok = int(ctx * frac)
     pct = 100.0 * approx_tok / budget_tok if budget_tok else 0
     # NOTE: the budget hangs off the CONTEXT WINDOW of the running model, not the skill
@@ -348,6 +392,17 @@ def lint(skills: Path, thresh: float, ctx: int) -> dict:
             "budget_tokens": budget_tok, "usage_pct": round(pct),
             "at_200k_model_pct": round(pct_small),
             "largest": [{"skill": k, "characters": v["cost"]} for k, v in top]})
+    # Measured 2026-12-22 on a macOS brain: 9 own skills were reported as ~11 %, the listing carried 92.
+    plugins = plugin_costs(skills)
+    all_tok = (total + sum(plugins.values())) // 4
+    share = {window: round(100.0 * all_tok / int(window * frac)) if int(window * frac) else 0
+             for window in sorted({200_000, 1_000_000, ctx})}
+    if plugins and share[ctx] >= 85 and not f["budget"]:
+        f["budget_plugins"].append({
+            "issue": f"with the plugin skills the listing takes {share[ctx]}% of its budget at a window of {ctx} tokens"
+                     " - over 100% the host drops descriptions SILENTLY",
+            "fix": "a larger skillListingBudgetFraction, fewer enabled plugins, shorter descriptions",
+            "largest": [{"skill": k, "characters": v} for k, v in sorted(plugins.items(), key=lambda kv: -kv[1])[:5]]})
 
     # 3. trigger collisions
     for (a, ma), (b, mb) in combinations(sorted(meta.items()), 2):
@@ -422,7 +477,7 @@ def lint(skills: Path, thresh: float, ctx: int) -> dict:
     return {"findings": f, "counts": {k: len(v) for k, v in f.items()},
             "scanned": len(meta), "elsewhere": elsewhere,
             "placement_ratchet": opted_in,
-            "budget_pct": round(pct)}
+            "budget_pct": round(pct), "plugin_skills": len(plugins), "budget_with_plugins": share}
 
 
 def main() -> int:
@@ -441,11 +496,13 @@ def main() -> int:
     if a.json:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
     else:
-        hard = sum(v for k, v in rep["counts"].items() if k != "body_size")
-        total = sum(rep["counts"].values())
+        hard = sum(v for k, v in rep["counts"].items() if k not in INFO)
+        budget = f"listing budget ~{rep['budget_pct']}% at {a.ctx // 1000}k"
+        if rep["plugin_skills"]:
+            budget += f"; with {rep['plugin_skills']} plugin skills " + ", ".join(
+                f"~{p}% at {w // 1000}k" for w, p in rep["budget_with_plugins"].items())
         print(f"skill-lint: {rep['scanned']} skills checked, {hard} finding(s) "
-              f"({rep['counts']['body_size']} info) "
-              f"(listing budget ~{rep['budget_pct']}%)")
+              f"({sum(rep['counts'][k] for k in INFO)} info) ({budget})")
         if rep["elsewhere"]:
             print(f"   {len(rep['elsewhere'])} mounted from a suite, not resolvable "
                   f"here (linted there): {', '.join(rep['elsewhere'])}")
@@ -463,7 +520,7 @@ def main() -> int:
         if hard == 0:
             print("no defects (frontmatter, budget, collisions, refs, registry, "
                   "placement, provenance, evidence).")
-    hard = sum(v for k, v in rep["counts"].items() if k != "body_size")
+    hard = sum(v for k, v in rep["counts"].items() if k not in INFO)
     return 1 if hard else 0
 
 
