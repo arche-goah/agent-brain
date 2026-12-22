@@ -92,7 +92,7 @@ def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
     repo = pathlib.Path(a.repo)
-    files = [repo / "CLAUDE.md"] + sorted((repo / ".claude" / "rules").glob("*.md"))
+    files = [repo / "CLAUDE.md"] + sorted((repo / ".claude" / "rules").rglob("*.md"))
     named = missing = 0
     seen = set()
     gone = gone_rx(repo)
