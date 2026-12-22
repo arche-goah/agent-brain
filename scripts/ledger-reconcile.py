@@ -682,6 +682,11 @@ class CoreMain:
             self._git("fetch", "-q", "origin", self.ref.split("/", 1)[-1], timeout=max(self.timeout, 20))
             if self._git("rev-parse", "--verify", "-q", self.ref + "^{commit}").returncode != 0:
                 return None
+            # Main holds nothing the checkout lacks: green there is an older state, not merged work. Measured 2026-12-22 on
+            # the macOS instance, core/ standing on the train: `! grep <sentence>` was red on core/ and green on main,
+            # because the sentence had come with the train - the entry was reported "done in the core, tick it".
+            if self._git("merge-base", "--is-ancestor", self.ref, "HEAD").returncode == 0:
+                return None
             (pathlib.Path(self.root) / ".claude-state").mkdir(exist_ok=True)
             dest = str(pathlib.Path(self.root) / rel)
             if self._git("worktree", "add", "-q", "--detach", dest, self.ref,

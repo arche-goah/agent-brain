@@ -105,8 +105,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(set(done) == {"shipped", "by-commit", "in-a-suite"} and all("effect not measured" in w for w in done.values()),
           "the start list gets them, with what the line does not prove", done)
 
-    # A ledger edited while the checks run: the result's line numbers are those of the old text (2026-12-22, macOS instance:
-    # an entry with a red check was listed "check green - tick it" after lines had been inserted above it).
+    # A ledger edited while the checks run: the result's line numbers are those of the old text.
     slow = json.loads((root / ".claude" / "rules" / "ledgers.json").read_text(encoding="utf-8"))
     (root / ".claude" / "rules" / "ledgers.json").write_text(json.dumps({**slow, "allowed": ["test", "sleep"]}), encoding="utf-8")
     text = (root / "l.md").read_text(encoding="utf-8")
