@@ -60,7 +60,8 @@ total=$(wc -l < "$T/hooks.tsv" | tr -d ' ')
 # refusal forms fed to the readers): a Windows-native path (no `/` before the name), the preload with native paths,
 # a data-file argument after the gate (the gate is the script the runner starts, not the last path in the bracket),
 # `cmd /c` in front of the runner, a `bash -c "[ ... ] && ..."` command with a `]` inside the bracket, `node.exe`,
-# a dispatcher that takes its gate as an argument, a python hook with an option.
+# a dispatcher that takes its gate as an argument, a python hook with an option, and a test in the shell before the
+# runner (an instance's own hook, 2026-12-22: every timeout of it read "a hook").
 form() { printf 'PreToolUse\t%s\t%s\n' "$1" "$2" >> "$T/hooks.tsv"; }
 form file-guard 'node "C:\Users\x\core\helpers\file-guard.cjs"'
 form native-gate 'node -r "C:\a\core\hooks\operator-lead.cjs" "C:\a\core\helpers\native-gate.cjs"'
@@ -69,6 +70,8 @@ form cmd-gate 'cmd /c node "/d/core/helpers/cmd-gate.cjs"'
 form test-then-gate 'bash -c "[ -n \"$CLAUDE_PROJECT_DIR\" ] && node \"$CLAUDE_PROJECT_DIR/core/helpers/test-then-gate.cjs\""'
 form exe-gate 'node.exe "/d/core/helpers/exe-gate.cjs"'
 form render-review-gate 'node "${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.cjs" render-review-gate.cjs'
+form held-gate 'find "$CLAUDE_PROJECT_DIR/.claude-state/held" -name "*.held" 2>/dev/null | read -r _ || exit 0; node "$CLAUDE_PROJECT_DIR/scripts/hooks/held-gate.cjs" nudge'
+form folder-gate '[ -d "$CLAUDE_PROJECT_DIR/x" ] || exit 0; bash "$CLAUDE_PROJECT_DIR/core/helpers/folder-gate.sh"'
 form pr-class 'python3 "$CLAUDE_PROJECT_DIR/scripts/pr-class.py" --hook'
 
 # 1. gate-label

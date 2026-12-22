@@ -718,6 +718,9 @@ first=$!
 "$REAL_SLEEP" 0.3
 CI_WATCH_STUB=pr_slow CI_WATCH_STATE="$TMP/state-pr_slow" bash "$WATCH" pr owner/repo 78 30 >"$TMP/second" 2>&1
 wait "$first"
+if [[ "$(grep -c '^next: this watch is over' "$TMP/second")" == 1 ]]; then
+  echo "  OK   a verdict names the next move, once"
+else echo "  FAIL the verdict does not name the next move exactly once"; fails=$((fails+1)); fi
 if ! grep -q "CI-WATCH SHARED" "$TMP/second" && grep -q "CI-WATCH GREEN" "$TMP/second"; then
   echo "  OK   a watch on another PR polls on its own (control)"
 else

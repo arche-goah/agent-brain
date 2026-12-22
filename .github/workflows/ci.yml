@@ -16,7 +16,8 @@ on:
     branches: [main, train/next]
     tags: ["v*"]
   # The full matrix on macOS and Windows runs ONCE per release, on the head to cut: `gh workflow run CI --ref
-  # train/next` (release.sh wagon names the command and checks this run; job `proven` refuses any other ref).
+  # train/next` (release.sh wagon names the command and checks this run; job `proven` refuses any other ref). Start
+  # `gh workflow run mutation-probe --ref train/next` with it, or the release PR runs the probe in full.
   workflow_dispatch:
   pull_request:
   # The merge queue builds main + the queued PRs and needs the required checks on that
