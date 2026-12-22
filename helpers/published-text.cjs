@@ -43,6 +43,24 @@ function nativePath(p) {
   } catch (e) { return s; }
 }
 
+// `gh -R o/r pr merge 5`, `gh pr -R o/r merge 5` and `gh pr merge -R o/r 5` run like `gh pr merge 5 -R o/r` (measured
+// 2026-12-23), but every gate looks for the subcommand right behind `gh`, and one for the number right behind the verb: a
+// merge, a post or a new PR in one of these forms was no call for them (review of #1136). The text is put into the one
+// order they know - quotes, a heredoc and `bash -c '...'` need no reading for that. pretool-dispatcher.cjs hands every gate
+// this text; what runs is the command as it was written.
+const GAP = '(?:\\s|\\\\\\r?\\n|`\\r?\\n)+';
+const GH_GLOBAL = `(?:-R(?:=|${GAP})?|--(?:repo|hostname)(?:=|${GAP}))(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()<>"']+)`;
+const GH_CALL = new RegExp(`((?<![\\w.-])gh(?:\\.exe)?["']?)((?:${GAP}${GH_GLOBAL})*)(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)` +
+  `(?:(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)(${GAP}(?:"#?\\d+"|'#?\\d+'|#?\\d+)(?=[\\s;&|)"'\`]|$))?)?`, 'gi');
+function ghOrder(cmd) {
+  if (!/\bgh\b/i.test(cmd) || !/\s(?:-R|--repo|--hostname)/.test(cmd)) return cmd;
+  return cmd.replace(GH_CALL, (all, gh, f1, sub, f2, verb = '', f3 = '', nr = '') => {
+    if (!f1 && !(f2 && verb) && !(f3 && nr)) return all;
+    const flags = (f1 + f2 + f3).replace(new RegExp(`(${GAP}-R)(?:=|${GAP})?`, 'g'), '$1 ');
+    return gh + sub + verb + nr + flags;
+  });
+}
+
 function shellSegments(cmd, ps) {
   const segs = [Object.assign([], { spans: [] })];
   let word = null; // null = between words
@@ -397,4 +415,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

@@ -209,6 +209,16 @@ cfg 'Bash;slow.cjs;1;block'; call Bash
 rep="$(node "$(native "$T/core/hooks/hook-timing.cjs")" --report "$(native "$LOG")")"
 printf '%s' "$rep" | grep -aq '^slow.cjs: runs 1, unfinished 1' && ok "a gate stopped at its timeout counts as unfinished" || bad "report: $rep"
 
+# 10b. a gh call reaches every gate in one order, whatever stands in front of the subcommand (2026-12-23); any other command
+# byte for byte, and without the reader the text as it was written
+printf '%s\n' "let d='';process.stdin.on('data',(c)=>{d+=c;});process.stdin.on('end',()=>{process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',additionalContext:'SAW '+JSON.parse(d).tool_input.command}})+'\\n');});" > "$P/saw.cjs"
+saw() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | CLAUDE_PROJECT_DIR="$(native "$T")" node "$(native "$T/core/helpers/pretool-dispatcher.cjs")" 2>/dev/null; }
+cfg 'Bash;saw.cjs;10;block'
+case "$(saw 'gh -R o/r pr merge 5')" in *"SAW gh -R o/r pr merge 5"*) ok "no reader beside the dispatcher: the gate still runs, on the text as written" ;; *) bad "no reader: $(saw 'gh -R o/r pr merge 5')" ;; esac
+cp "$ROOT/helpers/published-text.cjs" "$P/"
+case "$(saw 'gh -R o/r pr merge 5 --squash')" in *"SAW gh pr merge 5 -R o/r --squash"*) ok "gh -R o/r pr merge 5: the gate sees gh pr merge 5" ;; *) bad "gh order: $(saw 'gh -R o/r pr merge 5 --squash')" ;; esac
+case "$(saw 'grep -R x .  &&  gh pr list')" in *"SAW grep -R x .  &&  gh pr list"*) ok "another command reaches it unchanged (control)" ;; *) bad "unchanged: $(saw 'grep -R x .  &&  gh pr list')" ;; esac
+
 # 11. no readable gate list: every call is held
 printf '{ broken' > "$T/core/hooks/pretool-gates.json"; call Read
 assert_block "an unreadable gate list" "$out" "$rc"
