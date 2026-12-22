@@ -396,6 +396,8 @@ falls through the table above. Rules, in the order they bite:
     required system. A PR whose every file matches one of the suite's `data_paths` globs in
     `dependencies.json` (e.g. `"releases/*.md"`; `*` inside one path segment, `**` across) is a
     data change and needs no OS check (operator decision 2026-11-15; `helpers/merge-request-gate.cjs`).
+    A PR of `.md` files only that another instance approved at its head (review block) needs none
+    either: no system runs text, the review is its check.
 
 ## 12. Staying compatible — and how anyone can check it
 

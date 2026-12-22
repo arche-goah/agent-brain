@@ -283,13 +283,29 @@ function ciGreenFor(pr, os) {
  */
 function dataOnly(pr, deps) {
   const globs = Array.isArray(deps && deps.data_paths) ? deps.data_paths.filter((g) => typeof g === 'string' && g) : [];
-  const files = Array.isArray(pr.files) ? pr.files.map((f) => String((f && f.path) || '')).filter(Boolean) : [];
+  const files = allFiles(pr);
   if (!globs.length || !files.length) return false;
-  // gh returns at most one page of files: a list shorter than the PR's own count hides files, so it is no proof.
-  if (typeof pr.changedFiles !== 'number' || pr.changedFiles !== files.length) return false;
   const rx = globs.map((g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*') + '$'));
   return files.every((f) => rx.some((r) => r.test(f)));
+}
+
+/** Every path of the PR, [] when the list is missing or cut: gh returns at most one page of files, and a list shorter
+ * than the PR's own count hides files, so it is no proof. */
+function allFiles(pr) {
+  const files = Array.isArray(pr.files) ? pr.files.map((f) => String((f && f.path) || '')).filter(Boolean) : [];
+  return typeof pr.changedFiles === 'number' && pr.changedFiles === files.length ? files : [];
+}
+
+/** Text only (every file `.md`) and approved by another instance's review block at the head: no system runs it, the
+ * review is the check. Measured 2026-12-22 on a suite: a PR of two .md files, approved with `os=-`, was held for a
+ * Windows OK nobody could have measured. Without that approve the text still needs its OS OK - a table row may claim
+ * what a device does, and the reviewer is the one who asks for its measurement. */
+function docsApproved(pr) {
+  const files = allFiles(pr);
+  if (!files.length || !files.every((f) => /\.md$/i.test(f))) return false;
+  const last = (pr.comments || []).map((c) => RB.trustedIn(c, pr)).filter((b) => b && RB.CONTENT_KINDS.includes(b.kind)).pop();
+  return !!last && last.verdict === 'approve';
 }
 
 function uncovered(pr, deps, repo, nr) {
@@ -304,6 +320,10 @@ function uncovered(pr, deps, repo, nr) {
   }
   if (dataOnly(pr, deps)) {
     console.error('merge-request-gate: every file is under the suite\'s data_paths - a data change, no OS OK required');
+    return [];
+  }
+  if (docsApproved(pr)) {
+    console.error('merge-request-gate: only .md files, approved at the head by another instance - no OS OK required');
     return [];
   }
   // A release-only change (changelog text, the version line, a pin ref) inherits every OS check of the head it sits on
@@ -464,7 +484,10 @@ function ciNotGreen(pr, t, cmd) {
 // A finding line: `Finding`, `FAIL`, `**F1` / `**N1` (the reviews' numbered forms), in a list, a quote or a table row.
 const FINDING_RX = /^\s*(?:[-*>|]\s*)*(?:(?:\*\*)?(?:finding|FAIL)\b|\*\*[FN]\d+\b)/im;
 // Blocking unless the line itself says non-blocking (the reviews' own marker).
-const blockingLine = (b) => b.split(/\r?\n/).find((l) => FINDING_RX.test(l) && !/non-blocking/i.test(l));
+// The header row of a table (`| finding | now |` over `|---|`) names a column, no finding: it held a merge whose findings
+// were all fixed (2026-12-23, #1209, the author's own list of what was done).
+const blockingLine = (b) => b.split(/\r?\n/).find((l, i, all) => FINDING_RX.test(l) && !/non-blocking/i.test(l)
+  && !(/^\s*\|/.test(l) && /^\s*\|\s*:?-{3,}/.test(all[i + 1] || '')));
 // The verdict a review states; "not ok" before "ok", "changes requested" before anything else.
 const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not ok|approved?|ok|comment)\b/i;
 // An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
@@ -526,8 +549,7 @@ function findingOpen(pr, key, t, cmd) {
   if (!open) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - an own finding is still open:\n` +
-    '  > ' + (open.split(/\r?\n/).find((l) => (FINDING_RX.test(l) && !/non-blocking/i.test(l)) || ANSWER_RAISES_RX.test(l)
-      || VERDICT_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
+    '  > ' + (blockingLine(open) || open.split(/\r?\n/).find((l) => ANSWER_RAISES_RX.test(l) || VERDICT_RX.test(l)) || '').trim().slice(0, 200) + '\n' +
     'Close it with a later comment of this instance whose verdict is approve or OK at the head, or, settled elsewhere: ' +
     'add `# FINDING-CLOSED: <where>` to the call.\n' +
     'Why: 2026-10-26, the merge table says open own findings hold the merge; nothing read it.');
