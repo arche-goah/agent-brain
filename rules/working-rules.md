@@ -217,9 +217,10 @@ channel (step 3 below) while the ordered work goes on.
 **ASK OR ACT — the one ordered procedure** (2026-09-18). Every other rule about asking or
 stopping points here. Take the FIRST step that applies:
 1. **Irreversible or externally effective** (deploy, publish, making a repo public, a push
-   to a public repo outside an agreed channel — Working Rule #11 —, send, delete, a live
-   write outside its agreed frame, money, hardware): the operator's word first, regardless
-   of confidence (the set and each agreed frame: the operator-only list below).
+   to a public repo outside an agreed channel — Working Rule #11 —, send, delete — not the
+   own post that #11 has its poster delete and re-post —, a live write outside its agreed
+   frame, money, hardware): the operator's word first, regardless of confidence (the set
+   and each agreed frame: the operator-only list below).
 2. **Needed for the order** and a defined path exists: take it; an interrupted one:
    restore it (THIRD CASE).
 3. **Needed, but NO defined path** (2026-10-12): raise it (the instance's ledger plus the
