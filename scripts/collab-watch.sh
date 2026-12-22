@@ -33,8 +33,8 @@
 #         locks of every channel. Its own shared-memory cursor on purpose: sharing the cursor
 #         of the session-start check lets ANY session's start consume a find before the
 #         designated watcher reports it. A second state dir beside the brain's others does NOT start a
-#         second set: while one of them has a live holder, the session follows it (2026-12-08, one set
-#         per machine). Only a state dir outside <instance>/.claude-state keeps a set of its own.
+#         second set: while one of them has a live holder that watches every repo of this session, the session
+#         follows it (2026-12-08, one set per machine; covering since 2026-12-22). Only a state dir outside <instance>/.claude-state keeps a set of its own.
 #
 # Skill: skills/collab-watch/SKILL.md (procedure, handling flow, lessons).
 set -uo pipefail
@@ -132,6 +132,16 @@ canon_path() {
   dir=$(cd -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || { printf '%s\n' "$p"; return; }
   printf '%s/%s\n' "${dir%/}" "$(basename -- "$p")"
 }
+# A holder is this session's set only when it watches every repo this session wants (2026-12-22: a session holding a
+# one-repo watch counted as the machine's set, and for ten minutes every other session followed it and saw no core or suite
+# event). The holder writes its repos to $STATE/repos before its pid; no file = nothing known = not covered.
+MY_REPOS=$(awk '$1 == "REPO" { for (i = 4; i <= NF; i++) print $i }' <<<"$PLAN" | sort -u)
+not_covered() {  # $1 = the holder's state dir -> the repos of this session it does not watch
+  local r
+  while IFS= read -r r; do
+    [[ -z "$r" ]] || grep -aqxF -- "$r" "$1/repos" 2>/dev/null || printf '%s ' "$r"
+  done <<<"$MY_REPOS"
+}
 STATE_CANON=$(canon_path "$STATE")
 if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")" ]]; then
   for d in "$INSTANCE"/.claude-state/collab-watch*/; do
@@ -139,6 +149,11 @@ if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")
     [[ "$(canon_path "$d")" == "$STATE_CANON" ]] && continue
     p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
     [[ -n "$p" && "$p" != "$$" ]] && kill -0 "$p" 2>/dev/null || continue
+    gap=$(not_covered "$d")
+    if [[ -n "$gap" ]]; then
+      echo "NOTE: the watch set in $d (pid $p) does not cover ${gap% } - not followed"
+      continue
+    fi
     # the follower's read start is taken BEFORE the first note, not before the second (release review 2.1.14): a line the
     # holder logged between the two notes was never read (windows-latest 2026-12-11, case 5b of the follow fixture)
     MACHINE_FROM=$(( $(wc -c < "$d/events.log" 2>/dev/null || echo 0) + 1 ))
@@ -217,6 +232,7 @@ if holder_alive; then
   done
   exit 0
 fi
+printf '%s\n' "$MY_REPOS" > "$STATE/repos"   # before the pid: a reader that sees the holder sees its repos
 echo "$$" > "$HOLDER"
 # Two sessions arming in the same moment with two state dirs both scanned before either wrote its pid (Windows review
 # of #944: two sets in one second). After writing, look once more: a sibling holder with a lower pid that is alive wins;
@@ -228,7 +244,7 @@ if [[ "$(dirname -- "$STATE_CANON")" == "$(canon_path "$INSTANCE/.claude-state")
     d="${d%/}"
     [[ "$(canon_path "$d")" == "$(canon_path "$STATE")" ]] && continue
     p=$(cat "$d/collab-watch.pid" 2>/dev/null) || continue
-    if [[ "$p" =~ ^[0-9]+$ && "$p" -lt "$$" ]] && kill -0 "$p" 2>/dev/null; then
+    if [[ "$p" =~ ^[0-9]+$ && "$p" -lt "$$" ]] && kill -0 "$p" 2>/dev/null && [[ -z "$(not_covered "$d")" ]]; then
       rm -f "$HOLDER"
       echo "NOTE: pid $p armed the machine's set in the same moment - this session follows it"
       COLLAB_WATCH_RACE_DONE=1 exec bash "${BASH_SOURCE[0]}" "$@"
