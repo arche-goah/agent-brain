@@ -147,5 +147,66 @@ sh_ "a heredoc written onto .env" "$(printf "cat > .env <<'X'\na\nX")" block
 sh_ "a command behind the end line" "$(printf "cat <<'X'\na\nX\nbase64 server.key")" block
 sh_ "a heredoc without an end line" "$(printf "cat <<'X'\nbase64 server.key")" block
 
+# review of #1174 (2026-12-22): a body is text only when it is SURELY what the shell takes as text. Held at the base, let
+# through by the first form of the reader; each beside the form that stays released.
+echo "secret-guard: a heredoc body handed on as file names"
+for p in 'grep -h .' 'sort' 'wc -c' '-n1 grep .' '-I{} grep . {}'; do sh_ "body | xargs $p" $'cat <<\'EOF\' | xargs '"$p"$'\n.env\nEOF' block; done
+sh_ "... a private key's name" $'cat <<\'EOF\' | xargs grep -h .\n~/.ssh/id_ed25519\nEOF' block
+sh_ "... behind sudo" $'cat <<\'EOF\' | sudo xargs sort\n.env\nEOF' block
+sh_ "... xargs fed directly" $'xargs grep . <<\'EOF\'\n.env\nEOF' block
+sh_ "body | parallel" $'cat <<\'EOF\' | parallel grep .\n.env\nEOF' block
+sh_ "body into an xargs of a nested command" $'cat <<\'EOF\' | echo "$(xargs sort)"\n.env\nEOF' block
+sh_ "a list written and read back as arguments" $'tee l <<\'EOF\'\n.env\nEOF\nsort $(head l)' block
+sh_ "... with \$(<list)" $'tee /tmp/l <<\'EOF\'\n.env\nEOF\nsort $(</tmp/l)' block
+sh_ "a note written beside a nested command" $'tee n.md <<\'EOF\'\nthe file server.key stays out\nEOF\necho $(date)' allow
+sh_ "git hash-object --stdin-paths" $'git hash-object -w --stdin-paths <<\'EOF\'\n.env\nEOF' block
+sh_ "... the flag shortened" $'git hash-object -w --stdin-p <<\'EOF\'\n.env\nEOF' block
+sh_ "git cat-file --batch" $'git cat-file --batch <<\'EOF\'\nHEAD:.env\nEOF' block
+sh_ "git cat-file --batch-command" $'git cat-file --batch-command <<\'EOF\'\ncontents HEAD:.env\nEOF' block
+sh_ "a git alias that runs a program" $'git -c alias.x=\'!xargs sort\' x <<\'EOF\'\n.env\nEOF' block
+sh_ "sort --files0-from=-" $'sort --files0-from=- <<\'EOF\'\n.env\nEOF' block
+sh_ "a commit message from a heredoc that names a key file" $'git commit -F - <<\'EOF\'\nthe file server.key stays out\nEOF' allow
+sh_ "a PR text from a heredoc, with --base and --paginate" $'gh api --paginate x; gh pr create --base main --body-file - <<\'EOF\'\nthe file server.key stays out\nEOF' allow
+sh_ "text through grep and sort" $'cat <<\'EOF\' | grep stays | sort\nthe file server.key stays out\nEOF' allow
+echo "secret-guard: a shift is no heredoc"
+sh_ '$((1<<2)), then a read' $'echo $((1<<2))\nnl .env\n2' block
+sh_ '((a=1<<2)), then a read' $'((a=1<<2))\nnl .env\n2' block
+sh_ 'for ((;i<1<<2;)), then a read' $'for ((i=0;i<1<<2;i++)); do echo a; done\nnl .env\n2' block
+sh_ 'let, then a read' $'let a=1<<2\nnl .env\n2' block
+sh_ '$[1<<2], then a read' $'echo $[1<<2]\nnl .env\n2]' block
+sh_ 'a[1<<2]=x, then a read' $'a[1<<2]=x\nnl .env\n2]=x' block
+sh_ '${a:1<<2}, then a read' $'echo ${a:1<<2}\nnl .env\n2}' block
+sh_ "arithmetic without a shift beside a heredoc" $'echo $((1+2)); tee n.md <<\'EOF\'\nthe file server.key stays out\nEOF' allow
+echo "secret-guard: the end word by the shell's rule"
+for c in 'tee /dev/null' 'grep -c .'; do
+  sh_ "$c <<'EO'F, then a read" "$c"$' <<\'EO\'F\nx\nEOF\nnl .env\nEO' block
+  sh_ "$c <<E\"O\"F, then a read" "$c"$' <<E"O"F\nx\nEOF\nnl .env\nE' block
+  sh_ "$c <<EO\\F, then a read" "$c"$' <<EO\\F\nx\nEOF\nnl .env\nEO' block
+  sh_ "$c <<EOF+, then a read" "$c"$' <<EOF+\nx\nEOF+\nnl .env\nEOF' block
+done
+sh_ "text behind a part-quoted end word" $'tee n.md <<\'EO\'F\nthe file server.key stays out\nEOF\nls' allow
+sh_ "text behind <<'EOF+'" $'tee n.md <<\'EOF+\'\nthe file server.key stays out\nEOF\nEOF+' allow
+sh_ "an end line joined by a continuation" $'tee /dev/null <<EOF\nE\\\nOF\nnl .env\nEOF' block
+sh_ "an end line that continues the line above" $'tee /dev/null <<EOF\nx\\\nEOF\ntee /dev/null <<Z\nEOF\nnl .env\nZ' block
+sh_ "an end line with a CR of its own" $'tee /dev/null <<EOF\nEOF\r\ntee /dev/null <<Z\nEOF\nnl .env\nZ' block
+sh_ "CR line ends throughout: still text" $'tee n.md <<\'EOF\'\r\nthe file server.key stays out\r\nEOF\r\nls' allow
+sh_ "EOF) ends a body inside \$( )" $'x=$(cat <<EOF\nEOF)\nnl .env\ny=$(cat\nEOF\n)' block
+sh_ "a backtick ends a body" $'x=`cat <<EOF\nEOF`\nnl .env\nEOF\ntrue `true`' block
+sh_ "<< inside a quote inside \$( )" $'echo "$(echo "<<E")"\nnl .env\nE")"' block
+sh_ "<< inside \$'...'" $'echo $\'\\\'<<E\n\' ; nl .env\nE' block
+sh_ "a # behind an escaped blank is no comment" $'echo \\ #\'\ntee <<E\n\' ; nl .env\nE\necho \'\'' block
+echo "secret-guard: the older gaps the same review named"
+sh_ "a variable set to a protected path" 'F=.env; nl "$F"' block
+sh_ "... set anew after the read" 'F=.env; nl "$F"; F=a.txt' block
+sh_ "... beside a heredoc" $'F=.env; nl "$F" <<EOF\na\nEOF' block
+sh_ "... in braces, with a folder" 'D=~/.ssh; nl "${D}/id_ed25519"' block
+sh_ "... for a name-only command" 'F=.env; ls -l "$F"' allow
+sh_ "... as an ssh identity" 'K=~/.ssh/id_ed25519; ssh -i "$K" host uptime' allow
+sh_ "... in a loop" 'K=~/.ssh/id_ed25519; for h in a b; do scp -i $K x.txt $h:/tmp/; done' allow
+sh_ "... as part of a stored ssh call" 'S="ssh -o BatchMode=yes -i /x/.ssh/id_ed25519"; $S host uptime' allow
+ps_ "PowerShell: type reads the file" 'type .env' block
+ps_ "PowerShell: a backtick before the dot" 'Get-Content `.env' block
+sh_ "bash: type only names it" 'type .env' allow
+
 echo "RESULT $pass/$total"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

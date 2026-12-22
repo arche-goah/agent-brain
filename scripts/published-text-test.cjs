@@ -64,6 +64,22 @@ ok('a body the shell fills in with a command: unsure', n(`cat > a.md <<X\n$(${CA
 ok('an unknown program takes the body: unsure', n(`tool <<'X'\n${CALL}\nX`) === null);
 ok('no end line: unsure', n(`cat <<'X'\n${CALL}`) === null);
 
+// review of #1174 (2026-12-22): forms the raw search saw and the first form of this reader did not
+ok('a body xargs turns into arguments: unsure', n(`cat <<'X' | xargs -I{} sh -c '{}'\n${CALL}\nX`) === null
+  && n(`cat <<'X' | xargs ${G}\npr create -t x\nX`) === null && n(`cat <<'X' | xargs -L1 ${G}\npr create -t x\nX`) === null);
+ok('... from a file, and parallel: unsure', n(`cat > l <<'X'\npr create -t x\nX\nxargs ${G} < l`) === null && n(`cat <<'X' | parallel ${G}\npr create\nX`) === null);
+for (const x of ['ssh h', "bash -c 'sh'", 'bash -s a', 'bash /dev/stdin', '(bash)', 'eval "sh"', 'while read -r l; do $l; done', 'tool',
+  "python3 -c 'import os,sys; os.system(sys.stdin.read())'", 'grep x "$(sh)"']) ok(`a body piped into ${x}: unsure`, n(`cat <<'X' | ${x}\n${CALL}\nX`) === null);
+ok('... the pipe at the end of the line', n(`cat <<'X' |\n${CALL}\nX\nssh h`) === null);
+ok('a body piped to a text program or a JSON reader stays text', n(`cat <<'X' | grep -v a | sort\n${CALL}\nX`) === 0
+  && n(`cat <<'X' | python3 -c 'import json,sys; print(json.load(sys.stdin))'\n${CALL}\nX`) === 0);
+ok('an interpreter whose own code runs its input: unsure', n(`python3 -c 'import os,sys; os.system(sys.stdin.read())' <<'X'\n${CALL}\nX`) === null);
+ok('ssh and bash -c beside a note stay read', n(`cat > n.md <<'X'\n${CALL}\nX\nssh h uptime; bash -c 'ls' || tool`) === 0);
+for (const [w, cut] of [["'EO'F", 'EO'], ['E"O"F', 'E'], ['EO\\F', 'EO']]) ok(`a call behind the end line of <<${w} is found`, n(`cat <<${w}\nx\nEOF\n${CALL}\n${cut}`) === 1);
+ok('a call behind <<EOF+ is found, one in its body is not', n(`cat <<EOF+\n${CALL}\nEOF\nEOF+\n${CALL}`) === 1);
+ok('an end word this does not read: unsure', n(`cat <<$'X'\n${CALL}\nX`) === null);
+for (const x of ['echo $((1<<2))', '((a=1<<2))', 'let a=1<<2', 'echo $[1<<2]']) ok(`a shift is no heredoc, unsure: ${x}`, n(`${x}\n${CALL}\n2${/\[/.test(x) ? ']' : ''}`) === null);
+
 // withoutPublished
 ok('a message value is blanked, the rest stays byte for byte',
   p.withoutPublished(`git commit -m "rm -rf x" && ls -la`, false) === 'git commit -m MESSAGE-STRIPPED && ls -la');

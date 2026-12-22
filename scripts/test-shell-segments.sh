@@ -56,6 +56,13 @@ hd "a heredoc: the text without it, the body, the consumer" "cat <<'X' > o\na b\
 hd "two heredocs on one line, the second with tabs" "a <<X; b <<-Y\n1\nX\n\t2\n\tY\nc" '{"text":"a  ; b  \nc","docs":[{"body":"1","quoted":false,"before":"a "},{"body":"\t2","quoted":false,"before":"a  ; b "}]}'
 hd "no end line: not readable" "cat <<X\n1" 'null'
 hd "quoted text, a here-string and a comment are no heredoc" "echo '<<X' <<<y # <<Z" '{"text":"echo '"'<<X'"' <<<y # <<Z","docs":[]}'
+# review of #1174 (2026-12-22): the end word is the whole word, its quotes removed; anything not read surely gives no result
+hd "a part-quoted end word" "a <<'E'F\n1\nEF\nb" '{"text":"a  \nb","docs":[{"body":"1","quoted":true,"before":"a "}]}'
+hd "an end word with a sign" "a <<EF+\nEF\nEF+\nb" '{"text":"a  \nb","docs":[{"body":"EF","quoted":false,"before":"a "}]}'
+hd "a heredoc in a plain bracket" "(a <<X\n1\nX\n)" '{"text":"(a  \n)","docs":[{"body":"1","quoted":false,"before":"(a "}]}'
+hd "a shift in \$(( ))" 'echo $((1<<2))\n1\n2' 'null'
+hd "a heredoc in \$( )" 'x=$(a <<X\n1\nX\n)' 'null'
+hd "a body line that continues into the end line" 'a <<X\n1\\\nX\nb\nX' 'null'
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
 SS="$(dirname "$0")/../helpers/shell-segments.cjs"
 got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")

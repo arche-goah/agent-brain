@@ -304,9 +304,20 @@ function protectedRun(text, threshold, instance) {
 // runs. In any other case every run of the body is a candidate, as before. Left out is one thing: a field in code
 // (`row.key`) on a line without a quote, in a body without a string over several lines - that is no path.
 const TAKES_TEXT = new Set(['cat', 'tee', 'git', 'gh', 'jq', 'grep', 'wc', 'head', 'tail', 'sort', 'uniq', 'echo', 'printf', 'cd', 'ls', 'mkdir', 'true']);
-function protectedInBodies(docs, segs, threshold, instance, depth) {
-  const verbs = segs.map((w) => w.find((x) => !/^[A-Za-z_]\w*=/.test(x) && !PREFIX.has(x)) || '');
-  const text = verbs.every((v) => !v || TAKES_TEXT.has(v));
+// Flags that make such a program read the FILES its stdin names (`git hash-object --stdin-paths`, `git cat-file --batch`,
+// `wc --files0-from=-`); git takes them shortened too. An alias given with `git -c` can run anything.
+const READS_NAMED = /^--(?:std|bat|pathspec|files)|^alias\./;
+// Programs that hand the body on as arguments or commands: xargs is looked past for the program it runs (PREFIX), never here.
+const HANDS_ON = (v) => /^(?:xargs|parallel|read|mapfile|readarray)$/.test(v) || SHELLS.test(v) || INTERP.test(v);
+const programOf = (w) => w.find((x) => !/^[A-Za-z_]\w*=/.test(x) && (x === 'xargs' || !PREFIX.has(x))) || '';
+function protectedInBodies(docs, segs, cmd, threshold, instance, depth) {
+  const verbs = segs.map(programOf);
+  // a list this command writes and reads back as arguments: `sort $(cat list)`
+  const base = (x) => String(x).replace(/^<+/, '').replace(/^.*\//, '');
+  const written = new Set(require('./shell-segments.cjs').writeTargets(cmd).map(base));
+  const nested = nestedCommands(cmd, false).flatMap((n) => pt().shellSegments(n, false) || [['sh']]);
+  const text = verbs.every((v) => !v || TAKES_TEXT.has(v)) && !segs.some((w) => w.some((x) => READS_NAMED.test(x)))
+    && !nested.some((w) => HANDS_ON(programOf(w).replace(/^.*\//, '')) || w.some((x) => written.has(base(x))));
   for (const d of docs) {
     if (text && d.quoted) continue;
     if (text) {
@@ -345,17 +356,22 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
   const split = !segs && !ps && lib ? heredocs(blanked) : null;
   const rest = split && split.docs.length ? lib.shellSegments(split.text, ps) : null;
   if (rest) {
-    return protectedInCommand(split.text, threshold, instance, ps, depth) || protectedInBodies(split.docs, rest, threshold, instance, depth);
+    return protectedInCommand(split.text, threshold, instance, ps, depth) || protectedInBodies(split.docs, rest, split.text, threshold, instance, depth);
   }
   // Unreadable to its end (heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
   if (!segs) return protectedRun(blanked, threshold, instance);
   // A command nested anywhere - in an assignment, in an argument of a name-only command - runs as a command of its own.
   if (depth < 3) for (const n of nestedCommands(blanked, ps)) { const p = protectedInCommand(n, threshold, instance, ps, depth + 1); if (p) return p; }
+  // `F=<path>; nl "$F"`: a variable this command line assigned before stands for its value. Only a value of one word, and
+  // not behind `-i`: `S="ssh -i <key>"; $S host` and `do scp -i $K ...` use the key (replay 2026-12-22, four such commands).
+  const values = new Map();
+  const withValues = (x, prev) => (values.size && prev !== '-i' ? x.replace(/\$(?:\{(\w+)\}|(\w+))/g, (m, a, b) => values.get(a || b) ?? m) : x);
   for (const w of segs) {
+    for (const x of w) { const m = /^([A-Za-z_]\w*)=([^$`\s]*)$/.exec(x); if (!m) break; values.set(m[1], m[2]); }
     let i = 0;
     while (i < w.length && (/^[A-Za-z_]\w*=/.test(w[i]) || PREFIX.has(w[i]) || (i > 0 && PREFIX.has(w[i - 1]) && /^-/.test(w[i])))) i++;
     const verb = String(w[i] || '').replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase();
-    if (NAME_ONLY.has(verb)) continue;
+    if (NAME_ONLY.has(verb) && !(ps && verb === 'type')) continue;   // in PowerShell `type` is Get-Content
     if (verb === 'git') {
       let j = i + 1;
       while (j < w.length && /^-/.test(w[j])) j += (w[j] === '-C' || w[j] === '-c') ? 2 : 1;
@@ -373,7 +389,8 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
     const program = verb === 'jq' ? jqProgram(w, i, blanked) : -1;
     for (let k = i; k < w.length; k++) {
       if (k === program || (k > i && isIdentityArg(verb, w[k - 1], w[k]))) continue;
-      for (const c of wordCandidates(w[k])) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+      // PowerShell drops its escape character: `` `.env `` opens .env
+      for (const c of wordCandidates(ps ? w[k].replace(/`/g, '') : withValues(w[k], w[k - 1]))) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
       if (interp || /[\s(]/.test(w[k])) {
         for (const m of String(w[k]).matchAll(QUOTED)) {
           for (const c of wordCandidates(m[0].slice(1, -1))) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
