@@ -58,7 +58,7 @@ const py = (body, rest = '') => `python3 - <<'X'\n${body}\nX\n${rest}`;
 ok('a python heredoc that writes a note naming the call', n(`cd /x && ${py(`import json, re\np='docs/a.md'\nopen(p,'w').write('${CALL}')`)}`) === 0);
 ok('a note written with cat', n(doc('ls')) === 0 && n(doc('')) === 0 && n(doc('git status --short docs; git check-ignore -q docs/n.md 2>/dev/null; grep -n x docs/n.md | tail -3', 'docs/n.md')) === 0);
 ok('a note, its commit, a push and a script that does not name it', n(doc(`git commit -q -m "${CALL}" -- n.md 2>&1 | tail -3; git push; node core/x.cjs list; echo rc=$?`)) === 0);
-ok('the commit beside a note is found', p.invocations(doc('git commit -m x -- n.md'), false, 'git').length === 1);
+ok('the commit beside a note is found', (p.invocations(doc('git commit -m x -- n.md'), false, 'git') || []).length === 1);
 none('a call beside a note', doc(CALL), `${CALL} --body-file - <<'X'\ntext\nX`, `cat <<EOF+\n${CALL}\nEOF\nEOF+\n${CALL}`);
 none('a shell gets the body', `bash <<'X'\n${CALL}\nX`, `ssh h <<'X'\n${CALL}\nX`, `cat <<'X' | bash\n${CALL}\nX`, `cat <<'X' |\n${CALL}\nX\nssh h`);
 none('a script written and run', ...['bash a.sh', './a.sh', 'timeout 60 bash a.sh', 'nice -n 19 bash a.sh', 'sudo -u x bash a.sh', 'env -u A bash a.sh', 'caffeinate -i bash a.sh', 'stdbuf -oL bash a.sh',
