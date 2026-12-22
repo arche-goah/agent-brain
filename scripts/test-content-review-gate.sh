@@ -793,14 +793,16 @@ hx() { rx "$@"; printf '<!-- review: kind=content verdict=changes-requested head
   { sed 's/ <!-- instance-key.*//' "$T/$1"; cat "$T/hx.tail"; } > "$T/hx.all"; mv "$T/hx.all" "$T/$1"; }
 rx() { printf 'Content review.\n%s\n\n%s\nVerdict: %s\nModel: %s <!-- instance-key: %s -->\n' "$4" "$GOOD" "$3 at $2" "${6:-claude-opus-5-5}" "${5:-$B}" > "$T/$1"; }
 say() { printf '%s\n%s\n' "$2" "${3-<!-- instance-key: $B -->}" > "$T/$1"; }
-D1=2026-12-01T10:00:00Z; D2=2026-12-02T10:00:00Z; D3=2026-12-03T10:00:00Z
+D0=2026-11-30T10:00:00Z; D1=2026-12-01T10:00:00Z; D2=2026-12-02T10:00:00Z; D3=2026-12-03T10:00:00Z
 hx f-hold.md "$a2" "changes requested" "One finding: the late fix drops a case."
 rx f-ok.md "${b1:0:7}" approve "Read the diff and the three findings it answers, all measured."
-base() { R7=high; FILE8=helpers/x-gate.cjs; BASE8=train/next; B8="Follow-up to two merged changes: #6, #7. One commit per finding."; T7="$T/f-hold.md@$D1"; T8="$T/f-ok.md@$D2"; HR=""; }
+base() { R7=high; FILE8=helpers/x-gate.cjs; BASE8=train/next; B8="Follow-up to two merged changes: #6, #7. One commit per finding."; T7="$T/f-hold.md@$D1"; T8="$T/f-ok.md@$D2"; HR=""; HRJ=""; }
 fu() { # $1 label, $2 allow|block; reads what base() set, then resets it
   thr 7 "$a2" "Risk: $R7 - the case under test" "docs/a.md" train/next "$T7"
   thr 8 "$b1" "$B8" "$FILE8" "$BASE8" "$T8"
   rel "$REL" main train/next "$H1" "$HR"
+  # HRJ: dated comments for the release PR
+  [ -z "$HRJ" ] || node -e 'const fs=require("fs"); const [p,j]=process.argv.slice(1); const o=JSON.parse(fs.readFileSync(p,"utf8")); o.comments=JSON.parse(fs.readFileSync(j,"utf8")); fs.writeFileSync(p, JSON.stringify(o))' "$N/pr.json" "${HRJ/"$T"/$N}"
   PCWD="$G" probe "follow-up: $1" "$TH" "$2"; base; }
 base
 fu "the holding side approved it later, its body names #7 - passes" allow
@@ -882,6 +884,33 @@ T8="$T/f-okold.md@$D2"; fu "the follow-up moved after its approve - holds" block
 rr f-rel8.md "- #8: approve - one regex, fixture covers both directions" "$C"
 HR="$T/f-rel8.md"; T8="$T/f-okold.md@$D2"; fu "the same, and a third key judged the follow-up in the head review - holds" block
 HR="$T/f-rel8.md"; fu "control: judged in the head review and approved at its head by the holding side - passes" allow
+
+# ONE finding means one in all, and the release PR's thread is read at every head (second macOS read of #1210)
+say f-second.md "**Finding (builder: PR author) - a second one: the PowerShell form is let through.**
+<!-- instance-key: $B -->"
+T7="$T/f-hold.md@$D1,$T/f-second.md@$D1"; fu "a second finding as a comment after the hold, body line only - holds" block
+say f-small.md "**Finding (builder: PR author, non-blocking) - a typo in the header.**
+<!-- instance-key: $B -->"
+T7="$T/f-hold.md@$D1,$T/f-small.md@$D1"; fu "control: a non-blocking one beside the hold - passes" allow
+hx f-hold-b.md "$a2" "changes requested" "Another finding, on another line."
+T7="$T/f-hold-b.md@$D0,$T/f-hold.md@$D1"; fu "two hold reviews at the merged head, one finding each, body line only - holds" block
+T7="$T/f-hold-b.md@$D0,$T/f-hold.md@$D1"; T8="$T/f-line.md@$D2"; fu "control: the same with a member line in the approve - passes" allow
+hx f-hold-a1.md "$a1" "changes requested" "Two findings." "$B" claude-opus-5-5 2
+T7="$T/f-hold-a1.md@$D0,$T/f-hold.md@$D1"; fu "control: an earlier round at an older head does not count - passes" allow
+rx f-okform.md "${b1:0:7}" approve "Read the diff.
+**Finding (builder: PR author) - the guard of #7 accepts an empty list.**"
+T8="$T/f-okform.md@$D2"; fu "the approve carries a blocking finding that names #7 - holds" block
+hr() { node -e 'const fs=require("fs"); const [out,f,d]=process.argv.slice(1); fs.writeFileSync(out, JSON.stringify([{body: fs.readFileSync(f,"utf8"), createdAt: d, author: {login: "b-gh"}, authorAssociation: "MEMBER"}]))' "$N/hr.json" "$N/$1" "$2"; HRJ="$T/hr.json"; }
+printf 'Train head reviewed: %s\n%s\n%s\nVerdict: changes requested at %s\nModel: claude-opus-5-5 <!-- instance-key: %s -->\n' "${a1:0:7}" "$GOOD" "- #7: changes-requested - the PowerShell form is still let through
+- #8: approve - one regex, fixture covers both directions" "${a1:0:7}" "$B" > "$T/f-relold.md"
+hr f-relold.md "$D3"; fu "the key holds #7 on the release PR at an older head, after its approve - holds" block
+hr f-relold.md "$D3"; T8="$T/f-line.md@$D2"; fu "the same with a member line in the older approve - holds" block
+hr f-relold.md "$D1"; fu "the same before the approve, body line only - holds" block
+hr f-relold.md "$D1"; T8="$T/f-line.md@$D2"; fu "control: before the approve, whose member line answers it - passes" allow
+say f-relnote.md "#7 must not go out."
+hr f-relnote.md "$D3"; fu "a plain note of the key on the release PR against #7 - holds" block
+say f-relother.md "#8 reads well, CI is running."
+hr f-relother.md "$D3"; fu "control: a note on the release PR about another member - passes" allow
 
 # MEMBERS NOT READ (2026-12-22): 12 reviewed members were named "no verdict line". Measured cause: not the time budget but
 # node's 1 MB limit on a child's output. Both members approved here, 700 KB of thread each.

@@ -757,8 +757,13 @@ function memberVerdicts(text) {
  * answers the member: a member line `#<n>: approve - <reason>` in the approve, or a body line `Follow-up to ... #<n>` when
  * the hold counts exactly ONE blocking finding in its review block. With more, or with no count, the body line does not
  * say which of them the follow-up closes, so only the reviewer's own member line does.
- * Not when an approve of that key there says the member is open (saysOpen), nor when the key wrote anything later in
- * either thread that is not a plain approve; a comment without a key counts for the key whose login posted it.
+ * ONE finding means one in all: a second objection of that key at the merged head, one written after the hold, or one
+ * about the member in the release PR's thread takes the body line away, and only the member line answers.
+ * Not when an approve of that key there says the member is open (saysOpen) or carries a blocking finding that names it,
+ * nor when the key wrote anything later in either thread that is not a plain approve, or anything later in the release
+ * PR's thread that names the member and does not approve it - at whatever head (second macOS read of #1210: an objection
+ * at the previous release head was read by nobody once the head had moved). A comment without a key counts for the key
+ * whose login posted it.
  * LIMIT (named): an objection in the approve is found by English words (saysOpen); one in another language is not.
  * LIMIT (named): the body is read as it stands at the merge, so an author can add the `Follow-up to` line after the
  * approve. The author and the merger are one side, which can also pass this check by its marker; GitHub keeps the edit.
@@ -779,30 +784,43 @@ function saysOpen(text, n) {
   if (lines.some((l) => new RegExp(`^\\s*(?:[-*]\\s*)?\\**#${n}\\**\\s*:\\s*\\**changes\\b`, 'i').test(l))) return true;
   // the member's own approve line is read too: "#7: approve - one of the two is fixed here, the other is still open"
   if (lines.some((l) => (MEMBER_VERDICT_RX.exec(l) || [])[1] === n && OPEN_RX.test(l))) return true;
+  if (lines.some((l) => blockingForm(l) && namesPr(l, n))) return true;
   const s = lines.filter((l) => (MEMBER_VERDICT_RX.exec(l) || [])[1] !== n)
     .map((l) => (/^\s*(?:[-*|]|\d+[.)]\s|#{1,6}\s|[A-Z]\w*:)/.test(l) ? '\n' : ' ') + l.trim()).join('').split(/\n|(?<=[.!?])\s+/);
   return s.some((x, i) => namesPr(x, n) && OPEN_RX.test(`${x} ${s[i + 1] || ''}`));
 }
+/** Does the text write a finding in the form merge-request-gate reads, not marked non-blocking? */
+const blockingForm = (text) => String(text || '').split(/\r?\n/).some((l) => require('./merge-request-gate.cjs').FINDING_FORM_RX.test(l) &&
+  !/finding[^)\n]*non-blocking/i.test(l));
 const PLAIN_OK_RX = /\bverdict\s*(?::|\s[-\u2013\u2014])\s*(?:ok(?:ay)?|approved?)(?:\s+at\s+[0-9a-f]{7,40})?\W*$/i;
-/** `held` and every entry of `others` = { p, sha, own: reviewed(p), good: reviewed at its merged head }. */
-function answeredBy(n, held, others) {
+/** `held` and every entry of `others` = { p, sha, own: reviewed(p), good: reviewed at its merged head }; `release` = the
+ * release PR. */
+function answeredBy(n, held, others, release) {
   const least = need(RISKS[prRisk(held.p)], 'review');
   const text = (c) => String((c && c.body) || '');
   const login = (c) => ((c && c.author && c.author.login) || '').toLowerCase();
   return held.own.held.length > 0 && held.own.held.every((h) => namesSha(h.t, held.sha) && tier(modelLine(h.t)) >= least &&
     others.some((m) => m.good && m.own.okBy.some((o) => {
     if (o.key !== h.key || !namesSha(o.t, m.sha) || tier(modelLine(o.t)) < least) return false;
-    const line = memberVerdicts(o.t)[n];
-    const one = (RB.parse(text(h.c)) || {}).findings === 1;
-    if (!(line && line.ok) && !(one && answersInBody(m.p.body, n))) return false;
     const theirs = (p) => [...(p.comments || []), ...(p.reviews || [])].filter((c) => {
       const k = KEY_RX.exec(text(c));
       return k ? k[1].toLowerCase() === h.key : login(c) === login(h.c);
     });
-    const approves = (c) => { const v = verdictLine(text(c)); return !!v && !negative(v); };
-    if (theirs(m.p).some((c) => (c === o.c || approves(c)) && saysOpen(text(c), n))) return false;
     const plain = (c) => PLAIN_OK_RX.test(String(verdictLine(text(c)) || '').replace(/[*`]/g, '')) && !saysOpen(text(c), n) &&
       !require('./merge-request-gate.cjs').FINDING_FORM_RX.test(text(c));
+    // what the key says about the member on the release PR: its member verdict there, else any sentence that names it
+    const onRelease = theirs(release).filter((c) => {
+      const b = RB.parse(text(c));
+      const mv = memberVerdicts(text(c))[n] || (b && RB.memberVerdicts(b)[n]);
+      return mv ? !mv.ok : proseLines(text(c)).some((l) => namesPr(l, n)) && !plain(c);
+    });
+    const line = memberVerdicts(o.t)[n];
+    const one = (RB.parse(text(h.c)) || {}).findings === 1 && !onRelease.length && !theirs(held.p).some((c) => c !== h.c &&
+      (negative(verdictLine(text(c))) || blockingForm(text(c))) && (namesSha(text(c), held.sha) || (when(c) || '9') >= when(h.c)));
+    if (!(line && line.ok) && !(one && answersInBody(m.p.body, n))) return false;
+    if (onRelease.some((c) => (when(c) || '9') >= when(o.c))) return false;
+    const approves = (c) => { const v = verdictLine(text(c)); return !!v && !negative(v); };
+    if (theirs(m.p).some((c) => (c === o.c || approves(c)) && saysOpen(text(c), n))) return false;
     // the hold itself stands in this list too: an approve that is not newer than it answers nothing
     return ![...theirs(held.p), ...theirs(m.p)].some((c) => c !== o.c && (when(c) || '9') >= when(o.c) && !plain(c));
   })));
@@ -896,7 +914,7 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
       const own = reviewed(p);
       st[n] = { p, sha, own, good: own.ok && own.oks.some((x) => namesSha(x, sha)) };
     }
-    gone = gone.filter((n) => !(st[n] && (st[n].good || answeredBy(n, st[n], members.filter((m) => m !== n && st[m]).map((m) => st[m])))));
+    gone = gone.filter((n) => !(st[n] && (st[n].good || answeredBy(n, st[n], members.filter((m) => m !== n && st[m]).map((m) => st[m]), pr))));
     held = gone.filter((n) => st[n] && st[n].own.held.length);
     unread = gone.filter((n) => !read[n]);
     // a held member's follow-up may be the one that was not read
