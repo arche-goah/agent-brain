@@ -51,7 +51,7 @@ import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is
 
 HERE = Path(__file__).resolve().parent
 LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
-                   r'''\[(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
+                   r'''\[(?:(?:[^\]\n]|\](?!:)){0,400}?[;&|]\s*)??(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")

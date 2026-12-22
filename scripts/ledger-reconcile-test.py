@@ -108,6 +108,34 @@ def run(root, *args):
     return r.returncode, r.stdout + r.stderr
 
 
+# The budget cases decide by order and count, never by how fast this machine is (2026-12-22: three of them red in a
+# loaded run, green alone twice). The script runs with a clock of its own: it moves only when a check runs, by the
+# check's full timeout. Local checks only - the clock is not made for the network pool.
+CLOCKED = """
+import importlib.util, sys, time as real, types
+spec = importlib.util.spec_from_file_location("lr", sys.argv[1]); lr = importlib.util.module_from_spec(spec)
+sys.argv = sys.argv[1:]
+spec.loader.exec_module(lr)
+now = [0.0]
+lr.time = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("_")})
+lr.time.monotonic = lambda: now[0]
+real_check = lr.run_check
+def check(cmd, root, timeout, shell):
+    if cmd.startswith("sleep"):
+        now[0] += timeout
+        return "timeout"
+    return real_check(cmd, root, 30, shell)
+lr.run_check = check
+sys.exit(lr.main())
+"""
+
+
+def run_clocked(root, *args):
+    r = subprocess.run([sys.executable, "-c", CLOCKED, SCRIPT, "--root", root, *args],
+                       capture_output=True, text=True, encoding="utf-8")
+    return r.returncode, r.stdout + r.stderr
+
+
 def main():
     fails = 0
 
@@ -179,13 +207,13 @@ def main():
         json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 1.5, "allowed": allowed},
                   open(cfg, "w", encoding="utf-8"))
         (R / ".claude-state" / "ledger-reconcile-ran.json").unlink(missing_ok=True)   # no record: ledger order
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         nr = next((l for l in out.splitlines() if "not reached within" in l), "")
         ok("hangs-too" in nr, "budget: a check the budget does not reach is named as not run", out)
         ok("hangs-too" not in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "budget: a check not run is never counted as done", out)
         # rolling (2026-12-12): the next start runs the longest-unchecked first, so the cut tail comes round
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         # read who RAN (the timeout line), not who was not reached: that list is cut at eight names, and a ledger
         # fixture that grows (#1001 added three entries) pushed "hangs" into "(+1 more)" - red on train/next 2026-12-13
         ran2 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
@@ -198,7 +226,7 @@ def main():
         rp = R / ".claude-state" / "ledger-reconcile-ran.json"
         rec = json.loads(rp.read_text(encoding="utf-8"))
         rp.write_text(json.dumps({k: v - 4 * 86400 for k, v in rec.items()}), encoding="utf-8")
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         nr = next((l for l in out.splitlines() if "not reached within" in l), "")
         ok(re.search(r"\bhangs\b", nr) is not None,
            "overdue: a check cut again whose last run is four days old is named", out)
@@ -211,19 +239,19 @@ def main():
         rp = R / ".claude-state" / "ledger-reconcile-ran.json"
         # the ticked check last ran two days ago (its rest is over, it is not overdue), the open one never ran
         rp.write_text(json.dumps({"t-hang\x1fsleep 5": int(time.time()) - 2 * 86400}), encoding="utf-8")
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         ran3 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
         ok("o-hang" in ran3 and "t-hang" not in ran3, "AA-28: with the budget for one check the open entry runs first, the ticked one waits", out)
         rec = json.loads(rp.read_text(encoding="utf-8"))
         rec["t-hang\x1fsleep 5"] = int(time.time())
         rp.write_text(json.dumps(rec), encoding="utf-8")
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         ok("t-hang" not in out, "AA-28: a ticked check run just now rests - neither run nor named as not reached", out)
         rec["t-hang\x1fsleep 5"] = int(time.time()) - 2 * 86400
         rp.write_text(json.dumps(rec), encoding="utf-8")
         json.dump({"ledgers": ["docs/orders.md"], "timeout_s": 1, "budget_s": 30, "allowed": allowed},
                   open(cfg, "w", encoding="utf-8"))
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         ok("t-hang" in out, "AA-28: a ticked check last run two days ago is checked again", out)
 
         # Review of #1085. (1) a ticked check found red does not rest: the regression is named on the next run too
@@ -232,7 +260,7 @@ def main():
         rp.unlink(missing_ok=True)
         res_json = R / ".claude-state" / "ledger-reconcile.json"
         for n in (1, 2):
-            rc, out = run(root, "--brief")
+            rc, out = run_clocked(root, "--brief")
             reg = next((l for l in out.splitlines() if "whose check fails" in l), "")
             ok("t-red" in reg and "t-red" in json.loads(res_json.read_text(encoding="utf-8"))["regressed"],
                f"review #1085: a regressed ticked check stays named on run {n} (brief and `regressed`)", out)
@@ -240,7 +268,7 @@ def main():
         (R / "docs" / "orders.md").write_text(mixed, encoding="utf-8")
         for bad, what in ((int(time.time()) + 3600, "a stamp an hour in the future"), ("yesterday", "a stamp that is no number")):
             rp.write_text(json.dumps({"t-hang\x1fsleep 5": bad, "o-hang\x1fsleep 5": int(time.time())}), encoding="utf-8")
-            rc, out = run(root, "--brief")
+            rc, out = run_clocked(root, "--brief")
             ok(rc == 0 and "t-hang" in next((l for l in out.splitlines() if "could not give an answer" in l), ""),
                f"review #1085: {what} counts as never run - the ticked check runs", out)
         # (3) a ticked check overdue sorts with the open ones: open checks above the budget do not starve it
@@ -248,7 +276,7 @@ def main():
                   open(cfg, "w", encoding="utf-8"))
         rp.write_text(json.dumps({"t-hang\x1fsleep 5": int(time.time()) - 4 * 86400,
                                   "o-hang\x1fsleep 5": int(time.time()) - 60}), encoding="utf-8")
-        rc, out = run(root, "--brief")
+        rc, out = run_clocked(root, "--brief")
         ran4 = next((l for l in out.splitlines() if "could not give an answer" in l), "")
         ok("t-hang" in ran4 and "o-hang" not in ran4,
            "review #1085: a ticked check four days unrun goes before an open one run a minute ago", out)

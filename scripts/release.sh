@@ -98,7 +98,16 @@ case "$CMD" in
           "in_progress "*|"queued "*) die "train/next head ${base:0:7}: its push run still runs (${push##* }) - wait for it green, then start the full run" ;;
         esac
       fi
-      [ "${ran:-0}" -ge 3 ] 2>/dev/null || die "train/next head ${base:0:7} has no green full run (all three portability checks) - push this head, then start it: gh workflow run CI --ref train/next  (~25 min; it runs on the head origin/train/next has then - it must be ${base:0:7}). Then run the wagon again."
+      [ "${ran:-0}" -ge 3 ] 2>/dev/null || die "train/next head ${base:0:7} has no green full run (all three portability checks) - push this head, then start both runs:
+  gh workflow run CI --ref train/next
+  gh workflow run mutation-probe --ref train/next
+(~25 min; it runs on the head origin/train/next has then - it must be ${base:0:7}). Then run the wagon again."
+      # The probe skips the release commit only when it passed on this head (mutation-probe.yml, step `proven`), and nothing
+      # else starts it on train/next: release 2.1.17 ran it 33 min again, its head had no probe run at all (2026-12-18).
+      # Said, never a stop: without it the release is slower, not wrong.
+      [ -n "$(gh run list --workflow mutation-probe --branch train/next --commit "$base" --status success \
+        --json databaseId -q '.[0].databaseId' 2>/dev/null)" ] \
+        || echo "NOTE: mutation-probe has not passed on ${base:0:7} - the release PR runs it in full (~30 min). To save that: gh workflow run mutation-probe --ref train/next, wait for green, then the wagon." >&2
     fi
     # train/next: the release PR's member list comes from the branch, never typed (helpers/train-members.cjs; release
     # 2.1.11 #915 needed it by hand, and a member left out of a typed list rides to main unread by every gate). Read

@@ -235,7 +235,9 @@ RL_MARGIN=${CI_WATCH_RL_MARGIN:-5}       # slack after a primary reset
 RL_RE='rate limit|abuse detection|HTTP 429|too many requests'
 rl_since=0; rl_step=0
 GH_ERR=$(mktemp "${TMPDIR:-/tmp}/ci-watch-err.XXXXXX") || fail_unknown "mktemp failed"
-trap 'rm -f "$GH_ERR"' EXIT
+# The verdict carries its own next move (root-cause review 2026-12-22: a session read the verdict, reported it and ended
+# the turn with its next step still open). A line in the result, no hold; an attached watch replays it with the rest.
+trap 'rc=$?; rm -f "$GH_ERR"; [[ $rc -gt 1 ]] || echo "next: this watch is over - go on with the next open step now, the verdict alone ends no turn"' EXIT
 gh_out=""; gh_err=""; gh_rc=0
 
 fmt_time() { date -d "@$1" '+%H:%M:%S %Z' 2>/dev/null || date -r "$1" '+%H:%M:%S %Z' 2>/dev/null || echo "epoch $1"; }
