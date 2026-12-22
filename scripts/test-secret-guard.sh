@@ -243,6 +243,7 @@ sh_ "... scp with a program of its own" "$P"$'\n'"scp -i $K -S ./x a.sh u@h:b" b
 sh_ "... with a ProxyCommand" "$P"$'\n'"scp -i $K -o ProxyCommand=./x a.sh u@h:b" block
 sh_ "a note, beside a read" "cat >> docs/log.md$D"$'\nhead .env' block
 sh_ "... a protected path in an assignment" "A=.env; cat >> docs/log.md$D"$'\nhead "$A"' block
+sh_ "... read by a sort -i, which is no identity" $'F=.env; sort -i "$F" <<\'EOF\'\na\nEOF' block
 sh_ "... given to a script by name" "cat > l.md$D"$'\nnode x.cjs l.md' block
 sh_ "... in other case" "cat > l.md$D"$'\nnode x.cjs L.MD' block
 sh_ "... on its stdin" "cat > l.md$D"$'\ncat l.md | node x.cjs' block
