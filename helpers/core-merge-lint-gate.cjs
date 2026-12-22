@@ -228,7 +228,7 @@ function judge(input) {
     'The ruleset does not demand an up-to-date branch; this lint on the merged state carries what that rule caught.';
 }
 
-module.exports = { judge, target, pushTarget, coreRepo, slug };
+module.exports = { judge, target, pushTarget, coreRepo, slug, releaseMember };
 
 if (require.main === module) {
   let raw = '';

@@ -17,7 +17,9 @@ printf '%s\n' '#!/usr/bin/env bash' 'if grep -rq "AKI""A[0-9A-Z]" --exclude-dir=
 printf '%s\n' '#!/usr/bin/env bash' '# reads .claude-plugin/plugin.json' 'echo ran >> "$FXLOG"' > "$W/scripts/test-x.sh"
 printf '{\n  "version": "1.0.0"\n}\n' > "$W/.claude-plugin/plugin.json"; echo "# log" > "$W/CHANGELOG.md"
 c() { git -C "$W" -c user.name=t -c user.email=t@t "$@"; }
-git -C "$W" init -q; git -C "$W" add -A; c commit -qm base
+# The branch is named here, never by the machine's init.defaultBranch: on `main` the lint sees no train member, on
+# `master` it does (2026-12-22, #1183: 10/10 on a Mac, 9/10 in the CI).
+git -C "$W" init -q; git -C "$W" checkout -q -b fix/work; git -C "$W" add -A; c commit -qm base
 export FXLOG="$T/fx" CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock" CORE_PUSH_LINT_NAMES="$T/none.json"
 export CORE_PUSH_LINT_GH=false   # no real GitHub call from a fixture; cases 7-10 put a stand-in here
 mkdir -p "$T/stamps"; : > "$T/stamps/$(git -C "$W" rev-parse HEAD).fast.ok"
@@ -47,7 +49,7 @@ W3="$T/wt3"; mkdir -p "$W3"; cp -R "$W2/." "$W3/"; W="$W3"; rm -f "$T"/stamps/*.
 git -C "$W" update-ref refs/remotes/origin/main HEAD
 bump 1.0.3; git -C "$W" update-ref refs/remotes/origin/train/next HEAD
 echo "doc" > "$W/notes.md"; git -C "$W" add notes.md; c commit -qm "doc only"
-: > "$FXLOG"; bash "$S" --fast "$W" > "$T/o5" 2>&1; r=$?
+: > "$FXLOG"; bash "$S" --fast --member "$W" > "$T/o5" 2>&1; r=$?
 [ "$r" -eq 0 ] && [ ! -s "$FXLOG" ] && ok "train/next branch: only its own change owes fixtures (none here)" || bad "train/next base: rc=$r fx=$(wc -l < "$FXLOG") $(cat "$T/o5")"
 git -C "$W" update-ref -d refs/remotes/origin/train/next; rm -f "$T"/stamps/*.ok; : > "$FXLOG"
 bash "$S" --fast "$W" > "$T/o6" 2>&1; r=$?
