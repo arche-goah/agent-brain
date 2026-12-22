@@ -17,7 +17,8 @@ export const meta = {
 // was a one-way funnel: proposals piled up unread, done items stayed unticked, the same
 // finding came back up to ten times without ever becoming a decision. Every finding
 // leaves with exactly one exit (skill backlog-catch-up); a finding seen a third time is
-// an operator decision. Checklist section -> executor (fixture: every template section
+// settled, not repeated: its source is closed or it is accepted. WHO settles it is the comparative
+// test (rules/intelligence.md): the operator only for what they decide better than the AI. Checklist section -> executor (fixture: every template section
 // has one; a section without an executor is a wish, measured twice):
 //   0 effect, 9 invariant register, 10 self-check, boundary (local machinery,
 //   commitments)                                         -> Machine (scripts/brain-scan-prep.py)
@@ -174,13 +175,17 @@ const assertReport = (expected, claimedPath, bytes, what) => {
 // `index` is the report's validated list of non-OK findings; an entry may merge several
 // raw findings (`merged`, the same matter seen by two sections), but every raw finding
 // must be accounted for. A key the return channel marked decision-due (seen twice before,
-// unfixed) that comes back is an operator decision — not a fourth identical line. At most
+// unfixed) that comes back carries a decision - `settles`: close the source or accept it - or goes
+// to the operator, never a fourth identical line. Until 2026-12-22 it HAD to go to the operator, whatever it
+// was: on the macOS instance six of seven such entries were the AI's own mechanics, three of them already judged
+// "not an operator decision" five days earlier. At most
 // three decisions are presented; more means the cut is wrong (the rest is offered as a list).
 // A deep check the script head suggested may be presented as its own due decision, keyed
 // `deep-check-<name>`: no finding, so no index entry, and not one of the three (measured: a
 // run threw "0 operator decision(s) in the index, 1 presented" after report and ledger were
 // written, because the report asked the deep-check question the head had raised).
 const EXITS = ['done-already', 'ai-does-it', 'other-side', 'parked', 'later-at-system', 'drop', 'operator-decision']
+const SETTLES = /^(close-source|accept): \S.{14,}/
 const assertExits = (index, nonOk, decisionDue, decisions, what, deepChecks) => {
   const items = index || []
   const bad = items.filter(i => !EXITS.includes(i.exit))
@@ -190,8 +195,8 @@ const assertExits = (index, nonOk, decisionDue, decisions, what, deepChecks) => 
   if (dup.length) throw new Error(`${what}: key(s) used twice (${[...new Set(dup)].join(', ')}) — one key, one exit.`)
   const covered = items.reduce((n, i) => n + (Number(i.merged) > 0 ? Number(i.merged) : 1), 0)
   if (covered !== nonOk) throw new Error(`${what}: the index accounts for ${covered} raw finding(s), the scan files hold ${nonOk} non-OK finding(s) — a finding without an exit is the leak this stage exists to close.`)
-  const recur = items.filter(i => (decisionDue || []).includes(i.key) && i.exit !== 'operator-decision')
-  if (recur.length) throw new Error(`${what}: ${recur.map(i => i.key).join(', ')} came back a third time without a fix but left as "${recur[0].exit}" — a third recurrence is an operator decision (close the source or accept it), never another line.`)
+  const recur = items.filter(i => (decisionDue || []).includes(i.key) && i.exit !== 'operator-decision' && !SETTLES.test(i.settles || ''))
+  if (recur.length) throw new Error(`${what}: ${recur.map(i => i.key).join(', ')} came back a third time without a fix but left as "${recur[0].exit}" — a third recurrence is settled: settles = "close-source: <the part that stops producing it>" or "accept: <why, until when>", or operator-decision when the operator decides it better. Never another line.`)
   const opdec = items.filter(i => i.exit === 'operator-decision').map(i => i.key)
   const deepKeys = (deepChecks || []).map(n => `deep-check-${n}`)
   const deep = (decisions || []).filter(d => deepKeys.includes(d.key))
@@ -301,7 +306,7 @@ STEP 1: ls ${FINDINGS_DIR} — if one of these files is missing, STOP: return fi
 
 TASK 1 — give every non-OK finding EXACTLY ONE exit (skill backlog-catch-up; one key per matter, findings of the same matter from several sections are ONE entry with merged = how many raw findings it covers):
   done-already (a later session already built it — say with which evidence) · ai-does-it (clear, reversible, own brain / own suite / a core PR — the session does it after the scan) · other-side (a collaborator's domain or decision — a shared-memory note) · parked (the operator parked the domain or named a later date; a request from another side still gets a receipt) · later-at-system (a hand-step at a device, raised when work on that system starts) · drop (superseded, without subject, or a false alarm — with the reason) · operator-decision (goal, money, hardware, risk, external effect, release — and NOT answerable by measurement; the operator decides it better than the AI).
-  KEYS: ${fileName(RETURN_FILE)} lists the earlier findings with their key and state. When a finding is the same matter as an earlier one, REUSE its key — that is how the next run traces it. A new matter gets a new kebab-case key (stable, about the matter, not the momentary number). These keys are decision-due — seen twice before without a fix; if one comes back now it MUST leave as operator-decision ("close the source mechanically, or accept it consciously" — with a recommendation), never as another line: ${relay(prep.decision_due, 3000, 'decision_due')}.
+  KEYS: ${fileName(RETURN_FILE)} lists the earlier findings with their key and state. When a finding is the same matter as an earlier one, REUSE its key — that is how the next run traces it. A new matter gets a new kebab-case key (stable, about the matter, not the momentary number). These keys are decision-due — seen twice before without a fix; if one comes back now it is SETTLED, never another line. Read its order-list entry first, an earlier judgment there ("not an operator decision", a quoted word of the operator) stands. Then the comparative test: does the operator decide it better than the AI (goal, taste, money, hardware, risk, external effect)? Yes: operator-decision with a recommendation. No: the exit that fits plus the index field settles = "close-source: <the part that stops producing it>" or "accept: <why, until when>", and the same words after the date on the entry's exit line. The keys: ${relay(prep.decision_due, 3000, 'decision_due')}.
   At most THREE operator decisions are presented, each with a recommendation, answerable by number. More than three means the cut is wrong: re-check each (is it a decision, does it block now, can only the operator make it?); what fails goes to another exit; if more remain, present three and offer the rest as a list.
   DEEP CHECK: a deep check the head suggests is no finding and gets NO index entry. If you present it as a decision, its key is exactly \`deep-check-<name>\` (suggested now: ${DEEP_NAMES.length ? DEEP_NAMES.map(n => `deep-check-${n}`).join(', ') : 'none'}), with a recommendation; it does not count against the three. Any other presented decision MUST be an index entry with exit operator-decision.
 
@@ -311,7 +316,7 @@ TASK 2 — write the report BODY directly to ${REPORT} with the Write tool (mkdi
 
 TASK 3 — update ${AUFTRAEGE} via Edit (if it exists): for every entry with exit ai-does-it, other-side, parked, later-at-system or operator-decision: if an entry with \`id: <key>\` exists, set its field line to \`exit: <exit> ${DATE}\` (replace an older \`exit:\` line, add one if there is none) and append one line "  seen again ${DATE} (brain-scan)"; otherwise append a new entry under "Proposed (derived)" (or the list's own heading for derived items) in the list's field convention — \`id: <key>\`, class, reach, \`origin: derived\`, plus a field line \`exit: <exit> ${DATE}\` (the exit and the date it was assigned — the ledger aggregator counts ai-does-it items by that date; an exit only in the report is no carrier) and a field line \`check: <a shell command that is RED while the work is missing - run it now, it must fail>\` or \`check: none — <why not machine-checkable>\` (measured 2026-11-30: the scan filed its findings without a check, and nothing ever measured whether one was done). For an entry whose delivery is behaviour (exit ai-does-it or in-pr: a gate, a script, a fix) the check is a PROOF OF DELIVERY - a run that fails without it (a fixture or probe the instance lists under \`allowed\` in .claude/rules/ledgers.json), \`git -C core merge-base --is-ancestor <sha> HEAD\` or \`gh pr view <n> --json state | grep -q MERGED\` - never a word or file probe alone (\`grep -q\`, \`test -f\`, \`ls\`): the word stays when the delivery breaks, and ledger-reconcile.py refuses such a check as proof (FORM-ONLY). Only where the text itself IS the delivery (a rule line, a document) a probe counts, with a field line \`form-ok: <why>\`. For exit done-already with an existing entry: tick it ([x]) and add "done — measured ${DATE} by brain-scan: <evidence>" plus the field line \`exit: done-already ${DATE}\`. NEVER fill the ordered section, never tick anything you did not measure.
 
-RETURN via StructuredOutput: files_read (every data file you read, from your ls); finding_count = total findings in the data files incl. OK, MEASURED (node -e or jq); index = one object per index entry {key, severity, exit, merged}; decisions = the presented ones {key, question, recommendation}; deep_check_lines = number of lines starting "deep check suggested:" in the written report (grep -c); summary = 4-6 sentences incl. P0/P1 counts; findings = the 10 most important; report_path = ${REPORT} if written; report_bytes = \`wc -c < ${REPORT}\`. If a write was refused or failed: report_path "" and report_bytes 0 — never a path you did not write.
+RETURN via StructuredOutput: files_read (every data file you read, from your ls); finding_count = total findings in the data files incl. OK, MEASURED (node -e or jq); index = one object per index entry {key, severity, exit, merged, settles for a decision-due key}; decisions = the presented ones {key, question, recommendation}; deep_check_lines = number of lines starting "deep check suggested:" in the written report (grep -c); summary = 4-6 sentences incl. P0/P1 counts; findings = the 10 most important; report_path = ${REPORT} if written; report_bytes = \`wc -c < ${REPORT}\`. If a write was refused or failed: report_path "" and report_bytes 0 — never a path you did not write.
 AUTHORITATIVE numbers (machine-derived): ${rawCount} findings, ${nonOk} of them non-OK and needing an exit. A deviation in your returned counts aborts the run.`,
   { label: 'report', phase: 'Report', ...modelFor('report'), schema: {
     type: 'object',
@@ -326,6 +331,7 @@ AUTHORITATIVE numbers (machine-derived): ${rawCount} findings, ${nonOk} of them 
           severity: { type: 'string', enum: ['P0', 'P1', 'P2', 'INFO'] },
           exit: { type: 'string', enum: EXITS },
           merged: { type: 'number', description: 'raw findings this entry covers (>=1)' },
+          settles: { type: 'string', description: 'decision-due key that is not the operator\'s: "close-source: ..." or "accept: ..."' },
         },
       } },
       decisions: { type: 'array', maxItems: 3, items: {

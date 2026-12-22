@@ -18,8 +18,8 @@
 > then the agents check sections 1-8. It reports and sorts, it never fixes: every finding
 > leaves with exactly one exit (done already · the AI does it · the other side · parked ·
 > later at the system · drop · operator decision — skill `backlog-catch-up`), at most three
-> operator decisions are presented, and a finding seen a third time without a fix is a
-> decision, not another line. Fixing happens in the session with the operator.
+> operator decisions are presented, and a finding seen a third time without a fix is settled -
+> source closed or accepted, by the AI unless the operator decides it better - not another line. Fixing happens in the session with the operator.
 >
 > **Every section has an executor** — a section nobody runs is a wish, measured twice. If you
 > add a section, give it one in `core/workflows/brain-scan.js` (`SECTION_EXECUTORS`); the

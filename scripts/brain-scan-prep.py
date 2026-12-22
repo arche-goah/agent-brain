@@ -592,8 +592,8 @@ def render(rc, deep, orders_open, supp=None):
         for r in rc["earlier"]:
             L.append(f"- {r['state']}: `{r['key']}` ({r['severity']}, exit was {r['exit']}, seen {r['seen']}x) — {r['title']}")
         if rc["decision_due"]:
-            L += ["", "Seen twice without a fix — if this run finds them again they are operator decisions, "
-                      "not findings: " + ", ".join(f"`{k}`" for k in rc["decision_due"])]
+            L += ["", "Seen twice without a fix — if this run finds them again each is settled (source closed, "
+                      "accepted, or the operator's decision where they decide it better), not repeated: " + ", ".join(f"`{k}`" for k in rc["decision_due"])]
     L += ["", "## Ordered items (not executed by the scan — fixing happens in the session)", ""]
     L += [f"- {title_of(e)}" for e in orders_open] or ["None open."]
     L += ["", "## Deep check", ""]
