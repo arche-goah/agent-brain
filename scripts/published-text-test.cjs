@@ -47,6 +47,23 @@ ok('a quoted PR command is no invocation',
 ok('a real one after ; is found',
   p.invocations(`true; ${G} pr create -t x`, false, G, ['pr'], ['create']).length === 1);
 
+// a heredoc (2026-12-22): its text is no call, what a shell runs from it is one, anything unsure stays null
+const pr = (cmd) => p.invocations(cmd, false, G, ['pr'], ['create']);
+const CALL = `${G} pr create -t x`;
+const n = (cmd) => { const r = pr(cmd); return r === null ? null : r.length; };
+ok('a python heredoc that writes a note naming the call', n(`python3 - <<'X'\np='docs/a.md'\nopen(p,'w').write('${CALL}')\nX\ngit commit -m y -- docs/a.md; node scripts/z.cjs docs/a.md`) === 0);
+ok('a note written with cat', n(`cat > n.md <<'X'\n${CALL}\nX\nls`) === 0);
+ok('a real call beside a heredoc is found once', n(`cat > n.md <<'X'\n${CALL}\nX\n${CALL}`) === 1);
+ok('a call that takes its body from a heredoc is found', n(`${CALL} --body-file - <<'X'\ntext\nX`) === 1);
+ok('a heredoc a shell runs is read as commands', n(`bash <<'X'\n${CALL}\nX`) === 1 && n(`ssh h <<'X'\n${CALL}\nX`) === 1);
+ok('a pipe into a shell: unsure', n(`cat <<'X' | bash\n${CALL}\nX`) === null);
+ok('a script written and run in one command: unsure', n(`cat > /t/a.sh <<'X'\n${CALL}\nX\nbash /t/a.sh`) === null && n(`cat > a.sh <<'X'\n${CALL}\nX\n./a.sh`) === null);
+ok('a script written to a variable path and run: unsure', n(`cat > "$T/a.sh" <<'X'\n${CALL}\nX\nbash "$T/a.sh"`) === null);
+ok('a python heredoc that starts programs: unsure', n(`python3 - <<'X'\nimport os\nos.system("${CALL}")\nX`) === null);
+ok('a body the shell fills in with a command: unsure', n(`cat > a.md <<X\n$(${CALL})\nX`) === null);
+ok('an unknown program takes the body: unsure', n(`tool <<'X'\n${CALL}\nX`) === null);
+ok('no end line: unsure', n(`cat <<'X'\n${CALL}`) === null);
+
 // withoutPublished
 ok('a message value is blanked, the rest stays byte for byte',
   p.withoutPublished(`git commit -m "rm -rf x" && ls -la`, false) === 'git commit -m MESSAGE-STRIPPED && ls -la');
