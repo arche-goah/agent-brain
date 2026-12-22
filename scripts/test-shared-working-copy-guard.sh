@@ -266,7 +266,7 @@ git -C "$REPO" checkout -q -- a.txt; rm -f "$REPO/untracked.txt" "$PRIV/scratch.
 echo "busy tree (a run marked the checkout it reads, scripts/busy-tree.sh):"
 # The incident (2026-11-23): a branch switch in a clone while a detached push lint read it. One session, own
 # scratchpad worktree - no other rule of the guard holds there, so only the mark can.
-BUSY_SH=$(resolve scripts/busy-tree.sh) || BUSY_SH=""
+BUSY_SH=$(fixture_find scripts/busy-tree.sh) || BUSY_SH=""
 if [ -n "$BUSY_SH" ]; then
   (
     # the caller's own trap clears the mark, as in core-push-lint.sh (`trap '…; busy_tree_clear' EXIT`)
@@ -317,7 +317,7 @@ if [ -n "$BUSY_SH" ]; then
   [ -f "$TMP/caller-trap-ran" ] && ok "the caller's EXIT trap ran (busy-tree sets no trap of its own)" || bad "the caller's EXIT trap did not run"
   # both lint scripts put busy_tree_clear into their EXIT trap
   for s in core-push-lint.sh core-merge-lint.sh; do
-    f=$(resolve "scripts/$s") && grep -q "trap .*busy_tree_clear.* EXIT" "$f" && ok "$s clears its mark on exit" || bad "$s: no busy_tree_clear in its EXIT trap"
+    f=$(fixture_find "scripts/$s") && grep -q "trap .*busy_tree_clear.* EXIT" "$f" && ok "$s clears its mark on exit" || bad "$s: no busy_tree_clear in its EXIT trap"
   done
 else
   echo "  --  scripts/busy-tree.sh not in this layout"
