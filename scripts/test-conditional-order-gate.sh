@@ -93,6 +93,21 @@ mk "$T/commit-says-push.jsonl" '"after the mac answers, push it"' 0 ''
 run_case commit-says-push allow Bash '{"command":"git commit -q -m \"push after review\""}'
 mk "$T/push-via-C.jsonl" '"after the mac answers, push it"' 0 ''
 run_case push-via-C block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
+# shared-memory-post.py --push pushes without a `git push` in the line (review of #1141, 2026-12-21)
+SMP='python3 core/scripts/shared-memory-post.py reply --area core --to mac --title t --answers x'
+mk "$T/sm-post.jsonl" '"after the mac answers, push it"' 0 ''
+run_case sm-post block Bash "{\"command\":\"$SMP --push\"}"
+run_case sm-post block Bash "{\"command\":\"env -C /x/brain $SMP --push\"}"
+run_case sm-post block PowerShell "{\"command\":\"$SMP --push\"}"
+run_case sm-post allow Bash "{\"command\":\"$SMP\"}"
+run_case sm-post allow Bash "{\"command\":\"$SMP --push --help\"}"
+run_case sm-post allow Bash '{"command":"grep -n -- --push core/scripts/shared-memory-post.py"}'
+run_case sm-post allow Bash "{\"command\":\"git commit -q -m '$SMP --push'\"}"
+# ... it is a post too, and no release
+mk "$T/sm-post-answer.jsonl" '"once the check is green, answer him"' 0 ''
+run_case sm-post-answer block Bash "{\"command\":\"$SMP --push\"}"
+mk "$T/sm-post-release.jsonl" '"once a pin is due, cut the release"' 0 ''
+run_case sm-post-release allow Bash "{\"command\":\"$SMP --push\"}"
 mk "$T/merge-delegated.jsonl" '"clear it with Alex first, and merge once he answers"' 0 ''
 run_case merge-delegated block Bash '{"command":"gh pr merge 12 -R o/r --merge"}'
 # 2026-11-26 (macOS, fallback run): a push was held while `gh pr edit … --body-file` in the same message went through -
