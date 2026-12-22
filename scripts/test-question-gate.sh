@@ -123,6 +123,20 @@ check "first run records the question (quoted deferred case)" "$T/t-defer.jsonl"
 id="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) .*/\1/p')"
 cli "$R" resolve "$id=deferred:later, not now" >/dev/null && ok "deferred with the operator's words is accepted" \
   || bad "deferred with the operator's own words refused"
+# Typed while the agent works, the words are a queued_command attachment and no user record (2026-12-22: a deferral typed
+# mid-turn was refused with "0 prompt(s) read"). A peer message rides the same attachment and defers nothing.
+queued_case() {   # <name> <origin kind> <ok|refused>
+  local R="$T/r-queued-$1" id rc; fresh "$R"
+  { user "check the PRs"; asst "Done. $Q"
+    printf '{"type":"attachment","attachment":{"type":"queued_command","prompt":"later, not now please","origin":{"kind":"%s"}}}\n' "$2"
+    asst "Noted."; user "and the lights?"; asst "ok"; } > "$T/t-queued-$1.jsonl"
+  check "first run records the question (queued $1)" "$T/t-queued-$1.jsonl" block "$R"
+  id="$(cli "$R" list | sed -n 's/^- \[open\] [0-9-]* \([0-9a-f]\{8\}\) .*/\1/p')"
+  cli "$R" resolve "$id=deferred:later, not now" >/dev/null; rc=$?
+  case "$3:$rc" in ok:0|refused:[1-9]*) ok "queued words, $1: $3";; *) bad "queued words, $1: rc=$rc, expected $3";; esac
+}
+queued_case operator human ok
+queued_case peer peer refused
 # Words that only stand in PASTED text are not the operator's (turn-kind.cjs operatorWords, 2026-10-28):
 # a pasted mail that says "later, not now" defers nothing. defer_case <name> <prompt after the question> <ok|refused>
 defer_case() {
