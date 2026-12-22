@@ -42,8 +42,9 @@ Old entries without `status:` are reported as unjudged, never given an invented 
         open (a false "done", printed loud) · a check that could not run changes nothing and is named.
   case-register.py list [--classes]
         cases per status, due rechecks, entries that fell back, root-now cases without a proven carrier, fields
-        written twice, unjudged entries, sessions of the last 7 days that a cause or derived-claim check would have
-        held and no entry names; --classes adds every class with three or more cases.
+        written twice, ids on more than one entry, headings that hold several cases, unjudged entries, sessions of the
+        last 7 days that a cause or derived-claim check would have held and no entry names; --classes adds every class
+        with three or more cases.
   case-register.py audit --id ID --count N --of "<what was counted>" --run <report>
         a later audit's count for a case whose check is `audit: ...`. The report must lie in the runs folder (instance
         data `case_audit_runs` in root-cause-patterns.json, default docs/maintenance/case-audit-runs) and name the
@@ -56,6 +57,9 @@ Old entries without `status:` are reported as unjudged, never given an invented 
 
 Checks run through ledger-reconcile.py's runner (`permitted` + `run_check`) with the allow-list of the instance's
 .claude/rules/ledgers.json (`allowed`, `register_timeout_s`): one runner for ledger and register, reading commands only.
+The default list starts no script, so a --carrier-test needs its command added to `allowed`. That widens the ledger runner
+too: name the whole command ("bash scripts/test-x.sh"), never the bare program - "bash" alone also permits `bash -c '<any
+one command>'` in every ledger check. `allowed` replaces the default list, so repeat the entries of it you still need.
 Exit: 0 ok · 1 a check fell back or an entry was refused · 2 could not run. Stdlib only.
 """
 from __future__ import annotations
@@ -102,6 +106,14 @@ def register_path(root, notes):
     return os.path.join(root, instance_path(root, notes, "carrier_register", DEFAULT_REGISTER))
 
 
+def shown(path, root):
+    """The register's path for a message: relative to the brain, or as it is when it lies on another Windows drive."""
+    try:
+        return os.path.relpath(path, root).replace("\\", "/")
+    except ValueError:
+        return path
+
+
 def reconciler():
     """ledger-reconcile.py as a module: one runner and one reading of "is this a run" for ledger and register."""
     spec = importlib.util.spec_from_file_location("ledger_reconcile", os.path.join(HERE, "ledger-reconcile.py"))
@@ -143,6 +155,23 @@ def field(entry, key):
     return m.group(1).strip() if m else None
 
 
+def ids(entry):
+    """The different ids in one entry; more than one = cases written by hand under one heading."""
+    return sorted(set(re.findall(r"(?m)^id:[ \t]*(\S.*?)[ \t]*$", entry)))
+
+
+def id_refusal(text, *eids):
+    """Why a writer cannot tell which case an id means, or None. It would change the wrong one and nobody would see it."""
+    entries = split(text)[1]
+    for eid in eids:
+        mine = [ids(e) for e in entries if eid in ids(e)]
+        if len(mine) > 1:
+            return f"id {eid} stands on {len(mine)} entries - give each its own id first"
+        if mine and len(mine[0]) > 1:
+            return f"{eid} stands under one heading with {len(mine[0]) - 1} other case(s) - give each its own `## ` heading first"
+    return None
+
+
 def set_field(entry, key, value):
     line = f"{key}: {value}"
     if re.search(rf"(?m)^{re.escape(key)}:", entry):
@@ -173,6 +202,8 @@ def replay_counted(v):
 WAY_AT_START = re.compile(r"^\s*(root-now|agent|todo|limit|operator)\b\s*[—–:,;.\-]*\s*(.*)$", re.I | re.S)
 WAY_WORDS = (("root-now", r"\broot[- ]?now\b|\bat the root\b"), ("agent", r"\bagents?\b"),
              ("todo", r"\btodo\b|\bto-do\b|\bbinding entry\b"), ("limit", r"\blimit\b"), ("operator", r"\boperator'?s?\b"))
+# "nothing for an agent here" names no way: a negation earlier in the same clause takes the word after it out.
+NEGATED = re.compile(r"\b(?:no|not|never|none|nothing|nobody|neither|nor|without|cannot|\w+n't)\b(?:(?!\s-\s)[^.,:;·—–])*$", re.I)
 W_CLASS = re.compile(r"\bW\d+\b")
 SH_NONE = re.compile(r"none\s*[-—:]\s*\S.{19,}", re.S)
 
@@ -187,7 +218,7 @@ def normalise_way(value, why):
     if m:
         way, rest = m.group(1).lower(), m.group(2).strip()
     else:
-        hits = [w for w, rx in WAY_WORDS if re.search(rx, v, re.I)]
+        hits = [w for w, rx in WAY_WORDS if any(not NEGATED.search(v[:m.start()]) for m in re.finditer(rx, v, re.I))]
         if len(hits) != 1:
             return None, None, (f"way must be one of {', '.join(WAYS)} - '{v}' names "
                                 + ("none of them" if not hits else f"{len(hits)} of them ({', '.join(hits)})"))
@@ -445,12 +476,19 @@ def cmd_check(a, today, run, path):
             fell.append(eid)
         else:
             new = status   # the symptom is still there, as the status says
-        if eid != "?":   # an entry without id cannot be found again after the re-read: left as it is
-            changed[eid] = set_field(set_field(e, "status", new), "recheck", nxt)
+        changed[e.rstrip("\n")] = (eid, set_field(set_field(e, "status", new), "recheck", nxt).rstrip("\n"))
     # The checks can run for minutes; another writer may append meanwhile. Re-read and replace only the entries this run
-    # changed (proving instance 2026-12-12: a run wrote its start state back and lost a new entry).
+    # changed (proving instance 2026-12-12: a run wrote its start state back and lost a new entry). An entry is found by
+    # its whole text, never by its id: of two entries with one id the second became a copy of the first (review of #1148).
+    # The blank lines at its end do not count - an append changes them.
     head, now = split(open(path, encoding="utf-8").read())
-    write(path, head + "".join(changed.get(field(x, "id") or "?", x) for x in now))
+    out = []
+    for x in now:
+        body = x.rstrip("\n")
+        out.append((changed[body][1] if body in changed else body) + x[len(body):])
+    write(path, head + "".join(out))
+    left = {x.rstrip("\n") for x in now}
+    edited = [eid for body, (eid, _new) in changed.items() if body not in left]
     print(f"case-register check: {ran} run · {len(moved)} became effective · {len(fell)} fell back · {len(unmeasured)} not measured")
     if waits:
         print(f"  wait for an audit's count ({len(waits)}): {', '.join(waits)}")
@@ -460,6 +498,8 @@ def cmd_check(a, today, run, path):
         print(f"!! a case marked effective shows its symptom again: {f} - it is open, find out why the fix did not hold")
     for u in unmeasured:
         print(f"  not measured: {u}")
+    if edited:
+        print(f"  not written, the entry was changed while the checks ran: {', '.join(edited)} - run check again")
     return 1 if fell else 0
 
 
@@ -468,7 +508,11 @@ COUNT_ROW = re.compile(r"^(\d+) of (.*?) · (\d{4}-\d\d-\d\d) · (\S+)$")
 
 def cmd_audit(a, today, _run, path):
     """The count a later audit took for a case no command can measure."""
-    head, entries = split(open(path, encoding="utf-8").read())
+    text = open(path, encoding="utf-8").read()
+    refusal = id_refusal(text, a.id)
+    if refusal:
+        return refuse(refusal)
+    head, entries = split(text)
     i = next((n for n, e in enumerate(entries) if field(e, "id") == a.id), None)
     if i is None:
         return refuse(f"no case {a.id} in the register")
@@ -477,8 +521,8 @@ def cmd_audit(a, today, _run, path):
         return refuse(f"{a.id} is measured by a command, not by an audit - run `check --id {a.id}`")
     if old.startswith(("retired", "duplicate")):
         return refuse(f"{a.id} takes no count ({old})")
-    if a.count < 0 or not a.of.strip() or " ; " in a.of:
-        return refuse("--count is 0 or more and --of names what was counted (without ' ; ')")
+    if a.count < 0 or not a.of.strip() or re.search(r" ; |[\r\n]", a.of):
+        return refuse("--count is 0 or more and --of names what was counted (one line, without ' ; ')")
     # Any existing file with count 0 once made a case effective (proving instance 2026-11-30): the report is a run and
     # names this case. ponytail: the count is passed, not read from the report; reports carry no per-case number yet.
     runs_dir = os.path.normpath(instance_path(a.root, [], "case_audit_runs", DEFAULT_RUNS)).replace("\\", "/")
@@ -513,7 +557,11 @@ def cmd_audit(a, today, _run, path):
 
 
 def cmd_dup(a, today, _run, path):
-    head, entries = split(open(path, encoding="utf-8").read())
+    text = open(path, encoding="utf-8").read()
+    refusal = id_refusal(text, a.id, a.of)
+    if refusal:
+        return refuse(refusal)
+    head, entries = split(text)
     at = {field(e, "id"): i for i, e in enumerate(entries)}
     if a.id not in at or a.of not in at or a.id == a.of:
         return refuse(f"both ids must stand in the register and differ ({a.id}, {a.of})")
@@ -588,15 +636,20 @@ def cmd_list(a, today, _run, path):
     text = open(path, encoding="utf-8").read()
     _head, entries = split(text)
     by, due, fell, classes, unjudged, nocar, dupkeys = Counter(), [], [], Counter(), 0, [], []
+    on, crowded = Counter(), []   # id -> entries it stands on; headings that hold several cases
     for e in entries:
+        mine = ids(e)
+        on.update(mine)
+        if len(mine) > 1:
+            crowded.append(f"{len(mine)} ids under '{e.splitlines()[0][3:60].strip()}'")
         # a field written twice is read by its first line only, so a carried case can show as uncarried
         keys = re.findall(r"(?m)^([a-z][a-z-]*):", e)
         d = sorted({k for k in keys if keys.count(k) > 1 and not k.startswith("was-") and k not in ("note", "update")})
-        if d:
+        if d and len(mine) < 2:   # several cases under one heading repeat every field: to split, not to merge
             dupkeys.append(f"{field(e, 'id') or '?'} ({'/'.join(d)})")
         status = field(e, "status")
         if not status:
-            unjudged += 1
+            unjudged += max(1, len(mine))
             continue
         word = (status.split() or ["?"])[0]
         by[word] += 1
@@ -613,9 +666,8 @@ def cmd_list(a, today, _run, path):
             due.append(eid)
         if "recheck failed" in status:
             fell.append(eid)
-    rel = os.path.relpath(path, a.root).replace("\\", "/")
     print(f"case-register: {sum(by.values())} cases with a status ({', '.join(f'{k} {v}' for k, v in sorted(by.items())) or 'none'})"
-          f" · {unjudged} older entries unjudged ({rel})")
+          f" · {unjudged} older entries unjudged ({shown(path, a.root)})")
     if fell:
         print(f"!! fell back after 'effective': {', '.join(fell)}")
     if nocar:
@@ -623,6 +675,13 @@ def cmd_list(a, today, _run, path):
               f"{more(nocar)} - build the mechanism and name it, or set the way to todo/agent")
     if dupkeys:
         print(f"!! {len(dupkeys)} case(s) carry a field twice, only the first line is read: {more(dupkeys)} - merge them")
+    if crowded:
+        print(f"!! {len(crowded)} heading(s) hold several cases, only the first is read: {more(crowded)} - split them, one "
+              "`## ` heading per case")
+    twice = [f"{i} ({n} entries)" for i, n in on.items() if n > 1]
+    if twice:
+        print(f"!! {len(twice)} id(s) stand on more than one entry: {more(twice)} - set, audit, dup and apply refuse them "
+              "until each entry has its own id")
     if due:
         print(f"  recheck due: {', '.join(due)}")
     holds = unregistered_holds(a.root, today, text)
@@ -667,6 +726,9 @@ def set_case(text, root, eid, fld, value, today, run):
     m = re.search(rf"(?m)^id:[ \t]*{re.escape(eid)}[ \t]*$", text)
     if not m:
         return None, f"no case {eid} in the register"
+    refusal = id_refusal(text, eid)
+    if refusal:
+        return None, refusal
     k = text.rfind("\n## ", 0, m.start()) + 1
     e = text.find("\n## ", m.start())
     e = e + 1 if e >= 0 else len(text)
@@ -760,7 +822,7 @@ def main(argv):
     for x in notes:
         print(f"case-register: {x}", file=sys.stderr)
     if not os.path.isfile(path):
-        print(f"case-register: no register file ({os.path.relpath(path, a.root)}; template: templates/carrier-register.md)",
+        print(f"case-register: no register file ({shown(path, a.root)}; template: templates/carrier-register.md)",
               file=sys.stderr)
         return 2
     return {"new": cmd_new, "check": cmd_check, "list": cmd_list, "set": cmd_set, "audit": cmd_audit,
