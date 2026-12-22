@@ -1,0 +1,5 @@
+{
+  "_comment": "The switch for AI-autonomous pull requests of THIS brain, read by core/helpers/pr-origin.cjs (content-review-gate) at `gh pr create`. With this file present every PR body carries `Origin: operator-ordered | operator-prompted | ai-autonomous` and `Model: <family and version>`; without the file neither is asked. \"off\" holds the ai-autonomous ones only. Off may be set by any session at any time; back to on is the operator's word, quoted in on_word with its date - it must differ from the one that stood there at the switch-off.",
+  "autonomous_prs": "on",
+  "on_word": ""
+}
