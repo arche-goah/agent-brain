@@ -691,6 +691,15 @@ def main():
         rc, out = run(root, "--brief")
         ok("merged in core main" not in out and "on-main" in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "after the pin moved: DONE-OPEN, no longer MERGED-MAIN", out)
+        # core/ on the train, ahead of main (2026-12-22): a text to be removed came with the train, so main lacks it.
+        (P / "late.md").write_text("late-sentence\n", encoding="utf-8")
+        g(P, "add", "late.md")
+        g(P, "commit", "-q", "--no-verify", "-m", "only on the train")
+        (R / "docs" / "m.md").write_text(
+            "- [ ] **take the sentence out** - derived (2026-12-22)\n  id: late-out\n  check: ! grep -q late-sentence core/late.md\n",
+            encoding="utf-8")
+        rc, out = run(root, "--brief")
+        ok("late-out" not in out, "MERGED-MAIN negative: main holds nothing beyond core/, green there is an older state", out)
 
     # OS-18: the Windows launch of the --cached background run is windowless (CREATE_NO_WINDOW), never
     # console-less (the detach flag) - there every gh/git child opened a terminal window (2026-11-25).
