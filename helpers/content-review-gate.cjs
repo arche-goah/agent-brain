@@ -783,7 +783,7 @@ function answeredBy(n, held, others) {
   const login = (c) => ((c && c.author && c.author.login) || '').toLowerCase();
   return held.own.held.length > 0 && held.own.held.every((h) => namesSha(h.t, held.sha) && tier(modelLine(h.t)) >= least &&
     others.some((m) => m.good && m.own.okBy.some((o) => {
-    if (o.key !== h.key || !(when(h.c) && when(o.c) > when(h.c)) || !namesSha(o.t, m.sha) || tier(modelLine(o.t)) < least) return false;
+    if (o.key !== h.key || !namesSha(o.t, m.sha) || tier(modelLine(o.t)) < least) return false;
     const line = memberVerdicts(o.t)[n];
     const one = (RB.parse(text(h.c)) || {}).findings === 1;
     if (!(line && line.ok) && !(one && proseLines(m.p.body).some((l) => FOLLOW_UP_RX.test(l) && namesPr(l.split(/\.\s/)[0], n)))) return false;
@@ -795,6 +795,7 @@ function answeredBy(n, held, others) {
     if (theirs(m.p).some((c) => (c === o.c || approves(c)) && saysOpen(text(c), n))) return false;
     const plain = (c) => PLAIN_OK_RX.test(String(verdictLine(text(c)) || '').replace(/[*`]/g, '')) && !saysOpen(text(c), n) &&
       !require('./merge-request-gate.cjs').FINDING_FORM_RX.test(text(c));
+    // the hold itself stands in this list too: an approve that is not newer than it answers nothing
     return ![...theirs(held.p), ...theirs(m.p)].some((c) => c !== o.c && (when(c) || '9') >= when(o.c) && !plain(c));
   })));
 }

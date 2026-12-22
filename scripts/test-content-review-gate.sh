@@ -796,11 +796,11 @@ say() { printf '%s\n%s\n' "$2" "${3-<!-- instance-key: $B -->}" > "$T/$1"; }
 D1=2026-12-01T10:00:00Z; D2=2026-12-02T10:00:00Z; D3=2026-12-03T10:00:00Z
 hx f-hold.md "$a2" "changes requested" "One finding: the late fix drops a case."
 rx f-ok.md "${b1:0:7}" approve "Read the diff and the three findings it answers, all measured."
-base() { R7=high; FILE8=helpers/x-gate.cjs; BASE8=train/next; B8="Follow-up to two merged changes: #6, #7. One commit per finding."; T7="$T/f-hold.md@$D1"; T8="$T/f-ok.md@$D2"; }
+base() { R7=high; FILE8=helpers/x-gate.cjs; BASE8=train/next; B8="Follow-up to two merged changes: #6, #7. One commit per finding."; T7="$T/f-hold.md@$D1"; T8="$T/f-ok.md@$D2"; HR=""; }
 fu() { # $1 label, $2 allow|block; reads what base() set, then resets it
   thr 7 "$a2" "Risk: $R7 - the case under test" "docs/a.md" train/next "$T7"
   thr 8 "$b1" "$B8" "$FILE8" "$BASE8" "$T8"
-  rel "$REL" main train/next "$H1" ""
+  rel "$REL" main train/next "$H1" "$HR"
   PCWD="$G" probe "follow-up: $1" "$TH" "$2"; base; }
 base
 fu "the holding side approved it later, its body names #7 - passes" allow
@@ -868,6 +868,9 @@ T7="$T/f-hold.md@$D1,$T/f-holdc.md@$D1@c-gh"; fu "two keys hold #7, one approved
 T7="$T/f-hold.md@$D1,$T/f-holdc.md@$D1@c-gh"; T8="$T/f-ok.md@$D2,$T/f-okc.md@$D2@c-gh"; fu "control: both keys approved - passes" allow
 rx f-okold.md "${base:0:7}" approve "Read the diff and the finding it answers."
 T8="$T/f-okold.md@$D2"; fu "the follow-up moved after its approve - holds" block
+rr f-rel8.md "- #8: approve - one regex, fixture covers both directions" "$C"
+HR="$T/f-rel8.md"; T8="$T/f-okold.md@$D2"; fu "the same, and a third key judged the follow-up in the head review - holds" block
+HR="$T/f-rel8.md"; fu "control: judged in the head review and approved at its head by the holding side - passes" allow
 
 # MEMBERS NOT READ (2026-12-22): 12 reviewed members were named "no verdict line". Measured cause: not the time budget but
 # node's 1 MB limit on a child's output. Both members approved here, 700 KB of thread each.
