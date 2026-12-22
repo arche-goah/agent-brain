@@ -51,7 +51,7 @@ at the tag and says so.
    a comment naming the tag, the pin and the time — never with a force push.
 2. **In the core: `scripts/release.sh wagon X.Y.Z` writes it, `release.sh tag X.Y.Z` follows the merge** (why: Evidence, 2026-12-09) - the prose below is what the script does, suites follow it by hand.
    **The core train is the fixed branch `train/next`** (since 2.1.11): every core PR targets
-   it and is merged with `--merge` right after its own content review and green CI; the cut
+   it and is merged with `--merge` by its risk (`docs/content-review.md`, "Merge trains"); the cut
    builds nothing anew, it adds the release commit to `train/next` and merges it to main.
    **Version bump, CHANGELOG header and the beta pin in ONE release commit, as the last
    member of the train, before its one review round** (why: Evidence, 2026-12-05): where
