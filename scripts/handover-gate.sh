@@ -75,7 +75,9 @@ for s in $suites; do
     out=$(cd "$s" && "$PY" scripts/leak-scan.py) || fail=1
     note "$(basename "$s"): $out"
   else
-    note "$(basename "$s"): NO leak-scan.py — contract violation"; fail=1
+    # a suite without a copy of its own runs the core's scan (suite-check asks for the CI step)
+    out=$("$PY" "$CORE/scripts/leak-scan.py" --root "$s") || fail=1
+    note "$(basename "$s"): $out"
   fi
 done
 note "core checkout:"

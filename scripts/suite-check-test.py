@@ -419,6 +419,7 @@ for off in ("if: false", "continue-on-error: true"):
     ok(not sc.runs_step(RUN.replace("  leaks:\n", f"  leaks:\n    {off}\n"), "leak-scan.py"), f"runs_step: job-level {off} does not run")
     ok(sc.runs_step(RUN + f"  other:\n    {off}\n    steps:\n      - run: echo\n", "leak-scan.py"),
        f"runs_step control: {off} on another job does not count")
+ok(sc.runs_step(RUN.replace("jobs:\n", "jobs:\n  empty:\n    steps:\n      -\n      - run: echo\n"), "leak-scan.py"), "a step that is a bare `-` is no crash")
 ok(not sc.runs_step(RUN.replace("--root .", "--root . || echo skipped"), "leak-scan.py"), "runs_step: `|| echo` does not run")
 ok(sc.runs_step(RUN.replace("--root .", "--root . || exit 1"), "leak-scan.py"), "runs_step control: `|| exit 1` stays red, runs")
 

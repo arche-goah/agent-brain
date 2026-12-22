@@ -84,7 +84,7 @@ def workflow_steps(text: str):
 
 def step_script(step: list):
     """(commands of the step's `run:`, one per logical line; the step's lines without the script)."""
-    key = _indent(next(ln for ln in step if ln.strip()))
+    key = _indent(next((ln for ln in step if ln.strip()), ""))
     r = next((k for k, ln in enumerate(step) if _indent(ln) == key and re.match(r"\s*run:(\s|$)", ln)), None)
     if r is None:
         return [], step
