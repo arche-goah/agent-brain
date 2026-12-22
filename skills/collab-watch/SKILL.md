@@ -101,13 +101,13 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
 Arming IS the order. Observation mode ("only report", "do not merge") is the explicit
 opt-out and holds for that session only.
 
-0. **A PR into `train/next` is not reviewed on its own** (operator 2026-12-08/12-10, one review round per
-   release): once the author's fast lint is done and its PR CI is green (`ci-watch.sh`, exit 0), the watch merges
-   it into `train/next` — no content review, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`, `merge-request-gate.cjs`
-   pass it). The one content review round happens at the `train/next` head before the cut, on the release PR
-   `train/next -> main`, with a verdict line per member (`docs/content-review.md`, "Merge trains"); its findings
-   come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to every other PR
-   and to that release review. **While a release scope is open, these PRs wait; after the tag they go in one by one
+0. **A PR into `train/next` goes in by its risk** (`docs/content-review.md`, "Merge trains", the one place for the
+   rule): low and medium once its PR CI is green (`ci-watch.sh`, exit 0) — no local lint, no
+   content review before it, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`,
+   `merge-request-gate.cjs` pass it); `Risk: high` only after the two reviews named there. The gates pass a high one
+   too, so the watch reads the `Risk:` line before it merges. Members are reviewed rolling or at the train head;
+   findings come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to
+   every other PR and to those reviews. **While a release scope is open, these PRs wait; after the tag they go in one by one
    in their order** (operator 2026-12-11): `scripts/release-scope.py queue --core-clone <clone>` lists them by their
    `priority:<n>` label (then oldest), says which are ready, and whether the PR's `core-merge-lint.sh` stamp is at
    today's `train/next` head - a base that moved since is re-linted before the merge (GitHub does not re-run a PR's

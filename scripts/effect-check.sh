@@ -137,6 +137,8 @@ seen=" "
 for p in $(grep -aoE '([^ "\\=;&|(]*=\\?"?)?\$CLAUDE_PROJECT_DIR/[^" \\]+' "$PROJ_SET" 2>/dev/null | sort -u); do
   [[ $p =~ $assign_re ]] && continue
   rel=${p#*\$CLAUDE_PROJECT_DIR/}
+  # A state folder is made when it is first needed; a hook that looks into it is no missing script (2026-12-21).
+  case "$rel" in .claude-state/*) continue ;; esac
   case "$seen" in *" $rel "*) continue ;; esac
   seen="$seen$rel "
   count=$((count + 1))

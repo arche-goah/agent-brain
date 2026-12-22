@@ -873,5 +873,16 @@ CR='Cause: the page was stale.'
 rrec wm11 "$CR" "$NO"
 rcheck "a correction turn keeps its hold whatever the record says" "$T/wm11.jsonl" block
 
+# scope "correction" (2026-12-22): an instance judges only turns that hold an operator correction
+SC="$T/scope"; mkdir -p "$SC/.claude/rules"
+{ user "status?"; asst "Cause: the page was stale."; } > "$T/sc1.jsonl"
+{ user "go"; asst "ok"; user "why did you quote the old page? that was wrong"; asst "The page is replaced."; } > "$T/sc2.jsonl"
+{ user "go"; asst "ok"; user "why did you quote the old page? that was wrong"; asst "Cause: the page was stale."; } > "$T/sc3.jsonl"
+check "no scope: a cause line without a correction (control)" "$T/sc1.jsonl" block "$SC"
+printf '{"scope": "correction"}\n' > "$SC/.claude/rules/root-cause-patterns.json"
+check "scope correction: a cause line without a correction" "$T/sc1.jsonl" allow "$SC"
+check "scope correction: a correction without a cause" "$T/sc2.jsonl" block "$SC"
+check "scope correction: a correction whose cause names no own conduct" "$T/sc3.jsonl" block "$SC"
+
 [ "$fail" = 0 ] && echo "root-cause-gate: all checks passed" || echo "root-cause-gate: FAILURES"
 exit "$fail"

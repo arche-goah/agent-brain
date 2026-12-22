@@ -159,6 +159,12 @@ printf 'root: ../..\n\n## Z-1 — probe\ninvariant: probe\npattern: NEVER_THERE\
 ic_out=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
 grep -q 'ok  invariant-check ran (' <<<"$ic_out" && ok "control: a register whose search runs is 'ok ... ran'" \
   || bad "control register not ok: $(grep -a 'invariant-check' <<<"$ic_out" | head -2)"
+# a file of the baseline that is gone is drift of the register, no failed run (2026-12-21: named as an error with a wrong line)
+printf 'root: ../..\n\n## Z-1 — probe\ninvariant: probe\npattern: NEVER_THERE\npaths: docs\nknown: docs/gone.md=1 docs/maintenance/invariants.md=1\ninstances: 1\nrepeat: no\nstatus: closed\n' \
+  > "$TMP/brain/docs/maintenance/invariants.md"
+ic_out=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
+grep -q 'ok  invariant-check ran (0 new sites.*1 baseline line' <<<"$ic_out" && ok "a vanished baseline file is drift, no failed run" \
+  || bad "vanished baseline read as a failed run: $(grep -a 'invariant-check' <<<"$ic_out" | head -2)"
 rm -rf "$TMP/brain/core" "$TMP/brain/docs/maintenance"
 
 # NOT asserted here, deliberately: "no comment in brain-selftest.sh names a script that

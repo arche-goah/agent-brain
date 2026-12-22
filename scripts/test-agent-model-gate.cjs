@@ -69,10 +69,11 @@ try {
   const good = call('Model: sonnet — reading and tagging, no judgment\nRead.', 'sonnet', 'general-purpose');
   ok('a passing spawn without a session id writes no record', () => { assert.strictEqual(run(good), ''); assert.ok(!fs.existsSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'))); });
   ok('a passing spawn of a session leaves one record line', () => {
-    assert.strictEqual(run({ ...good, session_id: 's1' }), '');
+    assert.strictEqual(run({ ...good, session_id: 's1', tool_use_id: 'toolu_1' }), '');
     const lines = fs.readFileSync(path.join(T, '.claude-state', 'agent-spawns.jsonl'), 'utf8').trim().split('\n');
     assert.strictEqual(lines.length, 1);
     const r = JSON.parse(lines[0]);
+    assert.strictEqual(r.call, 'toolu_1'); // AA-29: the key to the transcript that names the model that ran
     assert.strictEqual(r.model, 'sonnet'); assert.strictEqual(r.type, 'general-purpose'); assert.ok(r.why.includes('reading and tagging'));
   });
   ok('a flawed spawn leaves a record line with its flaw and the call\'s class', () => {
@@ -101,6 +102,19 @@ try {
     assert.ok(r.ran === 'inherit' && r.model === 'haiku' && r.flaw, JSON.stringify(r));
   });
   ok('a passing spawn records ran equal to its stated class (control)', () => { assert.strictEqual(nth(0).ran, 'sonnet'); });
+  // audit-audit 2026-12-21, AA-30: a checking agent is asked for its finding count
+  const review = 'Model: opus \u2014 judging a high-risk diff\nReview it.';
+  ok('a review brief without the count gets the note, and no flaw is recorded', () => {
+    const o = JSON.parse(run({ ...call(review, 'opus'), session_id: 's1' }));
+    assert.ok(o.hookSpecificOutput.additionalContext.includes('findings: <n>'));
+    assert.strictEqual(o.hookSpecificOutput.permissionDecision, undefined);
+    assert.strictEqual(nth(5).flaw, undefined);
+  });
+  ok('a review brief that asks for the count is quiet', () => { assert.strictEqual(run(call(review + '\nLast line of your report: findings: <n>', 'opus')), ''); });
+  ok('a reading agent and a writing agent are not asked for a count', () => {
+    assert.strictEqual(run(call('Model: haiku \u2014 reading and copying lines\nGo.', 'haiku')), '');
+    assert.strictEqual(run(call('Model: opus \u2014 writing the new module\nGo.', 'opus')), '');
+  });
   console.log(`test-agent-model-gate: ${pass} passed`);
 } finally {
   fs.rmSync(T, { recursive: true, force: true });

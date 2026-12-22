@@ -26,6 +26,8 @@ const fs = require('fs');
 const path = require('path');
 
 const j = (...p) => p.join('');
+const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], ['SetCursor', 'Pos'], ['Send', 'Keys'],
+  ['SetForeground', 'Window'], ['App', 'Activate']].map((p) => j(...p)).join('|')})`;
 // [id, regex source, reason]; regexes are case-insensitive.
 const DEFAULTS = [
   ['py-gui-automation', `\\b(?:${j('py', 'auto', 'gui')}|${j('py', 'nput')}|${j('auto', 'py')})\\b`,
@@ -36,13 +38,18 @@ const DEFAULTS = [
     'a Node library that moves the pointer or types keys'],
   ['macos-events', `\\b(?:${j('CGEvent', 'Post')}|${j('CGEvent', 'Create')}(?:Mouse|Keyboard)Event|${j('cli', 'click')})\\b`,
     'a macOS call or tool that posts mouse or keyboard events'],
-  ['applescript-keys', `${j('System ', 'Events')}[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
+  // The name in quotes, as every script has to write it (`tell application "...`, `Application('...')`, a variable set to
+  // it), or its bundle id. A sentence ABOUT the click form, inside a program that writes documentation, was held (measured
+  // 2026-12-21, macOS instance: a translation script whose text said the form does nothing; the same day twice on running it).
+  ['applescript-keys', `(?:["']${j('System ', 'Events')}|${j('com.apple.', 'systemevents')})[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
     'AppleScript that types or clicks through System Events'],
   ['x11-wayland-tools', `\\b(?:${j('xdo', 'tool')}|${j('ydo', 'tool')}|${j('wty', 'pe')})\\b`,
     'a Linux tool that injects key or mouse events'],
   // The foreground-window switch is the operator's own rule word next to mouse and keys; the NirSoft
   // command-line tool sends keys and moves the pointer (both carried by the Windows alpha, 2026-10-26).
-  ['windows-input', `\\b(?:${j('Send', 'Input')}|${j('keybd', '_event')}|${j('mouse', '_event')}|${j('SetCursor', 'Pos')}|${j('Send', 'Keys')}|${j('Auto', 'Hotkey')}|${j('SetForeground', 'Window')}|${j('App', 'Activate')}|${j('nir', 'cmd')})\\b|\\b${j('WM', '_')}(?:KEY(?:DOWN|UP)|[LRM]BUTTON(?:DOWN|UP))\\b`,
+  // The API names count where code uses them - called `X(`, reached `.X` / `::X` / `X]::`, or named in quotes (getattr,
+  // a P/Invoke entry point); a name between backticks or in a sentence is text about it (2026-12-21, same incident).
+  ['windows-input', `(?:[.:"']${WIN_API}\\b|\\b${WIN_API}(?:\\s*\\(|\\]::))|\\b(?:${j('Auto', 'Hotkey')}|${j('nir', 'cmd')})\\b|\\b${j('WM', '_')}(?:KEY(?:DOWN|UP)|[LRM]BUTTON(?:DOWN|UP))\\b`,
     'a Windows call or tool that injects key or mouse input or switches the focused window'],
 ];
 // A hotkey-tool script run directly is input automation whatever its lines say: its own commands
@@ -77,14 +84,16 @@ function loadInstance(projectDir) {
   }
 }
 
-const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|cut|tr|nl|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+// `sed -n <from>,<to>p` prints lines and nothing else; every other sed can write (`w`, `-i`), so only this form reads.
+const asReader = (cmd) => cmd.replace(/\bsed\s+-n\s+(['"]?)\d+(?:,(?:\d+|\$))?p\1(?=\s|$)(?![^;&|\n]*\s-)/g, 'head ');
 const GIT_READ = /^(?:grep|log|show|diff|status|blame|ls-files)$/i;
 // A command made only of readers searches FOR the words, it runs nothing (Windows instance 2026-12-09, measured
 // on v2.1.8 and main: `grep -rn "<input library>" src/`, `rg`, `git grep` were denied - and so was the command
 // that measured it). Every segment must start with a reader (git only with a reading verb), and nothing may carry
 // a value on: no redirect into a file, no `$(…)`, backtick or `<(…)`, no assignment. Quoted text is the pattern.
 function readsOnly(cmd) {
-  const bare = cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
+  const bare = asReader(cmd).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
   if (/\$\(|`|<\(|[<>]/.test(bare) || /(?:^|[\s;&|])\$?[A-Za-z_]\w*\s*=/.test(bare)) return false;
   return bare.split(/&&|\|\||[;|&\n]/).every((seg) => {
     const t = seg.trim().split(/\s+/).filter(Boolean);
@@ -133,7 +142,7 @@ function texts(toolName, ti, cwd) {
     // full reading (quoted or not).
     // A redirect into any file is a write a later segment may run (a runner runs any name, `k` and `k.txt` too):
     // it stays visible as a marker. Only `/dev/null` and a descriptor (`2>&1`) write nothing.
-    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
+    const bare = asReader(ti.command).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
       .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && !/^\/dev\/null$/i.test(t) ? ' WRITES_FILE ' : ' '));
     const runs = RUNNER.test(bare);
     // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN

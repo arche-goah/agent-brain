@@ -308,5 +308,35 @@ with tempfile.TemporaryDirectory() as td:
     ok(sf.fingerprint("!! x: 3 h old, 2 d since, 40 min", []) == sf.fingerprint("!! x: 5 h old, 9 d since, 41 min", []),
        "an age in hours, days or minutes is not")
 
+# audit-audit 2026-12-21, AA-14: a heading, a queue and a state had one id each and never ended
+HEAD = "!! brain-check: needs a look\n   (reused: this is the previous result, measured 41m ago)\n"
+RED = "  !!  test-instance-selftests FAILED\n        FAIL mutation-probe:   NOT MEASURED  scripts/test-%s.cjs: red without a mutant (rc=1)\n"
+QUEUE = "!! PR waiting on you: o/r#7 yours - reply, 52 h | o/r#8 yours - reply, 3 h\n"
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    record(root, "s1", HEAD + RED % "one" + "instance self-tests: FAILURE\n")
+    ids = {k: e["text"] for k, e in state(root)["findings"].items()}
+    one = next(iter(ids))
+    ok(len(ids) == 1 and "scripts/test-one.cjs" in ids[one], f"a failing check is a finding that names its script: {ids}")
+    run(root, ["handled", one, "--how", "fixed"])
+    record(root, "s2", HEAD + RED % "two")
+    fs = state(root)["findings"]
+    two = [k for k in fs if k != one]
+    ok(fs[one].get("closed_at") and not fs[one].get("reopened"), "its cause gone, the finding ends although another check is red")
+    ok(len(two) == 1 and fs[two[0]]["days_seen"] == 1, "the new red is a new finding of its own age")
+    record(root, "s3", HEAD + RED % "one" + "  !!  hook-coverage reports 2 real gap(s):\n        x is not wired\n")
+    fs = state(root)["findings"]
+    ok(fs[one].get("reopened") == 1, "the same cause back is the same finding, reopened")
+    ok(any("hook-coverage" in e["text"] and not e.get("closed_at") for e in fs.values()), "a second check beside it is a second finding")
+    out = record(root, "s4", HEAD + "  !!  test-a FAILED\n        FAIL one\n        FAIL two\n  !!  test-b FAILED\n")
+    ok("needs a look" not in out and "session-start findings: 3 " in out, f"the heading is replaced by its causes: {out[:200]}")
+    out = record(root, "s5", QUEUE + "note: 5 sessions in /x\n" + "!! hook coverage: 3 rules missing\n")
+    ok(QUEUE.strip() in out and "note: 5 sessions in /x" in out and "session-start findings: 1 " in out,
+       f"a queue and a state are printed as they are and tracked nowhere: {out[:300]}")
+    ok(not any("PR waiting" in e["text"] for e in state(root)["findings"].values()), "the queue of PRs has no id")
+    record(root, "s6", "!! brain-check: needs a look\n   full run: bash x\n")
+    ok(any(e["text"] == "brain-check: needs a look" and not e.get("closed_at") for e in state(root)["findings"].values()),
+       "a heading that names no check stays a finding: nothing is lost")
+
 print("start-findings: all cases pass" if not fails else f"start-findings: {fails} FAILURES")
 sys.exit(1 if fails else 0)

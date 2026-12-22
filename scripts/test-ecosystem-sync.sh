@@ -82,6 +82,20 @@ export EF2; EF2="$(native "$T/brain2/config/ecosystem.json")"
 run2 --write >/dev/null
 "$PY" -c 'import json,os,sys; sys.exit(0 if json.load(open(os.environ["EF2"]))["repos"]["core"].get("consumer_plugin")=="new-core@n" else 1)' \
   && ok "the enabled channel is the consumer, not the switched-off one listed first" || bad "--write kept the switched-off channel"
+# The only plugin of a repo is switched off (2026-12-22): the line says so, and never "names X for it, not X".
+printf '%s' '{"enabledPlugins":{"old-core@m":false,"new-core@n":false}}' > "$T/cfg2/settings.json"
+out=$(run2)
+grep -q 'core: consumer_plugin new-core@n kept, but it is switched off in the settings' <<<"$out" \
+  && ok "a switched-off plugin is named as switched off" || bad "switched-off plugin: $out"
+grep -q 'the marketplace names' <<<"$out" && bad "a switched-off plugin is blamed on the marketplace: $out" \
+  || ok "a switched-off plugin is not blamed on the marketplace"
+printf '%s' '{"enabledPlugins":{"old-core@m":false,"new-core@n":true}}' > "$T/cfg2/settings.json"
+# Another project's record stands first in the registry (2026-12-22): this brain's version counts.
+printf '{"version":2,"plugins":{"old-core@m":[{"version":"1.0.0","gitCommitSha":"cccccccccccc"}],"new-core@n":[{"scope":"local","projectPath":"%s","version":"1.9.0","gitCommitSha":"eeeeeeeeeeee"},{"scope":"local","projectPath":"%s","version":"2.0.0","gitCommitSha":"dddddddddddd"}]}}' \
+  "$(native "$T/core")" "$(native "$T/brain2")" > "$T/cfg2/plugins/installed_plugins.json"
+out=$(run2)
+grep -q 'plugin new-core@n: version' <<<"$out" && bad "another project's record was read: $out" \
+  || ok "this brain's install record is read, not the first one"
 # A later layer overrides: the brain's local settings switch the new channel off and the old one on.
 printf '%s' '{"enabledPlugins":{"old-core@m":true,"new-core@n":false}}' > "$T/brain2/.claude/settings.local.json"
 run2 --write >/dev/null

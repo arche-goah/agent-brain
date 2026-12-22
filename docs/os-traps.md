@@ -133,10 +133,10 @@ known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
-note-2026-12-21: scripts/case-register.py +11 - read: paths are joined only to open files; the register path and the
+note-2026-12-21: scripts/case-register.py +12 - read: paths are joined only to open files; the register path and the
            carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
 note-2026-12-22: scripts/case-register.py +2 - read: the audit report and the record files are joined only to be opened
-known:     scripts/case-register.py=13
+known:     scripts/case-register.py=14
 instances: 5
 repeat:    yes
 status:    closed
@@ -262,6 +262,7 @@ known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
 known:     scripts/review-post.py=1  # the body file is written with newline="\n"; 2026-12-11
+known:     scripts/suite-release-due.py=1  # untracked state in .claude-state/, written with newline="\n"; 2026-12-22
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
@@ -360,6 +361,8 @@ known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+known:     scripts/test-bootup-suite-alpha.sh=1
+note-2026-12-21: scripts/test-bootup-suite-alpha.sh +1 - read: the temp paths reach bash and its stub scripts only, no native process
 note-2026-12-15: scripts/test-hook-runtime-trend.sh +1 - read: every path given to the script goes through native() (cygpath -m)
 known:     scripts/test-hook-runtime-trend.sh=1
 known:     scripts/test-bootup-manifest-import.sh=1
@@ -442,6 +445,7 @@ known:     scripts/test-pre-commit-os-traps.sh=1
 known:     scripts/test-pre-commit-backprop.sh=1
 known:     scripts/test-pre-commit-covers.sh=1
 known:     scripts/test-pre-commit-hardcode.sh=1
+known:     scripts/test-pre-commit-large-file.sh=1  # no python of its own; the shell only creates files for git; 2026-12-22
 known:     scripts/test-pre-commit-names.sh=1  # python gets the root from git rev-parse in the hook (native); the shell only copies; 2026-12-06
 known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
