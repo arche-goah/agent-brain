@@ -116,7 +116,7 @@ shopt -s nullglob
 # This distinction is not cosmetic: the self-test's own fixture caught it immediately,
 # because a cold cache made the hand-tool skip line disappear from a run that is supposed
 # to report it.
-BG_FLAG=""
+BG_FLAG="--wait"
 [ "${BRAIN_SELFTEST_BG:-0}" = "1" ] && BG_FLAG="--background-on-miss"
 # The mode belongs to THIS call, never to the fixtures it runs. Exported, it reached
 # brain-selftest-test.sh, whose nested self-test on a throwaway brain then deferred its
