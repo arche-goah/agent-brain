@@ -321,7 +321,8 @@ jobs:
       # missing subject, a catch that allows, `|| true`, a block read from the gate name (weak-checks run 2026-11-29,
       # docs/check-design.md). Compared with the base branch baseline, which only shrinks. Only the files the event
       # changes are judged (--changed): an untouched file is the base's state, and a baseline written after a rewrite
-      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref: all files.
+      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref and the full
+      # run before the cut: all files.
       - name: check idioms (no new green-without-checking site)
         env:
           # the full run on train/next judges what the release PR to main will judge: the files changed since main
@@ -331,8 +332,12 @@ jobs:
             python3 scripts/check-idiom-lint.py --main-ref origin/main
           else
             python3 scripts/check-idiom-lint.py --main-ref "$BASE" --changed "$BASE"
-            # a tag push has no base and checks every file: the full run before the cut asks the same (v2.1.18 went red on its tag)
-            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then python3 scripts/check-idiom-lint.py --main-ref origin/main; fi
+            # a tag push has no base and checks every file: the full run before the cut asks the same (v2.1.18 went red on
+            # its tag). Against main a raised baseline shows, against HEAD a site the release's own shrunk baseline misses
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              python3 scripts/check-idiom-lint.py --main-ref origin/main
+              python3 scripts/check-idiom-lint.py --main-ref HEAD
+            fi
           fi
 
   # The floor, not the ceiling: every other job pins 3.12, but stock macOS python3 is

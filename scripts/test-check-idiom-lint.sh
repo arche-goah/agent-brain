@@ -129,4 +129,16 @@ printf '%s\n' '{"baseline":{}}' > "$R4/scripts/check-idiom-baseline.json"
 out=$("$PY" "$CL" --root "$(nat "$R4")" --main-ref main 2>&1); rc=$?
 case "$rc:$out" in "0:"*"FIRST ARRIVAL: main carries no scripts/check-idiom-baseline.json"*"sets its own counts"*) ok "a main without the baseline is named as first arrival";; *) bad "first arrival rc=$rc: $out";; esac
 
+# a Python file named only in a comment is not loaded (2026-12-22: one mention next to a loader call made a file check code)
+R5="$T/repo5"; mkdir -p "$R5/scripts"
+printf '%s\n' '{"baseline":{}}' > "$R5/scripts/check-idiom-baseline.json"
+printf '%s\n' 'try:' '    x = 1' 'except OSError:' '    pass' > "$R5/scripts/plain-tool.py"
+printf '%s\n' 'from importlib import import_module  # as plain-tool.py does' 'm = import_module("json")' > "$R5/scripts/a-check.py"
+git -C "$R5" init -q && git -C "$R5" add -A && git -C "$R5" commit -q -m main && git -C "$R5" branch -q -f main HEAD
+out=$("$PY" "$CL" --root "$(nat "$R5")" --main-ref main 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "a file named in a comment is no check code" || bad "comment mention rc=$rc: $out"
+printf '%s\n' 'from importlib.util import spec_from_file_location' 'm = spec_from_file_location("t", "plain-tool.py")' > "$R5/scripts/a-check.py"
+out=$("$PY" "$CL" --root "$(nat "$R5")" --main-ref main 2>&1); rc=$?
+case "$rc:$out" in "1:"*"scripts/plain-tool.py"*) ok "control: a file named in the loader call is check code";; *) bad "loader mention rc=$rc: $out";; esac
+
 fixture_end

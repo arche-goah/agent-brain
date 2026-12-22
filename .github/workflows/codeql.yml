@@ -11,8 +11,7 @@ name: CodeQL
 on:
   push:
     branches: [main, train/next]
-  pull_request:
-    branches: [main, train/next]
+  pull_request:   # no branch filter: a PR retargeted to train/next later would get no scan
   schedule:
     - cron: "41 4 * * 2"
 
@@ -20,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

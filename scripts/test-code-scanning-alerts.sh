@@ -24,6 +24,7 @@ fi
 if [ "$1" = api ]; then
   repo=$(printf '%s' "$2" | cut -d/ -f3)
   f="$FAKE_DIR/alerts-$repo"
+  case "$2" in *ref=refs/heads/train/next*) f="$f-train" ;; esac
   [ -f "$f" ] || { echo "HTTP 404" >&2; exit 1; }
   cat "$f"; exit 0
 fi
@@ -44,6 +45,12 @@ hasnt "a repo without a scanner is skipped" "noscanner" "$out"
 echo "negative control: nothing open -> silence"
 out="$(FAKE_REPOS="clean noscanner" run)"
 [ -z "$out" ] && ok "no output when all is clean" || bad "no output when all is clean" "$out"
+
+echo "clean on main, open on the rolling branch"
+echo "2 helpers" > "$T/alerts-clean-train"
+out="$(FAKE_REPOS="clean" run)"
+has "an alert on train/next is named with its branch" "clean 2 (helpers, train/next)" "$out"
+rm "$T/alerts-clean-train"
 
 echo "listing fails -> says NOT checked, never silence"
 out="$(FAKE_LIST_FAIL=1 FAKE_REPOS="core" run)"
