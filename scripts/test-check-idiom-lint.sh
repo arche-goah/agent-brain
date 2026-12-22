@@ -140,5 +140,9 @@ out=$("$PY" "$CL" --root "$(nat "$R5")" --main-ref main 2>&1); rc=$?
 printf '%s\n' 'from importlib.util import spec_from_file_location' 'm = spec_from_file_location("t", "plain-tool.py")' > "$R5/scripts/a-check.py"
 out=$("$PY" "$CL" --root "$(nat "$R5")" --main-ref main 2>&1); rc=$?
 case "$rc:$out" in "1:"*"scripts/plain-tool.py"*) ok "control: a file named in the loader call is check code";; *) bad "loader mention rc=$rc: $out";; esac
+# a form feed is a line break for splitlines() and none for the tokenizer: the cut hit the loader call instead of the comment
+printf 'from importlib.util import spec_from_file_location\n\f\nm = spec_from_file_location("t", "plain-tool.py")\nx = 1  # a comment long enough to reach over the name\n' > "$R5/scripts/a-check.py"
+out=$("$PY" "$CL" --root "$(nat "$R5")" --main-ref main 2>&1); rc=$?
+case "$rc:$out" in "1:"*"scripts/plain-tool.py"*) ok "a comment behind a form feed takes no code with it";; *) bad "form feed rc=$rc: $out";; esac
 
 fixture_end

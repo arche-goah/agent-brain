@@ -116,7 +116,7 @@ def no_comments(text):
     """Python text without its comments: a file named in one is not loaded (2026-12-22: one mention made a file check code)."""
     try:
         for t in reversed([t for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type == tokenize.COMMENT]):
-            lines = text.splitlines(True)
+            lines = io.StringIO(text).readlines()   # the tokenizer's lines: splitlines() also breaks at a form feed
             row, col = t.start[0] - 1, t.start[1]
             lines[row] = lines[row][:col] + lines[row][col + len(t.string):]
             text = "".join(lines)
