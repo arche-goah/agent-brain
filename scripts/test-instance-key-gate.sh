@@ -227,15 +227,32 @@ case "$out" in *"read at refs/remotes/upstream/feat"*) ok "the hold names the re
 gc checkout -q main; gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
 lvprobe "mirror: the pushed branch is clean, the local one has an unpushed bad fragment" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 # deep read of #1136: the command pushes first, so the remote-tracking ref shows the state before its own push
-lvprobe "the same with a push in front: the PR carries the bad fragment" "$FK" "git push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "the same with a push in front: the PR carries the bad fragment" "$FK" "git push upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
 lvprobe "control: the push comes after the create" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\" && git push" allow
 lvprobe "control: a commit message that says push" "$FK" "git commit -m push; gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 lvprobe "control: a push in another clone" "$FK" "git -C '$(native "$NOCL")' push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 lvprobe "<src>:<branch> pushed in front: the commit it names is read, not the local branch" "$FK" "git push upstream good:refs/heads/feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 gc branch -q -f feat good; gc update-ref refs/remotes/upstream/feat "$TIP"
-lvprobe "a push in front that repairs the bad fragment" "$FK" "git -c push.default=current push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "a push in front that repairs the bad fragment" "$FK" "git -c push.default=current push -u upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 lvprobe "the pushed commit is bad, the local branch clean" "$FK" "git push upstream +$TIP:feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
 gc update-ref refs/remotes/upstream/feat good
+# Windows review of #1136: a push that does not put feat on upstream leaves the PR as it was - standing on main, the pushed
+# feat bad, the local one clean
+gc branch -q -f feat good; gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "push of another branch" "$FK" "git push upstream main && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push without a refspec from main" "$FK" "git push && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "dry run" "$FK" "git push --dry-run upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "dry run, short and joined" "$FK" "git push -un upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "feat under another name" "$FK" "git push upstream feat:other && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push to another remote" "$FK" "git push origin feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push of tags" "$FK" "git push --tags upstream && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "push of HEAD from main" "$FK" "git push upstream HEAD && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "control: --all takes feat along" "$FK" "git push --all upstream && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "control: --tags beside a refspec" "$FK" "git push --tags upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+lvprobe "control: refs/heads/feat by its full name" "$FK" "git push -o ci.skip upstream refs/heads/feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
+lvprobe "mirror: another branch pushed, the unpushed bad commit is not in the PR" "$FK" "git push upstream main && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc branch -q -f feat good
 # <user>:<branch> is the branch on that user's remote, not the one of the same name on the target
 gc branch -q -f feat good; gc update-ref refs/remotes/origin/feat "$TIP"
 lvprobe "me:feat is bad on my remote, clean on the target and locally" "$FK" "gh pr create -R o/market --head me:feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
