@@ -327,10 +327,11 @@ def ci_state(pr):
 def risk_wait(pr):
     """'' for a low or medium PR, else why no merge command is printed: high risk goes in only after two reads
     (docs/content-review.md, Merge trains). The risk is content-review-gate's prRisk: the higher of the `Risk:` line and
-    the files' floor. Said, never held; an unread risk is not taken for a low one."""
+    the files' floor. Said, never held; an unread risk is not taken for a low one, nor is a body that declares none."""
     try:
         r = subprocess.run(["node", "-e", "const g=require(process.argv[1]);let s='';process.stdin.on('data',d=>{s+=d})"
-                            ".on('end',()=>console.log(g.RISKS[g.prRisk(JSON.parse(s))]))", str(RISK_READER)],
+                            ".on('end',()=>{const p=JSON.parse(s),r=g.RISKS[g.prRisk(p)];"
+                            "console.log(r!=='high'&&g.declared(p.body)<0?'':r)})", str(RISK_READER)],
                            input=json.dumps(pr), capture_output=True, text=True, encoding="utf-8", timeout=20)
         risk = r.stdout.strip() if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):  # CHECK-OK: an unread risk waits below, it never counts as low

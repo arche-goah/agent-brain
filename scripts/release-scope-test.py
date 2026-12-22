@@ -274,6 +274,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check("high risk by its line or by its files waits for its two reads and does not block the medium one after it",
           "WAIT #30" in r.stdout and "WAIT #31" in r.stdout and r.stdout.count("first the other side's review") == 2
           and "gh pr merge 32 " in r.stdout and r.stdout.count("gh pr merge") == 1, r.stdout)
+    # review of #1194 (2026-12-22): these three got a merge command, the docs-only files alone decided
+    for label, body in (("a high line without a reason", "Risk: high"), ("no Risk line", "Just text"), ("no body", None)):
+        hfile.write_text(json.dumps([pr(32, body=body)]), encoding="utf-8")
+        r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(hfile)})
+        check(f"{label}: the risk is not read, so the PR waits", "WAIT #32" in r.stdout and "risk not read" in r.stdout
+              and "gh pr merge" not in r.stdout, r.stdout)
+    hfile.write_text(json.dumps([pr(32, body="> Risk: low - a quoted example line\n\nRisk: high - the real line")]), encoding="utf-8")
+    r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(hfile)})
+    check("a quoted low line above the real high one: high counts", "first the other side's review" in r.stdout
+          and "gh pr merge" not in r.stdout, r.stdout)
     r = q({**qenv, "RELEASE_SCOPE_CI_READER": str(t / "no-reader.cjs")})
     check("the CI reader fails: CI is not read, so no PR is ready", "READY" not in r.stdout
           and "CI not read" in r.stdout, r.stdout)
