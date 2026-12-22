@@ -331,6 +331,8 @@ jobs:
             python3 scripts/check-idiom-lint.py --main-ref origin/main
           else
             python3 scripts/check-idiom-lint.py --main-ref "$BASE" --changed "$BASE"
+            # a tag push has no base and checks every file: the full run before the cut asks the same (v2.1.18 went red on its tag)
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then python3 scripts/check-idiom-lint.py --main-ref origin/main; fi
           fi
 
   # The floor, not the ceiling: every other job pins 3.12, but stock macOS python3 is
