@@ -570,6 +570,47 @@ wdcase "a watch after a message to another session" "$f" allow none
 f="$T/wd16.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_m1 SendMessage "" ',"to":"agent-1"'; res toolu_m1 '{"success":true,"message":"Resuming agent a1","resumedAgentId":"a1"}'; asst "$RW"; } > "$f"
 wdcase "an agent this turn resumed" "$f" allow armed
 rm -rf "$W/.claude-state"
+# 2026-12-22, review of #1187: the start itself carried the RUNNING line, also when it was refused or stopped in the same
+# turn - accepted over nothing, and the guard was not armed either. Held now, and a held turn end arms the guard.
+f="$T/wd17.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "refused by a hook" ',"is_error":true'; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a start refused in this turn" "$f" block armed
+rm -rf "$W/.claude-state"
+f="$T/wd18.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; start toolu_s1 TaskStop "" ',"task_id":"bxy12z"'; res toolu_s1 "Stopped"; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a start stopped in this turn" "$f" block armed
+rm -rf "$W/.claude-state"
+note() { user "<task-notification><task-id>$1</task-id>${2:+<tool-use-id>$2</tool-use-id>}<status>completed</status></task-notification>"; }
+queued() { printf '{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":%s}}\n' "$(js "<task-notification><task-id>$1</task-id><tool-use-id>$2</tool-use-id><status>completed</status></task-notification>")"; }
+f="$T/wd19.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; queued bxy12z toolu_b1; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a start that reported its end before the line" "$f" block armed
+rm -rf "$W/.claude-state"
+f="$T/wd20.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "$RW"; note bxy12z toolu_b1; } > "$f"
+check "  ... that reports its end after the line, before the Stop check (control)" "$f" allow "$W"
+f="$T/wd21.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "refused by a hook" ',"is_error":true'; start toolu_b2 Bash "bash suite.sh" "$BG"; res toolu_b2 "Command running in background with ID: bxy34z."; asst "$RW"; } > "$f"
+wdcase "a refused start and its repeat that runs (control)" "$f" allow armed
+rm -rf "$W/.claude-state"
+f="$T/wd22.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_m1 SendMessage "" ',"to":"peer"'; res toolu_m1 '{"success":true,"message":"sent → uds:/tmp/x.sock"}'; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a message to another session only" "$f" block armed
+rm -rf "$W/.claude-state"
+# an agent resumed in an EARLIER turn works on until its notification, which may name it by its task id alone
+resumed() { user "$AUTO"; start toolu_m1 SendMessage "" ',"to":"agent-1"'; res toolu_m1 '{"success":true,"message":"Resuming agent a1","resumedAgentId":"a1b2c3"}'; asst "Go."; "$@"; user "go on"; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; }
+f="$T/wd23.jsonl"; resumed true > "$f"
+wdcase "a watch beside an agent an earlier turn resumed" "$f" allow armed
+f="$T/wd24.jsonl"; resumed note a1b2c3 > "$f"
+wdcase "  ... that has reported its end by its task id (control)" "$f" allow none
+# a workflow always runs in the background; a RUNNING line over it stood only on whatever else the session had started
+# (replay of 700 real RUNNING lines for this fix: six over a live workflow and a message to another session)
+f="$T/wd28.jsonl"; { user "$AUTO"; start toolu_f1 Workflow "" ',"scriptPath":"/x/scan.js"'; res toolu_f1 "Workflow launched in background. Task ID: wtf1"; asst "Go."; user "go on"; bash_cmd "$MEAS"; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a workflow" "$f" allow armed
+rm -rf "$W/.claude-state"
+# work chained with a watcher is work; what only frames the watcher is not; a backslash path names the watcher too
+chain() { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "$1" "$BG"; asst "$RW"; }
+f="$T/wd25.jsonl"; chain "bash build.sh && bash core/scripts/ci-watch.sh pr o/r 7" > "$f"
+wdcase "a build chained before the CI watch" "$f" allow armed
+f="$T/wd26.jsonl"; chain 'cd /x && CI_WATCH_SHA=abc bash "core/scripts/ci-watch.sh" pr o/r 7 > /x/ci.txt 2>&1; echo rc=$? >> /x/ci.txt; tail -1 /x/ci.txt | node -e "1"' > "$f"
+wdcase "  ... a CI watch with its frame only (control)" "$f" allow none
+f="$T/wd27.jsonl"; chain 'bash core\scripts\ci-watch.sh pr o/r 7' > "$f"
+wdcase "a CI watch named by a backslash path" "$f" allow none
+rm -rf "$W/.claude-state"
 f="$T/run13.jsonl"; { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "Go."; user "go on"; start toolu_s1 TaskStop "" ',"task_id":"bxy12z"'; res toolu_s1 "Stopped"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
 check "a RUNNING line over an earlier run that was stopped is held" "$f" block "$W"
 rm -rf "$W/.claude-state"
