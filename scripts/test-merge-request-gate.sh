@@ -17,9 +17,14 @@ KEY="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "
 # the fake gh: `api <path>` answers from $T/api.json (a path it does not know fails like gh does), everything else is the PR
 cat > "$T/gh.js" <<'JS'
 const fs = require('fs'), path = require('path');
+// GH_SLOW = ms per call; every call is logged. The PR's commit list is the `commits/<sha>` answers put together.
+if (process.env.GH_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_SLOW));
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), 'calls.log'), process.argv.slice(2, 4).join(' ') + '\n');
 if (process.argv[2] === 'api' && /^repos\//.test(process.argv[3] || '')) {
   const f = path.join(path.dirname(process.argv[1]), 'api.json');
-  const a = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8'))[process.argv[3]] : undefined;
+  const all = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
+  const list = Object.entries(all).filter(([k]) => /\/commits\//.test(k)).map(([k, v]) => ({sha: k.split('/').pop(), ...v}));
+  const a = /\/pulls\/67\/commits\?/.test(process.argv[3]) && list.length ? list : all[process.argv[3]];
   if (a === undefined) { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
   process.stdout.write(JSON.stringify(a));
 } else process.stdout.write(fs.readFileSync(process.env.PR_JSON, 'utf8'));
@@ -267,7 +272,42 @@ sprobe "a merged feature branch the base does not hold" "$M" block "$D"
 mapi 0 "$SAME1" "$SAME2"$'\n+slipped in'
 mhead "Merge branch 'main' into fix/x"
 sprobe "a base merge that changes a line of the PR itself" "$M" block "$D"
+# no list of files is no information, on one side or on both (review of #1188: [] equalled [] and the merge passed)
+nofiles() { node -e 'const fs = require("fs"), f = process.argv[1], a = JSON.parse(fs.readFileSync(f, "utf8"));
+  for (const k of process.argv.slice(2)) delete a["repos/o/r/compare/ba5e000..." + k].files; fs.writeFileSync(f, JSON.stringify(a))' "$(native "$T/api.json")" "$@"; }
+mapi 0 "$SAME1" "$SAME2"; nofiles abc1234def fff0000aaa
+sprobe "a base merge with no file list in both compares" "$M" block "$D"
+mapi 0 "$SAME1" "$SAME2"; nofiles fff0000aaa
+sprobe "a base merge with no file list after it" "$M" block "$D"
+# the stated limit: the PR's own line under other context, or whitespace-only lines more
+mapi 0 "$SAME1" "$SAME2"$'\n+   '
+sprobe "a base merge that adds a whitespace-only line (the stated limit)" "$M" allow "$D"
+# <n> base merges back to the OKs: m1 (on abc1234def) .. mn (the head), each merging the next commit of the base
+chain() { node -e 'const fs = require("fs"), n = Number(process.argv[1]), change = Number(process.argv[2] || 0), a = {"repos/o/r/commits/abc1234def": {parents: [{sha: "0ld0000"}]}};
+  const m = (i) => i ? (i === n ? "fff0000aaa" : "aaaa00" + i + "bbb") : "abc1234def", b = (i) => "ba5e00" + i;
+  const d = (from, i) => ({merge_base_commit: {sha: from}, files: [{filename: "x.py", status: "modified", patch: i >= change && change ? "+mine\n+slipped in" : "+mine"}]});
+  for (let i = 1; i <= n; i++) { a["repos/o/r/commits/" + m(i)] = {parents: [{sha: m(i - 1)}, {sha: b(i)}]};
+    a["repos/o/r/compare/main..." + b(i)] = {ahead_by: 0};
+    a[`repos/o/r/compare/${b(i)}...${m(i - 1)}`] = d(b(i - 1), i - 1); a[`repos/o/r/compare/${b(i)}...${m(i)}`] = d(b(i), i); }
+  fs.writeFileSync(process.argv[3], JSON.stringify(a));
+  process.stdout.write(JSON.stringify([...Array(n + 1).keys()].map((i) => ({oid: m(i), messageHeadline: "x"}))))' "$1" "${2:-0}" "$(native "$T/api.json")"; }
+cpr "$OKS" "$(chain 3)"; : > "$T/calls.log"
+sprobe "OKs three base merges back" "$M" allow "$D"
+n=$(grep -c '^api repos' "$T/calls.log"); [ "$n" -le 6 ] && ok "  ... read with $n calls (list, base, after, one per merge)" || bad "three merges cost $n calls"
+for k in 1 2 3; do cpr "$OKS" "$(chain 3 $k)"; sprobe "OKs three base merges back, merge $k changes the PR itself" "$M" block "$D"; done
+cpr "$OKS" "$(chain 3)"
+GH_SLOW=1300 sprobe "OKs three base merges back, gh at 1.3 s per call (Windows, 2026-12-22)" "$M" allow "$D"
+GH_SLOW=2600 sprobe "  ... and at 2.6 s per call" "$M" allow "$D"
+cpr "$OKS" "$(chain 12)"
+sprobe "OKs twelve base merges back, more than are read at once" "$M" allow "$D"
+t0=$(date +%s)
+GH_SLOW=5000 sprobe "the same at 5 s per call: held by the gate itself, with the cause" "$M" block "$D" win32 "GitHub answered too slowly"
+row=$(node -e 'const s = JSON.stringify(require(process.argv[1])), i = s.indexOf("helpers/merge-request-gate.cjs"); process.stdout.write(/"timeout":(\d+)/.exec(s.slice(i))[1])' "$(native "$ROOT/hooks/pretool-gates.json")")
+took=$(( $(date +%s) - t0 )); [ "$took" -lt "$row" ] && ok "  ... in $took s, under the row's $row s" || bad "the hold took $took s, the row gives $row s"
+b=$(node -e 'process.stdout.write(String(require(process.argv[1]).WALK_BUDGET_MS))' "$(native "$GATE")")
+[ "$b" -le $(( row * 1000 - 2000 )) ] && ok "  ... the walk's budget leaves 2 s of the row's limit" || bad "budget $b ms against a row of $row s"
 rm "$T/api.json"
+cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"Merge"}]'
 sprobe "a base merge GitHub does not answer about (rate limit)" "$M" block "$D" win32 "could not be read from GitHub"
 printf '{"repos/o/r/commits/fff0000aaa": {"parents": [{"sha": "abc1234def"}]}}' > "$T/api.json"
 cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"fix: second change"}]'
