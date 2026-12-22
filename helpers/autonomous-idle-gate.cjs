@@ -77,6 +77,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
+const { segments, commandWords } = require('./shell-segments.cjs');
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
 const { isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
@@ -87,21 +88,39 @@ const { newestExitKind } = require('./ledger-exit.cjs');
 const END_LINE = /^[ \t>*_`-]*(BLOCKED|POOL EMPTY|LIST EMPTY|RUNNING):\s*\S/m;
 const RUNNING_LINE = /^[ \t>*_`-]*RUNNING:\s*\S/;
 const BLOCKED_LINE = /^[ \t>*_`-]*BLOCKED:\s*\S/;
-/** The text an end line is read from: a RUNNING line counts only over a background run (this turn's, or one still alive). */
+/** The text an end line is read from: a RUNNING line counts only over a background run that is alive (turnOf). */
 const effective = (text, started) => (started ? text : String(text || '').split('\n').filter((l) => !RUNNING_LINE.test(l)).join('\n'));
 /** The lines that name an item as not workable now: BLOCKED, and RUNNING when a background run stands behind it. */
 const namingLines = (text, started) => String(text || '').split('\n').filter((l) => BLOCKED_LINE.test(l) || (started && RUNNING_LINE.test(l)));
-/** A tool call that starts work running past the turn: a background shell or agent, a Monitor, a resumed agent. */
-const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
+/** A tool call that starts work running past the turn: a background shell or agent, a Monitor, a workflow (always in
+ *  the background), a resumed agent. */
+const startsRun = (b) => b.name === 'Monitor' || b.name === 'Workflow' || b.name === 'SendMessage'
   || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true);
 /** A run that only observes: a persistent Monitor, or a watcher script (collab-watch, ci-watch, watch-pr, wait-link ...)
  *  as a Monitor or in the background. It carries a RUNNING line, but nothing dies when it stays silent (keepWatchdog). */
-const WATCHER_SCRIPT = /(?:^|[\s"'/])(?:[\w-]+-watch|watch-[\w-]+|wait-[\w-]+)\.sh\b/;
-const observes = (b) => (b.name === 'Monitor' && b.input && b.input.persistent === true)
-  || ((b.name === 'Monitor' || isShell(b.name)) && WATCHER_SCRIPT.test((b.input && b.input.command) || ''));
+const WATCHER_SCRIPT = /(?:^|[\s"'/\\])(?:[\w-]+-watch|watch-[\w-]+|wait-[\w-]+)\.sh\b/;
+/** A part of a chained command that runs something else than a watcher (`./build-all && bash ci-watch.sh ...`): that
+ *  command works. Any program counts except the ones that only prepare, print or read (review of #1199: a list of runners
+ *  missed every other program); what stands behind a pipe filters. */
+const NO_WORK = /^(?:cd|pushd|popd|echo|printf|export|unset|set|shopt|source|\.|:|true|false|exit|return|break|continue|for|case|esac|done|fi|\}|\)|test|\[{1,2}|\]{1,2}|sleep|wait|kill|trap|read|local|date|pwd|ls|cat|head|tail|wc|grep|rg|sed|awk|jq|tr|cut|sort|uniq|diff|find|stat|mkdir|touch|rm|cp|mv|seq|command|which|pgrep|ps|ping|git|gh)(?:\.exe)?$/i;
+const LIMITS = /\b(?:nice(?:\s+-n)?\s+-?\d+|timeout\s+(?:-\S+\s+)*\d\S*)\s+/g;   // `nice -n 19 <program>`: the program counts
+const runsWork = (cmd) => {
+  const seps = [];
+  return segments(cmd.replace(/\\(?=\w)/g, '/').replace(LIMITS, ''), seps).some((seg, i) => seps[i - 1] !== '|'
+    && commandWords(seg).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
+};
+const observes = (b) => {
+  const cmd = (b.input && b.input.command) || '';
+  return (b.name === 'Monitor' && b.input && b.input.persistent === true)
+    || ((b.name === 'Monitor' || isShell(b.name)) && WATCHER_SCRIPT.test(cmd) && !runsWork(cmd));
+};
 /** The result of a SendMessage that reached an agent of this session; a message to another session starts no work here.
  *  The field is unescaped only in the harness's own JSON, never in a quoted message. */
 const AGENT_RESUMED = /"resumedAgentId":"|^\{"success":true,"message":"Message queued for delivery to /;
+/** The id a start's result gives its run; a notification can name the run by it alone (a resumed agent). */
+const RUN_ID = /(?:"resumedAgentId":"|queued for delivery to |\bagentId: |\bwith ID: |\bTask ID: )([\w-]+)/;
+/** A notification that a run ended: its task id, its tool-use id (absent on some), its last status. */
+const RUN_END = /<task-id>([\w-]+)<\/task-id>(?:(?!<\/task-notification>)[\s\S]){0,900}?<status>(?:completed|failed|killed|cancelled|stopped|expired|timeout)/;
 const HOOK_ECHO = /^Stop hook feedback:/;
 /** The tool result of an Agent call the harness started in the background on its own. */
 const ASYNC_AGENT = /^Async agent launched\b/;
@@ -192,7 +211,7 @@ function writeList(root, sessionId, ids) {
 function turnOf(tp) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return null; }
-  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = ''; let started = false;
+  let text = ''; let wake = false; let asked = false; let ans = ''; let cmds = []; let prev = null; let lastUserIsNotification = false; let since = '';
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
   const askIds = new Set();
@@ -200,16 +219,21 @@ function turnOf(tp) {
   const agentIds = new Set();   // ids of Agent calls: only their result can report an async launch (Windows review of #1016)
   // Every command of the session in order, with its time: an earlier measurement can still stand (see judge).
   const all = [];
-  // Background waiters still running at the turn's end (armed, no end reported yet).
-  const armed = new Set(); const ended = new Set();
-  // Those of them that work (not observes()), what each start's result said, and the runs a TaskStop names.
-  const working = new Set(); const said = new Map(); const stops = new Map();
-  const sends = new Set(); let resumed = false;   // this turn's SendMessage reached an agent of this session
-  for (const line of lines) {
+  // Every background run of the session, by the id of the call that started it: {at: line of the start, works: not
+  // observes(), said: its start's result, end: line where it was refused or stopped}, and the lines where a notification
+  // reported an end, by tool-use id or task id. A call is no run: what a RUNNING line stands on is a run ALIVE when the
+  // line was written (review of #1187: a start refused or stopped in the same turn carried the line, and since that run
+  // was dead for the guard as well, the turn ended idle over nothing with no alarm).
+  const runs = new Map(); const endAt = new Map(); const stops = new Map(); let textAt = 0;
+  lines.forEach((line, i) => {
     const m = line.match(/<tool-use-id>(toolu_[A-Za-z0-9]+)<\/tool-use-id>[\s\S]{0,800}?<status>(completed|failed|killed|cancelled|stopped|expired|timeout)/);
-    if (m) ended.add(m[1]);
-  }
-  for (const line of lines) {
+    if (m) endAt.set(m[1], i);
+    const k = line.includes('<status>') && line.match(RUN_END);
+    if (k) endAt.set(k[1], i);
+  });
+  const endedBy = (id, r, i) => r.end < i || endAt.get(id) < i || (endAt.get(r.task) > r.at && endAt.get(r.task) < i);
+  const alive = (i, need) => [...runs].some(([id, r]) => r.at < i && (!need || r[need]) && !endedBy(id, r, i));
+  for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
     const msg = d.message;
@@ -225,12 +249,13 @@ function turnOf(tp) {
       // and the measurement away) starts a turn with nothing in it yet - the turn being judged is the one before.
       if (t !== null && !HOOK_ECHO.test(t)) {
         lastUserIsNotification = /<task-notification>|<cross-session-message\b/.test(t);
-        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener, started, resumed };
+        const started = alive(textAt);
+        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener, started };
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
         if (text && END_LINE.test(effective(text, started))) lastEndText = effective(text, started);
-        text = ''; wake = false; asked = false; started = false; resumed = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
+        text = ''; wake = false; asked = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
         // An Agent call runs in the background without run_in_background on harnesses that launch agents async by
@@ -240,48 +265,46 @@ function turnOf(tp) {
         // phrase arms nothing (Windows review of #1016: such a quote armed an id no notification ever ends).
         for (const r of Array.isArray(c) ? c : []) {
           if (r && r.type === 'tool_result' && agentIds.has(r.tool_use_id) && ASYNC_AGENT.test(firstText(r))) {
-            started = true; armed.add(r.tool_use_id); working.add(r.tool_use_id);
+            runs.set(r.tool_use_id, { at: i, works: true });
           }
           if (!r || r.type !== 'tool_result') continue;
           // A foreground command the harness moved itself (its time limit, auto-background) carries no flag in the call; the
           // result's own field says so (measured 2026-12-22, macOS instance: 460 such commands in its transcripts).
           if (d.toolUseResult && d.toolUseResult.backgroundTaskId) {
-            started = true; armed.add(r.tool_use_id); if (!watchers.has(r.tool_use_id)) working.add(r.tool_use_id);
+            runs.set(r.tool_use_id, { at: i, works: !watchers.has(r.tool_use_id) });
           }
           // A start that was refused never ran, and a stopped run may send no notification: without these two it counted
           // as alive for good (measured 2026-12-22 on the macOS instance over all its transcripts: 2818 starts with no
           // reported end, 829 of them stopped, 199 refused).
-          if (armed.has(r.tool_use_id)) { if (r.is_error) ended.add(r.tool_use_id); else said.set(r.tool_use_id, firstText(r)); }
-          if (stops.has(r.tool_use_id) && !r.is_error) {
-            const task = stops.get(r.tool_use_id);
-            for (const [id, txt] of said) if (task && txt.split(/[^\w-]+/).includes(task)) ended.add(id);
+          const run = runs.get(r.tool_use_id);
+          if (run) {
+            run.said = firstText(r); run.task = (run.said.match(RUN_ID) || [])[1] || (d.toolUseResult || {}).backgroundTaskId;
+            if (r.is_error || (run.sent && !AGENT_RESUMED.test(run.said))) run.end = i;   // a message to another session starts no run here
           }
-          if (sends.has(r.tool_use_id) && AGENT_RESUMED.test(firstText(r))) resumed = true;
+          const task = !r.is_error && stops.get(r.tool_use_id);
+          if (task) for (const x of runs.values()) if (x.said && x.said.split(/[^\w-]+/).includes(task)) x.end = i;
         }
       }
       continue;
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
-        if (b && b.type === 'text' && b.text) text = b.text;
+        if (b && b.type === 'text' && b.text) { text = b.text; textAt = i; }
         if (b && b.type === 'tool_use' && b.name === 'ScheduleWakeup') wake = true;
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
         if (b && b.type === 'tool_use' && b.name === 'Agent') agentIds.add(b.id);
         if (b && b.type === 'tool_use' && observes(b)) watchers.add(b.id);
-        if (b && b.type === 'tool_use' && (b.name === 'Monitor'
-          || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) { armed.add(b.id); if (!observes(b)) working.add(b.id); }
-        if (b && b.type === 'tool_use' && b.name === 'SendMessage') sends.add(b.id);
+        if (b && b.type === 'tool_use' && startsRun(b)) runs.set(b.id, { at: i, works: !observes(b), sent: b.name === 'SendMessage' });
         if (b && b.type === 'tool_use' && b.name === 'TaskStop') stops.set(b.id, String((b.input && (b.input.task_id || b.input.shell_id)) || ''));
-        if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
         if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', file: (b.input && typeof b.input.file_path === 'string') ? b.input.file_path : '', ts: Date.parse(d.timestamp || '') || 0 });
       }
     }
   }
-  const waiting = [...armed].some((id) => !ended.has(id));
-  const works = [...working].some((id) => !ended.has(id));   // a background run that does work is alive
-  if (!text && prev && lastUserIsNotification) return { ...prev, waiting, works: works || prev.resumed, all, lastEndText: '' };
-  return { text, wake, asked, started, answers: ans, cmds, since, waiting, works: works || resumed, all, opener, lastEndText };
+  const waiting = alive(lines.length);
+  const works = alive(lines.length, 'works');   // a background run that does work is alive
+  if (!text && prev && lastUserIsNotification) return { ...prev, waiting, works, all, lastEndText: '' };
+  return { text, wake, asked, started: alive(textAt), answers: ans, cmds, since, waiting, works, all, opener, lastEndText };
 }
 
 /** A watcher event that reports only this instance's own doing, or the watcher's own state - nothing to act on.
@@ -715,7 +738,7 @@ function judgeTurn(input, now, root, autonomous, seen) {
   // counts only when each is handled in the turn or named in a BLOCKED line - the same test as the end lines below.
   // What a RUNNING line stands on (2026-12-10, macOS instance: three holds in a row while a core push lint and two agents
   // ran in the background - after the first hold the next turn had no start of its own, so every end line was refused):
-  // a background run this turn started, or one an earlier turn started that has not reported its end yet.
+  // a background run, of this turn or an earlier one, that was not refused, stopped or reported as ended before the line.
   const running = t.started || t.waiting;
   // That is the interactive law. In an autonomous run nobody reads the step for hours, so it takes the path of the end
   // lines below: the list measured, every released entry and own finding named (coherence register 2026-12-17).
@@ -739,9 +762,9 @@ function judgeTurn(input, now, root, autonomous, seen) {
   // RUNNING stands only on a background run - started in this turn, or still alive from an earlier one.
   const ends = (s) => END_LINE.test(s) || (autonomous && HAND_STEP_LINE.test(s));
   if (ends(t.text) && !ends(effective(t.text, running))) {
-    return 'IDLE: this turn ends on a RUNNING line, but no background run stands behind it - this turn started none (no '
-      + 'Bash/PowerShell or Agent call with run_in_background, no Monitor, no SendMessage that resumed an agent) and every '
-      + 'earlier one has reported its end. Start the run now, or, if the item waits '
+    return 'IDLE: this turn ends on a RUNNING line, but no background run stands behind it - none was started (no '
+      + 'Bash/PowerShell or Agent call with run_in_background, no Monitor, no Workflow, no SendMessage that resumed an agent), or every '
+      + 'one was refused, stopped or has reported its end. Start the run now, or, if the item waits '
       + 'on something else, name it in a line `BLOCKED: <item> — <what restores it, who>`. '
       + 'Missing: the background start the RUNNING line stands on';
   }

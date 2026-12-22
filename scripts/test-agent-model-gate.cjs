@@ -111,6 +111,10 @@ try {
     assert.strictEqual(nth(5).flaw, undefined);
   });
   ok('a review brief that asks for the count is quiet', () => { assert.strictEqual(run(call(review + '\nLast line of your report: findings: <n>', 'opus')), ''); });
+  ok('a brief that only speaks of findings still gets the note', () => {
+    assert.ok(run(call(review + '\nList the findings: one per line.', 'opus')).includes('findings: <n>'));
+    assert.strictEqual(run(call(review + '\nEnd with `findings: N`.', 'opus')), '');
+  });
   ok('a reading agent and a writing agent are not asked for a count', () => {
     assert.strictEqual(run(call('Model: haiku \u2014 reading and copying lines\nGo.', 'haiku')), '');
     assert.strictEqual(run(call('Model: opus \u2014 writing the new module\nGo.', 'opus')), '');
