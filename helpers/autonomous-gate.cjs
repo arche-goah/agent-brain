@@ -68,8 +68,10 @@ const CLASSIFIER_HELD = ['Edit(.claude/settings.json)', 'Edit(.claude/settings.l
 // the refused question passed (taken back the same turn) - a refusal undone through the gate's own
 // data. Ordered by the operator the same day: inside the run these files are locked; they change
 // in the conversation with the operator. gate-modes.json is the same class: it switches a gate of the dispatcher to
-// record, so a run that a gate holds could let its own next call pass (review of #1156).
-const OWN_WORDS = ['Edit(.claude/rules/autonomous-patterns.json)', 'Edit(.claude/rules/open-items.json)', 'Edit(.claude/rules/gate-modes.json)'];
+// record, so a run that a gate holds could let its own next call pass (review of #1156). session-kinds.json names what a
+// session starts without (review of #1209).
+const OWN_WORDS = ['Edit(.claude/rules/autonomous-patterns.json)', 'Edit(.claude/rules/open-items.json)', 'Edit(.claude/rules/gate-modes.json)',
+  'Edit(.claude/rules/session-kinds.json)'];
 
 // The way out stays open (measured 2026-11-01 on the macOS instance): the operator wrote "continue
 // interactively" (translated) twice, no off-pattern matched that word order, the run stayed autonomous,

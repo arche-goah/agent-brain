@@ -596,4 +596,4 @@ function presenceIn(top, selfId, now, projectRoot) {
   return { peers, ownClaim, livePeers };
 }
 
-module.exports = { areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd, presenceIn };
+module.exports = { registry, alive, areasFromCall, overlaps, record, prompt, map, sessions, talkedTo, talkedWith, claimCmd, presenceIn };
