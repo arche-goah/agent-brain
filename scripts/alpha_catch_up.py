@@ -121,23 +121,24 @@ TRAIN = "refs/remotes/origin/train/next"
 
 
 def not_own(core, tip):
-    """What `train/next` has besides the branch: (rev-list exclusions, set of commits). The whole train while it holds none
-    of the branch's commits, else the train before the first of them came in, plus what came in later without one - also
+    """What `train/next` has besides the branch: (rev-list exclusions, set of commits, the train commit the branch starts at
+    or ""). The whole train while it holds none of the branch's commits, else the train before the first of them came in, plus what came in later without one - also
     when the branch grew after that merge (review of #1182: its merged commits were excluded with the train, and one
     core/ lacked read as carried). Nothing when no commit of the branch can be told from the train's (an empty branch,
     or one fast-forwarded into it): everything core/ lacks is counted then."""
     train = git(core, "rev-list", "--first-parent", TRAIN).stdout.split()
-    on_train, own = set(train), []
+    on_train, own, start = set(train), [], ""
     for c in git(core, "rev-list", "--first-parent", tip).stdout.split() if train else ():
         if c in on_train:
+            start = c
             break
         own.append(c)
     if not own:
-        return [], set()
+        return [], set(), start
     since = set(git(core, "rev-list", "--ancestry-path", f"{own[-1]}..{TRAIN}").stdout.split())
     first = next((n for n in range(len(train) - 1, -1, -1) if train[n] in since), None)
     if first is None:
-        return ["^" + TRAIN], set()
+        return ["^" + TRAIN], set(), start
     log = git(core, "log", "--format=%H %P", f"{train[first]}^1..{TRAIN}").stdout.splitlines()
     parents = {ln.split()[0]: ln.split()[1:] for ln in log}
 
@@ -155,23 +156,57 @@ def not_own(core, tip):
         brought = reach([m], left)
         left -= brought
         theirs |= brought - reach([c for c in own if c in brought], brought)
-    return [f"^{train[first]}^1"], theirs
+    return [f"^{train[first]}^1"], theirs, start
 
 
-def missing(core, tip):
+def of_branch(core, commit, upto):
+    """A declared `core_commit` that lies in the history of `upto` and is no step of the train itself."""
+    return git(core, "merge-base", "--is-ancestor", commit, upto).returncode == 0 and bool(not_own(core, commit)[0])
+
+
+def lacking(core, tip):
+    """(the set missing() counts for one commit of the branch, None when git cannot say; where the branch starts)."""
+    base, theirs, start = not_own(core, tip)
+    r = git(core, "rev-list", "--cherry-pick", "--right-only", "--no-merges", f"HEAD...{tip}", *base)
+    return None if r.returncode else set(r.stdout.split()) - theirs, start
+
+
+def missing(core, tip, named=()):
     """How many of the branch's OWN commits core/ does not carry, by content (patch-id), never by ancestry.
 
     Ancestry counted a commit wired by cherry-pick as missing for ever, and with it every train commit the branch had
     merged in (measured 2026-12-22: 51 of 55 branches "ahead", 8 of them really; four merged fixes that ran nowhere were
     lost among them). Not own: what `train/next` has besides the branch (not_own). Not counted although core/ lacks it: an edit made inside a merge commit (it has no patch of its own), and a commit picked into
-    core/ and reverted there later (its pick is still found)."""
+    core/ and reverted there later (its pick is still found).
+
+    A branch merged into the train that then takes the train in as a FAST-FORWARD and grows looks in the graph like one
+    freshly cut from the train: its earlier commits read as the train's. `named`, the declaration's `core_commit`, tells
+    the two apart: one from before the branch's start on the train is counted beside the tip. Limits: a commit made after
+    that `core_commit` and before the fast-forward stays unseen, and so does every earlier one when none is named (--check
+    says so where the branch starts at a merge of the train, graph_blind); likewise a side branch that reached the train
+    before it came into this one, and a train fast-forwarded to the branch."""
     if git(core, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
         return 0
-    base, theirs = not_own(core, tip)
-    r = git(core, "rev-list", "--cherry-pick", "--right-only", "--no-merges", f"HEAD...{tip}", *base)
-    if r.returncode:   # not measurable is never "nothing missing"
+    own, start = lacking(core, tip)
+    lack = [own, *(lacking(core, c)[0] for c in named if start and of_branch(core, c, start))]
+    if None in lack:   # not measurable is never "nothing missing"
         return int(git(core, "rev-list", "--count", f"HEAD..{tip}").stdout.strip() or 1)
-    return len(set(r.stdout.split()) - theirs)
+    return len(set().union(*lack))
+
+
+def core_commits(decl, keys):
+    """What the declarations name in `core_commit`."""
+    return [c for c in (str((decl["alpha"][k] or {}).get("core_commit") or "") for k in keys) if c]
+
+
+def graph_blind(core, tip, named):
+    """The branch starts at a merge of the train - cut there, or fast-forwarded to it - and no `core_commit` tells which.
+    Never when core/ contains the tip itself: then it has all of its history."""
+    if git(core, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
+        return False
+    start = not_own(core, tip)[2]
+    return (bool(start) and git(core, "rev-parse", "--verify", "-q", start + "^2").returncode == 0
+            and not any(of_branch(core, c, tip) for c in named))
 
 
 def behind(repo, decl, fetch=True):
@@ -190,7 +225,7 @@ def behind(repo, decl, fetch=True):
         if not tip:
             res.append((b, keys, None, "", note or "branch not on origin"))
             continue
-        res.append((b, keys, missing(core, tip), tip, note))
+        res.append((b, keys, missing(core, tip, core_commits(decl, keys)), tip, note))
     return res
 
 
@@ -254,8 +289,7 @@ def rebuild(core, decl, base):
         # a branch gone on origin (merged into the next release, or closed): the commit its declaration names
         gone = notes.get(b, "").endswith("gone on origin")
         tip = "" if gone else out("rev-parse", "--verify", "-q", f"refs/remotes/origin/{b}^{{commit}}")
-        said = [str((decl["alpha"][k] or {}).get("core_commit") or "") for k in keys]
-        tip = tip or next((t for t in (out("rev-parse", "--verify", "-q", c + "^{commit}") for c in reversed(said) if c) if t), "")
+        tip = tip or next((t for t in (out("rev-parse", "--verify", "-q", c + "^{commit}") for c in reversed(core_commits(decl, keys))) if t), "")
         if notes.get(b) and not gone:
             if not tip:
                 print(f"FAIL alpha stack: {b} {notes[b]}, and no commit of it is here")
@@ -336,7 +370,8 @@ def main(argv):
         return 0
     if a.rebuild:
         return rebuild(core, load(repo), a.rebuild)
-    rows = behind(repo, load(repo))
+    decl = load(repo)
+    rows = behind(repo, decl)
     if not rows:
         print("alpha-catch-up: no alpha names a core_branch")
         return 0
@@ -358,7 +393,9 @@ def main(argv):
                 print(f"!! {b} ({who}): core/ carries the last fetched ref{stale}")
                 rc = rc if a.check else 1
             else:
-                print(f"ok {b} ({who}): core/ carries it")
+                blind = graph_blind(core, tip, core_commits(decl, keys))
+                print(f"ok {b} ({who}): core/ carries it" + (" as far as the graph shows: the branch starts at a merge of the "
+                      "train, own commits from before that are not seen - name one in core_commit" if blind else ""))
             continue
         if a.check:
             print(f"!! {b} ({who}): {n} commit(s) ahead of core/{stale} - python3 core/scripts/alpha_catch_up.py (or `python`)")

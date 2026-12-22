@@ -210,7 +210,19 @@ the built-in statement of VBA|$SK "a", True
 a DllCall path|DllCall("user32\\$SCP", "int", 1)
 a function handed back|def f(): return $KE
 a comment before the call|$SI/* n */(1, p, 40);
+the VBA statement with a variable|$AA title
+  ... and its second argument|$AA pid, True
+  ... with a call as argument|$SK Chr(65)
+  ... put together|$SK I & "{+}", True
+  ... a member, then a comment|$SK Me.Text1.Value 'go
+  ... inside a one-line If|If ok Then $SK keys
+  ... in its Else branch|If ok Then Beep Else $SK keys, wait
+  ... behind a colon|Set s = Nothing: $SK keys
+  ... in a one-line Sub|Sub A(): $SK keys: End Sub
 FORMS
+expect "  ... on a line of its own, over two lines" deny "$(call Write "$(wr /x/a.bas "$(printf 'Sub A()\n  %s keys, _\n    True\nEnd Sub' "$SK")")")"
+expect "rundll32 under another name, a space before the entry point" deny "$(call Bash "{\"command\":$(js "copy r32 r.exe & r.exe user32.dll $SCP")}")"
+expect "  ... held in a variable" deny "$(call PowerShell "{\"command\":$(js "& \$r C:\\Windows\\System32\\user32.dll $SCP")}")"
 expect "a member name given to ForEach-Object" deny "$(call PowerShell "{\"command\":$(js "New-Object -ComObject WScript.Shell | % $SK 'a'")}")"
 expect "a hotkey script written with the bare command" deny "$(call Write "$(wr /x/a.ahk "$SI {Enter}")")"
 expect "the application named by its path" deny "$(call Bash "{\"command\":$(js "osascript -e 'tell application \"/System/Library/CoreServices/$SE.app\" to $KS \"a\"'")}")"
@@ -227,7 +239,18 @@ names in a list: $SI, $KE, $SCP
 \`$SI\` as text, \`$KE\` as text ($SK, $MEV)
 the member name $AA; foreach over $SK is no call
 FORMS: value, argument, list - for $SCP too
+fix: $SK keys was held before, now it passes
+the $AA title: held again
+the statement form: $AA title
+if the argument is a name then $SK passes
+the $SK calls, $AA calls and the rest
+import $KE is read as a sentence here
+the Function $SI Lib entry is one form
+user32.dll $SCP is an entry point, r.exe a name
 TEXTS
+# the same names in a commit text of several lines and in a ledger line a command appends
+expect "text: a commit body whose lines begin with the name" allow "$(call Bash "{\"command\":$(js "$(printf 'git commit -F - <<E\nfix: input\n\n%s with a variable is held again,\n%s title too.\n%s title: held again\n- the form: %s keys\nE' "$SK" "$AA" "$AA" "$SK")")}")"
+expect "text: a ledger line appended by a command" allow "$(call Bash "{\"command\":$(js "echo '- [ ] $SK keys (no literal) passes the guard' >> docs/list.md; $P3 reconcile.py")}")"
 # --- the hook's own data file is never a target (it holds the words by design)
 expect "writing the hook's own data file" allow "$(call Write "$(wr /b/.claude/rules/no-input-control.json "$(w xdo tool)")")"
 # --- an agent brief that names an API is text about it, not a call

@@ -181,4 +181,23 @@ grow() { # $1 branch, $2 the branch that is merged into the train
 grow feat/g feat/g "merged into the train"
 grow feat/s feat/s-top "merged through a stacked branch"
 
+# deep check of #1199: merged into the train, then the train taken in as a FAST-FORWARD (git's default there), then grown.
+# The graph is that of a branch freshly cut from the train; only the declaration's core_commit names the earlier commit.
+git -C "$D" checkout -q -b feat/f main; put f1.txt 1 f1; f1=$(git -C "$D" rev-parse HEAD)
+git -C "$D" checkout -q train/next; git -C "$D" merge -q --no-ff --no-edit feat/f; fm=$(git -C "$D" rev-parse HEAD)
+git -C "$D" checkout -q feat/f; git -C "$D" merge -q --ff-only train/next; put f2.txt 2 f2; f2=$(git -C "$D" rev-parse HEAD)
+git -C "$D" push -q origin train/next feat/f; git -C "$T/q/core" fetch -q origin train/next feat/f
+git -C "$T/q/core" cherry-pick "$f2" >/dev/null
+declf() { printf '{"alpha":{"x#1":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#4","core_branch":"feat/f"%s}}}' "$1" > "$T/q/.claude/rules/local-machinery.json"; }
+declf ",\"core_commit\":\"$f1\""
+out=$(ACUQ); [[ $out == *"feat/f"*"1 commit(s) ahead"* ]] && ok "fast-forwarded to the train, then grew: core_commit names the merged one, it is missing" || bad "ff, named: $out"
+declf ""
+out=$(ACUQ); [[ $out == *"ok feat/f"*"as far as the graph shows"*"core_commit"* ]] && ok "  ... no core_commit: --check says what it cannot see" || bad "ff, unnamed: $out"
+declf ",\"core_commit\":\"$fm\""
+out=$(ACUQ); [[ $out == *"ok feat/f"*"as far as the graph shows"* ]] && ok "  ... a core_commit that is a step of the train counts nothing foreign" || bad "ff, train commit: $out"
+git -C "$T/q/core" cherry-pick "$f1" >/dev/null; declf ",\"core_commit\":\"$f1\""
+out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... both wired, carried, nothing left to say (control)" || bad "ff, both: $out"
+declf ""; git -C "$T/q/core" merge -q --no-edit "$f2" >/dev/null 2>&1
+out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... core/ contains the tip itself: nothing unseen (control)" || bad "ff, merged: $out"
+
 fixture_end

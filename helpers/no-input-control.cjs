@@ -32,22 +32,33 @@ const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event
 // were held before passed). A name in a sentence, in a list of names or between backticks is text about it. A new form
 // goes in here with its case AND its prose control in the fixture.
 const GAP = '(?:\\s|[\\\\`]\\r?\\n|/\\*[^*]*\\*/)*';   // white space, a continued line, a comment
+// The VBA statement with an argument that is no literal (`X title`, `X keys, True`, `X Chr(65)`): nothing in it tells it
+// from a sentence, so it counts only as a whole statement - from the line's start, an `If … Then` or a `:` behind code, to
+// the line's end, a comment, `Else` or the next statement.
+const VBA_NAME = `(?:${j('Send', 'Keys')}|${j('App', 'Activate')})`;
+const VBA_TERM = '(?:"[^"\\n]*"|[\\w.$]+(?:\\([^()\\n]*(?:\\([^()\\n]*\\)[^()\\n]*)*\\)[\\w.]*)?)';
+const VBA_SP = '[ \\t]*(?:_\\r?\\n[ \\t]*)?';   // a statement goes on over a line that ends in _
+const VBA_FROM = '(?:(?:^|[\\r\\n]|\\\\n)[ \\t]*(?:Else:?[ \\t]+)?|\\bIf\\b[^\\n]{1,200}[^\\s,][ \\t]+(?:Then|Else)[ \\t]+|[=("][^\\n]{0,200}:[ \\t]*)';
+const VBA_END = '[ \\t]*(?:$|[\\r\\n]|\\\\[rn]|[ \\t]\'|[ \\t]Else\\b|:[ \\t]*(?:End|Exit|DoEvents|Application|Sleep)\\b)';
 const WIN_CODE = [
+  `${VBA_FROM}${VBA_NAME}[ \\t]${VBA_SP}(?:\\w+:=)?${VBA_TERM}(?:${VBA_SP}[&+]${VBA_SP}${VBA_TERM})*`
+    + `(?:${VBA_SP},${VBA_SP}(?:\\w+:=)?(?:True|False|-?\\d+|\\w*wait\\w*))?${VBA_END}`,   // X title  X keys, True
   `[.:"'\\\\]${WIN_API}\\b`,                                               // u.X  N::X  'X'  "user32\X"
   `\\b${WIN_API}${GAP}\\(`,                                                // X(
   `\\b${WIN_API}\\s*\\)\\s*\\(`,                                           // (X)(
   `\\b${WIN_API},?[ \\t]*(?:["{]|\\d+\\s*,)`,                               // X "a"  X {Enter}  X 2, 0
-  `\\b(?:Sub|Function)\\s+${WIN_API}\\s+Lib\\b|#define\\s+\\w+\\s+${WIN_API}\\b`,   // Declare Sub X Lib "user32"
+  `\\b(?:Sub|Function)\\s+${WIN_API}\\s+Lib\\s*[\\\\"'\`]|#define\\s+\\w+\\s+${WIN_API}\\b`,   // Declare Sub X Lib "user32"
   `\\b(?:return|yield)\\s+${WIN_API}\\s*(?:[;,}\\n]|$)`,                   // return X
   `\\[\\s*${WIN_API}\\s*\\](?!\\()`,                                       // [X]::Send  $t = [X]
   `\\b${WIN_API}(?:(?:\\s*\\n\\s*)?\\.\\w|::|\\s*\\.\\s*(?:SendWait|Send|Flush)\\b)`,   // X.SendWait
-  `\\bimport[\\s\\\\]+(?:\\([\\s\\\\]*)?(?:[\\w.*]+(?:\\s+as\\s+\\w+)?[\\s\\\\]*,(?:[\\s\\\\]|#[^\\n]*\\n)*)*${WIN_API}\\b`,   // import a, X as k
+  `\\bimport[\\s\\\\]+(?:\\([\\s\\\\]*)?(?:[\\w.*]+(?:\\s+as\\s+\\w+)?[\\s\\\\]*,(?:[\\s\\\\]|#[^\\n]*\\n)*)*${WIN_API}\\b(?![ \\t]+(?!(?:as|from|hiding|qualified)\\b)[a-z])`,   // import a, X as k (`import X is …` is a sentence)
   `[\\[{](?:[\\w:\\s]+,)*\\s*(?:["']?\\w+["']?\\s*:\\s*)?${WIN_API}\\s*(?:[,:}\\]]|as\\b)`,   // { X as k }  [X, y]  {1: X}
   `,\\s*${WIN_API}(?:\\s+as\\s+\\w+)?\\s*\\}`,                             // {a::{b}, X as k}
   `(?:=>?\\s*(?:[&@]\\s*|\`)?|[&@])${WIN_API}\\b`,                                  // f = X  &X
   `\\w\\((?:[^()\\n]{0,200}[\\s,])?\`?${WIN_API}\`?\\s*[,)]`,              // partial(X, 65)
   `\\[\\s*\`${WIN_API}\``,                                                 // u[`X`]
   `user32(?:\\.dll)?["']?,${WIN_API}\\b`,                                  // user32.dll,X
+  `(?:\\.exe|%|\\$\\w+)["']?[ \\t]+["']?[^\\s"',]*user32(?:\\.dll)?["']?[\\s,^\`]+${WIN_API}\\b`,   // r.exe user32.dll X (rundll32 renamed)
   `\\brundll32[^\\n]{0,200}?user32[^\\s,]*[\\s,\`]+${WIN_API}\\b`,           // rundll32 user32.dll X
   `(?:\\|\\s*(?:%|foreach(?:-object)?)\\s+(?:-\\w+\\s+)?|-membername\\s+)${WIN_API}\\b`,   // $w | % X 'a'
 ].join('|');
