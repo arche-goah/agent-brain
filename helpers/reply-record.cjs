@@ -39,7 +39,7 @@ const replySha1 = (s) => crypto.createHash('sha1').update(fold(s)).digest('hex')
  * log is fresh: a week without a request would otherwise age the log and no request would ever be made again. */
 const requestDir = (log) => path.join(path.dirname(log), 'reply-requests');
 const requestFile = (log, session, text) => path.join(requestDir(log),
-  crypto.createHash('sha1').update(`${session}\n${fold(text)}`).digest('hex'));
+  crypto.createHash('sha256').update(`${session}\n${fold(text)}`).digest('hex'));
 function requestReading(log, session, text) {
   try {
     if (!fs.existsSync(log)) return;   // no classifier writes here

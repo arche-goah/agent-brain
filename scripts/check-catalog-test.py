@@ -369,5 +369,15 @@ check("real core --norm-map: exit 0, the core's gates and pr-risk.json are in it
       rc == 0 and "`helpers/content-review-gate.cjs` | core |" in out.replace("`core/helpers/", "`helpers/") and "pr-risk.json" in out)
 check("real core --norm-map: fits one context (under 240 kB, about 60k tokens)", len(out.encode("utf-8")) < 240000)
 
+# code scanning 2026-12-22 (release 2.1.18): a bracket pair could be read two ways, so the time doubled with every pair
+probe = ("import importlib.util as u,sys\n"
+         "s=u.spec_from_file_location('c',sys.argv[1]);m=u.module_from_spec(s);s.loader.exec_module(m)\n"
+         "print(m.REGEX_LIT.search('/'+'[]'*60),m.REGEX_LIT.findall('x = /a[/b]c/i;'))")
+try:
+    p = subprocess.run([sys.executable, "-c", probe, TOOL], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    check("regex literal: 60 open bracket pairs end at once, a class with a slash is still read", p.stdout.strip() == "None ['a[/b]c']")
+except subprocess.TimeoutExpired:
+    check("regex literal: 60 open bracket pairs end at once, a class with a slash is still read", False)
+
 print("check-catalog-test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)

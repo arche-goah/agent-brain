@@ -662,7 +662,7 @@ def named_carriers(text, files, skills):
 # holds whose demands are prose, are not read here - the judged lens in coherence-scan covers them.
 WORD = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 FLOOR_KEY = re.compile(r"^(?:min|minimum|floor|at_least)$", re.I)
-REGEX_LIT = re.compile(r"(?<![\w)\]'\"`/])/((?:\\.|\[[^\]\n]*\]|[^/\n\\])+)/[dgimsuy]*")
+REGEX_LIT = re.compile(r"(?<![\w)\]'\"`/])/((?:\\.|\[[^\]\n]*\]|[^/\n\\\[])+)/[dgimsuy]*")
 PY_RE = re.compile(r"re\.(?:compile|search|match|fullmatch)\(\s*r?(['\"])(.+?)\1")
 MARKER = re.compile(r"\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*-OK\b")
 
