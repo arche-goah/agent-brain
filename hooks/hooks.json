@@ -100,20 +100,15 @@
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/compact-handover.cjs\" post",
             "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/session-kind.cjs\" compact",
-            "timeout": 5
           }
         ]
       },
       {
-        "matcher": "clear",
+        "matcher": "compact|clear",
         "hooks": [
           {
             "type": "command",
-            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/session-kind.cjs\" clear",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/session-kind.cjs\" again",
             "timeout": 5
           }
         ]
