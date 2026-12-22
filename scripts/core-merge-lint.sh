@@ -142,8 +142,11 @@ printf '%s\n' "$out" | grep -aE '^ *FAIL|^ *NOT CHECKED|ci-lint-local:'
 # 2026-12-23 on a Windows machine without shellcheck: 16 steps passed, the verdict said RED, and the one line naming
 # the tool was not printed (another machine recorded on 2026-12-09 that core-push-lint.sh could not turn green there
 # until shellcheck was installed). ci-lint-local exits 3 only when nothing failed, and a failed fixture above sets 1.
-if [ "$rc" -eq 3 ]; then
-  echo "core-merge-lint: NOT CHECKED PR #$PR head ${head:0:7} + $base ${basesha:0:7} - no stamp: a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
+# Exit 2 of the lint is the same class (review of #1218): it could not read its own step list, so nothing was checked.
+if [ "$rc" -eq 3 ] || [ "$rc" -eq 2 ]; then
+  why="a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
+  [ "$rc" -eq 2 ] && why="the lint could not read its own steps (its line above names the file); nothing was checked"
+  echo "core-merge-lint: NOT CHECKED PR #$PR head ${head:0:7} + $base ${basesha:0:7} - no stamp: $why"
   exit 2
 fi
 echo "core-merge-lint: RED PR #$PR head ${head:0:7} + $base ${basesha:0:7}"

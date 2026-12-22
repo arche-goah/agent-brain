@@ -262,8 +262,11 @@ fails="$(printf '%s\n' "$out" | grep -aE '^ *FAIL')"
 [ -n "$fails" ] && printf '%s\n' "$fails" > "$STAMPS/$head.red"
 # The same case said as what it is (2026-12-23, as in core-merge-lint.sh): a step that could not run here and no FAIL
 # line is NOT CHECKED, exit 2 (could not run) - before, it read RED with the line naming the tool left out.
-if [ "$rc" -eq 3 ] && [ -z "$fails" ]; then
-  echo "core-push-lint: NOT CHECKED ${head:0:7} - no stamp: a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
+# Exit 2 of the lint is the same class (review of #1218): it could not read its own step list, so nothing was checked.
+if { [ "$rc" -eq 3 ] || [ "$rc" -eq 2 ]; } && [ -z "$fails" ]; then
+  why="a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
+  [ "$rc" -eq 2 ] && why="the lint could not read its own steps (its line above names the file); nothing was checked"
+  echo "core-push-lint: NOT CHECKED ${head:0:7} - no stamp: $why"
   exit 2
 fi
 echo "core-push-lint: RED ${head:0:7}"

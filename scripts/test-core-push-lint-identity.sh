@@ -48,6 +48,11 @@ noredcase "a lint that could not check (exit 3) is NOT CHECKED, not RED" \
 case "$LAST_OUT" in *"not installed here: shellcheck"*) echo "  OK  ... and the line that names the missing tool is printed";;
   *) echo "  FAIL the NOT CHECKED line is not printed (got: ${LAST_OUT:0:200})"; fail=1;; esac
 case "$LAST_OUT" in *"core-push-lint: RED"*) echo "  FAIL a run that could not check still says RED"; fail=1;; *) echo "  OK  ... and nothing says RED";; esac
+# review of #1218: the lint's exit 2 (its step list could not be read) is the same class
+noredcase "a lint that could not read its steps (exit 2) is NOT CHECKED, not RED" \
+  'echo "ci-lint-local: could not read the steps of .github/workflows/ci.yml"; exit 2' "NOT CHECKED"
+case "$LAST_OUT" in *"could not read the steps of"*"could not read its own steps"*) echo "  OK  ... and the lint's own line and the reason are printed";;
+  *) echo "  FAIL the reason is not printed (got: ${LAST_OUT:0:200})"; fail=1;; esac
 noredcase "a red without FAIL lines" 'echo "ci-lint-local: aborted"; exit 1'
 run "a red with a FAIL line" "arche-goah" RED 'echo "  FAIL lint / something"; echo "ci-lint-local: 1 of 1 step(s) FAILED"; exit 1'
 [ -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  a red with a FAIL line leaves .red" \

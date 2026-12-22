@@ -123,10 +123,11 @@ printf '%s\n' '#!/usr/bin/env bash' 'R="$(cd "$(dirname "$0")/.." && pwd)"' 'cas
   '  tool) echo "  NOT CHECKED shellcheck / shellcheck over helpers/ (not installed here: shellcheck)"' \
   '        echo "ci-lint-local: 16 step(s) passed, 1 NOT checked here (lines above)"; exit 3 ;;' \
   '  fail) echo "  FAIL lint / a step"; echo "ci-lint-local: 1 of 17 step(s) FAILED (0 skipped)"; exit 1 ;;' \
+  '  steps) echo "ci-lint-local: could not read the steps of .github/workflows/ci.yml"; exit 2 ;;' \
   'esac' > "$T/seed4/scripts/ci-lint-local.sh"
 printf 'base\n' > "$T/seed4/mode"
 git -C "$T/seed4" add -A; git -C "$T/seed4" commit -q -m base; git -C "$T/seed4" push -q origin HEAD:main
-for m in tool fail; do
+for m in tool fail steps; do
   git -C "$T/seed4" checkout -q -b "feat/$m" main; printf '%s\n' "$m" > "$T/seed4/mode"
   git -C "$T/seed4" commit -q -am "pr $m"; git -C "$T/seed4" push -q origin "HEAD:refs/heads/feat/$m"
 done
@@ -146,5 +147,12 @@ o="$(L4 22 'feat/fail|main')"; r=$?
 if [ "$r" = 1 ] && case "$o" in *"FAIL lint / a step"*"core-merge-lint: RED PR #22"*) true;; *) false;; esac; then
   ok "control: a FAIL line stays RED, exit 1"
 else bad "control red: rc=$r out=$o"; fi
+# review of #1218: the lint's exit 2 (it could not read its own step list) is the same class - nothing was checked
+o="$(L4 23 'feat/steps|main')"; r=$?
+if [ "$r" = 2 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
+   && case "$o" in *"could not read the steps of"*"core-merge-lint: NOT CHECKED PR #23"*"could not read its own steps"*) true;; *) false;; esac \
+   && case "$o" in *"core-merge-lint: RED"*) false;; *) true;; esac; then
+  ok "a lint that could not read its steps: NOT CHECKED with its own line, exit 2, no stamp, not RED"
+else bad "steps unread: rc=$r out=$o"; fi
 
 fixture_end
