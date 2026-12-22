@@ -174,7 +174,7 @@ fi
 #    script cannot.
 dangling=""
 checked=0
-for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$CORE"/rules/*.md; do
+for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$BRAIN"/.claude/rules/*/*.md "$CORE"/rules/*.md; do
   [ -f "$f" ] || continue
   for p in $(grep -oE '`[A-Za-z0-9_.@/-]+\.(md|json|sh|cjs|py)`' "$f" 2>/dev/null | tr -d '`' | sort -u); do
     case "$p" in

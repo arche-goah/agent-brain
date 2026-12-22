@@ -256,7 +256,7 @@ def lint(mem: Path, snap: Path | None, root: Path = _INSTANCE) -> dict:
     v = vocab(root)
     loaded = [(INDEX, index_text)] + [(s + ".md", t) for s, t in sub_texts.items()]
     loaded += [(rp.relative_to(root).as_posix(), rp.read_text(encoding="utf-8", errors="replace"))
-               for rp in sorted((root / ".claude/rules").glob("*.md"))]
+               for rp in sorted((root / ".claude/rules").rglob("*.md"))]
     for src, text_ in loaded:
         for n, path in dead_paths(text_, root, v):
             f["dead_paths"].append({"file": src, "line": n, "path": path})

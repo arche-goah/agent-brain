@@ -86,7 +86,7 @@ def rule_paragraphs(repo, stop):
     import pathlib
     root = pathlib.Path(repo)
     files = [root / n for n in ("CLAUDE.md", "AGENTS.md", "CONVENTIONS.md")]
-    for pat in (".claude/rules/*.md", "rules/*.md", "skills/*/SKILL.md", ".claude/skills/*/SKILL.md", "docs/**/*.md"):
+    for pat in (".claude/rules/**/*.md", "rules/*.md", "skills/*/SKILL.md", ".claude/skills/*/SKILL.md", "docs/**/*.md"):
         files += list(root.glob(pat))
     out = []
     for f in files:
