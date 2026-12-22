@@ -184,6 +184,50 @@ for c in "$P3 reconcile.py && git commit -q -F m.txt -- docs/ledger.md" "$P3 doc
   "$P3 - < docs/ledger.md" "X=\$(cat docs/ledger.md); $P3 -c \"\$X\"" "cp docs/ledger.md k.py; $P3 k.py"; do
   expect "  ... a ledger holding a real call: $c (control)" deny "$(call Bash "{\"command\":$(js "$c")}")"
 done
+# --- review of #1189 (Windows instance, 2026-12-22): six calls that were held before passed - a member on the bare type
+# name, an entry point after the DLL, an import under another name. Each form with the prose control beside it.
+SI="$(w Send Input)"; KE="$(w keybd _event)"; AA="$(w App Activate)"
+expect "a member on the bare type name in an Add-Type definition" deny "$(call PowerShell "{\"command\":$(js "Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'using System.Windows.Forms; public class K { public static void Go() { $SK.SendWait(\"a\"); } }'; [K]::Go()")}")"
+expect "a user32 entry point through rundll32" deny "$(call Bash "{\"command\":$(js "rundll32.exe user32.dll,$SCP")}")"
+expect "  ... with a full drive path" deny "$(call PowerShell "{\"command\":$(js "C:\\Windows\\System32\\rundll32.exe user32.dll,$SCP")}")"
+expect "  ... with a space before the entry point" deny "$(call Bash "{\"command\":$(js "rundll32 user32.dll $SCP")}")"
+expect "an import under another name" deny "$(call Bash "{\"command\":$(js "$P3 -c \"from win32api import $KE as k; k(65, 0, 0, 0)\"")}")"
+expect "  ... of the pointer call" deny "$(call Bash "{\"command\":$(js "$P3 -c \"from win32api import $SCP as m; m((0, 0))\"")}")"
+printf 'from win32api import (GetCursorPos,\n    %s as k)\nk(65, 0, 0, 0)\n' "$KE" > "$T/alias.py"
+expect "  ... in a script file the command runs, over two lines" deny "$(call Bash "{\"command\":$(js "$P3 alias.py")}")"
+while IFS='|' read -r label code; do
+  expect "$label" deny "$(call Write "$(wr /x/a.src "$code")")"
+done <<FORMS
+a function handed over as a value|from win32api import *; f = $KE
+  ... as an argument|partial($KE, 65)()
+  ... in a list|for f in [$SCP]: f((0, 0))
+  ... by its address|p = &$SI;
+an import list with another name|use windows::Win32::{INPUT, $SI as s};
+a type held in a variable|\$t = [$SK]; \$t::SendWait('a')
+a call through parentheses|($SI)(1, p, 40);
+the built-in statement of VBA|$SK "a", True
+  ... declared from the DLL|Declare PtrSafe Sub $MEV Lib "user32" (ByVal f As Long)
+a DllCall path|DllCall("user32\\$SCP", "int", 1)
+a function handed back|def f(): return $KE
+a comment before the call|$SI/* n */(1, p, 40);
+FORMS
+expect "a member name given to ForEach-Object" deny "$(call PowerShell "{\"command\":$(js "New-Object -ComObject WScript.Shell | % $SK 'a'")}")"
+expect "a hotkey script written with the bare command" deny "$(call Write "$(wr /x/a.ahk "$SI {Enter}")")"
+expect "the application named by its path" deny "$(call Bash "{\"command\":$(js "osascript -e 'tell application \"/System/Library/CoreServices/$SE.app\" to $KS \"a\"'")}")"
+while IFS= read -r text; do
+  expect "text: $(printf '%s' "$text" | tr -d '`' | cut -c1-70)" allow "$(call Bash "{\"command\":$(js "git commit -m '$text'")}")"
+done <<TEXTS
+the type $SK is reached by its member; $SK. Then the next sentence
+rundll32 with $SCP passed before this fix
+user32 exports $SI, $KE and $MEV
+a DLL such as user32.dll, $SCP being one of its entries, stays readable
+the import of $KE under another name was not held
+import forms are read now, $KE as an example
+names in a list: $SI, $KE, $SCP
+\`$SI\` as text, \`$KE\` as text ($SK, $MEV)
+the member name $AA; foreach over $SK is no call
+FORMS: value, argument, list - for $SCP too
+TEXTS
 # --- the hook's own data file is never a target (it holds the words by design)
 expect "writing the hook's own data file" allow "$(call Write "$(wr /b/.claude/rules/no-input-control.json "$(w xdo tool)")")"
 # --- an agent brief that names an API is text about it, not a call

@@ -28,6 +28,29 @@ const path = require('path');
 const j = (...p) => p.join('');
 const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], ['SetCursor', 'Pos'], ['Send', 'Keys'],
   ['SetForeground', 'Window'], ['App', 'Activate']].map((p) => j(...p)).join('|')})`;
+// How code uses such a name, form by form (review of #1189: called, reached, typed or quoted were not all - six calls that
+// were held before passed). A name in a sentence, in a list of names or between backticks is text about it. A new form
+// goes in here with its case AND its prose control in the fixture.
+const GAP = '(?:\\s|[\\\\`]\\r?\\n|/\\*[^*]*\\*/)*';   // white space, a continued line, a comment
+const WIN_CODE = [
+  `[.:"'\\\\]${WIN_API}\\b`,                                               // u.X  N::X  'X'  "user32\X"
+  `\\b${WIN_API}${GAP}\\(`,                                                // X(
+  `\\b${WIN_API}\\s*\\)\\s*\\(`,                                           // (X)(
+  `\\b${WIN_API},?[ \\t]*(?:["{]|\\d+\\s*,)`,                               // X "a"  X {Enter}  X 2, 0
+  `\\b(?:Sub|Function)\\s+${WIN_API}\\s+Lib\\b|#define\\s+\\w+\\s+${WIN_API}\\b`,   // Declare Sub X Lib "user32"
+  `\\b(?:return|yield)\\s+${WIN_API}\\s*(?:[;,}\\n]|$)`,                   // return X
+  `\\[\\s*${WIN_API}\\s*\\](?!\\()`,                                       // [X]::Send  $t = [X]
+  `\\b${WIN_API}(?:(?:\\s*\\n\\s*)?\\.\\w|::|\\s*\\.\\s*(?:SendWait|Send|Flush)\\b)`,   // X.SendWait
+  `\\bimport[\\s\\\\]+(?:\\([\\s\\\\]*)?(?:[\\w.*]+(?:\\s+as\\s+\\w+)?[\\s\\\\]*,(?:[\\s\\\\]|#[^\\n]*\\n)*)*${WIN_API}\\b`,   // import a, X as k
+  `[\\[{](?:[\\w:\\s]+,)*\\s*(?:["']?\\w+["']?\\s*:\\s*)?${WIN_API}\\s*(?:[,:}\\]]|as\\b)`,   // { X as k }  [X, y]  {1: X}
+  `,\\s*${WIN_API}(?:\\s+as\\s+\\w+)?\\s*\\}`,                             // {a::{b}, X as k}
+  `(?:=>?\\s*(?:[&@]\\s*|\`)?|[&@])${WIN_API}\\b`,                                  // f = X  &X
+  `\\w\\((?:[^()\\n]{0,200}[\\s,])?\`?${WIN_API}\`?\\s*[,)]`,              // partial(X, 65)
+  `\\[\\s*\`${WIN_API}\``,                                                 // u[`X`]
+  `user32(?:\\.dll)?["']?,${WIN_API}\\b`,                                  // user32.dll,X
+  `\\brundll32[^\\n]{0,200}?user32[^\\s,]*[\\s,\`]+${WIN_API}\\b`,           // rundll32 user32.dll X
+  `(?:\\|\\s*(?:%|foreach(?:-object)?)\\s+(?:-\\w+\\s+)?|-membername\\s+)${WIN_API}\\b`,   // $w | % X 'a'
+].join('|');
 // [id, regex source, reason]; regexes are case-insensitive.
 const DEFAULTS = [
   ['py-gui-automation', `\\b(?:${j('py', 'auto', 'gui')}|${j('py', 'nput')}|${j('auto', 'py')})\\b`,
@@ -39,22 +62,23 @@ const DEFAULTS = [
   ['macos-events', `\\b(?:${j('CGEvent', 'Post')}|${j('CGEvent', 'Create')}(?:Mouse|Keyboard)Event|${j('cli', 'click')})\\b`,
     'a macOS call or tool that posts mouse or keyboard events'],
   // The name in quotes, as every script has to write it (`tell application "...`, `Application('...')`, a variable set to
-  // it), or its bundle id. A sentence ABOUT the click form, inside a program that writes documentation, was held (measured
-  // 2026-12-21, macOS instance: a translation script whose text said the form does nothing; the same day twice on running it).
-  ['applescript-keys', `(?:["']${j('System ', 'Events')}|${j('com.apple.', 'systemevents')})[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
+  // it), at the end of a path to the application, or its bundle id. A sentence ABOUT the click form, inside a program that
+  // writes documentation, was held (measured 2026-12-21, macOS instance: a translation script whose text said the form does
+  // nothing; the same day twice on running it).
+  ['applescript-keys', `(?:(?:["']\\s*|Application\\(\\s*\`)${j('System ', 'Events')}|[/:]${j('System ', 'Events')}\\.app|${j('com.apple.', 'systemevents')})[\\s\\S]{0,300}\\b(?:${j('key', 'stroke')}|key code|click)\\b`,
     'AppleScript that types or clicks through System Events'],
   ['x11-wayland-tools', `\\b(?:${j('xdo', 'tool')}|${j('ydo', 'tool')}|${j('wty', 'pe')})\\b`,
     'a Linux tool that injects key or mouse events'],
   // The foreground-window switch is the operator's own rule word next to mouse and keys; the NirSoft
   // command-line tool sends keys and moves the pointer (both carried by the Windows alpha, 2026-10-26).
-  // The API names count where code uses them - called `X(`, reached `.X` / `::X` / `X]::`, or named in quotes (getattr,
-  // a P/Invoke entry point); a name between backticks or in a sentence is text about it (2026-12-21, same incident).
-  ['windows-input', `(?:[.:"']${WIN_API}\\b|\\b${WIN_API}(?:\\s*\\(|\\]::))|\\b(?:${j('Auto', 'Hotkey')}|${j('nir', 'cmd')})\\b|\\b${j('WM', '_')}(?:KEY(?:DOWN|UP)|[LRM]BUTTON(?:DOWN|UP))\\b`,
+  // The API names count where code uses them (WIN_CODE); in a sentence they are text (2026-12-21, same incident).
+  ['windows-input', `(?:${WIN_CODE})|\\b(?:${j('Auto', 'Hotkey')}|${j('nir', 'cmd')})\\b|\\b${j('WM', '_')}(?:KEY(?:DOWN|UP)|[LRM]BUTTON(?:DOWN|UP))\\b`,
     'a Windows call or tool that injects key or mouse input or switches the focused window'],
 ];
 // A hotkey-tool script run directly is input automation whatever its lines say: its own commands
 // (send, click, move) are too common as words to match on.
 const HOTKEY_SCRIPT = /(?:^|[\s;&|("'`])[^\s;&|()"'`]*\.ahk\b/i;
+const BARE_API = new RegExp(`\\b${WIN_API}\\b`, 'i');   // in a hotkey script the bare name IS the call
 const TOOL_NAME = /(?:^|__)computer[-_]?use(?:__|$)|(?:^|__)computer_(?:click|type|key|move|drag|scroll|mouse)|remote-devices__computer/i;
 const OWN_FILES = /(?:^|[\\/])(?:no-input-control\.cjs|test-no-input-control\.sh|no-input-control\.json)$/;
 const SCRIPT_EXT = /\.(?:py|js|cjs|mjs|sh|ps1|ahk|applescript|scpt|vbs|bat|cmd)$/i;
@@ -203,6 +227,10 @@ function check(toolName, toolInput, cwd, instance) {
     return { id: 'computer-control-tool', reason: 'a tool that controls the computer the person is sitting at' };
   }
   if (typeof (toolInput || {}).command === 'string' && HOTKEY_SCRIPT.test(toolInput.command) && !inst.allow['windows-input']) {
+    return { id: 'windows-input', reason: 'a hotkey-tool script that sends keys or clicks' };
+  }
+  if (/\.ahk$/i.test((toolInput || {}).file_path || '') && !inst.allow['windows-input']
+    && texts(toolName, toolInput, cwd).some((x) => BARE_API.test(x))) {
     return { id: 'windows-input', reason: 'a hotkey-tool script that sends keys or clicks' };
   }
   const pats = DEFAULTS.map(([id, src, reason]) => [id, new RegExp(src, 'i'), reason]).concat(inst.patterns);
