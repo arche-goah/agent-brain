@@ -27,10 +27,11 @@ Every message also gets one LOG line in the area (`## <date> · <von> — AN <to
 state. Addressees are checked against parties.json, an `answers:` target against the repo;
 a refusal writes nothing. It writes files and regenerates the index. With `--push` it also commits
 exactly the paths it wrote and pushes them; without it, committing and pushing stay the caller's step.
-When another party pushed in between, it rebases its one commit, writes the generated pages anew and
-tries again, at most PUSH_TRIES times (2026-12-19, two Windows sessions on one day: three of four
+When another party pushed in between, it rebases its own commit, writes the generated pages anew as a
+commit of their own and tries again, at most PUSH_TRIES times (2026-12-19, two Windows sessions on one day: three of four
 pushes made by hand after the post were rejected, two rebases stopped in a generated index page).
-It never forces, never takes a path it did not write, and leaves a conflict in any other file to you.
+It never forces, never takes a path it did not write, stops when a commit that is not its own is ahead
+of the upstream too, and leaves a conflict in any other file to you.
 
 A request may name what "done" will look like: `--done "pr <owner/repo>#<n> merged, tag <v>"`
 writes the `done:` field; open-items.py and shared-memory-index.py measure it
@@ -902,25 +903,47 @@ def _last(r: subprocess.CompletedProcess | None) -> str:
     return " | ".join(x.strip() for x in lines[-3:]) or "no answer from git"
 
 
+# A race, read from git's own status line of the ref and not from the rest of stderr: a remote hook's text with "failed to
+# update ref" in it was retried six times (review of #1141, 2026-12-21). When the ref moves while the push is received, git
+# 2.54 gives the reason "incorrect old value provided" there and says "cannot lock ref" only on a `remote: error:` line
+# (measured 2026-12-22, macOS); the two other reasons are kept for servers and git versions that put them on this line.
+RACE = re.compile(r"^ ! \[(?:rejected\] .*\((?:non-fast-forward|fetch first)\)"
+                  r"|remote rejected\] .*\((?:incorrect old value provided|cannot lock ref|failed to update ref))", re.M)
+
+
+def ahead(repo: Path) -> list[str]:
+    """The commits HEAD has and its upstream does not, newest first; [] also when git gives no answer."""
+    r = _git(repo, "rev-list", "@{u}..HEAD")
+    return r.stdout.split() if r is not None and r.returncode == 0 else []
+
+
 def commit_and_push(repo: Path, paths: list[str], subject: str, trailers: list[str]) -> int:
-    msg = subject + ("\n\n" + "\n".join(t.strip() for t in trailers) if trailers else "")
+    tail = "\n\n" + "\n".join(t.strip() for t in trailers) if trailers else ""
     r = _git(repo, "add", "--", *paths)
     if r is not None and r.returncode == 0:
-        r = _git(repo, "commit", "-q", "-m", msg, "--", *paths, timeout=300)
+        r = _git(repo, "commit", "-q", "-m", subject + tail, "--", *paths, timeout=300)
     if r is None or r.returncode != 0:
         print(f"NOT pushed: the commit failed - {_last(r)}")
         print("the written files are in place: " + " ".join(paths))
         return 3
+    own = (_git(repo, "rev-parse", "HEAD") or r).stdout.split()
     why = ""
     for n in range(PUSH_TRIES):
+        # Another session of the same checkout can commit between this commit and its push: measured in the review of
+        # #1141, its commit was pushed along and got the regenerated pages amended into it.
+        if not own or ahead(repo) != own:
+            print("NOT pushed: what is ahead of the upstream is not exactly this post's own commit "
+                  f"({', '.join(c[:9] for c in own)}) - another session committed in this checkout?")
+            print(f"your entry is committed here; settle with that session who pushes, see: git -C {repo} log @{{u}}..HEAD")
+            return 3
         r = _git(repo, "push", "-q", timeout=120)
         if r is not None and r.returncode == 0:
-            print(f"pushed{f' after {n} rebase(s)' if n else ''}: {(_git(repo, 'rev-parse', '--short', 'HEAD') or r).stdout.strip()}")
+            print(f"pushed{f' after {n} rebase(s)' if n else ''}: {own[0][:9]}")
             return 0
         why = _last(r)
-        if r is None or not re.search(r"non-fast-forward|fetch first|cannot lock ref|failed to update ref", r.stderr or ""):
+        if r is None or not RACE.search(r.stderr or ""):
             break                                    # no race: a missing right, no net, a hook
-        stuck = rebase_own(repo)
+        stuck = rebase_own(repo, own, tail)
         if stuck:
             why = stuck
             break
@@ -929,33 +952,43 @@ def commit_and_push(repo: Path, paths: list[str], subject: str, trailers: list[s
     return 3
 
 
-def rebase_own(repo: Path) -> str:
-    """The one own commit onto the new upstream, generated pages written anew. '' = done, or worth another try."""
+def rebase_own(repo: Path, own: list[str], tail: str) -> str:
+    """The own commits onto the new upstream, generated pages written anew in a commit of their own - never an amend,
+    which would hit whatever HEAD is by then. `own` follows the new shas. '' = done, or worth another try."""
+    if ahead(repo) != own:
+        return ""                                    # the check before the next push says it
     f = _git(repo, "fetch", "-q")
     if f is None or f.returncode != 0:
         return "the push was rejected and the fetch failed - " + _last(f)
     r = _git(repo, "-c", "rebase.autoStash=false", "rebase", "-q", "@{u}", timeout=300)
-    if r is None or r.returncode != 0:
+    going = False
+    while r is None or r.returncode != 0:            # once per own commit at most: the entry's, the pages'
         u = _git(repo, "diff", "--name-only", "--diff-filter=U")
         conflicts = u.stdout.split("\n")[:-1] if u and u.returncode == 0 else []
         other = [p for p in conflicts if p.rsplit("/", 1)[-1] not in GENERATED]
         if not conflicts or other:
             _git(repo, "rebase", "--abort")
+            if going and not conflicts:
+                return ""                            # a commit hook that saw the upstream move again: next try
             return f"the rebase stopped in {', '.join(other)} - yours to merge" if other else "the rebase failed - " + _last(r)
         _git(repo, "checkout", "--ours", "--", *conflicts)      # in a rebase "ours" is the upstream's page
         _git(repo, "add", "--", *conflicts)
-        c = _git(repo, "-c", "core.editor=true", "rebase", "--continue", timeout=300)
-        if c is None or c.returncode != 0:
-            _git(repo, "rebase", "--abort")
-            return ""                                # a commit hook that saw the upstream move again: next try
+        r = _git(repo, "-c", "core.editor=true", "rebase", "--continue", timeout=300)
+        going = True
+    new = ahead(repo)
+    if not 0 < len(new) <= len(own):
+        return "after the rebase more is ahead of the upstream than this post's own commits"
+    own[:] = new
     subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(repo), "--write"],
                    capture_output=True, text=True, encoding="utf-8", errors="replace")
     pages = [p for p in changed_paths(repo) if p.rsplit("/", 1)[-1] in GENERATED]
     if pages:
         _git(repo, "add", "--", *pages)
-        c = _git(repo, "commit", "-q", "--amend", "--no-edit", "--", *pages, timeout=300)
+        c = _git(repo, "commit", "-q", "-m", "index: pages written anew after a rebase" + tail, "--", *pages, timeout=300)
         if c is None or c.returncode != 0:           # the same hook: give the pages back, the next try writes them again
             _git(repo, "restore", "--staged", "--worktree", "--", *pages)
+        else:
+            own[:0] = (_git(repo, "rev-parse", "HEAD") or c).stdout.split()
     return ""
 
 

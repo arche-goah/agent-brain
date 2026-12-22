@@ -62,6 +62,15 @@ R="$T/r1t"; fresh "$R"
 { user "check the PRs"; asst "Done. $Q"; printf '{"type":"attachment","attachment":{"type":"queued_command","prompt":"tick","origin":{"kind":"task"}}}\n'; tres; asst "ok"; } > "$T/t1t.jsonl"
 check "a queued command not typed by a human is no operator prompt" "$T/t1t.jsonl" allow "$R"
 
+# another session's message and a timer's prompt are user records too, but not the operator's (measured 2026-12-22)
+peer() { printf '{"type":"user","isMeta":true,"origin":{"kind":"peer","name":"helper"},"message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+tick() { printf '{"type":"user","isMeta":true,"promptSource":"system","queuePriority":"later","message":{"role":"user","content":%s}}\n' "$(js "$1")"; }
+R="$T/r1p"; fresh "$R"
+{ user "check the PRs"; asst "Done. $Q"; peer "Another Claude session sent a message: the lint is green"; tres; asst "ok"; tick "go on with the list"; asst "ok"; } > "$T/t1p.jsonl"
+check "a peer message and a timer prompt are no operator prompt" "$T/t1p.jsonl" allow "$R"
+{ cat "$T/t1p.jsonl"; user "are your watches running?"; asst "Yes."; } > "$T/t1p2.jsonl"
+check "the operator's own prompt after a peer message" "$T/t1p2.jsonl" block "$R"
+
 # notifications between question and prompt do not hide it
 R="$T/r2"; fresh "$R"
 { user "go"; asst "Done. $Q"; user "<task-notification>ci done</task-notification>"; asst "CI green."; user "next thing"; asst "ok"; } > "$T/t2.jsonl"
@@ -508,6 +517,11 @@ asklang "an English question to an operator whose instance declares zz" "$EQ" de
 asklang "a question in the declared language" "$ZQ" allow "$R"
 asklang "the declared language with English code, paths, PR numbers and tool names" \
   "$ZQ \`if the file is there then it should be read and the value of it is used\` /core/helpers/the/and/with/from.cjs #1151 AskUserQuestion TouchDesigner \"the and with from this that which is are\" kaz lom?" allow "$R"
+# Review of #1152: an English draft offered as an option passes in double quotes; the refusal names that way, not only backticks
+asklang "the declared language around an English draft in double quotes" "$ZQ \"$(printf %s "$EQ" | cut -c1-190)\"" allow "$R"
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s}]}}' "$(js "$EQ")" \
+  | CLAUDE_PROJECT_DIR="$(native "$R")" node "$G" 2>&1)"
+case "$out" in *'"permissionDecision":"deny"'*'double quotes'*) ok "the refusal names double quotes for an ordered English text";; *) bad "the refusal names no way for an ordered English text: '$out'";; esac
 R="$T/rl-none"; langroot "$R"
 asklang "no declared language (another instance): an English question" "$EQ" allow "$R"
 R="$T/rl-en"; langroot "$R" '{"language":"en","words":["the"]}'

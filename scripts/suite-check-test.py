@@ -142,6 +142,11 @@ with tempfile.TemporaryDirectory() as td:
     (hooked / "hooks").mkdir()
     for f in ("ensure-deps.cjs", "ensure-link.cjs", "hooks.json"):
         (hooked / "hooks" / f).write_bytes((tpl_dir / f).read_bytes())
+    # the link ensure-link.cjs makes (2026-12-21): `node_modules/` ignores folders only
+    for text, want in (("node_modules/\n", 1), ("", 1), ("node_modules\n", 0), ("/mcp/node_modules\r\n", 0)):
+        (hooked / ".gitignore").write_bytes(text.encode())
+        ok(sum(".gitignore" in m for _, m in sc.hook_template_findings(hooked)) == want,
+           f".gitignore {text!r}: {'WARN, the link stays untracked' if want else 'no finding (control)'}")
     ok([lvl for lvl, _ in sc.hook_template_findings(hooked)] == ["INFO", "INFO", "INFO"],
        "hook copies equal to the core templates: INFO only")
     # ensure-link.cjs (2026-11-25): the template ensure-deps.cjs requires it, and the server start preloads it.

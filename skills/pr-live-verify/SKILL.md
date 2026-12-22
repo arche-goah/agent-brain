@@ -106,14 +106,17 @@ the whole one.
 the evidence cell of the affected row. The reader never rebuilds it from a PR thread
 (identity is written, state is read).
 
-## Then: comment, merge, follow-up PR
+## Then: comment, follow-up PR
 
 1. **Comment on the PR** with the three buckets, with numbers. This thread is the shared
-   memory between instances — it is where the other side gets to counter-check.
+   memory between instances — it is where the other side gets to counter-check. Mark every
+   correction **blocking** or **non-blocking**, and name who builds it.
 2. **Ask for the counter-check explicitly** on anything measured on a narrower setup than
    theirs (one fixture type, one platform, one license tier). Name the open question.
-3. **Merge in the repo's style** if the PR is net-correct. Docs with a few wrong lines
-   still beat no docs, as long as the corrections follow immediately.
+3. **The merge is `collab-watch`'s step, under its conditions**: not over a blocking
+   correction and not while the counter-check of step 2 is open (why: Evidence, 2026-08-18).
+   Non-blocking corrections hold nothing — docs with a few wrong lines still beat no docs,
+   as long as the follow-up PR comes at once.
 4. **Push the corrections as a follow-up PR**, never a direct commit to the default
    branch — the measurement state of every touched row included. Run the repo's leak scan
    and language check before committing — measurement notes are full of machine names,
@@ -140,6 +143,8 @@ network, and the one for a local test.
 The measurements behind "Why this exists", by date. They stay with the skill so the rule keeps
 its measured reason; the text above carries only a pointer.
 
+- **2026-08-18 — no merge while a counter-check is open.** This skill asked for one and then
+  merged; the answer arrived as a commit on the closed branch and was orphaned.
 - **2026-08-17 and 2026-10-24 — why this exists.** Measured on 2026-08-17 against two such PRs:
   most claims held, but six statements were wrong, incomplete or install-specific —
   including one that would have sent an autonomous run into a silent hang, and one whose

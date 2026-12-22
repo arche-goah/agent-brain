@@ -85,6 +85,16 @@ expect "  ... the same ledger carried by a substitution into a later runner stil
 expect "  ... the same ledger carried by a PowerShell variable into iex still runs (control)" deny "$(call PowerShell "{\"command\":$(js "\$c = Get-Content docs/ledger.md -Raw; iex \$c")}")"
 printf 'tell application "%s" to %s "a"\n' "$SE" "$KS" > "$T/drive.applescript"
 expect "  ... a script file that types keys is still caught (control)" deny "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md; osascript drive.applescript")}")"
+
+# 2026-12-22 (macOS instance): the same read with its output cut to length - `cut` and a printing `sed -n` were no
+# readers, so the ledger counted as code of the runner in the next segment (measured: two refusals in one session)
+expect "a ledger read through cut, then a runner in another segment, is no run" allow "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md | cut -c1-500; $P3 -c \"print(1)\"")}")"
+expect "  ... printed by sed -n with a line range" allow "$(call Bash "{\"command\":$(js "sed -n 1,40p docs/ledger.md; $P3 -c \"print(1)\"")}")"
+expect "  ... or with the range in quotes" allow "$(call Bash "{\"command\":$(js "sed -n '1,40p' docs/ledger.md; $P3 -c \"print(1)\"")}")"
+expect "  ... cut into a file a runner then runs still counts (control)" deny "$(call Bash "{\"command\":$(js "cut -c1-500 docs/ledger.md > k; $P3 k")}")"
+expect "  ... cut piped into a runner still counts (control)" deny "$(call Bash "{\"command\":$(js "cut -c1-500 docs/ledger.md | $P3 -")}")"
+expect "  ... a sed that writes a file still counts (control)" deny "$(call Bash "{\"command\":$(js "sed -n 'w k.py' docs/ledger.md; $P3 k.py")}")"
+expect "  ... and so does a print range with an in-place flag behind it (control)" deny "$(call Bash "{\"command\":$(js "sed -n 1,40p -i docs/ledger.md; $P3 k.py")}")"
 # The Windows content review of #865: a script name only exempts a doc when the script itself follows a runner
 # (`<runner> [opts] <script> … <doc>`), never across a pipe or a `<`; a segment that copies or moves a doc feeds.
 expect "  ... a script name before the doc in a cat piped into the runner still runs (control)" deny "$(call Bash "{\"command\":$(js "cat reconcile.py docs/ledger.md | $P3 -")}")"
@@ -151,6 +161,29 @@ printf '{"allow":{"py-gui-automation":"kiosk test rig, operator 2026-10-26"}}\n'
 expect "declared allow with a reason" allow "$(call Write "$(wr /x/y.py "import $(w py auto gui)")" "$T/brain")"
 printf '{"allow":{"py-gui-automation":""}}\n' > "$T/brain/.claude/rules/no-input-control.json"
 expect "declared allow without a reason" deny "$(call Write "$(wr /x/y.py "import $(w py auto gui)")" "$T/brain")"
+# --- 2026-12-21 (macOS instance): a program that WRITES documentation holds a sentence about the click form and the API
+# names; as a scratch script it is no doc file, and both writing and running it were held. Code always writes the
+# application's name in quotes and calls, reaches or quotes an API name.
+MEV="$(w mouse _event)"; SCP="$(w SetCursor Pos)"; BT='`'
+printf "r(O, 'old', 'AppleScript's ${BT}%s -> click at${BT} does nothing; Win32 ${BT}%s${BT}+${BT}%s${BT} for clicks, ${BT}%s${BT} for text')\n" "$SE" "$SCP" "$MEV" "$SK" > "$T/t5.py"
+expect "a program holding a sentence about the click form" allow "$(call Write "$(wr /x/t5.py "$(cat "$T/t5.py")")")"
+expect "  ... and running it" allow "$(call Bash "{\"command\":$(js "$P3 t5.py")}")"
+expect "  ... the application named by a quoted variable value still counts (control)" deny "$(call Write "$(wr /x/a.py "app = '$SE'; run(f'tell application \"{app}\" to $KS \"a\"')")")"
+expect "  ... the application named by its bundle id" deny "$(call Write "$(wr /x/a.applescript "tell application id \"$(w com.apple. systemevents)\" to $KS \"a\"")")"
+expect "  ... an API called (control)" deny "$(call Write "$(wr /x/a.cs "$SCP(10, 10);")")"
+expect "  ... an API reached as an attribute (control)" deny "$(call Write "$(wr /x/a.py "f = ctypes.windll.user32.$MEV")")"
+expect "  ... an API named in quotes, getattr (control)" deny "$(call Write "$(wr /x/a.py "getattr(u, '$SCP')")")"
+expect "  ... a .NET type used (control)" deny "$(call Write "$(wr /x/a.ps1 "[System.Windows.Forms.$SK]::SendWait('a')")")"
+# --- the same day: a ledger that names the API in a sentence, committed in one command with a script run. Either half passed
+# alone; together the ledger is read (git is on no reader list, on purpose) - and what it holds is text, no call. The same
+# command shapes with a ledger that holds a real call stay held: the file may still reach the interpreter.
+printf -- '- [ ] the suite carries `input.sh` (%s %s/key code, %s, %s)\n' "$SE" "$KS" "$SK" "$MEV" > "$T/docs/prose.md"
+expect "a script run and a commit of a ledger that names the API" allow "$(call Bash "{\"command\":$(js "$P3 reconcile.py && git commit -q -F m.txt -- docs/prose.md")}")"
+expect "  ... a script that corrects that ledger" allow "$(call Bash "{\"command\":$(js "$P3 -c \"p='docs/prose.md'; s=open(p).read()\"; git add docs/prose.md")}")"
+for c in "$P3 reconcile.py && git commit -q -F m.txt -- docs/ledger.md" "$P3 docs/ledger.md" "cat docs/ledger.md | $P3 -" \
+  "$P3 - < docs/ledger.md" "X=\$(cat docs/ledger.md); $P3 -c \"\$X\"" "cp docs/ledger.md k.py; $P3 k.py"; do
+  expect "  ... a ledger holding a real call: $c (control)" deny "$(call Bash "{\"command\":$(js "$c")}")"
+done
 # --- the hook's own data file is never a target (it holds the words by design)
 expect "writing the hook's own data file" allow "$(call Write "$(wr /b/.claude/rules/no-input-control.json "$(w xdo tool)")")"
 # --- an agent brief that names an API is text about it, not a call

@@ -56,7 +56,7 @@ is missing. Sections without a finding are listed under a heading that starts wi
 instance's words, passed as `--none-heading`) with the reason. The operator's decisions go through the
 question tool: at most three, plus the plan's release.
 
-**Gate:** `python3 scripts/audit-audit-plan-check.py <run folder>` — red while a heading of a part report
+**Gate:** `python3 core/scripts/audit-audit-plan-check.py <run folder>` — red while a heading of a part report
 is covered by no plan row and not listed as without finding, or a row lacks a valid stage, exit, a
 resolving source or (for ai-does-it / operator-decision) its check. The synthesis is not done before it is
 green; its negative control (one row removed) is red.

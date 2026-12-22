@@ -32,5 +32,6 @@ the same matter gets DONE, not tabled.
 listed open while the work is done — or ticked while it is not — is a finding with a cause
 (copied from a report, fixed in passing, nobody re-measured), and the cause is fixed, not
 only the checkbox. A ledger entry therefore names how "done" is measured (`check:` — a
-read-only command, or `check: none — <why not>`); `core/scripts/ledger-reconcile.py` runs
+read-only command, `check: delivered` for own work whose PR has no number yet - the PR or commit
+then says `Delivers: <id>`, a part of it `Part-of: <id>` -, or `check: none — <why not>`); `core/scripts/ledger-reconcile.py` runs
 those checks at every session start against the ledgers in `.claude/rules/ledgers.json`.

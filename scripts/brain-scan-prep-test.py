@@ -403,5 +403,14 @@ with tempfile.TemporaryDirectory() as d:
     check(len(got) == 1 and got[0]["severity"] == "INFO", "control: fitting spawns only give a note")
     check(bsp.model_fit(Path(d) / "nothing-here") == [], "no record: no line")
 
+    # 2026-12-22: sections an instance added (7c, 7d) were skipped without a word
+    wf = "// SECTION_EXECUTORS: 0=machine 7=sota 8=shared-memory\n"
+    cl = ("## 0. State\n## 5b. Shared memory (repo)\n## 7. SOTA\n## 7b. Invariant register\n"
+          "## 7c. Case register\n## 12. Own section\n## Deep check\n")
+    check(bsp.extra_sections(cl, wf) == ["7c. Case register", "12. Own section"],
+          "sections without an executor are named; numbered, titled and unnumbered ones that have one are not")
+    check(bsp.extra_sections("## 7. SOTA\n", wf) == [], "control: a checklist with the core's sections names none")
+    check(len(bsp.extra_sections("## 7. SOTA\n", "no executor line")) == 1, "an unreadable executor list covers nothing")
+
 print(f"brain-scan-prep-test: {'all checks passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

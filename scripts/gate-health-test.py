@@ -49,6 +49,19 @@ with tempfile.TemporaryDirectory() as d:
     ok("7x" not in out, "a transcript older than the window is not counted", out)
     out = run("--all")
     ok("command hook 7 timed out 1x in 1 session(s)" in out, "--all lists every gate, a numbered hook too", out)
+    # a hook cut off at its limit lets the call pass and writes no refusal text: read from the harness's record (AA-2)
+    def cancelled(cmd, timed_out=True):
+        return json.dumps({"type": "attachment", "attachment": {"type": "hook_cancelled", "hookEvent": "PreToolUse",
+                                                               "command": cmd, "timedOut": timed_out}}) + "\n"
+    ok("cut off" not in run(), "no hook cut off: no line", run())
+    preload = 'node -r "/x/hooks/lead.cjs" "/x/helpers/open-gate.cjs"'
+    (d / "s3.jsonl").write_text(cancelled(preload) * 2 + cancelled("python3 /x/once.py --hook"), encoding="utf-8")
+    (d / "s4.jsonl").write_text(cancelled(preload) + cancelled("node /x/esc-gate.cjs", False), encoding="utf-8")
+    out = run()
+    ok("open-gate (PreToolUse) 3x in 2 session(s)" in out, "a hook cut off in two sessions is named, not its preload", out)
+    ok("once" not in out, "cut off in one session: below the threshold", out)
+    ok("once (PreToolUse) 1x" in run("--all"), "--all names it", run("--all"))
+    ok("esc-gate" not in run("--all"), "a hook the operator interrupted is no timeout", run("--all"))
     empty = d / "empty"
     empty.mkdir()
     out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(empty), "--no-cache"],

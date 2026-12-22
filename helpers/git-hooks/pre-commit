@@ -275,6 +275,29 @@ except Exception as e: print(e)' 2>&1 | head -1)"
 }
 json_check
 
+# A staged file over 90 MB (2026-11-12, a tool suite): GitHub refuses a file over 100 MB, but only at the push, after the
+# whole upload, and then the history has to be rewritten; a 217 MB sheet went that way. One suite checked it in its own
+# leak scan, here every repo gets it. The size is the STAGED blob's: ignored build outputs do not count, an LFS pointer is
+# small. A submodule entry (mode 160000) names a commit, no blob, and is passed over.
+large_check() {
+  local big
+  if ! big=$(set -o pipefail
+      git -c core.quotePath=false diff --cached --raw --no-abbrev --no-renames --diff-filter=AMT \
+        | awk -F'\t' '{ split($1, a, " "); if (a[2] != "160000") print a[4] " " $2 }' \
+        | git cat-file --batch-check='%(objectsize) %(rest)' \
+        | awk '$1 ~ /^[0-9]+$/ && $1 > 90 * 1048576 { n = $1; sub(/^[0-9]+ /, ""); printf "  %s: %d MB\n", $0, n / 1048576 }'); then
+    echo "pre-commit: note - file sizes not checked: the staged files could not be read" >&2
+    return 0
+  fi
+  [ -z "$big" ] && return 0
+  echo ""
+  echo "pre-commit: a staged file is over 90 MB - GitHub refuses it at the push (limit 100 MB), after the whole upload:"
+  printf '%s\n' "$big"
+  echo "Take it out (git rm --cached <file>), then ignore it, shrink it, or keep it outside the repo."
+  fail=1
+}
+large_check
+
 # A changelog fragment declares its level in the form helpers/change-level.cjs reads (2026-11-03, measured on the macOS
 # instance: six fragments with "higher: none" on reader/writer went in, the lint caught them minutes later, twice).
 # Runs only in a repo that ships the checker and only when a fragment is staged.

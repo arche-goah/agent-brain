@@ -691,6 +691,15 @@ def main():
         rc, out = run(root, "--brief")
         ok("merged in core main" not in out and "on-main" in next((l for l in out.splitlines() if "done but still open" in l), ""),
            "after the pin moved: DONE-OPEN, no longer MERGED-MAIN", out)
+        # core/ on the train, ahead of main (2026-12-22): a text to be removed came with the train, so main lacks it.
+        (P / "late.md").write_text("late-sentence\n", encoding="utf-8")
+        g(P, "add", "late.md")
+        g(P, "commit", "-q", "--no-verify", "-m", "only on the train")
+        (R / "docs" / "m.md").write_text(
+            "- [ ] **take the sentence out** - derived (2026-12-22)\n  id: late-out\n  check: ! grep -q late-sentence core/late.md\n",
+            encoding="utf-8")
+        rc, out = run(root, "--brief")
+        ok("late-out" not in out, "MERGED-MAIN negative: main holds nothing beyond core/, green there is an older state", out)
 
     # OS-18: the Windows launch of the --cached background run is windowless (CREATE_NO_WINDOW), never
     # console-less (the detach flag) - there every gh/git child opened a terminal window (2026-11-25).
@@ -831,7 +840,11 @@ def main():
                     "grep -q x docs/x.md", "docs/x.md", "./README.md", '"C:\\Program Files\\nodejs\\node.exe" -e 1',
                     # review of #1095 at 680de967: an interpreter by relative path keeps its inline flag; --test after
                     # inline text is that program's argv
-                    ".venv/bin/python -c 1", "./node_modules/.bin/node -e 1", "node -e 1 --test"):
+                    ".venv/bin/python -c 1", "./node_modules/.bin/node -e 1", "node -e 1 --test",
+                    # audit-audit 2026-12-21 AA-6: a mention in a PR's text, a git call that always exits 0, a JSON parse
+                    "gh pr list -R o/r --limit 100 --state merged --search '\"my-id\" in:body' --json number --jq length | grep -qvx 0",
+                    "gh pr list --limit 100 --search 'my-id in:title' --json number", "grep -q x y.cjs && git status",
+                    "git -C core status --porcelain", "python3 -m json.tool state.json"):
             ok(lr.form_only(cmd), f"form_only (positive list): `{cmd}` runs nothing from a file")
         for cmd in ("bash scripts/test-x.sh", "python3 scripts/x.py --check", "X=1 node helpers/x.cjs --check",
                     "timeout 30 bash run.sh", "test -f a && python3 check.py",
@@ -854,11 +867,14 @@ def main():
                     "ssh -e none host bash x.sh", "ssh host -- bash x.sh", "node --test",
                     '"C:\\Program Files\\nodejs\\node.exe" scripts/x.cjs',
                     # review of #1095 at 680de967: the same interpreters with a script stay runs
-                    ".venv/bin/python scripts/x.py", "./node_modules/.bin/node scripts/x.cjs", "node --test --watch"):
+                    ".venv/bin/python scripts/x.py", "./node_modules/.bin/node scripts/x.cjs", "node --test --watch",
+                    # audit-audit 2026-12-21 AA-6: the answer of a running service
+                    "curl -s -o /dev/null -w '%{http_code}' https://example.org/x | grep -qx 200"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` runs a program from a file")
         ok(not lr.form_ok({"fields": {"form-ok": "ja!"}}) and lr.form_ok({"fields": {"form-ok": "the rule line is the delivery"}}),
            "form-ok: three characters declare nothing, a reason does")
-        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "git show HEAD --stat", "git merge-base --is-ancestor a b"):
+        for cmd in ("gh pr view 5 --json state | grep -q MERGED", "gh pr list --limit 100 --state open --json number --jq length | grep -qx 0",
+                    "git show HEAD --stat", "git merge-base --is-ancestor a b"):
             ok(not lr.form_only(cmd), f"form_only control: `{cmd}` reads a merge, a commit or an ancestry - no form probe")
         rc, out = run(root, "--ids", "form-open-own,run-open-own,form-ok-declared")
         res = json.loads(out)

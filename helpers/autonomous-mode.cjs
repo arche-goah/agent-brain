@@ -40,7 +40,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { isNotification, isSkillExpansion, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 
 // The short mode words, the same in every language (operator 2026-11-02, question tool: "auto mode" / "ask mode").
 // "auto mode" counts only at the start of a sentence that is no question - Claude Code calls its own permission
@@ -70,11 +70,13 @@ const BUILTIN_ASK = [
 // 'questions to me now', 'ask me', 'what do you need', and so on, then you may ask me too"). Measured the same day on the
 // macOS instance: "I am here, let us enter it now" was read by the classifier as neither asks_open nor an off-word, and
 // every confirmation dialog of that turn was held. The operator's own presence words outrank the model's reading.
+// A negated ask ("ask me nothing", "don't ask me anything") says the opposite and is no presence word (2026-12-19). An
+// instance's `present_patterns` are joined as they stand: a pattern for "ask me" in another language excludes its own negation.
 const BUILTIN_PRESENT = [
   "\\bi(?:'m| am) (here|back|at the (desk|machine))\\b",
   '\\b(questions|dialogs?) (for|to) me( now)?\\b',
   '\\b(questions|dialogs?) now\\b',
-  '\\bask me( now)?\\b',
+  "(?<!\\b(?:don['\u2019]?t|do not|never)\\s+)\\bask me\\b(?!\\s+nothing\\b)",
   '\\bwhat do you need( from me)?\\b',
 ];
 const BUILTIN_YES = ['^\\s*yes\\b'];
@@ -325,7 +327,12 @@ function promptText(msg) {
 // pattern - the harness does not escape a `"` inside the question, and PAIR then read nothing (measured 2026-11-25,
 // macOS instance: a mode-confirm question quoting the operator's `"was soll das?"` was answered "continue
 // interactively", read as REJECTED, and the run stayed autonomous; decision-register.cjs reads it this way already).
-function answers(msg, askIds, qsById) {
+// `given` (2026-12-19, review of #1118): the record's `toolUseResult`, where the harness keeps each answer under its question.
+// Read from the text, an answer ended at a quote before a full stop: `work the "open list". Close the session` lost its
+// close word. The text is the way for a record without that field; there an answer ends where the next question begins,
+// the last one at the last quote before a full stop: harness text after it is then read as part of the answer, which only
+// adds words to it.
+function answers(msg, askIds, qsById, given) {
   const c = msg && msg.content;
   if (!Array.isArray(c)) return [];
   const out = [];
@@ -336,13 +343,21 @@ function answers(msg, askIds, qsById) {
       : Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : '';
     if (!ANSWERED.test(s)) continue;
     const known = [];
-    for (const q of (qsById && qsById.get(b.tool_use_id)) || []) {
+    const asked = (qsById && qsById.get(b.tool_use_id)) || [];
+    const own = given && given.answers && typeof given.answers === 'object' ? given.answers : {};
+    for (const q of asked) {
+      if (typeof own[q] === 'string') {
+        const note = ((given.annotations || {})[q] || {}).notes;
+        known.push([q, own[q] + (note ? `\nNote: ${note}` : '')]);   // the form of the classifier's record (answerTexts)
+        continue;
+      }
       const k = `"${q}"="`;
       const i = s.indexOf(k);
       if (i < 0) continue;
       const rest = s.slice(i + k.length);
-      const end = /"(?=, "|\.(?:\s|$)|\s*$)/.exec(rest);
-      known.push([q, end ? rest.slice(0, end.index) : rest]);
+      const next = asked.map((o) => rest.indexOf(`", "${o}"="`)).filter((at) => at >= 0);
+      const last = next.length ? null : [...rest.matchAll(/"(?=\.(?:\s|$)|\s*$)/g)].pop();
+      known.push([q, next.length ? rest.slice(0, Math.min(...next)) : last ? rest.slice(0, last.index) : rest]);
     }
     if (known.length) out.push(...known);
     else for (const m of s.matchAll(PAIR)) out.push([m[1], m[2]]);
@@ -506,6 +521,7 @@ function promptModes(transcriptPath, cwd) {
   // The rule of the autonomous gate's last refusal in this turn, and the grant a "dialog now" answer made of it:
   // {id: the question call, rule}. Both end with the turn (a new prompt, a timer, a notification).
   let lastHeld = null;
+  let command = null; // the newest typed command: its words are the operator's, the skill text after it is not
   let dialogNow = null;
   // The operator's newest prompt when it is a question and its turn still runs ("what about the 0.2 GB?"): a question-tool
   // call about the item it names may come in that turn (autonomous-gate.cjs). Ends like the grant.
@@ -564,11 +580,13 @@ function promptModes(transcriptPath, cwd) {
         const h = HELD_RULE.exec(s);
         if (h) lastHeld = h[1] || h[2];
       }
-      if (c.some((b) => b && b.type === 'tool_result' && confirmIds.has(b.tool_use_id) && answers({ content: [b] }, null, qsById).length === 0)) confirm = null;
+      if (c.some((b) => b && b.type === 'tool_result' && confirmIds.has(b.tool_use_id) && answers({ content: [b] }, null, qsById, d.toolUseResult).length === 0)) confirm = null;
       // pairs with their call id: a mode-confirm answer is matched by the call that asked it, never by its text alone
       // (a later question with the same text is another question)
       const pairs = c.filter((b) => b && b.type === 'tool_result')
-        .flatMap((b) => answers({ content: [b] }, askIds, qsById).map(([q, a]) => [q, a, b.tool_use_id]));
+        .flatMap((b) => answers({ content: [b] }, askIds, qsById, d.toolUseResult).map(([q, a]) => [q, a, b.tool_use_id]));
+      const inCall = (id) => pairs.filter(([, , pid]) => pid === id);
+      const confirmedIn = (id) => inCall(id).some(([q]) => confirmQs.has(`${id}\n${q}`));
       for (const [q, a, id] of pairs) {
         const key = `${id}\n${q}`;
         if (confirmQs.has(key)) {
@@ -636,10 +654,16 @@ function promptModes(transcriptPath, cwd) {
           let aOn;
           if (byModel) {
             // an absence with an order (awayOrder below) is the model's alone: no word list stands beside it
-            // ... read on THIS answer's own record (forwardOnly): an earlier answer to the same question matches by text
-            // ... and never against a mode-confirm question answered in the same call: that answer decides for the call
-            aAway = !pairs.some(([pq, , pid]) => pid === id && confirmQs.has(`${pid}\n${pq}`))
-              && leavesWithOrder(w, intentFor(knownAnswers, d.timestamp, `Question: ${q}`, true), a);
+            // ... read on THIS answer's own record, question AND answer (intentExact): matched by the question alone, a
+            // question that begins like its neighbour took the neighbour's record (review of #1118). Two answers of one call
+            // whose records look the same in the 160 characters a record keeps: neither switches.
+            // ... and never against another answer of the same call that stays interactive, or that answered the
+            // mode-confirm question: that answer decides for the call
+            const key = ([pq, pa]) => `Question: ${pq}\nAnswer: ${pa}`;
+            const head = (x) => x.replace(/\s+/g, ' ').slice(0, KEPT);
+            aAway = !confirmedIn(id) && !inCall(id).some(([, pa]) => staysAsked(w, pa))
+              && inCall(id).filter((x) => head(key(x)) === head(key([q, a]))).length === 1
+              && leavesWithOrder(w, intentExact(knownAnswers, d.timestamp, key([q, a])), a);
             if (!wants || (ia.mode_on && !wordsOn && !aAway)) continue;   // no mode order in it, or model on and words not
             aOff = Boolean(ia.mode_off);
             aOn = !aOff && Boolean(ia.mode_on);
@@ -651,6 +675,7 @@ function promptModes(transcriptPath, cwd) {
             if (confirming && state) { confirm = { direction: 'interactive', text: a, at: Date.parse(d.timestamp) || null }; continue; }
             state = false;
           } else if (aOn) {
+            if (confirming && confirmedIn(id)) continue;   // the mode was answered in this call: no second question
             if (confirming && !state && !aAway) { confirm = { direction: 'autonomous', text: a, at: Date.parse(d.timestamp) || null }; continue; }
             if (aAway) confirm = null;
             state = true;
@@ -662,6 +687,8 @@ function promptModes(transcriptPath, cwd) {
       }
     }
     const t = queued || promptText(d.message);
+    const typed = !queued && typedCommand(t);
+    if (typed) command = { words: typed, uuid: d.uuid, promptId: d.promptId };
     if (t && /<task-notification>/.test(t) && isNotification(t)) { closeWindow(false); endTurn(); } // a background task's turn, not the operator's
     if (!t || HOOK_ECHO.test(t) || isNotification(t)) continue;
     const text = t.replace(FRAMES, ' ').replace(LOCAL, ' ');
@@ -673,9 +700,14 @@ function promptModes(transcriptPath, cwd) {
     if (!queued) endTurn(); // a typed prompt opens a new turn; a message typed mid-turn does not
     // The words are matched without pasted blocks; `text` keeps them, so a reader that finds this
     // prompt again in the transcript by its text (decision-presentation-gate) still finds it.
-    const own = operatorWords(text);
+    // A typed skill (`/name arguments`): the record holds the skill author's text, the operator's words are the command
+    // in the record before it - matched there by the words and by the classifier, which was handed the typed line.
+    const ofCommand = !queued && isTypedSkill(d) && command
+      && ((d.parentUuid && d.parentUuid === command.uuid) || (d.promptId && d.promptId === command.promptId)) ? command.words : null;
+    const own = !queued && isTypedSkill(d) ? operatorWords(ofCommand) : operatorWords(text);
+    const said = ofCommand || t;
     lastQuestion = /\?\s*$/.test(own.trim()) ? own : null;
-    const intent = intentFor(known, d.timestamp, t);
+    const intent = intentFor(known, d.timestamp, said);
     // A matched classifier record DECIDES; the word lists are the fallback when there is none (operator order
     // 2026-10-28, "this detection must be semantic, not word logic"; sharpened 2026-11-01 when the words were
     // patched again). Measured the same day on the macOS instance, three prompts where the words were wrong
@@ -708,6 +740,7 @@ function promptModes(transcriptPath, cwd) {
     // Presence words open the asking window and switch nothing ON - no mode question (BUILTIN_PRESENT). They never cancel an
     // off-word read in the same prompt, by words or by record (release review 2.1.13, finding on #728: "I am back, stop the
     // autonomous mode" stayed autonomous - the operator's switch OFF was dropped by the word an operator uses to take over).
+    const ownRec = intentExact(known, d.timestamp, said);
     if (w.present && w.present.test(own)) { asks = true; on = false; }
     // A mode word that would CHANGE the mode waits for the mode-confirm answer; one that names the mode already in force
     // changes nothing and asks nothing (an order after this session's close counts as a change).
@@ -716,8 +749,7 @@ function promptModes(transcriptPath, cwd) {
     // An absence WITH an order switches at once, without the mode-confirm question (awayOrder above) - on the record of
     // exactly THIS prompt (intentExact): the loose match let an earlier prompt's order switch on a bare "I'm away" or
     // "go on" whose own record was missing (Windows review of #1118).
-    const ownRec = intentExact(known, d.timestamp, t);
-    const away = on && leavesWithOrder(w, ownRec, text);
+    const away = on && leavesWithOrder(w, ownRec, ofCommand || text);
     // A session close ends the mode at once and asks nothing (BUILTIN_CLOSE above) - read by the close words OR by this
     // prompt's classifier record (`closes_session`; step 6 of the operator's order of 2026-12-11 to read the classifier beside
     // every word list that holds). The record only ADDS a close the words missed; it never removes a word hit. Replay on the

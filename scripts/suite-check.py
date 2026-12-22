@@ -286,6 +286,13 @@ def hook_template_findings(repo: Path, core: Path = CORE) -> list:
             out.append(("WARN", f".mcp.json: the server start does not preload {PRELOAD} - start it as "
                                 f"`node --require ${{CLAUDE_PLUGIN_ROOT}}/{PRELOAD} <server>`, or the first "
                                 "connect after a plugin update fails before the SessionStart hook relinks"))
+        # ensure-link.cjs puts a SYMLINK at mcp/node_modules; the usual line `node_modules/` matches folders only
+        # (measured 2026-12-21: two suites; a clone loaded in place then reads as changed and its update is refused).
+        ign = repo / ".gitignore"
+        lines = ign.read_text(encoding="utf-8", errors="replace").splitlines() if ign.is_file() else []
+        if not any(re.fullmatch(r"/?(?:\*\*/|mcp/)?node_modules", x.strip()) for x in lines):
+            out.append(("WARN", ".gitignore: mcp/node_modules is a symlink (ensure-link.cjs) and stays untracked - "
+                                "write `node_modules` without the trailing slash"))
     return out
 
 

@@ -77,7 +77,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
-const { isTranscriptRecord, isNotification, isSkillExpansion, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const { newestExitKind } = require('./ledger-exit.cjs');
 
@@ -93,6 +93,14 @@ const namingLines = (text, started) => String(text || '').split('\n').filter((l)
 /** A tool call that starts work running past the turn: a background shell or agent, a Monitor, a resumed agent. */
 const startsRun = (b) => b.name === 'Monitor' || b.name === 'SendMessage'
   || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true);
+/** A run that only observes: a persistent Monitor, or a watcher script (collab-watch, ci-watch, watch-pr, wait-link ...)
+ *  as a Monitor or in the background. It carries a RUNNING line, but nothing dies when it stays silent (keepWatchdog). */
+const WATCHER_SCRIPT = /(?:^|[\s"'/])(?:[\w-]+-watch|watch-[\w-]+|wait-[\w-]+)\.sh\b/;
+const observes = (b) => (b.name === 'Monitor' && b.input && b.input.persistent === true)
+  || ((b.name === 'Monitor' || isShell(b.name)) && WATCHER_SCRIPT.test((b.input && b.input.command) || ''));
+/** The result of a SendMessage that reached an agent of this session; a message to another session starts no work here.
+ *  The field is unescaped only in the harness's own JSON, never in a quoted message. */
+const AGENT_RESUMED = /"resumedAgentId":"|^\{"success":true,"message":"Message queued for delivery to /;
 const HOOK_ECHO = /^Stop hook feedback:/;
 /** The tool result of an Agent call the harness started in the background on its own. */
 const ASYNC_AGENT = /^Async agent launched\b/;
@@ -192,6 +200,9 @@ function turnOf(tp) {
   const all = [];
   // Background waiters still running at the turn's end (armed, no end reported yet).
   const armed = new Set(); const ended = new Set();
+  // Those of them that work (not observes()), what each start's result said, and the runs a TaskStop names.
+  const working = new Set(); const said = new Map(); const stops = new Map();
+  const sends = new Set(); let resumed = false;   // this turn's SendMessage reached an agent of this session
   for (const line of lines) {
     const m = line.match(/<tool-use-id>(toolu_[A-Za-z0-9]+)<\/tool-use-id>[\s\S]{0,800}?<status>(completed|failed|killed|cancelled|stopped|expired|timeout)/);
     if (m) ended.add(m[1]);
@@ -212,12 +223,12 @@ function turnOf(tp) {
       // and the measurement away) starts a turn with nothing in it yet - the turn being judged is the one before.
       if (t !== null && !HOOK_ECHO.test(t)) {
         lastUserIsNotification = /<task-notification>|<cross-session-message\b/.test(t);
-        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener, started };
+        if (text) prev = { text, wake, asked, answers: ans, cmds, since, opener, started, resumed };
         // The newest end line of an earlier turn, carried across quiet turns (see judge: a BLOCKED list that still
         // stands). Windows review 2026-11-12: keeping only the turn before let the "Noted" turn of the first quiet
         // event hide the list, so every second event asked for it again; standingMeasurement still ends it on a change.
         if (text && END_LINE.test(effective(text, started))) lastEndText = effective(text, started);
-        text = ''; wake = false; asked = false; started = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
+        text = ''; wake = false; asked = false; started = false; resumed = false; ans = ''; cmds = []; since = d.timestamp || ''; opener = t;
       } else if (t === null) {
         for (const [, a] of answers(msg, askIds)) ans += '\n' + squash(a); // the operator's answers in this turn
         // An Agent call runs in the background without run_in_background on harnesses that launch agents async by
@@ -227,8 +238,18 @@ function turnOf(tp) {
         // phrase arms nothing (Windows review of #1016: such a quote armed an id no notification ever ends).
         for (const r of Array.isArray(c) ? c : []) {
           if (r && r.type === 'tool_result' && agentIds.has(r.tool_use_id) && ASYNC_AGENT.test(firstText(r))) {
-            started = true; armed.add(r.tool_use_id);
+            started = true; armed.add(r.tool_use_id); working.add(r.tool_use_id);
           }
+          if (!r || r.type !== 'tool_result') continue;
+          // A start that was refused never ran, and a stopped run may send no notification: without these two it counted
+          // as alive for good (measured 2026-12-22 on the macOS instance over all its transcripts: 2818 starts with no
+          // reported end, 829 of them stopped, 199 refused).
+          if (armed.has(r.tool_use_id)) { if (r.is_error) ended.add(r.tool_use_id); else said.set(r.tool_use_id, firstText(r)); }
+          if (stops.has(r.tool_use_id) && !r.is_error) {
+            const task = stops.get(r.tool_use_id);
+            for (const [id, txt] of said) if (task && txt.split(/[^\w-]+/).includes(task)) ended.add(id);
+          }
+          if (sends.has(r.tool_use_id) && AGENT_RESUMED.test(firstText(r))) resumed = true;
         }
       }
       continue;
@@ -240,7 +261,9 @@ function turnOf(tp) {
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
         if (b && b.type === 'tool_use' && b.name === 'Agent') agentIds.add(b.id);
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
-          || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) armed.add(b.id);
+          || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) { armed.add(b.id); if (!observes(b)) working.add(b.id); }
+        if (b && b.type === 'tool_use' && b.name === 'SendMessage') sends.add(b.id);
+        if (b && b.type === 'tool_use' && b.name === 'TaskStop') stops.set(b.id, String((b.input && (b.input.task_id || b.input.shell_id)) || ''));
         if (b && b.type === 'tool_use' && startsRun(b)) started = true;   // what a RUNNING line stands on
         if (b && b.type === 'tool_use' && b.input && typeof b.input.command === 'string') cmds.push(b.input.command);
         if (b && b.type === 'tool_use') all.push({ name: b.name, cmd: (b.input && typeof b.input.command === 'string') ? b.input.command : '', file: (b.input && typeof b.input.file_path === 'string') ? b.input.file_path : '', ts: Date.parse(d.timestamp || '') || 0 });
@@ -248,8 +271,9 @@ function turnOf(tp) {
     }
   }
   const waiting = [...armed].some((id) => !ended.has(id));
-  if (!text && prev && lastUserIsNotification) return { ...prev, waiting, all, lastEndText: '' };
-  return { text, wake, asked, started, answers: ans, cmds, since, waiting, all, opener, lastEndText };
+  const works = [...working].some((id) => !ended.has(id));   // a background run that does work is alive
+  if (!text && prev && lastUserIsNotification) return { ...prev, waiting, works: works || prev.resumed, all, lastEndText: '' };
+  return { text, wake, asked, started, answers: ans, cmds, since, waiting, works: works || resumed, all, opener, lastEndText };
 }
 
 /** A watcher event that reports only this instance's own doing, or the watcher's own state - nothing to act on.
@@ -280,7 +304,7 @@ const operatorSaid = (tp) => operatorMessages(tp).map((m) => m.s).join('\n');
 function operatorMessages(tp) {
   let lines;
   try { lines = fs.readFileSync(tp, 'utf8').split('\n'); } catch (e) { return []; }
-  const out = []; const askIds = new Set();
+  const out = []; const askIds = new Set(); let command = '';
   for (const line of lines) {
     if (!line.trim()) continue;
     let d; try { d = JSON.parse(line); } catch (e) { continue; }
@@ -293,8 +317,11 @@ function operatorMessages(tp) {
       continue;
     }
     if (msg.role !== 'user') continue;
+    // a typed skill: the operator's message is the command, not the author's text after it (`/insights`, 2026-12-21)
+    if (isTypedSkill(d)) { if (command) out.push({ s: command }); command = ''; continue; }
     for (const [, a] of answers(msg, askIds)) out.push({ s: a, ans: true });
     const t = promptText(msg);
+    command = typedCommand(t) || '';
     if (!t || PROMPT_ECHO.test(t) || isNotification(t)) continue;
     out.push({ s: operatorWords(t.replace(FRAMES, ' ').replace(LOCAL, ' ')) });
   }
@@ -599,7 +626,10 @@ function exemptWords(root) {
 // (a time-boxed run with its deadline) is left alone. No turn is held for it. LOOP_WATCHDOG_AUTO=0 switches it off.
 // A clean end is no life sign (coherence register 2026-12-17: BLOCKED, `disarm --blocked`, the same Stop armed it again;
 // left alone, that guard reports the cleanly ended session as presumably dead after 45 minutes):
-//   - an accepted end line ends the guard this gate armed; RUNNING does not - that run goes on and can still die;
+//   - an accepted end line ends the guard this gate armed; RUNNING does not - that run goes on and can still die. Over
+//     watchers alone (observes()) it does: the session waits for others, its silence is no death (2026-12-22, macOS
+//     instance: a RUNNING line over the collaboration watch armed the guard at every turn end, over the session's own
+//     disarm; 48 quiet minutes later an alarm and an issue reported a living session as presumably dead);
 //   - an accepted turn without an end line (an own event, an end that still stands) arms nothing;
 //   - a turn that ran `disarm` is not armed again. The next turn that works is.
 // Only THIS session's state is touched (one state per session, loop-watchdog.sh).
@@ -616,7 +646,7 @@ function keepWatchdog(root, input, autonomous, t, accepted) {
   const run = (cmd, ...args) => require('child_process').spawnSync('bash', [script, cmd, '--session', key, ...args],
     { env: { ...process.env, CLAUDE_PROJECT_DIR: root }, stdio: 'ignore', timeout: 5000 });
   const text = t && t.text ? effective(t.text, t.started || t.waiting) : '';
-  const goesOn = !accepted || !text || text.split('\n').some((l) => RUNNING_LINE.test(l));
+  const goesOn = !accepted || !text || (t.works && text.split('\n').some((l) => RUNNING_LINE.test(l)));
   const ended = !goesOn && (END_LINE.test(text) || HAND_STEP_LINE.test(text));
   const disarmed = Boolean(t) && t.cmds.some((c) => DISARMED.test(c));
   try {

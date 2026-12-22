@@ -64,6 +64,16 @@ n=0; while ! [ "$C/.claude-state/brain-check.brief" -nt "$C/marker" ] && [ "$n" 
 ls "$C/.claude-state/brain-check.brief."* >/dev/null 2>&1 && bad "a temporary result file was left behind" || ok "--cached: no temporary file left behind"
 [ -s "$C/.claude-state/brain-check.stamp.epoch" ] && ok "--cached: the run stores its time as a number" || bad "no epoch stamp"
 
+# BRAIN_CHECK_NO_RUN (a compaction, session-bootup.sh): the stored result is shown and no run starts
+touch "$C/marker2"; sleep 1
+out=$(BRAIN_CHECK_NO_RUN=1 cached)
+case "$out" in *'brain-selftest-test FAILED'*'no new run started'*) ok "--cached without a run: the stored result, and that no run started";; *) bad "no-run: '$out'";; esac
+sleep 2
+[ "$C/.claude-state/brain-check.brief" -nt "$C/marker2" ] && bad "a run started although none was asked for" || ok "--cached without a run: nothing measured in the background"
+N="$T/norun"; mkdir -p "$N"
+out=$(BRAIN_CHECK_NO_RUN=1 CLAUDE_PROJECT_DIR="$(native "$N")" BRAIN_CHECK_STUB_SELF="$(native "$T/self.txt")" bash "$S" --cached 2>&1)
+[ -z "$out" ] && ok "--cached without a run and without a result says nothing" || bad "no-run, no result: '$out'"
+
 # A commit after the stored result (2026-10-28: a self-test red at 12:44, fixed at 13:00, still
 # read FAILURE at the 13:48 start): the reused result says that commits came after it.
 G="$T/cachedgit"; mkdir -p "$G/.claude-state"

@@ -45,6 +45,12 @@ te "python3.12 -c that writes names its target" "python3.12 -c \"open('out/q.jso
 got=$(node -e 'const child=`const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27d=\\""+"a".repeat(20000)+"\\"; open(\\"docs/x.md\\",\\"w\\").write(d)\x27")))`;
   process.stdout.write(require("child_process").spawnSync(process.execPath,["-e",child,process.argv[1]],{timeout:8000,encoding:"utf8"}).stdout||"no answer in 8 s")' "$S")
 [ "$got" = '["docs/x.md"]' ] && ok "inline code with a 20000-character word: its target, in time" || bad "a long word in inline code: got $got"
+# a loop variable is no constant, and a line that repeats `for p` gets its answer in time (8 kB took 7.7 s as one pattern)
+te "python: a name bound by a loop keeps every literal" "python3 -c \"p='out/a.js'; [open(p,'wb') for p in ['in/a.js']]\"" '["in/a.js","out/a.js"]'
+te "python: a loop over another name leaves the constant (control)" "python3 -c \"p='out/a.js'; [open(p,'w') for q in ['in/a.js']]\"" '["out/a.js"]'
+got=$(node -e 'const child=`const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27p=\\"docs/x.md\\"; "+"for p ".repeat(4000)+"; open(p,\\"w\\")\x27")))`;
+  process.stdout.write(require("child_process").spawnSync(process.execPath,["-e",child,process.argv[1]],{timeout:8000,encoding:"utf8"}).stdout||"no answer in 8 s")' "$S")
+[ "$got" = '["docs/x.md"]' ] && ok "inline code with 4000 x 'for p': its target, in time" || bad "a repeated for: got $got"
 # third review of #1073: the separators on request, and a Windows path in double quotes keeps its backslashes
 got=$(node -e 'const p=[];require(process.argv[1]).segments(process.argv[2],p);process.stdout.write(p.join(" "))' "$S" 'a | b |& c; d $(e) && (f "|")')
 [ "$got" = '| | ; $( && (' ] && ok "segments hands back its separators" || bad "separators: got $got"
