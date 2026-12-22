@@ -14,7 +14,16 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/brain/.claude"
 KEY="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
-printf 'process.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
+# the fake gh: `api <path>` answers from $T/api.json (a path it does not know fails like gh does), everything else is the PR
+cat > "$T/gh.js" <<'JS'
+const fs = require('fs'), path = require('path');
+if (process.argv[2] === 'api' && /^repos\//.test(process.argv[3] || '')) {
+  const f = path.join(path.dirname(process.argv[1]), 'api.json');
+  const a = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8'))[process.argv[3]] : undefined;
+  if (a === undefined) { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
+  process.stdout.write(JSON.stringify(a));
+} else process.stdout.write(fs.readFileSync(process.env.PR_JSON, 'utf8'));
+JS
 
 pr() { node -e 'process.stdout.write(JSON.stringify({body: process.argv[1], comments: JSON.parse(process.argv[2]).map((b) => ({body: b}))}))' "$1" "$2" > "$T/pr.json"; }
 probe() { # $1 label, $2 command, $3 block|allow, [$4 OS, default darwin]
@@ -79,12 +88,14 @@ probe "a statement, no request" "$M" allow
 spr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", body: process.argv[1], comments: JSON.parse(process.argv[2]).map((b) => ({body: b}))}))' "$1" "$2" > "$T/pr.json"; }
 printf '{}\n' > "$T/deps.json"
 printf '{"required_os": ["Windows"]}\n' > "$T/deps-win.json"
-sprobe() { # same as probe, with the suite seam: $4 deps file or none, $5 OS
+sprobe() { # same as probe, with the suite seam: $4 deps file or none, $5 OS, $6 text a block must carry
   local out rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" \
           MERGE_REQUEST_GATE_GH="$(native "$T/gh.js")" MERGE_REQUEST_GATE_OS="${5-win32}" MERGE_REQUEST_GATE_DEPS="$4" node "$(native "$GATE")" 2>&1); rc=$?
-  if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
+  if [ "$rc" -eq 2 ]; then
+    [ "$3" = block ] || { bad "$1 blocked: ${out:0:160}"; return; }
+    case "$out" in *"${6-}"*) ok "$1 blocks" ;; *) bad "$1 blocks without saying '$6': ${out:0:160}" ;; esac
   else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
 }
 D="$(native "$T/deps.json")"
@@ -233,10 +244,35 @@ sprobe "Windows FAIL with pass words after it (control, blocked before too)" "$M
 # 2026-10-28 (#157): an earlier head separated only by "update branch" merges still counts.
 cpr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "fff0000aaa", body: "feat: x", commits: JSON.parse(process.argv[2]), comments: JSON.parse(process.argv[1]).map((b) => ({body: b}))}))' "$1" "$2" > "$T/pr.json"; }
 OKS='["macOS OK at `abc1234`", "Windows OK at `abc1234`"]'
-cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"Merge branch '"'"'main'"'"' into fix/x"}]'
-sprobe "OKs at the head before an update-branch merge" "$M" allow "$D"
+# mapi <second parent is ahead of the base by n> <patch before> <patch after> [<own parent>]: head fff0000aaa merges
+# ba5e000 into the own parent (default abc1234def, the commit the OKs name)
+mapi() { node -e 'const [n, a, b, own] = process.argv.slice(1), f = (p) => ({files: [{filename: "x.py", status: "modified", patch: p}]});
+  process.stdout.write(JSON.stringify({"repos/o/r/commits/fff0000aaa": {parents: [{sha: own}, {sha: "ba5e000"}]},
+    "repos/o/r/commits/abc1234def": {parents: [{sha: "0ld0000"}]}, "repos/o/r/commits/eee1111bbb": {parents: [{sha: "abc1234def"}]},
+    "repos/o/r/compare/main...ba5e000": {ahead_by: Number(n)},
+    ["repos/o/r/compare/ba5e000..." + own]: f(a), "repos/o/r/compare/ba5e000...fff0000aaa": f(b)}))' "$1" "$2" "$3" "${4-abc1234def}" > "$T/api.json"; }
+SAME1=$'@@ -1,2 +1,3 @@\n ctx\n+mine'; SAME2=$'@@ -9,2 +9,3 @@\n other\n+mine'
+mhead() { cpr "$OKS" "$(node -e 'process.stdout.write(JSON.stringify([{oid: "abc1234def", messageHeadline: "fix: x"}, {oid: "fff0000aaa", messageHeadline: process.argv[1]}]))' "$1")"; }
+mapi 0 "$SAME1" "$SAME2"
+# 2026-12-14: git's own line for a merge of the fetched base, and a hand-written one, dropped both OKs
+for h in "Merge branch 'main' into fix/x" "Merge remote-tracking branch 'origin/main' into fix/x" "bring the branch up to date"; do
+  mhead "$h"
+  sprobe "OKs at the head before a base merge named: $h" "$M" allow "$D"
+done
+mapi 0 "$SAME1"$'\n+' "$SAME2"
+sprobe "a base merge that differs by a blank line only (the CHANGELOG of 2026-12-14)" "$M" allow "$D"
+mapi 3 "$SAME1" "$SAME2"
+mhead "Merge branch 'feature-y' into fix/x"
+sprobe "a merged feature branch the base does not hold" "$M" block "$D"
+mapi 0 "$SAME1" "$SAME2"$'\n+slipped in'
+mhead "Merge branch 'main' into fix/x"
+sprobe "a base merge that changes a line of the PR itself" "$M" block "$D"
+rm "$T/api.json"
+sprobe "a base merge GitHub does not answer about (rate limit)" "$M" block "$D" win32 "could not be read from GitHub"
+printf '{"repos/o/r/commits/fff0000aaa": {"parents": [{"sha": "abc1234def"}]}}' > "$T/api.json"
 cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"fix: second change"}]'
 sprobe "OKs at an older head before a real commit" "$M" block "$D"
+mapi 0 "$SAME1" "$SAME2" eee1111bbb
 cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"eee1111bbb","messageHeadline":"fix: y"},{"oid":"fff0000aaa","messageHeadline":"Merge branch '"'"'main'"'"' into fix/x"}]'
 sprobe "update-branch merge after a real commit past the OK" "$M" block "$D"
 
@@ -249,6 +285,7 @@ rpr '[]' '[]'
 probe "no CI at all (control)" "$M" allow
 rpr '[{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}]' '[]'
 probe "CI red" "$M" block
+probe "CI red, the marker of an answered request does not cover it" "$M # REQUEST-ANSWERED: shared-memory reply 2026-10-24" block
 probe "CI red, marker says why" "$M # CI-RED-OK: flaky runner, rerun green on main" allow
 rpr '[{"name":"lint","status":"IN_PROGRESS","conclusion":""}]' '[]'
 probe "CI still running" "$M" block
@@ -258,6 +295,7 @@ rpr '[{"context":"ci/legacy","state":"FAILURE"}]' '[]'
 probe "a failed commit status" "$M" block
 rpr '[]' "[\"**Finding:** the guard misses \`x\` <!-- instance-key: $KEY -->\"]"
 probe "own finding open" "$M" block
+probe "own finding open, the marker of an answered request does not cover it" "$M # REQUEST-ANSWERED: shared-memory reply" block
 probe "own finding, marker names where it closed" "$M # FINDING-CLOSED: follow-up PR #9" allow
 rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"Fixed at head, OK <!-- instance-key: $KEY -->\"]"
 probe "own finding, later own OK" "$M" allow

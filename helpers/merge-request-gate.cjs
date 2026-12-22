@@ -12,7 +12,8 @@
  * asks (counter-check, please, run, check, test, verify). Not a request when
  * the body carries this instance's key — the PR is our own and the request goes to the others.
  * ANSWERED: a comment that carries this instance's key and names the same OS.
- * Override, said in the call: `# REQUEST-ANSWERED: <where it was answered>`.
+ * Override, said in the call: `# REQUEST-ANSWERED: <where it was answered>` - for this check only; until 2026-12-22 it
+ * switched off the three below as well, red CI and an open finding included.
  *
  *
  * SECOND CHECK — every required OS at the head (CONVENTIONS §11: "A merge checked on ONE system
@@ -139,22 +140,51 @@ function readDeps(t) {
   }
 }
 
-const BASE_MERGE_RX = /^Merge branch '[^']+' into /;
+/** GitHub's answer to `gh api <path>` as JSON; the fixture's fake gh answers in its place. */
+function api(path) {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  return JSON.parse(execFileSync(fake ? process.execPath : 'gh', [...(fake ? [fake] : []), 'api', path],
+    { encoding: 'utf8', timeout: 10000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
+}
+
+/** What `base...head` changes, file by file: the added and removed lines in order, without their place in the file and without blank ones. A file
+ * GitHub shows no patch for (binary, too long) counts by its blob. null when the list may be cut off (300 files). */
+function ownChange(repo, base, head) {
+  const files = api(`repos/${repo}/compare/${base}...${head}`).files || [];
+  if (files.length >= 300) return null;
+  return JSON.stringify(files.map((f) => [f.filename, f.status, typeof f.patch === 'string'
+    ? f.patch.split('\n').filter((l) => /^[+-]\s*\S/.test(l)) : f.sha]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+}
 
 /**
- * Short shas that count as "the head": the head itself, plus every earlier head that only a
- * base-branch merge separates from it (GitHub's "update branch" writes `Merge branch 'main' into
- * <branch>` and changes no line of the PR's own diff). Measured 2026-10-28, agent-brain #157: the
- * ruleset "branches up to date" forces that update after every merge on main, which moved the
- * head away from both OS checks and blocked a PR whose content had not changed.
+ * Is this commit only a merge of the base branch? Read from its content, never its headline: two parents, the second one a
+ * commit of the base branch, and the PR's own change the same before and after. Returns the first parent, or null.
+ * Until 2026-12-22 the headline decided (`Merge branch '...' into`). That dropped valid checks when git wrote `Merge
+ * remote-tracking branch 'origin/main' into ...` or a hand wrote the line (2026-12-14, two suite PRs checked again for
+ * nothing), and it kept old checks over a merged feature branch nobody had looked at.
  */
-function headShas(pr) {
-  const out = [String(pr.headRefOid || '').slice(0, 7)];
-  const commits = Array.isArray(pr.commits) ? pr.commits : [];
-  for (let i = commits.length - 1; i > 0 && BASE_MERGE_RX.test(String(commits[i].messageHeadline || '')); i--) {
-    out.push(String(commits[i - 1].oid || '').slice(0, 7));
+function baseMergeParent(t, base, sha) {
+  const parents = (api(`repos/${t.repo}/commits/${sha}`).parents || []).map((p) => p.sha);
+  if (parents.length !== 2) return null;
+  const [own, other] = parents;
+  if (api(`repos/${t.repo}/compare/${encodeURIComponent(base)}...${other}`).ahead_by !== 0) return null;
+  const before = ownChange(t.repo, other, own);
+  return before !== null && before === ownChange(t.repo, other, sha) ? own : null;
+}
+
+/**
+ * Short shas that count as "the head": the head itself, plus every earlier head that only a base-branch merge separates
+ * from it. Measured 2026-10-28, agent-brain #157: the ruleset "branches up to date" forces such a merge after every
+ * merge on main, which moved the head away from both OS checks and blocked a PR whose content had not changed.
+ */
+function* headShas(pr, t) {
+  let sha = String(pr.headRefOid || '');
+  const mine = new Set((Array.isArray(pr.commits) ? pr.commits : []).map((c) => String(c.oid || '')));
+  for (let n = 0; sha && n < 20; n++) {
+    yield sha.slice(0, 7);
+    if (!mine.has(sha)) return;
+    sha = baseMergeParent(t, String(pr.baseRefName || 'main'), sha);
   }
-  return out.filter(Boolean);
 }
 
 /** Required systems without an OK line at the head: [] when covered or not a suite. */
@@ -229,15 +259,20 @@ function uncovered(pr, deps, repo, nr) {
     }
   }
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
-  const shas = headShas(pr);
-  if (!shas.length) return [];
+  if (!pr.headRefOid) return [];
   // the body is the author's own text: no context, so no block in it is ever trusted
   const texts = [{ x: String(pr.body || ''), prose: true, ctx: null },
-    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))]
-    .filter(({ x }) => shas.some((s) => x.includes(s)));
+    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))];
   const byCi = ciProof(repo);
-  return want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os))
-    && !texts.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
+  let gone = want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os)));
+  const shas = [];
+  if (gone.length) for (const sha of headShas(pr, { repo, nr })) {   // an earlier head is looked up only while a system is still missing
+    shas.push(sha);
+    const at = texts.filter(({ x }) => shas.some((s) => x.includes(s)));
+    gone = gone.filter((os) => !at.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
+    if (!gone.length) break;
+  }
+  return gone;
 }
 
 /** A merge whose PR cannot be read is held: passing it dropped every check below in silence (the dispatcher shows a
@@ -254,22 +289,23 @@ function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
   if (!merges(cmd, input.tool_name === 'PowerShell')) return 0;
-  if (/#\s*REQUEST-ANSWERED:\s*\S/.test(cmd)) return 0;
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
   const t = target(cmd, input.tool_name === 'PowerShell');
   if (!t) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
   try { pr = readPr(t); } catch (e) { return unread(t, 'the PR', e); }  // CHECK-OK: unread() holds the merge
-  const blocked = requestOpen(pr, key, t) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
+  const answered = /#\s*REQUEST-ANSWERED:\s*\S/.test(cmd);   // answers the request, nothing else
+  const blocked = (!answered && requestOpen(pr, key, t)) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
     || headFindingOpen(pr, key, t, cmd);
   if (blocked) return blocked;
   if (/#\s*BETA-MERGE:\s*\S/.test(cmd)) {
     console.error('merge-request-gate: merged as a beta (BETA-MERGE) - say in the PR which system was checked and which is open');
     return 0;
   }
-  let gone;
-  try { gone = uncovered(pr, readDeps(t), t.repo, t.nr); } catch (e) { return unread(t, 'the dependencies.json (which systems must be checked)', e); }  // CHECK-OK: unread() holds the merge
+  let deps, gone;
+  try { deps = readDeps(t); } catch (e) { return unread(t, 'the dependencies.json (which systems must be checked)', e); }  // CHECK-OK: unread() holds the merge
+  try { gone = uncovered(pr, deps, t.repo, t.nr); } catch (e) { return unread(t, 'the commits (does the last one only merge the base?)', e); }  // CHECK-OK: unread() holds the merge
   if (!gone.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +
