@@ -182,7 +182,7 @@ def missing(core, tip, named=()):
     A branch merged into the train that then takes the train in as a FAST-FORWARD and grows looks in the graph like one
     freshly cut from the train: its earlier commits read as the train's. `named`, the declaration's `core_commit`, tells
     the two apart: one from before the branch's start on the train is counted beside the tip. Limits: a commit made after
-    that `core_commit` and before the fast-forward stays unseen, and so does every earlier one when none is named (--check
+    that `core_commit` and before the fast-forward stays unseen, and so does every earlier one when no such commit is named (--check
     says so where the branch starts at a merge of the train, graph_blind); likewise a side branch that reached the train
     before it came into this one, and a train fast-forwarded to the branch."""
     if git(core, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
@@ -200,13 +200,13 @@ def core_commits(decl, keys):
 
 
 def graph_blind(core, tip, named):
-    """The branch starts at a merge of the train - cut there, or fast-forwarded to it - and no `core_commit` tells which.
-    Never when core/ contains the tip itself: then it has all of its history."""
+    """The branch starts at a merge of the train - cut there, or fast-forwarded to it - and no `core_commit` from
+    before that start tells which: one made after it says nothing about the time before (review of #1199). Never when core/ contains the tip itself: then it has all of its history."""
     if git(core, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
         return False
     start = not_own(core, tip)[2]
     return (bool(start) and git(core, "rev-parse", "--verify", "-q", start + "^2").returncode == 0
-            and not any(of_branch(core, c, tip) for c in named))
+            and not any(of_branch(core, c, start) for c in named))
 
 
 def behind(repo, decl, fetch=True):
@@ -378,7 +378,7 @@ def main(argv):
     if not a.check and git(core, "status", "--porcelain", "--untracked-files=no").stdout.strip():
         print(f"FAIL alpha-catch-up: {core} has tracked local changes - commit or restore them first, nothing merged")
         return 1
-    rc = 0
+    rc = unseen = 0
     for b, keys, n, tip, note in rows:
         who = ", ".join(keys)
         stale = f" ({note}; counted from the last fetched ref, which may be stale)" if note else ""
@@ -394,8 +394,8 @@ def main(argv):
                 rc = rc if a.check else 1
             else:
                 blind = graph_blind(core, tip, core_commits(decl, keys))
-                print(f"ok {b} ({who}): core/ carries it" + (" as far as the graph shows: the branch starts at a merge of the "
-                      "train, own commits from before that are not seen - name one in core_commit" if blind else ""))
+                unseen += blind
+                print(f"ok {b} ({who}): core/ carries it" + (" (*)" if blind else ""))
             continue
         if a.check:
             print(f"!! {b} ({who}): {n} commit(s) ahead of core/{stale} - python3 core/scripts/alpha_catch_up.py (or `python`)")
@@ -424,6 +424,9 @@ def main(argv):
             rc = 1
             continue
         print(f"stacked {b} ({who}): {n} new commit(s){stale}, core/ now {git(core, 'rev-parse', '--short', 'HEAD').stdout.strip()}")
+    if unseen:   # one line for all: on one brain 44 of 71 branches are cut from a merge of the train
+        print("(*) as far as the graph shows: the branch starts at a merge of the train. Was it merged before that and then "
+              "fast-forwarded, its commits from before are not seen - name the first of them in core_commit")
     return rc
 
 

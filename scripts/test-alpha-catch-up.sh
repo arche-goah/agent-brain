@@ -192,9 +192,11 @@ declf() { printf '{"alpha":{"x#1":{"kind":"unreleased","until":"2099-01-01","cor
 declf ",\"core_commit\":\"$f1\""
 out=$(ACUQ); [[ $out == *"feat/f"*"1 commit(s) ahead"* ]] && ok "fast-forwarded to the train, then grew: core_commit names the merged one, it is missing" || bad "ff, named: $out"
 declf ""
-out=$(ACUQ); [[ $out == *"ok feat/f"*"as far as the graph shows"*"core_commit"* ]] && ok "  ... no core_commit: --check says what it cannot see" || bad "ff, unnamed: $out"
+out=$(ACUQ); [[ $out == *"ok feat/f"*"(*)"*"as far as the graph shows"*"core_commit"* ]] && ok "  ... no core_commit: --check says what it cannot see" || bad "ff, unnamed: $out"
 declf ",\"core_commit\":\"$fm\""
 out=$(ACUQ); [[ $out == *"ok feat/f"*"as far as the graph shows"* ]] && ok "  ... a core_commit that is a step of the train counts nothing foreign" || bad "ff, train commit: $out"
+declf ",\"core_commit\":\"$f2\""   # the usual value after re-wiring (review of #1199: the note went silent exactly then)
+out=$(ACUQ); [[ $out == *"ok feat/f"*"(*)"*"as far as the graph shows"* ]] && ok "  ... core_commit names the newest wired commit: the note stays" || bad "ff, newest: $out"
 git -C "$T/q/core" cherry-pick "$f1" >/dev/null; declf ",\"core_commit\":\"$f1\""
 out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... both wired, carried, nothing left to say (control)" || bad "ff, both: $out"
 declf ""; git -C "$T/q/core" merge -q --no-edit "$f2" >/dev/null 2>&1

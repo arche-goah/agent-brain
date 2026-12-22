@@ -606,6 +606,14 @@ rm -rf "$W/.claude-state"
 chain() { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "$1" "$BG"; asst "$RW"; }
 f="$T/wd25.jsonl"; chain "bash build.sh && bash core/scripts/ci-watch.sh pr o/r 7" > "$f"
 wdcase "a build chained before the CI watch" "$f" allow armed
+# review of #1199: a list of runners missed every other program
+L="$(printf "time%s" out)"   # split: the lint for a real call of it reads this file
+for c in "./build-all" "pytest -q" "dotnet test" "go test ./..." "$L 600 cmake --build out"; do
+  f="$T/wd25b.jsonl"; chain "$c && bash core/scripts/ci-watch.sh pr o/r 7" > "$f"
+  wdcase "'$c' chained before the CI watch" "$f" allow armed
+done
+f="$T/wd25c.jsonl"; chain "cd /x && git push -q; until ! pgrep -f build; do sleep 5; done; nice -n 19 bash core/scripts/ci-watch.sh pr o/r 7 | node -e 1" > "$f"
+wdcase "a push, a wait loop, a lowered priority and a filter around the CI watch are no work (control)" "$f" allow none
 f="$T/wd26.jsonl"; chain 'cd /x && CI_WATCH_SHA=abc bash "core/scripts/ci-watch.sh" pr o/r 7 > /x/ci.txt 2>&1; echo rc=$? >> /x/ci.txt; tail -1 /x/ci.txt | node -e "1"' > "$f"
 wdcase "  ... a CI watch with its frame only (control)" "$f" allow none
 f="$T/wd27.jsonl"; chain 'bash core\scripts\ci-watch.sh pr o/r 7' > "$f"

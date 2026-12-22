@@ -248,6 +248,46 @@ import $KE is read as a sentence here
 the Function $SI Lib entry is one form
 user32.dll $SCP is an entry point, r.exe a name
 TEXTS
+# --- review of #1199 (Windows instance): text about the API inside a message was read as code again. What a command hands to
+# git or gh as a message runs nowhere; the same words stay code where they could go on to something that runs them.
+C='git commit -m'; P='gh pr comment 1 --body'; U=https://example.com/api
+while IFS= read -r c; do
+  expect "message: $(printf '%s' "$c" | tr -d '`' | cut -c1-90)" allow "$(call Bash "{\"command\":$(js "$c")}")"
+done <<MSGS
+$C "no-input-control: hold $SI, $KE, $MEV and $SCP"
+$C "see [$SI]($U) for the form"
+$P "The guard holds [$SCP]($U) and [$SI]($U)."
+$P "held names: [$SI, $KE, $MEV]"
+$P "held names: {$SI, $KE} and more"
+$P "input calls($SI, $KE) stay held"
+$P "old form => $SI now held"
+cd /x && git -C /x add a && git -C /x commit -q -am "f = $SI is held; $SK \"a\" too" 2>&1 | tail -2
+gh api repos/o/r/issues/1/comments -f body="calls($SI, $KE)" --jq .id
+MSGS
+expect "message: from PowerShell" allow "$(call PowerShell "{\"command\":$(js "$C 'calls($SI, $KE)'; git status")}")"
+printf 'print("the page [%s](%s) and [%s](docs/keys.md)")\n' "$SI" "$U" "$KE" > "$T/gen_docs.py"
+expect "text: a program that prints Markdown links" allow "$(call Bash "{\"command\":$(js "$P3 gen_docs.py")}")"
+expect "  ... and writing it" allow "$(call Write "$(wr /x/gen_docs.py "$(cat "$T/gen_docs.py")")")"
+expect "text: an echo that ends in the name" allow "$(call Bash "{\"command\":$(js "echo \"the guard holds $SI\" >> docs/list.md")}")"
+while IFS= read -r c; do
+  expect "  ... code: $(printf '%s' "$c" | tr -d '`' | cut -c1-90)" deny "$(call Bash "{\"command\":$(js "$c")}")"
+done <<CODE
+$C "\$($P3 -c 'u.$SI(1)')"
+$C "u.$SI(1)" && git log -1 --format=%B | $P3 -
+$C "u.$SI(1)"; git log -1 --format=%B > k; $P3 k
+$C "u.$SI(1)"; git log -1 --format=%B | tee k.py
+$C "u.$SI(1)"; git log -1 --format=%B > k; chmod +x k; ./k
+$C "u.$SI(1)"; git log -1 --format=%B --output=k; ./k
+$C "u.$SI(1)"; $P3 -c "\$(git log -1 --format=%B)"
+$C "u.$SI(1)"; $P3 .git/COMMIT_EDITMSG
+GIT_EDITOR=$P3 git commit -e -m "u.$SI(1)"
+git -c alias.x=!$P3 commit -m "u.$SI(1)"
+$C "text"; $P3 -c "u.$SI(1)"
+gh workflow run x.yml -f code="u.$SI(1)"
+gh api repos/o/r/dispatches -f code="u.$SI(1)"
+$P3 x.py git commit -m "u.$SI(1)"
+CODE
+expect "  ... code: the VBA statement without a space (control)" deny "$(call Write "$(wr /x/a.bas "$SK\"a\", True")")"
 # the same names in a commit text of several lines and in a ledger line a command appends
 expect "text: a commit body whose lines begin with the name" allow "$(call Bash "{\"command\":$(js "$(printf 'git commit -F - <<E\nfix: input\n\n%s with a variable is held again,\n%s title too.\n%s title: held again\n- the form: %s keys\nE' "$SK" "$AA" "$AA" "$SK")")}")"
 expect "text: a ledger line appended by a command" allow "$(call Bash "{\"command\":$(js "echo '- [ ] $SK keys (no literal) passes the guard' >> docs/list.md; $P3 reconcile.py")}")"

@@ -76,6 +76,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
+const { segments, commandWords } = require('./shell-segments.cjs');
 const { autonomousMode, answers, promptText, HOOK_ECHO: PROMPT_ECHO } = require('./autonomous-mode.cjs');
 const { isTranscriptRecord, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
@@ -97,10 +98,16 @@ const startsRun = (b) => b.name === 'Monitor' || b.name === 'Workflow' || b.name
 /** A run that only observes: a persistent Monitor, or a watcher script (collab-watch, ci-watch, watch-pr, wait-link ...)
  *  as a Monitor or in the background. It carries a RUNNING line, but nothing dies when it stays silent (keepWatchdog). */
 const WATCHER_SCRIPT = /(?:^|[\s"'/\\])(?:[\w-]+-watch|watch-[\w-]+|wait-[\w-]+)\.sh\b/;
-/** A part of a chained command that runs something else than a watcher (`bash build.sh && bash ci-watch.sh ...`): that
- *  command works. Only the head of a part counts - `cd`, `echo rc=$?`, `git fetch` or a filter after a pipe is no work. */
-const WORK_PART = /^\s*(?:(?:do|then|time|nohup|exec|\w+=\S*)\s+)*(?:(?:\S*[\\/])?(?:bash|sh|zsh|pwsh|powershell|node|python[\d.]*|py|npm|npx|pnpm|yarn|make|cargo)(?:\.exe)?\s|\S+\.(?:sh|ps1|py|c?js)\b)/i;
-const runsWork = (cmd) => cmd.replace(/["']/g, '').replace(/\|\|/g, ';').split(/[;&\n]/).some((p) => WORK_PART.test(p) && !WATCHER_SCRIPT.test(p));
+/** A part of a chained command that runs something else than a watcher (`./build-all && bash ci-watch.sh ...`): that
+ *  command works. Any program counts except the ones that only prepare, print or read (review of #1199: a list of runners
+ *  missed every other program); what stands behind a pipe filters. */
+const NO_WORK = /^(?:cd|pushd|popd|echo|printf|export|unset|set|shopt|source|\.|:|true|false|exit|return|break|continue|for|case|esac|done|fi|\}|\)|test|\[{1,2}|\]{1,2}|sleep|wait|kill|trap|read|local|date|pwd|ls|cat|head|tail|wc|grep|rg|sed|awk|jq|tr|cut|sort|uniq|diff|find|stat|mkdir|touch|rm|cp|mv|seq|command|which|pgrep|ps|ping|git|gh)(?:\.exe)?$/i;
+const LIMITS = /\b(?:nice(?:\s+-n)?\s+-?\d+|timeout\s+(?:-\S+\s+)*\d\S*)\s+/g;   // `nice -n 19 <program>`: the program counts
+const runsWork = (cmd) => {
+  const seps = [];
+  return segments(cmd.replace(/\\(?=\w)/g, '/').replace(LIMITS, ''), seps).some((seg, i) => seps[i - 1] !== '|'
+    && commandWords(seg).some((w) => !NO_WORK.test(w.replace(/^.*\//, '')) && !WATCHER_SCRIPT.test(w)));
+};
 const observes = (b) => {
   const cmd = (b.input && b.input.command) || '';
   return (b.name === 'Monitor' && b.input && b.input.persistent === true)

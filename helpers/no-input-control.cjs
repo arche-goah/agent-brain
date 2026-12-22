@@ -24,6 +24,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { shellSegments, withoutPublished, ghWrites } = require('./published-text.cjs');
 
 const j = (...p) => p.join('');
 const WIN_API = `(?:${[['Send', 'Input'], ['keybd', '_event'], ['mouse', '_event'], ['SetCursor', 'Pos'], ['Send', 'Keys'],
@@ -46,13 +47,14 @@ const WIN_CODE = [
   `[.:"'\\\\]${WIN_API}\\b`,                                               // u.X  N::X  'X'  "user32\X"
   `\\b${WIN_API}${GAP}\\(`,                                                // X(
   `\\b${WIN_API}\\s*\\)\\s*\\(`,                                           // (X)(
-  `\\b${WIN_API},?[ \\t]*(?:["{]|\\d+\\s*,)`,                               // X "a"  X {Enter}  X 2, 0
+  // X "a"  X {Enter}  X 2, 0; a quote right behind the name that ends a string (`echo "uses X"`) is no argument
+  `\\b${WIN_API},?(?:[ \\t]*(?:\\{|\\d+\\s*,)|[ \\t]+"|"(?!\\s*$|[ \\t]*[\\r\\n]|[ \\t]+[|&>]|[);,\\]](?!")))`,
   `\\b(?:Sub|Function)\\s+${WIN_API}\\s+Lib\\s*[\\\\"'\`]|#define\\s+\\w+\\s+${WIN_API}\\b`,   // Declare Sub X Lib "user32"
   `\\b(?:return|yield)\\s+${WIN_API}\\s*(?:[;,}\\n]|$)`,                   // return X
   `\\[\\s*${WIN_API}\\s*\\](?!\\()`,                                       // [X]::Send  $t = [X]
   `\\b${WIN_API}(?:(?:\\s*\\n\\s*)?\\.\\w|::|\\s*\\.\\s*(?:SendWait|Send|Flush)\\b)`,   // X.SendWait
   `\\bimport[\\s\\\\]+(?:\\([\\s\\\\]*)?(?:[\\w.*]+(?:\\s+as\\s+\\w+)?[\\s\\\\]*,(?:[\\s\\\\]|#[^\\n]*\\n)*)*${WIN_API}\\b(?![ \\t]+(?!(?:as|from|hiding|qualified)\\b)[a-z])`,   // import a, X as k (`import X is …` is a sentence)
-  `[\\[{](?:[\\w:\\s]+,)*\\s*(?:["']?\\w+["']?\\s*:\\s*)?${WIN_API}\\s*(?:[,:}\\]]|as\\b)`,   // { X as k }  [X, y]  {1: X}
+  `[\\[{](?:[\\w:\\s]+,)*\\s*(?:["']?\\w+["']?\\s*:\\s*)?${WIN_API}\\s*(?:[,:}]|\\](?!\\((?:[a-z]+://|[./#<]|[\\w./-]+\\.(?:md|html?)\\b))|as\\b)`,   // { X as k }  [X, y]  {1: X}, no Markdown link [X](https://…)
   `,\\s*${WIN_API}(?:\\s+as\\s+\\w+)?\\s*\\}`,                             // {a::{b}, X as k}
   `(?:=>?\\s*(?:[&@]\\s*|\`)?|[&@])${WIN_API}\\b`,                                  // f = X  &X
   `\\w\\((?:[^()\\n]{0,200}[\\s,])?\`?${WIN_API}\`?\\s*[,)]`,              // partial(X, 65)
@@ -147,6 +149,46 @@ function readsOnly(cmd) {
   });
 }
 
+// The text a command hands to git or gh as a message, a title or a body runs nowhere, so no pattern reads it (review of
+// #1199: a commit message that ended in a name, a comment with a list of names were held as code). It stays code - the
+// whole command is read as before - where the text could go on to something that runs it: a `$(…)` or backtick in it or
+// anywhere outside it, a pipe into anything but a reader, a file written, an editor, pager, hooks path,
+// alias or git's own folder named, or a command the shared reader (published-text.cjs) cannot read to its end (a heredoc).
+const GIT_TEXT = /^(?:commit|tag|notes|stash|merge)$/;
+const GH_TEXT = /^(?:pr|issue|release)$/;
+function messageSegment(w) {
+  const prog = String(w[0]).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '');
+  if (prog === 'git') {
+    let i = 1;
+    while (w[i] === '-C') i += 2;
+    return GIT_TEXT.test(w[i] || '');
+  }
+  if (prog !== 'gh') return false;
+  if (w[1] !== 'api') return !!(ghWrites(w) && GH_TEXT.test(w[1]));
+  // an API call: only a comment, review, issue, pull or release, and only its body and title
+  return /\/(?:comments|reviews|issues|pulls|releases)\b/.test(w[2] || '')
+    && w.every((a, i) => !/^(?:-f|-F|--field|--raw-field)$/.test(w[i - 1] || '') || /^(?:body|title)=/.test(a));
+}
+function withoutMessages(cmd, ps) {
+  if (!/\b(?:git|gh)\b/.test(cmd)) return cmd;
+  const segs = shellSegments(cmd, ps);
+  if (!segs) return cmd;
+  const out = [];
+  let at = 0;
+  for (const w of segs.filter(messageSegment)) {
+    const from = w.spans[0][0], to = w.spans[w.length - 1][1], seg = cmd.slice(from, to);
+    out.push(cmd.slice(at, from), withoutPublished(seg, ps) || seg);
+    at = to;
+  }
+  const rest = out.join('') + cmd.slice(at);
+  if (rest === cmd) return cmd;
+  const bare = rest.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' "" ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/g, ' ');
+  if (/[(`]/.test(ps ? rest : bare) || /\$\(|`/.test(rest) || /EDITOR|PAGER|HOOKSPATH|ALIAS\.|\bGIT_\w+=|\.git\b/i.test(rest)) return cmd;
+  if (bare.replace(/\|\|/g, ';').split(/[;&\n]/).some((part) => part.split('|').slice(1).some((p) => !READ_ONLY.test(p.trim().split(/\s+/)[0])))) return cmd;
+  if (/[<>]|\s--output\b/.test(bare)) return cmd;
+  return rest;
+}
+
 function texts(toolName, ti, cwd) {
   const out = [];
   if (!ti || typeof ti !== 'object') return out;
@@ -236,6 +278,9 @@ function check(toolName, toolInput, cwd, instance) {
   const inst = instance || { patterns: [], allow: {} };
   if (TOOL_NAME.test(toolName || '') && !inst.allow['computer-control-tool']) {
     return { id: 'computer-control-tool', reason: 'a tool that controls the computer the person is sitting at' };
+  }
+  if (typeof (toolInput || {}).command === 'string') {
+    toolInput = { ...toolInput, command: withoutMessages(toolInput.command, toolName === 'PowerShell') };
   }
   if (typeof (toolInput || {}).command === 'string' && HOTKEY_SCRIPT.test(toolInput.command) && !inst.allow['windows-input']) {
     return { id: 'windows-input', reason: 'a hotkey-tool script that sends keys or clicks' };
