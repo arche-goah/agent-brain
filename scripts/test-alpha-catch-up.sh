@@ -158,4 +158,27 @@ git -C "$T/q/core" cherry-pick "$p2" >/dev/null
 out=$(LMQ); [[ $out != *"feat/p"* ]] && ok "merged and gone, carried: silent at the session start" || bad "merged, carried: $out"
 out=$(ACUQ); rc=$?; [[ $rc == 0 && $out == *"ok feat/p"*"gone on origin"* ]] && ok "merged and gone, carried: --check says ok" || bad "check gone: rc=$rc $out"
 
+# review of #1182: a branch merged into the train that then grew is no ancestor of the train - its merged commit was
+# excluded with the train, and core/ lacking it read "carries it". Both ways into the train: its own merge (feat/g), and
+# through a branch stacked on it (feat/s). core/ picks the new commit first, then the merged one.
+grow() { # $1 branch, $2 the branch that is merged into the train
+  local b="$1" c="${1#feat/}" c1 c2
+  git -C "$D" checkout -q -b "$b" main; put "${c}1.txt" 1 "${c}1"; c1=$(git -C "$D" rev-parse HEAD)
+  [ "$2" = "$b" ] || { git -C "$D" checkout -q -b "$2"; put "${c}top.txt" t "${c}top"; }
+  git -C "$D" checkout -q train/next; git -C "$D" merge -q --no-ff --no-edit "$2"; put "${c}after.txt" a "${c}after"
+  # a foreign branch comes into the train after that, and with the train into the branch: not its own
+  git -C "$D" checkout -q -b "feat/other-$c"; put "${c}other.txt" o "${c}other"; git -C "$D" checkout -q train/next
+  git -C "$D" merge -q --no-ff --no-edit "feat/other-$c"
+  git -C "$D" checkout -q "$b"; git -C "$D" merge -q --no-ff --no-edit train/next; put "${c}2.txt" 2 "${c}2"; c2=$(git -C "$D" rev-parse HEAD)
+  git -C "$D" push -q origin train/next "$b"; git -C "$T/q/core" fetch -q origin train/next
+  printf '{"alpha":{"x#1":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#3","core_branch":"%s"}}}' "$b" > "$T/q/.claude/rules/local-machinery.json"
+  out=$(ACUQ); [[ $out == *"$b"*"2 commit(s) ahead"* ]] && ok "$3, then grew: both commits missing" || bad "$3, grew, none: $out"
+  git -C "$T/q/core" cherry-pick "$c2" >/dev/null
+  out=$(ACUQ); [[ $out == *"$b"*"1 commit(s) ahead"* ]] && ok "$3, then grew: only the new one wired, the merged one is missing" || bad "$3, grew, new only: $out"
+  git -C "$T/q/core" cherry-pick "$c1" >/dev/null
+  out=$(ACUQ); [[ $out == *"ok $b"* ]] && ok "$3, then grew: both wired, carried (control)" || bad "$3, grew, both: $out"
+}
+grow feat/g feat/g "merged into the train"
+grow feat/s feat/s-top "merged through a stacked branch"
+
 fixture_end

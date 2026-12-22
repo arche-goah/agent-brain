@@ -120,27 +120,58 @@ def fetch_all(core, names):
 TRAIN = "refs/remotes/origin/train/next"
 
 
+def not_own(core, tip):
+    """What `train/next` has besides the branch: (rev-list exclusions, set of commits). The whole train while it holds none
+    of the branch's commits, else the train before the first of them came in, plus what came in later without one - also
+    when the branch grew after that merge (review of #1182: its merged commits were excluded with the train, and one
+    core/ lacked read as carried). Nothing when no commit of the branch can be told from the train's (an empty branch,
+    or one fast-forwarded into it): everything core/ lacks is counted then."""
+    train = git(core, "rev-list", "--first-parent", TRAIN).stdout.split()
+    on_train, own = set(train), []
+    for c in git(core, "rev-list", "--first-parent", tip).stdout.split() if train else ():
+        if c in on_train:
+            break
+        own.append(c)
+    if not own:
+        return [], set()
+    since = set(git(core, "rev-list", "--ancestry-path", f"{own[-1]}..{TRAIN}").stdout.split())
+    first = next((n for n in range(len(train) - 1, -1, -1) if train[n] in since), None)
+    if first is None:
+        return ["^" + TRAIN], set()
+    log = git(core, "log", "--format=%H %P", f"{train[first]}^1..{TRAIN}").stdout.splitlines()
+    parents = {ln.split()[0]: ln.split()[1:] for ln in log}
+
+    def reach(todo, within):
+        got = set()
+        while todo:
+            c = todo.pop()
+            if c in within and c not in got:
+                got.add(c)
+                todo += parents[c]
+        return got
+
+    left, theirs = set(parents), set()
+    for m in reversed(train[:first + 1]):   # oldest first: what each step of the train brought in
+        brought = reach([m], left)
+        left -= brought
+        theirs |= brought - reach([c for c in own if c in brought], brought)
+    return [f"^{train[first]}^1"], theirs
+
+
 def missing(core, tip):
     """How many of the branch's OWN commits core/ does not carry, by content (patch-id), never by ancestry.
 
     Ancestry counted a commit wired by cherry-pick as missing for ever, and with it every train commit the branch had
     merged in (measured 2026-12-22: 51 of 55 branches "ahead", 8 of them really; four merged fixes that ran nowhere were
-    lost among them). Not own: what `train/next` has besides the branch - for a branch already merged there, the train
-    before that merge. An edit made inside a merge commit is not counted (it has no patch of its own)."""
+    lost among them). Not own: what `train/next` has besides the branch (not_own). Not counted although core/ lacks it: an edit made inside a merge commit (it has no patch of its own), and a commit picked into
+    core/ and reverted there later (its pick is still found)."""
     if git(core, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
         return 0
-    base = []
-    if git(core, "rev-parse", "--verify", "-q", TRAIN).returncode == 0:
-        if git(core, "merge-base", "--is-ancestor", tip, TRAIN).returncode:
-            base = ["^" + TRAIN]
-        else:
-            after = git(core, "rev-list", "--first-parent", "--ancestry-path", f"{tip}..{TRAIN}").stdout.split()
-            if after and git(core, "merge-base", "--is-ancestor", tip, after[-1] + "^1").returncode:
-                base = [f"^{after[-1]}^1"]
-    r = git(core, "rev-list", "--count", "--cherry-pick", "--right-only", "--no-merges", f"HEAD...{tip}", *base)
-    if r.returncode or not r.stdout.strip():   # not measurable is never "nothing missing"
+    base, theirs = not_own(core, tip)
+    r = git(core, "rev-list", "--cherry-pick", "--right-only", "--no-merges", f"HEAD...{tip}", *base)
+    if r.returncode:   # not measurable is never "nothing missing"
         return int(git(core, "rev-list", "--count", f"HEAD..{tip}").stdout.strip() or 1)
-    return int(r.stdout)
+    return len(set(r.stdout.split()) - theirs)
 
 
 def behind(repo, decl, fetch=True):
