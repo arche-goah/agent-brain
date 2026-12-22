@@ -46,7 +46,9 @@ out="$(runb "$(py "$C")")"
 [ -z "$out" ] && ok "python reads a claimed file and writes elsewhere, path from constants: pass" || bad "claimed file only read: pass ($out)"
 out="$(runb "python3 -c \"p='$T/out/x.json'; s=open('$S/list.md').read(); open(p,'w').write(s)\"")"
 [ -z "$out" ] && ok "the same as python -c, through a variable: pass" || bad "python -c, claimed file only read: pass ($out)"
-for c in "d='$S/'; s=open('$S/list.md').read(); open(d+'list.md','w').write(s)" "p='$T/x'; p='$S/list.md'; open(p,'w').write('1')" \
+out="$(runb "python3 -c \"p='/x/RUNNER~1/x.json'; s=open('$S/list.md').read(); open(p,'w').write(s)\"")"
+[ -z "$out" ] && ok "a ~ inside a path (Windows short name) is part of the name: pass" || bad "~ inside a path: pass ($out)"
+for c in "d='$S/'; open(d+'my list~1.md','w').write('1')" "d='$S/'; open(d+'my list.md','w').write('1')" "p='~/x'; s='$S/list.md'; open(p,'w').write(s)" "d='$S/'; s=open('$S/list.md').read(); open(d+'list.md','w').write(s)" "p='$T/x'; p='$S/list.md'; open(p,'w').write('1')" \
          "p='$T/x'${NL}for p in ['$S/list.md']:${NL}  open(p,'w').write('1')" "p='$T/x'${NL}def w(p):${NL}  open(p,'w').write('1')${NL}w('$S/list.md')" \
          "q='$T/x'; p='$S/list.md'; open(q,'w'); open(p,'a').write('1')" "import os as o; q='$T/x'; p='$S/list.md'; f=open(q,'w'); o.replace(q,p)" \
          "import shutil; q='$T/x'; p='$S/list.md'; open(q,'w'); shutil.copy(q,p)" "x='$S/list.md'; p=x if x else '$T/x'; open(p,'w').write('1')"; do

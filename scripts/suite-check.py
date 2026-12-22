@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -39,29 +40,197 @@ SKIP_SUFFIX = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".ico", "
 RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
 
 
+# The core a suite's CI may take the scan from (CONVENTIONS section 9): a fork of the same name is another scanner.
+CORE_REPO = "arche-goah/agent-brain"
+WORKSPACE = {".", "./", "$GITHUB_WORKSPACE", "$GITHUB_WORKSPACE/"}
+# a step or a job that does not run, or whose red does not count; anything but a plain `false` is no promise
+SWITCHED_OFF = re.compile(r"""^\s*(continue-on-error:\s*(?!['"]?false['"]?\s*$)\S|if:\s*['"]?(false|\$\{\{\s*false\s*\}\})['"]?\s*$)""", re.M)
+# a line before the scan that can skip it, move it elsewhere or hide its red (GitHub runs the script with `bash -e`)
+STEERS = re.compile(r"(?:^|[;&|({])\s*(?:(?:if|while|until|for|case|function|cd|pushd|exit|exec|trap|return|eval|source)\b"
+                    r"|\.\s|set\s+\+(?:\w*e|o))|<<|\(\)\s*\{|^\s*\{")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def workflow_steps(text: str):
+    """Yield (step, steps before it in the job, job keys, workflow head) as lists of lines, comments stripped, the step's
+    `- ` replaced by blanks. By indent: the stdlib has no YAML parser."""
+    lines = [re.sub(r"(^|\s)#.*$", "", ln).rstrip() for ln in text.splitlines()]
+
+    def first(a, b, cond):
+        return next((k for k in range(a, b) if lines[k].strip() and cond(k)), b)
+
+    for j in [k for k, ln in enumerate(lines) if re.match(r"jobs:$", ln)]:
+        end = first(j + 1, len(lines), lambda k: _indent(lines[k]) == 0)
+        head = lines[:j] + lines[end:]
+        a = first(j + 1, end, lambda k: True)
+        while a < end:
+            b = first(a + 1, end, lambda k: _indent(lines[k]) <= _indent(lines[a]))
+            key = first(a + 1, b, lambda k: True)
+            st = first(key, b, lambda k: lines[k].strip() == "steps:" and _indent(lines[k]) == _indent(lines[key]))
+            item = first(st + 1, b, lambda k: True)
+            if item < b:
+                dash = _indent(lines[item])
+                stop = first(item, b, lambda k: _indent(lines[k]) < dash
+                             or (_indent(lines[k]) == dash and not lines[k].lstrip().startswith("-")))
+                marks = [k for k in range(item, stop) if lines[k].strip() and _indent(lines[k]) == dash] + [stop]
+                steps = [[lines[m].replace("-", " ", 1), *lines[m + 1:n]] for m, n in zip(marks, marks[1:])]
+                for i, step in enumerate(steps):
+                    yield step, steps[:i], lines[a:st] + lines[stop:b], head
+            a = b
+
+
+def step_script(step: list):
+    """(commands of the step's `run:`, one per logical line; the step's lines without the script)."""
+    key = _indent(next((ln for ln in step if ln.strip()), ""))
+    r = next((k for k, ln in enumerate(step) if _indent(ln) == key and re.match(r"\s*run:(\s|$)", ln)), None)
+    if r is None:
+        return [], step
+    end = next((k for k in range(r + 1, len(step)) if step[k].strip() and _indent(step[k]) <= key), len(step))
+    value, body = step[r].split("run:", 1)[1].strip(), [ln.strip() for ln in step[r + 1:end]]
+    if value.startswith("|"):
+        script = "\n".join(body)
+    elif value.startswith(">"):
+        script = "\n".join(" ".join(para.split("\n")) for para in "\n".join(body).split("\n\n"))
+    else:
+        script = _unquote(" ".join([value, *body]).strip())
+    script = re.sub(r"\$\{\{\s*github\.workspace\s*\}\}|\$\{GITHUB_WORKSPACE\}", "$GITHUB_WORKSPACE", script)
+    script = re.sub(r"\$\{\{.*?\}\}", "$EXPRESSION", script)
+    return [ln for ln in re.sub(r"\\\n", " ", script).split("\n") if ln.strip()], step[:r] + step[end:]
+
+
+def _unquote(value: str) -> str:
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1].replace("''", "'") if value[0] == "'" else value[1:-1].replace('\\"', '"')
+    return value
+
+
+def innermost(key: str, *levels):
+    """The value of `key:` at the innermost level that names it (step, then job, then workflow), or None."""
+    for level in levels:
+        found = re.findall(rf"""(?:^|[\s{{,])["']?{re.escape(key)}["']?:[ \t]*(.*)$""", "\n".join(level), re.M)
+        if found:
+            return _unquote(found[-1].strip())
+    return None
+
+
 def runs_step(text: str, step: str) -> bool:
-    """Does a workflow RUN `step`? Not a comment, not a command switched off: the line that names it must not end in
-    `|| true`, and its step block (from the `- ` item that holds it to the next one at that indent) must not carry
-    `continue-on-error: true` or `if: false`. Weak-checks run 2026-11-29 (S7): a probe suite whose only hit was a
-    comment `# leak-scan.py disabled` plus a step with all three passed with 0 errors."""
-    lines = text.splitlines()
-    for i, ln in enumerate(lines):
-        code = ln.split("#", 1)[0] if not ln.lstrip().startswith("#") else ""
-        if step not in code or re.search(r"\|\|\s*(true|:)\s*$", code):
+    """Does a workflow RUN `step`? Not a comment, a step's name or a command switched off: no `||` behind it that swallows
+    its red, no `continue-on-error` or `if: false` on its step or its job. Weak-checks run 2026-11-29 (S7): a probe suite
+    whose only hit was a comment `# leak-scan.py disabled` plus a step with all three passed with 0 errors."""
+    return any(step in cmd and not re.search(r"\|\|(?!.*\bexit\s+[1-9])", cmd.split(step, 1)[1])
+               for lines, _, job, _ in workflow_steps(text) if not SWITCHED_OFF.search("\n".join(lines + job))
+               for cmd in step_script(lines)[0])
+
+
+def _checkout_gaps(before: list, job: list, head: list):
+    """(gaps, path of the core checkout) from the actions/checkout steps in front of the scan."""
+    def value(step, key):
+        return re.sub(r"\$\{\{\s*env\.(\w+)\s*\}\}", lambda m: innermost(m.group(1), job, head) or "", innermost(key, step) or "")
+
+    suite, core, gaps = False, None, []
+    for step in before:
+        if not re.search(r"""^\s*uses:\s*['"]?actions/checkout@""", "\n".join(step), re.M):
             continue
-        start = i
-        while start > 0 and not re.match(r"\s*- ", lines[start]):
-            start -= 1
-        indent = len(lines[start]) - len(lines[start].lstrip())
-        end = i + 1
-        while end < len(lines) and not (re.match(r"\s*- ", lines[end])
-                                        and len(lines[end]) - len(lines[end].lstrip()) <= indent):
-            end += 1
-        block = "\n".join(lines[start:end])
-        if re.search(r"^\s*-?\s*continue-on-error:\s*true\b|^\s*-?\s*if:\s*(false|\$\{\{\s*false\s*\}\})\s*$", block, re.M):
+        repo, ref, path = (value(step, k) for k in ("repository", "ref", "path"))
+        at_root = path in ("", ".", "./")
+        if not repo or re.fullmatch(r"\$\{\{\s*github\.repository\s*\}\}", repo):
+            full = innermost("sparse-checkout", step) is None and (not ref or "${{" in ref)
+            suite = full if at_root else suite or full
+        elif at_root:
+            suite = False   # it replaces what lay in the workspace
+        if repo.lower() == CORE_REPO:
+            core = path
+            gaps = [] if RELEASE_TAG.match(ref) else [f"the core checkout is not pinned to a release tag (ref: {ref or 'none'})"]
+    if core is None:
+        gaps = [f"its job does not check out the core ({CORE_REPO}) before the scan"]
+    if not suite:
+        gaps.append("the suite's own tree is not checked out in full before the scan (a core checkout needs a `path:`)")
+    return gaps, core
+
+
+def _call_gaps(script: list, n: int, core) -> list:
+    """Is line n of the script the core's scan over the whole tree, with its exit code as the step's? What is not known to
+    be harmless is a gap: argparse takes abbreviated switches and the last --root, a list of bad forms stays open."""
+    steer = next((ln.strip() for ln in script[:n] if STEERS.search(ln)), None)
+    gaps = [f"a line before the scan can skip it, move it or hide its red ({steer}) - give the scan a step of its own"] if steer else []
+    if any("LEAK_NAMES" in ln for ln in script):
+        gaps.append("the script itself touches LEAK_NAMES_*")
+    lex = shlex.shlex(re.sub(r"\s\d?>>?\s*(&\d|[^\s;|&]+)", " ", script[n]), posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    try:
+        words = list(lex)
+    except ValueError:
+        return gaps + ["the scan's line does not parse"]
+    if any(set(w) <= set("();<>|&") for w in words):
+        return gaps + ["the scan shares its line with another command (`||`, `;`, `&&`, a pipe): its red can be lost"]
+    while words and re.match(r"\w+=", words[0]):
+        words.pop(0)
+    if words and re.fullmatch(r"(.*/)?(python[\d.]*|py)(\.exe)?", words[0]):
+        words.pop(0)
+        while words and re.fullmatch(r"-([IBEsu]+|3[\d.]*)", words[0]):
+            words.pop(0)
+    if not words or not words[0].endswith("leak-scan.py"):
+        return gaps + ["leak-scan.py is named, not run"]
+    tool, own = (re.sub(r"^(\$GITHUB_WORKSPACE/|\./)+", "", x) for x in (words.pop(0), core or ""))
+    if not re.match(r"[$/~]", tool) and not (own and tool.startswith(own.rstrip("/") + "/")):
+        gaps.append(f"{tool} is not the scan of the core checkout")
+    rooted, bad = False, []
+    while words:
+        w = words.pop(0)
+        if w == "--root" or w.startswith("--root="):
+            value = w[7:] if "=" in w else words.pop(0) if words else ""
+            rooted = True
+            if value not in WORKSPACE:
+                bad.append(f"--root {value}")
+        elif w == "--commits" and words:
+            words.pop(0)
+        elif w == "--text":
+            while words and not words[0].startswith("-"):
+                words.pop(0)
+        elif w != "--json" and not w.startswith("--commits="):
+            bad.append(w)
+    if bad or not rooted:
+        gaps.append("the scan does not read this repo's whole tree (`--root .` and no switch that narrows it; found: "
+                    + (" ".join(bad) or "no --root") + ")")
+    return gaps
+
+
+def core_scan_gaps(text: str) -> list:
+    """What keeps a workflow's leak-scan step from being the CORE's scan of this repo's whole tree with a required name
+    list. [] = it is.
+
+    For a suite without a copy of its own (contract 1.6.0): naming leak-scan.py is not enough. The job has to check out the
+    suite and the core at a release tag, the scan has to read the whole tree (`--root .` in the workspace; without it the
+    scan reads the core checkout) and its red has to count, and the list comes from the secret with LEAK_NAMES_REQUIRED=1
+    (or the dependabot exception the core's own CI uses) - the innermost value counts. Several scans: one complete one is
+    enough, else the gaps of the best one."""
+    best = None
+    for step, before, job, head in workflow_steps(text):
+        script, keys = step_script(step)
+        if SWITCHED_OFF.search("\n".join(keys + job)):
             continue
-        return True
-    return False
+        for n, cmd in enumerate(script):
+            if "leak-scan.py" not in cmd:
+                continue
+            gaps, core = _checkout_gaps(before, job, head)
+            gaps += _call_gaps(script, n, core)
+            where = innermost("working-directory", keys, job, head)
+            if where is not None and re.sub(r"\$\{\{\s*github\.workspace\s*\}\}", "$GITHUB_WORKSPACE", where) not in WORKSPACE:
+                gaps.append(f"the scan runs in another directory (working-directory: {where})")
+            shell = innermost("shell", keys, job, head)
+            if shell is not None and not re.fullmatch(r"bash|sh", shell):
+                gaps.append(f"its shell may not stop at a red (shell: {shell})")
+            if not re.fullmatch(r"\$\{\{\s*secrets\.\w+\s*\}\}", innermost("LEAK_NAMES_JSON", keys, job, head) or ""):
+                gaps.append("LEAK_NAMES_JSON does not come from a secret")
+            if not re.fullmatch(r"1|\$\{\{\s*github\.actor\s*==\s*'dependabot\[bot\]'\s*&&\s*'0'\s*\|\|\s*'1'\s*\}\}",
+                                innermost("LEAK_NAMES_REQUIRED", keys, job, head) or ""):
+                gaps.append("LEAK_NAMES_REQUIRED is not 1")
+            if best is None or len(gaps) < len(best):
+                best = gaps
+    return ["no step runs leak-scan.py"] if best is None else best
 
 
 def git_out(repo: Path, *args: str) -> str:
@@ -397,6 +566,15 @@ def check(repo: Path, contract: dict):
             if not runs_step(text, step):
                 add("ERROR", f"no CI step runs {step} (a comment, `|| true`, `continue-on-error: true` "
                              "or `if: false` does not count)")
+        if (repo / "scripts" / "leak-scan.py").exists():
+            if not (repo / "core-contract.json").exists():   # the core's own scan IS the original
+                add("WARN", "carries its own scripts/leak-scan.py - run the core's in CI and drop the copy "
+                            "(contract 1.6.0, CONVENTIONS section 9)")
+        elif runs_step(text, "leak-scan.py"):   # none at all is the error above
+            gaps = min((core_scan_gaps(f.read_text(encoding="utf-8", errors="replace")) for f in ci.glob("*.yml")), key=len)
+            if gaps:
+                add("ERROR", "no own scripts/leak-scan.py, and CI does not run the core's scan with the name list: "
+                             + "; ".join(gaps))
         if live_docs_declared and "live-doc-lint.py" not in text:
             add("WARN", "dependencies.json declares live_docs but no CI step runs live-doc-lint.py "
                         "(core scripts/live-doc-lint.py --changed <base-ref>)")

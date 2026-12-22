@@ -34,6 +34,7 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
+const { requestReading } = require('./reply-record.cjs');
 const { execFileSync } = require('child_process');
 const os = require('os');
 const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-kind.cjs');
@@ -131,6 +132,7 @@ function recordOf(file, session, text) {
 
 function classifierReading(cwd, session, text, waitMs = WAIT_MS) {
   const file = CLASSIFIER_LOG(cwd);
+  requestReading(file, session, text);   // the classifier may run on demand only (helpers/reply-record.cjs)
   try { if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return null; } catch (e) { return null; }  // CHECK-OK: not wired = words
   const until = Math.min(Date.now() + waitMs, T0 + BUDGET_MS);
   for (;;) {

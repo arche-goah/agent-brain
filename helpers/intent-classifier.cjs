@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { spend } = require('./replay-budget.cjs');
 const { isNotification, projectTranscriptDir } = require('./turn-kind.cjs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 
@@ -252,6 +253,7 @@ function planContext(transcriptPath) {
 }
 
 function modelVerdict(text, context) {
+  if (require.main !== module || process.argv[2] === '--replay') spend(ROOT, 'intent');   // calls outside the hook are counted
   // LEAN call (measured 2026-12-07 on the macOS instance, cwd = the temp folder as below): the plain form loaded the default
   // system prompt, every tool and MCP server - 29 092 tokens, 0.070 USD cold / 0.003 USD warm; with an own system prompt, no
   // tools and no MCP: 2 993 tokens, 0.012 USD cold / 0.0004 USD warm, same 0.9-1.3 s. `--bare` is no option: it skips the

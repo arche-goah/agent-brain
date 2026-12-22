@@ -111,6 +111,7 @@ out="$(rune)"; case "$out" in *'2 setting(s)'*'viewMode'*'LIMIT_MS'*) ok "contro
 out="$(rune LIMIT_MS=60000)"; case "$out" in *LIMIT_MS*) bad "a variable of the environment is named: '$out'";; *viewMode*) ok "a variable set in the process environment is silent, the unset setting is still named";; *) bad "environment case: '$out'";; esac
 out="$("$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
 case "$out" in *'"viewMode": "focus"'*) ok "the shipped template carries viewMode focus";; *) bad "shipped template lacks viewMode: '$out'";; esac
+case "$out" in *'"autoCompactWindow": 600000'*) ok "a brain on the harness default for the context window is named";; *) bad "unset autoCompactWindow not named: '$out'";; esac
 
 # 6c a variable of the template's env block: named while unset, silent with the brain's own value in either file
 printf '%s\n' '{"env":{"X_MS":"30000"},"permissions":{"allow":["Bash(git status*)"]}}' > "$TPLV"
