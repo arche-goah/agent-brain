@@ -204,9 +204,10 @@ function writeTargets(cmd, cwd) {
   let base = cwd || '';
   // `proven`: a path read whole from the code may hold a space; PATHLIKE refuses one, and a proven path has no fallback
   // behind it (deep read of #1143: `d+'my list~1.md'` lost its folder and passed)
+  // (`forEach(add)` hands its index in here, so only `true` counts)
   const add = (w, proven) => {
     w = String(w || '').replace(/\)+$/, '');
-    if (!w || SKIP_TARGET.test(w) || (!proven && !PATHLIKE.test(w))) return;
+    if (!w || SKIP_TARGET.test(w) || (proven !== true && !PATHLIKE.test(w))) return;
     w = fromShellPath(w);
     if (base && !w.startsWith('~')) w = path.resolve(base, w);
     out.add(w);
