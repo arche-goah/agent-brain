@@ -80,8 +80,24 @@ const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.wr
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
-// an interpreter reading its script from a heredoc: m[3] is the body
-const INTERP_HEREDOC = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
+// The interpreters reading their script from a heredoc: [{ node, body }]. Line by line, an end line looked up by its first
+// word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
+function interpHeredocs(cmd) {
+  const lines = String(cmd).split('\n'), ends = new Map(), out = [];
+  lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
+  for (let i = 0; i < lines.length; i++) {
+    const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
+    if (!at) continue;
+    const rest = lines[i].slice(at.index);
+    for (const m of rest.matchAll(/<<-?\s*(['"]?)(\w+)\1/g)) {
+      const end = m.index < at[0].length ? undefined : (ends.get(m[2]) || []).find((k) => k > i + 1);
+      if (end === undefined) continue;
+      out.push({ node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      i = end - 1; break;   // the end line may open the next one
+    }
+  }
+  return out;
+}
 
 /**
  * The files a command line WRITES (2026-12-05, machinery reduction plan: gates read a path or pattern anywhere in the
@@ -242,9 +258,9 @@ function writeTargets(cmd, cwd) {
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
-  for (const m of String(cmd).matchAll(INTERP_HEREDOC)) {
+  for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
-    codeTargets(m[3], add, !/(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(m[0].slice(0, m[0].indexOf('<<'))));
+    codeTargets(d.body, add, !d.node);
   }
   return [...out];
 }
@@ -283,115 +299,89 @@ function commandWords(cmd) {
   return out;
 }
 
-// The end word of a heredoc by the shell's rule: the whole word up to a metacharacter, its quotes removed
-// (`'EO'F`, `EO\F` and `E"O"F` all end at `EOF`; `EOF+` ends at `EOF+`). null for a word this does not read surely.
-function heredocWord(s, i) {
-  let word = '', quoted = false;
-  while (s[i] === ' ' || s[i] === '\t') i++;
-  for (; i < s.length && !/[ \t\n;&|()<>]/.test(s[i]); i++) {
-    const c = s[i];
-    if (c === "'" || c === '"') {
-      const end = s.indexOf(c, i + 1), part = s.slice(i + 1, end);
-      if (end < 0 || part.includes('\n') || (c === '"' && /[\\$`]/.test(part))) return null;
-      word += part; quoted = true; i = end;
-    } else if (c === '\\' && /[^\r\n]/.test(s[i + 1] || '')) { word += s[++i]; quoted = true; }
-    else if (/[\w.+:@%,/\r-]|[^\x00-\x7f]/.test(c)) word += c;
-    else return null;
-  }
-  return word && s[i] !== '(' ? { word, quoted, end: i } : null;
+// THE COMMANDS READ TO THEIR END, HEREDOC INCLUDED (third review round of #1174, 2026-12-22). Two rounds listed the ways a
+// heredoc body can run or be handed on, and each time a reviewer found another one. So it is the other way round: a command
+// is read only when ALL of it has a shape listed here; any other gives null, and the caller reads every word as before. The
+// list is what real commands of 21 days needed. A new line needs such a command AND the reason why nothing in the command
+// can run the text or take file names from it.
+//   a body:    `cat > x.md <<'X'` (or `>>`, or a .json) - the text goes into a document;
+//              `python3 - <<'X'` - code that starts no program (startsNothing). It may read names from a document beside it,
+//              so with python in the command every body is handed back in `code`, for a caller that looks for names.
+//   beside it: assignments to a name of one or two capitals (no variable of a shell, git or python has such a name), and the
+//              programs of BESIDE with exactly those arguments: they run no file and write none.
+//   ACTS:      only when every body goes into a .md file. A hook or a script may read a .json as its configuration, and what
+//              python wrote is not known here; a .md file is run by nothing unless a script gets it by name or on stdin.
+// SCAN knows no nested command, bracket, brace, comment, `<`, other variable or unquoted end word: those give null.
+const ANY = /^/;
+const ARG = String.raw`[\w./~][\w./~-]*`;
+const BESIDE = {
+  cd: ANY, cat: ANY, echo: ANY, ls: ANY, mkdir: ANY, rm: ANY, grep: ANY, head: ANY, tail: ANY, cut: ANY, jq: ANY,
+  bash: new RegExp(`^-n ${ARG}$`),             // the syntax check
+  scp: new RegExp(`^(?:-i ${ARG} |-o (?:IdentitiesOnly|BatchMode)=yes )*${ARG} [\\w@][\\w.@:/~-]*$`),
+  git: new RegExp(`^(?:status|diff|check-ignore)(?: (?:-[a-z]+|--(?:stat|short)?|${ARG}))*$`),
+};
+const ACTS = {
+  git: new RegExp(`^(?:push|commit(?: (?:-q|-m \\S+|--|${ARG}))*)$`),
+  node: new RegExp(`^${ARG}\\.[cm]?js(?: [\\w./~=-]+)*$`),
+};
+const SCAN = /'[^']*'|"(?:[^"\\$`]|\\[\w.]|\$(?:\?|[A-Z][A-Z0-9]?(?!\w)))*"|\$(?:\?|[A-Z][A-Z0-9]?(?!\w))|[\w \t\n.\/~*?=:,@%+[\]^;&|>-]|<<'(\w+)'\n/y;
+
+// Python code that can start no program: only these modules, and none of the words that reach another one or run a text.
+// Read over the whole body, strings included, so no quote can hide a word.
+const PY_MODULES = /^(?:json|re|os|sys|glob|time|pathlib|collections|datetime)$/;
+const PY_STARTS = /__|\.git|\.ssh|\bsys\.path\b|^[ \t\f]*#.*coding[:=]|\b(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|startfile|eval|getattr|attrgetter|\w*(?:globals|locals|builtins|modules)|vars|environ|putenv|breakpoint|(?<!re\.)compile)\b/im;
+function startsNothing(body) {
+  const code = body.normalize('NFKC');   // python reads a full-width letter as the plain one
+  if (PY_STARTS.test(code)) return false;
+  return [...code.matchAll(/\bimport\b/g)].length === [...code.matchAll(/^[ \t]*(?:import[ \t]([\w, \t]+)|from[ \t]+(\w+)[ \t]+import[ \t][\w, \t]+)$/gm)]
+    .filter((m) => (m[1] || m[2]).split(',').every((x) => PY_MODULES.test(x.trim()))).length;
 }
 
-/**
- * A command taken apart at its heredocs: { text, docs: [{ body, quoted, before }] }. `text` is the command the shell reads
- * without the bodies and their `<<WORD`; `before` is what stands on the line in front of it (the consumer), `quoted` says
- * the body is taken as written. A here-string `<<<` and a `<<` in quoted text stay in `text` as they are. (Audit-audit
- * 2026-12-21, AA-18: one heredoc made a whole command unreadable, and each guard cut it its own way.)
- *
- * null whenever the bodies are not SURELY what the shell takes as text - the caller then reads every word. A body cut one
- * line too long hides a command that runs (review of #1174, 2026-12-22; each form measured in bash 3.2 and zsh, 2026-12-22):
- * a `<<` anywhere but at the command's own level or in a plain `( )` - it shifts in `$(( ))`, `(( ))`, `$[ ]`, `a[ ]` and
- * `${ }`, and a body in `$( )` or backticks can end at `EOF)` or at the backtick -, a `let`, an end word not read surely,
- * an end line that differs by a CR or touches a line continuation, and no end line at all.
- */
-function splitHeredocs(cmd) {
+/** { text: the command without its heredocs, code: the bodies python may read, values: the assignments }, or null when it
+ * is no command of the list above. */
+function knownShape(cmd) {
   const s = String(cmd || '');
-  const docs = [];
-  const nest = [];   // what is open: `"`, `(`, `$(` (also `<(` and `>(`), `((`, `{`, `[`, a backtick
-  const inside = (k) => nest.some((n) => n.k === k);
-  let text = '', waiting = [], line = 0, escaped = -1;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i], two = s.slice(i, i + 2);
-    const top = nest.length ? nest[nest.length - 1].k : '';
-    const take = (n) => { text += s.slice(i, i + n); i += n - 1; };
-    const open = (k, n) => { nest.push({ k, at: text.length }); take(n); };
-    if (c === '\\') {
-      if (s[i - 1] === '<' && /^\\\r?\n/.test(s.slice(i, i + 3))) return null;   // `<\` and `<` on the next line are one `<<`
-      escaped = i + 1; take(2); continue;
-    }
-    if (c === '"') { if (top === '"') { nest.pop(); take(1); } else open('"', 1); continue; }
-    if (c === '`') {
-      if (top === '`') { nest.pop(); take(1); } else if (inside('`')) return null; else open('`', 1);
-      continue;
-    }
-    if (c === '$' && s.startsWith('((', i + 1)) { open('((', 2); i++; open('((', 1); continue; }
-    if (two === '$(') { open('$(', 2); continue; }
-    if (two === '${') { open('{', 2); continue; }
-    if (two === '$[') { open('[', 2); continue; }
-    if (top === '"') { take(1); continue; }
-    if (c === "'") {
-      const end = s.indexOf("'", i + 1);
-      // `$'it\'s'` goes on behind its `\'`, and in `"${x#'}'}"` it depends on the operator whether a quote is one
-      if (end < 0 || (s[i - 1] === '$' && s[end - 1] === '\\') || (top === '{' && inside('"'))) return null;
-      take(end + 1 - i); continue;
-    }
-    if (c === '#' && (i === 0 || (/[\s;|&()]/.test(s[i - 1]) && escaped !== i - 1)) && !/^(?:\(\(|\{|\[)$/.test(top)) {
-      if (top && top !== '(') return null;
-      const end = s.indexOf('\n', i);
-      take((end < 0 ? s.length : end) - i); continue;
-    }
-    if (two === '((') { open('((', 1); i++; open('((', 1); continue; }
-    if (c === '(') { open(/[<>]/.test(s[i - 1] || '') ? '$(' : '(', 1); continue; }
-    if (c === '[' && /\w/.test(s[i - 1] || '')) { open('[', 1); continue; }
-    if (c === ')' && /\($/.test(top)) {
-      // the bracket of a `case` pattern closes nothing
-      if (top === '$(' && /\bcase\b/.test(text.slice(nest[nest.length - 1].at))) return null;
-      nest.pop(); take(1); continue;
-    }
-    if ((c === '}' && top === '{') || (c === ']' && top === '[')) { nest.pop(); take(1); continue; }
-    if (s.startsWith('<<<', i)) { take(3); continue; }
-    if (two === '<<') {
-      const dash = s[i + 2] === '-';
-      const w = heredocWord(s, i + (dash ? 3 : 2));
-      if (!w || nest.some((n) => n.k !== '(') || /(?:^|[\s;&|({])let\s/.test(text.slice(line))) return null;
-      waiting.push({ dash, word: w.word, quoted: w.quoted, before: text.slice(line) });
-      text += ' '; i = w.end - 1; continue;
-    }
-    text += c;
-    if (c !== '\n') continue;
-    if (waiting.length && nest.some((n) => n.k !== '(')) return null;
-    line = text.length;
-    for (const w of waiting) {
-      const body = [];
-      const bare = (x) => x.replace(/\r$/, '');
-      let from = i + 1, ended = false, joined = null;   // joined: the line so far, when a `\` at its end continues it
-      while (from < s.length && !ended) {
-        const nl = s.indexOf('\n', from);
-        const raw = s.slice(from, nl < 0 ? s.length : nl);
-        const row = w.dash ? raw.replace(/^\t+/, '') : raw;
-        from = nl < 0 ? s.length : nl + 1;
-        if ([row, (joined || '') + row, (joined || '') + raw].some((x) => bare(x) === bare(w.word))) {
-          if (joined !== null || (row !== w.word && nl >= 0)) return null;
-          ended = true;
-        } else body.push(bare(raw));
-        joined = !w.quoted && /(?:^|[^\\])(?:\\\\)*\\$/.test(row) ? (joined || '') + row.slice(0, -1) : null;
-      }
-      if (!ended) return null;
-      docs.push({ body: body.join('\n'), quoted: w.quoted, before: w.before });
-      i = from - 1;
-    }
-    waiting = [];
+  if (s.includes('\x01')) return null;
+  const bodies = [];
+  let text = '';
+  for (let i = 0; i < s.length;) {
+    SCAN.lastIndex = i;
+    const m = SCAN.exec(s);
+    if (!m) return null;
+    i = SCAN.lastIndex;
+    if (!m[1]) { text += m[0]; continue; }
+    const end = `\n${m[1]}\n`, at = (s + '\n').indexOf(end, i - 1);
+    if (at < 0) return null;
+    bodies.push(s.slice(i, at));
+    text += '\x01\n'; i = at + end.length;
   }
-  return waiting.length || nest.length ? null : { text, docs };
+  const seps = [], written = [], values = [], acts = [];
+  let n = 0, python = false, piped = false, blank = false;
+  for (const [k, seg] of segments(text, seps).entries()) {
+    const all = words(seg);
+    if (!(blank && seps[k - 1] === '\n')) piped = seps[k - 1] === '|';   // a line that ends in `|` goes on in the next one
+    blank = !all.length;
+    // the output goes nowhere (`2>&1`, `>/dev/null`): the target of any other redirection could be a file that runs
+    const ws = all.filter((x, j) => !(x.redirect && /^(?:&[12]|\/dev\/null)$/.test((all[j + 1] || {}).w)) && !(j && all[j - 1].redirect && /^(?:&[12]|\/dev\/null)$/.test(x.w)));
+    if (ws.every((x) => /^[A-Z][A-Z0-9]?=/.test(x.w))) { values.push(...ws.map((x) => x.w)); continue; }
+    // one blank between the words and a blank inside a word marked: the lists above see where a word ends
+    const line = ws.map((x) => x.w.replace(/\s/g, '\x02')).join(' ');
+    if (line.endsWith('\x01')) {
+      const file = /^cat >>? (?:\S*\/)?([\w.-]+\.(?:md|json)) \x01$/.exec(line);
+      if (file) written.push(file[1].toLowerCase());
+      else if (/^python3(?: -)? \x01$/.test(line) && startsNothing(bodies[n])) python = true;
+      else return null;
+      n++; continue;
+    }
+    if (ws.some((x) => x.redirect)) return null;
+    const [, prog, args] = /^(\S+) ?(.*)$/.exec(line) || [];
+    if (Object.hasOwn(BESIDE, prog) && BESIDE[prog].test(args)) continue;
+    if (!Object.hasOwn(ACTS, prog) || !ACTS[prog].test(args)) return null;
+    acts.push({ prog, args, piped });
+  }
+  if (acts.length && (python || written.some((f) => !f.endsWith('.md')))) return null;
+  if (acts.some((a) => a.prog === 'node' && (a.piped || written.some((f) => a.args.toLowerCase().includes(f))))) return null;
+  return { text: text.replace(/\x01/g, ''), code: python ? bodies : [], values };
 }
 
-module.exports = { segments, splitHeredocs, words, writeTargets, fromShellPath, commandWords };
+module.exports = { segments, knownShape, words, writeTargets, fromShellPath, commandWords };

@@ -47,38 +47,35 @@ ok('a quoted PR command is no invocation',
 ok('a real one after ; is found',
   p.invocations(`true; ${G} pr create -t x`, false, G, ['pr'], ['create']).length === 1);
 
-// a heredoc (2026-12-22): its text is no call, what a shell runs from it is one, anything unsure stays null
+// a heredoc (2026-12-22): read only in the shapes knownShape (shell-segments.cjs) lists; anything else stays null, and the
+// caller searches the raw text as before
 const pr = (cmd) => p.invocations(cmd, false, G, ['pr'], ['create']);
 const CALL = `${G} pr create -t x`;
 const n = (cmd) => { const r = pr(cmd); return r === null ? null : r.length; };
-ok('a python heredoc that writes a note naming the call', n(`python3 - <<'X'\np='docs/a.md'\nopen(p,'w').write('${CALL}')\nX\ngit commit -m y -- docs/a.md; node scripts/z.cjs docs/a.md`) === 0);
-ok('a note written with cat', n(`cat > n.md <<'X'\n${CALL}\nX\nls`) === 0);
-ok('a real call beside a heredoc is found once', n(`cat > n.md <<'X'\n${CALL}\nX\n${CALL}`) === 1);
-ok('a call that takes its body from a heredoc is found', n(`${CALL} --body-file - <<'X'\ntext\nX`) === 1);
-ok('a heredoc a shell runs is read as commands', n(`bash <<'X'\n${CALL}\nX`) === 1 && n(`ssh h <<'X'\n${CALL}\nX`) === 1);
-ok('a pipe into a shell: unsure', n(`cat <<'X' | bash\n${CALL}\nX`) === null);
-ok('a script written and run in one command: unsure', n(`cat > /t/a.sh <<'X'\n${CALL}\nX\nbash /t/a.sh`) === null && n(`cat > a.sh <<'X'\n${CALL}\nX\n./a.sh`) === null);
-ok('a script written to a variable path and run: unsure', n(`cat > "$T/a.sh" <<'X'\n${CALL}\nX\nbash "$T/a.sh"`) === null);
-ok('a python heredoc that starts programs: unsure', n(`python3 - <<'X'\nimport os\nos.system("${CALL}")\nX`) === null);
-ok('a body the shell fills in with a command: unsure', n(`cat > a.md <<X\n$(${CALL})\nX`) === null);
-ok('an unknown program takes the body: unsure', n(`tool <<'X'\n${CALL}\nX`) === null);
-ok('no end line: unsure', n(`cat <<'X'\n${CALL}`) === null);
-
-// review of #1174 (2026-12-22): forms the raw search saw and the first form of this reader did not
-ok('a body xargs turns into arguments: unsure', n(`cat <<'X' | xargs -I{} sh -c '{}'\n${CALL}\nX`) === null
-  && n(`cat <<'X' | xargs ${G}\npr create -t x\nX`) === null && n(`cat <<'X' | xargs -L1 ${G}\npr create -t x\nX`) === null);
-ok('... from a file, and parallel: unsure', n(`cat > l <<'X'\npr create -t x\nX\nxargs ${G} < l`) === null && n(`cat <<'X' | parallel ${G}\npr create\nX`) === null);
-for (const x of ['ssh h', "bash -c 'sh'", 'bash -s a', 'bash /dev/stdin', '(bash)', 'eval "sh"', 'while read -r l; do $l; done', 'tool',
-  "python3 -c 'import os,sys; os.system(sys.stdin.read())'", 'grep x "$(sh)"']) ok(`a body piped into ${x}: unsure`, n(`cat <<'X' | ${x}\n${CALL}\nX`) === null);
-ok('... the pipe at the end of the line', n(`cat <<'X' |\n${CALL}\nX\nssh h`) === null);
-ok('a body piped to a text program or a JSON reader stays text', n(`cat <<'X' | grep -v a | sort\n${CALL}\nX`) === 0
-  && n(`cat <<'X' | python3 -c 'import json,sys; print(json.load(sys.stdin))'\n${CALL}\nX`) === 0);
-ok('an interpreter whose own code runs its input: unsure', n(`python3 -c 'import os,sys; os.system(sys.stdin.read())' <<'X'\n${CALL}\nX`) === null);
-ok('ssh and bash -c beside a note stay read', n(`cat > n.md <<'X'\n${CALL}\nX\nssh h uptime; bash -c 'ls' || tool`) === 0);
-for (const [w, cut] of [["'EO'F", 'EO'], ['E"O"F', 'E'], ['EO\\F', 'EO']]) ok(`a call behind the end line of <<${w} is found`, n(`cat <<${w}\nx\nEOF\n${CALL}\n${cut}`) === 1);
-ok('a call behind <<EOF+ is found, one in its body is not', n(`cat <<EOF+\n${CALL}\nEOF\nEOF+\n${CALL}`) === 1);
-ok('an end word this does not read: unsure', n(`cat <<$'X'\n${CALL}\nX`) === null);
-for (const x of ['echo $((1<<2))', '((a=1<<2))', 'let a=1<<2', 'echo $[1<<2]']) ok(`a shift is no heredoc, unsure: ${x}`, n(`${x}\n${CALL}\n2${/\[/.test(x) ? ']' : ''}`) === null);
+const none = (name, ...cmds) => { for (const c of cmds) ok(`unsure: ${name}: ${JSON.stringify(c.replace(CALL, 'CALL')).slice(0, 110)}`, n(c) === null); };
+const doc = (rest, file = 'n.md') => `cat > ${file} <<'X'\n${CALL}\nX\n${rest}`;
+const py = (body, rest = '') => `python3 - <<'X'\n${body}\nX\n${rest}`;
+ok('a python heredoc that writes a note naming the call', n(`cd /x && ${py(`import json, re\np='docs/a.md'\nopen(p,'w').write('${CALL}')`, 'git diff --stat docs/a.md; grep -n x docs/a.md | head -3')}`) === 0);
+ok('a note written with cat', n(doc('ls')) === 0 && n(doc('')) === 0 && n(`mkdir -p d && ${doc('jq . d/n.json 2>/dev/null', 'd/n.json')}`) === 0);
+ok('a note, its commit, a push and a script that does not name it', n(doc(`git commit -q -m "${CALL}" -- n.md 2>&1 | tail -3; git push; node core/x.cjs list; echo rc=$?`)) === 0);
+ok('the commit beside a note is found', p.invocations(doc('git commit -m x -- n.md'), false, 'git').length === 1);
+none('a call beside a note', doc(CALL), `${CALL} --body-file - <<'X'\ntext\nX`, `cat <<EOF+\n${CALL}\nEOF\nEOF+\n${CALL}`);
+none('a shell gets the body', `bash <<'X'\n${CALL}\nX`, `ssh h <<'X'\n${CALL}\nX`, `cat <<'X' | bash\n${CALL}\nX`, `cat <<'X' |\n${CALL}\nX\nssh h`);
+none('a script written and run', ...['bash a.sh', './a.sh', 'timeout 60 bash a.sh', 'nice -n 19 bash a.sh', 'sudo -u x bash a.sh', 'env -u A bash a.sh', 'caffeinate -i bash a.sh', 'stdbuf -oL bash a.sh',
+  'setsid bash a.sh', 'bash -c "bash a.sh"', 'X=$(bash a.sh)', 'until bash a.sh; do sleep 5; done', 'chmod +x a.sh && timeout 9 ./a.sh', 'cat a.sh | bash', 'bash < a.sh', 'cp a.sh b; bash b'].map((x) => doc(x, 'a.sh')),
+  `cat > "$T/a.sh" <<'X'\n${CALL}\nX\nbash "$T/a.sh"`, doc('make', 'Makefile'), doc('npm run go', 'package.json'), doc('git commit -m x', '.git/hooks/pre-commit'), doc('git commit -m x', 'package.json'));
+none('a note that runs after all', ...['bash n.md', '. ./n.md', 'timeout 9 sh n.md', 'node x.js n.md', 'node x.js N.md', 'cat n.md | node x.js', 'cat n.md |\nnode x.js', 'cat n.md | sh', 'cat n.md > a.sh; bash a.sh', 'git mv n.md a.sh; bash a.sh',
+  'sort -o a.sh n.md; bash a.sh', 'sed e n.md', 'git push "ext::sh n.md"', 'git -c alias.x="!sh n.md" x', 'scp -S ./n.md a h:', 'scp -o ProxyCommand="sh n.md" a h:', `xargs ${G} < n.md`, `$(cat n.md)`, 'PATH=.:$PATH ls', 'A=sh; $A n.md'].map((x) => doc(x)),
+  `cat() { sh; }; ${doc('')}`, `alias cat=sh; ${doc('')}`, doc('').replace('cat', 'timeout 9 cat'), `cat > n.md 3<<'X'\n${CALL}\nX\nsh <&3`);
+none('a body the shell fills in, no end line, an end word not read', `cat > a.md <<X\n$(${CALL})\nX`, `cat > a.md <<'X'\n${CALL}`, ...["'EO'F", 'E"O"F', 'EO\\F', "$'EOF'"].map((w) => `cat > a.md <<${w}\nx\nEOF\n${CALL}\nEO`));
+none('a body handed on', ...["xargs -I{} sh -c '{}'", `xargs ${G}`, `xargs -L1 ${G}`, `parallel ${G}`, 'ssh h', "bash -c 'sh'", 'bash -s a', 'bash /dev/stdin', '(bash)', 'eval "sh"', 'while read -r l; do $l; done', 'tool',
+  "python3 -c 'import os,sys; os.system(sys.stdin.read())'", 'grep x "$(sh)"', 'sed e', 'tee >(bash)', 'cat > >(bash)'].map((x) => `cat <<'X' | ${x}\n${CALL}\nX`), `tool <<'X'\n${CALL}\nX`, `sed e <<'X'\n${CALL}\nX`, `git -c alias.x='!sh' x <<'X'\n${CALL}\nX`);
+none('another interpreter', `ruby - <<'X'\n%x(${CALL})\nX`, `perl - <<'X'\nqx(${CALL})\nX`, `osascript <<'X'\ndo shell script "${CALL}"\nX`, `php <<'X'\n<?php shell_exec("${CALL}");\nX`, `node - <<'X'\nconst {$}=require("zx");$\`${CALL}\`\nX`);
+none('python that may start a program', ...[`import os\nos.system("${CALL}")`, `import subprocess\nsubprocess.run("${CALL}",shell=True)`, `import os as o\no.popen("${CALL}")`, `from os import system as s\ns("${CALL}")`, `import json; import pty\npty.spawn("${CALL}")`,
+  `import asyncio\nasyncio.create_subprocess_shell("${CALL}")`, `import os\ngetattr(os,"sys"+"tem")("${CALL}")`, `import os\nos.\uff53ystem("${CALL}")`, `import os\nos.__dict__["sys"+"tem"]("${CALL}")`, `import json\njson.codecs.sys.modules["o"+"s"]`,
+  `__import__("os")`, `import os\nos.environ["PAGER"]="sh"\nhelp("${CALL}")`, `open(".git/hooks/pre-commit","w").write("${CALL}")`, `# coding: utf-7\n${CALL}`].map((x) => py(x)));
+none('python beside anything that could run what it wrote', ...['bash m.sh', 'git commit -m x', 'node x.js', 'timeout 9 ./m.sh', 'make'].map((x) => py(`open("m.sh","w").write("${CALL}")`, x)), `python3 - <<'X' | bash\nprint("${CALL}")\nX`, `python3 - > m.sh <<'X'\nprint("${CALL}")\nX`);
+none('a shift is no heredoc', ...['echo $((1<<2))', '((a=1<<2))', 'let a=1<<2', 'echo $[1<<2]'].map((x) => `${x}\n${CALL}\n2`));
 
 // withoutPublished
 ok('a message value is blanked, the rest stays byte for byte',

@@ -23,7 +23,8 @@
  *   can execute (`$(…)`, backquotes) stays.
  * Each returns null when the command cannot be read to the end (a heredoc, an unbalanced
  * quote): the caller falls back to its old whole-line reading — unsure means stricter.
- * `invocations` alone takes a heredoc apart first (2026-12-22, see heredocParts).
+ * `invocations` alone reads the few commands whose heredoc is surely text (`knownShape` in shell-segments.cjs,
+ * 2026-12-22: a python heredoc that wrote a note naming the PR command was held as a PR without a risk line).
  * PowerShell (`ps`) has no backslash escape: there a `\` is a path separator, as it is inside
  * bash double quotes unless it precedes `$`, a backquote, `"`, `\` or a newline.
  */
@@ -282,77 +283,11 @@ function expandVars(f, cmd) {
   return unknown ? null : out;
 }
 
-const RUNS_STDIN = /^(?:(?:ba|z|da|k)?sh|ssh|eval|xargs|parallel|source|\.)$/;
-// their first word is a program or a host, never a file they read: what they run comes from stdin (or from a file as stdin)
-const NAMES_NO_FILE = /^(?:xargs|parallel)$/;
-const TAKES_TEXT = /^(?:cat|tee|gh|git|grep|wc|sort|uniq|head|tail|sed|jq|tr|cut|diff|patch)$/;
-const READS_CODE = /^(?:py|python[\d.]*|node|perl|ruby|php|osascript)$/i;
-const STARTS_PROGRAM = /subprocess|\bpty\b|\bos\.(?:system|popen|exec|spawn|posix_spawn)|child_process|\b(?:exec|spawn)\w*\s*\(|\bsystem\b|\bpopen\b/i;
-
-/** A command with heredocs, for the question "what does it run?": { text: the command without the bodies, code: the
- * bodies a shell runs }, or null when a body could run in a way that is not read here.
- *
- * WHY (measured 2026-12-22, macOS instance): one heredoc made the whole command unreadable, and every caller then
- * searched the raw text - a python heredoc that wrote a note naming the PR command was held as a PR without a risk line. */
-function heredocParts(cmd) {
-  const SS = require('./shell-segments.cjs');
-  const h = SS.splitHeredocs(cmd);
-  if (!h || !h.docs.length) return null;
-  const outer = shellSegments(h.text, false);
-  if (!outer) return null;
-  // the program of a segment and the file it runs ('' = none named: it reads its script from stdin)
-  const read = (w) => {
-    let i = 0;
-    while (i < w.length && (/^\w+=/.test(w[i]) || /^(?:env|command|exec|sudo|nice|nohup|time|then|do|else|if|while|!|\{)$/.test(w[i]) || (i && /^-/.test(w[i])))) i++;
-    const prog = String(w[i] || '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
-    const runner = RUNS_STDIN.test(prog) || READS_CODE.test(prog);
-    const args = w.slice(i + 1);
-    const file = NAMES_NO_FILE.test(prog) ? '' : runner ? args.find((x) => !/^-/.test(x) && !/^[<>]/.test(x)) || '' : /\//.test(w[i] || '') ? w[i] : '';
-    return { prog, runner, file: /^\/dev\/(?:stdin|fd\/)/.test(file) ? '' : file, args };
-  };
-  // A program behind a pipe may get the body: only one that takes text, or an interpreter whose own code starts nothing,
-  // leaves it text (review of #1174: `| xargs gh`, `| xargs -I{} sh -c '{}'`; the same for `| ssh host`, `| bash -c 'sh'`).
-  const passesOn = ({ prog, file, args }) => {
-    if (args.some((x) => /\$\(|`/.test(x))) return true;
-    // a shell with a script of its own is judged by that script below
-    if (!READS_CODE.test(prog)) return !TAKES_TEXT.test(prog) && !(file && /^(?:(?:ba|z|da|k)?sh|source|\.)$/.test(prog) && !args.some((x) => /^-\w*[cs]/.test(x)));
-    const c = args.findIndex((x) => /^-\w*[cep]$/.test(x));
-    return c >= 0 && (!/^(?:py|node)/i.test(prog) || STARTS_PROGRAM.test(args[c + 1] || '') || /\beval\b/.test(args[c + 1] || ''));
-  };
-  const code = [];
-  let ownStdin = 0;
-  for (const d of h.docs) {
-    if (!d.quoted && /\$\(|`/.test(d.body)) return null;   // the shell runs it while it fills the body in
-    const by = read((shellSegments(d.before, false) || []).pop() || []);
-    const { prog, runner } = by;
-    if (runner) ownStdin++;
-    if (/^(?:(?:ba|z|da|k)?sh|ssh)$/.test(prog)) code.push(d.body);
-    else if (READS_CODE.test(prog)) { if (passesOn(by) || STARTS_PROGRAM.test(d.body) || (/^(?:perl|ruby)/i.test(prog) && /`/.test(d.body))) return null; }
-    else if (!TAKES_TEXT.test(prog)) return null;
-  }
-  const runs = outer.map(read);
-  // what stands between the segment before and this one: a single pipe sign, then at most blanks, brackets and comments
-  const piped = (w, k) => k > 0 && /(?<!\|)\|&?(?:[\s({\\]|#[^\n]*\n)*$/.test(h.text.slice(outer[k - 1].spans.at(-1)[1], w.spans[0][0]));
-  if (outer.some((w, k) => piped(w, k) && passesOn(runs[k]))) return null;
-  // another runner that names no file reads what comes through a pipe: possibly a body
-  if (runs.filter((r) => r.runner && !r.file).length > ownStdin) return null;
-  // a file this command writes and then runs
-  const files = runs.map((r) => r.file).filter(Boolean);
-  if (files.length) {
-    const base = (f) => String(f).replace(/^.*[\\/]/, '');
-    const written = SS.writeTargets(cmd).map(base);
-    if (/(?:>|\btee\b)[^\n;|&]*\$/.test(h.text) || files.some((f) => /[$`*?]/.test(f) || written.includes(base(f)))) return null;
-  }
-  return { text: h.text, code };
-}
-
 function invocations(cmd, ps, prog, subs, verbs, inner = false) {
   const segs = shellSegments(cmd, ps);
   if (!segs) {
-    const parts = ps || !prog ? null : heredocParts(String(cmd));
-    if (!parts) return null;
-    const found = [parts.text, ...parts.code].map((t) => invocations(t, ps, prog, subs, verbs, inner));
-    return found.includes(null) ? null : found.flat();
+    const h = ps || !prog ? null : require('./shell-segments.cjs').knownShape(cmd);
+    return h && invocations(h.text, ps, prog, subs, verbs, inner);
   }
   if (!prog) return segs;
   const out = [];

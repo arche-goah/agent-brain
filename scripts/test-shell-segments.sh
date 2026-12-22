@@ -50,19 +50,17 @@ got=$(node -e 'const p=[];require(process.argv[1]).segments(process.argv[2],p);p
 [ "$got" = '| | ; $( && (' ] && ok "segments hands back its separators" || bad "separators: got $got"
 te "a double-quoted backslash path keeps its backslashes" 'echo 1 > "out\new\c.json"' '["out\\new\\c.json"]'
 te "an escaped quote in double quotes is still a quote" 'echo "a \" > b.txt" > c.txt' '["c.txt"]'
-# audit-audit 2026-12-21, AA-18: a command taken apart at its heredocs
-hd() { got=$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).splitHeredocs(process.argv[2])))' "$S" "$(printf "$2")"); [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got"; }
-hd "a heredoc: the text without it, the body, the consumer" "cat <<'X' > o\na b\nX\nls" '{"text":"cat   > o\nls","docs":[{"body":"a b","quoted":true,"before":"cat "}]}'
-hd "two heredocs on one line, the second with tabs" "a <<X; b <<-Y\n1\nX\n\t2\n\tY\nc" '{"text":"a  ; b  \nc","docs":[{"body":"1","quoted":false,"before":"a "},{"body":"\t2","quoted":false,"before":"a  ; b "}]}'
-hd "no end line: not readable" "cat <<X\n1" 'null'
-hd "quoted text, a here-string and a comment are no heredoc" "echo '<<X' <<<y # <<Z" '{"text":"echo '"'<<X'"' <<<y # <<Z","docs":[]}'
-# review of #1174 (2026-12-22): the end word is the whole word, its quotes removed; anything not read surely gives no result
-hd "a part-quoted end word" "a <<'E'F\n1\nEF\nb" '{"text":"a  \nb","docs":[{"body":"1","quoted":true,"before":"a "}]}'
-hd "an end word with a sign" "a <<EF+\nEF\nEF+\nb" '{"text":"a  \nb","docs":[{"body":"EF","quoted":false,"before":"a "}]}'
-hd "a heredoc in a plain bracket" "(a <<X\n1\nX\n)" '{"text":"(a  \n)","docs":[{"body":"1","quoted":false,"before":"(a "}]}'
-hd "a shift in \$(( ))" 'echo $((1<<2))\n1\n2' 'null'
-hd "a heredoc in \$( )" 'x=$(a <<X\n1\nX\n)' 'null'
-hd "a body line that continues into the end line" 'a <<X\n1\\\nX\nb\nX' 'null'
+# audit-audit 2026-12-21, AA-18, and the reviews of #1174: a command read to its end, heredoc included - only in a listed shape
+ks() { got=$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).knownShape(process.argv[2])))' "$S" "$(printf "$2")"); [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got"; }
+ks "a document: the text without the body" "cat > o.md <<'X'\na b\nX\nls" '{"text":"cat > o.md \nls","code":[],"values":[]}'
+ks "python beside a document: every body is handed back" "A=1; cat > o.md <<'X'\na\nX\npython3 - <<'Y'\nb\nY" '{"text":"A=1; cat > o.md \npython3 - \n","code":["a","b"],"values":["A=1"]}'
+ks "a body line that only looks like the end" "cat > o.md <<'X'\n X\nX \nX\nls" '{"text":"cat > o.md \nls","code":[],"values":[]}'
+ks "quoted text is no heredoc" "echo '<<X' \"<<Y\"" '{"text":"echo '"'<<X'"' \"<<Y\"","code":[],"values":[]}'
+for c in "cat > o.md <<'X'\n1" "cat > o.md <<X\n1\nX" "cat > o.md <<-'X'\n1\nX" "cat > o.md <<'E'F\n1\nEF" "cat <<'X'\n1\nX" "(cat > o.md <<'X'\n1\nX\n)" 'echo $((1<<2))\n1\n2' "cat <<<x" "ls # a" "ls \$HOME" "ls > a.sh" "tool"; do ks "no listed shape: $c" "$c" null; done
+# review of #1174: the heredoc pattern of writeTargets took 4 s on 5 kB of such a text
+te "an interpreter heredoc writes what its code writes" "$(printf '(python3 - <<X\nopen("a/b.txt", "w")\nX\n)')" '["a/b.txt"]'
+got=$(node -e 'const s=require(process.argv[1]);const t=Date.now();s.writeTargets("cat <<Z\n"+Array.from({length:1700},(_,i)=>"node <<A"+i).join(" ")+"\nZ");process.stdout.write(Date.now()-t<2000?"fast":"slow")' "$S")
+[ "$got" = fast ] && ok "20 kB that repeat node <<" || bad "20 kB that repeat node <<: $got"
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
 SS="$(dirname "$0")/../helpers/shell-segments.cjs"
 got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")
