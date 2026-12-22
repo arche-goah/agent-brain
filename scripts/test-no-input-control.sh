@@ -7,6 +7,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 G="$HERE/../helpers/no-input-control.cjs"
+. "$HERE/git-sandbox.sh"   # no git runs here; test-git-sandbox.sh reads the push lines in the case texts as calls
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 fail=0
@@ -184,6 +185,162 @@ for c in "$P3 reconcile.py && git commit -q -F m.txt -- docs/ledger.md" "$P3 doc
   "$P3 - < docs/ledger.md" "X=\$(cat docs/ledger.md); $P3 -c \"\$X\"" "cp docs/ledger.md k.py; $P3 k.py"; do
   expect "  ... a ledger holding a real call: $c (control)" deny "$(call Bash "{\"command\":$(js "$c")}")"
 done
+# --- review of #1189 (Windows instance, 2026-12-22): six calls that were held before passed - a member on the bare type
+# name, an entry point after the DLL, an import under another name. Each form with the prose control beside it.
+SI="$(w Send Input)"; KE="$(w keybd _event)"; AA="$(w App Activate)"
+expect "a member on the bare type name in an Add-Type definition" deny "$(call PowerShell "{\"command\":$(js "Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'using System.Windows.Forms; public class K { public static void Go() { $SK.SendWait(\"a\"); } }'; [K]::Go()")}")"
+expect "a user32 entry point through rundll32" deny "$(call Bash "{\"command\":$(js "rundll32.exe user32.dll,$SCP")}")"
+expect "  ... with a full drive path" deny "$(call PowerShell "{\"command\":$(js "C:\\Windows\\System32\\rundll32.exe user32.dll,$SCP")}")"
+expect "  ... with a space before the entry point" deny "$(call Bash "{\"command\":$(js "rundll32 user32.dll $SCP")}")"
+expect "an import under another name" deny "$(call Bash "{\"command\":$(js "$P3 -c \"from win32api import $KE as k; k(65, 0, 0, 0)\"")}")"
+expect "  ... of the pointer call" deny "$(call Bash "{\"command\":$(js "$P3 -c \"from win32api import $SCP as m; m((0, 0))\"")}")"
+printf 'from win32api import (GetCursorPos,\n    %s as k)\nk(65, 0, 0, 0)\n' "$KE" > "$T/alias.py"
+expect "  ... in a script file the command runs, over two lines" deny "$(call Bash "{\"command\":$(js "$P3 alias.py")}")"
+while IFS='|' read -r label code; do
+  expect "$label" deny "$(call Write "$(wr /x/a.src "$code")")"
+done <<FORMS
+a function handed over as a value|from win32api import *; f = $KE
+  ... as an argument|partial($KE, 65)()
+  ... in a list|for f in [$SCP]: f((0, 0))
+  ... by its address|p = &$SI;
+an import list with another name|use windows::Win32::{INPUT, $SI as s};
+a type held in a variable|\$t = [$SK]; \$t::SendWait('a')
+a call through parentheses|($SI)(1, p, 40);
+the built-in statement of VBA|$SK "a", True
+  ... declared from the DLL|Declare PtrSafe Sub $MEV Lib "user32" (ByVal f As Long)
+a DllCall path|DllCall("user32\\$SCP", "int", 1)
+a function handed back|def f(): return $KE
+a comment before the call|$SI/* n */(1, p, 40);
+the VBA statement with a variable|$AA title
+  ... and its second argument|$AA pid, True
+  ... with a call as argument|$SK Chr(65)
+  ... put together|$SK I & "{+}", True
+  ... a member, then a comment|$SK Me.Text1.Value 'go
+  ... inside a one-line If|If ok Then $SK keys
+  ... in its Else branch|If ok Then Beep Else $SK keys, wait
+  ... behind a colon|Set s = Nothing: $SK keys
+  ... in a one-line Sub|Sub A(): $SK keys: End Sub
+FORMS
+expect "  ... on a line of its own, over two lines" deny "$(call Write "$(wr /x/a.bas "$(printf 'Sub A()\n  %s keys, _\n    True\nEnd Sub' "$SK")")")"
+expect "rundll32 under another name, a space before the entry point" deny "$(call Bash "{\"command\":$(js "copy r32 r.exe & r.exe user32.dll $SCP")}")"
+expect "  ... held in a variable" deny "$(call PowerShell "{\"command\":$(js "& \$r C:\\Windows\\System32\\user32.dll $SCP")}")"
+expect "a member name given to ForEach-Object" deny "$(call PowerShell "{\"command\":$(js "New-Object -ComObject WScript.Shell | % $SK 'a'")}")"
+expect "a hotkey script written with the bare command" deny "$(call Write "$(wr /x/a.ahk "$SI {Enter}")")"
+expect "the application named by its path" deny "$(call Bash "{\"command\":$(js "osascript -e 'tell application \"/System/Library/CoreServices/$SE.app\" to $KS \"a\"'")}")"
+while IFS= read -r text; do
+  expect "text: $(printf '%s' "$text" | tr -d '`' | cut -c1-70)" allow "$(call Bash "{\"command\":$(js "git commit -m '$text'")}")"
+done <<TEXTS
+the type $SK is reached by its member; $SK. Then the next sentence
+rundll32 with $SCP passed before this fix
+user32 exports $SI, $KE and $MEV
+a DLL such as user32.dll, $SCP being one of its entries, stays readable
+the import of $KE under another name was not held
+import forms are read now, $KE as an example
+names in a list: $SI, $KE, $SCP
+\`$SI\` as text, \`$KE\` as text ($SK, $MEV)
+the member name $AA; foreach over $SK is no call
+FORMS: value, argument, list - for $SCP too
+fix: $SK keys was held before, now it passes
+the $AA title: held again
+the statement form: $AA title
+if the argument is a name then $SK passes
+the $SK calls, $AA calls and the rest
+import $KE is read as a sentence here
+the Function $SI Lib entry is one form
+user32.dll $SCP is an entry point, r.exe a name
+TEXTS
+# --- review of #1199 (Windows instance): text about the API inside a message was read as code again. What a command hands to
+# git or gh as a message runs nowhere; the same words stay code where they could go on to something that runs them.
+C='git commit -m'; P='gh pr comment 1 --body'; U=https://example.com/api
+while IFS= read -r c; do
+  expect "message: $(printf '%s' "$c" | tr -d '`' | cut -c1-90)" allow "$(call Bash "{\"command\":$(js "$c")}")"
+done <<MSGS
+$C "no-input-control: hold $SI, $KE, $MEV and $SCP"
+$C "see [$SI]($U) for the form"
+$P "The guard holds [$SCP]($U) and [$SI]($U)."
+$P "held names: [$SI, $KE, $MEV]"
+$P "held names: {$SI, $KE} and more"
+$P "input calls($SI, $KE) stay held"
+$P "old form => $SI now held"
+cd /x && git -C /x add a && git -C /x commit -q -am "f = $SI is held; $SK \"a\" too" 2>&1 | tail -2
+gh api repos/o/r/issues/1/comments -f body="calls($SI, $KE)" --jq .id
+git commit --message="calls($SI, $KE)" -- a.md
+gh pr comment 1 -b "calls($SI, $KE)"
+gh pr create -t "f = $SI" -b "calls($SI, $KE)"
+git.exe commit --message "it's f = $SI, for 5 \$ or \$x"
+gh pr create -R o/r --title 'f = $SI' --body 'the '' calls($SI, $KE)'
+git -C "/a b" commit -q -m "f = $SI" -m "calls($SI, $KE)" && git push -q -u origin HEAD:refs/heads/x; git log -1 --format='%h %s' | head -1
+MSGS
+expect "message: from PowerShell" allow "$(call PowerShell "{\"command\":$(js "$C 'calls($SI, $KE)'; git status")}")"
+printf 'print("the page [%s](%s) and [%s](docs/keys.md)")\n' "$SI" "$U" "$KE" > "$T/gen_docs.py"
+expect "text: a program that prints Markdown links" allow "$(call Bash "{\"command\":$(js "$P3 gen_docs.py")}")"
+expect "  ... and writing it" allow "$(call Write "$(wr /x/gen_docs.py "$(cat "$T/gen_docs.py")")")"
+expect "text: an echo that ends in the name" allow "$(call Bash "{\"command\":$(js "echo \"the guard holds $SI\" >> docs/list.md")}")"
+while IFS= read -r c; do
+  expect "  ... code: $(printf '%s' "$c" | tr -d '`' | cut -c1-90)" deny "$(call Bash "{\"command\":$(js "$c")}")"
+done <<CODE
+$C "\$($P3 -c 'u.$SI(1)')"
+$C "u.$SI(1)" && git log -1 --format=%B | $P3 -
+$C "u.$SI(1)"; git log -1 --format=%B > k; $P3 k
+$C "u.$SI(1)"; git log -1 --format=%B | tee k.py
+$C "u.$SI(1)"; git log -1 --format=%B > k; chmod +x k; ./k
+$C "u.$SI(1)"; git log -1 --format=%B --output=k; ./k
+$C "u.$SI(1)"; $P3 -c "\$(git log -1 --format=%B)"
+$C "u.$SI(1)"; $P3 .git/COMMIT_EDITMSG
+GIT_EDITOR=$P3 git commit -e -m "u.$SI(1)"
+git -c alias.x=!$P3 commit -m "u.$SI(1)"
+$C "text"; $P3 -c "u.$SI(1)"
+gh workflow run x.yml -f code="u.$SI(1)"
+gh api repos/o/r/dispatches -f code="u.$SI(1)"
+$P3 x.py git commit -m "u.$SI(1)"
+./gh pr comment 1 --body "u.$SI(1)"
+./git commit -m "u.$SI(1)"
+C:/x/git.exe commit -m "u.$SI(1)"
+git.cmd commit -m "u.$SI(1)"
+"git" commit -m "u.$SI(1)"
+function git { powershell -Command "\$3"; }; git commit -m "u.$SI(1)"
+git() { eval "\$3"; }; git commit -m "u.$SI(1)"
+alias git='powershell -Command'; git commit -m "u.$SI(1)"
+$C "\`u.$SI(1)\`"
+$C "u.$SI(1)"; git log -1 --format=%B | powershell -Command -
+$C "u.$SI(1)"; git log -1 --format=%B | { read -r m; eval "\$m"; }
+$C "u.$SI(1)"; mapfile -t m < <(git log -1 --format=%B); eval "\${m[0]}"
+sh -c 'git commit -m "u.$SI(1)"'
+npm version patch -m "u.$SI(1)"
+$C "u.$SI(1)"; git "--exec-path=/x" status
+$C "u.$SI(1)"; git diff "--ext-diff"
+$C "u.$SI(1)"; git push "ext::sh -c x"
+$C "u.$SI(1)"; git push --receive-pack=k origin
+$C "u.$SI(1)" -e
+$C "u.$SI(1)" && git log -1 -b --output=.git/config --format=%B && git status
+$C "u.$SI(1)" && git log -1 -m --output=.git/config --format=%B && git status
+$C "u.$SI(1)" && git diff -b --output=k
+$C "u.$SI(1)" && git status -m --exec-path=/x
+$C -m --template=k -m "u.$SI(1)"
+$C "u.$SI(1)" -b --template=k
+$C "u.$SI(1)"; X=git; unknown
+$C \$'it\\'s'; powershell -Command "u.$SI(1)" #'
+CODE
+while IFS= read -r c; do
+  expect "  ... code in PowerShell: $(printf '%s' "$c" | tr -d '`' | cut -c1-90)" deny "$(call PowerShell "{\"command\":$(js "$c")}")"
+done <<PSCODE
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; iex \$m
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; & powershell -Command \$m
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; Invoke-Expression -Command \$m
+$C "[W]::$SI(1)"; \$m = git log -1 --format=%B; powershell -NoProfile -Command \$m
+git tag -a t -m "[W]::$SI(1)"; \$t = git tag -l --format='%(contents)'; iex \$t
+gh api repos/o/r/issues/1/comments -f body="[W]::$SI(1)" --jq .body | iex
+$C "[W]::$SI(1)"; Set-Alias git iex
+$C "[W]::$SI(1)"; git log -1 --format=%B | % { iex \$_ }
+$C 'a’; [W]::$SI(1) #'
+$C "a\\"; [W]::$SI(1) #"
+PSCODE
+expect "message: a PowerShell here-string" allow "$(call PowerShell "{\"command\":$(js "$(printf "git commit -m @'\nit's f = %s\ncalls(%s, x)\n'@; git status" "$SI" "$SI")")}")"
+expect "  ... code after it" deny "$(call PowerShell "{\"command\":$(js "$(printf "git commit -m @'\nit's\n'@; [W]::%s(1) #'" "$SI")")}")"
+expect "  ... code: the VBA statement without a space (control)" deny "$(call Write "$(wr /x/a.bas "$SK\"a\", True")")"
+# the same names in a commit text of several lines and in a ledger line a command appends
+expect "text: a commit body whose lines begin with the name" allow "$(call Bash "{\"command\":$(js "$(printf 'git commit -F - <<E\nfix: input\n\n%s with a variable is held again,\n%s title too.\n%s title: held again\n- the form: %s keys\nE' "$SK" "$AA" "$AA" "$SK")")}")"
+expect "text: a ledger line appended by a command" allow "$(call Bash "{\"command\":$(js "echo '- [ ] $SK keys (no literal) passes the guard' >> docs/list.md; $P3 reconcile.py")}")"
 # --- the hook's own data file is never a target (it holds the words by design)
 expect "writing the hook's own data file" allow "$(call Write "$(wr /b/.claude/rules/no-input-control.json "$(w xdo tool)")")"
 # --- an agent brief that names an API is text about it, not a call

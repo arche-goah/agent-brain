@@ -3,6 +3,7 @@
 and a workflow without a record is quoted as a fallback - each with a neighbour that must not count."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -187,12 +188,13 @@ with tempfile.TemporaryDirectory() as tmp:
     sub = pd / "s4" / "subagents"
     sub.mkdir(parents=True)
 
-    def agent(i, call, model, prompt, last):
+    def agent(i, call, model, prompt, last, *more):
         (sub / f"agent-{i}.meta.json").write_text(json.dumps({"agentType": "general-purpose", "toolUseId": call}),
                                                   encoding="utf-8")
         recs = [{"type": "user", "message": {"content": prompt}},
                 {"type": "assistant", "message": {"id": f"m{i}", "model": model, "content": [{"type": "text", "text": last}],
                                                   "usage": {"input_tokens": 50000, "output_tokens": 0}}},
+                *({"type": "assistant", "message": {"id": f"t{i}", "model": model, "content": [b]}} for b in more),
                 {"type": "assistant", "message": {"id": f"x{i}", "model": "<synthetic>", "content": []}}]
         (sub / f"agent-{i}.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
 
@@ -223,6 +225,29 @@ with tempfile.TemporaryDirectory() as tmp:
     check("2 inherit: the model that ran is not known" in out, "AA-29: what stays unresolved is said")
     check(rp.fit("sonnet", "judging the diff") == "under" and rp.fit("sonnet", "review of a low-risk diff") == "ok",
           "AA-29: judging on sonnet fits only a low-risk task")
+
+    # review of #1165: a report handed back as the input of the final tool call; a line in an EARLIER call is no report
+    def tool(name, **inp):
+        return {"type": "tool_use", "id": "t", "name": name, "input": inp}
+
+    agent(6, "c6", "claude-opus-5-5", "Go.", "Handing back.", tool("HandBack", report={"parts": ["Read it.\n\nfindings: 4"]}))
+    agent(7, "c7", "claude-opus-5-5", "Go.", "x", tool("Write", content="findings: 9"), {"type": "text", "text": "done"})
+    agent(8, "c8", "claude-opus-5-5", "Go.", "x", tool("HandBack", report="my findings: 2 of them are old"))
+    rows5 = [{**base, "call": "c6", "why": "review of the diff", "called": "haiku", "ran": "haiku"},  # asked haiku, ran opus
+             {**base, "call": "c7", "why": "review of the diff", "called": "opus", "ran": "opus"},
+             {**base, "call": "c8", "why": "review of the diff"}]
+    (repo4 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows5) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd), "--json", "audit-audit")
+    f5 = json.loads(out)["_model_fit"]["general-purpose"]
+    check((f5["checking"], f5["counted"], f5["findings"]) == (3, 1, 4),
+          f"#1165: the findings line in the final tool call is counted, one in an earlier call or in prose is not (got {f5})")
+    check(f5.get("differs") == 1, f"#1165: asked haiku, ran opus is counted; inherit and the same class are not (got {f5})")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd))
+    check("1 spawn(s) ran on another class than the call asked for" in out, "#1165: the difference is printed")
+    gate_js = (SCRIPT.parent.parent / "helpers" / "agent-model-gate.cjs").read_text(encoding="utf-8")
+    words = re.search(r"const CHECKING = /(.+)/i;", gate_js)
+    check(bool(words) and words.group(1) == rp.CHECKING.pattern, "#1165: gate and reader hold the same CHECKING words")
 
 print(f"\nrun-price:{'FAIL' if fails else 'all passed'} ({fails} failure(s))")
 sys.exit(1 if fails else 0)
