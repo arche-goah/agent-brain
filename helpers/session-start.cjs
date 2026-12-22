@@ -209,7 +209,7 @@ async function dialog(c, root, data, ask, say) {
     project() {
       const kind = data.kinds[c.kind];
       const recent = uniq(sessions(root).map((r) => (r.isNew ? null : r.topic)).filter((t) => t && all.has(t)));
-      const list = full ? [...all.keys()] : (recent.length ? recent : [...all.keys()]).slice(0, 8);
+      const list = uniq([...recent, ...all.keys()]).slice(0, full ? undefined : 8);  // the last used first
       say('\n' + fill(s.project, { kind: kind.label }) + '\n');
       row(1, kind.general.label, kind.general.note);
       list.forEach((t, i) => row(i + 2, all.get(t).label));
