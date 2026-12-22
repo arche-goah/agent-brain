@@ -126,8 +126,9 @@ function released(root) {
 // suite was held for eleven fragments ALREADY ON THAT SUITE'S MAIN, written before the field's form
 // was enforced there; the gate said "a changelog fragment of this PR" and named none of the PR's.
 // CI keeps checking the whole folder (`check` without a list): the repo's own debt stays visible.
-function changedFragments(root, base) {
-  const git = (args) => require('child_process').execFileSync('git', ['-C', root, ...args],
+function changedFragments(root, base, at) {   // at: a commit to read instead of the checkout; names then come back relative
+  // quotePath off: a quoted non-ASCII name ends in `.md"` and was dropped unread (Windows review of #1136)
+  const git = (args) => require('child_process').execFileSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   let ref = base || '';
   if (!ref) {
@@ -136,7 +137,8 @@ function changedFragments(root, base) {
   for (const r of ref ? [ref] : ['origin/main', 'origin/master']) {
     try { git(['rev-parse', '--verify', '-q', r]); } catch (e) { continue; }
     try {
-      const names = new Set(git(['diff', '--name-only', `${r}...HEAD`, '--', 'changelog.d']).split('\n'));
+      const names = new Set(git(['diff', '--name-only', `${r}...${at || 'HEAD'}`, '--', 'changelog.d']).split('\n'));
+      if (at) return [...names].filter((n) => n.endsWith('.md') && !/readme\.md$/i.test(n));
       for (const l of git(['status', '--porcelain', '--untracked-files=all', '--', 'changelog.d']).split('\n')) {
         if (l.length > 3) names.add(l.slice(3).trim());
       }
@@ -145,6 +147,28 @@ function changedFragments(root, base) {
     } catch (e) { return null; }
   }
   return null;
+}
+
+// The same check for a branch that is not the checked-out one (`gh pr create --head <branch>`): its fragments and
+// CHANGELOG are laid out in a temp folder from git, in one cat-file call, and judged there.
+function checkAt(root, at, base) {
+  const { execFileSync } = require('child_process');
+  const run = (args, input) => execFileSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+  const names = run(['ls-tree', '--name-only', at, 'changelog.d/', 'CHANGELOG.md']).toString('utf8').split('\n').filter((n) => n.endsWith('.md'));
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'change-level-'));
+  try {
+    const blobs = names.length ? run(['cat-file', '--batch'], names.map((n) => `${at}:${n}\n`).join('')) : Buffer.alloc(0);
+    let i = 0;
+    for (const n of names) {
+      const nl = blobs.indexOf(10, i);
+      const size = Number(blobs.toString('utf8', i, nl).split(' ')[2]);
+      fs.mkdirSync(path.dirname(path.join(tmp, n)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, n), blobs.subarray(nl + 1, nl + 1 + size));
+      i = nl + size + 2;
+    }
+    const only = changedFragments(root, base, at);
+    return check(tmp, only === null ? undefined : only.map((n) => path.join(tmp, n)));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 function check(root, only) {
@@ -255,4 +279,4 @@ function main(argv) {
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
 
-module.exports = { check, changedFragments, debts, parse, problems, groups, LEVELS };
+module.exports = { check, checkAt, changedFragments, debts, parse, problems, groups, LEVELS };
