@@ -309,6 +309,17 @@ if [ -f "$ROOT/scripts/test-review-claim-gate.sh" ]; then
   expect "a core fixture whose gh commands are probe arguments is no post (red on the previous guard)" allow "$T" "bash $(native "$ROOT")/scripts/test-review-claim-gate.sh"
 fi
 cp "$SC/named.sh" "$SC/probes-post.sh"; printf '%s\n' 'n="$(date)"' 'probe "x" "gh api -X POST repos/o/r/issues -f body=y"' >> "$SC/probes-post.sh"
+# 2026-12-22 (Windows instance): test-open-items.sh, without a `covers:` line, was read as a script that posts. Every shipped
+# fixture is run through the guard; the name alone frees nothing.
+held=""
+for x in "$ROOT"/scripts/test-*.sh "$ROOT"/scripts/*-test.sh; do
+  [ "$(basename "$x")" = "test-guards.sh" ] && continue; [ "$(basename "$x")" = "test-public-text-guard.sh" ] && continue   # judged by the origin, above
+  json=$(CWD="$(native "$T")" CMD="bash $(native "$x")" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; [ $? -eq 2 ] && held="$held $(basename "$x")"
+done
+[ -z "$held" ] && ok "no shipped fixture is held as a script that posts" || bad "held as posts (add a covers: line):$held"
+cp "$SC/named.sh" "$SC/test-named.sh"
+expect "a script named like a fixture that posts still blocks (control)" block "$T" "bash $NT/scripts/test-named.sh 5"
 expect "a real post beside probe arguments still blocks (control)" block "$T" "bash $NT/scripts/probes-post.sh 5"
 # A named post the shell RUNS is read with its text (review of #615, the Windows instance: all of these passed before)
 expect "a named post through bash -c blocks"                 block "$T" "bash -c 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"

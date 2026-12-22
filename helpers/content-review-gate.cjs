@@ -610,10 +610,14 @@ function checkOrigin(cmd, ps, cwd, getModel) {
   if (!sw || !/\bgh\b/.test(cmd)) return 0;
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['create']);
   if (hits === null ? !/\bgh\s+pr\s+create\b/.test(cmd) : !hits.length) return 0;
+  // Unreadable as a whole (a heredoc, an open quote): whether the words are data or run (`execSync('gh pr create')` in a
+  // heredoc for node) is not decidable here, so no override lifts it and the hold names the way out (review of #1200).
   const gone = PO.problems(postedText(cmd, ps, callDir(cmd, ps, cwd, ['create'])), getModel(), sw);
   return gone.length ? block(`the PR body needs:\n  - ${gone.join('\n  - ')}\n` +
     `The writer fills Origin, Model, Risk and the instance key: node ${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')} body --text <sections.md> ` +
-    '--out <body.md> --origin <word> --model "<family version>" --risk-why "..." (then gh pr create --body-file <body.md>)') : 0;
+    '--out <body.md> --origin <word> --model "<family version>" --risk-why "..." (then gh pr create --body-file <body.md>)' +
+    (hits === null ? '\nThis command cannot be read whole (a heredoc, an open quote), so the words `gh pr create` in it count as a real create ' +
+      'and no marker lifts that. If they are only text: write the script to a file and run that file in a call of its own.' : '')) : 0;
 }
 
 function checkReviewPost(cmd, ps, cwd, getModel) {
@@ -883,7 +887,7 @@ function checkMerge(cmd, ps, cwd) {
   let pr;
   // Held, not passed: on a slow GitHub the review demand vanished in silence (stderr of a passing gate is not shown).
   try { pr = readPr(t.repo, t.nr); } catch (e) {  // CHECK-OK: an unreadable PR is held, not passed
-    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.message).split('\n')[0].slice(0, 120)}), so ` +
+    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.stderr || e.message).trim().split('\n')[0].slice(0, 120)}), so ` +
       'no review of it is checked. Run the same merge again once `gh pr view` answers.');
   }
   // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its

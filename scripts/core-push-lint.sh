@@ -54,7 +54,8 @@ if [ -f "$NAMES" ] && git -C "$DIR" rev-parse --verify -q origin/main >/dev/null
   fi
 fi
 # The gate that would ask for the stamp says whether it does (one reader); no node, no answer = lint as before.
-if [ "$MEMBER" -eq 0 ] && node -e 'process.exit(require(require("path").resolve(process.argv[1])).releaseMember(process.argv[2], process.argv[3], "") ? 0 : 1)' \
+# A head marked red is linted: the push gate refuses it until a green run stamps it, so "push it" would be a loop.
+if [ "$MEMBER" -eq 0 ] && [ ! -f "$STAMPS/$head.red" ] && node -e 'process.exit(require(require("path").resolve(process.argv[1])).releaseMember(process.argv[2], process.argv[3], "") ? 0 : 1)' \
     "$HERE/../helpers/core-merge-lint-gate.cjs" "$DIR" "$head" 2>/dev/null; then
   echo "core-push-lint: NOT LINTED ${head:0:7} — built on the release branch, it owes no stamp: push it, its PR CI is its check (--member lints it anyway)"
   exit 3

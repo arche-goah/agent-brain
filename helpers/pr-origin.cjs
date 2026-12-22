@@ -14,7 +14,7 @@
  *   Model:  family and version of the model the caller runs on (measured from its transcript)
  * and an ai-autonomous one also the six sections of SECTIONS, so the review has the reasoning to read.
  *
- * The switch: `"autonomous_prs": "off"` holds ai-autonomous PRs only. Turning it off is free for every session. Turning it
+ * The switch: `"autonomous_prs"` with any value but `"on"` holds ai-autonomous PRs only. Turning it off is free for every session. Turning it
  * back on is the operator's word (2026-11-24): `on_word` - the quoted words with their date - must then differ from
  * what it was at the switch-off. For that the switch is read on every shell call and what was seen is kept in
  * `.claude-state/ai-pr-switch.json`. A switch file that cannot be read counts as off.
@@ -36,7 +36,7 @@ function observe(root) {
   if (!fs.existsSync(cfg) && !st.sawOff) return null; // deleting the file after a switch-off is no way back on
   const c = read(cfg);
   if (!c && fs.existsSync(cfg)) return { off: true, reopened: false };
-  const off = String((c || {}).autonomous_prs).toLowerCase() === 'off';
+  const off = !!c && String(c.autonomous_prs).trim().toLowerCase() !== 'on';   // only the word `on` turns it on
   const word = String((c || {}).on_word || '').trim();
   let next = st;
   if (off) { if (!st.sawOff) next = { sawOff: true, wordAtOff: st.word !== undefined ? st.word : word }; }

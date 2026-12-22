@@ -23,7 +23,8 @@
  *   - with a line `POOL EMPTY: <how it was measured>` (nothing left to do), or `LIST EMPTY: <the order, how measured>`
  *     for an ordered list, or
  *   - with a line `RUNNING: <item> — <what runs, how its end arrives>` (the item is being worked right now by a
- *     background run: one THIS turn started - a Bash/PowerShell or Agent call with run_in_background, a Monitor, or a
+ *     background run: one THIS turn started - a Bash/PowerShell or Agent call with run_in_background, a command the
+ *     harness moved to the background itself, a Monitor, or a
  *     SendMessage that resumed an agent - or one an earlier turn started that has not reported its end (since
  *     2026-12-10). It counts like BLOCKED, also for naming a released entry; with no live run it does not count. Why (2026-12-07, macOS instance): with no form of its own, running work
  *     was written as BLOCKED and the operator read a false state ("is it coming and running, or is it BLOCKED?").
@@ -195,6 +196,7 @@ function turnOf(tp) {
   let opener = '';   // the user record that opened the turn (see ownEventsOnly)
   let lastEndText = '';
   const askIds = new Set();
+  const watchers = new Set();   // ids of calls that only observe
   const agentIds = new Set();   // ids of Agent calls: only their result can report an async launch (Windows review of #1016)
   // Every command of the session in order, with its time: an earlier measurement can still stand (see judge).
   const all = [];
@@ -241,6 +243,11 @@ function turnOf(tp) {
             started = true; armed.add(r.tool_use_id); working.add(r.tool_use_id);
           }
           if (!r || r.type !== 'tool_result') continue;
+          // A foreground command the harness moved itself (its time limit, auto-background) carries no flag in the call; the
+          // result's own field says so (measured 2026-12-22, macOS instance: 460 such commands in its transcripts).
+          if (d.toolUseResult && d.toolUseResult.backgroundTaskId) {
+            started = true; armed.add(r.tool_use_id); if (!watchers.has(r.tool_use_id)) working.add(r.tool_use_id);
+          }
           // A start that was refused never ran, and a stopped run may send no notification: without these two it counted
           // as alive for good (measured 2026-12-22 on the macOS instance over all its transcripts: 2818 starts with no
           // reported end, 829 of them stopped, 199 refused).
@@ -260,6 +267,7 @@ function turnOf(tp) {
         if (b && b.type === 'tool_use' && b.name === 'ScheduleWakeup') wake = true;
         if (b && b.type === 'tool_use' && b.name === 'AskUserQuestion') { asked = true; askIds.add(b.id); }
         if (b && b.type === 'tool_use' && b.name === 'Agent') agentIds.add(b.id);
+        if (b && b.type === 'tool_use' && observes(b)) watchers.add(b.id);
         if (b && b.type === 'tool_use' && (b.name === 'Monitor'
           || ((isShell(b.name) || b.name === 'Agent') && b.input && b.input.run_in_background === true))) { armed.add(b.id); if (!observes(b)) working.add(b.id); }
         if (b && b.type === 'tool_use' && b.name === 'SendMessage') sends.add(b.id);

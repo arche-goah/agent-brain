@@ -60,6 +60,7 @@ origin() { # $1 label, $2 block|allow, $3 needle in the hold ("" = none), $4... 
   out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T/core")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"${OCMD:-gh pr create -R o/r --body-file $N/body-origin.md}\"}}" \
         | CLAUDE_PROJECT_DIR="$(native "$B1")" PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh.js")" CONTENT_REVIEW_GATE_FILES="docs/a.md" \
           node "$(native "$GATE")" 2>&1); rc=$?
+  printf '%s' "$out" > "$T/last-origin"
   if [ "$want" = block ]; then { [ "$rc" -eq 2 ] && case "$out" in *"$needle"*) true ;; *) false ;; esac; } && ok "$label" || bad "$label (rc=$rc): ${out:0:200}"
   else [ "$rc" -ne 2 ] && ok "$label" || bad "$label: ${out:0:200}"; fi
 }
@@ -80,11 +81,30 @@ origin "autonomous without the sections is held, the missing ones named" block "
 origin "autonomous with the six sections passes" allow "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
 origin "a template placeholder left is held" block "placeholder" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX" "<The measured cause.>"
 OCMD="gh pr create -R o/r --body-file $N/body-origin.md # CONTENT-REVIEW-OK: pure data" origin "the review override does not lift the origin" block "Origin:" "text"
+# 2026-12-22: a text the shell reader cannot read whole that only MENTIONS the create
+OCMD="node - <<'X'\\nconsole.log('gh pr create')\\nX" origin "an unreadable text that mentions the create is held" block "Origin:" "text"
+# review of #1200: data or a real create is not decidable in an unreadable command, so the override lifts none of them
+OCMD="node - <<'X' # CONTENT-REVIEW-OK: words only\\nconsole.log('gh pr create')\\nX" origin "  ... with the override too, and the hold names the way out" block "write the script to a file" "text"
+OCMD="node - <<'X' # CONTENT-REVIEW-OK: x\\nrequire('child_process').execSync('gh pr create -R o/r --body-file $N/body-origin.md')\\nX" origin "a create node runs from a heredoc is not lifted" block "Origin:" "text"
+OCMD="python - <<'X' # CONTENT-REVIEW-OK: x\\nimport os; os.system('gh pr create -R o/r --fill')\\nX" origin "  ... nor one python runs" block "Origin:" "text"
+OCMD="bash -c 'gh pr create -R o/r --fill' <<'X' # CONTENT-REVIEW-OK: x\\ntext\\nX" origin "  ... nor one in bash -c with a heredoc" block "Origin:" "text"
+OCMD="node $N/say-create.cjs" origin "the way out, a script file in a call of its own, passes (control)" allow "" "text"
+origin "a readable create gets no word about unreadable commands (control)" block "Origin:" "text"; case "$(cat "$T/last-origin")" in *"cannot be read whole"*) bad "  ... but it did" ;; *) ok "  ... and it did not" ;; esac
+OCMD="gh pr create -R o/r --title x --body-file - <<'X' # CONTENT-REVIEW-OK: x\\nRisk: low - one line\\nX" origin "a real create with a heredoc body is not lifted (control)" block "Origin:" "text"
+OCMD="cat <<'X' > n.md\\nit's text\\nX\\ncd d && GH_REPO=o/r gh pr create --fill # CONTENT-REVIEW-OK: x" origin "a real create behind a heredoc is not lifted (control)" block "Origin:" "text"
+OCMD="if true; then env -C d gh pr create --body-file - <<'X' # CONTENT-REVIEW-OK: x\\nRisk: low - one line\\nX\\nfi" origin "  ... nor one behind then and env -C (control)" block "Origin:" "text"
 OCMD="gh pr view 5 -R o/r" origin "another gh call is not asked" allow "" "text"
 OCMD="git commit -m 'gh pr create needs Origin'" origin "a commit message that quotes the command is not asked" allow "" "text"
 sw off "on (day 1)"
 OCMD="ls" origin "the switch-off is seen by a plain shell call" allow "" "text"
 origin "switched off: autonomous is held" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+OCMD="node - <<'X' # CONTENT-REVIEW-OK: x\\nrequire('child_process').execSync('gh pr create -R o/r --body-file $N/body-origin.md')\\nX" origin "  ... also from a heredoc with the review override" block "" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+for v in false '"false"' '"no"' 0 null '"off "' '[]'; do
+  printf '{"autonomous_prs":%s}' "$v" > "$B1/.claude/rules/ai-prs.json"
+  origin "the switch at $v is off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
+done
+printf '{}' > "$B1/.claude/rules/ai-prs.json"
+origin "a switch file without the key is off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
 printf "{broken" > "$B1/.claude/rules/ai-prs.json"
 origin "an unreadable switch file counts as off" block "switched OFF" "Origin: ai-autonomous" "Model: Opus 5.6" "$SIX"
 sw off "on (day 1)"

@@ -30,7 +30,9 @@ CI logs of a public repo are public. LEAK_NAMES_REQUIRED=1 makes a missing list 
 names check had no list there.
 
 Deliberately allowed: loopback, 0.0.0.0, the RFC 5737 documentation ranges (192.0.2.x,
-198.51.100.x, 203.0.113.x) and RFC 3849 (2001:db8::) — those exist to be written down.
+198.51.100.x, 203.0.113.x) and RFC 3849 (2001:db8::) — those exist to be written down. Also the base
+addresses of the three RFC1918 ranges, bare or with the range's own prefix (10.0.0.0/8, 172.16.0.0/12,
+192.168.0.0/16): they name the range, nobody's network. A narrower prefix is a finding.
 
 Usage: scripts/leak-scan.py [--json] [--root DIR] [--only PATH ...] [--commits RANGE] [--text FILE ...]
 Exit 0 = clean, 1 = findings, 2 = bad --root, or no watch list while LEAK_NAMES_REQUIRED=1.
@@ -127,11 +129,11 @@ ALLOWED_MACS = re.compile(r"^00:00:5[eE]:00:53:", re.I)
 # the entire point of the bootstrap example. Rewriting them to a documentation range
 # would make the documentation wrong.
 # The base addresses of the three RFC1918 ranges name the ranges themselves (a firewall rule, a doc sentence), nobody's
-# network; exactly these three, any other address in the ranges stays a finding.
+# network; exactly these three, bare or with the range's own prefix or dotted mask - a narrower one (/24) names a subnet.
+RANGE_BASES = re.compile(r"(?:10\.0\.0\.0(?:/8|/255\.0\.0\.0)?|172\.16\.0\.0(?:/12|/255\.240\.0\.0)?|192\.168\.0\.0(?:/16|/255\.255\.0\.0)?)(?!\.?\d|/\d)")
 ALLOWED_IPS = re.compile(
     r"^(127\.|0\.0\.0\.0|255\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|"
-    r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$|"
-    r"10\.0\.0\.0$|172\.16\.0\.0$|192\.168\.0\.0$)"
+    r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$)"
 )
 
 CHECKS = [
@@ -283,7 +285,7 @@ def main() -> int:
                 text = _mask_accounts(line) if name in ("person", "instance") else line
                 for match in pattern.finditer(text):
                     hit = match.group(0)
-                    if name == "private_ip" and ALLOWED_IPS.match(hit):
+                    if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
                         continue
                     if name == "home_path" and ALLOWED_PATHS.match(hit):
                         continue
