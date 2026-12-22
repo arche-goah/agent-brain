@@ -54,6 +54,12 @@ case "$rc:$out" in "0:"*"1 pair(s), 3 mutant(s): 3 killed"*) ok "--gate: fast mo
 out=$(run --gate no-such-gate); rc=$?
 [ "$rc" = 2 ] && ok "--gate on a subject no suite covers is a usage error, never green" || bad "--gate unknown rc=$rc: $out"
 
+# copies of a killed run (2026-12-22: 718 MB left on a full disk): old ones go, a running neighbor's stay
+W="$T/tmpdir"; mkdir -p "$W/mutation-probe-old/w0" "$W/mutation-probe-young/w0"; touch -t 202001010000 "$W/mutation-probe-old"
+NW="$W"; command -v cygpath >/dev/null 2>&1 && NW="$(cygpath -m "$W")"
+TMPDIR="$NW" TEMP="$NW" TMP="$NW" run --gate demo-check >/dev/null
+[ "$(ls "$W" | grep mutation-probe)" = "mutation-probe-young" ] && ok "an old copy is cleared, a young one and nothing else stays" || bad "copies left: $(ls "$W")"
+
 # declared survivors: reason + until + ref, all three; past its day or new against main declares nothing
 rm "$R/scripts/test-broken-demo.sh"
 decl() { # $1 = the fields after "mutant" of both entries
