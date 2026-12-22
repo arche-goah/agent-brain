@@ -96,11 +96,16 @@ process.stdin.on('end', () => {
   // model's (409,615 tokens = 77 %, size 1000000, window 533000) - so the setting is read, the model's size follows
   // in parentheses when it differs. The fixed 50 % warning (2026-12-12) read 266k as high once the window was 533k.
   const modelWin = d.context_window?.context_window_size;
-  let compactWin = 0;
+  let compactWin = 0, plainWin = 0;   // a model's own entry before the plain setting for every model
   for (const f of [path.join(os.homedir(), '.claude', 'settings.json'), ...(d.workspace?.project_dir ? ['settings.json', 'settings.local.json']
     .map((n) => path.join(d.workspace.project_dir, '.claude', n)) : [])]) {
-    try { const w = JSON.parse(fs.readFileSync(f, 'utf8')).modelSettings?.[d.model?.id]?.autoCompactWindow; if (w > 0) compactWin = w; } catch {} // CHECK-OK: a missing or unreadable settings file names no window, the percentage still shows
+    try {
+      const c = JSON.parse(fs.readFileSync(f, 'utf8')), w = c.modelSettings?.[d.model?.id]?.autoCompactWindow;
+      if (w > 0) compactWin = w;
+      if (c.autoCompactWindow > 0) plainWin = c.autoCompactWindow;
+    } catch {} // CHECK-OK: a missing or unreadable settings file names no window, the percentage still shows
   }
+  compactWin = compactWin || plainWin;
   // the percentage is computed against the window named beside it, never taken over: a model without its own
   // autoCompactWindow entry gets a harness default no field names (measured 2026-12-21, Opus 5.6: 427k tokens read
   // used_percentage 100 with context_window_size 1000000, so the line said "100% of 1M" where 42% was true)

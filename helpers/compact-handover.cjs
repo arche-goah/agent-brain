@@ -40,6 +40,7 @@ const HELD = path.join(DIR, 'held');
 const TAIL = 8 * 1024 * 1024;
 const SAME_CONTEXT = 25;
 const KEEP_DAYS = 30;
+const HELD_DAYS = 1;
 
 function config() {
   let c;
@@ -55,14 +56,32 @@ const sessionOf = (input) => {
 const stateFile = (s) => path.join(DIR, `${s}.json`);
 /** { mark, said, off, ctx, same } of one session; {} when there is none. */
 function load(s) { try { return JSON.parse(fs.readFileSync(stateFile(s), 'utf8')); } catch (e) { return {}; } } // CHECK-OK: no state yet
-function save(s, st) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(stateFile(s), JSON.stringify(st) + '\n'); }
-const markOf = (st) => (st.mark && fs.existsSync(st.mark) ? st.mark : '');
+/** Written beside and renamed over: a read during a write in place gave {}, and the next save lost the mark and the count. */
+function save(s, st) {
+  fs.mkdirSync(DIR, { recursive: true });
+  const text = JSON.stringify(st) + '\n', tmp = `${stateFile(s)}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, stateFile(s)); } catch (e) { // CHECK-OK: Windows refuses a rename over a file another process has open - then in place, as before
+    try { fs.unlinkSync(tmp); } catch (e2) { /* not written */ } // CHECK-OK: nothing to remove
+    fs.writeFileSync(stateFile(s), text);
+  }
+}
+const written = (f) => { try { return /\S/.test(fs.readFileSync(f, 'utf8')); } catch (e) { return false; } }; // CHECK-OK: missing, a folder or unreadable = no handover
+const markOf = (st) => (st.mark && written(st.mark) ? st.mark : '');
 const isHeld = (s) => fs.existsSync(path.join(HELD, s));
 /** `held/` exists only while a session waits: compact-handover-nudge.sh then starts no node on a normal tool call. */
 function hold(s, on) {
   if (on) { fs.mkdirSync(HELD, { recursive: true }); fs.writeFileSync(path.join(HELD, s), ''); return; }
   try { fs.unlinkSync(path.join(HELD, s)); } catch (e) { /* not held */ } // CHECK-OK: nothing to remove
   try { fs.rmdirSync(HELD); } catch (e) { /* another session waits, or none did */ } // CHECK-OK: a folder in use stays
+}
+/** Files of ended sessions. A session that ended while it was held left its marker, and every tool call of the brain then
+ * started node (review of #1192); a waiting session renews its marker with each hold. */
+function sweep(dir, days) {
+  let names; try { names = fs.readdirSync(dir); } catch (e) { return; } // CHECK-OK: no folder, nothing to clear
+  for (const n of names) {
+    const p = path.join(dir, n);
+    try { const st = fs.statSync(p); if (st.isFile() && Date.now() - st.mtimeMs > days * 864e5) fs.unlinkSync(p); } catch (e) { /* gone meanwhile */ } // CHECK-OK: another session cleared it
+  }
 }
 function record(data) {
   try {
@@ -118,6 +137,8 @@ function stop(input) {
 }
 
 function nudge(input) {
+  sweep(HELD, HELD_DAYS);
+  try { fs.rmdirSync(HELD); } catch (e) { /* a session waits */ } // CHECK-OK: a folder in use stays
   if (input.agent_id) return '';   // a sub-agent never hands over
   const q = ask(input, 'nudge');
   return q ? `HANDOVER-CONTEXT: context ${q.ctx}k tokens, the auto-compaction waits for your handover. At the next clean point of ` +
@@ -158,10 +179,7 @@ function post(input) {
   record({ session: s, event: 'compact', handover: mark || null });
   hold(s, false);
   save(s, st.off ? { off: true } : {});   // the mark is used up, the steps start over
-  for (const f of fs.readdirSync(DIR)) {
-    const p = path.join(DIR, f);
-    if (f.endsWith('.json') && Date.now() - fs.statSync(p).mtimeMs > KEEP_DAYS * 864e5) fs.unlinkSync(p);
-  }
+  sweep(DIR, KEEP_DAYS);
   return mark ? `-> Claude: this session was compacted after a handover. Read the WHOLE handover first: ${mark} - it wins over the ` +
     'summary. Then go on from its next steps; tell the operator in one line that the session goes on after compaction.' : '';
 }
@@ -174,7 +192,7 @@ function command(mode, rest) {
   const st = load(s);
   if (mode === 'ready') {
     const abs = path.resolve(file);
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile() || !fs.statSync(abs).size) { console.error(`compact-handover: no such handover file, or it is empty: ${abs}`); return 1; }
+    if (!written(abs)) { console.error(`compact-handover: no such handover file, or it is empty: ${abs}`); return 1; }
     save(s, { ...st, mark: abs });
     hold(s, false);
     record({ session: s, event: 'ready', path: abs });

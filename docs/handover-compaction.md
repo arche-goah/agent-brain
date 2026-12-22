@@ -59,7 +59,7 @@ A manual `/compact` is never held. `off --session <id>` keeps one session from a
 ## When the hold gives way
 
 - at `hard_tokens`;
-- after 25 held compactions in a row at an unchanged context, which means no request got through in between;
+- after 24 held compactions in a row at an unchanged context (the 25th goes ahead), which means no request got through in between;
 - on any error in the hook.
 
 Every hold, question, mark and compaction is a line in `.claude-state/handover-context.jsonl`.

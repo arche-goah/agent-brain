@@ -63,6 +63,8 @@ ok(pre(g, 'manual').code === 0, 'a manual /compact is not held');
 ok(run(['ready', '--session', 'g', path.join(T, 'missing.md')]).code === 1, 'a missing handover file cannot be marked');
 fs.writeFileSync(path.join(T, 'empty.md'), '');
 ok(run(['ready', '--session', 'g', path.join(T, 'empty.md')]).code === 1, 'an empty handover file cannot be marked');
+fs.writeFileSync(path.join(T, 'blank.md'), ' \n\t\n');
+ok(run(['ready', '--session', 'g', path.join(T, 'blank.md')]).code === 1, 'a handover of white space only cannot be marked');
 ok(run(['ready', '--session', 'g']).code === 2 && run(['ready', HO]).code === 2, 'ready without a file or a session is a usage error');
 ok(pre(g).code === 2, 'after the refused marks the compaction is still held');
 ok(run(['ready', '--session', 'g', HO]).code === 0 && !fs.existsSync(HELD), 'a mark clears the marker, and the empty folder goes');
@@ -77,7 +79,10 @@ ok(stop(at('g', 500000)) !== null, 'after a compaction the steps start over');
 run(['ready', '--session', 'g', HO]);
 fs.renameSync(HO, HO + '.gone');
 ok(pre(g).code === 2, 'a mark whose file is gone does not count');
-fs.renameSync(HO + '.gone', HO);
+fs.writeFileSync(HO, '');
+ok(pre(g).code === 2, 'a handover emptied after its mark does not count');
+fs.writeFileSync(HO, '# handover\n');
+fs.rmSync(HO + '.gone');
 
 console.log('[running turn]');
 const n = at('n', 490000);
@@ -92,6 +97,22 @@ const low = at('low', 160000);
 ok(stop(low) === null, 'below the threshold and not held: silent');
 ok(pre(low).code === 2 && nudge(low) !== null, 'a hold below the threshold (a smaller window) asks at once');
 ok(nudge(low) === null, 'and only once');
+
+console.log('[ended sessions and torn state]');
+pre(at('ended', 500000)); pre(at('waits', 500000));
+const old = (f, days) => { const t = Date.now() / 1000 - days * 86400; fs.utimesSync(f, t, t); };
+old(path.join(HELD, 'ended'), 2);
+nudge(at('other', 1000));
+ok(!fs.existsSync(path.join(HELD, 'ended')) && fs.existsSync(path.join(HELD, 'waits')), 'the marker of a session that ended while held is cleared, a waiting one stays');
+for (const f of fs.readdirSync(HELD)) old(path.join(HELD, f), 2);
+nudge(at('other', 1000));
+ok(!fs.existsSync(HELD), 'the last old marker takes the folder with it: no more node start per tool call');
+const SF = path.join(T, '.claude-state', 'compact-handover', 'waits.json');
+fs.linkSync(SF, SF + '.reader');   // a reader that opened the file before the next save
+const before = fs.readFileSync(SF + '.reader', 'utf8');
+pre(at('waits', 510000));
+ok(fs.readFileSync(SF + '.reader', 'utf8') === before && fs.readFileSync(SF, 'utf8') !== before, 'a save replaces the state file, a reader never sees half of it');
+ok(!fs.readdirSync(path.dirname(SF)).some((f) => f.endsWith('.tmp')), 'and leaves no temp file');
 
 console.log('[valves]');
 const hard = pre(at('h', 900000));
