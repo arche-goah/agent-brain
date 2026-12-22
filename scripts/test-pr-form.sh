@@ -50,7 +50,27 @@ node "$W" body --text "$T/content.md" --out "$T/short.md" --risk-why "short" --r
 G checkout -q -B main origin/main
 node "$W" body --text "$T/content.md" --out "$T/onbase.md" --risk-why "a reason long enough" --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "give --repo" "$T/err" && [ ! -e "$T/onbase.md" ] && ok "body: a checkout on the base is refused, naming --repo" || bad "body: floor read from a checkout on the base"
+# review of #1150: the same checkout without the base's name - detached (a pinned submodule), an older commit, another branch name
+nofile() { # $1 label; the checkout stands on the state under test
+  node "$W" body --text "$T/content.md" --out "$T/nofile.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>"$T/err"
+  [ $? = 1 ] && grep -q "give --repo" "$T/err" && [ ! -e "$T/nofile.md" ] && ok "body: $1 is refused, naming --repo" || bad "body: floor of zero files written from $1"
+  rm -f "$T/nofile.md"
+}
+G checkout -q --detach origin/main; nofile "a detached checkout at the base"
+G checkout -q -b main-copy origin/main; nofile "a branch of another name at the base"
+printf 'open\n' > "$T/repo/helpers-note.txt"
+node "$W" body --text "$T/content.md" --out "$T/dirty.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+[ $? = 0 ] && ok "body: control - a branch with only uncommitted work still writes" || bad "body: uncommitted work refused"
+G checkout -q main
+node "$W" body --text "$T/content.md" --out "$T/dirtybase.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>"$T/err"
+[ $? = 1 ] && grep -q "give --repo" "$T/err" && ok "body: control - the base branch with uncommitted work stays refused" || bad "body: a dirty checkout on the base written"
+rm -f "$T/repo/helpers-note.txt"
 G checkout -q feat/some-thing
+# review of #1150: without --base the floor is read against the default branch - a raise says so
+node "$W" body --text "$T/content.md" --out "$T/hint.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>"$T/err"
+grep -q "risk raised.*origin/main.*--base" "$T/err" && ok "body: a raise without --base names the base it read and --base" || bad "body: a raise without --base names no base: $(cat "$T/err")"
+node "$W" body --text "$T/content.md" --out "$T/hint.md" --risk-why "a reason long enough" --repo "$T/repo" --base main >/dev/null 2>"$T/err"
+grep -q "risk raised" "$T/err" && ! grep -q -- "--base" "$T/err" && ok "body: control - with --base the raise carries no hint" || bad "body: hint although --base was given"
 node "$W" body --text "$T/content.md" --out "$T/onbranch.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
 [ $? = 0 ] && ok "body: control - the branch checkout still writes" || bad "body: branch checkout refused"
 

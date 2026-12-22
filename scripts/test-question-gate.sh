@@ -517,6 +517,11 @@ asklang "an English question to an operator whose instance declares zz" "$EQ" de
 asklang "a question in the declared language" "$ZQ" allow "$R"
 asklang "the declared language with English code, paths, PR numbers and tool names" \
   "$ZQ \`if the file is there then it should be read and the value of it is used\` /core/helpers/the/and/with/from.cjs #1151 AskUserQuestion TouchDesigner \"the and with from this that which is are\" kaz lom?" allow "$R"
+# Review of #1152: an English draft offered as an option passes in double quotes; the refusal names that way, not only backticks
+asklang "the declared language around an English draft in double quotes" "$ZQ \"$(printf %s "$EQ" | cut -c1-190)\"" allow "$R"
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"","tool_input":{"questions":[{"question":%s}]}}' "$(js "$EQ")" \
+  | CLAUDE_PROJECT_DIR="$(native "$R")" node "$G" 2>&1)"
+case "$out" in *'"permissionDecision":"deny"'*'double quotes'*) ok "the refusal names double quotes for an ordered English text";; *) bad "the refusal names no way for an ordered English text: '$out'";; esac
 R="$T/rl-none"; langroot "$R"
 asklang "no declared language (another instance): an English question" "$EQ" allow "$R"
 R="$T/rl-en"; langroot "$R" '{"language":"en","words":["the"]}'
