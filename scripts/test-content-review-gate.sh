@@ -711,6 +711,16 @@ rel "$REL" main train/next "$H1" "$T/rel-cr.md"
 PCWD="$G" probe "release PR: one member with changes-requested holds" "$TH" block
 rel "$REL" main train/next "$H1" "$T/rel-short.md"
 PCWD="$G" probe "release PR: a member line without a reason holds" "$TH" block
+# a blanket approval names no member (2026-12-21): "all members read, OK" at the head is a form without a finding
+rr rel-blanket.md "All members read, every diff is fine: approve"
+rel "$REL" main train/next "$H1" "$T/rel-blanket.md"
+PCWD="$G" probe "release PR: a blanket approval without member lines holds" "$TH" block
+# GitHub gives no answer: held, not passed (2026-12-21: "PR unreadable, nothing checked" went to a stderr nobody sees)
+printf 'process.stderr.write("dial tcp: i/o timeout\\n"); process.exit(1)\n' > "$T/gh-down.js"
+out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$G")\",\"transcript_path\":\"$(native "$T/t.jsonl")\",\"tool_input\":{\"command\":\"$TH\"}}" \
+  | PR_JSON="$(native "$T/pr.json")" CONTENT_REVIEW_GATE_GH="$(native "$T/gh-down.js")" node "$(native "$GATE")" 2>&1); rc=$?
+[ $rc -eq 2 ] && case "$out" in *"could not be read from GitHub"*) true;; *) false;; esac \
+  && ok "merge of an unreadable PR is held and says so" || bad "unreadable PR: rc=$rc ${out:0:200}"
 rel "$REL" main train/next "$H1" "$T/rel-self.md"
 PCWD="$G" probe "release PR: the review by the release PR's own author does not count" "$TH" block
 rel "$REL" main train/next "$H1" "$T/rel-neg.md"

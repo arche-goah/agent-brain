@@ -379,6 +379,24 @@ probe "the author's own answer quoting the finding" "$M" allow
 hpr abc1234def0 '["**Finding (builder: the author side) — x**, no head named <!-- instance-key: 0123456789 -->"]'
 probe "a finding that names no head is not judged" "$M" allow
 
+# GitHub gives no answer (2026-12-21): the PR or the suite's dependencies.json unread is a hold, never "nothing checked";
+# a repo WITHOUT the file (HTTP 404) stays no suite
+down() { # $1 label, $2 fake gh, $3 want rc, $4 text the output must carry
+  local out rc
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T")\",\"tool_input\":{\"command\":\"$M\"}}" \
+        | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" MERGE_REQUEST_GATE_GH_DEPS=1 \
+          MERGE_REQUEST_GATE_GH="$(native "$T/$2")" MERGE_REQUEST_GATE_OS=darwin node "$(native "$GATE")" 2>&1); rc=$?
+  [ "$rc" -eq "$3" ] && case "$out" in *"$4"*) true;; *) false;; esac && ok "$1" || bad "$1: rc=$rc ${out:0:200}"
+}
+pr "A small fix." '[]'
+printf 'process.stderr.write("dial tcp: i/o timeout\\n"); process.exit(1)\n' > "$T/gh-down.js"
+answers() { printf 'if (process.argv[2] === "api" && /dependencies/.test(process.argv[3])) { process.stderr.write("%s\\n"); process.exit(1); }\nprocess.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"))\n' "$1"; }
+answers "dial tcp: i/o timeout" > "$T/gh-nodeps.js"
+answers "gh: Not Found (HTTP 404)" > "$T/gh-404.js"
+down "an unreadable PR is held" gh-down.js 2 "the PR of o/r#67 could not be read"
+down "an unreadable dependencies.json is held" gh-nodeps.js 2 "the dependencies.json"
+down "control: a repo without dependencies.json is no suite and passes" gh-404.js 0 ""
+
 echo
 [ "$fail" -eq 0 ] && echo "test-merge-request-gate: all checks passed" || echo "test-merge-request-gate: FAILURES"
 exit "$fail"

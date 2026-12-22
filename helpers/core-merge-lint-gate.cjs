@@ -212,9 +212,12 @@ function judge(input) {
   // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
   // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
   if (info.base === RELEASE_BRANCH) return null;
-  let head, main;
-  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { return null; }
-  if (!head || !main) return null;
+  let head = null, main = null;
+  try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { /* held below */ } // CHECK-OK: null heads are refused in the next line
+  if (!head || !main) {
+    return `CORE-MERGE-LINT: the heads of core PR #${pr} and main could not be read from GitHub, so no lint stamp can be ` +
+      'matched. Run the same merge again once `git ls-remote` answers.';
+  }
   const stamps = process.env.CORE_MERGE_LINT_STAMPS || path.join(root, '.claude-state', 'core-merge-lint');
   if (fs.existsSync(path.join(stamps, `${head}-${main}.ok`))) return null;
   // main already in the head: the merged tree IS the head's and the CI at the head judged it; core-merge-lint.sh
@@ -232,8 +235,9 @@ if (require.main === module) {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => { raw += c; });
   process.stdin.on('end', () => {
-    let reason = null;
-    try { reason = judge(JSON.parse(raw)); } catch (e) { reason = null; }
+    let input = null;
+    try { input = JSON.parse(raw); } catch (e) { /* unparsable input: nothing to check */ } // CHECK-OK: only the parse is caught; a crash in judge() ends the hook, and onFailure block holds the call
+    const reason = judge(input);
     if (reason) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: {
         hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));

@@ -880,7 +880,11 @@ function checkMerge(cmd, ps, cwd) {
   const t = require('./merge-request-gate.cjs').target(cmd, ps);   // the one reader of a merge target (review of #1057)
   if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
-  try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }
+  // Held, not passed: on a slow GitHub the review demand vanished in silence (stderr of a passing gate is not shown).
+  try { pr = readPr(t.repo, t.nr); } catch (e) {  // CHECK-OK: an unreadable PR is held, not passed
+    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.message).split('\n')[0].slice(0, 120)}), so ` +
+      'no review of it is checked. Run the same merge again once `gh pr view` answers.');
+  }
   // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its
   // CI only; its content is judged once, at the release PR (checkRelease below).
   if (String(pr.baseRefName || '') === RELEASE_BRANCH) {

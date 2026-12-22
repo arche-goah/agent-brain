@@ -22,6 +22,10 @@
    sessions and most in one session, no threshold (audit-audit 2026-12-14: a check holding 180 turn ends in 14 days, at
    most 12 in one session, was nearly invisible).
 
+4. CUT OFF - a hook the harness stopped at its time limit (`hook_cancelled`, timedOut). A gate wired without onFailure
+   block then lets the call pass, and no refusal text says so: reading 1 cannot see it (audit-audit 2026-12-21, AA-2).
+   One line names every such hook of two or more sessions; --all lists each.
+
 The session start runs it; per transcript the counts are cached (.claude-state/gate-health-cache.json, keyed by path,
 size and mtime, voided when either data file changes), so only new or growing transcripts are read.
 
@@ -51,7 +55,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
-CACHE_V = "11"   # 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
+CACHE_V = "12"   # 12: hooks cut off at their limit (AA-2); 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
 # A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
 # classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
 # classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
@@ -272,6 +276,29 @@ def holds_a_record(f: Path) -> bool:
     return False
 
 
+SCRIPT = re.compile(r"([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b")
+
+
+def cut_off(f: Path) -> dict:
+    """{"<script> (<event>)": n} of the hooks this transcript shows stopped at their time limit."""
+    out = {}
+    with f.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if '"hook_cancelled"' not in line:
+                continue
+            try:
+                a = json.loads(line).get("attachment") or {}
+            except (ValueError, AttributeError):  # CHECK-OK: a torn transcript line carries no hook record; a report, no hold
+                continue
+            if a.get("type") != "hook_cancelled" or not a.get("timedOut"):
+                continue
+            # the last script of the command is the hook; one before it is a preload (`node -r x.cjs gate.cjs`)
+            names = SCRIPT.findall(str(a.get("command") or ""))
+            nm = f"{names[-1] if names else 'a command hook'} ({a.get('hookEvent') or '?'})"
+            out[nm] = out.get(nm, 0) + 1
+    return out
+
+
 def scan_file(f: Path, rx, gmap, way=None):
     """One transcript: {"malf": {gate: [n, what]}, "rates": {gate: [refusals, passed by own marker]}, "carry": {marker: n}}."""
     refusal, malf, gate = rx
@@ -470,7 +497,7 @@ def main(argv):
         except (OSError, ValueError):
             cache = {}
     since = time.time() - days * 86400
-    malf, rates, carry, fresh, held, stops = {}, {}, {}, {}, {}, {}
+    malf, rates, carry, fresh, held, stops, cut = {}, {}, {}, {}, {}, {}, {}
     # A folder without a transcript READ in the window gave "all quiet" (rc 0, no line) - the same silence as a healthy
     # run (audit-audit 2026-11-30, F12; review of #729: count what was read, not what is named *.jsonl). Said once.
     read_n = 0
@@ -490,6 +517,7 @@ def main(argv):
                 got = scan_file(f, rx, gmap, way)
                 got["stop"] = stop_holds(f, root)
                 got["read"] = holds_a_record(f)
+                got["cut"] = cut_off(f)
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
@@ -504,6 +532,9 @@ def main(argv):
                 r[idx] += v
         for mk, n in got["carry"].items():
             carry[mk] = carry.get(mk, 0) + n
+        for nm, n in got["cut"].items():
+            c = cut.setdefault(nm, [0, 0])
+            c[0], c[1] = c[0] + n, c[1] + 1
         for nm, n in (got.get("stop") or {}).items():
             s = stops.setdefault(nm, [0, 0, 0])   # [holds, sessions, most in one] - every check, no threshold
             s[0], s[1], s[2] = s[0] + n, s[1] + 1, max(s[2], n)
@@ -523,6 +554,11 @@ def main(argv):
         if "--all" in argv or len(e["sessions"]) >= least:
             print(f"gate-health: {nm} {e['what']} {e['n']}x in {len(e['sessions'])} session(s) (last {days:g} days) - "
                   "a malfunction is no decision: measure why (its run time, what it read), fix it at the gate")
+    named = [f"{nm} {n}x in {ss} session(s)" for nm, (n, ss) in sorted(cut.items(), key=lambda kv: -kv[1][0])
+             if "--all" in argv or ss >= least]
+    if named:
+        print(f"gate-health: cut off at the time limit (last {days:g} days): {', '.join(named)} - a gate without onFailure "
+              "block let those calls pass unchecked: measure its run time, give it a deadline of its own that holds")
     # A Stop check that holds turn end after turn end of one session is a finding that day, not an obstacle to answer
     # with text (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of one session over
     # about 12 hours; each was answered with a paragraph, the cause was read in the hook only when the operator asked).
