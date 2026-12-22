@@ -21,6 +21,7 @@
 #                                          a PR is tried as a local alpha before it merges); the clone is detached at it
 #   suite-alpha.sh <suite> update          fast-forward the clone to origin/main (then /reload-plugins or a new session);
 #                                          in PR mode: follow the PR head, and back to main once it is merged or closed
+#   suite-alpha.sh all update              every suite whose alpha is on; the session start runs it detached
 #   suite-alpha.sh <suite> off             uninstall the alpha, enable the marketplace plugin again, drop the declaration
 #
 # <suite> is a key of config/ecosystem.json `repos` (kind suite: `remote`, `consumer_plugin` = <plugin>-next@<mkt>).
@@ -45,6 +46,17 @@ die() { echo "suite-alpha: $*" >&2; exit 2; }
 SUITE="$1"; CMD="$2"; shift 2
 UNTIL=""; PR=""
 while [ $# -gt 0 ]; do case "$1" in --until) UNTIL="${2:-}"; shift 2 ;; --pr) PR="${2:-}"; shift 2 ;; *) die "unknown argument $1" ;; esac; done
+# Every alpha that is on (2026-12-21: nothing ran `update`, an alpha switched on 2026-12-07 stood 14 days on that commit).
+if [ "$SUITE" = all ]; then
+  [ "$CMD" = update ] || die "all goes with update"
+  rc=0
+  for d in "$HOMEDIR"/*/.git; do
+    [ -d "$d" ] || continue
+    s="$(basename "$(dirname "$d")")"
+    case "$(bash "$0" "$s" status 2>/dev/null)" in *"-alpha@$MKT enabled,"*) bash "$0" "$s" update || rc=1 ;; esac
+  done
+  exit "$rc"
+fi
 [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || die "--pr takes a PR number"
 [ -z "$PR" ] || [ "$CMD" = on ] || die "--pr goes with on"
 
@@ -157,7 +169,9 @@ case "$CMD" in
     write_marketplace
     known_marketplace || "$CLAUDE" plugin marketplace add "$(native "$HOMEDIR")" --scope user || die "marketplace add failed"
     "$CLAUDE" plugin install "$ALPHA" --scope local || die "install of $ALPHA failed"
-    "$CLAUDE" plugin disable "$NEXT" --scope local || die "disable of $NEXT failed - the alpha and the marketplace plugin ship the same tools; run off"
+    # the CLI refuses to disable what is already disabled (measured 2026-12-21: a second `on --pr` switched the clone, then
+    # ended rc 2 undeclared): the state decides, not the exit code
+    "$CLAUDE" plugin disable "$NEXT" --scope local || [ "$(enabled_state "$NEXT")" = disabled ] || die "disable of $NEXT failed - the alpha and the marketplace plugin ship the same tools; run off"
     declare_alpha on
     c=$(git -C "$CLONE" rev-parse --short=8 HEAD); record "$c" on
     echo "suite-alpha $SUITE: ON at $c (${PR:+PR #}${PR:-origin/main}) as $ALPHA; $NEXT disabled for this brain. Takes effect at the next session start or /reload-plugins." ;;
@@ -177,7 +191,7 @@ case "$CMD" in
     echo "suite-alpha $SUITE: clone at $c ($src). Loaded in place: /reload-plugins or a new session picks it up." ;;
   off)
     "$CLAUDE" plugin uninstall "$ALPHA" --scope local || echo "suite-alpha: uninstall of $ALPHA reported an error - check status" >&2
-    "$CLAUDE" plugin enable "$NEXT" --scope local || die "enable of $NEXT failed"
+    "$CLAUDE" plugin enable "$NEXT" --scope local || [ "$(enabled_state "$NEXT")" = enabled ] || die "enable of $NEXT failed"
     [ -d "$CLONE/.git" ] && [ -z "$(git -C "$CLONE" status --porcelain)" ] && back_to_main
     declare_alpha off
     record "" off

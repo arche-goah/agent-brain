@@ -65,10 +65,25 @@ function questionRx(cfg) {
 }
 
 /** Open `class: decision` and `class: hand-step` entries of the registered ledgers, as short titles. */
-function ledgerDecisions(root) {
+// The paths this session claimed (helpers/session-areas.cjs record); none = every ledger counts. A topic session counts
+// only the ledgers inside its claims (2026-12-21, macOS instance: a light-installation session was made to put three
+// website decisions through the question tool; the operator asked "is that your topic?").
+function claimedPaths(root, sessionId) {
+  if (!sessionId || !/^[\w-]+$/.test(sessionId)) return [];
+  const rec = readJson(path.join(root, '.claude-state', 'session-areas', `${sessionId}.json`)) || {};
+  return (rec.claims || []).map((c) => c && c.path && path.resolve(String(c.path))).filter(Boolean);
+}
+
+function ledgerDecisions(root, sessionId) {
   const cfg = readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {};
   const out = [];
+  const claims = claimedPaths(root, sessionId);
+  const inClaims = (rel) => {
+    const abs = path.resolve(root, rel);
+    return claims.some((c) => abs === c || abs.startsWith(c + path.sep));
+  };
   for (const rel of cfg.ledgers || []) {
+    if (claims.length && !inClaims(rel)) continue;
     let text;
     try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch (e) { continue; }
     const lines = text.split(/\r?\n/);
@@ -175,7 +190,7 @@ function judge(input) {
   if (last.autonomous && !window) return null; // in the run, or "yes, continue"
   const wasOn = window || (n > 0 && modes[n - 1].autonomous);
   if (!now.asks && !wasOn) return null;
-  const open = [...ledgerDecisions(root), ...registerDecisions(root)];
+  const open = [...ledgerDecisions(root, input.session_id), ...registerDecisions(root)];
   const { calls, cmds, since } = turnSince(input.transcript_path, now.text);
   if (window && !open.length && !calls.length) return null;
   const missing = [];

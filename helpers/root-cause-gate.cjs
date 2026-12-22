@@ -55,6 +55,10 @@
  * (`mishap_kinds` own_mistake would have released 3 of 9 real own-conduct holds), and the correction itself (the prompt
  * classifier decides it already, firstCorrection).
  *
+ * Narrowed by an instance (2026-12-22): `"scope": "correction"` in root-cause-patterns.json judges only a turn that holds
+ * an operator correction. Read on the macOS instance: of 14 hits out of 486, the two real misses were operator
+ * corrections, most of the rest asked for entries and form parts. Without the key every branch runs as before.
+ *
  * Fixture: scripts/test-root-cause-gate.sh.
  */
 const fs = require('fs');
@@ -272,6 +276,13 @@ const isFolderMechanism = (p) => MECHANISM_PATH.test(p) && !/\.md$/i.test(p);
 // a project kept its gates and generators in docs/bench/layout/*.py and its rules in .claude/skills/*/SKILL.md, none of
 // which the folder list above knew). Data: <repo>/.claude/rules/carrier-paths.json {"carrier_paths": ["glob", ...]},
 // globs relative to the repo's git top, `**` any depth, `*` within one folder. A listed file counts even as .md.
+// Default without that file (2026-12-21, a suite's MCP source mcp/src/*.ts held as an instance file; none of the suites
+// shipped a carrier-paths.json): a repo whose git top carries a plugin manifest (.claude-plugin/plugin.json, a readable
+// JSON file) is a tool repo - the core and every suite - and every non-.md file in it is tool code, so a carrier.
+const PLUGIN_ALL = [/^(?!.*\.md$)/i];
+function isPluginRepo(dir) {
+  try { return Boolean(JSON.parse(fs.readFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), 'utf8'))); } catch (e) { return false; } // CHECK-OK: no readable manifest = no plugin repo, the folder list alone decides as before
+}
 const carrierCache = new Map();
 function repoCarriers(p) {
   let dir = path.dirname(path.resolve(String(p)));
@@ -285,7 +296,7 @@ function repoCarriers(p) {
         const rx = globs.map((g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&')
           .replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '(?:.*/)?') + '$'));
         res = { top: dir, rx };
-      } catch (e) { res = { top: dir, rx: [] }; }
+      } catch (e) { res = { top: dir, rx: isPluginRepo(dir) ? PLUGIN_ALL : [] }; }
       carrierCache.set(dir, res);
       return res;
     }
@@ -295,11 +306,14 @@ function repoCarriers(p) {
   }
   return { top: '', rx: [] };
 }
-function isMechanismWrite(p) {
+// `base`: the folder a relative path is relative to - the session's cwd, never the hook process's own (2026-12-21: a
+// relative file_path resolved against the hook's cwd, the core checkout - a plugin repo - and every file read as a carrier).
+function isMechanismWrite(p, base) {
   if (isFolderMechanism(p)) return true;
-  const { top, rx } = repoCarriers(p);
+  const abs = base ? path.resolve(base, String(p)) : path.resolve(String(p));
+  const { top, rx } = repoCarriers(abs);
   if (!top || !rx.length) return false;
-  const rel = path.relative(top, path.resolve(String(p))).split(path.sep).join('/');
+  const rel = path.relative(top, abs).split(path.sep).join('/');
   return rx.some((r) => r.test(rel));
 }
 // Every cause with its carrier — or the reason none can carry it — goes into ONE register the review
@@ -1035,13 +1049,35 @@ function callComment(ti, file) {
     }).filter((x) => x !== null).join('\n');
 }
 
+/** An Edit or MultiEdit whose only change is removing escape comment lines (`# Carrier: none - ...`): the cleanup the
+ *  hold itself asks for ("remove it with the next edit"). Measured 2026-12-21 on the macOS instance (a suite worktree):
+ *  that edit adds no comment, so nothing freed it and the escape line stayed in the file. Every removed line must be such
+ *  a comment, nothing may be added, and no other line may change. */
+function escapeOnlyRemoval(ti, rxNone) {
+  const t = ti || {};
+  const pairs = Array.isArray(t.edits) ? t.edits : [t];
+  let removed = 0;
+  const escape = (l) => {
+    const m = /^\s*(?:<!--|#+|\/\/+|--|;+|\/?\*+)[ \t]*(.*?)(?:\s*-->)?\s*$/.exec(l);
+    return Boolean(m) && rxNone.test(m[1]);
+  };
+  for (const e of pairs) {
+    if (!e || typeof e.old_string !== 'string' || typeof e.new_string !== 'string') return false;
+    const oldL = e.old_string.split(/\r?\n/);
+    const kept = oldL.filter((l) => !escape(l));
+    if (kept.join('\n') !== e.new_string.split(/\r?\n/).join('\n')) return false;
+    removed += oldL.length - kept.length;
+  }
+  return removed > 0;
+}
+
 function preGate(input) {
   const tool = input.tool_name || '';
   if (!/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) || !input.transcript_path) return;
   const target = String((input.tool_input || {}).file_path || (input.tool_input || {}).notebook_path || '');
-  if (!target || isMechanismWrite(target) || /\.(md|markdown|txt)$/i.test(target)) return;
-  if (path.isAbsolute(target) && inTempArea(target)) return;
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  if (!target || isMechanismWrite(target, cwd) || /\.(md|markdown|txt)$/i.test(target)) return;
+  if (path.isAbsolute(target) && inTempArea(target)) return;
   // The CALLER's turn: a sub-agent's call carries the parent's `transcript_path` plus `agent_id`; its own turn is
   // `<session>/subagents/agent-<id>.jsonl` (the path rule of content-review-gate.cjs callerTranscript). Measured
   // 2026-12-13 on the macOS instance: an agent briefed to fix a suite PR was held four times on the parent's correction
@@ -1060,21 +1096,27 @@ function preGate(input) {
   const hit = firstCorrection(group, cwd, tp,
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null);
   if (!hit) return;
-  if (writes.some(isMechanismWrite)) return;
+  if (writes.some((w) => isMechanismWrite(w, cwd))) return;
   const rxNone = loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu');
   if (causeIn(texts, rxNone) || causeIn([callComment(input.tool_input, path.resolve(cwd, target))], rxNone)) return;
+  if (escapeOnlyRemoval(input.tool_input, rxNone)) return;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason: `CLASS-FIRST: this turn answers a correction ("${hit.slice(0, 120)}") and its first edit `
         + `goes to an instance file (${path.basename(target)}) before any carrier. Class before instance: first change the `
-        + 'tool, gate or rule data that let it happen (helpers/, scripts/, hooks/, rules/, skills/, tools/ - a core or suite '
+        + 'tool, gate or rule data that let it happen (helpers/, scripts/, hooks/, rules/, skills/, tools/, any code of the core or a suite - a '
         + 'PR where it lives) with its negative control, or write one line Carrier: none - <why no mechanism can carry it> '
         + '(in your text - preferred -, or as a NEW comment line `# Carrier: none - <why>` this edit adds; it lands in the '
         + 'file, remove it with the next edit). Then the instance edit passes.',
     },
   }));
+}
+
+/** The instance's `scope` (root-cause-patterns.json); '' = every branch. */
+function scopeOf(cwd) {
+  try { return JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8')).scope || ''; } catch (e) { return ''; }   // CHECK-OK: no data = every branch judges
 }
 
 function gate(input) {
@@ -1113,6 +1155,8 @@ function gate(input) {
   if (fired && (fires >= 2 || causeIn(preEcho, causeRx) || !cause)) return;
   const hit = fired ? null : firstCorrection(group, cwd, input.transcript_path,
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), causeRx);
+  if (scopeOf(cwd) === 'correction' && !hit && !firstCorrection(group, cwd, input.transcript_path,
+    loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null)) return;
   // A register entry is judged whenever it is written, not only in the turn that names the cause (root-cause review
   // 2026-11-16, class "instance fixed, class never searched": entries written in a later turn or taken over from a
   // delegated agent kept "replay: pending" for weeks - the check ran only behind `if (cause)`). One block per turn.
@@ -1133,7 +1177,7 @@ function gate(input) {
   let causeReleased = false;   // the record released the cause line: the checks below still run (Windows review of #1119)
   if (cause) {
     const reg = registerPath(cwd);
-    const mech = writes.some(isMechanismWrite)
+    const mech = writes.some((w) => isMechanismWrite(w))
       || noCarrierAgreed(texts, loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu'), turns);
     const registered = writesTo(writes, reg);
     const gaps = registered ? entryGaps(writeTexts, reg, loadPatterns(cwd, 'invariant_forbidden', ['(?!)'], 'iu'), cwd, input.transcript_path) : [];
@@ -1175,7 +1219,7 @@ function gate(input) {
       reason: `ROOT-CAUSE-GATE: this turn names a cause - ${missing}${fired ? ' (the cause came after the first block; naming it does not release the carrier)' : ''}. Fixing the instance (a re-post, a manual merge, a `
         + 'ledger or memory note) leaves the tool that let it happen as it was. Before this turn ends: change the '
         + 'producing tool or gate data (helpers/, scripts/, hooks/, rule JSON - a core or suite PR where the tool '
-        + 'lives, or a path the repo lists in .claude/rules/carrier-paths.json) with a fixture. "Carrier: none" releases only with the operator\'s words on the same line, '
+        + 'lives - any code file of a plugin repo -, or a path the repo lists in .claude/rules/carrier-paths.json) with a fixture. "Carrier: none" releases only with the operator\'s words on the same line, '
         + 'operator-ok: "<their words>", found in their own messages - never on the agent\'s say-so; AND write the entry in '
         + `${reg}: incident, cause, invariant (the broken rule without the instance's names), effect, carrier (or none + `
         + 'reason + recheck date), related cases, replay (the invariant run over the history, with its count), '
@@ -1313,7 +1357,7 @@ function review(args) {
       // the cause-needs-a-carrier check (2026-10-28), replayed: every turn that names a cause
       if (causeIn(t.texts, rxZ)) {
         causeTurns++;
-        if (!t.writes.some(isMechanismWrite) && !causeIn(t.texts, rxN)) {
+        if (!t.writes.some((w) => isMechanismWrite(w)) && !causeIn(t.texts, rxN)) {
           causeNoMech++;
           // the answer to the operator's own question (the live gate's pass, 2026-12-09), marked so it can be judged by hand
           const ans = correctionIn(t.prompt, rxC) || selfSurprise(t.texts, rxS) ? null : answersQuestion([t], t.texts, rxZ, cwd, turns.slice(0, i + 1));
@@ -1326,7 +1370,7 @@ function review(args) {
       if (!hit) return;
       const cause = causeIn(t.texts, rxZ);
       const later = turns.slice(i, i + CARRIER_TURNS + 1);
-      const carrier = later.some((u) => u.writes.some((w) => MECHANISM_PATH.test(w)));
+      const carrier = later.some((u) => u.writes.some((w) => MECHANISM_PATH.test(w) || isMechanismWrite(w)));
       found.push({ when: t.when.slice(0, 10), session: path.basename(f, '.jsonl').slice(0, 8), hit, cause, carrier });
     });
   }

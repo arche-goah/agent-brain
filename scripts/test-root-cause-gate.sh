@@ -765,12 +765,36 @@ pre_in "control: a comment line kept from old_string frees nothing" "$T/p1.jsonl
   '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 1","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}' deny
 pre_in "control: a MultiEdit comment line kept from its old_string frees nothing" "$T/p1.jsonl" \
   '{"file_path":"models/card_holder.py","edits":[{"old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 1","new_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2"}]}' deny MultiEdit
+# 2026-12-21 (macOS instance, a suite worktree): the hold says "remove it with the next edit", and the edit that removes
+# exactly the escape line was held again - it adds no comment, so nothing freed it. Removing the escape alone passes.
+pre_in "an edit that only removes the escape comment passes" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2","new_string":"LIP = 2"}' allow
+pre_in "control: removing the escape AND changing code still holds" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2","new_string":"LIP = 3"}' deny
+pre_in "control: removing another comment line still holds" "$T/p1.jsonl" \
+  '{"file_path":"models/card_holder.py","old_string":"# tab width\nLIP = 2","new_string":"LIP = 2"}' deny
 mkdir -p "$CWD/models"
 printf '# Carrier: none - a one-off typo in a label, no tool produced it\r\nLIP = 1\r\n' > "$CWD/models/stale_holder.py"
 pre_in "control: a full Write keeping an earlier turn's comment (on disk, CRLF) frees nothing" "$T/p1.jsonl" \
   '{"file_path":"models/stale_holder.py","content":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2\n"}' deny Write
 pre_in "a full Write adding the comment to a file without it frees it" "$T/p1.jsonl" \
   '{"file_path":"models/new_holder.py","content":"# Carrier: none - a one-off typo in a label, no tool produced it\nLIP = 2\n"}' allow Write
+# 2026-12-21 (macOS instance, a suite worktree): the MCP server's own source (mcp/src/*.ts) of a tool suite was held as an
+# instance file - the folder list knows no mcp/, and no suite ships a carrier-paths.json. A repo whose git top carries a
+# plugin manifest is a tool repo: its code is the carrier by construction; a carrier-paths.json still decides where present.
+PLG="$T/plg"; git init -q "$PLG" && mkdir -p "$PLG/.claude-plugin" "$PLG/mcp/src"
+printf '%s\n' '{"name": "demo-suite"}' > "$PLG/.claude-plugin/plugin.json"
+pre "the MCP source of a plugin repo is the carrier" "$T/p1.jsonl" "$(native "$PLG")/mcp/src/x.ts" allow
+NPL="$T/npl"; git init -q "$NPL" && mkdir -p "$NPL/mcp/src"
+pre "control: the same file in a repo without a plugin manifest still holds" "$T/p1.jsonl" "$(native "$NPL")/mcp/src/x.ts" deny
+PLC="$T/plc"; git init -q "$PLC" && mkdir -p "$PLC/.claude-plugin" "$PLC/.claude/rules" "$PLC/mcp/src"
+printf '%s\n' '{"name": "demo-suite"}' > "$PLC/.claude-plugin/plugin.json"
+printf '%s\n' '{"carrier_paths": ["lib/**"]}' > "$PLC/.claude/rules/carrier-paths.json"
+pre "control: a plugin repo whose carrier-paths.json lists only lib/** holds mcp/src" "$T/p1.jsonl" "$(native "$PLC")/mcp/src/x.ts" deny
+PLD="$T/pld"; git init -q "$PLD" && mkdir -p "$PLD/.claude-plugin/plugin.json" "$PLD/mcp/src"
+pre "control: a plugin.json that is no file (an empty folder of that name) makes no plugin repo" "$T/p1.jsonl" "$(native "$PLD")/mcp/src/x.ts" deny
+{ user "go"; asst "Cause: the save tool did not mark the show unsaved."; write "$PLG/mcp/src/unsaved.ts"; write "$CWD/$REG"; } > "$T/t14.jsonl"
+check "Stop check: a plugin repo's source counts as the mechanism write" "$T/t14.jsonl" allow "$CWD"
 { user "make the tab narrower"; asst "ok"; } > "$T/p4.jsonl"
 pre "negative control: an order, no correction" "$T/p4.jsonl" "models/card-holder/card_holder.py" allow
 # 2026-12-13: a sub-agent's call carries the PARENT's transcript_path plus agent_id; its turn is its own file. The parent's
@@ -848,6 +872,17 @@ CR='Cause: the page was stale.'
 { user "go"; asst "ok"; user "why did you quote the old page? that was wrong"; asst "$CR"; } > "$T/wm11.jsonl"
 rrec wm11 "$CR" "$NO"
 rcheck "a correction turn keeps its hold whatever the record says" "$T/wm11.jsonl" block
+
+# scope "correction" (2026-12-22): an instance judges only turns that hold an operator correction
+SC="$T/scope"; mkdir -p "$SC/.claude/rules"
+{ user "status?"; asst "Cause: the page was stale."; } > "$T/sc1.jsonl"
+{ user "go"; asst "ok"; user "why did you quote the old page? that was wrong"; asst "The page is replaced."; } > "$T/sc2.jsonl"
+{ user "go"; asst "ok"; user "why did you quote the old page? that was wrong"; asst "Cause: the page was stale."; } > "$T/sc3.jsonl"
+check "no scope: a cause line without a correction (control)" "$T/sc1.jsonl" block "$SC"
+printf '{"scope": "correction"}\n' > "$SC/.claude/rules/root-cause-patterns.json"
+check "scope correction: a cause line without a correction" "$T/sc1.jsonl" allow "$SC"
+check "scope correction: a correction without a cause" "$T/sc2.jsonl" block "$SC"
+check "scope correction: a correction whose cause names no own conduct" "$T/sc3.jsonl" block "$SC"
 
 [ "$fail" = 0 ] && echo "root-cause-gate: all checks passed" || echo "root-cause-gate: FAILURES"
 exit "$fail"

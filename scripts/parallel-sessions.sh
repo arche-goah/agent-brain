@@ -101,7 +101,8 @@ done
 
 # One session (this one) is the normal case; from two on, work is shared.
 if [ "$count" -gt 1 ]; then
-  echo "!! $count sessions in $R — follow the collision rules: commit after every block, NEVER force-push, hand off via a memory note"
+  # a state, not a defect: `note:` (the start prints it, nobody has to "handle" it - 19 times until 2026-12-21, AA-14)
+  echo "note: $count sessions in $R — follow the collision rules: commit after every block, NEVER force-push, hand off via a memory note"
   exit 1
 fi
 exit 0

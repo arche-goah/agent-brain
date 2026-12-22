@@ -14,6 +14,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 # node reads every path below: the mixed form C:/... works for Git Bash and node alike (OS-3)
 if command -v cygpath >/dev/null 2>&1; then T="$(cygpath -m "$T")"; ROOT="$(cygpath -m "$ROOT")"; fi
+PY=python3; "$PY" -c "import sys" >/dev/null 2>&1 || PY=python
 fail=0
 export SHARED_MEMORY_SELF=fixture-instance
 unset CLAUDE_PROJECT_DIR
@@ -45,6 +46,27 @@ node "$W" body --text "$T/own.md" --out "$T/own-body.md" --risk-why "a reason lo
 node "$W" body --text "$T/content.md" --out "$T/short.md" --risk-why "short" --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "10 characters" "$T/err" && ok "body: refuses a risk reason content-review-gate would not count" || bad "body: short risk reason accepted"
 
+# a checkout standing on the base is not the PR's: its floor is refused, never applied (2026-12-21)
+G checkout -q -B main origin/main
+node "$W" body --text "$T/content.md" --out "$T/onbase.md" --risk-why "a reason long enough" --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "give --repo" "$T/err" && [ ! -e "$T/onbase.md" ] && ok "body: a checkout on the base is refused, naming --repo" || bad "body: floor read from a checkout on the base"
+G checkout -q feat/some-thing
+node "$W" body --text "$T/content.md" --out "$T/onbranch.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+[ $? = 0 ] && ok "body: control - the branch checkout still writes" || bad "body: branch checkout refused"
+
+# high above the files' floor names its harm; at or below the floor nothing more is asked (operator 2026-12-20)
+G checkout -qb feat/plain origin/main; mkdir -p "$T/repo/scripts"; printf 'z\n' > "$T/repo/scripts/plain.py"; G add -A; G commit -qm plain
+B() { node "$W" body --text "$T/content.md" --out "$T/$1" --risk "$2" --risk-why "a reason long enough" --repo "$T/repo" "${@:3}" >/dev/null 2>"$T/err"; }
+B high.md high; rc=$?
+[ "$rc" = 1 ] && grep -q -- "--high-because" "$T/err" && [ ! -e "$T/high.md" ] && ok "body: high above the files' floor without its harm is refused" || bad "body: unjustified high written (rc $rc)"
+B high.md high --high-because "a wrong write lands in the shared repo of every party"; rc=$?
+[ "$rc" = 0 ] && grep -q '^Risk: high - ' "$T/high.md" && grep -q '^High because: a wrong write lands' "$T/high.md" && ok "body: high with its harm is written, the harm on a line of its own" || bad "body: justified high (rc $rc)"
+B medium.md medium; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^High because' "$T/medium.md" && ok "body: medium needs no harm line (control)" || bad "body: medium (rc $rc)"
+G checkout -q feat/some-thing
+B floor.md high; rc=$?
+[ "$rc" = 0 ] && ok "body: high the files ask for needs no harm line (control)" || bad "body: high at the floor refused (rc $rc)"
+
 node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher none --debt none --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "level field: higher: none" "$T/err" && [ ! -e "$T/repo/changelog.d/feat-some-thing.md" ] && ok "fragment: refuses higher none below design" || bad "fragment: invalid level field written"
 node "$W" fragment --entry "**A thing** because" --test "T1 - x" --level writer --higher "design - one writer is enough" --debt none --repo "$T/repo" >/dev/null 2>&1
@@ -63,6 +85,14 @@ node "$W" fragment --entry $'**A thing** because\r' --test $'T1 - x\r' --level w
 printf '## Cause\r\nx\r\n' > "$T/crlf.md"
 node "$W" body --text "$T/crlf.md" --out "$T/crlf-body.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
 ! grep -q $'\r' "$T/crlf-body.md" && ok "body: one line ending (no CR from the content)" || bad "body: CR from the content written"
+
+# the ledger lines: the writer's line is the one ledger-reconcile.py reads (delivery_lines.py)
+B() { node "$W" body --text "$T/content.md" --out "$T/dl.md" --risk-why "a reason long enough" --repo "$T/repo" "$@" >/dev/null 2>"$T/err"; }
+B --delivers one-1 --delivers two-2 --part-of three-3; rc=$?
+got=$(cd "$ROOT/scripts" && "$PY" -c 'import sys, delivery_lines as d; print(" ".join(sorted(d.ids_in(open(sys.argv[1], encoding="utf-8").read()))))' "$T/dl.md" | tr -d '\r')
+[ "$rc" = 0 ] && [ "$got" = "one-1 two-2" ] && grep -q '^Part-of: three-3$' "$T/dl.md" && ok "body: --delivers is read as delivered, --part-of is not" || bad "body: delivery lines (rc $rc, read: $got)"
+B --delivers "one-1 and more"; [ $? = 1 ] && grep -q "one ledger id" "$T/err" && ok "body: --delivers refuses what is no id" || bad "body: prose written as an id"
+B --delivers one-1 --part-of one-1; [ $? = 1 ] && grep -q "or a part" "$T/err" && ok "body: the whole and a part of the same entry is refused" || bad "body: Delivers and Part-of for one id"
 
 node "$W" commit --out "$T/msg.txt" --subject "fix: subject" --para "Why it changed." --trailer "Co-Authored-By: X <x@x>" >/dev/null 2>&1
 [ "$(head -1 "$T/msg.txt")" = "fix: subject" ] && [ "$(sed -n 3p "$T/msg.txt")" = "Why it changed." ] && [ "$(tail -1 "$T/msg.txt")" = "Co-Authored-By: X <x@x>" ] \

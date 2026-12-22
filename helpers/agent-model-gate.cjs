@@ -26,7 +26,8 @@
  * Not asked: `subagent_type: "fork"` (a fork always runs on the parent's model, the parameter is ignored).
  * What it records: one line per spawn, in <project>/.claude-state/agent-spawns.jsonl (`model` = the class the line
  * states, `called` = the call's raw model word, `ran` = the class the spawn runs on, agent type, the reason, `flaw`
- * when the line was missing or wrong) - calls without a session id (fixtures) write nothing. The line is written at
+ * when the line was missing or wrong, `call` = the call id, by which run-price.py finds the agent's transcript and
+ * with it the model that ran: this line is written before the start and cannot know what `inherit` becomes) - calls without a session id (fixtures) write nothing. The line is written at
  * PreToolUse, before the call runs: a spawn another PreToolUse hook then refuses (an instance gate, a later hold) is
  * still recorded, so a refusal plus its re-issue leaves two lines for one spawn - the record counts attempts.
  *
@@ -42,6 +43,8 @@ const fs = require('fs');
 const path = require('path');
 
 const MIN_WHY = 12;
+// an agent whose result is findings, by the words of its reason (run-price.py CHECKING reads the same ones)
+const CHECKING = /\b(judge|judging|verify|verifying|verification|review|reviewing|audit|auditing|adversarial|refut\w+|fresh[- ]eyes)\b/i;
 // a brief that only quotes the review's return form (`Model: <id>`) has no line of its own (review of #653, round two)
 const QUOTED = 'A quoted return-form line without a reason does not count - add your own line:';
 
@@ -69,6 +72,14 @@ function modelLines(prompt, classes) {
     out.push({ cls: classOf(m[1], classes), why: m[2].replace(/[)\s]+$/, '').trim(), word: m[1] });
   }
   return out;
+}
+
+/** A checking agent whose brief never asks for the count: a note (AA-30, 2026-12-21: 61 review runs in eight days, no
+ * finding count in one of them, so no check could say what a finding costs). No flaw - the Model line may be right. */
+function countNote(input, why) {
+  const p = String(input && input.tool_input && input.tool_input.prompt || '');
+  if (!CHECKING.test(why || '') || /findings[*`]*:/i.test(p)) return '';
+  return 'this agent checks something, but its brief asks for no count. End such a brief with: "Last line of your report: findings: <n>" - run-price.py counts it. For the running agent, count its findings yourself.';
 }
 
 /** null = nothing to say; else the flaw text (a note, never a hold). `out` gets the record of every judged spawn. */
@@ -115,11 +126,12 @@ function main(raw) {
     try {
       const dir = path.join(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd(), '.claude-state');
       fs.mkdirSync(dir, { recursive: true });
-      fs.appendFileSync(path.join(dir, 'agent-spawns.jsonl'), JSON.stringify({ at: new Date().toISOString(), session: input.session_id, agent: input.agent_id || null, ...rec }) + '\n');
+      fs.appendFileSync(path.join(dir, 'agent-spawns.jsonl'), JSON.stringify({ at: new Date().toISOString(), session: input.session_id, agent: input.agent_id || null, call: input.tool_use_id || null, ...rec }) + '\n');
     } catch (e) { /* the record is no reason to hold a spawn */ }
   }
   // a note, never a hold: the spawn goes on
-  return flaw ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'AGENT-MODEL (note, the spawn goes on): ' + flaw } }) : '';
+  const note = [flaw, rec.called ? countNote(input, rec.why) : ''].filter(Boolean).join('\n');
+  return note ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'AGENT-MODEL (note, the spawn goes on): ' + note } }) : '';
 }
 
 if (require.main === module) {

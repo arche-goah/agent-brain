@@ -36,6 +36,35 @@ mode() { local got; got="$(node "$M" "$(native "$2")" "$(native "$EN")")"; [ "$g
 pend() { local got; got="$(node -e 'const p=require(process.argv[1]).confirmPending(process.argv[2],process.argv[3]);process.stdout.write(p?p.direction:"none")' "$(native "$M")" "$(native "$2")" "$(native "$EN")")"
   [ "$got" = "$3" ] && ok "$1: pending $3" || bad "$1: expected pending $3, got $got"; }
 
+# A typed skill (measured 2026-12-21, macOS instance: `/doctor prompt-audit`): two records, the command and the skill's text.
+typed() { # <name> <arguments> <skill text> [promptId of the text]
+  printf '{"type":"user","uuid":"c1","promptId":"p1","origin":{"kind":"human"},"message":{"role":"user","content":%s}}\n' "$(js "<command-message>$1</command-message>
+<command-name>/$1</command-name>
+<command-args>$2</command-args>")"
+  printf '{"type":"user","uuid":"c2","promptId":"%s","isMeta":true,"invokedSkill":{"name":"%s"},"message":{"role":"user","content":[{"type":"text","text":%s}]}}\n' "${4:-p1}" "$1" "$(js "$3")"; }
+BODY="Base directory for this skill: /x
+
+Work through the list autonomously."
+f="$T/sk1.jsonl"; { user "hello"; typed doctor prompt-audit "$BODY"; } > "$f"
+pend "a typed skill's own text opens no mode question" "$f" none
+f="$T/sk2.jsonl"; { user "hello"; typed doctor prompt-audit "Work through the list autonomously."; } > "$f"
+pend "... nor a text without the opening line" "$f" none
+# a built-in command (`/insights`, the same day): no arguments frame, a text that opens with neither line nor name
+f="$T/sk2b.jsonl"; { user "hello"
+  printf '{"type":"user","uuid":"c1","promptId":"p1","message":{"role":"user","content":"<command-message>insights</command-message>\\n<command-name>/insights</command-name>"}}\n'
+  printf '{"type":"user","uuid":"c2","parentUuid":"c1","promptId":"p1","isMeta":true,"invokedSkill":{"name":"insights"},"message":{"role":"user","content":[{"type":"text","text":"The user just ran /insights. Suggestion: let it work through the list autonomously."}]}}\n'
+} > "$f"
+pend "a built-in command's text opens no mode question" "$f" none
+f="$T/sk3.jsonl"; { user "hello"; typed loop "work through the list autonomously" "$BODY"; } > "$f"
+pend "the arguments typed with it are the operator's words" "$f" autonomous
+said() { node -e 'process.stdout.write(require(process.argv[1]).operatorMessages(process.argv[2]).map((m)=>m.s).join("|"))' "$(native "$_D/../helpers/autonomous-idle-gate.cjs")" "$(native "$1")"; }
+[ "$(said "$T/sk2b.jsonl")" = "hello|/insights" ] && [ "$(said "$T/sk3.jsonl")" = "hello|/loop work through the list autonomously" ] \
+  && ok "the idle gate's reader takes the command as the operator's message, not the skill's text" || bad "operatorMessages: $(said "$T/sk2b.jsonl") / $(said "$T/sk3.jsonl")"
+f="$T/sk4.jsonl"; { user "hello"; typed loop "work through the list autonomously" "$BODY" p9; } > "$f"
+pend "a command of another prompt is not this skill's (control)" "$f" none
+f="$T/sk5.jsonl"; { user "hello"; user "work through the list autonomously"; } > "$f"
+pend "the same words typed as a prompt open it (control)" "$f" autonomous
+
 f="$T/1.jsonl"; { user "work through the list autonomously"; asst "x"; } > "$f"
 mode "an on-word alone switches nothing" "$f" interactive
 pend "an on-word alone leaves the question pending" "$f" autonomous

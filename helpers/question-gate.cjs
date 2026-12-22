@@ -83,13 +83,17 @@
  * hit by shared words alone goes to a model that judges the matter (`repeats_known_question`); the record's own sentence
  * inside the new question still holds without it, and no verdict keeps the hold.
  *
+ * Language (2026-12-21): the question tool's text is judged by reply-language-gate.cjs (`config` + `judge`, its word
+ * lists and stripping), so a question in English to an operator whose instance declares another language is refused
+ * before it is shown. No declared language = no check.
+ *
  * Fixture: scripts/test-question-gate.sh.
  */
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const crypto = require('crypto');
-const { isNotification, isTranscriptRecord, operatorWords, queuedHumanPrompt } = require('./turn-kind.cjs');
+const { isNotification, isPeerMessage, isScheduledPrompt, isTranscriptRecord, operatorWords, queuedHumanPrompt } = require('./turn-kind.cjs');
 const { closeOpenEnds, listed } = require('./close-stamp.cjs');
 
 // Own echo: legacy token or, behind the dispatcher, the label line (stop-echo.cjs).
@@ -169,7 +173,7 @@ function scan(tp) {
   try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
   const lines = buf.toString('utf8').split('\n');
   if (start > 0) lines.shift();
-  const replies = []; // { text, fin: its closing text block, end: its time, prompt: index of the operator prompt it belongs to }
+  const replies = []; // { text, fin: the text of its closing record, as the reply classifier joins it, end: its time, prompt: index of the operator prompt it belongs to }
   let operator = 0; let last = null; let fin = ''; let end = ''; let fired = false;
   const push = () => { replies.push({ text: last, fin, end, prompt: operator }); last = null; };
   let calls = []; let since = ''; // the running turn's shell calls and start (close stamp)
@@ -188,9 +192,10 @@ function scan(tp) {
       for (const b of msg.content) {
         // every text block of the turn, not only the last (outside review 2026-12-03: a question written between tool
         // calls of a long autonomous turn was never recorded - only the final block was kept)
-        if (b.type === 'text' && b.text) { last = last === null ? b.text : `${last}\n${b.text}`; fin = b.text; end = d.timestamp || end; }
+        if (b.type === 'text' && b.text) { last = last === null ? b.text : `${last}\n${b.text}`; end = d.timestamp || end; }
         if (b.type === 'tool_use') calls.push({ cmd: String((b.input || {}).command || '') });
       }
+      fin = msg.content.filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n').trim() || fin;
       continue;
     }
     if (msg.role !== 'user') continue;
@@ -198,7 +203,9 @@ function scan(tp) {
     if (t === null) continue;
     if (last !== null) push();
     if (HOOK_ECHO.test(t)) { if (OWN_ECHO.test(t)) fired = true; continue; }
-    if (isNotification(t)) continue;
+    // Another session's message or a timer's prompt is no operator prompt: the operator has not had the chance to
+    // answer (measured 2026-12-22, macOS instance: messages of helper sessions held two turns over fresh questions).
+    if (isNotification(t) || isPeerMessage(d) || isScheduledPrompt(d)) continue;
     operator++; fired = false; calls = []; since = d.timestamp || '';
   }
   if (last !== null) push();
@@ -303,7 +310,7 @@ function operatorAfter(tp, q, rx, after) {
     }
     if (!seen || msg.role !== 'user') continue;
     const t = promptText(msg);
-    if (t === null || HOOK_ECHO.test(t) || isNotification(t)) continue;
+    if (t === null || HOOK_ECHO.test(t) || isNotification(t) || isPeerMessage(d) || isScheduledPrompt(d)) continue;
     out.push(t.trim());
   }
   return seen ? out : null;
@@ -376,7 +383,7 @@ function repeatsKnown(hits) {
   // the gate's row in hooks/pretool-gates.json gives it 10 s, and a gate the dispatcher kills fails open - the words'
   // hold would be lost exactly when the judge is slow. The call gets what is left of 9 s (the ledger checks ran before
   // it), 7 at most, and ends hard; no verdict keeps the hold.
-  const ms = Math.min(Number(process.env.QUESTION_GATE_JUDGE_MS || 7000), 9000 - process.uptime() * 1000);
+  const ms = Math.min(Number(process.env.QUESTION_GATE_JUDGE_MS) || 7000, 9000 - process.uptime() * 1000);
   if (text.length > JUDGE_MAX || ms < 500) return null;
   const body = `${REPEAT_INSTRUCTION}\nNEW: ${text}\n\n`
     + hits.map(({ v }, k) => `EARLIER ${k + 1} (asked ${(v.asked || '').slice(0, 10)}, ${v.status}): ${v.q}\nTEXT BEFORE IT: ${v.about || '(none)'}`).join('\n\n');
@@ -498,10 +505,42 @@ function doneLedgerIds(input, qs) {
   return [];
 }
 
+/** The question tool's text in the instance's declared chat language, judged by reply-language-gate.cjs - the one
+ *  reader, word lists and config of the reply check. null = passes (no declared language, or not English). */
+function wrongLanguage(input, qs) {
+  try {
+    const rl = require('./reply-language-gate.cjs');
+    const cfg = rl.config(root(input.cwd));
+    if (!cfg) return null;
+    // fields one per line, so the reader's line rules (a `> ` quote line) stay per field
+    const text = qs.map((q) => [q.question, q.header, ...((q.options || []).map((o) => `${o.label || ''}\n${o.description || ''}`))].join('\n')).join('\n');
+    const r = rl.judge(text, cfg);
+    return r.english ? { ...r, lang: cfg.lang } : null;
+  } catch (e) { return null; }  // CHECK-OK: no reader = the question goes on, as before this check
+}
+
 function preTool(input) {
   if (String(input.tool_name || '') !== 'AskUserQuestion') return;
   const qs = ((input.tool_input || {}).questions || []);
   if (!Array.isArray(qs) || !qs.length) return;
+  // The question in the operator's language (2026-12-21, macOS instance: a decision went out through this tool in
+  // English right after English peer messages and code; the operator: "German please". The reply-language Stop check
+  // reads only the closing reply, never this tool's input. Replay over that instance's question calls since
+  // 2026-11-01: 1977 calls, 27 English, 0 false alarms). First, before the checks that call out to other processes.
+  const wl = wrongLanguage(input, qs);
+  if (wl) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason:
+          `QUESTION-GATE: the question is English (${wl.en} English, ${wl.declared} ${wl.lang} function words); this instance `
+          + `declares "${wl.lang}" as the operator's language (.claude/rules/reply-language.json). Ask it again in that language - `
+          + 'question, header and options. Code, paths and names in backticks do not count.',
+      },
+    }));
+    return;
+  }
   // The mode question ("continue autonomously?") is asked ALONE, after every step that opens a
   // dialog. Measured 2026-10-26 on the macOS instance: the operator answered "yes, change the rule
   // file" and "continue autonomously" in ONE call; the edit ran afterwards, its permission dialog

@@ -40,7 +40,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { isNotification, isSkillExpansion, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 
 // The short mode words, the same in every language (operator 2026-11-02, question tool: "auto mode" / "ask mode").
 // "auto mode" counts only at the start of a sentence that is no question - Claude Code calls its own permission
@@ -517,6 +517,7 @@ function promptModes(transcriptPath, cwd) {
   // The rule of the autonomous gate's last refusal in this turn, and the grant a "dialog now" answer made of it:
   // {id: the question call, rule}. Both end with the turn (a new prompt, a timer, a notification).
   let lastHeld = null;
+  let command = null; // the newest typed command: its words are the operator's, the skill text after it is not
   let dialogNow = null;
   // The operator's newest prompt when it is a question and its turn still runs ("what about the 0.2 GB?"): a question-tool
   // call about the item it names may come in that turn (autonomous-gate.cjs). Ends like the grant.
@@ -682,6 +683,8 @@ function promptModes(transcriptPath, cwd) {
       }
     }
     const t = queued || promptText(d.message);
+    const typed = !queued && typedCommand(t);
+    if (typed) command = { words: typed, uuid: d.uuid, promptId: d.promptId };
     if (t && /<task-notification>/.test(t) && isNotification(t)) { closeWindow(false); endTurn(); } // a background task's turn, not the operator's
     if (!t || HOOK_ECHO.test(t) || isNotification(t)) continue;
     const text = t.replace(FRAMES, ' ').replace(LOCAL, ' ');
@@ -693,9 +696,14 @@ function promptModes(transcriptPath, cwd) {
     if (!queued) endTurn(); // a typed prompt opens a new turn; a message typed mid-turn does not
     // The words are matched without pasted blocks; `text` keeps them, so a reader that finds this
     // prompt again in the transcript by its text (decision-presentation-gate) still finds it.
-    const own = operatorWords(text);
+    // A typed skill (`/name arguments`): the record holds the skill author's text, the operator's words are the command
+    // in the record before it - matched there by the words and by the classifier, which was handed the typed line.
+    const ofCommand = !queued && isTypedSkill(d) && command
+      && ((d.parentUuid && d.parentUuid === command.uuid) || (d.promptId && d.promptId === command.promptId)) ? command.words : null;
+    const own = !queued && isTypedSkill(d) ? operatorWords(ofCommand) : operatorWords(text);
+    const said = ofCommand || t;
     lastQuestion = /\?\s*$/.test(own.trim()) ? own : null;
-    const intent = intentFor(known, d.timestamp, t);
+    const intent = intentFor(known, d.timestamp, said);
     // A matched classifier record DECIDES; the word lists are the fallback when there is none (operator order
     // 2026-10-28, "this detection must be semantic, not word logic"; sharpened 2026-11-01 when the words were
     // patched again). Measured the same day on the macOS instance, three prompts where the words were wrong
@@ -730,7 +738,7 @@ function promptModes(transcriptPath, cwd) {
     // autonomous mode" stayed autonomous - the operator's switch OFF was dropped by the word an operator uses to take over).
     // Nor do they stand against this prompt's own record of an absence with an order: "ask me nothing, I'm away, work the
     // list" holds the words "ask me" and kept the run from starting (2026-12-19).
-    const ownRec = intentExact(known, d.timestamp, t);
+    const ownRec = intentExact(known, d.timestamp, said);
     if (w.present && w.present.test(own) && !awayOrder(ownRec)) { asks = true; on = false; }
     // A mode word that would CHANGE the mode waits for the mode-confirm answer; one that names the mode already in force
     // changes nothing and asks nothing (an order after this session's close counts as a change).
@@ -739,7 +747,7 @@ function promptModes(transcriptPath, cwd) {
     // An absence WITH an order switches at once, without the mode-confirm question (awayOrder above) - on the record of
     // exactly THIS prompt (intentExact): the loose match let an earlier prompt's order switch on a bare "I'm away" or
     // "go on" whose own record was missing (Windows review of #1118).
-    const away = on && leavesWithOrder(w, ownRec, text);
+    const away = on && leavesWithOrder(w, ownRec, ofCommand || text);
     // A session close ends the mode at once and asks nothing (BUILTIN_CLOSE above) - read by the close words OR by this
     // prompt's classifier record (`closes_session`; step 6 of the operator's order of 2026-12-11 to read the classifier beside
     // every word list that holds). The record only ADDS a close the words missed; it never removes a word hit. Replay on the

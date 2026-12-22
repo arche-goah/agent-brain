@@ -106,8 +106,10 @@ const deferred = (a, cfg) => cfg.deferral.some((r) => {
 function deferrals(question, all, session, cfg, reading = () => null) {
   if (!session || recurring(question, cfg)) return [];
   const pool = all.filter((e) => !recurring(e.question, cfg));
-  return candidates(stripDeferral(question, cfg), pool, cfg.minScore, 5)
-    .filter((c) => { const r = c.session === session ? reading(c) : false; return r === null ? deferred(c.answer, cfg) : r; });
+  // the five best of THIS session: the cut came before the session filter, so five other sessions that had answered the
+  // same question pushed the own deferral out (Windows review of #1121)
+  return candidates(stripDeferral(question, cfg), pool, cfg.minScore, Infinity).filter((c) => c.session === session).slice(0, 5)
+    .filter((c) => { const r = reading(c); return r === null ? deferred(c.answer, cfg) : r; });
 }
 
 // Whether an answer postponed is read by the prompt classifier (intent-classifier.cjs, mode "answer", field `defers`);
