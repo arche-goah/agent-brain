@@ -521,8 +521,8 @@ def cmd_audit(a, today, _run, path):
         return refuse(f"{a.id} is measured by a command, not by an audit - run `check --id {a.id}`")
     if old.startswith(("retired", "duplicate")):
         return refuse(f"{a.id} takes no count ({old})")
-    if a.count < 0 or not a.of.strip() or " ; " in a.of:
-        return refuse("--count is 0 or more and --of names what was counted (without ' ; ')")
+    if a.count < 0 or not a.of.strip() or re.search(r" ; |[\r\n]", a.of):
+        return refuse("--count is 0 or more and --of names what was counted (one line, without ' ; ')")
     # Any existing file with count 0 once made a case effective (proving instance 2026-11-30): the report is a run and
     # names this case. ponytail: the count is passed, not read from the report; reports carry no per-case number yet.
     runs_dir = os.path.normpath(instance_path(a.root, [], "case_audit_runs", DEFAULT_RUNS)).replace("\\", "/")

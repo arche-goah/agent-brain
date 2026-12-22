@@ -159,6 +159,8 @@ out=$(AUD 2026-12-02 --id t9 --count 0 --of "1 turn" --run README.md); rc=$?
 [[ $rc == 1 && $out == *"no audit run"* && "$(cat "$REG")" == "$before" ]] && ok "audit: a file outside the runs folder is refused, nothing written" || bad "audit outside: rc=$rc $out"
 out=$(AUD 2026-12-02 --id t9 --count 0 --of "1 turn" --run "$RD/other.md"); rc=$?
 [[ $rc == 1 && $out == *"does not name t9"* && "$(cat "$REG")" == "$before" ]] && ok "audit: a run that names only t9-other is refused for t9" || bad "audit unnamed: rc=$rc $out"
+out=$(AUD 2026-12-02 --id t9 --count 0 --of "$(printf '1 turn\nid: injected')" --run "$RD/r1.md"); rc=$?
+[[ $rc == 1 && "$(cat "$REG")" == "$before" ]] && ok "audit: a line break in --of is refused, nothing written" || bad "a line break in --of was written: $out"
 out=$(AUD 2026-12-02 --id t9 --count 0 --of "1 turn" --run "$RD/none.md"); rc=$?
 [[ $rc == 1 && $out == *"cannot be read"* ]] && ok "audit: a missing report is refused" || bad "audit missing: rc=$rc $out"
 out=$(AUD 2026-12-02 --id r5 --count 0 --of "1 turn" --run "$RD/r1.md"); rc=$?
