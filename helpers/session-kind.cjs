@@ -33,12 +33,14 @@
  *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line
  *   context --transcript <p>     what the prompt hook would give once (asked in the same turn as the questions)
  *   compact                      SessionStart hook after a compaction: a LAUNCHED session gets its context again
+ *   clear                        SessionStart hook after /clear: the new id takes over the record of the session before
  *
  * A LAUNCHED session (helpers/session-start.cjs, 2026-12-22) has a record before it starts: the same state file with
  * {launched, kind, topic, label, name, helps, isNew, areas, inbox}. The record wins over every other source, nothing is
  * asked, and the context also says what a helper is, which areas are not loaded, that an unknown project needs a yes and
- * whether a confirmed vision exists. After /clear the session has a new id: it takes the record named by the launcher's
- * CLAUDE_SESSION_RECORD. Without a record this helper does what it did before.
+ * whether a confirmed vision exists. After /clear the session has a new id: the `clear` hook copies the record named by the
+ * launcher's CLAUDE_SESSION_RECORD. Only that hook reads the variable: a `claude` started from the session's own shell
+ * inherits it and is not that session. Without a record this helper does what it did before.
  * Fails silent: any error, no data, a peer message, a notification or a scheduled prompt = no output.
  * Fixture: scripts/test-session-kind.sh.
  */
@@ -139,10 +141,13 @@ function topicWords(a) {
   return s;
 }
 
-/** The launcher's record of a session, else {} - after /clear (a new id, the launcher's env stays) the one it started from. */
+/** The launcher's record of a session, else {}. */
 function launched(sid, root = ROOT()) {
   const own = readJson(stateFile(root, sid));
-  if (own) return own.launched ? own : {};
+  return own && own.launched ? own : {};
+}
+/** After /clear (a new id, the launcher's env stays): the record the session started from, for the new id. */
+function inherited(root = ROOT()) {
   const from = process.env.CLAUDE_SESSION_RECORD && readJson(stateFile(root, process.env.CLAUDE_SESSION_RECORD));
   if (!from || !from.launched) return {};
   const { context, files, ...rest } = from;
@@ -280,10 +285,10 @@ if (require.main === module) {
     else if (argv[0] === 'tag') console.log(tag(st));
     else { const g = data ? giveOnce(tp, null, st, data) : ''; if (g) console.log(g); }
     hookExit(0);
-  } else if (argv[0] === 'compact') {
+  } else if (argv[0] === 'compact' || argv[0] === 'clear') {
     try {
       const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-      const data = load(); const sid = sidOf(input.transcript_path, input.session_id); const rec = launched(sid);
+      const data = load(); const sid = sidOf(input.transcript_path, input.session_id); const rec = argv[0] === 'clear' ? inherited() : launched(sid);
       if (data && data.kinds[rec.kind]) {
         const { context, files, ...rest } = rec;
         fs.writeFileSync(stateFile(ROOT(), sid), JSON.stringify(rest));

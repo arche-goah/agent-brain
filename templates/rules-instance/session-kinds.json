@@ -55,7 +55,7 @@
   },
   "areas": {},
   "projects": {},
-  "resume_command": "node core/helpers/session-start.cjs - --resume {name}",
+  "resume_command": "node core/helpers/session-start.cjs start - --resume {name}",
   "words": {
     "back": [
       "b",

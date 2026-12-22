@@ -160,6 +160,10 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
   ok('the plugin calls it after a compaction', compactHooks.some((x) => x.command.endsWith('session-kind.cjs" compact')), compactHooks);
   ok('then silent again', hook('prompt', id) === '');
   const n = '99999999-0000-4000-8000-000000000009'; c = hook('prompt', n, { CLAUDE_SESSION_RECORD: id });
+  ok('a claude started from the shell of a session is not that session', !c.includes('SESSION KIND Technical') && !K.launched(n, B).name, c);
+  fs.rmSync(path.join(recDir, `${n}.json`), { force: true });
+  ok('the plugin calls it after /clear', JSON.parse(fs.readFileSync(path.join(CORE, 'hooks', 'hooks.json'))).hooks.SessionStart.some((e) => e.matcher === 'clear' && e.hooks.some((x) => x.command.endsWith('session-kind.cjs" clear'))));
+  c = hook('clear', n, { CLAUDE_SESSION_RECORD: id });
   ok('after /clear the new id takes the record', c.includes('SESSION KIND Technical') && K.launched(n, B).name === 'technical-website', c);
   ok('a session not started here is asked as before', hook('prompt', 'plain').includes('"Session kind"'));
   ok('and gets nothing after a compaction', hook('compact', 'plain') === '');
@@ -175,6 +179,9 @@ const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', 
     const bin = path.join(T, 'bin'); write(path.join(bin, 'claude'), '#!/bin/sh\necho "ARGS $*"\necho "REC $CLAUDE_SESSION_RECORD KIND $CLAUDE_SESSION_KIND"\nexit 7\n'); fs.chmodSync(path.join(bin, 'claude'), 0o755);
     const real = (args) => spawnSync('node', [startFile, 'start', ...args], { encoding: 'utf8', input: '', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, CLAUDE_SESSION_KIND: 'creative' } });
     let p = real(['technical', 'website']); ok('settings, id and name arrive, the inherited kind does not, the exit code comes back', /ARGS --settings \S+ --session-id [\w-]{36} --name technical-website/.test(p.stdout) && /REC [\w-]{36} KIND \n/.test(p.stdout) && p.status === 7, p);
+    const cmd = K.load(B).resume_command.replace('{name}', 'technical-website').split(' ');  // the default hand step has to run as it is printed
+    p = spawnSync(cmd[0], [cmd[1].replace(/^core/, CORE), ...cmd.slice(2)], { encoding: 'utf8', input: '', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    ok('the default resume command resumes the session with its settings', /ARGS --settings \S+ --name technical-website --resume [\w-]{36}/.test(p.stdout), p);
     p = real(['-']); ok('no terminal, nothing named: plain claude', p.stdout.startsWith('ARGS \nREC  KIND'), p);
     // a real terminal: the screens, the hand-over of the keyboard, and closing the input without an answer
     write(path.join(T, 'terminal.py'), 'import os,pty,sys\npid,fd=pty.fork()\nif pid==0: os.execvp("node",["node",sys.argv[1],"start","-"])\nout=b""\nkeys=[k.encode().decode("unicode_escape").encode() for k in sys.argv[2:]]\nwhile True:\n  try: d=os.read(fd,4096)\n  except OSError: break\n  if not d: break\n  out+=d\n  if keys and out.count(b"> ")>=sys.argv[2:].__len__()-len(keys)+1: os.write(fd,keys.pop(0))\nsys.stdout.write(out.decode())\nsys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))\n');
