@@ -57,8 +57,9 @@ const CLASSIFIER_HELD = ['Edit(.claude/settings.json)', 'Edit(.claude/settings.l
 // instance, after this gate refused a question the AI widened the instance's ask patterns until
 // the refused question passed (taken back the same turn) - a refusal undone through the gate's own
 // data. Ordered by the operator the same day: inside the run these files are locked; they change
-// in the conversation with the operator.
-const OWN_WORDS = ['Edit(.claude/rules/autonomous-patterns.json)', 'Edit(.claude/rules/open-items.json)'];
+// in the conversation with the operator. gate-modes.json is the same class: it switches a gate of the dispatcher to
+// record, so a run that a gate holds could let its own next call pass (review of #1156).
+const OWN_WORDS = ['Edit(.claude/rules/autonomous-patterns.json)', 'Edit(.claude/rules/open-items.json)', 'Edit(.claude/rules/gate-modes.json)'];
 
 // The way out stays open (measured 2026-11-01 on the macOS instance): the operator wrote "continue
 // interactively" (translated) twice, no off-pattern matched that word order, the run stayed autonomous,
@@ -309,7 +310,7 @@ function judge(input) {
   }
   if (!own && (rule || held) && dialogNowPass(input.transcript_path || '', root, rule || held)) return null;
   if (own) {
-    return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
+    return `AUTONOMOUS-GATE: \`${own}\` holds data the gates decide by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
       `Write the change into a pending-edits file in the instance's maintenance docs (never under .claude-state/, which the settings template denies to Edit) and name that path in the question: ${LEDGER_HOW} It is made in the conversation.`;
   }
