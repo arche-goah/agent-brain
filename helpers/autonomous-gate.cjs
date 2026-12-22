@@ -252,11 +252,26 @@ function heldMark(root, sid, rule, done) {
   try { st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {}; } catch (e) { st = {}; }
   const s = st[sid] || (st[sid] = {});
   if (done && (!s[rule] || s[rule].done)) return;
-  if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done) s[rule] = { at: new Date().toISOString() };
+  if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done || s[rule].named) s[rule] = { at: new Date().toISOString() };
   try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }  // CHECK-OK: the held-dialogs record only decides whether the closing mode question waits; unwritable, it asks as before this record existed, no dialog is blocked or passed by it
 }
 function heldOpen(root, sid) {
   try { const s = (JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {})[sid] || {}; return Object.keys(s).filter((k) => !s[k].done); } catch (e) { return []; }  // CHECK-OK: an unreadable record names no held dialog, so the closing mode question is asked as before; holding it needs a readable record
+}
+
+/** The open held dialogs, named ONCE before the closing mode question; asked again, they are dropped as no longer wanted: an
+ *  answer can make a held call obsolete, and no form of the question passed then (review of #1195, 2026-12-22). */
+function heldToName(root, sid) {
+  const open = heldOpen(root, sid);
+  if (!open.length) return [];
+  try {
+    const st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8'));
+    const fresh = open.filter((k) => !st[sid][k].named);
+    const now = new Date().toISOString();
+    for (const k of open) st[sid][k][fresh.length ? 'named' : 'done'] = now;
+    fs.writeFileSync(heldFile(root), JSON.stringify(st));
+    return fresh.length ? open : [];
+  } catch (e) { return []; }  // CHECK-OK: a record that cannot be kept would hold the question for good; it is asked then, as without a record
 }
 
 function judge(input) {
@@ -275,10 +290,11 @@ function judge(input) {
   const sid = String(input.session_id || 'no-session').replace(/[^\w-]/g, '');
   if (isQuestion && onlyModeQuestion(input.tool_input, root)) {
     // the closing mode question waits while dialogs held earlier in this session are still open and the operator is here
-    const open = heldOpen(root, sid);
-    if (open.length && askWindow(input.transcript_path || '', root) === 'turn') {
+    const open = heldOpen(root, sid).length && askWindow(input.transcript_path || '', root) === 'turn' ? heldToName(root, sid) : [];
+    if (open.length) {
       return `AUTONOMOUS-GATE: the closing mode question comes after every dialog - ${open.length} held earlier in this session ` +
-        `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it.`;
+        `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it. ` +
+        'If the answers made one obsolete, ask the mode question again unchanged - it passes and the open ones are dropped.';
     }
     return null;
   }

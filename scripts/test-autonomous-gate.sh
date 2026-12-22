@@ -201,6 +201,14 @@ DONE2="$T/done2.jsonl"; { user "work through the open points autonomously"; user
 p2 "a dialog edit is held mid-run again" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "made in an interactive stretch it passes" Edit '{"file_path":".claude/settings.json"}' "$DONE2" allow
 p2 "and the closing mode question no longer waits for it" AskUserQuestion "$MQ" "$PRES" allow
+# review of #1195: the operator's answers made a held dialog obsolete, no call under its rule will come. Named once, then the
+# question passes; a dialog held after that is named anew
+p2 "a dialog edit is held mid-run, a third time" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "the closing mode question names the open dialog" AskUserQuestion "$MQ" "$PRES" block
+p2 "asked again, the dialog is no longer wanted: it passes" AskUserQuestion "$MQ" "$PRES" allow
+p2 "a dialog held after that" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "is named again before the closing question" AskUserQuestion "$MQ" "$PRES" block
+p2 "made now, it passes (cleanup)" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
 p2 "mid-run, the operator asked nothing: the question tool stays refused (control)" AskUserQuestion "$QQ" "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog edit stays refused (control)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog command stays refused (control)" Bash '{"command":"gh pr close 7"}' "$RUN2" block
