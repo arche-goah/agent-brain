@@ -25,6 +25,8 @@
  * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
  * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
  * the harness bounds it (timeout_ms).
+ * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
+ * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
  * A newly discovered shortcut gets a rule there only when no existing part - a tool, a default, one reader - can keep
  * it from arising (rules/thinking-protocol.md, Fewest holds).

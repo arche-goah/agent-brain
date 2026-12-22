@@ -19,7 +19,7 @@ function parse(src) {
   let i = 0;
   // a quantifier at i: 0 = the part may be missing, 1 = it is there and repeats, null = none
   const quantifier = () => {
-    const m = /^(?:[*+?]|\{(\d+)(?:,\d*)?\})\??/.exec(src.slice(i, i + 24));
+    const m = /^(?:[*+?]|\{(\d+)(?:,\d*)?\})\??/.exec(src.slice(i));
     if (!m) return null;
     i += m[0].length;
     return /^[*?]/.test(m[0]) || Number(m[1]) === 0 ? 0 : 1;
@@ -41,7 +41,7 @@ function parse(src) {
       }
       if (c === '(') {
         flush();
-        const m = /^\((?:\?(?:([:=])|(!|<!)|<=|<[A-Za-z_$][\w$]*>|([a-z]*(?:-[a-z]+)?:)))?/.exec(src.slice(i, i + 80));
+        const m = /^\((?:\?(?:([:=])|(!|<!)|<=|<[A-Za-z_$][\w$]*>|([a-z]*(?:-[a-z]+)?:)))?/.exec(src.slice(i));
         i += m[0].length;
         if (src[i] === '?' && m[0] === '(') throw new Error('unknown group');
         const inner = alternation(depth + 1);
@@ -49,18 +49,21 @@ function parse(src) {
         if (asks) alts[alts.length - 1].push(inner);
         continue;
       }
-      let lit = c;
+      // a surrogate pair is one atom: under the u flag a quantifier after it takes both halves (without u only the low one,
+      // and reading both as optional asks for less)
+      let lit = String.fromCodePoint(src.codePointAt(i));
       if (c === '\\') {
         const e = src[i + 1];
         if (e === undefined) throw new Error('trailing backslash');
         if (/[xuckpP]/.test(e)) {
-          const m = /^\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|c[A-Za-z]|k<[^>]*>|[pP]\{[^}]*\})/.exec(src.slice(i, i + 60));
+          // a name never holds | ( ) [ - without u, \p{a|b} is letters around an alternation, not an escape
+          const m = /^\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|c[A-Za-z]|k<[^>|()[]*>|[pP]\{[^}|()[]*\})/.exec(src.slice(i));
           i += m ? m[0].length : 2; flush(); quantifier(); continue;
         }
-        if (CHAR_ESCAPE.test(e)) { i += 2; while (/[1-9]/.test(e) && /\d/.test(src[i] || '')) i++; flush(); quantifier(); continue; }
+        if (CHAR_ESCAPE.test(e)) { i += 2; while (/\d/.test(e) && /\d/.test(src[i] || '')) i++; flush(); quantifier(); continue; }
         lit = e; i++;
       }
-      i++;
+      i += lit.length;
       const q = quantifier();
       if (q === 0) { flush(); continue; }
       run += lit;

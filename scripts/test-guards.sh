@@ -212,6 +212,10 @@ printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixtur
 mg_probe "mechanism-guard/leading (?s) translated: dot crosses the line" 'fixture-a\nfixture-b' block
 mg_probe "mechanism-guard/leading (?i) translated: case ignored" "FIXTURE-UP now" block
 mg_probe "mechanism-guard/leading flags translated: unrelated command" "git status --short" allow
+# (?u): an optional character outside the Basic Multilingual Plane is one atom, not a word the text needs (review of #1140)
+printf '%s' '[{"id":"py-uni","pattern":"(?u)fixture-ship\uD83D\uDE80?","was":"fixture","stattdessen":"the documented path"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/leading (?u) translated: an optional astral character may be missing" "fixture-ship now" block
 printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?x) fixture  -up","was":"fixture","stattdessen":"x"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 mg_probe "mechanism-guard/broken rule holds nothing: ls" "ls" allow
