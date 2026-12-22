@@ -43,6 +43,15 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
   || fail "private address in file missed: $OUT"
 rm "$R/leak.md"
 
+# the base address of each RFC1918 range names the range, any other address in it is somebody's network
+printf 'drop %s.0.0/8 %s.0.0/12 %s.0.0/16\n' "10.0" "172.16" "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "the three RFC1918 range addresses are allowed" || fail "range address flagged: $OUT"
+printf 'host %s.0.5\n' "192.168" > "$R/ranges.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 1 ]] && grep -q 'ranges.md:1' <<<"$OUT" && pass "a host beside the range address is still found" || fail "host passed: $OUT"
+rm "$R/ranges.md"
+
 OUT=$(run "$PY" "$SCAN" --root "$R" --no-tree --commits "$BASE..HEAD" 2>&1); rc=$?
 grep -q 'author:1' <<<"$OUT" && grep -q 'committer:1' <<<"$OUT" && pass "a private commit identity is found (author and committer)" \
   || fail "commit identity missed: $OUT"

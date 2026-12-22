@@ -23,7 +23,7 @@
  *
  * Fires when, in the running turn (since the operator's last prompt; harness
  * notifications are not a boundary, turn-kind.cjs):
- *   (a) a `git push` touched the shared-memory repo (or a further shared-memory channel the
+ *   (a) a `git push`, or `shared-memory-post.py … --push`, touched the shared-memory repo (or a further shared-memory channel the
  *       instance lists, smChannels below, then judged by that channel's own watcher) AND a fact file committed since the
  *       turn began is from this instance (`von` = SHARED_MEMORY_SELF, if set), names an
  *       `audience` other than this instance, and is not closed (`status:` answered|done|
@@ -127,7 +127,7 @@ const RELOAD_WATCH = /\bwait-mcp-reconnect\.sh\b/;
 // (a), (d) a push: `push` as git's SUBCOMMAND (git-push.cjs) — "git … push" anywhere in the line
 // also read a `git commit -m "… push …"` as a push and demanded a watcher for a run that did not
 // exist (measured 2026-10-25, macOS: a local commit in a worktree of a repo with workflows).
-const { isGitPush } = require('./git-push.cjs');
+const { isGitPush, isSharedMemoryPush } = require('./git-push.cjs');
 // (d) the CI watch of a push: `ci-watch.sh pr|ref <owner/repo> …`, and the repo a gh call names.
 // The script path may be quoted (`bash "C:/…/ci-watch.sh" pr …`): the closing quote sits between `.sh`
 // and the blank. Without `["']?` there, a live watch read as none — measured 2026-10-16 on the Windows
@@ -793,7 +793,10 @@ function main(input) {
 
   if (want('shared-memory')) for (const { label, repo } of smChannels(root)) {
     const repoName = path.basename(repo);
-    const smPush = shell.some((c) => isGitPush(c.cmd) && c.cmd.includes(repoName));
+    // A post with --push seldom names its repo (a default, a variable), so it counts for every channel; awaiting()
+    // below keeps to a channel that holds an own entry committed in this turn.
+    const smPush = shell.some((c) => (isGitPush(c.cmd) && c.cmd.includes(repoName))
+      || isSharedMemoryPush(c.cmd, c.name === 'PowerShell'));
     if (!smPush || !fs.existsSync(repo)) continue;
     const files = awaiting(repo, since);
     // A reply to a shared-memory request may come on GitHub (a PR comment, a review, a merge): a plain shared-memory

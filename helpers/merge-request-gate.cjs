@@ -122,16 +122,21 @@ function textOk(x, os, shas, ctx, prose = true) {
   return prose && !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
 }
 
-/** The repo's `dependencies.json` as an object, null when it has none (not a suite). */
+/** The repo's `dependencies.json` as an object, null when it has none (HTTP 404: not a suite). Any other failure throws:
+ * an answer GitHub did not give is not "no suite" - the OS coverage was skipped in silence on it. */
 function readDeps(t) {
   const seam = process.env.MERGE_REQUEST_GATE_DEPS;
   if (seam !== undefined) return seam === 'none' ? null : JSON.parse(require('fs').readFileSync(seam, 'utf8'));
-  if (process.env.MERGE_REQUEST_GATE_GH) return null; // fixture without the seam: not a suite
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  if (fake && !process.env.MERGE_REQUEST_GATE_GH_DEPS) return null; // fixture without the seam: not a suite
   try {
-    const b64 = execFileSync('gh', ['api', `repos/${t.repo}/contents/dependencies.json`, '--jq', '.content'],
+    const b64 = execFileSync(fake ? process.execPath : 'gh', [...(fake ? [fake] : []), 'api', `repos/${t.repo}/contents/dependencies.json`, '--jq', '.content'],
       { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
     return JSON.parse(Buffer.from(b64.replace(/\s/g, ''), 'base64').toString('utf8'));
-  } catch (e) { return null; }
+  } catch (e) {
+    if (/HTTP 404/.test(String(e.stderr || ''))) return null;
+    throw e;
+  }
 }
 
 const BASE_MERGE_RX = /^Merge branch '[^']+' into /;
@@ -235,6 +240,16 @@ function uncovered(pr, deps, repo, nr) {
     && !texts.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
 }
 
+/** A merge whose PR cannot be read is held: passing it dropped every check below in silence (the dispatcher shows a
+ * gate's stderr only on a refusal), exactly while GitHub answered slowly (2026-12-21). */
+function unread(t, what, e) {
+  console.error(
+    `BLOCKED (merge-request-gate): ${what} of ${t.repo}#${t.nr} could not be read from GitHub ` +
+    `(${String((e && (e.code || e.message)) || e).split('\n')[0].slice(0, 120)}), so nothing about this merge is checked.\n` +
+    'Run the same merge again once `gh pr view` answers.');
+  return 2;
+}
+
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
@@ -245,7 +260,7 @@ function gate(input) {
   const t = target(cmd, input.tool_name === 'PowerShell');
   if (!t) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
-  try { pr = readPr(t); } catch (e) { console.error('merge-request-gate: PR unreadable, nothing checked'); return 0; }
+  try { pr = readPr(t); } catch (e) { return unread(t, 'the PR', e); }  // CHECK-OK: unread() holds the merge
   const blocked = requestOpen(pr, key, t) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
     || headFindingOpen(pr, key, t, cmd);
   if (blocked) return blocked;
@@ -254,7 +269,7 @@ function gate(input) {
     return 0;
   }
   let gone;
-  try { gone = uncovered(pr, readDeps(t), t.repo, t.nr); } catch (e) { console.error('merge-request-gate: dependencies.json unreadable, OS coverage not checked'); return 0; }
+  try { gone = uncovered(pr, readDeps(t), t.repo, t.nr); } catch (e) { return unread(t, 'the dependencies.json (which systems must be checked)', e); }  // CHECK-OK: unread() holds the merge
   if (!gone.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +

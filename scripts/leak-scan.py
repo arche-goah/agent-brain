@@ -126,9 +126,12 @@ ALLOWED_MACS = re.compile(r"^00:00:5[eE]:00:53:", re.I)
 # MikroTik's factory default address — the address a fresh board answers on, which is
 # the entire point of the bootstrap example. Rewriting them to a documentation range
 # would make the documentation wrong.
+# The base addresses of the three RFC1918 ranges name the ranges themselves (a firewall rule, a doc sentence), nobody's
+# network; exactly these three, any other address in the ranges stays a finding.
 ALLOWED_IPS = re.compile(
     r"^(127\.|0\.0\.0\.0|255\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|"
-    r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$)"
+    r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$|"
+    r"10\.0\.0\.0$|172\.16\.0\.0$|192\.168\.0\.0$)"
 )
 
 CHECKS = [

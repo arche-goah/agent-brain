@@ -24,6 +24,9 @@
  *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`; <base> = the create invocation's own `--base`/`-B`, else
  *   the default branch, and the default branch again - said on stderr - when that base gives no readable or no
  *   changed files), and the session's model is at least `minimum.<risk>.build`.
+ * CHECK 1b — `gh pr create` in a brain with `.claude/rules/ai-prs.json`: the body says who wanted the change and which
+ *   model wrote it, and an AI-autonomous PR obeys that file's switch (helpers/pr-origin.cjs). The override below does
+ *   not lift it: a missing second reviewer says nothing about who wanted the change.
  * GAPS (operator order 2026-11-15, the macOS instance): a review also says what it tried in order to BREAK the
  *   change — the inputs it fed, the result. Measured that day on agent-brain #533: fixtures green on two OS, the
  *   three content lines answerable, and twelve write forms of a pin rule probed by hand, six of them newly passing.
@@ -67,6 +70,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { invocations, publishedText, nativePath } = require('./published-text.cjs');
 const RB = require('./review-block.cjs');
+const PO = require('./pr-origin.cjs');
 
 const LABELS = ['Fit', 'Design', 'Cost', 'Gaps'];
 const GAPS_FROM = '2026-11-16';   // a review posted before this day counts without `Gaps:` (see GAPS above)
@@ -600,6 +604,17 @@ function checkCreate(cmd, ps, cwd, getModel) {
   return 0;
 }
 
+function checkOrigin(cmd, ps, cwd, getModel) {
+  const sw = PO.observe(process.env.CLAUDE_PROJECT_DIR || cwd);   // on every shell call: a switch-off must be seen
+  if (!sw || !/\bgh\b/.test(cmd)) return 0;
+  const hits = invocations(cmd, ps, 'gh', ['pr'], ['create']);
+  if (hits === null ? !/\bgh\s+pr\s+create\b/.test(cmd) : !hits.length) return 0;
+  const gone = PO.problems(postedText(cmd, ps, callDir(cmd, ps, cwd, ['create'])), getModel(), sw);
+  return gone.length ? block(`the PR body needs:\n  - ${gone.join('\n  - ')}\n` +
+    `The writer fills Origin, Model, Risk and the instance key: node ${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')} body --text <sections.md> ` +
+    '--out <body.md> --origin <word> --model "<family version>" --risk-why "..." (then gh pr create --body-file <body.md>)') : 0;
+}
+
 function checkReviewPost(cmd, ps, cwd, getModel) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['review', 'comment']);
   const isPost = hits === null ? /\bgh\s+pr\s+(?:review|comment)\b/.test(cmd) : hits.length > 0;
@@ -865,7 +880,11 @@ function checkMerge(cmd, ps, cwd) {
   const t = require('./merge-request-gate.cjs').target(cmd, ps);   // the one reader of a merge target (review of #1057)
   if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
-  try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }
+  // Held, not passed: on a slow GitHub the review demand vanished in silence (stderr of a passing gate is not shown).
+  try { pr = readPr(t.repo, t.nr); } catch (e) {  // CHECK-OK: an unreadable PR is held, not passed
+    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.message).split('\n')[0].slice(0, 120)}), so ` +
+      'no review of it is checked. Run the same merge again once `gh pr view` answers.');
+  }
   // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its
   // CI only; its content is judged once, at the release PR (checkRelease below).
   if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
@@ -980,10 +999,11 @@ function checkMerge(cmd, ps, cwd) {
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
   const ps = input.tool_name === 'PowerShell';
   const cwd = input.cwd || process.cwd();
   const model = lazyModel(input);
+  if (checkOrigin(cmd, ps, cwd, model)) return 2;
+  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
   return checkCommit(cmd, ps, cwd, model) || checkCreate(cmd, ps, cwd, model)
     || checkReviewPost(cmd, ps, cwd, model) || checkMerge(cmd, ps, cwd);
 }
