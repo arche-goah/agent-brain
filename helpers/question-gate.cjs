@@ -536,7 +536,8 @@ function preTool(input) {
         permissionDecisionReason:
           `QUESTION-GATE: the question is English (${wl.en} English, ${wl.declared} ${wl.lang} function words); this instance `
           + `declares "${wl.lang}" as the operator's language (.claude/rules/reply-language.json). Ask it again in that language - `
-          + 'question, header and options. Code, paths and names in backticks do not count.',
+          + 'question, header and options. Code, paths and names in backticks do not count. A text ordered in English (a PR title, '
+          + 'a draft as an option) goes in double quotes, up to 200 characters on one line, or on lines starting with `> `.',
       },
     }));
     return;

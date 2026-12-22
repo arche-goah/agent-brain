@@ -55,15 +55,22 @@ function args(argv) {
 const one = (o, k) => (o[k] ? o[k][o[k].length - 1] : undefined);
 const git = (dir, a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
-function branchFiles(repo, base) {
-  let ref = base ? `origin/${base}` : '';
-  if (!ref) try { ref = git(repo, ['rev-parse', '--abbrev-ref', 'origin/HEAD']); } catch (e) { ref = 'origin/main'; }
+function baseRef(repo, base) {
+  if (base) return `origin/${base}`;
+  try { return git(repo, ['rev-parse', '--abbrev-ref', 'origin/HEAD']); } catch (e) { return 'origin/main'; }
+}
+
+function branchFiles(repo, ref) {
   // a checkout standing on the base itself is not the PR's: its files would set a floor for some other change
   // (2026-12-21: run from the brain checkout on main, the floor read low and refused the high that ci.yml asked for)
   if (`origin/${git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])}` === ref) throw new Error(`stands on ${ref.slice(7)}, the base`);
   const names = new Set(git(repo, ['diff', '--name-only', '--no-renames', `${ref}...HEAD`]).split('\n'));
   for (const l of git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n')) if (l.length > 3) names.add(l.slice(3).trim());
-  return [...names].filter(Boolean);
+  names.delete('');
+  // the same without the base's name: a detached checkout (a pinned submodule), another branch name (review of #1150). The
+  // name test above stays - on the base's own branch uncommitted files are some other work, not a PR's
+  if (!names.size) throw new Error(`changes no file against ${ref.slice(7)}, the base`);
+  return [...names];
 }
 
 function body(o) {
@@ -75,8 +82,9 @@ function body(o) {
   if (why.trim().length < 10) return refuse('--risk-why needs a reason of 10 characters or more (content-review-gate reads it)');
   const crg = require(path.join(CORE, 'helpers', 'content-review-gate.cjs'));
   const repo = one(o, 'repo') || process.cwd();
+  const ref = baseRef(repo, one(o, 'base'));
   let fl = { risk: 0, why: '' };
-  try { fl = crg.floor(branchFiles(repo, one(o, 'base'))); } catch (e) {
+  try { fl = crg.floor(branchFiles(repo, ref)); } catch (e) {
     if (/the base$/.test(e.message)) return refuse(`${repo} ${e.message} - not the PR's checkout: give --repo <the PR's checkout>`);
     console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
   const asked = one(o, 'risk') ? crg.RISKS.indexOf(one(o, 'risk')) : 0;
@@ -84,7 +92,8 @@ function body(o) {
   const above = crg.RISKS[asked] === 'high' && asked > fl.risk, harm = (one(o, 'high-because') || '').trim();
   if (above && harm.length < 20) return refuse('high is above what the changed files ask for: name the harm with --high-because "<what goes wrong '
     + 'outward or cannot be undone>" (20 characters or more; criteria: docs/content-review.md, Risk). No such harm = --risk medium.');
-  if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`);
+  if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`
+    + (one(o, 'base') ? '' : `, read against ${ref}; a PR into another branch: --base <branch>`));
   const head = [];
   if (o.origin) head.push(`Origin: ${o.origin.join(' ')}`);
   if (one(o, 'model')) head.push(`Model: ${one(o, 'model')}`);
