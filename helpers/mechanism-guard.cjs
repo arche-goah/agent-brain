@@ -25,6 +25,8 @@
  * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
  * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
  * the harness bounds it (timeout_ms).
+ * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
+ * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
  * A newly discovered shortcut gets a rule there only when no existing part - a tool, a default, one reader - can keep
  * it from arising (rules/thinking-protocol.md, Fewest holds).
@@ -144,6 +146,11 @@ function readJson(p, rulesFile) {
 // COMMAND WORDS: the program word of every segment - one reader, helpers/shell-segments.cjs commandWords.
 const { commandWords } = require('./shell-segments.cjs');
 
+// A rule's pattern runs only on text that contains the words it needs (helpers/pattern-literals.cjs): the verdict is the
+// same, a long command that names none of them costs nothing.
+const { possible } = require('./pattern-literals.cjs');
+const quick = (re) => { const may = possible(re.source, re.flags); return { test: (t) => may(t) && re.test(t) }; };
+
 function compile(list, source) {
   if (!Array.isArray(list)) return [];
   return list
@@ -153,7 +160,7 @@ function compile(list, source) {
         // `command_word` alone: the line runs that program. With a `pattern` too: it runs it AND the pattern matches
         // (a rule about HOW it is run, e.g. without --fast, keeps its pattern for that part).
         const cw = r.command_word ? toRegExp(String(r.command_word)) : null;
-        const pre = r.pattern ? toRegExp(String(r.pattern)) : null;
+        const pre = r.pattern ? quick(toRegExp(String(r.pattern))) : null;
         return { re: pre || cw, was: r.was, instead: r.stattdessen || r.instead,
                  test: cw ? (c) => commandWords(c).some((w) => cw.test(w.split(/[\\/]/).pop())) && (!pre || pre.test(c))
                    : undefined,
@@ -565,7 +572,9 @@ process.stdin.on('end', () => {
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the
   // shared extraction blanks exactly those values and leaves every other byte for the rules
   // (published-text.cjs). A line it cannot read to the end keeps the two older cuts.
-  const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)));
+  // A run of one blank character is cut to eight: `\s*` after a separator is tried from every place in the run.
+  const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)))
+    .replace(/([ \t\n])\1{8,}/g, (m, c) => c.repeat(8));
   let held = false;
   const onlyHelp = !!cmd && helpOnly(cmd);
   for (const r of rules) {
