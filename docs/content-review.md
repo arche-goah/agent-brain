@@ -19,6 +19,10 @@ Cost:   <answer>
 Gaps:   <answer>
 ```
 
+An agent that does the reading for a review — or any other check: a verification, an audit part, fresh eyes — ends its
+report with one line `findings: <n>` (0 is a count). `scripts/run-price.py` reads it from the agent's transcript and
+prints findings per 100k tokens; `helpers/agent-model-gate.cjs` says so when a brief does not ask for it.
+
 ## Fit — does it belong, and does it already exist?
 
 - What already does this, or part of it — a rule, a gate, a script, a skill, a data file? Search, do not

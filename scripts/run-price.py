@@ -25,9 +25,19 @@ Model fit (AA-27): `.claude-state/agent-spawns.jsonl` (agent-model-gate) holds t
 reason it gave. The reason is read for the task kind - light (read, collect, copy, list, count, tag) or judging
 (judge, verify, review, synthesize, write, audit) - and set against the class the spawn RAN on (`ran`; older rows:
 the stated `model`; a full model id counts by its family): a light task on opus/fable or a session-model inherit is
-`over`, a judging task on haiku is `under`, the rest `ok`, no kind word `unclear`; rows with a `flaw` (Model line
-missing or not the call's) are counted too. Printed per agent type for the last 14 days. A measurement for the
-brain-scan, no gate.
+`over`, a judging task on haiku or sonnet is `under` (Model Routing: judging runs on the session model; `ok` on sonnet
+only where the reason says "low risk", pr-risk.json `minimum`), the rest `ok`, no kind word `unclear`; rows with a
+`flaw` (Model line missing or not the call's) are counted too. Printed per agent type for the last 14 days. A
+measurement for the brain-scan, no gate.
+
+The model that RAN (audit-audit 2026-12-21, AA-29): the gate writes before the start, so an inheriting spawn is
+recorded as `inherit` and names no model. The agent's own transcript does (<project>/<session>/subagents/agent-*.jsonl,
+its `.meta.json` carries the call id). It is read here, at the time of the question, and never written back: by the
+row's `call` id, or for rows without one by agent type plus the reason standing in the agent's prompt, and only when
+every agent that matches ran on the same class. What stays unresolved is counted as `inherit` and said.
+
+Findings per checking agent (AA-30): an agent that reviews, verifies or audits ends its report with one line
+`findings: <n>` (docs/content-review.md; the gate says so when the brief does not ask for it); the sum, the price per finding and the agents without the line are printed.
 
 --repo: the brain whose records to read (default: cwd); its record dir is ~/.claude/projects/<path, every
 non-alphanumeric character as "-">. --project-dir names that dir directly. NAME limits the output to workflows.
@@ -59,7 +69,13 @@ LIGHT = re.compile(r"\b(read|reading|collect|collecting|copy|copying|list|listin
                    r"gather|gathering|extract|extracting|grep|search|searching|fetch|inventory|scan|scanning)\b", re.I)
 JUDGE = re.compile(r"\b(judge|judging|judgment|verify|verifying|verification|review|reviewing|synthes\w+|write|"
                    r"writing|audit|auditing|adversarial|refut\w+|weigh\w*|decid\w+|design\w*)\b", re.I)
+# a spawn whose result is findings (writing, designing and synthesizing judge too, but find nothing to count);
+# agent-model-gate asks for the line with the same words
+CHECKING = re.compile(r"\b(judge|judging|verify|verifying|verification|review|reviewing|audit|auditing|adversarial|"
+                      r"refut\w+|fresh[- ]eyes)\b", re.I)
 BIG = ("opus", "fable")
+LOW_RISK = re.compile(r"\blow[- ]risk\b", re.I)
+FINDINGS = re.compile(r"^[ \t>*`-]*findings[*`]*:[*`]*[ \t]*(\d+)\b", re.I | re.M)
 
 
 def fit(model, why):
@@ -68,7 +84,8 @@ def fit(model, why):
     if light == judge:
         return "unclear"  # no kind word, or both: no verdict from a formula
     if judge:
-        return "under" if model == "haiku" else "ok"
+        small = model == "haiku" or (model == "sonnet" and not LOW_RISK.search(why or ""))
+        return "under" if small else "ok"
     return "over" if model in BIG or model == "inherit" else "ok"
 
 
@@ -98,11 +115,56 @@ def run_class(r, classes):
     return class_of(r.get("model") or r.get("called"), classes)
 
 
-def spawn_fit(repo, days=14, now=None):
-    """{agent type: {n, over, under, ok, unclear, classes}} over the last `days` of agent-spawns.jsonl."""
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(b.get("text") or "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
+def session_agents(project_dir, session, classes):
+    """Every agent the session spawned: [{call, type, cls, prompt, last, path}], read from its own transcript."""
+    out = []
+    for meta in sorted((Path(project_dir) / session / "subagents").glob("agent-*.meta.json")):
+        path = meta.with_name(meta.name[:-len(".meta.json")] + ".jsonl")
+        try:
+            m = json_file.load(meta, {})
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except (OSError, ValueError, json_file.Unreadable):  # CHECK-OK: an agent without a readable record leaves its row unresolved, counted
+            continue
+        prompt, last, models = "", "", {}
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+            except ValueError:  # CHECK-OK: a cut-off transcript line, the other lines still name the model
+                continue
+            msg = r.get("message") if isinstance(r, dict) else None
+            if not isinstance(msg, dict):
+                continue
+            if r.get("type") == "user" and not prompt:
+                prompt = text_of(msg.get("content"))
+            elif r.get("type") == "assistant":
+                last = text_of(msg.get("content")) or last
+                c = class_of(msg.get("model"), classes)
+                if c in classes:  # "<synthetic>" is a harness message, no model
+                    models[c] = models.get(c, 0) + 1
+        out.append({"call": m.get("toolUseId"), "type": m.get("agentType"), "prompt": prompt, "last": last,
+                    "cls": max(models, key=models.get) if models else None, "path": path})
+    return out
+
+
+def agents_for(r, agents):
+    """The agents a row can mean: the one with its call id, else (older rows) same type and its reason in the prompt."""
+    if r.get("call"):
+        return [a for a in agents if a["call"] == r["call"]]
+    why = str(r.get("why") or "")
+    return [a for a in agents if len(why) >= 12 and a["type"] == r.get("type") and why in a["prompt"]]
+
+
+def spawn_fit(repo, days=14, now=None, project_dir=None):
+    """{agent type: {n, over, under, ok, unclear, classes, checking, ...}} over the last `days` of agent-spawns.jsonl."""
     f = Path(repo) / ".claude-state" / "agent-spawns.jsonl"
     cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime((now or time.time()) - days * 86400))
-    out, classes = {}, tiers()
+    out, classes, seen, counted = {}, tiers(), {}, set()
     try:
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:  # CHECK-OK: no record file = "no agent spawns recorded" is printed, nothing invented
@@ -115,8 +177,26 @@ def spawn_fit(repo, days=14, now=None):
         if not isinstance(r, dict) or str(r.get("at") or "") < cut:
             continue
         t = out.setdefault(str(r.get("type") or "?"),
-                           {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "flaw": 0, "classes": {}})
-        c = run_class(r, classes)
+                           {"n": 0, "over": 0, "under": 0, "ok": 0, "unclear": 0, "flaw": 0, "classes": {},
+                            "checking": 0, "counted": 0, "findings": 0, "tokens": 0})
+        c, s = run_class(r, classes), str(r.get("session") or "")
+        if project_dir and s and s not in seen:
+            seen[s] = session_agents(project_dir, s, classes)
+        mine = agents_for(r, seen.get(s, []))
+        ran = {a["cls"] for a in mine if a["cls"]}
+        if len(ran) == 1:
+            c = ran.pop()
+        if CHECKING.search(r.get("why") or ""):
+            for a in mine:
+                if a["path"] in counted:
+                    continue
+                counted.add(a["path"])
+                t["checking"] += 1
+                hit = FINDINGS.findall(a["last"])
+                if hit:
+                    t["counted"] += 1
+                    t["findings"] += int(hit[-1])
+                    t["tokens"] += transcript_tokens(a["path"])
         t["n"] += 1
         t[fit(c, r.get("why"))] += 1
         t["flaw"] += 1 if r.get("flaw") else 0
@@ -131,8 +211,14 @@ def fit_lines(fits):
     for t, v in sorted(fits.items()):
         cl = ", ".join(f"{k} {n}" for k, n in sorted(v["classes"].items()))
         rows.append(f"  {t}: {v['n']} spawn(s) [{cl}] - ok {v['ok']}, over {v['over']} (light task on a big class), "
-                    f"under {v['under']} (judging on haiku), unclear {v['unclear']}, "
+                    f"under {v['under']} (judging on a small class), unclear {v['unclear']}, "
                     f"flawed {v['flaw']} (Model line missing or not the call's)")
+        if v["classes"].get("inherit"):
+            rows.append(f"    {v['classes']['inherit']} inherit: the model that ran is not known (no transcript names it)")
+        if v["checking"]:
+            price = f", {v['findings'] / v['tokens'] * 1e5:.1f} per 100k tokens" if v["tokens"] else ""
+            rows.append(f"    findings: {v['findings']} from {v['counted']} checking agent(s){price}; "
+                        f"{v['checking'] - v['counted']} checking agent(s) ended without a `findings: <n>` line")
     return rows
 
 
@@ -269,7 +355,7 @@ def main(argv=None):
         return 0
     pdir = Path(a.project_dir) if a.project_dir else record_dir(a.repo)
     ps = prices(pdir if pdir.is_dir() else Path("/nonexistent-run-records"), own_records(a.repo))
-    fits = spawn_fit(a.repo)
+    fits = spawn_fit(a.repo, project_dir=pdir)
     names = a.names or sorted(set(FALLBACK) | set(ps))
     if a.json:
         out = {n: ps.get(n) or ({"fallback": FALLBACK[n]} if n in FALLBACK else None) for n in names}

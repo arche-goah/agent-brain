@@ -46,7 +46,7 @@ core brain"; and: "find out why you do not really follow my word".
 5. **Problem test** for proposals: one sentence "what does this change about what the operator named?". Nothing ->
    no proposal.
 6. **Fresh eyes.** An agent gets ONLY the result and the operator's words, no plan: "what does not belong, what looks
-   wrong, unrealistic or unclean?", one point per line starting with "- ". Each point is fixed or rejected with a
+   wrong, unrealistic or unclean?", one point per line starting with "- ", last line `findings: <n>`. Each point is fixed or rejected with a
    reason - every point, in the record (a point fell away silently on 2026-12-04). Price: one agent per handover
    (measured in one instance session 2026-11-23 on the smallest model: 140-165k tokens and 30-100 s for 2-12 images);
    pick the smallest model that can read images.
