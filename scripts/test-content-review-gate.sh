@@ -786,7 +786,7 @@ PCWD="$G" probe "control: no head review and one member without its own review h
 # states what differs from that pass case (`base`).
 C="cccccccccc"
 # thr: $1 nr, $2 head, $3 body, $4 changed file, $5 base, $6 comma list of <file>@<date>[@<login>, default b-gh]
-thr() { node -e 'const fs=require("fs"); const [body, head, file, base, list]=process.argv.slice(1); process.stdout.write(JSON.stringify({body: body+"\n<!-- instance-key: '"$A"' -->", headRefOid: head, baseRefName: base, files: [{path: file}], reviews: [], comments: list.split(",").filter(Boolean).map((e) => { const [f, d, l]=e.split("@"); return {body: fs.readFileSync(f, "utf8"), createdAt: d, author: {login: l||"b-gh"}}; })}))' "$3" "$2" "$4" "$5" "$6" > "$T/pr-$1.json"; }
+thr() { node -e 'const fs=require("fs"); const [body, head, file, base, list]=process.argv.slice(1); process.stdout.write(JSON.stringify({body: body+"\n<!-- instance-key: '"$A"' -->", headRefOid: head, baseRefName: base, files: [{path: file}], reviews: [], comments: list.split(",").filter(Boolean).map((e) => { const [f, d, l]=e.split("@"); return {body: fs.readFileSync(f, "utf8"), createdAt: d, author: {login: l||"b-gh"}}; })}))' "$3" "$2" "$4" "$5" "${6//"$T"/$N}" > "$T/pr-$1.json"; }
 # rx: a review with prose of its own: $1 file, $2 sha, $3 verdict, $4 prose, [$5 key], [$6 model]
 # hx: a hold the same way with its review block, $7 = the blocking findings it counts (default 1)
 hx() { rx "$@"; printf '<!-- review: kind=content verdict=changes-requested head=%s model=%s os=- findings=%s members=- -->\n<!-- instance-key: %s -->\n' "$2" "${6:-claude-opus-5-5}" "${7:-1}" "${5:-$B}" > "$T/hx.tail"
@@ -811,6 +811,10 @@ B8="Follow-up to #6. It leaves #7 alone."; fu "#7 named after the first sentence
 BT='```'; B8="$BT
 Follow-up to #7
 $BT"; fu "the line only inside a code fence - holds" block
+# a body line that limits itself does not claim the blocking finding (Windows review of #1210, X1 and X10)
+B8="Follow-up to the non-blocking findings of #7."; fu "the line claims only the non-blocking findings - holds" block
+B8="Follow-up to #7 (its docs only; the gate finding goes into a later PR)."; fu "the line leaves the blocking part for later - holds" block
+B8="Follow-up to the review of #7: the blocking finding is fixed."; fu "control: the line names the blocking finding - passes" allow
 rx f-line.md "${b1:0:7}" approve "- #7: approve - its three findings are fixed here"
 B8="No word of it."; T8="$T/f-line.md@$D2"; fu "a member line in the approve instead of the body line - passes" allow
 # one approve answers only what the follow-up names: a body line stands for ONE blocking finding, a member line for all
@@ -827,6 +831,13 @@ is still there."
 T8="$T/f-open2.md@$D2"; fu "the sentence after the one naming #7 says still - holds" block
 rx f-open3.md "${b1:0:7}" approve "- #7: changes-requested - its blocking finding stands"
 T8="$T/f-open3.md@$D2"; fu "the approve holds #7 in a member line - holds" block
+# (Windows review of #1210, X9, X7, X6)
+rx f-open4.md "${b1:0:7}" approve "#7 was not part of this check."
+T8="$T/f-open4.md@$D2"; fu "the approve says #7 was not part of the check - holds" block
+rx f-open5.md "${b1:0:7}" approve "#7 needs one more case before its finding is done."
+T8="$T/f-open5.md@$D2"; fu "the approve says #7 needs one more case - holds" block
+rx f-open6.md "${b1:0:7}" approve "- #7: approve - one of the two findings is fixed here, the other is still open"
+T7="$T/f-hold2.md@$D1"; T8="$T/f-open6.md@$D2"; fu "the approve line of #7 itself says one is still open - holds" block
 rx f-delta.md "${b1:0:7}" approve "Only a test line changed since."
 T8="$T/f-open1.md@$D1,$T/f-delta.md@$D2"; fu "an earlier approve there says #7 is not answered, the delta is silent - holds" block
 rx f-fine.md "${b1:0:7}" approve "All three findings of #7 are fixed, measured one by one. The older form is documented too."

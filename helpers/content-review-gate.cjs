@@ -759,18 +759,26 @@ function memberVerdicts(text) {
  * say which of them the follow-up closes, so only the reviewer's own member line does.
  * Not when an approve of that key there says the member is open (saysOpen), nor when the key wrote anything later in
  * either thread that is not a plain approve; a comment without a key counts for the key whose login posted it.
+ * LIMIT (named): an objection in the approve is found by English words (saysOpen); one in another language is not.
  * LIMIT (named): the body is read as it stands at the merge, so an author can add the `Follow-up to` line after the
  * approve. The author and the merger are one side, which can also pass this check by its marker; GitHub keeps the edit.
  */
 const FOLLOW_UP_RX = /^\s*(?:[-*]\s+)?(?:\*\*)?follow-up to\b/i;
+// A body line that limits itself ("the non-blocking findings of #7", "its docs only", "the gate finding goes into a later
+// PR") does not say that the BLOCKING finding is answered (Windows review of #1210, rows X1 and X10).
+const SCOPED_RX = /\b(?:non-?\s?blocking|only|partly|partially|part|parts|some|later|except|excluding|without|besides|docs?|minor|nits?|remaining|rest|not|no)\b/i;
+const answersInBody = (body, n) => proseLines(body).some((l) => FOLLOW_UP_RX.test(l) && namesPr(l.split(/\.\s/)[0], n) && !SCOPED_RX.test(l));
 const namesPr = (s, n) => new RegExp(`(?<![\\w/])#${n}(?!\\w)`).test(s);
 const OPEN_RX = new RegExp('\\b(?:still|remain(?:s|ing)?|open|outstanding|pending|stands|part(?:ly|ially)|un(?:resolved|answered|fixed|addressed))\\b' +
-  "|(?:\\b(?:not|never|neither|none|cannot)\\b|n['\u2019]t\\b)(?:\\s+[\\w'-]+){0,3}?\\s+(?:answer|fix|clos|resolv|address|handl|met\\b|done\\b)", 'i');
+  "|(?:\\b(?:not|never|neither|none|cannot)\\b|n['\u2019]t\\b)(?:\\s+[\\w'-]+){0,3}?\\s+(?:answer|fix|clos|resolv|address|handl|met\\b|done\\b)" +
+  "|\\b(?:needs?|lacks?|misses|missing)\\b|\\b(?:not|never|no)\\s+(?:a\\s+)?(?:part|read|check|look|cover|review|judg|in\\s+scope)", 'i');
 /** Does a review say member <n> is open: a `#<n>: changes-requested` line, or a sentence naming it that says so, itself
  * or in the sentence after it ("#7: one of two is fixed. The other is still open."). */
 function saysOpen(text, n) {
   const lines = proseLines(text);
   if (lines.some((l) => new RegExp(`^\\s*(?:[-*]\\s*)?\\**#${n}\\**\\s*:\\s*\\**changes\\b`, 'i').test(l))) return true;
+  // the member's own approve line is read too: "#7: approve - one of the two is fixed here, the other is still open"
+  if (lines.some((l) => (MEMBER_VERDICT_RX.exec(l) || [])[1] === n && OPEN_RX.test(l))) return true;
   const s = lines.filter((l) => (MEMBER_VERDICT_RX.exec(l) || [])[1] !== n)
     .map((l) => (/^\s*(?:[-*|]|\d+[.)]\s|#{1,6}\s|[A-Z]\w*:)/.test(l) ? '\n' : ' ') + l.trim()).join('').split(/\n|(?<=[.!?])\s+/);
   return s.some((x, i) => namesPr(x, n) && OPEN_RX.test(`${x} ${s[i + 1] || ''}`));
@@ -786,7 +794,7 @@ function answeredBy(n, held, others) {
     if (o.key !== h.key || !namesSha(o.t, m.sha) || tier(modelLine(o.t)) < least) return false;
     const line = memberVerdicts(o.t)[n];
     const one = (RB.parse(text(h.c)) || {}).findings === 1;
-    if (!(line && line.ok) && !(one && proseLines(m.p.body).some((l) => FOLLOW_UP_RX.test(l) && namesPr(l.split(/\.\s/)[0], n)))) return false;
+    if (!(line && line.ok) && !(one && answersInBody(m.p.body, n))) return false;
     const theirs = (p) => [...(p.comments || []), ...(p.reviews || [])].filter((c) => {
       const k = KEY_RX.exec(text(c));
       return k ? k[1].toLowerCase() === h.key : login(c) === login(h.c);
@@ -1101,4 +1109,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, KEY_RX, RISKS };
+module.exports = { RELEASE_BRANCH, memberVerdicts, gate, missing, reviewed, floor, declared, prRisk, tier, resolveSha, namesSha, latestByKey, verdictLine, negative, readPrs, answeredBy, KEY_RX, RISKS };
