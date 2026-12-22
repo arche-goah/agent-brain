@@ -22,7 +22,7 @@
  *     without such a record, a hand-step word (built-in "hand step", instance `hand_patterns`, negation guard);
  *   - a path inside a session scratchpad named in the reply (it ends with the session).
  *   - a release of THIS SESSION ("you can close this session") although no close ran in it: skill session-close leaves
- *     `.claude-state/session-close.<session id>.stamp` (scripts of step 2). Operator, 2026-12-22 (translated): "sessions
+ *     a stamp under `.claude-state/` (scripts of step 2; read by helpers/close-stamp.cjs `closeRan`). Operator, 2026-12-22 (translated): "sessions
  *     sometimes say 'you can close this session' although no close ran at all"; measured the same day over 8 days: 2 real
  *     cases in 83 sessions, one with two unpushed commits. A phrase in quotes, or one that hangs on something still to
  *     come ("after that you can close ..."), releases nothing now. A device ("you can shut down the Mac") is no session.
@@ -43,15 +43,16 @@ const path = require('path');
 const { requestReading } = require('./reply-record.cjs');
 const { execFileSync } = require('child_process');
 const os = require('os');
+const { closeRan } = require('./close-stamp.cjs');
 const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-kind.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
-const BUILTIN_SESSION = ['\\byou (can|may) (now |safely )?(close|end) (this|the) (session|window|tab|terminal)\\b',
-  '\\b(this|the) session (can|may) (now |safely )?be (closed|ended)\\b', '\\bsafe to (close|end) (this|the) session\\b'];
-const BUILTIN_LATER = ['\\b(after that|afterwards|then|once|when|until)\\b'];
+const BUILTIN_SESSION = ['\\b(you (can|may) ((now|safely|simply|just|also) ){0,3}|feel free to )(close|end) ((this|the) (session|window|tab|terminal)|claude code)\\b',
+  '\\b(this|the) session (can|may) ((now|safely|simply|just|also) ){0,3}be (closed|ended)\\b', '\\bsafe to (close|end) (this|the) session\\b'];
+const BUILTIN_LATER = ['\\b(after that|afterwards|then|once(?! more\\b| again\\b)|when|until)\\b'];
 const QUOTED = /„[^“”"\n]*[“”"]|"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
 /** The sentence that releases this session now, or ''. */
 function sessionRelease(text, inst) {
@@ -195,6 +196,16 @@ function replyText(transcriptPath) {
   return last;
 }
 
+/** When the session began: the first timestamp of its transcript, or ''. */
+function sessionBegan(transcriptPath) {
+  const fd = fs.openSync(transcriptPath, 'r');
+  try {
+    const buf = Buffer.alloc(256 * 1024);
+    const m = /"timestamp":\s*"([^"]+)"/.exec(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+    return m ? m[1] : '';
+  } finally { fs.closeSync(fd); }
+}
+
 function unpushed(cwd) {
   try {
     const n = execFileSync('git', ['-C', cwd, 'rev-list', '--count', '@{u}..HEAD'],
@@ -205,15 +216,17 @@ function unpushed(cwd) {
 
 function judge(input) {
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // rules and state live at the project root; the shell may stand in a subfolder or a neighbor repo (2026-12-22)
+  const root = process.env.CLAUDE_PROJECT_DIR || cwd;
   if (!input.transcript_path) return null;
   const text = replyText(input.transcript_path);
   let inst = {};
-  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  try { inst = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
   const ends = sessionRelease(text, inst);
   if (!ends && !rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
   const own = String(input.session_id || path.basename(input.transcript_path, '.jsonl'));
-  if (ends && !fs.existsSync(path.join(cwd, '.claude-state', `session-close.${own}.stamp`))) {
+  if (ends && !closeRan(root, own, sessionBegan(input.transcript_path))) {
     open.push('no close ran in this session (skill session-close) - run it if the operator asked for the end, else drop the sentence and say what the close would still save');
   }
   const home = os.homedir();
@@ -228,7 +241,7 @@ function judge(input) {
     if (n) open.push(`${n} commit(s) not pushed in ${path.basename(key)}`);
   }
   const session = input.session_id || path.basename(input.transcript_path, '.jsonl');
-  const reading = classifierReading(cwd, session, text);
+  const reading = classifierReading(root, session, text);
   const hand = BANG.test(text) || (reading ? reading.hand_step
     : handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words, inst.negation_bridge_words));
   if (hand) open.push(`a hand step for the operator in the reply${reading && reading.hand_step ? ' (read by the reply classifier)' : ''}`);

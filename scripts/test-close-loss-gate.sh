@@ -16,7 +16,7 @@ turn() { # turn <file> <reply text>
   { printf '{"type":"user","message":{"role":"user","content":"close the session"}}\n'
     printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(js "$2")"; } > "$1"
 }
-run() { printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$1")" "$(native "$2")" | SHARED_MEMORY_REPO="${SM:-$T/none}" HOME="$T/home" USERPROFILE="$T/home" node "$(native "$gate")"; }
+run() { printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$1")" "$(native "$2")" | CLAUDE_PROJECT_DIR="${PD:+$(native "$PD")}" SHARED_MEMORY_REPO="${SM:-$T/none}" HOME="$T/home" USERPROFILE="$T/home" node "$(native "$gate")"; }
 expect() { # expect <label> block|allow <output>
   case "$3" in
     *'"decision":"block"'*) [ "$2" = block ] && echo "  OK  $1" || { echo "  FAIL $1 (blocked: ${3:0:160})"; fail=1; } ;;
@@ -157,6 +157,26 @@ expect "a device is no session (control)" allow "$(sr 5 "You can turn off the pr
 : > "$S/.claude-state/session-close.sr6.stamp"
 expect "the same sentence after a close passes (control)" allow "$(sr 6 "All done. You can close this session.")"
 expect "the stamp of another session does not count" block "$(sr 7 "All done. You can close this session.")"
+# a close that ran without a session id leaves only the shared stamp (2026-12-22, Windows instance)
+sh="$S/.claude-state/session-close.stamp"
+began() { { printf '{"type":"mode","timestamp":"%s"}\n' "$1"; cat "$T/sr8.jsonl"; } > "$T/b8.jsonl"; run "$T/b8.jsonl" "$S"; }
+turn "$T/sr8.jsonl" "You can close this session."
+printf 'b8\n- line\n' > "$sh"
+expect "the shared stamp naming this session is its close" allow "$(began 2020-01-01T00:00:00Z)"
+printf 'other\n- line\n' > "$sh"
+expect "the shared stamp naming another session does not count" block "$(began 2020-01-01T00:00:00Z)"
+printf '\n- line\n' > "$sh"
+expect "a shared stamp without an id, written in this session, is its close" allow "$(began 2020-01-01T00:00:00Z)"
+expect "a shared stamp without an id from before this session does not count" block "$(began 2099-01-01T00:00:00Z)"
+expect "without a begin time a stamp without an id proves nothing" block "$(sr 9 "You can close this session.")"
+rm -f "$sh"; mkdir -p "$S/sub"; : > "$S/.claude-state/session-close.sr10.stamp"
+turn "$T/sr10.jsonl" "You can close this session."; turn "$T/sr9.jsonl" "You can close this session."
+expect "the shell in a subfolder: the stamp is read at the project root" allow "$(PD="$S" run "$T/sr10.jsonl" "$S/sub")"
+expect "  ... and without a close it still holds there" block "$(PD="$S" run "$T/sr9.jsonl" "$S/sub")"
+for t in "You can now safely close this session." "Feel free to close this session." "You can close Claude Code now." "Once more: you can close this session."; do
+  expect "held without a close: $t" block "$(sr 11 "$t")"
+done
+expect "once it is merged you can close: still to come (control)" allow "$(sr 12 "Once it is merged you can close this session.")"
 
 # Neighbor repos (class search after #149): the shared-memory repo and the instance's `repos` list.
 git init -q --bare "$T/sm-origin.git"
