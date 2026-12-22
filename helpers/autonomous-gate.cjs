@@ -45,6 +45,16 @@ function onlyModeQuestion(toolInput, root) {
   return qs.every((q) => isConfirm(q) || asksMode(on, String((q && q.question) || '')));
 }
 
+/** The mode question beside other questions in one call. Its answer closes the window, and the dialogs the other answers set
+ *  off come after it (2026-12-22, macOS instance: three decisions and "continue autonomously?" in one call, the edit the
+ *  agent had announced was then held; the operator: every interactive thing has to be through before the final mode question). */
+function bundledModeQuestion(toolInput, root) {
+  const qs = (toolInput && toolInput.questions) || [];
+  const on = words(root).on;
+  const n = qs.filter((q) => isConfirm(q) || asksMode(on, String((q && q.question) || ''))).length;
+  return n > 0 && n < qs.length;
+}
+
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // Hook and permission data: the auto-mode classifier holds an edit of these for the operator even
 // where no ask rule names it (macOS instance, 2026-10-26: two edits of stop-checks.json waited 2728 s
@@ -233,14 +243,15 @@ function dialogNowPass(transcriptPath, root, rule) {
 
 // HELD DIALOGS (operator 2026-12-05, translated: "not a few questions and then you ask the closing question again, and after
 // that you still wanted to do something. All interactive things must come in one block, then the closing question"). Every
-// dialog call this gate holds is recorded by its rule, per session; a call under the same rule that passes inside the
-// asking window marks it done. While one is open, the closing mode question of that window is held: the dialogs first.
+// dialog call this gate holds is recorded by its rule, per session; a call under the same rule that passes, inside the
+// asking window or in an interactive stretch, marks it done (2026-12-22: two edits made while interactive stayed open here). While one is open, the closing mode question of that window is held: the dialogs first.
 function heldFile(root) { return path.join(root, '.claude-state', 'held-dialogs.json'); }
 function heldMark(root, sid, rule, done) {
   if (!rule) return;
   let st = {};
   try { st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {}; } catch (e) { st = {}; }
   const s = st[sid] || (st[sid] = {});
+  if (done && (!s[rule] || s[rule].done)) return;
   if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done) s[rule] = { at: new Date().toISOString() };
   try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }  // CHECK-OK: the held-dialogs record only decides whether the closing mode question waits; unwritable, it asks as before this record existed, no dialog is blocked or passed by it
 }
@@ -271,6 +282,11 @@ function judge(input) {
     }
     return null;
   }
+  if (isQuestion && bundledModeQuestion(input.tool_input, root) && askWindow(input.transcript_path || '', root) === 'turn') {
+    return 'AUTONOMOUS-GATE: the mode question stands beside other questions, and its answer closes the window for the dialogs those ' +
+      'answers set off. Not issued. Ask the other questions now without it, carry out what the answers set off and every collected ' +
+      'dialog (the pending-edits file too), then ask the mode question in a call of its own.';
+  }
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
   // The held data is the project's own live hook and permission data. A file outside the project root (a scratch worktree
   // of the core on a branch, measured 2026-12-05 on a macOS instance: `Edit(**/hooks/hooks.json)` held an edit of a PR
@@ -284,7 +300,7 @@ function judge(input) {
   const held = isQuestion || rule || outside ? null : hitRule(CLASSIFIER_HELD, tool, ti0, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
   if (!isQuestion && !rule && !held && !own) return null;
-  if (!autonomousMode(input.transcript_path || '', root)) return null;
+  if (!autonomousMode(input.transcript_path || '', root)) { if (!isQuestion) heldMark(root, sid, rule || held, true); return null; }
   // The operator's newest prompt asked what is open and its turn still runs: the operator is here for exactly this
   // turn, so the question tool and the dialogs pass - with no count of what is filed as open (until 2026-11-23 the run
   // ended on that prompt only when a derived count was above 0; replay on the macOS instance: 14 asking prompts had

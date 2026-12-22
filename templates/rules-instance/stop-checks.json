@@ -271,7 +271,7 @@
       "args": ["stop"],
       "mode": "block",
       "onReissue": "run",
-      "template": "The mode question is owed: ask the remaining questions at once, then the mode question last",
+      "template": "The mode question is owed: ask the remaining questions at once, make the dialogs, then the mode question in a call of its own",
       "maxLength": 120,
       "_note": "Carrier of 'the mode question comes last' (2026-11-23: an operator asked what was open in an autonomous run; three question rounds and about 40 work calls, no mode question): a turn end with the mode question owed after an answered round in a dialog the operator opened is held once per round. Its work-call half runs inside autonomous-gate.cjs."
     },

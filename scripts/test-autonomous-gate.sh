@@ -191,6 +191,16 @@ p2 "a dialog edit mid-run is held (and recorded)" Edit '{"file_path":".claude/se
 p2 "operator here: the closing mode question waits while that dialog is open" AskUserQuestion "$MQ" "$PRES" block
 p2 "operator here: the held dialog passes" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
 p2 "after the dialog: the closing mode question passes" AskUserQuestion "$MQ" "$PRES" allow
+# 2026-12-22 (operator: all interactive things through before the final mode question): bundled with decisions, its answer
+# closed the window before the dialog the agent had announced
+BQ='{"questions":[{"question":"Release now?"},{"header":"mode","question":"Continue autonomously?","options":[{"label":"continue autonomously"},{"label":"stay interactive"}]}]}'
+p2 "operator here: the mode question beside a decision is held" AskUserQuestion "$BQ" "$PRES" block
+p2 "operator here: the decision alone passes (control)" AskUserQuestion "$QQ" "$PRES" allow
+# the same day: a held edit that was made in an interactive stretch stayed open here and held the closing question for good
+DONE2="$T/done2.jsonl"; { user "work through the open points autonomously"; user "stop autonomous, interactive again"; } > "$DONE2"
+p2 "a dialog edit is held mid-run again" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "made in an interactive stretch it passes" Edit '{"file_path":".claude/settings.json"}' "$DONE2" allow
+p2 "and the closing mode question no longer waits for it" AskUserQuestion "$MQ" "$PRES" allow
 p2 "mid-run, the operator asked nothing: the question tool stays refused (control)" AskUserQuestion "$QQ" "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog edit stays refused (control)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog command stays refused (control)" Bash '{"command":"gh pr close 7"}' "$RUN2" block
