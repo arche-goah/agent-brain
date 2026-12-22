@@ -261,6 +261,7 @@ known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
 known:     scripts/review-post.py=1  # the body file is written with newline="\n"; 2026-12-11
+known:     scripts/suite-release-due.py=1  # untracked state in .claude-state/, written with newline="\n"; 2026-12-22
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
