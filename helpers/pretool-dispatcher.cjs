@@ -139,7 +139,8 @@ function recordModes() {
   } catch (e) { return {}; } // CHECK-OK: no readable switch = the strict side, every gate holds as shipped
 }
 
-/** A hold of a gate in record mode becomes a line in the record and an empty result; everything else stays as it is.
+/** A hold of a gate in record mode becomes a line in the record and an empty result; everything else stays as it is - a
+ *  crash or a timeout too: a malfunction is no verdict, decide() names it and holds it where the row fails closed.
  *  The record is written BEFORE the hold is dropped: a hold that cannot be recorded stays a hold. */
 function applyRecordMode(gates, results, input) {
   const modes = recordModes();
@@ -152,15 +153,15 @@ function applyRecordMode(gates, results, input) {
     }
     const o = parseJson(r.stdout);
     const failed = r.timedOut || r.error || (r.code !== 0 && r.code !== 2);
-    if (r.code !== 2 && !failed && !isDeny(o)) return r;
-    const reason = failed ? 'malfunction' : r.code === 2 ? r.stderr : (o.hookSpecificOutput || {}).permissionDecisionReason || o.reason || '';
+    if (failed || (r.code !== 2 && !isDeny(o))) return r;
+    const reason = r.code === 2 ? r.stderr : (o.hookSpecificOutput || {}).permissionDecisionReason || o.reason || '';
     try {
       const dir = path.join(projectDir(), '.claude-state');
       fs.mkdirSync(dir, { recursive: true });
       fs.appendFileSync(path.join(dir, 'gate-records.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), gate: g.name,
         session: (input && input.session_id) || '', tool: (input && input.tool_name) || '', reason: String(reason).slice(0, 300) })}\n`);
     } catch (e) { return r; } // CHECK-OK: not recordable now = it holds as shipped, never a silent pass
-    return { ...r, code: 0, stdout: '', stderr: '', timedOut: false, error: null };
+    return { ...r, code: 0, stdout: '', stderr: '' };
   });
 }
 

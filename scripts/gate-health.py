@@ -441,9 +441,14 @@ def recorded_holds(root, now=None, days=14):
     if not f.is_file():
         return []
     try:
-        modes = json.loads(f.read_text(encoding="utf-8-sig")).get("record") or {}
+        named = json.loads(f.read_text(encoding="utf-8-sig")).get("record") or {}
+        named.items()   # a list or a string switches nothing in the dispatcher either
     except (OSError, ValueError, AttributeError) as e:
         return [f"gate-health: gate-modes.json unreadable ({e}) - every gate holds as shipped"]
+    # the dispatcher's own rule: only a row marked recordable can be switched
+    rows = json_file.load(str(HERE.parent / "hooks" / "pretool-gates.json"), {}).get("hooks", {}).get("PreToolUse", [])
+    can = {m for g in rows for h in g["hooks"] if h.get("recordable") is True for m in re.findall(r"([\w-]+\.cjs)\"", h["command"])[-1:]}
+    modes = {g: why for g, why in named.items() if g in can}
     n = dict.fromkeys(modes, 0)
     log = Path(root) / ".claude-state" / "gate-records.jsonl"
     if log.is_file():
@@ -456,7 +461,8 @@ def recorded_holds(root, now=None, days=14):
             if r.get("gate") in n and now - t <= days * 86400:
                 n[r["gate"]] += 1
     return [f"gate-health: {g} runs as record here ({str(why)[:120]}): it would have held {n[g]} calls in {days} days - "
-            f"read a sample, then hold again or remove it" for g, why in modes.items()]
+            f"read a sample, then hold again or remove it" for g, why in modes.items()] + [
+            f"gate-health: gate-modes.json names {g}, which cannot be set to record - it holds as shipped" for g in named if g not in can]
 
 
 def main(argv):

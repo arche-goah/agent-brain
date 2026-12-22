@@ -114,6 +114,16 @@ callc 'gh pr merge 5 --squash'; assert_block "the same gate on a call in its sub
 cfg 'Bash;slow.cjs;1;block'; subj '\bgit\b'; callc 'ls -la'
 assert_allow "a block gate past its timeout, call outside its subject" "$out" "$rc"
 cfg 'Bash;crash.cjs;10;block'; subj '(['; call Bash; assert_block "an unreadable subject regex holds, as before the field" "$out" "$rc"
+# record mode records verdicts only (review of #1156): a crash or a timeout of a recorded gate stays a malfunction
+printf '{"record":{"crash.cjs":"test","slow.cjs":"test"}}\n' > "$GM"; rm -f "$GR"
+cfg 'Bash;crash.cjs;10;block'; recordable; subj '\bgit\b'; callc 'ls -la'
+assert_allow "a crash in record mode, call outside the gate's subject" "$out" "$rc"
+[[ "$out" == *'MALFUNCTION, not a verdict'*'crash.cjs'* ]] && ok "  ... the malfunction is still named" || bad "malfunction note in record mode: '$out'"
+callc 'git push'; assert_block "a crash in record mode, call in the gate's subject, stays closed" "$out" "$rc"
+cfg 'Bash;slow.cjs;1;block'; recordable; subj '\bgit\b'; callc 'git push'
+assert_block "a timeout in record mode, call in the gate's subject, stays closed" "$out" "$rc"
+[ ! -e "$GR" ] && ok "  ... and none of them is counted as a hold" || bad "malfunction recorded: $(cat "$GR")"
+rm -f "$GM"
 # review of #1072: the SHIPPED subjects, read on the raw command (not its JSON text), cover what each gate's own reader
 # reads - multi-line (LF, CRLF), gh.exe and the PowerShell call form, git commit -m, a quoted -C path, the external set,
 # a script run; and a call outside stays outside. A crashing block gate gets the real row's failClosedOn.
