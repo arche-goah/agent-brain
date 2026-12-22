@@ -115,7 +115,11 @@ def pr_view(repo, pr, fields):
 
 def live_head(repo, pr):
     v = pr_view(repo, pr, "headRefName,isCrossRepository")
-    ref = f"refs/heads/{v['headRefName']}" if v and not v.get("isCrossRepository") and v.get("headRefName") else f"refs/pull/{pr}/head"
+    if not v:
+        # gh gave no answer. The pull ref could still be read, but it can stand one push behind the branch
+        # (post-os-ok.sh, 2026-10-31), and a head behind would refuse a correct --head as moved (review of #1212).
+        return ""
+    ref = f"refs/heads/{v['headRefName']}" if not v.get("isCrossRepository") and v.get("headRefName") else f"refs/pull/{pr}/head"
     out = run(["git", "ls-remote", f"https://github.com/{repo}", ref]) or ""
     if not out and ref != f"refs/pull/{pr}/head":
         # A merged PR whose branch was deleted: GitHub keeps its last head under refs/pull/<n>/head, the head a
@@ -238,17 +242,23 @@ def main():
     # head: the one the reviewer read, checked against the PR as it stands now
     dry = os.environ.get("REVIEW_POST_DRY") == "1"
     head = a.head.strip().lower()
-    if not errs and not re.fullmatch(r"[0-9a-f]{7,40}", head):
-        errs.append(f"--head '{a.head}' is no sha - name the head you read and judged (7 to 40 hex; the PR's head now: "
-                    f"gh pr view {a.pr} -R {a.repo} --json headRefOid -q .headRefOid)")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", head):
+        # Said together with every other error, not after them. And no command for "the PR's head now": pasting its
+        # answer is the old defect with a flag in front (both: review of #1212).
+        errs.append(f"--head '{a.head}' is no sha - name the head you READ and judged, 7 to 40 hex: the commit you checked "
+                    "out or diffed (git rev-parse HEAD there), not the PR's head of this moment")
     elif not errs and not dry:
         live = (os.environ.get("REVIEW_POST_LIVE_HEAD") or live_head(a.repo, a.pr)).lower()
         if not live:
             errs.append(f"the head of {a.repo}#{a.pr} is unreadable (network, gh login, branch not pushed?) - nothing written")
         elif not live.startswith(head):
-            errs.append(f"--head {head[:12]} is not the head of {a.repo}#{a.pr} any more (now {live[:12]}): the PR moved after "
-                        f"you read it. Read what came in - gh api repos/{a.repo}/compare/{head}...{live} "
-                        "-q '.commits[].commit.message, .files[].filename' - then post with the new --head")
+            # Three causes, one refusal: the writer cannot tell them apart without a second read, the caller can.
+            cmp = f"gh api repos/{a.repo}/compare/{{}}...{{}} -q '.commits[].commit.message, .files[].filename'"
+            errs.append(f"--head {head[:12]} is not the head of {a.repo}#{a.pr} (that is {live[:12]} now) - nothing written. "
+                        f"New commits since you read it: {cmp.format(head, live)} shows what came in. It shows nothing: the "
+                        f"branch was moved back or rewritten, and {cmp.format(live, head)} shows what was taken out. It "
+                        "fails: the sha you gave is not in the repo (mistyped?). Read the difference, then give the head "
+                        "you have read")
         else:
             head = live
     if not errs and not re.fullmatch(r"[0-9a-f]{40}", head):

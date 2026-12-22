@@ -102,9 +102,18 @@ NEW=fedcba9876543210fedcba9876543210fedcba98
 rm -f "$T/details.review.md"
 out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$NEW REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"is not the head of"*) true;; *) false;; esac && ok "a PR that moved after it was read is refused, nothing written" || bad "moved PR: rc=$rc ${out:0:200}"
-case "$out" in *"compare/$H...$NEW"*) ok "  ... and the refusal names the command that shows what came in";; *) bad "  ... no delta command: ${out:0:300}";; esac
+case "$out" in *"compare/$H...$NEW"*"compare/$NEW...$H"*) ok "  ... and the refusal names the command that shows what came in, and the one for a branch moved back";; *) bad "  ... no delta commands: ${out:0:400}";; esac
 out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_HEAD=$H REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 "${C[@]}" 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"--head"*"is no sha"*) true;; *) false;; esac && ok "without --head nothing is written: the PR's head of the moment is never taken" || bad "no --head: rc=$rc ${out:0:200}"
+case "$out" in *headRefOid*|*"gh pr view"*) bad "the refusal hands out a command for the PR's head of the moment: ${out:0:300}";; *) ok "  ... and the refusal gives no command whose answer could be pasted as the head";; esac
+out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --kind content --verdict approve --model gpt-9 --details-file "$DET" 2>&1)
+case "$out" in *"names no family"*"is no sha"*|*"is no sha"*"names no family"*) ok "a missing --head is named together with the other errors, not after them";; *) bad "missing head with another error: ${out:0:300}";; esac
+# gh gives no answer: the head is unreadable. Never the pull ref instead - it can stand a push behind the branch, and a
+# correct --head would be refused as moved (review of #1212). PATH: a gh that fails, python, node, the base tools - no
+# network (Windows starts no script named gh, so the real one must not be on PATH either).
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"
+out=$(env PATH="$T/bin:$(dirname "$(command -v "$PY")"):$(dirname "$(command -v node)"):/usr/bin:/bin" SHARED_MEMORY_SELF=win REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head $H "${C[@]}" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/details.review.md" ] && case "$out" in *"is unreadable"*) true;; *) false;; esac && ok "gh without an answer: the head is unreadable, nothing written, the PR is not called moved" || bad "gh without an answer: rc=$rc ${out:0:300}"
 out=$(env SHARED_MEMORY_SELF=win REVIEW_POST_LIVE_HEAD=$H REVIEW_POST_AUTHOR_KEY=aaaaaaaaaa "$PY" "$(native "$WRITER")" o/r 5 --head ${H:0:7} "${C[@]}" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(grep -ac "^Verdict: approve at $H\$" "$T/details.review.md")" = 1 ] && ok "a short --head that is the PR's head is written in full" || bad "short head: rc=$rc ${out:0:200}"
 # --- --answers: a named request is resolved in the shared memory and its closing reply line is printed
