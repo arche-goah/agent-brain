@@ -126,9 +126,12 @@ ALLOWED_MACS = re.compile(r"^00:00:5[eE]:00:53:", re.I)
 # MikroTik's factory default address — the address a fresh board answers on, which is
 # the entire point of the bootstrap example. Rewriting them to a documentation range
 # would make the documentation wrong.
+# The base addresses of the three RFC1918 ranges name the ranges themselves (a firewall rule, a doc sentence), nobody's
+# network; exactly these three, any other address in the ranges stays a finding.
 ALLOWED_IPS = re.compile(
     r"^(127\.|0\.0\.0\.0|255\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|"
-    r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$)"
+    r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$|"
+    r"10\.0\.0\.0$|172\.16\.0\.0$|192\.168\.0\.0$)"
 )
 
 CHECKS = [
@@ -142,7 +145,10 @@ CHECKS = [
         r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2})\b")),
     ("mac", re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")),
     ("home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")),
-    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")),
+    # the part from the @ on is optional, a match without one is a bare run and dropped in scan(): a long run with no @
+    # (an embedded mesh or data blob on one line) is read once, not again from every character, and an address glued
+    # behind another one is still read
+    ("email", re.compile(r"[A-Za-z0-9._%+-]+(?:@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})?")),
 ]
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
@@ -272,6 +278,8 @@ def main() -> int:
     def scan(lines, where):
         for lineno, line in enumerate(lines, 1):
             for name, pattern in CHECKS:
+                if name == "email" and "@" not in line:
+                    continue
                 text = _mask_accounts(line) if name in ("person", "instance") else line
                 for match in pattern.finditer(text):
                     hit = match.group(0)
@@ -281,7 +289,7 @@ def main() -> int:
                         continue
                     if name == "mac" and ALLOWED_MACS.match(hit):
                         continue
-                    if name == "email" and ALLOWED_EMAILS.match(hit):
+                    if name == "email" and ("@" not in hit or ALLOWED_EMAILS.match(hit)):
                         continue
                     if REDACT and name in ("person", "instance", "email"):
                         hit = f"<redacted {len(hit)} chars>"

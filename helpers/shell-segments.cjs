@@ -167,17 +167,29 @@ function constantWrites(code) {
   // the shell fills something in, a line goes on, or a quote has no partner
   if (/[$`\\]/.test(text) || /["']/.test(text.replace(/'@?[\w-]*'/g, ''))) return null;
   const bound = new Map([...text.matchAll(/(?:^|[;\n])[ \t]*(\w+)[ \t]*=(?!=)([^;\n]*)/g)].map((m) => [m[1], m[2]]));
+  // `for ... n ... in` inside one stretch without : ; or a line end. Each word is looked for once, behind the one before: as
+  // one pattern, 8 kB of `for p for p` took 7.7 s and the gate that asked ran into its limit (review of #1073)
+  const looped = (n) => text.split(/[:;\n]/).some((part) => {
+    let at = 0;
+    return ['for', n, 'in'].every((w) => {
+      const re = new RegExp(`\\b${w}\\b`, 'g'); re.lastIndex = at;
+      const m = re.exec(part);
+      if (m) at = re.lastIndex;
+      return !!m;
+    });
+  });
   // bound by this one assignment and nowhere else: no second one, no tuple, loop, parameter, import or `as`
   const once = (n) => (text.match(new RegExp(`\\b${n}[ \\t]*[)\\]]*[ \\t]*(?:[-+*/%&|^@<>]{1,2}|:[^=\\n;]*)?=(?!=)|:=`, 'g')) || []).length === 1
-    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)|\\bfor\\b[^:;\\n]*\\b${n}\\b[^:;\\n]*\\bin\\b`
-      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text);
+    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)`
+      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text) && !looped(n);
   const value = (expr, depth = 0) => {
     let out = '';
     for (const t of expr.split('+').map((x) => x.trim())) {
       const lit = /^(["'])(@?)([\w-]*)\1$/.exec(t);
       const v = lit ? (lit[2] ? strings[Number(lit[3])] : lit[3])
         : /^[A-Za-z_]\w*$/.test(t) && bound.has(t) && depth < 5 && once(t) ? value(bound.get(t), depth + 1) : null;
-      if (v === null || !/^[^\\$`{}*?~\n]*$/.test(v)) return null;
+      // `~` only leads a home path; inside a word it is a name (Windows 8.3: RUNNER~1/...)
+      if (v === null || !/^(?!~)[^\\$`{}*?\n]*$/.test(v)) return null;
       out += v;
     }
     return out;
@@ -202,7 +214,7 @@ function codeTargets(code, add, python) {
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
   const proven = python && constantWrites(code);
-  if (proven) { proven.forEach(add); return; }
+  if (proven) { proven.forEach((p) => add(p, true)); return; }
   // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
   // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
   const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
@@ -217,9 +229,12 @@ function writeTargets(cmd, cwd) {
   // with a cwd, targets come back absolute; a `cd <dir>` segment moves the base for the segments after it
   const path = require('path');
   let base = cwd || '';
-  const add = (w) => {
+  // `proven`: a path read whole from the code may hold a space; PATHLIKE refuses one, and a proven path has no fallback
+  // behind it (deep read of #1143: `d+'my list~1.md'` lost its folder and passed)
+  // (`forEach(add)` hands its index in here, so only `true` counts)
+  const add = (w, proven) => {
     w = String(w || '').replace(/\)+$/, '');
-    if (!w || SKIP_TARGET.test(w) || !PATHLIKE.test(w)) return;
+    if (!w || SKIP_TARGET.test(w) || (proven !== true && !PATHLIKE.test(w))) return;
     w = fromShellPath(w);
     if (base && !w.startsWith('~')) w = path.resolve(base, w);
     out.add(w);

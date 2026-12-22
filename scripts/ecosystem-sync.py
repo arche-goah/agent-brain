@@ -87,7 +87,7 @@ def config_dir() -> Path:
 
 
 def observe_plugins():
-    """Which plugins are installed for this user, at which version and commit.
+    """Which plugins are installed for this brain, at which version and commit.
 
     WHY (2026-08-04): plugins deliver skills, hooks and MCP servers — they are part of
     what this brain is made of, and until now the lockfile could not express that at all.
@@ -95,7 +95,11 @@ def observe_plugins():
     the install registry is the only source of truth. A brain that records its core to
     the commit while saying nothing about a plugin that ships an MCP server has an
     inventory with a hole in it.
+
+    The record is the one of THIS brain (2026-12-22, measured: the first record in the list belonged to a folder that
+    no longer exists and named an older version).
     """
+    import plugin_records
     reg = config_dir() / "plugins" / "installed_plugins.json"
     if not reg.exists():
         return {}
@@ -105,9 +109,9 @@ def observe_plugins():
         return {}
     out = {}
     for name, installs in (data.get("plugins") or {}).items():
-        if not installs:
+        i = plugin_records.own_record(installs, BRAIN)
+        if not i:
             continue
-        i = installs[0]
         out[name] = {"version": i.get("version"), "commit": (i.get("gitCommitSha") or "")[:12] or None}
     return out
 
@@ -241,13 +245,19 @@ def main() -> int:
         if match:
             entry["consumer_plugin"] = match
         elif entry.get("consumer_plugin") in now_plugins:
-            # The plugin is installed but the marketplace names another repo (a renamed repo
-            # keeps its old name there): keep the field and say so. Measured 2026-10-28:
+            # The plugin is installed but no candidate was picked: keep the field and say why. Either
+            # the settings switch it off (2026-12-22, measured: that was reported as "the marketplace
+            # names X for it, not X"), or the marketplace names another repo (a renamed repo keeps its
+            # old name there). Measured 2026-10-28:
             # `--write` dropped content-toolsuite's consumer_plugin because the marketplace
             # still lists arche-goah/touchdesigner-suite, and local-machinery then read the
             # suite's plugin as undeclared.
-            drift.append(f"{name}: consumer_plugin {entry['consumer_plugin']} kept, but the marketplace "
-                         f"names {plugin_sources.get(entry['consumer_plugin'].split('@', 1)[0])} for it, not {slug}")
+            if entry["consumer_plugin"] in candidates:
+                drift.append(f"{name}: consumer_plugin {entry['consumer_plugin']} kept, but it is switched off in "
+                             "the settings, and no enabled plugin of this repo is known")
+            else:
+                drift.append(f"{name}: consumer_plugin {entry['consumer_plugin']} kept, but the marketplace "
+                             f"names {plugin_sources.get(entry['consumer_plugin'].split('@', 1)[0])} for it, not {slug}")
         else:
             entry.pop("consumer_plugin", None)
 

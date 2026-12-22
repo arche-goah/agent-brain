@@ -55,6 +55,10 @@
  * (`mishap_kinds` own_mistake would have released 3 of 9 real own-conduct holds), and the correction itself (the prompt
  * classifier decides it already, firstCorrection).
  *
+ * Narrowed by an instance (2026-12-22): `"scope": "correction"` in root-cause-patterns.json judges only a turn that holds
+ * an operator correction. Read on the macOS instance: of 14 hits out of 486, the two real misses were operator
+ * corrections, most of the rest asked for entries and form parts. Without the key every branch runs as before.
+ *
  * Fixture: scripts/test-root-cause-gate.sh.
  */
 const fs = require('fs');
@@ -276,8 +280,10 @@ const isFolderMechanism = (p) => MECHANISM_PATH.test(p) && !/\.md$/i.test(p);
 // shipped a carrier-paths.json): a repo whose git top carries a plugin manifest (.claude-plugin/plugin.json, a readable
 // JSON file) is a tool repo - the core and every suite - and every non-.md file in it is tool code, so a carrier.
 const PLUGIN_ALL = [/^(?!.*\.md$)/i];
+// A leading UTF-8 BOM, as some Windows editors and shells write it, is no broken file (review of #1153).
+const repoJson = (...p) => JSON.parse(fs.readFileSync(path.join(...p), 'utf8').replace(/^\uFEFF/, ''));
 function isPluginRepo(dir) {
-  try { return Boolean(JSON.parse(fs.readFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), 'utf8'))); } catch (e) { return false; } // CHECK-OK: no readable manifest = no plugin repo, the folder list alone decides as before
+  try { return Boolean(repoJson(dir, '.claude-plugin', 'plugin.json')); } catch (e) { return false; } // CHECK-OK: no readable manifest = no plugin repo, the folder list alone decides as before
 }
 const carrierCache = new Map();
 function repoCarriers(p) {
@@ -287,7 +293,7 @@ function repoCarriers(p) {
     if (fs.existsSync(path.join(dir, '.git'))) {
       let res = null;
       try {
-        const d = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'rules', 'carrier-paths.json'), 'utf8'));
+        const d = repoJson(dir, '.claude', 'rules', 'carrier-paths.json');
         const globs = Array.isArray(d.carrier_paths) ? d.carrier_paths.filter((g) => typeof g === 'string' && g) : [];
         const rx = globs.map((g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&')
           .replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '(?:.*/)?') + '$'));
@@ -1012,6 +1018,15 @@ function inWorkTree(p) {
   } catch (e) { return false; } // CHECK-OK: git unreadable keeps the temp-area rule as it stood before this check (documented above)
 }
 
+/** A comment line without its comment lead (`#`, `//`, `<!--`, `--`, `;`, `*`); null = no comment line. The one reader for the
+ *  escape line a call adds and the one it removes: two copies had drifted (review of #1149). */
+function commentText(line) {
+  const t = line.trim();
+  // the HTML lead by its text: CodeQL reads a regex with it as an HTML comment filter (release 2.1.16)
+  const m = t.startsWith('<!--') ? ['', t.slice(4)] : /^(?:#+|\/\/+|--|;+|\/?\*+)(.*)$/.exec(t);
+  return m && m[1].trim();
+}
+
 /** The comment lines the held call ADDS, each with its comment lead (`#`, `//`, `<!--`, `--`, `;`, `*`) taken off: the
  *  place the escape line can always be read. Measured 2026-12-15 (another session of the macOS instance): text written
  *  before a tool call stood in no transcript record, so a `Carrier: none` line there was unreadable - a hold without an
@@ -1037,12 +1052,7 @@ function callComment(ti, file) {
   }
   return [t.content, t.new_string, t.new_source, ...(Array.isArray(t.edits) ? t.edits.map((e) => e && e.new_string) : [])]
     .flatMap(lines).filter((l) => !old.has(l.trim()))
-    .map((l) => {
-      const t = l.replace(/^[ \t]+/, '');
-      // the HTML lead by its text: CodeQL reads a regex with it as an HTML comment filter (release 2.1.16)
-      const m = t.startsWith('<!--') ? ['', t.slice(4)] : /^(?:#+|\/\/+|--|;+|\/?\*+)(.*)$/.exec(t);
-      return m && m[1].replace(/^[ \t]+/, '');
-    }).filter((x) => x !== null).join('\n');
+    .map(commentText).filter((x) => x !== null).join('\n');
 }
 
 /** An Edit or MultiEdit whose only change is removing escape comment lines (`# Carrier: none - ...`): the cleanup the
@@ -1053,10 +1063,7 @@ function escapeOnlyRemoval(ti, rxNone) {
   const t = ti || {};
   const pairs = Array.isArray(t.edits) ? t.edits : [t];
   let removed = 0;
-  const escape = (l) => {
-    const m = /^\s*(?:<!--|#+|\/\/+|--|;+|\/?\*+)[ \t]*(.*?)(?:\s*-->)?\s*$/.exec(l);
-    return Boolean(m) && rxNone.test(m[1]);
-  };
+  const escape = (l) => { const c = commentText(l); return c !== null && rxNone.test(c); };
   for (const e of pairs) {
     if (!e || typeof e.old_string !== 'string' || typeof e.new_string !== 'string') return false;
     const oldL = e.old_string.split(/\r?\n/);
@@ -1110,6 +1117,11 @@ function preGate(input) {
   }));
 }
 
+/** The instance's `scope` (root-cause-patterns.json); '' = every branch. */
+function scopeOf(cwd) {
+  try { return JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'root-cause-patterns.json'), 'utf8')).scope || ''; } catch (e) { return ''; }   // CHECK-OK: no data = every branch judges
+}
+
 function gate(input) {
   OWN_ECHO = ownEcho(input, OWN_ECHO);
   if (input.stop_hook_active || !input.transcript_path) return;
@@ -1146,6 +1158,8 @@ function gate(input) {
   if (fired && (fires >= 2 || causeIn(preEcho, causeRx) || !cause)) return;
   const hit = fired ? null : firstCorrection(group, cwd, input.transcript_path,
     loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), causeRx);
+  if (scopeOf(cwd) === 'correction' && !hit && !firstCorrection(group, cwd, input.transcript_path,
+    loadPatterns(cwd, 'correction_patterns', BUILTIN_CORRECTION, 'iu'), null)) return;
   // A register entry is judged whenever it is written, not only in the turn that names the cause (root-cause review
   // 2026-11-16, class "instance fixed, class never searched": entries written in a later turn or taken over from a
   // delegated agent kept "replay: pending" for weeks - the check ran only behind `if (cause)`). One block per turn.
@@ -1166,7 +1180,7 @@ function gate(input) {
   let causeReleased = false;   // the record released the cause line: the checks below still run (Windows review of #1119)
   if (cause) {
     const reg = registerPath(cwd);
-    const mech = writes.some((w) => isMechanismWrite(w))
+    const mech = writes.some((w) => isMechanismWrite(w, cwd))
       || noCarrierAgreed(texts, loadPatterns(cwd, 'nocarrier_patterns', BUILTIN_NOCARRIER, 'imu'), turns);
     const registered = writesTo(writes, reg);
     const gaps = registered ? entryGaps(writeTexts, reg, loadPatterns(cwd, 'invariant_forbidden', ['(?!)'], 'iu'), cwd, input.transcript_path) : [];
@@ -1346,7 +1360,7 @@ function review(args) {
       // the cause-needs-a-carrier check (2026-10-28), replayed: every turn that names a cause
       if (causeIn(t.texts, rxZ)) {
         causeTurns++;
-        if (!t.writes.some((w) => isMechanismWrite(w)) && !causeIn(t.texts, rxN)) {
+        if (!t.writes.some((w) => isMechanismWrite(w, cwd)) && !causeIn(t.texts, rxN)) {
           causeNoMech++;
           // the answer to the operator's own question (the live gate's pass, 2026-12-09), marked so it can be judged by hand
           const ans = correctionIn(t.prompt, rxC) || selfSurprise(t.texts, rxS) ? null : answersQuestion([t], t.texts, rxZ, cwd, turns.slice(0, i + 1));
@@ -1359,7 +1373,7 @@ function review(args) {
       if (!hit) return;
       const cause = causeIn(t.texts, rxZ);
       const later = turns.slice(i, i + CARRIER_TURNS + 1);
-      const carrier = later.some((u) => u.writes.some((w) => MECHANISM_PATH.test(w) || isMechanismWrite(w)));
+      const carrier = later.some((u) => u.writes.some((w) => MECHANISM_PATH.test(w) || isMechanismWrite(w, cwd)));
       found.push({ when: t.when.slice(0, 10), session: path.basename(f, '.jsonl').slice(0, 8), hit, cause, carrier });
     });
   }

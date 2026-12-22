@@ -12,7 +12,8 @@
  * asks (counter-check, please, run, check, test, verify). Not a request when
  * the body carries this instance's key — the PR is our own and the request goes to the others.
  * ANSWERED: a comment that carries this instance's key and names the same OS.
- * Override, said in the call: `# REQUEST-ANSWERED: <where it was answered>`.
+ * Override, said in the call: `# REQUEST-ANSWERED: <where it was answered>` - for this check only; until 2026-12-22 it
+ * switched off the three below as well, red CI and an open finding included.
  *
  *
  * SECOND CHECK — every required OS at the head (CONVENTIONS §11: "A merge checked on ONE system
@@ -122,34 +123,125 @@ function textOk(x, os, shas, ctx, prose = true) {
   return prose && !saysNo(x, os) && x.split(/\r?\n/).some((l) => saysOk(l, os));
 }
 
-/** The repo's `dependencies.json` as an object, null when it has none (not a suite). */
+/** The repo's `dependencies.json` as an object, null when it has none (HTTP 404: not a suite). Any other failure throws:
+ * an answer GitHub did not give is not "no suite" - the OS coverage was skipped in silence on it. */
 function readDeps(t) {
   const seam = process.env.MERGE_REQUEST_GATE_DEPS;
   if (seam !== undefined) return seam === 'none' ? null : JSON.parse(require('fs').readFileSync(seam, 'utf8'));
-  if (process.env.MERGE_REQUEST_GATE_GH) return null; // fixture without the seam: not a suite
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  if (fake && !process.env.MERGE_REQUEST_GATE_GH_DEPS) return null; // fixture without the seam: not a suite
   try {
-    const b64 = execFileSync('gh', ['api', `repos/${t.repo}/contents/dependencies.json`, '--jq', '.content'],
+    const b64 = execFileSync(fake ? process.execPath : 'gh', [...(fake ? [fake] : []), 'api', `repos/${t.repo}/contents/dependencies.json`, '--jq', '.content'],
       { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
     return JSON.parse(Buffer.from(b64.replace(/\s/g, ''), 'base64').toString('utf8'));
-  } catch (e) { return null; }
+  } catch (e) {
+    if (/HTTP 404/.test(String(e.stderr || ''))) return null;
+    throw e;
+  }
 }
 
-const BASE_MERGE_RX = /^Merge branch '[^']+' into /;
+// The walk below ends itself before this gate's row in hooks/pretool-gates.json does (15 s, onFailure block): a PR
+// checked three base merges back was held as "timed out after 15 s", which names neither the cause nor a way on (review
+// of #1188). Counted from the start of gate(); the rest is room for the start of node and the end of a killed gh.
+const WALK_BUDGET_MS = 13000;
+let deadline = Infinity;
+class OutOfTime extends Error {}
+
+/** Run a program within the walk's budget; its stdout. */
+function inTime(bin, args) {
+  const left = deadline - Date.now();
+  if (left < 100) throw new OutOfTime();
+  try {
+    return execFileSync(bin, args,
+      { encoding: 'utf8', timeout: Math.min(10000, left), maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    throw e.code === 'ETIMEDOUT' && left < 10000 ? new OutOfTime() : e;
+  }
+}
+
+/** GitHub's answer to `gh api <path>` as JSON; the fixture's fake gh answers in its place. */
+function api(path, walk) {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  return JSON.parse((walk && walk.read.get(path)) || inTime(fake ? process.execPath : 'gh', [...(fake ? [fake] : []), 'api', path]));
+}
+
+/** Read several `gh api` paths at the same time into walk.read. One that fails is left out: api() asks for it again and
+ * its error is the one that counts. */
+const READ_ALL = `const [bin, pre, paths] = JSON.parse(process.argv[1]);
+Promise.all(paths.map((p) => new Promise((done) => require('child_process').execFile(bin, [...pre, 'api', p],
+  { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (e, out) => done(e ? null : out)))))
+  .then((all) => process.stdout.write(JSON.stringify(all)));`;
+function readAhead(paths, walk) {
+  const fake = process.env.MERGE_REQUEST_GATE_GH;
+  const all = JSON.parse(inTime(process.execPath, ['-e', READ_ALL, JSON.stringify([fake ? process.execPath : 'gh', fake ? [fake] : [], paths])]));
+  paths.forEach((p, i) => { if (all[i]) walk.read.set(p, all[i]); });
+}
+const compare = (t, base, head) => `repos/${t.repo}/compare/${base}...${head}`;
+const inBase = (t, base, sha) => compare(t, encodeURIComponent(base), sha);
+
+/** What `base...head` changes, file by file: the added and removed lines in order, without their place in the file and
+ * without whitespace-only ones. So a merge that only moves the PR's own lines under other context, or adds blank or
+ * whitespace-only lines, counts as unchanged - the limit of this reader. A file GitHub shows no patch for (binary, too
+ * long) counts by its blob. `change` is null when the list is missing or may be cut off (300 files); `from` = the merge
+ * base the change is counted from. */
+function ownChange(t, base, head, walk) {
+  const { files, merge_base_commit: from } = api(compare(t, base, head), walk);
+  return { head, from: from && from.sha, change: !Array.isArray(files) || files.length >= 300 ? null
+    : JSON.stringify(files.map((f) => [f.filename, f.status, typeof f.patch === 'string'
+      ? f.patch.split('\n').filter((l) => /^[+-]\s*\S/.test(l)) : f.sha]).sort((a, b) => (a[0] < b[0] ? -1 : 1))) };
+}
+
+/** The parents of a PR commit. One read lists the newest up to 100 commits of the PR; only one it lacks costs its own.
+ * The list also names every merge below the head, so what the walk will ask about the first eight is read at once. */
+function parentsOf(t, base, sha, walk) {
+  if (!walk.parents) {
+    const list = api(`repos/${t.repo}/pulls/${t.nr}/commits?per_page=100&page=${Math.max(1, Math.ceil(walk.count / 100))}`);
+    walk.parents = new Map((Array.isArray(list) ? list : []).map((c) => [c.sha, c.parents]));
+    const paths = [];
+    for (let at = sha, p; paths.length < 10 && (p = walk.parents.get(at)) && p.length === 2; at = p[0].sha) {
+      if (at === sha) paths.push(inBase(t, base, p[1].sha), compare(t, p[1].sha, sha));
+      paths.push(compare(t, p[1].sha, p[0].sha));
+    }
+    if (paths.length) readAhead(paths, walk);
+  }
+  return (walk.parents.get(sha) || api(`repos/${t.repo}/commits/${sha}`).parents || []).map((p) => p.sha);
+}
 
 /**
- * Short shas that count as "the head": the head itself, plus every earlier head that only a
- * base-branch merge separates from it (GitHub's "update branch" writes `Merge branch 'main' into
- * <branch>` and changes no line of the PR's own diff). Measured 2026-10-28, agent-brain #157: the
- * ruleset "branches up to date" forces that update after every merge on main, which moved the
- * head away from both OS checks and blocked a PR whose content had not changed.
+ * Is this commit only a merge of the base branch? Read from its content, never its headline: two parents, the second one a
+ * commit of the base branch, and the PR's own change the same before and after. Returns the first parent, or null.
+ * Until 2026-12-22 the headline decided (`Merge branch '...' into`). That dropped valid checks when git wrote `Merge
+ * remote-tracking branch 'origin/main' into ...` or a hand wrote the line (2026-12-14, two suite PRs checked again for
+ * nothing), and it kept old checks over a merged feature branch nobody had looked at.
+ * One read per merge, not four (review of #1188): the "before" of a merge, counted from the merge under it, is that
+ * one's "after" - and its second parent, an ancestor of a commit of the base, is one too.
  */
-function headShas(pr) {
-  const out = [String(pr.headRefOid || '').slice(0, 7)];
-  const commits = Array.isArray(pr.commits) ? pr.commits : [];
-  for (let i = commits.length - 1; i > 0 && BASE_MERGE_RX.test(String(commits[i].messageHeadline || '')); i--) {
-    out.push(String(commits[i - 1].oid || '').slice(0, 7));
+function baseMergeParent(t, base, sha, walk) {
+  const parents = parentsOf(t, base, sha, walk);
+  if (parents.length !== 2) return null;
+  const [own, other] = parents;
+  const known = walk.last && walk.last.head === sha && walk.last.from === other ? walk.last : null;
+  if (!known && api(inBase(t, base, other), walk).ahead_by !== 0) return null;
+  const after = known || ownChange(t, other, sha, walk);
+  if (after.change === null) return null;
+  walk.last = ownChange(t, other, own, walk);
+  return walk.last.change === after.change ? own : null;
+}
+
+/**
+ * Short shas that count as "the head": the head itself, plus every earlier head that only a base-branch merge separates
+ * from it. Measured 2026-10-28, agent-brain #157: the ruleset "branches up to date" forces such a merge after every
+ * merge on main, which moved the head away from both OS checks and blocked a PR whose content had not changed.
+ */
+function* headShas(pr, t) {
+  let sha = String(pr.headRefOid || '');
+  const mine = new Set((Array.isArray(pr.commits) ? pr.commits : []).map((c) => String(c.oid || '')));
+  const walk = { count: mine.size, parents: null, last: null, read: new Map() };
+  for (let n = 0; sha && n < 20; n++) {
+    yield sha.slice(0, 7);
+    if (!mine.has(sha)) return;
+    sha = baseMergeParent(t, String(pr.baseRefName || 'main'), sha, walk);
   }
-  return out.filter(Boolean);
 }
 
 /** Required systems without an OK line at the head: [] when covered or not a suite. */
@@ -224,37 +316,68 @@ function uncovered(pr, deps, repo, nr) {
     }
   }
   const want = Array.isArray(deps.required_os) && deps.required_os.length ? deps.required_os : ['macOS', 'Windows'];
-  const shas = headShas(pr);
-  if (!shas.length) return [];
+  if (!pr.headRefOid) return [];
   // the body is the author's own text: no context, so no block in it is ever trusted
   const texts = [{ x: String(pr.body || ''), prose: true, ctx: null },
-    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))]
-    .filter(({ x }) => shas.some((s) => x.includes(s)));
+    ...(pr.comments || []).map((c) => ({ x: String(c.body || ''), prose: RB.proseCounts(c), ctx: RB.ctxOf(c, pr) }))];
   const byCi = ciProof(repo);
-  return want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os))
-    && !texts.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
+  let gone = want.filter((os) => !(byCi.includes(os) && ciGreenFor(pr, os)));
+  const shas = [];
+  if (gone.length) for (const sha of headShas(pr, { repo, nr })) {   // an earlier head is looked up only while a system is still missing
+    shas.push(sha);
+    const at = texts.filter(({ x }) => shas.some((s) => x.includes(s)));
+    gone = gone.filter((os) => !at.some(({ x, prose, ctx }) => textOk(x, os, shas, ctx, prose)));
+    if (!gone.length) break;
+  }
+  return gone;
+}
+
+/** A merge whose PR cannot be read is held: passing it dropped every check below in silence (the dispatcher shows a
+ * gate's stderr only on a refusal), exactly while GitHub answered slowly (2026-12-21). */
+function unread(t, what, e) {
+  console.error(
+    `BLOCKED (merge-request-gate): ${what} of ${t.repo}#${t.nr} could not be read from GitHub ` +
+    `(${String((e && (e.code || e.message)) || e).split('\n')[0].slice(0, 120)}), so nothing about this merge is checked.\n` +
+    'Run the same merge again once `gh pr view` answers.');
+  return 2;
+}
+
+/** The walk over the base merges ran out of its time: said as that, with the ways on. */
+function tooSlow(t, pr) {
+  const head = String(pr.headRefOid).slice(0, 7);
+  console.error(
+    `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} - no OK of every system names the head \`${head}\`, and GitHub answered too ` +
+    `slowly to read within ${WALK_BUDGET_MS / 1000} s whether only merges of the base lie between the head and an earlier OK.\n` +
+    'This says nothing against the PR. Run the same merge again, or have the checker say in the PR that the OK stands at ' +
+    `\`${head}\` (then nothing is walked). Not \`# BETA-MERGE\`: that label says a system was not checked.`);
+  return 2;
 }
 
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
   if (!merges(cmd, input.tool_name === 'PowerShell')) return 0;
-  if (/#\s*REQUEST-ANSWERED:\s*\S/.test(cmd)) return 0;
+  deadline = Date.now() + WALK_BUDGET_MS;
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
   const t = target(cmd, input.tool_name === 'PowerShell');
   if (!t) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
-  try { pr = readPr(t); } catch (e) { console.error('merge-request-gate: PR unreadable, nothing checked'); return 0; }
-  const blocked = requestOpen(pr, key, t) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
+  try { pr = readPr(t); } catch (e) { return unread(t, 'the PR', e); }  // CHECK-OK: unread() holds the merge
+  const answered = /#\s*REQUEST-ANSWERED:\s*\S/.test(cmd);   // answers the request, nothing else
+  const blocked = (!answered && requestOpen(pr, key, t)) || ciNotGreen(pr, t, cmd) || findingOpen(pr, key, t, cmd)
     || headFindingOpen(pr, key, t, cmd);
   if (blocked) return blocked;
   if (/#\s*BETA-MERGE:\s*\S/.test(cmd)) {
     console.error('merge-request-gate: merged as a beta (BETA-MERGE) - say in the PR which system was checked and which is open');
     return 0;
   }
-  let gone;
-  try { gone = uncovered(pr, readDeps(t), t.repo, t.nr); } catch (e) { console.error('merge-request-gate: dependencies.json unreadable, OS coverage not checked'); return 0; }
+  let deps, gone;
+  try { deps = readDeps(t); } catch (e) { return unread(t, 'the dependencies.json (which systems must be checked)', e); }  // CHECK-OK: unread() holds the merge
+  try { gone = uncovered(pr, deps, t.repo, t.nr); } catch (e) {  // CHECK-OK: tooSlow() and unread() hold the merge
+    if (e instanceof OutOfTime) return tooSlow(t, pr);
+    return unread(t, 'the commits (does the last one only merge the base?)', e);
+  }
   if (!gone.length) return 0;
   console.error(
     `BLOCKED (merge-request-gate): ${t.repo}#${t.nr} is a suite or core PR, and no comment says OK at the head ` +
@@ -449,11 +572,13 @@ if (require.main === module) {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => { data += c; });
   process.stdin.on('end', () => {
-    let rc = 0;
-    try { rc = gate(JSON.parse(data)); } catch (e) { rc = 0; /* unparsable input: nothing to check */ }
+    let input = null;
+    try { input = JSON.parse(data); } catch (e) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+    // gate() is not caught: its crash leaves with exit 1, and pretool-dispatcher.cjs names it and holds a call in this gate's subject
+    const rc = input ? gate(input) : 0;
     process.exit(rc);
   });
   process.stdin.resume();
 }
 
-module.exports = { gate, target, mergeTarget, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
+module.exports = { gate, target, mergeTarget, WALK_BUDGET_MS, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };

@@ -949,6 +949,32 @@ def main() -> int:
         check("--push: the pushed pages are the ones the generator writes",
               not g(a_dir, "status", "--short", "--untracked-files=no").stdout, g(a_dir, "diff").stdout)
 
+        # the ref moves while the push is received: git names that race with another reason than "fetch first"
+        g(b_dir, "pull", "-q")
+        (b_dir / "core" / "side.md").write_text("side\n", encoding="utf-8")
+        g(b_dir, "add", "-A"); g(b_dir, "commit", "-qm", "side"); g(b_dir, "push", "-q", "origin", "HEAD:refs/heads/side")
+        receive = origin / "hooks" / "pre-receive"
+        receive.parent.mkdir(exist_ok=True)
+        receive.write_bytes(("#!/bin/sh\n[ -e moved ] && exit 0\n: > moved\nunset GIT_QUARANTINE_PATH\n"
+                             "git update-ref refs/heads/main refs/heads/side\n").encode("utf-8"))
+        receive.chmod(0o755)
+        r = req(a_dir, "Push lock", "--push")
+        check("--push: a ref that moves during the push is a race, tried again",
+              r.returncode == 0 and "after 1 rebase(s)" in r.stdout and remote("core/side.md").returncode == 0, r.stdout + r.stderr)
+        receive.unlink()
+
+        # another session commits in the SAME checkout between the post's commit and its push, and the push is raced
+        race(1, 'n=9; ' + other + f'\ncd "{a_dir.as_posix()}" && echo theirs > core/foreign.md && git add core/foreign.md '
+                '&& git commit -qm foreign -- core/foreign.md')
+        r = req(a_dir, "Push foreign", "--push")
+        check("--push: another session's commit in this checkout stops it, exit 3",
+              r.returncode == 3 and "another session committed" in r.stdout, r.stdout + r.stderr)
+        check("--push: that commit is neither pushed nor changed", remote("core/foreign.md").returncode != 0
+              and g(a_dir, "show", "--name-only", "--format=%s", "HEAD").stdout.split() == ["foreign", "core/foreign.md"],
+              g(a_dir, "log", "--stat", "-3").stdout)
+        g(a_dir, "reset", "-q", "--hard", "@{u}")
+        g(a_dir, "pull", "-q")
+
         # a conflict outside the generated pages is never resolved here: both sides write the same entry file
         race(1, f'cd "{b_dir.as_posix()}" && git pull -q && echo theirs > core/request-push-three-{STATE}.md && git add -A '
                 '&& git commit -qm theirs && git push -q')
@@ -968,13 +994,16 @@ def main() -> int:
         check("--push: refused over another session's changed file, nothing written",
               r.returncode == 2 and "changed files" in r.stdout and files(b_dir) == before, r.stdout + r.stderr)
         g(b_dir, "checkout", "-q", "--", "core/LOG.md")
-        # no race: the remote refuses. One try, no rebase
+        # no race: the remote refuses, in the words of one. One try, no rebase (review of #1141: six)
         hook = origin / "hooks" / "pre-receive"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_bytes(("#!/bin/sh\necho no right to push >&2\nexit 1\n").encode("utf-8"))
+        hook.write_bytes(("#!/bin/sh\necho try >> tries\necho 'no right to push: fetch first, failed to update ref' >&2\n"
+                         "exit 1\n").encode("utf-8"))
         hook.chmod(0o755)
         r = req(b_dir, "Push six", "--push", me="alex-mac")
         check("--push: a refusal by the remote is named, exit 3", r.returncode == 3 and "NOT pushed" in r.stdout, r.stdout + r.stderr)
+        tries = (origin / "tries").read_text(encoding="utf-8").count("try")
+        check("--push: a refusal that only sounds like a race is tried once", tries == 1, f"{tries} tries")
     print("shared-memory-post: all cases pass" if not fails else f"shared-memory-post: {fails} FAILURES")
     return 1 if fails else 0
 

@@ -130,6 +130,43 @@ fresh; entry answer.md ws mac
 { user "go"; tool Bash "cd ~/Projects/other && git push -q"; } > "$T/t5.jsonl"
 check "push to another repo" "$T/t5.jsonl" allow "$R"
 
+# --- shared-memory-post.py --push commits and pushes in one call, no `git push` in the line (review of #1141, 2026-12-21:
+# a request posted that way ended the turn with no watcher)
+post_case() { # $1 name, $2 block|allow, $3 command, [$4 tool]
+  { user "go"; tool "${4:-Bash}" "$3"; asst "posted"; } > "$T/post.jsonl"
+  check "$1" "$T/post.jsonl" "$2" "$R"
+}
+PA="request --area core --to mac --title t"
+P3="python""3"  # test data, never run; split so the bare-interpreter lint does not read it as a call
+post_case "post --push" block "$P3 core/scripts/shared-memory-post.py $PA --body x --push"
+post_case "post --push, py launcher, quoted absolute path" block "py -3 \"/x y/core/scripts/shared-memory-post.py\" $PA --push --body x"
+post_case "post --push through env -C, with an assignment" block "A=b env -C /x/brain python core/scripts/shared-memory-post.py $PA --push"
+post_case "post --push behind cd, continued lines" block "cd /x && $P3 core/scripts/shared-memory-post.py $PA \\
+  --body x \\
+  --push"
+post_case "post --push, the script in a variable" block "P=/x/scripts/shared-memory-post.py; $P3 \"\$P\" $PA --push"
+post_case "post --push inside bash -c" block "bash -c '$P3 core/scripts/shared-memory-post.py $PA --push'"
+post_case "post --push after its body file, written by a heredoc" block "cat > /tmp/b.md <<'X'
+it's the body
+X
+$P3 core/scripts/shared-memory-post.py $PA --body-file /tmp/b.md --push"
+post_case "post --push with a heredoc body" block "$P3 core/scripts/shared-memory-post.py $PA --body \"\$(cat <<'X'
+it's the body
+X
+)\" --push"
+post_case "post --push in PowerShell, continued line" block "& python \"C:\\x y\\shared-memory-post.py\" $PA \`
+  --push" PowerShell
+post_case "post without --push" allow "$P3 core/scripts/shared-memory-post.py $PA --body \"then --push\""
+post_case "post --push --help" allow "$P3 core/scripts/shared-memory-post.py --push --help"
+post_case "grep for the call" allow "grep -n -- --push core/scripts/shared-memory-post.py"
+post_case "cat of the script" allow "cat core/scripts/shared-memory-post.py --push"
+post_case "echo of the call" allow "echo $P3 core/scripts/shared-memory-post.py request --push"
+post_case "commit message with the call" allow "git commit -q -m \"docs; $P3 core/scripts/shared-memory-post.py request --push\""
+post_case "the call only in a heredoc's text" allow "cat > /tmp/n.md <<'X'
+$P3 core/scripts/shared-memory-post.py request --push
+X"
+post_case "another module run on the script" allow "$P3 -m py_compile core/scripts/shared-memory-post.py --push"
+
 fresh; entry info.md ws mac info
 check "entry closed with status: info" "$T/t1.jsonl" allow "$R"
 fresh; entry self.md ws ws
@@ -543,6 +580,19 @@ check "(g) template placeholders left: not judged here" "$T/g1.jsonl" allow "$SW
 check "(g) no collab-watch.json: not judged here" "$T/g1.jsonl" allow "$R"
 printf '{"_comment": ["a <placeholder> only in the comment"], "repo_watches": []}\n' > "$SW/.claude/rules/collab-watch.json"
 check "(g) a placeholder only in _comment still judges" "$T/g1.jsonl" block "$SW"
+# one session of several watches (2026-12-22): the brain names it, the others owe no standing watch
+mkdir -p "$T/swcfg/sessions"
+swname() { # $1 the session's registered name, $2 the pattern -> the gate's answer
+  printf '{"pid":4242,"sessionId":"sw-session-1","cwd":"%s","name":"%s"}\n' "$(native "$SW")" "$1" > "$T/swcfg/sessions/s.json"
+  printf '{"standing_watch_session": "%s", "repo_watches": []}\n' "$2" > "$SW/.claude/rules/collab-watch.json"
+  printf '{"session_id":"sw-session-1","transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$(native "$T/g1.jsonl")" "$(native "$SW")" \
+    | CLAUDE_CONFIG_DIR="$(native "$T/swcfg")" SESSION_AREAS_ALIVE=4242 CLAUDE_PROJECT_DIR="$(native "$SW")" node "$G" 2>&1
+}
+[ -z "$(swname brain-helper-1 'main-core$')" ] && ok "(g) another session is the watching one: pass" || bad "(g) a session that is not the watching one was held"
+case "$(swname brain-main-core 'main-core$')" in *'"decision":"block"'*) ok "(g) the named session still owes the watch";; *) bad "(g) the named session passed";; esac
+case "$(swname brain-helper-1 '([')" in *'"decision":"block"'*) ok "(g) an unreadable pattern keeps the duty";; *) bad "(g) an unreadable pattern released it";; esac
+rm -f "$T/swcfg/sessions/s.json"; printf '{"standing_watch_session": "main-core$", "repo_watches": []}\n' > "$SW/.claude/rules/collab-watch.json"
+check "(g) a session without a readable name keeps the duty" "$T/g1.jsonl" block "$SW"
 
 # --- (h) "nothing open" while a CI verdict of this session is unread (measured 2026-10-18: a
 # watch on main armed after a merge, then "nothing open, our work is through" twice while that

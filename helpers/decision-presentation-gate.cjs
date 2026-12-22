@@ -51,6 +51,7 @@ const ITEM_CLASS = /\bclass:\s*`?(decision|hand-step)\b/i;
 const { queuedHumanPrompt, isTranscriptRecord } = require('./turn-kind.cjs');
 const { closeOpenEnds } = require('./close-stamp.cjs');
 const { newestExitKind } = require('./ledger-exit.cjs');
+const { pathInside } = require('./check-scope.cjs');
 
 // Decision circles that need the operator (open-items.py CIRCLE_WORDS: B, E, F = human).
 const OPERATOR_CIRCLES = new Set(['B', 'E', 'F']);
@@ -67,7 +68,8 @@ function questionRx(cfg) {
 /** Open `class: decision` and `class: hand-step` entries of the registered ledgers, as short titles. */
 // The paths this session claimed (helpers/session-areas.cjs record); none = every ledger counts. A topic session counts
 // only the ledgers inside its claims (2026-12-21, macOS instance: a light-installation session was made to put three
-// website decisions through the question tool; the operator asked "is that your topic?").
+// website decisions through the question tool; the operator asked "is that your topic?"). Claims that cover no registered
+// ledger - a project repo outside the brain, a few files inside it - name no topic: every ledger counts (review of #1147).
 function claimedPaths(root, sessionId) {
   if (!sessionId || !/^[\w-]+$/.test(sessionId)) return [];
   const rec = readJson(path.join(root, '.claude-state', 'session-areas', `${sessionId}.json`)) || {};
@@ -78,12 +80,9 @@ function ledgerDecisions(root, sessionId) {
   const cfg = readJson(path.join(root, '.claude', 'rules', 'ledgers.json')) || {};
   const out = [];
   const claims = claimedPaths(root, sessionId);
-  const inClaims = (rel) => {
-    const abs = path.resolve(root, rel);
-    return claims.some((c) => abs === c || abs.startsWith(c + path.sep));
-  };
-  for (const rel of cfg.ledgers || []) {
-    if (claims.length && !inClaims(rel)) continue;
+  const ledgers = cfg.ledgers || [];
+  const claimed = ledgers.filter((rel) => claims.some((c) => pathInside(path.resolve(root, rel), c)));
+  for (const rel of claimed.length ? claimed : ledgers) {
     let text;
     try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch (e) { continue; }
     const lines = text.split(/\r?\n/);

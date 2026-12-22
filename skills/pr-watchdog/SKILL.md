@@ -13,10 +13,16 @@ finished only when the marketplace pin names the new tag, not when the tag is pu
 ## When
 
 A merged state is to be shipped AND the instance's release rules allow this release:
-- a stable core release or a stable pin is the operator's word (the instance's
-  operator-only list, `.claude/rules/operator-only.json`);
+- a stable core release or a stable pin follows the instance's operator-only list
+  (`.claude/rules/operator-only.json`): the operator's word - or, where that list lets the
+  stable pin run on criteria, those criteria measured green. This holds for a repo this instance
+  owns; the core's stable tag and pin stay with its code owner, a suite's with its lead (`AGENTS.md` #12). The pin guard then takes the
+  dated decision as a record (`path:line`); never put a general quote in its marker;
 - a beta tag and a suite release follow the rules the instance states for them
   (who may cut, when a strand is ripe, which checks per OS).
+
+Whether a suite has anything to release: `python3 core/scripts/suite-release-due.py <suite clone>` (exit 0 = due) -
+read from what changed since the newest tag, never from how long ago that was; it proposes, the release rules decide.
 
 Without that release: prepare everything below up to the tag, present it, and stop.
 
@@ -51,7 +57,7 @@ at the tag and says so.
    a comment naming the tag, the pin and the time — never with a force push.
 2. **In the core: `scripts/release.sh wagon X.Y.Z` writes it, `release.sh tag X.Y.Z` follows the merge** (why: Evidence, 2026-12-09) - the prose below is what the script does, suites follow it by hand.
    **The core train is the fixed branch `train/next`** (since 2.1.11): every core PR targets
-   it and is merged with `--merge` right after its own content review and green CI; the cut
+   it and is merged with `--merge` by its risk (`docs/content-review.md`, "Merge trains"); the cut
    builds nothing anew, it adds the release commit to `train/next` and merges it to main.
    **Version bump, CHANGELOG header and the beta pin in ONE release commit, as the last
    member of the train, before its one review round** (why: Evidence, 2026-12-05): where

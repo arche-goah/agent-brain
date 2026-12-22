@@ -54,6 +54,7 @@ Every suite is a Claude Code plugin. Verified layout (2026-08-03, CLI 2.1.220):
   hooks/hooks.json             # optional; a suite with an npm MCP server copies hooks.json,
   hooks/ensure-deps.cjs        #   ensure-deps.cjs and ensure-link.cjs from the core's
   hooks/ensure-link.cjs        #   templates/suite/hooks/ unchanged
+  .gitignore                   #   ... with `node_modules`, no slash: ensure-link.cjs makes a symlink
   .mcp.json                    # optional: the suite's MCP server; an npm server starts as
                                #   node --require ${CLAUDE_PLUGIN_ROOT}/hooks/ensure-link.cjs <server>
                                #   (a .ts <server> needs a node that runs .ts directly; else the built .js)
@@ -288,6 +289,14 @@ entry — not with a shell error deep inside a workflow.
   exactly that version. A CI pinned above what the code needs stays green while a machine
   on the older version fails (measured 2026-11-06: an MCP server did not import on 3.11).
   `suite-check` warns on a missing floor, a malformed one, or a floor no workflow runs.
+
+- **The leak scan is the core's, a suite carries no copy** (2026-12-21, contract 1.6.0): the suite's CI checks out the
+  core at a pinned release tag, moves it out of the tree and runs `leak-scan.py --root .` from it, with
+  `LEAK_NAMES_JSON` from the repo secret and `LEAK_NAMES_REQUIRED` = 1 (0 only for dependabot, whose runs get no
+  secrets). A copy carried the watched names in clear text and missed the core's fixes. `suite-check` holds a suite
+  without a copy to that step - alone on its line, in the workspace, with no switch that narrows it (`--only`, `--staged`,
+  `--no-tree`) - and warns on a copy that is still there; the pre-commit hook scans the staged files of
+  such a suite with the core it runs from, and holds the commit when that scan is missing.
 
 ## 10. The one rule an agent must follow without being told
 

@@ -101,6 +101,20 @@ out="$(runv v3)"
 [ -z "$out" ] && ok "a person's own view in settings.local.json is silent" || bad "local value reported: '$out'"
 out="$("$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
 case "$out" in *'"viewMode": "focus"'*) ok "the shipped template carries viewMode focus";; *) bad "shipped template lacks viewMode: '$out'";; esac
+case "$out" in *'"autoCompactWindow": 600000'*) ok "a brain on the harness default for the context window is named";; *) bad "unset autoCompactWindow not named: '$out'";; esac
+
+# 6c a variable of the template's env block: named while unset, silent with the brain's own value in either file
+printf '%s\n' '{"env":{"X_MS":"30000"},"permissions":{"allow":["Bash(git status*)"]}}' > "$TPLV"
+out="$(runv v1)"
+case "$out" in *'note: settings: 1 setting(s)'*'env "X_MS": "30000"'*) ok "an unset env variable of the template is named, as a note";; *) bad "unset env variable not named: '$out'";; esac
+brain e2 '{"env":{"X_MS":"60000"},"permissions":{"allow":["Bash(git status*)"]}}'
+out="$(runv e2)"
+[ -z "$out" ] && ok "a brain with its own env value is silent" || bad "own env value reported: '$out'"
+brain e3 '{"permissions":{"allow":["Bash(git status*)"]}}'; printf '%s\n' '{"env":{"X_MS":"0"}}' > "$T/e3/.claude/settings.local.json"
+out="$(runv e3)"
+[ -z "$out" ] && ok "an env value in settings.local.json is silent" || bad "local env value reported: '$out'"
+out="$("$PY" "$S" --repo "$(native "$T/v1")" 2>&1)"
+case "$out" in *'CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS'*) ok "the shipped template moves long commands to the background";; *) bad "shipped template lacks the background time: '$out'";; esac
 
 # 7-11 the user half: autoMode lives only in ~/.claude/settings.json (classifier docs, 2026-10-26)
 UT="$T/user-template.json"

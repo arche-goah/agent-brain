@@ -24,6 +24,9 @@
  *   hook's cwd, resolved by helpers/pr-repo.cjs `prCalls`; <base> = the create invocation's own `--base`/`-B`, else
  *   the default branch, and the default branch again - said on stderr - when that base gives no readable or no
  *   changed files), and the session's model is at least `minimum.<risk>.build`.
+ * CHECK 1b — `gh pr create` in a brain with `.claude/rules/ai-prs.json`: the body says who wanted the change and which
+ *   model wrote it, and an AI-autonomous PR obeys that file's switch (helpers/pr-origin.cjs). The override below does
+ *   not lift it: a missing second reviewer says nothing about who wanted the change.
  * GAPS (operator order 2026-11-15, the macOS instance): a review also says what it tried in order to BREAK the
  *   change — the inputs it fed, the result. Measured that day on agent-brain #533: fixtures green on two OS, the
  *   three content lines answerable, and twelve write forms of a pin rule probed by hand, six of them newly passing.
@@ -67,6 +70,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { invocations, publishedText, nativePath } = require('./published-text.cjs');
 const RB = require('./review-block.cjs');
+const PO = require('./pr-origin.cjs');
 
 const LABELS = ['Fit', 'Design', 'Cost', 'Gaps'];
 const GAPS_FROM = '2026-11-16';   // a review posted before this day counts without `Gaps:` (see GAPS above)
@@ -105,8 +109,9 @@ function floor(files) {
 
 /** Declared risk index from a body's `Risk:` line, -1 when there is none with a reason. */
 function declared(body) {
-  const m = /^\s*(?:[-*>]\s*)*(?:\*\*)?risk(?:\*\*)?\s*:\s*(?:\*\*)?\s*(low|medium|high)\b\W*(.*)$/im.exec(String(body || ''));
-  return m && m[2].trim().length >= 10 ? RISKS.indexOf(m[1].toLowerCase()) : -1;
+  // the HIGHEST readable line: a quoted or fenced low example above the real high line read as low (review of #1194)
+  const rx = /^\s*(?:[-*>]\s*)*(?:\*\*)?risk(?:\*\*)?\s*:\s*(?:\*\*)?\s*(low|medium|high)\b\W*(.*)$/gim;
+  return Math.max(-1, ...[...String(body || '').matchAll(rx)].filter((m) => m[2].trim().length >= 10).map((m) => RISKS.indexOf(m[1].toLowerCase())));
 }
 
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -138,7 +143,7 @@ const labelsAt = (c) => (String((c && (c.createdAt || c.submittedAt)) || '9') < 
 function modelLine(text) {
   const rest = (/^\s*(?:[-*>]\s*)*(?:\*\*)?model(?:\*\*)?(?:[ \t]*\([^)\n]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?([^\n]*)/im.exec(String(text || '')) || [])[1];
   if (rest === undefined) return undefined;
-  const words = rest.replace(/<!--[\s\S]*?-->/g, ' ').replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
+  const words = require('./os-review.cjs').withoutComments(rest).replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
   return words.find((w) => tier(w) >= 0) || words[0];
 }
 
@@ -600,6 +605,17 @@ function checkCreate(cmd, ps, cwd, getModel) {
   return 0;
 }
 
+function checkOrigin(cmd, ps, cwd, getModel) {
+  const sw = PO.observe(process.env.CLAUDE_PROJECT_DIR || cwd);   // on every shell call: a switch-off must be seen
+  if (!sw || !/\bgh\b/.test(cmd)) return 0;
+  const hits = invocations(cmd, ps, 'gh', ['pr'], ['create']);
+  if (hits === null ? !/\bgh\s+pr\s+create\b/.test(cmd) : !hits.length) return 0;
+  const gone = PO.problems(postedText(cmd, ps, callDir(cmd, ps, cwd, ['create'])), getModel(), sw);
+  return gone.length ? block(`the PR body needs:\n  - ${gone.join('\n  - ')}\n` +
+    `The writer fills Origin, Model, Risk and the instance key: node ${path.join(__dirname, '..', 'scripts', 'pr-form.cjs').replace(/\\/g, '/')} body --text <sections.md> ` +
+    '--out <body.md> --origin <word> --model "<family version>" --risk-why "..." (then gh pr create --body-file <body.md>)') : 0;
+}
+
 function checkReviewPost(cmd, ps, cwd, getModel) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['review', 'comment']);
   const isPost = hits === null ? /\bgh\s+pr\s+(?:review|comment)\b/.test(cmd) : hits.length > 0;
@@ -865,7 +881,11 @@ function checkMerge(cmd, ps, cwd) {
   const t = require('./merge-request-gate.cjs').target(cmd, ps);   // the one reader of a merge target (review of #1057)
   if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   let pr;
-  try { pr = readPr(t.repo, t.nr); } catch (e) { console.error('content-review-gate: PR unreadable, nothing checked'); return 0; }
+  // Held, not passed: on a slow GitHub the review demand vanished in silence (stderr of a passing gate is not shown).
+  try { pr = readPr(t.repo, t.nr); } catch (e) {  // CHECK-OK: an unreadable PR is held, not passed
+    return block(`${t.repo}#${t.nr} could not be read from GitHub (${String(e.code || e.message).split('\n')[0].slice(0, 120)}), so ` +
+      'no review of it is checked. Run the same merge again once `gh pr view` answers.');
+  }
   // ONE REVIEW ROUND (operator 2026-12-08/12-10): a PR into the release branch is judged by the author's lint and its
   // CI only; its content is judged once, at the release PR (checkRelease below).
   if (String(pr.baseRefName || '') === RELEASE_BRANCH) {
@@ -980,10 +1000,11 @@ function checkMerge(cmd, ps, cwd) {
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
   const ps = input.tool_name === 'PowerShell';
   const cwd = input.cwd || process.cwd();
   const model = lazyModel(input);
+  if (checkOrigin(cmd, ps, cwd, model)) return 2;
+  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
   return checkCommit(cmd, ps, cwd, model) || checkCreate(cmd, ps, cwd, model)
     || checkReviewPost(cmd, ps, cwd, model) || checkMerge(cmd, ps, cwd);
 }
@@ -993,8 +1014,10 @@ if (require.main === module) {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => { data += c; });
   process.stdin.on('end', () => {
-    let rc = 0;
-    try { rc = gate(JSON.parse(data)); } catch (e) { rc = 0; /* unparsable input: nothing to check */ }
+    let input = null;
+    try { input = JSON.parse(data); } catch (e) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+    // gate() is not caught: its crash leaves with exit 1, and pretool-dispatcher.cjs names it and holds a call in this gate's subject
+    const rc = input ? gate(input) : 0;
     // No forced exit call here: measured 2026-11-23 on the macOS instance (Node 25.9), after reading a large transcript it
     // hung in Node's platform shutdown (uv_thread_join) in 21 of 40 runs - the harness then reports "timed out;
     // blocking". Ending naturally with exitCode: 0 of 40.

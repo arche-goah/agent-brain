@@ -12,8 +12,7 @@ at every session start. It NEVER edits — which pattern fires a skill is a judg
 the table's author makes, not something a script can derive.
 
 WHAT COUNTS AS MISSING: every `skills/<name>/SKILL.md` of an installed AND enabled
-plugin (enabledPlugins in project or user settings — same rule as the bootup's
-output-style check), addressed as `<plugin.json name>:<skill>`, that does not occur
+plugin (plugin_records.py: the settings layers, and the install record of THIS brain), addressed as `<plugin.json name>:<skill>`, that does not occur
 verbatim in the table file. Skipped: skills whose description starts with
 `DEPRECATED` (rename pointers — their successor is the one to list), and ids named
 in an `<!-- auto-fire-ignore: id id ... -->` comment in the table file (a skill the
@@ -33,6 +32,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plugin_records import plugin_skills  # noqa: E402
+
 
 def load(path):
     try:
@@ -48,25 +50,6 @@ def description(skill_md):
         return ""
     m = re.search(r"^description:\s*[\"']?(.*)$", text, re.M)
     return m.group(1) if m else ""
-
-
-def enabled_plugins(root):
-    """{plugin name: set of its skill names} for every installed AND enabled plugin. Enabled is read from
-    the user settings and the project's settings.json AND settings.local.json — measured 2026-10-29 on the
-    macOS instance: a suite enabled only in settings.local.json was never checked here."""
-    cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    enabled = {k for s in (load(cfg / "settings.json"), load(root / ".claude" / "settings.json"),
-                           load(root / ".claude" / "settings.local.json"))
-               for k, v in (s.get("enabledPlugins") or {}).items() if v}
-    out = {}
-    for pid, entries in (load(cfg / "plugins" / "installed_plugins.json").get("plugins") or {}).items():
-        if pid not in enabled or not entries:
-            continue
-        path = Path((entries[0].get("installPath") or "").replace("\\", "/"))
-        name = load(path / ".claude-plugin" / "plugin.json").get("name")
-        if name:
-            out.setdefault(name, {}).update({p.parent.name: p for p in path.glob("skills/*/SKILL.md")})
-    return out
 
 
 def table_and_ignored(root):
@@ -85,7 +68,7 @@ def missing(root):
     if table is None:
         return []
     out = []
-    for name, skills in enabled_plugins(root).items():
+    for name, skills in plugin_skills(root).items():
         if name in ignored:
             continue
         for skill, skill_md in sorted(skills.items()):
@@ -103,7 +86,7 @@ def stale(root):
     table, ignored = table_and_ignored(root)
     if table is None:
         return []
-    plugins = enabled_plugins(root)
+    plugins = plugin_skills(root)
     out = []
     for name, skill in sorted(set(re.findall(r"`([\w-]+):([\w-]+)`", table))):
         if name in plugins and skill not in plugins[name] and f"{name}:{skill}" not in ignored:

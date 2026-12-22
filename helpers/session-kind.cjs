@@ -181,13 +181,19 @@ function onPrompt(input, root = ROOT()) {
   const data = load(root);
   if (!data) return '';
   const tp = input.transcript_path || '';
+  // Nothing to ask and everything given: no look into the transcript. It was read in full at every prompt of a session
+  // that had its context since the first one (2.7 s at 177 MB on a calm machine, 19 cancelled runs at the 5 s limit in
+  // 14 days; measured 2026-12-21, macOS instance).
+  const given = readJson(stateFile(root, String(path.basename(tp, '.jsonl') || input.session_id || 'unknown'))) || {};
+  if (!data.ask && given.context && given.files) return '';
   const recs = records(tp);
   const st = state(tp, data, recs);
   const parts = [];
   // ask: only at the session's first operator prompt, only what is unknown, only once
-  let firstPrompt = true;
-  try { firstPrompt = require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { firstPrompt = recs.length === 0; }
-  if (data.ask && firstPrompt && !asked(recs, data.kind_header) && !asked(recs, data.topic_header)) {
+  const firstPrompt = () => {   // a second full read: last in the condition
+    try { return require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { return recs.length === 0; }  // CHECK-OK: without the reader an empty transcript is the first prompt; it only asks a question
+  };
+  if (data.ask && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt()) {
     const q = question(st, data);
     if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
   }

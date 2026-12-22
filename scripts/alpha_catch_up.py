@@ -117,8 +117,34 @@ def fetch_all(core, names):
     return notes
 
 
+TRAIN = "refs/remotes/origin/train/next"
+
+
+def missing(core, tip):
+    """How many of the branch's OWN commits core/ does not carry, by content (patch-id), never by ancestry.
+
+    Ancestry counted a commit wired by cherry-pick as missing for ever, and with it every train commit the branch had
+    merged in (measured 2026-12-22: 51 of 55 branches "ahead", 8 of them really; four merged fixes that ran nowhere were
+    lost among them). Not own: what `train/next` has besides the branch - for a branch already merged there, the train
+    before that merge. An edit made inside a merge commit is not counted (it has no patch of its own)."""
+    if git(core, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
+        return 0
+    base = []
+    if git(core, "rev-parse", "--verify", "-q", TRAIN).returncode == 0:
+        if git(core, "merge-base", "--is-ancestor", tip, TRAIN).returncode:
+            base = ["^" + TRAIN]
+        else:
+            after = git(core, "rev-list", "--first-parent", "--ancestry-path", f"{tip}..{TRAIN}").stdout.split()
+            if after and git(core, "merge-base", "--is-ancestor", tip, after[-1] + "^1").returncode:
+                base = [f"^{after[-1]}^1"]
+    r = git(core, "rev-list", "--count", "--cherry-pick", "--right-only", "--no-merges", f"HEAD...{tip}", *base)
+    if r.returncode or not r.stdout.strip():   # not measurable is never "nothing missing"
+        return int(git(core, "rev-list", "--count", f"HEAD..{tip}").stdout.strip() or 1)
+    return int(r.stdout)
+
+
 def behind(repo, decl, fetch=True):
-    """[(branch, keys, n_ahead or None, tip, note)] for every declared core branch.
+    """[(branch, keys, n_missing or None, tip, note)] for every declared core branch.
     note is "" when the branch was fetched now; when it was not, note starts with "not fetched"."""
     core = os.path.join(repo, "core")
     res = []
@@ -133,8 +159,7 @@ def behind(repo, decl, fetch=True):
         if not tip:
             res.append((b, keys, None, "", note or "branch not on origin"))
             continue
-        n = git(core, "rev-list", "--count", f"HEAD..{tip}").stdout.strip()
-        res.append((b, keys, int(n or 0), tip, note))
+        res.append((b, keys, missing(core, tip), tip, note))
     return res
 
 
@@ -296,7 +321,9 @@ def main(argv):
             rc = rc if a.check else 1
             continue
         if n == 0:
-            if note:
+            if note.endswith("gone on origin"):
+                print(f"ok {b} ({who}): core/ carries it, the branch is gone on origin (merged into the train, or closed)")
+            elif note:
                 print(f"!! {b} ({who}): core/ carries the last fetched ref{stale}")
                 rc = rc if a.check else 1
             else:

@@ -36,6 +36,35 @@ mode() { local got; got="$(node "$M" "$(native "$2")" "$(native "$EN")")"; [ "$g
 pend() { local got; got="$(node -e 'const p=require(process.argv[1]).confirmPending(process.argv[2],process.argv[3]);process.stdout.write(p?p.direction:"none")' "$(native "$M")" "$(native "$2")" "$(native "$EN")")"
   [ "$got" = "$3" ] && ok "$1: pending $3" || bad "$1: expected pending $3, got $got"; }
 
+# A typed skill (measured 2026-12-21, macOS instance: `/doctor prompt-audit`): two records, the command and the skill's text.
+typed() { # <name> <arguments> <skill text> [promptId of the text]
+  printf '{"type":"user","uuid":"c1","promptId":"p1","origin":{"kind":"human"},"message":{"role":"user","content":%s}}\n' "$(js "<command-message>$1</command-message>
+<command-name>/$1</command-name>
+<command-args>$2</command-args>")"
+  printf '{"type":"user","uuid":"c2","promptId":"%s","isMeta":true,"invokedSkill":{"name":"%s"},"message":{"role":"user","content":[{"type":"text","text":%s}]}}\n' "${4:-p1}" "$1" "$(js "$3")"; }
+BODY="Base directory for this skill: /x
+
+Work through the list autonomously."
+f="$T/sk1.jsonl"; { user "hello"; typed doctor prompt-audit "$BODY"; } > "$f"
+pend "a typed skill's own text opens no mode question" "$f" none
+f="$T/sk2.jsonl"; { user "hello"; typed doctor prompt-audit "Work through the list autonomously."; } > "$f"
+pend "... nor a text without the opening line" "$f" none
+# a built-in command (`/insights`, the same day): no arguments frame, a text that opens with neither line nor name
+f="$T/sk2b.jsonl"; { user "hello"
+  printf '{"type":"user","uuid":"c1","promptId":"p1","message":{"role":"user","content":"<command-message>insights</command-message>\\n<command-name>/insights</command-name>"}}\n'
+  printf '{"type":"user","uuid":"c2","parentUuid":"c1","promptId":"p1","isMeta":true,"invokedSkill":{"name":"insights"},"message":{"role":"user","content":[{"type":"text","text":"The user just ran /insights. Suggestion: let it work through the list autonomously."}]}}\n'
+} > "$f"
+pend "a built-in command's text opens no mode question" "$f" none
+f="$T/sk3.jsonl"; { user "hello"; typed loop "work through the list autonomously" "$BODY"; } > "$f"
+pend "the arguments typed with it are the operator's words" "$f" autonomous
+said() { node -e 'process.stdout.write(require(process.argv[1]).operatorMessages(process.argv[2]).map((m)=>m.s).join("|"))' "$(native "$_D/../helpers/autonomous-idle-gate.cjs")" "$(native "$1")"; }
+[ "$(said "$T/sk2b.jsonl")" = "hello|/insights" ] && [ "$(said "$T/sk3.jsonl")" = "hello|/loop work through the list autonomously" ] \
+  && ok "the idle gate's reader takes the command as the operator's message, not the skill's text" || bad "operatorMessages: $(said "$T/sk2b.jsonl") / $(said "$T/sk3.jsonl")"
+f="$T/sk4.jsonl"; { user "hello"; typed loop "work through the list autonomously" "$BODY" p9; } > "$f"
+pend "a command of another prompt is not this skill's (control)" "$f" none
+f="$T/sk5.jsonl"; { user "hello"; user "work through the list autonomously"; } > "$f"
+pend "the same words typed as a prompt open it (control)" "$f" autonomous
+
 f="$T/1.jsonl"; { user "work through the list autonomously"; asst "x"; } > "$f"
 mode "an on-word alone switches nothing" "$f" interactive
 pend "an on-word alone leaves the question pending" "$f" autonomous
@@ -372,13 +401,15 @@ amode "an order without an absence switches nothing by itself" "$T/aw4.jsonl" in
 apend "an order without an absence opens the question" "$T/aw4.jsonl" autonomous
 # an answer to another question that says the operator leaves and orders the work
 QA="Which item first?"
+# qrec <question> <answer>: the prompt a classifier record of an answer keeps (intent-classifier.cjs answerTexts, 160 characters)
+qrec() { node -e 'process.stdout.write(JSON.stringify(`Question: ${process.argv[1]}\nAnswer: ${process.argv[2]}`.slice(0,160)))' "$1" "$2"; }
 { tuser 2026-12-17T22:30:00Z "go on"
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w1","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"a"},{"label":"b"}]}]}}]}}\n' "$(js "$QA")"
   printf '{"type":"user","timestamp":"2026-12-17T22:31:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w1","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QA\"=\"a; going to bed now, work the rest of the list autonomously\". You can now continue")"
 } > "$T/aw5.jsonl"
-printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(qrec "$QA" "a; going to bed now, work the rest of the list autonomously")" > "$AW/.claude-state/intent-classifier.jsonl"
 amode "an answer with an absence and an order switches at once" "$T/aw5.jsonl" autonomous
-printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":false},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+printf '{"at":"2026-12-17T22:31:03Z","session":"aw5","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":false},"prompt":%s}\n' "$(qrec "$QA" "a; going to bed now, work the rest of the list autonomously")" > "$AW/.claude-state/intent-classifier.jsonl"
 amode "control: the same answer without an absence only opens the question" "$T/aw5.jsonl" interactive
 # words that ask for the opposite win over the record, and a paste beside the words keeps the question (second review of #1118)
 P5="I'm away now, work through the open list, but back to normal mode"
@@ -388,7 +419,7 @@ amode "an off-word beside an absence with an order switches nothing" "$T/aw10.js
 { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w2","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"The list"},{"label":"Stay interactive"}]}]}}]}}\n' "$(js "$QA")"
   printf '{"type":"user","timestamp":"2026-12-17T22:41:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w2","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QA\"=\"Stay interactive\". You can now continue")"
 } > "$T/aw11.jsonl"
-printf '{"at":"2026-12-17T22:41:03Z","session":"aw11","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+printf '{"at":"2026-12-17T22:41:03Z","session":"aw11","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(qrec "$QA" "Stay interactive")" > "$AW/.claude-state/intent-classifier.jsonl"
 amode "the chosen option 'Stay interactive' stays interactive against an absence record" "$T/aw11.jsonl" interactive
 P6="$(printf '%s\n<pasted_content id="1">\nnotes of another day\n</pasted_content id="1">' "$P1")"
 tuser 2026-12-17T22:50:00Z "$P6" > "$T/aw12.jsonl"
@@ -400,8 +431,8 @@ awans() { # <session> <answer>: an answer to QA whose own record reads an absenc
   { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w3","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"a"},{"label":"b"}]}]}}]}}\n' "$(js "$QA")"
     printf '{"type":"user","timestamp":"2026-12-17T22:52:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w3","content":%s}]}}\n' "$(js "Your questions have been answered: \"$QA\"=\"$2\". You can now continue")"
   } > "$T/$1.jsonl"
-  awrec "$1"; }
-awrec() { printf '{"at":"2026-12-17T22:52:03Z","session":"%s","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$1" "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"; }
+  awrec "$1" "$2"; }
+awrec() { printf '{"at":"2026-12-17T22:52:03Z","session":"%s","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$1" "$(qrec "$QA" "$2")" > "$AW/.claude-state/intent-classifier.jsonl"; }
 awans aw14 "a <pasted_content id=\"1\">I'm away now, work the list</pasted_content id=\"1\">"
 amode "a paste inside an answer does not switch by itself" "$T/aw14.jsonl" interactive
 awans aw15 "a; I'm away, work the rest. Close the session"
@@ -413,13 +444,77 @@ awtwo() { # <session> <first question json> <second question json> <answers text
   { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w4","name":"AskUserQuestion","input":{"questions":[%s,%s]}}]}}\n' "$2" "$3"
     printf '{"type":"user","timestamp":"2026-12-17T22:52:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w4","content":%s}]}}\n' "$(js "Your questions have been answered: $4. You can now continue")"
   } > "$T/$1.jsonl"
-  awrec "$1"; }
+  awrec "$1" "a; I'm away, work on"; }
 JM='{"question":"Mode?","header":"mode-confirm","options":[{"label":"The open list"},{"label":"Stay interactive"}]}'
 JQ="{\"question\":$(js "$QA"),\"header\":\"order\",\"options\":[{\"label\":\"a\"},{\"label\":\"b\"}]}"
 awtwo aw17 "$JM" "$JQ" "\"Mode?\"=\"Stay interactive\", \"$QA\"=\"a; I'm away, work on\""
 amode "'Stay interactive' decides for its call against a later answer" "$T/aw17.jsonl" interactive
 awtwo aw18 "$JQ" "$JM" "\"$QA\"=\"a; I'm away, work on\", \"Mode?\"=\"Stay interactive\""
 amode "... and against an earlier one" "$T/aw18.jsonl" interactive
+# the mode answered in a call leaves no second question waiting, in either order (review of #1118, finding 2)
+apend "... and leaves no question waiting, mode answer first" "$T/aw17.jsonl" none
+apend "... and leaves no question waiting, mode answer last" "$T/aw18.jsonl" none
+# finding 1: an answer is read whole, behind a quoted word and a full stop too
+QQ="a; I'm away, work the \"open list\". Close the session"
+awans aw19 "$(printf '%s' "$QQ")"
+amode "a close word behind a quoted word and a full stop is read (text)" "$T/aw19.jsonl" interactive
+awans aw20 "a; I'm away, work the \"open list\". Then the rest"
+amode "control: the same answer without the close word switches" "$T/aw20.jsonl" autonomous
+# the harness's own field wins over the text: here the text is cut, the field is whole
+awfield() { # <session> <answer> [note]
+  { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w5","name":"AskUserQuestion","input":{"questions":[%s]}}]}}\n' "$JQ"
+    node -e 'const [q,a,n]=process.argv.slice(1);process.stdout.write(JSON.stringify({type:"user",timestamp:"2026-12-17T22:52:00Z",message:{role:"user",content:[{type:"tool_result",tool_use_id:"w5",content:`The user answered: "${q}"="a". Read the answers carefully.`}]},toolUseResult:{answers:{[q]:a},annotations:n?{[q]:{notes:n}}:{}}})+"\n")' "$QA" "$2" "${3:-}"
+  } > "$T/$1.jsonl"
+  if [ -n "${3:-}" ]; then awrec "$1" "$(printf '%s\nNote: %s' "$2" "$3")"; else awrec "$1" "$2"; fi; }
+awfield aw21 "a; I'm away, work the rest"
+amode "an answer is read from the harness's field" "$T/aw21.jsonl" autonomous
+awfield aw22 "a" "I'm away, work the rest"
+amode "... with its note" "$T/aw22.jsonl" autonomous
+awfield aw23 "a; I'm away, work the rest" "but close the session"
+amode "... and a close word in the note counts" "$T/aw23.jsonl" interactive
+# finding 3: "Stay interactive" under a question without the header, in the same call
+JS='{"question":"How to go on?","header":"next","options":[{"label":"The open list"},{"label":"Stay interactive"}]}'
+awtwo aw24 "$JS" "$JQ" "\"How to go on?\"=\"Stay interactive\", \"$QA\"=\"a; I'm away, work on\""
+amode "'Stay interactive' under another question of the call holds against a later absence" "$T/aw24.jsonl" interactive
+awtwo aw25 "$JS" "$JQ" "\"How to go on?\"=\"The open list\", \"$QA\"=\"a; I'm away, work on\""
+amode "control: another option there leaves the absence standing" "$T/aw25.jsonl" autonomous
+# finding 4: a question that begins like its neighbour does not take the neighbour's record
+QB="$QA And how?"
+JB="{\"question\":$(js "$QB"),\"header\":\"how\",\"options\":[{\"label\":\"a\"},{\"label\":\"b\"}]}"
+awtwo aw26 "$JB" "$JQ" "\"$QB\"=\"a; I'm away, work on\", \"$QA\"=\"b\""
+amode "a record of the shorter question does not switch the longer one's answer" "$T/aw26.jsonl" interactive
+LQ="$(printf '%0170d' 0)"
+JL1="{\"question\":\"${LQ}1\",\"header\":\"x\",\"options\":[{\"label\":\"a\"},{\"label\":\"b\"}]}"
+JL2="{\"question\":\"${LQ}2\",\"header\":\"y\",\"options\":[{\"label\":\"a\"},{\"label\":\"b\"}]}"
+awtwo aw27 "$JL1" "$JL2" "\"${LQ}1\"=\"a\", \"${LQ}2\"=\"a; I'm away, work on\""
+printf '{"at":"2026-12-17T22:52:03Z","session":"aw27","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(qrec "${LQ}1" "a")" > "$AW/.claude-state/intent-classifier.jsonl"
+amode "two answers whose records look the same: neither switches" "$T/aw27.jsonl" interactive
+# presence words outrank the record; a negated ask is none (review of #1142). Every record here reads an absence with an order.
+# pcase <session> <prompt> <mode> <pending> <name>
+pcase() { tuser 2026-12-17T23:40:00Z "$2" > "$T/$1.jsonl"
+  prec "$1" 2026-12-17T23:40:03Z "$2" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
+  amode "$5" "$T/$1.jsonl" "$3"; apend "$5" "$T/$1.jsonl" "$4"; }
+P9="ask me nothing, I'm away now, work through the open list"
+pcase aw28 "$P9" autonomous none "'ask me nothing, I'm away, work the list' starts the run"
+pcase aw29 "don't ask me anything, I'm away, work the list" autonomous none "'don't ask me anything' starts the run"
+pcase aw30 "don’t ask me anything, I'm away, work the list" autonomous none "... with a curly apostrophe"
+pcase aw31 "I'm away, work the list and do not ask me" autonomous none "'do not ask me' starts the run"
+pcase aw32 "I'm away, work the list, never ask me" autonomous none "'never ask me' starts the run"
+pcase aw33 "I'm back. Work through the open list" interactive none "control: 'I'm back' stands against the record"
+pcase aw34 "ask me before you start; I'm away 10 min, then work the list" interactive autonomous "'ask me before you start' stands against the record"
+pcase aw35 "questions to me now; after that I'm away, work the list" interactive autonomous "'questions to me now' stands against the record"
+pcase aw36 "I'm back, stop the autonomous mode" interactive none "'I'm back, stop the autonomous mode' leaves no question"
+pcase aw37 "I'm back, don't ask me anything, work the list" interactive none "a presence word beside a negated ask stands"
+pcase aw38 "don't ask me later, ask me now; I'm away soon" interactive autonomous "an ask beside a negated ask stands"
+P10="don't ask me anything, work through the open list"
+tuser 2026-12-17T23:40:00Z "$P10" > "$T/aw39.jsonl"
+prec aw39 2026-12-17T23:40:03Z "$P10" true true false true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "control: a negated ask without an absence switches nothing by itself" "$T/aw39.jsonl" interactive
+apend "a negated ask without an absence opens the question" "$T/aw39.jsonl" autonomous
+cp "$AW/.claude/rules/autonomous-patterns.json" "$T/aw-patterns.json"
+printf '%s\n' '{"mode_confirm": true, "present_patterns": ["\\breporting in\\b"]}' > "$AW/.claude/rules/autonomous-patterns.json"
+pcase aw40 "reporting in, don't ask me anything, work the list" interactive none "an instance's own presence word stands against the record"
+cp "$T/aw-patterns.json" "$AW/.claude/rules/autonomous-patterns.json"
 # an earlier prompt's loose match is not this prompt's record: the hold still says the record is not read yet
 { tuser 2026-12-17T22:55:00Z "I'm away now, work the list"; tuser 2026-12-17T22:56:00Z "I'm away now"; } > "$T/aw13.jsonl"
 prec aw13 2026-12-17T22:55:03Z "I'm away now, work the list" true true false false > "$AW/.claude-state/intent-classifier.jsonl"
@@ -435,7 +530,7 @@ amode "... nor one whose own classifier call failed" "$T/aw8.jsonl" interactive
 ask8() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":%s,"header":"order","options":[{"label":"a"},{"label":"b"}]}]}}]}}\n' "$1" "$(js "$QA")"
   printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s}]}}\n' "$2" "$1" "$(js "Your questions have been answered: \"$QA\"=\"$3\". You can now continue")"; }
 { ask8 x1 2026-12-17T23:20:00Z "a; I'm away, work the list"; tuser 2026-12-17T23:23:00Z "close the session"; ask8 x2 2026-12-17T23:30:00Z "b"; } > "$T/aw9.jsonl"
-printf '{"at":"2026-12-17T23:20:03Z","session":"aw9","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(js "Question: $QA")" > "$AW/.claude-state/intent-classifier.jsonl"
+printf '{"at":"2026-12-17T23:20:03Z","session":"aw9","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(qrec "$QA" "a; I'm away, work the list")" > "$AW/.claude-state/intent-classifier.jsonl"
 printf '{"at":"2026-12-17T23:23:03Z","session":"aw9","mode":"hook","model":{"closes_session":true,"mode_change":true,"mode_on":false,"mode_off":true},"prompt":"close the session"}\n' >> "$AW/.claude-state/intent-classifier.jsonl"
 amode "an earlier answer's order does not switch a later answer to the same question" "$T/aw9.jsonl" interactive
 # the hold waits for the record: the agent's first call comes before the classifier has written it

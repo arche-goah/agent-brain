@@ -14,7 +14,21 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/brain/.claude"
 KEY="$(node -e 'console.log(require(process.argv[1]).keyFor("mac"))' "$(native "$ROOT/helpers/instance-key-gate.cjs")")"
-printf 'process.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
+# the fake gh: `api <path>` answers from $T/api.json (a path it does not know fails like gh does), everything else is the PR
+cat > "$T/gh.js" <<'JS'
+const fs = require('fs'), path = require('path');
+// GH_SLOW = ms per call; every call is logged. The PR's commit list is the `commits/<sha>` answers put together.
+if (process.env.GH_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_SLOW));
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), 'calls.log'), process.argv.slice(2, 4).join(' ') + '\n');
+if (process.argv[2] === 'api' && /^repos\//.test(process.argv[3] || '')) {
+  const f = path.join(path.dirname(process.argv[1]), 'api.json');
+  const all = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
+  const list = Object.entries(all).filter(([k]) => /\/commits\//.test(k)).map(([k, v]) => ({sha: k.split('/').pop(), ...v}));
+  const a = /\/pulls\/67\/commits\?/.test(process.argv[3]) && list.length ? list : all[process.argv[3]];
+  if (a === undefined) { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
+  process.stdout.write(JSON.stringify(a));
+} else process.stdout.write(fs.readFileSync(process.env.PR_JSON, 'utf8'));
+JS
 
 pr() { node -e 'process.stdout.write(JSON.stringify({body: process.argv[1], comments: JSON.parse(process.argv[2]).map((b) => ({body: b}))}))' "$1" "$2" > "$T/pr.json"; }
 probe() { # $1 label, $2 command, $3 block|allow, [$4 OS, default darwin]
@@ -79,12 +93,14 @@ probe "a statement, no request" "$M" allow
 spr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", body: process.argv[1], comments: JSON.parse(process.argv[2]).map((b) => ({body: b}))}))' "$1" "$2" > "$T/pr.json"; }
 printf '{}\n' > "$T/deps.json"
 printf '{"required_os": ["Windows"]}\n' > "$T/deps-win.json"
-sprobe() { # same as probe, with the suite seam: $4 deps file or none, $5 OS
+sprobe() { # same as probe, with the suite seam: $4 deps file or none, $5 OS, $6 text a block must carry
   local out rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$2")}}" \
         | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" \
           MERGE_REQUEST_GATE_GH="$(native "$T/gh.js")" MERGE_REQUEST_GATE_OS="${5-win32}" MERGE_REQUEST_GATE_DEPS="$4" node "$(native "$GATE")" 2>&1); rc=$?
-  if [ "$rc" -eq 2 ]; then [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
+  if [ "$rc" -eq 2 ]; then
+    [ "$3" = block ] || { bad "$1 blocked: ${out:0:160}"; return; }
+    case "$out" in *"${6-}"*) ok "$1 blocks" ;; *) bad "$1 blocks without saying '$6': ${out:0:160}" ;; esac
   else [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block (rc=$rc)"; fi
 }
 D="$(native "$T/deps.json")"
@@ -233,10 +249,70 @@ sprobe "Windows FAIL with pass words after it (control, blocked before too)" "$M
 # 2026-10-28 (#157): an earlier head separated only by "update branch" merges still counts.
 cpr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "fff0000aaa", body: "feat: x", commits: JSON.parse(process.argv[2]), comments: JSON.parse(process.argv[1]).map((b) => ({body: b}))}))' "$1" "$2" > "$T/pr.json"; }
 OKS='["macOS OK at `abc1234`", "Windows OK at `abc1234`"]'
-cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"Merge branch '"'"'main'"'"' into fix/x"}]'
-sprobe "OKs at the head before an update-branch merge" "$M" allow "$D"
+# mapi <second parent is ahead of the base by n> <patch before> <patch after> [<own parent>]: head fff0000aaa merges
+# ba5e000 into the own parent (default abc1234def, the commit the OKs name)
+mapi() { node -e 'const [n, a, b, own] = process.argv.slice(1), f = (p) => ({files: [{filename: "x.py", status: "modified", patch: p}]});
+  process.stdout.write(JSON.stringify({"repos/o/r/commits/fff0000aaa": {parents: [{sha: own}, {sha: "ba5e000"}]},
+    "repos/o/r/commits/abc1234def": {parents: [{sha: "0ld0000"}]}, "repos/o/r/commits/eee1111bbb": {parents: [{sha: "abc1234def"}]},
+    "repos/o/r/compare/main...ba5e000": {ahead_by: Number(n)},
+    ["repos/o/r/compare/ba5e000..." + own]: f(a), "repos/o/r/compare/ba5e000...fff0000aaa": f(b)}))' "$1" "$2" "$3" "${4-abc1234def}" > "$T/api.json"; }
+SAME1=$'@@ -1,2 +1,3 @@\n ctx\n+mine'; SAME2=$'@@ -9,2 +9,3 @@\n other\n+mine'
+mhead() { cpr "$OKS" "$(node -e 'process.stdout.write(JSON.stringify([{oid: "abc1234def", messageHeadline: "fix: x"}, {oid: "fff0000aaa", messageHeadline: process.argv[1]}]))' "$1")"; }
+mapi 0 "$SAME1" "$SAME2"
+# 2026-12-14: git's own line for a merge of the fetched base, and a hand-written one, dropped both OKs
+for h in "Merge branch 'main' into fix/x" "Merge remote-tracking branch 'origin/main' into fix/x" "bring the branch up to date"; do
+  mhead "$h"
+  sprobe "OKs at the head before a base merge named: $h" "$M" allow "$D"
+done
+mapi 0 "$SAME1"$'\n+' "$SAME2"
+sprobe "a base merge that differs by a blank line only (the CHANGELOG of 2026-12-14)" "$M" allow "$D"
+mapi 3 "$SAME1" "$SAME2"
+mhead "Merge branch 'feature-y' into fix/x"
+sprobe "a merged feature branch the base does not hold" "$M" block "$D"
+mapi 0 "$SAME1" "$SAME2"$'\n+slipped in'
+mhead "Merge branch 'main' into fix/x"
+sprobe "a base merge that changes a line of the PR itself" "$M" block "$D"
+# no list of files is no information, on one side or on both (review of #1188: [] equalled [] and the merge passed)
+nofiles() { node -e 'const fs = require("fs"), f = process.argv[1], a = JSON.parse(fs.readFileSync(f, "utf8"));
+  for (const k of process.argv.slice(2)) delete a["repos/o/r/compare/ba5e000..." + k].files; fs.writeFileSync(f, JSON.stringify(a))' "$(native "$T/api.json")" "$@"; }
+mapi 0 "$SAME1" "$SAME2"; nofiles abc1234def fff0000aaa
+sprobe "a base merge with no file list in both compares" "$M" block "$D"
+mapi 0 "$SAME1" "$SAME2"; nofiles fff0000aaa
+sprobe "a base merge with no file list after it" "$M" block "$D"
+# the stated limit: the PR's own line under other context, or whitespace-only lines more
+mapi 0 "$SAME1" "$SAME2"$'\n+   '
+sprobe "a base merge that adds a whitespace-only line (the stated limit)" "$M" allow "$D"
+# <n> base merges back to the OKs: m1 (on abc1234def) .. mn (the head), each merging the next commit of the base
+chain() { node -e 'const fs = require("fs"), n = Number(process.argv[1]), change = Number(process.argv[2] || 0), a = {"repos/o/r/commits/abc1234def": {parents: [{sha: "0ld0000"}]}};
+  const m = (i) => i ? (i === n ? "fff0000aaa" : "aaaa00" + i + "bbb") : "abc1234def", b = (i) => "ba5e00" + i;
+  const d = (from, i) => ({merge_base_commit: {sha: from}, files: [{filename: "x.py", status: "modified", patch: i >= change && change ? "+mine\n+slipped in" : "+mine"}]});
+  for (let i = 1; i <= n; i++) { a["repos/o/r/commits/" + m(i)] = {parents: [{sha: m(i - 1)}, {sha: b(i)}]};
+    a["repos/o/r/compare/main..." + b(i)] = {ahead_by: 0};
+    a[`repos/o/r/compare/${b(i)}...${m(i - 1)}`] = d(b(i - 1), i - 1); a[`repos/o/r/compare/${b(i)}...${m(i)}`] = d(b(i), i); }
+  fs.writeFileSync(process.argv[3], JSON.stringify(a));
+  process.stdout.write(JSON.stringify([...Array(n + 1).keys()].map((i) => ({oid: m(i), messageHeadline: "x"}))))' "$1" "${2:-0}" "$(native "$T/api.json")"; }
+cpr "$OKS" "$(chain 3)"; : > "$T/calls.log"
+sprobe "OKs three base merges back" "$M" allow "$D"
+n=$(grep -c '^api repos' "$T/calls.log"); [ "$n" -le 6 ] && ok "  ... read with $n calls (list, base, after, one per merge)" || bad "three merges cost $n calls"
+for k in 1 2 3; do cpr "$OKS" "$(chain 3 $k)"; sprobe "OKs three base merges back, merge $k changes the PR itself" "$M" block "$D"; done
+cpr "$OKS" "$(chain 3)"
+GH_SLOW=1300 sprobe "OKs three base merges back, gh at 1.3 s per call (Windows, 2026-12-22)" "$M" allow "$D"
+GH_SLOW=2600 sprobe "  ... and at 2.6 s per call" "$M" allow "$D"
+cpr "$OKS" "$(chain 12)"
+sprobe "OKs twelve base merges back, more than are read at once" "$M" allow "$D"
+t0=$(date +%s)
+GH_SLOW=5000 sprobe "the same at 5 s per call: held by the gate itself, with the cause" "$M" block "$D" win32 "GitHub answered too slowly"
+row=$(node -e 'const s = JSON.stringify(require(process.argv[1])), i = s.indexOf("helpers/merge-request-gate.cjs"); process.stdout.write(/"timeout":(\d+)/.exec(s.slice(i))[1])' "$(native "$ROOT/hooks/pretool-gates.json")")
+took=$(( $(date +%s) - t0 )); [ "$took" -lt "$row" ] && ok "  ... in $took s, under the row's $row s" || bad "the hold took $took s, the row gives $row s"
+b=$(node -e 'process.stdout.write(String(require(process.argv[1]).WALK_BUDGET_MS))' "$(native "$GATE")")
+[ "$b" -le $(( row * 1000 - 2000 )) ] && ok "  ... the walk's budget leaves 2 s of the row's limit" || bad "budget $b ms against a row of $row s"
+rm "$T/api.json"
+cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"Merge"}]'
+sprobe "a base merge GitHub does not answer about (rate limit)" "$M" block "$D" win32 "could not be read from GitHub"
+printf '{"repos/o/r/commits/fff0000aaa": {"parents": [{"sha": "abc1234def"}]}}' > "$T/api.json"
 cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"fff0000aaa","messageHeadline":"fix: second change"}]'
 sprobe "OKs at an older head before a real commit" "$M" block "$D"
+mapi 0 "$SAME1" "$SAME2" eee1111bbb
 cpr "$OKS" '[{"oid":"abc1234def","messageHeadline":"fix: x"},{"oid":"eee1111bbb","messageHeadline":"fix: y"},{"oid":"fff0000aaa","messageHeadline":"Merge branch '"'"'main'"'"' into fix/x"}]'
 sprobe "update-branch merge after a real commit past the OK" "$M" block "$D"
 
@@ -249,6 +325,7 @@ rpr '[]' '[]'
 probe "no CI at all (control)" "$M" allow
 rpr '[{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}]' '[]'
 probe "CI red" "$M" block
+probe "CI red, the marker of an answered request does not cover it" "$M # REQUEST-ANSWERED: shared-memory reply 2026-10-24" block
 probe "CI red, marker says why" "$M # CI-RED-OK: flaky runner, rerun green on main" allow
 rpr '[{"name":"lint","status":"IN_PROGRESS","conclusion":""}]' '[]'
 probe "CI still running" "$M" block
@@ -258,6 +335,7 @@ rpr '[{"context":"ci/legacy","state":"FAILURE"}]' '[]'
 probe "a failed commit status" "$M" block
 rpr '[]' "[\"**Finding:** the guard misses \`x\` <!-- instance-key: $KEY -->\"]"
 probe "own finding open" "$M" block
+probe "own finding open, the marker of an answered request does not cover it" "$M # REQUEST-ANSWERED: shared-memory reply" block
 probe "own finding, marker names where it closed" "$M # FINDING-CLOSED: follow-up PR #9" allow
 rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"Fixed at head, OK <!-- instance-key: $KEY -->\"]"
 probe "own finding, later own OK" "$M" allow
@@ -378,6 +456,24 @@ hpr abc1234def0 "[\"The note recommended before merge (at abc1234) is done in ff
 probe "the author's own answer quoting the finding" "$M" allow
 hpr abc1234def0 '["**Finding (builder: the author side) — x**, no head named <!-- instance-key: 0123456789 -->"]'
 probe "a finding that names no head is not judged" "$M" allow
+
+# GitHub gives no answer (2026-12-21): the PR or the suite's dependencies.json unread is a hold, never "nothing checked";
+# a repo WITHOUT the file (HTTP 404) stays no suite
+down() { # $1 label, $2 fake gh, $3 want rc, $4 text the output must carry
+  local out rc
+  out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$T")\",\"tool_input\":{\"command\":\"$M\"}}" \
+        | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac PR_JSON="$(native "$T/pr.json")" MERGE_REQUEST_GATE_GH_DEPS=1 \
+          MERGE_REQUEST_GATE_GH="$(native "$T/$2")" MERGE_REQUEST_GATE_OS=darwin node "$(native "$GATE")" 2>&1); rc=$?
+  [ "$rc" -eq "$3" ] && case "$out" in *"$4"*) true;; *) false;; esac && ok "$1" || bad "$1: rc=$rc ${out:0:200}"
+}
+pr "A small fix." '[]'
+printf 'process.stderr.write("dial tcp: i/o timeout\\n"); process.exit(1)\n' > "$T/gh-down.js"
+answers() { printf 'if (process.argv[2] === "api" && /dependencies/.test(process.argv[3])) { process.stderr.write("%s\\n"); process.exit(1); }\nprocess.stdout.write(require("fs").readFileSync(process.env.PR_JSON, "utf8"))\n' "$1"; }
+answers "dial tcp: i/o timeout" > "$T/gh-nodeps.js"
+answers "gh: Not Found (HTTP 404)" > "$T/gh-404.js"
+down "an unreadable PR is held" gh-down.js 2 "the PR of o/r#67 could not be read"
+down "an unreadable dependencies.json is held" gh-nodeps.js 2 "the dependencies.json"
+down "control: a repo without dependencies.json is no suite and passes" gh-404.js 0 ""
 
 echo
 [ "$fail" -eq 0 ] && echo "test-merge-request-gate: all checks passed" || echo "test-merge-request-gate: FAILURES"

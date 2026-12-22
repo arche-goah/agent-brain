@@ -31,8 +31,8 @@ header names it (`Beleg`, `Evidence`, `Measured`, `Source`; case-insensitive). A
 live doc without such a column cannot carry the field at all: its changed rows are findings.
 
 MODES
-  live-doc-lint.py [--repo DIR]              report every file: rows total · with field ·
-                                             without; exit 0 (the backlog number, never red)
+  live-doc-lint.py [--repo DIR]              report every file: rows total · with field (and how
+                                             many per method) · without; exit 0 (the backlog number, never red)
   live-doc-lint.py --changed <base-ref>      rows the diff against <base-ref> ADDS or CHANGES
                                              must carry the field; old rows are counted only.
                                              Exit 1 on a changed row without it. Built for CI
@@ -103,8 +103,13 @@ def tables(lines):
         yield header, col, rows
 
 
-def has_field(cell):
-    return bool(FIELD.search(cell))
+GRADES = ("measured a/b/a", "measured once", "derived", "assumed")
+
+
+def grade(cell):
+    """The method of the cell's measurement state, one of GRADES; None without the field."""
+    m = FIELD.search(cell)
+    return re.sub(r"\s+", " ", m.group("method").lower()) if m else None
 
 
 def changed_lines(repo, base, rel):
@@ -153,14 +158,16 @@ def lint_file(repo, rel, changed):
     with open(os.path.join(repo, rel), encoding="utf-8", errors="replace") as fh:
         lines = fh.read().splitlines()
     rep = {"file": rel, "rows": 0, "with_field": 0, "without_field": 0,
+           "grades": dict.fromkeys(GRADES, 0),
            "tables_without_evidence_column": 0, "findings": []}
     for header, col, rows in tables(lines):
         if col is None:
             rep["tables_without_evidence_column"] += 1
         for lineno, cells in rows:
             rep["rows"] += 1
-            ok = col is not None and col < len(cells) and has_field(cells[col])
-            if ok:
+            state = grade(cells[col]) if col is not None and col < len(cells) else None
+            if state:
+                rep["grades"][state] += 1
                 rep["with_field"] += 1
                 continue
             rep["without_field"] += 1
@@ -202,7 +209,10 @@ def main():
                           "base": a.changed, "files": reports, "findings": findings}))
     else:
         for r in reports:
-            print(f"{r['file']}: {r['rows']} rows, {r['with_field']} with measurement state, "
+            print(f"{r['file']}: {r['rows']} rows, {r['with_field']} with measurement state"
+                  # a row that says `assumed` has the field and no measurement: the count alone read as measured
+                  # (2026-12-21, a suite: "164 with measurement state", most of them assumed)
+                  + (" (" + ", ".join(f"{n} {g}" for g, n in r["grades"].items() if n) + ")" if r["with_field"] else "") + ", "
                   f"{r['without_field']} without"
                   + (f", {r['tables_without_evidence_column']} table(s) without evidence column"
                      if r["tables_without_evidence_column"] else ""))

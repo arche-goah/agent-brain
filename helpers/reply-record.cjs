@@ -33,6 +33,21 @@ const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 /** The record's identity of the whole reply, written by reply-classifier.cjs next to the 600-character tail. */
 const replySha1 = (s) => crypto.createHash('sha1').update(fold(s)).digest('hex');
 
+/** ON DEMAND (audit-audit 2026-12-21 AA-10): a reader that has a hit asks for the reading of THIS reply by dropping an
+ * empty file; reply-classifier.cjs --on-demand runs its model only for a reply that was asked for. The reader's own hit is
+ * the trigger, so no second copy of its words decides whether the model runs. Written before the reader looks whether the
+ * log is fresh: a week without a request would otherwise age the log and no request would ever be made again. */
+const requestDir = (log) => path.join(path.dirname(log), 'reply-requests');
+const requestFile = (log, session, text) => path.join(requestDir(log),
+  crypto.createHash('sha1').update(`${session}\n${fold(text)}`).digest('hex'));
+function requestReading(log, session, text) {
+  try {
+    if (!fs.existsSync(log)) return;   // no classifier writes here
+    fs.mkdirSync(requestDir(log), { recursive: true });
+    fs.writeFileSync(requestFile(log, session, text), '');
+  } catch (e) { /* CHECK-OK: no request = no record in time; the caller's words decide */ }
+}
+
 function tailLines(file, bytes) {
   const size = fs.statSync(file).size;
   const start = Math.max(0, size - bytes);
@@ -76,6 +91,7 @@ function recordOf(file, session, text, field) {
 function replyReading(cwd, session, text, field, waitMs = Number(process.env.REPLY_RECORD_WAIT_MS || 7000)) {
   if (!session || !fold(text)) return null;
   const file = process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+  requestReading(file, session, text);
   try { if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return null; } catch (e) { return null; }  // CHECK-OK: not wired = words
   const until = Math.min(Date.now() + waitMs, T0 + BUDGET_MS);
   for (;;) {
@@ -123,4 +139,4 @@ function seenAll(reply, hits) {
   return hits.length > 0 && hits.every((h) => seen.includes(fold(h).toLowerCase()));
 }
 
-module.exports = { replyReading, recordOf, earlierReadings, seenAll, replySha1, SEEN };
+module.exports = { replyReading, recordOf, earlierReadings, seenAll, replySha1, SEEN, requestReading, requestFile, requestDir };
