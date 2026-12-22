@@ -54,6 +54,8 @@ after the tag (`close`) they go in ONE BY ONE, in this order:
     ledger writes it onto the PR as the label.
   * ready = not a draft, no conflict with the branch (mergeStateStatus DIRTY), CI green at the head - read by
     helpers/merge-request-gate.cjs `ciNotGreen`, the reader the merge itself passes (node missing = not read = not ready).
+  * a high-risk PR gets no merge command, it waits with the reason: the other side's review, then the builder's fresh deep
+    read (docs/content-review.md, Merge trains). Whether both are done is read in its thread; this list does not judge it.
   * the merged-state proof is the stamp of scripts/core-merge-lint.sh (<head>-<branch sha>.ok, the PR's base merged
     in): a stamp for the branch's CURRENT head = fresh; a stamp for the same PR head on an older branch head = the base
     moved, re-run before the merge (GitHub does not re-run a PR's CI on a base move); none = run it (seconds when the
@@ -293,8 +295,9 @@ def check(root, clone, version):
 
 
 PRIORITY = re.compile(r"^priority:\s*(\d+)$", re.I)
-QUEUE_FIELDS = "number,title,headRefName,headRefOid,isDraft,labels,mergeStateStatus,statusCheckRollup"
+QUEUE_FIELDS = "number,title,headRefName,headRefOid,isDraft,labels,mergeStateStatus,statusCheckRollup,body,files,changedFiles"
 CI_READER = Path(os.environ.get("RELEASE_SCOPE_CI_READER") or HERE.parent / "helpers" / "merge-request-gate.cjs")  # env: fixture seam
+RISK_READER = HERE.parent / "helpers" / "content-review-gate.cjs"
 
 
 def priority(labels):
@@ -319,6 +322,22 @@ def ci_state(pr):
         return ""
     m = re.search(r"not green at the head: ([^\n]*?)\.?\s*$", r.stderr, re.M)
     return f"CI not green: {m.group(1)}" if m else f"CI not read (rc {r.returncode})"
+
+
+def risk_wait(pr):
+    """'' for a low or medium PR, else why no merge command is printed: high risk goes in only after two reads
+    (docs/content-review.md, Merge trains). The risk is content-review-gate's prRisk: the higher of the `Risk:` line and
+    the files' floor. Said, never held; an unread risk is not taken for a low one."""
+    try:
+        r = subprocess.run(["node", "-e", "const g=require(process.argv[1]);let s='';process.stdin.on('data',d=>{s+=d})"
+                            ".on('end',()=>console.log(g.RISKS[g.prRisk(JSON.parse(s))]))", str(RISK_READER)],
+                           input=json.dumps(pr), capture_output=True, text=True, encoding="utf-8", timeout=20)
+        risk = r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):  # CHECK-OK: an unread risk waits below, it never counts as low
+        risk = ""
+    if risk in ("low", "medium"):
+        return ""
+    return ("high risk: first the other side's review, then the builder's fresh deep read" if risk == "high" else "risk not read")
 
 
 def queue_prs(clone, branch):
@@ -391,6 +410,9 @@ def queue(root, clone, repo, branch):
             ci = ci_state(p)
             if ci:
                 why.append(ci)
+            risk = risk_wait(p)
+            if risk:
+                why.append(risk)
         odd_note = f"; label {', '.join(odd)} not read (form priority:<n>)" if odd else ""
         title = (p.get("title") or "")[:60]
         if why:

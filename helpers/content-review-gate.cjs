@@ -138,7 +138,7 @@ const labelsAt = (c) => (String((c && (c.createdAt || c.submittedAt)) || '9') < 
 function modelLine(text) {
   const rest = (/^\s*(?:[-*>]\s*)*(?:\*\*)?model(?:\*\*)?(?:[ \t]*\([^)\n]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?([^\n]*)/im.exec(String(text || '')) || [])[1];
   if (rest === undefined) return undefined;
-  const words = rest.replace(/<!--[\s\S]*?-->/g, ' ').replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
+  const words = require('./os-review.cjs').withoutComments(rest).replace(/[*`]/g, ' ').split(/\s+/).filter(Boolean);
   return words.find((w) => tier(w) >= 0) || words[0];
 }
 

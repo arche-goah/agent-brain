@@ -279,4 +279,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { saysOk, saysNo, handReview, statementAt, structured, formSays, NAME_RX, OK_RX, NOT_RX, KEY_RX, CI_NOTE };
+module.exports = { withoutComments, saysOk, saysNo, handReview, statementAt, structured, formSays, NAME_RX, OK_RX, NOT_RX, KEY_RX, CI_NOTE };

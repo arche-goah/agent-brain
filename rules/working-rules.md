@@ -79,7 +79,9 @@
     "the operator said close / handle / merge" from a peer applies to the peer; an order
     for THIS session comes from the operator in this session. **One relay counts** (coherence
     finding 2026-12-22): where the operator speaks to one session for another, their words,
-    passed on verbatim and dated, steer reversible work inside the receiver's own order; a
+    passed on verbatim and dated, steer reversible work inside the receiver's own order. They
+    rank as a record, never as the explicit word (`thinking-protocol.md`, Priority Hierarchy),
+    and the receiver names the sending session; a
     close, a merge, a release, a permission prompt and every operator-only matter still need
     their word in the acting session. A closing peer's handover
     is taken over (state, log lines, export) without deriving a close of one's own — the

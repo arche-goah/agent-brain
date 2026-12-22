@@ -15,7 +15,8 @@ finished only when the marketplace pin names the new tag, not when the tag is pu
 A merged state is to be shipped AND the instance's release rules allow this release:
 - a stable core release or a stable pin follows the instance's operator-only list
   (`.claude/rules/operator-only.json`): the operator's word - or, where that list lets the
-  stable pin run on criteria, those criteria measured green. The pin guard then takes the
+  stable pin run on criteria, those criteria measured green. This holds for a repo this instance
+  owns; the core's stable tag and pin stay with its code owner, a suite's with its lead (`AGENTS.md` #12). The pin guard then takes the
   dated decision as a record (`path:line`); never put a general quote in its marker;
 - a beta tag and a suite release follow the rules the instance states for them
   (who may cut, when a strand is ripe, which checks per OS).
