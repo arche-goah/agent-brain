@@ -341,6 +341,7 @@ not resolve for a native process — the process reads nothing, and a gate that 
 BLOCK stays silent, which the fixture cannot distinguish from a gate working correctly.
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
+known:     scripts/test-person-text.sh=1
 known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-pr-form.sh=1
 known:     scripts/test-open-end-check.sh=1
