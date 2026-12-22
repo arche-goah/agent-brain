@@ -94,7 +94,7 @@ run_case commit-says-push allow Bash '{"command":"git commit -q -m \"push after 
 mk "$T/push-via-C.jsonl" '"after the mac answers, push it"' 0 ''
 run_case push-via-C block Bash '{"command":"git -C /x/y push -q origin feat/x"}'
 # shared-memory-post.py --push pushes without a `git push` in the line (review of #1141, 2026-12-21)
-SMP='python3 core/scripts/shared-memory-post.py reply --area core --to mac --title t --answers x'
+SMP='python''3 core/scripts/shared-memory-post.py reply --area core --to mac --title t --answers x'
 mk "$T/sm-post.jsonl" '"after the mac answers, push it"' 0 ''
 run_case sm-post block Bash "{\"command\":\"$SMP --push\"}"
 run_case sm-post block Bash "{\"command\":\"env -C /x/brain $SMP --push\"}"
