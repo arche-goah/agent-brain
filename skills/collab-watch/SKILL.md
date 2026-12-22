@@ -148,16 +148,20 @@ opt-out and holds for that session only.
    workflow makes CI look alive — the guard refuses that form). A second branch as a control comes BEFORE any outage diagnosis.
 4. **Merge when both sides said yes — whoever comes first** (operator decision 2026-10-11:
    a ready PR that waits for one particular person "hangs for nothing"). Shared work is
-   merged by whichever party gets to it first, once ALL of these hold: the author reported
-   it done (or verified it live), the other side reviewed it OK, CI is green, the repo's
-   conventions are met, and the reviewed commit IS the head. Leave a one-line comment in
+   merged by whichever party gets to it first, once ALL of these hold: it is no draft, the
+   other side reviewed it OK, CI is green, the repo's conventions are met, and the reviewed
+   commit IS the head. **A PR that is no draft is reported done** (operator decision
+   2026-12-22: holding an approved PR for one more "done" makes no sense): no separate word
+   of the author is asked for. What holds it is the draft state or the author's word in the
+   thread ("wait", "one more commit"); a commit that comes after the merge is a new PR. Leave a one-line comment in
    the PR saying who merged and on which two OKs. Exceptions are the instance's merge rules
    (a jointly owned core: its maintainers merge after the counter-check); releases (tag,
    pin) stay with the repo's owner. Never with own open findings, never over a request in
    the PR body addressed to this machine ("please counter-check on macOS") that no comment
    of this instance answered — `helpers/merge-request-gate.cjs` holds the merge. Merge
    with `--match-head-commit <reviewed sha>` in the repo's style (merge vs. squash).
-   "CI green" speaks about code, never about whether the author is done.
+   "CI green" speaks about code only: it replaces neither the review nor a look at the
+   draft state and the thread.
    **A refused merge is a decision, not an obstacle:** when the permission layer refuses
    `gh pr merge`, do NOT re-issue it as `gh api -X PUT …/pulls/<nr>/merge` or any other
    form — that launders the refusal. Report it and get the operator's word (an earlier
