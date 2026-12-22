@@ -9,8 +9,9 @@
 #   full-run     every 3 h (operator 2026-12-10, question tool: "3h"): if train/next moved, its push run is green and the head has no full run yet (green or
 #                running), start CI by workflow_dispatch on it. A cut then finds the full run already green. Not per
 #                merge: a merge burst would start a full run each (the operator's "not the whole state on every merge").
-#   retry-infra  when a full run on train/next fails ONLY because a job got no runner, rerun its failed jobs, up to five
-#                times (release 2.1.16: one macOS shard got no runner three times in a row, one rerun was not enough).
+#   retry-infra  when a full run on train/next fails ONLY because a job got no runner, rerun its failed jobs, up to
+#                attempt 40. GitHub ends such a job after 15 minutes (measured 2026-12-22, three attempts), so only a new
+#                attempt asks again: about ten hours of asking without a session. GitHub allows 50 re-runs per run.
 name: train-full-run
 on:
   schedule:
@@ -45,7 +46,7 @@ jobs:
       github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_branch == 'train/next' &&
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.run_attempt < 6
+      github.event.workflow_run.run_attempt < 40
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
