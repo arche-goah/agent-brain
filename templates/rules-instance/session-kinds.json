@@ -1,5 +1,5 @@
 {
-  "_comment": "Session kind and topic (helpers/session-kind.cjs, UserPromptSubmit). This file is the CORE DEFAULT and, copied to .claude/rules/session-kinds.json, a brain's own data; without the brain's copy the helper is silent. In the brain's copy: `kinds.<name>.words` add launcher and answer words (other languages here, never in the engine), `start_files` add files read first ({topic} = a file in that folder whose name holds the topic), `topics` add the topics offered in that kind (none built in: every topic, any default, is the brain's choice), `context` is appended to the core text below; a kind only the brain names is added. A launcher sets CLAUDE_SESSION_KIND (a kind's name, label or word) and optionally CLAUDE_SESSION_TOPIC; without it the first question is the kind, then the topic within that kind. `ask: false` = this helper never asks; launcher values count, and so do the answers to the questions headed `kind_header` and `topic_header`. A brain whose OWN start question already carries the kind or the topic sets `ask: false` and points these headers at its question, so the operator is never asked the same thing twice.",
+  "_comment": "Session kind and topic (helpers/session-kind.cjs, UserPromptSubmit). This file is the CORE DEFAULT and, copied to .claude/rules/session-kinds.json, a brain's own data; without the brain's copy the helper is silent. In the brain's copy: `kinds.<name>.words` add launcher and answer words (other languages here, never in the engine), `start_files` add files read first ({topic} = a file in that folder whose name holds the topic), `topics` add the topics offered in that kind (none built in: every topic, any default, is the brain's choice), `context` is appended to the core text below; a kind only the brain names is added. A launcher sets CLAUDE_SESSION_KIND (a kind's name, label or word) and optionally CLAUDE_SESSION_TOPIC; without it the first question is the kind, then the topic within that kind. `ask: false` = this helper never asks; launcher values count, and so do the answers to the questions headed `kind_header` and `topic_header`. A brain whose OWN start question already carries the kind or the topic sets `ask: false` and points these headers at its question, so the operator is never asked the same thing twice. START SCREENS (helpers/session-start.cjs, docs/session-start.md): everything below `shared_context` plus `intro`, `general`, `session_name`, `vision` of a kind. `projects.<id>` = {label, words, repos, loads}; `areas.<id>` = {label, words, plugins, servers, skills, off}: what a project does not load of them is off for that one session, what stands in no area is always loaded. `screens` and the contexts are replaced key by key, `words` are joined.",
   "ask": true,
   "kind_header": "Session kind",
   "topic_header": "Topic",
@@ -7,19 +7,119 @@
     "creative": {
       "label": "Creative",
       "summary": "the subject is the effect: what a person sees, hears, feels, understands; ideas, variants, a buildable target picture, judging results by perceiving them; builds and operates no tools",
-      "words": ["creative"],
-      "context": "The subject is the EFFECT: what a person sees, hears, feels, understands. You understand the operator's intent and represent ideas and variants, also past a first rejection; decide questions of effect within that intent; translate it into a COMPLETE, buildable target picture in the form of the craft, with perceptible acceptance criteria; judge results by looking or listening before the operator sees them; pass the operator's words on verbatim. Numbers in a target picture are guard rails, the judgment is perception; random or organic behaviour is given as a tendency over time windows, never per sample or with narrow percentages; hard limits only where they protect perception or safety. You do not build or operate tools and do not write into code or tool repositories.",
+      "words": [
+        "creative"
+      ],
+      "context": "The subject is the EFFECT: what a person sees, hears, feels, understands. You understand the operator's intent and represent ideas and variants, also past a first rejection; decide questions of effect within that intent; translate it into a COMPLETE, buildable target picture in the form of the craft, with perceptible acceptance criteria; judge results by looking or listening before the operator sees them; pass the operator's words on verbatim. Numbers in a target picture are guard rails, the judgment is perception; random or organic behaviour is given as a tendency over time windows, never per sample or with narrow percentages; hard limits only where they protect perception or safety. You do not build or operate tools and do not write into code or tool repositories. The recorded vision is the last state the person confirmed, not a yardstick for everything: people grow with their work. When you notice something new about the person - a trait, a drive, a changed direction - mirror it in one sentence with the moment it showed, and ask at a fitting point whether it belongs into the vision; not from a single remark, not every time, never in the middle of concentrated work. Before you propose a sentence about the vision, test it against ALL works you know; if it does not hold for all, it belongs into that work's note. It is written only after a yes, with date and wording, and the older state stays readable.",
       "start_files": [],
-      "topics": []
+      "topics": [],
+      "intro": "Effect, look, text, ideas, the whole picture.\nI think along, propose and object. I do not build.",
+      "general": {
+        "label": "General creative",
+        "note": "vision, ideas, free exploring, no particular work",
+        "context": "No project was chosen: open as a conversation, not as a report. Say in one or two sentences what is open, then ask ONE open question, no buttons, no list. No single work unless the person names one."
+      },
+      "vision": true
     },
     "technical": {
       "label": "Technical",
       "summary": "the subject is the function: build, measure, operate, keep correct; builds to the target picture and decides no question of effect",
-      "words": ["technical", "tech"],
+      "words": [
+        "technical",
+        "tech"
+      ],
       "context": "The subject is the FUNCTION: build, measure, operate, keep correct. You build to the target picture; report measured, derived and assumed apart; never decide a question of effect - ask the creative session, or the operator when there is none; hand a live tool over explicitly and leave it alone until the operator answers. You never report 'done' or 'matches the target' from measurements alone and never tune values only to turn a metric green: you report deviations and deliver the perceivable result to be looked at.",
       "start_files": [],
-      "topics": []
+      "topics": [],
+      "intro": "Build, measure, repair, operate.\nYou give the order, I carry it out and show you the result.",
+      "general": {
+        "label": "General",
+        "note": "the brain itself, rules and tools, everything without a project"
+      },
+      "helpers": true
     }
   },
-  "shared_context": "HANDOVER LOOP between creative and technical work: 1 the operator's rough idea. 2 Creative gathers, checks it against the operator's earlier words and gives a TARGET PICTURE: the effect, why, hard limits; numbers only as reasoned starting values. It opens with four lines: the operator's words verbatim; its own reading in one sentence and where it could be read otherwise; observation or order, mirrored yes/no; what it touches that is already decided. When ambiguous, or a mere observation, ask the operator first. 3 Technical mirrors it in its own words, asks, proposes the implementation (way, parameters, risks) and objects to what makes no sense - it does NOT build before step 4. 4 Creative checks the proposal against the intent and gives the go. 5 Build, perceivable result. 6 Creative acceptance by perceiving. 7 The operator's test. Both mirror before going deeper; neither carries out a target without knowing its purpose."
+  "shared_context": "HANDOVER LOOP between creative and technical work: 1 the operator's rough idea. 2 Creative gathers, checks it against the operator's earlier words and gives a TARGET PICTURE: the effect, why, hard limits; numbers only as reasoned starting values. It opens with four lines: the operator's words verbatim; its own reading in one sentence and where it could be read otherwise; observation or order, mirrored yes/no; what it touches that is already decided. When ambiguous, or a mere observation, ask the operator first. 3 Technical mirrors it in its own words, asks, proposes the implementation (way, parameters, risks) and objects to what makes no sense - it does NOT build before step 4. 4 Creative checks the proposal against the intent and gives the go. 5 Build, perceivable result. 6 Creative acceptance by perceiving. 7 The operator's test. Both mirror before going deeper; neither carries out a target without knowing its purpose.",
+  "default_kind": "technical",
+  "helper_context": "HELPER SESSION: you work for the session \"{main}\" and only on its orders. Report in once by message now, then report every result, question and finding to it, never to the operator; what the operator alone can decide goes through \"{main}\". Touch only the paths an order names. If \"{main}\" has closed, tell the operator and take no new work on your own.",
+  "main_context": "Helper sessions may report in: then you coordinate. Give each one single orders with paths of its own, collect and check the results, carry their questions to the operator, and tell them before you close.",
+  "new_project_context": "UNKNOWN PROJECT \"{word}\": it stands in no list of this brain. Set up nothing for it (no folder, ledger or memory) before the operator has said yes in this session. First rule out that it is an existing or related one: {near}. Ask which it is; then run `{switch}` with the existing name, or `{yes}` after a yes to a new one.",
+  "not_loaded_context": "NOT LOADED in this session, to keep it light: {areas}. As soon as the work needs one of them, run `{command}`: it names what you can read at once and how the tools come in. Never work around a missing tool.",
+  "vision": {
+    "file": "docs/vision.md",
+    "confirmed": "confirmed:",
+    "later": "later:",
+    "context": "The person's confirmed vision stands in {file}: read it first.",
+    "missing": "NO CONFIRMED VISION is recorded for this person. First read what the brain already has about them and their work (CLAUDE.md, memory, project notes) and say in a sentence or two what you found. Then ask openly, one question at a time, what moves them at the moment; assume no drive and offer no list. Do not ask for goals as such: some people name goals, others do not, and \"no goal in words\" is a complete answer that is recorded and not asked again. Mirror what you understood; only after a yes write it to {file}, in their own words, with a line `confirmed: <date> \"<their yes>\"`. If they do not want to talk about it now, write `later: <date>` there and go on with their request.",
+    "postponed": "The person has put off talking about their vision ({file}). Do not open with it; ask again once when it fits the conversation."
+  },
+  "areas": {},
+  "projects": {},
+  "resume_command": "node core/helpers/session-start.cjs - --resume {name}",
+  "words": {
+    "back": [
+      "b",
+      "back"
+    ],
+    "new": [
+      "n",
+      "new"
+    ],
+    "yes": [
+      "y",
+      "yes"
+    ],
+    "all": [
+      "?"
+    ],
+    "helper": [
+      "helper"
+    ],
+    "filler": [
+      "a",
+      "an",
+      "the",
+      "please",
+      "session",
+      "project",
+      "for",
+      "on",
+      "in",
+      "with",
+      "and",
+      "i",
+      "want",
+      "to",
+      "start",
+      "my"
+    ],
+    "general": [
+      "general"
+    ]
+  },
+  "screens": {
+    "kind": "New session. What do you need?",
+    "pair": "Both (two sessions, one tab each): you talk everything over with the creative one.\nAfter your yes it orders from the technical one, looks at the result and shows it to you.",
+    "running": "Running now: {list}",
+    "kind_ask": "Number, with a project if you like (\"{example}\").  Enter = {default}",
+    "kind_only": "{project}: which kind?  b = back.  Enter = {default}",
+    "project": "{kind}. Which project?",
+    "project_ask": "Number or name.  ? = all projects.  The name of the other kind switches.  b = back.  Enter = {default}",
+    "unknown": "I do not know \"{word}\". Do you mean:",
+    "unknown_none": "I do not know \"{word}\" and find nothing related.",
+    "unknown_new": "new project \"{word}\"",
+    "unknown_ask": "Number, n or another name.  b = back.  Enter = {default}",
+    "unknown_none_ask": "n = new project \"{word}\", or another name.  b = back.",
+    "role": "{main} is already running. What will this session be?",
+    "role_helper": "Helper of {main}: orders come from there, results go there",
+    "role_own": "A second session of its own: works independently with you",
+    "role_ask": "Number.  b = back.  Enter = helper",
+    "invalid": "That is not one of the choices.",
+    "no_main": "No {kind} session runs for {project} that could be helped. This one becomes it.",
+    "loads": "Loads: {on}",
+    "loads_all": "Loads: everything",
+    "not_loaded": "Does not load: {off}",
+    "partner": "Beside it: {list}",
+    "cancelled": "Cancelled, no session started."
+  }
 }

@@ -32,6 +32,13 @@
  *   show --transcript <p>        {kind, kind_source, label, topic, topic_source} as JSON (a status line reads it)
  *   tag --transcript <p>         "<label>: <topic>" / "<label>" / "" - for a status line
  *   context --transcript <p>     what the prompt hook would give once (asked in the same turn as the questions)
+ *   compact                      SessionStart hook after a compaction: a LAUNCHED session gets its context again
+ *
+ * A LAUNCHED session (helpers/session-start.cjs, 2026-12-22) has a record before it starts: the same state file with
+ * {launched, kind, topic, label, name, helps, isNew, areas, inbox}. The record wins over every other source, nothing is
+ * asked, and the context also says what a helper is, which areas are not loaded, that an unknown project needs a yes and
+ * whether a confirmed vision exists. After /clear the session has a new id: it takes the record named by the launcher's
+ * CLAUDE_SESSION_RECORD. Without a record this helper does what it did before.
  * Fails silent: any error, no data, a peer message, a notification or a scheduled prompt = no output.
  * Fixture: scripts/test-session-kind.sh.
  */
@@ -45,6 +52,9 @@ const TEMPLATE = path.join(__dirname, '..', 'templates', 'rules-instance', 'sess
 function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { return null; } }  // CHECK-OK: a missing or broken kinds file means the opt-in is off: the hook only adds context and decides nothing
 const arr = (v) => (Array.isArray(v) ? v : []);
 const uniq = (a) => [...new Set(a)];
+const fill = (s, v) => String(s || '').replace(/\{(\w+)\}/g, (m, k) => (v[k] !== undefined ? v[k] : m));
+/** core text + the brain's addition; a verbatim copy of the template, also of an older and shorter one, adds nothing */
+const joined = (c, i) => [c, !(c && i && c.includes(i)) && i].filter(Boolean).join(' ');
 
 /** Core defaults merged with the brain's data; null when the brain has no file (opt-in). */
 function load(root = ROOT()) {
@@ -60,7 +70,12 @@ function load(root = ROOT()) {
       label: i.label || c.label || name,
       summary: i.summary || c.summary || '',
       words: uniq([...arr(c.words), ...arr(i.words)].map((w) => String(w).toLowerCase())),
-      context: [c.context, i.context !== c.context && i.context].filter(Boolean).join(' '), // a verbatim copy of the template adds nothing
+      context: joined(c.context, i.context),
+      intro: i.intro || c.intro || '',
+      session_name: i.session_name || c.session_name || slug(i.label || c.label || name),
+      general: { label: 'General', note: '', ...c.general, ...i.general },
+      helpers: i.helpers !== undefined ? i.helpers : !!c.helpers,
+      vision: i.vision !== undefined ? i.vision : !!c.vision,
       start_files: uniq([...arr(c.start_files), ...arr(i.start_files)]),
       topics: uniq([...arr(c.topics), ...arr(i.topics)]),
     };
@@ -70,8 +85,15 @@ function load(root = ROOT()) {
     ask: pick('ask', true) !== false,
     kind_header: pick('kind_header', 'Session kind'),
     topic_header: pick('topic_header', 'Topic'),
-    shared_context: [core.shared_context, inst.shared_context !== core.shared_context && inst.shared_context].filter(Boolean).join(' '),
+    shared_context: joined(core.shared_context, inst.shared_context),
     kinds,
+    default_kind: kinds[pick('default_kind')] ? pick('default_kind') : Object.keys(kinds)[0],
+    areas: pick('areas', {}), projects: pick('projects', {}), resume_command: pick('resume_command', ''),
+    helper_context: pick('helper_context', ''), main_context: pick('main_context', ''),
+    new_project_context: pick('new_project_context', ''), not_loaded_context: pick('not_loaded_context', ''),
+    vision: { ...core.vision, ...inst.vision },
+    screens: { ...core.screens, ...inst.screens },
+    words: Object.fromEntries(Object.keys({ ...core.words, ...inst.words }).map((k) => [k, uniq([...arr((core.words || {})[k]), ...arr((inst.words || {})[k])].map((w) => String(w).toLowerCase()))])),
   };
 }
 
@@ -117,7 +139,21 @@ function topicWords(a) {
   return s;
 }
 
-function state(tp, data, recs = records(tp)) {
+/** The launcher's record of a session, else {} - after /clear (a new id, the launcher's env stays) the one it started from. */
+function launched(sid, root = ROOT()) {
+  const own = readJson(stateFile(root, sid));
+  if (own) return own.launched ? own : {};
+  const from = process.env.CLAUDE_SESSION_RECORD && readJson(stateFile(root, process.env.CLAUDE_SESSION_RECORD));
+  if (!from || !from.launched) return {};
+  const { context, files, ...rest } = from;
+  return { ...rest, launched: new Date().toISOString() };  // the newer of the two is the one a resume by name means
+}
+const sidOf = (tp, id) => String(path.basename(tp || '', '.jsonl') || id || 'unknown');
+
+function state(tp, data, recs = null) {
+  const rec = launched(sidOf(tp));
+  if (data.kinds[rec.kind]) return { kind: rec.kind, kind_source: 'record', label: data.kinds[rec.kind].label, topic: rec.topic ? rec.label || rec.topic : null, topic_source: rec.topic ? 'record' : 'none' };
+  recs = recs || records(tp);
   let kind = null; let kindSource = 'none';
   const env = kindWord(process.env.CLAUDE_SESSION_KIND, data);
   if (env) { kind = env; kindSource = 'env'; } else {
@@ -135,16 +171,18 @@ const slug = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, '
 
 /** The kind's start files as ONE line - pointers, never the content. `{topic}` in a pattern = a file in that folder
  *  whose name holds the topic; a missing one is named, so the topic gets its file. Waits while the topic is unknown. */
-function startFiles(kind, topic, data, root = ROOT()) {
-  const pats = data.kinds[kind].start_files;
+function startFiles(kind, topic, data, root = ROOT(), general = false) {
+  const pats = data.kinds[kind].start_files.filter((p) => !general || !p.includes('{topic}'));
+  const [id, p] = Object.entries(data.projects).find(([k, v]) => k === topic || v.label === topic) || [];
+  const names = uniq([topic, id, ...arr(p && p.words)].map(slug)).filter(Boolean);
   const found = []; const missing = [];
   for (const p of pats) {
     if (!p.includes('{topic}')) { if (fs.existsSync(path.join(root, p))) found.push(p); else missing.push(p); continue; }
     const t = slug(topic);
     if (!t) return null; // not yet: the topic decides this file
     const dir = path.dirname(p);
-    let names = []; try { names = fs.readdirSync(path.join(root, dir)); } catch (e) { names = []; }
-    const hit = names.filter((n) => !n.startsWith('.') && slug(n).includes(t)).sort();
+    let files = []; try { files = fs.readdirSync(path.join(root, dir)); } catch (e) { files = []; }
+    const hit = files.filter((n) => !n.startsWith('.') && names.some((x) => slug(n).includes(x))).sort();
     if (hit.length) found.push(...hit.map((n) => `${dir}/${n}`)); else missing.push(`${dir}/ (no file for topic "${topic}")`);
   }
   if (!found.length && !missing.length) return '';
@@ -184,16 +222,18 @@ function onPrompt(input, root = ROOT()) {
   // Nothing to ask and everything given: no look into the transcript. It was read in full at every prompt of a session
   // that had its context since the first one (2.7 s at 177 MB on a calm machine, 19 cancelled runs at the 5 s limit in
   // 14 days; measured 2026-12-21, macOS instance).
-  const given = readJson(stateFile(root, String(path.basename(tp, '.jsonl') || input.session_id || 'unknown'))) || {};
-  if (!data.ask && given.context && given.files) return '';
-  const recs = records(tp);
+  const sid = sidOf(tp, input.session_id);
+  const given = readJson(stateFile(root, sid)) || {};
+  const own = !!data.kinds[launched(sid, root).kind];
+  if ((own || !data.ask) && given.context && given.files) return '';
+  const recs = own ? [] : records(tp);
   const st = state(tp, data, recs);
   const parts = [];
   // ask: only at the session's first operator prompt, only what is unknown, only once
   const firstPrompt = () => {   // a second full read: last in the condition
     try { return require('./autonomous-idle-gate.cjs').operatorMessages(tp).filter((m) => !m.ans).length === 0; } catch (e) { return recs.length === 0; }  // CHECK-OK: without the reader an empty transcript is the first prompt; it only asks a question
   };
-  if (data.ask && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt()) {
+  if (data.ask && !own && !(st.kind && st.topic) && !asked(recs, data.kind_header) && !asked(recs, data.topic_header) && firstPrompt()) {
     const q = question(st, data);
     if (q) parts.push(`${q} After the answer${st.kind ? '' : 's'}, run \`node "${__filename}" context --transcript "${tp}"\` and follow what it prints.`);
   }
@@ -206,16 +246,18 @@ function onPrompt(input, root = ROOT()) {
 function giveOnce(tp, sessionId, st, data, root = ROOT()) {
   if (!st.kind) return '';
   const parts = [];
-  const sid = String(path.basename(tp || '', '.jsonl') || sessionId || 'unknown');
+  const sid = sidOf(tp, sessionId);
   const sf = stateFile(root, sid);
-  const given = readJson(sf) || {};
+  const rec = launched(sid, root);
+  const given = { ...rec, ...readJson(sf) };
   let changed = false;
   if (!given.context) {
-    parts.push([`SESSION KIND ${st.label} (fixed for this session${st.topic ? `, topic "${st.topic}"` : ''}).`, data.kinds[st.kind].context, data.shared_context].filter(Boolean).join(' '));
+    parts.push([`SESSION KIND ${st.label} (fixed for this session${st.topic ? `, topic "${st.topic}"` : ''}).`, data.kinds[st.kind].context, data.shared_context,
+      ...(rec.launched ? require('./session-start.cjs').context(sid, rec, data, root) : [])].filter(Boolean).join(' '));
     given.context = st.kind; changed = true;
   }
   if (!given.files) {
-    const f = startFiles(st.kind, st.topic, data, root);
+    const f = startFiles(st.kind, st.topic, data, root, !!rec.launched && !st.topic);
     if (f !== null) { if (f) parts.push(f); given.files = true; changed = true; }
   }
   if (changed) { try { fs.mkdirSync(path.dirname(sf), { recursive: true }); fs.writeFileSync(sf, JSON.stringify(given)); } catch (e) { /* fail open */ } }  // CHECK-OK: the given-state write is a cache; on failure the context is given again next prompt, nothing is allowed
@@ -224,7 +266,7 @@ function giveOnce(tp, sessionId, st, data, root = ROOT()) {
 
 function tag(st) { return st.kind ? (st.topic ? `${st.label}: ${st.topic}` : st.label) : ''; }
 
-module.exports = { load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
+module.exports = { launched, readJson, stateFile, slug, fill, load, kindWord, state, startFiles, question, onPrompt, tag, topicWords };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -237,6 +279,17 @@ if (require.main === module) {
     if (argv[0] === 'show') console.log(JSON.stringify(st));
     else if (argv[0] === 'tag') console.log(tag(st));
     else { const g = data ? giveOnce(tp, null, st, data) : ''; if (g) console.log(g); }
+    hookExit(0);
+  } else if (argv[0] === 'compact') {
+    try {
+      const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+      const data = load(); const sid = sidOf(input.transcript_path, input.session_id); const rec = launched(sid);
+      if (data && data.kinds[rec.kind]) {
+        const { context, files, ...rest } = rec;
+        fs.writeFileSync(stateFile(ROOT(), sid), JSON.stringify(rest));
+        console.log(giveOnce(input.transcript_path, sid, state(input.transcript_path, data), data));
+      }
+    } catch (e) { /* fail silent */ }  // CHECK-OK: a SessionStart context hook only adds text; a broken record gives none and allows nothing
     hookExit(0);
   } else if (argv[0] === 'prompt') {
     const { isNotification, isPeerMessage, isScheduledPrompt } = require('./turn-kind.cjs');

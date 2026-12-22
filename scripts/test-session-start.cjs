@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+// covers: session-start, session-kind, session-scope
+/**
+ * Fixture for helpers/session-start.cjs and the record it shares with session-kind.cjs and session-scope.cjs.
+ * Every group has its counter-case: what must stay silent, unasked or unloaded next to what must appear.
+ * The real start runs too, with a stub `claude` on PATH that prints its arguments and settings; no session, no network.
+ * Usage: node scripts/test-session-start.cjs   (exit 0 = pass, last line RESULT <pass>/<total>)
+ */
+'use strict';
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { spawnSync } = require('child_process');
+const CORE = path.resolve(__dirname, '..');
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'session-start-'));
+const B = path.join(T, 'brain'); const CFG = path.join(T, 'cfg');
+let pass = 0; let total = 0;
+const ok = (name, cond, got) => { total++; if (cond) pass++; console.log(`  ${cond ? 'OK ' : 'FAIL'} ${name}${cond ? '' : `: ${typeof got === 'string' ? got : JSON.stringify(got)}`}`); };
+const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v)); };
+process.on('exit', () => fs.rmSync(T, { recursive: true, force: true }));
+
+for (const k of ['CLAUDE_SESSION_KIND', 'CLAUDE_SESSION_TOPIC', 'CLAUDE_SESSION_RECORD']) delete process.env[k];
+Object.assign(process.env, { CLAUDE_PROJECT_DIR: B, CLAUDE_CONFIG_DIR: CFG, SESSION_AREAS_ALIVE: '11,12,13' });
+const kindHook = path.join(CORE, 'helpers', 'session-kind.cjs'); const startFile = path.join(CORE, 'helpers', 'session-start.cjs');
+const K = require(kindHook); const S = require(startFile); const scope = require(path.join(CORE, 'helpers', 'session-scope.cjs'));
+
+const DATA = {
+  projects: {
+    website: { label: 'Website', words: ['web', 'homepage'], repos: ['acme-site'], loads: ['browser'] },
+    'river-light': { label: 'River Light', loads: { creative: [], technical: ['stage'] } },
+    'creative-coding': { label: 'Creative Coding' },
+  },
+  areas: {
+    browser: { label: 'Browser', plugins: ['web@m'], servers: ['playwright'], skills: ['dataviz'] },
+    stage: { label: 'Stage', plugins: ['stage@m', 'shared@m'], servers: ['desk'] },
+    print: { label: '3D print', plugins: ['print@m', 'shared@m'], off: { disableClaudeAiConnectors: true } },
+  },
+};
+const rules = path.join(B, '.claude', 'rules', 'session-kinds.json');
+const recDir = path.join(B, '.claude-state', 'session-kind');
+const recs = () => (fs.existsSync(recDir) ? fs.readdirSync(recDir) : []).map((f) => ({ id: f.slice(0, -5), ...JSON.parse(fs.readFileSync(path.join(recDir, f))) }));
+const reset = () => { fs.rmSync(path.join(B, '.claude-state'), { recursive: true, force: true }); fs.rmSync(CFG, { recursive: true, force: true }); };
+const live = (pid, id, name, rec) => { write(path.join(CFG, 'sessions', `${pid}.json`), { pid, sessionId: id, name, status: 'idle' }); write(path.join(recDir, `${id}.json`), { launched: '2026-01-02T00:00:00Z', name, ...rec }); };
+
+/** plan() with typed lines; an unexpected extra question throws. -> {args, rec, env, text} */
+async function go(argv, lines) {
+  const said = []; const left = [...(lines || [])];
+  const ask = lines && (async () => { if (!left.length) throw new Error('asked once more: ' + said.slice(-6).join(' | ')); return left.shift(); });
+  try {
+    const p = await S.plan(argv, B, K.load(B), ask, (t) => said.push(t));
+    const i = p.args.indexOf('--settings');
+    return { ...p, left: left.length, text: said.join('\n'), set: i >= 0 ? JSON.parse(fs.readFileSync(p.args[i + 1])) : null };
+  } catch (e) { return { error: e.message, args: [], rec: {}, env: {}, text: said.join('\n'), set: null }; }
+}
+const context = (id) => spawnSync('node', [kindHook, 'context', '--transcript', path.join(T, `${id}.jsonl`)], { encoding: 'utf8', env: process.env }).stdout;
+
+(async () => {
+  write(path.join(B, '.claude', 'rules', 'ledgers.json'), { ledgers: ['docs/garden/open.md', 'other/x.md'] });
+  write(path.join(B, 'docs', 'archive-tower', 'x.md'), 'x');
+  let r;
+
+  console.log('- no data: claude starts as without the launcher');
+  r = await go(['-'], []); ok('no question, no argument, no record', !r.error && !r.args.length && !Object.keys(r.env).length && !recs().length, r);
+  r = await go(['-', '--model', 'x'], []); ok('arguments pass through', r.args.join(' ') === '--model x', r);
+  r = await go(['technical'], []); ok('a kind word is dropped, not sent as a prompt', !r.args.length, r);
+  write(rules, DATA);
+
+  console.log('- screens');
+  r = await go(['-'], ['']); ok('Enter = default kind, general, everything loaded', r.rec.kind === 'technical' && !r.rec.topic && !r.set && r.rec.name === 'technical-general', r);
+  ok('id, name and record belong together', r.args.join(' ') === `--session-id ${r.env.CLAUDE_SESSION_RECORD} --name technical-general` && recs()[0].id === r.env.CLAUDE_SESSION_RECORD, r.args);
+  r = await go(['-'], ['2', '']); ok('2, Enter = general creative', r.rec.kind === 'creative' && !r.rec.topic, r);
+  r = await go(['-'], ['2 website']); ok('kind and project in one line', r.rec.kind === 'creative' && r.rec.topic === 'website' && r.left === 0, r);
+  r = await go(['-'], ['please homepage technical']); ok('kind word last, filler, a project word', r.rec.kind === 'technical' && r.rec.topic === 'website', r);
+  r = await go(['-'], ['creative coding', '1']); ok("a project's name wins over a kind word, only the kind is asked", r.rec.topic === 'creative-coding' && r.rec.kind === 'technical', r);
+  r = await go(['-'], ['general creative']); ok('the general label is a choice', r.rec.kind === 'creative' && !r.rec.topic, r);
+  r = await go(['creative'], ['river light']); ok('kind given: only the project is asked', r.rec.topic === 'river-light', r);
+  r = await go(['creative', 'garden'], []); ok('both given, a ledger folder is a project: nothing asked', r.rec.topic === 'garden' && !r.error, r);
+  r = await go(['technical'], ['creative', 'web']); ok('the other kind word switches on the project screen', r.rec.kind === 'creative' && r.rec.topic === 'website', r);
+  r = await go(['technical'], ['99', '???', '1']); ok('a wrong number and mere signs are refused', r.rec.kind === 'technical' && !r.rec.topic && r.text.includes('not one of the choices'), r);
+  r = await go(['technical'], ['?', '1']); ok('? lists every project', /Garden|garden/.test(r.text), r.text);
+
+  console.log('- way back');
+  r = await go(['-'], ['1', 'b', '2', 'web']); ok('back from the project screen to the kind', r.rec.kind === 'creative' && r.rec.topic === 'website', r);
+  r = await go(['technical'], ['b', '2', '']); ok('back reaches the screen the command skipped', r.rec.kind === 'creative', r);
+  r = await go(['-'], ['1 wibsite', 'b', '2', 'b', '1', 'web']); ok('back forgets the word typed there', r.rec.kind === 'technical' && r.rec.topic === 'website', r);
+
+  console.log('- no new project without a yes');
+  r = await go(['-'], ['1 wbesite', '']); ok('a swapped letter: Enter takes the related one', r.rec.topic === 'website' && !r.rec.isNew, r);
+  ok('the question names it', r.text.includes('Do you mean') && r.text.includes('Website'), r.text);
+  r = await go(['technical', 'tower'], ['']); ok('a folder no list knows is related too', r.rec.topic === 'archive-tower' && !r.rec.isNew, r);
+  r = await go(['technical', 'zzqx'], ['', 'n']); ok('nothing related: Enter is refused, n makes it', r.rec.topic === 'zzqx' && r.text.includes('not one of the choices'), r);
+  r = await go(['technical', 'zzqx'], []); ok('after the yes it is known', r.rec.topic === 'zzqx' && !r.error, r);
+  r = await go(['technical', 'yykw'], ['web']); ok('another name instead', r.rec.topic === 'website' && r.rec.kind === 'technical', r);
+  r = await go(['technical', 'webshop'], null); ok('nobody to ask: marked unconfirmed', r.rec.isNew === true && !r.rec.inbox, r);
+  const nu = r.env.CLAUDE_SESSION_RECORD; let c = context(nu);
+  ok('the session must ask first, with the related names', c.includes('UNKNOWN PROJECT "webshop"') && c.includes('Website') && c.includes(`yes --session ${nu}`), c);
+  ok('an unconfirmed name is no known project', !S.projects(B, K.load(B)).has('webshop'));
+  S.confirmNew(nu, B); ok('after the yes it is', S.projects(B, K.load(B)).has('webshop'));
+
+  console.log('- what is loaded');
+  r = await go(['technical', 'website'], []);
+  ok('other areas are off, own ones stay', JSON.stringify(r.set) === JSON.stringify({ enabledPlugins: { 'stage@m': false, 'shared@m': false, 'print@m': false }, disabledMcpjsonServers: ['desk'], disableClaudeAiConnectors: true }), r.set);
+  const web = r.env.CLAUDE_SESSION_RECORD; c = context(web);
+  ok('the session knows what is missing and how to get it', c.includes('Stage (stage), 3D print (print)') && c.includes(`area <name> --session ${web}`), c);
+  ok('inbox words of the project', JSON.stringify(r.rec.inbox) === JSON.stringify(['website', 'Website', 'web', 'homepage', 'acme-site']), r.rec.inbox);
+  r = await go(['technical', 'river light'], []); ok('a plugin of an area that is on stays, although another area names it', !('shared@m' in r.set.enabledPlugins) && r.set.enabledPlugins['print@m'] === false && r.set.skillOverrides.dataviz === 'user-invocable-only', r.set);
+  r = await go(['creative', 'river light'], []); ok('per kind: the creative one loads none', r.set.enabledPlugins['stage@m'] === false, r.set);
+  r = await go(['technical', 'garden'], []); ok('a project without areas loads everything', !r.set && !context(r.env.CLAUDE_SESSION_RECORD).includes('NOT LOADED'), r);
+  write(path.join(B, '.claude', 'settings.local.json'), { disabledMcpjsonServers: ['old'] });
+  r = await go(['technical', 'website'], []); ok('a server the brain has switched off stays off', r.set.disabledMcpjsonServers.join() === 'old,desk', r.set);
+
+  console.log('- more later, other kind');
+  write(path.join(CFG, 'plugins', 'installed_plugins.json'), { plugins: { 'stage@m': [{ installPath: path.join(T, 'stage') }] } });
+  write(path.join(T, 'stage', 'skills', 'dimmer', 'SKILL.md'), 'x');
+  const rr = () => K.launched(web, B);
+  let t = S.area('Stage', web, B, K.load(B)); ok('names the readable skill files and the resume', t.includes('dimmer') && t.includes('--resume technical-website'), t);
+  ok('an unknown area names those there are', S.area('nope', web, B, K.load(B)).includes('browser, stage, print') && rr().areas.join() === 'stage');
+  r = await go(['-', '--resume', web], []); ok('the resume has the area', !('stage@m' in r.set.enabledPlugins) && r.set.enabledPlugins['print@m'] === false && r.args.slice(-2).join(' ') === `--resume ${web}`, r);
+  ok('the text is not given again without a reason', context(web) === '', context(web));
+  t = S.change('creative', '', web, B, K.load(B)); ok('switch keeps project and areas, renames', rr().kind === 'creative' && rr().topic === 'website' && rr().name === 'creative-website' && rr().areas.join() === 'stage', rr());
+  c = context(web); ok('the new kind gives its text', c.includes('The subject is the EFFECT') && !c.includes('The subject is the FUNCTION'), c);
+  t = S.change('technical', 'websitte', web, B, K.load(B)); ok('switch to an unknown project changes nothing', t.includes('no known project') && rr().kind === 'creative', t);
+  r = await go(['-', '--resume', 'someone-else'], []); ok('a session not started here resumes as it is', r.args.join(' ') === '--resume someone-else' && !r.set, r);
+
+  console.log('- helpers');
+  reset(); const A = 'aaaaaaaa-0000-4000-8000-000000000001';
+  live(12, A, 'technical-website', { kind: 'technical', topic: 'website', label: 'Website' });
+  r = await go(['technical', 'website'], ['']); ok('its technical session runs: Enter = helper', r.rec.helps === A && r.rec.name === 'technical-website-helper-1', r);
+  const h = r.env.CLAUDE_SESSION_RECORD; c = context(h);
+  ok('a helper reports to its main, not to the operator', c.includes('you work for the session "technical-website"') && !c.includes('Helper sessions may report in'), c);
+  ok('the main coordinates and is no helper', context(A).includes('Helper sessions may report in'));
+  live(11, h, 'technical-website-helper-1', { kind: 'technical', topic: 'website', helps: A });
+  r = await go(['technical', 'helper website'], []); ok('a second helper, for the main and not for the first helper', r.rec.helps === A && r.rec.name === 'technical-website-helper-2', r);
+  r = await go(['technical', 'website'], ['2']); ok('2 = a second one of its own', !r.rec.helps && r.rec.name === 'technical-website-2', r);
+  r = await go(['creative', 'website'], []); ok('a creative session is not asked for the role', !r.rec.helps && r.rec.name === 'creative-website' && r.text.includes('technical-website (idle)'), r);
+  r = await go(['-'], ['2 helper web']); ok('a helper is never creative', r.rec.kind === 'technical' && r.rec.helps === A, r);
+  r = await go(['technical', 'helper garden'], []); ok('nobody to help: it becomes the session itself, and says so', !r.rec.helps && r.rec.topic === 'garden' && r.text.includes('could be helped'), r);
+  process.env.SESSION_AREAS_ALIVE = '11'; r = await go(['technical', 'website'], []); ok('a closed main is not running', !r.error && !r.rec.helps, r); process.env.SESSION_AREAS_ALIVE = '11,12,13';
+  const tp = path.join(T, `${h}.jsonl`); fs.writeFileSync(tp, '<system-reminder id="m1">from-name="technical-website"</system-reminder>');
+  let sc = scope.scopeOf(B, tp, [{ s: 'hello' }]); ok('the scope reader sees the choice and counts its orders', sc && sc.of === 'technical-website' && sc.orders === 1, sc);
+  ok('a typed clearing ends it', scope.scopeOf(B, tp, [{ s: 'you are no longer a helper' }]) === null);
+  ok('the main has no scope', scope.scopeOf(B, path.join(T, `${A}.jsonl`), [{ s: 'hello' }]) === null);
+
+  console.log('- vision');
+  reset(); const cv = async () => { const x = await go(['creative', 'website'], []); return context(x.env.CLAUDE_SESSION_RECORD); };
+  c = await cv(); ok('none: read first, then ask openly', c.includes('NO CONFIRMED VISION') && c.includes('docs/vision.md'), c);
+  const V = path.join(B, 'docs', 'vision.md');
+  write(V, '# Vision\nto be confirmed: some day\n'); c = await cv(); ok('a file that confirms nothing counts as none', c.includes('NO CONFIRMED VISION'), c);
+  write(V, 'later: 2026-01-02\n'); c = await cv(); ok('put off: not opened with it', c.includes('has put off') && !c.includes('NO CONFIRMED'), c);
+  write(V, 'x\r\nconfirmed: 2026-01-02 "yes"\r\n'); c = await cv(); ok('confirmed: read it', c.includes('read it first') && !c.includes('NO CONFIRMED'), c);
+  fs.rmSync(V); r = await go(['technical', 'website'], []); const fresh = await go(['technical', 'website'], []); ok('a technical session is not asked', !context(r.env.CLAUDE_SESSION_RECORD).includes('VISION'));
+
+  console.log('- the hook of a launched session');
+  const hook = (verb, id, env) => spawnSync('node', [kindHook, verb], { encoding: 'utf8', env: { ...process.env, ...env }, input: JSON.stringify({ prompt: 'hello', transcript_path: path.join(T, `${id}.jsonl`), session_id: id }) }).stdout;
+  const id = fresh.env.CLAUDE_SESSION_RECORD; c = hook('prompt', id);
+  ok('first prompt: context, no question', c.includes('SESSION KIND Technical') && !c.includes('AskUserQuestion'), c);
+  const gen = await go(['creative'], ['']); c = hook('prompt', gen.env.CLAUDE_SESSION_RECORD);
+  ok('the general area opens as a conversation and is not asked for a topic', c.includes('No project was chosen') && !c.includes('AskUserQuestion'), c);
+  ok('second prompt: silent', hook('prompt', id) === '');
+  ok('after a compaction it is given again', hook('compact', id).includes('SESSION KIND Technical'));
+  const compactHooks = JSON.parse(fs.readFileSync(path.join(CORE, 'hooks', 'hooks.json'))).hooks.SessionStart.filter((e) => e.matcher === 'compact').flatMap((e) => e.hooks);
+  ok('the plugin calls it after a compaction', compactHooks.some((x) => x.command.endsWith('session-kind.cjs" compact')), compactHooks);
+  ok('then silent again', hook('prompt', id) === '');
+  const n = '99999999-0000-4000-8000-000000000009'; c = hook('prompt', n, { CLAUDE_SESSION_RECORD: id });
+  ok('after /clear the new id takes the record', c.includes('SESSION KIND Technical') && K.launched(n, B).name === 'technical-website', c);
+  ok('a session not started here is asked as before', hook('prompt', 'plain').includes('"Session kind"'));
+  ok('and gets nothing after a compaction', hook('compact', 'plain') === '');
+  const old = JSON.parse(fs.readFileSync(path.join(CORE, 'templates', 'rules-instance', 'session-kinds.json'))).kinds.creative.context;
+  write(rules, { ...DATA, kinds: { creative: { context: old.slice(0, old.indexOf(' The recorded vision')) } } });
+  ok('a copy of the older, shorter core text is not doubled', K.load(B).kinds.creative.context === old);
+  write(rules, { ...DATA, screens: { kind: 'Neue Session?' }, kinds: { technical: { label: 'Technisch', words: ['technisch'] } }, words: { filler: ['bitte'] } });
+  r = await go(['-'], ['bitte web technisch']); ok("the brain's texts and words", r.text.includes('Neue Session?') && r.rec.name === 'technisch-website', r);
+  write(rules, DATA);
+
+  if (process.platform !== 'win32') {
+    console.log('- the real start, with a stub claude');
+    const bin = path.join(T, 'bin'); write(path.join(bin, 'claude'), '#!/bin/sh\necho "ARGS $*"\necho "REC $CLAUDE_SESSION_RECORD KIND $CLAUDE_SESSION_KIND"\nexit 7\n'); fs.chmodSync(path.join(bin, 'claude'), 0o755);
+    const real = (args) => spawnSync('node', [startFile, 'start', ...args], { encoding: 'utf8', input: '', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, CLAUDE_SESSION_KIND: 'creative' } });
+    let p = real(['technical', 'website']); ok('settings, id and name arrive, the inherited kind does not, the exit code comes back', /ARGS --settings \S+ --session-id [\w-]{36} --name technical-website/.test(p.stdout) && /REC [\w-]{36} KIND \n/.test(p.stdout) && p.status === 7, p);
+    p = real(['-']); ok('no terminal, nothing named: plain claude', p.stdout.startsWith('ARGS \nREC  KIND'), p);
+    // a real terminal: the screens, the hand-over of the keyboard, and closing the input without an answer
+    write(path.join(T, 'terminal.py'), 'import os,pty,sys\npid,fd=pty.fork()\nif pid==0: os.execvp("node",["node",sys.argv[1],"start","-"])\nout=b""\nkeys=[k.encode().decode("unicode_escape").encode() for k in sys.argv[2:]]\nwhile True:\n  try: d=os.read(fd,4096)\n  except OSError: break\n  if not d: break\n  out+=d\n  if keys and out.count(b"> ")>=sys.argv[2:].__len__()-len(keys)+1: os.write(fd,keys.pop(0))\nsys.stdout.write(out.decode())\nsys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))\n');
+    const tty = (keys) => spawnSync('python3', [path.join(T, 'terminal.py'), startFile, ...keys], { encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    p = tty(['2\\n', 'web\\n']); ok('on a terminal: both screens, then claude', /Creative\. Which project\?[\s\S]*ARGS .*--name creative-website/.test(p.stdout) && p.status === 7, p);
+    const before = recs().length; p = tty(['\\x04']); ok('input closed: no session, no record', p.stdout.includes('Cancelled') && !p.stdout.includes('ARGS') && p.status === 1 && recs().length === before, p);
+  }
+  console.log(`RESULT ${pass}/${total}`);
+  process.exitCode = pass === total ? 0 : 1;
+})();

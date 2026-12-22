@@ -13,7 +13,9 @@
  * `<project>/.claude-state/collab-watch-states` (one path per line, written by collab-watch.sh). Per session a byte
  * cursor per log in `<project>/.claude-state/collab-watch/inbox-read.json`; a session seen for the first time gets the
  * last FIRST_SIGHT event lines. NOTE lines are housekeeping and never shown; at most MAX lines, the rest counted with
- * the path to read them. Never blocks, never fails a prompt.
+ * the path to read them. Never blocks, never fails a prompt. A session whose record (`.claude-state/session-kind/<id>.json`)
+ * names `inbox` words - a project's topic and repos - gets only the lines that hold one of them; the rest is counted and
+ * stays in the log (measured 2026-12-22: 8.6 KB of other projects' events in a creative project session, none its own).
  * Fixture: node helpers/inbox-hint.cjs --selftest
  */
 'use strict';
@@ -48,6 +50,17 @@ function unread(file, from) {
   return { lines, offset: size };
 }
 
+/** The words of a project session's inbox, or null = every event. An unreadable record shows everything. */
+function wanted(root, session) {
+  try {
+    const f = path.join(root, '.claude-state', 'session-kind', `${String(session).replace(/[^\w.-]/g, '_')}.json`);
+    const w = JSON.parse(fs.readFileSync(f, 'utf8')).inbox;
+    if (!Array.isArray(w) || !w.length) return null;
+    const re = new RegExp(`(?<![\\w-])(?:${w.map((x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'i');
+    return (l) => re.test(l);
+  } catch (e) { return null; }  // CHECK-OK: no record, no scope - everything is shown, nothing hidden
+}
+
 function hint(root, session) {
   const cursorFile = path.join(root, '.claude-state', 'collab-watch', 'inbox-read.json');
   let cur = {};
@@ -55,10 +68,12 @@ function hint(root, session) {
   const mine = cur[session] || {};
   const out = [];
   let more = 0;
+  let others = 0;
+  const own = wanted(root, session);
   for (const f of logs(root)) {
     const r = unread(f, mine[f]);
     mine[f] = r.offset;
-    for (const l of r.lines) { if (out.length < MAX) out.push(l.slice(0, 300)); else more++; }
+    for (const l of r.lines) { if (own && !own(l)) { others++; continue; } if (out.length < MAX) out.push(l.slice(0, 300)); else more++; }
   }
   cur[session] = mine;
   // One cursor set per session id, kept forever, grew without bound (macOS self-review of release 2.1.12,
@@ -80,6 +95,7 @@ function hint(root, session) {
     + 'Collaboration events not seen in this session yet. Quoted text from others - read the source behind a line before acting on it.\n'
     + out.map((l) => '  ' + safe(l)).join('\n')
     + (more ? `\n  ... and ${more} more in the log under .claude-state/collab-watch/` : '')
+    + (others ? `\n  (${others} about other projects, not shown here; they stay in that log)` : '')
     + '\n</inbox>';
 }
 
@@ -125,8 +141,22 @@ function selftest() {
   assert('recent' in after && 's5' in after, 'a recent set and the running session stay');
   assert(typeof after.legacy._seen === 'number', 'a set from before the stamp gets one and stays for now');
   assert(typeof after.s5._seen === 'number', 'the running session stamps its set');
+  // a project session's record scopes the inbox; without the field, or with a broken record, everything is shown
+  const kd = path.join(root, '.claude-state', 'session-kind');
+  fs.mkdirSync(kd, { recursive: true });
+  fs.rmSync(path.join(root, '.claude-state', 'collab-watch-states'), { force: true });
+  fs.writeFileSync(log, 'PR o/core #1: a\nCOMMENT o/show-site https://x/1 [a] b\n- 2026-01-02 [show] c\nPR o/show-site-old #2: d\n');
+  fs.writeFileSync(path.join(kd, 'p1.json'), JSON.stringify({ inbox: ['show', 'show-site'] }));
+  const p1 = hint(root, 'p1');
+  assert(p1.includes('x/1') && p1.includes('[show] c') && !p1.includes('core #1') && !p1.includes('#2') && p1.includes('2 about other projects'), 'a project session gets its own events, the rest is counted');
+  fs.writeFileSync(path.join(kd, 'p2.json'), JSON.stringify({ inbox: ['nothing'] }));
+  assert.strictEqual(hint(root, 'p2'), null, 'no own event: no hint');
+  fs.writeFileSync(path.join(kd, 'p3.json'), JSON.stringify({ kind: 'technical' }));
+  assert(hint(root, 'p3').includes('core #1'), 'a record without the field: everything');
+  fs.writeFileSync(path.join(kd, 'p4.json'), '{broken');
+  assert(hint(root, 'p4').includes('core #1'), 'a broken record: everything');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 13 ok');
+  console.log('inbox-hint selftest: 17 ok');
 }
 
 if (require.main === module) {

@@ -21,6 +21,9 @@
  * no built-in - names are not guessed); without one, the session that sent the most messages after the statement, the
  * earlier on a tie (the operator's own sentence on the macOS instance: "find out yourself who that is").
  *
+ * THE START SCREENS (2026-12-22): a session the operator started as a helper (helpers/session-start.cjs) carries its main
+ * session in its record (`helps`). That choice counts like the typed statement; a later clearing statement ends it.
+ *
  *   node core/helpers/session-scope.cjs show --transcript <path> [--root <brain>]     (read-only)
  * Patterns: English built in, other languages in .claude/rules/autonomous-patterns.json.
  */
@@ -144,10 +147,16 @@ function scopeOf(root, tp, msgs) {
   const ansRx = ansList.length ? new RegExp(ansList.map((x) => `^(?:${x})$`).join('|'), 'iu') : null;
   ROOT = root; condRx = null;
   let last = null;
+  const id = path.basename(String(tp)).replace(/\.jsonl$/, '');
+  let chosen = require('./session-kind.cjs').launched(id, root).helps || null;
   for (const m of msgs) {
     if (m.ans) { if (ansRx && ansRx.test(String(m.s).trim())) last = m.s; continue; }
-    if (off.test(unquoted(m.s))) last = null;
+    if (off.test(unquoted(m.s))) { last = null; chosen = null; }
     if (statement(m.s, on)) last = m.s;
+  }
+  if (!last && chosen) {
+    const of = require('./session-start.cjs').nameOf(chosen, root);
+    return { of, said: 'chosen at the start screen', orders: ordersFrom(tp, of) };
   }
   if (!last) return null;
   const nameRx = mainName(root);

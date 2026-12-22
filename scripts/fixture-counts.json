@@ -35,6 +35,11 @@
   "test-review-duty.sh": 43,
   "test-session-helpers.sh": 53,
   "test-session-kind.sh": 43,
+  "test-session-start.cjs": {
+   "Linux": 75,
+   "Windows": 71,
+   "macOS": 75
+  },
   "test-shared-working-copy-guard.sh": 72,
   "test-skill-gate.sh": 30,
   "test-stop-checks.sh": 33,
