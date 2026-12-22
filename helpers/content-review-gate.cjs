@@ -754,7 +754,9 @@ function memberVerdicts(text) {
  * changes - and the release waited for a formal line per member that nobody writes. A held member now counts as reviewed
  * when EVERY key that holds it did so at the member's merged head (what was merged was read) and approved another member
  * of this release later, at that member's merged head, both on a model the HELD member's risk allows, and that follow-up says it
- * answers the member: a body line `Follow-up to ... #<n>`, or a member line `#<n>: approve - <reason>` in the approve.
+ * answers the member: a member line `#<n>: approve - <reason>` in the approve, or a body line `Follow-up to ... #<n>` when
+ * the hold counts exactly ONE blocking finding in its review block. With more, or with no count, the body line does not
+ * say which of them the follow-up closes, so only the reviewer's own member line does.
  * Not when an approve of that key there says the member is open (saysOpen), nor when the key wrote anything later in
  * either thread that is not a plain approve; a comment without a key counts for the key whose login posted it.
  * LIMIT (named): the body is read as it stands at the merge, so an author can add the `Follow-up to` line after the
@@ -783,7 +785,8 @@ function answeredBy(n, held, others) {
     others.some((m) => m.good && m.own.okBy.some((o) => {
     if (o.key !== h.key || !(when(h.c) && when(o.c) > when(h.c)) || !namesSha(o.t, m.sha) || tier(modelLine(o.t)) < least) return false;
     const line = memberVerdicts(o.t)[n];
-    if (!(line && line.ok) && !proseLines(m.p.body).some((l) => FOLLOW_UP_RX.test(l) && namesPr(l.split(/\.\s/)[0], n))) return false;
+    const one = (RB.parse(text(h.c)) || {}).findings === 1;
+    if (!(line && line.ok) && !(one && proseLines(m.p.body).some((l) => FOLLOW_UP_RX.test(l) && namesPr(l.split(/\.\s/)[0], n)))) return false;
     const theirs = (p) => [...(p.comments || []), ...(p.reviews || [])].filter((c) => {
       const k = KEY_RX.exec(text(c));
       return k ? k[1].toLowerCase() === h.key : login(c) === login(h.c);
@@ -906,7 +909,8 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   return block(`${t.repo}#${t.nr} - ${r ? `the review at the head by ${r.key} does not judge every member` : `no review at the head ${head.slice(0, 7)}, and not every member has its own review by another instance at the head it was merged with`}:\n` +
     (none.length ? `  no verdict line: ${none.map((n) => '#' + n).join(', ')}\n` : '') +
     (held.length ? `  held by the member's own review: ${held.map((n) => '#' + n).join(', ')} - lifted by an approve of the same side in ` +
-      `that thread, or on a later member of this release whose body has a line \`Follow-up to #<n>\`\n` : '') +
+      `that thread, or on a later member of this release whose body has a line \`Follow-up to #<n>\` (more than one blocking finding: a line ` +
+      `\`#<n>: approve - <reason>\` in that approve)\n` : '') +
     (unread.length ? `  not read from GitHub (their reviews are unknown, not missing - run the same merge again): ${unread.map((n) => '#' + n).join(', ')}\n` : '') +
     (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
     `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +

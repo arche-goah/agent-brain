@@ -788,10 +788,13 @@ C="cccccccccc"
 # thr: $1 nr, $2 head, $3 body, $4 changed file, $5 base, $6 comma list of <file>@<date>[@<login>, default b-gh]
 thr() { node -e 'const fs=require("fs"); const [body, head, file, base, list]=process.argv.slice(1); process.stdout.write(JSON.stringify({body: body+"\n<!-- instance-key: '"$A"' -->", headRefOid: head, baseRefName: base, files: [{path: file}], reviews: [], comments: list.split(",").filter(Boolean).map((e) => { const [f, d, l]=e.split("@"); return {body: fs.readFileSync(f, "utf8"), createdAt: d, author: {login: l||"b-gh"}}; })}))' "$3" "$2" "$4" "$5" "$6" > "$T/pr-$1.json"; }
 # rx: a review with prose of its own: $1 file, $2 sha, $3 verdict, $4 prose, [$5 key], [$6 model]
+# hx: a hold the same way with its review block, $7 = the blocking findings it counts (default 1)
+hx() { rx "$@"; printf '<!-- review: kind=content verdict=changes-requested head=%s model=%s os=- findings=%s members=- -->\n<!-- instance-key: %s -->\n' "$2" "${6:-claude-opus-5-5}" "${7:-1}" "${5:-$B}" > "$T/hx.tail"
+  { sed 's/ <!-- instance-key.*//' "$T/$1"; cat "$T/hx.tail"; } > "$T/hx.all"; mv "$T/hx.all" "$T/$1"; }
 rx() { printf 'Content review.\n%s\n\n%s\nVerdict: %s\nModel: %s <!-- instance-key: %s -->\n' "$4" "$GOOD" "$3 at $2" "${6:-claude-opus-5-5}" "${5:-$B}" > "$T/$1"; }
 say() { printf '%s\n%s\n' "$2" "${3-<!-- instance-key: $B -->}" > "$T/$1"; }
 D1=2026-12-01T10:00:00Z; D2=2026-12-02T10:00:00Z; D3=2026-12-03T10:00:00Z
-rx f-hold.md "${a2:0:7}" "changes requested" "One finding: the late fix drops a case."
+hx f-hold.md "$a2" "changes requested" "One finding: the late fix drops a case."
 rx f-ok.md "${b1:0:7}" approve "Read the diff and the three findings it answers, all measured."
 base() { R7=high; FILE8=helpers/x-gate.cjs; BASE8=train/next; B8="Follow-up to two merged changes: #6, #7. One commit per finding."; T7="$T/f-hold.md@$D1"; T8="$T/f-ok.md@$D2"; }
 fu() { # $1 label, $2 allow|block; reads what base() set, then resets it
@@ -810,6 +813,12 @@ Follow-up to #7
 $BT"; fu "the line only inside a code fence - holds" block
 rx f-line.md "${b1:0:7}" approve "- #7: approve - its three findings are fixed here"
 B8="No word of it."; T8="$T/f-line.md@$D2"; fu "a member line in the approve instead of the body line - passes" allow
+# one approve answers only what the follow-up names: a body line stands for ONE blocking finding, a member line for all
+hx f-hold2.md "$a2" "changes requested" "Two findings." "$B" claude-opus-5-5 2
+T7="$T/f-hold2.md@$D1"; fu "the hold counts two blocking findings, only the body names #7 - holds" block
+T7="$T/f-hold2.md@$D1"; T8="$T/f-line.md@$D2"; fu "control: two blocking findings, a member line in the approve - passes" allow
+rx f-hold0.md "$a2" "changes requested" "It is not ready."
+T7="$T/f-hold0.md@$D1"; fu "a hold in prose without a count, only the body names #7 - holds" block
 # the approve says the member is open
 rx f-open1.md "${b1:0:7}" approve "The blocking finding of #7 is NOT answered here."
 T8="$T/f-open1.md@$D2"; fu "the approve says #7 is not answered - holds" block
@@ -828,9 +837,9 @@ FILE8=docs/a.md; B8="Risk: low - one line of a document
 Follow-up to #7."; T8="$T/f-small.md@$D2"; fu "approved on a smaller model than #7 needs - holds" block
 R7=low; FILE8=docs/a.md; B8="Risk: low - one line of a document
 Follow-up to #7."; T8="$T/f-small.md@$D2"; fu "control: the same approve for a #7 of low risk - passes" allow
-rx f-hold-small.md "${a2:0:7}" "changes requested" "One finding." "$B" claude-sonnet-5-5
+hx f-hold-small.md "$a2" "changes requested" "One finding." "$B" claude-sonnet-5-5
 T7="$T/f-hold-small.md@$D1"; fu "#7 itself was read on a smaller model than it needs - holds" block
-rx f-hold-old.md "${a1:0:7}" "changes requested" "One finding."
+hx f-hold-old.md "$a1" "changes requested" "One finding."
 T7="$T/f-hold-old.md@$D1"; fu "#7 moved after the hold, nobody read what was merged - holds" block
 # time: the hold after the approve, and anything newer by the same side that is no plain approve
 T7="$T/f-hold.md@$D3"; fu "the hold is newer than the approve - holds" block
@@ -854,7 +863,7 @@ T7="$T/f-hold.md@$D1,$T/f-plain.md@$D3"; fu "control: a newer plain approve on #
 BASE8=main; fu "the follow-up is no PR into train/next - holds" block
 rx f-okc.md "${b1:0:7}" approve "Read the diff and the finding it answers." "$C"
 T8="$T/f-okc.md@$D2@c-gh"; fu "another key approved it - holds" block
-rx f-holdc.md "${a2:0:7}" "changes requested" "A second finding." "$C"
+hx f-holdc.md "$a2" "changes requested" "A second finding." "$C"
 T7="$T/f-hold.md@$D1,$T/f-holdc.md@$D1@c-gh"; fu "two keys hold #7, one approved - holds" block
 T7="$T/f-hold.md@$D1,$T/f-holdc.md@$D1@c-gh"; T8="$T/f-ok.md@$D2,$T/f-okc.md@$D2@c-gh"; fu "control: both keys approved - passes" allow
 rx f-okold.md "${base:0:7}" approve "Read the diff and the finding it answers."
