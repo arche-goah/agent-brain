@@ -16,7 +16,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 N="$(native "$T")"  # native form: the gate (node) reads the --body-file paths below
 # the fake gh: `gh api ...` (the compare view) answers COMPARE_FILES, everything else the PR JSON
 # pr-<n>.json next to pr.json, when present, answers `gh pr view <n>` (a train's member); else pr.json
-printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nif (process.argv[2] === "pr" && process.argv[3] === "diff" && process.env.PR_DIFF) { process.stdout.write(fs.readFileSync(process.env.PR_DIFF, "utf8")); process.exit(0); }\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
+printf 'const fs = require("fs"); const own = process.env.PR_JSON.replace(/\\.json$/, "-" + process.argv[4] + ".json");\nif (process.env.GH_DELAY_MS && process.argv[2] === "pr") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.GH_DELAY_MS));\nif (process.env.GH_SLOW_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_SLOW_NR) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);\nif (process.env.GH_FAIL_NR && process.argv[2] === "pr" && process.argv[4] === process.env.GH_FAIL_NR) { const f = require("path").join(__dirname, "gh-failed"); if (process.env.GH_FAIL_ALWAYS || !fs.existsSync(f)) { fs.writeFileSync(f, ""); process.exit(1); } }\nif (process.argv[2] === "pr" && process.argv[3] === "diff" && process.env.PR_DIFF) { process.stdout.write(fs.readFileSync(process.env.PR_DIFF, "utf8")); process.exit(0); }\nprocess.stdout.write(process.argv[2] === "api" ? (process.env.COMPARE_FILES || "") : fs.readFileSync(fs.existsSync(own) ? own : process.env.PR_JSON, "utf8"))\n' > "$T/gh.js"
 # a core-like repo: its root carries pr-risk.json
 git init -q "$T/core"
 cp "$ROOT/pr-risk.json" "$T/core/pr-risk.json"
@@ -782,6 +782,104 @@ rel "$REL" main train/next "$HRX" ""
 PCWD="$G" probe "release PR: no head review, a release-named commit that changes code holds" "$TH" block
 mpr 8 "$b1" ""; node -e 'const fs=require("fs");const f=process.argv[1];const j=JSON.parse(fs.readFileSync(f,"utf8"));j.baseRefName="train/next";fs.writeFileSync(f,JSON.stringify(j))' "$(native "$T/pr-8.json")"
 PCWD="$G" probe "control: no head review and one member without its own review holds" "$TH" block
+# ANSWERED BY A FOLLOW-UP (2026-12-22, release 2.1.18): #7 is held by B at its merged head, B approved #8 later. Every case
+# states what differs from that pass case (`base`).
+C="cccccccccc"
+# thr: $1 nr, $2 head, $3 body, $4 changed file, $5 base, $6 comma list of <file>@<date>[@<login>, default b-gh]
+thr() { node -e 'const fs=require("fs"); const [body, head, file, base, list]=process.argv.slice(1); process.stdout.write(JSON.stringify({body: body+"\n<!-- instance-key: '"$A"' -->", headRefOid: head, baseRefName: base, files: [{path: file}], reviews: [], comments: list.split(",").filter(Boolean).map((e) => { const [f, d, l]=e.split("@"); return {body: fs.readFileSync(f, "utf8"), createdAt: d, author: {login: l||"b-gh"}}; })}))' "$3" "$2" "$4" "$5" "$6" > "$T/pr-$1.json"; }
+# rx: a review with prose of its own: $1 file, $2 sha, $3 verdict, $4 prose, [$5 key], [$6 model]
+rx() { printf 'Content review.\n%s\n\n%s\nVerdict: %s\nModel: %s <!-- instance-key: %s -->\n' "$4" "$GOOD" "$3 at $2" "${6:-claude-opus-5-5}" "${5:-$B}" > "$T/$1"; }
+say() { printf '%s\n%s\n' "$2" "${3-<!-- instance-key: $B -->}" > "$T/$1"; }
+D1=2026-12-01T10:00:00Z; D2=2026-12-02T10:00:00Z; D3=2026-12-03T10:00:00Z
+rx f-hold.md "${a2:0:7}" "changes requested" "One finding: the late fix drops a case."
+rx f-ok.md "${b1:0:7}" approve "Read the diff and the three findings it answers, all measured."
+base() { R7=high; FILE8=helpers/x-gate.cjs; BASE8=train/next; B8="Follow-up to two merged changes: #6, #7. One commit per finding."; T7="$T/f-hold.md@$D1"; T8="$T/f-ok.md@$D2"; }
+fu() { # $1 label, $2 allow|block; reads what base() set, then resets it
+  thr 7 "$a2" "Risk: $R7 - the case under test" "docs/a.md" train/next "$T7"
+  thr 8 "$b1" "$B8" "$FILE8" "$BASE8" "$T8"
+  rel "$REL" main train/next "$H1" ""
+  PCWD="$G" probe "follow-up: $1" "$TH" "$2"; base; }
+base
+fu "the holding side approved it later, its body names #7 - passes" allow
+B8="Touches the same file as #7."; fu "a body that only mentions #7 - holds" block
+B8="Follow-up to #70 and #7a."; fu "#70 and #7a are not #7 - holds" block
+B8="Follow-up to other/repo#7."; fu "#7 of another repo - holds" block
+B8="Follow-up to #6. It leaves #7 alone."; fu "#7 named after the first sentence only - holds" block
+BT='```'; B8="$BT
+Follow-up to #7
+$BT"; fu "the line only inside a code fence - holds" block
+rx f-line.md "${b1:0:7}" approve "- #7: approve - its three findings are fixed here"
+B8="No word of it."; T8="$T/f-line.md@$D2"; fu "a member line in the approve instead of the body line - passes" allow
+# the approve says the member is open
+rx f-open1.md "${b1:0:7}" approve "The blocking finding of #7 is NOT answered here."
+T8="$T/f-open1.md@$D2"; fu "the approve says #7 is not answered - holds" block
+rx f-open2.md "${b1:0:7}" approve "#7: the first finding is fixed. The second
+is still there."
+T8="$T/f-open2.md@$D2"; fu "the sentence after the one naming #7 says still - holds" block
+rx f-open3.md "${b1:0:7}" approve "- #7: changes-requested - its blocking finding stands"
+T8="$T/f-open3.md@$D2"; fu "the approve holds #7 in a member line - holds" block
+rx f-delta.md "${b1:0:7}" approve "Only a test line changed since."
+T8="$T/f-open1.md@$D1,$T/f-delta.md@$D2"; fu "an earlier approve there says #7 is not answered, the delta is silent - holds" block
+rx f-fine.md "${b1:0:7}" approve "All three findings of #7 are fixed, measured one by one. The older form is documented too."
+T8="$T/f-fine.md@$D2"; fu "control: the approve says the findings of #7 are fixed - passes" allow
+# the model the HELD member needs, not the one the follow-up needs
+rx f-small.md "${b1:0:7}" approve "Read the diff and the finding it answers." "$B" claude-sonnet-5-5
+FILE8=docs/a.md; B8="Risk: low - one line of a document
+Follow-up to #7."; T8="$T/f-small.md@$D2"; fu "approved on a smaller model than #7 needs - holds" block
+R7=low; FILE8=docs/a.md; B8="Risk: low - one line of a document
+Follow-up to #7."; T8="$T/f-small.md@$D2"; fu "control: the same approve for a #7 of low risk - passes" allow
+rx f-hold-small.md "${a2:0:7}" "changes requested" "One finding." "$B" claude-sonnet-5-5
+T7="$T/f-hold-small.md@$D1"; fu "#7 itself was read on a smaller model than it needs - holds" block
+rx f-hold-old.md "${a1:0:7}" "changes requested" "One finding."
+T7="$T/f-hold-old.md@$D1"; fu "#7 moved after the hold, nobody read what was merged - holds" block
+# time: the hold after the approve, and anything newer by the same side that is no plain approve
+T7="$T/f-hold.md@$D3"; fu "the hold is newer than the approve - holds" block
+T7="$T/f-hold.md@$D2"; fu "the hold and the approve carry the same time - holds" block
+say f-note.md "One more thing: the PowerShell form is not covered."
+T7="$T/f-hold.md@$D1,$T/f-note.md@$D3"; fu "a newer plain comment of that side on #7 - holds" block
+T8="$T/f-ok.md@$D2,$T/f-note.md@$D3"; fu "a newer plain comment of that side on the follow-up - holds" block
+T8="$T/f-note.md@$D1,$T/f-ok.md@$D2"; fu "control: the same comment before the approve - passes" allow
+say f-bare.md "Verdict: changes requested"
+T7="$T/f-hold.md@$D1,$T/f-bare.md@$D3"; fu "a newer bare 'changes requested' on #7 - holds" block
+say f-cond.md "Verdict: OK once the PowerShell form is in"
+T7="$T/f-hold.md@$D1,$T/f-cond.md@$D3"; fu "a newer OK with a condition on #7 - holds" block
+say f-keyless.md "This does not work for me." ""
+T7="$T/f-hold.md@$D1,$T/f-keyless.md@$D3"; fu "a newer comment without a key from the same login - holds" block
+T7="$T/f-hold.md@$D1,$T/f-keyless.md@$D3@a-gh"; fu "control: a keyless comment from another login - passes" allow
+say f-author.md "Built in #8." "<!-- instance-key: $A -->"
+T7="$T/f-hold.md@$D1,$T/f-author.md@$D3@a-gh"; fu "control: a newer comment of the author's side - passes" allow
+say f-plain.md "Verdict: approve"
+T7="$T/f-hold.md@$D1,$T/f-plain.md@$D3"; fu "control: a newer plain approve on #7 - passes" allow
+# who approved, and where
+BASE8=main; fu "the follow-up is no PR into train/next - holds" block
+rx f-okc.md "${b1:0:7}" approve "Read the diff and the finding it answers." "$C"
+T8="$T/f-okc.md@$D2@c-gh"; fu "another key approved it - holds" block
+rx f-holdc.md "${a2:0:7}" "changes requested" "A second finding." "$C"
+T7="$T/f-hold.md@$D1,$T/f-holdc.md@$D1@c-gh"; fu "two keys hold #7, one approved - holds" block
+T7="$T/f-hold.md@$D1,$T/f-holdc.md@$D1@c-gh"; T8="$T/f-ok.md@$D2,$T/f-okc.md@$D2@c-gh"; fu "control: both keys approved - passes" allow
+rx f-okold.md "${base:0:7}" approve "Read the diff and the finding it answers."
+T8="$T/f-okold.md@$D2"; fu "the follow-up moved after its approve - holds" block
+
+# MEMBERS NOT READ (2026-12-22): 12 reviewed members were named "no verdict line". Measured cause: not the time budget but
+# node's 1 MB limit on a child's output. Both members approved here, 700 KB of thread each.
+rel "$REL" main train/next "$H1" ""
+rx f-ok7.md "${a2:0:7}" approve "Read the diff."
+head -c 700000 /dev/zero | tr '\0' x > "$T/f-big.md"
+thr 7 "$a2" "Risk: high - the case under test" docs/a.md train/next "$T/f-ok7.md@$D1,$T/f-big.md@$D2@a-gh"
+thr 8 "$b1" "Risk: high - the case under test" docs/a.md train/next "$T/f-ok.md@$D1,$T/f-big.md@$D2@a-gh"
+PCWD="$G" probe "unread: threads above 1 MB together are all read" "$TH" allow
+thr 7 "$a2" "Risk: high - the case under test" docs/a.md train/next "$T/f-ok7.md@$D1"
+thr 8 "$b1" "Risk: high - the case under test" docs/a.md train/next "$T/f-ok.md@$D1"
+rm -f "$T/gh-failed"; export GH_FAIL_NR=8
+PCWD="$G" probe "unread: a member GitHub refused once is asked again" "$TH" allow
+unread() { case "$LAST_OUT" in *"no verdict line"*) bad "  ... called unreviewed: ${LAST_OUT:0:300}";; *"not read from GitHub"*": #8"*) ok "  ... named as unread, not as unreviewed";; *) bad "  ... deny text: ${LAST_OUT:0:300}";; esac; }
+GH_FAIL_ALWAYS=1 PCWD="$G" probe "unread: a member GitHub refuses twice holds" "$TH" block; unread
+unset GH_FAIL_NR
+GH_SLOW_NR=8 CONTENT_REVIEW_GATE_BUDGET_MS=2000 PCWD="$G" probe "unread: a member over the time budget holds" "$TH" block; unread
+thr 7 "$a2" "Risk: high - the case under test" docs/a.md train/next "$T/f-ok7.md@$D1"
+thr 8 "$b1" "Risk: high - the case under test" docs/a.md train/next ""
+PCWD="$G" probe "control: a member read and not reviewed holds" "$TH" block
+case "$LAST_OUT" in *"not read from GitHub"*) bad "  ... called unread: ${LAST_OUT:0:300}";; *"no verdict line: #8"*) ok "  ... named as unreviewed, not as unread";; *) bad "  ... deny text: ${LAST_OUT:0:300}";; esac
 rm -f "$T/pr-7.json" "$T/pr-8.json"
 # ONE WRITER end to end (#984, both reviews asked for it): the release review as a review block (scripts/review-post.py
 # --kind release). Trusted only from the login that owns its key (parties.json of the shared memory, written here):

@@ -195,10 +195,11 @@ const negative = (line) => /verdict\s*(?::|\s[-–—])[^\w\n]*(?:not[\s-]*ok(?:
  * 2026-11-28: key B OK at 10:00, key C not OK at 11:00 merged): a negative latest review that is newer than the newest
  * counting positive one holds; a positive one posted after it lifts it. Returns { ok, held: [{ key, line }] } - `held`
  * names the negative latest reviews newer than the newest positive one, for the deny text. */
+/** When a comment or a review was posted (ISO text, '' when unknown). */
+const when = (c) => String((c && (c.createdAt || c.submittedAt)) || '');
 /** The latest content review (Fit / Design / Cost / Gaps answered) per instance key of a thread, in time order:
- * { <key>: { t, pos } }, `pos` = its place in that order. One reader for a PR and for a train PR. */
+ * { <key>: { t, pos, c } }, `pos` = its place in that order, `c` = the comment. One reader for a PR and for a train PR. */
 function latestByKey(pr) {
-  const when = (c) => String((c && (c.createdAt || c.submittedAt)) || '');
   const latest = {}, full = {};
   [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ c, i }))
     .sort((a, b) => (when(a.c) < when(b.c) ? -1 : when(a.c) > when(b.c) ? 1 : a.i - b.i))
@@ -210,7 +211,7 @@ function latestByKey(pr) {
       // ONE WRITER (operator 2026-12-11): a review block by another instance at this PR's head is a full content review
       // with its own verdict and model - the writer checked the four lines; no prose around it is read (helpers/review-block.cjs).
       const b = RB.trustedIn(c, pr);   // the comment object: its login must own the key (registry)
-      if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, block: b }; return; }
+      if (b && RB.CONTENT_KINDS.includes(b.kind)) { full[key] = true; latest[key] = { t: RB.asProse(t, b), pos, c, block: b }; return; }
       // From `review_block_from` on, a prose review only holds: its negative verdict still counts, its OK no longer does.
       if (!RB.proseCounts(c) && !negative(verdictLine(t))) return;
       // A DELTA review counts on the reviewer's earlier full review (2026-12-10, #935: the Windows delta review at the
@@ -219,10 +220,10 @@ function latestByKey(pr) {
       // The operator: "a gate checks something unnecessary too strictly - examine purpose and implementation"). The
       // labels' purpose - one full content review with probes per reviewer - is met once; a later review by the same
       // key needs only its Verdict line.
-      if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos }; }
+      if (missing(t, labelsAt(c)).length === 0) { full[key] = true; latest[key] = { t, pos, c }; }
       // ... and the delta names the head it covers (Windows review of #938, N5: without it a verdict-only approve counted
       // for whatever the PR had grown into since the full review)
-      else if (full[key] && /\b[0-9a-f]{7,40}\b/i.test(verdictLine(t) || '')) latest[key] = { t, pos };
+      else if (full[key] && /\b[0-9a-f]{7,40}\b/i.test(verdictLine(t) || '')) latest[key] = { t, pos, c };
     });
   return latest;
 }
@@ -232,16 +233,17 @@ function reviewed(pr) {
   const least = need(RISKS[prRisk(pr)], 'review');
   const latest = latestByKey(pr);
   if (author) delete latest[author.toLowerCase()];
-  const neg = [], oks = [];
+  const neg = [], okBy = [];
   let lastOk = -1;
-  for (const [key, { t, pos }] of Object.entries(latest)) {
+  for (const [key, { t, pos, c }] of Object.entries(latest)) {
     const line = verdictLine(t);
-    if (negative(line)) neg.push({ key, line, pos });
-    else if (tier(modelLine(t)) >= least) { lastOk = Math.max(lastOk, pos); oks.push(t); }
+    if (negative(line)) neg.push({ key, line, pos, t, c });
+    else if (tier(modelLine(t)) >= least) { lastOk = Math.max(lastOk, pos); okBy.push({ key, t, c }); }
   }
-  const held = neg.filter((h) => h.pos > lastOk).map(({ key, line }) => ({ key, line }));
-  // `oks`: the counting reviews' texts - CHECK 4 reads in them whether a train member was reviewed at its own head
-  return { ok: lastOk >= 0 && !held.length, held, oks };
+  const held = neg.filter((h) => h.pos > lastOk).map(({ key, line, t, c }) => ({ key, line, t, c }));
+  // `oks`: the counting reviews' texts - CHECK 4 reads in them whether a train member was reviewed at its own head;
+  // `okBy`: the same with their key and comment (answeredBy())
+  return { ok: lastOk >= 0 && !held.length, held, oks: okBy.map((o) => o.t), okBy };
 }
 
 /**
@@ -418,30 +420,35 @@ const readPr = (repo, nr) => JSON.parse(gh(['pr', 'view', String(nr), '-R', repo
  * A train's members, read IN PARALLEL with one shared budget: { <nr>: pr | null } (null = unread in time or unreadable).
  * Measured 2026-11-17 at train #571: 55 members read one after another took 34 s against the hook's 30 s, and the merge
  * was held by the timeout. A child process starts the gh calls together (at most PARALLEL at a time) and returns
- * what came back within MEMBERS_BUDGET_MS.
+ * what came back within MEMBERS_BUDGET_MS. A call that failed is asked once more, inside the same budget.
+ * MAX_OUT: node stops a child at 1 MB of output unless told otherwise. Release 2.1.18 (2026-12-22, 85 members, 1.5 MB of
+ * threads) lost its last 12 members to that after one second, and they were reported as unreviewed.
  */
 const PARALLEL = 8;
+const MAX_OUT = 256 * 1024 * 1024;
 const MEMBERS_BUDGET_MS = Number(process.env.CONTENT_REVIEW_GATE_BUDGET_MS) || 20000;   // env = the fixture's seam
 function readPrs(repo, nrs) {
   const fake = process.env.CONTENT_REVIEW_GATE_GH;
   const child = `
 const { execFile } = require('child_process');
-const [bin, fake, repo, fields, par, ...nrs] = process.argv.slice(1);
+const [bin, fake, repo, fields, par, max, ...nrs] = process.argv.slice(1);
+const asked = new Set();
 let next = 0, running = 0;
 const start = () => {
   while (running < Number(par) && next < nrs.length) {
     const n = nrs[next++]; running++;
     const args = ['pr', 'view', n, '-R', repo, '--json', fields];
-    execFile(bin, fake ? [fake, ...args] : args, { encoding: 'utf8', timeout: 15000 }, (err, so) => {
+    execFile(bin, fake ? [fake, ...args] : args, { encoding: 'utf8', timeout: 15000, maxBuffer: Number(max) }, (err, so) => {
       let v = null; try { v = err ? null : JSON.parse(so); } catch (e) { v = null; }
-      process.stdout.write(JSON.stringify([n, v]) + '\\n');
+      if (v || asked.has(n)) process.stdout.write(JSON.stringify([n, v]) + '\\n');
+      else { asked.add(n); nrs.push(n); }
       running--; start();
     });
   }
 };
 start();`;
   const r = spawnSync(process.execPath, ['-e', child, fake ? process.execPath : 'gh', fake || '', repo, PR_FIELDS,
-    String(PARALLEL), ...nrs.map(String)], { encoding: 'utf8', timeout: MEMBERS_BUDGET_MS });
+    String(PARALLEL), String(MAX_OUT), ...nrs.map(String)], { encoding: 'utf8', timeout: MEMBERS_BUDGET_MS, maxBuffer: MAX_OUT });
   // One line per member as it arrives: a budget overrun keeps every member already answered (Windows review of #590,
   // 2026-11-18: the child wrote its JSON once at the end, a kill at the budget lost all of them).
   const got = {};
@@ -742,6 +749,53 @@ function memberVerdicts(text) {
   return out;
 }
 /**
+ * ANSWERED BY A FOLLOW-UP (operator 2026-12-22, translated: "a formality must not block us"). Release 2.1.18: five members
+ * held by changes-requested, every finding fixed in two later members, both approved by the side that had asked for the
+ * changes - and the release waited for a formal line per member that nobody writes. A held member now counts as reviewed
+ * when EVERY key that holds it did so at the member's merged head (what was merged was read) and approved another member
+ * of this release later, at that member's merged head, both on a model the HELD member's risk allows, and that follow-up says it
+ * answers the member: a body line `Follow-up to ... #<n>`, or a member line `#<n>: approve - <reason>` in the approve.
+ * Not when an approve of that key there says the member is open (saysOpen), nor when the key wrote anything later in
+ * either thread that is not a plain approve; a comment without a key counts for the key whose login posted it.
+ * LIMIT (named): the body is read as it stands at the merge, so an author can add the `Follow-up to` line after the
+ * approve. The author and the merger are one side, which can also pass this check by its marker; GitHub keeps the edit.
+ */
+const FOLLOW_UP_RX = /^\s*(?:[-*]\s+)?(?:\*\*)?follow-up to\b/i;
+const namesPr = (s, n) => new RegExp(`(?<![\\w/])#${n}(?!\\w)`).test(s);
+const OPEN_RX = new RegExp('\\b(?:still|remain(?:s|ing)?|open|outstanding|pending|stands|part(?:ly|ially)|un(?:resolved|answered|fixed|addressed))\\b' +
+  "|(?:\\b(?:not|never|neither|none|cannot)\\b|n['\u2019]t\\b)(?:\\s+[\\w'-]+){0,3}?\\s+(?:answer|fix|clos|resolv|address|handl|met\\b|done\\b)", 'i');
+/** Does a review say member <n> is open: a `#<n>: changes-requested` line, or a sentence naming it that says so, itself
+ * or in the sentence after it ("#7: one of two is fixed. The other is still open."). */
+function saysOpen(text, n) {
+  const lines = proseLines(text);
+  if (lines.some((l) => new RegExp(`^\\s*(?:[-*]\\s*)?\\**#${n}\\**\\s*:\\s*\\**changes\\b`, 'i').test(l))) return true;
+  const s = lines.filter((l) => (MEMBER_VERDICT_RX.exec(l) || [])[1] !== n)
+    .map((l) => (/^\s*(?:[-*|]|\d+[.)]\s|#{1,6}\s|[A-Z]\w*:)/.test(l) ? '\n' : ' ') + l.trim()).join('').split(/\n|(?<=[.!?])\s+/);
+  return s.some((x, i) => namesPr(x, n) && OPEN_RX.test(`${x} ${s[i + 1] || ''}`));
+}
+const PLAIN_OK_RX = /\bverdict\s*(?::|\s[-\u2013\u2014])\s*(?:ok(?:ay)?|approved?)(?:\s+at\s+[0-9a-f]{7,40})?\W*$/i;
+/** `held` and every entry of `others` = { p, sha, own: reviewed(p), good: reviewed at its merged head }. */
+function answeredBy(n, held, others) {
+  const least = need(RISKS[prRisk(held.p)], 'review');
+  const text = (c) => String((c && c.body) || '');
+  const login = (c) => ((c && c.author && c.author.login) || '').toLowerCase();
+  return held.own.held.length > 0 && held.own.held.every((h) => namesSha(h.t, held.sha) && tier(modelLine(h.t)) >= least &&
+    others.some((m) => m.good && m.own.okBy.some((o) => {
+    if (o.key !== h.key || !(when(h.c) && when(o.c) > when(h.c)) || !namesSha(o.t, m.sha) || tier(modelLine(o.t)) < least) return false;
+    const line = memberVerdicts(o.t)[n];
+    if (!(line && line.ok) && !proseLines(m.p.body).some((l) => FOLLOW_UP_RX.test(l) && namesPr(l.split(/\.\s/)[0], n))) return false;
+    const theirs = (p) => [...(p.comments || []), ...(p.reviews || [])].filter((c) => {
+      const k = KEY_RX.exec(text(c));
+      return k ? k[1].toLowerCase() === h.key : login(c) === login(h.c);
+    });
+    const approves = (c) => { const v = verdictLine(text(c)); return !!v && !negative(v); };
+    if (theirs(m.p).some((c) => (c === o.c || approves(c)) && saysOpen(text(c), n))) return false;
+    const plain = (c) => PLAIN_OK_RX.test(String(verdictLine(text(c)) || '').replace(/[*`]/g, '')) && !saysOpen(text(c), n) &&
+      !require('./merge-request-gate.cjs').FINDING_FORM_RX.test(text(c));
+    return ![...theirs(held.p), ...theirs(m.p)].some((c) => c !== o.c && (when(c) || '9') >= when(o.c) && !plain(c));
+  })));
+}
+/**
  * ALTERED MERGES (Windows review of the per-member verdict, hole 4, 2026-12-10): a member's merge commit whose tree is not
  * the clean merge of its two parents carries changes of its own - a conflict resolution or an edit made in the merge -
  * that no member review saw. Returns the full shas of such merges on the first-parent line base..head. A merge git
@@ -817,17 +871,26 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
   // the member was merged with. A head review is one way, not a duty: without one, the release commit is judged
   // release-only above and every member needs its own review.
   let gone = members.filter((n) => !v[n]);
+  let unread = [], held = [];
   if (gone.length) {
-    const read = readPrs(t.repo, gone);
-    gone = gone.filter((n) => {
+    // the judged members are read too, last: one of them can be the follow-up that answers a held member
+    const read = readPrs(t.repo, [...gone, ...members.filter((n) => v[n])]);
+    const st = {};
+    for (const n of members) {
       const p = read[n];
-      const mHead = String((p && p.headRefOid) || '').toLowerCase();
+      const sha = String((p && p.headRefOid) || '').toLowerCase();
       // a member is a PR INTO the release branch; anything else read here (the release PR itself) covers nothing
-      if (!p || !mHead || String(p.baseRefName || '') !== RELEASE_BRANCH) return true;
+      if (!p || !sha || String(p.baseRefName || '') !== RELEASE_BRANCH) continue;
       const own = reviewed(p);
-      return !(own.ok && own.oks.some((x) => namesSha(x, mHead)));
-    });
+      st[n] = { p, sha, own, good: own.ok && own.oks.some((x) => namesSha(x, sha)) };
+    }
+    gone = gone.filter((n) => !(st[n] && (st[n].good || answeredBy(n, st[n], members.filter((m) => m !== n && st[m]).map((m) => st[m])))));
+    held = gone.filter((n) => st[n] && st[n].own.held.length);
+    unread = gone.filter((n) => !read[n]);
+    // a held member's follow-up may be the one that was not read
+    if (held.length) unread = members.filter((n) => !read[n]);
   }
+  const none = gone.filter((n) => !held.includes(n) && !unread.includes(n));
   const no = members.filter((n) => v[n] && !v[n].ok).map((n) => v[n].line);
   if (!gone.length && !no.length) {
     // A merge that carries its own change is judged only when the release review names it (its sha, 7+ hex).
@@ -841,7 +904,10 @@ function checkRelease(t, pr, members, cmd, ps, cwd) {
       `The release review names each such merge sha with its judgment, or the member is merged again cleanly.`);
   }
   return block(`${t.repo}#${t.nr} - ${r ? `the review at the head by ${r.key} does not judge every member` : `no review at the head ${head.slice(0, 7)}, and not every member has its own review by another instance at the head it was merged with`}:\n` +
-    (gone.length ? `  no verdict line: ${gone.map((n) => '#' + n).join(', ')}\n` : '') +
+    (none.length ? `  no verdict line: ${none.map((n) => '#' + n).join(', ')}\n` : '') +
+    (held.length ? `  held by the member's own review: ${held.map((n) => '#' + n).join(', ')} - lifted by an approve of the same side in ` +
+      `that thread, or on a later member of this release whose body has a line \`Follow-up to #<n>\`\n` : '') +
+    (unread.length ? `  not read from GitHub (their reviews are unknown, not missing - run the same merge again): ${unread.map((n) => '#' + n).join(', ')}\n` : '') +
     (no.length ? `  changes requested:\n    ${no.join('\n    ')}\n` : '') +
     `Fix in a PR into ${RELEASE_BRANCH}; the same reviewer re-checks only the delta and posts the review again at the new ` +
     `head with a line for every member. Needed: ${form}.\nThe ${writerTail('release')} ` +
