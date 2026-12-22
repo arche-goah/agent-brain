@@ -86,7 +86,9 @@ without the question - nobody would answer it. The intent classifier's record of
 the words open the question as above, and the hold waits a few seconds for the record first. Words beside them that say
 the opposite keep the question, whatever the record reads: a word that ends the mode ("normal mode"), the interactive mode
 by name (also as a topic: "the interactive installation"), a close word, a pasted block; in a question-tool answer also
-another answer of the same call that stays interactive. An absence alone ("I'm
+another answer of the same call that stays interactive. A presence word ("I'm back", "ask me before you start",
+"questions to me now") outranks the record too: the run does not start. A negated ask ("ask me nothing", "don't ask me
+anything") is no presence word. An absence alone ("I'm
 away"), an order alone, and a remark about the mode ("if I want autonomous, I will say so") switch nothing new.
 **Closing the session is no mode switch** (operator 2026-11-25: "closing always closes"): a close word ("close the
 session", "we're done for today"; the operator's language: `close_patterns`) ends the autonomous mode at once, with no

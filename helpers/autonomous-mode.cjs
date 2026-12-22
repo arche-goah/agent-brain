@@ -70,11 +70,13 @@ const BUILTIN_ASK = [
 // 'questions to me now', 'ask me', 'what do you need', and so on, then you may ask me too"). Measured the same day on the
 // macOS instance: "I am here, let us enter it now" was read by the classifier as neither asks_open nor an off-word, and
 // every confirmation dialog of that turn was held. The operator's own presence words outrank the model's reading.
+// A negated ask ("ask me nothing", "don't ask me anything") says the opposite and is no presence word (2026-12-19). An
+// instance's `present_patterns` are joined as they stand: a pattern for "ask me" in another language excludes its own negation.
 const BUILTIN_PRESENT = [
   "\\bi(?:'m| am) (here|back|at the (desk|machine))\\b",
   '\\b(questions|dialogs?) (for|to) me( now)?\\b',
   '\\b(questions|dialogs?) now\\b',
-  '\\bask me( now)?\\b',
+  "(?<!\\b(?:don['\u2019]?t|do not|never)\\s+)\\bask me\\b(?!\\s+nothing\\b)",
   '\\bwhat do you need( from me)?\\b',
 ];
 const BUILTIN_YES = ['^\\s*yes\\b'];
@@ -327,7 +329,9 @@ function promptText(msg) {
 // interactively", read as REJECTED, and the run stayed autonomous; decision-register.cjs reads it this way already).
 // `given` (2026-12-19, review of #1118): the record's `toolUseResult`, where the harness keeps each answer under its question.
 // Read from the text, an answer ended at a quote before a full stop: `work the "open list". Close the session` lost its
-// close word. The text is the way for a record without that field; there an answer ends where the next question begins.
+// close word. The text is the way for a record without that field; there an answer ends where the next question begins,
+// the last one at the last quote before a full stop: harness text after it is then read as part of the answer, which only
+// adds words to it.
 function answers(msg, askIds, qsById, given) {
   const c = msg && msg.content;
   if (!Array.isArray(c)) return [];
@@ -736,10 +740,8 @@ function promptModes(transcriptPath, cwd) {
     // Presence words open the asking window and switch nothing ON - no mode question (BUILTIN_PRESENT). They never cancel an
     // off-word read in the same prompt, by words or by record (release review 2.1.13, finding on #728: "I am back, stop the
     // autonomous mode" stayed autonomous - the operator's switch OFF was dropped by the word an operator uses to take over).
-    // Nor do they stand against this prompt's own record of an absence with an order: "ask me nothing, I'm away, work the
-    // list" holds the words "ask me" and kept the run from starting (2026-12-19).
     const ownRec = intentExact(known, d.timestamp, said);
-    if (w.present && w.present.test(own) && !awayOrder(ownRec)) { asks = true; on = false; }
+    if (w.present && w.present.test(own)) { asks = true; on = false; }
     // A mode word that would CHANGE the mode waits for the mode-confirm answer; one that names the mode already in force
     // changes nothing and asks nothing (an order after this session's close counts as a change).
     const at = Date.parse(d.timestamp) || null;

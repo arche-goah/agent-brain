@@ -489,13 +489,32 @@ JL2="{\"question\":\"${LQ}2\",\"header\":\"y\",\"options\":[{\"label\":\"a\"},{\
 awtwo aw27 "$JL1" "$JL2" "\"${LQ}1\"=\"a\", \"${LQ}2\"=\"a; I'm away, work on\""
 printf '{"at":"2026-12-17T22:52:03Z","session":"aw27","mode":"answer","model":{"asks_open":false,"mode_change":true,"mode_on":true,"mode_off":false,"orders_task":true,"absent":true},"prompt":%s}\n' "$(qrec "${LQ}1" "a")" > "$AW/.claude-state/intent-classifier.jsonl"
 amode "two answers whose records look the same: neither switches" "$T/aw27.jsonl" interactive
-# "ask me nothing, I'm away": the words "ask me" do not hold against the prompt's own record of an absence with an order
+# presence words outrank the record; a negated ask is none (review of #1142). Every record here reads an absence with an order.
+# pcase <session> <prompt> <mode> <pending> <name>
+pcase() { tuser 2026-12-17T23:40:00Z "$2" > "$T/$1.jsonl"
+  prec "$1" 2026-12-17T23:40:03Z "$2" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
+  amode "$5" "$T/$1.jsonl" "$3"; apend "$5" "$T/$1.jsonl" "$4"; }
 P9="ask me nothing, I'm away now, work through the open list"
-tuser 2026-12-17T23:40:00Z "$P9" > "$T/aw28.jsonl"
-prec aw28 2026-12-17T23:40:03Z "$P9" true true true true > "$AW/.claude-state/intent-classifier.jsonl"
-amode "'ask me nothing, I'm away, work the list' starts the run" "$T/aw28.jsonl" autonomous
-prec aw28 2026-12-17T23:40:03Z "$P9" true true false true > "$AW/.claude-state/intent-classifier.jsonl"
-amode "control: without an absence in the record the presence words stand" "$T/aw28.jsonl" interactive
+pcase aw28 "$P9" autonomous none "'ask me nothing, I'm away, work the list' starts the run"
+pcase aw29 "don't ask me anything, I'm away, work the list" autonomous none "'don't ask me anything' starts the run"
+pcase aw30 "don’t ask me anything, I'm away, work the list" autonomous none "... with a curly apostrophe"
+pcase aw31 "I'm away, work the list and do not ask me" autonomous none "'do not ask me' starts the run"
+pcase aw32 "I'm away, work the list, never ask me" autonomous none "'never ask me' starts the run"
+pcase aw33 "I'm back. Work through the open list" interactive none "control: 'I'm back' stands against the record"
+pcase aw34 "ask me before you start; I'm away 10 min, then work the list" interactive autonomous "'ask me before you start' stands against the record"
+pcase aw35 "questions to me now; after that I'm away, work the list" interactive autonomous "'questions to me now' stands against the record"
+pcase aw36 "I'm back, stop the autonomous mode" interactive none "'I'm back, stop the autonomous mode' leaves no question"
+pcase aw37 "I'm back, don't ask me anything, work the list" interactive none "a presence word beside a negated ask stands"
+pcase aw38 "don't ask me later, ask me now; I'm away soon" interactive autonomous "an ask beside a negated ask stands"
+P10="don't ask me anything, work through the open list"
+tuser 2026-12-17T23:40:00Z "$P10" > "$T/aw39.jsonl"
+prec aw39 2026-12-17T23:40:03Z "$P10" true true false true > "$AW/.claude-state/intent-classifier.jsonl"
+amode "control: a negated ask without an absence switches nothing by itself" "$T/aw39.jsonl" interactive
+apend "a negated ask without an absence opens the question" "$T/aw39.jsonl" autonomous
+cp "$AW/.claude/rules/autonomous-patterns.json" "$T/aw-patterns.json"
+printf '%s\n' '{"mode_confirm": true, "present_patterns": ["\\breporting in\\b"]}' > "$AW/.claude/rules/autonomous-patterns.json"
+pcase aw40 "reporting in, don't ask me anything, work the list" interactive none "an instance's own presence word stands against the record"
+cp "$T/aw-patterns.json" "$AW/.claude/rules/autonomous-patterns.json"
 # an earlier prompt's loose match is not this prompt's record: the hold still says the record is not read yet
 { tuser 2026-12-17T22:55:00Z "I'm away now, work the list"; tuser 2026-12-17T22:56:00Z "I'm away now"; } > "$T/aw13.jsonl"
 prec aw13 2026-12-17T22:55:03Z "I'm away now, work the list" true true false false > "$AW/.claude-state/intent-classifier.jsonl"
