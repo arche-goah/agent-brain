@@ -40,6 +40,10 @@ probe "comment with own key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-k
 probe "comment with ANOTHER instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 -->\"" block
 # 2026-12-07 (grandma3-suite #260): a key copied from another instance's comment next to our own
 probe "comment with own AND another instance's key" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: 0123456789 --> <!-- instance-key: $KEY -->\"" block
+# a trailing shell comment is never posted (Windows review of #1136)
+probe "own key only in a trailing shell comment" "gh pr comment 5 -R o/r --body hi # <!-- instance-key: $KEY -->" block
+probe "control: own key in the body, a comment behind it" "gh pr comment 5 -R o/r --body \"see #5 <!-- instance-key: $KEY -->\" # note" allow
+probe "control: own key in a variable the body names" "B=\"x <!-- instance-key: $KEY -->\"; gh pr comment 5 -R o/r --body \"\$B\"" allow
 probe "control: own key twice" "gh pr comment 5 -R o/r --body \"OK <!-- instance-key: $KEY --> <!-- instance-key: $KEY -->\"" allow
 # what the shell runs is published too (2026-11-18, review of #615: a post through bash -c or $( ) skipped every text gate)
 probe "comment without key, run through bash -c" "bash -c 'gh pr comment 5 -R o/r --body \"OK to merge\"'" block
@@ -149,8 +153,8 @@ out=$(printf '%s' '{"tool_name":"PowerShell","tool_input":{"command":"gh pr comm
 # Every change declares its level (2026-10-19): `gh pr create` from a checkout whose changelog
 # fragment lacks the field is held BEFORE the PR exists; other posts and repos without
 # changelog.d/ are untouched.
-lvprobe() { # $1 label, $2 checkout dir, $3 command, $4 block|allow
-  local out rc
+lvprobe() { # $1 label, $2 checkout dir, $3 command, $4 block|allow; leaves the gate's words in $out
+  local rc
   out=$(printf '%s' "{\"tool_name\":\"Bash\",\"cwd\":\"$(native "$2")\",\"tool_input\":{\"command\":$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$3")}}" \
         | CLAUDE_PROJECT_DIR="$(native "$T/brain")" SHARED_MEMORY_SELF=mac node "$(native "$GATE")" 2>&1); rc=$?
   if [ "$rc" -eq 2 ]; then [ "$4" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}"
@@ -211,6 +215,23 @@ printf '%s\n' '- **stray.** (test: T0)' > "$FK/changelog.d/stray.md"
 lvprobe "--head names another branch: a stray file of the checkout is not the PR's" "$FK" "gh pr create -R o/market -H good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 lvprobe "--head names a branch this checkout does not know: the checkout is read" "$FK" "gh pr create -R o/market --head me:gone --title t --body \"b <!-- instance-key: $KEY -->\"" block
 rm "$FK/changelog.d/stray.md"
+# gh opens the PR from the remote branch, so its remote-tracking ref counts before the local branch (Windows review of
+# #1136): a worktree that pushes HEAD:refs/heads/<b> leaves the shared local branch one commit behind the pushed tip.
+gc branch -q feat good; gc checkout -q --detach good
+printf '%s\n' '- **pushed.** (test: T0)' > "$FK/changelog.d/pushed.md"; gc add -A; gc commit -qm pushed; TIP="$(gc rev-parse HEAD)"
+gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "detached at the pushed tip (bad), the local branch one behind (clean)" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+gc checkout -q feat
+lvprobe "standing on the clean local branch, the pushed one is bad" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+case "$out" in *"read at refs/remotes/upstream/feat"*) ok "the hold names the ref it read" ;; *) bad "the hold does not name the ref: ${out:0:300}" ;; esac
+gc checkout -q main; gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
+lvprobe "mirror: the pushed branch is clean, the local one has an unpushed bad fragment" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+# <user>:<branch> is the branch on that user's remote, not the one of the same name on the target
+gc branch -q -f feat good; gc update-ref refs/remotes/origin/feat "$TIP"
+lvprobe "me:feat is bad on my remote, clean on the target and locally" "$FK" "gh pr create -R o/market --head me:feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
+lvprobe "the same without the user: the target's branch is read" "$FK" "gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
+gc update-ref refs/remotes/upstream/feat "$TIP"
+lvprobe "a user no remote belongs to: the local branch is read" "$FK" "gh pr create -R o/market --head you:feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 # Every address form gh and git take, through the one reader (pr-repo.cjs slug)
 lvprobe "-R as a URL" "$FK" "gh pr create -R https://github.com/o/market.git --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 lvprobe "-R in the scp form" "$FK" "gh pr create -R git@github.com:o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
@@ -242,6 +263,14 @@ rm "$SU/changelog.d/bad.md"
 printf '%s\n' '- **new.** (test: T0)' > "$SU/changelog.d/new.md"
 git -C "$SU" -c user.email=t@t -c user.name=t commit -qam bad
 lvprobe "negative control: a committed malformed fragment of the PR blocks" "$SU" "gh pr create --title t --body \"b <!-- instance-key: $KEY -->\"" block
+# git quotes a non-ASCII path by default, and the quoted name does not end in .md (Windows review of #1136)
+git -C "$SU" checkout -q -b accent origin/main
+printf '%s\n' '- **accent.** (test: T0)' > "$SU/changelog.d/$(printf 'fix-\303\251').md"
+lvprobe "an untracked malformed fragment with a non-ASCII name blocks" "$SU" "gh pr create --title t --body \"b <!-- instance-key: $KEY -->\"" block
+git -C "$SU" add -A; git -C "$SU" -c user.email=t@t -c user.name=t commit -qm accent
+lvprobe "the same committed" "$SU" "gh pr create --title t --body \"b <!-- instance-key: $KEY -->\"" block
+git -C "$SU" checkout -q main
+lvprobe "the same through --head" "$SU" "gh pr create --head accent --title t --body \"b <!-- instance-key: $KEY -->\"" block
 
 # A commit the text points at must be on the remote (2026-11-12, macOS instance: nine comments named
 # a train commit that was only local; the Windows instance got 422 "No commit found"). gh is a node

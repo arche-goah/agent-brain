@@ -145,12 +145,23 @@ function levelFindings(cmd, cwd, ps) {
   // the base is read on the remote the PR goes to: a fork's own main may lag behind it. An unfetched base reads as null
   // in changedFragments, which is the whole-folder check.
   const base = named || remote !== 'origin' ? `${remote}/${named || defaultBranch(repo, remote)}` : '';
-  // `--head <branch>` (or `<user>:<branch>`) names the PR's branch: where this checkout has it and stands elsewhere, its
-  // fragments count, not the checked-out ones. A branch this checkout does not know keeps the reading of the checkout.
+  // `--head <branch>` names the PR's branch: where this checkout has it and stands elsewhere, its fragments count, not the
+  // checked-out ones. gh opens the PR from the REMOTE branch (Windows review of #1136: the local one was a commit behind
+  // the pushed tip), so the remote-tracking ref is read first, the local branch only where there is none (not pushed or
+  // fetched yet). `<user>:<branch>` lies on that user's remote of the same repo name, not on the target's.
+  // The ref is as old as the last fetch or push here: a hook asks no network, so a branch pushed from another clone, or
+  // by this same command, is judged by the older state. The hold names the ref it read; CI checks what the PR carries.
+  // A branch this checkout does not know keeps the reading of the checkout.
   const h = seg.findIndex((t) => t === '-H' || t === '--head' || /^--head=/.test(t));
-  const branch = h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || '').replace(/^[^:]*:/, '');
-  const tip = branch ? git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${branch}^{commit}`]) : '';
-  if (tip && tip !== git(repo, ['rev-parse', '-q', '--verify', 'HEAD'])) return lv.checkAt(repo, tip, base).findings;
+  const [, user, branch] = /^(?:([^:]*):)?(.*)$/.exec(h < 0 ? '' : (seg[h].startsWith('--head=') ? seg[h].slice(7) : seg[h + 1] || ''));
+  const on = user && branch ? remoteOf(repo, `${user}/${require('./pr-repo.cjs').slug(git(repo, ['remote', 'get-url', remote])).split('/')[1]}`) : remote;
+  for (const ref of branch ? [`refs/remotes/${on}/${branch}`, `refs/heads/${branch}`] : []) {
+    const tip = git(repo, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]);
+    if (!tip) continue;
+    if (tip === git(repo, ['rev-parse', '-q', '--verify', 'HEAD'])) break;
+    return lv.checkAt(repo, tip, base).findings.map((f) => `${f} (read at ${ref}${ref.startsWith('refs/remotes/')
+      ? ', as last fetched or pushed here - if that is old, fetch or push first, in a command of its own' : ''})`);
+  }
   const only = lv.changedFragments(repo, base);
   return lv.check(repo, only === null ? undefined : only).findings;
 }
@@ -343,7 +354,9 @@ function gate(input, script) {
   const key = keyFor(selfId(root));
   const mark = `<!-- instance-key: ${key} -->`;
   const cwd = input.cwd || process.cwd();
-  let text = cmd;
+  // the command without its shell comments, which are never posted (Windows review of #1136); unreadable = the whole line
+  const segs = invocations(cmd, ps);
+  let text = segs ? segs.map((w) => w.join(' ')).join('\n') : cmd;
   const read = [];
   const unread = [];
   const pub = require('./published-text.cjs').publishedText(cmd, ps);

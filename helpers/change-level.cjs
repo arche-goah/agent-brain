@@ -127,7 +127,8 @@ function released(root) {
 // was enforced there; the gate said "a changelog fragment of this PR" and named none of the PR's.
 // CI keeps checking the whole folder (`check` without a list): the repo's own debt stays visible.
 function changedFragments(root, base, at) {   // at: a commit to read instead of the checkout; names then come back relative
-  const git = (args) => require('child_process').execFileSync('git', ['-C', root, ...args],
+  // quotePath off: a quoted non-ASCII name ends in `.md"` and was dropped unread (Windows review of #1136)
+  const git = (args) => require('child_process').execFileSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   let ref = base || '';
   if (!ref) {
@@ -152,7 +153,7 @@ function changedFragments(root, base, at) {   // at: a commit to read instead of
 // CHANGELOG are laid out in a temp folder from git, in one cat-file call, and judged there.
 function checkAt(root, at, base) {
   const { execFileSync } = require('child_process');
-  const run = (args, input) => execFileSync('git', ['-C', root, ...args], { input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+  const run = (args, input) => execFileSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
   const names = run(['ls-tree', '--name-only', at, 'changelog.d/', 'CHANGELOG.md']).toString('utf8').split('\n').filter((n) => n.endsWith('.md'));
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'change-level-'));
   try {
