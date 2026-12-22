@@ -23,8 +23,6 @@
  *   can execute (`$(…)`, backquotes) stays.
  * Each returns null when the command cannot be read to the end (a heredoc, an unbalanced
  * quote): the caller falls back to its old whole-line reading — unsure means stricter.
- * `invocations` alone reads the few commands whose heredoc is surely text (`knownShape` in shell-segments.cjs,
- * 2026-12-22: a python heredoc that wrote a note naming the PR command was held as a PR without a risk line).
  * PowerShell (`ps`) has no backslash escape: there a `\` is a path separator, as it is inside
  * bash double quotes unless it precedes `$`, a backquote, `"`, `\` or a newline.
  */
@@ -285,10 +283,7 @@ function expandVars(f, cmd) {
 
 function invocations(cmd, ps, prog, subs, verbs, inner = false) {
   const segs = shellSegments(cmd, ps);
-  if (!segs) {
-    const h = ps || !prog ? null : require('./shell-segments.cjs').knownShape(cmd);
-    return h && invocations(h.text, ps, prog, subs, verbs, inner);
-  }
+  if (!segs) return null;
   if (!prog) return segs;
   const out = [];
   // the program by its name: a path to it and a Windows `.exe` count (Windows review of #526, 2026-11-13:

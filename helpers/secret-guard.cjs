@@ -253,35 +253,18 @@ function jqProgram(w, i, cmd) {
   return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
 }
 
-// A grep's pattern that names the ending in an alternation (`grep -nE "pem|\.key" notes.md`, held 2026-12-21 as a key file).
-// It is no file only when it surely is the pattern: the first word behind plain flags, one quoted string with a `|`, in a
-// command read to its end (knownShape) - there nothing redefines grep or takes the lines it finds for file names.
-function grepPattern(w, i, cmd) {
-  let k = i + 1;
-  while (k < w.length && /^-[EFHchilnoqrsvwx]+$/.test(w[k])) k++;
-  return k < w.length && /^(["'])[^"']*\|[^"']*\1$/.test(cmd.slice(...w.spans[k])) && shape(cmd, false) ? k : -1;
-}
-
-let SHAPE = {};   // the last answer: a command with many greps asks once
-function shape(cmd, ps) {
-  if (ps) return null;
-  if (SHAPE.cmd !== cmd) {
-    SHAPE = { cmd, is: null };
-    try { SHAPE.is = require('./shell-segments.cjs').knownShape(cmd); } catch (e) { SHAPE.is = null; }   // CHECK-OK: null = the stricter reading
-  }
-  return SHAPE.is;
-}
-
-// The commands nested in a command as written: `$(...)`, `<(...)`, `>(...)` and backticks, where the shell
-// runs them - not inside single quotes, not behind a backslash (code that only holds such text runs nothing). The segment
-// reader hands them over as words (2026-12-21). In PowerShell the backtick is the escape character.
+// The commands nested in a command as written: `$(...)`, `<(...)`, `>(...)` and backticks, where the shell runs them - not
+// inside single quotes, a comment or behind a backslash (code that only holds such text runs nothing). The segment reader
+// hands them over as words (2026-12-21). In PowerShell the backtick is the escape character.
 function nestedCommands(raw, ps) {
   const s = String(raw), out = [];
-  let dq = false;
+  let dq = false, word = false;   // word: inside a word, where a `#` opens no comment
   for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === (ps ? '`' : '\\')) { i++; continue; }
+    const c = s[i], inWord = word;
+    word = !/[\s;&|)]/.test(c);   // not behind `(`: zsh has `${(#)x}`
+    if (c === (ps ? '`' : '\\')) { i++; word = true; continue; }
     if (c === '"') { dq = !dq; continue; }
+    if (c === '#' && !dq && !inWord) { i = s.indexOf('\n', i); if (i < 0) break; word = false; continue; }
     if (c === "'" && !dq) { i = s.indexOf("'", i + 1); if (i < 0) break; continue; }
     if (c === '`') {
       let k = i + 1;
@@ -291,18 +274,10 @@ function nestedCommands(raw, ps) {
     if (s[i + 1] === '(' && s[i + 2] !== '(' && (c === '$' || (!dq && (c === '<' || c === '>')))) {
       let open = 1, k = i + 2;
       while (k < s.length && open) { if (s[k] === '(') open++; else if (s[k] === ')') open--; k++; }
-      out.push(s.slice(i + 2, open ? k : k - 1)); i = k - 1;
+      out.push(s.slice(i + 2, open ? k : k - 1)); i = k - 1; word = true;
     }
   }
   return out;
-}
-
-// Every whitespace-free run of a text as a candidate path.
-function protectedRun(text, threshold, instance) {
-  for (const t of String(text).split(/[\s'"`;&|()]+/)) {
-    for (const c of wordCandidates(t)) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
-  }
-  return null;
 }
 
 let PT = null;
@@ -324,12 +299,12 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
   const lib = pt();
   const blanked = lib ? (lib.withoutPublished(cmd, ps) || cmd) : cmd;
   const segs = lib ? lib.shellSegments(blanked, ps) : null;
+  // Unreadable to its end (heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
   if (!segs) {
-    // A heredoc whose body is surely text: the command is read without it. Python code and assigned values stay candidates.
-    const h = lib && shape(blanked, ps);
-    if (h) return protectedInCommand(h.text, threshold, instance, ps, depth) || protectedRun([...h.code, ...h.values].join('\n'), threshold, instance);
-    // Unreadable to its end (any other heredoc, unbalanced quote): every whitespace-free run is a candidate - stricter.
-    return protectedRun(blanked, threshold, instance);
+    for (const t of String(blanked).split(/[\s'"`;&|()]+/)) {
+      for (const c of wordCandidates(t)) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+    }
+    return null;
   }
   // A command nested anywhere - in an assignment, in an argument of a name-only command - runs as a command of its own.
   if (depth < 3) for (const n of nestedCommands(blanked, ps)) { const p = protectedInCommand(n, threshold, instance, ps, depth + 1); if (p) return p; }
@@ -352,7 +327,7 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
       }
     }
     const interp = INTERP.test(verb);
-    const program = verb === 'jq' ? jqProgram(w, i, blanked) : verb === 'grep' && !ps ? grepPattern(w, i, blanked) : -1;
+    const program = verb === 'jq' ? jqProgram(w, i, blanked) : -1;
     for (let k = i; k < w.length; k++) {
       if (k === program || (k > i && isIdentityArg(verb, w[k - 1], w[k]))) continue;
       // PowerShell drops its escape character: `` `.env `` opens .env
@@ -390,10 +365,12 @@ function checkBashCommand(cmd, safetyLevel, instance, ps) {
     if (LEVELS[p.level] <= threshold && p.regex.test(text)) return { blocked: true, pattern: p };
   }
   // A nested command starts where the outer one does not: its own beginning is a beginning (audit-audit 2026-12-21, AA-4).
-  // Only the pattern anchored there needs it; the others search the whole text and saw nested commands already.
+  // Only the pattern anchored there needs it; the others search the whole text and saw nested commands already. Not in a
+  // command the reader cannot read: a heredoc body or a commit message that only mentions `env` in backticks runs nothing.
+  const lib = pt();
   const dump = patterns.find((p) => p.id === 'env-dump');
-  const starts = (raw, depth) => (depth > 3 ? [] : nestedCommands(raw, ps).flatMap((n) => [n, ...starts(n, depth + 1)]));
-  if (dump && LEVELS[dump.level] <= threshold && starts((shape(text, ps) || { text }).text, 0).some((n) => dump.regex.test(n.trim()))) return { blocked: true, pattern: dump };
+  const nested = (raw, depth) => (depth > 3 || !lib || !lib.shellSegments(raw, ps) ? [] : nestedCommands(raw, ps).flatMap((n) => [n, ...nested(n, depth + 1)]));
+  if (dump && LEVELS[dump.level] <= threshold && nested(text, 0).some((n) => dump.regex.test(n.trim()))) return { blocked: true, pattern: dump };
   const hit = protectedInCommand(cmd, threshold, instance, ps);
   if (hit) {
     return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it, and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
