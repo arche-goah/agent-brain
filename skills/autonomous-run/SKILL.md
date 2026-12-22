@@ -107,7 +107,10 @@ The `disarm` output is the evidence that belongs in the report:
 1. **No duration named → no time-boxed run** (normal mode, check-in at the end) — except the
    List run, which needs the operator's explicit word instead of a duration.
 2. **No reserve pool discussed → do not start** (otherwise the run drifts).
-3. **Turn ends without `ScheduleWakeup` → the run is dead.** Set it before every turn end.
+3. **A turn ends without `ScheduleWakeup` → the run is dead.** Set it at every turn end that is not the end of the
+   work, with the `/loop` prompt; a run without `/loop` passes its order in one sentence plus the plan document's path.
+   It keeps the run alive, it does not allow the end: which lines end a turn stands in the header of
+   `helpers/autonomous-idle-gate.cjs` (gate 5).
 4. **Times in the report ALWAYS from `disarm`/`remaining`**, never estimated.
    (why: Evidence, 2026-08-02)
 5. **Do not finish because the work feels done** — the run ends at `remaining` = 0, or

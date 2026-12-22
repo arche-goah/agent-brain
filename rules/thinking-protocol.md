@@ -17,8 +17,9 @@ the question ledger (`.claude-state/open-questions.json`, written by `core/helpe
 a core PR when needed — that is the standing order"): the cause is measured and named in the
 same turn — what was read, where, what produced what — even for a single instance with no
 class in sight; "cause unknown" names what is missing. Fixed on the spot without the cause is
-the failure class itself. Carriers: `core/helpers/root-cause-gate.cjs` (Stop check; the turn
-does not end without the Cause line) and, over the history, skill `root-cause-review`.
+the failure class itself. Carriers: `core/helpers/root-cause-gate.cjs` (Stop check on the Cause line;
+whether it holds or records: `mode` in the instance's `stop-checks.json`) and, over the history, skill
+`root-cause-review`.
 
 History: core/docs/rule-history.md, "Think-Before-Act".
 
