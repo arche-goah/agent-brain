@@ -17,6 +17,9 @@
  *   node scripts/pr-form.cjs body --text <content.md> --out <body.md> --risk-why "<what breaks if wrong>"
  *        [--risk low|medium|high] [--origin <word> ...] [--model "<family version>"] [--base <branch>]
  *        [--repo <checkout>] [--trailer "<last line>"] [--high-because "<the outward or irreversible harm>"]
+ *        [--delivers <ledger id>]... [--part-of <ledger id>]...
+ *     --delivers = the WHOLE ledger entry is delivered with this PR: `Delivers: <id>`, read by ledger-reconcile.py once
+ *     merged. --part-of = a part of it: `Part-of: <id>`, closes nothing. (A commit: --trailer "Delivers: <id>".)
  *     <content.md> holds the sections (## Cause ...); the writer puts Origin/Model/Risk on top and the
  *     instance key + trailer at the end. Risk = the higher of --risk and the files' floor. `--risk high` above that
  *     floor needs --high-because: the author may know more than the file list, and the body then says what (operator
@@ -87,6 +90,12 @@ function body(o) {
   if (one(o, 'model')) head.push(`Model: ${one(o, 'model')}`);
   head.push(`Risk: ${crg.RISKS[Math.max(asked, fl.risk)]} - ${why}`);
   if (above) head.push(`High because: ${harm}`);
+  const both = (o.delivers || []).find((i) => (o['part-of'] || []).includes(i));
+  if (both) return refuse(`${both} is given as --delivers and as --part-of - the whole entry or a part of it?`);
+  for (const [k, name] of [['delivers', 'Delivers'], ['part-of', 'Part-of']]) for (const id of o[k] || []) {
+    if (!/^[\w.-]+$/.test(id)) return refuse(`--${k} takes one ledger id, got "${id}" - repeat the option for more`);
+    head.push(`${name}: ${id}`);
+  }
   const ik = require(path.join(CORE, 'helpers', 'instance-key-gate.cjs'));
   const key = ik.keyFor(ik.selfId(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
   if (!key) console.error('pr-form: SHARED_MEMORY_SELF unset - no instance key written');
@@ -132,7 +141,7 @@ function commit(o) {
 
 function refuse(msg) { console.error('pr-form: ' + msg); return 1; }
 function usage() {
-  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."]\n' +
+  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."] [--delivers ID] [--part-of ID]\n' +
     '       pr-form.cjs fragment --entry "..." --test "..." --level L --higher "..." --debt "..." [--slug S] [--repo D]\n' +
     '       pr-form.cjs commit --out F --subject "..." [--para "..."]... [--trailer "..."]...');
   return 2;
