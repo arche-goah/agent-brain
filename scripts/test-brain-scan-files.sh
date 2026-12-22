@@ -156,7 +156,7 @@ stage_models() { # $1 = workflow: every stage takes its model from args.models
   [ "$got" = "[{\"model\":\"sonnet\"},{\"model\":\"haiku\"},{}]" ] || echo "args.models, default and inheritance do not resolve: $(printf %s "$got" | head -c 200)"
 }
 expect "every stage takes its model from args.models" pass "$(stage_models "$WF")"
-sed "s/\.\.\.modelFor(.scan., .haiku.)/model: \"haiku\"/" "$WF" > "$TMP/mut-models.js"
+sed "s/\.\.\.modelFor(.scan., s\.model || .haiku.)/model: \"haiku\"/" "$WF" > "$TMP/mut-models.js"
 expect "a stage with a fixed model is caught" fail "$(stage_models "$TMP/mut-models.js")"
 
 # ── 3. behaviour: the real helpers against synthetic files and indexes ─────

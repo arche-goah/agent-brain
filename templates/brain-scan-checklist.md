@@ -58,6 +58,10 @@ the deny — not from the scan, the scan is read-only). → maximum `configured`
 - [ ] `REGISTRY.md` count == real skill count (directories + symlinks with `SKILL.md`).
 - [ ] Every symlink into a tool suite resolves.
 - [ ] The auto-fire table lives ONLY in `.claude/rules/intelligence-instance.md` — no second copy anywhere.
+- [ ] What a session limited to one topic loads at its start in total (rule files, skill listing, MCP servers; the first request's
+  input tokens in its transcript), and which part of it that topic needs.
+- [ ] A skill that starts agents names the model class per part. One class for all parts is a finding: it, not the session,
+  produces the unfitting choices the model-fit record counts.
 
 ## 3. Hooks & settings
 
@@ -67,7 +71,16 @@ the deny — not from the scan, the scan is read-only). → maximum `configured`
 - [ ] Every hook script exists; its stdin/output schema matches the current hook API (spot check: echo test).
 - [ ] Stop checks are registered in `.claude/rules/stop-checks.json` only — the core plugin's `hooks/hooks.json` wires the dispatcher (since 2.0.4); `settings.json` carries neither the dispatcher nor a second check.
 - [ ] `timeout` values are plausible (seconds, not milliseconds) and the session-start hook finishes inside its timeout (measure it; a killed bootup reports nothing).
-- [ ] Every mechanism that shapes behaviour hangs on a MECHANISM (hook, gate, lint), not on prose — a rule that exists only as text is a finding.
+- [ ] Every rule that shapes behaviour hangs on a MECHANISM (hook, gate, lint), not on prose — a rule that exists only as text is a finding.
+- [ ] The mechanism covers what its rule MEANS. For every gate changed since the last scan, plus three others, TWO answers, both
+  required: one input it lets through against the rule's meaning, and one it HOLDS WRONGLY; feed both to it. Go through every
+  pattern (regex, word list, path list) in the file and ask what else looks the same, and what is the same but looks different. Look for: a state recognised by a
+  title, a word or a file name instead of its content; an exit that takes any text as a reason; a list of paths or file types
+  narrower than the rule. That a carrier exists answers nothing here.
+- [ ] The rule reaches the place where it must act. (a) Run the hooks that speak at session start, takeover and registration with a
+  fixture and read their OUTPUT: which duty of the rules is missing in it, which line contradicts a rule? (b) For every rule
+  shortened or moved since the last scan (`git log -p` on the rule files): which file has the session read at the moment
+  the rule must act? None = finding.
 - [ ] Hooks that inject FOREIGN text into the context (file contents, git lines, task lines) frame it as data and sanitise it.
 
 ## 4. Docs vs. reality
@@ -106,6 +119,9 @@ the deny — not from the scan, the scan is read-only). → maximum `configured`
 - [ ] The repo root holds only the whitelist (`core/rules/working-rules.md` plus the instance extension) — anything else is a finding.
 - [ ] No junk tracked or lying around: `.DS_Store`, `__pycache__`, large log folders, built artefacts.
 - [ ] No new binaries over 5 MB in git.
+- [ ] Neighbour repos this instance works in (additional directories in `.claude/settings.json`, its folder table): untracked files
+  and unpushed commits that exist nowhere else. A folder that is always dirty is itself the finding: the next real loss
+  does not show in it. Name what makes it dirty.
 
 ## 7. SOTA delta (web, lightweight)
 
