@@ -77,14 +77,16 @@ function loadInstance(projectDir) {
   }
 }
 
-const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+const READ_ONLY = /^(?:grep|egrep|fgrep|rg|head|tail|wc|ls|cat|cut|tr|nl|echo|printf|true|false|test|pwd|cd|diff|stat|select-string|sls|get-content|gc|type|get-childitem|dir|write-output|write-host)(?:\.exe)?$/i;
+// `sed -n <from>,<to>p` prints lines and nothing else; every other sed can write (`w`, `-i`), so only this form reads.
+const asReader = (cmd) => cmd.replace(/\bsed\s+-n\s+(['"]?)\d+(?:,(?:\d+|\$))?p\1(?=\s|$)(?![^;&|\n]*\s-)/g, 'head ');
 const GIT_READ = /^(?:grep|log|show|diff|status|blame|ls-files)$/i;
 // A command made only of readers searches FOR the words, it runs nothing (Windows instance 2026-12-09, measured
 // on v2.1.8 and main: `grep -rn "<input library>" src/`, `rg`, `git grep` were denied - and so was the command
 // that measured it). Every segment must start with a reader (git only with a reading verb), and nothing may carry
 // a value on: no redirect into a file, no `$(…)`, backtick or `<(…)`, no assignment. Quoted text is the pattern.
 function readsOnly(cmd) {
-  const bare = cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
+  const bare = asReader(cmd).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ').replace(/\d?>{1,2}\s*(?:&\d+|\/dev\/null)/gi, ' ');
   if (/\$\(|`|<\(|[<>]/.test(bare) || /(?:^|[\s;&|])\$?[A-Za-z_]\w*\s*=/.test(bare)) return false;
   return bare.split(/&&|\|\||[;|&\n]/).every((seg) => {
     const t = seg.trim().split(/\s+/).filter(Boolean);
@@ -133,7 +135,7 @@ function texts(toolName, ti, cwd) {
     // full reading (quoted or not).
     // A redirect into any file is a write a later segment may run (a runner runs any name, `k` and `k.txt` too):
     // it stays visible as a marker. Only `/dev/null` and a descriptor (`2>&1`) write nothing.
-    const bare = ti.command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
+    const bare = asReader(ti.command).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ')
       .replace(/>{1,2}(?:&\d+|\s*([^\s;&|<>()]+))/g, (m, t) => (t && !/^\/dev\/null$/i.test(t) ? ' WRITES_FILE ' : ' '));
     const runs = RUNNER.test(bare);
     // A doc file counts only in a segment that runs or feeds something: a runner reads the files of ITS OWN

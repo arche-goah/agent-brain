@@ -85,6 +85,16 @@ expect "  ... the same ledger carried by a substitution into a later runner stil
 expect "  ... the same ledger carried by a PowerShell variable into iex still runs (control)" deny "$(call PowerShell "{\"command\":$(js "\$c = Get-Content docs/ledger.md -Raw; iex \$c")}")"
 printf 'tell application "%s" to %s "a"\n' "$SE" "$KS" > "$T/drive.applescript"
 expect "  ... a script file that types keys is still caught (control)" deny "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md; osascript drive.applescript")}")"
+
+# 2026-12-22 (macOS instance): the same read with its output cut to length - `cut` and a printing `sed -n` were no
+# readers, so the ledger counted as code of the runner in the next segment (measured: two refusals in one session)
+expect "a ledger read through cut, then a runner in another segment, is no run" allow "$(call Bash "{\"command\":$(js "grep -n lock docs/ledger.md | cut -c1-500; $P3 -c \"print(1)\"")}")"
+expect "  ... printed by sed -n with a line range" allow "$(call Bash "{\"command\":$(js "sed -n 1,40p docs/ledger.md; $P3 -c \"print(1)\"")}")"
+expect "  ... or with the range in quotes" allow "$(call Bash "{\"command\":$(js "sed -n '1,40p' docs/ledger.md; $P3 -c \"print(1)\"")}")"
+expect "  ... cut into a file a runner then runs still counts (control)" deny "$(call Bash "{\"command\":$(js "cut -c1-500 docs/ledger.md > k; $P3 k")}")"
+expect "  ... cut piped into a runner still counts (control)" deny "$(call Bash "{\"command\":$(js "cut -c1-500 docs/ledger.md | $P3 -")}")"
+expect "  ... a sed that writes a file still counts (control)" deny "$(call Bash "{\"command\":$(js "sed -n 'w k.py' docs/ledger.md; $P3 k.py")}")"
+expect "  ... and so does a print range with an in-place flag behind it (control)" deny "$(call Bash "{\"command\":$(js "sed -n 1,40p -i docs/ledger.md; $P3 k.py")}")"
 # The Windows content review of #865: a script name only exempts a doc when the script itself follows a runner
 # (`<runner> [opts] <script> … <doc>`), never across a pipe or a `<`; a segment that copies or moves a doc feeds.
 expect "  ... a script name before the doc in a cat piped into the runner still runs (control)" deny "$(call Bash "{\"command\":$(js "cat reconcile.py docs/ledger.md | $P3 -")}")"
