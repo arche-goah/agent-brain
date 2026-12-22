@@ -12,7 +12,7 @@
 # clean. A repo without code scanning (404) or without access (403) is skipped silently —
 # not every repo runs a scanner. Listing the repos failing is NOT silence: it says so.
 #
-# Cost: one call per repo (~7.7 s for 15 repos, measured 2026-09-30), so the session start
+# Cost: two calls per repo that has a scanner, one for the others (one call each: ~7.7 s for 15 repos, measured 2026-09-30), so the session start
 # runs it through scripts/cached-verdict.sh with a time window — foreign state, no local key.
 #
 # usage: code-scanning-alerts.sh <owner>      exit 0 always
@@ -24,27 +24,34 @@ repos=$(gh repo list "$owner" --no-archived -L 200 --json name --jq '.[].name' 2
   exit 0
 }
 
-hits="" total=0
+# one line per open alert, "<number> <folder>" - folder = first two path parts, so a vendored skill names itself
+alerts() { # <repo> [<ref query>]
+  gh api "repos/$owner/$1/code-scanning/alerts?state=open&per_page=100${2:-}" \
+    --jq '.[] | "\(.number) \(.most_recent_instance.location.path | split("/")[:2] | join("/"))"' 2>/dev/null
+}
+name() { # <repo> <alert lines> <suffix>: add them to the report
+  [ -n "$2" ] || return 0
+  local n; n=$(printf '%s\n' "$2" | wc -l | tr -d ' ')
+  total=$((total + n))
+  hits="${hits:+$hits · }$1 $n ($(printf '%s\n' "$2" | cut -d' ' -f2- | sort -u | paste -sd, -)$3)"
+}
+TRAIN='&ref=refs/heads/train/next'
+hits="" total=0 unread="" hint=""
 while IFS= read -r repo; do
   [ -n "$repo" ] || continue
-  # "<count> <folder,folder>" — folder = first two path parts, so a vendored skill names itself
-  line=$(gh api "repos/$owner/$repo/code-scanning/alerts?state=open&per_page=100" \
-    --jq '"\(length) \([.[].most_recent_instance.location.path | split("/")[:2] | join("/")] | unique | join(","))"' \
-    2>/dev/null) || continue
-  # the default branch only, without a ref: the core scans its rolling branch too, a finding there shows nowhere else
-  if [ "${line%% *}" = 0 ]; then
-    line=$(gh api "repos/$owner/$repo/code-scanning/alerts?state=open&per_page=100&ref=refs/heads/train/next" \
-      --jq '"\(length) \([.[].most_recent_instance.location.path | split("/")[:2] | join("/")] | unique | join(","))"' \
-      2>/dev/null) || continue
-    line="$line, train/next"
-  fi
-  n=${line%% *}
-  [ "${n:-0}" -gt 0 ] 2>/dev/null || continue
-  total=$((total + n))
-  hits="${hits:+$hits · }$repo $n (${line#* })"
+  main=$(alerts "$repo") || continue
+  name "$repo" "$main" ""
+  # without a ref GitHub answers for the default branch only: the core scans its rolling branch too, and a finding there
+  # shows nowhere else. A repo without that branch answers with an empty list, so a failure here is a failure.
+  if ! train=$(alerts "$repo" "$TRAIN"); then unread="${unread:+$unread, }$repo"; continue; fi
+  new=$(printf '%s\n' "$train" | while read -r nr dir; do
+    [ -z "$nr" ] || printf '%s\n' "$main" | grep -aq "^$nr " || printf '%s %s\n' "$nr" "$dir"; done)
+  [ -z "$new" ] || hint=" (train/next: add '$TRAIN')"
+  name "$repo" "$new" ", train/next"
 done <<< "$repos"
 
 if [ "$total" -gt 0 ]; then
-  echo "!! code scanning: $total open alert(s) — $hits — list: gh api repos/$owner/<repo>/code-scanning/alerts?state=open"
+  echo "!! code scanning: $total open alert(s) — $hits — list: gh api 'repos/$owner/<repo>/code-scanning/alerts?state=open'$hint"
 fi
+[ -z "$unread" ] || echo "code scanning: train/next NOT checked for $unread - the default branch answered, this read failed"
 exit 0
