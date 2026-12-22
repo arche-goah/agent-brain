@@ -42,7 +42,17 @@ Old entries without `status:` are reported as unjudged, never given an invented 
         open (a false "done", printed loud) · a check that could not run changes nothing and is named.
   case-register.py list [--classes]
         cases per status, due rechecks, entries that fell back, root-now cases without a proven carrier, fields
-        written twice, unjudged entries; --classes adds every class with three or more cases.
+        written twice, unjudged entries, sessions of the last 7 days that a cause or derived-claim check would have
+        held and no entry names; --classes adds every class with three or more cases.
+  case-register.py audit --id ID --count N --of "<what was counted>" --run <report>
+        a later audit's count for a case whose check is `audit: ...`. The report must lie in the runs folder (instance
+        data `case_audit_runs` in root-cause-patterns.json, default docs/maintenance/case-audit-runs) and name the
+        case. Counts add up over the recheck window: 0 in it -> effective, a hit -> open. Exit 1: an effective case fell.
+  case-register.py dup --id ID --of OTHER
+        the same case entered twice: ID becomes a duplicate of OTHER, its class counts once.
+  case-register.py apply FILE [--write]
+        a decision file (TSV: id, `command: <check>` or `retired: <reason>`, why), each line through the tests of `set`.
+        Without --write nothing is written; the checks run, so the summary says what would be refused.
 
 Checks run through ledger-reconcile.py's runner (`permitted` + `run_check`) with the allow-list of the instance's
 .claude/rules/ledgers.json (`allowed`, `register_timeout_s`): one runner for ledger and register, reading commands only.
@@ -68,6 +78,9 @@ WAYS = ("root-now", "agent", "todo", "limit", "operator")
 AUDIT = re.compile(r"^\s*audit\s*:")
 RECHECK_DAYS = 14
 DEFAULT_REGISTER = os.path.join("docs", "maintenance", "carrier-register.md")
+DEFAULT_RUNS = "docs/maintenance/case-audit-runs"
+# the recorders of the cause and derived-claim checks, with their rotated file
+HOLD_RECORDS = ("root-cause-gate.jsonl", "root-cause-gate.1.jsonl", "derived-carry.jsonl", "derived-carry.1.jsonl")
 WEAKNESS_DOC = os.path.join(CORE, "docs", "check-weakness-classes.md")
 # A refusal is no reason to drop the case: on the instance that proved this tool, one case was tried three times,
 # refused three times, and never reached the register. A behaviour no command can show is entered as `audit: ...`.
@@ -79,10 +92,14 @@ def rules(root, name):
     return os.path.join(root, ".claude", "rules", name)
 
 
-def register_path(root, notes):
+def instance_path(root, notes, key, default):
     data = json_file.load(rules(root, "root-cause-patterns.json"), {}, notes=notes) or {}
-    rel = data.get("carrier_register") if isinstance(data, dict) else None
-    return os.path.join(root, rel if isinstance(rel, str) and rel else DEFAULT_REGISTER)
+    rel = data.get(key) if isinstance(data, dict) else None
+    return rel if isinstance(rel, str) and rel else default
+
+
+def register_path(root, notes):
+    return os.path.join(root, instance_path(root, notes, "carrier_register", DEFAULT_REGISTER))
 
 
 def reconciler():
@@ -130,7 +147,8 @@ def set_field(entry, key, value):
     line = f"{key}: {value}"
     if re.search(rf"(?m)^{re.escape(key)}:", entry):
         return re.sub(rf"(?m)^{re.escape(key)}:.*$", lambda _m: line, entry, count=1)
-    return entry.rstrip("\n") + "\n" + line + "\n"
+    body = entry.rstrip("\n")
+    return body + "\n" + line + (entry[len(body):] or "\n")   # the blank line before the next entry stays
 
 
 def write(path, text):
@@ -445,12 +463,130 @@ def cmd_check(a, today, run, path):
     return 1 if fell else 0
 
 
+COUNT_ROW = re.compile(r"^(\d+) of (.*?) · (\d{4}-\d\d-\d\d) · (\S+)$")
+
+
+def cmd_audit(a, today, _run, path):
+    """The count a later audit took for a case no command can measure."""
+    head, entries = split(open(path, encoding="utf-8").read())
+    i = next((n for n, e in enumerate(entries) if field(e, "id") == a.id), None)
+    if i is None:
+        return refuse(f"no case {a.id} in the register")
+    e, old = entries[i], field(entries[i], "status") or "open"
+    if not AUDIT.match(field(e, "check") or ""):
+        return refuse(f"{a.id} is measured by a command, not by an audit - run `check --id {a.id}`")
+    if old.startswith(("retired", "duplicate")):
+        return refuse(f"{a.id} takes no count ({old})")
+    if a.count < 0 or not a.of.strip() or " ; " in a.of:
+        return refuse("--count is 0 or more and --of names what was counted (without ' ; ')")
+    # Any existing file with count 0 once made a case effective (proving instance 2026-11-30): the report is a run and
+    # names this case. ponytail: the count is passed, not read from the report; reports carry no per-case number yet.
+    runs_dir = os.path.normpath(instance_path(a.root, [], "case_audit_runs", DEFAULT_RUNS)).replace("\\", "/")
+    report = os.path.normpath(a.run).replace("\\", "/")
+    if re.search(r"\s", report) or not report.startswith(runs_dir + "/"):
+        return refuse(f"{a.run} is no audit run - the report lies under {runs_dir}/, its name without spaces")
+    try:
+        text = open(os.path.join(a.root, report), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return refuse(f"the audit report {a.run} cannot be read - a count without its run is a claim")
+    if not re.search(rf"(?<![\w-]){re.escape(a.id)}(?![\w-])", text):
+        return refuse(f"the run {a.run} does not name {a.id} - a count for a case the run did not look at is a claim")
+    # One count per run is kept in `audit-log`; the same run again replaces only its own. The sum over the recheck window
+    # decides: 3 hits yesterday and "0 of 1 turn" today is not effective (proving instance 2026-11-30).
+    log = [x for x in (field(e, "audit-log") or field(e, "audit") or "").split(" ; ") if x]
+    log = [x for x in log if (COUNT_ROW.match(x) or [None] * 5)[4] != report]
+    log.append(f"{a.count} of {a.of.strip()} · {today} · {report}")
+    day = datetime.date.fromisoformat(today)
+    since = (day - datetime.timedelta(days=RECHECK_DAYS)).isoformat()
+    window = [r for r in map(COUNT_ROW.match, log) if r and since <= r.group(3) <= today]
+    count, of = sum(int(r.group(1)) for r in window), " + ".join(r.group(2) for r in window)
+    was = f" (was {old})" if old.startswith("effective") else ""
+    new = f"open — audit found {count} of {of} since {since}{was}" if count else f"effective {today} (audit: 0 of {of})"
+    for k, v in (("status", new), ("audit-log", " ; ".join(log)),
+                 ("audit", f"{count} of {of} · {today} · {', '.join(r.group(4) for r in window)}"),
+                 ("recheck", (day + datetime.timedelta(days=RECHECK_DAYS)).isoformat())):
+        e = set_field(e, k, v)
+    entries[i] = e
+    write(path, head + "".join(entries))
+    print(f"{a.id}: {new}")
+    return 1 if count and old.startswith("effective") else 0
+
+
+def cmd_dup(a, today, _run, path):
+    head, entries = split(open(path, encoding="utf-8").read())
+    at = {field(e, "id"): i for i, e in enumerate(entries)}
+    if a.id not in at or a.of not in at or a.id == a.of:
+        return refuse(f"both ids must stand in the register and differ ({a.id}, {a.of})")
+    if (field(entries[at[a.of]], "status") or "").startswith("duplicate"):
+        return refuse(f"{a.of} is itself a duplicate - name the case that carries the check")
+    for me, other in ((a.id, a.of), (a.of, a.id)):
+        rel = [x.strip() for x in (field(entries[at[me]], "related") or "").split(",") if x.strip()]
+        if other not in rel:
+            entries[at[me]] = set_field(entries[at[me]], "related", ", ".join(rel + [other]))
+    entries[at[a.id]] = set_field(entries[at[a.id]], "status", f"duplicate of {a.of} {today}")
+    write(path, head + "".join(entries))
+    print(f"{a.id}: duplicate of {a.of}")
+    return 0
+
+
+def cmd_apply(a, today, run, path):
+    try:
+        rows = [ln.rstrip("\r\n").split("\t") for ln in open(a.file, encoding="utf-8") if ln.strip() and ln[0] != "#"]
+    except OSError as x:
+        return refuse(f"the decision file cannot be read ({x})")
+    if rows and rows[0][0].strip().lower() == "id":
+        rows = rows[1:]
+    text, done, refused = open(path, encoding="utf-8").read(), [], []
+    for row in rows:
+        eid, action, why = [x.strip() for x in (row + ["", ""])[:3]]
+        kind, _, value = action.partition(":")
+        fld, val = {"command": ("check", value.strip()),
+                    "retired": ("status", f"retired - {value.strip()}")}.get(kind, (None, None))
+        if not fld or not why:
+            refused.append(f"{eid}: " + ("the line names no why" if fld else f"unknown action '{action[:40]}'"))
+            continue
+        new, note = set_case(text, a.root, eid, fld, val, today, run)
+        if new is None:
+            refused.append(f"{eid} ({kind}): {note[:200]}")
+        else:
+            text = new
+            done.append(eid)
+    if a.write and done:
+        write(path, text)
+    print(f"case-register apply: {len(rows)} line(s) · {len(done)} "
+          f"{'set' if a.write else 'would be set, nothing written (--write)'} · {len(refused)} refused")
+    for r in refused:
+        print(f"  refused: {r}")
+    return 1 if refused else 0
+
+
+def unregistered_holds(root, today, register):
+    """Sessions of the last 7 days (not today: a session may still be at work) that a cause or derived-claim check would
+    have held and whose 8-character id no entry names. ponytail: matched by the id prefix in the register text."""
+    start = (datetime.date.fromisoformat(today) - datetime.timedelta(days=7)).isoformat()
+    seen = set()
+    for name in HOLD_RECORDS:
+        try:
+            lines = open(os.path.join(root, ".claude-state", name), encoding="utf-8", errors="replace").read().splitlines()
+        except OSError:
+            continue   # no recorder wired here, or nothing recorded yet
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("would_block") and r.get("session") and start <= str(r.get("at", ""))[:10] < today:
+                seen.add(str(r["session"])[:8])
+    return sorted(x for x in seen if x not in register)
+
+
 def more(items, n=8):
     return ", ".join(items[:n]) + (f" (+{len(items) - n} more)" if len(items) > n else "")
 
 
 def cmd_list(a, today, _run, path):
-    _head, entries = split(open(path, encoding="utf-8").read())
+    text = open(path, encoding="utf-8").read()
+    _head, entries = split(text)
     by, due, fell, classes, unjudged, nocar, dupkeys = Counter(), [], [], Counter(), 0, [], []
     for e in entries:
         # a field written twice is read by its first line only, so a carried case can show as uncarried
@@ -489,6 +625,10 @@ def cmd_list(a, today, _run, path):
         print(f"!! {len(dupkeys)} case(s) carry a field twice, only the first line is read: {more(dupkeys)} - merge them")
     if due:
         print(f"  recheck due: {', '.join(due)}")
+    holds = unregistered_holds(a.root, today, text)
+    if holds:
+        print(f"  {len(holds)} session(s) of the last 7 days named a cause or carried a derived claim as fact and stand in no "
+              f"entry: {more(holds)}")
     if a.classes:
         for c, n in classes.most_common():
             if n >= 3:
@@ -500,35 +640,33 @@ SETTABLE = ("carrier", "carrier-test", "replay", "way", "check", "should-have", 
 RETIRED = re.compile(r"^\s*retired\b\s*[—–:,;\-]*\s*(.*)$", re.I | re.S)
 
 
-def cmd_set(a, today, run, path):
+def set_case(text, root, eid, fld, value, today, run):
     """Fill or change one field of an existing case; the old value is kept as `was-<field>:`. A carrier-test must run
     green now; a case on way root-now must pass the same four-part proof as `new`, and goes to built when it does. A
-    check that is green now on an existing case makes it `resolved` (symptom gone, root not proven), never effective."""
-    fld, value = a.field, a.value
+    check that is green now on an existing case makes it `resolved` (symptom gone, root not proven), never effective.
+    Returns (new register text, note) or (None, why not)."""
     if fld not in SETTABLE:
-        return refuse(f"--field is one of {', '.join(SETTABLE)}")
+        return None, f"--field is one of {', '.join(SETTABLE)}"
     note = None
     if fld == "should-have":
         known = weakness_classes()
         if not known:
-            print(f"case-register: the weakness classes cannot be read ({WEAKNESS_DOC})", file=sys.stderr)
-            return 2
+            return None, f"the weakness classes cannot be read ({WEAKNESS_DOC})"
         value, note = normalise_should_have(value, known)
         if value is None:
-            return refuse(note)
+            return None, note
     if fld == "way" and (not value.split() or value.split()[0] not in WAYS):
-        return refuse(f"way must start with one of {', '.join(WAYS)}")
+        return None, f"way must start with one of {', '.join(WAYS)}"
     if fld == "status":
         m = RETIRED.match(value)
         if not m:
-            return refuse("status is set by hand only to `retired - <reason>`; the others are measured by check")
+            return None, "status is set by hand only to `retired - <reason>`; the others are measured by check"
         if len(m.group(1).strip()) < 10:
-            return refuse("retired names its reason in a sentence (carrier removed on whose word, check can no longer run because ...)")
+            return None, "retired names its reason in a sentence (carrier removed on whose word, check can no longer run because ...)"
         value = f"retired {today} — {m.group(1).strip()}"
-    text = open(path, encoding="utf-8").read()
-    m = re.search(rf"(?m)^id:[ \t]*{re.escape(a.id)}[ \t]*$", text)
+    m = re.search(rf"(?m)^id:[ \t]*{re.escape(eid)}[ \t]*$", text)
     if not m:
-        return refuse(f"no case {a.id} in the register")
+        return None, f"no case {eid} in the register"
     k = text.rfind("\n## ", 0, m.start()) + 1
     e = text.find("\n## ", m.start())
     e = e + 1 if e >= 0 else len(text)
@@ -536,12 +674,12 @@ def cmd_set(a, today, run, path):
     if fld == "carrier-test":
         res = run(value)
         if res != "pass":
-            return refuse(f"--value `{value}` did not pass ({res})")
+            return None, f"--value `{value}` did not pass ({res})"
     if fld == "check":
         way = (re.search(r"(?m)^way:[ \t]*(\S+)", block) or [None, ""])[1]
         res, refusal = check_refusal(value, run)
         if refusal:
-            return refuse(refusal)
+            return None, refusal
         if way != "root-now" and res == "pass":
             block = re.sub(r"(?m)^status:[ \t]*(.*)$",
                            lambda s: f"status: resolved {today} — symptom check green, root not proven\nwas-status: {s.group(1)}",
@@ -556,14 +694,21 @@ def cmd_set(a, today, run, path):
     def get(f):
         return (re.search(rf"(?m)^{re.escape(f)}:[ \t]*(.*)$", block) or [None, ""])[1]
     if fld != "status" and get("way").split()[:1] == ["root-now"]:
-        why_not = root_fix_unproven(a.root, get("carrier"), get("carrier-test"), get("replay"), run)
+        why_not = root_fix_unproven(root, get("carrier"), get("carrier-test"), get("replay"), run)
         if why_not:
-            return refuse(f"the case is on way root-now and its proof fails - {why_not}")
+            return None, f"the case is on way root-now and its proof fails - {why_not}"
         block = re.sub(r"(?m)^status:[ \t]*(open|way-chosen|resolved)\b.*$", f"status: built {today}", block, count=1)
-    write(path, text[:k] + block + text[e:])
+    return text[:k] + block + text[e:], note
+
+
+def cmd_set(a, today, run, path):
+    new, note = set_case(open(path, encoding="utf-8").read(), a.root, a.id, a.field, a.value, today, run)
+    if new is None:
+        return refuse(note)
+    write(path, new)
     if note:
         print(f"normalised: {note}")
-    print(f"set {a.id}: {fld}")
+    print(f"set {a.id}: {a.field}")
     return 0
 
 
@@ -592,6 +737,17 @@ def main(argv):
     st.add_argument("--id", required=True)
     st.add_argument("--field", required=True)
     st.add_argument("--value", required=True)
+    au = sub.add_parser("audit")
+    au.add_argument("--id", required=True)
+    au.add_argument("--count", type=int, required=True)
+    au.add_argument("--of", required=True, help="what was counted: turns, candidates, sessions")
+    au.add_argument("--run", required=True, help="the audit's report, path in the brain")
+    du = sub.add_parser("dup")
+    du.add_argument("--id", required=True)
+    du.add_argument("--of", required=True)
+    ay = sub.add_parser("apply")
+    ay.add_argument("file")
+    ay.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
     notes = []
@@ -607,7 +763,8 @@ def main(argv):
         print(f"case-register: no register file ({os.path.relpath(path, a.root)}; template: templates/carrier-register.md)",
               file=sys.stderr)
         return 2
-    return {"new": cmd_new, "check": cmd_check, "list": cmd_list, "set": cmd_set}[a.cmd](a, a.today, run, path)
+    return {"new": cmd_new, "check": cmd_check, "list": cmd_list, "set": cmd_set, "audit": cmd_audit,
+            "dup": cmd_dup, "apply": cmd_apply}[a.cmd](a, a.today, run, path)
 
 
 if __name__ == "__main__":
