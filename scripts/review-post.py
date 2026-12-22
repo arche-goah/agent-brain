@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """review-post.py - the ONE writer of a review comment: content review, OS OK, findings, release member verdicts.
 
-    review-post.py <owner/repo> <pr> --kind content|os|content+os|release --verdict approve|changes-requested
-        --model <model id> --details-file <file>
+    review-post.py <owner/repo> <pr> --head <the head sha you read> --kind content|os|content+os|release
+        --verdict approve|changes-requested --model <model id> --details-file <file>
         [--os macOS|Windows|Linux]                            (kinds os, content+os)
         [--fit T --design T --cost T --gaps T]                (kinds content, content+os, release)
         [--finding <builder> blocking|non-blocking <what>]... (any kind)
@@ -35,10 +35,14 @@ PR, an OS-only post on another instance's PR (content-review-gate CHECK 3b asks 
 that carry their own label, Model, Verdict, finding, review-block or instance-key line. The body is read back through the
 block reader before it is written: what it parses must be what was asked.
 
-The head is the PR's BRANCH read with `git ls-remote`, full 40 hex (as post-os-ok.sh). The key comes from
+--head is the head the reviewer READ (7 to 40 hex), named by the caller and never taken from the PR at write time
+(2026-12-22, measured on the Windows instance over one review run: 3 of 72 reviews named a head nobody had read - the
+writer took the PR's head of the moment, and a merge of the base had landed between the read and the post). It is
+checked against the PR's BRANCH read with `git ls-remote` (as post-os-ok.sh); the body names that head in full. A PR
+that moved since is refused, and the refusal names the command that shows what came in. The key comes from
 scripts/instance_key.py (SHARED_MEMORY_SELF); without one nothing is written.
-Fixture seams: REVIEW_POST_DRY=1 prints the body; REVIEW_POST_HEAD sets the head (checked against the live head unless
-dry; REVIEW_POST_LIVE_HEAD stands in for it); REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
+Fixture seams: REVIEW_POST_DRY=1 prints the body and takes --head as given, unchecked; REVIEW_POST_LIVE_HEAD stands in
+for the live head; REVIEW_POST_AUTHOR_KEY sets the PR author's key (`none` = no key).
 Exit 0 = body written and the post line printed, 2 = refused or could not run.
 """
 import argparse
@@ -124,6 +128,7 @@ def main():
     ap = argparse.ArgumentParser(prog="review-post.py", description="Write a review comment with its review block.")
     ap.add_argument("repo")
     ap.add_argument("pr")
+    ap.add_argument("--head", default="", help="the head sha you read and judged, 7 to 40 hex")
     ap.add_argument("--kind", required=True, choices=KINDS)
     ap.add_argument("--verdict", required=True, choices=["approve", "changes-requested"])
     ap.add_argument("--model", required=True)
@@ -230,17 +235,24 @@ def main():
     if key and author and author != key and a.kind == "os":
         errs.append(f"{a.repo}#{a.pr} is another instance's PR - an OS review there carries the content review too "
                     "(content-review-gate CHECK 3b): --kind content+os with --fit/--design/--cost/--gaps")
-    # head
+    # head: the one the reviewer read, checked against the PR as it stands now
     dry = os.environ.get("REVIEW_POST_DRY") == "1"
-    head = (os.environ.get("REVIEW_POST_HEAD") or "").lower()
-    if not head and not errs:
-        head = live_head(a.repo, a.pr)
-    elif head and not dry and not errs:
+    head = a.head.strip().lower()
+    if not errs and not re.fullmatch(r"[0-9a-f]{7,40}", head):
+        errs.append(f"--head '{a.head}' is no sha - name the head you read and judged (7 to 40 hex; the PR's head now: "
+                    f"gh pr view {a.pr} -R {a.repo} --json headRefOid -q .headRefOid)")
+    elif not errs and not dry:
         live = (os.environ.get("REVIEW_POST_LIVE_HEAD") or live_head(a.repo, a.pr)).lower()
-        if live != head:
-            errs.append(f"REVIEW_POST_HEAD {head[:12]} is not the head of {a.repo}#{a.pr} ({live[:12] or 'unreadable'}) - leave it unset")
+        if not live:
+            errs.append(f"the head of {a.repo}#{a.pr} is unreadable (network, gh login, branch not pushed?) - nothing written")
+        elif not live.startswith(head):
+            errs.append(f"--head {head[:12]} is not the head of {a.repo}#{a.pr} any more (now {live[:12]}): the PR moved after "
+                        f"you read it. Read what came in - gh api repos/{a.repo}/compare/{head}...{live} "
+                        "-q '.commits[].commit.message, .files[].filename' - then post with the new --head")
+        else:
+            head = live
     if not errs and not re.fullmatch(r"[0-9a-f]{40}", head):
-        errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged; is the branch pushed?")
+        errs.append(f"no full head sha for {a.repo}#{a.pr} ('{head}') - a verdict names the head it judged in full")
     # answers: each request must exist in the shared-memory checkout; its area and author address the closing reply
     asked = [x.strip() for x in a.answers.split(",") if x.strip()]
     closing = []
