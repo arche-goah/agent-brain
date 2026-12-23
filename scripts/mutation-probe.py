@@ -236,6 +236,13 @@ def run_suite(cwd, suite, timeout):
     return rc, out, (res[-1] if res else None), round(time.time() - t0, 1)
 
 
+def red_lines(out):
+    """What a red suite says about itself: its FAIL lines, else its last lines. The last lines alone named no case
+    (2026-12-23: a suite red only on the CI runner, "FAILURES" and nothing to look for)."""
+    lines = [l.strip() for l in out.strip().splitlines() if l.strip()]
+    return [l for l in lines if l.startswith("FAIL ")][:3] or lines[-3:]
+
+
 def entry_key(e):
     return (e.get("subject"), e.get("suite"), e.get("mutant"))
 
@@ -441,7 +448,7 @@ def main(argv=None):
                                 if os.path.exists(moved + k):
                                     os.remove(moved + k)
                 return {"mutant": mutant, "subject": subj, "suite": suite, "rc": rc, "result": res, "secs": secs,
-                        "inproc_only": inproc_only, "tail": out.strip().splitlines()[-3:] if out.strip() else []}
+                        "inproc_only": inproc_only, "tail": red_lines(out)}
             finally:
                 give(c)
 
@@ -475,7 +482,7 @@ def main(argv=None):
                 by_exit.append(r)
     for b in base:
         if b["suite"] in base_red:
-            print(f"  NOT MEASURED  {b['suite']}: red without a mutant (rc={b['rc']}) - {' | '.join(b['tail'])[:200]}")
+            print(f"  NOT MEASURED  {b['suite']}: red without a mutant (rc={b['rc']}) - {' | '.join(t[:300] for t in b['tail'])}")
     for r in survivors:
         res = f", RESULT {r['result'][0]}/{r['result'][1]}" if r["result"] else ""
         print(f"  SURVIVED  {r['mutant']:6} {r['subject']} <- {r['suite']} (rc=0{res})")

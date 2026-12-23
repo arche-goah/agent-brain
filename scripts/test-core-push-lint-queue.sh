@@ -10,17 +10,20 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail=0
 ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
+# Waits for what a run says or leaves, not for a time: a busy machine starts a run later than any fixed pause (2026-12-23, red
+# on a CI runner beside four other suites, green in the next run). About 30 s at most, then the case below says what is missing.
+until_seen() { local i; for i in $(seq 1 150); do grep -qs "$1" "$2" && return 0; sleep 0.2; done; return 1; }
 W="$T/wt"; mkdir -p "$W/scripts"
-# A stand-in lint: records start and end, takes 2 s.
-printf '%s\n' '#!/usr/bin/env bash' 'echo "start $(date +%s)" >> "$LOG"; sleep 2; echo "end $(date +%s)" >> "$LOG"; echo "ci-lint-local: 1 of 1 ok"' > "$W/scripts/ci-lint-local.sh"
+# A stand-in lint: records start and end; with HOLD it goes on until that file says that a run is queued.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "start $(date +%s)" >> "$LOG"; i=0; while [ -n "${HOLD:-}" ] && [ $i -lt 150 ] && ! grep -qs "queued at position" "$HOLD"; do sleep 0.2; i=$((i+1)); done; echo "end $(date +%s)" >> "$LOG"; echo "ci-lint-local: 1 of 1 ok"' > "$W/scripts/ci-lint-local.sh"
 git -C "$W" init -q; git -C "$W" add -A; git -C "$W" -c user.name=t -c user.email=t@t commit -qm x
 export LOG="$T/log" CORE_PUSH_LINT_STAMPS="$T/stamps" CORE_PUSH_LINT_LOCK="$T/stamps/.lock"
 # the fixtures never read the surrounding brain's watch list: inside a brain it made every --fast case red (their repos
 # carry no scripts/leak-scan.py)
 export CORE_PUSH_LINT_NAMES="$T/no-watch-list"
 # Two runs at once on the same commit: one lints, the other waits and takes its stamp.
-bash "$S" "$W" > "$T/a" 2>&1 & pa=$!
-sleep 0.5
+HOLD="$T/b" bash "$S" "$W" > "$T/a" 2>&1 & pa=$!
+until_seen '^start' "$LOG"
 bash "$S" "$W" > "$T/b" 2>&1 & pb=$!
 wait "$pa"; ra=$?; wait "$pb"; rb=$?
 starts=$(grep -c '^start' "$LOG")
@@ -51,7 +54,7 @@ echo z > "$W/z"; git -C "$W" add z; git -C "$W" -c user.name=t -c user.email=t@t
 old="$(git -C "$W" rev-parse HEAD)"
 mkdir -p "$CORE_PUSH_LINT_LOCK"; sleep 30 & holder=$!; echo "$holder" > "$CORE_PUSH_LINT_LOCK/pid"
 bash "$S" "$W" > "$T/e" 2>&1 & pe=$!
-sleep 1; git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved
+until_seen 'queued at position' "$T/e"; git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved
 kill "$holder" 2>/dev/null; wait "$pe"; re=$?
 [ "$re" -eq 2 ] && grep -q "moved while queued" "$T/e" && [ ! -f "$CORE_PUSH_LINT_STAMPS/$old.ok" ] && ok "HEAD moved while queued: exit 2, no stamp for the old sha" \
   || bad "moved while queued: rc=$re $(cat "$T/e")"
@@ -132,7 +135,7 @@ git -C "$P" init -q; git -C "$P" add -A; git -C "$P" -c user.name=t -c user.emai
 [ "$rp" -eq 1 ] && grep -q "test-x.sh: main counts 2 case(s), this run printed no RESULT line" "$T/fp" \
   && ok "--partial: a counted suite with an empty log is red" || bad "--partial empty log: rc=$rp $(cat "$T/fp")"
 # First come, first served (2026-12-08: 16 runs queued, the lock went to whichever waiter polled first). Three runs on
-# three commits arrive 0.3 s apart while a holder keeps the lock; the holder is released just after the LAST arrival's
+# three commits arrive one after the other while a holder keeps the lock; the holder is released just after the LAST arrival's
 # phase, so a poll race would let the last one in first. They must lint in arrival order.
 rm -rf "$CORE_PUSH_LINT_LOCK" "$CORE_PUSH_LINT_LOCK.queue"
 for n in a b c; do
@@ -142,9 +145,9 @@ for n in a b c; do
 done
 export QLOG="$T/qlog"; : > "$QLOG"
 mkdir -p "$CORE_PUSH_LINT_LOCK"; sleep 60 & holder=$!; echo "$holder" > "$CORE_PUSH_LINT_LOCK/pid"
-bash "$S" "$T/qa" > "$T/qa.out" 2>&1 & q1=$!; sleep 0.3
-bash "$S" "$T/qb" > "$T/qb.out" 2>&1 & q2=$!; sleep 0.3
-bash "$S" "$T/qc" > "$T/qc.out" 2>&1 & q3=$!
+bash "$S" "$T/qa" > "$T/qa.out" 2>&1 & q1=$!; until_seen 'queued at position' "$T/qa.out"
+bash "$S" "$T/qb" > "$T/qb.out" 2>&1 & q2=$!; until_seen 'queued at position' "$T/qb.out"
+bash "$S" "$T/qc" > "$T/qc.out" 2>&1 & q3=$!; until_seen 'queued at position' "$T/qc.out"
 sleep 4.8; kill "$holder" 2>/dev/null
 wait "$q1" "$q2" "$q3"
 order="$(tr '\n' ' ' < "$QLOG")"

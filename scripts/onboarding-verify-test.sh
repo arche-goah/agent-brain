@@ -145,6 +145,12 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$2" >> "%s/asked"\nprintf "%%s" "$2"\n' "$T"
 grep -qxF "$B7/.claude/settings.json" "$T/asked" && grep -qxF "$HERE" "$T/asked" && ok "self: script folder and settings file are handed over in the system's form" \
   || bad "self: a path went to Python as written: $(cat "$T/asked" 2>/dev/null)"
 
+# no answer from cygpath, but a shell that prints a folder natively (Git Bash's `pwd -W`): a folder, a file in one, neither
+natfn="$(sed -n '/^nat() {/,/^}/p' "$HERE/onboarding-verify.sh")"
+natw() { ( eval "$natfn"; cygpath() { return 1; }; pwd() { if [ "${1:-}" = -W ]; then echo "W:$(builtin pwd)"; else builtin pwd; fi; }; nat "$1" ); }
+mkdir -p "$T/nat dir"; : > "$T/nat dir/f.json"; nd="$(cd "$T/nat dir" && pwd)"
+[ "$(natw "$T/nat dir")|$(natw "$T/nat dir/f.json")|$(natw "$T/none/x")" = "W:$nd|W:$nd/f.json|$T/none/x" ] && ok "nat: without cygpath the shell's own native form counts" \
+  || bad "nat: $(natw "$T/nat dir")|$(natw "$T/nat dir/f.json")|$(natw "$T/none/x")"
 # a cygpath that fails after it wrote something, one that says nothing, one that ends its line with CR LF (second read of #1279)
 for kind in 'printf /no/such/place; exit 1' 'exit 0' 'printf "%s\r\n" "$2"'; do
   printf '#!/bin/sh\n%s\n' "$kind" > "$T/bin/cygpath"
