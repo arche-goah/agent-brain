@@ -10,6 +10,13 @@
  * (`allow()` deep in a check), so the drop-in has to stop at once like `process.exit` did: `exit(code)` sets the code
  * and ends through `process.reallyExit` (what `process.exit` itself ends with, without the platform teardown), with
  * `process.exit` as the fallback where a Node build has no `reallyExit`.
+ *
+ * AND THE HANG ITSELF (measured 2026-12-23, same machine, Node 25.9): `reallyExit` still goes through DisposePlatform. A
+ * Stop check that read a 24 MB transcript and ended here hung in 25 of 400 runs until its caller killed it at the limit;
+ * all 8 sampled stacks are one deadlock: the main thread joins the worker threads, and a worker in V8's
+ * ConcurrentBaselineCompiler waits for a garbage collection only the main thread can do. So the background baseline
+ * compiler is switched off when this file is loaded, before the hook does its work: 0 of 400, median 106 instead of
+ * 101 ms. `--single-threaded` is no way: 78 of 400.
  * 'exit' listeners still run, once: `reallyExit` alone skips them, and hooks/hook-timing.cjs (#903) writes a hook's
  * `end` line from one - measured 2026-12-09 on the Windows instance: a hook ending here left a start without an end,
  * which the timing report counts as a timeout kill. The listeners are JS; the hang was in the platform teardown after.
@@ -19,6 +26,7 @@
  * A transcript-reading hook in helpers/ calls this instead of `process.exit` - held by scripts/hook-exit-lint.py.
  * Fixture: scripts/test-hook-exit.sh
  */
+try { require('v8').setFlagsFromString('--no-concurrent-sparkplug'); } catch (e) { /* a Node without it keeps its default */ } // CHECK-OK: the exit below works either way
 let emitted = false;
 function exit(code) {
   const c = Number.isInteger(code) ? code : 0;

@@ -27,6 +27,10 @@ node -e 'process.stdin.on("end", () => { console.log("{\"decision\":\"block\"}")
 node -e 'process.on("exit", (c) => console.log("listener " + c)); require(process.argv[1]).exit(3)' "$HX" > "$T/o3" 2>&1; rc=$?
 [ "$rc" = 3 ] && [ "$(grep -ac 'listener 3' "$T/o3")" = 1 ] && ok "an 'exit' listener runs exactly once, with the code" || bad "exit listener: rc=$rc out=$(cat "$T/o3")"
 
+# 2026-12-23: a worker of V8's background baseline compiler and the exiting main thread waited for each other (25 of 400)
+node -e 'const v = require("v8"), was = v.setFlagsFromString; const set = []; v.setFlagsFromString = (f) => { set.push(f); was(f); }; const { exit } = require(process.argv[1]); console.log(set.join(" ")); exit(0)' "$HX" > "$T/o4" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$T/o4")" = "--no-concurrent-sparkplug" ] && ok "loading it switches the background baseline compiler off, and this Node knows the flag" || bad "v8 flag: rc=$rc out=$(cat "$T/o4")"
+
 mkdir -p "$T/r/helpers"
 printf 'const t = input.transcript_path;\nprocess.exit(0);\n' > "$T/r/helpers/a-gate.cjs"
 out=$("$PY" "$LINT" --root "$(native "$T/r")"); rc=$?

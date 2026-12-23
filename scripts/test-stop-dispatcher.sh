@@ -635,5 +635,20 @@ case "$NR" in [A-Za-z]:*)
 esac
 rm -rf "$CFG8"
 
+# time per check: start and end in the hook-timing log, a check killed at its limit is a timeout without an end
+CFG9="$(mktemp -d)"; mkdir -p "$CFG9/.claude/rules" "$CFG9/scripts"
+printf 'process.stdin.resume();process.stdin.on("end",()=>console.log("{}"));\n' > "$CFG9/scripts/quick.cjs"
+printf 'setTimeout(()=>console.log("{}"),20000);\n' > "$CFG9/scripts/stuck.cjs"
+printf '{"checks":[{"label":"Q","marker":"QUICK","cmd":"scripts/quick.cjs"},{"label":"S","marker":"STUCK","cmd":"scripts/stuck.cjs"}]}\n' > "$CFG9/.claude/rules/stop-checks.json"
+TL="$CFG9/.claude-state/hook-timing/timing.jsonl"
+feed9() { printf '{"hook_event_name":"Stop"}' | CLAUDE_PROJECT_DIR="$(native "$CFG9")" STOP_CHECK_LIMIT_MS=1500 BRAIN_HOOK_TIMING="${1:-1}" node "$D"; }
+feed9 0 >/dev/null; [ ! -e "$TL" ] && ok "timing: switched off, nothing is written" || bad "timing: written although off"
+feed9 >/dev/null
+grep -q '"hook":"quick.cjs","ev":"end","ms":[0-9]*,"code":0,"via":"stop-dispatcher.cjs"' "$TL" && ok "timing: a check's end carries its time" || bad "timing end: $(cat "$TL" 2>&1)"
+grep -q '"hook":"stuck.cjs","ev":"timeout","ms":1[0-9]*' "$TL" && ok "timing: a killed check is a timeout" || bad "timing timeout: $(cat "$TL" 2>&1)"
+grep -q '"hook":"stuck.cjs","ev":"end"' "$TL" && bad "timing: a killed check has an end" || ok "timing: ... and has no end"
+case "$(node "$(native "$(dirname "$D")/../hooks/hook-timing.cjs")" --report "$(native "$TL")")" in *"stuck.cjs: runs 1, unfinished 1"*) ok "timing: the report counts it unfinished";; *) bad "timing report";; esac
+rm -rf "$CFG9"
+
 echo
 fixture_end
