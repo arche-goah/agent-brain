@@ -115,7 +115,7 @@ function oddNames(cmd, ps) {
     // ... nor a comment, nor what is only printed
     let text = cmd.replace(/"(?:[^"`]|`[\s\S])*"|'[^']*'|<#[\s\S]*?#>|(?<![^\s;(){}])#[^\n]*/g, (q) => (/^<?#/.test(q) ? ' ' : byName || /^.\w+.$/.test(q) ? q : '""'))
       .replace(/\bgh(?:\.exe)?\s+(?:pr|issue|run|repo|api|search|release)\b[^\n;|&()]*/gi, (x) => x.replace(/(?<![\w$-])\w+/g, ''));
-    if (!byName) text = text.replace(/(?<=^|[\n;{])\s*(?:write-output|write-host|echo)\s[^\n;|&()]*/gi, (x) => x.replace(/(?<![\w$-])\w+/g, ''));
+    if (!byName) text = text.replace(/(?<=^|[\n;{])\s*(?:write-output|write-host|echo)\s[^\n;|&()]*/gi, (x) => (/\s-\w*v\w*\s/i.test(x) ? x : x.replace(/(?<![\w$-])\w+/g, '')));   // `echo 5 -OutV n` writes n
     for (const m of text.matchAll(/(?<![\w$-]|\$\{|\$\w+:)\w+/g)) if (names.has(m[0].toLowerCase())) put(m[0]);
     for (const m of cmd.matchAll(/\[ref\]\s*\$\{?((?:\w+:)?\w+)/gi)) put(m[1]);
     for (const m of cmd.matchAll(/\bparam\s*\(|(?:function|filter)\s+[\w:-]+\s*\(/gi)) {   // a parameter: its value comes from the caller
@@ -251,8 +251,8 @@ function pipes(text) {
 }
 
 /** Can this call run what it reads from its input? Asked the strict way round: a call with a shell in it does, unless it
- *  surely does not - the shell has a script file of its own (`bash lint.sh`) or a `-c` text that starts nothing. A form nobody
- *  thought of (`bash --rcfile x`, `bash /dev/fd/0`, `bash -c bash`) is read; `> notes/bash.md` is no shell.
+ *  surely does not - the shell has a script file of its own (`bash lint.sh`). A `-c` text is never asked what it does: a list of
+ *  what runs its input missed `xargs -I% sh -c '%'` (review of #1287). A form nobody thought of (`bash --rcfile x`) is read; `> notes/bash.md` is no shell.
  *  `own` collects the script files met on the way: whether such a script runs its input (`while read l; do eval "$l"; done`)
  *  stands in the file, not in the command, so the caller names the call as not checked (Windows review of #1287). */
 function feeds(w, own = []) {
@@ -262,9 +262,8 @@ function feeds(w, own = []) {
     const x = w[i];
     if (x === undefined) return true;
     if (REDIRECT.test(x)) { if (/[<>]$/.test(x)) i++; continue; }
-    if (/^-\w*c\w*$/.test(x)) { const code = w.slice(i + 1).find((y) => !/^[-+]/.test(y)); return !code || REDIRECT.test(code) || RUNS_INPUT.test(code); }
-    if (/^-\w*s\w*$/.test(x)) return true;
-    if (/^(?:[-+]\w*[oO]|--rcfile|--init-file)$/.test(x)) { i++; continue; }
+    if (/^-\w*[cs]\w*$/.test(x)) return true;
+    if (/^(?:[-+]\w*[oO]|--rcfile|--init-file|--emulate)$/.test(x)) { i++; continue; }
     if (/^[-+]/.test(x)) continue;
     // its script: a name that ends in plain letters and is no way back to the input. What stands behind it may name another shell.
     if (!/(?:^|\/)[\w.+@%:,-]*[A-Za-z][\w.+@%:,-]*$/.test(x) || /^\/(?:dev|proc)\/|(?:^|\/)stdin$/.test(x)) return true;
@@ -272,7 +271,6 @@ function feeds(w, own = []) {
     return feeds(w.slice(i + 1), own);
   }
 }
-const RUNS_INPUT = /[$`]|\{\}|(?:^|[\s;&|({])(?:source|eval|\.|xargs|parallel)(?=\s|$)|\b(?:ba|z|da|k)?sh\b/;   // in a `-c` text: any shell, `cat > y; bash y` has its script from the input too
 const inText = (x, own) => { const segs = shellSegments(x, false); return segs ? segs.some((w) => feeds(w, own)) : /\b(?:ba|z|da|k)?sh\b/.test(x); };
 
 const SAYS_MERGE = /\bgh(?:\.exe)?\s[^\n;&|]*?\bpr\s+merge\b|\bgh(?:\.exe)?\s+pr\s+merge\b/i;
@@ -315,7 +313,7 @@ function runLater(line, rest, own) {
   return Boolean(name) && isRun(name, rest(), own);
 }
 const base = (x) => path.posix.basename(String(x).replace(/\\/g, '/')).replace(/^\$\{(\w+)\}$/, '$$$1');
-function isRun(name, text, own) {
+function isRun(name, text, own = []) {
   const named = text.split('\n').some((l) => { const at = l.indexOf(name); return at > 0 && /(?:(?:^|[\s;&|({])\w+=["']?[^\s;=]*|\bfor\s+\w+\s+in\s[^;]*)$/.test(l.slice(0, at)); });   // S=m.sh; bash $S
   const it = (x) => base(x) === name || (named && /^\$\{?\w+\}?$/.test(base(x)));
   const runs = (t, depth) => {
@@ -338,7 +336,10 @@ function isRun(name, text, own) {
       return it(w[at] || '') || w.slice(k + 1).some(inner);
     }) || substitutions(t).some((b) => b.includes(name) && runs(b, depth + 1));
   };
-  return text.split('\n').some((l) => (l.includes(name) || ((named || name[0] === '$') && l.includes('$'))) && runs(l, 0));
+  if (text.split('\n').some((l) => (l.includes(name) || ((named || name[0] === '$') && l.includes('$'))) && runs(l, 0))) return true;
+  // `cat m.sh |` with the shell on the next line, or the pipe inside a trap's text: the words above do not show it as one pipe.
+  // Only a shell met with a script of its own answers this pattern.
+  return !own.length && new RegExp(`${name.replace(/[^\w]/g, '\\$&')}["']?\\s*\\|\\s*(?:sudo\\s+)?(?:\\S*/)?(?:ba|z|da|k)?sh\\b`).test(text);
 }
 
 const WRITES_PS = /(?:^|[\s;|({])(?:set-content|add-content|out-file|tee-object|new-item|sc|ac|ni)\b/i;
@@ -411,9 +412,11 @@ function targets(command, ps, cwd) {
   // this number with that call's repo (builder's deep review of #1065, 2026-12-17).
   if (readable && count === 1 && !out.length && out.unread.length) {
     const line = heredocs(cmd).text;
-    // a second call the walk could not reach (a `case` in a `$( )`) lends no repo; a comment or a printed `rc of gh pr merge` is no call
-    const code = line.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|(?<=^|\s)#[^\n]*/g, (q) => (/^"[\s\S]*(?:\$\(|`)/.test(q) ? q : '""'));
-    const t = (code.match(/\bpr\s+merge\b/g) || []).length === 1 && lineTarget(line);
+    // a second call the walk could not reach (a `case` in a `$( )`) lends no repo; a comment, a printed `gh pr merge ok` and
+    // a `--help` are no call, and the one call may itself stand in quotes (`bash -c`, a trap)
+    const code = line.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|(?<=^|\s)#[^\n]*/g, (q) => (/^"[\s\S]*(?:\$\(|`)/.test(q) ? q : '""'))
+      .replace(/(?<=^|[\n;&|({])\s*(?:(?:do|then|else)\s+)?(?:echo|printf)\s(?![^\n;&|]*(?:\$\(|`))[^\n;&|]*/g, ' ').replace(/\bpr\s+merge\b(?=[^\n;&|]*\s(?:-h|--help)\b)/g, ' ');
+    const t = (code.match(/\bpr\s+merge\b/g) || []).length <= 1 && lineTarget(line);
     if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); out.unread.length = 0; out.blind.length = 0; }
   }
   return out;
@@ -626,6 +629,8 @@ function targets(command, ps, cwd) {
         if (net) args = [...whole.matchAll(/"((?:[^"`]|`[\s\S])*)"|'([^']*)'/g)].map((m) => m[1] || m[2] || '');
         if (ps) args = args.filter((x) => /\bpr\s+merge\b/.test(x)).map((x) => x.replace(/^@\s*|\s*@$/g, ''));
         while (!ps && /^-[neE]+$/.test(args[0] || '')) args.shift();
+        // `\065`, `%.1s`: what printf makes of them is not worked out here
+        if (words[a] === 'printf' && (args.some((x) => /\\(?!n)/.test(x)) || /%(?![sdbiq%])/.test(args[0] || ''))) { put(out.unread, 'gh pr merge, written by a printf format this reader does not work out'); return; }
         if (words[a] === 'printf' && args.length > 1 && /%/.test(args[0])) {   // printf fills its format once per round of values
           const [form, ...vals] = args; args = [];
           do { args.push(form.replace(/%(?:[-\d.]*[sdbiq]|%)/g, (x) => (x === '%%' ? '%' : vals.shift() || ''))); } while (vals.length && /%[-\d.]*[sdbiq]/.test(form));

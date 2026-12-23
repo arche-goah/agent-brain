@@ -227,7 +227,11 @@ function movesBase(cmd, ps, pr, repo) {
   }
   for (const w of api) {
     const path = w.slice(2).map((x) => /^\/?repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)$/.exec(x)).find(Boolean);
-    const to = w.flatMap((x) => { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x); return m ? [m[1]] : []; });
+    // a REST path written out that names no PR lists or creates one (`repos/o/r/pulls -f base=main`); a graphql text or a
+    // --jq that is no mutation reads `baseRefName` (review of #1287)
+    if (!path && w.slice(2).some((x) => /^\/?repos\/[^\s$`]+$/.test(x))) continue;
+    const writes = w.some((x) => /\bmutation\b|updatePullRequest/.test(x));
+    const to = w.flatMap((x) => { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || (writes && /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x)); return m ? [m[1]] : []; });
     if (to.some(away) && !(path && other(path[2], path[1]))) return true;
   }
   return false;
