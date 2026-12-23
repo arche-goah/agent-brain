@@ -24,6 +24,8 @@
  *                deny ONCE with the earlier answer, its date and session ("act on it, or say what
  *                changed"); the same question re-issued passes. Candidates the model rejects, or
  *                no verdict: allow, candidates added as context. Fails open on every error.
+ *                The operator's note on an earlier answer (`notes`) travels with it to the judge and
+ *                into every text that shows the answer - a note can narrow an answer or take it back.
  *   CLI          `--backfill [dir]` fills the register from transcripts; `--replay [dir] [--last N]
  *                [--no-model]` runs the matcher over history (each question against answers of
  *                OTHER sessions before it); `--check "<question>"` matches one question;
@@ -270,9 +272,17 @@ function ask(body, cfg, model = cfg.model) {
 }
 
 const optText = (o) => (o && o.length ? `\nOPTIONS: ${o.join(' | ')}` : '');
+// The operator's note on an answer (the question tool's annotation; PostToolUse has written it as `notes` from the
+// start) narrows the answer or takes it back - "only for the small node", "wrong window, forget it". No reader showed
+// it: the judge and the next asker read the bare answer (incident 2026-12-23: a yes the operator took back a minute
+// later stayed in the register as their decision; measured on that register, 892 answers, 1 with a note). It is shown
+// wherever the earlier answer is shown; an entry without a note reads exactly as before.
+const noteOf = (e) => String((e && e.notes) || '').trim();
+const noteLine = (e) => (noteOf(e) ? `\n    note: "${noteOf(e).slice(0, 200)}"` : '');
 function judge(question, cands, cfg) {
   const body = `${INSTRUCTION}\nNEW: ${question.slice(0, 1200)}\n\n` +
-    cands.map((c, k) => `EARLIER ${k + 1} (${c.date}): ${String(c.question).slice(0, 700)}${optText(c.options)}\nANSWER ${k + 1}: ${String(c.answer).slice(0, 400)}`).join('\n\n');
+    cands.map((c, k) => `EARLIER ${k + 1} (${c.date}): ${String(c.question).slice(0, 700)}${optText(c.options)}\nANSWER ${k + 1}: ${String(c.answer).slice(0, 400)}`
+      + (noteOf(c) ? `\nNOTE ${k + 1} (the operator's own note on ANSWER ${k + 1} - it narrows that answer or takes it back, and it counts before the answer): ${noteOf(c).slice(0, 400)}` : '')).join('\n\n');
   const stdout = ask(body, cfg);
   if (stdout === null) return null;
   const m = /\{[\s\S]*\}/.exec(stdout);
@@ -340,7 +350,7 @@ function pre(input, cfg) {
   if (held.length) {
     for (const h of held) for (const e of h.hits) seen[ekey(e)] = new Date().toISOString();
     try { fs.mkdirSync(path.dirname(cfg.state), { recursive: true }); fs.writeFileSync(cfg.state, JSON.stringify(seen)); } catch (e) { /* state never blocks */ }
-    const why = held.map((h) => `"${h.q.slice(0, 140)}"\n${h.hits.map((e) => `  - asked earlier in this session: "${String(e.question).slice(0, 160)}"\n    answer: "${String(e.answer).slice(0, 200)}"\n    shared: ${e.shared.join(', ')}`).join('\n')}`).join('\n');
+    const why = held.map((h) => `"${h.q.slice(0, 140)}"\n${h.hits.map((e) => `  - asked earlier in this session: "${String(e.question).slice(0, 160)}"\n    answer: "${String(e.answer).slice(0, 200)}"${noteLine(e)}\n    shared: ${e.shared.join(', ')}`).join('\n')}`).join('\n');
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
       permissionDecisionReason: `${MARKER}: the operator deferred this matter in this session:\n${why}\nDo not ask it again in other words; it comes back when the operator picks it up or a measurement changed the situation (then say what changed - the same question re-issued passes).` } };
   }
@@ -354,7 +364,7 @@ function pre(input, cfg) {
     if (r.same.length && !r.same.some((h) => seen[ekey(h)])) hard.push({ q, hits: r.same });
     else if (r.cands.length) soft.push({ q, hits: r.cands });
   }
-  const line = (h) => `  - earlier (${h.date}, session ${String(h.session).slice(0, 8)}): "${String(h.question).slice(0, 160)}"\n    answer: "${String(h.answer).slice(0, 200)}"`;
+  const line = (h) => `  - earlier (${h.date}, session ${String(h.session).slice(0, 8)}): "${String(h.question).slice(0, 160)}"\n    answer: "${String(h.answer).slice(0, 200)}"${noteLine(h)}`;
   if (hard.length) {
     for (const h of hard) for (const e of h.hits) seen[ekey(e)] = new Date().toISOString();
     try { fs.mkdirSync(path.dirname(cfg.state), { recursive: true }); fs.writeFileSync(cfg.state, JSON.stringify(seen)); } catch (e) { /* state never blocks */ }
