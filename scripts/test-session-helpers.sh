@@ -160,7 +160,7 @@ node -e 'require("fs").unlinkSync(process.argv[1])' "$SN"
 # a rename that fails leaves no file behind, and the tile is right all the same
 says 5 "work the list on your own, autonomously"
 printf 'const fs=require("fs"); fs.renameSync=()=>{ throw new Error("EPERM"); };\n' > "$MB/norename.cjs"
-NODE_OPTIONS="--require=$XN/modebrain/norename.cjs" shows '199;125;255' AUTONOMOUS "mode tile: a failed rename reads the whole transcript"
+NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require=$XN/modebrain/norename.cjs" shows '199;125;255' AUTONOMOUS "mode tile: a failed rename reads the whole transcript"
 [ -z "$(find "$MB/tmp" -name '*.jsonl.[0-9]*')" ] && ok "mode tile: a failed rename leaves no file" || bad "left behind: $(find "$MB/tmp" -name '*.jsonl.[0-9]*')"
 rm -rf "$MB"
 case "$(ctxline 63)" in *"context high"*|*" of "*) bad "warning or window without a size: $(ctxline 63)";; *"Ctx 63%"*) ok "statusline without a window size shows the percentage alone, no warning";; *) bad "no Ctx at 63 %";; esac

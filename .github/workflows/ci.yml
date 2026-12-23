@@ -485,12 +485,13 @@ jobs:
           PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub
           SHARD="${SHARD:-1/1}"
           TMPR="${RUNNER_TEMP:-$(mktemp -d)}"; LOG="$TMPR/fixture-logs"; SELF="$TMPR/selftest-logs"; mkdir -p "$LOG" "$SELF"
+          . scripts/reader-fixtures.sh   # fixture_one: a gate that crashes while a suite runs turns the suite red
           n=0; red=""
           one() { # $1 log dir, $2 name, then the command
             local dir="$1" name="$2" rc; shift 2
             # `&& rc=0 || rc=$?`: the step's bash runs with -e, so a bare failing command ended the whole step here
             # with its log unprinted (train #832 on windows-latest, 2026-12-06: one red suite, no output, no later suite)
-            echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1 && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
+            echo "::group::$name"; fixture_one "$dir/$name.log" "$@" && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
             n=$((n+1)); [ "$rc" = 0 ] || { red="$red $name"; echo "::error::$name exited $rc"; }
           }
           # tr -d '\r': Python on Windows ends its lines with CRLF, and a name with a trailing CR matched no case below
