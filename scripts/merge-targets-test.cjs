@@ -74,7 +74,7 @@ check('control: a document written by a heredoc', `cat > n.md <<'E'\nrun gh ${M}
 check('control: printed words', `echo next: gh ${M} 5 -R o/r`, '');
 check('control: --help', `gh ${M} 5 --help`, '');
 check('a function parameter: said, not guessed', `f() { gh ${M} "$1" -R o/r; }; f 5`, '!');
-check('an array: said, not guessed', `for n in "\${P[@]}"; do gh ${M} $n -R o/r; done`, '!');
+check('an array: said, not guessed', 'for n in "${P[@]}"; do gh ' + M + ' $n -R o/r; done', '!');
 check('a list only the running command knows', `for n in $(seq 5 6); do gh ${M} $n -R o/r; done`, '!');
 check('values in quotes', `for n in "5" "6"; do gh ${M} $n -R o/r; done`, 'o/r#5 o/r#6');
 check('one call named, one known only while it runs', `gh ${M} 4 -R o/r && gh ${M} $NO_SUCH_VARIABLE_HERE -R o/r`, 'o/r#4 !');
@@ -125,7 +125,7 @@ check('a popd without its pushd: said, not guessed', `popd; gh ${M} 5`, '?', ...
 check('PowerShell: @( )', `foreach ($n in @(5,6)) { gh ${M} $n -R o/r }`, 'o/r#5 o/r#6', ...P);
 check('PowerShell: a list in a variable', `$prs = @(5, 6); foreach ($n in $prs) { gh ${M} $n -R o/r }`, 'o/r#5 o/r#6', ...P);
 check('PowerShell: a range', `foreach ($n in 5..6) { gh ${M} $n -R o/r }`, 'o/r#5 o/r#6', ...P);
-check('PowerShell: a list from a program', `foreach ($n in (gh pr list)) { gh ${M} $n -R o/r }`, '!', ...P);
+check('PowerShell: a list from a program', `foreach ($n in (gh pr list --limit 9)) { gh ${M} $n -R o/r }`, '!', ...P);
 check('PowerShell: the loop ends at its brace', `foreach ($n in 1,2) { gh pr view $n -R o/r }; $n = 7; gh ${M} $n -R o/r`, 'o/r#7', ...P);
 check('PowerShell: a value by branch', `if ($a) { $n = 5 } else { $n = 6 }; gh ${M} $n -R o/r`, '!', ...P);
 check('PowerShell: names have no case', `$PR = 5; gh ${M} $pr -R o/r`, 'o/r#5', ...P);
