@@ -74,6 +74,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plugin_records  # noqa: E402 - which install record of a plugin is this brain's
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 # The session start reads this output through a pipe; unpinned, Windows Python emits the
@@ -450,8 +451,7 @@ def scan_plugins(C):
     for pid, on in sorted(enabled.items()):
         if on is not True or pid in known or pid.startswith(CORE_PLUGIN_PREFIXES):
             continue
-        inst = installed.get(pid) or []
-        path = inst[0].get("installPath") if inst and isinstance(inst[0], dict) else None
+        path = (plugin_records.own_record(installed.get(pid), C.root) or {}).get("installPath")
         content = read_tree(path) if path and os.path.isdir(path) else pid
         out.append(item("plugin", f"plugin:{pid}", content, name=pid.split("@")[0]))
     return out

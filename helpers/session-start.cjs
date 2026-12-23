@@ -390,7 +390,7 @@ function area(word, id, root, data) {
   const out = [];
   const where = (readJson(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'plugins', 'installed_plugins.json')) || {}).plugins || {};
   for (const x of data.areas[a].plugins || []) {
-    const dir = (where[x] || []).map((e) => path.join(e.installPath || '', 'skills')).filter((d) => fs.existsSync(d)).pop();
+    const dir = [require('./plugin-records.cjs').ownRecord(where[x], root)].filter((e) => e && e.installPath).map((e) => path.join(e.installPath, 'skills')).find((d) => fs.existsSync(d));
     if (dir) out.push(`Readable at once, as files: ${dir}/<name>/SKILL.md with ${ls(dir).join(', ')}. Tools and hooks of the plugin are missing until the session is resumed.`);
   }
   if ((data.areas[a].skills || []).length) out.push(`Skills the operator can call by name at once: ${data.areas[a].skills.map((s) => '/' + s).join(', ')}.`);

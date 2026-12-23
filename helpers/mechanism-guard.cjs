@@ -231,11 +231,10 @@ function toolRuleFiles(project) {
     ((readJson(path.join(project, '.claude', 'settings.local.json')) || {}).enabledPlugins) || {});
   const installed = (readJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json')) || {}).plugins || {};
   for (const [name, entries] of Object.entries(installed)) {
-    if (enabled[name] !== true || !Array.isArray(entries)) continue;
-    for (const e of entries) {
-      const f = e && e.installPath && path.join(e.installPath, 'mechanism-rules.json');
-      if (f && fs.existsSync(f)) found.add(f);
-    }
+    if (enabled[name] !== true) continue;
+    const e = require('./plugin-records.cjs').ownRecord(entries, project);   // not another project's, maybe older, rules
+    const f = e && e.installPath && path.join(e.installPath, 'mechanism-rules.json');
+    if (f && fs.existsSync(f)) found.add(f);
   }
   // 3. the core submodule itself, when no enabled plugin ships the same tool's rules — a brain
   // without the plugin had the core's own rules inert (measured 2026-10-21, raw-API merge passed).
