@@ -715,6 +715,9 @@ probe "control: the first of the two squashed" "gh pr merge 5 -R o/r --squash &&
 names "  the hold" "o/r#5 - a PR into"
 probe "control: both merged with --merge" "gh pr merge 5 -R o/r --merge && gh pr merge 6 -R o/r --merge" allow
 probe "control: a squash whose number only the running command knows still holds" "gh pr merge 5 -R o/r --merge; gh pr merge \$PRNR -R o/r --squash" block
+probe "a squash in a trap beside a merge of another PR" "trap 'gh pr merge 6 -R o/r --squash' EXIT; gh pr merge 5 -R o/r --merge" block
+names "  the hold" "o/r#6 - a PR into"
+probe "control: a merge in a trap beside a merge of another PR" "trap 'gh pr merge 6 -R o/r --merge' EXIT; gh pr merge 5 -R o/r --merge" allow
 probe "a squash whose number is a set variable, beside a merge of another PR" "N=6; gh pr merge 5 -R o/r --merge; gh pr merge \$N -R o/r --squash" block
 names "  the hold" "names its PR by a variable"
 probe "control: the variable alone" "N=6; gh pr merge \$N -R o/r --squash" block
