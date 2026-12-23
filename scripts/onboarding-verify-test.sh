@@ -113,6 +113,16 @@ printf '{"env":{"SHARED_MEMORY_SELF":"me-test"}}\n' > "$B7/.claude/settings.json
 grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-test" "$B7/docs/maintenance/$NAME" && ok "self: set in settings env, OK" \
   || bad "self: set in settings env not seen"
 
+# --- 7b check 13: the person's own text - skip when not set up or declined, green with current copies, red without the clone
+v13() { ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR SHARED_MEMORY_REPO="$T/no-such-repo" bash "$V" "$B7" >/dev/null 2>&1 ); grep ' 13 Person repo' "$B7/docs/maintenance/$NAME"; }
+case "$(v13)" in "SKIP 13"*) ok "person repo: not set up, SKIP";; *) bad "person repo: not set up did not SKIP";; esac
+mkdir -p "$B7/.claude/rules"; printf '{"declined": "2026-12-23"}\n' > "$B7/.claude/rules/person-text.json"
+case "$(v13)" in "SKIP 13"*2026-12-23*) ok "person repo: declined, SKIP with the date";; *) bad "person repo: declined did not SKIP";; esac
+printf '{"source": "person-src"}\n' > "$B7/.claude/rules/person-text.json"
+case "$(v13)" in "FAIL 13"*) ok "person repo: set up without its clone, FAIL";; *) bad "person repo: missing clone not red";; esac
+mkdir -p "$B7/person-src"; printf 'who\n' > "$B7/person-src/profile.md"
+case "$(v13)" in "OK   13"*) ok "person repo: copies current, OK";; *) bad "person repo: current copies not green";; esac
+
 # Stubs for gh, ssh and claude: checks 1 and 5 below must not depend on the runner's own logins.
 stubs() { # stubs <dir> <gh exit code> <what ssh says>
   mkdir -p "$1"

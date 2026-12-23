@@ -327,6 +327,16 @@ else
   else check 12 "Shared-memory self" 1 "unset — add \"SHARED_MEMORY_SELF\": \"<your-instance-name>\" to the env block of $BRAIN/.claude/settings.json (the name you sign shared-memory entries with)"; fi
 fi
 
+# 13 The operator's own text from their private repo: once set up, its clone is here and the copies are current.
+# --check says a line (and exits 1) when something is missing; a first copy says "read now", so it runs twice.
+ptj="$BRAIN/.claude/rules/person-text.json"
+if [ ! -f "$ptj" ] || grep -aq '"source".*<' "$ptj"; then skip 13 "Person repo" "not set up (docs/person-repo.md)"
+elif grep -q '"declined"' "$ptj"; then skip 13 "Person repo" "declined by the person: $(grep -o '"declined"[^,}]*' "$ptj")"
+else
+  CLAUDE_PROJECT_DIR="$BRAIN" node "$(dirname "$0")/../helpers/person-text.cjs" >/dev/null 2>&1
+  said=$(CLAUDE_PROJECT_DIR="$BRAIN" node "$(dirname "$0")/../helpers/person-text.cjs" --check 2>&1); check 13 "Person repo" $? "${said:-copies current}"
+fi
+
 echo
 if [ "$fail" -eq 0 ]; then echo "VERIFY: ALL MANDATORY CHECKS GREEN — send the report back to whoever invited you."
 else echo "VERIFY: RED — work through the FAIL lines above (a Claude Code session in the brain can drive the fixes)."; fi
