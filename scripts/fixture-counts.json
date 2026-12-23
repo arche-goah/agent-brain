@@ -42,6 +42,7 @@
   },
   "test-shared-working-copy-guard.sh": 72,
   "test-skill-gate.sh": 30,
+  "test-start-check.sh": 20,
   "test-stop-checks.sh": 33,
   "test-stop-dispatcher.sh": 58,
   "test-stoppen-gate.sh": 63,

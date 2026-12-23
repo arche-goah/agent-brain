@@ -50,8 +50,8 @@ that a caller never has to guess whether a 1 is a finding or a crash (measured 2
 An uncaught Python exception ends with 1, the code of a finding: a report catches it at its entry point and ends with 2,
 and a caller that sees a traceback under a 1 reads it as "could not check". This is about reports. A script that answers a
 yes/no question (0 = yes, 1 = no, 2 = unreadable) says so in its header. A hook answers in the
-harness's own terms (exit 2 blocks), so a report at the session start runs behind a wrapper that turns these codes into
-text and ends with 0; any other end drops the text.
+harness's own terms (exit 2 blocks), so a report at the session start runs behind `helpers/start-check.sh`, which turns
+these codes into text and ends with 0; any other end drops the text.
 
 ## Three mechanical guarantees (CI)
 
