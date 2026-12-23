@@ -301,6 +301,8 @@ pace() {  # pace <tag> <gh error>: 5 s steps between the first and the second ro
   awk '/step/ { n++ } /^api/ && n { print n; exit }' "$T/pace.log"
 }
 n=$(pace og6 "$RL"); [[ "$n" == 4 ]] && ok || bad "a refused rate limit stretches the wait although the counter is full" "steps: $n"
+n=$(pace og8 "HTTP 429"); [[ "$n" == 4 ]] && ok || bad "a 429 stretches the wait" "steps: $n"
+n=$(pace og9 "Too Many Requests"); [[ "$n" == 4 ]] && ok || bad "too many requests stretches the wait" "steps: $n"
 n=$(pace og7 "HTTP 502: Bad Gateway"); [[ "$n" == 1 ]] && ok || bad "another outage keeps the pace (control)" "steps: $n"
 
 echo "120 comments across rounds with a page of 50: all of them, none twice"

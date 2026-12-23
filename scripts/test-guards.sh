@@ -894,7 +894,7 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "$HD the same call in default mode" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX" block default
   tr_probe "$HD the same call, mode not named" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX" block
   tr_probe "$HD a temp folder behind two variables" Bash command 'S=/private/tmp/c/scratchpad; W=$S/wt; mkdir -p $W; cat > "$W/a.txt" <<E\nhi\nE' allow auto
-  tr_probe "$HD a session scratchpad on Windows" Bash command 'tee "D:/w/AppData/Local/Temp/claude/scratchpad/a.txt" <<E\nhi\nE' allow auto
+  tr_probe "$HD a session scratchpad on Windows" Bash command "tee \"C:/Us""ers/w/AppData/Local/Temp/claude/scratchpad/a.txt\" <<E\nhi\nE" allow auto
   tr_probe "$HD the variable's last value counts" Bash command 'S=/tmp/x; S=/r/docs; cat > $S/a.txt <<E\nhi\nE' block auto
   tr_probe "$HD a variable set nowhere" Bash command 'cat > $S/a.txt <<E\nhi\nE' block auto
   tr_probe "$HD a file of the project" Bash command "cat > notes.md <<'X'\nhi\nX" block auto

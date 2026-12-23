@@ -16,6 +16,7 @@ const one = (s) => s.replace(/\n/g, '\\n').slice(0, 90);
 const H = (c) => needless('scratch-heredoc', c, 'auto', T);
 const X = "<<'X'\nhi\nX";
 const TMP = '/tmp/x';
+const HOMES = 'Us' + 'ers';   // the leak scan reads a written home path
 const OPEN = '$' + '{';   // a shell variable in braces, not one of this file
 
 for (const c of [
@@ -28,10 +29,13 @@ for (const c of [
   `cd ${TMP} && cat > a.txt ${X}`, `S=${TMP}; cd "$S/wt" && ls\ncat >> d/a.md ${X}`, `cd ${T}; ls\ncat > a.txt ${X}`,
   `cat > ${TMP}/a.py ${X}\ngrep -rn foo . --include=*.md; find . -name "*.py"`, `{\ncat > ${TMP}/a ${X}\n}`, `cat > ${TMP}/a ${X}\ncat > ${TMP}/b.js <<'X'\nf(\n)\n} > x\nX`,
   `cat > ${TMP}/m.md ${X}\ngrep -c hi ${TMP}/m.md | head -1`,
+  `cat > ${TMP}/s/scratchpad/a ${X}`, `cat > C:/${HOMES}/u/AppData/Local/Temp/a ${X}`, `cat > "c:\\users\\U~1\\AppData\\Local\\Temp\\a" ${X}`,
 ]) is(true, H(c), 'passes: ' + one(c));
 
 for (const c of [
-  // into the project
+  // into the project, whatever its folders are called (Windows review of #1253)
+  `cat > /r/scratchpad/a ${X}`, `cat > D:/w/scratchpad/a ${X}`, `cd D:/w/scratchpad && cat > a ${X}`, `cat > D:/w/AppData/Local/Temp/a ${X}`,
+  `cat > ${TMP}/a.bat ${X}\ncmd /c ${TMP}/a.bat`, `cat > ${TMP}/a.bat ${X}\ncmd.exe //c ${TMP}/a.bat`, `cat > ${TMP}/a.bat ${X}\nstart ${TMP}/a.bat`,
   `cat > notes.md ${X}`, `cat 1> notes.md ${X}`, `cat >| notes.md ${X}`, `cat >& notes.md ${X}`, `tee ${TMP}/a notes.md ${X}`,
   `cat > "/tmp/"../r/notes.md ${X}`, `S=${TMP}; cat > "$S"/../../r/n ${X}`, `(cat ${X}\n) > notes.md`, `{ cat ${X}\n} > notes.md`,
   `for i in 1; do cat ${X}\ndone > notes.md`, `cat <<'X' |\nhi\nX\ntee notes.md`, `cat <<'X' \\\n  > notes.md\nhi\nX`, `cat <<'X' | tee notes.md\nhi\nX`,

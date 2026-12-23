@@ -21,10 +21,13 @@ const { segments, words } = require('./shell-segments.cjs');
 const SILENT_MODES = ['auto', 'bypassPermissions'];   // the harness opens no dialog for a shell command by itself
 const MAX = 50000;   // longer than this without its heredoc bodies is not read: some patterns below grow with the square
 const TAG = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][\w-]*)\1/g;
-const TEMP = /^(?:\/private)?\/(?:tmp|var\/folders)\/|^(?:\/|[A-Za-z]:[\\/]).*[\\/]scratchpad[\\/]|^[A-Za-z]:[\\/].*[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i;
+// the system's temp folders by their place, never by a folder name inside a project (Windows review of #1253)
+const TEMP_AT = /^(?:\/private)?\/(?:tmp|var\/folders)\/|^[A-Za-z]:[\\/]Users[\\/][^\\/]+[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i;
+const slashed = (p) => p.replace(/\\/g, '/').replace(/\/*$/, '/');
+const TEMP = { test: (p) => TEMP_AT.test(p) || slashed(p).startsWith(slashed(os.tmpdir())) };
 const READS_SCRIPT = /^(?:py|python[\d.]*|node)(?:\.exe)?$/;
 const FILTERS = new Set(['head', 'tail', 'cut', 'grep', 'sort', 'wc', 'tr', 'cat', 'tee']);
-const RUNNERS = /^(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell|ssh|osascript|eval|source|\.|xargs)(?:\.exe)?$/;
+const RUNNERS = /^(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell|cmd|start|ssh|osascript|eval|source|\.|xargs)(?:\.exe)?$/;
 const base = (w) => w.split(/[\\/]/).pop();
 
 // what may stand before the program: control words, assignments, wrappers with their options
@@ -156,7 +159,8 @@ function scratchHeredoc(cmd) {
   return found && !runsOne(code, written);
 }
 
-/** The `ask` patterns for shell commands of every settings layer of this project. */
+/** The `ask` patterns for shell commands of the project, local and user settings. Managed settings and a `--settings`
+ *  file are not read: a text that completes one of their rules passes. */
 function askPatterns(project) {
   const files = [path.join(project, '.claude', 'settings.json'), path.join(project, '.claude', 'settings.local.json'),
     path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json')];
