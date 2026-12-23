@@ -133,6 +133,8 @@ refuses "--answers naming a request without von:" "names no \`von:\`" SHARED_MEM
 N=(--kind content --verdict changes-requested --model claude-opus-5-5 --details-file "$DET")
 FINDS='"findings": [{"builder": "PR author", "blocking": true, "what": "the reader misses the CRLF form"}, {"builder": "the Windows instance", "blocking": false, "what": "a note on the wording"}]'
 LABS="\"fit\": \"$FIT\", \"design\": \"$DESIGN\", \"cost\": \"$COST\", \"gaps\": \"$GAPS\""
+# The JSON goes through a variable: bash 3.2 (stock macOS) expands the braces of "$(tx x "{a, b}")" into several words,
+# and six cases here were red on every Mac (2026-12-23).
 tx() { printf '%s\n' "$2" > "$T/$1.json"; native "$T/$1.json"; }   # tx <name> <json>: writes it, prints its native path
 by_flags=$(w -- "${N[@]}" --fit "$FIT" --design "$DESIGN" --cost "$COST" --gaps "$GAPS" --finding "PR author" blocking "the reader misses the CRLF form" --finding "the Windows instance" non-blocking "a note on the wording")
 printf '\357\273\277{%s, %s}\r\n' "$LABS" "$FINDS" > "$T/texts.json"   # as Windows PowerShell 5.1 writes it: byte order mark, CRLF
@@ -140,16 +142,23 @@ by_file=$(w -- "${N[@]}" --texts-file "$(native "$T/texts.json")")
 [ "$(cat "$T/rc")" = 0 ] && [ -n "$by_file" ] && [ "$by_file" = "$by_flags" ] && ok "--texts-file writes the body the flags write, byte for byte" || bad "texts file: rc=$(cat "$T/rc") ${by_file:0:300}"
 back=$(printf '%s' "$by_file" | node "$(native "$RB")" parse)
 case "$back" in *'"verdict":"changes-requested"'*'"findings":1'*) ok "  ... and its one blocking finding of two is counted in the block";; *) bad "  ... texts file parse back: $back";; esac
-out=$(w -- --kind release --verdict approve --model claude-opus-5-5 --details-file "$DET" --texts-file "$(tx members "{$LABS, \"members\": [{\"n\": 7, \"verdict\": \"approve\", \"reason\": \"the late fix keeps reader and writer in one place\"}]}")")
+J="{$LABS, \"members\": [{\"n\": 7, \"verdict\": \"approve\", \"reason\": \"the late fix keeps reader and writer in one place\"}]}"
+out=$(w -- --kind release --verdict approve --model claude-opus-5-5 --details-file "$DET" --texts-file "$(tx members "$J")")
 case "$(printf '%s' "$out" | node "$(native "$RB")" parse)" in *'"kind":"release"'*'"members":{"7":"a"}'*) ok "  ... and a release review takes its member lines from the file";; *) bad "  ... members from the file: ${out:0:300}";; esac
 refuses "the file beside a text flag" "in ONE place" -- "${N[@]}" --texts-file "$(native "$T/texts.json")" --gaps "$GAPS"
 refuses "an approve over a blocking finding that stands in the file" "approve with 1 blocking finding" -- --kind content --verdict approve --model claude-opus-5-5 --details-file "$DET" --texts-file "$(native "$T/texts.json")"
-refuses "a misspelt key, which would drop every finding" "unknown key(s) finding" -- "${N[@]}" --texts-file "$(tx typo "{$LABS, \"finding\": []}")"
-refuses "a finding without its blocking field" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx noblock "{$LABS, \"findings\": [{\"builder\": \"PR author\", \"what\": \"the reader misses the CRLF form\"}]}")"
-refuses "a blocking field that is a word, not true or false" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx word "{$LABS, \"findings\": [{\"builder\": \"PR author\", \"blocking\": \"false\", \"what\": \"the reader misses the CRLF form\"}]}")"
-refuses "findings that are no list" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx nolist "{$LABS, \"findings\": \"none\"}")"
-refuses "a label that is no text" "'cost' is not a text" -- "${N[@]}" --texts-file "$(tx num "{\"fit\": \"$FIT\", \"design\": \"$DESIGN\", \"cost\": 0, \"gaps\": \"$GAPS\"}")"
-refuses "a texts file that is no JSON" "cannot be read as JSON" -- "${N[@]}" --texts-file "$(tx broken "{$LABS,")"
+J="{$LABS, \"finding\": []}"
+refuses "a misspelt key, which would drop every finding" "unknown key(s) finding" -- "${N[@]}" --texts-file "$(tx typo "$J")"
+J="{$LABS, \"findings\": [{\"builder\": \"PR author\", \"what\": \"the reader misses the CRLF form\"}]}"
+refuses "a finding without its blocking field" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx noblock "$J")"
+J="{$LABS, \"findings\": [{\"builder\": \"PR author\", \"blocking\": \"false\", \"what\": \"the reader misses the CRLF form\"}]}"
+refuses "a blocking field that is a word, not true or false" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx word "$J")"
+J="{$LABS, \"findings\": \"none\"}"
+refuses "findings that are no list" "findings entry 1 is not an object of exactly" -- "${N[@]}" --texts-file "$(tx nolist "$J")"
+J="{\"fit\": \"$FIT\", \"design\": \"$DESIGN\", \"cost\": 0, \"gaps\": \"$GAPS\"}"
+refuses "a label that is no text" "'cost' is not a text" -- "${N[@]}" --texts-file "$(tx num "$J")"
+J="{$LABS,"
+refuses "a texts file that is no JSON" "cannot be read as JSON" -- "${N[@]}" --texts-file "$(tx broken "$J")"
 refuses "a texts file that is not there" "is missing or holds no JSON object" -- "${N[@]}" --texts-file "$(native "$T/nowhere.json")"
 
 grep -anE '^[^#]*["'"'"']gh["'"'"'],\s*["'"'"']pr["'"'"'],\s*["'"'"']comment' "$WRITER" >/dev/null \
