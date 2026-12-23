@@ -38,4 +38,18 @@ out=$(run --fast); rc=$?
 git -C "$W" checkout -q -b fix/plain main; git -C "$W" commit -q --allow-empty -m p1
 out=$(run --fast); rc=$?
 [[ $rc == 0 && $out == *"GREEN"* && $(ran) == 3 ]] && ok "a branch built on main is linted as before" || bad "main: rc=$rc ran=$(ran) $out"
+# release 2.2.0, 2026-12-23: the release commit stood on a local branch of its own and was pushed to the release branch. The
+# lint said "owes no stamp: push it", the push gate asked for the stamp. Both answer for the target now.
+git -C "$W" checkout -q -b train/release-1.0.0 train/next; git -C "$W" commit -q --allow-empty -m release; mark="$T/stamps/$(git -C "$W" rev-parse HEAD)"
+out=$(run --fast); rc=$?
+[[ $rc == 3 && $out == *"--to <branch>"* ]] && ok "without a target it says what a push elsewhere owes" || bad "no target: rc=$rc $out"
+gate() { printf '{"tool_name":"Bash","tool_input":{"command":"git -C %s push origin HEAD:%s"}}' "$(nat "$W")" "$1" \
+  | CORE_LINT_REPO=example-org/core CORE_PUSH_REMOTE_URL=https://github.com/example-org/core CORE_PUSH_LINT_STAMPS="$(nat "$T/stamps")" node "$HERE/../helpers/core-merge-lint-gate.cjs" 2>&1; }
+g=$(gate train/next)
+[[ $g == *"core-push-lint.sh --fast --to train/next "* ]] && ok "the push gate names the lint with the target" || bad "gate: $g"
+out=$(run --fast --to train/next); rc=$?
+[[ $rc == 0 && $out == *"GREEN"* && -f $mark.fast.ok ]] && ok "... and that lints and stamps" || bad "--to: rc=$rc $out"
+g=$(gate train/next); [[ $g != *CORE-PUSH-LINT* ]] && ok "... and the push goes out" || bad "gate after the stamp: $g"
+n0=$(ran); git -C "$W" commit -q --allow-empty -m again; out=$(run --fast --to fix/other); rc=$?
+[[ $rc == 3 && $(ran) == "$n0" ]] && ok "control: a member pushed to a feature branch owes none" || bad "--to feature: rc=$rc $out"
 fixture_end

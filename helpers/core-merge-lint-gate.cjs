@@ -125,10 +125,7 @@ function headOf(dir, args) {
  * keeps the stamp.
  */
 function releaseMember(dir, head, args) {
-  const words = String(args || '').trim().split(/\s+/).filter((w) => w && !w.startsWith('-'));
-  let dst = words.length >= 2 ? words[1].replace(/^\+/, '').split(':').pop() : '';
-  if (!dst || dst === 'HEAD') { try { dst = git(['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD']).trim(); } catch (e) { return false; } }  // CHECK-OK: unreadable branch = no exemption (strict side)
-  dst = dst.replace(/^refs\/heads\//, '');
+  const dst = pushedTo(dir, args);
   if (!dst || dst === 'HEAD' || dst === 'main' || dst === RELEASE_BRANCH) return false;
   // Built on the release branch = it carries at least one release-branch commit that main does not have. Not "the
   // current tip is an ancestor": the tip moves with every member merge, and a branch cut a few merges back is still a
@@ -137,6 +134,14 @@ function releaseMember(dir, head, args) {
     const base = git(['-C', dir, 'merge-base', head, `origin/${RELEASE_BRANCH}`]).trim();
     return Boolean(base) && Number(git(['-C', dir, 'rev-list', '--count', `origin/main..${base}`]).trim()) > 0;
   } catch (e) { return false; }  // CHECK-OK: not built on the release branch (or no such ref) = the stamp is owed
+}
+
+/** The branch a push writes to: the right side of its refspec, else the branch the checkout is on ('' when unreadable). */
+function pushedTo(dir, args) {
+  const words = String(args || '').trim().split(/\s+/).filter((w) => w && !w.startsWith('-'));
+  let dst = words.length >= 2 ? words[1].replace(/^\+/, '').split(':').pop() : '';
+  if (!dst || dst === 'HEAD') { try { dst = git(['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD']).trim(); } catch (e) { return ''; } }  // CHECK-OK: unreadable branch = no exemption (strict side)
+  return dst.replace(/^refs\/heads\//, '');
 }
 
 function judgePush(cmd, repo, root, ps) {
@@ -163,8 +168,12 @@ function judgePush(cmd, repo, root, ps) {
     console.error(`core-push-lint-gate: ${head.slice(0, 7)} is built on ${RELEASE_BRANCH} - a member; its PR CI is its check`);
     return null;
   }
+  // the lint sees the checkout, not the push: from a branch of another name it takes the head for a member and stamps nothing
+  // (release 2.2.0, 2026-12-23: the release commit on train/release-2.2.0), so the target is named to it
+  const dst = pushedTo(dir, t.args);
+  const to = dst === 'main' || dst === RELEASE_BRANCH ? `--to ${dst} ` : '';
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
-    `Run \`bash ${scriptsRel(root)}/core-push-lint.sh --fast ${dir}\` detached (seconds; the full run belongs to a merge ` +
+    `Run \`bash ${scriptsRel(root)}/core-push-lint.sh --fast ${to}${dir}\` detached (seconds; the full run belongs to a merge ` +
     'train head only), read its GREEN line, then push. Pushed on fixtures alone, the CI lint went red minutes later ' +
     '(2026-10-21, 2026-10-26 three times, 2026-10-30).';
 }

@@ -321,6 +321,11 @@ done
 cp "$SC/named.sh" "$SC/test-named.sh"
 expect "a script named like a fixture that posts still blocks (control)" block "$T" "bash $NT/scripts/test-named.sh 5"
 expect "a real post beside probe arguments still blocks (control)" block "$T" "bash $NT/scripts/probes-post.sh 5"
+# 2026-12-23: a brain's own gate test without the line was held twice as a post, and the refusal did not say what was missing
+for x in test-own-gate.sh own-gate.sh; do printf '%s\n' '#!/bin/bash' 'gh pr comment 1 -R o/pub --body-file nope.md' > "$SC/$x"; done
+hint() { CWD="$(native "$T")" CMD="bash $NT/scripts/$1" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))' | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" 2>&1 >/dev/null; }
+case "$(hint test-own-gate.sh)" in *BLOCKED*"# covers:"*) ok "a held test is told of the covers: line" ;; *) bad "no hint: $(hint test-own-gate.sh)" ;; esac
+case "$(hint own-gate.sh)" in *"# covers:"*) bad "the hint stands for a script that is no test" ;; *BLOCKED*) ok "control: another held script is not" ;; *) bad "own-gate.sh was not held" ;; esac
 # A named post the shell RUNS is read with its text (review of #615, the Windows instance: all of these passed before)
 expect "a named post through bash -c blocks"                 block "$T" "bash -c 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"
 expect "a named post through bash -lc blocks"                block "$T" "bash -lc 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"
