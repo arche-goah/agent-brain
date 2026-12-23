@@ -43,6 +43,12 @@ ok(!held([call(1, W)], W, [REG[0], { ...REG[1], pid: process.pid }]), 'the own p
 ok(!held([call(10, W), say(8, 'me-name')]), 'a message of the peer after its write releases');
 ok(!held([call(10, W), say(8, 'uds:/tmp/x/77.sock')]), '... also one to the reply address');
 ok(held([call(10, W), say(8, 'other')]), 'control: a message to somebody else does not');
+// 2026-12-23: a session record names what the session was called before (seen on Windows: name, until, sessionId)
+const renamed = (formerNames) => held([call(10, W), say(8, 'old-name')], W, [{ ...REG[0], formerNames }, REG[1]]);
+ok(!renamed([{ name: 'old-name', until: NOW - 5 * 60e3, sessionId: 'x' }]), 'a message to the name this session had then releases');
+ok(renamed([{ name: 'old-name', until: NOW - 9 * 60e3, sessionId: 'x' }]), 'control: not one sent after the name had ended');
+ok(renamed([{ name: 'older-name', until: NOW, sessionId: 'x' }]), 'control: nor one to a name it never had');
+ok(renamed('old-name') && renamed([null]) && renamed(undefined), 'control: a field of another shape releases nothing');
 ok(held([say(12, 'me-name'), call(5, W)]), 'control: a write long after the message holds again');
 ok(held([call(10, W), say(8, 'me-name'), call(7.5, R)]), '... and a write right after it as well');
 // 2026-12-18: two sessions held each other by attempts a gate had refused
