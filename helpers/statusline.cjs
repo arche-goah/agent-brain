@@ -3,6 +3,59 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+/**
+ * The transcript without the lines the mode never reads (tool output, the agent's own text), kept beside the temp files
+ * and grown by what was appended since the last line. Returns the path of that short copy, or null (read the whole).
+ *
+ * WHY (measured 2026-12-20 and 2026-12-23, macOS): the verdict was cached for an unchanged transcript, but the
+ * transcript grows with every message, so every line read all of it again: 0.5 s at 176 MB idle, up to 1 s under load.
+ * The copy holds LINES, not a verdict: classifier record, close stamp and word lists arrive after the prompt they
+ * belong to, and autonomousMode() reads them fresh each time. Its file name stays the session id, which they match on.
+ * First line: {offset, ask} - how far the transcript was read, and the ids of the question calls, whose answers count.
+ */
+function modeLines(tp) {
+  try {
+    const dir = path.join(os.tmpdir(), 'statusline-mode', require('crypto').createHash('sha1').update(path.resolve(tp)).digest('hex').slice(0, 16));
+    const copy = path.join(dir, path.basename(tp));
+    const size = fs.statSync(tp).size;
+    let head = { offset: 0, ask: [] }, kept = '';
+    try {
+      const old = fs.readFileSync(copy, 'utf8'), nl = old.indexOf('\n'), h = JSON.parse(old.slice(0, nl));
+      if (h.offset <= size) { head = h; kept = old.slice(nl + 1); }   // a shorter transcript is another one: start over
+    } catch {} // CHECK-OK: no copy yet, or an unreadable one: it is built from the start
+    const ask = new Set(head.ask);
+    const fd = fs.openSync(tp, 'r');
+    let grown = false;
+    try {
+      const PART = 32 * 1024 * 1024;
+      for (let at = head.offset; at < size;) {
+        let buf = Buffer.alloc(Math.min(PART, size - at)), n = fs.readSync(fd, buf, 0, buf.length, at), end = buf.lastIndexOf(10, n - 1) + 1;
+        if (!end && at + n < size) { buf = Buffer.alloc(size - at); n = fs.readSync(fd, buf, 0, buf.length, at); end = buf.lastIndexOf(10, n - 1) + 1; }   // one line longer than a part
+        if (!end) break;   // the last line is still being written: next time
+        for (const l of buf.toString('utf8', 0, end).split('\n')) {
+          if (!l.includes('"AskUserQuestion"') && !l.includes('"user"') && !l.includes('queued_command')) continue;
+          let r;
+          try { r = JSON.parse(l); } catch { continue; }
+          const c = r.message && Array.isArray(r.message.content) ? r.message.content : [];
+          const asks = c.filter((b) => b && b.type === 'tool_use' && b.name === 'AskUserQuestion');
+          for (const b of asks) ask.add(b.id);
+          const output = c.length > 0 && c.every((b) => b && b.type === 'tool_result' && !ask.has(b.tool_use_id));
+          if (asks.length || (r.attachment && r.attachment.type === 'queued_command') || (r.type === 'user' && !output)) kept += l + '\n';
+        }
+        head.offset = at += end;
+        grown = true;
+      }
+    } finally { fs.closeSync(fd); }
+    if (grown) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const tmp = `${copy}.${process.pid}`;   // two lines drawn at once: each writes its own, the last one stays
+      fs.writeFileSync(tmp, JSON.stringify({ offset: head.offset, ask: [...ask] }) + '\n' + kept, { mode: 0o600 });
+      fs.renameSync(tmp, copy);
+    }
+    return fs.existsSync(copy) ? copy : null;
+  } catch { return null; }
+}
+
 // Run mode at the right end (operator 2026-10-29: "status-line ... interaktiv / autonom mit klarer signalfarbe"):
 // the latch every gate reads, helpers/autonomous-mode.cjs of the session's brain (<project>/core/helpers/ in an
 // instance, <project>/helpers/ in the core repo itself). A project without it shows nothing. Labels are instance
@@ -18,20 +71,9 @@ function runMode(d) {
     if (!helper) return null;
     let labels = {};
     try { labels = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8')).statusline_labels || {}; } catch {}
-    // the transcript grows with every message: cache the verdict per size, the full read costs ~0.15 s on 30 MB
-    // per session: every session hands its OWN transcript, the cache is keyed by it — five parallel sessions show
-    // five modes. A fresh session has no transcript file yet: no on word was said, so it is interactive.
-    let size = -1, mtime = 0;
-    try { const st = fs.statSync(tp); size = st.size; mtime = st.mtimeMs; } catch {}
-    // keyed by the FULL path (two transcripts can share a file name) and checked against size + mtime
-    const key = require('crypto').createHash('sha1').update(path.resolve(tp)).digest('hex').slice(0, 16);
-    const cache = path.join(os.tmpdir(), 'statusline-mode-' + key + '.json');
-    let auto = size < 0 ? false : undefined;
-    if (auto === undefined) try { const c = JSON.parse(fs.readFileSync(cache, 'utf8')); if (c.size === size && c.mtime === mtime) auto = c.auto; } catch {}
-    if (auto === undefined) {
-      auto = require(helper).autonomousMode(tp, dir);
-      try { fs.writeFileSync(cache, JSON.stringify({ size, mtime, auto })); } catch {}
-    }
+    // per session: every session hands its OWN transcript - five parallel sessions show five modes. A fresh session has
+    // no transcript file yet: no on word was said, so it is interactive.
+    const auto = fs.existsSync(tp) && require(helper).autonomousMode(modeLines(tp) || tp, dir);
     // Both modes side by side, the active one bold in a 24-bit signal colour (the theme's 16-colour "bright magenta"
     // rendered as a soft red, operator 2026-10-29), the other dim. A click cannot switch: a status-line link only
     // opens a URL, and the mode comes from the operator's words in the transcript, nothing else.

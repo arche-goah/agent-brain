@@ -201,8 +201,15 @@ sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 PATH="$T/slowbin:$PATH" bash "$CW" > "$T/out6" 2>&1 & RUN=$!
 wait_for "$T/out6" "following its events" 50 || true
+size6=$(wc -c < "$T/state/events.log" | tr -d ' ')
 echo "COMMENT acme/core https://example.invalid/pull/8 :: logged before tail is up" >> "$T/state/events.log"
-wait_for "$T/out6" "logged before tail is up" 50 && ok "a line logged before tail is up still reaches the follower" || bad "line lost in the start window: $(cat "$T/out6")"
+if wait_for "$T/out6" "logged before tail is up" 50; then ok "a line logged before tail is up still reaches the follower"
+else
+  # red once on ubuntu (2026-12-23) with nothing to tell a late line from a lost one: the red run says it itself
+  now6="tail running as: $(ps -ef 2>/dev/null | grep -aF "$T/state/events.log" | grep -a "tail -c" | grep -av grep | sed 's/.*tail -c/tail -c/' | tr '\n' ';')"
+  wait_for "$T/out6" "logged before tail is up" 100 && late6="came after 10 to 30 s" || late6="never came in 30 s"
+  bad "line lost in the start window: $late6; log $size6 bytes before the line, $(wc -c < "$T/state/events.log" | tr -d ' ') now; $now6 follower: $(cat "$T/out6") | log: $(tail -n 5 "$T/state/events.log")"
+fi
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
 
