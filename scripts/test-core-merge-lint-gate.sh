@@ -35,6 +35,36 @@ verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/co
 verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
 verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
+# Onto another open PR's branch (2026-12-23, #1052 onto #1111): no main is reached, no stamp. Anything else keeps it.
+sprobe() { verdict "$1" "$(hook "gh pr merge 7 -R example-org/core --merge" | CORE_MERGE_LINT_BASE="$2" CORE_MERGE_LINT_OPEN="$3" CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" "$4"; }
+sprobe "merge onto the branch of another open PR without a stamp" feat/below '[{"headRefName":"feat/below","isCrossRepository":false}]' allow
+sprobe "control: a base no open PR has as its branch" feat/below '[]' block
+sprobe "control: only a fork's PR has a branch of that name" feat/below '[{"headRefName":"feat/below","isCrossRepository":true}]' block
+sprobe "control: the open PRs cannot be read" feat/below 'no json' block
+# The base is read before the command runs: what could move it in between keeps the hold (second read of #1279)
+sfirst() { verdict "$1" "$(hook "$2" | CORE_MERGE_LINT_BASE=feat/below CORE_MERGE_LINT_OPEN='[{"headRefName":"feat/below","isCrossRepository":false}]' CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" "$3"; }
+UP="gh pr merge 7 -R example-org/core --merge"
+sfirst "a stacked merge behind the merge of the PR below" "gh pr merge 6 -R example-org/core --merge --delete-branch && $UP" block
+sfirst "a stacked merge behind a change of its base" "gh pr edit 7 -R example-org/core --base main && $UP" block
+sfirst "a stacked merge beside a change of its base" "$UP & gh pr edit 7 -R example-org/core --base main" block
+sfirst "a stacked merge with a change of its base inside" "$UP --body \"\$(gh pr edit 7 -R example-org/core --base main)\"" block
+sfirst "the same on the second line of a quoted text" "$UP --body \"a
+\$(gh pr edit 7 -R example-org/core --base main)\"" block
+sfirst "the same behind an escaped quote" "$UP --body \"a\\\"; \$(gh pr edit 7 -R example-org/core --base main)\"" block
+sfirst "a stacked merge that waits (--auto)" "$UP --auto" block
+sfirst "a stacked merge in a loop" "for n in 7; do gh pr merge \$n -R example-org/core --merge; done" block
+sfirst "control: a stacked merge, its exit code read behind it" "$UP 2>&1; echo rc=\$?" allow
+# what stands behind the merge counts too: the PR merged again after its base moved, a list in the background
+sfirst "a stacked merge, its base changed, merged again" "$UP; gh pr edit 7 -R example-org/core --base main; $UP" block
+sfirst "the same behind ||" "$UP || { gh pr edit 7 -R example-org/core --base main; $UP; }" block
+sfirst "a list in the background beside a change of the base" "$UP && echo ok & gh pr edit 7 -R example-org/core --base main" block
+sfirst "a stacked merge that waits, spelled with quotes" "$UP --a\"uto\"" block
+sfirst "a stacked merge with an echo that runs something" "$UP; echo \"\$(gh pr edit 7 -R example-org/core --base main)\"" block
+sfirst "control: a stacked merge with brackets in its subject" "$UP --subject 'feat (x): a; b'" allow
+sfirst "control: a stacked merge with a note behind it" "$UP --delete-branch # onto #6 (stacked)" allow
+case "$(hook "gh pr edit 7 --base main && $UP" | CORE_MERGE_LINT_BASE=feat/below CORE_MERGE_LINT_OPEN='[{"headRefName":"feat/below","isCrossRepository":false}]' CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" in
+  *"only as a command of its own"*) ok "  the hold names the way on";; *) bad "  the hold does not name the way on";; esac
+sprobe "control: a merge into main while main itself heads an open PR" main '[{"headRefName":"main","isCrossRepository":false}]' block
 # the heads cannot be read (GitHub gives no answer): held; another repo stays free, a push never asks for them
 verdict "core merge while no head is readable" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_REFS='{}' CORE_MERGE_LINT_STAMPS="$TN" node "$G")" block
 verdict "core merge while main is not readable" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_REFS='{"refs/pull/7/head":"aaaa111"}' CORE_MERGE_LINT_STAMPS="$TN" node "$G")" block

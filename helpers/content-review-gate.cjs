@@ -1003,15 +1003,27 @@ function checkMergeOf(t, hits, cmd, ps, cwd) {
     // (release 2.1.14, #994 squash-merged). The wrong merge method is refused here, before anything is written.
     // Read from the parsed words (quotes, comments, `;`/`&&` neighbours, PowerShell and `bash -c` handled by the shared
     // tokenizer); only an unparseable command (a heredoc) falls back to the raw text, quotes and comments taken out.
-    const ok = !hits || !hits.length   // none: the call stands in a text these words do not reach (a trap)
+    // Only this PR's calls: a `--squash` of another PR in the same command held this one, and the text named the wrong PR
+    // (review of #1231). A call whose number the words do not give (a variable) could be this PR's and still counts.
+    const { mergeTarget } = require('./merge-targets.cjs');
+    const target = (w) => mergeTarget(w) || mergeTarget([...w, '-R', t.repo]);
+    const own = (hits || []).filter((w) => {
+      const c = target(w);
+      return !c || (c.nr === String(t.nr) && c.repo.toLowerCase() === t.repo.toLowerCase());
+    });
+    const byMerge = (w) => { const m = mergeMethods(w); return m.size === 1 && m.has('merge'); };
+    const ok = !own.length   // none: the call stands in a text these words do not reach (a trap)
       ? (() => {
         const bare = String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
         return /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(bare) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(bare);
       })()
-      : hits.every((w) => { const m = mergeMethods(w); return m.size === 1 && m.has('merge'); });
+      : own.every(byMerge);
     if (!ok) {
+      const named = own.filter(target);   // its own calls are right: the wrong one names its PR by a variable
+      const other = named.length && named.every(byMerge)
+        ? ' The call held here names its PR by a variable, so it may be another PR than this one.' : '';
       return block(`${t.repo}#${t.nr} - a PR into ${RELEASE_BRANCH} is merged with a merge commit, named as the one method ` +
-        '(`gh pr merge --merge`); a squash or rebase leaves a commit no member review can be read from, and the release holds on it.');
+        '(`gh pr merge --merge`); a squash or rebase leaves a commit no member review can be read from, and the release holds on it.' + other);
     }
     console.error(`content-review-gate: ${t.repo}#${t.nr} goes into ${RELEASE_BRANCH} - no review of its own; the release PR's review judges it`);
     return 0;
