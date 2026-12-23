@@ -21,15 +21,16 @@ ask() {
   return 1
 }
 
-# Why is this run red? Prints one line per job; 0 = only runners were missing, 1 = a real failure or none found, 2 = not readable
+# Why is this run red? Every job that did not end well counts, whatever GitHub calls its end. A job missed its runner when
+# that text is its ONLY failure annotation (a notice about waiting times stands beside it, run 51356529971). Prints one line per job; 0 = only runners were missing, 1 = a real failure or none found, 2 = not readable
 infra_only() {
-  local jobs j msg name infra=0 code=0
-  jobs=$(ask api "repos/$R/actions/runs/$1/jobs?per_page=100" -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id') || return 2
-  while IFS= read -r j; do
-    [ -n "$j" ] || continue
-    msg=$(ask api "repos/$R/check-runs/$j/annotations" -q '.[].message') || return 2
-    name=$(ask api "repos/$R/actions/jobs/$j" -q .name) || return 2
-    case "$msg" in *"not acquired by Runner"*) infra=$((infra+1)); echo "no runner: $name"; continue;; esac
+  local jobs j end msg name infra=0 code=0
+  jobs=$(ask api "repos/$R/actions/runs/$1/jobs?per_page=100" -q '.jobs[] | "\(.id) \(.conclusion) \(.name)"') || return 2
+  while read -r j end name; do
+    case "$end" in ''|success|skipped|neutral) continue;; esac
+    msg=$(ask api "repos/$R/check-runs/$j/annotations" -q '.[] | "\(.annotation_level) \(.message | gsub("\\s+"; " "))"') || return 2
+    msg=$(printf '%s\n' "$msg" | grep '^failure ')
+    case "$msg" in *$'\n'*) ;; *"not acquired by Runner"*) infra=$((infra+1)); echo "no runner: $name"; continue;; esac
     case "$name" in "portability ("*) ;;   # the summary jobs fail after a missing shard
       *) code=$((code+1)); echo "real failure: $name";; esac
   done <<EOF
@@ -39,44 +40,59 @@ EOF
   [ "$infra" -gt 0 ] && [ "$code" -eq 0 ]
 }
 
-rerun() {   # $1 run
-  infra_only "$1"
-  case $? in
-    0) gh run rerun "$1" -R "$R" --failed && echo "rerun of the failed jobs started: run $1";;
-    1) echo "no rerun of run $1";;
-    *) return 1;;
-  esac
-}
+rerun() { gh run rerun "$1" -R "$R" --failed && echo "rerun of the failed jobs started: run $1"; }
 
 head=$(ask api "repos/$R/commits/train/next" -q .sha) || exit 1
+# The full runs of the head, newest first: "<id> <attempt> <status> <conclusion>"
+full_runs() {
+  full=$(ask run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch --commit "$head" --json databaseId,attempt,status,conclusion -q '.[] | "\(.databaseId) \(.attempt) \(.status) \(.conclusion)"')
+}
+# Is one of them green or under way? All full runs of the branch share one concurrency group: starting another cancels it.
+there() {
+  local status conclusion
+  while read -r _ _ status conclusion; do
+    [ -n "$status" ] || continue
+    if [ "$status" != completed ] || [ "$conclusion" = success ]; then return 0; fi
+  done <<EOF
+$full
+EOF
+  return 1
+}
 case "${1:-}" in
   start)
     push=$(ask run list -R "$R" --workflow CI --branch train/next --event push --commit "$head" --json conclusion -q '.[0].conclusion') || exit 1
-    # newest first: "<id> <attempt> <status> <conclusion>"
-    full=$(ask run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch --commit "$head" --json databaseId,attempt,status,conclusion -q '.[] | "\(.databaseId) \(.attempt) \(.status) \(.conclusion)"') || exit 1
+    full_runs || exit 1
     echo "head ${head:0:7}: push run '${push:-none}', full runs: ${full:-none}"
     if [ "$push" != "success" ]; then echo "push run not green - no full run on a red or unfinished head"; exit 0; fi
-    while read -r _ _ status conclusion; do
-      [ -n "${status:-}" ] || continue
-      if [ "$status" != completed ] || [ "$conclusion" = success ]; then echo "full run already there"; exit 0; fi
+    if there; then echo "full run already there"; exit 0; fi
+    # A run this schedule started ends without a workflow_run event (GitHub starts nothing on what the workflow token
+    # did), so nobody ran it again when a runner was missing (run 51219062331). It is asked for here.
+    # Every red run of the head is asked, not the newest alone: one real failure stops. A cancelled run says nothing.
+    again=""; tries=0
+    while read -r id attempt _ conclusion; do
+      case "$conclusion" in ''|cancelled) continue;; esac
+      infra_only "$id"
+      case $? in
+        0) [ -n "$again" ] || { again="$id"; tries="$attempt"; };;
+        1) echo "run $id is red for real - nothing is started on ${head:0:7}"; exit 0;;
+        *) exit 1;;
+      esac
     done <<EOF
 $full
 EOF
-    # A run this schedule started ends without a workflow_run event (GitHub starts nothing on what the workflow token
-    # did), so nobody ran it again when a runner was missing (run 51219062331). It is asked for here.
-    read -r id attempt _ conclusion <<EOF
-$full
-EOF
-    if [ "${conclusion:-}" = failure ]; then
-      if [ "$attempt" -ge "$MAX" ]; then echo "run $id is at attempt $attempt - no further rerun"; exit 0; fi
-      rerun "$id"; exit $?
+    if [ -n "$again" ]; then
+      if [ "$tries" -ge "$MAX" ]; then echo "run $again is at attempt $tries - no further rerun"; exit 0; fi
+      rerun "$again"; exit $?
     fi
     gh workflow run CI -R "$R" --ref train/next && echo "full run started on ${head:0:7}";;
   retry)
     run="${2:?run id}"
-    # All full runs of the branch share one concurrency group: running an old one again cancels a newer one
+    # An old run started again would cancel a newer one, of a newer head or of the same (reviews of #1206 and #1284)
     at=$(ask api "repos/$R/actions/runs/$run" -q .head_sha) || exit 1
     if [ "$at" != "$head" ]; then echo "run $run is of ${at:0:7}, train/next is at ${head:0:7} - no rerun"; exit 0; fi
-    rerun "$run";;
+    full_runs || exit 1
+    if there; then echo "another full run of ${head:0:7} is green or under way - no rerun of run $run"; exit 0; fi
+    infra_only "$run"
+    case $? in 0) rerun "$run";; 1) echo "no rerun of run $run";; *) exit 1;; esac;;
   *) echo "usage: train-full-run.sh start | retry <run>" >&2; exit 2;;
 esac

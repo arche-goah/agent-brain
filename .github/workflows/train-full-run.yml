@@ -12,10 +12,11 @@
 #   retry-infra  when a full run on train/next fails ONLY because a job got no runner, rerun its failed jobs, up to
 #                attempt 40. GitHub ends such a job after 15 minutes, so only a new attempt asks again (run 51150524759:
 #                four attempts without a runner, green on the fifth, 2026-12-22): about ten hours of asking without a
-#                session. A run of an older head is left alone, it would cancel the newer one.
+#                session. A run of an older head, or one beside a newer run of the same head, is
+#                left alone, it would cancel the newer one.
 # A run that `full-run` itself started ends without starting retry-infra: GitHub starts no workflow on what the workflow
 # token did (run 51219062331 stayed at attempt 1). For those `full-run` asks, every 3 h, and runs the failed jobs again;
-# after a real failure it starts nothing on the same head.
+# after a real failure in any full run of the head it starts nothing more there. A cancelled run counts for nothing.
 # The steps are scripts/train-full-run.sh; fixture scripts/test-train-full-run.sh.
 name: train-full-run
 on:

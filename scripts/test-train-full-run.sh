@@ -20,9 +20,8 @@ case "$*" in
   *commits/train/next*) cat "$A/head";;
   *"--event push"*) cat "$A/push";;
   *"--event workflow_dispatch"*) cat "$A/full";;
-  *"/jobs?per_page"*) cat "$A/jobs";;
+  *"/jobs?per_page"*) k="${2%/jobs*}"; cat "$A/jobs-${k##*/}" 2>/dev/null || cat "$A/jobs";;
   *annotations*) k="${2%/annotations}"; cat "$A/why-${k##*/}" 2>/dev/null; exit 0;;
-  *actions/jobs/*) cat "$A/name-${2##*/}";;
   *actions/runs/*) cat "$A/runhead";;
 esac
 SH
@@ -30,8 +29,9 @@ chmod +x "$T/bin/gh"
 reset() {
   rm -rf "$T/a"; mkdir -p "$T/a"; cd "$T/a" || exit 1
   echo aaaaaaa1 > ./head; echo success > push; : > full; : > started; echo aaaaaaa1 > runhead
-  printf '11\n12\n' > ./jobs; echo "portability shard (macos-latest, 1/2)" > name-11; echo "portability (macos-latest)" > name-12
-  echo "The job was not acquired by Runner of type hosted even after multiple attempts" > why-11
+  # the job list as GitHub gives it, before any filter; the annotations with their level (both read from real runs, 2026-12-23)
+  { echo "10 success lint"; echo "11 cancelled portability shard (macos-latest, 1/2)"; echo "12 failure portability (macos-latest)"; echo "13 skipped release-tag"; } > ./jobs
+  { echo "failure The job was not acquired by Runner of type hosted even after multiple attempts"; echo "notice Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."; } > why-11
 }
 run() { # $1 name, $2 what must be started ("" = nothing), $3 exit code, then the arguments
   local name="$1" want="$2" code="$3"; shift 3
@@ -49,9 +49,20 @@ reset; echo "7 40 completed failure" > full; run "start: not past attempt 40" ""
 reset; echo "7 1 completed failure" > full; : > why-11; run "start: a real failure is not run again" "" 0 start
 reset; echo "7 1 completed cancelled" > full; run "start: a cancelled run is started anew" new 0 start
 reset; run "retry: only a runner was missing" "rerun 7" 0 retry 7
-reset; echo lint > name-12; run "retry: a real failure beside it is not run again" "" 0 retry 7
+reset; echo "12 failure lint" >> ./jobs; run "retry: a real failure beside it is not run again" "" 0 retry 7
 reset; : > ./jobs; run "retry: no failed job found" "" 0 retry 7
 reset; echo bbbbbbb2 > runhead; run "retry: a run of an older head would cancel the newer one" "" 0 retry 7
+reset; printf '9 1 in_progress \n7 1 completed failure\n' > full; run "retry: a newer full run of the same head goes on" "" 0 retry 7
+reset; echo "7 1 completed failure" > full; run "retry: its own red run is no reason to wait" "rerun 7" 0 retry 7
+reset; echo "failure Process completed with exit code 1." >> why-11; run "retry: a real error beside the runner text" "" 0 retry 7
+reset; echo "14 timed_out portability shard (ubuntu-latest, 1/2)" >> ./jobs; run "retry: a job that timed out is red too" "" 0 retry 7
+reset; echo "14 action_required x" >> ./jobs; run "retry: an end nobody listed is red too" "" 0 retry 7
+reset; echo "14 neutral x" >> ./jobs; run "retry control: neutral is no failure" "rerun 7" 0 retry 7
+reset; echo "7 1 completed startup_failure" > full; : > ./jobs; run "start: a run that could not start is not started again" "" 0 start
+reset; echo "7 1 completed timed_out" > full; echo "11 timed_out portability shard (ubuntu-latest, 1/2)" > ./jobs; : > why-11; run "start: a run that timed out is not started again" "" 0 start
+reset; printf '8 1 completed cancelled\n7 1 completed failure\n' > full; echo "20 failure lint" > jobs-7; run "start: a real failure behind a cancelled run stops too" "" 0 start
+reset; printf '8 1 completed failure\n7 1 completed failure\n' > full; echo "20 failure lint" > jobs-7; run "start: a real failure behind a run without a runner stops too" "" 0 start
+reset; printf '8 2 completed failure\n7 1 completed failure\n' > full; run "start: two runs without a runner, the newest runs again" "rerun 8" 0 start
 reset; echo 2 > down; run "retry: two failed answers are asked again" "rerun 7" 0 retry 7
 reset; echo 99 > down; run "retry: no answer three times ends red" "" 1 retry 7
 reset; run "no command: usage" "" 2 nothing
