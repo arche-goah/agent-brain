@@ -277,7 +277,9 @@ const optText = (o) => (o && o.length ? `\nOPTIONS: ${o.join(' | ')}` : '');
 // it: the judge and the next asker read the bare answer (incident 2026-12-23: a yes the operator took back a minute
 // later stayed in the register as their decision; measured on that register, 892 answers, 1 with a note). It is shown
 // wherever the earlier answer is shown; an entry without a note reads exactly as before.
-const noteOf = (e) => String((e && e.notes) || '').trim();
+// One line, always: a note of several lines would write lines of its own into the judge's text, and its second
+// line could read there as another ANSWER or EARLIER (macOS review of #1292).
+const noteOf = (e) => String((e && e.notes) || '').replace(/\s+/g, ' ').trim();
 const noteLine = (e) => (noteOf(e) ? `\n    note: "${noteOf(e).slice(0, 200)}"` : '');
 function judge(question, cands, cfg) {
   const body = `${INSTRUCTION}\nNEW: ${question.slice(0, 1200)}\n\n` +
@@ -369,8 +371,10 @@ function pre(input, cfg) {
     for (const h of hard) for (const e of h.hits) seen[ekey(e)] = new Date().toISOString();
     try { fs.mkdirSync(path.dirname(cfg.state), { recursive: true }); fs.writeFileSync(cfg.state, JSON.stringify(seen)); } catch (e) { /* state never blocks */ }
     const why = hard.map((h) => `"${h.q.slice(0, 140)}"\n${h.hits.map(line).join('\n')}`).join('\n');
+    // an answer its note takes back must not be followed as a bare yes: the closing sentence names the note too
+    const noted = hard.some((h) => h.hits.some((e) => noteOf(e)));
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
-      permissionDecisionReason: `${MARKER}: the operator already decided this:\n${why}\nAct on the earlier answer, or ask again saying what changed since (the same question re-issued passes).` } };
+      permissionDecisionReason: `${MARKER}: the operator already decided this:\n${why}\nAct on the earlier answer${noted ? ' and its note (the note can narrow the answer or take it back)' : ''}, or ask again saying what changed since (the same question re-issued passes).` } };
   }
   if (soft.length) {
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext:
