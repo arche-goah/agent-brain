@@ -16,51 +16,62 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { segments, words, commandWords } = require('./shell-segments.cjs');
+const { segments, words } = require('./shell-segments.cjs');
 
 const SILENT_MODES = ['auto', 'bypassPermissions'];   // the harness opens no dialog for a shell command by itself
 const MAX = 50000;   // longer than this without its heredoc bodies is not read: some patterns below grow with the square
 const TAG = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][\w-]*)\1/g;
 const TEMP = /^(?:\/private)?\/(?:tmp|var\/folders)\/|^(?:\/|[A-Za-z]:[\\/]).*[\\/]scratchpad[\\/]|^[A-Za-z]:[\\/].*[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i;
 const READS_SCRIPT = /^(?:py|python[\d.]*|node)(?:\.exe)?$/;
-const FILTERS = new Set(['head', 'tail', 'cut', 'grep', 'sort', 'uniq', 'wc', 'tr', 'cat', 'tee']);
-const RUNNERS = /^(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell|ssh|osascript|eval|source|\.|xargs|sudo)(?:\.exe)?$/;
+const FILTERS = new Set(['head', 'tail', 'cut', 'grep', 'sort', 'wc', 'tr', 'cat', 'tee']);
+const RUNNERS = /^(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell|ssh|osascript|eval|source|\.|xargs)(?:\.exe)?$/;
 const base = (w) => w.split(/[\\/]/).pop();
 
 // what may stand before the program: control words, assignments, wrappers with their options
-const LEAD = /^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)\s+|(?:time|nohup|command|builtin|noglob|exec)\s+(?:-\S+\s+)*|nice\s+(?:-n\s*\S+\s+|-\S+\s+)*|timeout\s+(?:-\S+\s+)*[\d.]+\w?\s+|stdbuf\s+(?:-\S+\s+)+)/;
+const LEAD = /^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)\s+|(?:time|nohup|command|builtin|noglob|exec|env|sudo|setsid)\s+(?:-\S+\s+)*|nice\s+(?:-n\s*\S+\s+|-\S+\s+)*|timeout\s+(?:(?:-[sk]|--signal|--kill-after)\s+\S+\s+|-\S+\s+)*[\d.]+\w?\s+|stdbuf\s+(?:-\S+\s+)+)/;
 function peeled(s) {
   const out = [s.trim()];
-  for (let m; (m = LEAD.exec(out[out.length - 1])) && m[0].length < out[out.length - 1].length;) out.push(out[out.length - 1].slice(m[0].length));
+  for (let m; (m = LEAD.exec(out[out.length - 1])) && m[0].length < out[out.length - 1].length;) {
+    if (out.length > 20) throw new Error('too many words before the program');   // needless() keeps the hold
+    out.push(out[out.length - 1].slice(m[0].length));
+  }
   return out;
 }
 
-function isTemp(target, before, depth = 0) {
-  if (target === '/dev/null') return true;
-  if (depth > 3 || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(target)) return false;
-  const v = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))((?:[\\/].*)?)$/.exec(target);
-  if (/[$`*?]/.test(v ? v[3] : target)) return false;
-  if (!v && /^(?:[\w.-]+\/)*[\w.-]+$/.test(target)) {   // relative: the one folder the command changed into before
-    const cd = /(?:^|[;&\n])\s*cd\s+("[^"\n]*"|[^\s;&|]+)\s*(?:&&|;|\n)/.exec(before);
-    return !!cd && before.match(/\b(?:cd|pushd|popd)\b/g).length === 1
-      && isTemp(cd[1].replace(/"/g, '').replace(/\/?$/, '/') + target, before.slice(0, cd.index), depth + 1);
+// a folder the command changes into: its first statement, or behind plain assignments only
+const FIRST_CD = /^\s*(?:(?:export\s+)?[A-Za-z_]\w*=(?:"[^"\n]*"|\$\(\s*mktemp(?:\s+-d)?\s*\)|[^\s;&|"'()]*)\s*(?:;|&&|\n)\s*)*cd\s+("[^"\n]*"|[^\s;&|]+)\s*(&&|;|\n)/;
+
+/** The path a word names, with the variables and the `cd` of the command before it; null when it cannot be told. */
+function located(word, before, depth = 0) {
+  if (depth > 3 || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(word)) return null;
+  const v = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))((?:[\\/].*)?)$/.exec(word);
+  if (/[$`*?]/.test(v ? v[3] : word)) return null;
+  if (!v && /^(?:[\w.-]+\/)*[\w.-]+$/.test(word)) {   // relative
+    const cd = FIRST_CD.exec(before);
+    if (!cd || before.match(/\b(?:cd|pushd|popd)\b/g).length !== 1) return null;
+    const dir = located(cd[1].replace(/"/g, ''), before.slice(0, cd[0].lastIndexOf('cd')), depth + 1);
+    // behind `;` a `cd` that failed leaves the command where it was
+    return dir && (cd[2] === '&&' || fs.existsSync(dir)) ? `${dir.replace(/\/$/, '')}/${word}` : null;
   }
-  if (!v) return TEMP.test(target);
+  if (!v) return word;
   const name = v[1] || v[2];
   // given a value in a way that is not read here
-  if (new RegExp(`\\b${name}\\+=|\\b(?:for|select|read|local|declare|typeset|printf|unset)\\b[^\\n;]*\\b${name}\\b`).test(before)) return false;
-  const set = [...before.matchAll(new RegExp(`(?:^|[\\s;&(])${name}=(\\$\\(\\s*mktemp(?:\\s+-d)?\\s*\\)(?=[\\s;&]|$)|(?!\\$\\()[^\\s;&]*|"[^"\\n]*"[^\\s;&]*)`, 'g'))].pop();
-  if (!set) return name === 'TMPDIR' && !new RegExp(`\\b${name}=`).test(before);
-  if (set[1].startsWith('$(')) return true;
-  return isTemp(((words(set[1])[0] || {}).w || '') + (v[3] || '/'), before.slice(0, set.index), depth + 1);
+  if (new RegExp(`\\b${name}\\+=|\\b(?:for|select|read|local|declare|typeset|printf|unset)\\b[^\\n;]*\\b${name}\\b`).test(before)) return null;
+  const set = [...before.matchAll(new RegExp(`(?<![\\w$])${name}=(\\$\\(\\s*mktemp(?:\\s+-d)?\\s*\\)(?=[\\s;&]|$)|(?!\\$\\()[^\\s;&]*|"[^"\\n]*"[^\\s;&]*)`, 'g'))];
+  if (!set.length) return name === 'TMPDIR' && !new RegExp(`\\b${name}=`).test(before) ? '/tmp/' + v[3].slice(1) : null;
+  // more than one: which one counts depends on the run, so each has to be a temp folder
+  const all = set.map((m) => (m[1].startsWith('$(') ? '/tmp/new' : located((words(m[1])[0] || { w: '' }).w, before.slice(0, m.index), depth + 1)));
+  if (!new RegExp(`(?:^|[;&\\n]|\\b(?:export|then|do|else)\\b)\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*${name}=`).test(before)) return null;
+  return all.every((d) => d && TEMP.test(d + '/')) ? all[all.length - 1] + v[3] : null;
 }
+const isTemp = (word, before) => word === '/dev/null' || TEMP.test(located(word, before) || '');
 
 /** The files one simple command writes by redirect, and its other words. */
 function parts(seg) {
   const files = [], rest = [];
   const ws = words(seg.replace(TAG, ' '));
   for (let i = 0; i < ws.length; i++) {
-    if (ws[i].redirect) { const t = (ws[++i] || { w: '' }).w; if (!/^&[\d-]$/.test(t)) files.push(t); }
+    if (ws[i].redirect) { const t = (ws[++i] || { w: '' }).w; if (!/^&[12-]$/.test(t)) files.push(t); }
     else rest.push(ws[i].w);
   }
   return { files, rest };
@@ -70,6 +81,7 @@ function parts(seg) {
 function heredocWrites(line) {
   if (/[|\\]\s*$/.test(line)) return null;
   const seps = [], segs = segments(line, seps), out = [];
+  if (!segs.some((x) => x.search(TAG) >= 0)) return null;   // the marker stands in a comment
   for (let i = 0, inPipe = false; i < segs.length; i++) {
     const has = segs[i].search(TAG) >= 0;
     if (!has && !(inPipe && seps[i - 1] === '|')) { inPipe = false; continue; }
@@ -78,6 +90,7 @@ function heredocWrites(line) {
     const cmd = base(rest.shift() || '');
     if (cmd === 'tee') files.push(...rest.filter((w) => !/^-[ai]+$/.test(w)));
     else if (has && cmd === 'cat') { if (rest.some((w) => w !== '-')) return null; }
+    else if (cmd === 'sort' && rest.some((w) => /^(?:-[a-zA-Z]*o|--output)/.test(w))) return null;
     else if (has ? !(READS_SCRIPT.test(cmd) && rest.includes('-')) : !FILTERS.has(cmd)) return null;
     out.push(...files);
     inPipe = true;
@@ -92,14 +105,22 @@ function runsOne(code, targets) {
   const seps = [], segs = segments(code, seps);
   for (const s of segs) for (const { w } of words(s)) { const a = /^([A-Za-z_]\w*)=(.*)$/.exec(w); if (a) vars[a[1]] = a[2]; }
   const names = new Set(targets.map(plain));
-  let stmt = [];
+  let named = false, runs = false, piped = false;
   for (let i = 0; i < segs.length; i++) {
-    for (const p of peeled(segs[i])) for (const w of commandWords(p)) if (names.has(plain(w))) return true;
-    const ws = words(segs[i]).map((x) => x.w);
-    stmt.push(...ws);
-    if (seps[i] === '|') continue;
-    if (stmt.some((w) => RUNNERS.test(base(w)) || /^\$\{?SHELL\}?$/.test(w)) && stmt.some((w) => names.has(plain(w)) || /[*?]/.test(w))) return true;
-    stmt = [];
+    if (segs[i].trim()) {
+      for (const form of peeled(segs[i])) {
+        const first = ((words(form)[0] || {}).w || '').replace(/^[`(]+|[`)]+$/g, '');
+        if (names.has(plain(first))) return true;
+        if (RUNNERS.test(base(first)) || /^\$\{?SHELL\}?$/.test(first)) runs = true;
+      }
+      if (/\s-exec\w*\s|`/.test(segs[i])) runs = true;
+      // a quoted word may be a command line of its own
+      if (segs[i].split(/[\s"'`()=<>;|&]+/).some((w) => names.has(plain(w)) || /[*?]/.test(w))) named = true;
+      if (runs && named) return true;
+      piped = false;
+    }
+    if (seps[i] === '|') piped = true;
+    else if (!piped && !(seps[i] || '').endsWith('(')) { named = false; runs = false; }
   }
   return false;
 }
@@ -108,7 +129,7 @@ function runsOne(code, targets) {
 function scratchHeredoc(cmd) {
   const lines = String(cmd || '').replace(/\r$/gm, '').split('\n');
   const written = [];
-  let found = false, code = '';   // the command without the heredoc bodies
+  let found = false, after = -1, code = '';   // the command without the heredoc bodies
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (code.length + line.length > MAX) return false;
@@ -127,9 +148,11 @@ function scratchHeredoc(cmd) {
       do i++; while (i < lines.length && lines[i].trim() !== t);
       if (i >= lines.length) return false;
     }
-    // the end of a group or loop around the heredoc sends its output on
-    if (lines.slice(i + 1).some((l) => /^\s*(?:[)}|>]|(?:done|fi|esac)\b.*[|>])/.test(l))) return false;
+    after = after < 0 ? code.length : after;
   }
+  // the end of a group or loop around the heredoc sends its output on, and so does an `exec` before it
+  if (found && /^\s*[)|>]|(?:^|[\s;])(?:\}|done|fi|esac)[^\n;&]*[|>]/m.test(code.slice(after))) return false;
+  if (/\bexec\b[^\n;]*>/.test(code)) return false;
   return found && !runsOne(code, written);
 }
 
@@ -164,6 +187,9 @@ function textTripsNoAsk(cmd, project) {
 const READERS = { 'scratch-heredoc': scratchHeredoc, 'text-trips-no-ask': textTripsNoAsk };
 
 /** True when the rule's `needless_when` holds for this call: nothing to protect, the rule lets it pass. */
-const needless = (when, cmd, mode, project) => SILENT_MODES.includes(mode) && !!READERS[when] && READERS[when](cmd, project);
+function needless(when, cmd, mode, project) {
+  if (!SILENT_MODES.includes(mode) || !READERS[when]) return false;
+  try { return READERS[when](cmd, project); } catch (_) { return false; }   // CHECK-OK: a command that cannot be read, false = the hold stays
+}
 
 module.exports = { needless, READERS };
