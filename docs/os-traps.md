@@ -351,6 +351,7 @@ pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
 known:     scripts/test-start-check.sh=1
 known:     scripts/test-crash-recorder.sh=1
+known:     scripts/test-train-full-run.sh=1
 known:     scripts/test-person-text.sh=1
 known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-pr-form.sh=1

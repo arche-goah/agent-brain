@@ -10,8 +10,14 @@
 #                running), start CI by workflow_dispatch on it. A cut then finds the full run already green. Not per
 #                merge: a merge burst would start a full run each (the operator's "not the whole state on every merge").
 #   retry-infra  when a full run on train/next fails ONLY because a job got no runner, rerun its failed jobs, up to
-#                attempt 40. GitHub ends such a job after 15 minutes (measured 2026-12-22, three attempts), so only a new
-#                attempt asks again: about ten hours of asking without a session. GitHub allows 50 re-runs per run.
+#                attempt 40. GitHub ends such a job after 15 minutes, so only a new attempt asks again (run 51150524759:
+#                four attempts without a runner, green on the fifth, 2026-12-22): about ten hours of asking without a
+#                session. A run of an older head, or one beside a newer run of the same head, is
+#                left alone, it would cancel the newer one.
+# A run that `full-run` itself started ends without starting retry-infra: GitHub starts no workflow on what the workflow
+# token did (run 51219062331 stayed at attempt 1). For those `full-run` asks, every 3 h, and runs the failed jobs again;
+# after a real failure in any full run of the head it starts nothing more there. A cancelled run counts for nothing.
+# The steps are scripts/train-full-run.sh; fixture scripts/test-train-full-run.sh.
 name: train-full-run
 on:
   schedule:
@@ -31,15 +37,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       R: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: start the full run on train/next when it is due
-        run: |
-          head=$(gh api "repos/$R/commits/train/next" -q .sha) || { echo "::error::train/next unreadable"; exit 1; }
-          push=$(gh run list -R "$R" --workflow CI --branch train/next --event push --commit "$head" --json conclusion -q '.[0].conclusion')
-          full=$(gh run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch --commit "$head" --json status,conclusion -q '[.[] | select(.status != "completed" or .conclusion == "success")] | length')
-          echo "head ${head:0:7}: push run '${push:-none}', full runs green or running: ${full:-0}"
-          if [ "$push" != "success" ]; then echo "push run not green - no full run on a red or unfinished head"; exit 0; fi
-          if [ "${full:-0}" -gt 0 ]; then echo "full run already there"; exit 0; fi
-          gh workflow run CI -R "$R" --ref train/next && echo "full run started on ${head:0:7}"
+        run: bash scripts/train-full-run.sh start
   retry-infra:
     if: >-
       github.event_name == 'workflow_run' &&
@@ -53,16 +55,8 @@ jobs:
       R: ${{ github.repository }}
       RUN: ${{ github.event.workflow_run.id }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: rerun the failed jobs when a job got no runner, nothing else
-        run: |
-          jobs=$(gh api "repos/$R/actions/runs/$RUN/jobs?per_page=100" -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
-          infra=0; code=0
-          for j in $jobs; do
-            msg=$(gh api "repos/$R/check-runs/$j/annotations" -q '.[].message' 2>/dev/null)
-            name=$(gh api "repos/$R/actions/jobs/$j" -q .name)
-            if printf '%s' "$msg" | grep -q "not acquired by Runner"; then infra=$((infra+1)); echo "no runner: $name"
-            elif printf '%s' "$name" | grep -q '^portability ('; then :   # the summary jobs fail after a missing shard
-            else code=$((code+1)); echo "real failure: $name"; fi
-          done
-          if [ "$infra" -gt 0 ] && [ "$code" -eq 0 ]; then gh run rerun "$RUN" -R "$R" --failed && echo "rerun of the failed jobs started"
-          else echo "no rerun: $infra job(s) without a runner, $code real failure(s)"; fi
+        run: bash scripts/train-full-run.sh retry "$RUN"
