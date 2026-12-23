@@ -901,6 +901,22 @@ sed -i s/a/b/ m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit behind env" Bash command "env sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read after a semicolon (control)" Bash command "echo x; grep -n ref m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: pin edit after a semicolon" Bash command "echo x; sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
+  # Windows review of #1283: a quoted text over two lines paired its end with the first quote of the write behind it, and the write passed
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i" Bash command $'echo "one\ncat two"; sed -i -e \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i, CRLF" Bash command $'echo "one\r\ncat two"; sed -i -e \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i, second line an ordinary word" Bash command $'echo "one\nnote two"; sed -i -e \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i with # as delimiter" Bash command $'printf \'one\ngrep two\'; sed -i \'s#v1#v2#\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: cp with a quoted source" Bash command $'echo "one\nhead two"; cp "a b.json" m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: mv with a quoted source" Bash command $'echo "one\ntest two"; mv "a b.json" m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: tee with a quoted first file" Bash command $'echo \'one\nfile two\'; echo x | tee \'a b\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: gh api with the method in quotes" Bash command $'echo "one\ncat two"; gh api -X "PUT" repos/o/m/contents/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: node with a quoted script file" Bash command $'echo "one\ncat two"; node "a b.js" m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: Set-Content with a quoted value" PowerShell command $'Write-Output "one\ntype two"; Set-Content m/.claude-plugin/marketplace.json "x"' block
+  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: Copy-Item with a quoted source" PowerShell command $'Write-Output "one\necho two"; Copy-Item "a b.json" m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin read behind a quoted text over two lines (control)" Bash command $'echo "one;\ntwo / three"; grep -n ref m/.claude-plugin/marketplace.json' allow
+  tr_probe "mechanism-guard/core rule: pin write behind a comment with an apostrophe" Bash command $'# don\'t\nsed -i \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin read behind a comment with an apostrophe (control)" Bash command $'# don\'t\nW="C:/x y"; grep -n ref m/.claude-plugin/marketplace.json' allow
+  tr_probe "mechanism-guard/core rule: pin read behind a quoted text on one line, on a line of its own (control)" Bash command $'echo "one; two"\ngrep -n ref m/.claude-plugin/marketplace.json' allow
   # 2026-10-29, ported from the macOS instance: five rules that carry a core rule or harness mechanics.
   # Detached (Monitor) on purpose where a foreground rule would block anyway - these hold in both modes.
   tr_probe "mechanism-guard/core rule: hand-built CI poll loop, detached" Monitor command "while true; do gh pr checks 5 -R o/r; sleep 30; done" block

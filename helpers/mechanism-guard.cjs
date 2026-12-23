@@ -48,7 +48,7 @@
  */
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
-const { withoutPublished, answerHalves } = require('./published-text.cjs');
+const { withoutPublished, answerHalves, shellSegments } = require('./published-text.cjs');
 
 // A heredoc body is literal text ONLY when its consumer cannot execute it. Scanning the
 // raw command without stripping produces a false positive on any heredoc that merely
@@ -136,11 +136,21 @@ function literalPipes(cmd) {
 // `quoted_data_unless`: a quoted text that does not match it is data to the rule. A pattern cannot know that a `;`, a
 // bracket, a blank or a `/` stands inside quotes: it starts there, and from then on every quote pairs off by one, so a plain read
 // behind `W="C:/x y"` or `echo "one; two"` was held (measured 2026-12-23 on a Windows instance). Those characters become
-// `_`. Where the quotes cannot be told apart for certain - an escaped quote, a command substitution inside double
-// quotes, a text over several lines - the command stays as written, and so does the verdict.
+// `_`. Which quote opens and which closes says the shared reader of the command's words (shellSegments), over line ends too:
+// pairs counted line by line let a write behind a text over two lines pass (Windows review of #1283). Where that cannot be
+// told for certain - an escaped quote, a command substitution inside double quotes, a heredoc, an open quote - the command
+// stays as written, and so does the verdict.
 function quotedData(cmd, unless) {
-  if (/\\["'`]|"[^"\n]*(?:\$\(|`)/.test(cmd)) return cmd;
-  return cmd.replace(/"[^"\n]*"|'[^'\n]*'/g, (m) => (unless.test(m) ? m : m.replace(/[\s;&|(){}/]/g, '_')));
+  if (/\\["'`]|"[^"]*(?:\$\(|`)/.test(cmd)) return cmd;
+  const segs = shellSegments(cmd, false);
+  if (!segs) return cmd;
+  let out = ''; let at = 0;
+  const between = (to) => cmd.slice(at, to).replace(/["']/g, '_');   // a comment's apostrophe opens nothing
+  for (const [from, to] of segs.flatMap((w) => w.spans)) {
+    out += between(from) + cmd.slice(from, to).replace(/"[^"]*"|'[^']*'/g, (m) => (unless.test(m) ? m : m.replace(/[\s;&|(){}/]/g, '_')));
+    at = to;
+  }
+  return out + between(cmd.length);
 }
 
 // A byte-order mark is read past (Windows editors write one); a rules file that exists but still does not parse is
