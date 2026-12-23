@@ -214,6 +214,9 @@ except Exception:
 sys.exit(0 if os.path.basename(os.environ["CANDIDATE"]) in manual else 1)
 PY
 }
+# Nor is the brain this runs in: CI runs the fixtures without CLAUDE_PROJECT_DIR, and one that asks a gate for its default
+# took the real brain's switches (2026-12-23: test-content-review-gate red at session starts, green by hand, eight cases).
+unset CLAUDE_PROJECT_DIR
 for t in scripts/test-*.sh core/scripts/test-*.sh \
          scripts/*-test.sh core/scripts/*-test.sh; do
   name=$(basename "$t" .sh)

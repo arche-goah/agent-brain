@@ -67,10 +67,13 @@ printf '{ "manual": ["danger-test.sh"] }\n' > "$TMP/brain/.claude/rules/manual-t
 printf '#!/usr/bin/env bash\ntouch "%s/EXECUTED"\nexit 0\n' "$TMP" \
   > "$TMP/brain/scripts/danger-test.sh"
 
+# a fixture that is red when it inherits the brain of the session that runs the self-test
+printf '#!/usr/bin/env bash\n[ -z "${CLAUDE_PROJECT_DIR:-}" ] || { echo "FAIL inherited"; exit 1; }\n' > "$TMP/brain/scripts/test-own-env.sh"
+
 report="$TMP/out.txt"
 # A foreground run by construction: this fixture asserts what a hand run prints, so the
 # caller's hook mode (BRAIN_SELFTEST_BG, see the probe at the end) must not decide it.
-BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" > "$report" 2>&1
+BRAIN_SELFTEST_BG= CLAUDE_PROJECT_DIR="$TMP/brain" bash "$HERE/brain-selftest.sh" "$TMP/brain" > "$report" 2>&1
 
 section=$(sed -n '/executables nothing calls/,/without a trigger;/p' "$report")
 if [[ -z "$section" ]]; then
@@ -79,6 +82,7 @@ if [[ -z "$section" ]]; then
   exit 1
 fi
 ok "detector ran and printed its section"
+grep -q "ok  test-own-env" "$report" && ok "a fixture does not inherit the session's brain" || bad "a fixture inherits CLAUDE_PROJECT_DIR"
 
 listed() { grep -q "scripts/$1.sh" <<<"$section"; }
 
