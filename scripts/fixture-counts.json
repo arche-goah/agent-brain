@@ -35,6 +35,7 @@
   "test-reply-classifier.sh": 67,
   "test-reply-record.sh": 17,
   "test-review-duty.sh": 43,
+  "test-secret-guard.sh": 163,
   "test-session-helpers.sh": 53,
   "test-session-kind.sh": 43,
   "test-session-start.cjs": {
