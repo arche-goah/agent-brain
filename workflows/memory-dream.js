@@ -127,6 +127,16 @@ const assertReport = (expected, claimedPath, bytes, what) => {
     throw new Error(`${what}: ${fileName(expected)} measured at ${bytes === undefined ? 'no' : bytes} bytes — an empty or unmeasured report is not a report. Aborting.`)
   }
 }
+// Every finding leaves with exactly ONE exit, as in the brain-scan and the coherence-scan (class search 2026-11-02: a
+// finding without an exit stands in a report nobody opens again). The words are those of skill backlog-catch-up.
+const MD_EXITS = ['done-already', 'ai-does-it', 'other-side', 'parked', 'later-at-system', 'drop', 'operator-decision', 'in-pr']
+const assertExits = (index, expected, what) => {
+  const idx = index || []
+  if (idx.length !== expected) throw new Error(`${what}: ${idx.length} index line(s) for ${expected} finding(s) — every finding leaves with one exit.`)
+  const bad = idx.filter(i => !MD_EXITS.includes(String(i.exit)))
+  if (bad.length) throw new Error(`${what}: ${bad.length} finding(s) without a valid exit (${bad.map(i => `${i.key}=${i.exit}`).join(', ')}) — one of: ${MD_EXITS.join(', ')}.`)
+  if (new Set(idx.map(i => i.key)).size !== idx.length) throw new Error(`${what}: a key is used twice — one key, one exit.`)
+}
 // ── Producer-writes helpers (end)
 
 // ── Phase 1: Analysis (2 independent perspectives) ────────────────────────
@@ -160,17 +170,22 @@ STEP 1: ls ${FINDINGS_DIR} — if any of these files is missing, STOP: return fi
 STEP 2: read ALL of them completely, never from memory of an earlier stage. finding_count = the summed length of their findings arrays, MEASURED (node -e or jq), never estimated.
 STEP 3: write the report from what you read.
 Structure: header (file/line counts, limits), findings by severity with proposal, section
-"Merge/delete candidates" as a table, closing section "Implementation: the run was ordered, so the
-session applies the clear and safe fixes and proposes the structural or uncertain ones (order fidelity #9) —
+"Merge/delete candidates" as a table, section "## Finding index" with ONE line per finding of EVERY severity,
+exactly \`- key: MD-<short-slug> | severity: <P0|P1|P2|INFO> | exit: <one of ${MD_EXITS.join(', ')}> | title: <the title>\`
+(a finding both analyses made: two lines, the second with exit drop and the first one's key in its title), closing section "Implementation: the run was ordered, so the
+session applies the clear and safe fixes and proposes the structural or uncertain ones (order fidelity #9); an exit still open when the session ends goes to the
+instance's order list under its key —
 respect the snapshot rule: memory changes via auto-memory + memory-sync export, never
 docs/memory-snapshot/ directly". NO change to memory files.
 After writing, MEASURE the report: run \`wc -c < ${REPORT}\` and return that number as report_bytes. If the write was refused or failed, return report_path "" and report_bytes 0 — never a path you did not write.
-Return via StructuredOutput: files_read (every data file you actually read, from your ls), report_path, report_bytes, p0_count, p1_count, finding_count.`,
+Return via StructuredOutput: files_read (every data file you actually read, from your ls), report_path, report_bytes, p0_count, p1_count, finding_count, index (the lines of the finding index: key and exit).`,
   { label: 'report', phase: 'Report', ...modelFor('report'), schema: {
-    type: 'object', required: ['files_read', 'report_path', 'report_bytes', 'finding_count'],
+    type: 'object', required: ['files_read', 'report_path', 'report_bytes', 'finding_count', 'index'],
     properties: {
       files_read: { type: 'array', items: { type: 'string' }, maxItems: 20 },
       report_path: { type: 'string' }, report_bytes: { type: 'number' }, p0_count: { type: 'number' }, p1_count: { type: 'number' }, finding_count: { type: 'number' },
+      index: { type: 'array', maxItems: 200, items: { type: 'object', required: ['key', 'exit'],
+        properties: { key: { type: 'string' }, exit: { type: 'string' } } } },
     },
   } },
 )
@@ -181,6 +196,7 @@ assertFiles(lensFiles, rep.files_read, 'report: analysis files read from disk')
 const p0Machine = analyses.reduce((n, r) => n + (r.p0_count || 0), 0)
 const p1Machine = analyses.reduce((n, r) => n + (r.p1_count || 0), 0)
 assertCount(rawCount, rep.finding_count, 'memory-dream findings read by the report')
+assertExits(rep.index, rawCount, 'memory-dream exits')
 assertReport(REPORT, rep.report_path, rep.report_bytes, 'memory-dream report')
 
 return { report: rep.report_path, befunde: rawCount, p0: p0Machine, p1: p1Machine }
