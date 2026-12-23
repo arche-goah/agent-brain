@@ -6,6 +6,7 @@
   "test-case-register.sh": 62,
   "test-change-level.sh": 26,
   "test-check-idiom-lint.sh": 30,
+  "test-collab-watch-wake.cjs": 19,
   "test-conditional-order-gate.sh": 82,
   "test-core-merge-lint.sh": 8,
   "test-derived-carry-gate.sh": 11,
