@@ -916,6 +916,15 @@ sed -i s/a/b/ m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read behind a quoted text over two lines (control)" Bash command $'echo "one;\ntwo / three"; grep -n ref m/.claude-plugin/marketplace.json' allow
   tr_probe "mechanism-guard/core rule: pin write behind a comment with an apostrophe" Bash command $'# don\'t\nsed -i \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
   tr_probe "mechanism-guard/core rule: pin read behind a comment with an apostrophe (control)" Bash command $'# don\'t\nW="C:/x y"; grep -n ref m/.claude-plugin/marketplace.json' allow
+  # second Windows review of #1283: PowerShell text is never released by the quote reader, Bash only where it is read for certain
+  tr_probe "mechanism-guard/core rule: pin write by PowerShell between two single-quoted here-strings with an apostrophe" PowerShell command $'$a = @\'\nit\'s one\n\'@; Copy-Item \'x y.json\' m/.claude-plugin/marketplace.json; $b = @\'\nhe\'s two\n\'@' block
+  tr_probe "mechanism-guard/core rule: pin write by PowerShell between two double-quoted here-strings with a quote" PowerShell command $'$a = @"\nsay " one\n"@; Copy-Item "x y.json" m/.claude-plugin/marketplace.json; $b = @"\nsay " two\n"@' block
+  tr_probe "mechanism-guard/core rule: pin write by PowerShell on the line behind a here-string with a quote, a quote in the comment" PowerShell command $'$a = @"\nsay " one\n"@\nCopy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
+  tr_probe "mechanism-guard/core rule: pin write by PowerShell on the closing line of a here-string with a quote, a quote in the comment" PowerShell command $'$a = @"\nsay " one\n"@; Copy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
+  tr_probe "mechanism-guard/core rule: pin write by PowerShell behind a quote escaped by a backtick, a quote in the comment" PowerShell command $'Write-Output `"one; Copy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
+  tr_probe "mechanism-guard/core rule: pin write by PowerShell behind echo and a quote escaped by a backtick, a quote in the comment" PowerShell command $'echo a`"b c; Copy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
+  tr_probe "mechanism-guard/core rule: pin write behind a heredoc with an apostrophe" Bash command $'cat <<E\nit\'s one\nE\ncp \'a b\' m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin write behind a substitution with quotes" Bash command $'echo $(echo "it\'s; a"); cp \'a b\' m/.claude-plugin/marketplace.json' block
   tr_probe "mechanism-guard/core rule: pin read behind a quoted text on one line, on a line of its own (control)" Bash command $'echo "one; two"\ngrep -n ref m/.claude-plugin/marketplace.json' allow
   # 2026-10-29, ported from the macOS instance: five rules that carry a core rule or harness mechanics.
   # Detached (Monitor) on purpose where a foreground rule would block anyway - these hold in both modes.
