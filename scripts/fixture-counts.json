@@ -14,6 +14,7 @@
   "test-fixture-lib.sh": 24,
   "test-guards.sh": 416,
   "test-hook-coverage.sh": 29,
+  "test-live-peer-write-gate.cjs": 18,
   "test-live-read-gate.sh": 31,
   "test-live-watchdog.sh": 35,
   "test-mutation-probe.sh": {
