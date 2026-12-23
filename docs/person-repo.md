@@ -11,7 +11,7 @@ Why: an operator with three brains had this text three times, in three states, a
 
 `helpers/person-text.cjs` runs at every start. It copies `<repo>/person/*.md` to `.claude/rules/person/`, where Claude Code
 loads it like every project rule. The copies are generated and ignored by git; edits go into the private repo. The data is
-`.claude/rules/person-text.json` (template of that name). To keep the clone up to date, list it under `extra` in
+`.claude/rules/person-text.json`: `{"source": "~/path/to/<private-repo>/person", "clone": "git clone <url> <dir>"}`. To keep the clone up to date, list it under `extra` in
 `config/session-pull.json`.
 
 ```

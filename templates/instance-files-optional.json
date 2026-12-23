@@ -5,6 +5,7 @@
     "basics.json": "basics-hint.cjs: triggers in the instance's language and basics of its own; missing file = the core's English list in basics.json",
     "brain-scan-prep.json": "brain-scan-prep.py: decided/dropped words in the instance's language; missing file = English built-ins",
     "carrier-paths.json": "root-cause-gate.cjs: a PROJECT repo (not the brain) lists globs of its own carriers (generators, project skills); missing file = only the core's folder list counts",
+    "person-text.json": "person-text.cjs: where the operator's own text lives, or their dated no; missing file = one offer, one time (docs/person-repo.md)",
     "class-gate.json": "class-gate.cjs: level_patterns in the instance's language; missing file = English built-ins",
     "core-update.json": "core-update-hold.sh: a brain's hold on core updates (auto false, hold_until a show day); missing file = no hold, the update runs",
     "derived-patterns.json": "derived-carry-gate.cjs: derived_markers in the instance's language; missing file = English built-ins",

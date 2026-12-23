@@ -21,8 +21,12 @@ printf '# A\n\n%sb.md\n\nwho\n' @ > "$P/a.md"; printf 'what\n' > "$P/b.md"
 out=$(run --check); rc=$?; { [ -z "$out" ] && [ "$rc" = 0 ] && [ ! -e "$O" ]; } && ok "no data file: nothing said, nothing copied" || bad "no data file: rc=$rc '$out'"
 conf '{"declined": "2026-12-23"}'
 out=$(run --check); { [ -z "$out" ] && [ ! -e "$O" ]; } && ok "a recorded no: silent, nothing copied" || bad "declined: '$out'"
-cp "$ROOT/templates/rules-instance/person-text.json" "$C"; out=$(run)
-says "the untouched template asks for the one question" "$out" "person-repo.md"; [ ! -e "$O" ] && ok "... and copies nothing" || bad "template copied something"
+rm -f "$C"; silent "a project without the core is no brain: no offer" "$(run)"
+mkdir -p "$B/core"; : > "$B/core/CONVENTIONS.md"
+silent "--check makes no offer" "$(run --check)"
+says "a brain without the data file gets the offer" "$(run)" "person-repo.md"; [ ! -e "$O" ] && ok "... and copies nothing" || bad "the offer copied something"
+silent "... one time" "$(run)"
+rm -rf "$B/.claude-state"; conf '{"declined": "2026-12-23"}'; silent "a recorded no gets no offer" "$(run)"
 conf '{"source": '; out=$(run --check); rc=$?; says "a broken data file is said" "$out" "no readable JSON"; [ "$rc" = 1 ] && ok "--check is red on it" || bad "--check rc=$rc"
 conf '{"clone": "x"}'; says "a data file without a source is said" "$(run)" 'names no "source"'
 
@@ -36,6 +40,14 @@ grep -q who "$O/a.md" && ! grep -q '@b.md' "$O/a.md" && ok "copied, without the 
 head -1 "$O/b.md" | grep -aq 'GENERATED from .*/person/b.md' && ok "the first line names the original" || bad "first line: $(head -1 "$O/b.md")"
 git init -q "$B"; [ -z "$(git -C "$B" status --porcelain | grep -a person/)" ] && ok "git does not see the copies" || bad "copies visible: $(git -C "$B" status --porcelain)"
 silent "an unchanged text is silent" "$(run)"
+mkdir "$P/folder.md"; silent "a folder named like a text is no text" "$(run)"; rmdir "$P/folder.md"
+printf '%s~/secret/x.md\n\nwho\n' @ > "$P/a.md"; run >/dev/null; grep -q secret "$O/a.md" && bad "an import from elsewhere stays" || ok "an import from elsewhere is dropped too"
+printf 'z1\n' > "$P/z.md"; printf 'a2\n' > "$P/a.md"; rm "$O/a.md"; mkdir "$O/a.md"; out=$(run)
+says "a copy that cannot be replaced is said" "$out" "could not be replaced"; grep -q z1 "$O/z.md" && ok "... the others go on" || bad "the loop stopped"
+[ -z "$(ls "$O" | grep -a 'tmp$')" ] && ok "... and no temp file stays" || bad "temp file left"
+rmdir "$O/a.md"; rm "$P/z.md"; run >/dev/null
+printf 'x\n' > "$O/.gitignore"; printf 'who\n' > "$P/a.md"; says "a .gitignore that lets the text through is said" "$(run)" "nothing copied"
+grep -q a2 "$O/a.md" && ok "... and nothing is copied" || bad "copied into an open folder"; printf '*\n' > "$O/.gitignore"; run >/dev/null
 printf 'new\n' > "$P/b.md"; out=$(run); says "a changed text is named" "$out" "b.md"
 case "$out" in *a.md*) bad "an unchanged one is named too: $out";; *) ok "... and only that one";; esac
 grep -q '^new' "$O/b.md" && ok "... and copied" || bad "not copied"

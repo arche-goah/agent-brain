@@ -8,10 +8,11 @@
  * `.claude/rules/` loads like every rule of the project, without a question. Why one place: an operator with three brains
  * had the same text in three states, one brain without a word of the vision (measured the same day).
  *
- * Opt-in: runs only with `.claude/rules/person-text.json` (template of that name; how a brain gets there: docs/person-repo.md):
+ * Data: `.claude/rules/person-text.json` (how a brain gets there: docs/person-repo.md):
  *   { "source": "~/path/to/private-repo/person", "clone": "git clone <url> <dir>" }
  *   { "declined": "YYYY-MM-DD" }   the operator said no: silent for good
- * The untouched template still holds its `<...>` placeholder: then the line asks the AI to put the one question.
+ * No file: a brain (a project with the core in `core/`) says ONE time that the operator has the choice; the mark
+ * `.claude-state/person-text-asked` keeps it at one, and an unanswered question lives on in the question ledger, not here.
  * Copies `<source>/*.md` to `.claude/rules/person/`, each with a first line that names its original. The folder gets a
  * `.gitignore` of its own: a private text never reaches the brain's history, a shared or public brain least of all.
  * The original is never written. A copy somebody edited by hand is reported, never overwritten; a copy whose original is
@@ -31,18 +32,27 @@ const crypto = require('crypto');
 const MARK = /^<!-- GENERATED from (.+) \(sha ([0-9a-f]{12})\): edit there, never here -->\n/;
 const read = (f) => { try { return fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return null; } }; // CHECK-OK: every caller treats null as missing: off, first copy, or a line that says so
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
-const md = (d) => { try { return fs.readdirSync(d).filter((f) => f.endsWith('.md')).sort(); } catch (e) { return []; } }; // CHECK-OK: an empty source is said by sync() below
+const md = (d) => { try { return fs.readdirSync(d).filter((f) => f.endsWith('.md') && fs.statSync(path.join(d, f)).isFile()).sort(); } catch (e) { return []; } }; // CHECK-OK: an empty source is said by sync() below
+
+/** The one offer to a brain without the data file; [] when it was made before, or this is no brain. */
+function offer(root) {
+  if (!fs.existsSync(path.join(root, 'core', 'CONVENTIONS.md'))) return [];
+  const mark = path.join(root, '.claude-state', 'person-text-asked');
+  if (fs.existsSync(mark)) return [];
+  fs.mkdirSync(path.dirname(mark), { recursive: true });
+  fs.writeFileSync(mark, `${new Date().toISOString()}\n`);
+  return ['no private repo is set up yet. This line comes once: read core/docs/person-repo.md and put the question to the operator in this session, with the explanation there. No answer yet: keep it with node core/helpers/question-gate.cjs add. A no goes into .claude/rules/person-text.json as {"declined": "<date>"}'];
+}
 
 /** The lines to say; [] = every text is here and was here before this start. */
-function sync(root) {
+function sync(root, check) {
   const conf = path.join(root, '.claude', 'rules', 'person-text.json');
   const raw = read(conf);
-  if (raw === null) return [];
+  if (raw === null) return check ? [] : offer(root);
   let c;
   try { c = JSON.parse(raw); } catch (e) { return [`${conf} is no readable JSON - nothing copied`]; } // CHECK-OK: the line is said, --check exits 1
   if (c && c.declined) return [];
   if (!c || typeof c.source !== 'string' || !c.source.trim()) return [`${conf} names no "source" - nothing copied`];
-  if (/<[^>]*>/.test(c.source)) return ['no private repo is set up yet. Ask the operator ONCE, with the explanation in core/docs/person-repo.md; a no goes into .claude/rules/person-text.json as {"declined": "<date>"} and ends this line'];
   const src = path.resolve(root, c.source.replace(/^~(?=[\\/]|$)/, () => os.homedir()));
   const out = path.join(root, '.claude', 'rules', 'person');
   const files = md(src); const have = md(out);
@@ -52,13 +62,15 @@ function sync(root) {
   }
   const say = []; const fresh = [];
   fs.mkdirSync(out, { recursive: true });
-  if (read(path.join(out, '.gitignore')) === null) fs.writeFileSync(path.join(out, '.gitignore'), '*\n');
+  const ignore = path.join(out, '.gitignore'); const rules = read(ignore);
+  if (rules === null) fs.writeFileSync(ignore, '*\n');
+  else if (!/^\*\s*$/m.test(rules) || /^!/m.test(rules)) return [`${ignore} does not ignore everything, git would take the private text - nothing copied. It must hold one line: *`];
   for (const f of files) {
     const from = path.join(src, f); const to = path.join(out, f);
     const text = read(from);
     if (text === null) { say.push(`${from} could not be read`); continue; }
-    // an import of a neighbour would load it twice: every file of the folder is copied anyway
-    const body = text.replace(/\r\n/g, '\n').replace(/^@(?![~/])\S+\n+/gm, '');
+    // no import line: a neighbour is copied anyway, a file elsewhere would bring back the question this copy avoids
+    const body = text.replace(/\r\n/g, '\n').replace(/^@\S+\n+/gm, '');
     const now = read(to); const old = now === null ? null : now.replace(/\r\n/g, '\n');
     const m = MARK.exec(old || '');
     if (old !== null && (!m || sha(old.slice(m[0].length)) !== m[2])) {
@@ -68,9 +80,15 @@ function sync(root) {
     const next = `<!-- GENERATED from ${c.source.replace(/[\\/]+$/, '')}/${f} (sha ${sha(body)}): edit there, never here -->\n${body}`;
     if (next === old) continue;
     const tmp = `${to}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, next);
-    fs.renameSync(tmp, to);
-    fresh.push(from);
+    try {
+      fs.writeFileSync(tmp, next);
+      fs.renameSync(tmp, to);
+      fresh.push(from);
+    } catch (e) {
+      // Windows refuses a rename over a file another process holds open: the others still go on, the next start tries again
+      fs.rmSync(tmp, { force: true });
+      say.push(`${to} could not be replaced (${e.code || e.message}): the old text is loaded, the next start tries again`);
+    }
   }
   for (const f of have) if (!files.includes(f) && MARK.test((read(path.join(out, f)) || '').replace(/\r\n/g, '\n'))) fs.unlinkSync(path.join(out, f));
   if (fresh.length) say.push(`new or changed at this start, so perhaps not loaded in this session - read now, in full: ${fresh.join(', ')}`);
@@ -80,8 +98,9 @@ function sync(root) {
 module.exports = { sync };
 
 if (require.main === module) {
+  const check = process.argv.includes('--check');
   let said;
-  try { said = sync(process.env.CLAUDE_PROJECT_DIR || process.cwd()); } catch (e) { said = [`the copy failed: ${e.message}`]; }
+  try { said = sync(process.env.CLAUDE_PROJECT_DIR || process.cwd(), check); } catch (e) { said = [`the copy failed: ${e.message}`]; }
   for (const l of said) console.log(`!! PERSON TEXT (the operator's own words: vision, preferences): ${l}`);
-  process.exitCode = process.argv.includes('--check') && said.length ? 1 : 0;
+  process.exitCode = check && said.length ? 1 : 0;
 }
