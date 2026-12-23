@@ -187,6 +187,40 @@ sprobe "file list shorter than changedFiles (gh page limit): not a data change" 
 dpr '["releases/v1.2.0.md"]'
 sprobe "same data PR, suite without data_paths (control)" "$M" block "$D"
 
+# 2026-12-22: two .md files approved with `os=-` were held for a Windows OK. Text approved at the head by another instance
+# needs none; every control is the same PR with one thing changed. No registry here: the authorAssociation floor.
+H40=abc1234def567890abc1234def567890abc12345
+doc() { # files, verdict, head of the review, key of the reviewer, [changedFiles], [kind], [a second verdict]
+  node -e 'const [f, v, h, k, n, kind, v2] = process.argv.slice(1); const files = JSON.parse(f);
+    const c = (x) => ({author: {login: "rev"}, authorAssociation: "MEMBER", body: "Read.\n<!-- review: kind=" + (kind || "content") + " verdict=" + x +
+      " head=" + h + " model=m-1 os=- findings=" + (x === "approve" ? 0 : 1) + " members=- -->\n<!-- instance-key: " + k + " -->"});
+    process.stdout.write(JSON.stringify({headRefOid: "'"$H40"'", author: {login: "aut"}, body: "docs\n<!-- instance-key: aaaaaaaaaa -->",
+      changedFiles: Number(n || files.length), files: files.map((p) => ({path: p, changeType: "MODIFIED"})), comments: [c(v), ...(v2 ? [c(v2)] : [])]}))' "$@" > "$T/pr.json"; }
+# one more post on doc()'s PR: $1 text (@H = the head), $2 comments|reviews, $3 first|last
+post() { node -e 'const fs = require("fs"), [f, x, where, pos] = process.argv.slice(1), o = JSON.parse(fs.readFileSync(f, "utf8"));
+  o[where] = o[where] || []; o[where][pos === "first" ? "unshift" : "push"]({author: {login: "rev"}, authorAssociation: "MEMBER", body: x.replace(/@H/g, "'"$H40"'") + "\n<!-- instance-key: bbbbbbbbbb -->"});
+  fs.writeFileSync(f, JSON.stringify(o))' "$(native "$T/pr.json")" "$@"; }
+dprobe() { SHARED_MEMORY_REPO="$(native "$T/no-registry")" sprobe "$1" "$M" "$2" "$D"; }
+B10=bbbbbbbbbb
+doc '["references/gotchas.md", "changelog.d/x.md"]' approve $H40 $B10; dprobe "only .md, approved at the head" allow
+doc '["references/gotchas.md", "tools/x.py"]' approve $H40 $B10; dprobe "docs control: a code file next to it" block
+doc '["references/gotchas.md"]' changes-requested $H40 $B10; dprobe "docs control: changes requested" block
+doc '["references/gotchas.md"]' approve 1111111111111111111111111111111111111111 $B10; dprobe "docs control: approved at an older head" block
+doc '["references/gotchas.md"]' approve $H40 aaaaaaaaaa; dprobe "docs control: the author's own approve" block
+doc '["references/gotchas.md"]' approve $H40 $B10 150; dprobe "docs control: a cut file list" block
+doc '["references/gotchas.md"]' approve $H40 $B10 '' '' changes-requested; dprobe "docs control: a later changes-requested" block
+OSNO='FAIL.
+<!-- review: kind=os verdict=changes-requested head=@H model=m-1 os=Windows findings=0 members=- -->'
+for pos in first last; do doc '["a.md"]' approve $H40 $B10; post "$OSNO" comments $pos; dprobe "docs control: an OS fail block at the head, posted $pos" block; done
+doc '["a.md"]' approve $H40 $B10; post "$OSNO" comments last; post "${OSNO/changes-requested/approve}" comments last; dprobe "docs: the OS fail block answered by a later OS approve" allow
+doc '["a.md"]' approve $H40 $B10; post "Windows: not OK at @H" comments last; dprobe "docs control: an OS no in words at the head" block
+doc '["a.md"]' approve $H40 $B10; post "Text only, needs no Windows OK at @H." comments last; dprobe "docs: no OS OK needed is no verdict" allow
+doc '["a.md"]' approve $H40 $B10; post "$(printf '%s' "$OSNO" | sed 's/kind=os/kind=content/; s/os=Windows/os=-/')" reviews last; dprobe "docs control: changes requested as a GitHub review" block
+for ct in RENAMED ''; do doc '["docs/run.md"]' approve $H40 $B10
+  node -e 'const fs = require("fs"), f = process.argv[1], o = JSON.parse(fs.readFileSync(f, "utf8")); o.files[0].changeType = process.argv[2] || undefined; fs.writeFileSync(f, JSON.stringify(o))' "$(native "$T/pr.json")" "$ct"
+  dprobe "docs control: a file of change type '$ct' is no proof of text" block; done
+doc '["references/gotchas.md.js"]' approve $H40 $B10; dprobe "docs control: x.md.js is no text" block
+
 # 2026-11-06 (operator, question tool: "Ja, auf solche Suiten ausweiten"): for a repo the instance lists in
 # .claude/rules/os-proof.json, a green CI job named for the OS counts as that OS's check at the head.
 cipr() { node -e 'process.stdout.write(JSON.stringify({headRefOid: "abc1234def5678", body: "feat: x", comments: [{body: "macOS OK at head `abc1234`"}], statusCheckRollup: [{name: "check (ubuntu-latest)", conclusion: "SUCCESS"}, {name: "check (windows-latest)", conclusion: process.argv[1]}]}))' "$1" > "$T/pr.json"; }
@@ -339,6 +373,14 @@ probe "own finding open, the marker of an answered request does not cover it" "$
 probe "own finding, marker names where it closed" "$M # FINDING-CLOSED: follow-up PR #9" allow
 rpr '[]' "[\"Finding: x <!-- instance-key: $KEY -->\", \"Fixed at head, OK <!-- instance-key: $KEY -->\"]"
 probe "own finding, later own OK" "$M" allow
+rpr '[]' "[\"New head.\\n\\n| finding | now |\\n|---|---|\\n| the cap is gone | bounded again |\\n<!-- instance-key: $KEY -->\"]"
+probe "the header row of a table that lists what was done (#1209)" "$M" allow
+for h in "Finding 1: the cap is gone" "FAIL" "**F1** the cap is gone"; do
+  rpr '[]' "[\"Read.\\n\\n| $h | x.cjs |\\n|---|---|\\n| y | z |\\n<!-- instance-key: $KEY -->\"]"
+  probe "a finding written as the first row of a table ($h) holds" "$M" block
+done
+rpr '[]' "[\"Read.\\n\\n| what | where |\\n|---|---|\\n| Finding: the cap is gone | x.cjs |\\n<!-- instance-key: $KEY -->\"]"
+probe "  ... a finding in a row of the table (control)" "$M" block
 rpr '[]' '["Finding: x <!-- instance-key: 0123456789 -->"]'
 probe "another instance's finding (not this gate's)" "$M" allow
 rpr '[]' "[\"<!-- instance-key: $KEY -->\\nAnswer to the Windows re-review of 2026-11-28 (at 7ac84db). Head now fc2718d.\\n\\n- **Finding 3 (break in the PR body)** - the body now names the OSC change.\"]"
