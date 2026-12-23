@@ -165,7 +165,8 @@ def main(argv=None):
         until = str(dec.get("until") or "")
         decided = bool(dec.get("on")) and is_day(until)
         if until and not decided:
-            print(f"!! {label}: its decision names until {until!r}, no date as YYYY-MM-DD - it does not count")
+            why = "but not when it was taken (`on`)" if is_day(until) else "no date as YYYY-MM-DD"
+            print(f"!! {label}: its decision names until {until!r}, {why} - it does not count")
         if not countable and not decided:
             due += 1
             print(f"!! {head}blocks NOT countable - no entry carries a would_block field; "

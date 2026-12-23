@@ -238,10 +238,16 @@ with tempfile.TemporaryDirectory() as td:
         ok(f"until {odd!r} is no decision: both logs are due and the odd date is named",
            res.returncode == 0 and "2 with a decision due" in res.stdout and res.stdout.count("no date as YYYY-MM-DD") == 2,
            res.stdout + res.stderr)
+    cfg.write_text(json.dumps({"checks": [{"label": "KEPT", "marker": "KEPT-GATE", "cmd": "core/helpers/k.cjs", "mode": "record",
+                                           "decided": {k: v for k, v in dec.items() if k != "on"}}]}), encoding="utf-8")
+    res = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                         capture_output=True, text=True, encoding="utf-8")
+    ok("a real until without `on` is named for what is missing, not as an odd date",
+       "not when it was taken" in res.stdout and "no date as" not in res.stdout, res.stdout + res.stderr)
     cfg.write_text(good, encoding="utf-8")
     ok("summary counts the lapsed and the undated one", "5 recorder(s), 3 with a decision due" in out, out)
 
 if fails:
     print(f"recorder-report-test: {len(fails)} FAILURE(S)")
     sys.exit(1)
-print("recorder-report-test: all 27 fixtures passed")
+print("recorder-report-test: all 28 fixtures passed")

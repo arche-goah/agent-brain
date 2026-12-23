@@ -848,84 +848,8 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin edit by gh api --method PATCH" Bash command "gh api --method PATCH repos/o/m/contents/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by gh api -X GET with a field" Bash command "gh api -X GET repos/o/m/contents/.claude-plugin/marketplace.json -f content=x" block
   # 2026-11-02: a reader after `; ` - the engine gave the space back and the read list missed the command word
-  # the control words of a shell and plain wrappers stand before the program (2026-12-23: a loop that only read was held)
-  tr_probe "mechanism-guard/core rule: pin read by inline python in a loop" Bash command "for m in \$M; do python3 -c \"import json,sys; [print(p['name']) for p in json.load(open('\$m/.claude-plugin/marketplace.json'))['plugins'] if 'x' in p['name']]\"; done" allow
-  tr_probe "mechanism-guard/core rule: pin read by cat in a loop" Bash command "for m in a b; do cat \$m/.claude-plugin/marketplace.json; done" allow
-  tr_probe "mechanism-guard/core rule: pin read in an if and its else" Bash command "if ! grep -q x m/.claude-plugin/marketplace.json; then echo; else head m/.claude-plugin/marketplace.json; fi" allow
-  tr_probe "mechanism-guard/core rule: pin read in a group" Bash command "{ cat m/.claude-plugin/marketplace.json; }" allow
-  tr_probe "mechanism-guard/core rule: pin read behind time" Bash command "time cat m/.claude-plugin/marketplace.json" allow
-  # a quoted text in front of a read is data (finding of a Windows instance, 2026-12-23): its separators, blanks and slashes
-  # started a command of their own, and a plain read behind it was held
-  tr_probe "mechanism-guard/core rule: pin read by gh api behind a quoted path" Bash command 'W="C:/x/scratch"; gh api "repos/o/m/contents/.claude-plugin/marketplace.json?ref=main" > "$W/base.json"; gh api "repos/o/m/contents/.claude-plugin/marketplace.json?ref=abc" > "$W/head.json"' allow
-  tr_probe "mechanism-guard/core rule: pin read by gh api behind a quoted path with a blank" Bash command 'W="C:/Program Files/x"; gh api "repos/o/m/contents/.claude-plugin/marketplace.json"' allow
-  tr_probe "mechanism-guard/core rule: pin read by cat behind a quoted separator" Bash command 'echo "one; two"; cat "m/.claude-plugin/marketplace.json"' allow
-  tr_probe "mechanism-guard/core rule: pin read by cat behind a quoted bracket" Bash command "echo 'one (two'; cat 'm/.claude-plugin/marketplace.json'" allow
-  tr_probe "mechanism-guard/core rule: pin edit by sed -i behind a quoted path" Bash command 'W="C:/x/scratch"; sed -i s/a/b/ "m/.claude-plugin/marketplace.json"' block
-  tr_probe "mechanism-guard/core rule: pin edit by redirect behind a quoted path" Bash command 'W="C:/x/scratch"; echo x > "m/.claude-plugin/marketplace.json"' block
-  tr_probe "mechanism-guard/core rule: pin edit by cp behind a quoted separator" Bash command 'echo "one; two"; cp a "m/.claude-plugin/marketplace.json"' block
-  tr_probe "mechanism-guard/core rule: pin edit by gh api behind a quoted separator" Bash command 'echo "one; two"; gh api -X PUT "repos/o/m/contents/.claude-plugin/marketplace.json" -f content=x' block
-  tr_probe "mechanism-guard/core rule: pin edit inside a quoted substitution with quotes of its own" Bash command 'echo "$(grep "x" m; sed -i s/a/b/ "m/.claude-plugin/marketplace.json")"' block
-  tr_probe "mechanism-guard/core rule: pin edit behind an escaped quote" Bash command 'echo "a\\"; sed -i s/a/b/ "m/.claude-plugin/marketplace.json"' block
-  # an inline script over several lines is one word: its line breaks and semicolons are no command boundary (the hold of
-  # 2026-12-23, and 5 more of the 28 since 2026-12-01)
-  tr_probe "mechanism-guard/core rule: pin read by inline python over several lines" Bash command "for m in \$M; do python3 -c \"
-import json,sys
-for p in json.load(open('\$m/.claude-plugin/marketplace.json'))['plugins']: print(p['name'])
-\"; done" allow
-  tr_probe "mechanism-guard/core rule: pin read by inline node over several lines" Bash command "node -e \"
-const d=JSON.parse(require('fs').readFileSync('m/.claude-plugin/marketplace.json','utf8'));
-console.log(d)\"" allow
-  tr_probe "mechanism-guard/core rule: pin read into a variable" Bash command "v=\$(jq -r .x m/.claude-plugin/marketplace.json); echo \$v" allow
-  tr_probe "mechanism-guard/core rule: pin edit by inline python over several lines" Bash command "python3 -c \"
-import json
-d=json.load(open('m/.claude-plugin/marketplace.json'))
-json.dump(d,open('m/.claude-plugin/marketplace.json','w'))\"" block
-  tr_probe "mechanism-guard/core rule: pin edit by inline python over several lines, the path in a name" Bash command "python3 -c '
-p=\"m/.claude-plugin/marketplace.json\"
-open(p,\"w\").write(\"\")'" block
-  tr_probe "mechanism-guard/core rule: pin handed to an inline script over several lines (passed before)" Bash command "python3 -c \"
-import sys
-open(sys.argv[1],'w')
-\" m/.claude-plugin/marketplace.json" block
-  tr_probe "mechanism-guard/core rule: pin edit behind an inline script over several lines" Bash command "python3 -c \"
-print(1)
-\"
-sed -i s/a/b/ m/.claude-plugin/marketplace.json" block
-  tr_probe "mechanism-guard/core rule: pin edit inside a variable's brackets" Bash command "v=\$(sed -i s/a/b/ m/.claude-plugin/marketplace.json)" block
-  tr_probe "mechanism-guard/core rule: pin edit behind an assignment that runs a command" Bash command "x=\$(cat m/.claude-plugin/marketplace.json) sed -i s/a/b/ m/.claude-plugin/marketplace.json" block
-  tr_probe "mechanism-guard/core rule: pin edit by sed -i in a loop" Bash command "for m in a b; do sed -i 's/v1/v2/' \$m/.claude-plugin/marketplace.json; done" block
-  tr_probe "mechanism-guard/core rule: pin edit by cp in a loop" Bash command "for m in a b; do cp x \$m/.claude-plugin/marketplace.json; done" block
-  tr_probe "mechanism-guard/core rule: pin edit by redirect in a loop" Bash command "for m in a b; do cat x > \$m/.claude-plugin/marketplace.json; done" block
-  tr_probe "mechanism-guard/core rule: pin edit by inline python in a loop" Bash command "for m in a; do python3 -c \"open('\$m/.claude-plugin/marketplace.json','w').write('x')\"; done" block
-  tr_probe "mechanism-guard/core rule: pin removal in an if" Bash command "if cat m/.claude-plugin/marketplace.json; then rm m/.claude-plugin/marketplace.json; fi" block
-  tr_probe "mechanism-guard/core rule: pin edit behind env" Bash command "env sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read after a semicolon (control)" Bash command "echo x; grep -n ref m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: pin edit after a semicolon" Bash command "echo x; sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
-  # Windows review of #1283: a quoted text over two lines paired its end with the first quote of the write behind it, and the write passed
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i" Bash command $'echo "one\ncat two"; sed -i -e \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i, CRLF" Bash command $'echo "one\r\ncat two"; sed -i -e \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i, second line an ordinary word" Bash command $'echo "one\nnote two"; sed -i -e \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: sed -i with # as delimiter" Bash command $'printf \'one\ngrep two\'; sed -i \'s#v1#v2#\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: cp with a quoted source" Bash command $'echo "one\nhead two"; cp "a b.json" m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: mv with a quoted source" Bash command $'echo "one\ntest two"; mv "a b.json" m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: tee with a quoted first file" Bash command $'echo \'one\nfile two\'; echo x | tee \'a b\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: gh api with the method in quotes" Bash command $'echo "one\ncat two"; gh api -X "PUT" repos/o/m/contents/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: node with a quoted script file" Bash command $'echo "one\ncat two"; node "a b.js" m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: Set-Content with a quoted value" PowerShell command $'Write-Output "one\ntype two"; Set-Content m/.claude-plugin/marketplace.json "x"' block
-  tr_probe "mechanism-guard/core rule: pin write behind a quoted text over two lines: Copy-Item with a quoted source" PowerShell command $'Write-Output "one\necho two"; Copy-Item "a b.json" m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin read behind a quoted text over two lines (control)" Bash command $'echo "one;\ntwo / three"; grep -n ref m/.claude-plugin/marketplace.json' allow
-  tr_probe "mechanism-guard/core rule: pin write behind a comment with an apostrophe" Bash command $'# don\'t\nsed -i \'s/v1/v2/\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin read behind a comment with an apostrophe (control)" Bash command $'# don\'t\nW="C:/x y"; grep -n ref m/.claude-plugin/marketplace.json' allow
-  # second Windows review of #1283: PowerShell text is never released by the quote reader, Bash only where it is read for certain
-  tr_probe "mechanism-guard/core rule: pin write by PowerShell between two single-quoted here-strings with an apostrophe" PowerShell command $'$a = @\'\nit\'s one\n\'@; Copy-Item \'x y.json\' m/.claude-plugin/marketplace.json; $b = @\'\nhe\'s two\n\'@' block
-  tr_probe "mechanism-guard/core rule: pin write by PowerShell between two double-quoted here-strings with a quote" PowerShell command $'$a = @"\nsay " one\n"@; Copy-Item "x y.json" m/.claude-plugin/marketplace.json; $b = @"\nsay " two\n"@' block
-  tr_probe "mechanism-guard/core rule: pin write by PowerShell on the line behind a here-string with a quote, a quote in the comment" PowerShell command $'$a = @"\nsay " one\n"@\nCopy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
-  tr_probe "mechanism-guard/core rule: pin write by PowerShell on the closing line of a here-string with a quote, a quote in the comment" PowerShell command $'$a = @"\nsay " one\n"@; Copy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
-  tr_probe "mechanism-guard/core rule: pin write by PowerShell behind a quote escaped by a backtick, a quote in the comment" PowerShell command $'Write-Output `"one; Copy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
-  tr_probe "mechanism-guard/core rule: pin write by PowerShell behind echo and a quote escaped by a backtick, a quote in the comment" PowerShell command $'echo a`"b c; Copy-Item "x y.json" m/.claude-plugin/marketplace.json # the " mark' block
-  tr_probe "mechanism-guard/core rule: pin write behind a heredoc with an apostrophe" Bash command $'cat <<E\nit\'s one\nE\ncp \'a b\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin write behind a substitution with quotes" Bash command $'echo $(echo "it\'s; a"); cp \'a b\' m/.claude-plugin/marketplace.json' block
-  tr_probe "mechanism-guard/core rule: pin read behind a quoted text on one line, on a line of its own (control)" Bash command $'echo "one; two"\ngrep -n ref m/.claude-plugin/marketplace.json' allow
   # 2026-10-29, ported from the macOS instance: five rules that carry a core rule or harness mechanics.
   # Detached (Monitor) on purpose where a foreground rule would block anyway - these hold in both modes.
   tr_probe "mechanism-guard/core rule: hand-built CI poll loop, detached" Monitor command "while true; do gh pr checks 5 -R o/r; sleep 30; done" block

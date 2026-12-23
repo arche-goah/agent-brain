@@ -27,8 +27,6 @@
  * the harness bounds it (timeout_ms).
  * `needless_when: "<reader>"` = in a permission mode that opens no dialog the rule passes a command for which that
  * reader of helpers/text-in-command.cjs finds nothing to protect.
- * `quoted_data_unless: "<JS regex>"` = a quoted text that does not match it is data: a separator, blank or `/` in it
- * starts no command for the pattern (quotedData below). Bash only, and only where the whole command is read for certain.
  * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
  * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
@@ -48,7 +46,7 @@
  */
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
-const { withoutPublished, answerHalves, shellSegments } = require('./published-text.cjs');
+const { withoutPublished, answerHalves } = require('./published-text.cjs');
 
 // A heredoc body is literal text ONLY when its consumer cannot execute it. Scanning the
 // raw command without stripping produces a false positive on any heredoc that merely
@@ -133,27 +131,6 @@ function literalPipes(cmd) {
   return out;
 }
 
-// `quoted_data_unless`: a quoted text that does not match it is data to the rule. A pattern cannot know that a `;`, a
-// bracket, a blank or a `/` stands inside quotes: it starts there, and from then on every quote pairs off by one, so a plain read
-// behind `W="C:/x y"` or `echo "one; two"` was held (measured 2026-12-23 on a Windows instance). Those characters become
-// `_`. Which quote opens and which closes says the shared reader of the command's words (shellSegments), over line ends too:
-// pairs counted line by line let a write behind a text over two lines pass (Windows review of #1283). It releases a Bash
-// command that is read for certain, nothing else: PowerShell quotes by rules of its own (a here-string with "it's", a
-// backtick before a quote: six writes passed in the second review), and with an escaped quote, a backtick, a command
-// substitution, a heredoc or an open quote anywhere in the command as typed the verdict of the pattern stands.
-const plainlyQuoted = (raw) => !/\\["']|`|\$\(|<</.test(raw) && shellSegments(raw, false) !== null;
-function quotedData(cmd, unless) {
-  const segs = shellSegments(cmd, false);
-  if (!segs) return cmd;
-  let out = ''; let at = 0;
-  const between = (to) => cmd.slice(at, to).replace(/["']/g, '_');   // a comment's apostrophe opens nothing
-  for (const [from, to] of segs.flatMap((w) => w.spans)) {
-    out += between(from) + cmd.slice(from, to).replace(/"[^"]*"|'[^']*'/g, (m) => (unless.test(m) ? m : m.replace(/[\s;&|(){}/]/g, '_')));
-    at = to;
-  }
-  return out + between(cmd.length);
-}
-
 // A byte-order mark is read past (Windows editors write one); a rules file that exists but still does not parse is
 // recorded in `unreadable` and named by `--check` - before, it dropped every rule in it without a word (audit-audit
 // 2026-12-14 AA-6). Like a broken rule it holds nothing (Fewest holds).
@@ -185,9 +162,9 @@ function compile(list, source) {
         // `command_word` alone: the line runs that program. With a `pattern` too: it runs it AND the pattern matches
         // (a rule about HOW it is run, e.g. without --fast, keeps its pattern for that part).
         const cw = r.command_word ? toRegExp(String(r.command_word)) : null;
-        const re = r.pattern ? quick(toRegExp(String(r.pattern))) : null;
-        return { re: re || cw, unless: r.quoted_data_unless ? toRegExp(String(r.quoted_data_unless)) : null, was: r.was, instead: r.stattdessen || r.instead,
-                 test: cw ? (c) => commandWords(c).some((w) => cw.test(w.split(/[\\/]/).pop())) && (!re || re.test(c))
+        const pre = r.pattern ? quick(toRegExp(String(r.pattern))) : null;
+        return { re: pre || cw, was: r.was, instead: r.stattdessen || r.instead,
+                 test: cw ? (c) => commandWords(c).some((w) => cw.test(w.split(/[\\/]/).pop())) && (!pre || pre.test(c))
                    : undefined,
                  // 'raw': the command with its message text left in — for a rule about the FORM of
                  // that text (multi-line text belongs in a file), which the cut below would hide.
@@ -606,8 +583,6 @@ process.stdin.on('end', () => {
     const hit = r.test ? r.test(stripped, filePath)
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
-    // it only releases: a command the pattern passes as written is never held for its blanked text
-    if (hit && r.unless && hinTool === 'Bash' && plainlyQuoted(cmd) && !(r.test || ((t) => r.re.test(t)))(quotedData(stripped, r.unless))) continue;   // bash-only: the quote reader knows bash; a PowerShell text is never released
     if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)
         || (r.backgroundOnly && (!background || monitor))) continue;
     if (r.prRepos) {
