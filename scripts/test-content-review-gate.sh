@@ -692,6 +692,7 @@ rel() { node -e 'const fs=require("fs"); const by=process.env.BY; process.stdout
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next feat/x "$a2" ""
 probe "a PR into train/next without a review of its own merges" "$M" allow
 probe "a squash merge into train/next is held" "gh pr merge 5 -R o/r --squash" block
+probe "a squash merge written GH is held like gh" "GH pr merge 5 -R o/r --squash" block
 probe "a rebase merge into train/next is held (short flag)" "gh pr merge 5 -R o/r -r" block
 probe "control: --squash named only in a comment or a quoted subject does not hold" "gh pr merge 5 -R o/r --merge --subject 'no --squash' # not --squash" allow
 probe "a squash in combined short flags into train/next is held" "gh pr merge 5 -R o/r -ds" block

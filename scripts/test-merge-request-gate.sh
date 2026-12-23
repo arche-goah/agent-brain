@@ -66,7 +66,8 @@ done <<'CASES'
 {"repo":"o/r","nr":"67"}|gh pr merge -st 9 67 -R o/r
 null|gh pr merge 67 --merge # like https://github.com/o/r/pull/9
 CASES
-grep -q "require('./merge-request-gate.cjs').targets(cmd, ps, cwd)" "$ROOT/helpers/content-review-gate.cjs" \
+grep -q "require('./merge-targets.cjs').targets(cmd, ps, cwd)" "$ROOT/helpers/content-review-gate.cjs" \
+  && grep -q "require('./merge-targets.cjs').targets(cmd, ps, cwd)" "$ROOT/helpers/core-merge-lint-gate.cjs" \
   && grep -q "mrg.mergeTarget(calls\[0\])" "$ROOT/helpers/mechanism-guard.cjs" \
   && ok "content-review-gate and mechanism-guard read the merge target through it" || bad "a second merge-target reader is back"
 

@@ -980,8 +980,8 @@ function mergeMethods(w) {
 
 function checkMerge(cmd, ps, cwd) {
   const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
-  if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
-  const all = require('./merge-request-gate.cjs').targets(cmd, ps, cwd);   // the one reader of a merge target (review of #1057)
+  if (hits === null ? !/\bgh(?:\.exe)?\s+pr\s+merge\b/i.test(cmd) : !hits.length) return 0;
+  const all = require('./merge-targets.cjs').targets(cmd, ps, cwd);   // the one reader of a merge target (review of #1057)
   if (!all.length) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   for (const t of all) { const rc = checkMergeOf(t, hits, cmd, ps, cwd); if (rc) return rc; }
   return 0;
@@ -1112,7 +1112,7 @@ function gate(input) {
   const cwd = input.cwd || process.cwd();
   const model = lazyModel(input);
   if (checkOrigin(cmd, ps, cwd, model)) return 2;
-  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
+  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/i.test(cmd)) return 0;
   return checkCommit(cmd, ps, cwd, model) || checkCreate(cmd, ps, cwd, model)
     || checkReviewPost(cmd, ps, cwd, model) || checkMerge(cmd, ps, cwd);
 }

@@ -57,9 +57,9 @@ function scriptsRel(root) {
   return rel && !rel.startsWith('..') ? rel : 'core/scripts';
 }
 
-/** The PR numbers of every core merge the command runs; the reader is merge-request-gate's, no pattern of its own. */
+/** The PR numbers of every core merge the command runs; the reader is merge-targets.cjs, no pattern of its own. */
 function targets(cmd, repo, ps, cwd) {
-  return require('./merge-request-gate.cjs').targets(cmd, ps, cwd)
+  return require('./merge-targets.cjs').targets(cmd, ps, cwd)
     .filter((t) => t.repo.toLowerCase() === repo.toLowerCase()).map((t) => t.nr);
 }
 
