@@ -18,6 +18,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plugin_records import own_record  # noqa: E402
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -39,7 +42,7 @@ enabled = {k for s in (proj, user) for k, v in (s.get("enabledPlugins") or {}).i
 for pid, entries in (load(os.path.join(cfg, "plugins", "installed_plugins.json")).get("plugins") or {}).items():
     if pid not in enabled:
         continue
-    for e in entries or []:
+    for e in [r for r in [own_record(entries, os.getcwd())] if r]:
         path = (e.get("installPath") or "").replace("\\", "/")
         style = os.path.join(path, "output-styles", "caveman.md")
         if not os.path.isfile(style):

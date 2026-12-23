@@ -171,7 +171,7 @@ since_of() {
 # A refused rate limit is such an outage (2026-12-22, macOS instance: over 40 lines in ten minutes, each waking the session).
 # It also slows this watch (`limited`): GitHub refused with "rate limit already exceeded" while its own counter still
 # showed over 3000 of 5000 calls free, so the budget guard below, which reads that counter, never slowed anything.
-RATE_RE='rate limit'
+RATE_RE='rate limit|abuse detection|HTTP 429|too many requests'   # the words ci-watch.sh reads (RL_RE)
 limited=0
 OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|unexpected EOF|'"$RATE_RE"
 OUT_FIRST=""

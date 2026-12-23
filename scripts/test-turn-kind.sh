@@ -161,4 +161,24 @@ tw() { node -e 'const { turnWindows } = require(process.argv[1]); const w = turn
 [ "$(tw '[{"w":1},{"boundary":true,"byAnswer":true}]')" = "1,-1" ] && ok "turnWindows: only an answer in sight - no turn start (the gate keeps its default)" || bad "turnWindows only answer: $(tw '[{"w":1},{"boundary":true,"byAnswer":true}]')"
 [ "$(tw '[{"w":1}]')" = "-1,-1" ] && ok "turnWindows: no boundary at all" || bad "turnWindows none: $(tw '[{"w":1}]')"
 
+# --- transcriptLines(): one read per process for all questions of a check, in parts, the same lines as a split (2026-12-23)
+tl=$(TRANSCRIPT_PART_BYTES=7 node -e '
+const fs = require("fs"), os = require("os"), path = require("path");
+const { transcriptLines } = require(process.argv[1]);
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-kind-")); let f; let nth = 0; const out = [];
+// One file per text. Written to ONE file, two texts of the same size inside one tick of the file time share path, size and
+// time, the key of the held read, and the lines of the text before came back: on Windows in about every second pair, so
+// this case was red in about half of its runs there (2026-12-23). A transcript only grows; the last case below covers that.
+for (const t of ["", "\n", "a", "a\n", "\u00e4\u00e4\u00e4\u00e4\nbb\n\nccccccccccccccc\nd", "123456\n7\n", "1234567\n890\n"]) {
+  f = path.join(dir, "t" + (nth++) + ".jsonl");
+  fs.writeFileSync(f, t); if (JSON.stringify(transcriptLines(f)) !== JSON.stringify(t.split("\n"))) out.push("parts differ: " + JSON.stringify(t));
+}
+const one = transcriptLines(f); if (transcriptLines(f) !== one) out.push("read again although unchanged");
+fs.appendFileSync(f, "more\n"); if (!transcriptLines(f).includes("more")) out.push("a grown file is not read again");
+fs.rmSync(dir, { recursive: true }); let threw = false; try { transcriptLines(f); } catch (e) { threw = true; }
+if (!threw) out.push("a missing file does not throw");
+console.log(out.join("; ") || "same");' "$D/turn-kind.cjs" 2>&1)
+[ "$tl" = same ] && ok "transcriptLines: read in parts, once, again when the file grew" || bad "transcriptLines: $tl"
+n=$(grep -c "readFileSync(tp" "$D/autonomous-idle-gate.cjs"); [ "$n" = 0 ] && ok "autonomous-idle-gate reads the transcript through it" || bad "autonomous-idle-gate reads the whole transcript itself, $n time(s)"
+
 [ "$fail" = 0 ] && echo "turn-kind: all cases pass" || { echo "turn-kind: FAILURES"; exit 1; }

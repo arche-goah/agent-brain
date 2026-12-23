@@ -180,7 +180,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell|mcp__.*",
+        "matcher": "Bash|PowerShell|mcp__.*|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -198,6 +198,16 @@
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/live-watchdog.cjs\"",
             "timeout": 120,
             "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/live-peer-write-gate.cjs\"",
+            "timeout": 10
           }
         ]
       },

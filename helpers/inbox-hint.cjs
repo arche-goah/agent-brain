@@ -17,11 +17,26 @@
  * names `inbox` words - a project's topic and repos - gets the lines that hold one of them and those every session gets
  * (DUTY: red CI, findings, requests); the rest is counted and stays in the log
  * (measured 2026-12-22: 8.6 KB of other projects' events in a creative project session, none its own).
+ *
+ * A message of the harness or of another session (a finished task, a watch line, a report) also gets BACKGROUND_TURN: what its closing message is
+ * for. Measured 2026-12-23 on the macOS instance over three days, 25 transcripts: 888 closing messages came from such turns
+ * against 648 from the operator's own prompts, median 855 characters, most of it the report of the turn before with the
+ * same BLOCKED lines - which autonomous-idle-gate.cjs has not asked for again since 2026-11-08 (standingMeasurement).
  * Fixture: node helpers/inbox-hint.cjs --selftest
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { isNotification } = require('./turn-kind.cjs');
+
+const BACKGROUND_TURN = '-> Claude: this message is a background event or another session, not the operator. If a closing message went out since the '
+  + "operator's last message, it still stands, its BLOCKED / RUNNING lines too: work on what the event makes possible, and close with "
+  + 'only what changed for the operator - one line, "nothing new" is enough, no report and no end lines a second time. A full message '
+  + 'is for a finished result, a decision, a hand step, or an operator message not answered yet.';
+const PEER = /^\s*<(?:cross-session-message|agent-message)\b/;
+/** A prompt of the harness or of another session, without a word of the operator. The harness can put its own lead before the frame. */
+const background = (p) => typeof p === 'string'
+  && (PEER.test(p) || (p.includes('<task-notification>') && isNotification(p.replace(/^\s*\[SYSTEM NOTIFICATION[\s\S]*?(?=<task-notification>)/, ''))));
 
 const MAX = 20;
 const FIRST_SIGHT = 10;
@@ -191,8 +206,19 @@ function selftest() {
   assert(front.includes(old) && front.includes('PR o/core #59: x') && !front.includes('PR o/core #0: x') && front.includes('and 41 more'), 'a finding and the newest lines stay, the oldest ordinary ones are counted');
   fs.appendFileSync(log, [...Array.from({ length: 60 }, (_, i) => `PR o/core #${i}: x`), old].join('\n') + '\n');
   assert(hint(root, 'all').includes(old), 'a finding behind 60 ordinary lines is shown');
+  // the note for a background turn, through the hook itself: only a pure notification gets it, with or without new events
+  const run = (prompt) => require('child_process').spawnSync(process.execPath, [__filename],
+    { input: JSON.stringify({ session_id: 'bg', prompt }), env: { ...process.env, CLAUDE_PROJECT_DIR: root }, encoding: 'utf8' }).stdout;
+  const event = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+  const both = run(event);
+  assert(both.includes('<inbox ') && both.includes(BACKGROUND_TURN), 'a background turn with new events gets both');
+  assert.strictEqual(run(event).trim(), BACKGROUND_TURN, 'a background turn without new events gets the note alone');
+  assert.strictEqual(run(`[SYSTEM NOTIFICATION - NOT USER INPUT]\nautomated\n\n${event}`).trim(), BACKGROUND_TURN, "with the harness's lead before the frame");
+  assert.strictEqual(run('<cross-session-message from="a">done</cross-session-message>').trim(), BACKGROUND_TURN, "another session's message");
+  assert.strictEqual(run('go on'), '', "the operator's prompt gets no note");
+  assert.strictEqual(run(`${event}\nand what about the wall?`), '', 'words of the operator beside a notification: no note');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 24 ok');
+  console.log('inbox-hint selftest: 30 ok');
 }
 
 if (require.main === module) {
@@ -203,7 +229,7 @@ if (require.main === module) {
     let input = {};
     try { input = JSON.parse(raw || '{}'); } catch (e) { return; }  // CHECK-OK: a hint, not a gate - an unreadable hook input adds no context and holds nothing
     const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-    try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
+    try { const t = hint(root, String(input.session_id || 'unknown')); if (t) process.stdout.write(t + '\n'); if (background(input.prompt)) process.stdout.write(BACKGROUND_TURN + '\n'); } catch (e) { /* never fails a prompt */ }  // CHECK-OK: a hint, not a gate - the operator's prompt must never fail on the inbox; the log stays for the next prompt
   });
 }
 module.exports = { hint, unread };

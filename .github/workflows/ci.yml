@@ -221,6 +221,7 @@ jobs:
       # baseline file may not GAIN German (a push on main has no base; the file rules hold).
       - name: english-only ratchet
         env:
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
           ENGLISH_ONLY_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || '' }}
         run: python3 scripts/english-only.py
       # Every change declares its level (rules/working-rules.md, "Identity is written, state is
@@ -476,6 +477,7 @@ jobs:
         env:
           # On a PR: the base this run's merge commit was made of (its first parent), not the branch tip. The tip moves on
           # between the event and the fetch: a suite merged in that minute was "counted, but no log" (#1221, 2026-12-23).
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
           COUNTS_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}
           FIXTURE_OS: ${{ runner.os }}
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}

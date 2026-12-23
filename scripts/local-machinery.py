@@ -74,7 +74,13 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plugin_records  # noqa: E402 - which install record of a plugin is this brain's
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
+
+def past(until, today):
+    """No date, a date gone by, or none that can be read: 20261001 sorts above every "2026-.." and was never past."""
+    return not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until) or until < today
 
 # The session start reads this output through a pipe; unpinned, Windows Python emits the
 # em dashes in the cp1252 codepage and ends lines CRLF (core register docs/os-traps.md OS-9).
@@ -450,8 +456,7 @@ def scan_plugins(C):
     for pid, on in sorted(enabled.items()):
         if on is not True or pid in known or pid.startswith(CORE_PLUGIN_PREFIXES):
             continue
-        inst = installed.get(pid) or []
-        path = inst[0].get("installPath") if inst and isinstance(inst[0], dict) else None
+        path = (plugin_records.own_record(installed.get(pid), C.root) or {}).get("installPath")
         content = read_tree(path) if path and os.path.isdir(path) else pid
         out.append(item("plugin", f"plugin:{pid}", content, name=pid.split("@")[0]))
     return out
@@ -872,7 +877,7 @@ def judge(items, decl, C, today):
                 found["caughtup"].append(f"{ka} ({caught})")
                 continue
             until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
-            if not until or until < today:
+            if past(until, today):
                 it["class"] = "expired"
                 found["expired"].append(f"{ka} (until {until or '?'})")
             continue
@@ -1195,7 +1200,7 @@ MESSAGES = {
     "contradiction": "!! local machinery: {n} item(s) are declared in two contradicting places: {x} — decide which one is true and fix the other",
     "shadow": "!! local machinery: {n} instance item(s) shadow a core item of the same name: {x} — use the core one and remove the copy, or rename it if it is a different tool",
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired or declared: {x} — unwire the copy and its wiring now, and drop the declaration (the core carries it)",
-    "expired": "!! local machinery: {n} declaration(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
+    "expired": "!! local machinery: {n} declaration(s) past their date: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
     "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
     "deadid": "!! local machinery: {n} declaration(s) naming a rule id their rule file no longer carries: {x} — the rule went or was renamed; delete the declaration or point it at the rule that carries the deviation now",
@@ -1285,7 +1290,7 @@ def main(argv):
             found["clone"].append(f"{os.path.basename(top)} (plugin {'/'.join(plugins)})")
             continue
         until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
-        if not until or until < a.today:
+        if past(until, a.today):
             found["expired"].append(f"{ka} (until {until or '?'})")
     for top, br in tool_sources_off_main(C, tops):
         ka = next((k for k in alpha if same_tree(k, top)), None)
@@ -1293,21 +1298,21 @@ def main(argv):
             found["offmain"].append(f"{os.path.basename(top)}@{br}")
             continue
         until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
-        if not until or until < a.today:
+        if past(until, a.today):
             found["expired"].append(f"{ka} (until {until or '?'})")
     # A declared alpha that is no wired item (a data file such as a rules json: 71 of 172 keys on one brain)
     # had its date read by nobody; a trial past its date showed expired=0. Every key's date is read here.
     carried = " ".join(found["caughtup"] + found["expired"])
     for ka, d in alpha.items():
         until = str(d.get("until", "")) if isinstance(d, dict) else ""
-        if (not until or until < a.today) and f"{ka} (" not in carried:
+        if past(until, a.today) and f"{ka} (" not in carried:
             found["expired"].append(f"{ka} (until {until or '?'})")
     # A date in another section was read by nobody (macOS instance, 2026-12-22: 3 dated instance entries, one a week
     # past its date, expired=0). There a date is optional; once written it counts.
     for sec in ("instance", "external"):
         for key, d in (decl.get(sec) or {}).items():
             until = str(d.get("until") or "") if isinstance(d, dict) else ""
-            if until and until < a.today:
+            if until and past(until, a.today):
                 found["expired"].append(f"{key} ({sec}, until {until})")
 
     if a.list:

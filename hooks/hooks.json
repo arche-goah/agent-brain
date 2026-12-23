@@ -8,7 +8,7 @@
           {
             "type": "command",
             "command": "node -r \"${CLAUDE_PLUGIN_ROOT}/hooks/pin-guard.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs\"",
-            "timeout": 505,
+            "timeout": 515,
             "onFailure": "block"
           }
         ]

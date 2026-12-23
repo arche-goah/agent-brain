@@ -42,16 +42,21 @@
  * WHICH tools are live and WHICH files they require is INSTANCE DATA:
  *   <project>/.claude/rules/live-read.json
  *   { "domains": [ { "name", "tools": [regex on tool name], "bash": [regex on the Bash
- *     command], "required": [ { "path": "<project-relative | absolute | ~/...>",
- *     "label" } ] } ] }
+ *     command], "paths": [regex on the file a Write/Edit targets],
+ *     "required": [ { "path": "<project-relative | absolute | ~/...>", "label" } ] } ] }
+ * `paths` (2026-12-23): a change for a live system can reach it through the operator's hand - a command block written as
+ * a file and pasted by them. Measured on the macOS instance: a router rule was written 34 s after the request, with the
+ * network overview only searched and no print of the chain; every check looked at commands, none at the file. The path
+ * is resolved, then matched with forward slashes on every OS. A block given only in chat is not seen. A required file
+ * must not match its own domain's `paths` while it does not exist yet: the write that would create it is held.
  * Template: templates/rules-instance/live-read.json (ships with no domains).
  * No file → silent no-op. Broken file → no-op, logged to .claude-state/live-read-gate.log
  * (fail-open: a read-only hook must never take the session hostage over its own config).
  * INERT-WITHOUT: .claude/rules/live-read.json domains
  *   (read by scripts/hook-coverage.py: wired with no file or no domains = reported, unless the
  *   file says why in `"inert_ok": "<reason>"` — e.g. a brain with no live systems)
- * The settings matcher must cover every tool a domain names; the template wires
- * `Bash|mcp__.*`, an instance gating other tools widens it.
+ * The settings matcher must cover every tool a domain names; hooks/pretool-gates.json wires
+ * `Bash|PowerShell|mcp__.*|Write|Edit|MultiEdit|NotebookEdit`, an instance gating other tools widens it.
  *
  * No bypass marker on purpose. Reading the file is ONE tool call; an emergency that
  * cannot afford it does not exist — the incident that motivated this gate was itself a
@@ -84,8 +89,8 @@ function key(p) {
 }
 
 function rx(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((s) => { try { return new RegExp(s, 'i'); } catch (_) { return null; } })
+  return (typeof list === 'string' ? [list] : Array.isArray(list) ? list : [])
+    .map((s) => { try { return new RegExp(s, 'i'); } catch (e) { log(`BAD-REGEX ${s}: ${e.message}`); return null; } })
     .filter(Boolean);
 }
 
@@ -101,6 +106,7 @@ function loadDomains() {
       name: d.name,
       tools: rx(d.tools),
       bash: rx(d.bash),
+      paths: rx(d.paths),
       required: d.required
         .filter((r) => r && r.path)
         .map((r) => ({ path: path.resolve(expand(r.path)), key: key(r.path), shown: r.path, label: r.label || '' })),
@@ -255,8 +261,21 @@ process.stdin.on('end', () => {
   const tool = String(hook.tool_name || '');
   const cmd = (tool === 'Bash' || tool === 'PowerShell') ? String((hook.tool_input || {}).command || '') : '';
 
-  const hits = loadDomains().filter((d) =>
-    d.tools.some((r) => r.test(tool)) || (cmd && d.bash.some((r) => r.test(cmd))));
+  const ti = hook.tool_input || {};
+  // resolved first: `x/../blocks/y` and a path relative to the call's folder are the same file
+  const written = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) ? String(ti.file_path || ti.notebook_path || '') : '';
+  const target = written && path.resolve(String(hook.cwd || ROOT), written.replace(/\\/g, '/')).replace(/\\/g, '/');
+
+  // Another name of the same file (a link, an 8.3 short name; blanks, dots and a stream suffix that Windows trims) is
+  // held too: the write through it landed in the guarded file (Windows review of #1259)
+  const real = (p) => {
+    const up = path.dirname(p);
+    try { return fs.realpathSync.native(p); } catch (e) { return up === p ? p : path.join(real(up), path.basename(p)); }  // CHECK-OK: a file not written yet resolves through its nearest existing folder
+  };
+  const names = target ? [target, real(target).replace(/\\/g, '/')].flatMap((p) => [p, p.replace(/(?::[^/]*|[ .]+)$/, '')]) : [];
+
+  const hits = loadDomains().filter((d) => d.tools.some((r) => r.test(tool))
+    || (cmd && d.bash.some((r) => r.test(cmd))) || d.paths.some((r) => names.some((n) => r.test(n))));
   if (!hits.length) hookExit(0);
   if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {
     // Without a transcript the reads cannot be proven; a live tool goes to the human instead of through silently
@@ -292,9 +311,9 @@ process.stdin.on('end', () => {
 
   const list = missing.map((m) =>
     `  - [${m.domain}] ${m.path}${m.label ? `   (${m.label})` : ''}\n      → ${m.why}`).join('\n');
-  log(`BLOCKED tool=${tool} ${cmd ? 'cmd=' + cmd.slice(0, 120) : ''} missing=${missing.map((m) => `${m.shown} [${m.why}]`).join(',')}`);
+  log(`BLOCKED tool=${tool} ${cmd ? 'cmd=' + cmd.slice(0, 120) : target ? 'path=' + target : ''} missing=${missing.map((m) => `${m.shown} [${m.why}]`).join(',')}`);
   deny(
-    `LIVE-READ-GATE: "${tool}" touches a live system whose mandatory reading has not been ` +
+    `LIVE-READ-GATE: "${tool}" ${target ? 'writes a file for' : 'touches'} a live system whose mandatory reading has not been ` +
     `read in this session.\n\nRead COMPLETELY first — what counts is what the Read tool DELIVERED, ` +
     `so a long file needs several Reads with offset/limit until every line is covered:\n${list}\n\n` +
     'grep/head/sed never count. ' +

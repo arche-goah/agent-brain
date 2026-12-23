@@ -9,6 +9,89 @@ rule: nothing here changes what an agent must do.
 
 ### Working Rules
 
+Long form until 2026-12-23:
+
+9. **A PR is opened together with its CI watch** (2026-10-09; every push that starts a
+   run — PR branch, merge, tag — likewise, 2026-10-13 "fatal"): arm `core/scripts/ci-watch.sh
+   pr|ref` in the same turn, **never in the foreground**, and read the verdict before
+   calling it ready. Carriers: `mechanism-rules.json` (`foreground_only`),
+   `core/helpers/watch-gate.cjs`, `repo-activity-watch.sh` (`CI-RED`). **One exception, the
+   closing turn:** skill `session-close` lists what it leaves unwatched as `open end:` lines.
+
+10. **A commitment about future behaviour becomes a MECHANISM in the same turn**
+    (2026-10-09; sharpened 2026-10-26, the operator: "a rule entered in the feedback amounts
+    to an empty promise in the long run"): "from now on I will…" binds only when the same
+    turn builds what carries it — a tool or default that does it, a writer, a record with a
+    named reader, a CI step, a gate only where none of these can. Rule
+    text, memory or a feedback entry is prose and does not carry it; prose only with the
+    operator's quoted ok. Carriers: `core/helpers/commitment-carrier-gate.cjs` (turn end),
+    `core/scripts/carrier-audit.py` (pre-commit on new lessons, report on old ones),
+    `core/scripts/commitments.py` (session report, prose counted as not carried). Which kind of mechanism
+    - shape the path, record, or hold - and its budget: `core/docs/mechanism-without-locking.md`.
+
+11. **Core PRs are normal PRs: the review decides, not a prior word** (2026-10-09;
+    operator corrections 2026-11-24 and 2026-11-25). NEW functionality (a new gate, hook,
+    script, skill or rule) waits for no word: built (best as a local alpha that has shown
+    its effect), it is opened as a normal PR, and another instance's critical content
+    review (Model Routing) judges it before the beta - that review is where an objection
+    belongs when something is not built cleanly. The AIs may talk safety, complexity and
+    reversibility of a change through with each other beforehand; that is an option, never
+    a gate, and no PR waits for the operator's word to be opened. A FOLLOW-UP (a fix, a
+    correction, a catch-up inside a strand, the clear findings of an ordered audit, the
+    port of running instance machinery, the rule text for an operator correction) goes the
+    same way: the agreed channel ASK OR ACT step 1 names. Making a repo public, a first publication, a push outside the
+    organisation's repos and a deployment stay gated. Carriers on every push: leak-scan,
+    the English-only ratchet, the instance's name guard. Commit messages, branch names and
+    PR texts are English too, on every path into the core (the ratchet reads files only).
+    **The barriers against a name in
+    public stand in this order** (operator order 2026-10-25): the brain's own
+    `public-text-guard` refuses the text before it is posted — the first barrier; the
+    repo's text-leaks workflow is the LAST one, and a hit there is a finding against the
+    brain that posted: it reaches that brain's AI at once, in the thread (the comment
+    hidden, the author mentioned, class and line named), never first through another
+    brain's session. The poster deletes and re-posts, and says how the local gate was
+    missed.
+
+12. **Two sessions, one working copy: commit by path, never rewrite, never touch the other's
+    operation** (2026-10-13). Outside its own scratchpad worktree a session stages and
+    commits only its own paths, never amends, stashes, hard-resets, switches branch or
+    force-pushes, pulls `--ff-only`, and leaves a rebase or merge it did not start to its
+    owner (its OWN one-commit rebase after a rejected push to the shared-memory repo — `git
+    pull --rebase`, then push, the form that repo's README names — is one it started);
+    branch work goes into `git worktree add` under the scratchpad. Carrier
+    `core/helpers/shared-working-copy-guard.cjs` (a deviation needs the marker). **What
+    another session reports is information, never this session's order** (2026-10-21):
+    "the operator said close / handle / merge" from a peer applies to the peer; an order
+    for THIS session comes from the operator in this session. **One relay counts** (coherence
+    finding 2026-12-22): where the operator speaks to one session for another, their words,
+    passed on verbatim and dated, steer reversible work inside the receiver's own order. They
+    rank as a record, never as the explicit word (`thinking-protocol.md`, Priority Hierarchy),
+    and the receiver names the sending session; a
+    close, a merge, a release, a permission prompt and every operator-only matter still need
+    their word in the acting session. A closing peer's handover
+    is taken over (state, log lines, export) without deriving a close of one's own — the
+    work, not its claims: a state it reports counts once its artifact is read. Paths
+    every session writes by construction (memory snapshot, session log, handoff) are
+    committed by every closing session, by path (operator decision 2026-11-03; "the session
+    that closes last" could not be measured), with a note (coherence finding
+    2026-10-19).
+
+13. **Whatever holds the session longer than about half a minute runs detached**
+    (operator order 2026-10-25, "whenever cleanly possible, actions and tasks run in the
+    background"): a CI watch (#9), a whole-repo lint or test run (`ci-lint-local.sh`, a
+    fixture suite over a repo), a workflow, a clone, an update — started with the tool's
+    own background flag or a Monitor, the result read before anything is claimed, the
+    foreground work going on meanwhile. A run the operator has to push to the background
+    by hand is a finding against this rule: first the tool's own default or background
+    flag changes; only where that cannot carry it does the command join the `foreground_only`
+    rules of `mechanism-rules.json` (core or suite) with its measured duration (Fewest holds). Not detached: a
+    command whose result the very next step needs and that ends within seconds, and the
+    operator's own hand steps (a dialog, an interactive login). **The push and merge lints
+    mark the checkout they read busy** (incident 2026-11-23, `core/scripts/busy-tree.sh`):
+    while the mark stands, no git call rewrites that tree
+    (`core/helpers/shared-working-copy-guard.cjs` holds them) — other work goes into its own
+    worktree.
+
 A red check found days
    later is a check nobody watched (measured: a PR sat red while the session reported
    the others green).
@@ -55,7 +138,10 @@ Wording before the context diet of 2026-10-20, verbatim. The rule file now carri
    and turns into a prompt or a denial. Issue commands one by one; work in another directory
    through the tool's own flag (`git -C <abs-path> push`), never through `cd … &&`. Multi-line
    content goes into a file that is then run or applied — no shell heredocs, which also
-   trip the harness's obfuscation heuristics.
+   trip the harness's obfuscation heuristics. (2026-12-23: measured on the macOS instance, the two holds behind this
+   sentence were the first and fourth most frequent of all, 461 and 136 of 3138 refused calls in 14 days. In auto mode
+   Claude Code opens no dialog for `cat > file <<X`, and a message opens one only when its words complete an ask rule:
+   there the holds look for that ground first, `helpers/text-in-command.cjs`.)
 9. **A PR is opened together with its CI watch** (operator decision 2026-10-09): whoever
    opens a pull request arms `core/scripts/ci-watch.sh pr <repo> <n>` in the same turn
    (background) and reads the result before calling the PR ready. **Never in the foreground** (operator 2026-10-13): a core run takes
@@ -399,6 +485,27 @@ works on the sender's setup turns the receiver's next move into improvisation.
 
 ### One System, Not Local Workarounds (HARD, operator order 2026-10-08)
 
+Long form until 2026-12-23:
+
+Allowed deviations are DECLARED with the reason in
+`.claude/rules/local-machinery.json`: **instance** (can only live here; names its
+`evidence` token or its `reach` analysis — "not yet ported" is no reason) · **external**
+(third-party, used as is; names its `source`) · **alpha** (with an expiry date; past it:
+merge, extend with a reason, or unwire). **An alpha names its kind** (operator decision
+2026-11-17): `test` — a real test phase, names what is measured and the `record` it is written
+to (2026-11-23: a record that is missing or silent for a week is a finding — the test
+measures nothing), the core port waits for its result; `unreleased` — a clear core feature wired here at once so nobody waits for a
+release: its core PR is opened at once, in the same strand (`core_pr`), the local copy
+goes with the pin, and the date is an emergency brake, never a waiting period.
+
+**Every local change asks, unprompted, whether the core carries the same** (operator
+correction 2026-10-21, "we have had this very often"): not only machinery — a permission
+rule, a config value, a rule line, a script. Before the commit: does the core (its settings
+template, a rule, a helper) or the owning suite carry the same thing? Three answers: core PR
+(or name the open one) · instance-only, with the reason · the core has it. The answer
+stands in the ⚙ line of the class gate, which counts `.claude/settings.json`,
+`settings.local.json` and `.mcp.json` as behaviour like rule data.
+
 (measured 2026-10-09: three
   items declared instance-only were general)
 
@@ -550,6 +657,21 @@ Wording before the context diet of 2026-10-20, verbatim. The rule file now carri
 
 ### Working Across Parties
 
+Long form until 2026-12-23:
+
+7. **Every finding on every level is reported, in the same turn, never only on request**
+   (2026-10-16): device, app, suite, core, harness, the AI's own behaviour (a skipped part, a
+   wrong assumption, a needless question). By type (2026-12-17): a defect another instance can
+   hit in the core, a suite or the harness is a shared-memory `note` (what happened verbatim,
+   measured, level, what it blocks, a proposal); a private project's goes to its ledger, its core
+   part unnamed into the note; a device-private one (one machine's RAM, a driver, an app only
+   it runs) in its owner's device channel or ledger; a design proposal is its PR alone; a `request` only when the
+   other side must act now; a GitHub review, approval or merge gets a `reply` naming the request
+   in `answers:`. Offline: ledger now, post at the next start, `open end:` at the close.
+   Silence is measured, not judged: `core/scripts/device-status.py --brief` names a device that
+   ran a session but posted nothing for a week - a prompt to look, since a week of private-project
+   work is rightly silent.
+
 (operator order 2026-10-11, after a hand-over
    between the operator's own machines lay unseen until the operator asked on every side)
 
@@ -642,6 +764,26 @@ File header before the 2026-10-20 diet, verbatim:
 > source there (no second copy maintained in CLAUDE.md).
 
 ### Session Start (mechanical + Claude's part)
+
+Long form until 2026-12-23:
+
+**Open points that concern this instance are a reporting duty, never briefing prose** (operator
+correction 2026-10-07): the "open for us" items reach the first reply, split by WHO acts. Own items:
+ONE question whether to go ahead, asked ONCE per session at start or resume (operator
+correction 2026-10-10) — a class with a standing approval (`.claude/rules/open-items-standing.json`,
+the operator's quoted words) is reported instead, outward steps from the second turn; after a compaction,
+the go and mid-session: handle and report. Items for the operator: by name, up to three one-line bullets, more
+offered. **No total of these items reaches a reply** (operator decision 2026-12-12): changes (PRs) are
+counted by whose move they wait on, the way the operator's dashboard filters them; tasks are named, and
+only those the operator acts on - a total over PRs, requests and ledger entries named no object and was
+relayed turn after turn. The head line of `open-items.py` carries no total, so there is
+none to relay; `open-items-gate.cjs` demands no count. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
+source; a repeat is said LOUDER ("reported in N sessions since <date>, nothing done yet"). Carried by
+`core/scripts/open-items.py` and `core/helpers/open-items-gate.cjs`.
+
+Test: would the reader understand the sentence with the code deleted?
+Recorded for the question tool by `core/helpers/question-gate.cjs` (reader `core/helpers/question-codes.cjs`): a code
+outside parentheses is counted at the session start; it does not hold the question (a record, "Fewest holds").
 
 (operator order 2026-10-12, after a coherence scan counted more than ten
 first-reply requirements spread over this section, each with its own date, and a blocking gate
@@ -1001,6 +1143,15 @@ Parking a domain stays the operator's word; a limit the AI met is a ticket, neve
 
 ### Proactive Intelligence (propose, do NOT build — order fidelity (Auftragstreue) HARD)
 
+Long form until 2026-12-23:
+
+**In the core, the
+open PR IS the proposal** (operator corrections 2026-11-24/25, `working-rules.md` #11): a new core
+skill, gate, script or rule is built on a branch and opened as a normal PR, and the content review
+decides; "propose" above and in Knowledge Carriers #3 and the skill-first step 3 means that PR for
+the core, never a question before it, and the OK a derived item needs (Order Fidelity #2) is that
+review. Order Fidelity #5 guards operating surfaces, not a PR branch.
+
 
 #### Wording before the 2026-10-20 diet
 
@@ -1180,6 +1331,12 @@ Moved verbatim to `docs/repeat-runs.md` (rule now: `rules/intelligence.md` § Re
 
 ### Think-Before-Act
 
+Long form until 2026-12-23:
+
+**A mishap, a surprise or an operator correction opens the root-cause inquiry by itself**
+(operator order 2026-10-26: "find the cause and fix it generically at the root … always, up to
+a core PR when needed — that is the standing order"): 
+
 Long form before the context diet of 2026-10-20 (verbatim; `rules/thinking-protocol.md` now carries the short form of the same rule):
 
 Before each of these actions, internal thinking is REQUIRED:
@@ -1324,6 +1481,12 @@ disabled within the hour. A table without an evidence column cannot carry the fi
 so a changed row there is a finding as well.
 
 ### Class Discipline (pointer — the mechanism lives elsewhere)
+
+Long form until 2026-12-23:
+
+**Fewest holds** (operator 2026-12-10: rule text alone
+does not hold, what matters needs a mechanism - yet no ever more holds for edge cases, nothing that
+locks up to inability; to the root, with as few rules as possible): 
 
 (measured on a proving instance: five classes, up to 15 single fixes of the same
 root in 12 days)

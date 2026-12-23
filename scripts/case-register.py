@@ -15,7 +15,7 @@ fields - no second register:
   class:       the possible class this case is an instance of ("none seen yet" is an answer)
   check:       a command that measures the SYMPTOM (exit 0 = the symptom is gone), or `audit: <what a later audit
                counts>` for a behaviour no command can show
-  should-have: the existing check that should have caught the case, with its weakness class (W1-W10 from
+  should-have: the existing check that should have caught the case, with its class (W1-W10, false red R1-R8, from
                docs/check-weakness-classes.md), or `none - <why no check could>`
   status:      way-chosen | built | effective <date> [· rechecked <date>] | open - recheck failed <date> (was ...)
                | resolved <date> - symptom check green, root not proven | retired <date> - <reason>
@@ -136,12 +136,12 @@ def runner(root, notes):
 
 
 def weakness_classes():
-    """The class ids the core's weakness-class table names (W1, W2, ...); empty when the page cannot be read."""
+    """The class ids the core's weakness-class tables name (W1 ..., R1 ...); empty when the page cannot be read."""
     try:
         text = open(WEAKNESS_DOC, encoding="utf-8").read()
     except OSError:
         return set()
-    return set(re.findall(r"(?m)^\|\s*(W\d+)\s*\|", text))
+    return set(re.findall(r"(?m)^\|\s*([WR]\d+)\s*\|", text))
 
 
 def split(text):
@@ -204,7 +204,7 @@ WAY_WORDS = (("root-now", r"\broot[- ]?now\b|\bat the root\b"), ("agent", r"\bag
              ("todo", r"\btodo\b|\bto-do\b|\bbinding entry\b"), ("limit", r"\blimit\b"), ("operator", r"\boperator'?s?\b"))
 # "nothing for an agent here" names no way: a negation earlier in the same clause takes the word after it out.
 NEGATED = re.compile(r"\b(?:no|not|never|none|nothing|nobody|neither|nor|without|cannot|\w+n't)\b(?:(?!\s-\s)[^.,:;·—–])*$", re.I)
-W_CLASS = re.compile(r"\bW\d+\b")
+W_CLASS = re.compile(r"\b[WR]\d+\b")
 SH_NONE = re.compile(r"none\s*[-—:]\s*\S.{19,}", re.S)
 
 
@@ -228,7 +228,7 @@ def normalise_way(value, why):
 
 
 def normalise_should_have(sh, known):
-    """(value, note) or (None, refusal). A loosely written class (w6, W 6) is written W6; a class the weakness page does
+    """(value, note) or (None, refusal). A loosely written class (w6, W 6, r2) is written W6, R2; a class the weakness page does
     not name is refused, so is a check named without a class (the class makes a case countable against the checks)."""
     sh = (sh or "").strip()
     if SH_NONE.match(sh):
@@ -236,8 +236,14 @@ def normalise_should_have(sh, known):
     if not sh or re.match(r"none\b", sh, re.I):
         return None, ("--should-have names the check that should have caught this, with its weakness class, or "
                       "'none - <why no check could>' in a sentence")
-    fixed = re.sub(r"\b[Ww][ -]?(\d+)\b", lambda m: "W" + m.group(1), sh)
+    def written(m):   # r 2 is R2 only where the page has an R2: `rack r12` is a word
+        name = m.group(1).upper() + m.group(2)
+        return name if name[0] == "W" or name in known else m.group(0)
+
+    fixed = re.sub(r"\b([WwRr])[ -]?(\d+)\b", written, sh)
     found = W_CLASS.findall(fixed)
+    if any(c in known for c in found):
+        found = [c for c in found if c in known or c[0] == "W"]
     if not found:
         return None, ("--should-have names the check AND its weakness class (docs/check-weakness-classes.md), e.g. "
                       "'stop check X, W6: never triggered'; or 'none - <why no check could>'")

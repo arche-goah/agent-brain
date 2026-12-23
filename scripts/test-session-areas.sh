@@ -373,6 +373,13 @@ node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv
 out=$(V5 node "$G" show --session s-t1)
 has "generated pages: a LOG.md below the top is a write" "$out" "shm/notes"
 has "generated pages: an OPEN.md two levels down is a write" "$out" "shm/deep/topic"
+# on Windows a folder is the same in any letter case: a session started from `c:\\` was invisible to its peers (Windows
+# review of #1228). The platform is set by hand, so the case runs on every OS; elsewhere the letters count.
+mkdir -p "$T/cfgw/sessions"
+node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({pid:4711,sessionId:"s-w",name:"w",cwd:process.argv[2].toUpperCase()}))' "$(native "$T/cfgw/sessions/4711.json")" "$(native "$B5")"
+seen() { CLAUDE_CONFIG_DIR="$(native "$T/cfgw")" SESSION_AREAS_ALIVE=4711 node -e 'Object.defineProperty(process,"platform",{value:process.argv[3]});process.stdout.write(String(require(process.argv[1]).sessions(process.argv[2],Date.now()).filter((s)=>s.id==="s-w").length))' "$(native "$G")" "$(native "$B5")" "$1"; }
+n=$(seen win32); [ "$n" = 1 ] && ok "windows: a session whose folder differs in letter case is seen" || bad "windows: letter case hides a session ($n)"
+n=$(seen linux); [ "$n" = 0 ] && ok "elsewhere another letter case is another folder" || bad "linux: letter case ignored ($n)"
 # the transcript folder has one home (turn-kind.cjs projectTranscriptDir) and it honours CLAUDE_CONFIG_DIR
 tk="$(dirname "$G")/turn-kind.cjs"
 got=$(CLAUDE_CONFIG_DIR="$(native "$T/cfgx")" node -e 'process.stdout.write(require(process.argv[1]).projectTranscriptDir(process.argv[2]))' "$(native "$tk")" "$(native "$B5")")

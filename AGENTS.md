@@ -158,8 +158,8 @@ session start.
      owner's own PRs go to the collaborators for review — requested, never waited on.
    - **Merge-ready** — a member of `train/next`: by its risk, `docs/content-review.md`, "Merge trains", the one place.
      The release PR into `main`: works on macOS AND Windows (any party's Windows machine counts),
-     CI green, read, findings settled. CI green is a statement about code, never about
-     being finished. A draft its author put up for "your yes first" is finished with the
+     CI green, read, findings settled. A PR that is no draft counts as reported done; what
+     holds it is the draft state or the author's "wait" in the thread. A draft its author put up for "your yes first" is finished with the
      yes: mark it ready, approve and merge in the same turn.
    - **Release:** building, merging and measuring run autonomously; a stable tag, a
      release and the stable marketplace pin are the code owner's decision. Before stable,

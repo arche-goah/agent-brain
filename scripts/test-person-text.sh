@@ -72,8 +72,18 @@ git -C "$B" add -f .claude/rules/person/a.md; printf 'PRIVATE\n' > "$P/a.md"; rm
 says "a file git tracks in the folder is said" "$(run)" "git rm --cached"; [ ! -e "$O/a.md" ] && ok "... and nothing is copied over it" || bad "copied into a tracked path"
 git -C "$B" rm -q --cached .claude/rules/person/a.md; run >/dev/null; git -C "$B" add -A
 { grep -q PRIVATE "$O/a.md" && [ -z "$(git -C "$B" ls-files .claude/rules/person | grep -av gitignore)" ]; } && ok "... out of the index it is copied and git add takes nothing" || bad "after rm --cached: $(git -C "$B" ls-files .claude/rules/person)"
-mv "$O" "$T/real"; if ln -s "$T/real" "$O" 2>/dev/null && [ -L "$O" ]; then says "a link as the target folder is said" "$(run)" "is a link"; else ok "a link as the target folder: this OS makes none here"; fi
-rm -rf "$O"; mv "$T/real" "$O"
+# made and removed by node: a junction needs no rights on Windows, where `ln -s` of Git Bash copies and the case tested nothing
+link() { node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$(native "$1")" "$(native "$2")"; }
+unlink_() { node -e 'require("fs").unlinkSync(process.argv[1])' "$(native "$1")"; }
+printf 'LATER\n' > "$P/a.md"
+for D in "$O" "$B/.claude/rules"; do
+  mv "$D" "$T/real"; link "$T/real" "$D"
+  case "$D" in "$O") want="is a link";; *) want="leads to another folder";; esac
+  says "a link instead of ${D#"$B"/} is said" "$(run)" "$want"
+  ! grep -rq LATER "$T/real" && ok "... and nothing is copied through it" || bad "copied through the link ${D#"$B"/}"
+  unlink_ "$D"; mv "$T/real" "$D"
+done
+silent "... a folder again: only the changed text is said" "$(run | grep -av 'new or changed')"; grep -q LATER "$O/a.md" && ok "... and copied" || bad "not copied after the link was gone"
 cp "$C" "$T/conf"; rm "$C"; rm -rf "$B/.claude-state"; : > "$B/.claude-state"; says "a mark that cannot be written still gets the offer" "$(run)" "at every start until"; rm "$B/.claude-state"; cp "$T/conf" "$C"
 mv "$T/private" "$T/away"; says "the repo gone later: the old copies are named" "$(run)" "may be old"; [ -f "$O/a.md" ] && ok "... and stay" || bad "copies gone"
 fixture_end

@@ -109,6 +109,10 @@ let data = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => { data += c; });
 
+// per check; the variable is for the fixture. Anything but a whole number from 1000 to the default is the default: a stray
+// small value killed every check before its answer and the turn end passed without a word (review of #1235)
+const asked = Number(process.env.STOP_CHECK_LIMIT_MS);
+const LIMIT_MS = Number.isInteger(asked) && asked >= 1000 && asked <= 10000 ? asked : 10000;
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
@@ -403,6 +407,24 @@ function insideAllowed(file) {
   return roots.some((r) => scopeLib.pathInside(file, r)) || roots.some((r) => scopeLib.pathInside(real(path.resolve(file)), real(r)));
 }
 
+// TIME PER CHECK (2026-12-23): one start and one end line per check in the hook-timing log, `via` this file, as
+// pretool-dispatcher.cjs writes them. The checks run as children without the preload that times a hook, so a turn end
+// that took 10 or 20 s named no check (macOS instance: five such turn ends, nothing to read afterwards). A check killed
+// at its limit writes `ev: "timeout"` and no end: the report counts it unfinished. What it had answered before the kill
+// still counts; one killed before its answer judged nothing in that turn.
+let timing = null;
+try { if (!LIST) timing = require('../hooks/hook-timing.cjs'); } catch (e) { /* a record, never a reason to fail */ }  // CHECK-OK: the record fails open by design
+let runs = 0;
+function stopwatch(cmd) {
+  const id = `${process.pid}-${Date.now()}-${++runs}`; const hook = path.basename(cmd); const t0 = Date.now();
+  const put = (rec) => {
+    if (!timing || process.env.BRAIN_HOOK_TIMING === '0') return;
+    try { timing.append(timing.logFile(ROOT), { t: new Date().toISOString(), id, hook, ...rec, via: 'stop-dispatcher.cjs' }); } catch (e) { /* see above */ }  // CHECK-OK: see above
+  };
+  put({ ev: 'start' });
+  return (err) => put({ ev: err && err.killed ? 'timeout' : 'end', ms: Date.now() - t0, code: err ? err.code : 0 });
+}
+
 function run(check, base) {
   // Each check learns its own label and marker, so it can find its echo without a token
   // in the operator's line (helpers/stop-echo.cjs).
@@ -428,8 +450,10 @@ function run(check, base) {
       return resolve({ check, message: `STOP-CHECK ${check.label || check.marker}: marker "${check.marker || ''}" is no plain `
         + 'file name (allowed: letters, digits, space, . _ -, no leading dot) - this recorder records nothing. Rename the marker in stop-checks.json.' });
     }
-    const child = execFile('node', [cmd, ...(check.args || [])], { timeout: 10000 },
+    const done = stopwatch(cmd);
+    const child = execFile('node', [cmd, ...(check.args || [])], { timeout: LIMIT_MS },
       (err, stdout) => {
+        done(err);
         let parsed = {};
         let readable = true;
         try { parsed = JSON.parse(String(stdout || '').trim() || '{}'); }

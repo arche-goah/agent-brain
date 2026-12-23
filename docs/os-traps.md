@@ -90,6 +90,9 @@ known:     helpers/session-bootup.sh=4
 known:     scripts/alpha_catch_up.py=6
 known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
+known:     scripts/own-writes.py=3
+known:     scripts/own-writes-test.py=18
+known:     scripts/folder-hygiene.py=6
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=24
 known:     scripts/backprop-report.py=5
@@ -119,7 +122,8 @@ known:     scripts/local-machinery.py=4
 known:     scripts/memory-lint-test.py=6
 known:     scripts/orphan-check-test.py=7
 known:     scripts/orphan-check.py=1
-known:     scripts/plugin-records-test.py=1
+known:     scripts/plugin-records-test.py=6
+known:     scripts/plugin_records.py=2  # both compared through realpath, none leaves the program; read 2026-12-23
 known:     scripts/product-sources.py=1
 known:     scripts/recorder-report.py=2
 known:     scripts/shared-memory-lint.py=1
@@ -135,6 +139,10 @@ known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
 note-2026-12-21: scripts/case-register.py +12 - read: paths are joined only to open files; the register path and the
            carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
+note-2026-12-23: scripts/own-writes.py +3, scripts/own-writes-test.py +17 (fixture) - read: paths are joined to be opened;
+          what is compared goes through real(), one forward-slashed form
+note-2026-12-23: scripts/folder-hygiene.py +5 - read: paths are joined to be opened and printed for this machine; the
+          one comparison (keep) runs on the forward-slashed form
 note-2026-12-22: scripts/case-register.py +2 - read: the audit report and the record files are joined only to be opened
 known:     scripts/case-register.py=14
 instances: 5
@@ -341,6 +349,7 @@ not resolve for a native process — the process reads nothing, and a gate that 
 BLOCK stays silent, which the fixture cannot distinguish from a gate working correctly.
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
+known:     scripts/test-start-check.sh=1
 known:     scripts/test-person-text.sh=1
 known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-pr-form.sh=1
@@ -496,7 +505,7 @@ known:     scripts/test-shell-tools.sh=1
 known:     scripts/test-skill-gate.sh=1
 known:     scripts/test-start-report-gate.sh=1
 known:     scripts/test-stop-checks.sh=1
-known:     scripts/test-stop-dispatcher.sh=5
+known:     scripts/test-stop-dispatcher.sh=6  # 5 -> 6 (2026-12-23): the timing cases, every path through native()
 known:     scripts/test-stoppen-gate.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=3
 known:     scripts/test-suite-alpha.sh=1  # every path a native python opens goes through native() (cygpath -m); 2026-12-06
@@ -927,6 +936,7 @@ stops at the first invalid byte instead of failing, and a trailing CR turns an e
 number into a string. Both end as a WRONG VALUE, not as an error.
 pattern:   print\(.*[^\x00-\x7F]
 paths:     --include=*.py scripts helpers
+known:     scripts/own-writes.py=3
 known:     scripts/backprop-report.py=4
 known:     scripts/brain-friction.py=3
 known:     scripts/carrier-audit.py=1

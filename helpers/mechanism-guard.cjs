@@ -25,6 +25,8 @@
  * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
  * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
  * the harness bounds it (timeout_ms).
+ * `needless_when: "<reader>"` = in a permission mode that opens no dialog the rule passes a command for which that
+ * reader of helpers/text-in-command.cjs finds nothing to protect.
  * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
  * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
@@ -173,7 +175,7 @@ function compile(list, source) {
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null,
-                 ownPr: r.own_pr === true };
+                 ownPr: r.own_pr === true, needlessWhen: r.needless_when || null };
       } catch (e) {
         broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
         return null;
@@ -231,11 +233,10 @@ function toolRuleFiles(project) {
     ((readJson(path.join(project, '.claude', 'settings.local.json')) || {}).enabledPlugins) || {});
   const installed = (readJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json')) || {}).plugins || {};
   for (const [name, entries] of Object.entries(installed)) {
-    if (enabled[name] !== true || !Array.isArray(entries)) continue;
-    for (const e of entries) {
-      const f = e && e.installPath && path.join(e.installPath, 'mechanism-rules.json');
-      if (f && fs.existsSync(f)) found.add(f);
-    }
+    if (enabled[name] !== true) continue;
+    const e = require('./plugin-records.cjs').ownRecord(entries, project);   // not another project's, maybe older, rules
+    const f = e && e.installPath && path.join(e.installPath, 'mechanism-rules.json');
+    if (f && fs.existsSync(f)) found.add(f);
   }
   // 3. the core submodule itself, when no enabled plugin ships the same tool's rules — a brain
   // without the plugin had the core's own rules inert (measured 2026-10-21, raw-API merge passed).
@@ -589,6 +590,7 @@ process.stdin.on('end', () => {
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
       if (!targets.some((t) => r.prRepos.includes(t))) continue;
     }
+    if (r.needlessWhen && require('./text-in-command.cjs').needless(r.needlessWhen, cmd, hin.permission_mode, project)) continue;
     if (r.ownPr && !marker && ownPr(cmd, project, hinTool === 'PowerShell')) continue;
     held = true;
     let missing = [];

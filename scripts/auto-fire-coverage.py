@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from plugin_records import plugin_skills  # noqa: E402
+from plugin_records import plugin_roots, plugin_skills  # noqa: E402
 
 
 def load(path):
@@ -89,11 +89,11 @@ def stale(root):
     table, ignored = table_and_ignored(root)
     if table is None:
         return []
-    plugins = plugin_skills(root)
+    plugins, folders = plugin_skills(root), plugin_roots(root)
     out = []
     for name, skill in sorted(set(re.findall(r"`([\w-]+):([\w-]+)`", table))):
         if name in plugins and skill not in plugins[name] and f"{name}:{skill}" not in ignored \
-                and not any((pathlib.Path(md).parents[2] / "workflows" / f"{skill}.js").is_file() for md in plugins[name].values()):
+                and not (name in folders and (folders[name] / "workflows" / f"{skill}.js").is_file()):
             out.append(f"{name}:{skill}")
     return out
 
