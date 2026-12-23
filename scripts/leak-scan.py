@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -296,6 +297,10 @@ def main() -> int:
                 if name == "email" and "@" not in line:
                     continue
                 text = _mask_accounts(line) if name in ("person", "instance") else line
+                if name == "email":
+                    # a letter written with a combining mark (macOS file names, some copies) is the same letter: it is
+                    # composed first, or the match ends at the mark and the address is no finding
+                    text = unicodedata.normalize("NFC", text)
                 for match in pattern.finditer(text):
                     hit = match.group(0)
                     if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
