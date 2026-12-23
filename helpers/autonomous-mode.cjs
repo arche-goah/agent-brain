@@ -34,13 +34,13 @@
  * `ask_patterns` of `.claude/rules/open-items.json` (the key open-items-gate reads) — regexes,
  * case-insensitive, merged in.
  *
- * CLI: node autonomous-mode.cjs <transcript> [cwd]  -> prints "autonomous" or "interactive".
+ * CLI: node autonomous-mode.cjs <transcript> [cwd]  -> prints "autonomous" or "interactive". No transcript there = exit 2, no word.
  * For the operator (what the modes mean, what they do not, how to switch): docs/run-modes.md.
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { transcriptLines, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 
 // The short mode words, the same in every language (operator 2026-11-02, question tool: "auto mode" / "ask mode").
 // "auto mode" counts only at the start of a sentence that is no question - Claude Code calls its own permission
@@ -498,7 +498,7 @@ function leavesWithOrder(w, record, text) {
 function promptModes(transcriptPath, cwd) {
   const w = words(cwd);
   let lines;
-  try { lines = fs.readFileSync(transcriptPath, 'utf8').split('\n'); } catch (e) { return []; }
+  try { lines = transcriptLines(transcriptPath); } catch (e) { return []; }
   const out = [];
   let state = w.initial;
   const askIds = new Set();
@@ -958,6 +958,13 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const [tp, cwd] = args.filter((a) => !a.startsWith('--'));
   const flag = args.find((a) => a === '--window');
+  // A guessed call (`status` as the transcript) printed the start state as if it were measured, and the session told its
+  // operator so (macOS instance, 2026-11-23): a transcript that is not there is no verdict.
+  if (!tp || !fs.existsSync(tp)) {
+    console.error(`autonomous-mode: not measured - ${tp ? `no transcript at ${tp}` : 'no transcript named'}. Usage: node autonomous-mode.cjs <transcript.jsonl> [cwd] [--why|--trace|--window]`);
+    process.exitCode = 2;
+    return;
+  }
   // `--window`: the third verdict - `window` while the run is autonomous and the asking prompt's turn is open.
   if (flag === '--window' && autonomousMode(tp || '', cwd) && askWindow(tp || '', cwd)) { console.log('window'); return; }
   // scripts/pattern-cases.py runs this on a transcript that ENDS at the prompt under test and names its own open count

@@ -2,6 +2,7 @@
   "_comment": "Read by scripts/core-check.py (design: docs/core-check-design.md). Due classes are the operator's taste (design section 6, D4) and change HERE, never in the script. Hours per class; a row of a kind with no class is listed as 'no due class', never as in due.",
   "core_repo_name": "agent-brain",
   "review_required_repos": ["agent-brain"],
+  "rolling_branch": "train/next",
   "merge_any_party_repos": ["agent-brain"],
   "required_os": ["macOS", "Windows"],
   "topic_repos": {"core": "agent-brain"},

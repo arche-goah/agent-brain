@@ -235,11 +235,17 @@ with tempfile.TemporaryDirectory() as d:
     write(b / ".claude-state/read-gate.jsonl", '{"at": "x"}\n')
     write(b / "scripts/read-gate-writer.cjs", "// writes read-gate.jsonl\n")
     write(b / "scripts/read-gate-reader.py", "# reads read-gate.jsonl\n")
+    write(b / ".claude-state/some-gate.runs.jsonl", '{"at": "x"}\n')   # a run trace: read by a built name
+    write(b / ".claude-state/gone-gate.jsonl", '{"at": "x"}\n')
+    os.utime(b / ".claude-state/gone-gate.jsonl", (time.time() - 8 * 86400,) * 2)
     _, summ, _, mach, _ = run(b, core=stub)
     T = {f["title"]: f["severity"] for f in mach["findings"]}
     check(any(t.startswith("log without a reader: .claude-state/orphan-gate.jsonl") for t in T),
           "a log nobody but its writer names is a finding")
     check(not any("read-gate.jsonl" in t for t in T), "a log with a second file naming it is read")
+    check(not any("some-gate.runs.jsonl" in t for t in T), "a run trace has its reader")
+    check(any("nobody has written for 7 days" in t and "gone-gate.jsonl" in t for t, v in T.items() if v == "INFO")
+          and not any("log without a reader: .claude-state/gone-gate" in t for t in T), "a leftover is counted, not asked about")
     has = lambda sev, part: any(s == sev and part in t for t, s in T.items())
     check(has("P1", "local-machinery: !! shadow"), "a loud local-machinery line is a P1 finding")
     check(has("P2", "commitments: loose commitment"), "a loose commitment is a P2 finding")

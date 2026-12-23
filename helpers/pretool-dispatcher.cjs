@@ -33,7 +33,7 @@
  *    ({"record": {"<gate>.cjs": "<why, whose word, until when>"}}). Its hold then lets the call pass and is written to
  *    .claude-state/gate-records.jsonl; scripts/gate-health.py reads it. A gate the row does not mark (file, secret, live
  *    system, merge) cannot be switched here: the entry is ignored and named. An unreadable file switches nothing.
- *  - THE DISPATCHER'S OWN TIMEOUT in hooks.json is the SUM of the gates' timeouts (505 s), never shorter; each gate keeps
+ *  - THE DISPATCHER'S OWN TIMEOUT in hooks.json is the SUM of the gates' timeouts (515 s), never shorter; each gate keeps
  *    its own limit inside. The dispatcher itself is wired with onFailure "block": if it dies, the call is held.
  *  - TIMING PER GATE (hooks/hook-timing.cjs, #903): one start and one end line per gate in the same log, `via` set to
  *    this file; a gate the dispatcher stops at its timeout writes `ev: "timeout"` and no end - the report counts it
@@ -42,6 +42,10 @@
  * No deny: the one gate that answered is passed on byte for byte; several answers (an "ask" from secret-guard next to an
  * additionalContext from another gate) are merged into one object - ask before allow, every additionalContext and
  * systemMessage kept, in row order.
+ *
+ * ONE ORDER OF A gh CALL (2026-12-23): a shell command goes to the gates with the repo flag behind `gh <sub> <verb> <n>`
+ * (published-text.cjs `ghOrder`). gh takes it in front too, and no gate saw such a merge or post. The call itself runs as
+ * it was written; a gate that answers with an `updatedInput` would hand back the ordered text, none does.
  *
  * Matcher as the harness reads it: empty or "*" = every tool; letters, digits, _ and | only = an exact name list;
  * anything else = a regular expression tested against the tool name.
@@ -313,9 +317,22 @@ function writeFd(fd, text) {
   }
 }
 
+/** The payload with a shell command's gh calls in the one order every gate reads. */
+function ordered(data, input) {
+  const ti = input && input.tool_input;
+  if (!ti || typeof ti.command !== 'string') return data;
+  try {
+    const command = require('./published-text.cjs').ghOrder(ti.command);
+    if (command === ti.command) return data;   // byte for byte, as before
+    input.tool_input = { ...ti, command };
+    return JSON.stringify(input);
+  } catch (e) { return data; } // CHECK-OK: without the reader every gate judges the text as it was written, none is skipped
+}
+
 async function main(data) {
   let input = null;
   try { input = JSON.parse(data); } catch (e) { input = null; } // CHECK-OK: judged below - every gate gets the same text it got before
+  data = ordered(data, input);
   const tool = input && typeof input.tool_name === 'string' ? input.tool_name : '';
   let gatesData;
   try {

@@ -147,6 +147,7 @@ cp "$_D/../helpers/published-text.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/pub
 cp "$_D/../helpers/git-target.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/git-target.cjs" "$T/"   # and the shared git-target reader
 cp "$_D/../helpers/shell-segments.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/shell-segments.cjs" "$T/"   # and its command-word reader
 cp "$_D/../helpers/turn-kind.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/turn-kind.cjs" "$T/"   # and the transcript-folder rule
+cp "$_D/../helpers/same-path.cjs" "$T/mut/helpers/"; cp "$_D/../helpers/same-path.cjs" "$T/"   # and the path comparison
 sed -e 's/ || PEER_TEXT\.test(text)//' -e 's/|<agent-message|/|/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas.cjs"
 out=$(node -e 'process.stdout.write(JSON.stringify({session_id:"s-b",cwd:process.argv[1],prompt:process.argv[2]}))' "$B" "$HB" | node "$(native "$T/mut/helpers/session-areas.cjs")" prompt 2>&1)
 has "control: without the peer filter the hand-back fires the map (the finding)" "$out" "<session-map>"
@@ -207,7 +208,7 @@ has "a folder pathspec (files unknown) still overlaps its sub folders" "$out" '"
 has "a claim on a folder still covers its sub folders" "$out" '"claim":["claimed by x, written by sub /scripts/hooks"]'
 has "a file in the parent folder does not meet a peer's claim on a sub folder (2026-12-18)" "$out" '"inClaim":[]'
 has "a write that reaches into the claimed sub folder still meets the claim" "$out" '"inClaimReach":["claimed by c /scripts"]'
-sed -e '/if (a !== b && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
+sed -e '/if (!same(a, b) && (inside(b, a) ? !reachesInto/d' "$_D/../helpers/session-areas.cjs" > "$T/mut-nest.cjs"
 grep -q '!reachesInto(a, va, b)' "$T/mut-nest.cjs" && bad "control: the nesting mutation did not apply" || ok "control: the mutation removed the nesting rule"
 cp "$_D/../helpers/published-text.cjs" "$_D/../helpers/git-target.cjs" "$T/"
 out=$(node -e "$NEST" "$(native "$T/mut-nest.cjs")" "$B")
@@ -294,8 +295,8 @@ V4 node "$G" claim "$B4/fold/claimed.md" --note "one file" --session v-2 >/dev/n
 sleep 1
 ed4 v-1 "$B4/fold/other.md" >/dev/null
 out=$(V4 node "$G" show --session v-2); lacks "a file claim is not met by a later write of another file in its folder" "$out" "(one file), written by brain-v1"
-sed -e 's/const t = c.file \&\& v.fileAt \&\& v.fileAt\[c.path\] ? v.fileAt\[c.path\] : v.at;/const t = v.at;/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas-fileat.cjs"
-grep -q 'v.fileAt\[c.path\]' "$T/mut/helpers/session-areas-fileat.cjs" && bad "control: the file-time mutation did not apply" || ok "control: the mutation removed the file time"
+sed -e 's/const t = (f \&\& v.fileAt \&\& v.fileAt\[f\]) || v.at;/const t = v.at;/' "$_D/../helpers/session-areas.cjs" > "$T/mut/helpers/session-areas-fileat.cjs"
+grep -q 'v.fileAt\[f\]' "$T/mut/helpers/session-areas-fileat.cjs" && bad "control: the file-time mutation did not apply" || ok "control: the mutation removed the file time"
 out=$(V4 node "$(native "$T/mut/helpers/session-areas-fileat.cjs")" show --session v-2); has "control: with the folder time the stale file write is reported" "$out" "(one file), written by brain-v1"
 out=$(ed4 v-1 "$B4/fold/claimed.md"); has "the claimed file written after the claim still meets it" "$out" "claimed by brain-v2 (one file)"
 V4 node "$G" release "$B4/fold/claimed.md" --session v-2 >/dev/null
@@ -373,6 +374,31 @@ node -e 'process.stdout.write(JSON.stringify({session_id:"s-t2",cwd:process.argv
 out=$(V5 node "$G" show --session s-t1)
 has "generated pages: a LOG.md below the top is a write" "$out" "shm/notes"
 has "generated pages: an OPEN.md two levels down is a write" "$out" "shm/deep/topic"
+# on Windows a folder is the same in any letter case: a session started from `c:\\` was invisible to its peers (Windows
+# review of #1228). The platform is set by hand, so the case runs on every OS; elsewhere the letters count.
+mkdir -p "$T/cfgw/sessions"
+node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({pid:4711,sessionId:"s-w",name:"w",cwd:process.argv[2].toUpperCase()}))' "$(native "$T/cfgw/sessions/4711.json")" "$(native "$B5")"
+seen() { CLAUDE_CONFIG_DIR="$(native "$T/cfgw")" SESSION_AREAS_ALIVE=4711 node -e 'Object.defineProperty(process,"platform",{value:process.argv[3]});process.stdout.write(String(require(process.argv[1]).sessions(process.argv[2],Date.now()).filter((s)=>s.id==="s-w").length))' "$(native "$G")" "$(native "$B5")" "$1"; }
+# The folder is there, so the disk names it: the case needs a disk that takes both spellings for one folder (Linux: none).
+if [ -d "$(printf '%s' "$T/brain5" | tr '[:lower:]' '[:upper:]')" ]; then
+  n=$(seen win32); [ "$n" = 1 ] && ok "windows: a session whose folder differs in letter case is seen" || bad "windows: letter case hides a session ($n)"
+else echo "  SKIP a folder in two letter cases: this disk tells them apart"; fi
+# 2026-12-23: the same on macOS, whose volumes ignore letter case too. The folder is one that is not on the disk: for an
+# existing one the disk gives the name, whatever platform is set by hand
+node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({pid:4711,sessionId:"s-w",name:"w",cwd:process.argv[2]+"/GONE"}))' "$(native "$T/cfgw/sessions/4711.json")" "$(native "$B5")"
+gone() { CLAUDE_CONFIG_DIR="$(native "$T/cfgw")" SESSION_AREAS_ALIVE=4711 node -e 'Object.defineProperty(process,"platform",{value:process.argv[3]});process.stdout.write(String(require(process.argv[1]).sessions(process.argv[2]+"/gone",Date.now()).filter((s)=>s.id==="s-w").length))' "$(native "$G")" "$(native "$B5")" "$1"; }
+n=$(gone darwin); [ "$n" = 1 ] && ok "macOS: a session whose folder differs in letter case is seen" || bad "macOS: letter case hides a session ($n)"
+n=$(gone win32); [ "$n" = 1 ] && ok "windows: ... a folder that is not on the disk too" || bad "windows: letter case hides a session whose folder is gone ($n)"
+n=$(gone linux); [ "$n" = 0 ] && ok "elsewhere another letter case is another folder" || bad "linux: letter case ignored ($n)"
+# one folder under two names (a link; on Windows also an 8.3 short name) is one folder: a session started there is a peer,
+# and what it claimed cannot be claimed again
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$(native "$T/brain5")" "$(native "$T/brain5-link")"
+node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({pid:4711,sessionId:"s-w",name:"w",cwd:process.argv[2]}))' "$(native "$T/cfgw/sessions/4711.json")" "$(native "$T/brain5-link")"
+n=$(seen linux); [ "$n" = 1 ] && ok "a session whose folder was named through a link is seen" || bad "a link hides a session ($n)"
+V5 node "$G" claim "$B5/one" --session s-t1 >/dev/null
+out=$(V5 node "$G" claim "$(native "$T/brain5-link")/one" --session s-t2 2>&1); has "a claimed path is refused under its other name too" "$out" "is claimed by the live session brain-t1"
+V5 node "$G" release "$(native "$T/brain5-link")/one" --session s-t1 >/dev/null
+out=$(V5 node "$G" show --session s-t1); lacks "a claim is released under its other name" "$out" "brain5/one"
 # the transcript folder has one home (turn-kind.cjs projectTranscriptDir) and it honours CLAUDE_CONFIG_DIR
 tk="$(dirname "$G")/turn-kind.cjs"
 got=$(CLAUDE_CONFIG_DIR="$(native "$T/cfgx")" node -e 'process.stdout.write(require(process.argv[1]).projectTranscriptDir(process.argv[2]))' "$(native "$tk")" "$(native "$B5")")

@@ -116,7 +116,7 @@ shopt -s nullglob
 # This distinction is not cosmetic: the self-test's own fixture caught it immediately,
 # because a cold cache made the hand-tool skip line disappear from a run that is supposed
 # to report it.
-BG_FLAG=""
+BG_FLAG="--wait"
 [ "${BRAIN_SELFTEST_BG:-0}" = "1" ] && BG_FLAG="--background-on-miss"
 # The mode belongs to THIS call, never to the fixtures it runs. Exported, it reached
 # brain-selftest-test.sh, whose nested self-test on a throwaway brain then deferred its
@@ -214,6 +214,9 @@ except Exception:
 sys.exit(0 if os.path.basename(os.environ["CANDIDATE"]) in manual else 1)
 PY
 }
+# Nor is the brain this runs in: CI runs the fixtures without CLAUDE_PROJECT_DIR, and one that asks a gate for its default
+# took the real brain's switches (2026-12-23: test-content-review-gate red at session starts, green by hand, eight cases).
+unset CLAUDE_PROJECT_DIR
 for t in scripts/test-*.sh core/scripts/test-*.sh \
          scripts/*-test.sh core/scripts/*-test.sh; do
   name=$(basename "$t" .sh)

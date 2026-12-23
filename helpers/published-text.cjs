@@ -43,6 +43,43 @@ function nativePath(p) {
   } catch (e) { return s; }
 }
 
+// `gh -R o/r pr merge 5`, `gh pr -R o/r merge 5` and `gh pr merge -R o/r 5` run like `gh pr merge 5 -R o/r` (measured
+// 2026-12-23), but every gate looks for the subcommand right behind `gh`, and one for the number right behind the verb: a
+// merge, a post or a new PR in one of these forms was no call for them (review of #1136). The text is put into the one
+// order they know - quotes, a heredoc and `bash -c '...'` need no reading for that. pretool-dispatcher.cjs hands every gate
+// this text; what runs is the command as it was written.
+// A blank or a continued line, never a bare line end: with it the first word of the NEXT command was read as gh's verb, and
+// "gh browse -R o/r" on the line before hid a merge from every gate (second read of #1219).
+const GAP = '(?:[^\\S\\r\\n]|\\\\\\r?\\n|`\\r?\\n)+';
+const GH_GLOBAL = `(?:-R(?:=|${GAP})?|--(?:repo|hostname)(?:=|${GAP}))(?!\\\\\\r?\\n)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()<>"']+)`;
+const GH_CALL = new RegExp(`((?<![\\w.-])gh(?:\\.exe)?["']?)((?:${GAP}${GH_GLOBAL})*)(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)` +
+  `(?:(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)(${GAP}(?:"#?\\d+"|'#?\\d+'|\\d+)(?=[\\s;&|)"'\`]|$))?)?`, 'gi');
+function ghOrder(cmd) {
+  if (!/\bgh\b/i.test(cmd) || !/\s(?:-R|--repo|--hostname)/.test(cmd)) return cmd;
+  return cmd.replace(GH_CALL, (all, gh, f1, sub, f2, verb = '', f3 = '', nr = '') => {
+    if (!f1 && !(f2 && verb) && !(f3 && nr)) return all;
+    const flags = (f1 + f2 + f3).replace(new RegExp(`(${GAP}-R)(?:=|${GAP})?`, 'g'), '$1 ');
+    return gh + sub + verb + nr + flags;
+  });
+}
+
+/** The `)` that closes the `(` at `from`; a parenthesis in quotes closes nothing (`"$(grep -c '(' f)"`, second read of
+ *  #1231). Where the quotes do not add up (an apostrophe in a comment) every parenthesis counts, as before. */
+function closing(cmd, from, ps) {
+  let depth = 0; let q = '';
+  for (let j = from; j < cmd.length; j++) {
+    const c = cmd[j];
+    if (q === "'") { if (c === "'") q = ''; continue; }
+    if (c === '\\' && !ps) { j++; continue; }
+    if (c === '"' || c === "'") { q = q === c ? '' : (q || c); continue; }
+    if (!q && c === '(') depth++;
+    else if (!q && c === ')' && --depth === 0) return j;
+  }
+  depth = 0;
+  for (let j = from; j < cmd.length; j++) if (cmd[j] === '(') depth++; else if (cmd[j] === ')' && --depth === 0) return j;
+  return cmd.length;
+}
+
 function shellSegments(cmd, ps) {
   const segs = [Object.assign([], { spans: [] })];
   let word = null; // null = between words
@@ -64,6 +101,8 @@ function shellSegments(cmd, ps) {
       i += cmd[i + 1] === '\r' ? 2 : 1;
       continue;
     }
+    // PowerShell's continuation is a backtick before the newline (second read of #1231: the `-R` on the next line was lost)
+    if (c === '`' && ps && !q && /^\r?\n/.test(cmd.slice(i + 1, i + 3))) { i += cmd[i + 1] === '\r' ? 2 : 1; continue; }
     if (c === '\\' && !ps && (!q || /[$`"\\\n]/.test(cmd[i + 1] || ''))) {
       begin(i);
       word += cmd[i + 1] || '';
@@ -71,13 +110,8 @@ function shellSegments(cmd, ps) {
       continue;
     }
     if (c === '$' && cmd[i + 1] === '(') {
-      let depth = 0;
-      let j = i;
-      for (; j < cmd.length; j++) {
-        if (cmd[j] === '(') depth++;
-        else if (cmd[j] === ')' && --depth === 0) break;
-      }
-      if (j >= cmd.length || /<</.test(cmd.slice(i, j))) return null;
+      const j = closing(cmd, i + 1, ps);
+      if (j >= cmd.length || /<</.test(cmd.slice(i, j + 1).replace(/\(\([^()]*\)\)/g, ''))) return null;   // `$((1<<2))` is a shift
       begin(i);
       word += cmd.slice(i, j + 1);
       i = j;
@@ -91,6 +125,8 @@ function shellSegments(cmd, ps) {
       next();
       continue;
     }
+    // `2>&1`, `>&2` and `&>file` are redirects: the command goes on behind them
+    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>') push(i); begin(i); word += c; continue; }
     if (c === '\n' || /[;&|()]/.test(c)) { push(i); next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
@@ -288,7 +324,8 @@ function invocations(cmd, ps, prog, subs, verbs, inner = false) {
   const out = [];
   // the program by its name: a path to it and a Windows `.exe` count (Windows review of #526, 2026-11-13:
   // `gh.exe pr create` and `& "<...>\gh.exe" pr create` were no gh call for any gate reading this)
-  const named = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === prog;
+  // any case, as isGh: GH and Gh run gh on Windows and on a case-insensitive macOS volume (review of #1219)
+  const named = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase() === prog;
   for (const w of segs) {
     const i = w.findIndex(named);
     if (i < 0) continue;
@@ -397,4 +434,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

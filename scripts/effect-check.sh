@@ -92,11 +92,13 @@ else
       hit="$hit_file (plugin $pid ${pver:-?})"; break
     done <<EOF
 $("$PY" -c 'import json,sys
+sys.path.insert(0, sys.argv[3])
+from plugin_records import own_record
 try: d = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception: sys.exit(0)
 for pid, entries in (d.get("plugins") or {}).items():
-    for e in entries or []:
-        print("\t".join([pid, e.get("installPath",""), e.get("version","")]))' "$inst" 2>/dev/null)
+    e = own_record(entries, sys.argv[2])   # not the install of another project on this machine
+    if e: print("\t".join([pid, e.get("installPath",""), e.get("version","")]))' "$inst" "$BRAIN" "$CORE/scripts" 2>/dev/null)
 EOF
   fi
   if [ -n "$hit" ] && [ -n "${hit_file:-}" ] && ! grep -qE '^force-for-plugin: *true[[:space:]]*$' "$hit_file" 2>/dev/null; then
@@ -173,8 +175,9 @@ fi
 #    demand" are legitimate. WARN, not ROT — a pointer can be aspirational, a missing hook
 #    script cannot.
 dangling=""
+bare=()
 checked=0
-for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$CORE"/rules/*.md; do
+for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$BRAIN"/.claude/rules/*/*.md "$CORE"/rules/*.md; do
   [ -f "$f" ] || continue
   for p in $(grep -oE '`[A-Za-z0-9_.@/-]+\.(md|json|sh|cjs|py)`' "$f" 2>/dev/null | tr -d '`' | sort -u); do
     case "$p" in
@@ -195,9 +198,15 @@ for f in "$BRAIN/CLAUDE.md" "$BRAIN"/.claude/rules/*.md "$CORE"/rules/*.md; do
     done
     # a skill's own script (`mt.py` beside its SKILL.md) is a pointer too
     [ -n "$found" ] || [ -z "$(find -L "$BRAIN/.claude/skills" -name "$p" -print -quit 2>/dev/null)" ] || found=1
-    [ -n "$found" ] || dangling="$dangling $p"
+    [ -n "$found" ] || bare+=("$p")
   done
 done
+# ... and so is a script a suite ships: the suites come as plugins, their files lie in no folder of the brain
+# (2026-12-23: a gate and a tool of two suites stood in the rules and were reported at every scan)
+if [ "${#bare[@]}" -gt 0 ]; then
+  lost=$("$PY" "$CORE/scripts/plugin_records.py" missing "$BRAIN" ${bare[@]+"${bare[@]}"} 2>/dev/null) || lost="${bare[*]}"
+  dangling="$dangling $(printf '%s' "$lost" | tr -d '\r' | tr '\n' ' ')"
+fi
 dangling=$(printf '%s' "$dangling" | tr ' ' '\n' | sort -u | tr '\n' ' ')
 if [ -n "${dangling// /}" ]; then say WARN E5 "Rule Pointers" "$checked checked, resolve nowhere:$dangling"
 else say OK E5 "Rule Pointers" "$checked/$checked resolvable"; fi

@@ -90,7 +90,21 @@ mkdir -p "$SP/plugins/cache/mkt/brain-core/1.0.0/skills/a" "$SP/plugins/cache/mk
 touch "$SP/plugins/cache/mkt/brain-core/1.0.0/skills/a/SKILL.md" "$SP/plugins/cache/mkt/suite-x/1.0.0/skills/b/SKILL.md"
 printf '{}
 ' > "$SP/plugins/cache/mkt/suite-x/1.0.0/.mcp.json"
-( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 )
+# checks 3 and 4 read the core plugin installed for THIS brain, not the first folder of that name in the cache
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+CORE6="$SP/plugins/cache/mkt/brain-core/1.0.0"; OTHER6="$SP/plugins/cache/aaa/brain-core/0.1.0"
+mkdir -p "$CORE6/.claude-plugin" "$CORE6/output-styles" "$OTHER6/.claude-plugin" "$OTHER6/output-styles" "$OTHER6/skills/z"
+printf '{"name": "brain-core"}\n' | tee "$CORE6/.claude-plugin/plugin.json" > "$OTHER6/.claude-plugin/plugin.json"
+touch "$OTHER6/output-styles/caveman.md" "$OTHER6/skills/z/SKILL.md"
+printf '{"enabledPlugins": {"brain-core@mkt": true}}\n' > "$B6/.claude/settings.json"
+rec6() { printf '{"plugins": {"brain-core@mkt": [{"scope": "project", "projectPath": "%s", "installPath": "%s"}%s]}}\n' "$(native "$T/elsewhere")" "$(native "$OTHER6")" "$1" > "$SP/plugins/installed_plugins.json"; }
+run6() { ( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 ); }
+rec6 ""; run6
+grep -q "3 Plugin skills — core=MISSING" "$B6/docs/maintenance/$NAME" && ok "a core plugin installed for another project only is missing here" || bad "another project's plugin counted: $(grep -a ' 3 Plugin skills' "$B6/docs/maintenance/$NAME")"
+rec6 ", {\"scope\": \"user\", \"installPath\": \"$(native "$CORE6")\"}"; run6
+grep -qa "FAIL *4 Output style" "$B6/docs/maintenance/$NAME" && ok "the other project's output style does not count" || bad "check 4: $(grep -a ' 4 Output style' "$B6/docs/maintenance/$NAME")"
+touch "$CORE6/output-styles/caveman.md"; run6
+grep -qa "OK *4 Output style" "$B6/docs/maintenance/$NAME" && ok "the output style of this brain's core plugin is found" || bad "check 4: $(grep -a ' 4 Output style' "$B6/docs/maintenance/$NAME")"
 grep -q "3 Plugin skills — core=present, suites=present (suite-x )" "$B6/docs/maintenance/$NAME" 2>/dev/null   && ok "space in path: suite found by its name"   || bad "space in path: $(grep ' 3 Plugin skills' "$B6/docs/maintenance/$NAME" 2>/dev/null)"
 
 # --- 7 check 12: shared-memory self — skip without a checkout, red unset, green set ----
@@ -112,6 +126,21 @@ printf '{"env":{"SHARED_MEMORY_SELF":"me-test"}}\n' > "$B7/.claude/settings.json
     SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
 grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-test" "$B7/docs/maintenance/$NAME" && ok "self: set in settings env, OK" \
   || bad "self: set in settings env not seen"
+printf '\357\273\277{"env":{"SHARED_MEMORY_SELF":"me-bom"}}\n' > "$B7/.claude/settings.json"
+( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: a byte order mark hides nothing" \
+  || bad "self: settings with a byte order mark not read"
+
+# --- 7b check 13: the person's own text - skip when not set up or declined, green with current copies, red without the clone
+v13() { ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR SHARED_MEMORY_REPO="$T/no-such-repo" bash "$V" "$B7" >/dev/null 2>&1 ); grep ' 13 Person repo' "$B7/docs/maintenance/$NAME"; }
+case "$(v13)" in "SKIP 13"*) ok "person repo: not set up, SKIP";; *) bad "person repo: not set up did not SKIP";; esac
+mkdir -p "$B7/.claude/rules"; printf '{"declined": "2026-12-23"}\n' > "$B7/.claude/rules/person-text.json"
+case "$(v13)" in "SKIP 13"*2026-12-23*) ok "person repo: declined, SKIP with the date";; *) bad "person repo: declined did not SKIP";; esac
+printf '{"source": "person-src"}\n' > "$B7/.claude/rules/person-text.json"
+case "$(v13)" in "FAIL 13"*) ok "person repo: set up without its clone, FAIL";; *) bad "person repo: missing clone not red";; esac
+mkdir -p "$B7/person-src"; printf 'who\n' > "$B7/person-src/profile.md"
+case "$(v13)" in "OK   13"*) ok "person repo: copies current, OK";; *) bad "person repo: current copies not green";; esac
 
 # Stubs for gh, ssh and claude: checks 1 and 5 below must not depend on the runner's own logins.
 stubs() { # stubs <dir> <gh exit code> <what ssh says>

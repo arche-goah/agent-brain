@@ -57,12 +57,10 @@ function scriptsRel(root) {
   return rel && !rel.startsWith('..') ? rel : 'core/scripts';
 }
 
-/** The PR number of a core merge call, or null. */
-function target(cmd, repo) {
-  const m = /(?:^|[\n;&|(]\s*)gh\s+pr\s+merge\s+(\d+)\b([^\n;&|]*)/.exec(cmd);
-  if (!m) return null;
-  const r = /(?:-R|--repo)[=\s]+["']?(\S+?)["']?(?:\s|$)/.exec(m[2]);
-  return r && r[1].replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '') === repo ? m[1] : null;
+/** The PR numbers of every core merge the command runs; the reader is merge-targets.cjs, no pattern of its own. */
+function targets(cmd, repo, ps, cwd) {
+  return require('./merge-targets.cjs').targets(cmd, ps, cwd)
+    .filter((t) => t.repo.toLowerCase() === repo.toLowerCase()).map((t) => t.nr);
 }
 
 /** The URL a push names: the URL itself, or the remote it names (first non-option argument, default origin). */
@@ -200,14 +198,20 @@ function judge(input) {
   // merge or a push through the PowerShell tool on Windows pass unseen.
   if (!input || (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell')) return null;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (!/\bgh\s+pr\s+merge\b|\bgit\b[^\n]*\bpush\b/.test(cmd)) return null;
+  if (!/\bgh\b[\s\S]*\bmerge\b|\bgit\b[^\n]*\bpush\b/i.test(cmd)) return null;
   const repo = coreRepo();
   if (!repo) return null;
   const root = projectDir(input);
   const push = judgePush(cmd, repo, root, input.tool_name === 'PowerShell');
   if (push) return push;
-  const pr = target(cmd, repo);
-  if (!pr) return null;
+  for (const pr of targets(cmd, repo, input.tool_name === 'PowerShell', input.cwd)) {
+    const held = judgeMerge(pr, repo, root);
+    if (held) return held;
+  }
+  return null;
+}
+
+function judgeMerge(pr, repo, root) {
   const info = prRefs(pr, repo);
   // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
   // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
@@ -228,7 +232,7 @@ function judge(input) {
     'The ruleset does not demand an up-to-date branch; this lint on the merged state carries what that rule caught.';
 }
 
-module.exports = { judge, target, pushTarget, coreRepo, slug, releaseMember };
+module.exports = { judge, targets, pushTarget, coreRepo, slug, releaseMember };
 
 if (require.main === module) {
   let raw = '';

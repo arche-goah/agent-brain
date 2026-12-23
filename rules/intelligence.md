@@ -60,30 +60,25 @@ operator rules; code that IS the artefact is untouched.
 2026-10-09): every note from an AI to a human says WHAT it is (task, proposal, serious problem, acute
 need for action, note) and what it is about. Priority grades, ledger ids and every other internal
 scheme (circle letters, test classes, gate names, finding classes) are lookup handles — at most a
-trailing reference in parentheses. Test: would the reader understand the sentence with the code deleted?
-Recorded for the question tool by `core/helpers/question-gate.cjs` (reader `core/helpers/question-codes.cjs`): a code
-outside parentheses is counted at the session start; it does not hold the question (a record, "Fewest holds").
+trailing reference in parentheses. Test: would the reader understand the sentence with the code deleted? Counted at the
+question tool, never held (`core/helpers/question-codes.cjs`).
 
 **Relevance beats completeness** (operator correction 2026-08-13): a briefing names ONLY what the
 operator must know or decide now; a clean check is silence. Reporting DUTIES stay — and **a reporting
 duty needs its own line, not a clause inside the summary sentence** (operator correction 2026-08-20),
 with the next concrete step.
 
-**Open points that concern this instance are a reporting duty, never briefing prose** (operator
-correction 2026-10-07): the "open for us" items reach the first reply, split by WHO acts. Own items:
-ONE question whether to go ahead, asked ONCE per session at start or resume (operator
-correction 2026-10-10) — a class with a standing approval (`.claude/rules/open-items-standing.json`,
-the operator's quoted words) is reported instead, outward steps from the second turn; after a compaction,
-the go and mid-session: handle and report. Items for the operator: by name, up to three one-line bullets, more
-offered. **No total of these items reaches a reply** (operator decision 2026-12-12): changes (PRs) are
-counted by whose move they wait on, the way the operator's dashboard filters them; tasks are named, and
-only those the operator acts on - a total over PRs, requests and ledger entries named no object and was
-relayed turn after turn. The head line of `open-items.py` carries no total, so there is
-none to relay; `open-items-gate.cjs` demands no count. "nothing open" / "could not read" when that is the state, never "nothing" for an unreadable
-source; a repeat is said LOUDER ("reported in N sessions since <date>, nothing done yet"). Carried by
-`core/scripts/open-items.py` and `core/helpers/open-items-gate.cjs`.
-
-History: core/docs/rule-history.md, "Session Start (mechanical + Claude's part)".
+**Open points that concern this instance are a reporting duty, never briefing prose**
+(2026-10-07): the "open for us" items reach the first reply, split by WHO acts. Own items:
+ONE question whether to go ahead, asked ONCE per session at start or resume (2026-10-10) —
+a class with a standing approval (`.claude/rules/open-items-standing.json`, the operator's
+quoted words) is reported instead, outward steps from the second turn; after a compaction,
+the go and mid-session: handle and report. Items for the operator: by name, up to three
+one-line bullets, more offered. **No total of these items reaches a reply** (2026-12-12):
+changes (PRs) are counted by whose move they wait on, tasks are named, and only those the
+operator acts on. "nothing open" / "could not read" when that is the state, never "nothing"
+for an unreadable source; a repeat is said LOUDER ("reported in N sessions since <date>,
+nothing done yet"). Carried by `core/scripts/open-items.py` and `core/helpers/open-items-gate.cjs`.
 
 ## Session End
 
@@ -93,7 +88,8 @@ a best-effort fallback. NO `memory/session_*.md` files — memory lives in auto-
 ## Auto-Organization (ALWAYS)
 
 1. Every new file goes into the right folder immediately (instance folder table).
-2. Every new FACT → auto-memory (file + MEMORY.md index); a new LESSON goes to its carrier (Knowledge Carriers #2)
+2. Every new FACT → auto-memory (file + MEMORY.md index), a fact about the operator as a person → their private repo
+   where one is set up (`core/docs/person-repo.md`); a new LESSON goes to its carrier (Knowledge Carriers #2)
    (Knowledge Carriers below), memory keeps at most the pointer. An entry asserting a state of the
    core names the submodule state (tag or commit) it was measured against. **Slug and `name` carry
    the LESSON, not the momentary state** (operator decision 2026-08-10). **Before every memory-based
@@ -101,8 +97,6 @@ a best-effort fallback. NO `memory/session_*.md` files — memory lives in auto-
    snippets too): it is a render copy that can lag or be corrupted.
 3. Every code change → skill `verification-before-completion`.
 4. Delete junk (temp files, .DS_Store, __pycache__) immediately.
-
-History: core/docs/rule-history.md, "Auto-Organization (ALWAYS)".
 
 ## Knowledge Carriers (lesson → invariant → carrier)
 
@@ -147,8 +141,6 @@ task that ARISES mid-session included:**
 not stop a suite; it becomes a ticket** (operator decision 2026-10-11) in the tool's repo, the SAME
 turn; parking a domain stays the operator's word.
 
-History: core/docs/rule-history.md, "Knowledge Carriers (lesson → invariant → carrier)".
-
 ## Proactive Intelligence (propose, do NOT build — order fidelity (Auftragstreue) HARD)
 
 | Pattern | Action |
@@ -161,11 +153,10 @@ History: core/docs/rule-history.md, "Knowledge Carriers (lesson → invariant �
 Nothing here is built on one's own authority (`working-rules.md` Order Fidelity #5). **EXCEPTION
 tool-first:** in the tool suites, building execution tools for tasks the agent would execute itself is
 ORDERED; content, structures, UI artifacts and features stay propose-not-build. **In the core, the
-open PR IS the proposal** (operator corrections 2026-11-24/25, `working-rules.md` #11): a new core
-skill, gate, script or rule is built on a branch and opened as a normal PR, and the content review
-decides; "propose" above and in Knowledge Carriers #3 and the skill-first step 3 means that PR for
-the core, never a question before it, and the OK a derived item needs (Order Fidelity #2) is that
-review. Order Fidelity #5 guards operating surfaces, not a PR branch.
+open PR IS the proposal** (`working-rules.md` #11): "propose" above, in Knowledge Carriers #3
+and in the skill-first step 3 means that PR, never a question before it, and its content
+review is the OK a derived item needs (Order Fidelity #2). Order Fidelity #5 guards
+operating surfaces, not a PR branch.
 
 ## Presenting to the Operator
 
@@ -210,8 +201,6 @@ an operator asks what the modes mean (operator order 2026-10-29).
 - **Name the server, never "the MCP"** (operator decision 2026-08-20); generally, check that a
   proposal's load-bearing word is unambiguous for the reader (2026-09-18).
 
-History: core/docs/rule-history.md, "Presenting to the Operator".
-
 ## Model Routing
 
 **Before EVERY agent spawn (Agent tool or workflow stage), evaluate the model class: does THIS task
@@ -242,8 +231,6 @@ criteria `core/docs/content-review.md`.
 mode, conditions, corrections), `reply-classifier` the closing replies a Stop check asks about. Where a check reads
 one, its verdict can release or add to a word hit, as that check's header says; no verdict = the words. **A check that timed out has not run**: neither passed nor failed, and reported as such.
 
-History: core/docs/rule-history.md, "Model Routing".
-
 ## Repeat Runs (CANONICAL place — skills point here)
 
 Before an audit/analysis workflow runs again: (1) **read the artifacts of the last run**, do not
@@ -253,4 +240,4 @@ question the artifacts do not answer. A report that recommends its own repeat ru
 assignment; where a prose tally deviates, the run record counts. Carried by
 `core/helpers/freshness-gate.cjs`; artifact paths, marker and thresholds: `core/docs/repeat-runs.md`.
 
-History: core/docs/rule-history.md, "Repeat Runs (CANONICAL place — skills point here)".
+History of every section: core/docs/rule-history.md, same heading.

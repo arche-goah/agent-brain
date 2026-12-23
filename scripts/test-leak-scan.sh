@@ -43,6 +43,53 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
   || fail "private address in file missed: $OUT"
 rm "$R/leak.md"
 
+# a file name with an @ is no address, as long as its ending is no top-level domain
+printf '%s\n' 'Maker@Wash.gdtf long@wash.pxml logo@2x.png rig@stage.mvr' > "$R/names.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "file names with an @ are clean" || fail "file names flagged: $OUT"
+printf '%s\n' "$PRIV.xml" "a@box.""py" "a@box.""zip" > "$R/names.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] names.md' <<<"$OUT") -eq 3 ]] && pass "an address inside a file name, and endings that are domains, stay findings" \
+  || fail "address in a file name missed: $OUT"
+rm "$R/names.md"
+
+# an address under a domain with letters beyond ASCII (an umlaut, also written as a letter plus a combining mark, another
+# script) is an address like any other, and the report ends whatever the pipe can show; a file name whose own letters go
+# beyond ASCII stays a file name
+"$PY" -c 'import sys; at = chr(64); p = sys.argv[2].split(at)[0] + at
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join([p + "b\u00fccher-privat.at", p + "bu\u0308cher-privat.at", p + "mail.b\u00fccher-privat.at", p + "firma.xml\u00e4nder.at", p + "\u043f\u043e\u0447\u0442\u0430.\u0440\u0444", p + "\u0909\u0926\u093e\u0939\u0930\u0923.\u092d\u093e\u0930\u0924"]) + "\n")' "$R/idn.md" "$PRIV"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 6 ]] && ! grep -aq 'Traceback' <<<"$OUT" \
+  && pass "an address under a domain with an umlaut or in another script is a finding, and the report ends" \
+  || fail "address under a non-ASCII domain missed: $OUT"
+"$PY" -c 'import sys; at = chr(64); open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("Maker" + at + "W\u00e4sh.gdtf Maker" + at + "Wa\u0308sh.gdtf Gr\u00f6\u00dfe" + at + "2x.png A" + at + "B_inv.dot\n")' "$R/idn.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "a file name with an umlaut and a name with an underscore stay clean" || fail "file name with an umlaut flagged: $OUT"
+rm "$R/idn.md"
+
+# the part before the @ in every script, and what belongs to a letter: a name that ends in an accented letter (composed and
+# decomposed) or is written in Cyrillic, a joiner inside a label and a soft hyphen inside a domain are findings; a mark
+# that belongs to no letter is no part of a name, and the allow list reads what the pattern read
+"$PY" -c 'import sys; at = chr(64); d = sys.argv[2].split(at)[1]; p = sys.argv[2].split(at)[0] + at
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join(["ren\u00e9" + at + d, "rene\u0301" + at + d, "\u0438\u0432\u0430\u043d" + at + d, p + "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.ir", p + d[:3] + "\u00ad" + d[3:], p + "host1\u00adb.at", p + d[:3] + "\u200b" + d[3:], p + "host1\u0301b.at", p + d[:3] + "\u00ad\u00ad" + d[3:], p + d.replace(".", "\u200d.")]) + "\n")' "$R/idn.md" "$PRIV"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 10 ]] && ! grep -aq 'Traceback' <<<"$OUT" \
+  && pass "a name in another script or ending in an accented letter, a joiner and a soft hyphen in a domain are findings" \
+  || fail "address with a name beyond ASCII missed: $OUT"
+# a domain written like a reserved name, with a mark, a vowel sign, a soft hyphen or a joiner where its a stands, is no
+# reserved name: the mark is read as a letter, but as none a reserved name is spelled with. Nor is a look-alike of an
+# allowed name an allowed name: a dotless i, a dotted capital I and a long s are no i and no s for the allow list
+"$PY" -c 'import sys; at = chr(64); p = sys.argv[2].split(at)[0] + at
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join([p + "ex\u0301mple.com", p + "ex\u093emple.org", p + "host.inv\u0301lid", p + "host.loc\u00adlhost", p + "ex\u200dmple.net", "12345+name" + at + "users.noreply.g\u0131thub.com", "git" + at + "g\u0130thub.com", "noreply" + at + "anthrop\u0131c.com", "12345+name" + at + "u\u017fers.noreply.github.com"]) + "\n")' "$R/idn.md" "$PRIV"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 9 ]] \
+  && pass "a domain spelled like a reserved or an allowed name with another character in the place of a letter is a finding" \
+  || fail "a look-alike read as a reserved or an allowed name: $OUT"
+"$PY" -c 'import sys; at = chr(64); open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\u2709\ufe0fgit" + at + "github.com 1\ufe0f\u20e3" + at + "word.then Maker" + at + "\u0915\u093e\u092e.png someone" + at + "\u0915\u093e\u092e.test git" + at + "github.com\u00ad noreply" + at + "github.com\u200d 1\ufe0f\u20e3git" + at + "github.com GIT" + at + "GITHUB.COM 12345+Some-Name" + at + "Users.NoReply.GitHub.Com LOGO" + at + "2X.PNG git" + at + "github.com\u00ad. Next\n")' "$R/idn.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "a mark that belongs to no letter is no part of a name, and the allow list reads marks as the pattern does" || fail "allowed forms with marks flagged: $OUT"
+rm "$R/idn.md"
+
 # a very long run of address characters with no @ (an embedded blob on one line) ends in seconds, and an address behind it
 # is still found
 "$PY" -c 'import sys; open(sys.argv[1], "w").write("A" * 1000000 + "\n" + "B" * 1000000 + " " + sys.argv[2] + "\n")' "$R/blob.html" "$PRIV"

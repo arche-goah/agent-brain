@@ -1,0 +1,6 @@
+{
+  "_comment": "Optional. Instance words for core/scripts/core-check.py (the weekly core check): a list here is added to the list of the same name in core/core-check.json, any other key replaces the core's. No file = the core's English words only.",
+  "session_owner_patterns": [],
+  "_example_session_owner_patterns": ["\\bhand-over to the <topic> session\\b"],
+  "party_fallback_patterns": []
+}

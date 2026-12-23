@@ -13,7 +13,7 @@
  *   shortened an absolute path with a "..." or "…" segment (`D:\Projects\...\file.txt`, `~/…/x`)
  *   relative  an inline-code token that is a file path with a slash and an extension but no root
  *             (`scripts/x.py`); a repo slug (`owner/repo`), a branch (`fix/x`) or a URL path carries no extension
- * Modes: Stop hook (stdin = hook input) · `--record` (writes to .claude-state/path-copy.jsonl, never blocks) ·
+ * Modes: Stop hook (stdin = hook input; to record instead of block: `"mode": "record"` in stop-checks.json) ·
  * `--replay <transcript dir>` (counts every main-thread reply and prints the flagged ones, so a brain measures its
  * false alarms before it switches the check on) · `--selftest`.
  */
@@ -120,7 +120,6 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.includes('--selftest')) { selftest(); exit(0); }
   if (args[0] === '--replay') { replay(args[1]); exit(0); }
-  const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   let raw = '';
   process.stdin.on('data', (c) => { raw += c; });
   process.stdin.on('end', () => {
@@ -128,14 +127,6 @@ if (require.main === module) {
     try { input = JSON.parse(raw || '{}'); } catch (e) { exit(0); }
     if (!input.transcript_path || !fs.existsSync(input.transcript_path)) exit(0);
     const r = judge(replyText(fs.readFileSync(input.transcript_path, 'utf8').split('\n').filter(Boolean)));
-    if (args.includes('--record')) {
-      try {
-        const dir = path.join(root, '.claude-state');
-        fs.mkdirSync(dir, { recursive: true });
-        fs.appendFileSync(path.join(dir, 'path-copy.jsonl'), JSON.stringify({ at: new Date().toISOString(), found: r }) + '\n');
-      } catch (e) { /* a recorder never fails the turn */ }  // CHECK-OK: a record that cannot be written changes no verdict
-      exit(0);
-    }
     if (r.length) {
       const list = r.slice(0, 4).map((x) => `${x.kind}: ${x.what}`).join('; ');
       console.log(JSON.stringify({ decision: 'block', reason: `PATH-COPY-GATE: a path in the reply cannot be copied in one piece (${list}). `

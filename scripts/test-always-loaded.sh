@@ -32,6 +32,10 @@ out=$(run); grep -q 'accepted without the memory index and this run measures wit
 grep -q 'grew from' <<< "$out" && bad "mismatch-reported-as-growth" || ok "mismatch-not-growth"
 out=$(run --accept); grep -q 'baseline set: 4810' <<< "$out" && ok "re-accept-with-memory" || bad "re-accept-with-memory: $out"
 out=$(run); [[ -z "$out" ]] && ok "after-re-accept-silent" || bad "after-re-accept-silent: $out"
+# the harness loads subfolders of .claude/rules/ as well (2026-12-22): text moved into one is no saving
+mkdir -p "$T/b/.claude/rules/sub"; mv "$T/b/.claude/rules/a.md" "$T/b/.claude/rules/sub/a.md"
+out=$(run --accept); grep -q 'baseline set: 4810' <<< "$out" && ok "rules-subfolder-counted" || bad "rules-subfolder-counted: $out"
+mv "$T/b/.claude/rules/sub/a.md" "$T/b/.claude/rules/a.md"
 # the hard limit: silent below 90 %, named from 90 %, OVER above — independent of the baseline
 out=$(run --limit 6000); [[ -z "$out" ]] && ok "below-90pct-of-limit-silent" || bad "below-90pct-of-limit-silent: $out"
 out=$(run --limit 5300); grep -q 'at 4810 of 5300 bytes (90 % of the harness limit)' <<< "$out" && ok "at-90pct-of-limit-named" || bad "at-90pct-of-limit-named: $out"

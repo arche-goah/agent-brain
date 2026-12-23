@@ -204,7 +204,7 @@ function matchPath(candidate, threshold, instance, withDirs) {
   if (allow.some(p => p.test(fp))) return null;
   const patterns = SENSITIVE_FILES.concat(instance ? instance.files : [], withDirs ? SENSITIVE_DIRS : []);
   for (const p of patterns) {
-    if (LEVELS[p.level] <= threshold && p.regex.test(fp)) return p;
+    if (LEVELS[p.level] <= threshold && p.regex.test(fp)) return { ...p, word: String(candidate) };
   }
   return null;
 }
@@ -252,6 +252,9 @@ function jqProgram(w, i, cmd) {
   }
   return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
 }
+
+// No such exception for grep's pattern (measured 2026-12-23): it would release 16 of 243,047 past commands, and the text
+// comes out again as file names (`grep .key list | xargs nl`). The hold names the word, so the reader sees what it took.
 
 // The commands nested in a command as written: `$(...)`, `<(...)`, `>(...)` and backticks, where the shell runs them - not
 // inside single quotes, a comment or behind a backslash (code that only holds such text runs nothing). The segment reader
@@ -373,7 +376,7 @@ function checkBashCommand(cmd, safetyLevel, instance, ps) {
   if (dump && LEVELS[dump.level] <= threshold && nested(text, 0).some((n) => dump.regex.test(n.trim()))) return { blocked: true, pattern: dump };
   const hit = protectedInCommand(cmd, threshold, instance, ps);
   if (hit) {
-    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it, and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
+    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it in the word "' + hit.word.slice(0, 80) + '", and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
   }
   return { blocked: false, pattern: null };
 }

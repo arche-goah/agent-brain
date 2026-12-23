@@ -114,4 +114,90 @@ elif [ "$r" = 2 ] && case "$o" in *"no worktree for head"*:*[a-z]*) true;; *) fa
   ok "a worktree that cannot be made exits 2 with git's reason"
 else bad "worktree failure: rc=$r out=$o"; fi
 
+# Another run's worktree entry read while it is being written (CI, 2026-12-23): tried again, but not for ever.
+mkdir -p "$T/gitbin"
+printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" $GIT_FAIL_AT "*) n="$(cat "$GIT_FAILS")"' \
+  '  if [ "$n" -gt 0 ]; then echo $((n-1)) > "$GIT_FAILS"; echo "fatal: failed to read .git/worktrees/pr-1-1/commondir: Success" >&2; exit 128; fi ;; esac' \
+  'exec "$REAL_GIT" "$@"' > "$T/gitbin/git"
+chmod +x "$T/gitbin/git"
+for c in "1 0 0 worktree add" "9 2 6 worktree add" "1 0 0 fetch" "9 2 6 fetch"; do   # failures, exit, failures left, git call
+  read -r n want rest at <<<"$c"; echo "$n" > "$T/fails"
+  o="$(PATH="$T/gitbin:$T/bin:$PATH" REAL_GIT="$(command -v git)" GIT_FAILS="$T/fails" GIT_FAIL_AT="$at" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone2" \
+    CORE_MERGE_LINT_STAMPS="$T/stamps5" CLAUDE_PROJECT_DIR="$T" LINT_SYNC="$T/sync" GH_OUT='feat/A|main' bash "$S" 11 2>&1)"; r=$?
+  case "$want:$o" in 0:*|2:*"failed to read "*commondir*) said=1 ;; *) said=0 ;; esac
+  if [ "$r" = "$want" ] && [ "$(cat "$T/fails")" = "$rest" ] && [ "$said" = 1 ]; then
+    ok "a half-written entry of another run, $n time(s) at '$at': exit $want, git's reason kept"
+  else bad "half-written entry ${n}x at '$at': rc=$r left=$(cat "$T/fails") out=$o"; fi
+done
+
+# A step that could not run on this machine is no red (2026-12-23, a Windows machine without shellcheck: 16 steps
+# passed, the verdict said RED and the one line that names the missing tool was not printed).
+git init -q --bare -b main "$T/up4.git"
+git clone -q "$T/up4.git" "$T/seed4" 2>/dev/null
+mkdir -p "$T/seed4/scripts"
+printf '%s\n' '#!/usr/bin/env bash' 'R="$(cd "$(dirname "$0")/.." && pwd)"' 'case "$(cat "$R/mode")" in' \
+  '  tool) echo "  NOT CHECKED shellcheck / shellcheck over helpers/ (not installed here: shellcheck)"' \
+  '        echo "ci-lint-local: 16 step(s) passed, 1 NOT checked here (lines above)"; exit 3 ;;' \
+  '  fail) echo "  FAIL lint / a step"; echo "ci-lint-local: 1 of 17 step(s) FAILED (0 skipped)"; exit 1 ;;' \
+  '  steps) echo "unknown job(s): lint - jobs in the workflow: a b" >&2' \
+  '         echo "ci-lint-local: could not read the steps of .github/workflows/ci.yml"; exit 2 ;;' \
+  '  fail3) echo "  FAIL lint / a real failure"; echo "ci-lint-local: 1 of 2 step(s) FAILED"; exit 3 ;;' \
+  '  syntax) exec bash "$R/scripts/broken.sh" ;;' \
+  '  tabfail) printf "\tFAIL lint / a step\n"; echo "ci-lint-local: 1 of 2 step(s) FAILED"; exit 3 ;;' \
+  '  bare3) echo "ci-lint-local: 1 step(s) passed, 1 NOT checked here"; exit 3 ;;' \
+  'esac' > "$T/seed4/scripts/ci-lint-local.sh"
+printf '%s\n' 'echo "  OK   lint / a step"' 'if then fi' > "$T/seed4/scripts/broken.sh"   # bash ends with 2 on it
+printf 'base\n' > "$T/seed4/mode"
+git -C "$T/seed4" add -A; git -C "$T/seed4" commit -q -m base; git -C "$T/seed4" push -q origin HEAD:main
+for m in tool fail steps fail3 syntax tabfail bare3; do
+  git -C "$T/seed4" checkout -q -b "feat/$m" main; printf '%s\n' "$m" > "$T/seed4/mode"
+  git -C "$T/seed4" commit -q -am "pr $m"; git -C "$T/seed4" push -q origin "HEAD:refs/heads/feat/$m"
+done
+# main moves on, so the base is not in the heads and the lint really runs (as in the two-runs case above)
+git -C "$T/seed4" checkout -q main; printf 'later\n' > "$T/seed4/other"; git -C "$T/seed4" add other
+git -C "$T/seed4" commit -q -m "main moves on"; git -C "$T/seed4" push -q origin HEAD:main
+git clone -q "$T/up4.git" "$T/clone4" 2>/dev/null
+L4() { PATH="$T/bin:$PATH" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone4" CORE_MERGE_LINT_STAMPS="$T/stamps4" \
+  CLAUDE_PROJECT_DIR="$T" GH_OUT="$2" bash "$S" "$1" 2>&1; }
+o="$(L4 21 'feat/tool|main')"; r=$?
+if [ "$r" = 2 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
+   && case "$o" in *"not installed here: shellcheck"*"core-merge-lint: NOT CHECKED PR #21"*) true;; *) false;; esac \
+   && case "$o" in *"core-merge-lint: RED"*) false;; *) true;; esac; then
+  ok "a step that could not run here: NOT CHECKED with the line that names the tool, exit 2, no stamp, not RED"
+else bad "not checked: rc=$r out=$o"; fi
+o="$(L4 22 'feat/fail|main')"; r=$?
+if [ "$r" = 1 ] && case "$o" in *"FAIL lint / a step"*"core-merge-lint: RED PR #22"*) true;; *) false;; esac; then
+  ok "control: a FAIL line stays RED, exit 1"
+else bad "control red: rc=$r out=$o"; fi
+# review of #1218: the lint's exit 2 (it could not read its own step list) is the same class - nothing was checked
+o="$(L4 23 'feat/steps|main')"; r=$?
+if [ "$r" = 2 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
+   && case "$o" in *"could not read the steps of"*"unknown job(s): lint"*"core-merge-lint: NOT CHECKED PR #23"*"could not read its own steps"*) true;; *) false;; esac \
+   && case "$o" in *"core-merge-lint: RED"*) false;; *) true;; esac; then
+  ok "a lint that could not read its steps: NOT CHECKED with its own line and the parser's reason, exit 2, no stamp, not RED"
+else bad "steps unread: rc=$r out=$o"; fi
+# second read of #1218: a real red must not read as "not checked". A FAIL line beats exit 3 (the lint that ran is the
+# merged tree's own, its exit code is code the change controls); and bash ends with 2 on a syntax error in the lint
+# script itself - that is a broken lint, a red, and its error is shown.
+o="$(L4 24 'feat/fail3|main')"; r=$?
+if [ "$r" = 1 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
+   && case "$o" in *"FAIL lint / a real failure"*"core-merge-lint: RED PR #24"*) true;; *) false;; esac \
+   && case "$o" in *"core-merge-lint: NOT CHECKED"*) false;; *) true;; esac; then
+  ok "exit 3 with a FAIL line in the output is RED, not NOT CHECKED"
+else bad "fail3: rc=$r out=$o"; fi
+o="$(L4 25 'feat/syntax|main')"; r=$?
+if [ "$r" = 1 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
+   && case "$o" in *"syntax error"*"core-merge-lint: RED PR #25"*) true;; *) false;; esac \
+   && case "$o" in *"core-merge-lint: NOT CHECKED"*) false;; *) true;; esac; then
+  ok "a syntax error in the lint script (bash exit 2) is RED, with its error shown"
+else bad "syntax: rc=$r out=$o"; fi
+# second read of the fix: a FAIL line with a tab in front is a FAIL line, and a 3 that names no step is a broken lint
+for c in "26 tabfail" "27 bare3"; do
+  set -- $c; o="$(L4 "$1" "feat/$2|main")"; r=$?
+  if [ "$r" = 1 ] && case "$o" in *"core-merge-lint: RED PR #$1"*) true;; *) false;; esac \
+     && case "$o" in *"core-merge-lint: NOT CHECKED"*) false;; *) true;; esac; then
+    ok "exit 3 without what makes it 'not checked' ($2) is RED"
+  else bad "$2: rc=$r out=$o"; fi
+done
+
 fixture_end

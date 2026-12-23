@@ -18,6 +18,8 @@ line plus its indented field lines) may carry
 The script runs every `check:` of the registered ledgers and reports:
   DONE-OPEN   the entry is open, its check passes      -> tick it, and name why it was missed
   DELIVERED   the entry is open, merged work says it delivers it -> look at the effect, then tick it
+  UNSAID      the entry is ticked behind `check: delivered`, no line says so and its exit names no merged PR of the core.
+              Nothing went back: say it (a trailer in the next commit), or name the PR in the exit
   UNREADABLE  the delivery lines of a repo could not be read (offline): its entries are judged neither open nor done
   REGRESSED   the entry is ticked, its check fails     -> reopen it, or the check is wrong. Not for an entry
               whose current exit is `drop` or `parked`: it was closed without the work, nothing went back
@@ -810,7 +812,7 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
     `pin`: the pinned core checkout; open `check: none` entries waiting for its PRs are measured."""
     out = {"done_open": [], "regressed": [], "no_check": [], "broken": [], "missing": [],
            "refused": [], "not_run": [], "unproven": [], "pin_met": [], "parked": [], "multi_exit": [],
-           "own_unchecked": [], "merged_main": [], "form_only": [], "delivered": [], "unreadable": []}
+           "own_unchecked": [], "merged_main": [], "form_only": [], "delivered": [], "unsaid": [], "unreadable": []}
     main = CoreMain(root, pin, timeout)
     try:
         return _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran)
@@ -1008,7 +1010,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     if asked:
         asked.result()
     for e, rel, repo in lines:
-        res = said.verdict(label(e, rel), repo)
+        res = said.verdict(label(e, rel), repo, e["text"] if e["done"] else "")
         if res == "error":
             where = repo or "the pinned core"
             if where not in out["unreadable"]:
@@ -1018,7 +1020,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
                                                        "where": "delivered, effect not measured"})
         elif res == "fail" and e["done"] and (EXIT_KIND.findall(e["text"]) or [""])[-1] not in UNDELIVERED:
-            out["regressed"].append(label(e, rel))
+            out["unsaid"].append(label(e, rel))
     for e, rel, text in pins:
         if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
             out["pin_met"].append(label(e, rel))
@@ -1078,10 +1080,10 @@ def main():
         pin = pathlib.Path(a.root) / cfg.get("pin_repo", "core")
         said = Deliveries(a.root, str(pin) if (pin / ".git").exists() else None)
 
-        def delivered(ident, repo):
+        def delivered(e, ident, repo):
             if repo not in said.prs:
                 said.read([repo], timeout)
-            return said.verdict(ident, repo)
+            return said.verdict(ident, repo, e["text"] if e["done"] else "")
         for rel in ledgers:
             try:
                 text = (pathlib.Path(a.root) / rel).read_text(encoding="utf-8")
@@ -1105,7 +1107,7 @@ def main():
                     continue
                 d = DELIVERED.fullmatch(chk)
                 res[ident] = ("none" if not chk or NONE.match(chk) else
-                              delivered(label(e, rel), d.group(1) or "") if d else
+                              delivered(e, label(e, rel), d.group(1) or "") if d else
                               "refused" if not permitted(chk, allowed) else
                               "form-only" if not e["done"] and form_proof(e, chk) else
                               run_check(chk, a.root, timeout, shell))
@@ -1162,6 +1164,9 @@ def main():
         " - or, with work left, the check measures only a part: make it measure the exit")
     say("delivered", "open entr(y/ies) that merged work says it delivers (`Delivers: <id>`)",
         "the line says delivered, not that it works: look at the effect, then tick it with the evidence")
+    say("unsaid", "ticked entr(y/ies) that no `Delivers:` line and no merged PR in the exit line vouches for",
+        "nothing went back: put the trailer `Delivers: <id>[, <id>]` on this brain's next ledger commit, or name the merged"
+        " PR (`exit: done <date> - <core repo>#N`); not delivered after all = reopen it")
     say("unreadable", "repo(s) whose delivery lines could not be read",
         "not measurable this run - their `check: delivered` entries are neither open nor done by it")
     say("merged_main", "open entr(y/ies) merged in core main, not pinned (check red on the pin, green on main)",
@@ -1213,7 +1218,7 @@ def main():
             f.write(time.strftime("%Y-%m-%d %H:%M") + "\n")
     else:
         sys.stdout.write(text)
-    if a.strict and (r["done_open"] or r["delivered"] or r["merged_main"] or r["regressed"]):
+    if a.strict and (r["done_open"] or r["delivered"] or r["merged_main"] or r["regressed"] or r["unsaid"]):
         return 1
     return 0
 

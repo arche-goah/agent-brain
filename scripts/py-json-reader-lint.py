@@ -5,8 +5,8 @@
 WHY (weak-checks audit 2026-11-29, measured on copies): plain `utf-8` fails on a UTF-8 byte order mark (what Windows
 PowerShell 5.1 writes with `Out-File -Encoding utf8`), and the readers sat in a try/except whose fallback is "no
 file" - a BOM'd or slightly broken stop-checks.json was reported as absent by hook-coverage.py and template-drift.py.
-json_file.load() takes the BOM off and names a broken file. The Python half of scripts/json-reader-lint.py (the
-helpers' own JSON readers, helpers/read-rules.cjs).
+json_file.load() takes the BOM off and names a broken file. Python only: the helpers'
+own JSON readers are not looked at.
 
 What counts (read from the AST, so a call split over lines counts): `json.load(open(..., encoding="utf-8"))`,
 `json.load(f)` inside `with open(..., encoding="utf-8") as f`, and `json.loads(<x>.read_text(encoding="utf-8"))` or

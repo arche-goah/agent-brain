@@ -200,6 +200,14 @@ then an explicit release follows.
    session ended without this skill, or as a failed session start
    (`scripts/session-audit.py`, relayed in the first reply), is cleared — that is the
    one place a finding leaves the list besides `session-audit.py --ack` by hand.
+   - **With `.claude/rules/folder-hygiene.json` in the brain:**
+     ```bash
+     python3 core/scripts/folder-hygiene.py --recent 24 --fix-junk
+     ```
+     names the older versions that lie beside a file written in the last day (junk of that day it deletes; a `~$` lock
+     file younger than a day it only names, the document may be open). What this
+     session wrote it clears itself: the older version into `old/` beside it (`git mv` where it is tracked). Another session's
+     files stay as they are.
    A `device-status: WARN … push failed` line from above is handled in step 4 like a
    `FAIL shared-memory` line — the commit is local, not arrived.
    `session-closing.sh` also writes `.claude/HANDOFF.md` (git state, last commits,
@@ -259,6 +267,9 @@ then an explicit release follows.
      only** (measured 2026-11-28 on one instance: a lab repo's work of three days stood
      only in the working copy after a close that named "files of other sessions" as its
      reason; the same repo held a second such deferral from 17 days earlier).
+     - **Whose change is it?** `python3 core/scripts/own-writes.py <repo>` splits the open changes into what this
+       session wrote and what is not in its record, and lists its shell commands there: what a script wrote stands in no
+       record, so read those commands before calling a change another session's.
      - **Another session's work** is a reason only when that session may be alive. It counts
        as gone only on one of two records: the peer's own close in the session log, or no
        other session on the machine at all - `bash core/scripts/parallel-sessions.sh` run on

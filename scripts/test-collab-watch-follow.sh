@@ -186,8 +186,8 @@ wait_for "$T/out8" "NOTE: collaboration watch armed" 50 && ok "a holder without 
 grep -q "does not cover acme/suite - not followed" "$T/out8" && ok "the missing repo is named" || bad "missing repo not named: $(head -3 "$T/out8")"
 [[ "$(tr '\n' ' ' < "$I/.claude-state/collab-watch-topic/repos")" == "acme/core acme/suite " ]] && ok "a holder writes the repos it watches" || bad "repos file: $(cat "$I/.claude-state/collab-watch-topic/repos" 2>&1)"
 uncover
-covered "acme/suite acme/other acme/core" "$T/out9"
-wait_for "$T/out9" "no second set" 50 && ! grep -q "NOTE: collaboration watch armed" "$T/out9" && ok "a holder that watches more is followed (control)" || bad "covering holder not followed: $(head -3 "$T/out9")"
+covered "acme/suite acme/other acme/core" "$T/out7b"
+wait_for "$T/out7b" "no second set" 50 && ! grep -q "NOTE: collaboration watch armed" "$T/out7b" && ok "a holder that watches more is followed (control)" || bad "covering holder not followed: $(head -3 "$T/out7b")"
 uncover
 covered "-" "$T/out10"
 wait_for "$T/out10" "NOTE: collaboration watch armed" 50 && ok "a holder that names no repos is not followed" || bad "followed an unknown holder: $(head -3 "$T/out10")"
@@ -201,8 +201,15 @@ sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 PATH="$T/slowbin:$PATH" bash "$CW" > "$T/out6" 2>&1 & RUN=$!
 wait_for "$T/out6" "following its events" 50 || true
+size6=$(wc -c < "$T/state/events.log" | tr -d ' ')
 echo "COMMENT acme/core https://example.invalid/pull/8 :: logged before tail is up" >> "$T/state/events.log"
-wait_for "$T/out6" "logged before tail is up" 50 && ok "a line logged before tail is up still reaches the follower" || bad "line lost in the start window: $(cat "$T/out6")"
+if wait_for "$T/out6" "logged before tail is up" 50; then ok "a line logged before tail is up still reaches the follower"
+else
+  # red once on ubuntu (2026-12-23) with nothing to tell a late line from a lost one: the red run says it itself
+  now6="tail running as: $(ps -ef 2>/dev/null | grep -aF "$T/state/events.log" | grep -a "tail -c" | grep -av grep | sed 's/.*tail -c/tail -c/' | tr '\n' ';')"
+  wait_for "$T/out6" "logged before tail is up" 100 && late6="came after 10 to 30 s" || late6="never came in 30 s"
+  bad "line lost in the start window: $late6; log $size6 bytes before the line, $(wc -c < "$T/state/events.log" | tr -d ' ') now; $now6 follower: $(cat "$T/out6") | log: $(tail -n 5 "$T/state/events.log")"
+fi
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
 
@@ -222,6 +229,26 @@ done
 pkill -f "tail -c .*$T/state/events.log" 2>/dev/null || true  # CHECK-OK: cleanup after the check, a red case must not leak
 mv "$T/state/events.gone" "$T/state/events.log"
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
+
+echo "7b. a wake_filter in the config: only what wakes is told, a takeover adds no second filter"
+rm -f "$T/state/events.log" "$T/state/collab-watch.pid"
+printf '%s\n' '{"parallel_sessions": {"interval": 3600}, "parties": [], "wake_filter": {"drop": ["^QUIET "]}}' > "$T/wake.json"
+sleep 300 & FAKE=$!
+echo "$FAKE" > "$T/state/collab-watch.pid"
+COLLAB_WATCH_CONFIG="$T/wake.json" bash "$CW" > "$T/out7b" 2>&1 & RUN=$!
+wait_for "$T/out7b" "following its events" 50 || true  # CHECK-OK: a sync point only
+printf 'QUIET one\nCI-RED acme/core main\n' >> "$T/state/events.log"
+wait_for "$T/out7b" "CI-RED acme/core main" 50 && ok "the follower tells the line that wakes" || bad "not told: $(cat "$T/out7b")"
+grep -q "QUIET one" "$T/out7b" && bad "the follower told a dropped line" || ok "the follower leaves the dropped line out"
+kill "$FAKE"; wait "$FAKE" 2>/dev/null; FAKE=""
+wait_for "$T/out7b" "NOTE: collaboration watch armed" 50 && ok "the takeover arms behind the same filter" || bad "no arm after the takeover: $(cat "$T/out7b")"
+n=$(ps -ef 2>/dev/null | grep -a "collab-watch-wake.cjs" | grep -aF "$T/wake.json" | grep -avc grep)
+# ps of Git Bash shows no arguments: the count says nothing there
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) echo "  SKIP the filter count (ps shows no arguments here)" ;;
+  *) [[ "$n" == 1 ]] && ok "one filter process after the takeover" || bad "$n filter processes after the takeover" ;;
+esac
+kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 
 echo "8. no state dir of this fixture lands in the registry of the brain that runs it"
 # The temp dir's own name is matched, not its full path: the writer canonicalises it (/private/var on macOS, drive form

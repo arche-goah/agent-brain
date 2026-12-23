@@ -67,6 +67,15 @@ out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"until\":\"2026-10-01\",\"why\":\
 grep -q 'past their date' <<< "$out" && ok "alpha-expired-loud" || bad "alpha-expired-loud: $out"
 out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"why\":\"no date\"}}}")
 grep -q 'past their date' <<< "$out" && ok "alpha-without-date-loud" || bad "alpha-without-date-loud: $out"
+# one reading of a date (reviews of #1266): a date ahead is never past, whatever stands around it; one nobody can read is, and says why
+for d in "2026-10-20 " " 2026-10-20" "2026-10-20T10:00" "2026-10-20 10:00"; do
+  out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"kind\":\"test\",\"record\":\"o/r#1\",\"until\":\"$d\",\"why\":\"alpha\"}}}")
+  [[ -z "$out" ]] && ok "alpha-date-ahead-silent '$d'" || bad "alpha-date-ahead-silent '$d': $out"
+done
+for d in 20271001 2026-13-40 soon; do
+  out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"kind\":\"test\",\"record\":\"o/r#1\",\"until\":\"$d\",\"why\":\"alpha\"}}}")
+  grep -q "no readable date: '$d'" <<< "$out" && ok "alpha-date-unreadable-said $d" || bad "alpha-date-unreadable-said $d: $out"
+done
 out=$(mk "$CORE_HOOK" "[{\"cmd\":\"$DEV/helpers/g.cjs\"}]" '')
 grep -q 'run from outside' <<< "$out" && grep -q 'g.cjs' <<< "$out" && ok "stop-check-outside-counted" || bad "stop-check-outside-counted: $out"
 
@@ -485,7 +494,9 @@ for c in $(LM --carriers); do
   if [[ $(wc -l < "$T/neg.py") -ge $(wc -l < "$HERE/local-machinery.py") ]]; then
     bad "negative-control-$c: carrier line not found in the scanner"; continue
   fi
-  neg=$("$PY" "$T/neg.py" --home "$T/fakehome" --repo "$T/b" --today 2026-10-08 --list)
+  neg=$(PYTHONPATH="$(nat "$HERE")" "$PY" "$T/neg.py" --home "$T/fakehome" --repo "$T/b" --today 2026-10-08 --list)
+  # an empty listing is a copy that did not run, not a missing line (it ended in an import error for all 14, unseen)
+  [[ -n "$neg" ]] || { bad "negative-control-$c: the copy printed nothing, so it did not run"; continue; }
   has "$neg" "$c" "$id" && bad "negative-control-$c: still reported without its carrier" || ok "negative-control-$c-red"
 done
 # 2026-11-02 (audit-audit): a measurement script beside its report under docs/research is evidence, not machinery.
@@ -655,6 +666,16 @@ print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},
 [[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
 
 # an alpha on a DATA file (no wired item behind the key) has its date read too
+# a date in the instance or external section counts too (2026-12-22: one a week past its date was named by nobody)
+for sec in instance external; do
+  out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":\"2026-10-01\"}}}")
+  grep -q "past their date.*some-rules.json#row ($sec, until 2026-10-01)" <<< "$out" && ok "$sec-date-expired-loud" || bad "$sec-date-expired-loud: $out"
+  out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":\"2026-12-20\"},\".claude/rules/some-rules.json#undated\":{\"why\":\"w\",\"source\":\"s\"}}}")
+  grep -q 'past their date' <<< "$out" && bad "$sec-date-ahead-or-none-silent: $out" || ok "$sec-date-ahead-or-none-silent"
+  # a JSON number sorts above every date as text, and was never past (Windows review of #1221)
+  out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":20261001}}}")
+  grep -q "past their date.*some-rules.json#row ($sec, no readable date: '20261001'" <<< "$out" && ! grep -q 'still wired' <<< "$out" && ok "$sec-date-no-iso-loud" || bad "$sec-date-no-iso-loud: $out"
+done
 out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-01","why":"trial"}}}')
 grep -q 'past their date.*some-rules.json' <<< "$out" && ok "data-file-alpha-expired-loud" || bad "data-file-alpha-expired-loud: $out"
 out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-20","why":"trial"}}}')

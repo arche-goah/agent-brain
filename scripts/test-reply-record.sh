@@ -65,9 +65,9 @@ run announce-older-same-tail "$SG" "5. $A" block                           # an 
 X="Checked the bench log end to end. $(printf 'Every channel reported its frame on time and the counters stayed flat across the run. %.0s' 1 2 3 4)"
 recnext s1 "$X" "$M_NO"
 run late-other-reply-same-tail "$SG" "I will build the parser next. $X" block   # RED before: the late record released it
-# a record of the older writer (no sha1) keeps the tail-and-time match
+# a record of a writer older than v2.1.16 (no sha1) decides nothing: the words do
 recnext s1 "6. $A" "$M_NO" -0.9 -
-run legacy-record-no-sha1 "$SG" "6. $A" allow
+run legacy-record-no-sha1 "$SG" "6. $A" block
 # a record dated in the future (a wrong clock, a hand-written line) never decides
 recnext s1 "7. $A" "$M_NO" -86400
 run future-dated-record "$SG" "7. $A" block                                # RED before: it matched every later reply

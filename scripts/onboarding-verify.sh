@@ -106,7 +106,9 @@ check 2 "Plugins" $p1 "core channel=$([ $present -eq 0 ] && echo present || echo
 
 # Find the plugin cache root
 cache="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache"
-bc_dir=$(find "$cache" -maxdepth 4 -type d \( -name "brain-core" -o -name "brain-core-next" \) 2>/dev/null | head -1)
+# The core plugin of THIS brain: enabled for it and installed for it (scripts/plugin_records.py). The first folder of
+# that name in the cache could be the other channel, an older version, or another project's (review of #1230).
+bc_dir=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import plugin_records as p; sys.stdout.reconfigure(encoding="utf-8", newline="\n"); print(p.plugin_roots(sys.argv[2]).get("brain-core", ""))' "$(dirname "$0")" "$BRAIN" 2>/dev/null)
 # Suites, generically: every cached plugin BESIDES brain-core that ships an MCP
 # server manifest counts as an installed suite (suite shape per CONVENTIONS section 2).
 suite_dirs=$(find "$cache" -maxdepth 5 -name ".mcp.json" -not -path "*brain-core*" 2>/dev/null | xargs -I{} dirname {} 2>/dev/null | sort -u)
@@ -143,7 +145,7 @@ fi
 
 # 4 Output style from the plugin
 st=""; [ -n "$bc_dir" ] && st=$(find "$bc_dir" -name "caveman.md" -path "*output-styles*" 2>/dev/null | head -1)
-check 4 "Output style" $([ -n "$st" ] && echo 0 || echo 1) "${st:-caveman.md not in the plugin cache}"
+check 4 "Output style" $([ -n "$st" ] && echo 0 || echo 1) "${st:-caveman.md not in the core plugin installed for this brain}"
 
 # 5 Own brain + bootup hook. Since 2.0.4 the core hooks ship with the plugin (hooks/hooks.json), so
 # a brain's settings.json no longer names session-bootup.sh — the grep of settings.json that stood
@@ -321,10 +323,20 @@ else
   self="${SHARED_MEMORY_SELF:-}"
   for f in "$BRAIN/.claude/settings.local.json" "$BRAIN/.claude/settings.json"; do
     [ -n "$self" ] && break
-    [ -f "$f" ] && self=$("$PY" -c 'import json,sys; print((json.load(open(sys.argv[1], encoding="utf-8")).get("env") or {}).get("SHARED_MEMORY_SELF", ""))' "$f" 2>/dev/null | tr -d '\r')
+    [ -f "$f" ] && self=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[2]); import json_file; print((json_file.load(sys.argv[1], {}).get("env") or {}).get("SHARED_MEMORY_SELF", ""))' "$f" "$(dirname "$0")" 2>/dev/null | tr -d '\r')
   done
   if [ -n "$self" ]; then check 12 "Shared-memory self" 0 "SHARED_MEMORY_SELF=$self"
   else check 12 "Shared-memory self" 1 "unset — add \"SHARED_MEMORY_SELF\": \"<your-instance-name>\" to the env block of $BRAIN/.claude/settings.json (the name you sign shared-memory entries with)"; fi
+fi
+
+# 13 The operator's own text from their private repo: once set up, its clone is here and the copies are current.
+# --check says a line (and exits 1) when something is missing; a first copy says "read now", so it runs twice.
+ptj="$BRAIN/.claude/rules/person-text.json"
+if [ ! -f "$ptj" ] || grep -aq '"source".*<' "$ptj"; then skip 13 "Person repo" "not set up (docs/person-repo.md)"
+elif grep -q '"declined"' "$ptj"; then skip 13 "Person repo" "declined by the person: $(grep -o '"declined"[^,}]*' "$ptj")"
+else
+  CLAUDE_PROJECT_DIR="$BRAIN" node "$(dirname "$0")/../helpers/person-text.cjs" >/dev/null 2>&1
+  said=$(CLAUDE_PROJECT_DIR="$BRAIN" node "$(dirname "$0")/../helpers/person-text.cjs" --check 2>&1); check 13 "Person repo" $? "${said:-copies current}"
 fi
 
 echo

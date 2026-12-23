@@ -465,17 +465,17 @@ if [[ -n "$BOOT_BG" && -n "$eco_owner" && -f "$HERE/../scripts/pr-ball.py" ]]; t
     | "$PY" "$HERE/../scripts/pr-ball.py" > "$BOOT_BG/pr-ball" 2>/dev/null &
   prb_pid=$!
 fi
-# Open code-scanning alerts across the owner's repos (operator order 2026-09-30): eight
-# CodeQL alerts in the core stood open for seven weeks because nothing showed them. One
-# call per repo (~7.7 s measured), so cached for 6 h and refreshed in the background —
+# Open security alerts (code scanning, secrets, dependencies) across the owner's repos (operator order 2026-09-30): eight
+# CodeQL alerts in the core stood open for seven weeks because nothing showed them. Three
+# or four calls per repo (32 s for 26, 2026-12-23), so cached for 6 h and refreshed in the background —
 # foreign state, so time is the key — plus the owner, so a changed owner never replays the
 # alerts of the one before. Printed only when there is something to act on;
 # a reused result carries its age (cached-verdict's own line).
 boot_mark pr-ball
 if [[ -n "$eco_owner" && -f "$HERE/../scripts/code-scanning-alerts.sh" && -f "$HERE/../scripts/cached-verdict.sh" ]]; then
-  csa=$(bash "$HERE/../scripts/cached-verdict.sh" code-scanning --key "$eco_owner" --max-age 21600 --background-on-miss \
+  csa=$(bash "$HERE/../scripts/cached-verdict.sh" security-alerts --key "$eco_owner" --max-age 21600 --background-on-miss \
         -- bash "$HERE/../scripts/code-scanning-alerts.sh" "$eco_owner" 2>/dev/null)
-  if grep -qE '^(!! )?code scanning' <<< "$csa"; then printf '%s\n' "$csa"; fi
+  if grep -qE '^(!! )?security alerts' <<< "$csa"; then printf '%s\n' "$csa"; fi
 fi
 # One system (operator order 2026-10-08): where and why this brain's core behaviour differs
 # from the shared core, over every carrier of behaviour (hooks, skills, rules, scripts, git
@@ -911,6 +911,13 @@ if [[ -n "$prb_pid" ]]; then wait "$prb_pid"; cat "$BOOT_BG/pr-ball" 2>/dev/null
 boot_mark open-items
 if [[ -d "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}/.git" ]]; then
   "$PY" "$HERE/../scripts/shared-memory-log-rotate.py" --check 2>/dev/null
+fi
+# The weekly core check (operator 2026-12-03: "at least weekly"; both core parties agreed on 2026-12-08): built and
+# released, it had never run on any machine, because nothing said that it was due (measured 2026-12-23). Reads the
+# local clone; silent while a run is not due, and in a brain that runs no core check.
+if [[ -n "${SHARED_MEMORY_SELF:-}" && -f "$HERE/../scripts/core-check.py" ]]; then
+  "$PY" "$HERE/../scripts/core-check.py" due "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}" --start 2>/dev/null \
+    || echo "!! core check NOT checked: core-check.py due failed - run it by hand"
 fi
 # Which device runs which core (operator order 2026-10-11): one line, only when a device is
 # behind its pin, runs a core that differs from its plugin, carries local core edits, has not

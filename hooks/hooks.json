@@ -8,7 +8,7 @@
           {
             "type": "command",
             "command": "node -r \"${CLAUDE_PLUGIN_ROOT}/hooks/pin-guard.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs\"",
-            "timeout": 505,
+            "timeout": 515,
             "onFailure": "block"
           }
         ]
@@ -104,6 +104,16 @@
         ]
       },
       {
+        "matcher": "compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/session-kind.cjs\" again",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",
@@ -114,6 +124,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/core/helpers/session-bootup.sh\"",
             "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/person-text.cjs\"",
+            "timeout": 10
           },
           {
             "type": "command",

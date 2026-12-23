@@ -64,6 +64,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -226,7 +227,7 @@ def deep_checks(repo, rc, orders, mem_dir, prices=None):
     regs = sorted([p for d in ("coherence-scan", "kohaerenz-scan")
                    for p in (repo / "docs/research" / d).glob("register-*.md")], key=report_date)
     last_reg = report_date(regs[-1]) if regs else None
-    rule_files = [repo / "CLAUDE.md"] + sorted((repo / ".claude/rules").glob("*.md"))
+    rule_files = [repo / "CLAUDE.md"] + sorted((repo / ".claude/rules").rglob("*.md"))
     n = dated_lines_after([p for p in rule_files if p.is_file()], last_reg)
     if n >= NEW_RULES_MIN:
         since = f"since the last coherence register ({last_reg})" if last_reg else "and no coherence register yet"
@@ -396,10 +397,16 @@ def map_root_cause(rc, out, *_):
     return []
 
 
+LEFTOVER_DAYS = 7
+
+
 def unread_logs(repo, core):
     """A log in .claude-state/ that no file but its writer names has no reader (audit-audit 2026-11-02, macOS instance:
     claim-gate, mdm-hint and three guard logs were written for weeks and read by nothing). A reader is any second file
-    under the brain's or the core's scripts/helpers/skills, or a stop-checks row whose recorder recorder-report reads."""
+    under the brain's or the core's scripts/helpers/skills, or a stop-checks row whose recorder recorder-report reads.
+    `<marker>.runs.jsonl` has one: local-machinery.py builds its name from the marker, no file spells it out. A log
+    nobody has written for LEFTOVER_DAYS days is no open question but what a removed check left behind: counted in one
+    INFO line. Measured 2026-12-23 on the macOS instance: 48 lines, 22 of them run traces, 13 leftovers."""
     state = repo / ".claude-state"
     if not state.is_dir():
         return []
@@ -423,14 +430,20 @@ def unread_logs(repo, core):
     for c in (cfg.get("checks") or []) if isinstance(cfg, dict) else []:
         if isinstance(c, dict) and c.get("mode") == "record" and c.get("marker"):
             read_by_report.add(c["marker"].lower() + ".jsonl")
+    left = []
     for log in sorted(state.glob("*.jsonl")) + sorted(state.glob("*.log")):
-        if log.stat().st_size == 0 or re.search(r"\.\d+\.jsonl$", log.name) or log.name in read_by_report:
+        if log.stat().st_size == 0 or re.search(r"\.(?:\d+|runs)\.jsonl$", log.name) or log.name in read_by_report:
             continue
         stem = log.name.rsplit(".", 1)[0]
         named = sum(1 for t in texts if log.name in t or f"'{stem}'" in t or f'"{stem}"' in t)
-        if named < 2:
+        if named < 2 and time.time() - log.stat().st_mtime > LEFTOVER_DAYS * 86400:
+            left.append(log)
+        elif named < 2:
             out.append(F("P2", f"log without a reader: .claude-state/{log.name} ({log.stat().st_size // 1024} KB) — "
                                "named by at most its writer; give it a reader (a scan job, recorder-report) or stop writing it"))
+    if left:
+        out.append(F("INFO", f"{len(left)} log(s) nobody has written for {LEFTOVER_DAYS} days and nothing reads "
+                             f"({sum(p.stat().st_size for p in left) // 1024} KB): {', '.join(p.name for p in left)} - left by removed checks"))
     return out
 
 
