@@ -81,17 +81,23 @@ function closing(cmd, from, ps) {
 }
 
 function shellSegments(cmd, ps) {
-  const segs = [Object.assign([], { spans: [] })];
+  const segs = [Object.assign([], { spans: [], redirects: [] })];
   let word = null; // null = between words
   let start = -1;
   let q = '';
   const cur = () => segs[segs.length - 1];
+  // a redirect in the word, seen while the quotes are still known: `keep` is the word in front of it (null = none, `2>`),
+  // `opEnd` the length of the word behind its last operator (nothing after it = the next word is the file)
+  let redirect = null;
   const begin = (i) => { if (word === null) { word = ''; start = i; } };
   const push = (end) => {
-    if (word !== null) { cur().push(word); cur().spans.push([start, end]); }
-    word = null;
+    if (word !== null) {
+      cur().push(word); cur().spans.push([start, end]);
+      cur().redirects.push(redirect && { keep: redirect.keep, open: redirect.opEnd === word.length });
+    }
+    word = null; redirect = null;
   };
-  const next = () => segs.push(Object.assign([], { spans: [] }));
+  const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") { if (c === "'") q = ''; else word += c; continue; }
@@ -126,15 +132,33 @@ function shellSegments(cmd, ps) {
       continue;
     }
     // `2>&1`, `>&2` and `&>file` are redirects: the command goes on behind them
-    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>') push(i); begin(i); word += c; continue; }
+    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>') push(i); begin(i); word += c; if (redirect) redirect.opEnd = word.length; continue; }
     if (c === '\n' || /[;&|()]/.test(c)) { push(i); next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
+    if (/[<>]/.test(c) && !(ps && cmd[i - 1] === '`')) {
+      const bare = word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
+      redirect = { keep: redirect ? redirect.keep : (bare ? null : word), opEnd: word.length + 1 };
+    }
     word += c;
   }
   if (q) return null;
   push(cmd.length);
   return segs.filter((s) => s.length);
+}
+
+/** The words of a segment from `from` on as the program gets them: without redirects and their files. `'x>'` is a word, `x >` is
+ *  not, and only the segment still knows which (Windows review of #1291: cut from the unquoted words, a push option that
+ *  ends in `>` took the remote with it). */
+function withoutRedirects(seg, from = 0) {
+  const out = [];
+  for (let i = from; i < seg.length; i++) {
+    const r = seg.redirects[i];
+    if (!r) { out.push(seg[i]); continue; }
+    if (r.keep !== null) out.push(r.keep);
+    while (seg.redirects[i] && seg.redirects[i].open) i++;   // `> a> b`: the file's word may open the next redirect
+  }
+  return out;
 }
 
 const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);
@@ -434,4 +458,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, withoutRedirects, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

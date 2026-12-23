@@ -65,7 +65,7 @@ function targets(cmd, repo, ps, cwd) {
     .filter((t) => t.repo.toLowerCase() === repo.toLowerCase()).map((t) => t.nr);
 }
 
-/** The words of a push: its remote and refspecs without redirects, options and what these take as a value; `all`, `force`,
+/** The words of a push: its remote and refspecs without options and what these take as a value (redirects are gone before, `plain`); `all`, `force`,
  *  `tags` and `gone` (a deletion) as flags. `-o ci.skip origin x` was read as a push to the remote
  *  `ci.skip`, so no core push at all (Windows review of #1286); `-ofoo` has its value joined (read of #1291). */
 const TAKES_VALUE = /^(?:-[^-o]*o|--(?:pu[a-z-]*|rece[a-z-]*|recu[a-z-]*|e[a-z]*))$/;   // a long option may be cut short
@@ -73,10 +73,7 @@ function pushWords(args) {
   const list = Array.isArray(args) ? args.map(String) : String(args || '').trim().split(/\s+/).filter(Boolean);
   const out = { words: [], repo: '', all: false, force: false, tags: false, gone: false };
   for (let i = 0; i < list.length; i++) {
-    let w = list[i];
-    const cut = w.search(/[<>]/);   // `2>&1`, `> log`, `main>log`: the redirect and its file are no words of the push
-    if (cut >= 0) { if (/[<>&|]$/.test(w)) list.splice(i + 1, 1); w = /^(?:\d*|[&*])$/.test(w.slice(0, cut)) ? '' : w.slice(0, cut); }
-    if (!w) continue;
+    const w = list[i];
     if (/^--rep(?:o)?$/.test(w)) out.repo = list[++i] || '';
     else if (/^--rep(?:o)?=/.test(w)) out.repo = w.replace(/^[^=]*=/, '');
     else if (TAKES_VALUE.test(w)) i++;
@@ -112,6 +109,13 @@ function pushUrls(dir, args) {
 // Fallback reader for a command the shell-word reader cannot read (a heredoc): an absolute `git -C <dir> push` only.
 const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/g;
 
+/** The words of that text without redirects; text whose quotes do not add up is split at blanks. */
+function plainText(text) {
+  const { shellSegments, withoutRedirects } = require('./published-text.cjs');
+  const seg = (shellSegments(text.split('<<')[0]) || [])[0];
+  return seg ? withoutRedirects(seg) : text;
+}
+
 /** Every core push of a command: [{ dir, args, mode }], or { unresolved } for a worktree the same command creates.
  *  Where the push runs comes from the one shared reader (git-target.cjs): `cd`/`pushd`, PowerShell Set-Location and
  *  kin, every `-C` relative to the last, the Git Bash drive and MSYS forms made native (2026-11-28: `cd <scratch> &&
@@ -124,12 +128,12 @@ function pushTargets(cmd, repo, root, ps) {
   const calls = gitCalls(cmd, root || process.cwd(), ps);
   const core = (dir, args) => pushUrls(dir, args).some((u) => slug(u) === repo);
   if (!calls) {
-    return [...cmd.matchAll(PUSH_RX)].map((m) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args: m[2] })).filter((t) => core(t.dir, t.args));
+    return [...cmd.matchAll(PUSH_RX)].map((m) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args: plainText(m[2]) })).filter((t) => core(t.dir, t.args));
   }
   const out = [];
   for (let i = 0; i < calls.length; i++) {
     if (calls[i].sub !== 'push') continue;
-    const { dir, args, words } = calls[i];
+    const { dir, plain: args, words } = calls[i];
     if (!fs.existsSync(dir) && !pushUrls(dir, args).length) {
       const made = calls.slice(0, i).some((c) => c.sub === 'clone' || (c.sub === 'worktree' && c.args[0] === 'add'));
       if (made) out.push({ unresolved: dir });

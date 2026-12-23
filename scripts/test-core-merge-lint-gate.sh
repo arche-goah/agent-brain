@@ -236,6 +236,17 @@ mprobe "... nor its file" "$P > log origin" block
 mprobe "a redirect glued to the branch" "$P origin main>log" block
 mprobe "... with its file behind a blank" "$P origin> log main" block
 mprobe "@ is HEAD" "$P origin @" block
+# a sign in quotes is no redirect: cut from words whose quotes were gone, these took the remote or the branch with them (Windows
+# review of #1291)
+rg remote add '>core' https://github.com/example-org/core.git; rg config 'remote.2>x.url' https://github.com/example-org/core.git
+for w in "-o'x>' origin" "'--push-option=x>' origin" "\"--push-option=a<\" origin" "'--push-option=a>b|' origin" "-o x\\> origin" "'>core'" "'2>x'" "\">core\" 2>&1" "'2'>log -q origin" "origin'>'log"; do
+  case "$w" in origin*) want=allow;; "'2'>log"*) want=allow;; *) want=block;; esac   # the last two name a remote that is none
+  mprobe "a quoted sign is no redirect: $w" "$P $w HEAD:main" $want
+done
+mprobe "... nor in the source of a refspec" "$P origin 'HEAD^{/>?m}:refs/heads/main'" block
+mprobe "... nor behind a heredoc" "$P '--push-option=x>' origin HEAD:main <<E
+x
+E" block
 rg checkout -q fix/m; o=$(hook "$P origin main" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G"); case "$o" in *"is not: run it in a worktree"*) ok "the advice says when the commit is not checked out";; *) bad "advice: $o";; esac
 mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"

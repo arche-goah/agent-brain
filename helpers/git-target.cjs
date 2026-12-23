@@ -17,13 +17,14 @@
  *         `$VAR`/`${VAR}` set by an assignment earlier in the same command (PowerShell `$VAR = <dir>`) is expanded,
  *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
  *         `unresolved: true` (its dir is then a guess)
- *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call
+ *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call,
+ *         plain = args as git gets them, without redirects and their files
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
  */
 const path = require('path');
 const os = require('os');
-const { shellSegments, nativePath } = require('./published-text.cjs');
+const { shellSegments, withoutRedirects, nativePath } = require('./published-text.cjs');
 
 const DIR_SH = /^(?:cd|pushd)$/;
 const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
@@ -171,7 +172,7 @@ function gitCalls(cmd, cwd, ps) {
       j += 1;
     }
     if (j >= words.length) continue;
-    const call = { dir: here, sub: words[j], args: words.slice(j + 1), words };
+    const call = { dir: here, sub: words[j], args: words.slice(j + 1), plain: withoutRedirects(w, i + j + 1), words };
     if (unres) call.unresolved = true;
     out.push(call);
   }
