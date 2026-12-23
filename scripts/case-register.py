@@ -15,7 +15,7 @@ fields - no second register:
   class:       the possible class this case is an instance of ("none seen yet" is an answer)
   check:       a command that measures the SYMPTOM (exit 0 = the symptom is gone), or `audit: <what a later audit
                counts>` for a behaviour no command can show
-  should-have: the existing check that should have caught the case, with its weakness class (W1-W10 from
+  should-have: the existing check that should have caught the case, with its class (W1-W10, false red R1-R8, from
                docs/check-weakness-classes.md), or `none - <why no check could>`
   status:      way-chosen | built | effective <date> [· rechecked <date>] | open - recheck failed <date> (was ...)
                | resolved <date> - symptom check green, root not proven | retired <date> - <reason>
@@ -136,12 +136,12 @@ def runner(root, notes):
 
 
 def weakness_classes():
-    """The class ids the core's weakness-class table names (W1, W2, ...); empty when the page cannot be read."""
+    """The class ids the core's weakness-class tables name (W1 ..., R1 ...); empty when the page cannot be read."""
     try:
         text = open(WEAKNESS_DOC, encoding="utf-8").read()
     except OSError:
         return set()
-    return set(re.findall(r"(?m)^\|\s*(W\d+)\s*\|", text))
+    return set(re.findall(r"(?m)^\|\s*([WR]\d+)\s*\|", text))
 
 
 def split(text):
@@ -204,7 +204,7 @@ WAY_WORDS = (("root-now", r"\broot[- ]?now\b|\bat the root\b"), ("agent", r"\bag
              ("todo", r"\btodo\b|\bto-do\b|\bbinding entry\b"), ("limit", r"\blimit\b"), ("operator", r"\boperator'?s?\b"))
 # "nothing for an agent here" names no way: a negation earlier in the same clause takes the word after it out.
 NEGATED = re.compile(r"\b(?:no|not|never|none|nothing|nobody|neither|nor|without|cannot|\w+n't)\b(?:(?!\s-\s)[^.,:;·—–])*$", re.I)
-W_CLASS = re.compile(r"\bW\d+\b")
+W_CLASS = re.compile(r"\b[WR]\d+\b")
 SH_NONE = re.compile(r"none\s*[-—:]\s*\S.{19,}", re.S)
 
 
