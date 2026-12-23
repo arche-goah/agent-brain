@@ -114,6 +114,22 @@ elif [ "$r" = 2 ] && case "$o" in *"no worktree for head"*:*[a-z]*) true;; *) fa
   ok "a worktree that cannot be made exits 2 with git's reason"
 else bad "worktree failure: rc=$r out=$o"; fi
 
+# Another run's worktree entry read while it is being written (CI, 2026-12-23): tried again, but not for ever.
+mkdir -p "$T/gitbin"
+printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" $GIT_FAIL_AT "*) n="$(cat "$GIT_FAILS")"' \
+  '  if [ "$n" -gt 0 ]; then echo $((n-1)) > "$GIT_FAILS"; echo "fatal: failed to read .git/worktrees/pr-1-1/commondir: Success" >&2; exit 128; fi ;; esac' \
+  'exec "$REAL_GIT" "$@"' > "$T/gitbin/git"
+chmod +x "$T/gitbin/git"
+for c in "1 0 0 worktree add" "9 2 6 worktree add" "1 0 0 fetch" "9 2 6 fetch"; do   # failures, exit, failures left, git call
+  read -r n want rest at <<<"$c"; echo "$n" > "$T/fails"
+  o="$(PATH="$T/gitbin:$T/bin:$PATH" REAL_GIT="$(command -v git)" GIT_FAILS="$T/fails" GIT_FAIL_AT="$at" CORE_LINT_REPO=o/core CORE_MERGE_LINT_CLONE="$T/clone2" \
+    CORE_MERGE_LINT_STAMPS="$T/stamps5" CLAUDE_PROJECT_DIR="$T" LINT_SYNC="$T/sync" GH_OUT='feat/A|main' bash "$S" 11 2>&1)"; r=$?
+  case "$want:$o" in 0:*|2:*"failed to read "*commondir*) said=1 ;; *) said=0 ;; esac
+  if [ "$r" = "$want" ] && [ "$(cat "$T/fails")" = "$rest" ] && [ "$said" = 1 ]; then
+    ok "a half-written entry of another run, $n time(s) at '$at': exit $want, git's reason kept"
+  else bad "half-written entry ${n}x at '$at': rc=$r left=$(cat "$T/fails") out=$o"; fi
+done
+
 # A step that could not run on this machine is no red (2026-12-23, a Windows machine without shellcheck: 16 steps
 # passed, the verdict said RED and the one line that names the missing tool was not printed).
 git init -q --bare -b main "$T/up4.git"
