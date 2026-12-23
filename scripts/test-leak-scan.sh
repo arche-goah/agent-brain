@@ -57,9 +57,9 @@ rm "$R/names.md"
 # script) is an address like any other, and the report ends whatever the pipe can show; a file name whose own letters go
 # beyond ASCII stays a file name
 "$PY" -c 'import sys; at = chr(64); p = sys.argv[2].split(at)[0] + at
-open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join([p + "b\u00fccher-privat.at", p + "bu\u0308cher-privat.at", p + "mail.b\u00fccher-privat.at", p + "firma.xml\u00e4nder.at", p + "\u043f\u043e\u0447\u0442\u0430.\u0440\u0444"]) + "\n")' "$R/idn.md" "$PRIV"
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join([p + "b\u00fccher-privat.at", p + "bu\u0308cher-privat.at", p + "mail.b\u00fccher-privat.at", p + "firma.xml\u00e4nder.at", p + "\u043f\u043e\u0447\u0442\u0430.\u0440\u0444", p + "\u0909\u0926\u093e\u0939\u0930\u0923.\u092d\u093e\u0930\u0924"]) + "\n")' "$R/idn.md" "$PRIV"
 OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
-[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 5 ]] && ! grep -aq 'Traceback' <<<"$OUT" \
+[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 6 ]] && ! grep -aq 'Traceback' <<<"$OUT" \
   && pass "an address under a domain with an umlaut or in another script is a finding, and the report ends" \
   || fail "address under a non-ASCII domain missed: $OUT"
 "$PY" -c 'import sys; at = chr(64); open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("Maker" + at + "W\u00e4sh.gdtf Maker" + at + "Wa\u0308sh.gdtf Gr\u00f6\u00dfe" + at + "2x.png A" + at + "B_inv.dot\n")' "$R/idn.md"

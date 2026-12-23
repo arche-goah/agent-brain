@@ -297,12 +297,17 @@ def main() -> int:
                 if name == "email" and "@" not in line:
                     continue
                 text = _mask_accounts(line) if name in ("person", "instance") else line
+                read = text
                 if name == "email":
-                    # a letter written with a combining mark (macOS file names, some copies) is the same letter: it is
-                    # composed first, or the match ends at the mark and the address is no finding
+                    # A letter written with a combining mark (macOS file names, some copies) is the same letter: it is
+                    # composed first, or the match ends at the mark and the address is no finding. A mark that has no
+                    # composed form (the vowel signs of Indic scripts) is read as a letter, one for one, so a match's
+                    # span still cuts the real text.
                     text = unicodedata.normalize("NFC", text)
-                for match in pattern.finditer(text):
-                    hit = match.group(0)
+                    read = text if text.isascii() else "".join(
+                        "a" if unicodedata.category(c)[0] == "M" else c for c in text)
+                for match in pattern.finditer(read):
+                    hit = text[match.start():match.end()]
                     if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
                         continue
                     if name == "home_path" and ALLOWED_PATHS.match(hit):
