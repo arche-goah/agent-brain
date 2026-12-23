@@ -85,8 +85,13 @@ else
   fric_out=$("$PY" "$HERE/brain-friction.py" "$ROOT" 2>&1) || rc=1
 fi
 mkdir -p .claude-state
-date '+%Y-%m-%d %H:%M' > "$STAMP"
-date +%s > "$STAMP.epoch"
+# The stamp is the time of the MEASUREMENT. A result served from before ("this is the previous result, measured 7h ago",
+# cached-verdict.sh) took the time of the serving: a red of the morning read as fresh in the evening (2026-12-23).
+at=$(date +%s)
+old=$(printf '%s\n' "$self_out" | sed -nE 's/^ *\(reused: .*previous result, measured ([0-9]+)([smh]) ago.*/\1 \2/p' | head -1)
+case "$old" in *s) at=$((at - ${old% *}));; *m) at=$((at - ${old% *} * 60));; *h) at=$((at - ${old% *} * 3600));; esac
+{ date -r "$at" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$at" '+%Y-%m-%d %H:%M'; } > "$STAMP"
+echo "$at" > "$STAMP.epoch"
 
 if [ "${1:-}" != "--brief" ]; then
   printf '%s\n\n%s\n' "$self_out" "$fric_out"

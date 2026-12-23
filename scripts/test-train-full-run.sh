@@ -19,7 +19,8 @@ if [ "$n" -gt 0 ]; then echo $((n-1)) > "$A/down"; echo "HTTP 502" >&2; exit 1; 
 case "$*" in
   *commits/train/next*) cat "$A/head";;
   *"--event push"*) cat "$A/push";;
-  *"--event workflow_dispatch"*) cat "$A/full";;
+  *"--event workflow_dispatch"*"--commit"*) cat "$A/full";;
+  *"--event workflow_dispatch"*) cat "$A/full" "$A/other" 2>/dev/null; exit 0;;
   *"/jobs?per_page"*) k="${2%/jobs*}"; cat "$A/jobs-${k##*/}" 2>/dev/null || cat "$A/jobs";;
   *annotations*) k="${2%/annotations}"; cat "$A/why-${k##*/}" 2>/dev/null; exit 0;;
   *actions/runs/*) cat "$A/runhead";;
@@ -28,7 +29,7 @@ SH
 chmod +x "$T/bin/gh"
 reset() {
   rm -rf "$T/a"; mkdir -p "$T/a"; cd "$T/a" || exit 1
-  echo aaaaaaa1 > ./head; echo success > push; : > full; : > started; echo aaaaaaa1 > runhead
+  echo aaaaaaa1 > ./head; echo success > push; : > full; : > started; echo "1 aaaaaaa1" > runhead
   # the job list as GitHub gives it, before any filter; the annotations with their level (both read from real runs, 2026-12-23)
   { echo "10 success lint"; echo "11 cancelled portability shard (macos-latest, 1/2)"; echo "12 failure portability (macos-latest)"; echo "13 skipped release-tag"; } > ./jobs
   { echo "failure The job was not acquired by Runner of type hosted even after multiple attempts"; echo "notice Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."; } > why-11
@@ -51,7 +52,7 @@ reset; echo "7 1 completed cancelled" > full; run "start: a cancelled run is sta
 reset; run "retry: only a runner was missing" "rerun 7" 0 retry 7
 reset; echo "12 failure lint" >> ./jobs; run "retry: a real failure beside it is not run again" "" 0 retry 7
 reset; : > ./jobs; run "retry: no failed job found" "" 0 retry 7
-reset; echo bbbbbbb2 > runhead; run "retry: a run of an older head would cancel the newer one" "" 0 retry 7
+reset; echo "1 bbbbbbb2" > runhead; run "retry: a run of an older head would cancel the newer one" "" 0 retry 7
 reset; printf '9 1 in_progress \n7 1 completed failure\n' > full; run "retry: a newer full run of the same head goes on" "" 0 retry 7
 reset; echo "7 1 completed failure" > full; run "retry: its own red run is no reason to wait" "rerun 7" 0 retry 7
 reset; echo "failure Process completed with exit code 1." >> why-11; run "retry: a real error beside the runner text" "" 0 retry 7
@@ -65,6 +66,14 @@ reset; printf '8 1 completed failure\n7 1 completed failure\n' > full; echo "20 
 reset; printf '8 2 completed failure\n7 1 completed failure\n' > full; run "start: two runs without a runner, the newest runs again" "rerun 8" 0 start
 reset; echo 2 > down; run "retry: two failed answers are asked again" "rerun 7" 0 retry 7
 reset; echo 99 > down; run "retry: no answer three times ends red" "" 1 retry 7
+reset; echo "9 1 in_progress " > other; run "start: a full run of an older head goes on" "" 0 start
+reset; echo "9 1 completed failure" > other; run "start control: a finished run of an older head says nothing" new 0 start
+reset; echo "9 1 queued " > other; run "retry: a full run of another head goes on" "" 0 retry 7
+reset; echo "7 1 in_progress " > full; run "retry: its own run, still listed as running, is no other run" "rerun 7" 0 retry 7
+reset; printf '9 1 completed failure\n7 1 completed failure\n' > full; echo "20 failure lint" > jobs-9; run "retry: another run of the head is red for real" "" 0 retry 7
+reset; printf '9 1 completed failure\n7 1 completed failure\n' > full; run "retry control: another run missed a runner too" "rerun 7" 0 retry 7
+reset; echo "40 aaaaaaa1" > runhead; run "retry: not past attempt 40" "" 0 retry 7
+reset; : > ./head; run "start: an empty answer for the head is an error" "" 1 start
 reset; run "no command: usage" "" 2 nothing
 
 W="$D/../.github/workflows/train-full-run.yml"

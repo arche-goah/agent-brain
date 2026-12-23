@@ -40,59 +40,62 @@ EOF
   [ "$infra" -gt 0 ] && [ "$code" -eq 0 ]
 }
 
-rerun() { gh run rerun "$1" -R "$R" --failed && echo "rerun of the failed jobs started: run $1"; }
-
 head=$(ask api "repos/$R/commits/train/next" -q .sha) || exit 1
-# The full runs of the head, newest first: "<id> <attempt> <status> <conclusion>"
+[ -n "$head" ] || { echo "::error::GitHub named no head of train/next" >&2; exit 1; }
+# Full runs, newest first: "<id> <attempt> <status> <conclusion>"; `--commit <sha>` for those of one head
 full_runs() {
-  full=$(ask run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch --commit "$head" --json databaseId,attempt,status,conclusion -q '.[] | "\(.databaseId) \(.attempt) \(.status) \(.conclusion)"')
+  ask run list -R "$R" --workflow CI --branch train/next --event workflow_dispatch "$@" --json databaseId,attempt,status,conclusion -q '.[] | "\(.databaseId) \(.attempt) \(.status) \(.conclusion)"'
 }
-# Is one of them green or under way? All full runs of the branch share one concurrency group: starting another cancels it.
-there() {
-  local status conclusion
-  while read -r _ _ status conclusion; do
-    [ -n "$status" ] || continue
-    if [ "$status" != completed ] || [ "$conclusion" = success ]; then return 0; fi
+# May this step start something? $1 = the run it is about ("" = none), which is not asked about itself. 0 = yes, 1 = no (says
+# why), 2 = not readable. All full runs of the branch share one concurrency group: starting one cancels another, of any head.
+# Every red run of the head is asked, not the newest alone: one real failure stops. A cancelled run says nothing.
+# `again`: the newest run of the head that only missed a runner, `tries` its attempt.
+free() {
+  local id attempt status conclusion any full
+  again=""; tries=0
+  any=$(full_runs) && full=$(full_runs --commit "$head") || return 2
+  echo "head ${head:0:7}, full runs: ${full:-none}"
+  while read -r id _ status _; do
+    if [ -n "$id" ] && [ "$id" != "$1" ] && [ "$status" != completed ]; then echo "full run $id is under way"; return 1; fi
+  done <<EOF
+$any
+EOF
+  while read -r id attempt _ conclusion; do
+    if [ "$id" = "$1" ]; then continue; fi
+    case "$conclusion" in
+      ''|cancelled) continue;;
+      success) echo "full run $id is green"; return 1;;
+    esac
+    infra_only "$id"
+    case $? in
+      0) [ -n "$again" ] || { again="$id"; tries="$attempt"; };;
+      1) echo "run $id is red for real - nothing is started on ${head:0:7}"; return 1;;
+      *) return 2;;
+    esac
   done <<EOF
 $full
 EOF
-  return 1
+}
+rerun() { # <run> <attempt>
+  if [ "$2" -ge "$MAX" ]; then echo "run $1 is at attempt $2 - no further rerun"; return 0; fi
+  gh run rerun "$1" -R "$R" --failed && echo "rerun of the failed jobs started: run $1"
 }
 case "${1:-}" in
   start)
     push=$(ask run list -R "$R" --workflow CI --branch train/next --event push --commit "$head" --json conclusion -q '.[0].conclusion') || exit 1
-    full_runs || exit 1
-    echo "head ${head:0:7}: push run '${push:-none}', full runs: ${full:-none}"
-    if [ "$push" != "success" ]; then echo "push run not green - no full run on a red or unfinished head"; exit 0; fi
-    if there; then echo "full run already there"; exit 0; fi
+    if [ "$push" != "success" ]; then echo "push run of ${head:0:7} is '${push:-none}' - no full run on a red or unfinished head"; exit 0; fi
+    free ""; case $? in 0) ;; 1) exit 0;; *) exit 1;; esac
     # A run this schedule started ends without a workflow_run event (GitHub starts nothing on what the workflow token
     # did), so nobody ran it again when a runner was missing (run 51219062331). It is asked for here.
-    # Every red run of the head is asked, not the newest alone: one real failure stops. A cancelled run says nothing.
-    again=""; tries=0
-    while read -r id attempt _ conclusion; do
-      case "$conclusion" in ''|cancelled) continue;; esac
-      infra_only "$id"
-      case $? in
-        0) [ -n "$again" ] || { again="$id"; tries="$attempt"; };;
-        1) echo "run $id is red for real - nothing is started on ${head:0:7}"; exit 0;;
-        *) exit 1;;
-      esac
-    done <<EOF
-$full
-EOF
-    if [ -n "$again" ]; then
-      if [ "$tries" -ge "$MAX" ]; then echo "run $again is at attempt $tries - no further rerun"; exit 0; fi
-      rerun "$again"; exit $?
-    fi
+    if [ -n "$again" ]; then rerun "$again" "$tries"; exit $?; fi
     gh workflow run CI -R "$R" --ref train/next && echo "full run started on ${head:0:7}";;
   retry)
     run="${2:?run id}"
     # An old run started again would cancel a newer one, of a newer head or of the same (reviews of #1206 and #1284)
-    at=$(ask api "repos/$R/actions/runs/$run" -q .head_sha) || exit 1
-    if [ "$at" != "$head" ]; then echo "run $run is of ${at:0:7}, train/next is at ${head:0:7} - no rerun"; exit 0; fi
-    full_runs || exit 1
-    if there; then echo "another full run of ${head:0:7} is green or under way - no rerun of run $run"; exit 0; fi
+    is=$(ask api "repos/$R/actions/runs/$run" -q '"\(.run_attempt) \(.head_sha)"') || exit 1
+    if [ "${is#* }" != "$head" ]; then echo "run $run is of ${is#* }, train/next is at ${head:0:7} - no rerun"; exit 0; fi
+    free "$run"; case $? in 0) ;; 1) echo "no rerun of run $run"; exit 0;; *) exit 1;; esac
     infra_only "$run"
-    case $? in 0) rerun "$run";; 1) echo "no rerun of run $run";; *) exit 1;; esac;;
+    case $? in 0) rerun "$run" "${is% *}";; 1) echo "no rerun of run $run";; *) exit 1;; esac;;
   *) echo "usage: train-full-run.sh start | retry <run>" >&2; exit 2;;
 esac

@@ -1,0 +1,1 @@
+- **The session start dates the self-test by its measurement.** While another session measures, the previous result is served; it took the time of the serving, and a red about seven hours old read as fresh (2026-12-23). (test: scripts/test-brain-check-brief.sh) (level: writer; higher: design - the stored verdict would hand its time over as a field, for one reader; debt: none)
