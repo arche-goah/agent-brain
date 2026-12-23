@@ -205,8 +205,8 @@ function loadPatterns(cwd, key = 'patterns', builtins = BUILTIN_PATTERNS) {
 const WAITER_END = /<tool-use-id>(toolu_[A-Za-z0-9]+)<\/tool-use-id>[\s\S]{0,800}?<status>(completed|failed|killed|cancelled|stopped|expired|timeout)/g;
 
 // An expired Monitor is reported by its task id only, without a tool-use id or a status (all 40 of 14 days on a Windows
-// instance, review of #1200): it read as a watcher that still runs.
-const MONITOR_END = /<task-id>([\w-]+)<\/task-id>(?:(?!<\/task-notification>)[\s\S]){0,900}?\[Monitor expired after\b/g;
+// instance, review of #1200): it read as a watcher that still runs. The notice opens the event; inside one it is quoted text.
+const MONITOR_END = /<task-id>([\w-]+)<\/task-id>(?:(?!<\/task-notification>)[\s\S])*?<event>\s*\[Monitor expired after\b/g;
 
 function isWaiter(b) {
   if (b.type !== 'tool_use') return false;

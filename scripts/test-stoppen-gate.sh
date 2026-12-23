@@ -168,6 +168,12 @@ EXPIRED='{"type":"queue-operation","operation":"enqueue","content":"<task-notifi
 run_case_turn waiter-monitor-expired '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$MON
 $MONRES
 ${EXPIRED/TASK/bm1}"
+run_case_turn waiter-monitor-quotes-the-notice '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$MON
+$MONRES
+$(printf '%s' "${EXPIRED/TASK/bm1}" | sed 's/<event>/<event>COMMENT: /')"
+run_case_turn waiter-monitor-long-description '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$MON
+$MONRES
+$(printf '%s' "${EXPIRED/TASK/bm1}" | sed "s/event: x/event: $(printf 'x%.0s' $(seq 1200))/")"
 run_case_turn waiter-other-monitor-expired '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$MON
 $MONRES
 ${EXPIRED/TASK/bm2}"

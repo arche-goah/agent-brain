@@ -107,9 +107,10 @@ expect "the hand step in the LAST reply still blocks (control)" block "$(run "$T
 # The reply classifier's record of THIS reply decides the hand step (wortmuster plan item 8, 2026-12-14); without one the
 # words decide (every case above ran without a log). A record is matched by session (transcript name) and reply tail.
 RC="$T/rc.jsonl"
+sha() { node -e 'process.stdout.write(require("crypto").createHash("sha1").update(process.argv[1].replace(/\s+/g, " ").trim()).digest("hex"))' "$1"; }
 rec() { # rec <session> <reply text> <hand_step true|false|null-model>
   if [ "$3" = null ]; then m=null; else m="{\"hand_step\":$3}"; fi
-  printf '{"at":"%s","mode":"hook","session":"%s","model":%s,"text":%s}\n' "${AT:-$(node -p 'new Date(Date.now()+900).toISOString()')}" "$1" "$m" "$(js "$2")" >> "$RC"
+  printf '{"at":"%s","mode":"hook","session":"%s","model":%s,"text":%s,"sha1":"%s"}\n' "${AT:-$(node -p 'new Date(Date.now()+900).toISOString()')}" "$1" "$m" "$(js "$2")" "$(sha "$2")" >> "$RC"
 }
 runc() { REPLY_CLASSIFIER_LOG="$(native "$RC")" CLOSE_LOSS_WAIT_MS="${W:-300}" run "$@"; }
 t="Gespeichert, du kannst runterfahren. Steck bitte den Router wieder ein."

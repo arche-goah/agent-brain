@@ -33,8 +33,9 @@ try:
 except (AttributeError, ValueError):  # CHECK-OK: a replaced stream (a test) keeps its own encoding
     pass
 
-TYPES = re.compile(r"^(feat|fix|data|perf|revert)\s*(\(|!|:)", re.I)
-TEST_FILE = re.compile(r"(?:^|/)test-[^/]*$|-test\.\w+$")   # nothing a user runs, wherever it lies
+TYPES = re.compile(r"^(feat|fix|data|perf|revert)\s*(\(|!|:)|^revert \"", re.I)   # git's own form: Revert "feat: x"
+# nothing a user runs, wherever it lies: a test folder, test-x.sh, test_x.py, x-test.py, x.test.ts - no test-rig.md
+TEST_FILE = re.compile(r"(?:^|/)tests?/|(?:^|/)test[-_][^/]*\.(?:sh|py|[cm]?[jt]s)$|[-.]test\.\w+$")
 RUNS = ("skills/", "mcp/", "hooks/", "helpers/", "commands/", "agents/", "rules/", "templates/", "scripts/", "tools/",
         "references/", ".claude-plugin/", ".mcp.json")
 
@@ -92,7 +93,10 @@ def main(argv=None):
                   f"\"{held.get('why')}\"")
             return 1
     except (subprocess.CalledProcessError, json_file.Unreadable, OSError, AttributeError, KeyError, TypeError) as e:
-        print(f"suite-release-due: {name} NOT measured - {(getattr(e, 'stderr', '') or str(e)).strip()[:160]}")
+        said = (getattr(e, "stderr", "") or str(e)).strip()
+        if "No names found" in said or "No tags can describe" in said:
+            said = "no stable tag (v1.2.3) on the default branch yet: whether to cut the first release is the operator's call"
+        print(f"suite-release-due: {name} NOT measured - {said[:160]}")
         return 2
     if not hits:
         print(f"suite-release-due: {name} not due - nothing a user runs changed since {tag}")

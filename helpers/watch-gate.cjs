@@ -440,7 +440,7 @@ function smChannels(root) {
  * left in it, is not judged here — `core/scripts/watch-readiness.py` names that state at session start.
  * A brain that runs several sessions side by side names the one that watches: `"standing_watch_session": "<regex of the
  * session's name>"` - the others owe no standing watch (2026-12-22, macOS instance: 276 of 797 recorded hits asked topic
- * sessions for it), as long as that session lives. A session whose name cannot be read still owes it.
+ * sessions for it), as long as that session lives and was started in this very folder. A session whose name cannot be read still owes it.
  * Declared off: `"standing_watch": "off: <why>"` (an off without a reason blocks).
  */
 function standingConfig(root) {
@@ -456,7 +456,7 @@ function watchesElsewhere(root, standing, id) {
   try {
     const all = require('./session-areas.cjs').sessions(root, Date.now()), rx = new RegExp(standing.session, 'iu');
     const me = all.find((s) => s.id === id);
-    // released only while a session of that name lives: a closed or renamed one left the watch to nobody (review of #1164)
+    // released only while a session of that name lives, started in this folder (sessions() reads no other): a closed or renamed one left the watch to nobody (review of #1164)
     return Boolean(me && me.name && me.name !== id.slice(0, 8) && !rx.test(me.name) && all.some((s) => rx.test(s.name)));
   } catch (e) { return false; }   // CHECK-OK: an unreadable pattern or registry keeps the duty, nothing is released
 }
