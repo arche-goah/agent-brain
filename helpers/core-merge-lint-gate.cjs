@@ -107,13 +107,14 @@ function pushUrls(dir, args) {
 }
 
 // Fallback reader for a command the shell-word reader cannot read (a heredoc): an absolute `git -C <dir> push` only.
-const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/g;
+const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b((?:"[^"\n]*"|'[^'\n]*'|[<>][&|]|&>|[^\n;&|])*)/g;
 
-/** The words of that text without redirects; text whose quotes do not add up is split at blanks. */
+/** The words of that one line without redirects, a heredoc's own sign among them (`push <<E origin main`: words go on behind
+ *  it). Text whose quotes do not add up is cut at every sign. */
 function plainText(text) {
   const { shellSegments, withoutRedirects } = require('./published-text.cjs');
-  const seg = (shellSegments(text.split('<<')[0]) || [])[0];
-  return seg ? withoutRedirects(seg) : text;
+  const seg = (shellSegments(text, false, true) || [])[0];
+  return seg ? withoutRedirects(seg) : text.replace(/(?:(?<!\S)\d+)?[<>]+[&|-]?\s*\S*/g, ' ');
 }
 
 /** Every core push of a command: [{ dir, args, mode }], or { unresolved } for a worktree the same command creates.
@@ -133,14 +134,14 @@ function pushTargets(cmd, repo, root, ps) {
   const out = [];
   for (let i = 0; i < calls.length; i++) {
     if (calls[i].sub !== 'push') continue;
-    const { dir, plain: args, words } = calls[i];
+    const { dir, plain: args, other, words } = calls[i];
     if (!fs.existsSync(dir) && !pushUrls(dir, args).length) {
       const made = calls.slice(0, i).some((c) => c.sub === 'clone' || (c.sub === 'worktree' && c.args[0] === 'add'));
       if (made) out.push({ unresolved: dir });
       continue;
     }
     const set = words.map((w, k) => (words[k - 1] === '-c' ? /^push\.default=(\w+)$/i.exec(w) : null)).filter(Boolean).pop();
-    if (core(dir, args)) out.push({ dir, args, mode: set && set[1] });
+    for (const a of other ? [args, other] : [args]) if (core(dir, a)) out.push({ dir, args: a, mode: set && set[1] });
   }
   return out;
 }

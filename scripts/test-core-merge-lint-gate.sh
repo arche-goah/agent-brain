@@ -236,6 +236,7 @@ mprobe "... nor its file" "$P > log origin" block
 mprobe "a redirect glued to the branch" "$P origin main>log" block
 mprobe "... with its file behind a blank" "$P origin> log main" block
 mprobe "@ is HEAD" "$P origin @" block
+rg checkout -q fix/m   # a member: a push read wrongly as a bare one passes, so each case below stands on its words
 # a sign in quotes is no redirect: cut from words whose quotes were gone, these took the remote or the branch with them (Windows
 # review of #1291)
 rg remote add '>core' https://github.com/example-org/core.git; rg config 'remote.2>x.url' https://github.com/example-org/core.git
@@ -247,6 +248,24 @@ mprobe "... nor in the source of a refspec" "$P origin 'HEAD^{/>?m}:refs/heads/m
 mprobe "... nor behind a heredoc" "$P '--push-option=x>' origin HEAD:main <<E
 x
 E" block
+# the words of the push go on behind the sign of a heredoc, a file number may be split, and shells differ in what one is (own read of #1291)
+for w in "<<E origin HEAD:main" "origin <<-E HEAD:main" "origin <<- 'E' HEAD:main" "origin HEAD:fix/m <<E HEAD:main" "2>/dev/null origin HEAD:main -o \"a;b\" <<E" "2>&1 origin HEAD:main <<E" "origin HEAD:main>log -o 'a&b' <<E"; do
+  mprobe "a push with a heredoc: $w" "$P $w
+x
+E" block
+done
+mprobe "... and one with an empty here-string" "$P <<<\"\" origin HEAD:main" block
+mprobe "control: a member's push with a heredoc" "$P origin HEAD:fix/m <<E
+main
+E" allow
+mprobe "a file number cut by a line end" "$P 2\\
+>log origin HEAD:main" block
+for w in "-o {a}>log" "{a}>log" "-o 12>log" "12>log" ">& log" "&>log"; do mprobe "a redirect in front of the remote: $w" "$P $w origin HEAD:main" block; done
+pprobe() { verdict "PowerShell: $1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:"PowerShell",tool_input:{command:process.argv[1]}}))' "$P $2" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+pprobe "a redirect of all streams" "*>log origin HEAD:main" block
+pprobe "a sign behind a backtick is a letter" "-ox\`> origin HEAD:main" block
+pprobe "... and so is every one behind --%" "--% -ox> origin HEAD:main" block
+pprobe "control: a member with a redirect" "origin HEAD:fix/m 2>&1" allow
 rg checkout -q fix/m; o=$(hook "$P origin main" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G"); case "$o" in *"is not: run it in a worktree"*) ok "the advice says when the commit is not checked out";; *) bad "advice: $o";; esac
 mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"

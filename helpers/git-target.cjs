@@ -18,7 +18,8 @@
  *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
  *         `unresolved: true` (its dir is then a guess)
  *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call,
- *         plain = args as git gets them, without redirects and their files
+ *         plain = args as git gets them, without redirects and their files,
+ *         other = the same as a shell reads it that takes `{a}>` or `12>` for a word (only where that differs)
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
  */
@@ -174,6 +175,7 @@ function gitCalls(cmd, cwd, ps) {
     if (j >= words.length) continue;
     const call = { dir: here, sub: words[j], args: words.slice(j + 1), plain: withoutRedirects(w, i + j + 1), words };
     if (unres) call.unresolved = true;
+    if (w.redirects.some((r) => r && r.fd)) call.other = withoutRedirects(w, i + j + 1, true);
     out.push(call);
   }
   return out;

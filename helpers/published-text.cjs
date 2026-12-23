@@ -80,20 +80,23 @@ function closing(cmd, from, ps) {
   return cmd.length;
 }
 
-function shellSegments(cmd, ps) {
+/** `here`: a heredoc or here-string operator is read as the redirect it is (for the words of ONE line); without it such a
+ *  command is not readable (null), because its body is no command. */
+function shellSegments(cmd, ps, here) {
   const segs = [Object.assign([], { spans: [], redirects: [] })];
   let word = null; // null = between words
   let start = -1;
   let q = '';
   const cur = () => segs[segs.length - 1];
   // a redirect in the word, seen while the quotes are still known: `keep` is the word in front of it (null = none, `2>`),
-  // `opEnd` the length of the word behind its last operator (nothing after it = the next word is the file)
+  // `fd` a word only some shells take for a file number (`{a}>` in bash 4, `12>` in bash and not in zsh), `opEnd` the length
+  // of the word behind its last operator (nothing after it = the next word is the file)
   let redirect = null;
   const begin = (i) => { if (word === null) { word = ''; start = i; } };
   const push = (end) => {
     if (word !== null) {
       cur().push(word); cur().spans.push([start, end]);
-      cur().redirects.push(redirect && { keep: redirect.keep, open: redirect.opEnd === word.length });
+      cur().redirects.push(redirect && { keep: redirect.keep, fd: redirect.fd, open: redirect.opEnd === word.length });
     }
     word = null; redirect = null;
   };
@@ -124,8 +127,8 @@ function shellSegments(cmd, ps) {
       continue;
     }
     if (q === '"') { if (c === '"') q = ''; else word += c; continue; }
-    if (c === "'" || c === '"') { begin(i); q = c; continue; }
-    if (c === '<' && cmd[i + 1] === '<') return null; // heredoc / here-string
+    if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
+    if (c === '<' && cmd[i + 1] === '<' && !here) return null; // heredoc / here-string
     if (c === '#' && word === null) {
       while (i < cmd.length && cmd[i] !== '\n') i++;
       next();
@@ -136,9 +139,12 @@ function shellSegments(cmd, ps) {
     if (c === '\n' || /[;&|()]/.test(c)) { push(i); next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
-    if (/[<>]/.test(c) && !(ps && cmd[i - 1] === '`')) {
-      const bare = word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
-      redirect = { keep: redirect ? redirect.keep : (bare ? null : word), opEnd: word.length + 1 };
+    if (redirect && c === '-' && /<<$/.test(word) && redirect.opEnd === word.length) redirect.opEnd++;   // `<<- E`
+    // PowerShell: a backtick makes the sign a letter, and so does everything behind `--%`
+    if (/[<>]/.test(c) && !(ps && (cmd[i - 1] === '`' || cur().includes('--%')))) {
+      const bare = word === cmd.slice(start, i).replace(ps ? /`\r?\n/g : /\\\r?\n/g, '') && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
+      redirect = redirect || { keep: bare ? null : word, fd: bare && /^(?:\d\d+|\{\w+\})$/.test(word) ? word : null };
+      redirect.opEnd = word.length + 1;
     }
     word += c;
   }
@@ -149,13 +155,13 @@ function shellSegments(cmd, ps) {
 
 /** The words of a segment from `from` on as the program gets them: without redirects and their files. `'x>'` is a word, `x >` is
  *  not, and only the segment still knows which (Windows review of #1291: cut from the unquoted words, a push option that
- *  ends in `>` took the remote with it). */
-function withoutRedirects(seg, from = 0) {
+ *  ends in `>` took the remote with it). `keepFd`: as a shell reads it that takes `{a}>` or `12>` for a word and a redirect. */
+function withoutRedirects(seg, from = 0, keepFd = false) {
   const out = [];
   for (let i = from; i < seg.length; i++) {
     const r = seg.redirects[i];
     if (!r) { out.push(seg[i]); continue; }
-    if (r.keep !== null) out.push(r.keep);
+    if (r.keep !== null) out.push(r.keep); else if (keepFd && r.fd) out.push(r.fd);
     while (seg.redirects[i] && seg.redirects[i].open) i++;   // `> a> b`: the file's word may open the next redirect
   }
   return out;
