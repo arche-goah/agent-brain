@@ -76,6 +76,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import template_deviation  # noqa: E402 - the one reader of permissions._template_deviations
+from plugin_records import own_record  # noqa: E402 - which install record of a plugin is this brain's
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
 
 # The session start parses this output; left to the platform, Windows' console code page
@@ -335,15 +336,8 @@ def enabled_plugins(root, cfg):
 def plugin_install(root, cfg, pid):
     """The installPath of the install record of `pid` that loads in this project: a record with a projectPath of
     another project is skipped (it is that project's, maybe an older version). None when no record fits."""
-    for rec in (load(os.path.join(cfg, "plugins", "installed_plugins.json")).get("plugins") or {}).get(pid) or []:
-        if not isinstance(rec, dict):
-            continue
-        pp = rec.get("projectPath")
-        if pp and os.path.realpath(pp) != os.path.realpath(root):
-            continue
-        if rec.get("installPath"):
-            return rec["installPath"]
-    return None
+    installed = load(os.path.join(cfg, "plugins", "installed_plugins.json")).get("plugins") or {}
+    return (own_record(installed.get(pid), root) or {}).get("installPath")
 
 
 def plugin_shipped_hooks(root, cfg):

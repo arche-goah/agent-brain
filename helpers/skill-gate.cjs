@@ -144,9 +144,8 @@ function skillFiles() {
   const installed = (readJson(path.join(HOME, '.claude', 'plugins', 'installed_plugins.json')) || {}).plugins || {};
   for (const [id, entries] of Object.entries(installed)) {
     if (on[id] !== true) continue;
-    const hit = (entries || []).find((e) => e && e.installPath &&
-      (e.scope === 'user' || (e.projectPath && same(e.projectPath, ROOT))));
-    if (hit) scan(path.join(hit.installPath, 'skills'), id.split('@')[0] + ':');
+    const hit = require('./plugin-records.cjs').ownRecord(entries, ROOT);
+    if (hit && hit.installPath) scan(path.join(hit.installPath, 'skills'), id.split('@')[0] + ':');
   }
   return out;
 }

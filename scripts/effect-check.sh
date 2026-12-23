@@ -92,11 +92,13 @@ else
       hit="$hit_file (plugin $pid ${pver:-?})"; break
     done <<EOF
 $("$PY" -c 'import json,sys
+sys.path.insert(0, sys.argv[3])
+from plugin_records import own_record
 try: d = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception: sys.exit(0)
 for pid, entries in (d.get("plugins") or {}).items():
-    for e in entries or []:
-        print("\t".join([pid, e.get("installPath",""), e.get("version","")]))' "$inst" 2>/dev/null)
+    e = own_record(entries, sys.argv[2])   # not the install of another project on this machine
+    if e: print("\t".join([pid, e.get("installPath",""), e.get("version","")]))' "$inst" "$BRAIN" "$CORE/scripts" 2>/dev/null)
 EOF
   fi
   if [ -n "$hit" ] && [ -n "${hit_file:-}" ] && ! grep -qE '^force-for-plugin: *true[[:space:]]*$' "$hit_file" 2>/dev/null; then
