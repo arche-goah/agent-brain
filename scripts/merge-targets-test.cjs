@@ -261,7 +261,7 @@ check('an open quote and two calls: held', `gh ${M} 1 -R o/r; gh ${M} 5 -R o/r -
 check('an open quote and a variable: held, no URL taken for it', `n=5; gh ${M} $n -R o/r --body "after https://github.com/o/r/pull/1`, '!');
 // ... and plain commands were held because a text names the variable
 for (const [name, cmd] of [['echo', 'n=5; echo "n=$n";'], ['a trap on the line', `T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; n=5;`], ['awk', `n=5; awk '{n=$1}' f;`],
-  ['node', 'n=5; node -e "const n=7";'], ['a URL', 'n=5; curl "https://x.y/?n=5";'], ['jq', `n=5; gh pr list --jq '.[] | "n=" + .n';`]]) check(`a text that names the variable: ${name}`, `${cmd} gh ${M} $n -R o/r`, 'o/r#5');
+  ['node', 'n=5; node -e "const n=7";'], ['a URL', 'n=5; curl "https://x.y/?n=5";'], ['jq', `n=5; gh pr list --limit 5 --jq '.[] | "n=" + .n';`]]) check(`a text that names the variable: ${name}`, `${cmd} gh ${M} $n -R o/r`, 'o/r#5');
 check('control: a text that is evaluated', `n=5; y='n=6'; eval "$y"; gh ${M} $n -R o/r`, '!');
 check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $n -R o/r`, '!');
 {
