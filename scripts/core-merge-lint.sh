@@ -93,8 +93,15 @@ if G merge-base --is-ancestor "$basesha" "$head"; then
   exit 0
 fi
 # git's own reason is kept: a bare exit 2 said nothing about a locked index, a full disk or a stale path (review of #1091)
-if ! wterr="$(G worktree add --quiet --detach "$WT" "$head" 2>&1)"; then
-  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: ${wterr:-git gave no reason}" >&2; exit 2
+# Two runs at once: git reads the other run's worktree entry while it is being written and gives up ("failed to read
+# .git/worktrees/<other>/commondir: Success", CI 2026-12-23). The entry is whole a moment later - that one is tried again.
+for wttry in 1 2 3; do
+  wterr="$(G worktree add --quiet --detach "$WT" "$head" 2>&1)" && { wterr=""; break; }
+  wterr="${wterr:-git gave no reason}"
+  case "$wterr" in *"failed to read "*commondir*) [ "$wttry" = 3 ] || sleep 1 ;; *) break ;; esac
+done
+if [ -n "$wterr" ]; then
+  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: $wterr" >&2; exit 2
 fi
 busy_tree_mark "$WT" "core-merge-lint PR #$PR"   # the mark sits in this worktree's own git dir: it names this tree
 # The merged state's leak scan with the brain's watch list (2026-11-04: a local scan without the list said 0
