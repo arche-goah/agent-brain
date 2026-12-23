@@ -159,7 +159,7 @@ has "negative control: the core header is not read once the brain names its own"
 # --- 2026-12-21: a session that has everything reads its transcript no more (it was read in full at every prompt)
 printf '%s\n' 'const fs=require("fs"),r=fs.readFileSync;fs.readFileSync=function(p,...a){if(String(p).endsWith("s1.jsonl"))fs.appendFileSync(process.env.READS,"r");return r.call(fs,p,...a)}' > "$T/count.cjs"
 READS="$(native "$T/reads")"; export READS
-reads() { : > "$T/reads"; NODE_OPTIONS="--require $(native "$T/count.cjs")" say "$1" >/dev/null; wc -c < "$T/reads" | tr -d ' '; }
+reads() { : > "$T/reads"; NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require $(native "$T/count.cjs")" say "$1" >/dev/null; wc -c < "$T/reads" | tr -d ' '; }
 inst '{"ask":false}'; fresh
 answer "$TP" "Session kind" "Technical"; answer "$TP" "Topic" "ocean"
 n="$(reads 'one')"; [ "$n" -ge 1 ] && ok "the prompt that gives the context reads the transcript ($n)" || bad "first prompt read it $n times"

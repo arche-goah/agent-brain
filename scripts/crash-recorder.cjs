@@ -7,7 +7,9 @@
  * green cases. A suite cannot be trusted to notice, so the runner does.
  *
  * Not noted: a program outside helpers/ of this tree (a dispatcher fixture's crash.cjs, a mutant in a copy of the tree),
- * and an error a suite throws on purpose - its message starts with `probe:`.
+ * and an error a suite throws on purpose - its message starts with `probe:`. Not seen either: a gate started by `node -e` with
+ * its path inside the script text, a process killed by a timeout, a fixture line that sets NODE_OPTIONS without keeping the
+ * caller's value, and `env -i`.
  */
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +17,7 @@ const path = require('path');
 const log = process.env.GATE_CRASH_LOG;
 if (log) process.on('uncaughtExceptionMonitor', (e) => {
   try {
-    const real = (p) => fs.realpathSync(p);
+    const real = (p) => fs.realpathSync.native(p);   // the JS one keeps a Windows 8.3 name (RUNNER~1), node's own cwd is the long form
     const rel = path.relative(path.join(real(path.join(__dirname, '..')), 'helpers'), real(process.argv[1])).replace(/\\/g, '/');
     const text = String((e && e.stack) || e);
     if (rel.startsWith('..') || path.isAbsolute(rel) || /^(?:\w*Error: )?probe:/m.test(text.split('\n    at ')[0])) return;

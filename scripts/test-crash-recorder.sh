@@ -38,6 +38,15 @@ suite other other/crash.cjs 0; run other
 [ "$rc" = 0 ] && ok "control: a crash outside helpers/ of the tree" || bad "outside: rc $rc: $log"
 suite red helpers/good-gate.cjs 3; run red
 [ "$rc" = 3 ] && ok "control: a red suite keeps its own exit code" || bad "red suite: rc $rc"
+# Windows: the tree reached by its 8.3 short name, the gate started relative to it (review of #1285)
+short="$(command -v cygpath >/dev/null 2>&1 && cygpath -u "$(cygpath -ms "$R")")"
+if [ -n "$short" ] && [ "$short" != "$R" ]; then
+  long="$R"; R="$short"; run broken; R="$long"
+  [ "$rc" = 1 ] && ok "a crash in a tree reached by its short name" || bad "short name: rc $rc: $log"
+else echo "  (no 8.3 short name here: that case runs on Windows)"; fi
+# a fixture line of its own keeps the runner's value
+own="$(grep -naE '(^|[[:space:];])NODE_OPTIONS="' "$_D"/test-*.sh | grep -avF 'NODE_OPTIONS="${NODE_OPTIONS:+')"
+[ -z "$own" ] && ok "no suite replaces NODE_OPTIONS, the recorder stays loaded" || bad "NODE_OPTIONS replaced: $own"
 [ -z "$(find "$TMP" -name '*.log.crash')" ] && ok "no crash file is left behind" || bad "a crash file is left behind"
 # the runner the lints use
 mkdir -p "$TMP/logs"
