@@ -148,8 +148,17 @@ function oddNames(cmd, ps) {
     // arithmetic beside `(( ))`, a value of a `declare -i`, a trap: a write there is no assignment the walk reads
     for (const m of t.matchAll(/\$\[[^\]]*\]|\w\[[^\]]*\]|\$\{\w+(?:\[|:)[^}]*\}|\[\[[\s\S]*?\]\]|\btrap\b[^\n;&|]*|\bfor\s*\(\([^\n]*?\)\)/g)) writes(m[0].replace(/^\$\{\w+/, '').replace(/^\w\[/, ' '));
     for (const m of t.matchAll(/=([A-Za-z_]\w*(?:[-+*\/%]?=|\+\+|--))/g)) writes(m[1]);
-    for (const m of t.matchAll(/\{(\w+)\}[<>]|\bcoproc\s+(\w+)/g)) put(m[1] || m[2]);
-    for (const m of t.matchAll(/\bwait\s[^\n;]*/g)) for (const x of [...m[0].matchAll(/-p\s*(\w+)/g)].slice(wide ? 0 : -1)) put(x[1]);
+    const named = /\{(\w+)\}[<>]|\bcoproc\s+(\w+)|\bwait\s/g; const name = /-p\s*(\w+)/y; let bare = 0;   // bare: up to here no `wait` has a -p
+    for (let m = named.exec(t); m; m = named.exec(t)) {
+      if (m[1] || m[2]) { put(m[1] || m[2]); continue; }
+      if (named.lastIndex <= bare) continue;
+      // `wait ... -p n`: the last -p of the line. By hand: as one pattern a line of many `wait` took seconds
+      const stop = t.slice(named.lastIndex).search(/[\n;]/); const to = stop < 0 ? t.length : named.lastIndex + stop;
+      let at = t.lastIndexOf('-p', to - 1); let x = null;
+      for (; at >= named.lastIndex; at = at ? t.lastIndexOf('-p', at - 1) : -1) { name.lastIndex = at; x = name.exec(t); if (x) break; }
+      if (x) { put(x[1]); named.lastIndex = at + x[0].length; } else bare = to;
+    }
+    if (wide) for (const m of t.matchAll(/\bwait\s[^\n;]*/g)) for (const x of m[0].matchAll(/-p\s*(\w+)/g)) put(x[1]);
   };
   scan(cmd, 0);
   if (cmd.includes('<<')) for (const m of cmd.matchAll(/\$\{(\w+):?=/g)) put(m[1]);   // in a heredoc's body, which the walk takes out
@@ -387,7 +396,10 @@ function targets(command, ps, cwd) {
   const out = reading(command, ps, cwd);
   if (!/\bmerge\b/i.test(String(command || ''))) return out;
   let more;
-  try { wide = true; more = reading(command, ps, cwd); } finally { wide = false; }
+  try { wide = true; more = reading(command, ps, cwd); } catch (e) {   // CHECK-OK: the first answer stays, and the command is held with the error's name
+    if (/\bpr\s+merge\b/i.test(command)) out.blind.push(`gh pr merge, in a command this reader could not finish (${e.name}: ${e.message})`);
+    return out;
+  } finally { wide = false; }
   const has = (list, t) => list.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase());
   const known = out.map((t) => t.nr);
   for (const t of more) if (!has(out, t)) out.push(t);
@@ -649,7 +661,7 @@ function reading(command, ps, cwd) {
         if (words[a] === 'printf' && (args.some((x) => /\\(?!n)/.test(x)) || /%(?![sdbiq%])/.test(args[0] || ''))) { put(out.unread, 'gh pr merge, written by a printf format this reader does not work out'); return; }
         if (words[a] === 'printf' && args.length > 1 && /%/.test(args[0])) {   // printf fills its format once per round of values
           const [form, ...vals] = args; args = [];
-          do { args.push(form.replace(/%(?:[-\d.]*[sdbiq]|%)/g, (x) => (x === '%%' ? '%' : vals.shift() || ''))); } while (vals.length && /%[-\d.]*[sdbiq]/.test(form));
+          let left; do { left = vals.length; args.push(form.replace(/%(?:[-\d.]*[sdbiq]|%)/g, (x) => (x === '%%' ? '%' : vals.shift() || ''))); } while (vals.length && vals.length < left);   // a round that takes no value (`%%s`) is the last
         }
         read(args.join(ps ? '\n' : words[a] === 'printf' ? '' : ' ').replace(ps ? /$^/ : /\\n/g, '\n'), start(), null, [], depth + 1);
       }

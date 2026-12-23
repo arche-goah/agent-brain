@@ -338,6 +338,8 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const c of ["echo 'calls judge() if set' >> notes.md", "git commit -m 'fix: read() for each line'", 'f() if true; then echo hi; fi']) check(`a cd behind a text with () in it: ${c}`, `${c}\ncd ../home && gh ${M} 5 --merge`, 'o/home#5', false, T + '/home');
   for (const c of ['$PY tool.py GH_REPO', '$RUN GH_REPO=o/r x', 'printf "$fmt" GH_REPO']) check(`GH_REPO behind a program in a variable: ${c}`, `export GH_REPO=o/r; ${c}; gh ${M} 5 --merge`, 'o/r#5');
   for (const c of ['Get-Variable *', 'Set-Variable -Name $k -Value 1', "$ExecutionContext.InvokeCommand.InvokeScript('echo $env:GH_REPO')"]) check(`PowerShell, GH_REPO beside a name nobody knows: ${c}`, `$env:GH_REPO='o/r'; ${c}; gh ${M} 5 --merge`, 'o/r#5', true);
+  // the sixth read, at 1627cb70: a printf that has no place for its value never ended
+  for (const [c, want] of [["printf '%%s\\n' x", 'o/r#7'], [`printf '%%s\\ngh ${M} 5 -R o/r\\n' x`, 'o/r#7 o/r#5'], [`printf 'gh ${M} %d -R o/r # %%s\\n' 5 6`, 'o/r#7 o/r#5 o/r#6']]) check(`a written printf with %% in it: ${c}`, `${c} > m.sh; bash m.sh; gh ${M} 7 -R o/r`, want);
   // the third read, at 15e1a55d: a shell in a word without a blank, an option's value taken for a script
   for (const c of ['ssh h "cat|bash" <<E', 'ssh h "cd&&bash" <<E', "ssh h '(bash)' <<E", 'eval "cat|bash" <<E', "eval 'true;bash' <<E", 'bash -oe pipefail <<E', 'su -s /bin/bash deploy <<E', 'ssh h "bash run.sh" <<E', 'docker run -i --entrypoint bash ubuntu <<E', 'ln -s /dev/stdin in; bash in <<E'])
     check(`held as before: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
