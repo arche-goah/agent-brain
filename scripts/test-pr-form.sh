@@ -30,6 +30,8 @@ node "$W" body --text "$T/content.md" --out "$T/body.md" --risk low --risk-why "
   --origin ai-autonomous --model "Opus 5.5" --repo "$T/repo" --trailer "last line" >/dev/null 2>&1
 rc=$?
 [ "$rc" = 0 ] && [ -s "$T/body.md" ] && ok "body: written" || bad "body: rc $rc, no file"
+node "$W" body --text "$T/content.md" --out "$T/odd.md" --risk low --risk-why "a gate that misreads holds the wrong call" --origin operator --repo "$T/repo" > "$T/odd.txt" 2>&1; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/odd.md" ] && grep -q 'operator-ordered' "$T/odd.txt" && ok "body: an origin the gate does not know is refused, the known ones named" || bad "odd origin: rc $rc: $(cat "$T/odd.txt")"
 got=$(node -e '
 const fs=require("fs"),b=fs.readFileSync(process.argv[1],"utf8");
 const crg=require(process.argv[2]+"/helpers/content-review-gate.cjs"),ik=require(process.argv[2]+"/helpers/instance-key-gate.cjs");

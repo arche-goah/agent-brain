@@ -407,7 +407,8 @@ elif pairs=$("$PY" "$SELFDIR/mutation-probe.py" --root . --dirs "$dirs" --list 2
     case "
 $pairs" in *"
 $f <- "*) continue;; esac
-    echo "  ??  $(basename "${f%.*}")"
+    own=""; grep -q -- '--selftest' "$f" && own=" (has a --selftest of its own)"
+    echo "  ??  $(basename "${f%.*}")$own"
     unproven=$((unproven + 1))
   done
 else

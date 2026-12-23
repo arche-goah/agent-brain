@@ -175,12 +175,13 @@ rm -rf "$TMP/brain/core" "$TMP/brain/docs/maintenance"
 mkdir -p "$TMP/brain/scripts/hooks"
 for g in by-shell by-node by-header by-suffix none only-mentioned; do printf 'process.exit(0);\n' > "$TMP/brain/scripts/hooks/$g-gate.cjs"; done
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/brain/scripts/test-by-shell-gate.sh"
+printf 'if (process.argv[2] === "--selftest") process.exit(0);\n' > "$TMP/brain/scripts/hooks/none-gate.cjs"
 printf '// only-mentioned-gate is named here and not covered\nprocess.exit(0);\n' > "$TMP/brain/scripts/test-by-node-gate.cjs"
 printf '#!/usr/bin/env python3\n# covers: by-header-gate\n' > "$TMP/brain/scripts/test-other-name.py"
 printf '#!/usr/bin/env python3\n' > "$TMP/brain/scripts/by-suffix-gate-test.py"
 nf=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
 got=$(sed -n '/^mechanisms without a fixture/,/^$/p' <<<"$nf" | sed -n 's/^  ??  //p' | sort | tr '\n' ' ')
-[ "$got" = "none-gate only-mentioned-gate " ] && ok "only mechanisms no suite covers are named, whatever the suite's language or name" || bad "without a fixture: '$got'"
+[ "$got" = "none-gate (has a --selftest of its own) only-mentioned-gate " ] && ok "only mechanisms no suite covers are named, whatever the suite's language or name" || bad "without a fixture: '$got'"
 grep -q '^2 mechanism(s) without an effect proof' <<<"$nf" && ok "... and the tally says the same" || bad "tally: $(grep -a 'effect proof' <<<"$nf" | tail -1)"
 rm -rf "$TMP/brain/scripts/hooks" "$TMP/brain"/scripts/*by-*-gate* "$TMP/brain/scripts/test-other-name.py"
 
