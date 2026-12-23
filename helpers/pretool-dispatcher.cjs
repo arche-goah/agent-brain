@@ -43,6 +43,10 @@
  * additionalContext from another gate) are merged into one object - ask before allow, every additionalContext and
  * systemMessage kept, in row order.
  *
+ * ONE ORDER OF A gh CALL (2026-12-23): a shell command goes to the gates with the repo flag behind `gh <sub> <verb> <n>`
+ * (published-text.cjs `ghOrder`). gh takes it in front too, and no gate saw such a merge or post. The call itself runs as
+ * it was written; a gate that answers with an `updatedInput` would hand back the ordered text, none does.
+ *
  * Matcher as the harness reads it: empty or "*" = every tool; letters, digits, _ and | only = an exact name list;
  * anything else = a regular expression tested against the tool name.
  *
@@ -313,9 +317,22 @@ function writeFd(fd, text) {
   }
 }
 
+/** The payload with a shell command's gh calls in the one order every gate reads. */
+function ordered(data, input) {
+  const ti = input && input.tool_input;
+  if (!ti || typeof ti.command !== 'string') return data;
+  try {
+    const command = require('./published-text.cjs').ghOrder(ti.command);
+    if (command === ti.command) return data;   // byte for byte, as before
+    input.tool_input = { ...ti, command };
+    return JSON.stringify(input);
+  } catch (e) { return data; } // CHECK-OK: without the reader every gate judges the text as it was written, none is skipped
+}
+
 async function main(data) {
   let input = null;
   try { input = JSON.parse(data); } catch (e) { input = null; } // CHECK-OK: judged below - every gate gets the same text it got before
+  data = ordered(data, input);
   const tool = input && typeof input.tool_name === 'string' ? input.tool_name : '';
   let gatesData;
   try {
