@@ -197,5 +197,30 @@ case "$o5" in *"vs DECISION 2026-11-30"*) ok "a dated protocol heading counts as
 printf 'Class E: the CI cache key misses the lockfile hash; proposal: add the hash to the cache key.\n' > "$T/clean.md"
 CLAUDE_PROJECT_DIR="$(native "$PR")" node "$H" --proposals "$(native "$T/clean.md")" >/dev/null; [ $? = 0 ] && ok "no hit exits 0" || bad "clean report exit"
 
+# 15. the operator's note on an answer reaches every reader (2026-12-23: a yes the operator took back a minute later
+#     stayed in the register as their decision - `notes` had a writer and no reader). The judge gets it, the deny text,
+#     the context text and the deferral hold show it; an answer without a note reads as before (control).
+NT="$T/note"; mkdir -p "$NT/.claude/rules"; printf '{"register":"reg.jsonl"}' > "$NT/.claude/rules/decision-register.json"
+QN='Grid overlay for the stage plan: shall it be built in this session?'
+QD='Lamp order for the foyer: shall it be placed today?'
+notepost() { printf '{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","session_id":"%s","cwd":"/x","tool_input":{"questions":[{"question":"%s"}]},"tool_response":{"answers":{"%s":"%s"},"annotations":{"%s":{"notes":"%s"}}}}' "$1" "$2" "$2" "$3" "$2" "$4" | CLAUDE_PROJECT_DIR="$(native "$NT")" run; }
+notepost s-note "$QN" 'Yes, build it here' 'taken back, wrong window'
+notepost s-def "$QD" 'Later' 'after the rehearsal'
+grep -q '"notes":"taken back, wrong window"' "$NT/reg.jsonl" && ok "post writes the operator's note" || bad "note not written: $(tail -2 "$NT/reg.jsonl")"
+printf '%s\n' '{"date":"2026-11-01","session":"s-plain","question":"Stage plan print: shall the grid overlay be printed on paper?","answer":"Yes, on paper","notes":""}' >> "$NT/reg.jsonl"
+# a model stub that keeps what it was asked
+printf 'let b="";process.stdin.on("data",(d)=>{b+=d});process.stdin.on("end",()=>{require("fs").writeFileSync(process.env.STUB_BODY,b);process.stdout.write(process.env.STUB_OUT||"")});\n' > "$T/stub-body.cjs"
+notepre() { printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","session_id":"%s","tool_input":{"questions":[{"question":"%s"}]}}' "$1" "$2" | CLAUDE_PROJECT_DIR="$(native "$NT")" DECISION_REGISTER_BIN="$(native "$T/stub-body.cjs")" STUB_BODY="$(native "$T/body.txt")" run; }
+out="$(STUB_OUT='{"same":[]}' notepre s-ask 'Grid overlay for the stage plan: build it in this session now?')"
+case "$out" in *additionalContext*'Yes, build it here'*'note: \"taken back, wrong window\"'*) ok "the context text shows the note with its answer";; *) bad "context without the note: $out";; esac
+case "$out" in *'Yes, on paper'*) ok "control: the answer without a note is still a candidate";; *) bad "the plain answer is no candidate: $out";; esac
+[ "$(printf %s "$out" | grep -ao 'note: ' | wc -l)" -eq 1 ] && ok "control: an answer without a note gets no note line" || bad "note lines: $out"
+grep -q "^NOTE 1 (the operator's own note on ANSWER 1 .*taken back, wrong window" "$T/body.txt" && ok "the judge reads the note" || bad "judge body without the note: $(cat "$T/body.txt" | tail -8)"
+[ "$(grep -c '^NOTE ' "$T/body.txt")" -eq 1 ] && ok "control: the judge gets no note line for the plain answer" || bad "judge note lines: $(grep -c '^NOTE ' "$T/body.txt")"
+out="$(STUB_OUT='{"same":[{"n":1,"object":"grid overlay","choice":"build it here"}]}' notepre s-ask2 'Grid overlay for the stage plan: build it in this session now?')"
+case "$out" in *'"permissionDecision":"deny"'*'Yes, build it here'*'note: \"taken back, wrong window\"'*) ok "the deny text shows the note with its answer";; *) bad "deny without the note: $out";; esac
+out="$(notepre s-def 'Lamp order for the foyer: place it now?')"
+case "$out" in *'"permissionDecision":"deny"'*deferred*'note: \"after the rehearsal\"'*) ok "the deferral hold shows the note with its answer";; *) bad "deferral hold without the note: $out";; esac
+
 [ "$fail" = 0 ] && echo "test-decision-register: all passed" || echo "test-decision-register: FAILURES"
 exit "$fail"
