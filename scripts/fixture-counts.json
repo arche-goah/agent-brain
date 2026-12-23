@@ -30,6 +30,7 @@
   "test-public-text-guard.sh": 106,
   "test-published-text.sh": 23,
   "test-question-codes.sh": 41,
+  "core-check-test.py": 151,
   "test-recall-gate.sh": 13,
   "test-release-freeze-gate.sh": 44,
   "test-release.sh": 16,

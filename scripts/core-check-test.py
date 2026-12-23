@@ -317,6 +317,27 @@ def ledx(i, exit_kind, text):
             "exit_text": text, "prs": [], "requests": []}
 
 
+small = dict(pr(CORE, 60), base="train/next", risk="medium")
+check("pr:" + CORE + "#60" not in {x["id"] for x in run([small])["checks"]["C1"]["rows"]},
+      "must NOT flag: a medium PR into the rolling branch waits for CI, not for a review")
+for label, extra in (("high risk", {"risk": "high"}), ("no Risk line", {"risk": ""}), ("into main", {"base": "main"})):
+    check("pr:" + CORE + "#60" in {x["id"] for x in run([dict(small, **extra)])["checks"]["C1"]["rows"]},
+          f"control: {label} without a request is still flagged")
+with tempfile.TemporaryDirectory(prefix="core-check-own-") as own_root:
+    own_rules = Path(own_root) / ".claude" / "rules"
+    own_rules.mkdir(parents=True)
+    check(cc.instance_config(own_root, CFG) == {}, "no instance file: the core's words only")
+    (own_rules / "core-check.json").write_text(json.dumps({"_comment": "x", "session_owner_patterns": ["\\ban die \\S+-Sitzung\\b"]}), encoding="utf-8")
+    t = table([ledx("s9", "other-side", "- goes an die Druck-Sitzung")])
+    check("ledger:s9" not in {x["id"] for x in cc.judge(t, CFG, NOW)["checks"]["C3"]["rows"]}, "control: without the instance's words it is not seen")
+    t["config"] = cc.instance_config(own_root, CFG)
+    check("ledger:s9" in {x["id"] for x in cc.judge(t, {**CFG, **t["config"]}, NOW)["checks"]["C3"]["rows"]}
+          and len(t["config"]["session_owner_patterns"]) == len(CFG["session_owner_patterns"]) + 1,
+          "the instance's words are added to the core's")
+names = {"agent-brain": CORE}
+check(cc.pr_refs(f"- {CORE}#41 at abc, https://github.com/{CORE}/pull/42 and agent-brain#43", "", names, {})
+      == [f"{CORE}#41", f"{CORE}#42", f"{CORE}#43"], "PR references: owner/repo#N, the URL and repo#N")
+check(cc.pr_refs("other/thing#44 and x/y/agent-brain#45", "", names, {}) == [], "must NOT read: another repo, a deeper path")
 res = run([req("core/request-n.md", [], ["beta-old"], created_h=5)])
 check(c3(res)[0] == {"request:core/request-n.md"} and res["checks"]["C3"]["verdict"] == "RED",
       "a request whose every addressee is idle > 7 d, no person: audience: RED")
@@ -474,6 +495,11 @@ check(not res["checks"]["C8"]["rows"], "must NOT flag: the row began after the o
 res = run([req("core/request-s.md", [], ["beta-win"], created_h=40)],
           results=[dict(BETA_RESULT, row_ids=["request:core/request-s.md"])])
 check(not res["checks"]["C8"]["rows"], "must NOT flag: the other party's run lists the row")
+t = table([], results=[])
+t["contributors"] = ["alpha"]
+check(not cc.judge(t, CFG, NOW)["checks"]["C8"]["rows"], "must NOT flag: a party outside core-contributors owes no run")
+t["contributors"] = ["alpha", "beta"]
+check([x["id"] for x in cc.judge(t, CFG, NOW)["checks"]["C8"]["rows"]] == ["party:beta"], "a contributor without a run: RED")
 res = run([], self_dev="alpha-mac", sources=SOURCES_OK[:3], results=[BETA_RESULT])
 check(any(x["id"] == "party:alpha" for x in res["checks"]["C8"]["rows"]),
       "this run is incomplete and the own party has no complete result: own party RED too")
@@ -546,6 +572,17 @@ try:
     check(cc.due_line(td / "nowhere", NOW, "alpha-mac", dcfg).startswith("core check NOT checked: shared memory not readable"),
           "shared memory unreadable: NOT checked, with why")
     check(cc.due_line(td, NOW, "", dcfg).startswith("core check NOT checked: no instance id"), "no instance id: NOT checked")
+    # --start: what the session start prints
+    check(cc.start_line(td, NOW, "alpha-mac", dcfg) == "", "start: silent while no run is due")
+    check(cc.start_line(td, NOW, "beta-win", dcfg) == "", "start: the other party's run 1 d ago, silent there too")
+    (folder / "b.md").unlink()
+    line = cc.start_line(td, NOW, "beta-win", dcfg)
+    check(line.startswith("!! core check due") and "core-check.py run" in line, "start: due names the one command")
+    (td / "parties.json").write_text(json.dumps(dict(parties_json, groups={"core-contributors": ["person:alpha"]})), encoding="utf-8")
+    check(cc.start_line(td, NOW, "beta-win", dcfg) == "", "start: silent for a party outside core-contributors")
+    check(cc.start_line(td, NOW + timedelta(days=9), "alpha-mac", dcfg).startswith("!! core check OVERDUE"), "start: a contributor's overdue run is said")
+    check(cc.start_line(td, NOW, "nobody", dcfg) == "" and cc.start_line(td / "nowhere", NOW, "alpha-mac", dcfg) == "",
+          "start: silent for a brain outside the shared memory")
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "due", str(td / "nowhere")],
                        capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, SHARED_MEMORY_SELF="alpha-mac"))
     check(p.returncode == 0 and p.stdout.strip().startswith("core check NOT checked"), "CLI due: one line, exit 0")
