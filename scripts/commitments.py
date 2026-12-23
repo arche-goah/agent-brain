@@ -165,7 +165,7 @@ def scan_session(path, patterns, stop, first, retract=()):
                     continue
                 for sent in re.split(r"(?<=[.!?])\s+|\n+", block.get("text") or ""):
                     # quoted text is mention, not commitment ("words like 'from now on'")
-                    bare = re.sub(r"„[^“”]*[“”]|\"[^\"]*\"|`[^`]*`|'[^']{3,}'", " ", sent)
+                    bare = re.sub(r"„[^“”\"]*[“”\"]|\"[^\"]*\"|`[^`]*`|'[^']{3,}'", " ", sent)
                     if any(re.search(p, bare, re.I) for p in patterns) and any(re.search(p, bare, re.I) for p in first):
                         found.append((ts, sent.strip()))
                         turn.append(found[-1])

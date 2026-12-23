@@ -226,9 +226,28 @@ with tempfile.TemporaryDirectory() as td:
        line_in(out, "LAPSED:"))
     ok("a decision without a date counts as none", line_in(out, "NODATE:").startswith("!! ")
        and "decide: block" in line_in(out, "NODATE:"), line_in(out, "NODATE:"))
+    # an `until` that is no YYYY-MM-DD date is no decision, and is said (review of #1258)
+    cfg = root / ".claude/rules/stop-checks.json"
+    good = cfg.read_text(encoding="utf-8")
+    for odd in ("31.12.2026", "2026/12/31", 20271231, "2026-12-31T10:00", "2026-13-45"):
+        cfg.write_text(json.dumps({"checks": [
+            {"label": lab, "marker": f"{lab}-GATE", "cmd": f"core/helpers/{lab[0].lower()}.cjs", "mode": "record",
+             "decided": dict(dec, until=odd)} for lab in ("KEPT", "BLIND")]}), encoding="utf-8")
+        res = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                             capture_output=True, text=True, encoding="utf-8")
+        ok(f"until {odd!r} is no decision: both logs are due and the odd date is named",
+           res.returncode == 0 and "2 with a decision due" in res.stdout and res.stdout.count("no date as YYYY-MM-DD") == 2,
+           res.stdout + res.stderr)
+    cfg.write_text(json.dumps({"checks": [{"label": "KEPT", "marker": "KEPT-GATE", "cmd": "core/helpers/k.cjs", "mode": "record",
+                                           "decided": {k: v for k, v in dec.items() if k != "on"}}]}), encoding="utf-8")
+    res = subprocess.run([sys.executable, str(REPORT), "--root", str(root), "--days", "14", "--today", "2026-12-15"],
+                         capture_output=True, text=True, encoding="utf-8")
+    ok("a real until without `on` is named for what is missing, not as an odd date",
+       "not when it was taken" in res.stdout and "no date as" not in res.stdout, res.stdout + res.stderr)
+    cfg.write_text(good, encoding="utf-8")
     ok("summary counts the lapsed and the undated one", "5 recorder(s), 3 with a decision due" in out, out)
 
 if fails:
     print(f"recorder-report-test: {len(fails)} FAILURE(S)")
     sys.exit(1)
-print("recorder-report-test: all 22 fixtures passed")
+print("recorder-report-test: all 28 fixtures passed")

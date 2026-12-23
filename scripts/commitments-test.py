@@ -89,6 +89,9 @@ check(r["found"] == 0, "a sentence about a tool is not a commitment")
 r = run([say('The tool looks for phrases like "from now on I will" in replies.')])
 check(r["found"] == 0, "a quoted mention is not a commitment")
 
+r = run([say('The report names the sentence \u201efrom now on I will do it" once.')])
+check(r["found"] == 0, "a quote opened low and closed with a straight mark is a mention too")
+
 r = run([say("Ab jetzt sage ich im Chat Tiefenpruefung.")])
 check(r["found"] == 0, "German phrasing needs instance data")
 check(r.get("phrasing") == "english-only", "a run without instance phrasing says it checked English only")

@@ -403,7 +403,8 @@ got="$(node "$M" "$(native "$f")" "$(native "$NONE")" --why)"
   && ok "--why after a question answered in the ask window ends like the value (the mode stands, #672)" || bad "--why ask window: $got"
 
 # 2026-11-23, macOS instance: `autonomous-mode.cjs status` printed the start state as if measured.
-for miss in status "$(native "$T/not-there.jsonl")" ""; do
+mkdir -p "$T/a-folder.jsonl"   # a folder of that name is no transcript (review of #1255)
+for miss in status "$(native "$T/not-there.jsonl")" "$(native "$T/a-folder.jsonl")" ""; do
   got="$(node "$M" "$miss" "$(native "$NONE")" 2>&1)"; rc=$?
   { [ "$rc" = 2 ] && printf '%s' "$got" | grep -aq 'not measured' && ! printf '%s\n' "$got" | grep -aqxE 'autonomous|interactive'; } \
     && ok "no transcript at '${miss##*/}': no verdict, exit 2" || bad "missing transcript '$miss': rc=$rc $got"
