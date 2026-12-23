@@ -129,6 +129,42 @@ check('PowerShell: a list from a program', `foreach ($n in (gh pr list --limit 9
 check('PowerShell: the loop ends at its brace', `foreach ($n in 1,2) { gh pr view $n -R o/r }; $n = 7; gh ${M} $n -R o/r`, 'o/r#7', ...P);
 check('PowerShell: a value by branch', `if ($a) { $n = 5 } else { $n = 6 }; gh ${M} $n -R o/r`, '!', ...P);
 check('PowerShell: names have no case', `$PR = 5; gh ${M} $pr -R o/r`, 'o/r#5', ...P);
+// second Windows review of #1231: the walk took the last value it read, the shell merges another PR, nothing was said
+for (const [name, line] of Object.entries({
+  'behind && that may not run': `n=5; false && n=1; gh ${M} $n`,
+  'behind a program and &&': `n=5; grep -q x f && n=1; gh ${M} $n`, 'behind ||': `n=5; true || n=1; gh ${M} $n`,
+  'in a pipe stage': `n=5; echo x | n=1; gh ${M} $n`, 'in the first pipe stage': `n=5; n=1 | cat; gh ${M} $n`, 'in the background': `n=5; n=1 & gh ${M} $n`,
+  'let': `n=4; let n=n+1; gh ${M} $n`, 'let in quotes': `n=4; let "n = n + 1"; gh ${M} $n`, '(( ))': `n=4; (( n = n + 1 )); gh ${M} $n`, '((n++))': `n=4; ((n++)); gh ${M} $n`,
+  '$(( ))': `n=4; echo $((n+=1)); gh ${M} $n`, 'printf -v': `n=1; printf -v n %s 5; gh ${M} $n`, 'eval': `n=1; eval n=5; gh ${M} $n`, 'eval in quotes': `n=1; eval "n=5"; gh ${M} $n`,
+  'a function': `f() { n=5; }; n=1; f; gh ${M} $n`, 'a function by its word': `function f { n=5; }; n=1; f; gh ${M} $n`,
+  'a loop value a function changes': `f() { n=9; }; for n in 5 6; do f; gh ${M} $n; done`,
+  'source': `n=1; source <(echo n=5); gh ${M} $n`, 'the dot': `n=1; . ./v.sh; gh ${M} $n`, 'a here-string': `n=1; read n <<< 5; gh ${M} $n`,
+  'mapfile': `n=1; mapfile -t n < f; gh ${M} $n`, 'an array': `n=1; n[0]=5; gh ${M} $n`, 'a default that is set': `n=; echo \${n:=5}; gh ${M} $n`,
+  'declare -n': `n=1; declare -n x=n; x=5; gh ${M} $n`, 'declare -i': `n=4; declare -i n+=1; gh ${M} $n`, 'n+=': `n=1; n+=2; gh ${M} $n`,
+  'a group behind &&': `n=5; false && { echo a; n=1; }; gh ${M} $n`, 'a group in a pipe': `n=5; { n=1; } | cat; gh ${M} $n`,
+  'a loop in a pipe': `n=1; for n in 5 6; do echo $n; done | cat; gh ${M} $n`, 'an if in a pipe': `n=5; if t; then n=1; else n=1; fi | cat; gh ${M} $n`,
+  'let in a loop body': `n=5; for i in 1 2; do gh ${M} $n; let n=n+1; done`, 'eval in a loop body': `n=5; for i in 1 2; do gh ${M} $n; eval "n=$i"; done`,
+})) check(`only while it runs: ${name}`, `${line} -R o/r`.replace(/(; done|)( -R o\/r)$/, (all, d, r) => (d ? all.replace(/^; done/, '; done #') : r)), '!', ...H);
+for (const [name, line] of Object.entries({
+  '$n += 1': '$n = 4; $n += 1', '$n ++': '$n = 4; $n ++', '$n++': '$n = 4; $n++', 'Set-Variable': '$n = 1; Set-Variable -Name n -Value 5', 'sv': '$n = 1; sv n 5',
+  'a cast': '$n = 1; [int]$n = 5', 'two at once': '$n = 1; $a, $n = 3, 5', '-OutVariable': '$n = 1; echo 5 -OutVariable n', 'iex': "$n = 1; iex '$n = 5'",
+  'dot-sourced': '$n = 1; . ./v.ps1', '&&': '$n = 5; x && $n = 1', '$script:': '$n = 1; if ($a) { $script:n = 5 }',
+})) check(`PowerShell, only while it runs: ${name}`, `${line}; gh ${M} $n -R o/r`, '!', ...P);
+check('PowerShell: a counter in a block', `$n = 5; while ($n -lt 7) { gh ${M} $n -R o/r; $n += 1 }`, '!', ...P);
+// controls: what stays known
+check('a value in front of the call is not yet its own', `n=5; n=1 gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('... and unknown without one before', `NO_SUCH_VARIABLE_HERE=1 gh ${M} $NO_SUCH_VARIABLE_HERE -R o/r`, '!', ...H);
+check('control: a chain that sets and merges', `cd ${clone} && n=5 && gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('control: set again behind an eval', `eval "$(x)"; n=5; gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('control: a number behind a file read in', `source ~/.zshrc; gh ${M} 5`, 'o/home#5', ...H);
+check('control: a function beside a value set once', `f() { echo "$1"; }; n=5; f a; gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('control: another name changes', `n=5; i=1; let i=i+1; ((i++)); printf -v s %s x; gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('control: a pipe behind the call', `n=5; gh ${M} $n -R o/r 2>&1 | tail -1`, 'o/r#5', ...H);
+check('control: a loop in a pipe that merges', `for n in 5 6; do gh ${M} $n -R o/r; done | tee log`, 'o/r#5 o/r#6', ...H);
+check('control: a group', `{ n=5; gh ${M} $n -R o/r; }`, 'o/r#5', ...H);
+check('control: unset GH_REPO', `GH_REPO=o/x; unset GH_REPO; gh ${M} 5`, 'o/home#5', ...H);
+check('control: a here-string a shell runs', `bash <<< "gh ${M} 5 -R o/r"`, 'o/r#5', ...H);
+check('control: PowerShell, another name changes', `$n = 5; $i = 1; $i += 1; gh ${M} $n -R o/r`, 'o/r#5', ...P);
 for (const f of ['-sR o/r', '-dR o/r', '-sdR o/r', '-dRo/r']) check(`the repo flag in a bundle: ${f}`, `gh ${M} 5 ${f}`, 'o/r#5', ...H);
 check('a loop name that is no name', `for [ in 5; do gh ${M} $n -R o/r; done`, '!', ...H);
 {
