@@ -91,8 +91,13 @@ run() { # engine tool transcript [file_path] [agent_id]
   # JSON built by node from argv (escaping; a printf-built input broke on a double quote, 2026-11-02)
   inp=$(node -e 'const a=process.argv;const o={tool_name:a[1],tool_input:{file_path:a[2]},transcript_path:a[3]};if(a[4])o.agent_id=a[4];process.stdout.write(JSON.stringify(o))' \
     "$2" "${4:-}" "$(native "$T/$3")" "${5:-}")
-  printf '%s' "$inp" | CLAUDE_PROJECT_DIR="$NT/proj" SKILL_GATE_HOME="$NT/fakehome" node "$1" 2>/dev/null \
-    | grep -aq '"permissionDecision":"deny"' && echo block || echo allow
+  printf '%s' "$inp" | verdict "$1"
+}
+verdict() { # gate, input on stdin: block, allow, or crash - a gate that ends with an error answers nothing and is no "allow"
+  local out rc
+  out=$(CLAUDE_PROJECT_DIR="$NT/proj" SKILL_GATE_HOME="$NT/fakehome" node "$1" 2>"$T/stderr"); rc=$?
+  if [ "$rc" -ne 0 ]; then echo "crash rc=$rc: $(grep -am1 Error "$T/stderr")"; return; fi
+  case "$out" in *'"permissionDecision":"deny"'*) echo block;; *) echo allow;; esac
 }
 expect() { # want tool transcript [file_path] label [agent_id]
   local want=$1 tool=$2 tr=$3 fp=$4 label=$5 aid=${6:-} got
@@ -111,6 +116,12 @@ expect allow mcp__td__create_node   loaded-qualified.jsonl "" "Skill call, quali
 expect allow mcp__td__create_node   loaded-bare.jsonl      "" "Skill call, bare name"
 expect allow mcp__td__create_node   loaded-slash.jsonl     "" "slash command"
 expect allow mcp__td__create_node   loaded-read.jsonl      "" "Read of the SKILL.md (agent without Skill tool)"
+# the same file through a link to its folder (one path comparison for every gate, 2026-12-23)
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$NT/fakehome/.claude/plugins/cache/mk/tdp/1.0/skills/td-core" "$NT/other-name"
+readcall "$NT/other-name/SKILL.md" > "$T/loaded-link.jsonl"
+expect allow mcp__td__create_node   loaded-link.jsonl      "" "Read of the SKILL.md under another name of its folder"
+readcall "$NT/proj/.claude/skills/another/SKILL.md" > "$T/read-another.jsonl"
+expect block mcp__td__create_node   read-another.jsonl     "" "Read of another skill's SKILL.md does not count"
 expect allow mcp__other__x          empty.jsonl            "" "undeclared tool stays silent"
 expect allow Bash                   empty.jsonl            "" "plugin disabled in a higher settings layer is not read"
 expect block Edit                   empty.jsonl "$NT/proj/a.py" "project skill with a path filter: .py edit blocks"
@@ -135,8 +146,7 @@ skillcall "probe-skill" > "$T/loaded-probe.jsonl"
 cmdrun() { # tool command transcript
   rm -f "$P/.claude-state/skill-gate-handed.jsonl"
   printf '{"tool_name":"%s","tool_input":{"command":"%s"},"transcript_path":"%s"}' "$1" "$2" "$(native "$T/$3")" \
-    | CLAUDE_PROJECT_DIR="$NT/proj" SKILL_GATE_HOME="$NT/fakehome" node "$GATE" 2>/dev/null \
-    | grep -aq '"permissionDecision":"deny"' && echo block || echo allow
+    | verdict "$GATE"
 }
 [ "$(cmdrun Bash 'python3 osc-router.py --listen 9000' empty.jsonl)" = block ] && ok "a Bash command matching load-before-commands needs the skill" || bad "Bash command not gated"
 [ "$(cmdrun Monitor 'bash artnet-probe.sh' empty.jsonl)" = block ] && ok "a Monitor command is gated the same way" || bad "Monitor command not gated"
@@ -163,8 +173,8 @@ rm -f "$P/.claude-state/skill-gate-handed.jsonl"
 
 # fail-open: no transcript on disk
 got=$(printf '{"tool_name":"mcp__td__x","tool_input":{},"transcript_path":"%s"}' "$NT/missing.jsonl" \
-  | CLAUDE_PROJECT_DIR="$NT/proj" SKILL_GATE_HOME="$NT/fakehome" node "$GATE" | grep -ac deny)
-[ "$got" = 0 ] && ok "fail-open without a transcript" || bad "fail-open without a transcript"
+  | verdict "$GATE")
+[ "$got" = allow ] && ok "fail-open without a transcript" || bad "fail-open without a transcript"
 
 [ "$flipped" = "$must_block" ] && ok "negative control: all $must_block blocking cases allow under the stub" \
   || bad "negative control: only $flipped of $must_block blocking cases flip under the stub"

@@ -379,12 +379,16 @@ has "generated pages: an OPEN.md two levels down is a write" "$out" "shm/deep/to
 mkdir -p "$T/cfgw/sessions"
 node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({pid:4711,sessionId:"s-w",name:"w",cwd:process.argv[2].toUpperCase()}))' "$(native "$T/cfgw/sessions/4711.json")" "$(native "$B5")"
 seen() { CLAUDE_CONFIG_DIR="$(native "$T/cfgw")" SESSION_AREAS_ALIVE=4711 node -e 'Object.defineProperty(process,"platform",{value:process.argv[3]});process.stdout.write(String(require(process.argv[1]).sessions(process.argv[2],Date.now()).filter((s)=>s.id==="s-w").length))' "$(native "$G")" "$(native "$B5")" "$1"; }
-n=$(seen win32); [ "$n" = 1 ] && ok "windows: a session whose folder differs in letter case is seen" || bad "windows: letter case hides a session ($n)"
+# The folder is there, so the disk names it: the case needs a disk that takes both spellings for one folder (Linux: none).
+if [ -d "$(printf '%s' "$T/brain5" | tr '[:lower:]' '[:upper:]')" ]; then
+  n=$(seen win32); [ "$n" = 1 ] && ok "windows: a session whose folder differs in letter case is seen" || bad "windows: letter case hides a session ($n)"
+else echo "  SKIP a folder in two letter cases: this disk tells them apart"; fi
 # 2026-12-23: the same on macOS, whose volumes ignore letter case too. The folder is one that is not on the disk: for an
 # existing one the disk gives the name, whatever platform is set by hand
 node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({pid:4711,sessionId:"s-w",name:"w",cwd:process.argv[2]+"/GONE"}))' "$(native "$T/cfgw/sessions/4711.json")" "$(native "$B5")"
 gone() { CLAUDE_CONFIG_DIR="$(native "$T/cfgw")" SESSION_AREAS_ALIVE=4711 node -e 'Object.defineProperty(process,"platform",{value:process.argv[3]});process.stdout.write(String(require(process.argv[1]).sessions(process.argv[2]+"/gone",Date.now()).filter((s)=>s.id==="s-w").length))' "$(native "$G")" "$(native "$B5")" "$1"; }
 n=$(gone darwin); [ "$n" = 1 ] && ok "macOS: a session whose folder differs in letter case is seen" || bad "macOS: letter case hides a session ($n)"
+n=$(gone win32); [ "$n" = 1 ] && ok "windows: ... a folder that is not on the disk too" || bad "windows: letter case hides a session whose folder is gone ($n)"
 n=$(gone linux); [ "$n" = 0 ] && ok "elsewhere another letter case is another folder" || bad "linux: letter case ignored ($n)"
 # one folder under two names (a link; on Windows also an 8.3 short name) is one folder: a session started there is a peer,
 # and what it claimed cannot be claimed again

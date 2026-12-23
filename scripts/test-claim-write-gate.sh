@@ -105,9 +105,22 @@ link "$ROOT" "$ROOT/docs/toroot"; rec me "{\"path\":\"$ROOT/docs/toroot\",\"note
 [[ "$(run "$ROOT/docs/a.md")" == *'"deny"'* ]] && ok "an own claim that is the root under a deeper name does not beat the peer's: deny" || bad "a link to the root beats the peer's claim"
 rec me ''; rec peer "null,{\"path\":\"$ROOT/docs\",\"note\":\"docs\"}"
 [[ "$(run "$ROOT/docs/a.md")" == *'"deny"'* ]] && ok "a claim beside an entry that is none: deny" || bad "a null entry opens the claim"
-SP="$(native "$HERE/../helpers/same-path.cjs")"
+SP="$(native "$HERE/../helpers/same-path.cjs")"; NT="$(native "$T")"
 [ "$(node -e 'const s=require(process.argv[1]);process.stdout.write(String(s.real("/x/"+"d/".repeat(9000)+"a").length>9000))' "$SP" 2>&1)" = true ] && ok "a path of 9000 folders is answered, not thrown at" || bad "a very deep path throws"
-[ "$(node -p process.platform)" = win32 ] || [ "$(node -e 'const s=require(process.argv[1]);process.stdout.write(String(s.same("/x/docs"+String.fromCharCode(92)+"a.md","/x/docs/a.md")))' "$SP")" = false ] && ok "a backslash is a letter of the name outside Windows" || bad "a backslash taken for a slash"
+if [ "$(node -p process.platform)" = win32 ]; then echo "  SKIP a backslash as a letter of the name: on Windows it is a separator"
+elif [ "$(node -e 'const s=require(process.argv[1]);process.stdout.write(String(s.same("/x/docs"+String.fromCharCode(92)+"a.md","/x/docs/a.md")))' "$SP")" = false ]; then ok "a backslash is a letter of the name outside Windows"; else bad "a backslash taken for a slash"; fi
+# follow-ups of #1269 (2026-12-23)
+rec peer "{\"path\":{\"toString\":1}},{\"path\":\"$ROOT/docs\",\"note\":\"docs\"}"
+[[ "$(run "$ROOT/docs/a.md")" == *'"deny"'* ]] && ok "a claim beside an entry whose path is no text: deny" || bad "a path that is no text opens the claim"
+runps() { node -e 'process.stdout.write(JSON.stringify({session_id:"me",tool_name:"PowerShell",tool_input:{command:process.argv[1]},cwd:process.argv[2]}))' "$1" "$ROOT" | node "$GATE"; }
+[[ "$(runps 'echo x > docs\a.md')" == *'"deny"'* ]] && ok "PowerShell: a redirect with a backslash into the claim: deny" || bad "PowerShell: a backslash redirect passes"
+[ -z "$(runps 'echo x > other\a.md')" ] && ok "control: PowerShell, a folder beside the claim: pass" || bad "PowerShell: beside the claim held"
+rec peer '{"path":"/","note":"all"}'
+[[ "$(run "/one/a.md")" == *'"deny"'* ]] && ok "a claim on the root of the disk holds what lies in it" || bad "a claim on the root holds nothing"
+rec peer "{\"path\":\"$ROOT/docs\",\"note\":\"docs\"}"
+forms() { node -r "$NT/$1.cjs" -e 'const s=require(process.argv[1]);process.stdout.write(["/c/w/a.md","/mnt/c/w/a.md","/cygdrive/C/w/a.md","/code/w/a.md"].map((p)=>s.same(p,"C:/w/a.md")).join(" "))' "$SP"; }
+[ "$(forms win32)" = "true true true false" ] && ok "win32: /c/x, /mnt/c/x and /cygdrive/c/x are C:/x, /code/x is not" || bad "win32: drive forms: $(forms win32)"
+[ "$(forms linux)" = "false false false false" ] && ok "control: linux, /c/x is a folder of its own" || bad "linux: drive forms: $(forms linux)"
 # the wiring: claim-write-gate runs on Bash too, root-cause-gate --pre does not (2026-12-05, PR wiring); the PreToolUse
 # gates are rows of hooks/pretool-gates.json since 2026-12-09 (one dispatcher runs them)
 HJ="$(native "$HERE/../hooks/pretool-gates.json")"

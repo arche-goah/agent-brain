@@ -53,14 +53,15 @@ process.stdin.on('end', () => {
     // had claimed; this gate saw only Write/Edit). The targets come from the command's structure (shell-segments
     // writeTargets): redirections, tee, cp/mv destinations, sed -i, inline code that writes - never a quoted pattern.
     const targets = isShell(input.tool_name)
-      ? writeTargets(String(ti.command || ''), input.cwd || root)
+      // PowerShell reads a backslash as a separator on every OS
+      ? writeTargets(String(ti.command || ''), input.cwd || root).map((t) => (input.tool_name === 'PowerShell' ? t.replace(/\\/g, '/') : t))
       : [ti.file_path || ti.notebook_path].filter(Boolean);
     if (!targets.length) hookExit(0);
     const me = input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '';
     const now = process.env.SESSION_AREAS_NOW ? Date.parse(process.env.SESSION_AREAS_NOW) : Date.now();
     const all = sessions(root, now);
     // a record with an entry that is no claim keeps its other claims (Windows review of #1269: `claims: [null, ...]` let all pass)
-    const claims = (s) => (Array.isArray(s && s.claims) ? s.claims : []).filter((c) => c && c.path);
+    const claims = (s) => (Array.isArray(s && s.claims) ? s.claims : []).filter((c) => c && c.path && typeof c.path === 'string');
     const mine = claims(all.find((s) => s.id === me));
     for (const file of targets) {
     const f = norm(file);

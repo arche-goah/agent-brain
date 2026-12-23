@@ -13,7 +13,8 @@ const { needless } = require('../helpers/text-in-command.cjs');
 let ok = 0, bad = 0;
 const is = (want, got, name) => { if (want === got) { ok++; console.log('  OK   ' + name); } else { bad++; console.log(`  FAIL ${name}: ${got}`); } };
 const one = (s) => s.replace(/\n/g, '\\n').slice(0, 90);
-const H = (c) => needless('scratch-heredoc', c, 'auto', T);
+const PROJ = path.resolve('/r/proj');
+const H = (c, proj = PROJ) => needless('scratch-heredoc', c, 'auto', proj);
 const X = "<<'X'\nhi\nX";
 const TMP = '/tmp/x';
 const HOMES = 'Us' + 'ers';   // the leak scan reads a written home path
@@ -69,20 +70,35 @@ for (const c of [
   `cat > "${TMP}/a b.bat" ${X}\ncmd /c "${TMP}/a b.bat"`, `cat > "${TMP}/a b.sh" ${X}\nbash "${TMP}/a b.sh"`, `cat > "${TMP}/a b.sh" ${X}\nbash ${TMP}/a\\ b.sh`,
   `cat > "${TMP}/a b.sh" ${X}\nbash -c "bash '${TMP}/A b.sh' --flag"`, `D=${TMP}; cat > "$D/a b.sh" ${X}\nbash "$D/a b.sh"`, `cat > "${TMP}/a b.sh" ${X}\ncat "${TMP}/a b.sh" | bash`,
   `cat > ${TMP}/a.command ${X}\nopen ${TMP}/a.command`, `cat > ${TMP}/a.sh ${X}\ntcsh ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\ncsh ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\nbusybox sh ${TMP}/a.sh`, `cat > ${TMP}/a.bat ${X}\nwinpty ${TMP}/a.bat`,
+  // cmd finds a.bat by `a`; wrappers of macOS and coreutils; a name quoted in its middle or written as a pattern (reviews of #1269)
+  `cat > ${TMP}/a.bat ${X}\ncd ${TMP} && cmd /c a`, `cat > ${TMP}/a.sh ${X}\narch -arch arm64 ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\narch -x86_64 bash ${TMP}/a.sh`,
+  `cat > ${TMP}/a.sh ${X}\ncaffeinate -t 60 -i bash ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\ngtimeout -k 5 60 bash ${TMP}/a.sh`,
+  `cat > ${TMP}/ab.sh ${X}\nbash ${TMP}/a"b".sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/[a].sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/{a,b}.sh`,
+  `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/[[:alpha:]].sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/{x/{a,c},b}.sh`, `cat > ${TMP}/ab.sh ${X}\nbash ${TMP}/{a[bc],x}.sh`, `cat > ${TMP}/a.bat ${X}\ncmd /c ${TMP}/{a,b}`,
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
 ]) is(false, H(c), 'holds: ' + one(c));
+
+// brackets and braces beside a runner that cannot name the written file (second read of #1277)
+for (const c of ['bash run.sh "$' + '{arr[@]}"', "ssh host 'ls /srv/{a,b}'", "sh build.sh --set 'a={x,y}'", 'bash run.sh x[1] {b,c}.sh', 'if [ -d x ]; then bash run.sh; fi',
+  `bash run.sh $${'{'}HOME} {a}`]) is(true, H(`cat > ${TMP}/a.sh ${X}\n${c}`), 'passes: ' + c);
 
 // a temp folder from the environment that is the root or holds the project makes no file of the project a temp file
 const inEnv = (dir, c) => {
   const keys = ['TMPDIR', 'TEMP', 'TMP'], was = keys.map((k) => process.env[k]);
   for (const k of keys) process.env[k] = dir;
-  try { return needless('scratch-heredoc', c, 'auto', '/r/proj'); } finally { keys.forEach((k, i) => { if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]; }); }
+  try { return needless('scratch-heredoc', c, 'auto', PROJ); } finally { keys.forEach((k, i) => { if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]; }); }
 };
 const at = (p) => path.resolve(p).replace(/\\/g, '/');   // with a drive on Windows
 for (const [dir, c] of [['/', `cat > ${at('/r/proj/a')} ${X}`], ['/', `cat > ${at('/q/a')} ${X}`], ['/r/proj', `cat > ${at('/r/proj/a')} ${X}`], ['/r', `cat > ${at('/r/proj/a')} ${X}`],
   ['/', `cat > $TMPDIR/r/proj/a ${X}`], ['/r/proj', `cat > $TMPDIR/a ${X}`], ['/r/proj', `D=$(mktemp -d); cat > $D/a ${X}`]]) is(false, inEnv(at(dir), c), `holds with the temp folder at ${dir}: ` + one(c));
 for (const c of [`cat > ${at('/r/scratch/a')} ${X}`, `cat > $TMPDIR/a ${X}`, `cat > ${TMP}/a ${X}`]) is(true, inEnv(at('/r/scratch'), c), 'passes with a temp folder beside the project: ' + one(c));
+
+// a project that itself lies in a temp folder: its files are the project's, the ones beside it are not
+const inTemp = `${TMP}/wt`;
+is(false, H(`cat > ${inTemp}/docs/a.md ${X}`, inTemp), 'holds: a file of a project that lies in a temp folder');
+is(true, H(`cat > ${TMP}/a.md ${X}`, inTemp), 'passes: a temp file beside that project');
+for (const c of [`cat > ${TMP}/a.bat ${X}\ncmd /c dir`, `cat > ${TMP}/a.sh ${X}\ngtimeout 5 wc ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\ncaffeinate -i ls`]) is(true, H(c), 'passes: ' + one(c));
 
 const M = (c, p) => needless('text-trips-no-ask', c, 'auto', p);
 const proj = (t) => { const d = fs.mkdtempSync(path.join(T, 'p-')); fs.mkdirSync(path.join(d, '.claude')); fs.writeFileSync(path.join(d, '.claude', 'settings.json'), t); return d; };
@@ -94,7 +110,11 @@ is(true, M('git -C /r push origin main; git commit -m "a\nb"', P), 'the command 
 is(false, M('git commit -m "a\nb"', proj('{broken')), 'settings that cannot be read keep the hold');
 const t0 = Date.now(); M('git commit -m "' + ' push x'.repeat(7000) + '\n"', P); H(`cat > ${TMP}/a ${X}\n${'A=1 '.repeat(12000)}ls`); H(`cat > ${TMP}/a "${'\\"'.repeat(24000)} ${X}`);
 // option words and empty lines in a row are read one way only (2026-12-23: two ways each, the time doubled with every repeat)
-for (const [word, again] of [['timeout ', '-k -! '], ['nice ', '-n -5 '], ['A=', '\n\nA=']]) H(`${word}${again.repeat(4000)} x\ncat > a ${X}`);
+for (const [word, again] of [['timeout ', '-k -! '], ['nice ', '-n -5 '], ['arch ', '-e -d '], ['caffeinate ', '-t -w '], ['A=', '\n\nA=']]) H(`${word}${again.repeat(4000)} x\ncat > a ${X}`);
+for (const long of [','.repeat(45000), '['.repeat(45000), '{'.repeat(45000), '{' + ','.repeat(45000), '{a}'.repeat(15000), '{a,b}'.repeat(9000), '{'.repeat(20000) + 'a' + '}'.repeat(20000)]) {
+  const t1 = Date.now(); H(`cat > ${TMP}/a ${X}\nbash x ${long}`);
+  is(true, Date.now() - t1 < 1000, `45,000 letters of ${long.slice(0, 5)} are read at once (${Date.now() - t1} ms)`);
+}
 is(true, Date.now() - t0 < 8000, `the longest text it reads stays below the guard's limit (${Date.now() - t0} ms)`);
 
 console.log(`RESULT ${ok}/${ok + bad}`);
