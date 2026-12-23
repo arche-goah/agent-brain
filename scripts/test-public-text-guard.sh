@@ -623,9 +623,13 @@ expect "two posts, the first text on a continuation line: blocks" block "$T/priv
 gh pr comment 2 -R o/pub --body "ok"'
 expect "two posts, the first text in a substitution: blocks"      block "$T/privclone" "gh pr comment 1 -R o/pub --body \$(cat $NT/named.md); gh pr comment 2 -R o/priv --body ok"
 expect "two posts sharing a folder variable, clean files: passes" allow "$T/privclone" "D=$NT; gh issue comment 1 -R o/pub --body-file \$D/clean.md; gh issue comment 2 -R o/pub --body-file \$D/clean.md"
+# The hook's own folder is a PRIVATE clone with the watch list: read as the shell's folder it would let the text pass
+# (review of #1043: with a folder that is no git repo the old reader was green here too).
+git clone -q "$T/privclone" "$T/privbrain" 2>/dev/null; git -C "$T/privbrain" remote set-url origin git@github.com:o/priv.git
+mkdir -p "$T/privbrain/.claude/rules"; cp "$B/.claude/rules/leak-names.json" "$T/privbrain/.claude/rules/"
 for v in 'git -C "$CLAUDE_PROJECT_DIR" commit -m "zorbalina"' 'cd "$CLAUDE_PROJECT_DIR" && git commit -m "zorbalina"' 'cd "${CLAUDE_PROJECT_DIR}" && gh pr comment 1 --body "zorbalina"'; do
   json=$(CWD="$(native "$T/pubclone")" CMD="$v" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
-  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/privbrain" node "$GATE" >/dev/null 2>&1; rc=$?
   [ "$rc" = 2 ] && ok "a folder only the hook knows, public cwd: blocks ($v)" || bad "$v (rc=$rc, want block)"
 done
 
