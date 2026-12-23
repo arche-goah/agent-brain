@@ -141,15 +141,6 @@
       ]
     },
     {
-      "label": "RECALL",
-      "marker": "RECALL-GATE",
-      "cmd": "core/helpers/recall-gate.cjs",
-      "mode": "record",
-      "args": [
-        "--record"
-      ]
-    },
-    {
       "label": "ABSENCE",
       "marker": "ABSENCE-GATE",
       "subagent": true,
