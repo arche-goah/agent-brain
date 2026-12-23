@@ -150,19 +150,21 @@ def main(argv=None):
         if c.get("counts_blocks") is False:
             print(f"   {head}a log - it blocks nothing by design (counts_blocks: false)")
             continue
-        if rows and not any("would_block" in e for e in rows):
+        countable = not rows or any("would_block" in e for e in rows)
+        dec = c.get("decided") if isinstance(c.get("decided"), dict) else {}
+        decided = bool(dec.get("on") and dec.get("until"))
+        if not countable and not decided:
             due += 1
             print(f"!! {head}blocks NOT countable - no entry carries a would_block field; "
                   "write it in the recorder, or read the log by hand before deciding")
             continue
         blocked = sum(1 for e in rows if e.get("would_block") is True)
-        line = head + f"{blocked} would have blocked"
+        line = head + (f"{blocked} would have blocked" if countable else "blocks NOT countable (no would_block field)")
         # A decision already taken is not due again every scan (operator decision 2026-12-04, macOS instance:
         # eleven recorders printed "decide" in every brain-scan after their decision was on record). The row
         # carries it as data - "decided": {"on", "state", "until", "why"} - and the report stays quiet until
-        # `until`; past it, the decision is due again, with its date.
-        dec = c.get("decided") if isinstance(c.get("decided"), dict) else {}
-        if dec.get("on") and dec.get("until"):
+        # `until`; past it, the decision is due again, with its date. That holds for a log without would_block too.
+        if decided:
             said = f"decided {dec['on']}: {dec.get('state', '?')}"
             if a.today <= str(dec["until"]):
                 print(f"   {line} - {said}, next look {dec['until']}")
