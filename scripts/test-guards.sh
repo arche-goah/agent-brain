@@ -854,6 +854,33 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin read in an if and its else" Bash command "if ! grep -q x m/.claude-plugin/marketplace.json; then echo; else head m/.claude-plugin/marketplace.json; fi" allow
   tr_probe "mechanism-guard/core rule: pin read in a group" Bash command "{ cat m/.claude-plugin/marketplace.json; }" allow
   tr_probe "mechanism-guard/core rule: pin read behind time" Bash command "time cat m/.claude-plugin/marketplace.json" allow
+  # an inline script over several lines is one word: its line breaks and semicolons are no command boundary (the hold of
+  # 2026-12-23, and 5 more of the 28 since 2026-12-01)
+  tr_probe "mechanism-guard/core rule: pin read by inline python over several lines" Bash command "for m in \$M; do python3 -c \"
+import json,sys
+for p in json.load(open('\$m/.claude-plugin/marketplace.json'))['plugins']: print(p['name'])
+\"; done" allow
+  tr_probe "mechanism-guard/core rule: pin read by inline node over several lines" Bash command "node -e \"
+const d=JSON.parse(require('fs').readFileSync('m/.claude-plugin/marketplace.json','utf8'));
+console.log(d)\"" allow
+  tr_probe "mechanism-guard/core rule: pin read into a variable" Bash command "v=\$(jq -r .x m/.claude-plugin/marketplace.json); echo \$v" allow
+  tr_probe "mechanism-guard/core rule: pin edit by inline python over several lines" Bash command "python3 -c \"
+import json
+d=json.load(open('m/.claude-plugin/marketplace.json'))
+json.dump(d,open('m/.claude-plugin/marketplace.json','w'))\"" block
+  tr_probe "mechanism-guard/core rule: pin edit by inline python over several lines, the path in a name" Bash command "python3 -c '
+p=\"m/.claude-plugin/marketplace.json\"
+open(p,\"w\").write(\"\")'" block
+  tr_probe "mechanism-guard/core rule: pin handed to an inline script over several lines (passed before)" Bash command "python3 -c \"
+import sys
+open(sys.argv[1],'w')
+\" m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin edit behind an inline script over several lines" Bash command "python3 -c \"
+print(1)
+\"
+sed -i s/a/b/ m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin edit inside a variable's brackets" Bash command "v=\$(sed -i s/a/b/ m/.claude-plugin/marketplace.json)" block
+  tr_probe "mechanism-guard/core rule: pin edit behind an assignment that runs a command" Bash command "x=\$(cat m/.claude-plugin/marketplace.json) sed -i s/a/b/ m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by sed -i in a loop" Bash command "for m in a b; do sed -i 's/v1/v2/' \$m/.claude-plugin/marketplace.json; done" block
   tr_probe "mechanism-guard/core rule: pin edit by cp in a loop" Bash command "for m in a b; do cp x \$m/.claude-plugin/marketplace.json; done" block
   tr_probe "mechanism-guard/core rule: pin edit by redirect in a loop" Bash command "for m in a b; do cat x > \$m/.claude-plugin/marketplace.json; done" block
