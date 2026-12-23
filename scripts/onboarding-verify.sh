@@ -13,6 +13,10 @@
 # brain found the report lands in the working directory. --out overrides the path.
 set -uo pipefail
 fail=0
+# Python and Node get every path in the system's own form: with Git Bash's path conversion off (MSYS_NO_PATHCONV=1) a
+# /c/... path reaches them as written and opens nothing - check 12 then said "unset" (Windows review of #1274).
+nat() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
+HERE="$(nat "$(dirname "$0")")"
 
 # Resolve the brain FIRST — the report lands inside it.
 BRAIN=""; OUT=""
@@ -96,7 +100,7 @@ if [ -n "$pl_json" ]; then
   # The check is a FILE, not an inline block: the inline predecessor never parsed
   # (shell quoting) and its `|| true` reported that as green — the positive control
   # caught it. Exit 2 = input not understood = UNCHECKED, reported as such, never green.
-  scope_note=$(printf '%s' "$pl_json" | "$PY" "$(dirname "$0")/plugin-scope-check.py"); scope_rc=$?
+  scope_note=$(printf '%s' "$pl_json" | "$PY" "$HERE/plugin-scope-check.py"); scope_rc=$?
 fi
 case "$scope_rc" in
   1) p1=1; scope_note="$scope_note — same plugin enabled in TWO scopes; keep exactly ONE (either scope is fine, see ONBOARDING.md step 2)";;
@@ -108,7 +112,7 @@ check 2 "Plugins" $p1 "core channel=$([ $present -eq 0 ] && echo present || echo
 cache="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache"
 # The core plugin of THIS brain: enabled for it and installed for it (scripts/plugin_records.py). The first folder of
 # that name in the cache could be the other channel, an older version, or another project's (review of #1230).
-bc_dir=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import plugin_records as p; sys.stdout.reconfigure(encoding="utf-8", newline="\n"); print(p.plugin_roots(sys.argv[2]).get("brain-core", ""))' "$(dirname "$0")" "$BRAIN" 2>/dev/null)
+bc_dir=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import plugin_records as p; sys.stdout.reconfigure(encoding="utf-8", newline="\n"); print(p.plugin_roots(sys.argv[2]).get("brain-core", ""))' "$HERE" "$(nat "$BRAIN")" 2>/dev/null)
 # Suites, generically: every cached plugin BESIDES brain-core that ships an MCP
 # server manifest counts as an installed suite (suite shape per CONVENTIONS section 2).
 suite_dirs=$(find "$cache" -maxdepth 5 -name ".mcp.json" -not -path "*brain-core*" 2>/dev/null | xargs -I{} dirname {} 2>/dev/null | sort -u)
@@ -153,7 +157,7 @@ check 4 "Output style" $([ -n "$st" ] && echo 0 || echo 1) "${st:-caveman.md not
 # hook-coverage.py's question, so it answers: a settings scope, or the enabled brain-core plugin
 # whose install ships the hook (the same plugin-record reading as the session start's coverage line).
 hook_at=""
-[ -n "$BRAIN" ] && [ -d "$BRAIN" ] && hook_at=$("$PY" "$(dirname "$0")/hook-coverage.py" --runs SessionStart session-bootup.sh "$BRAIN" 2>/dev/null | head -1 | tr -d '\r')
+[ -n "$BRAIN" ] && [ -d "$BRAIN" ] && hook_at=$("$PY" "$HERE/hook-coverage.py" --runs SessionStart session-bootup.sh "$(nat "$BRAIN")" 2>/dev/null | head -1 | tr -d '\r')
 if [ -n "$hook_at" ]; then
   # The bootup advances the shared-memory cursor; a verify run is no session and must not
   # mark entries as seen that no session ever showed (a Windows instance, 2026-09-30).
@@ -323,7 +327,7 @@ else
   self="${SHARED_MEMORY_SELF:-}"
   for f in "$BRAIN/.claude/settings.local.json" "$BRAIN/.claude/settings.json"; do
     [ -n "$self" ] && break
-    [ -f "$f" ] && self=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[2]); import json_file; print((json_file.load(sys.argv[1], {}).get("env") or {}).get("SHARED_MEMORY_SELF", ""))' "$f" "$(dirname "$0")" 2>/dev/null | tr -d '\r')
+    [ -f "$f" ] && self=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[2]); import json_file; print((json_file.load(sys.argv[1], {}).get("env") or {}).get("SHARED_MEMORY_SELF", ""))' "$(nat "$f")" "$HERE" 2>/dev/null | tr -d '\r')
   done
   if [ -n "$self" ]; then check 12 "Shared-memory self" 0 "SHARED_MEMORY_SELF=$self"
   else check 12 "Shared-memory self" 1 "unset — add \"SHARED_MEMORY_SELF\": \"<your-instance-name>\" to the env block of $BRAIN/.claude/settings.json (the name you sign shared-memory entries with)"; fi
@@ -335,8 +339,8 @@ ptj="$BRAIN/.claude/rules/person-text.json"
 if [ ! -f "$ptj" ] || grep -aq '"source".*<' "$ptj"; then skip 13 "Person repo" "not set up (docs/person-repo.md)"
 elif grep -q '"declined"' "$ptj"; then skip 13 "Person repo" "declined by the person: $(grep -o '"declined"[^,}]*' "$ptj")"
 else
-  CLAUDE_PROJECT_DIR="$BRAIN" node "$(dirname "$0")/../helpers/person-text.cjs" >/dev/null 2>&1
-  said=$(CLAUDE_PROJECT_DIR="$BRAIN" node "$(dirname "$0")/../helpers/person-text.cjs" --check 2>&1); check 13 "Person repo" $? "${said:-copies current}"
+  CLAUDE_PROJECT_DIR="$(nat "$BRAIN")" node "$HERE/../helpers/person-text.cjs" >/dev/null 2>&1
+  said=$(CLAUDE_PROJECT_DIR="$(nat "$BRAIN")" node "$HERE/../helpers/person-text.cjs" --check 2>&1); check 13 "Person repo" $? "${said:-copies current}"
 fi
 
 echo
