@@ -300,12 +300,32 @@ function allFiles(pr) {
 /** Text only (every file `.md`) and approved by another instance's review block at the head: no system runs it, the
  * review is the check. Measured 2026-12-22 on a suite: a PR of two .md files, approved with `os=-`, was held for a
  * Windows OK nobody could have measured. Without that approve the text still needs its OS OK - a table row may claim
- * what a device does, and the reviewer is the one who asks for its measurement. */
+ * what a device does, and the reviewer is the one who asks for its measurement. A renamed file is no text: gh lists it
+ * under its new path only, so a script moved to `x.md` would pass. An open no of any reviewer at the head keeps the old
+ * rule, whatever another review says: a review block of any kind, or an OS FAIL in words (second read of #1223). */
 function docsApproved(pr) {
   const files = allFiles(pr);
   if (!files.length || !files.every((f) => /\.md$/i.test(f))) return false;
-  const last = (pr.comments || []).map((c) => RB.trustedIn(c, pr)).filter((b) => b && RB.CONTENT_KINDS.includes(b.kind)).pop();
-  return !!last && last.verdict === 'approve';
+  if (!pr.files.every((f) => ['ADDED', 'MODIFIED', 'DELETED'].includes(f.changeType))) return false;
+  const at = (c) => String(c.createdAt || c.submittedAt || '');
+  const posts = [...(pr.comments || []), ...(pr.reviews || [])].map((c, i) => ({ c, i, b: RB.trustedIn(c, pr) }))
+    .sort((x, y) => (at(x.c) < at(y.c) ? -1 : at(x.c) > at(y.c) ? 1 : x.i - y.i));
+  const head = String(pr.headRefOid || '').toLowerCase(), author = RB.authorKey(pr.body);
+  const no = new Set();   // `<reviewer> content|os` whose newest word is a no
+  let last = null;
+  for (const { c, b } of posts) {
+    const text = String(c.body || ''), key = RB.authorKey(text);
+    if (b) {
+      const parts = [RB.CONTENT_KINDS.includes(b.kind) && 'content', b.os && 'os'].filter(Boolean);
+      for (const k of parts) no[b.verdict === 'approve' ? 'delete' : 'add'](`${key} ${k}`);
+      if (parts.includes('content')) last = b;
+    } else if (key !== author && [...text.matchAll(AT_HEAD_RX)].some((m) => head.startsWith(m[1].toLowerCase()))) {
+      // "not Windows OK", "Windows FAIL", "Windows: not OK"; "needs no Windows OK" is no verdict here
+      const words = text.replace(/\bno\b/gi, '');
+      for (const os of Object.keys(NAME_RX)) if (saysNo(words, os)) no.add(`${key} os`);
+    }
+  }
+  return !!last && last.verdict === 'approve' && !no.size;
 }
 
 function uncovered(pr, deps, repo, nr) {
@@ -485,9 +505,10 @@ function ciNotGreen(pr, t, cmd) {
 const FINDING_RX = /^\s*(?:[-*>|]\s*)*(?:(?:\*\*)?(?:finding|FAIL)\b|\*\*[FN]\d+\b)/im;
 // Blocking unless the line itself says non-blocking (the reviews' own marker).
 // The header row of a table (`| finding | now |` over `|---|`) names a column, no finding: it held a merge whose findings
-// were all fixed (2026-12-23, #1209, the author's own list of what was done).
+// were all fixed (2026-12-23, #1209, the author's own list of what was done). Only a bare column name: a first row that
+// reads "| Finding 1: ... |" or "| FAIL ... |" is one.
 const blockingLine = (b) => b.split(/\r?\n/).find((l, i, all) => FINDING_RX.test(l) && !/non-blocking/i.test(l)
-  && !(/^\s*\|/.test(l) && /^\s*\|\s*:?-{3,}/.test(all[i + 1] || '')));
+  && !(/^\s*\|\s*\**findings?(?:\s+[a-z]+){0,2}\**\s*\|/i.test(l) && /^\s*\|\s*:?-{3,}/.test(all[i + 1] || '')));
 // The verdict a review states; "not ok" before "ok", "changes requested" before anything else.
 const VERDICT_RX = /\bverdict\b\**\s*[:—–-]?\s*\**\s*(changes requested|not ok|approved?|ok|comment)\b/i;
 // An author's answer to a review lists the findings one by one with what was done ("- **Finding 3 (...)** - the body
