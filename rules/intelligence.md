@@ -93,7 +93,8 @@ a best-effort fallback. NO `memory/session_*.md` files — memory lives in auto-
 ## Auto-Organization (ALWAYS)
 
 1. Every new file goes into the right folder immediately (instance folder table).
-2. Every new FACT → auto-memory (file + MEMORY.md index); a new LESSON goes to its carrier (Knowledge Carriers #2)
+2. Every new FACT → auto-memory (file + MEMORY.md index), a fact about the operator as a person → their private repo
+   where one is set up (`core/docs/person-repo.md`); a new LESSON goes to its carrier (Knowledge Carriers #2)
    (Knowledge Carriers below), memory keeps at most the pointer. An entry asserting a state of the
    core names the submodule state (tag or commit) it was measured against. **Slug and `name` carry
    the LESSON, not the momentary state** (operator decision 2026-08-10). **Before every memory-based

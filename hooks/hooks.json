@@ -127,6 +127,11 @@
           },
           {
             "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/person-text.cjs\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/memory-sync.cjs\" import",
             "timeout": 10
           }
