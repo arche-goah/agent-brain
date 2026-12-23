@@ -80,7 +80,11 @@ probe "marker names where it was answered" "$M # REQUEST-ANSWERED: shared-memory
 probe "not a merge" "gh pr view 67 -R o/r" allow
 probe "the merge behind env, with the repo in a variable" "R=o/r; env A=b gh pr merge 67 -R \$R --merge" block
 probe "a merge that is only the second of the call" "gh pr merge 5 --merge; $M" block
+probe "a merge in a script the command writes and runs" $'cat > m.sh <<\'E\'\ngh pr merge 67 -R o/r --merge\nE\nbash m.sh' block
+probe "a merge in a loop that waits first" 'n=3; for n in 67 68; do until gh pr checks $n -R o/r; do sleep 9; done; gh pr merge $n -R o/r --merge; done' block
 pr $'Tested on macOS and Windows, all green.' '[]'
+probe "a loop that waits, then merges, each PR fine" 'for n in 1 2; do until gh pr checks $n -R o/r; do sleep 9; done; gh pr merge $n -R o/r --merge; done' allow
+probe "a merge in a substitution of the loop, each PR fine" 'for n in 1 2; do out=$(gh pr merge $n -R o/r --merge 2>&1); echo "$out"; done' allow
 probe "three merges in one call, each fine" "for n in 1 2 3; do gh pr merge \$n -R o/r --merge; done" allow
 GH_SLOW=4000 probe "a list that does not fit into the time is held by the gate itself" "for n in 1 2 3 4; do gh pr merge \$n -R o/r --merge; done" block
 pr $'Please counter-check on macOS.' "[\"macOS: tests pass at abc <!-- instance-key: $KEY -->\"]"

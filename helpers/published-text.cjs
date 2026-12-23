@@ -84,6 +84,8 @@ function shellSegments(cmd, ps) {
       i += cmd[i + 1] === '\r' ? 2 : 1;
       continue;
     }
+    // PowerShell's continuation is a backtick before the newline (second read of #1231: the `-R` on the next line was lost)
+    if (c === '`' && ps && !q && /^\r?\n/.test(cmd.slice(i + 1, i + 3))) { i += cmd[i + 1] === '\r' ? 2 : 1; continue; }
     if (c === '\\' && !ps && (!q || /[$`"\\\n]/.test(cmd[i + 1] || ''))) {
       begin(i);
       word += cmd[i + 1] || '';
@@ -111,6 +113,8 @@ function shellSegments(cmd, ps) {
       next();
       continue;
     }
+    // `2>&1`, `>&2` and `&>file` are redirects: the command goes on behind them
+    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>') push(i); begin(i); word += c; continue; }
     if (c === '\n' || /[;&|()]/.test(c)) { push(i); next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);

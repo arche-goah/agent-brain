@@ -92,4 +92,4 @@ function prTargets(cmd, cwd, ps) {
   return out;
 }
 
-module.exports = { prTargets, prCalls, slug, originOf };
+module.exports = { prTargets, prCalls, slug };
