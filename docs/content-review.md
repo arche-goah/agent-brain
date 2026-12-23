@@ -162,7 +162,10 @@ The newest such review decides. A member with `changes-requested` holds the rele
 2026-12-10, "Rollend + Kopf-Delta (Recommended)"): the other side reviews each member as it lands on `train/next`;
 a member without a line in the head review is covered by its OWN review by an instance other than its author that
 names the head it was merged with (a counting review: the four lines, a model the risk allows, not negative). A
-member with neither holds. A review at the head is one way, not a duty (operator 2026-12-11): when there is one it
+member with neither holds. A member held by `changes-requested` also counts when the same side later approved its
+follow-up in this release: the follow-up's body opens a line with `Follow-up to #<n>` (a hold with one blocking
+finding), or the approve carries the line `#<n>: approve - <reason>` (more than one, or no count). The conditions stand
+at `answeredBy()` in `helpers/content-review-gate.cjs`. A review at the head is one way, not a duty (operator 2026-12-11): when there is one it
 judges the whole and the delta since the members' own reviews (late fixes, merges with changes of their own); when
 there is none, the release commit must be release-only (`helpers/release-only.cjs`: text and version) and every
 merge with changes of its own is named by a review, or the merge holds. The reviewer may be a member's author: one review round of the
