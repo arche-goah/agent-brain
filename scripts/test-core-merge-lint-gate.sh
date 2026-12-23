@@ -217,12 +217,14 @@ it's
 E
 $P origin HEAD:fix/m
 $P origin HEAD:main" block
-rg config remote.origin.push fix/m:train/next
+rg config remote.origin.push refs/heads/fix/m:refs/heads/train/next
 mprobe "a branch the clone's configuration sends elsewhere" "$P origin fix/m" block
 rg config --unset remote.origin.push; rg config push.default upstream; rg config branch.fix/m.remote origin; rg config branch.fix/m.merge refs/heads/train/next
 mprobe "control: HEAD keeps its own name under push.default=upstream" "$P -u origin HEAD" allow
 mprobe "control: ... and tags go to no upstream" "$P --tags origin" allow
 mprobe "a branch named there goes to its upstream" "$P origin fix/m" block
+mprobe "... beside --tags too" "$P --tags origin fix/m" block
+mprobe "--thin is no --tags" "$P --thin" block
 rg config --unset push.default; rg branch -f main fix/frommain
 mprobe "control: a wildcard that reaches neither" "$P origin 'refs/heads/fix/m*:refs/heads/fix/m*'" allow
 mprobe "a wildcard that lands on main under another name" "$P origin 'refs/heads/fix/from*:refs/heads/*'" block
@@ -231,6 +233,8 @@ mprobe "control: a wildcard for tags, standing on main" "$P origin 'refs/tags/*:
 mprobe "a redirect is no remote" "$P 2>&1 | tail -3" block
 mprobe "... and no refspec" "$P origin 2>/dev/null" block
 mprobe "... nor its file" "$P > log origin" block
+mprobe "a redirect glued to the branch" "$P origin main>log" block
+mprobe "... with its file behind a blank" "$P origin> log main" block
 mprobe "@ is HEAD" "$P origin @" block
 rg checkout -q fix/m; o=$(hook "$P origin main" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G"); case "$o" in *"is not: run it in a worktree"*) ok "the advice says when the commit is not checked out";; *) bad "advice: $o";; esac
 mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow

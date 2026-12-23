@@ -65,22 +65,25 @@ function targets(cmd, repo, ps, cwd) {
     .filter((t) => t.repo.toLowerCase() === repo.toLowerCase()).map((t) => t.nr);
 }
 
-/** The words of a push: its remote and refspecs without redirects, options and what these take as a value; `all`, `force` and
- *  `bare` (tags or a deletion: no branch goes to its upstream) as flags. `-o ci.skip origin x` was read as a push to the remote
+/** The words of a push: its remote and refspecs without redirects, options and what these take as a value; `all`, `force`,
+ *  `tags` and `gone` (a deletion) as flags. `-o ci.skip origin x` was read as a push to the remote
  *  `ci.skip`, so no core push at all (Windows review of #1286); `-ofoo` has its value joined (read of #1291). */
 const TAKES_VALUE = /^(?:-[^-o]*o|--(?:pu[a-z-]*|rece[a-z-]*|recu[a-z-]*|e[a-z]*))$/;   // a long option may be cut short
 function pushWords(args) {
   const list = Array.isArray(args) ? args.map(String) : String(args || '').trim().split(/\s+/).filter(Boolean);
-  const out = { words: [], repo: '', all: false, force: false, bare: false };
+  const out = { words: [], repo: '', all: false, force: false, tags: false, gone: false };
   for (let i = 0; i < list.length; i++) {
-    const w = list[i];
-    if (/^(?:\d*|&)[<>]/.test(w)) { if (/[<>&|]$/.test(w)) i++; }   // `2>&1`, `> log`
-    else if (/^--rep(?:o)?$/.test(w)) out.repo = list[++i] || '';
+    let w = list[i];
+    const cut = w.search(/[<>]/);   // `2>&1`, `> log`, `main>log`: the redirect and its file are no words of the push
+    if (cut >= 0) { if (/[<>&|]$/.test(w)) list.splice(i + 1, 1); w = /^(?:\d*|[&*])$/.test(w.slice(0, cut)) ? '' : w.slice(0, cut); }
+    if (!w) continue;
+    if (/^--rep(?:o)?$/.test(w)) out.repo = list[++i] || '';
     else if (/^--rep(?:o)?=/.test(w)) out.repo = w.replace(/^[^=]*=/, '');
     else if (TAKES_VALUE.test(w)) i++;
     else if (/^--(?:al\w*|b\w*|m\w*)$/.test(w)) { out.all = true; if (/^--m/.test(w)) out.force = true; }
     else if (/^(?:--force.*|-[^-o]*f[^o]*)$/.test(w)) out.force = true;
-    else if (/^(?:--t\w*|--d(?:e\w*)|-[^-o]*d[^o]*)$/.test(w)) out.bare = true;
+    else if (/^--ta\w*$/.test(w)) out.tags = true;
+    else if (/^(?:--de\w*|-[^-o]*d[^o]*)$/.test(w)) out.gone = true;
     else if (w && !w.startsWith('-')) out.words.push(w);
   }
   return out;
@@ -143,7 +146,8 @@ function pushTargets(cmd, repo, root, ps) {
  *  The reader before took the second word for the one refspec: a second one, and a branch of another name with the release
  *  branch as its upstream, reached train/next without a stamp (Windows review of #1286). */
 function pushPairs(dir, args, mode) {
-  const { words, all, force, bare } = pushWords(args);
+  const { words, all, force, tags, gone } = pushWords(args);
+  const bare = gone || (tags && words.length < 2);   // no branch goes to its upstream
   const here = branchOf(dir);
   const how = String(mode || config(dir, 'push.default').pop() || '').toLowerCase();
   const pairs = [];
@@ -157,7 +161,7 @@ function pushPairs(dir, args, mode) {
     const [a, z] = from.split('*');
     for (const ref of refs) {
       if (!ref.startsWith(a) || !ref.endsWith(z || '') || ref.length < a.length + (z || '').length) continue;
-      const dst = to.replace('*', () => ref.slice(a.length, ref.length - (z || '').length)); const b = branch(dst);
+      const dst = to.replace(/\*/g, () => ref.slice(a.length, ref.length - (z || '').length)); const b = branch(dst);
       if (b !== 'main' && b !== RELEASE_BRANCH) continue;
       try { git(['-C', dir, 'merge-base', '--is-ancestor', ref, `refs/remotes/origin/${b}`]); if (!forced) continue; git(['-C', dir, 'merge-base', '--is-ancestor', `refs/remotes/origin/${b}`, ref]); } catch (e) { add(ref, b); }   // CHECK-OK: something new, or never seen there = it is pushed
     }
@@ -181,7 +185,7 @@ function pushPairs(dir, args, mode) {
     add(src, !to || to === 'HEAD' || to === '@' ? here : to);
     if (spec.includes(':') || src === 'HEAD') continue;
     upstream(src);
-    for (const m of mapped) { const [f, t] = m.replace(/^\+/, '').split(':'); if (t && branch(f) === branch(src)) add(src, t); }
+    for (const m of mapped) { const [f, t] = m.replace(/^\+/, '').split(':'); if (t && f === `refs/heads/${branch(src)}`) add(src, t); }   // git maps the full name alone
   }
   return pairs;   // none: what is named reaches neither main nor the release branch
 }
@@ -201,7 +205,8 @@ function headOf(dir, src) {
  * keeps the stamp.
  */
 function releaseMember(dir, head, args) {
-  return pushPairs(dir, args).every((p) => memberTo(dir, head, p.dst));
+  const pairs = pushPairs(dir, args);
+  return pairs.length > 0 && pairs.every((p) => memberTo(dir, head, p.dst));
 }
 function memberTo(dir, head, dst) {
   if (!dst || dst === 'HEAD' || dst === 'main' || dst === RELEASE_BRANCH) return false;
