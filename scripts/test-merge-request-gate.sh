@@ -43,7 +43,7 @@ M="gh pr merge 67 -R o/r --merge"
 
 # The ONE reader of a merge target (review of #1057, Windows instance): the call's own argument, never a PR URL elsewhere
 # in the line; content-review-gate and mechanism-guard read through it.
-tgt() { node -e 'const m=require(process.argv[1]);process.stdout.write(JSON.stringify(m.target(process.argv[2])))' "$(native "$GATE")" "$1"; }
+tgt() { cd "$T" && node -e 'const m=require(process.argv[1]);process.stdout.write(JSON.stringify(m.target(process.argv[2])))' "$(native "$GATE")" "$1"; }
 [ "$(tgt 'gh pr merge 8 -R o/core # https://github.com/o/core/pull/7')" = '{"repo":"o/core","nr":"8"}' ] \
   && ok "target: a PR URL in a shell comment is not the target" || bad "target with a comment URL: $(tgt 'gh pr merge 8 -R o/core # https://github.com/o/core/pull/7')"
 [ "$(tgt "gh pr merge 5 -R o/r --merge --subject 'see https://github.com/o/r/pull/9'")" = '{"repo":"o/r","nr":"5"}' ] \
@@ -66,16 +66,27 @@ done <<'CASES'
 {"repo":"o/r","nr":"67"}|gh pr merge -st 9 67 -R o/r
 null|gh pr merge 67 --merge # like https://github.com/o/r/pull/9
 CASES
-grep -q "require('./merge-request-gate.cjs').target(cmd, ps)" "$ROOT/helpers/content-review-gate.cjs" \
+grep -q "require('./merge-targets.cjs').targets(cmd, ps, cwd)" "$ROOT/helpers/content-review-gate.cjs" \
+  && grep -q "require('./merge-targets.cjs').targets(cmd, ps, cwd)" "$ROOT/helpers/core-merge-lint-gate.cjs" \
   && grep -q "mrg.mergeTarget(calls\[0\])" "$ROOT/helpers/mechanism-guard.cjs" \
   && ok "content-review-gate and mechanism-guard read the merge target through it" || bad "a second merge-target reader is back"
 
 pr $'## Tests\nWindows green.\n**Please counter-check on macOS** at the head.' '[]'
 probe "unanswered macOS request" "$M" block
+probe "a number only the running command knows is held" 'for n in $(seq 67 68); do gh pr merge $n -R o/r --merge; done' block
 probe "same request, this machine is Windows" "$M" allow win32
 probe "URL form" "gh pr merge https://github.com/o/r/pull/67 --squash" block
 probe "marker names where it was answered" "$M # REQUEST-ANSWERED: shared-memory reply 2026-10-24" allow
 probe "not a merge" "gh pr view 67 -R o/r" allow
+probe "the merge behind env, with the repo in a variable" "R=o/r; env A=b gh pr merge 67 -R \$R --merge" block
+probe "a merge that is only the second of the call" "gh pr merge 5 --merge; $M" block
+probe "a merge in a script the command writes and runs" $'cat > m.sh <<\'E\'\ngh pr merge 67 -R o/r --merge\nE\nbash m.sh' block
+probe "a merge in a loop that waits first" 'n=3; for n in 67 68; do until gh pr checks $n -R o/r; do sleep 9; done; gh pr merge $n -R o/r --merge; done' block
+pr $'Tested on macOS and Windows, all green.' '[]'
+probe "a loop that waits, then merges, each PR fine" 'for n in 1 2; do until gh pr checks $n -R o/r; do sleep 9; done; gh pr merge $n -R o/r --merge; done' allow
+probe "a merge in a substitution of the loop, each PR fine" 'for n in 1 2; do out=$(gh pr merge $n -R o/r --merge 2>&1); echo "$out"; done' allow
+probe "three merges in one call, each fine" "for n in 1 2 3; do gh pr merge \$n -R o/r --merge; done" allow
+GH_SLOW=4000 probe "a list that does not fit into the time is held by the gate itself" "for n in 1 2 3 4; do gh pr merge \$n -R o/r --merge; done" block
 pr $'Please counter-check on macOS.' "[\"macOS: tests pass at abc <!-- instance-key: $KEY -->\"]"
 probe "answered by this instance, naming the OS" "$M" allow
 pr $'Please counter-check on macOS.' '["macOS: tests pass <!-- instance-key: 0123456789 -->"]'
@@ -487,6 +498,7 @@ hpr() { node -e 'process.stdout.write(JSON.stringify({body: "feat: x", headRefOi
 F1='**Content review at head `abc1234`**\n**Finding (builder: the author side) — the guard misses x** <!-- instance-key: 0123456789 -->'
 hpr abc1234def0 "[\"$F1\"]"
 probe "another instance's finding at this head" "$M" block
+probe "  ... the merge in a trap is checked too (fourth review of #1231)" "trap '$M' EXIT" block
 probe "  ... a marker names where it closed" "$M # FINDING-CLOSED: answered in the thread, not a defect" allow
 hpr fff0000aaa0 "[\"$F1\"]"
 probe "the head moved past the finding" "$M" allow

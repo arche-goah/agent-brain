@@ -1319,6 +1319,7 @@ known:     helpers/content-review-gate.cjs=2
 known:     helpers/git-target.cjs=1
 known:     helpers/instance-key-gate.cjs=2
 known:     helpers/public-text-guard.cjs=3
+known:     helpers/merge-targets.cjs=1  # makes the path native before node opens it; read 2026-12-23
 known:     helpers/pr-repo.cjs=1
 known:     helpers/published-text.cjs=5
 known:     helpers/review-claim-gate.cjs=2

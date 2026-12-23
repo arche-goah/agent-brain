@@ -765,6 +765,8 @@ function memberVerdicts(text) {
  * at the previous release head was read by nobody once the head had moved). A comment without a key counts for the key
  * whose login posted it.
  * LIMIT (named): an objection in the approve is found by English words (saysOpen); one in another language is not.
+ * LIMIT (named): a post of the holding side on the release PR that only names the member (where its fix went, a question)
+ * counts as an objection; a member line of that side clears it (delta review of #1210).
  * LIMIT (named): the body is read as it stands at the merge, so an author can add the `Follow-up to` line after the
  * approve. The author and the merger are one side, which can also pass this check by its marker; GitHub keeps the edit.
  */
@@ -977,10 +979,16 @@ function mergeMethods(w) {
 }
 
 function checkMerge(cmd, ps, cwd) {
-  const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
-  if (hits === null ? !/\bgh\s+pr\s+merge\b/.test(cmd) : !hits.length) return 0;
-  const t = require('./merge-request-gate.cjs').target(cmd, ps);   // the one reader of a merge target (review of #1057)
-  if (!t) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
+  if (!/\bmerge\b/i.test(cmd)) return 0;
+  const all = require('./merge-targets.cjs').targets(cmd, ps, cwd);   // the one reader of a merge target (review of #1057)
+  if (!all.length && !all.unread.length) return 0;
+  const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);   // its words, for the merge method
+  if (!all.length) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
+  for (const t of all) { const rc = checkMergeOf(t, hits, cmd, ps, cwd); if (rc) return rc; }
+  return 0;
+}
+
+function checkMergeOf(t, hits, cmd, ps, cwd) {
   let pr;
   // Held, not passed: on a slow GitHub the review demand vanished in silence (stderr of a passing gate is not shown).
   try { pr = readPr(t.repo, t.nr); } catch (e) {  // CHECK-OK: an unreadable PR is held, not passed
@@ -995,7 +1003,7 @@ function checkMerge(cmd, ps, cwd) {
     // (release 2.1.14, #994 squash-merged). The wrong merge method is refused here, before anything is written.
     // Read from the parsed words (quotes, comments, `;`/`&&` neighbours, PowerShell and `bash -c` handled by the shared
     // tokenizer); only an unparseable command (a heredoc) falls back to the raw text, quotes and comments taken out.
-    const ok = hits === null
+    const ok = !hits || !hits.length   // none: the call stands in a text these words do not reach (a trap)
       ? (() => {
         const bare = String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
         return /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(bare) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(bare);
@@ -1105,7 +1113,7 @@ function gate(input) {
   const cwd = input.cwd || process.cwd();
   const model = lazyModel(input);
   if (checkOrigin(cmd, ps, cwd, model)) return 2;
-  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/.test(cmd)) return 0;
+  if (ESCAPE.test(cmd) || !/\b(?:gh|git)\b/i.test(cmd)) return 0;
   return checkCommit(cmd, ps, cwd, model) || checkCreate(cmd, ps, cwd, model)
     || checkReviewPost(cmd, ps, cwd, model) || checkMerge(cmd, ps, cwd);
 }
