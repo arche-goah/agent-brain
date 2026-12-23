@@ -288,6 +288,11 @@ AGENT_ID=dir1; if [ -z "$(raw "$GATE" "$T/case2.jsonl" mcp__nettool__health '{}'
 : > "$T/none.jsonl"; mkdir -p "$T/none/subagents/agent-dir1.jsonl"
 if [[ "$(raw "$GATE" "$T/none.jsonl" mcp__nettool__health '{}')" == *'"permissionDecision":"ask"'* ]]; then ok "19ze ... and with no read at all: ask"; else bad "19ze an unreadable transcript is not said"; fi
 unset AGENT_ID
+#     ... `paths` that is no pattern names no file: a write stays free (second read of #1277)
+for p in '{"a":1}' '[{"a":1}]' '7'; do
+  printf '%s\n' "{\"domains\":[{\"name\":\"handed\",\"paths\":$p,\"required\":[{\"path\":\"docs/net/long.md\"}]}]}" > "$T/.claude/rules/live-read.json"
+  check "19zh paths given as $p" allow "$T/none.jsonl" Write "$W19"
+done
 #     ... a `paths` pattern written with backslashes matches
 printf '%s\n' '{"domains":[{"name":"handed","paths":["docs\\\\net\\\\blocks\\\\.*\\.rsc$"],"required":[{"path":"docs/net/long.md"}]}]}' > "$T/.claude/rules/live-read.json"
 check "19zf a pattern with backslash separators holds" deny "$T/none.jsonl" Write "$W19"

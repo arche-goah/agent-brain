@@ -104,7 +104,7 @@
       "_interpreter_args_2026_12_15": "Audit-audit 2026-12-14 row AA-18: `python3 -I - <<X` (the isolated mode the harness asks for on foreign files) and `python3 - <args> <<X` were held - flags before the `-` and script arguments after it change nothing about what the heredoc is. Both pass; a redirect still holds.",
       "needless_when": "scratch-heredoc",
       "_needless_2026_12_23": "461 holds in 14 days on the macOS instance, the most frequent of all; 283 of the 340 the rule still held wrote a file with cat or tee. Probed headless on Claude Code: `cat > file <<X` opens a dialog in default mode, in acceptEdits only outside the working folders or behind a variable, in auto never. So in auto and bypassPermissions a heredoc passes that is the script of python or node, or that cat or tee writes into a temp folder; every other shape holds in every mode, a script a shell runs in the same call included.",
-      "instead": "Write the content to a file in the scratchpad (the Write tool), then run or append it: a script = Write <scratchpad>/x.py + python3 <scratchpad>/x.py (or `python`); an append = Edit/Write on the target file. A one-line `python3 -c '...'` (or `python`) is fine. A here-string (<<<) is no heredoc."
+      "instead": "Write the content to a file in the scratchpad (the Write tool), then run or append it: a script = Write <scratchpad>/x.py + python3 <scratchpad>/x.py (or `python`); an append = Edit/Write on the target file. A file of the project is no temp file, also when the project itself lies in a temp folder. A one-line `python3 -c '...'` (or `python`) is fine. A here-string (<<<) is no heredoc."
     },
     {
       "pattern": "(?:^|[\\n;&|(])\\s*cd\\s+\\S+\\s*(?:&&|;|\\|\\|)\\s*git\\s+push\\b",

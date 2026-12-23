@@ -56,6 +56,7 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const os = require('os');
 const path = require('path');
+const { same } = require('./same-path.cjs');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();

@@ -74,9 +74,14 @@ for (const c of [
   `cat > ${TMP}/a.bat ${X}\ncd ${TMP} && cmd /c a`, `cat > ${TMP}/a.sh ${X}\narch -arch arm64 ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\narch -x86_64 bash ${TMP}/a.sh`,
   `cat > ${TMP}/a.sh ${X}\ncaffeinate -t 60 -i bash ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\ngtimeout -k 5 60 bash ${TMP}/a.sh`,
   `cat > ${TMP}/ab.sh ${X}\nbash ${TMP}/a"b".sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/[a].sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/{a,b}.sh`,
+  `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/[[:alpha:]].sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/{x/{a,c},b}.sh`, `cat > ${TMP}/ab.sh ${X}\nbash ${TMP}/{a[bc],x}.sh`, `cat > ${TMP}/a.bat ${X}\ncmd /c ${TMP}/{a,b}`,
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
 ]) is(false, H(c), 'holds: ' + one(c));
+
+// brackets and braces beside a runner that cannot name the written file (second read of #1277)
+for (const c of ['bash run.sh "$' + '{arr[@]}"', "ssh host 'ls /srv/{a,b}'", "sh build.sh --set 'a={x,y}'", 'bash run.sh x[1] {b,c}.sh', 'if [ -d x ]; then bash run.sh; fi',
+  `bash run.sh $${'{'}HOME} {a}`]) is(true, H(`cat > ${TMP}/a.sh ${X}\n${c}`), 'passes: ' + c);
 
 // a temp folder from the environment that is the root or holds the project makes no file of the project a temp file
 const inEnv = (dir, c) => {
@@ -106,6 +111,10 @@ is(false, M('git commit -m "a\nb"', proj('{broken')), 'settings that cannot be r
 const t0 = Date.now(); M('git commit -m "' + ' push x'.repeat(7000) + '\n"', P); H(`cat > ${TMP}/a ${X}\n${'A=1 '.repeat(12000)}ls`); H(`cat > ${TMP}/a "${'\\"'.repeat(24000)} ${X}`);
 // option words and empty lines in a row are read one way only (2026-12-23: two ways each, the time doubled with every repeat)
 for (const [word, again] of [['timeout ', '-k -! '], ['nice ', '-n -5 '], ['arch ', '-e -d '], ['caffeinate ', '-t -w '], ['A=', '\n\nA=']]) H(`${word}${again.repeat(4000)} x\ncat > a ${X}`);
+for (const long of [','.repeat(45000), '['.repeat(45000), '{'.repeat(45000), '{' + ','.repeat(45000), '{a}'.repeat(15000), '{a,b}'.repeat(9000), '{'.repeat(20000) + 'a' + '}'.repeat(20000)]) {
+  const t1 = Date.now(); H(`cat > ${TMP}/a ${X}\nbash x ${long}`);
+  is(true, Date.now() - t1 < 1000, `45,000 letters of ${long.slice(0, 5)} are read at once (${Date.now() - t1} ms)`);
+}
 is(true, Date.now() - t0 < 8000, `the longest text it reads stays below the guard's limit (${Date.now() - t0} ms)`);
 
 console.log(`RESULT ${ok}/${ok + bad}`);

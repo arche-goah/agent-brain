@@ -107,6 +107,38 @@ function heredocWrites(line) {
   return out;
 }
 
+/** The words a shell makes of `{a,b}`; null when they are too many to look at. */
+function braces(word) {
+  let all = [word];
+  for (let pass = 0; pass < 100; pass++) {
+    const next = [];
+    let open = false;
+    for (const w of all) {
+      const m = /\{([^{}]*)\}/.exec(w);
+      if (!m) { next.push(w); continue; }
+      open = true;
+      // `${x}` and `{a}` are no list: their brackets are marked as read
+      for (const a of m[1].includes(',') && w[m.index - 1] !== '$' ? m[1].split(',') : [`\x01${m[1]}\x02`]) next.push(w.slice(0, m.index) + a + w.slice(m.index + m[0].length));
+      if (next.length > 64) return null;
+    }
+    if (!open) return all;
+    all = next;
+  }
+  return null;
+}
+
+/** Can this word, as the pattern a shell reads it as, be one of the names? Its last part counts; `[..]` is any one letter. */
+function mayBe(word, names) {
+  if (/[*?]/.test(word)) return true;
+  if (!/[[{]/.test(word)) return false;
+  const all = braces(word);
+  return !all || all.some((w) => {
+    const part = base(w).replace(/\[\[:[a-z]+:\]\]|\[[!^]?\]?[^[\]]+\]/g, '\x03');
+    const rx = new RegExp('^' + part.replace(/[.+*?^${}()|[\]\\]/g, '\\$&').replace(/\x03/g, '.') + '$');
+    return [...names].some((n) => rx.test(n));
+  });
+}
+
 /** Does a shell run one of the written files further on? Statement by statement, a pipe is one statement. */
 function runsOne(code, targets) {
   const vars = {};
@@ -127,7 +159,7 @@ function runsOne(code, targets) {
       }
       if (/\s-exec\w*\s|`/.test(segs[i])) runs = true;
       // a quoted word may be a command line of its own
-      if (segs[i].split(/[\s"'`()=<>;|&]+/).some((w) => names.has(plain(w)) || /[*?]|\[[^\]]+\]|\{[^{}]*,[^{}]*\}/.test(w))) named = true;
+      if (segs[i].split(/[\s"'`()=<>;|&]+/).some((w) => names.has(plain(w)) || mayBe(filled(w), names))) named = true;
       if (words(segs[i]).some(({ w }) => names.has(plain(w)))) named = true;   // a"b".sh is ab.sh
       if (blanks.some((n) => filled(segs[i]).replace(/\\(?=\s)/g, '').includes(n))) named = true;
       if (runs && named) return true;

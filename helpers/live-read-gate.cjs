@@ -87,8 +87,10 @@ function expand(p) {
 /** Comparable form of a path. */
 const key = (p) => same.key(expand(String(p)));
 
-function rx(list) {
+function rx(list, write = (s) => s) {
   return (typeof list === 'string' ? [list] : Array.isArray(list) ? list : [])
+    .filter((s) => typeof s === 'string')   // an object as a pattern would be the character class of "[object Object]"
+    .map(write)
     .map((s) => { try { return new RegExp(s, 'i'); } catch (e) { log(`BAD-REGEX ${s}: ${e.message}`); return null; } })
     .filter(Boolean);
 }
@@ -106,7 +108,7 @@ function loadDomains() {
       tools: rx(d.tools),
       bash: rx(d.bash),
       // a path is matched with forward slashes, so a separator written as a backslash never matched (2026-12-23)
-      paths: rx([].concat(d.paths || []).map((s) => String(s).replace(/\\\\/g, '/'))),
+      paths: rx(d.paths, (s) => s.replace(/\\\\/g, '/')),
       required: d.required
         .filter((r) => r && r.path)
         .map((r) => ({ path: path.resolve(expand(r.path)), shown: r.path, label: r.label || '' })),
