@@ -86,5 +86,6 @@ if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "missing":
         sys.exit("usage: plugin_records.py missing <brain> <file name>...")
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    sys.stderr.reconfigure(encoding="utf-8")
     have = in_plugins(sys.argv[2], sys.argv[3:])
     print("\n".join(n for n in sys.argv[3:] if n not in have))
