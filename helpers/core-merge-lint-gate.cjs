@@ -20,7 +20,7 @@
  * brain: its core/ submodule). No readable repo = inert. A merge whose PR heads cannot be read
  * is held (since 2026-12-21). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
  * needs no stamp, nor does one whose base is the branch of another open PR (it reaches no main; that PR is judged at its
- * own merge) - if nothing in the command can move that base before the merge. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE,
+ * own merge) - if that merge is the only call of the command. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE,
  * CORE_MERGE_LINT_OPEN (JSON, the open PRs as `gh pr list` gives them), CORE_MERGE_LINT_BEHIND, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.
@@ -192,14 +192,15 @@ function stackedOn(base, repo) {
   } catch (e) { return false; } // CHECK-OK: unread keeps the stamp demand (strict side)
 }
 
-/** Does the command begin with its one merge call? The base is read before the command runs: a merge of the lower PR or a
- * `gh pr edit --base main` in front of the call would bring this PR to main unseen (second read of #1279). So nothing may
- * stand before it, beside it (`&`, `|`) or in it (a substitution), and `--auto` merges at a time nobody knows. */
-function mergesFirst(cmd) {
-  const first = /^\s*gh\s+pr\s+merge\s([^\n;&|()`$<>\\]*)(?:$|\n|;|&&|\|\||\s#)/.exec(cmd.replace(/\s\d?>&\d/g, ''));
-  // an open quote: the end found here lies inside a text, and what follows it still belongs to the call
-  const closed = (q) => first[1].split(q).length % 2 === 1;
-  return Boolean(first) && !/(?:^|\s)["']?--auto\b/.test(first[1]) && closed('"') && closed("'");
+/** Is the merge the only call of the command? The base of a stacked PR is read before the command runs, and anything else in
+ * it could bring the PR to main unseen: the lower PR merged first, `gh pr edit --base main` before or behind it with a second
+ * merge (reads of #1279). Behind it only a comment or an `echo` of the exit code. A substitution or a variable is a call or a
+ * value nobody reads here, `--auto` merges at a time nobody knows. */
+function onlyCall(cmd, ps) {
+  const [merge, after, ...more] = require('./published-text.cjs').shellSegments(cmd, ps) || [];
+  return Boolean(merge) && !more.length && merge.slice(0, 3).join(' ') === 'gh pr merge'
+    && !merge.some((w) => /[$`]|^--auto(?:=|$)/.test(w))
+    && (!after || (after[0] === 'echo' && !after.some((w) => /[$`]/.test(w.replace(/\$(?:\?|LASTEXITCODE\b)/g, '')))));
 }
 
 function lsRemote(ref, repo) {
@@ -229,7 +230,7 @@ function judge(input) {
   const push = judgePush(cmd, repo, root, input.tool_name === 'PowerShell');
   if (push) return push;
   const prs = targets(cmd, repo, input.tool_name === 'PowerShell', input.cwd);
-  const alone = prs.length === 1 && mergesFirst(cmd);
+  const alone = prs.length === 1 && onlyCall(cmd, input.tool_name === 'PowerShell');
   for (const pr of prs) {
     const held = judgeMerge(pr, repo, root, alone);
     if (held) return held;
@@ -246,9 +247,8 @@ function judgeMerge(pr, repo, root, alone) {
   // not create (2026-12-23: #1052 onto #1111, 8 lines, held).
   if (stackedOn(info.base, repo)) {
     if (alone) return null;
-    return `CORE-MERGE-LINT: core PR #${pr} goes onto the branch ${info.base} of another open PR and needs no lint stamp, but this ` +
-      'command could move it to main before it merges. Run `gh pr merge ' + pr + ' ...` as a call of its own: it stands first, ' +
-      'without --auto, a variable or a pipe, and it is the only merge.';
+    return `CORE-MERGE-LINT: core PR #${pr} goes onto the branch ${info.base} of another open PR and needs no lint stamp, but only as a command ` +
+      'of its own: run `gh pr merge ' + pr + ' ...` alone, without --auto or a variable.';
   }
   let head = null, main = null;
   try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { /* held below */ } // CHECK-OK: null heads are refused in the next line

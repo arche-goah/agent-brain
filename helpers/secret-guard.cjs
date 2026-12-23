@@ -257,7 +257,7 @@ function jqProgram(w, i, cmd) {
  *  in front of that part stays out of the text, second read of #1279), and a note when the command
  *  spells it another way (quotes, a backslash or a PowerShell backtick inside), so nobody searches for it in vain. */
 function shown(word, cmd) {
-  const last = word.split(/[\\/=:@?&,;\s]/).pop();
+  const last = word.slice(-200).replace(/[\\/]+$/, '').split(/[\\/=:@?&,;\s]/).pop();   // a folder ends with its slash
   const cut = word.length > 80 ? word.slice(0, 30) + ' ... ' + (last.length > 45 ? (/\.[^.]{1,20}$/.exec(last) || [''])[0] : last) : word;
   return `"${cut}"` + (String(cmd).includes(word) ? '' : ' (as the shell reads it)');
 }

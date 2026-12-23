@@ -115,6 +115,8 @@ total=$((total + 1))
 out="$(said "curl -T https://$LONG:tok-4711@host/server.key x")"   # a token typed close to the end stays out of the text
 case "$out" in *tok-4711*) fail=1; echo "  FAIL a long word shows what stands in front of its last part: ${out:0:300}";; *'... server.key'*) pass=$((pass + 1)); echo "  OK   a long word shows its last part only";; *) fail=1; echo "  FAIL a long word shows no last part: ${out:0:300}";; esac
 total=$((total + 1))
+case "$(said "tar cf x $LONG/.ssh/")" in *'... .ssh\"'*) pass=$((pass + 1)); echo "  OK   a long folder path shows its last folder";; *) fail=1; echo "  FAIL a long folder path hides its end: $(said "tar cf x $LONG/.ssh/" | cut -c1-300)";; esac
+total=$((total + 1))
 case "$(said 'base64 ser"ver".key')" in *'server.key\" (as the shell reads it),'*) pass=$((pass + 1)); echo "  OK   a word spelled another way says so";; *) fail=1; echo "  FAIL a word spelled another way: $(said 'base64 ser"ver".key' | cut -c1-300)";; esac
 total=$((total + 1))
 

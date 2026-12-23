@@ -54,9 +54,16 @@ sfirst "the same behind an escaped quote" "$UP --body \"a\\\"; \$(gh pr edit 7 -
 sfirst "a stacked merge that waits (--auto)" "$UP --auto" block
 sfirst "a stacked merge in a loop" "for n in 7; do gh pr merge \$n -R example-org/core --merge; done" block
 sfirst "control: a stacked merge, its exit code read behind it" "$UP 2>&1; echo rc=\$?" allow
+# what stands behind the merge counts too: the PR merged again after its base moved, a list in the background
+sfirst "a stacked merge, its base changed, merged again" "$UP; gh pr edit 7 -R example-org/core --base main; $UP" block
+sfirst "the same behind ||" "$UP || { gh pr edit 7 -R example-org/core --base main; $UP; }" block
+sfirst "a list in the background beside a change of the base" "$UP && echo ok & gh pr edit 7 -R example-org/core --base main" block
+sfirst "a stacked merge that waits, spelled with quotes" "$UP --a\"uto\"" block
+sfirst "a stacked merge with an echo that runs something" "$UP; echo \"\$(gh pr edit 7 -R example-org/core --base main)\"" block
+sfirst "control: a stacked merge with brackets in its subject" "$UP --subject 'feat (x): a; b'" allow
 sfirst "control: a stacked merge with a note behind it" "$UP --delete-branch # onto #6 (stacked)" allow
 case "$(hook "gh pr edit 7 --base main && $UP" | CORE_MERGE_LINT_BASE=feat/below CORE_MERGE_LINT_OPEN='[{"headRefName":"feat/below","isCrossRepository":false}]' CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" in
-  *"as a call of its own"*) ok "  the hold names the way on";; *) bad "  the hold does not name the way on";; esac
+  *"only as a command of its own"*) ok "  the hold names the way on";; *) bad "  the hold does not name the way on";; esac
 sprobe "control: a merge into main while main itself heads an open PR" main '[{"headRefName":"main","isCrossRepository":false}]' block
 # the heads cannot be read (GitHub gives no answer): held; another repo stays free, a push never asks for them
 verdict "core merge while no head is readable" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_REFS='{}' CORE_MERGE_LINT_STAMPS="$TN" node "$G")" block
