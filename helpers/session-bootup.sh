@@ -912,6 +912,13 @@ boot_mark open-items
 if [[ -d "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}/.git" ]]; then
   "$PY" "$HERE/../scripts/shared-memory-log-rotate.py" --check 2>/dev/null
 fi
+# The weekly core check (operator 2026-12-03: "at least weekly"; both core parties agreed on 2026-12-08): built and
+# released, it had never run on any machine, because nothing said that it was due (measured 2026-12-23). Reads the
+# local clone; silent while a run is not due, and in a brain that runs no core check.
+if [[ -n "${SHARED_MEMORY_SELF:-}" && -f "$HERE/../scripts/core-check.py" ]]; then
+  "$PY" "$HERE/../scripts/core-check.py" due "${SHARED_MEMORY_REPO:-$HOME/Projects/brain-shared-memory}" --start 2>/dev/null \
+    || echo "!! core check NOT checked: core-check.py due failed - run it by hand"
+fi
 # Which device runs which core (operator order 2026-10-11): one line, only when a device is
 # behind its pin, runs a core that differs from its plugin, carries local core edits, has not
 # reported for two weeks, or never reported. Reads the LOCAL clone the fetch above refreshed —

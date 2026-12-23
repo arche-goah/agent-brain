@@ -474,6 +474,11 @@ check(not res["checks"]["C8"]["rows"], "must NOT flag: the row began after the o
 res = run([req("core/request-s.md", [], ["beta-win"], created_h=40)],
           results=[dict(BETA_RESULT, row_ids=["request:core/request-s.md"])])
 check(not res["checks"]["C8"]["rows"], "must NOT flag: the other party's run lists the row")
+t = table([], results=[])
+t["contributors"] = ["alpha"]
+check(not cc.judge(t, CFG, NOW)["checks"]["C8"]["rows"], "must NOT flag: a party outside core-contributors owes no run")
+t["contributors"] = ["alpha", "beta"]
+check([x["id"] for x in cc.judge(t, CFG, NOW)["checks"]["C8"]["rows"]] == ["party:beta"], "a contributor without a run: RED")
 res = run([], self_dev="alpha-mac", sources=SOURCES_OK[:3], results=[BETA_RESULT])
 check(any(x["id"] == "party:alpha" for x in res["checks"]["C8"]["rows"]),
       "this run is incomplete and the own party has no complete result: own party RED too")
@@ -546,6 +551,17 @@ try:
     check(cc.due_line(td / "nowhere", NOW, "alpha-mac", dcfg).startswith("core check NOT checked: shared memory not readable"),
           "shared memory unreadable: NOT checked, with why")
     check(cc.due_line(td, NOW, "", dcfg).startswith("core check NOT checked: no instance id"), "no instance id: NOT checked")
+    # --start: what the session start prints
+    check(cc.start_line(td, NOW, "alpha-mac", dcfg) == "", "start: silent while no run is due")
+    check(cc.start_line(td, NOW, "beta-win", dcfg) == "", "start: the other party's run 1 d ago, silent there too")
+    (folder / "b.md").unlink()
+    line = cc.start_line(td, NOW, "beta-win", dcfg)
+    check(line.startswith("!! core check due") and "core-check.py run" in line, "start: due names the one command")
+    (td / "parties.json").write_text(json.dumps(dict(parties_json, groups={"core-contributors": ["person:alpha"]})), encoding="utf-8")
+    check(cc.start_line(td, NOW, "beta-win", dcfg) == "", "start: silent for a party outside core-contributors")
+    check(cc.start_line(td, NOW + timedelta(days=9), "alpha-mac", dcfg).startswith("!! core check OVERDUE"), "start: a contributor's overdue run is said")
+    check(cc.start_line(td, NOW, "nobody", dcfg) == "" and cc.start_line(td / "nowhere", NOW, "alpha-mac", dcfg) == "",
+          "start: silent for a brain outside the shared memory")
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "core-check.py"), "due", str(td / "nowhere")],
                        capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, SHARED_MEMORY_SELF="alpha-mac"))
     check(p.returncode == 0 and p.stdout.strip().startswith("core check NOT checked"), "CLI due: one line, exit 0")
