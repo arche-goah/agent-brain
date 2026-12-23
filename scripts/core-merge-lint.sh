@@ -52,6 +52,18 @@ if [ ! -d "$CLONE/.git" ]; then
   [ -d "$CLONE/.git" ] || exit 2
 fi
 G() { git -C "$CLONE" -c gc.auto=0 -c maintenance.auto=false "$@"; }   # no auto gc under a parallel run's objects
+# Two runs at once: fetch and worktree add read every other run's worktree entry and give up on one that is just being
+# written ("failed to read .git/worktrees/<other>/commondir: Success", CI 2026-12-23). It is whole a moment later, so
+# that one message is tried again, three tries in all; git's reason stays in $gerr. LC_ALL=C: the message is matched.
+G_retry() {
+  local try
+  for try in 1 2 3; do
+    gerr="$(LC_ALL=C G "$@" 2>&1)" && return 0
+    gerr="${gerr:-git gave no reason}"
+    case "$gerr" in *"failed to read "*commondir*) [ "$try" = 3 ] || sleep 1 ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # ... and none from a git call this script does not make itself (a run's worktree, a hand call into the store): the
 # store's own config says it once (review of #1091: the -c flags reached only G's calls)
 [ "$(git -C "$CLONE" config --get gc.auto)" = 0 ] || git -C "$CLONE" config gc.auto 0
@@ -80,7 +92,8 @@ IFS="|" read -r branch base < <(gh pr view "$PR" -R "$REPO" --json headRefName,i
 base="${base:-main}"   # an unreadable base keeps the old reading: main
 src="${branch:+refs/heads/$branch}"; src="${src:-pull/$PR/head}"
 # Into the run's own refs: two runs never take one ref lock. FETCH_HEAD is one file for all runs - not written.
-G fetch --quiet --no-write-fetch-head origin "+refs/heads/$base:refs/merge-lint/$RUN/base" "+$src:refs/merge-lint/$RUN/head" || exit 2
+G_retry fetch --quiet --no-write-fetch-head origin "+refs/heads/$base:refs/merge-lint/$RUN/base" "+$src:refs/merge-lint/$RUN/head" \
+  || { echo "core-merge-lint: PR #$PR - nothing fetched: $gerr" >&2; exit 2; }
 head="$(G rev-parse "refs/merge-lint/$RUN/head")"
 basesha="$(G rev-parse "refs/merge-lint/$RUN/base")"
 # ci-lint-local.sh reads origin/main (its PR-view stand-ins); a lost race on this one shared ref only skips the update.
@@ -93,15 +106,8 @@ if G merge-base --is-ancestor "$basesha" "$head"; then
   exit 0
 fi
 # git's own reason is kept: a bare exit 2 said nothing about a locked index, a full disk or a stale path (review of #1091)
-# Two runs at once: git reads the other run's worktree entry while it is being written and gives up ("failed to read
-# .git/worktrees/<other>/commondir: Success", CI 2026-12-23). The entry is whole a moment later - that one is tried again.
-for wttry in 1 2 3; do
-  wterr="$(G worktree add --quiet --detach "$WT" "$head" 2>&1)" && { wterr=""; break; }
-  wterr="${wterr:-git gave no reason}"
-  case "$wterr" in *"failed to read "*commondir*) [ "$wttry" = 3 ] || sleep 1 ;; *) break ;; esac
-done
-if [ -n "$wterr" ]; then
-  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: $wterr" >&2; exit 2
+if ! G_retry worktree add --quiet --detach "$WT" "$head"; then
+  echo "core-merge-lint: PR #$PR - no worktree for head ${head:0:7}: $gerr" >&2; exit 2
 fi
 busy_tree_mark "$WT" "core-merge-lint PR #$PR"   # the mark sits in this worktree's own git dir: it names this tree
 # The merged state's leak scan with the brain's watch list (2026-11-04: a local scan without the list said 0
