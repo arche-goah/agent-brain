@@ -273,12 +273,20 @@ function feeds(w, own = []) {
 }
 const inText = (x, own) => { const segs = shellSegments(x, false); return segs ? segs.some((w) => feeds(w, own)) : /\b(?:ba|z|da|k)?sh\b/.test(x); };
 
+/** The one thing let go of what the patterns before this reader held: every shell word in the text is `bash <plain options>
+ *  <file>.sh`, or part of a file name behind `>`. Asked of the raw text and of nothing else: each finer question (what does a
+ *  `-c` text run, which option takes a value) let a merge through (three reads of #1287). `own` collects the scripts. */
+const OWN_SCRIPT = /(^|[\s;&|(])(?:[\w./-]*\/)?(?:ba|z|da|k)?sh(?:\s+(?:-[euxv]+|--norc|--noprofile|--posix))*\s+("[\w./$ {}~-]*\.(?:ba|z|k)?sh"|[\w./${}~-]*\.(?:ba|z|k)?sh)(?=[\s;&|)]|$)/g;
+function letGo(text, own) {
+  const rest = text.replace(OWN_SCRIPT, (all, before, file) => { own.push(file); return `${before} `; }).replace(/>\s*[\w./~-]+/g, ' ');
+  return !/(?:^|[^\w.-])(?:ba|z|da|k)?sh\b/.test(rest);
+}
 const SAYS_MERGE = /\bgh(?:\.exe)?\s[^\n;&|]*?\bpr\s+merge\b|\bgh(?:\.exe)?\s+pr\s+merge\b/i;
 const handed = (own) => `gh pr merge, in a text handed to ${own[0]}, a script this reader does not see`;
 
 /** Heredoc bodies out of the text. One that is run comes back as a text of its own: fed to a shell (`bash <<E`, `<<E | sh`,
  *  `ssh h "bash -s" <<E`), or written to a file this command runs further on. The place of a shell word on the line is the
- *  answer, in a `( )`, a loop or an `if` too; only a line on which no call can run its input (feeds()) takes it back. */
+ *  answer, in a `( )`, a loop or an `if` too; only letGo() takes it back, feeds() finds more. */
 function heredocs(cmd) {
   if (!cmd.includes('<<')) return { text: cmd, run: [], unsure: [] };
   const run = []; const unsure = []; const out = []; const lines = cmd.split('\n');
@@ -295,7 +303,7 @@ function heredocs(cmd) {
       if (!/\bmerge\b/.test(body)) continue;
       const flow = pipes(marked); const mine = (w) => w.includes(`\x04${nr}`); const own = []; const fed = (w) => feeds(w.filter((x) => x[0] !== '\x04'), own);
       const near = /(?:^|[;&|(\s/"'])(?:ba|z|da|k)?sh\b[^;&|]*$/.test(first.slice(0, first.indexOf('<<'))) || /\|\s*(?:sudo\s+)?(?:\S*\/)?(?:ba|z|da|k)?sh\b/.test(line);
-      if ((near && (!flow || flow.flat().some(fed))) || (flow || []).some((p) => p.some(mine) && p.slice(p.findIndex(mine)).some(fed))
+      if ((near && !letGo(line, own)) || (flow || []).some((p) => p.some(mine) && p.slice(p.findIndex(mine)).some(fed))
         || runLater(line, () => `${line}\n${lines.slice(end + 1).join('\n')}`, own)) run.push(body);
       else if (own.length && SAYS_MERGE.test(body)) unsure.push(handed(own));
     }
@@ -328,7 +336,7 @@ function isRun(name, text, own = []) {
       const inner = (x) => /\s/.test(x) && x.includes(name) && runs(x, depth + 1);
       // a shell runs its first word that is no option (`bash run.sh m.sh` hands m.sh over), a prefix what stands behind it
       const sh = /^(?:source|\.)$/.test(w[k] || '') ? k : w.findIndex((x, n) => n >= k && SHELL.test(x));
-      if (sh >= 0 && w.some((x, n) => n > sh && x[0] === '<' && it(x.slice(1) || w[n + 1] || '')) && feeds(w, own)) return true;
+      if (sh >= 0 && w.some((x, n) => n > sh && x[0] === '<' && it(x.slice(1) || w[n + 1] || '')) && !letGo(w.join(' '), own)) return true;
       if (sh >= 0) { const file = w.slice(sh + 1).find((x, n, a) => !/^[-+]/.test(x) && !/^[-+][oO]$/.test(a[n - 1] || '')); return it(file || '') || w.slice(sh + 1).some(inner); }
       if (!PREFIX.test(w[k] || '')) return false;
       let at = k + 1;   // past the prefix's own words: options, `A=b`, a duration, a variable, another prefix
@@ -338,8 +346,8 @@ function isRun(name, text, own = []) {
   };
   if (text.split('\n').some((l) => (l.includes(name) || ((named || name[0] === '$') && l.includes('$'))) && runs(l, 0))) return true;
   // `cat m.sh |` with the shell on the next line, or the pipe inside a trap's text: the words above do not show it as one pipe.
-  // Only a shell met with a script of its own answers this pattern.
-  return !own.length && new RegExp(`${name.replace(/[^\w]/g, '\\$&')}["']?\\s*\\|\\s*(?:sudo\\s+)?(?:\\S*/)?(?:ba|z|da|k)?sh\\b`).test(text);
+  const piped = new RegExp(`${name.replace(/[^\w]/g, '\\$&')}["']?\\s*\\|\\s*(?:sudo\\s+)?(?:\\S*/)?(?:ba|z|da|k)?sh\\b[^\\n;&|]*`, 'g');
+  return [...text.matchAll(piped)].some((m) => !letGo(m[0].slice(m[0].indexOf('|') + 1), own));
 }
 
 const WRITES_PS = /(?:^|[\s;|({])(?:set-content|add-content|out-file|tee-object|new-item|sc|ac|ni)\b/i;
@@ -414,8 +422,8 @@ function targets(command, ps, cwd) {
     const line = heredocs(cmd).text;
     // a second call the walk could not reach (a `case` in a `$( )`) lends no repo; a comment, a printed `gh pr merge ok` and
     // a `--help` are no call, and the one call may itself stand in quotes (`bash -c`, a trap)
-    const code = line.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|(?<=^|\s)#[^\n]*/g, (q) => (/^"[\s\S]*(?:\$\(|`)/.test(q) ? q : '""'))
-      .replace(/(?<=^|[\n;&|({])\s*(?:(?:do|then|else)\s+)?(?:echo|printf)\s(?![^\n;&|]*(?:\$\(|`))[^\n;&|]*/g, ' ').replace(/\bpr\s+merge\b(?=[^\n;&|]*\s(?:-h|--help)\b)/g, ' ');
+    const code = line.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|(?<=^|\s)#[^\n]*/g, (q) => (/^"[\s\S]*(?:\$\(|`)[\s\S]*\bpr\s+merge\b/.test(q) && !/^"[^$`]*\bpr\s+merge\b/.test(q) ? q : '""'))
+      .replace(/(?<=^|[\n;&|({])\s*(?:(?:do|then|else)\s+)?(?:command\s+)?(?:echo|printf)\s(?![^\n;&|]*(?:\$\(|`)[^\n;&|]*\bpr\s+merge\b)[^\n;&|]*/g, ' ').replace(/\bhelp\s+pr\s+merge\b/g, ' ').replace(/\bpr\s+merge\b(?=[^\n;&|]*\s(?:-h|--help)\b)/g, ' ');
     const t = (code.match(/\bpr\s+merge\b/g) || []).length <= 1 && lineTarget(line);
     if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); out.unread.length = 0; out.blind.length = 0; }
   }

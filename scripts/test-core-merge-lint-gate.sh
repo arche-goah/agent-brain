@@ -50,6 +50,10 @@ rnext "control: this number in another repo" "gh pr edit 7 -R example-org/other 
 rnext "control: a list of the PRs into main" "gh api -X GET repos/example-org/core/pulls -f base=main --jq length && $UPN" allow
 rnext "control: the base only read" "gh api repos/example-org/core/pulls/7 --jq '{baseRefName: .base.ref}' && $UPN" allow
 rnext "the base moved by the REST path of this PR" "gh api -X PATCH repos/example-org/core/pulls/7 -f base=main && $UPN" block
+for p in 'repos/{owner}/{repo}/pulls/7' 'repos/:owner/:repo/pulls/7' 'repos/example-org/core/pulls/7/' 'repos/example-org/core/pulls/7?a=1'; do
+  rnext "the base moved by $p" "gh api -X PATCH $p -f base=main && $UPN" block
+done
+rnext "the base moved by a graphql text in a file" "gh api graphql -F query=@q.graphql -f baseRefName=main && $UPN" block
 rnext "control: another PR through the API" "gh api -X PATCH repos/example-org/core/pulls/8 -f base=main && $UPN" allow
 # the clone is gone, the repo stands beside the number; a printed "gh pr merge rc=" is no second call (delta read of the reader)
 vmain() { verdict "$1" "$(hook "$2" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block; }

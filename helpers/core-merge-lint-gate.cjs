@@ -227,11 +227,11 @@ function movesBase(cmd, ps, pr, repo) {
   }
   for (const w of api) {
     const path = w.slice(2).map((x) => /^\/?repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)$/.exec(x)).find(Boolean);
-    // a REST path written out that names no PR lists or creates one (`repos/o/r/pulls -f base=main`); a graphql text or a
-    // --jq that is no mutation reads `baseRefName` (review of #1287)
-    if (!path && w.slice(2).some((x) => /^\/?repos\/[^\s$`]+$/.test(x))) continue;
-    const writes = w.some((x) => /\bmutation\b|updatePullRequest/.test(x));
-    const to = w.flatMap((x) => { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || (writes && /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x)); return m ? [m[1]] : []; });
+    // exactly `repos/o/r/pulls` lists or creates PRs; the text of --jq, and a graphql query written out that is no mutation,
+    // read `baseRefName`. Every other form may move this PR (two reviews of #1287)
+    if (w.slice(2).some((x) => /^\/?repos\/[\w.-]+\/[\w.-]+\/pulls$/.test(x))) continue;
+    const reads = (x, i) => /^(?:--jq|-q)$/.test(w[i - 1] || '') || /^--jq=/.test(x) || (/^query=/.test(x) && !/\bmutation\b|[$`]|^query=@/.test(x));
+    const to = w.flatMap((x, i) => { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || (!reads(x, i) && /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x)); return m ? [m[1]] : []; });
     if (to.some(away) && !(path && other(path[2], path[1]))) return true;
   }
   return false;

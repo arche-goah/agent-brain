@@ -309,7 +309,7 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const no of ['timeout $T cat m.sh', 'timeout --signal KILL 60 cat m.sh']) check(`control: written, not run: ${no}`, doc + no, '');
   check('control: a document is no script', `cat > notes/bash.md <<'E'\n${G}\nE`, '');
   // a script of its own may run what it is handed; only the file says so. Named, never held (Windows review of #1287)
-  for (const c of [`cat <<'E' | bash lint.sh\n${G}\nE`, `bash lint.sh <<'E'\n${G}\nE`, `sh -x ./run.sh a <<'E'\n${G}\nE`, `ssh h "bash run.sh" <<'E'\n${G}\nE`, `${doc}cat m.sh | bash run.sh`, `${doc}bash run.sh < m.sh`,
+  for (const c of [`cat <<'E' | bash lint.sh\n${G}\nE`, `bash lint.sh <<'E'\n${G}\nE`, `sh -x ./run.sh a <<'E'\n${G}\nE`, `${doc}cat m.sh | bash run.sh`, `${doc}bash run.sh < m.sh`,
     `echo '${G}' | bash run.sh`, `printf '%s\\n' '${G}' | cat | bash run.sh`, `echo '${G}' > m.sh; bash run.sh < m.sh`]) check(`handed to a script of its own: ${c.replace(/\n/g, ' ')}`, c, '?', ...H);
   for (const c of [`bash lint.sh <<'E'\nwe merge later\nE`, `gh ${M} 5 -R o/r | bash lint.sh`, `echo done | bash run.sh`, `bash lint.sh; cat > a.md <<'E'\n${G}\nE`]) check(`control: nothing handed over: ${c.replace(/\n/g, ' ')}`, c, c.startsWith('gh') ? 'o/r#5' : '', ...H);
   for (const [c, want] of [[`(Get-Content m.ps1) -replace ' 5 ', ' 6 ' | Set-Content m.ps1`, '?'], [`(gc b.ps1) -replace 'a', 'b' | Set-Content b.ps1`, 'o/r#5'], [`Add-Content m.ps1 'echo done'`, 'o/r#5']])
@@ -322,6 +322,11 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const c of ['bash -c bash < m.sh', 'bash --rcfile x < m.sh', 'cat m.sh | bash /dev/fd/0', 'cat m.sh | bash -c bash', "bash -c 'cat > y; bash y' < m.sh", 'xargs -0 bash -c < m.sh']) check(`a script written and run: ${c}`, doc + c, 'o/r#5');
   // held at the base and lost by a list of what runs its input, by a split into lines, by counting printed words (review at 8841b6a7)
   for (const c of ["xargs -I% sh -c '%' <<E", 'xargs -I% bash -c % <<E', 'xargs -I CMD sh -c CMD <<E', "bash -c 'wc -l' <<E", "cat <<E | bash -c 'grep merge'"]) check(`a -c text is not judged: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  // the third read, at 15e1a55d: a shell in a word without a blank, an option's value taken for a script
+  for (const c of ['ssh h "cat|bash" <<E', 'ssh h "cd&&bash" <<E', "ssh h '(bash)' <<E", 'eval "cat|bash" <<E', "eval 'true;bash' <<E", 'bash -oe pipefail <<E', 'su -s /bin/bash deploy <<E', 'ssh h "bash run.sh" <<E', 'docker run -i --entrypoint bash ubuntu <<E', 'ln -s /dev/stdin in; bash in <<E'])
+    check(`held as before: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  check('a shell with its own script in front of one that runs the file', `${doc}cat m.sh | bash lint.sh\ncat m.sh |\nbash`, 'o/r#5');
+  for (const c of [`cd "$GONE"; gh ${M} 7 --merge; echo "gh ${M} done $(date)"; gh pr view 7 -R o/r`, `gh help ${M}; cd "$GONE"; gh ${M} 7 --merge; gh pr view 7 -R o/r`, `cd "$GONE"; gh ${M} 7 --merge -t "x $(whoami)"; command echo gh ${M} ok; gh pr view 7 -R o/r`]) check(`a printed word is no second call: ${c}`, c, 'o/r#7');
   for (const c of ['cat m.sh |\nbash', "trap 'cat m.sh | bash' EXIT", 'su me -c "cat m.sh | bash"', 'flock l sh -c "cat m.sh | bash"', "bash -c 'cat > r; chmod +x r; ./r' < m.sh", "xargs -I% sh -c '%' < m.sh"]) check(`written and run: ${c.replace(/\n/g, ' ')}`, doc + c, 'o/r#5');
   for (const c of [`cd "$GONE"; gh ${M} 7 --merge || echo pr merge failed; gh pr view 7 -R o/r`, `cd "$GONE" && gh ${M} 7 --merge && echo gh ${M} ok; gh pr view 7 -R o/r`, `gh ${M} --help; cd "$GONE"; gh ${M} 7 --merge; gh pr view 7 -R o/r`, `cd "$GONE"; bash -c 'gh ${M} 7 --merge'; gh pr view 7 -R o/r`]) check(`a printed word is no second call: ${c}`, c, 'o/r#7');
   for (const c of [`printf 'gh ${M} \\065 -R o/r' > m.sh; bash m.sh`, `printf 'gh ${M} %.1s -R o/r' 57 > m.sh; bash m.sh`]) check(`a printf this reader does not work out: ${c}`, c, '?', ...H);
