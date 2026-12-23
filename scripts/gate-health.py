@@ -59,7 +59,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
-CACHE_V = "13"   # 13: a hold answered with text only; 12: hooks cut off at their limit (AA-2); 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
+CACHE_V = "14"   # 14: a slash command ends the answer to a hold; 13: a hold answered with text only; 12: hooks cut off at their limit (AA-2); 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
 # A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
 # classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
 # classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
@@ -391,16 +391,17 @@ def stop_holds(f: Path, root: str) -> dict:
         waiting.clear()
     with f.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
-            if waiting and ('"tool_use"' in line or '"origin"' in line):
+            if waiting and ('"tool_use"' in line or '"user"' in line):
                 try:
                     rec = json.loads(line)
                 except ValueError:  # CHECK-OK: one torn transcript line is skipped, the next one decides
                     continue
-                if rec.get("type") == "assistant" and any(isinstance(b, dict) and b.get("type") == "tool_use"
-                                                          for b in (rec.get("message") or {}).get("content") or []):
+                said = (rec.get("message") or {}).get("content") or []
+                kinds = {b.get("type") for b in said if isinstance(b, dict)}
+                if rec.get("type") == "assistant" and "tool_use" in kinds:
                     waiting.clear()
-                elif rec.get("type") == "user" and rec.get("origin"):
-                    text_only()   # the next prompt, peer message or notification: the answer to the hold is over
+                elif rec.get("type") == "user" and "tool_result" not in kinds and (rec.get("origin") or not rec.get("isMeta")):
+                    text_only()   # the next prompt, slash command, peer message or notification: the answer is over
                 continue
             if '"hook_blocking_error"' not in line or '"Stop"' not in line:
                 continue

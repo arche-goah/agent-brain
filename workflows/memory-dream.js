@@ -184,7 +184,7 @@ Return via StructuredOutput: files_read (every data file you actually read, from
     properties: {
       files_read: { type: 'array', items: { type: 'string' }, maxItems: 20 },
       report_path: { type: 'string' }, report_bytes: { type: 'number' }, p0_count: { type: 'number' }, p1_count: { type: 'number' }, finding_count: { type: 'number' },
-      index: { type: 'array', maxItems: 200, items: { type: 'object', required: ['key', 'exit'],
+      index: { type: 'array', items: { type: 'object', required: ['key', 'exit'],
         properties: { key: { type: 'string' }, exit: { type: 'string' } } } },
     },
   } },

@@ -485,7 +485,9 @@ for c in $(LM --carriers); do
   if [[ $(wc -l < "$T/neg.py") -ge $(wc -l < "$HERE/local-machinery.py") ]]; then
     bad "negative-control-$c: carrier line not found in the scanner"; continue
   fi
-  neg=$("$PY" "$T/neg.py" --home "$T/fakehome" --repo "$T/b" --today 2026-10-08 --list)
+  neg=$(PYTHONPATH="$(nat "$HERE")" "$PY" "$T/neg.py" --home "$T/fakehome" --repo "$T/b" --today 2026-10-08 --list)
+  # an empty listing is a copy that did not run, not a missing line (it ended in an import error for all 14, unseen)
+  [[ -n "$neg" ]] || { bad "negative-control-$c: the copy printed nothing, so it did not run"; continue; }
   has "$neg" "$c" "$id" && bad "negative-control-$c: still reported without its carrier" || ok "negative-control-$c-red"
 done
 # 2026-11-02 (audit-audit): a measurement script beside its report under docs/research is evidence, not machinery.
@@ -661,6 +663,9 @@ for sec in instance external; do
   grep -q "past their date.*some-rules.json#row ($sec, until 2026-10-01)" <<< "$out" && ok "$sec-date-expired-loud" || bad "$sec-date-expired-loud: $out"
   out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":\"2026-12-20\"},\".claude/rules/some-rules.json#undated\":{\"why\":\"w\",\"source\":\"s\"}}}")
   grep -q 'past their date' <<< "$out" && bad "$sec-date-ahead-or-none-silent: $out" || ok "$sec-date-ahead-or-none-silent"
+  # a JSON number sorts above every date as text, and was never past (Windows review of #1221)
+  out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":20261001}}}")
+  grep -q "past their date.*some-rules.json#row ($sec, until 20261001)" <<< "$out" && ! grep -q 'still wired' <<< "$out" && ok "$sec-date-no-iso-loud" || bad "$sec-date-no-iso-loud: $out"
 done
 out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-01","why":"trial"}}}')
 grep -q 'past their date.*some-rules.json' <<< "$out" && ok "data-file-alpha-expired-loud" || bad "data-file-alpha-expired-loud: $out"

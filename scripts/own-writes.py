@@ -67,11 +67,19 @@ def own_record(root, sid):
     return files, areas
 
 
+def spelled(top, home):
+    """The ways a command writes the folder `top`: as it is, a drive also as Git Bash and Cygwin write it, and under ~."""
+    forms = [top]
+    if re.match(r'[a-z]:/', top):   # 888 of 10,750 Bash commands of a Windows brain carry the /c/ form (review of #1246)
+        forms += [f'/{top[0]}{top[2:]}', f'/cygdrive/{top[0]}{top[2:]}']
+    return forms + (['~' + top[len(home):]] if top.startswith(home + '/') else [])
+
+
 def shell_commands(transcript, repo):
     """Bash calls of the session that ran inside the repo (record cwd) or name its path."""
     hits = []
     home, top = real('~'), real(repo)
-    forms = [top] + (['~' + top[len(home):]] if top.startswith(home + '/') else [])
+    forms = spelled(top, home)
     try:
         fh = open(transcript, encoding='utf-8', errors='replace')
     except OSError:

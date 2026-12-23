@@ -56,6 +56,10 @@ out=$(NEW t6r todo "test -f nope" "merge gate X, R2: asked for the same proof ag
 [[ $rc == 0 ]] && grep -q '^should-have: merge gate X, R2: asked' "$REG" && ok "a false-red class is taken as a class" || bad "R2: rc=$rc $out"
 out=$(NEW t6s todo "test -f nope" "merge gate X, R99: no such class"); rc=$?
 [[ $rc == 1 && $out == *"R99"*"does not define"* ]] && ok "a false-red class the core page does not define is refused" || bad "R99: rc=$rc $out"
+out=$(NEW t6t todo "test -f nope" "merge gate X, r 2: asked for the same proof again"); rc=$?
+[[ $rc == 0 ]] && grep -q '^should-have: merge gate X, R2: asked for the same proof again$' "$REG" && ok "a loose r 2 is written R2" || bad "r 2: rc=$rc $out"
+out=$(NEW t6u todo "test -f nope" "rack check in rack R99, W6: never triggered"); rc=$?
+[[ $rc == 0 ]] && ok "another R number beside a known class is a word, no class" || bad "rack R99: rc=$rc $out"
 out=$(NEW t7 todo "test -f nope" "stop check X without a class"); rc=$?
 [[ $rc == 1 && $out == *"weakness class"* ]] && ok "a should-have without a class is refused" || bad "no class: rc=$rc $out"
 out=$(CRR new --id t8 --title x --incident x --cause x --invariant x --replay "looked at it" --way agent --why y \

@@ -63,6 +63,14 @@ ok('in an area it wrote 2' in out, 'deleted a.csv and new a.csv.gz -> in a folde
 mine_part = out.split("not in this session's record:", 1)
 ok(len(mine_part) == 2 and 'firmware/main.c' in mine_part[1] and 'firmware/main.c' not in mine_part[0], 'firmware/main.c -> not in the record')
 ok('in or naming this repo: 1' in out and 'bench/pack.sh' in out and '/elsewhere' not in out, 'the shell command run in the repo is listed, the other not')
+sys.dont_write_bytecode = True
+import importlib.util  # noqa: E402
+spec = importlib.util.spec_from_file_location('own_writes', os.path.join(HERE, 'own-writes.py'))
+ow = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ow)
+ok(getattr(ow, 'spelled', lambda *a: [])('d:/w/repo', 'd:/w') == ['d:/w/repo', '/d/w/repo', '/cygdrive/d/w/repo', '~/repo'],
+   'a drive path is looked for in the Git Bash and the Cygwin form too (Windows review of #1246)')
+ok(getattr(ow, 'spelled', lambda *a: [])('/r/repo', '/h') == ['/r/repo'], 'a path without a drive has one form')
 r2 = run('--transcript', tr, '--session', 'no-such-session')
 ok(r2.returncode == 0 and 'NO session-areas record' in r2.stdout and 'not in its record 5' in r2.stdout, 'no record -> said so, all five unattributed')
 r3 = subprocess.run([sys.executable, os.path.join(HERE, 'own-writes.py'), tmp, '--session', sid], capture_output=True, text=True)
