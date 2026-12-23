@@ -76,7 +76,15 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
 [[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 5 ]] && ! grep -aq 'Traceback' <<<"$OUT" \
   && pass "a name in another script or ending in an accented letter, a joiner and a soft hyphen in a domain are findings" \
   || fail "address with a name beyond ASCII missed: $OUT"
-"$PY" -c 'import sys; at = chr(64); open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\u2709\ufe0fgit" + at + "github.com 1\ufe0f\u20e3" + at + "word.then Maker" + at + "\u0915\u093e\u092e.png someone" + at + "\u0915\u093e\u092e.test\n")' "$R/idn.md"
+# a domain written like a reserved name, with a mark, a vowel sign, a soft hyphen or a joiner where its a stands, is no
+# reserved name: the mark is read as a letter, but as none a reserved name is spelled with
+"$PY" -c 'import sys; at = chr(64); p = sys.argv[2].split(at)[0] + at
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join([p + "ex\u0301mple.com", p + "ex\u093emple.org", p + "host.inv\u0301lid", p + "host.loc\u00adlhost", p + "ex\u200dmple.net"]) + "\n")' "$R/idn.md" "$PRIV"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 5 ]] \
+  && pass "a domain spelled like a reserved name with a mark in the place of a letter is a finding" \
+  || fail "a mark read as the letter of a reserved name: $OUT"
+"$PY" -c 'import sys; at = chr(64); open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\u2709\ufe0fgit" + at + "github.com 1\ufe0f\u20e3" + at + "word.then Maker" + at + "\u0915\u093e\u092e.png someone" + at + "\u0915\u093e\u092e.test git" + at + "github.com\u00ad noreply" + at + "github.com\u200d\n")' "$R/idn.md"
 OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "a mark that belongs to no letter is no part of a name, and the allow list reads marks as the pattern does" || fail "allowed forms with marks flagged: $OUT"
 rm "$R/idn.md"

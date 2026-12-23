@@ -159,6 +159,10 @@ CHECKS = [
 ]
 # zero width non-joiner and joiner (inside words of Persian and Indic scripts), soft hyphen (copies from web pages)
 _INSIDE_A_WORD = "\u200c\u200d\u00ad"
+# What a mark is read as: a letter for the pattern and for the classes of the allow list, and one that no reserved name
+# is spelled with. Read as a plain a, a domain written like a reserved name with a mark where its a stands was read as
+# that name and passed (second read of this change, 2026-12-23). U+00AA has no other case, so ignoring case changes nothing.
+_AS_LETTER = "\u00aa"
 
 
 def _mail_text(line):
@@ -167,16 +171,20 @@ def _mail_text(line):
 
     A letter written with a combining mark (macOS file names, some copies) is the same letter: the line is composed
     first, or the match ends at the mark and the address is no finding. A mark that has no composed form (the vowel
-    signs of Indic scripts) and a joiner or soft hyphen inside a word are read as a letter where they follow a letter;
-    anywhere else they stay what they are - the selector behind an emoji in front of an address is no part of its name.
+    signs of Indic scripts) is read as a letter where it follows a letter, a joiner or a soft hyphen where it stands
+    between two letters; anywhere else they stay what they are - the selector behind an emoji in front of an address
+    is no part of its name, a soft hyphen behind an address none of its domain.
     """
     text = unicodedata.normalize("NFC", line)
     if text.isascii():
         return text, text
     read, in_word = [], False
-    for c in text:
-        if unicodedata.category(c)[0] == "M" or c in _INSIDE_A_WORD:
-            read.append("a" if in_word else c)
+    for i, c in enumerate(text):
+        if unicodedata.category(c)[0] == "M":
+            read.append(_AS_LETTER if in_word else c)
+        elif c in _INSIDE_A_WORD:
+            in_word = in_word and text[i + 1:i + 2].isalpha()
+            read.append(_AS_LETTER if in_word else c)
         else:
             read.append(c)
             in_word = c.isalpha()
