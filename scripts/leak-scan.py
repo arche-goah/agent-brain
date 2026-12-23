@@ -149,8 +149,10 @@ CHECKS = [
     ("home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")),
     # the part from the @ on is optional, a match without one is a bare run and dropped in scan(): a long run with no @
     # (an embedded mesh or data blob on one line) is read once, not again from every character, and an address glued
-    # behind another one is still read
-    ("email", re.compile(r"[A-Za-z0-9._%+-]+(?:@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})?")),
+    # behind another one is still read. A domain label takes the letters and digits of every script, not ASCII alone
+    # (2026-12-23): under a domain with an umlaut the match ended before the umlaut and the rest carried no @, so such
+    # an address was no finding at all. The underscore stays out as before (`A@B_inv.dot` in code is no address).
+    ("email", re.compile(r"[A-Za-z0-9._%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
 ]
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
@@ -254,6 +256,13 @@ def main() -> int:
                     help="scan the staged blobs instead of the working tree (the pre-commit's view: an "
                          "untracked file is no part of the commit, a blob cleaned only in the tree still is)")
     args = ap.parse_args()
+
+    # A finding is printed whatever the console can show. A Windows pipe is in the ANSI code page: a match in another
+    # script (a domain in Cyrillic, a watched name) ended the report with a traceback after the findings before it
+    # (measured 2026-12-23). What the stream cannot carry goes out as \uXXXX.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
 
     global ROOT
     if args.root:
