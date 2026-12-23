@@ -274,6 +274,25 @@ check "19z a record of an unknown shape that names the file" deny "$T/torn3.json
 if [[ "$(raw "$GATE" "$T" mcp__nettool__health '{}')" == *'"permissionDecision":"ask"'* ]]; then ok "19za a transcript that cannot be read at all: ask"; else bad "19za an unreadable transcript passes in silence"; fi
 check "19y ... and one with single backslashes" deny "$T/torn2.jsonl" mcp__nettool__health '{}'
 
+# follow-ups of #1269 (2026-12-23)
+#     ... on a disk that tells letter case apart another case is another file. The disk is a stand-in: it gives every
+#     name back as it was asked, on a system whose names count without case
+printf '%s\n' 'Object.defineProperty(process, "platform", { value: "darwin" }); require("fs").realpathSync.native = (p) => p;' > "$T/exact.cjs"
+exact() { printf '{"tool_name":"mcp__nettool__health","tool_input":{},"cwd":"%s","transcript_path":"%s"}' "$NT" "$NT/$1" | CLAUDE_PROJECT_DIR="$NT" node -r "$NT/exact.cjs" "$GATE"; }
+res "docs/net/LONG.md" 1 1468 1468 > "$T/case1.jsonl"; res "docs/net/long.md" 1 1468 1468 > "$T/case2.jsonl"
+if [[ "$(exact case1.jsonl)" == *'"deny"'* ]]; then ok "19zb a disk that tells case apart: LONG.md is no read of long.md"; else bad "19zb another file opened the gate"; fi
+if [ -z "$(exact case2.jsonl)" ]; then ok "19zc control: ... and long.md is"; else bad "19zc the read does not count"; fi
+#     ... a sub-agent transcript that cannot be read asks only while a read is missing
+mkdir -p "$T/case2/subagents/agent-dir1.jsonl" "$T/case1/subagents/agent-dir1.jsonl"
+AGENT_ID=dir1; if [ -z "$(raw "$GATE" "$T/case2.jsonl" mcp__nettool__health '{}')" ]; then ok "19zd the main transcript proves the read, the sub-agent's cannot be read: no word"; else bad "19zd asked although the read is proven"; fi
+: > "$T/none.jsonl"; mkdir -p "$T/none/subagents/agent-dir1.jsonl"
+if [[ "$(raw "$GATE" "$T/none.jsonl" mcp__nettool__health '{}')" == *'"permissionDecision":"ask"'* ]]; then ok "19ze ... and with no read at all: ask"; else bad "19ze an unreadable transcript is not said"; fi
+unset AGENT_ID
+#     ... a `paths` pattern written with backslashes matches
+printf '%s\n' '{"domains":[{"name":"handed","paths":["docs\\\\net\\\\blocks\\\\.*\\.rsc$"],"required":[{"path":"docs/net/long.md"}]}]}' > "$T/.claude/rules/live-read.json"
+check "19zf a pattern with backslash separators holds" deny "$T/none.jsonl" Write "$W19"
+check "19zg control: ... a file beside the folder passes" allow "$T/none.jsonl" Write "{\"file_path\":\"$NT/docs/net/x.rsc\",\"content\":\"x\"}"
+
 # 10. broken instance file → fail-open, logged
 printf '{"domains": [' > "$T/.claude/rules/live-read.json"
 check "10a broken instance file (fail-open)" allow "$T/t1.jsonl" mcp__nettool__health '{}'

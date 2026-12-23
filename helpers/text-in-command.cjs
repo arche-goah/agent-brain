@@ -27,8 +27,9 @@ const TEMP_AT = /^(?:\/private)?\/(?:tmp|var\/folders)\/|^[A-Za-z]:[\\/]Users[\\
 const slashed = (p) => p.replace(/\\/g, '/').replace(/\/*$/, '/');
 // The one the environment names counts too, unless it is the root or holds the project: then every file of the project
 // would be a temp file (2026-12-23, both reads of #1263: TMPDIR=/, TEMP on the project). Set per call by scratchHeredoc.
-let envTemp = '';
-const TEMP = { test: (p) => TEMP_AT.test(p) || (!!envTemp && slashed(p).startsWith(envTemp)) };
+// A file of the project is none, also when the project itself lies in a temp folder (a work tree in a scratchpad).
+let envTemp = '', ownProject = '';
+const TEMP = { test: (p) => (TEMP_AT.test(p) && !(ownProject && inside(p, ownProject))) || (!!envTemp && slashed(p).startsWith(envTemp)) };
 const ownTemp = (project) => { const t = path.resolve(os.tmpdir()); return path.dirname(t) === t || inside(project, t) ? '' : slashed(t); };
 const READS_SCRIPT = /^(?:py|python[\d.]*|node)(?:\.exe)?$/;
 const FILTERS = new Set(['head', 'tail', 'cut', 'grep', 'sort', 'wc', 'tr', 'cat', 'tee']);
@@ -36,7 +37,7 @@ const RUNNERS = /^(?:(?:ba|z|da|k|mk|fi|tc|c|a)?sh|busybox|wsl|pwsh|powershell|c
 const base = (w) => w.split(/[\\/]/).pop();
 
 // what may stand before the program: control words, assignments, wrappers with their options
-const LEAD = /^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)\s+|(?:time|nohup|command|builtin|noglob|exec|env|sudo|setsid)\s+(?:-\S+\s+)*|nice\s+(?:-\S+\s+(?:\d+\s+)?)*|timeout\s+(?:(?:-[sk]|--signal|--kill-after)\s+[^\s-]\S*\s+|-\S+\s+)*[\d.]+\w?\s+|stdbuf\s+(?:-\S+\s+)+)/;
+const LEAD = /^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)\s+|(?:time|nohup|command|builtin|noglob|exec|env|sudo|setsid)\s+(?:-\S+\s+)*|nice\s+(?:-\S+\s+(?:\d+\s+)?)*|caffeinate\s+(?:-[tw]\s+\d+\s+|-\S+\s+)*|arch\s+(?:-(?:arch|[de])\s+[^\s-]\S*\s+|-\S+\s+)*|g?timeout\s+(?:(?:-[sk]|--signal|--kill-after)\s+[^\s-]\S*\s+|-\S+\s+)*[\d.]+\w?\s+|stdbuf\s+(?:-\S+\s+)+)/;
 function peeled(s) {
   const out = [s.trim()];
   for (let m; (m = LEAD.exec(out[out.length - 1])) && m[0].length < out[out.length - 1].length;) {
@@ -114,7 +115,8 @@ function runsOne(code, targets) {
   const plain = (w) => base(filled(w));
   const seps = [], segs = segments(code, seps);
   for (const s of segs) for (const { w } of words(s)) { const a = /^([A-Za-z_]\w*)=(.*)$/.exec(w); if (a) vars[a[1]] = a[2]; }
-  const names = new Set(targets.map(plain)), blanks = [...names].filter((n) => /\s/.test(n));   // split below, so looked for whole
+  // cmd finds `a.bat` by the name `a`
+  const names = new Set(targets.map(plain).flatMap((n) => [n, n.replace(/(?<=.)\.(?:bat|cmd|com|exe)$/, '')])), blanks = [...names].filter((n) => /\s/.test(n));   // split below, so looked for whole
   let named = false, runs = false, piped = false;
   for (let i = 0; i < segs.length; i++) {
     if (segs[i].trim()) {
@@ -125,7 +127,8 @@ function runsOne(code, targets) {
       }
       if (/\s-exec\w*\s|`/.test(segs[i])) runs = true;
       // a quoted word may be a command line of its own
-      if (segs[i].split(/[\s"'`()=<>;|&]+/).some((w) => names.has(plain(w)) || /[*?]/.test(w))) named = true;
+      if (segs[i].split(/[\s"'`()=<>;|&]+/).some((w) => names.has(plain(w)) || /[*?]|\[[^\]]+\]|\{[^{}]*,[^{}]*\}/.test(w))) named = true;
+      if (words(segs[i]).some(({ w }) => names.has(plain(w)))) named = true;   // a"b".sh is ab.sh
       if (blanks.some((n) => filled(segs[i]).replace(/\\(?=\s)/g, '').includes(n))) named = true;
       if (runs && named) return true;
       piped = false;
@@ -139,6 +142,7 @@ function runsOne(code, targets) {
 /** Every heredoc only feeds an interpreter or writes a temp file, and no shell runs what was written. */
 function scratchHeredoc(cmd, project) {
   envTemp = ownTemp(project);
+  ownProject = project || '';
   const lines = String(cmd || '').replace(/\r$/gm, '').split('\n');
   const written = [];
   let found = false, after = -1, code = '';   // the command without the heredoc bodies

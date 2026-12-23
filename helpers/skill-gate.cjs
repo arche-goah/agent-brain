@@ -85,10 +85,6 @@ function log(line) {
 }
 function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; } }
 function rx(s) { try { return s ? new RegExp(String(s), 'i') : null; } catch (_) { log(`BAD-REGEX ${s}`); return null; } }
-function same(a, b) {
-  const r = (p) => path.resolve(String(p));
-  return process.platform === 'win32' ? r(a).toLowerCase() === r(b).toLowerCase() : r(a) === r(b);
-}
 
 /** The two metadata keys, read from the frontmatter without a YAML library. */
 function declared(text) {

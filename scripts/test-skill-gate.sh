@@ -111,6 +111,10 @@ expect allow mcp__td__create_node   loaded-qualified.jsonl "" "Skill call, quali
 expect allow mcp__td__create_node   loaded-bare.jsonl      "" "Skill call, bare name"
 expect allow mcp__td__create_node   loaded-slash.jsonl     "" "slash command"
 expect allow mcp__td__create_node   loaded-read.jsonl      "" "Read of the SKILL.md (agent without Skill tool)"
+# the same file through a link to its folder (one path comparison for every gate, 2026-12-23)
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$NT/fakehome/.claude/plugins/cache/mk/tdp/1.0/skills/td-core" "$NT/other-name"
+readcall "$NT/other-name/SKILL.md" > "$T/loaded-link.jsonl"
+expect allow mcp__td__create_node   loaded-link.jsonl      "" "Read of the SKILL.md under another name of its folder"
 expect allow mcp__other__x          empty.jsonl            "" "undeclared tool stays silent"
 expect allow Bash                   empty.jsonl            "" "plugin disabled in a higher settings layer is not read"
 expect block Edit                   empty.jsonl "$NT/proj/a.py" "project skill with a path filter: .py edit blocks"

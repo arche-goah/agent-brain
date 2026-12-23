@@ -48,7 +48,7 @@
  * `paths` (2026-12-23): a change for a live system can reach it through the operator's hand - a command block written as
  * a file and pasted by them. Measured on the macOS instance: a router rule was written 34 s after the request, with the
  * network overview only searched and no print of the chain; every check looked at commands, none at the file. The path
- * is resolved, then matched with forward slashes on every OS. A block given only in chat is not seen. A required file
+ * is resolved, then matched with forward slashes on every OS; a `\\` in the pattern is read as one of them. A block given only in chat is not seen. A required file
  * must not match its own domain's `paths` while it does not exist yet: the write that would create it is held.
  * Template: templates/rules-instance/live-read.json (ships with no domains).
  * No file → silent no-op. Broken file → no-op, logged to .claude-state/live-read-gate.log
@@ -105,7 +105,8 @@ function loadDomains() {
       name: d.name,
       tools: rx(d.tools),
       bash: rx(d.bash),
-      paths: rx(d.paths),
+      // a path is matched with forward slashes, so a separator written as a backslash never matched (2026-12-23)
+      paths: rx([].concat(d.paths || []).map((s) => String(s).replace(/\\\\/g, '/'))),
       required: d.required
         .filter((r) => r && r.path)
         .map((r) => ({ path: path.resolve(expand(r.path)), shown: r.path, label: r.label || '' })),
@@ -138,6 +139,7 @@ function eachLine(file, wanted, fn) {
  *   windows: Map<key, [first, last][]>  — line windows the harness DELIVERED
  *   cats:    Set<key>                   — files whose Bash `cat` OUTPUT carried the whole file
  *   tried:   Set<key>                   — a cat ran, its output did not
+ *   failed:  [message]                  — transcripts that could not be read to their end
  */
 // A `cat` counts by the OUTPUT the tool delivered, never by the call (weak-checks audit 2026-11-29, measured on
 // copies: `cat <ledger> | head -1`, `cat <ledger> > /dev/null` and a cat whose result was an error each opened the
@@ -170,10 +172,15 @@ function readEvidence(transcriptPaths, requiredPaths) {
     || (pending.size > 0 && l.includes('tool_result') && [...pending.keys()].some((id) => l.includes(id)));
   // One record of an unknown shape counts as no read and is skipped alone: an error that left this loop let every live
   // tool pass for the rest of the session (Windows review of #1269: an assistant record whose content is [null, ...]).
-  for (const transcriptPath of transcriptPaths) eachLine(transcriptPath, wanted, (line) => {
-    try { take(JSON.parse(line)); } catch (_) { /* no read */ }   // CHECK-OK: the hold stays, the strict side
-  });
-  return { windows, cats, tried };
+  const failed = [];   // each transcript alone: the main one can prove the read a broken sub-agent one cannot
+  for (const transcriptPath of transcriptPaths) {
+    try {
+      eachLine(transcriptPath, wanted, (line) => {
+        try { take(JSON.parse(line)); } catch (_) { /* no read */ }   // CHECK-OK: the hold stays, the strict side
+      });
+    } catch (e) { failed.push(e.message); }
+  }
+  return { windows, cats, tried, failed };
 
   function take(d) {
     const um = d.message;
@@ -304,9 +311,8 @@ process.stdin.on('end', () => {
     if (fs.existsSync(sub)) sources.push(sub); else log(`NO-SUBAGENT-TRANSCRIPT agent=${hook.agent_id}`);
   }
   let ev;
-  try {
-    ev = readEvidence(sources, hits.flatMap((d) => d.required.map((r) => r.path)));
-  } catch (e) { log(`ERR ${e.message}`); ask('the transcript could not be read to its end'); }
+  const unreadable = (e) => { log(`ERR ${e}`); ask('the transcript could not be read to its end'); };
+  try { ev = readEvidence(sources, hits.flatMap((d) => d.required.map((r) => r.path))); } catch (e) { unreadable(e.message); }
 
   const missing = [];
   for (const d of hits) {
@@ -316,6 +322,7 @@ process.stdin.on('end', () => {
     }
   }
   if (!missing.length) hookExit(0);
+  if (ev.failed.length) unreadable(ev.failed.join('; '));
 
   const list = missing.map((m) =>
     `  - [${m.domain}] ${m.path}${m.label ? `   (${m.label})` : ''}\n      → ${m.why}`).join('\n');

@@ -9,8 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const real = (p) => { try { return fs.realpathSync.native(p); } catch (e) { return String(p); } }; // CHECK-OK: a folder that is gone keeps its written path and matches no brain
-const same = (a, b) => (process.platform === 'win32' ? real(a).toLowerCase() === real(b).toLowerCase() : real(a) === real(b));
+const { same } = require('./same-path.cjs');
 
 /** The main checkout when `root` is a git worktree (its `.git` is a file that names it), else ''. No process: a hook asks per call. */
 function mainCheckout(root) {
