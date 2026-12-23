@@ -173,10 +173,55 @@ rm -f "$sh"; mkdir -p "$S/sub"; : > "$S/.claude-state/session-close.sr10.stamp"
 turn "$T/sr10.jsonl" "You can close this session."; turn "$T/sr9.jsonl" "You can close this session."
 expect "the shell in a subfolder: the stamp is read at the project root" allow "$(PD="$S" run "$T/sr10.jsonl" "$S/sub")"
 expect "  ... and without a close it still holds there" block "$(PD="$S" run "$T/sr9.jsonl" "$S/sub")"
-for t in "You can now safely close this session." "Feel free to close this session." "You can close Claude Code now." "Once more: you can close this session."; do
+for t in "You can now safely close this session." "Feel free to close this session." "You can close Claude Code now." "Once more: you can close this session." \
+  "I pushed it, then checked the CI, so you can close this session." "When you are ready, you can close this session." \
+  "You can close your session now." "Go ahead and close this session." "This session is done and can be closed." \
+  "The session can be closed now." "You can close this chat." "You can close this tab." \
+  "You can close this session when you're ready." "You can close this session when you are done here." \
+  "You can close this session whenever you like." "Before you go: you can close this session." \
+  "You can close this session if there's nothing else." "You can close this session if you have no further questions." \
+  "You can close this session unless you need something else." "You can close this session when it suits you." \
+  "You can close this session once you've read this." "You can close this session after reading this." \
+  "If there is nothing else, you can close this session." "If that's all, you can close this session." \
+  "The session can safely be closed." "The session may be closed." "The session can be closed now, everything is pushed." \
+  "The session can now be closed: everything is pushed." "The tests do not fail and you can close this session." \
+  "All is pushed before the deadline and you can close this session." "You can go ahead and close this session." \
+  "Everything I touched before is pushed; you can close this session."; do
   expect "held without a close: $t" block "$(sr 11 "$t")"
 done
 expect "once it is merged you can close: still to come (control)" allow "$(sr 12 "Once it is merged you can close this session.")"
+
+# no release: another window, the server's session, a condition behind the phrase, a negation (second read of #1211)
+for t in "The login worked, you can close the window." "You can close the tab any time." \
+  "The session can be closed by the server after 30 minutes idle." "Not yet. You can close this session once CI is green." \
+  "Not yet: before you can close this session, the push has to go through." "If the push went through, you can close this session." \
+  "I would not say you can close this session yet." "First the merge, then you can close this session." \
+  "You can close this session, unless you want the PR merged first." "You can close this session as long as nobody pushes." \
+  "Before the push went through you can close this session." "This tab is all yours, following that merge." \
+  "Once you have done so, you can close this session." "When you have done so you can close this session." \
+  "When CI says so, you can close this session." "Once the push is through or so, you can close this session." \
+  "Shall I go ahead and close this session?" "I will go ahead and close this session with the skill now." \
+  "You can close the chat with the X button in the corner." "You can close the conversation panel with Esc." \
+  "First I merge, then I push, and you can close this session." "As soon as CI is green, you can close this session." \
+  "After the merge you can close this session." "Unless something fails, you can close this session." \
+  "You can close this session, but only once CI is green." "You can close this session (once CI is green)." \
+  "You can close this session now if CI is green." "You can close this session when you're ready, once CI is green."; do
+  expect "releases nothing (control): $t" allow "$(sr 13 "$t")"
+done
+# a close made in a worktree writes its stamp under the shell's folder, not under the project root
+mkdir -p "$T/tree/.claude-state"; : > "$T/tree/.claude-state/session-close.sr14.stamp"
+turn "$T/sr14.jsonl" "You can close this session."; turn "$T/sr15.jsonl" "You can close this session."
+expect "the stamp of a close in the worktree counts" allow "$(PD="$S" run "$T/sr14.jsonl" "$T/tree")"
+mkdir -p "$T/tree/a/b"
+expect "  ... also with the shell in a subfolder of the worktree" allow "$(PD="$S" run "$T/sr14.jsonl" "$T/tree/a/b")"
+expect "  ... another session there still holds" block "$(PD="$S" run "$T/sr15.jsonl" "$T/tree")"
+
+# a shared stamp without an id proves a close at the project root and at the worktree's root, not in a folder further up
+mkdir -p "$T/up/.claude-state" "$T/up/tree/a"; : > "$T/up/tree/.git"; printf '\n- line\n' > "$T/up/.claude-state/session-close.stamp"
+{ printf '{"type":"mode","timestamp":"2020-01-01T00:00:00Z"}\n'; cat "$T/sr15.jsonl"; } > "$T/sr16.jsonl"
+expect "a shared stamp without an id above the worktree does not count" block "$(PD="$S" run "$T/sr16.jsonl" "$T/up/tree/a")"
+mkdir -p "$T/up/tree/.claude-state"; cp "$T/up/.claude-state/session-close.stamp" "$T/up/tree/.claude-state/"
+expect "  ... at the worktree's root it does" allow "$(PD="$S" run "$T/sr16.jsonl" "$T/up/tree/a")"
 
 # Neighbor repos (class search after #149): the shared-memory repo and the instance's `repos` list.
 git init -q --bare "$T/sm-origin.git"

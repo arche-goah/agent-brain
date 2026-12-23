@@ -61,7 +61,8 @@ Get a key at https://www.firecrawl.dev/ — free tier includes 500 credits.
 ## Script Location
 
 All commands use the bundled script (installed alongside the skill):
-`~/.claude/skills/firecrawl-web/fc.py`
+`$SKILL_DIR/fc.py` - `$SKILL_DIR` is the folder the harness names when it loads this skill ("Base directory for this
+skill"); write the real path in its place. `python3` is `python` where the first is missing (Windows).
 
 ## Bash Discipline
 
@@ -85,7 +86,7 @@ Firecrawl free tier: 10 requests/minute. Paid tiers vary. On HTTP 429:
 ```bash
 # Retry with exponential backoff
 for attempt in 1 2 3; do
-  if python3 ~/.claude/skills/firecrawl-web/fc.py markdown "$URL"; then
+  if python3 "$SKILL_DIR/fc.py" markdown "$URL"; then
     break
   fi
   sleep $((attempt * 15))
@@ -98,7 +99,7 @@ For batch operations, pace requests:
 shopt -s nullglob
 URLS=(url1 url2 url3)
 for url in "${URLS[@]}"; do
-  python3 ~/.claude/skills/firecrawl-web/fc.py markdown "$url"
+  python3 "$SKILL_DIR/fc.py" markdown "$url"
   sleep 7  # ~8 req/min, safe under 10/min limit
 done
 ```
@@ -110,14 +111,14 @@ Fetch any webpage as clean markdown:
 ```bash
 shopt -s nullglob
 mkdir -p docs/research/scrapes
-python3 ~/.claude/skills/firecrawl-web/fc.py markdown "https://example.com" \
+python3 "$SKILL_DIR/fc.py" markdown "https://example.com" \
   > docs/research/scrapes/example.md
 ```
 
 For cleaner output without navigation and footers:
 
 ```bash
-python3 ~/.claude/skills/firecrawl-web/fc.py markdown "https://example.com" --main-only
+python3 "$SKILL_DIR/fc.py" markdown "https://example.com" --main-only
 ```
 
 ## Taking Screenshots
@@ -127,7 +128,7 @@ Capture a full-page screenshot:
 ```bash
 shopt -s nullglob
 mkdir -p docs/research/screenshots
-python3 ~/.claude/skills/firecrawl-web/fc.py screenshot "https://example.com" \
+python3 "$SKILL_DIR/fc.py" screenshot "https://example.com" \
   -o docs/research/screenshots/page.png
 ```
 
@@ -151,14 +152,14 @@ Then extract:
 ```bash
 shopt -s nullglob
 mkdir -p config/firecrawl-schemas
-python3 ~/.claude/skills/firecrawl-web/fc.py extract "https://example.com/product" \
+python3 "$SKILL_DIR/fc.py" extract "https://example.com/product" \
   --schema config/firecrawl-schemas/product.json
 ```
 
 Add a prompt for better accuracy:
 
 ```bash
-python3 ~/.claude/skills/firecrawl-web/fc.py extract "https://example.com/product" \
+python3 "$SKILL_DIR/fc.py" extract "https://example.com/product" \
   --schema config/firecrawl-schemas/product.json \
   --prompt "Extract the main product details"
 ```
@@ -168,13 +169,13 @@ python3 ~/.claude/skills/firecrawl-web/fc.py extract "https://example.com/produc
 Search for current information:
 
 ```bash
-python3 ~/.claude/skills/firecrawl-web/fc.py search "Python 3.13 new features"
+python3 "$SKILL_DIR/fc.py" search "Python 3.13 new features"
 ```
 
 Limit results (each result = 1 credit):
 
 ```bash
-python3 ~/.claude/skills/firecrawl-web/fc.py search "latest React documentation" --limit 3
+python3 "$SKILL_DIR/fc.py" search "latest React documentation" --limit 3
 ```
 
 ## Crawling Documentation
@@ -186,7 +187,7 @@ Crawl a documentation site to learn about a new framework:
 ```bash
 shopt -s nullglob
 mkdir -p docs/research/crawls
-python3 ~/.claude/skills/firecrawl-web/fc.py crawl "https://docs.newframework.dev" --limit 30
+python3 "$SKILL_DIR/fc.py" crawl "https://docs.newframework.dev" --limit 30
 ```
 
 Save pages to a directory:
@@ -195,7 +196,7 @@ Save pages to a directory:
 shopt -s nullglob
 OUTPUT_DIR="docs/research/crawls/example"
 mkdir -p "$OUTPUT_DIR"
-python3 ~/.claude/skills/firecrawl-web/fc.py crawl "https://docs.example.com" \
+python3 "$SKILL_DIR/fc.py" crawl "https://docs.example.com" \
   --limit 50 --output "$OUTPUT_DIR"
 ```
 
