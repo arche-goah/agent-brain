@@ -14,11 +14,11 @@ const clone = path.join(T, 'clone').replace(/\\/g, '/');
 execFileSync('git', ['init', '-q', clone]);
 execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
 
-let bad = 0;
+let bad = 0, cases = 0;
 const M = 'pr merge';   // kept apart from the program name: a gate that reads this file as text sees no call
 const check = (name, cmd, want, ps = false) => {
   const got = targets(cmd, ps, T).map((t) => `${t.repo}#${t.nr}`).join(' ');
-  if (got !== want) bad++;
+  cases++; if (got !== want) bad++;
   console.log(`  ${got === want ? 'OK  ' : 'FAIL'} ${name}${got === want ? '' : `: got "${got}", want "${want}"`}`);
 };
 
@@ -46,9 +46,10 @@ check('control: a comment names another PR', `gh ${M} 8 -R o/r # https://github.
 check('control: outside of any clone', `gh ${M} 5 --merge`, '');
 
 const same = JSON.stringify(lint.targets(`env -C ${clone} gh ${M} 5 && gh ${M} 9 -R x/y`, 'o/r', false, T)) === '["5"]';
-if (!same) bad++;
+cases++; if (!same) bad++;
 console.log(`  ${same ? 'OK  ' : 'FAIL'} core-merge-lint-gate takes the merges of its repo from the same reader`);
 
 fs.rmSync(T, { recursive: true, force: true });
+console.log(`RESULT ${cases - bad}/${cases}`);
 console.log(bad ? `merge-targets-test: ${bad} FAILED` : 'merge-targets-test: all passed');
 process.exit(bad ? 1 : 0);
