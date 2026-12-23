@@ -407,9 +407,10 @@ function insideAllowed(file) {
 // TIME PER CHECK (2026-12-23): one start and one end line per check in the hook-timing log, `via` this file, as
 // pretool-dispatcher.cjs writes them. The checks run as children without the preload that times a hook, so a turn end
 // that took 10 or 20 s named no check (macOS instance: five such turn ends, nothing to read afterwards). A check killed
-// at its limit writes `ev: "timeout"` and no end: the report counts it unfinished, and it judged nothing in that turn.
+// at its limit writes `ev: "timeout"` and no end: the report counts it unfinished. What it had answered before the kill
+// still counts; one killed before its answer judged nothing in that turn.
 let timing = null;
-try { timing = require('../hooks/hook-timing.cjs'); } catch (e) { /* a record, never a reason to fail */ }  // CHECK-OK: the record fails open by design
+try { if (!LIST) timing = require('../hooks/hook-timing.cjs'); } catch (e) { /* a record, never a reason to fail */ }  // CHECK-OK: the record fails open by design
 let runs = 0;
 function stopwatch(cmd) {
   const id = `${process.pid}-${Date.now()}-${++runs}`; const hook = path.basename(cmd); const t0 = Date.now();

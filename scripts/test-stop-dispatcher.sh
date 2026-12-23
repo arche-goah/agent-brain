@@ -642,6 +642,7 @@ printf 'setTimeout(()=>console.log("{}"),20000);\n' > "$CFG9/scripts/stuck.cjs"
 printf '{"checks":[{"label":"Q","marker":"QUICK","cmd":"scripts/quick.cjs"},{"label":"S","marker":"STUCK","cmd":"scripts/stuck.cjs"}]}\n' > "$CFG9/.claude/rules/stop-checks.json"
 TL="$CFG9/.claude-state/hook-timing/timing.jsonl"
 feed9() { printf '{"hook_event_name":"Stop"}' | CLAUDE_PROJECT_DIR="$(native "$CFG9")" STOP_CHECK_LIMIT_MS=1500 BRAIN_HOOK_TIMING="${1:-1}" node "$D"; }
+CLAUDE_PROJECT_DIR="$(native "$CFG9")" node "$D" --list </dev/null >/dev/null; [ ! -e "$TL" ] && ok "timing: --list only reads, no line" || bad "timing: --list wrote $(cat "$TL")"
 feed9 0 >/dev/null; [ ! -e "$TL" ] && ok "timing: switched off, nothing is written" || bad "timing: written although off"
 feed9 >/dev/null
 grep -q '"hook":"quick.cjs","ev":"end","ms":[0-9]*,"code":0,"via":"stop-dispatcher.cjs"' "$TL" && ok "timing: a check's end carries its time" || bad "timing end: $(cat "$TL" 2>&1)"
