@@ -16,10 +16,11 @@ const one = (s) => s.replace(/\n/g, '\\n').slice(0, 90);
 const H = READERS['scratch-heredoc'];
 const X = "<<'X'\nhi\nX";
 const TMP = '/tmp/x';
+const OPEN = '$' + '{';   // a shell variable in braces, not one of this file
 
 for (const c of [
-  `cat > ${TMP}/a.txt ${X}`, `cat >> "${TMP}/a.txt" ${X}`, `cat ${X.replace('\n', ` > ${TMP}/a\n`)}`, `tee -a ${TMP}/a ${X}`,
-  `cat >| ${TMP}/a ${X}`, `S=${TMP}; mkdir -p $S; cat > $S/a.py ${X}\npython3 $S/a.py`, `export S="${TMP}"\ncat > "\${S}/a" ${X}`,
+  `cat > ${TMP}/a.txt ${X}`, `cat >> "${TMP}/a.txt" ${X}`, `cat <<'X' > ${TMP}/a\nhi\nX`, `tee -a ${TMP}/a ${X}`,
+  `cat >| ${TMP}/a ${X}`, `S=${TMP}; mkdir -p $S; cat > $S/a.py ${X}\npython3 $S/a.py`, `export S="${TMP}"\ncat > "${OPEN}S}/a" ${X}`,
   `D=$(mktemp -d); cat > $D/a ${X}`, `cat > $TMPDIR/a ${X}`, `python3 - ${X}`, `node - a b ${X}`, `cd /r && nice -n 19 python3 - "$F" ${X}`,
   `python3 - <<'X' 2>&1 | grep -v a | head -3\nhi\nX`, `python3 - <<'X' 2>/dev/null || true\nhi\nX`, `python3 - > ${TMP}/o ${X}`,
   `for f in a b; do python3 - "$f" ${X}\ndone`, `cat > ${TMP}/a ${X}\nbash scripts/scan.sh`, `git status && cat > ${TMP}/a ${X}`,
@@ -37,7 +38,7 @@ for (const c of [
   `cat > ${TMP}/a ${X}\ncat > notes.md <<\\Y\nhi\nY`, `cat > ${TMP}/a ${X}\ncat > notes.md ${X}`,
   // a variable that is no temp folder any more, or cannot be read
   `S=${TMP}; for S in /r /q; do cat > $S/a ${X}\ndone`, `S=${TMP}; S+=/../../r; cat > $S/a ${X}`, `S=${TMP}; read S; cat > $S/a ${X}`,
-  `S=${TMP}; cat > \${S:+/r}/a ${X}`, `S=$(mktemp -d)/../../r; cat > $S/a ${X}`, `S="/tmp"/../r; cat > $S/a ${X}`,
+  `S=${TMP}; cat > ${OPEN}S:+/r}/a ${X}`, `S=$(mktemp -d)/../../r; cat > $S/a ${X}`, `S="/tmp"/../r; cat > $S/a ${X}`,
   `S=$(mktemp ./n.XXXX); cat > $S ${X}`, `S=$(pwd); cat > $S/a ${X}`, `TMPDIR=/r; cat > $TMPDIR/a ${X}`, `cat > ${TMP}/$N ${X}`,
   `cd /r && cat > a.txt ${X}`, `cd ${TMP}; cd /r; cat > a.txt ${X}`, `(cd ${TMP}); cat > a.txt ${X}`, `cd ${TMP} && cat > ../../r/a ${X}`,
   `cd ${TMP} || cat > a.txt ${X}`, `cd ${TMP} && cat > a.sh ${X}\nbash a.sh`,
@@ -45,7 +46,7 @@ for (const c of [
   `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\ncat ${TMP}/a.sh | bash`, `cat > ${TMP}/a.sh ${X}\necho ${TMP}/a.sh | xargs bash`,
   `cat > ${TMP}/a.sh ${X}\nenv ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\nnice -n 19 ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\nsudo ${TMP}/a.sh`,
   `cat > ${TMP}/a.sh ${X}\nif ${TMP}/a.sh; then ls; fi`, `cat > ${TMP}/a.sh ${X}\n"bash" ${TMP}/*.sh`, `cat > ${TMP}/a.sh ${X}\n$SHELL ${TMP}/a.sh`,
-  `F=${TMP}/a.sh; cat > $F ${X}\nbash \${F}`, `F=${TMP}/a.sh; cat > $F ${X}\nssh h 'bash -s' < ${TMP}/a.sh`, `S=${TMP}; cat > $S/a.sh ${X}\nchmod +x $S/a.sh; $S/a.sh`,
+  `F=${TMP}/a.sh; cat > $F ${X}\nbash ${OPEN}F}`, `F=${TMP}/a.sh; cat > $F ${X}\nssh h 'bash -s' < ${TMP}/a.sh`, `S=${TMP}; cat > $S/a.sh ${X}\nchmod +x $S/a.sh; $S/a.sh`,
   `bash ${X}`, `$SHELL ${X}`, `"bash" ${X}`, `sudo -s ${X}`, `ssh h bash -s ${X}`, `git commit -F - ${X}`, `cat <<'X' | bash\nls\nX`,
   `cat <<'X' | (bash)\nls\nX`, `C=$(cat ${X}\n); eval "$C"`, `while read l; do bash -c "$l"; done ${X}`, `cat > >(bash) ${X}`,
   // not read to its end, too long, no heredoc
