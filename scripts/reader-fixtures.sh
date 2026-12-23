@@ -22,6 +22,11 @@
 #     1 -> 34, hook-exit.cjs 2 -> 57 - a library many helpers require now runs the fixtures of those helpers.
 # Limits, named: a reader that builds the file name at run time, and a reader two hops away (a fixture of a caller of a
 # caller) are not found; a base name several files share (hooks.json, settings.json) over-selects.
+
+# Every suite the runner starts puts its stand-ins in front of PATH; a temp folder in drive form (C:/...) splits that entry
+# at its colon and the real tool answers (Windows review of #1288). Same line as in fixture-lib.sh, for the suites without it.
+case "${TMPDIR:-}" in [A-Za-z]:*) command -v cygpath >/dev/null 2>&1 && TMPDIR="$(cygpath -u "$TMPDIR")" && export TMPDIR;; esac
+
 reader_fixtures() {
   local dir="$1"; shift
   local fx='^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$' a b f base stem covers

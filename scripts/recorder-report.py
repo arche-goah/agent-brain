@@ -163,9 +163,11 @@ def main(argv=None):
         # `until` counts only as YYYY-MM-DD: compared as text, 31.12.2026 or a bare number kept a log quiet for good
         # (review of #1258). Any other form is no decision, and the line says why.
         until = str(dec.get("until") or "")
-        decided = bool(dec.get("on")) and is_day(until)
+        on = str(dec.get("on") or "")
+        decided = is_day(on) and is_day(until) and on <= until
         if until and not decided:
-            why = "but not when it was taken (`on`)" if is_day(until) else "no date as YYYY-MM-DD"
+            why = ("no date as YYYY-MM-DD" if not is_day(until) else "but not when it was taken (`on`)" if not on
+                   else f"but it was taken `on` {on!r}, " + ("a day after that" if is_day(on) else "no day"))
             print(f"!! {label}: its decision names until {until!r}, {why} - it does not count")
         if not countable and not decided:
             due += 1

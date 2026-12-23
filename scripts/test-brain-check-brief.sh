@@ -67,6 +67,20 @@ ls "$C/.claude-state/brain-check.brief."* >/dev/null 2>&1 && bad "a temporary re
 # the stored text says "previous result, measured 19m ago": the stamp is that time, not now (2026-12-23)
 age=$(( $(date +%s) - $(cat "$C/.claude-state/brain-check.stamp.epoch") ))
 [ "$age" -ge 1140 ] && [ "$age" -lt 1300 ] && ok "a served previous result keeps the time it was measured" || bad "stamp is ${age}s old, want about 1140"
+# every unit cached-verdict.sh writes (human_age), and an age nobody can read: that one is no "now" (review of #1288)
+aged() { # $1 name, $2 the reused line, $3 want: seconds, or "none"
+  local A="$T/aged" got; rm -rf "$A"; mkdir -p "$A/.claude-state"; echo old > "$A/.claude-state/brain-check.stamp"; echo 1 > "$A/.claude-state/brain-check.stamp.epoch"
+  { grep -v '(reused:' "$T/self.txt"; printf '%s\n' "$2"; } > "$T/aged.txt"
+  CLAUDE_PROJECT_DIR="$(native "$A")" BRAIN_CHECK_STUB_SELF="$(native "$T/aged.txt")" bash "$S" --brief >/dev/null 2>&1
+  if [ -f "$A/.claude-state/brain-check.stamp.epoch" ]; then got=$(( $(date +%s) - $(cat "$A/.claude-state/brain-check.stamp.epoch") )); else got=none; fi
+  if [ "$3" = none ]; then [ "$got" = none ] && [ ! -e "$A/.claude-state/brain-check.stamp" ]
+  else [ "$got" != none ] && [ "$got" -ge "$3" ] && [ "$got" -lt $(($3 + 60)) ]; fi && ok "age: $1" || bad "age: $1: got $got, want $3"
+}
+W="   (reused: out of date, re-measuring in the background; this is the previous result, measured"
+human_age=$(sed -n '/^human_age() {/,/^}/p' "$(dirname "$S")/cached-verdict.sh"); [ -n "$human_age" ] && eval "$human_age" || bad "cached-verdict.sh writes its age another way"
+for s in 45 1140 25200 259200; do aged "$s seconds, as cached-verdict.sh writes it ($(human_age "$s"))" "$W $(human_age "$s") ago, key 9975d4ba34f4)" "$s"; done
+for odd in -30s abc 2d h ""; do aged "'$odd' is not readable: no stamp" "$W $odd ago, key 9975d4ba34f4)" none; done
+aged "the same words in a suite's own output count for nothing" "        $W 7h ago, key 9975d4ba34f4)" 0
 U="$T/unchanged"; mkdir -p "$U"
 sed 's/(reused: .*/(reused: unchanged, measured 19m ago, key 9975d4ba34f4)/' "$T/self.txt" > "$T/same.txt"
 CLAUDE_PROJECT_DIR="$(native "$U")" BRAIN_CHECK_STUB_SELF="$(native "$T/same.txt")" bash "$S" --brief >/dev/null 2>&1

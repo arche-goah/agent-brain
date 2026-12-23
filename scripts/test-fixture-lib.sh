@@ -41,6 +41,15 @@ child() {
   printf '%s\n' '#!/usr/bin/env bash' 'set -u' '. "$(dirname "$0")/fixture-lib.sh"' "$2" > "$1/scripts/s.sh"
   bash "$1/scripts/s.sh" 2>&1
 }
+echo "a temp folder in drive form:"
+mkdir -p "$T/cyg"; printf '%s\n' '#!/usr/bin/env bash' 'echo "/c/${2#C:/}"' > "$T/cyg/cygpath"; chmod +x "$T/cyg/cygpath"
+for lib in fixture-lib.sh reader-fixtures.sh; do
+  # mktemp of the library itself runs in /c/..., which is not there on every system: only the variable is asked
+  got=$(PATH="$T/cyg:$PATH" TMPDIR=C:/x bash -c '. "$1" 2>/dev/null; printf %s "$TMPDIR"' _ "$HERE/$lib")
+  [ "$got" = /c/x ] && ok "$lib: C:/x becomes /c/x, no colon for PATH" || bad "$lib: TMPDIR is '$got'"
+  got=$(TMPDIR="$T" bash -c '. "$1"; rm -f "${FIXTURE_COUNT_FILE:-}"; printf %s "$TMPDIR"' _ "$HERE/$lib")
+  [ "$got" = "$T" ] && ok "$lib: control, another form stays" || bad "$lib: control: TMPDIR is '$got'"
+done
 echo "a missing subject:"
 CORE="$T/core"; mkdir -p "$CORE/helpers"; : > "$CORE/core-contract.json"; : > "$CORE/CONVENTIONS.md"; : > "$CORE/helpers/here.cjs"
 out=$(child "$CORE" 'need_subject G helpers/gone.cjs; ok "never reached"; fixture_end'); rc=$?

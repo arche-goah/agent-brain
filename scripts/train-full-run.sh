@@ -93,6 +93,7 @@ case "${1:-}" in
     run="${2:?run id}"
     # An old run started again would cancel a newer one, of a newer head or of the same (reviews of #1206 and #1284)
     is=$(ask api "repos/$R/actions/runs/$run" -q '"\(.run_attempt) \(.head_sha)"') || exit 1
+    [ -n "$is" ] || { echo "::error::GitHub named no head of run $run" >&2; exit 1; }
     if [ "${is#* }" != "$head" ]; then echo "run $run is of ${is#* }, train/next is at ${head:0:7} - no rerun"; exit 0; fi
     free "$run"; case $? in 0) ;; 1) echo "no rerun of run $run"; exit 0;; *) exit 1;; esac
     infra_only "$run"
