@@ -221,7 +221,7 @@ jobs:
       # baseline file may not GAIN German (a push on main has no base; the file rules hold).
       - name: english-only ratchet
         env:
-          ENGLISH_ONLY_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || '' }}
+          ENGLISH_ONLY_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || '' }}
         run: python3 scripts/english-only.py
       # Every change declares its level (rules/working-rules.md, "Identity is written, state is
       # read"): each changelog fragment carries (level: …; higher: …; debt: …). The same check runs
@@ -474,7 +474,9 @@ jobs:
         # a suite that ends before its cases, or runs fewer than main counts, is red although it exits 0
         # (scripts/fixture-counts.py, weak-checks run 2026-11-29). Every `--selftest` entry point runs too (shard 1).
         env:
-          COUNTS_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/main' }}
+          # On a PR: the base this run's merge commit was made of (its first parent), not the branch tip. The tip moves on
+          # between the event and the fetch: a suite merged in that minute was "counted, but no log" (#1221, 2026-12-23).
+          COUNTS_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}
           FIXTURE_OS: ${{ runner.os }}
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
