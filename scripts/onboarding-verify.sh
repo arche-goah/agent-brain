@@ -88,7 +88,10 @@ fi
 
 # 2 Plugins enabled — mandatory is ONLY the core plugin; additional suites are
 # opt-in on explicit request and are checked here only WHEN installed.
-pl=$(claude plugin list 2>/dev/null)
+# Asked INSIDE the brain: the CLI calls a project or local install disabled when it is asked from another folder, and the
+# documented call (ONBOARDING.md step 6) stands in the core checkout (own read of #1297, CLI 2.1.357).
+in_brain() { ( cd "${BRAIN:-.}" 2>/dev/null; "$@" ); }
+pl=$(in_brain claude plugin list 2>/dev/null)
 # Either channel counts — brain-core-next is the same repo on a test tag (a beta
 # machine has next enabled and brain-core disabled; the literal match read that as
 # MISSING — same class as the updater's silent submodule skip, 2026-09-02).
@@ -104,7 +107,7 @@ present=$p1   # the channel line below reports PRESENCE; a scope defect fails th
 # to the presence check above.
 scope_note=""
 scope_rc=0
-pl_json=$(claude plugin list --json 2>/dev/null || true)
+pl_json=$(in_brain claude plugin list --json 2>/dev/null || true)
 if [ -n "$pl_json" ]; then
   # The check is a FILE, not an inline block: the inline predecessor never parsed
   # (shell quoting) and its `|| true` reported that as green — the positive control
