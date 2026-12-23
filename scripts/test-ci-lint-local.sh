@@ -90,7 +90,8 @@ printf '#!/usr/bin/env bash\necho "Python was not found; run without arguments t
 printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REALPY" >"$T/winbin/python"
 chmod +x "$T/winbin/python3" "$T/winbin/python"
 
-printf '%s\n' 'set -e' 'helper_gone_in_this_change "x"' > "$T/repo/check-helper.sh"   # ends 127, "command not found"
+# ends 127 with "command not found"; the helper is named like a word of the step's own text (`bash check-helper.sh`)
+printf '%s\n' 'set -e' 'check "x"' > "$T/repo/check-helper.sh"
 
 run() { CI_LINT_ROOT="$T/repo" bash "$HERE/ci-lint-local.sh" "$@" >"$T/out" 2>&1; }
 # A git checkout with an origin/main ref, so the local stand-ins for BASE/HEAD resolve.
@@ -142,7 +143,9 @@ grep -q "NOT CHECKED py / needs a missing tool (not installed here: no-such-tool
 grep -q "NOT checked here" "$T/out" && ! grep -q "all .* step(s) passed" "$T/out" \
   && ok "the summary says NOT checked, never all passed" || bad "the summary says NOT checked, never all passed"
 # second read of agent-brain#1218: "command not found" is a missing TOOL only when the step itself calls that name. A
-# script the step runs that calls a helper the change removed ends 127 with the same words - a red, as in CI.
+# script the step runs that calls a helper the change removed ends 127 with the same words - a red, as in CI. Told
+# apart by the file bash names in front of the message, not by the name being a word of the step's text: here the
+# removed helper is `check`, a part of the script's own name.
 run broken; rc=$?
 [ "$rc" = 1 ] && grep -q "FAIL broken / runs a script whose helper is gone" "$T/out" && ! grep -q "NOT CHECKED broken" "$T/out" \
   && ok "a missing name the step does not call itself is FAIL (rc 1), not NOT CHECKED" \

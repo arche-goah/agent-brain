@@ -61,6 +61,8 @@ noredcase "a syntax error in the lint script (bash exit 2) is RED" 'echo "  OK  
 if then fi'
 case "$LAST_OUT" in *"syntax error"*) echo "  OK  ... and its error is shown";; *) echo "  FAIL the syntax error is not shown (got: ${LAST_OUT:0:200})"; fail=1;; esac
 case "$LAST_OUT" in *"core-push-lint: NOT CHECKED"*) echo "  FAIL a broken lint script reads as NOT CHECKED"; fail=1;; *) echo "  OK  ... and nothing says NOT CHECKED";; esac
+# second read of the fix: a 3 that names no step it could not check is a broken lint, a red
+noredcase "exit 3 without a NOT CHECKED line is RED" 'echo "ci-lint-local: 1 step(s) passed, 1 NOT checked here"; exit 3'
 noredcase "a red without FAIL lines" 'echo "ci-lint-local: aborted"; exit 1'
 run "a red with a FAIL line" "arche-goah" RED 'echo "  FAIL lint / something"; echo "ci-lint-local: 1 of 1 step(s) FAILED"; exit 1'
 [ -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  a red with a FAIL line leaves .red" \

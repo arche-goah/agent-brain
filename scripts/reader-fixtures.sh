@@ -87,9 +87,10 @@ fixture_jobs() {
 # A FAIL line anywhere in the output is a red, whatever the exit code says: the lint that ran is the merged tree's own,
 # so its exit code is code the change under test controls.
 lint_not_checked() {
-  printf '%s\n' "$2" | grep -aqE '^ *FAIL' && return 1
+  printf '%s\n' "$2" | grep -aqE '^[[:space:]]*FAIL' && return 1
   case "$1" in
-    3) echo "a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed" ;;
+    3) printf '%s\n' "$2" | grep -aqE '^[[:space:]]*NOT CHECKED' || return 1   # a 3 that names no step is a broken lint
+       echo "a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed" ;;
     2) printf '%s\n' "$2" | grep -aq 'ci-lint-local: could not read the steps of' || return 1
        echo "the lint could not read its own steps (the lines above say why); nothing was checked" ;;
     *) return 1 ;;

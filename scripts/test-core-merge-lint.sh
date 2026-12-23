@@ -127,11 +127,13 @@ printf '%s\n' '#!/usr/bin/env bash' 'R="$(cd "$(dirname "$0")/.." && pwd)"' 'cas
   '         echo "ci-lint-local: could not read the steps of .github/workflows/ci.yml"; exit 2 ;;' \
   '  fail3) echo "  FAIL lint / a real failure"; echo "ci-lint-local: 1 of 2 step(s) FAILED"; exit 3 ;;' \
   '  syntax) exec bash "$R/scripts/broken.sh" ;;' \
+  '  tabfail) printf "\tFAIL lint / a step\n"; echo "ci-lint-local: 1 of 2 step(s) FAILED"; exit 3 ;;' \
+  '  bare3) echo "ci-lint-local: 1 step(s) passed, 1 NOT checked here"; exit 3 ;;' \
   'esac' > "$T/seed4/scripts/ci-lint-local.sh"
 printf '%s\n' 'echo "  OK   lint / a step"' 'if then fi' > "$T/seed4/scripts/broken.sh"   # bash ends with 2 on it
 printf 'base\n' > "$T/seed4/mode"
 git -C "$T/seed4" add -A; git -C "$T/seed4" commit -q -m base; git -C "$T/seed4" push -q origin HEAD:main
-for m in tool fail steps fail3 syntax; do
+for m in tool fail steps fail3 syntax tabfail bare3; do
   git -C "$T/seed4" checkout -q -b "feat/$m" main; printf '%s\n' "$m" > "$T/seed4/mode"
   git -C "$T/seed4" commit -q -am "pr $m"; git -C "$T/seed4" push -q origin "HEAD:refs/heads/feat/$m"
 done
@@ -173,5 +175,13 @@ if [ "$r" = 1 ] && [ -z "$(ls "$T/stamps4" 2>/dev/null)" ] \
    && case "$o" in *"core-merge-lint: NOT CHECKED"*) false;; *) true;; esac; then
   ok "a syntax error in the lint script (bash exit 2) is RED, with its error shown"
 else bad "syntax: rc=$r out=$o"; fi
+# second read of the fix: a FAIL line with a tab in front is a FAIL line, and a 3 that names no step is a broken lint
+for c in "26 tabfail" "27 bare3"; do
+  set -- $c; o="$(L4 "$1" "feat/$2|main")"; r=$?
+  if [ "$r" = 1 ] && case "$o" in *"core-merge-lint: RED PR #$1"*) true;; *) false;; esac \
+     && case "$o" in *"core-merge-lint: NOT CHECKED"*) false;; *) true;; esac; then
+    ok "exit 3 without what makes it 'not checked' ($2) is RED"
+  else bad "$2: rc=$r out=$o"; fi
+done
 
 fixture_end
