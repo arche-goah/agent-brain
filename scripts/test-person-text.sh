@@ -58,5 +58,22 @@ rm "$O/b.md"; run >/dev/null; rm "$P/b.md"; printf 'not ours\n' > "$O/own.md"; r
 [ "$(cat "$O/own.md")" = "not ours" ] && ok "a file of somebody else stays" || bad "foreign file touched"
 awk '{printf "%s\r\n",$0}' "$O/a.md" > "$T/crlf" && cp "$T/crlf" "$O/a.md"
 case "$(run)" in *"edited by hand"*) bad "a copy with Windows line ends reads as edited";; *) ok "a copy with Windows line ends is no hand edit";; esac
+# second read of #1226 (2026-12-23)
+ln -s 'user@host.1' "$P/.#a.md" 2>/dev/null; printf 'a3\n' > "$P/a.md"; run >/dev/null
+grep -q a3 "$O/a.md" && ok "a link that leads nowhere in the source stops no text" || bad "dangling link stopped the copy"; rm -f "$P/.#a.md"
+printf 'who\n%s~/secret/x.md' @ > "$P/a.md"; run >/dev/null; grep -q secret "$O/a.md" && bad "an import as the last line stays" || ok "an import as the last line without a line end is dropped"
+printf 'see %s~/secret/x.md for more, mail a%sb.c\n- %s../y.md\n  %s~/z.md\n```css\n%smedia\n```\n' @ @ @ @ @ > "$P/a.md"; run >/dev/null
+[ "$(tail -n +2 "$O/a.md")" = "$(printf 'see `%s~/secret/x.md` for more, mail a%sb.c\n- `%s../y.md`\n```css\n%smedia\n```' @ @ @ @)" ] && ok "a path inside a line becomes code, a code block and an address stay" || bad "inline imports: $(cat "$O/a.md")"
+printf 'low\n' > "$P/case.md"; run >/dev/null; mv "$P/case.md" "$P/tmp.x"; mv "$P/tmp.x" "$P/Case.md"; run >/dev/null
+grep -q low "$O/Case.md" 2>/dev/null && ok "a text renamed only in its case keeps its copy" || bad "case rename lost the copy: $(ls "$O")"
+printf 'mine\n' >> "$O/Case.md"; rm "$P/Case.md"; says "a hand edit whose original is gone is said" "$(run)" "original is gone"
+grep -q mine "$O/Case.md" && ok "... and kept" || bad "hand edit without original lost"; rm "$O/Case.md"
+git -C "$B" add -f .claude/rules/person/a.md; printf 'PRIVATE\n' > "$P/a.md"; rm "$O/a.md"
+says "a file git tracks in the folder is said" "$(run)" "git rm --cached"; [ ! -e "$O/a.md" ] && ok "... and nothing is copied over it" || bad "copied into a tracked path"
+git -C "$B" rm -q --cached .claude/rules/person/a.md; run >/dev/null; git -C "$B" add -A
+{ grep -q PRIVATE "$O/a.md" && [ -z "$(git -C "$B" ls-files .claude/rules/person | grep -av gitignore)" ]; } && ok "... out of the index it is copied and git add takes nothing" || bad "after rm --cached: $(git -C "$B" ls-files .claude/rules/person)"
+mv "$O" "$T/real"; if ln -s "$T/real" "$O" 2>/dev/null && [ -L "$O" ]; then says "a link as the target folder is said" "$(run)" "is a link"; else ok "a link as the target folder: this OS makes none here"; fi
+rm -rf "$O"; mv "$T/real" "$O"
+cp "$C" "$T/conf"; rm "$C"; rm -rf "$B/.claude-state"; : > "$B/.claude-state"; says "a mark that cannot be written still gets the offer" "$(run)" "at every start until"; rm "$B/.claude-state"; cp "$T/conf" "$C"
 mv "$T/private" "$T/away"; says "the repo gone later: the old copies are named" "$(run)" "may be old"; [ -f "$O/a.md" ] && ok "... and stay" || bad "copies gone"
 fixture_end

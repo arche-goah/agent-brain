@@ -14,7 +14,8 @@
  * No file: a brain (a project with the core in `core/`) says ONE time that the operator has the choice; the mark
  * `.claude-state/person-text-asked` keeps it at one, and an unanswered question lives on in the question ledger, not here.
  * Copies `<source>/*.md` to `.claude/rules/person/`, each with a first line that names its original. The folder gets a
- * `.gitignore` of its own: a private text never reaches the brain's history, a shared or public brain least of all.
+ * `.gitignore` of its own: a private text never reaches the brain's history, a shared or public brain least of all. git
+ * ignores nothing it already tracks, so a tracked file in that folder stops the copy until it is taken out of the index.
  * The original is never written. A copy somebody edited by hand is reported, never overwritten; a copy whose original is
  * gone is removed; a file without the first line is somebody else's and stays.
  * Silent when all is well. A text that is new or changed at this start may not be loaded in this session: the line says
@@ -28,20 +29,49 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 
 const MARK = /^<!-- GENERATED from (.+) \(sha ([0-9a-f]{12})\): edit there, never here -->\n/;
 const read = (f) => { try { return fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return null; } }; // CHECK-OK: every caller treats null as missing: off, first copy, or a line that says so
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
-const md = (d) => { try { return fs.readdirSync(d).filter((f) => f.endsWith('.md') && fs.statSync(path.join(d, f)).isFile()).sort(); } catch (e) { return []; } }; // CHECK-OK: an empty source is said by sync() below
+const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch (e) { return false; } }; // CHECK-OK: a link that leads nowhere (an editor's lock) is no text
+const md = (d) => { try { return fs.readdirSync(d).filter((f) => f.endsWith('.md') && isFile(path.join(d, f))).sort(); } catch (e) { return []; } }; // CHECK-OK: an empty source is said by sync() below
+const lines = (s) => s.replace(/\r\n/g, '\n');
+/** What git tracks under `dir` of `root`; [] without git or a repo: no history there to leak into. */
+const tracked = (root, dir) => { try { return execFileSync('git', ['-C', root, 'ls-files', '--', dir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean); } catch (e) { return []; } }; // CHECK-OK: said in the line above
+
+/**
+ * The text without imports: a neighbour is copied anyway, a file elsewhere would bring back the question this copy avoids.
+ * A line that is an import goes; inside a line a path out of the project becomes code, which loads nothing. A code block
+ * stays as it is ("@media" is no import).
+ */
+function withoutImports(text) {
+  let fence = ''; let gap = false; const out = [];
+  for (const l of lines(text).split('\n')) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(l);
+    if (fence ? f && f[1].startsWith(fence) : f) fence = fence ? '' : f[1];
+    else if (!fence && /^\s*@\S+\s*$/.test(l)) { gap = true; continue; }
+    if (gap && l === '') continue;
+    gap = false;
+    out.push(fence || f ? l : l.replace(/`[^`]*`|(^|[\s(])(@(?:~|\.\.|[\\/]|[A-Za-z]:)[^\s)]*)/g, (all, pre, imp) => (imp ? `${pre}\`${imp}\`` : all)));
+  }
+  return out.join('\n') + (gap && out.length ? '\n' : '');
+}
 
 /** The one offer to a brain without the data file; [] when it was made before, or this is no brain. */
 function offer(root) {
   if (!fs.existsSync(path.join(root, 'core', 'CONVENTIONS.md'))) return [];
   const mark = path.join(root, '.claude-state', 'person-text-asked');
   if (fs.existsSync(mark)) return [];
-  fs.mkdirSync(path.dirname(mark), { recursive: true });
-  fs.writeFileSync(mark, `${new Date().toISOString()}\n`);
-  return ['no private repo is set up yet. This line comes once: read core/docs/person-repo.md and put the question to the operator in this session, with the explanation there. No answer yet: keep it with node core/helpers/question-gate.cjs add. A no goes into .claude/rules/person-text.json as {"declined": "<date>"}'];
+  let once = 'This line comes once';
+  try {
+    fs.mkdirSync(path.dirname(mark), { recursive: true });
+    fs.writeFileSync(mark, `${new Date().toISOString()}\n`, { flag: 'wx' });
+  } catch (e) {
+    if (fs.existsSync(mark)) return []; // another start made the offer a moment ago
+    once = `This line comes at every start until ${mark} can be written (${e.code || e.message})`;
+  }
+  return [`no private repo is set up yet. ${once}: read core/docs/person-repo.md and put the question to the operator in this session, with the explanation there. No answer yet: keep it with node core/helpers/question-gate.cjs add. A no goes into .claude/rules/person-text.json as {"declined": "<date>"}`];
 }
 
 /** The lines to say; [] = every text is here and was here before this start. */
@@ -61,17 +91,29 @@ function sync(root, check) {
       (have.length ? 'The last copies are loaded, they may be old.' : 'NOTHING of it is loaded.')];
   }
   const say = []; const fresh = [];
+  let link = false;
+  try { link = fs.lstatSync(out).isSymbolicLink(); } catch (e) { }  // CHECK-OK: not there yet, made below
+  if (link) return [`${out} is a link to another folder - nothing copied. Remove the link, the next start makes a folder`];
+  const inGit = tracked(root, '.claude/rules/person').filter((f) => !f.endsWith('/.gitignore'));
+  if (inGit.length) return [`git tracks ${inGit.join(', ')} in this brain, so the private text would get into its history - nothing copied. Move what is worth keeping to ${src}, then: git rm --cached ${inGit.join(' ')}`];
   fs.mkdirSync(out, { recursive: true });
   const ignore = path.join(out, '.gitignore'); const rules = read(ignore);
   if (rules === null) fs.writeFileSync(ignore, '*\n');
   else if (!/^\*\s*$/m.test(rules) || /^!/m.test(rules)) return [`${ignore} does not ignore everything, git would take the private text - nothing copied. It must hold one line: *`];
+  // before the copies: where upper and lower case are one name, a text renamed only in its case would lose its new copy
+  for (const f of have) {
+    if (files.includes(f)) continue;
+    const to = path.join(out, f); const old = lines(read(to) || ''); const m = MARK.exec(old);
+    if (!m) continue;
+    if (sha(old.slice(m[0].length)) !== m[2]) { say.push(`${to} was edited by hand and its original is gone: move the change to ${src}, then delete this file`); continue; }
+    try { fs.unlinkSync(to); } catch (e) { say.push(`${to} has no original any more and could not be removed (${e.code || e.message}): the old text is loaded`); }
+  }
   for (const f of files) {
     const from = path.join(src, f); const to = path.join(out, f);
     const text = read(from);
     if (text === null) { say.push(`${from} could not be read`); continue; }
-    // no import line: a neighbour is copied anyway, a file elsewhere would bring back the question this copy avoids
-    const body = text.replace(/\r\n/g, '\n').replace(/^@\S+\n+/gm, '');
-    const now = read(to); const old = now === null ? null : now.replace(/\r\n/g, '\n');
+    const body = withoutImports(text);
+    const now = read(to); const old = now === null ? null : lines(now);
     const m = MARK.exec(old || '');
     if (old !== null && (!m || sha(old.slice(m[0].length)) !== m[2])) {
       say.push(`${to} was edited by hand or is not a copy: move the change to ${from}, commit it there, delete this file`);
@@ -90,7 +132,6 @@ function sync(root, check) {
       say.push(`${to} could not be replaced (${e.code || e.message}): the old text is loaded, the next start tries again`);
     }
   }
-  for (const f of have) if (!files.includes(f) && MARK.test((read(path.join(out, f)) || '').replace(/\r\n/g, '\n'))) fs.unlinkSync(path.join(out, f));
   if (fresh.length) say.push(`new or changed at this start, so perhaps not loaded in this session - read now, in full: ${fresh.join(', ')}`);
   return say;
 }
