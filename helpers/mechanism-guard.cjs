@@ -607,7 +607,7 @@ process.stdin.on('end', () => {
       : r.target === 'path' ? (filePath && r.re.test(filePath))
       : r.target === 'raw' ? (cmd && r.re.test(cmd)) : (cmd && r.re.test(stripped));
     // it only releases: a command the pattern passes as written is never held for its blanked text
-    if (hit && r.unless && hinTool === 'Bash' && plainlyQuoted(cmd) && !(r.test || ((t) => r.re.test(t)))(quotedData(stripped, r.unless))) continue;
+    if (hit && r.unless && hinTool === 'Bash' && plainlyQuoted(cmd) && !(r.test || ((t) => r.re.test(t)))(quotedData(stripped, r.unless))) continue;   // bash-only: the quote reader knows bash; a PowerShell text is never released
     if (!hit || (r.foregroundOnly && background) || (r.monitorOnly && !monitor)
         || (r.backgroundOnly && (!background || monitor))) continue;
     if (r.prRepos) {
