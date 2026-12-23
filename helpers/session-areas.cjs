@@ -48,6 +48,7 @@ const PEER_TEXT = /<agent-message\b|\[Subagent hand-back\]|<cross-session-messag
 function readJson(p, d) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return d; } }
 const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
 const home = norm(os.homedir());
+const fold = (p) => (process.platform === 'win32' ? norm(p).toLowerCase() : norm(p));   // to compare, never to show
 const tilde = (p) => (p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
 const inside = (a, b) => a === b || a.startsWith(b + '/');   // a inside (or equal to) b
 
@@ -178,7 +179,7 @@ function sessions(root, now) {
   const reg = registry();
   const byId = new Map();
   for (const r of reg) {
-    if (norm(r.cwd || '') !== norm(root) || !alive(r.pid)) continue;
+    if (fold(r.cwd || '') !== fold(root) || !alive(r.pid)) continue;
     byId.set(r.sessionId, { id: r.sessionId, name: r.name || r.sessionId.slice(0, 8), pid: r.pid, status: r.status || '', sock: r.messagingSocketPath || '', areas: {}, claims: [] });
   }
   let files = [];

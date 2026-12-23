@@ -266,8 +266,16 @@ process.stdin.on('end', () => {
   const written = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) ? String(ti.file_path || ti.notebook_path || '') : '';
   const target = written && path.resolve(String(hook.cwd || ROOT), written.replace(/\\/g, '/')).replace(/\\/g, '/');
 
+  // Another name of the same file (a link, an 8.3 short name; blanks, dots and a stream suffix that Windows trims) is
+  // held too: the write through it landed in the guarded file (Windows review of #1259)
+  const real = (p) => {
+    const up = path.dirname(p);
+    try { return fs.realpathSync.native(p); } catch (e) { return up === p ? p : path.join(real(up), path.basename(p)); }  // CHECK-OK: a file not written yet resolves through its nearest existing folder
+  };
+  const names = target ? [target, real(target).replace(/\\/g, '/')].flatMap((p) => [p, p.replace(/(?::[^/]*|[ .]+)$/, '')]) : [];
+
   const hits = loadDomains().filter((d) => d.tools.some((r) => r.test(tool))
-    || (cmd && d.bash.some((r) => r.test(cmd))) || (target && d.paths.some((r) => r.test(target))));
+    || (cmd && d.bash.some((r) => r.test(cmd))) || d.paths.some((r) => names.some((n) => r.test(n))));
   if (!hits.length) hookExit(0);
   if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {
     // Without a transcript the reads cannot be proven; a live tool goes to the human instead of through silently

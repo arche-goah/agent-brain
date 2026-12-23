@@ -213,6 +213,15 @@ check "19g a Windows path" deny "$T/t1.jsonl" Write '{"file_path":"C:\\b\\docs\\
 check "19h a path that goes round a folder" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/other/../blocks/x.rsc\",\"content\":\"x\"}"
 check "19i a path relative to the call's folder" deny "$T/t1.jsonl" Write '{"file_path":"docs/net/blocks/x.rsc","content":"x"}'
 check "19j a path that only passes through the folder" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/blocks/../x.rsc\",\"content\":\"x\"}"
+#     ... the folder under another name (a link; on Windows also an 8.3 short name), and a name Windows trims to this file
+mkdir -p "$T/docs/net/blocks"
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$NT/docs/net/blocks" "$NT/other-name"
+check "19n the folder under another name" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/other-name/x.rsc\",\"content\":\"x\"}"
+check "19o ... with a new folder below it" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/other-name/new/x.rsc\",\"content\":\"x\"}"
+for end in ' ' '.' ':s'; do
+  check "19p a name ending in '$end'" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/blocks/x.rsc$end\",\"content\":\"x\"}"
+done
+check "19q control: the other name with another file" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/other-name/x.md\",\"content\":\"x\"}"
 #     ... and the dispatcher really asks this gate for every file tool (the cases above call it directly)
 if [ -f "$ROOT/hooks/pretool-gates.json" ] && [ -f "$ROOT/helpers/pretool-dispatcher.cjs" ]; then
   miss=$(cd "$ROOT" && node -e '
