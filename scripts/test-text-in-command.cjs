@@ -68,7 +68,7 @@ for (const c of [
   `cat > ${TMP}/a.bat ${X}\nCMD /c ${TMP}/a.bat`, `cat > ${TMP}/a.sh ${X}\nBASH ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/A.SH`, `cat > ${TMP}/A.sh ${X}\n${TMP}/a.sh`,
   `cat > "${TMP}/a b.bat" ${X}\ncmd /c "${TMP}/a b.bat"`, `cat > "${TMP}/a b.sh" ${X}\nbash "${TMP}/a b.sh"`, `cat > "${TMP}/a b.sh" ${X}\nbash ${TMP}/a\\ b.sh`,
   `cat > "${TMP}/a b.sh" ${X}\nbash -c "bash '${TMP}/A b.sh' --flag"`, `D=${TMP}; cat > "$D/a b.sh" ${X}\nbash "$D/a b.sh"`, `cat > "${TMP}/a b.sh" ${X}\ncat "${TMP}/a b.sh" | bash`,
-  `cat > ${TMP}/a.command ${X}\nopen ${TMP}/a.command`, `cat > ${TMP}/a.sh ${X}\ntcsh ${TMP}/a.sh`, `cat > ${TMP}/a.bat ${X}\nwinpty ${TMP}/a.bat`,
+  `cat > ${TMP}/a.command ${X}\nopen ${TMP}/a.command`, `cat > ${TMP}/a.sh ${X}\ntcsh ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\ncsh ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\nbusybox sh ${TMP}/a.sh`, `cat > ${TMP}/a.bat ${X}\nwinpty ${TMP}/a.bat`,
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
 ]) is(false, H(c), 'holds: ' + one(c));

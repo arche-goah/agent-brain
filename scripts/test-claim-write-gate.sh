@@ -100,6 +100,13 @@ mkdir -p "$ROOT/docs" "$T/out"; link "$ROOT/docs" "$T/short~1"; link "$ROOT/docs
 rec me "{\"path\":\"$T/short~1/sub\",\"note\":\"handed to me\"}"
 [ -z "$(run "$ROOT/docs/sub/a.md")" ] && ok "the own deeper claim under another name of the folder: pass" || bad "own deeper claim under another name held"
 rec me ''
+# second read of #1269 (2026-12-23): ways a claim that held before was lost
+link "$ROOT" "$ROOT/docs/toroot"; rec me "{\"path\":\"$ROOT/docs/toroot\",\"note\":\"a link to the root\"}"
+[[ "$(run "$ROOT/docs/a.md")" == *'"deny"'* ]] && ok "an own claim that is the root under a deeper name does not beat the peer's: deny" || bad "a link to the root beats the peer's claim"
+rec me ''
+SP="$(native "$HERE/../helpers/same-path.cjs")"
+[ "$(node -e 'const s=require(process.argv[1]);process.stdout.write(String(s.real("/x/"+"d/".repeat(9000)+"a").length>9000))' "$SP" 2>&1)" = true ] && ok "a path of 9000 folders is answered, not thrown at" || bad "a very deep path throws"
+[ "$(node -r "$T/linux.cjs" -e 'const s=require(process.argv[1]);process.stdout.write(String(s.same("/x/docs"+String.fromCharCode(92)+"a.md","/x/docs/a.md")))' "$SP")" = false ] && ok "a backslash is a letter of the name outside Windows" || bad "a backslash taken for a slash"
 # the wiring: claim-write-gate runs on Bash too, root-cause-gate --pre does not (2026-12-05, PR wiring); the PreToolUse
 # gates are rows of hooks/pretool-gates.json since 2026-12-09 (one dispatcher runs them)
 HJ="$(native "$HERE/../hooks/pretool-gates.json")"

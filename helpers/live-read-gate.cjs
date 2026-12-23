@@ -161,7 +161,11 @@ function readEvidence(transcriptPaths, requiredPaths) {
   const tried = new Set(); // a cat was called, its output did not carry the whole file
   const pending = new Map(); // tool_use id -> [keys of required files its cat named]
   // the harness's record of a Read names the file as it was asked for, which can be another name of it
-  const readAs = (l) => { const m = /"filePath":("(?:[^"\\]|\\.)*")/.exec(l); return !!m && byKey.has(key(JSON.parse(m[1]))); };
+  const readAs = (l) => { const m = /"filePath":("(?:[^"\\]|\\.)*")/.exec(l);
+    if (!m) return false;
+    // a line cut off or damaged is no read; thrown on, it ended the gate and let every live tool pass (second read of #1269)
+    try { return byKey.has(key(JSON.parse(m[1]))); } catch (e) { return false; }   // CHECK-OK: such a line counts as no read, the hold stays
+  };
   const wanted = (l) => names.some((n) => l.includes(n)) || readAs(l)
     || (pending.size > 0 && l.includes('tool_result') && [...pending.keys()].some((id) => l.includes(id)));
   for (const transcriptPath of transcriptPaths) eachLine(transcriptPath, wanted, (line) => {

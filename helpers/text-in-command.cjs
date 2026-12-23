@@ -32,7 +32,7 @@ const TEMP = { test: (p) => TEMP_AT.test(p) || (!!envTemp && slashed(p).startsWi
 const ownTemp = (project) => { const t = path.resolve(os.tmpdir()); return path.dirname(t) === t || inside(project, t) ? '' : slashed(t); };
 const READS_SCRIPT = /^(?:py|python[\d.]*|node)(?:\.exe)?$/;
 const FILTERS = new Set(['head', 'tail', 'cut', 'grep', 'sort', 'wc', 'tr', 'cat', 'tee']);
-const RUNNERS = /^(?:(?:ba|z|da|k|fi|tc)?sh|pwsh|powershell|cmd|start|open|winpty|ssh|osascript|eval|source|\.|xargs)(?:\.exe)?$/i;
+const RUNNERS = /^(?:(?:ba|z|da|k|mk|fi|tc|c|a)?sh|busybox|wsl|pwsh|powershell|cmd|start|open|winpty|ssh|osascript|eval|source|\.|xargs)(?:\.exe)?$/i;
 const base = (w) => w.split(/[\\/]/).pop();
 
 // what may stand before the program: control words, assignments, wrappers with their options

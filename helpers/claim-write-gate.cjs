@@ -23,10 +23,11 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { sessions } = require('./session-areas.cjs');
-const { norm, same, inside } = require('./same-path.cjs');
+const { norm, inside, between } = require('./same-path.cjs');
 const { writeTargets } = require('./shell-segments.cjs');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
+// A link at one of these places counts too: what it leads to is then written by every close.
 // Written by every closing session by construction (working-rules #12; the paths session-closing.sh, the session-close
 // skill and memory-sync.cjs write): no claim makes them one session's (2026-12-14, macOS instance: a project session's
 // close was held from its session-log lines because the main session had claimed docs/maintenance).
@@ -66,7 +67,7 @@ process.stdin.on('end', () => {
       for (const c of p.claims || []) {
         const cp = norm(c.path);
         if (!inside(f, cp)) continue;   // first: without a claim of a peer the disk is not asked
-        if (mine.some((o) => inside(f, o.path) && inside(o.path, cp) && !same(o.path, cp))) continue;   // deeper by place, not by length
+        if (mine.some((o) => between(f, o.path, cp))) continue;   // deeper by place, not by length
         if (BY_CONSTRUCTION.some((b) => inside(f, path.join(root, b)))) continue;
         log(root, { session: me, decision: 'deny', file: f, owner: p.name });
         const reason = `CLAIM: ${f} lies in ${cp}, claimed by the live session ${p.name}${c.note ? ` ("${c.note}")` : ''}. `

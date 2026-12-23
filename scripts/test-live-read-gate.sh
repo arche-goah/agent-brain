@@ -263,6 +263,14 @@ printf '{"domains":[{"name":"handed","paths":["(broken"],"required":[{"path":"do
 check "19l a pattern that is no regex holds nothing" allow "$T/t1.jsonl" Write "$W19"
 if grep -q "BAD-REGEX (broken" "$T/.claude-state/live-read-gate.log"; then ok "19m ... and the log names it"; else bad "19m the log does not name the broken pattern"; fi
 
+# 19x a transcript line cut off inside an escape, or with a raw backslash path: no read, and no end of the gate
+# (second read of #1269, 2026-12-23: the parse error ended it, every live tool passed for the rest of the session)
+printf '{"domains":[{"name":"nettool","tools":["^mcp__nettool__"],"required":[{"path":"docs/net/long.md"}]}]}\n' > "$T/.claude/rules/live-read.json"
+printf '%s\n' '{"type":"user","toolUseResult":{"file":{"filePath":"C:\\Users\{"type":"user"}' > "$T/torn1.jsonl"
+printf '%s\n' '{"type":"user","toolUseResult":{"file":{"filePath":"C:\Users\q\a.md","startLine":1}}}' > "$T/torn2.jsonl"
+check "19x a transcript line cut off inside an escape" deny "$T/torn1.jsonl" mcp__nettool__health '{}'
+check "19y ... and one with single backslashes" deny "$T/torn2.jsonl" mcp__nettool__health '{}'
+
 # 10. broken instance file → fail-open, logged
 printf '{"domains": [' > "$T/.claude/rules/live-read.json"
 check "10a broken instance file (fail-open)" allow "$T/t1.jsonl" mcp__nettool__health '{}'

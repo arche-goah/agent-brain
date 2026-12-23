@@ -14,20 +14,27 @@
 const fs = require('fs');
 const path = require('path');
 
-const full = (p) => path.resolve(String(p).replace(/\\/g, '/'));
+const win = () => process.platform === 'win32';
+const slashes = (p) => (win() ? p.replace(/\\/g, '/') : p);   // elsewhere a backslash is a letter of the name
+const full = (p) => path.resolve(slashes(String(p)));
 /** The path as written, absolute, forward slashes, no slash at the end: to store and to show. */
-const norm = (p) => full(p).replace(/\\/g, '/').replace(/\/+$/, '');
+const norm = (p) => slashes(full(p)).replace(/\/+$/, '');
 const fold = (p) => (/^(?:win32|darwin)$/.test(process.platform) ? p.toLowerCase() : p);
 
 /** The name the disk gives. What is not there yet resolves through its nearest existing folder, a link to it through its
- *  text: a write through such a link creates the target. */
-function real(p, links = 0) {
-  const at = full(p), up = path.dirname(at);
-  try { return norm(fs.realpathSync.native(at)); } catch (e) { /* not there yet */ }   // CHECK-OK: the lines below are the answer for such a path
-  let to = '';
-  try { to = links < 40 ? fs.readlinkSync(at) : ''; } catch (e) { /* no link */ }   // CHECK-OK: no link, so its folder decides
-  if (to) return real(path.resolve(`${real(up)}/`, to), links + 1);
-  return up === at ? norm(at) : `${real(up, links)}/${path.basename(at)}`;
+ *  text: a write through such a link creates the target. Never throws: a gate that fails lets its call pass. */
+function real(p) {
+  let at = full(p); const rest = [];
+  if (at.length > (win() ? 32767 : 4096)) return norm(at);   // no system opens such a path: as written
+  for (let links = 0; ;) {
+    try { return [norm(fs.realpathSync.native(at)), ...rest].join('/'); } catch (e) { /* not there yet */ }   // CHECK-OK: the lines below are the answer for such a path
+    const up = path.dirname(at);
+    try {
+      if (links < 40) { at = path.resolve(fs.realpathSync.native(up), fs.readlinkSync(at)); links++; continue; }
+    } catch (e) { /* no link */ }   // CHECK-OK: no link, so its folder decides
+    if (up === at) return [norm(at), ...rest].join('/');
+    rest.unshift(path.basename(at)); at = up;
+  }
 }
 
 const known = new Map();   // a hook process compares the same few paths again and again
@@ -44,4 +51,7 @@ const under = (a, b) => a === b || a.startsWith(b + '/');
 /** a lies in (or is) b, by the disk's names or as written: a link out of b is still a name in b. */
 const inside = (a, b) => { const x = names(a), y = names(b); return under(x[0], y[0]) || under(x[1], y[1]); };
 
-module.exports = { norm, real, key, same, inside };
+/** a lies in b, and b is a folder deeper inside c - by the disk's names, or all three as written, never one by each. */
+const between = (a, b, c) => { const [x, y, z] = [a, b, c].map(names); return [0, 1].some((i) => under(x[i], y[i]) && under(y[i], z[i]) && y[i] !== z[i]); };
+
+module.exports = { norm, real, key, same, inside, between };
