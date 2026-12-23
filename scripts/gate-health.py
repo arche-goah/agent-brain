@@ -20,7 +20,10 @@
    cause sat in the hook and was fixed in minutes once read). The check is the dispatcher label the hold names, asked
    of `stop-dispatcher.cjs --list`, else the hook's script name. --rates and --all list EVERY Stop check with its total,
    sessions and most in one session, no threshold (audit-audit 2026-12-14: a check holding 180 turn ends in 14 days, at
-   most 12 in one session, was nearly invisible).
+   most 12 in one session, was nearly invisible), and how many of its holds were answered with TEXT ONLY: no tool call
+   between the hold and the next hold or prompt. A hold that made the session act caught something; one that only
+   changed the wording is a candidate for false red (docs/check-weakness-classes.md), not a proof of it - for a check
+   of the wording itself the new text IS the effect.
 
 4. CUT OFF - a hook the harness stopped at its time limit (`hook_cancelled`, timedOut). A gate wired without onFailure
    block then lets the call pass, and no refusal text says so: reading 1 cannot see it (audit-audit 2026-12-21, AA-2).
@@ -56,7 +59,7 @@ LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
-CACHE_V = "12"   # 12: hooks cut off at their limit (AA-2); 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
+CACHE_V = "13"   # 13: a hold answered with text only; 12: hooks cut off at their limit (AA-2); 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
 # A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
 # classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
 # classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
@@ -377,12 +380,28 @@ def stop_checks(root: str) -> list:
 
 
 def stop_holds(f: Path, root: str) -> dict:
-    """Stop holds per check in one transcript: {check: n}. A hold is the harness's `hook_blocking_error` attachment of a
+    """Stop holds per check in one transcript: {check: [n, answered with text only]}. A hold is the harness's `hook_blocking_error` attachment of a
     Stop hook; the check is each dispatcher label its text names (the dispatcher's own echo form: `LABEL — ` or
     `· LABEL `, or `[MARKER]`), else the hook's script name (a suite's own Stop hook)."""
-    out = {}
+    out, waiting = {}, []   # waiting: the checks of the last hold, until the answer to it shows a tool call or ends
+
+    def text_only():
+        for nm in waiting:
+            out[nm][1] += 1
+        waiting.clear()
     with f.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
+            if waiting and ('"tool_use"' in line or '"origin"' in line):
+                try:
+                    rec = json.loads(line)
+                except ValueError:  # CHECK-OK: one torn transcript line is skipped, the next one decides
+                    continue
+                if rec.get("type") == "assistant" and any(isinstance(b, dict) and b.get("type") == "tool_use"
+                                                          for b in (rec.get("message") or {}).get("content") or []):
+                    waiting.clear()
+                elif rec.get("type") == "user" and rec.get("origin"):
+                    text_only()   # the next prompt, peer message or notification: the answer to the hold is over
+                continue
             if '"hook_blocking_error"' not in line or '"Stop"' not in line:
                 continue
             try:
@@ -404,8 +423,11 @@ def stop_holds(f: Path, root: str) -> dict:
             else:
                 m = re.findall(r"([\w.-]+)\.(?:c?js|mjs|py|sh)\b", cmd)
                 names = [m[-1] if m else (cmd.strip()[:40] or "a Stop hook")]
+            text_only()   # held again before any tool call
             for nm in names:
-                out[nm] = out.get(nm, 0) + 1
+                out.setdefault(nm, [0, 0])[0] += 1
+            waiting.extend(names)
+    text_only()
     return out
 
 
@@ -569,9 +591,9 @@ def main(argv):
         for nm, n in got["cut"].items():
             c = cut.setdefault(nm, [0, 0])
             c[0], c[1] = c[0] + n, c[1] + 1
-        for nm, n in (got.get("stop") or {}).items():
-            s = stops.setdefault(nm, [0, 0, 0])   # [holds, sessions, most in one] - every check, no threshold
-            s[0], s[1], s[2] = s[0] + n, s[1] + 1, max(s[2], n)
+        for nm, (n, bare) in (got.get("stop") or {}).items():
+            s = stops.setdefault(nm, [0, 0, 0, 0])   # [holds, sessions, most in one, text only] - every check, no threshold
+            s[0], s[1], s[2], s[3] = s[0] + n, s[1] + 1, max(s[2], n), s[3] + bare
             if n > most_holds:
                 held.setdefault(nm, []).append((n, f.stem))
     if "--no-cache" not in argv:
@@ -604,7 +626,7 @@ def main(argv):
               "the check, then fix it or name its owner with a check")
     # every Stop check with its total, no threshold (audit-audit 2026-12-14, AA-9: PFAD held 180 turn ends in 14 days,
     # never more than 12 in one session, and stood nowhere) - in the table, or under --all alone; the start stays quiet
-    stop_rows = [f"Stop check {nm} | {s[0]} turn ends held in {s[1]} session(s), at most {s[2]} in one | - | - | - | - | - | -"
+    stop_rows = [f"Stop check {nm} | {s[0]} turn ends held in {s[1]} session(s), at most {s[2]} in one, {s[3]} answered with text only | - | - | - | - | - | -"
                  for nm, s in sorted(stops.items(), key=lambda kv: -kv[1][0])]
     if "--all" in argv and "--rates" not in argv and "--register" not in argv:
         for row in stop_rows:
