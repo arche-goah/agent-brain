@@ -30,13 +30,13 @@ os.makedirs(os.path.join(repo, 'firmware'))
 git = lambda *a: subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', *a], capture_output=True, check=True)
 git('init', '-q')
 for p in ('notes.md', 'bench/rec/a.csv', 'firmware/main.c'):
-    open(os.path.join(repo, p), 'w').write('x\n')
+    open(os.path.join(repo, p), 'w', encoding='utf-8').write('x\n')
 git('add', '-A')
 git('commit', '-qm', 'init')
-open(os.path.join(repo, 'notes.md'), 'a').write('mine\n')            # written by the session (file in record)
+open(os.path.join(repo, 'notes.md'), 'a', encoding='utf-8').write('mine\n')            # written by the session (file in record)
 os.remove(os.path.join(repo, 'bench', 'rec', 'a.csv'))               # deleted by its script, folder in record
-open(os.path.join(repo, 'bench', 'rec', 'a.csv.gz'), 'w').write('z')
-open(os.path.join(repo, 'firmware', 'main.c'), 'a').write('peer\n')  # another session's
+open(os.path.join(repo, 'bench', 'rec', 'a.csv.gz'), 'w', encoding='utf-8').write('z')
+open(os.path.join(repo, 'firmware', 'main.c'), 'a', encoding='utf-8').write('peer\n')  # another session's
 open(os.path.join(repo, 'caf\u00e9.md'), 'w', encoding='utf-8').write('y')  # git quotes such a name unless told not to
 
 sid = '11111111-2222-3333-4444-555555555555'
@@ -44,9 +44,9 @@ os.makedirs(os.path.join(root, '.claude-state', 'session-areas'))
 json.dump({'id': sid, 'areas': {
     repo: {'at': '2026-12-08T10:00:00Z', 'root': repo, 'files': [os.path.join(repo, 'notes.md'), os.path.join(repo, 'caf\u00e9.md')]},
     os.path.join(repo, 'bench', 'rec'): {'at': '2026-12-08T10:00:00Z', 'root': repo, 'files': []},
-}}, open(os.path.join(root, '.claude-state', 'session-areas', sid + '.json'), 'w'))
+}}, open(os.path.join(root, '.claude-state', 'session-areas', sid + '.json'), 'w', encoding='utf-8'))
 tr = os.path.join(tmp, sid + '.jsonl')
-with open(tr, 'w') as f:
+with open(tr, 'w', encoding='utf-8') as f:
     f.write(json.dumps({'cwd': repo, 'message': {'role': 'assistant', 'content': [
         {'type': 'tool_use', 'id': 'x', 'name': 'Bash', 'input': {'command': 'bash bench/pack.sh'}}]}}) + '\n')
     f.write(json.dumps({'cwd': '/elsewhere', 'message': {'role': 'assistant', 'content': [
@@ -69,7 +69,7 @@ r3 = subprocess.run([sys.executable, os.path.join(HERE, 'own-writes.py'), tmp, '
 ok(r3.returncode == 2, 'not a git repo -> exit 2')
 
 record = os.path.join(root, '.claude-state', 'session-areas', sid + '.json')
-open(record, 'w').write('{')
+open(record, 'w', encoding='utf-8').write('{')
 r4 = run('--transcript', tr)
 ok(r4.returncode == 2 and 'cannot be read' in r4.stderr, 'a broken record -> exit 2, never "not yours"')
 

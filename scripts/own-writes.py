@@ -107,6 +107,7 @@ def main(argv):
     ap.add_argument('--all-commands', action='store_true')
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")   # file names in any language, also into a file on Windows
+    sys.stderr.reconfigure(encoding="utf-8")
     repo = os.path.abspath(os.path.expanduser(a.repo))
     rows = status_paths(repo)
     if rows is None:
