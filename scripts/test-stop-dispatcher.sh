@@ -649,6 +649,14 @@ grep -q '"hook":"quick.cjs","ev":"end","ms":[0-9]*,"code":0,"via":"stop-dispatch
 grep -q '"hook":"stuck.cjs","ev":"timeout","ms":1[0-9]*' "$TL" && ok "timing: a killed check is a timeout" || bad "timing timeout: $(cat "$TL" 2>&1)"
 grep -q '"hook":"stuck.cjs","ev":"end"' "$TL" && bad "timing: a killed check has an end" || ok "timing: ... and has no end"
 case "$(node "$(native "$(dirname "$D")/../hooks/hook-timing.cjs")" --report "$(native "$TL")")" in *"stuck.cjs: runs 1, unfinished 1"*) ok "timing: the report counts it unfinished";; *) bad "timing report";; esac
+# the limit is read from every real turn end's environment too: a value outside 1000..10000 is no limit (review of #1235)
+printf 'setTimeout(()=>console.log(JSON.stringify({decision:"block",reason:"SLOWHOLD x"})),400);\n' > "$CFG9/scripts/quick.cjs"
+printf '{"checks":[{"label":"Q","marker":"SLOWHOLD","cmd":"scripts/quick.cjs"}]}\n' > "$CFG9/.claude/rules/stop-checks.json"
+lost=""
+for v in 1 100 999 -1 1.5 0 word 10001 999999999999; do
+  case "$(printf '{"hook_event_name":"Stop"}' | CLAUDE_PROJECT_DIR="$(native "$CFG9")" STOP_CHECK_LIMIT_MS="$v" BRAIN_HOOK_TIMING=0 node "$D" 2>&1)" in *'"decision":"block"'*) ;; *) lost="$lost $v";; esac
+done
+[ -z "$lost" ] && ok "limit: a stray value switches no check off" || bad "limit: the check was lost with$lost"
 rm -rf "$CFG9"
 
 echo
