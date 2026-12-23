@@ -8,6 +8,17 @@
         [--finding <builder> blocking|non-blocking <what>]... (any kind)
         [--member <n> approve|changes-requested <reason>]...  (kind release: one per member)
         [--answers <request stem>[,<stem>]]                    (shared-memory requests this review answers)
+        [--texts-file <json>]   the label texts, findings and member lines from a file, in place of those flags:
+                                {"fit": T, "design": T, "cost": T, "gaps": T,
+                                 "findings": [{"builder": B, "blocking": true|false, "what": T}],
+                                 "members": [{"n": N, "verdict": "approve"|"changes-requested", "reason": T}]}
+
+--texts-file (2026-12-23, measured on the Windows instance, docs/os-traps.md OS-27): a review of a gate that reads
+commands quoted the forms it had probed in --finding, and Windows refused to start this script - twice, as "Access is
+denied" at process creation, with the antivirus log naming the command line as the thing it found. A review's prose
+is data, but as a flag it is part of a command, and what scans commands reads it as one. From a file nothing of it
+stands on the command line. One place only: the file beside a text flag is refused, and so is a key the writer does
+not know - a misspelt `findings` would otherwise drop every finding and let an approve through.
 
 --answers (2026-12-17, measured on the Windows instance: five review requests stayed open in the shared memory for two
 days although every review was posted at the PR's head - the review went to GitHub, the request was never closed, and
@@ -128,6 +139,46 @@ def live_head(repo, pr):
     return out[:40].lower()
 
 
+def texts_from_file(a):
+    """--texts-file: put the file's label texts, findings and member lines where the flags would have put them, so
+    every check below reads them unchanged. Returns the refusals; the file is the one place or it is not used."""
+    flags = [f"--{lab.lower()}" for lab in LABELS if getattr(a, lab.lower())]
+    flags += [f for f, got in (("--finding", a.finding), ("--member", a.member)) if got]
+    if flags:
+        return [f"--texts-file beside {', '.join(flags)} - give the texts in ONE place, the file or the flags"]
+    try:
+        t = json_file.load(a.texts_file)
+    except json_file.Unreadable as e:
+        return [f"--texts-file: {e}"]
+    if not isinstance(t, dict):
+        return [f"--texts-file '{a.texts_file}' is missing or holds no JSON object - see the usage for its keys"]
+    errs = []
+    keys = [lab.lower() for lab in LABELS] + ["findings", "members"]
+    if set(t) - set(keys):
+        errs.append(f"--texts-file: unknown key(s) {', '.join(sorted(set(t) - set(keys)))} - the keys are {', '.join(keys)}")
+    for lab in LABELS:
+        v = t.get(lab.lower(), "")
+        if not isinstance(v, str):
+            errs.append(f"--texts-file: '{lab.lower()}' is not a text")
+        else:
+            setattr(a, lab.lower(), v)
+    rows = {"findings": (a.finding, {"builder": str, "blocking": bool, "what": str}),
+            "members": (a.member, {"n": (int, str), "verdict": str, "reason": str})}
+    for name, (into, shape) in rows.items():
+        got = t.get(name, [])
+        for i, row in enumerate(got if isinstance(got, list) else [None], 1):
+            # every key, each of its type: a finding without `blocking`, or with the word "false", must not count as non-blocking
+            if not isinstance(row, dict) or set(row) != set(shape) or isinstance(row.get("n"), bool) \
+                    or not all(isinstance(row[k], kind) for k, kind in shape.items()):
+                errs.append(f"--texts-file: {name} entry {i} is not an object of exactly {', '.join(shape)} "
+                            f"({'blocking is true or false, ' if name == 'findings' else ''}the rest texts)")
+            elif name == "findings":
+                into.append([row["builder"], "blocking" if row["blocking"] else "non-blocking", row["what"]])
+            else:
+                into.append([str(row["n"]), row["verdict"], row["reason"]])
+    return errs
+
+
 def main():
     ap = argparse.ArgumentParser(prog="review-post.py", description="Write a review comment with its review block.")
     ap.add_argument("repo")
@@ -143,9 +194,10 @@ def main():
     ap.add_argument("--finding", nargs=3, action="append", default=[], metavar=("BUILDER", "BLOCKING", "WHAT"))
     ap.add_argument("--member", nargs=3, action="append", default=[], metavar=("N", "VERDICT", "REASON"))
     ap.add_argument("--answers", default="", help="shared-memory request stem(s) this review answers, comma separated")
+    ap.add_argument("--texts-file", default="", help="a JSON file with the label texts, findings and member lines, in place of their flags")
     a = ap.parse_args()
 
-    errs = []
+    errs = texts_from_file(a) if a.texts_file else []
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo):
         errs.append(f"repo '{a.repo}' is not OWNER/REPO")
     if not re.fullmatch(r"\d+", a.pr):

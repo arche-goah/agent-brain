@@ -92,6 +92,11 @@ python3 scripts/review-post.py <owner/repo> <pr> --head <the head sha you read> 
   [--finding <builder> blocking|non-blocking <what>]… [--member <n> approve|changes-requested <reason>]…
 ```
 
+The label texts, findings and member lines may come from a JSON file instead: `--texts-file <json>` (its keys are in
+the script's usage). Take that form whenever a text quotes commands: on Windows the antivirus reads a process's
+command line, and it refused to start the writer over a finding that quoted the forms a gate had been probed with
+(`docs/os-traps.md` OS-27).
+
 It refuses, with the fix, every form a reader would not count: a missing or thin label (the gate's own `missing()`),
 a model of no known family, a finding without a builder, a member reason under 10 characters, an approve over a
 blocking finding, no instance key, a content review of your own PR - and a `--head` that is not the PR's head any
