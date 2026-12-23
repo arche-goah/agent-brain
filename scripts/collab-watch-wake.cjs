@@ -32,13 +32,14 @@ function settings(config, root) {
   try { data = JSON.parse(fs.readFileSync(config, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { errors.push(`${config}: ${e.message}`); }
   const w = data.wake_filter || {};
   const id = selfId(root);
+  if (!id) errors.push('no id of this instance (env SHARED_MEMORY_SELF in .claude/settings.json), own events cannot be told apart');
   const selves = (data.parties || []).filter((p) => p.kind === 'self');
   const rx = (list) => (list || []).flatMap((r) => {
     try { return [new RegExp(r)]; } catch (e) { errors.push(`pattern ${r}: ${e.message}`); return []; }
   });
   return { key: keyFor(id), login: (selves.find((p) => p.id === id) || selves[0] || {}).github || '',
     holdMs: (Number(w.hold_s) || 0) * 1000, drop: rx(w.drop), hold: rx(w.hold), root,
-    clones: (w.clone_roots || []).map((p) => p.replace(/^~(?=\/|$)/, os.homedir())), extra: w.extra_clones || {}, errors };
+    clones: (w.clone_roots || []).map((p) => p.replace(/^~(?=[\\/]|$)/, () => os.homedir())), extra: w.extra_clones || {}, errors };
 }
 
 const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });

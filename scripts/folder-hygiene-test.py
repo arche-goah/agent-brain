@@ -69,9 +69,35 @@ with tempfile.TemporaryDirectory() as t:
     touch(c, "new_v2.md")
     check(run("--recent", "24", str(c))[1] == ["SUPERSEDED new_v1.md"], "--recent: only what a new version left behind", run("--recent", "24", str(c)))
 
+    os.utime(a / "~$offer.xlsx", (time.time() - 48 * 3600,) * 2)   # a lock file nobody holds any more
     rc, rows, _ = run("--fix-junk", str(a))
     check(rows == [w for w in want if not w.startswith("JUNK")] and not (a / ".DS_Store").exists() and (a / "plan_V1.pdf").exists(),
           "--fix-junk deletes junk and nothing else", rows)
+
+    # junk that cannot be deleted is a line of its own, the other findings stay (Windows review of #1244)
+    e = work / "e"
+    touch(e, "README.md", "run_v1.csv", "run_v2.csv", "locked/Thumbs.db", "~$open.xlsx")
+    os.chmod(e / "locked" / "Thumbs.db", 0o444)   # Windows refuses the file, POSIX the folder
+    os.chmod(e / "locked", 0o555)
+    rc, _, said = run("--fix-junk", str(e))
+    os.chmod(e / "locked", 0o755)
+    os.chmod(e / "locked" / "Thumbs.db", 0o644)
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        print("  SKIP root deletes everything")
+    else:
+        check(rc == 1 and "NOT-DELETED" in said and "Thumbs.db" in said and "SUPERSEDED" in said, "a refused deletion hides no other finding", said)
+    check((e / "~$open.xlsx").exists() and "~$open.xlsx" in said, "a fresh ~$ lock file is reported, not deleted: its document may be open", said)
+    # a junction (Windows) or a link back into the root is not walked
+    f = work / "f"
+    touch(f, "README.md", "run_v1.csv", "run_v2.csv")
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(f), str(f / "loop"))
+    else:
+        os.symlink(f, f / "loop")
+    check(run(str(f))[1] == ["SUPERSEDED run_v1.csv"], "a link back into the root repeats nothing", run(str(f))[1])
+    if os.name == "nt":
+        os.rmdir(f / "loop")
 
 print(f"RESULT {passed}/{passed + failed}")
 sys.exit(1 if failed else 0)

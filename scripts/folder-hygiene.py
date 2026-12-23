@@ -21,6 +21,7 @@ import fnmatch
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 from pathlib import Path
@@ -39,6 +40,14 @@ def versioned(name):
     """(document, number) - the same document is the same name without its version and its date; None = no version."""
     m = VERSION.search(name)
     return m and (STAMP.sub("", name[:m.start()] + "_vN" + name[m.end():]).lower(), int(m[1]))
+
+
+def junction(path):
+    """A Windows junction: os.walk before Python 3.12 walks into it, also when it points back at the root."""
+    try:
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+    except OSError:
+        return True   # CHECK-OK: gone or unreadable, there is nothing to walk into
 
 
 def scan(root, skip=(), keep=(), since=0.0):
@@ -60,7 +69,8 @@ def scan(root, skip=(), keep=(), since=0.0):
         in_old = {}
         for doc, n in filter(None, map(versioned, os.listdir(old) if "old" in dirs else ())):
             in_old[doc] = max(n, in_old.get(doc, 0))
-        dirs[:] = [x for x in dirs if x not in SKIP and x not in skip and x != "__pycache__" and not x.startswith(".")]
+        dirs[:] = [x for x in dirs if x not in SKIP and x not in skip and x != "__pycache__" and not x.startswith(".")
+                   and not junction(os.path.join(d, x))]
         docs = {}
         for f in files:
             path = os.path.join(d, f)
@@ -112,10 +122,18 @@ def main():
             found += scan(r, cfg.get("work_folders", []), [full(k["path"]) for k in cfg.get("keep", [])],
                           time.time() - a.recent * 3600 if a.recent else 0.0)
         if a.fix_junk:
+            left = []
             for kind, p in found:
-                if kind == "JUNK":
-                    shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
-            found = [f for f in found if f[0] != "JUNK"]
+                try:
+                    if kind != "JUNK":
+                        left.append((kind, p))
+                    elif os.path.basename(p).startswith("~$") and os.path.getmtime(p) > time.time() - 86400:
+                        left.append((kind, p))   # the lock of a document that may be open right now
+                    else:
+                        shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+                except OSError as e:
+                    left.append(("NOT-DELETED", f"{p} ({e.strerror or e})"))
+            found = left
     except (OSError, ValueError, json_file.Unreadable) as e:
         print(f"folder-hygiene: could not check - {e}")
         return 2

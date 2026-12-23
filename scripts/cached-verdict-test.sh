@@ -207,15 +207,12 @@ has   "another key: it measures itself after the run in flight" "payload own" "$
 eq    "  ... so both ran" "2" "$(runs)"
 
 echo "property 11: a background run has the lowest priority, a foreground run the caller's"
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) echo "  SKIP Windows maps nice to priority classes, not measured here" ;;
-  *)
-    printf '#!/usr/bin/env bash\nnode -p "os.getPriority()"\n' > "$TMP/n.sh"; chmod +x "$TMP/n.sh"
-    bash "$CV" p11 --key K --background-on-miss -- "$TMP/n.sh" >/dev/null 2>&1
-    for _ in $(seq 1 30); do [ -d "$CACHED_VERDICT_STATE/verdict-p11.lock" ] || break; sleep 0.2; done
-    eq  "background: the lowest priority" "$(nice -n 19 node -p "os.getPriority()")" "$(cat "$CACHED_VERDICT_STATE/verdict-p11.out")"
-    eq  "foreground: unchanged (control)" "$(node -p "os.getPriority()")" "$(bash "$CV" p11f --key K -- "$TMP/n.sh")" ;;
-esac
+# on Windows too: Git Bash's nice sets the priority class and node reads it back (measured in the Windows review of #1217)
+printf '#!/usr/bin/env bash\nnode -p "os.getPriority()"\n' > "$TMP/n.sh"; chmod +x "$TMP/n.sh"
+bash "$CV" p11 --key K --background-on-miss -- "$TMP/n.sh" >/dev/null 2>&1
+for _ in $(seq 1 30); do [ -d "$CACHED_VERDICT_STATE/verdict-p11.lock" ] || break; sleep 0.2; done
+eq  "background: the lowest priority" "$(nice -n 19 node -p "os.getPriority()")" "$(cat "$CACHED_VERDICT_STATE/verdict-p11.out")"
+eq  "foreground: unchanged (control)" "$(node -p "os.getPriority()")" "$(bash "$CV" p11f --key K -- "$TMP/n.sh")"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "cached-verdict-test: all checks passed"; exit 0; fi

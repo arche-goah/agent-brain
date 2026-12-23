@@ -228,7 +228,7 @@ def normalise_way(value, why):
 
 
 def normalise_should_have(sh, known):
-    """(value, note) or (None, refusal). A loosely written class (w6, W 6) is written W6; a class the weakness page does
+    """(value, note) or (None, refusal). A loosely written class (w6, W 6, r2) is written W6, R2; a class the weakness page does
     not name is refused, so is a check named without a class (the class makes a case countable against the checks)."""
     sh = (sh or "").strip()
     if SH_NONE.match(sh):
@@ -236,8 +236,14 @@ def normalise_should_have(sh, known):
     if not sh or re.match(r"none\b", sh, re.I):
         return None, ("--should-have names the check that should have caught this, with its weakness class, or "
                       "'none - <why no check could>' in a sentence")
-    fixed = re.sub(r"\b[Ww][ -]?(\d+)\b", lambda m: "W" + m.group(1), sh)
+    def written(m):   # r 2 is R2 only where the page has an R2: `rack r12` is a word
+        name = m.group(1).upper() + m.group(2)
+        return name if name[0] == "W" or name in known else m.group(0)
+
+    fixed = re.sub(r"\b([WwRr])[ -]?(\d+)\b", written, sh)
     found = W_CLASS.findall(fixed)
+    if any(c in known for c in found):
+        found = [c for c in found if c in known or c[0] == "W"]
     if not found:
         return None, ("--should-have names the check AND its weakness class (docs/check-weakness-classes.md), e.g. "
                       "'stop check X, W6: never triggered'; or 'none - <why no check could>'")

@@ -29,6 +29,15 @@ write({ ...TEMPLATE, clone_roots: [path.join(T, 'clones')], extra_clones: {} });
 
 const cfg = W.settings(CONFIG, T);
 ok(cfg.key === keyFor('op-two') && cfg.login === 'op' && !cfg.errors.length, 'key and login come from this instance\'s own id');
+// Windows review of #1241: both shapes switched the own-event filter off without a word
+fs.writeFileSync(path.join(T, '.claude', 'settings.json'), '\uFEFF' + JSON.stringify({ env: { SHARED_MEMORY_SELF: 'op-two' } }));
+ok(W.settings(CONFIG, T).key === keyFor('op-two'), 'a byte order mark in settings.json hides no id');
+fs.writeFileSync(path.join(T, '.claude', 'settings.json'), '{}');
+ok(W.settings(CONFIG, T).errors.some((e) => /SHARED_MEMORY_SELF/.test(e)), 'no id of this instance is said');
+fs.writeFileSync(path.join(T, '.claude', 'settings.json'), JSON.stringify({ env: { SHARED_MEMORY_SELF: 'op-two' } }));
+write({ ...TEMPLATE, clone_roots: ['~\\Projects', '~/p', '~x'], extra_clones: {} });
+ok(JSON.stringify(W.settings(CONFIG, T).clones) === JSON.stringify([os.homedir() + '\\Projects', os.homedir() + '/p', '~x']), 'a home folder written with a backslash is expanded');
+write({ ...TEMPLATE, clone_roots: [path.join(T, 'clones')], extra_clones: {} });
 const MINE = `<!-- instance-key: ${cfg.key} -->`;
 const lookup = (args) => (/\/7$|comments\/11$/.test(args[1]) ? `text ${MINE}` : 'text <!-- instance-key: other -->');
 let out = '';

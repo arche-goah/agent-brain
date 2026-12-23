@@ -338,6 +338,16 @@ with tempfile.TemporaryDirectory() as d:
     fed = json.dumps({"type": "user", "isMeta": True, "message": {"role": "user", "content": "Stop hook feedback: x"}}) + "\n"
     nxt = json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "go on"}}) + "\n"
     H = hold(DISP, "IDLE — missing") + fed
+    # a local slash command is a user record without an origin; the tool call after it answers the command, not the hold
+    slash = json.dumps({"type": "user", "message": {"role": "user", "content": "<command-name>/status</command-name>"}}) + "\n"
+    back = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "x"}]}}) + "\n"
+    three = d / "v"
+    three.mkdir()
+    (three / "s-a.jsonl").write_text(H + say + slash + act + H + back + act + H + say, encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(three), "--no-cache", "--root", str(sroot), "--all"],
+                         capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("Stop check IDLE | 3 turn ends held in 1 session(s), at most 3 in one, 2 answered with text only" in out,
+       "a hold followed by a local slash command was answered with text only, a tool result ends no answer", out)
     two = d / "u"
     two.mkdir()
     (two / "s-a.jsonl").write_text(H + say + act + H + say + nxt + act + H + H + act + H + say, encoding="utf-8")

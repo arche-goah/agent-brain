@@ -40,6 +40,12 @@ mkdir -p "$P/workflows"; printf 'export const meta = {}\n' > "$P/workflows/scan.
 table '| x | `suite:alpha` · `suite:beta` · `suite:scan` |'
 out=$(run); [[ -z "$out" ]] && ok "a row may name a workflow the plugin ships" || bad "workflow: '$out'"
 
+# a plugin that ships workflows and no skill (Windows review of #1224): its folder was derived from its skills
+mv "$P/skills" "$P/skills-away"
+table '| x | `suite:scan` |'
+out=$(run); [[ -z "$out" ]] && ok "a row may name a workflow of a plugin without a skill" || bad "workflow, no skill: '$out'"
+mv "$P/skills-away" "$P/skills"
+
 table '| x | `suite:alpha` · `suite:beta` · `harness-family:docx` |'
 out=$(run); [[ -z "$out" ]] && ok "a prefix this machine does not know is no finding" || bad "unknown prefix: '$out'"
 
