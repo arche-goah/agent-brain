@@ -35,7 +35,7 @@ LINE RATCHET on the legacy files (2026-10-25): the file baseline said nothing ab
 legacy file that GAINS German — measured on a suite PR (2026-08-16) that added a new
 German line to a baseline file and stayed green, so the baseline shrank by file count
 while it grew in depth. With `--base REF` (or env ENGLISH_ONLY_BASE, which CI sets to the
-PR's base branch) every baseline file is compared line-wise against REF: a German line
+commit the PR was merged onto) every baseline file is compared line-wise against REF: a German line
 that is not in the base version is a finding; the existing German is tolerated as before.
 Without a base the file-level rules hold unchanged — a local run needs no history.
 

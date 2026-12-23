@@ -107,9 +107,10 @@ expect "the hand step in the LAST reply still blocks (control)" block "$(run "$T
 # The reply classifier's record of THIS reply decides the hand step (wortmuster plan item 8, 2026-12-14); without one the
 # words decide (every case above ran without a log). A record is matched by session (transcript name) and reply tail.
 RC="$T/rc.jsonl"
+sha() { node -e 'process.stdout.write(require("crypto").createHash("sha1").update(process.argv[1].replace(/\s+/g, " ").trim()).digest("hex"))' "$1"; }
 rec() { # rec <session> <reply text> <hand_step true|false|null-model>
   if [ "$3" = null ]; then m=null; else m="{\"hand_step\":$3}"; fi
-  printf '{"at":"x","mode":"hook","session":"%s","model":%s,"text":%s}\n' "$1" "$m" "$(js "$2")" >> "$RC"
+  printf '{"at":"%s","mode":"hook","session":"%s","model":%s,"text":%s,"sha1":"%s"}\n' "${AT:-$(node -p 'new Date(Date.now()+900).toISOString()')}" "$1" "$m" "$(js "$2")" "$(sha "$2")" >> "$RC"
 }
 runc() { REPLY_CLASSIFIER_LOG="$(native "$RC")" CLOSE_LOSS_WAIT_MS="${W:-300}" run "$@"; }
 t="Gespeichert, du kannst runterfahren. Steck bitte den Router wieder ein."
@@ -130,6 +131,10 @@ expect "a ! command line holds whatever the classifier says" block "$(runc "$T/c
 t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router."
 turn "$T/c5.jsonl" "$t"; rec c5 "Gespeichert, du kannst runterfahren." false
 expect "a record of another (older) reply does not decide - the words hold" block "$(runc "$T/c5.jsonl" "$C")"
+t="Gespeichert, kein Handgriff noetig, du kannst runterfahren."
+turn "$T/c51.jsonl" "$t"; AT=2026-01-01T00:00:00Z rec c51 "$t" false
+expect "an old record with the same tail does not decide - the words hold" block "$(runc "$T/c51.jsonl" "$C")"
+t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router."
 rec c6 "$t" null-model; turn "$T/c6.jsonl" "$t"
 expect "a failed classifier call leaves the words in charge" block "$(runc "$T/c6.jsonl" "$C")"
 rec c7 "$t" false; turn "$T/c7.jsonl" "$t"; touch -t 202001010000 "$RC"

@@ -162,6 +162,21 @@ LONG_TAIL="$(printf 'Item two waits for the Windows check of the other machine, 
 run_case en-announce-early "\"1. The lock for watch-pr is due, I will build it next. 2. $LONG_TAIL\"" block "$CWD"
 # NEGATIVE: a running waiter is what the announcement waits for.
 run_case_turn waiter-bash-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$BG"
+# an expired Monitor is reported by its task id alone (review of #1200)
+MONRES='{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_m1","content":"Monitor started (task bm1, expires in 30m unless the source ends first)."}]}}'
+EXPIRED='{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>TASK</task-id>\n<summary>Monitor event: x</summary>\n<event>[Monitor expired after 30m with 8 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>"}'
+run_case_turn waiter-monitor-expired '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$MON
+$MONRES
+${EXPIRED/TASK/bm1}"
+run_case_turn waiter-monitor-quotes-the-notice '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$MON
+$MONRES
+$(printf '%s' "${EXPIRED/TASK/bm1}" | sed 's/<event>/<event>COMMENT: /')"
+run_case_turn waiter-monitor-long-description '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$MON
+$MONRES
+$(printf '%s' "${EXPIRED/TASK/bm1}" | sed "s/event: x/event: $(printf 'x%.0s' $(seq 1200))/")"
+run_case_turn waiter-other-monitor-expired '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$MON
+$MONRES
+${EXPIRED/TASK/bm2}"
 # PowerShell is a shell too (2026-11-24): its background run is a waiter like Bash's.
 run_case_turn waiter-powershell-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$PSBG"
 run_case_turn waiter-monitor-live '"Watcher scharf. Once it reports, I will read the answer."' allow "$CWD" "$MON"

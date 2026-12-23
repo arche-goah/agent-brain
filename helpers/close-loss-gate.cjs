@@ -40,7 +40,7 @@
 const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
-const { requestReading } = require('./reply-record.cjs');
+const { replyReading } = require('./reply-record.cjs');
 const { execFileSync } = require('child_process');
 const os = require('os');
 const { closeRan } = require('./close-stamp.cjs');
@@ -158,41 +158,9 @@ function handNamed(text, patterns, negations, bridges) {
 // writes ~4 s later (median of 3567 hook records on the macOS instance, 2026-12-14), so the gate waits for it - only on a
 // release turn, only where the log was written in the last week (wired), at most CLOSE_LOSS_WAIT_MS (default 7000) and
 // never past 8 s of the gate's own run. No record in time, a failed call or a record without the field: the words decide.
-const CLASSIFIER_LOG = (cwd) => process.env.REPLY_CLASSIFIER_LOG || path.join(cwd, '.claude-state', 'reply-classifier.jsonl');
+// Read by the one reader (reply-record.cjs): this gate's own copy knew neither the time nor the sha1 of a record, so an
+// old reply with the same 600-character tail decided (measured in the review of #1172).
 const WAIT_MS = Number(process.env.CLOSE_LOSS_WAIT_MS || 7000);
-// The whole run stays under 8 s, whatever the git calls took before: the dispatcher kills a check at 10 s and a killed
-// check judges nothing (measured twice on the macOS instance: "the check timed out or was killed after 10000 ms").
-const T0 = Date.now();
-const BUDGET_MS = 8000;
-const WIRED_MS = 7 * 24 * 3600 * 1000;
-const fold = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-
-function recordOf(file, session, text) {
-  const want = fold(text);
-  let lines;
-  try { lines = readTail(file, 512 * 1024); } catch (e) { return undefined; }  // CHECK-OK: no log = no record; the words decide
-  for (let i = lines.length - 1; i >= 0; i--) {
-    let r; try { r = JSON.parse(lines[i]); } catch (e) { continue; }
-    if (!r || r.mode !== 'hook' || r.session !== session) continue;
-    const got = fold(r.text);
-    if (!got || !want.endsWith(got) || got.length < Math.min(want.length, 300)) continue;
-    return r.model && typeof r.model.hand_step === 'boolean' ? r.model : null;  // a failed call: found, no reading
-  }
-  return undefined;
-}
-
-function classifierReading(cwd, session, text, waitMs = WAIT_MS) {
-  const file = CLASSIFIER_LOG(cwd);
-  requestReading(file, session, text);   // the classifier may run on demand only (helpers/reply-record.cjs)
-  try { if (Date.now() - fs.statSync(file).mtimeMs > WIRED_MS) return null; } catch (e) { return null; }  // CHECK-OK: not wired = words
-  const until = Math.min(Date.now() + waitMs, T0 + BUDGET_MS);
-  for (;;) {
-    const m = recordOf(file, session, text);
-    if (m !== undefined) return m;
-    if (Date.now() >= until) return null;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
-  }
-}
 
 function readTail(file, bytes = TAIL_BYTES) {
   const size = fs.statSync(file).size;
@@ -285,7 +253,7 @@ function judge(input) {
     if (n) open.push(`${n} commit(s) not pushed in ${path.basename(key)}`);
   }
   const session = input.session_id || path.basename(input.transcript_path, '.jsonl');
-  const reading = classifierReading(root, session, text);
+  const reading = replyReading(root, session, text, 'hand_step', WAIT_MS);
   const hand = BANG.test(text) || (reading ? reading.hand_step
     : handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words, inst.negation_bridge_words));
   if (hand) open.push(`a hand step for the operator in the reply${reading && reading.hand_step ? ' (read by the reply classifier)' : ''}`);
@@ -297,7 +265,7 @@ function judge(input) {
     `or withhold the release and say what is awaited. Open: ${open.join('; ')}`;
 }
 
-module.exports = { judge, sessionRelease, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
+module.exports = { judge, sessionRelease, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed };
 
 if (require.main === module) {
   let raw = '';
