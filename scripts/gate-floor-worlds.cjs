@@ -4,34 +4,44 @@
  *
  * A world: `file` the module under test · `prepare(dir, git)` builds the stand-in clone · `env(dir)` · `line(r, dir)` one random
  * command {cmd, ps} · `held(mod, job)` what the gate holds: `names` (each must stay) and `all` (the whole command is held, which
- * covers every name) · `past` which commands of a transcript belong to it · `free` [[pattern, why]]: what may be let go, with the reason.
+ * covers every name) · `past` which commands of a transcript belong to it, `stand(cmd, dir)` turns one to the stand-in clone ·
+ * `free` [[pattern, why]]: what a change lets go on purpose. It is read only for a command with one call, never for a version
+ * that gave no answer, and an entry goes as soon as the base has the change (the tool names one that lets nothing go).
+ * The push world leaves out the merge half of its module (`gh pr merge`).
  */
+const fs = require('fs');
+
 const joined = (r, parts, seps) => parts.map((p) => p + (/\nE$/.test(p) ? '\n' : r.pick(seps))).join('').replace(/\s*(?:&&|\|\||[|;&])\s*$/, '');
 const some = (r, max, list) => Array.from({ length: 1 + r.rnd(max) }, () => r.pick(list)());
 
 const push = {
   file: 'helpers/core-merge-lint-gate.cjs',
   past: /\bgit\b[^\n]*\bpush\b/,
-  free: [[/--repo(?:=fork| )/, 'with --repo and no remote git writes to that repo, or takes the next word for the remote and fails'],
-    [/\s(?:-[^-o\s]*o|--(?:push-opt|receive-p|recurse-s)[\w-]*)\s+(?!auto|ci\.skip|git-receive-pack|check)\S/, 'the option takes the remote or the branch for its value, so git pushes something else or fails']],
-  env: (dir) => ({ CORE_LINT_REPO: 'example-org/core', CORE_PUSH_LINT_STAMPS: `${dir}/no-stamps`, CLAUDE_PROJECT_DIR: dir }),
+  free: [],
+  env: (dir) => ({ CORE_LINT_REPO: 'example-org/core', CORE_PUSH_LINT_STAMPS: `${dir}/stamps`, CLAUDE_PROJECT_DIR: dir }),
+  stand: (cmd, dir) => cmd.replace(/(\s-C\s+|\bcd\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/g, (_, w) => w + dir)
+    .replace(/github\.com([:/])[\w.-]+\/[\w-]+(?=\.git\b|\s|$)/g, 'github.com$1example-org/core'),
   prepare(dir, git) {
     const commit = (m) => git('commit', '-q', '--allow-empty', '-m', m);
     git('init', '-q', '-b', 'main'); commit('m'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     git('checkout', '-q', '-b', 'train/next'); commit('t'); git('update-ref', 'refs/remotes/origin/train/next', 'HEAD');
     git('checkout', '-q', '-b', 'fix/m'); commit('x'); git('checkout', '-q', '-b', 'fix/frommain', 'main'); commit('y');
-    git('branch', '-f', 'main', 'fix/frommain'); git('checkout', '-q', 'fix/m');
-    git('remote', 'add', 'origin', 'https://github.com/example-org/core.git'); git('remote', 'add', 'fork', 'https://github.com/someone/core.git');
+    git('branch', '-f', 'main', 'fix/frommain');
+    git('checkout', '-q', '-b', 'fix/red', 'train/next'); commit('r');   // a member its own lint found red
+    fs.mkdirSync(`${dir}/stamps`); fs.writeFileSync(`${dir}/stamps/${git('rev-parse', 'HEAD').trim()}.red`, 'FAIL x\n');
+    git('checkout', '-q', 'fix/m');
+    git('remote', 'add', 'origin', 'https://github.com/example-org/core.git'); git('remote', 'add', '>core', 'https://github.com/example-org/core.git'); git('remote', 'add', 'fork', 'https://github.com/someone/core.git');
     git('config', 'branch.fix/m.remote', 'origin'); git('config', 'branch.fix/m.merge', 'refs/heads/train/next');
   },
   line(r, dir) {
     const opt = () => r.pick(['', '', '', '-u', '-q', '-f', '-o ci.skip', '-o auto', '--push-option=x', '--force-with-lease', '--tags', '--all', '--no-verify', '--repo=fork',
-      '--dry-run', '-d', '--follow-tags', '--thin', '--receive-pack git-receive-pack', '--recurse-submodules check', '2>&1']);
-    const ref = () => r.pick(['HEAD', '@', 'main', 'main', 'train/next', 'fix/m', 'fix/frommain', 'HEAD:main', 'HEAD:train/next', '+HEAD:train/next', 'fix/m:fix/z', ':fix/old', ':',
+      '--dry-run', '-d', '--follow-tags', '--thin', '--receive-pack git-receive-pack', '--recurse-submodules check', '2>&1', "-o'x>'", '"--push-option=a<"']);
+    const ref = () => r.pick(['HEAD', '@', 'main', 'main', 'train/next', 'fix/m', 'fix/red', 'fix/frommain', 'HEAD:main', 'HEAD:train/next', '+HEAD:train/next', 'fix/m:fix/z', ':fix/old', ':',
       'HEAD:refs/heads/main', "'refs/heads/*:refs/heads/*'", "'refs/heads/fix/*'", 'tag v1', 'nosuch', '"HEAD:main"', '2>/dev/null', '> log']);
     const one = () => [r.pick([`git -C ${dir} push`, `cd ${dir} && git push`, `git -C ${dir} -c push.default=${r.pick(['upstream', 'current', 'matching'])} push`]),
-      opt(), r.pick(['', 'origin', 'origin', 'origin', 'origin', 'fork', 'https://github.com/example-org/core.git']), opt(), ...Array.from({ length: r.rnd(3) }, ref)].filter(Boolean).join(' ');
-    return { cmd: joined(r, some(r, 2, [one]), ['; ', '\n', ' && ', ' | tail -3; ']), ps: r.rnd(5) === 0 };
+      opt(), r.pick(['', 'origin', 'origin', 'origin', 'origin', 'fork', "'>core'", 'https://github.com/example-org/core.git']), opt(), ...Array.from({ length: r.rnd(3) }, ref)].filter(Boolean).join(' ');
+    const fresh = () => `${r.pick(['git clone https://github.com/example-org/core.git new', `git -C ${dir} worktree add new`])} && git -C new push origin ${ref()}`;
+    return { cmd: joined(r, some(r, 2, [one, one, one, one, fresh]), ['; ', '\n', ' && ', ' | tail -3; ']), ps: r.rnd(5) === 0 };
   },
   held: (mod, job) => ({ names: [], all: Boolean(mod.judge({ tool_name: job.ps ? 'PowerShell' : 'Bash', tool_input: { command: job.cmd }, cwd: job.dir })) }),
 };
@@ -41,6 +51,7 @@ const merge = {
   past: /\bmerge\b/i,
   free: [],
   env: (dir) => ({ CLAUDE_PROJECT_DIR: dir }),
+  stand: (cmd) => cmd,
   prepare(dir, git) { git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', 'https://github.com/example-org/core.git'); },
   line(r) {
     const p = r.pick;

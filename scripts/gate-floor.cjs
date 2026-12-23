@@ -8,9 +8,10 @@
  * missing is the old gate as the measure: random commands go to both versions, and a hold the new one lost is a finding.
  *
  * It says nothing about holes both versions have, and nothing about holds that are too many. A version that gives no answer in
- * time is counted too: a gate that times out may pass the call.
+ * time is counted too: a gate that times out may pass the call. A hold of the whole command that became the exact number is
+ * counted as lost: a wrong number looks the same from here (#1287 had both), so somebody reads it.
  *
- * Usage: node scripts/gate-floor.cjs [<world>...] [--base REF] [--seconds N] [--seed N] [--changed] [--transcripts DIR]
+ * Usage: node scripts/gate-floor.cjs [<world>...] [--base REF] [--seconds N | --commands N] [--seed N] [--changed] [--transcripts DIR]
  *   world          push | merge (scripts/gate-floor-worlds.cjs); default all
  *   --base         the version to measure against (default origin/train/next)
  *   --changed      only worlds whose module, or a module it loads, differs from the base
@@ -23,6 +24,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 const WORLDS = require('./gate-floor-worlds.cjs');
+// inside a git hook or `git rebase --exec` git hands over GIT_DIR: every `git -C <temp>` would write into the real repository
+for (const k of Object.keys(process.env)) if (/^GIT_/.test(k)) delete process.env[k];
 
 /** One version of the gate, in a thread of its own: a loop that never ends is stopped from outside. */
 class Side {
@@ -105,7 +108,7 @@ async function main() {
   const args = process.argv.slice(2); const names = []; const opt = { base: 'origin/train/next', seconds: '30', seed: '1', limit: '8' };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--changed') opt.changed = true;
-    else if (/^--(?:base|seconds|seed|transcripts|limit)$/.test(args[i]) && args[i + 1]) opt[args[i].slice(2)] = args[++i];
+    else if (/^--(?:base|seconds|commands|seed|transcripts|limit)$/.test(args[i]) && args[i + 1]) opt[args[i].slice(2)] = args[++i];
     else if (WORLDS[args[i]]) names.push(args[i]);
     else throw new Error(`unknown argument ${args[i]} (worlds: ${Object.keys(WORLDS).join(', ')})`);
   }
@@ -113,21 +116,22 @@ async function main() {
   const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-floor-')));
   const base = path.join(tmp, 'base'); let rc = 0;
-  git(root, 'worktree', 'add', '-q', '--detach', base, opt.base);
+  const clear = () => { try { git(root, 'worktree', 'remove', '--force', base); } catch (e) { /* never added */ } fs.rmSync(tmp, { recursive: true, force: true }); };   // CHECK-OK: only the clean-up
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(sig, () => { clear(); process.exit(code); });
   try {
+    git(root, 'worktree', 'add', '-q', '--detach', base, opt.base);
     for (const name of names.length ? names : Object.keys(WORLDS)) {
       const world = WORLDS[name];
       if (!fs.existsSync(path.join(base, world.file))) { console.log(`${name}: ${world.file} is new, there is no floor yet`); continue; }
       if (opt.changed) {
-        const files = new Set([...loads(root, world.file), ...loads(base, world.file)]);
+        const files = new Set(['scripts/gate-floor-worlds.cjs', ...loads(root, world.file), ...loads(base, world.file)]);
         const read = (d, f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch (e) { return null; } };   // CHECK-OK: missing on one side = changed
         if ([...files].every((f) => read(root, f) === read(base, f))) { console.log(`${name}: unchanged`); continue; }
       }
       rc = Math.max(rc, await measure(name, world, { root, base, tmp, opt, git }));
     }
   } finally {
-    git(root, 'worktree', 'remove', '--force', base);
-    fs.rmSync(tmp, { recursive: true, force: true });
+    clear();
   }
   return rc;
 }
@@ -138,27 +142,30 @@ async function measure(name, world, { root, base, tmp, opt, git }) {
   Object.assign(process.env, world.env(dir));
   const limit = Number(opt.limit) * 1000;
   const [old, now] = [new Side(base, name, limit), new Side(root, name, limit)];
-  const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map();
+  const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map(); const used = new Set();
   const both = async (job) => {
     const [a, b] = await Promise.all([old.ask(job), now.ask(job)]);
     n.commands++; if (a.error) n.noOld++; else if (a.all || a.names.length) n.held++;
     const gone = lost(a, b); if (!gone.length) return;
-    if (world.free.some(([rx]) => rx.test(job.cmd))) { n.free++; return; }
+    const oneCall = !/[\n;|&]/.test(job.cmd.trim().replace(/^cd \S+ && /, '').replace(/\d?>&\d/g, ''));
+    const free = !b.error && oneCall && world.free.find(([rx]) => rx.test(job.cmd));
+    if (free) { n.free++; used.add(free); return; }
     const kind = gone.join(', '); if (!found.has(kind)) found.set(kind, []);
     found.get(kind).push(job.cmd.split(dir).join('<clone>'));
   };
   const r = random(Number(opt.seed)); const until = Date.now() + Number(opt.seconds) * 1000;
-  while (Date.now() < until) { const job = world.line(r, dir); if (r.rnd(3) === 0) job.cmd = bend(r, job.cmd); await both({ ...job, dir }); }
+  while (opt.commands ? n.commands < Number(opt.commands) : Date.now() < until) { const job = world.line(r, dir); if (r.rnd(3) === 0) job.cmd = bend(r, job.cmd); await both({ ...job, dir }); }
   const random_ = { ...n };
-  if (opt.transcripts) for (const job of pastCommands(opt.transcripts, world)) await both({ ...job, dir: job.dir && fs.existsSync(job.dir) ? job.dir : dir });
+  if (opt.transcripts) for (const job of pastCommands(opt.transcripts, world)) await both({ ...job, cmd: world.stand(job.cmd, dir), dir });
   await old.close(); await now.close();
   const count = [...found.values()].reduce((a, x) => a + x.length, 0);
-  console.log(`${name}: ${random_.commands} random commands${opt.transcripts ? ` and ${n.commands - random_.commands} past ones` : ''}, ${n.held} held by the base, ${count} lost`
+  console.log(`${name}: ${random_.commands} random commands${opt.transcripts ? ` and ${n.commands - random_.commands} past ones` : ''}, ${random_.held}${opt.transcripts ? ` and ${n.held - random_.held}` : ''} held by the base, ${count} lost`
     + `${n.free ? `, ${n.free} let go on purpose` : ''}${n.noOld ? `, ${n.noOld} without an answer of the base` : ''} (seed ${opt.seed})`);
   for (const [kind, cmds] of [...found].slice(0, 6)) {
     console.log(`  LOST ${kind} - ${cmds.length}x, the shortest:`);
     for (const c of cmds.sort((a, b) => a.length - b.length).slice(0, 2)) console.log(`    ${JSON.stringify(c)}`);
   }
+  for (const f of world.free) if (!used.has(f)) console.log(`  free entry ${f[0]} let nothing go: when the base has the change, take it out`);
   if (count) return 1;
   if (random_.held < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
   return 0;
@@ -172,7 +179,7 @@ if (!isMainThread) {
     const real = cp[fn];
     cp[fn] = (...a) => {
       const key = JSON.stringify([fn, a, process.cwd()]);
-      if (!seen.has(key)) { try { seen.set(key, { out: real(...a) }); } catch (e) { seen.set(key, { e }); } }
+      if (!seen.has(key)) { try { seen.set(key, { out: real(...a) }); } catch (e) { if (e.code === 'ETIMEDOUT') throw e; seen.set(key, { e }); } }   // a slow git is asked again
       const r = seen.get(key); if (r.e) throw r.e; return r.out;
     };
   }
