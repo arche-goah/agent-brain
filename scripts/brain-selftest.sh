@@ -394,24 +394,26 @@ fi
 echo
 
 # --- 4. what has no proof at all --------------------------------------------
-# A fixture may cover SEVERAL mechanisms — one file per gate would mean fifteen files
-# that all set up the same transcript scaffolding. So a fixture declares its subjects in
-# a `# covers:` line, and the filename is only the fallback. Without that declaration,
-# grouping a fixture would silently look like deleting one.
+# Which suite covers which file is read where the mutation probe reads it (`mutation-probe.py --list`: the `covers:`
+# header, else the suite's own name). This part had a reader of its own that knew only `test-*.sh`: of 47 mechanisms it
+# named on 2026-12-23, 26 had a suite in another language or under another name.
 echo "mechanisms without a fixture (presence only, not proven):"
-covered=$(grep -h '^# covers:' scripts/test-*.sh core/scripts/test-*.sh 2>/dev/null | sed 's/^# covers://')
-for f in scripts/hooks/*.cjs scripts/hooks/*.sh core/helpers/*.cjs; do
-  [ -e "$f" ] || continue
-  base=$(basename "$f"); base=${base%.*}
-  if printf '%s' "$covered" | grep -aqw -- "$base"; then continue; fi
-  # each glob on its own: `ls a b` fails as soon as ONE of them is empty, which would
-  # make the second location make the check stricter instead of broader
-  if ! ls scripts/test-*"${base}"*.sh >/dev/null 2>&1 \
-     && ! ls core/scripts/test-*"${base}"*.sh >/dev/null 2>&1; then
-    echo "  ??  $base"
+dirs=""; for d in scripts scripts/hooks core/scripts core/helpers; do [ -d "$d" ] && dirs="${dirs:+$dirs,}$d"; done
+if [ -z "$dirs" ]; then echo "  (no script folder here)"
+elif pairs=$("$PY" "$SELFDIR/mutation-probe.py" --root . --dirs "$dirs" --list 2>&1); then
+  pairs=${pairs//$'\r'/}   # Python on Windows ends its lines with CR LF
+  for f in scripts/hooks/*.cjs scripts/hooks/*.sh core/helpers/*.cjs; do
+    [ -e "$f" ] || continue
+    case "
+$pairs" in *"
+$f <- "*) continue;; esac
+    echo "  ??  $(basename "${f%.*}")"
     unproven=$((unproven + 1))
-  fi
-done
+  done
+else
+  echo "  !!  not measured: $(printf '%s\n' "$pairs" | tail -1)"
+  fail=1
+fi
 echo
 
 # --- 5. mechanisms nothing calls --------------------------------------------

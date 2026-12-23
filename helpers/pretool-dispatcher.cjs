@@ -231,7 +231,10 @@ const isDeny = (o) => !!o && ((o.hookSpecificOutput && o.hookSpecificOutput.perm
 function inSubject(g, subject) {
   if (!g.failClosedOn) return true;
   // case-insensitive: a wider subject only holds more, as before the field existed (`GH.EXE`, `CLAUDE -p`)
-  try { return new RegExp(g.failClosedOn, 'i').test(String(subject || '')); } catch (e) { return true; } // CHECK-OK: an unreadable subject regex holds, as before the field existed
+  // A written escape (`printf '..\ngh pr merge 5'`, $'..\tgh ..') puts a letter in front of the word, so `\b` never fired and a
+  // gate that timed out let the call pass (2026-12-23). Read as written, then with the escape as the blank it stands for.
+  const text = String(subject || '');
+  try { const rx = new RegExp(g.failClosedOn, 'i'); return rx.test(text) || rx.test(text.replace(/[\\`][abefnrtv0]/g, ' ')); } catch (e) { return true; } // CHECK-OK: an unreadable subject regex holds, as before the field existed
 }
 
 /** The text a subject regex reads: every string in tool_input, RAW, one per line - the command as the gates read it.
