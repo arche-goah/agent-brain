@@ -930,12 +930,23 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: run list --workflow (control)" Bash command "gh run list -R o/r --workflow CI --branch main --limit 4" allow
   tr_probe "mechanism-guard/core rule: run list -w (control)" Bash command "gh run list -w CI --branch feat/x" allow
   tr_probe "mechanism-guard/core rule: run list --workflow= (control)" Bash command "gh run list --workflow=ci.yml --branch main" allow
-  tr_probe "mechanism-guard/core rule: run list that names every run's workflow" Bash command "gh run list -R o/r --branch main --limit 8 --json databaseId,workflowName,conclusion" allow
+  tr_probe "mechanism-guard/core rule: run list that names every workflow" Bash command "gh run list -R o/r --branch main --limit 8 --json databaseId,workflowName,conclusion" allow
   tr_probe "mechanism-guard/core rule: run list with the short name field" Bash command "gh run list -R o/r --json name,status" allow
-  tr_probe "mechanism-guard/core rule: a named one does not free the next" Bash command "gh run list -R o/r --json name,status; gh run list -R o/r --json headSha,conclusion" block
-  tr_probe "mechanism-guard/core rule: the width of parallel-sessions" Bash command "bash core/scripts/parallel-sessions.sh 2>/dev/null | cut -c1-220 | head -20" allow
+  tr_probe "mechanism-guard/core rule: run list whose filter shows the name" Bash command "gh run list -R o/r --json workflowName,status -q '.[]|.workflowName+.status'" allow
+  tr_probe "mechanism-guard/core rule: run list whose filter drops the name" Bash command "gh run list -R o/r --json name,conclusion --jq '.[0].conclusion'" block
+  tr_probe "mechanism-guard/core rule: run list whose name jq drops" Bash command "gh run list -R o/r --json name,conclusion | jq '.[0].conclusion'" block
+  tr_probe "mechanism-guard/core rule: a named run list does not free the next" Bash command "gh run list -R o/r --json name,status; gh run list -R o/r --json headSha,conclusion" block
+  tr_probe "mechanism-guard/core rule: nor does a name in a comment" Bash command "gh run list -R o/r --limit 3 # --json name" block
+  tr_probe "mechanism-guard/core rule: nor a call around it" Bash command "echo \$(gh run list --limit 3) --json name" block
+  tr_probe "mechanism-guard/core rule: a look at parallel-sessions" Bash command "bash core/scripts/parallel-sessions.sh 2>/dev/null | cut -c1-220 | head -20" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, two streams" Bash command "bash core/scripts/parallel-sessions.sh 2>&1 | tail -20" allow
   tr_probe "mechanism-guard/core rule: parallel-sessions filtered by a word" Bash command "bash core/scripts/parallel-sessions.sh | grep claude-session" block
-  tr_probe "mechanism-guard/core rule: a gate beside it still holds" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-90; python core/scripts/leak-scan.py | tail -3" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions filtered behind the cut" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-200 | grep claude-session" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions written away behind the cut" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-200 | tee f" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, its exit code lost before a step" Bash command "bash core/scripts/parallel-sessions.sh | head -20 && git status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions cut below its words" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-20" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, one line of it" Bash command "bash core/scripts/parallel-sessions.sh | head -1" block
+  tr_probe "mechanism-guard/core rule: a gate beside parallel-sessions" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-190; python core/scripts/leak-scan.py | tail -3" block
   tr_probe "mechanism-guard/core rule: run list named in a commit message (control)" Bash command 'git -C /r commit -m \"guard: gh run list without a workflow filter\"' allow
   tr_probe "mechanism-guard/core rule: gh run view (control)" Bash command "gh run view 123 -R o/r --log-failed" allow
   # A second output-style source (ported from the Windows instance, 2026-11-02): the core ships the style.

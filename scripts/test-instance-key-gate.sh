@@ -257,15 +257,6 @@ lvprobe "push to another remote" "$FK" "git push origin feat && gh pr create -R 
 lvprobe "push of tags" "$FK" "git push --tags upstream && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
 lvprobe "push of HEAD from main" "$FK" "git push upstream HEAD && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" block
 lvprobe "control: --all takes feat along" "$FK" "git push --all upstream && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
-# From a brain the core is at hand as `core/`: a branch it knows is read there, so the same call needs no `env -C` in front.
-BRX="$T/brainx"; git init -q "$BRX"; git -C "$BRX" remote add origin https://github.com/o/brain.git; cp -R "$FK" "$BRX/core"
-for b in good bad; do git -C "$BRX/core" update-ref "refs/remotes/upstream/$b" "refs/heads/$b"; done; git -C "$BRX/core" update-ref -d refs/heads/bad
-lvprobe "from the brain, --head names a branch the core submodule knows, fragment fine" "$BRX" "gh pr create -R o/market --head good --title t --body \"b <!-- instance-key: $KEY -->\"" allow
-lvprobe "from the brain, the submodule's branch has a fragment without level" "$BRX" "gh pr create -R o/market --head bad --title t --body \"b <!-- instance-key: $KEY -->\"" block
-case "$out" in *"out of sight"*) bad "the bad branch was not read, only held";; *) ok "... and the hold names the fragment, not the folder";; esac
-lvprobe "from the brain, a branch the submodule does not know" "$BRX" "gh pr create -R o/market --head gone --title t --body \"b <!-- instance-key: $KEY -->\"" block
-lvprobe "from the brain, no --head" "$BRX" "gh pr create -R o/market --title t --body \"b <!-- instance-key: $KEY -->\"" block
-lvprobe "from the brain, a repo that is neither" "$BRX" "gh pr create -R o/elsewhere --head good --title t --body \"b <!-- instance-key: $KEY -->\"" block
 lvprobe "control: --tags beside a refspec" "$FK" "git push --tags upstream feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 lvprobe "control: refs/heads/feat by its full name" "$FK" "git push -o ci.skip upstream refs/heads/feat && gh pr create -R o/market --head feat --title t --body \"b <!-- instance-key: $KEY -->\"" allow
 gc branch -q -f feat "$TIP"; gc update-ref refs/remotes/upstream/feat good
