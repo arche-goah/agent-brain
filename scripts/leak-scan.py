@@ -153,8 +153,34 @@ CHECKS = [
     # behind another one is still read. A domain label takes the letters and digits of every script, not ASCII alone
     # (2026-12-23): under a domain with an umlaut the match ended before the umlaut and the rest carried no @, so such
     # an address was no finding at all. The underscore stays out as before (`A@B_inv.dot` in code is no address).
-    ("email", re.compile(r"[A-Za-z0-9._%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
+    # The part before the @ takes them too: a name that ends in an accented letter, or is written in Cyrillic, left no
+    # part before the @ and was no finding either (second read of #1262).
+    ("email", re.compile(r"[\w.%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
 ]
+# zero width non-joiner and joiner (inside words of Persian and Indic scripts), soft hyphen (copies from web pages)
+_INSIDE_A_WORD = "\u200c\u200d\u00ad"
+
+
+def _mail_text(line):
+    """A line as the mail check reads it: (the composed text, the same text with every mark that belongs to a letter
+    read as a letter). Both have the same length, so the span of a match on the second cuts the first.
+
+    A letter written with a combining mark (macOS file names, some copies) is the same letter: the line is composed
+    first, or the match ends at the mark and the address is no finding. A mark that has no composed form (the vowel
+    signs of Indic scripts) and a joiner or soft hyphen inside a word are read as a letter where they follow a letter;
+    anywhere else they stay what they are - the selector behind an emoji in front of an address is no part of its name.
+    """
+    text = unicodedata.normalize("NFC", line)
+    if text.isascii():
+        return text, text
+    read, in_word = [], False
+    for c in text:
+        if unicodedata.category(c)[0] == "M" or c in _INSIDE_A_WORD:
+            read.append("a" if in_word else c)
+        else:
+            read.append(c)
+            in_word = c.isalpha()
+    return text, "".join(read)
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
 ALLOWED_EMAILS = re.compile(
@@ -299,13 +325,7 @@ def main() -> int:
                 text = _mask_accounts(line) if name in ("person", "instance") else line
                 read = text
                 if name == "email":
-                    # A letter written with a combining mark (macOS file names, some copies) is the same letter: it is
-                    # composed first, or the match ends at the mark and the address is no finding. A mark that has no
-                    # composed form (the vowel signs of Indic scripts) is read as a letter, one for one, so a match's
-                    # span still cuts the real text.
-                    text = unicodedata.normalize("NFC", text)
-                    read = text if text.isascii() else "".join(
-                        "a" if unicodedata.category(c)[0] == "M" else c for c in text)
+                    text, read = _mail_text(text)
                 for match in pattern.finditer(read):
                     hit = text[match.start():match.end()]
                     if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
@@ -314,7 +334,9 @@ def main() -> int:
                         continue
                     if name == "mac" and ALLOWED_MACS.match(hit):
                         continue
-                    if name == "email" and ("@" not in hit or ALLOWED_EMAILS.match(hit)):
+                    # the allow list reads what the pattern read: with the marks as letters, or a file name or a
+                    # reserved name with a vowel sign in it is no longer known to it
+                    if name == "email" and ("@" not in hit or ALLOWED_EMAILS.match(read[match.start():match.end()])):
                         continue
                     if REDACT and name in ("person", "instance", "email"):
                         hit = f"<redacted {len(hit)} chars>"

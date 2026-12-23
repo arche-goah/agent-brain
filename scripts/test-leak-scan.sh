@@ -67,6 +67,20 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
 [[ $rc -eq 0 ]] && pass "a file name with an umlaut and a name with an underscore stay clean" || fail "file name with an umlaut flagged: $OUT"
 rm "$R/idn.md"
 
+# the part before the @ in every script, and what belongs to a letter: a name that ends in an accented letter (composed and
+# decomposed) or is written in Cyrillic, a joiner inside a label and a soft hyphen inside a domain are findings; a mark
+# that belongs to no letter is no part of a name, and the allow list reads what the pattern read
+"$PY" -c 'import sys; at = chr(64); d = sys.argv[2].split(at)[1]; p = sys.argv[2].split(at)[0] + at
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join(["ren\u00e9" + at + d, "rene\u0301" + at + d, "\u0438\u0432\u0430\u043d" + at + d, p + "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.ir", p + d[:3] + "\u00ad" + d[3:]]) + "\n")' "$R/idn.md" "$PRIV"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] idn.md' <<<"$OUT") -eq 5 ]] && ! grep -aq 'Traceback' <<<"$OUT" \
+  && pass "a name in another script or ending in an accented letter, a joiner and a soft hyphen in a domain are findings" \
+  || fail "address with a name beyond ASCII missed: $OUT"
+"$PY" -c 'import sys; at = chr(64); open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\u2709\ufe0fgit" + at + "github.com 1\ufe0f\u20e3" + at + "word.then Maker" + at + "\u0915\u093e\u092e.png someone" + at + "\u0915\u093e\u092e.test\n")' "$R/idn.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "a mark that belongs to no letter is no part of a name, and the allow list reads marks as the pattern does" || fail "allowed forms with marks flagged: $OUT"
+rm "$R/idn.md"
+
 # a very long run of address characters with no @ (an embedded blob on one line) ends in seconds, and an address behind it
 # is still found
 "$PY" -c 'import sys; open(sys.argv[1], "w").write("A" * 1000000 + "\n" + "B" * 1000000 + " " + sys.argv[2] + "\n")' "$R/blob.html" "$PRIV"
