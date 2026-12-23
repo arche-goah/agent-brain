@@ -715,6 +715,11 @@ probe "control: the first of the two squashed" "gh pr merge 5 -R o/r --squash &&
 names "  the hold" "o/r#5 - a PR into"
 probe "control: both merged with --merge" "gh pr merge 5 -R o/r --merge && gh pr merge 6 -R o/r --merge" allow
 probe "control: a squash whose number only the running command knows still holds" "gh pr merge 5 -R o/r --merge; gh pr merge \$PRNR -R o/r --squash" block
+probe "a squash whose number is a set variable, beside a merge of another PR" "N=6; gh pr merge 5 -R o/r --merge; gh pr merge \$N -R o/r --squash" block
+names "  the hold" "names its PR by a variable"
+probe "control: the variable alone" "N=6; gh pr merge \$N -R o/r --squash" block
+names "  the hold" "o/r#6 - a PR into"
+case "$LAST_OUT" in *"by a variable"*) bad "  the hold of a lone call speaks of another PR";; *) ok "  the hold of a lone call speaks of no other PR";; esac
 rm -f "$T"/pr-[0-9]*.json
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
 probe "control: the same PR into main without a review is held" "$M" block
