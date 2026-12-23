@@ -20,6 +20,9 @@ Takes part = the shared-memory clone exists, or SHARED_MEMORY_SELF is set, or co
 import argparse, datetime, json, os, re, sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json_file  # noqa: E402  the one JSON reader (a byte order mark is no reason to miss the settings)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -30,11 +33,7 @@ TEMPLATE = "core/templates/rules-instance/collab-watch.json"
 
 
 def load(path, default=None):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
+    return json_file.load(path, default, notes=[])   # an unreadable file reads as absent here, as before
 
 
 def shared_repo():

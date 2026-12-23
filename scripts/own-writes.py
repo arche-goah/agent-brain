@@ -75,11 +75,22 @@ def spelled(top, home):
     return forms + (['~' + top[len(home):]] if top.startswith(home + '/') else [])
 
 
+def named(forms):
+    """A finder for the folder in one of its spellings, as a whole path: `/w/repo` is not `/w/repo-two`, and `/c/w` not a part
+    of `/src/c/work` (reviews of #1266). `${D:-/w/repo}` and `make -C/w/repo` put it right behind a word (#1274)."""
+    return re.compile(r'(?:(?<![\w.~/-])|(?<=:-)|(?<=\s-[Cc]))(?:' + '|'.join(re.escape(f) for f in forms) + r')(?![\w.~-])')
+
+
+def plain(cmd):
+    """The command as the shell means its paths: `my\\ repo` holds a blank, $HOME is ~."""
+    return re.sub(r'\$HOME\b|\$\{HOME\}', '~', cmd.replace('\\ ', ' '))
+
+
 def shell_commands(transcript, repo):
     """Bash calls of the session that ran inside the repo (record cwd) or name its path."""
     hits = []
     home, top = real('~'), real(repo)
-    forms = spelled(top, home)
+    here = named(spelled(top, home) + [os.path.normcase(repo).replace(os.sep, '/')])
     try:
         fh = open(transcript, encoding='utf-8', errors='replace')
     except OSError:
@@ -99,8 +110,7 @@ def shell_commands(transcript, repo):
             for b in content:
                 if isinstance(b, dict) and b.get('type') == 'tool_use' and b.get('name') in ('Bash', 'PowerShell'):
                     cmd = str((b.get('input') or {}).get('command', ''))
-                    said = os.path.normcase(cmd).replace(os.sep, '/')
-                    names = repo in cmd or any(f in said for f in forms)
+                    names = bool(here.search(os.path.normcase(plain(cmd)).replace(os.sep, '/')))
                     if (names or cwd == top or cwd.startswith(top + '/')) and not READ_ONLY.match(cmd):
                         hits.append(cmd)
     return list(dict.fromkeys(hits))

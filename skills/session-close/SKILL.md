@@ -204,7 +204,8 @@ then an explicit release follows.
      ```bash
      python3 core/scripts/folder-hygiene.py --recent 24 --fix-junk
      ```
-     names the older versions that lie beside a file written in the last day (junk of that day it deletes). What this
+     names the older versions that lie beside a file written in the last day (junk of that day it deletes; a `~$` lock
+     file younger than a day it only names, the document may be open). What this
      session wrote it clears itself: the older version into `old/` beside it (`git mv` where it is tracked). Another session's
      files stay as they are.
    A `device-status: WARN … push failed` line from above is handled in step 4 like a

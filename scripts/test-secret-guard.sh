@@ -103,6 +103,13 @@ sh_ "jq on .env" "jq -R '.' .env" block
 sh_ "a key file after a jq call" "jq '.key' scan.json; base64 server.key" block
 ps_ "PowerShell: jq on a key file" "jq -R '.key' server.key" block
 
+echo "secret-guard: the hold names the word it took for a path (2026-12-23: a search text held as a key file, the word unsaid)"
+said() { node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[1]},cwd:process.argv[2]}))' "$1" "$NT" | CLAUDE_PROJECT_DIR="$NT" node "$HELPER" 2>&1; }
+names_() { total=$((total + 1)); case "$(said "$1")" in *"in the word \\\"$2\\\","*) pass=$((pass + 1)); echo "  OK   names $2: $1";; *) fail=1; echo "  FAIL does not name $2: $(said "$1" | cut -c1-260)";; esac; }
+names_ 'ls scripts | grep -ai "instance.key"' instance.key
+names_ 'docker run --env-file=.env img' .env
+names_ 'echo "$(base64 server.key)"' server.key
+
 echo "secret-guard: a nested command is a command of its own (2026-12-21)"
 sh_ "a key file in a nested command" 'echo "$(base64 server.key)"' block
 sh_ "... in the list of a loop" "for k in \$(base64 server.key); do echo x; done" block

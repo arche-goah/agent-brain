@@ -13,12 +13,24 @@ const path = require('path');
  * belong to, and autonomousMode() reads them fresh each time. Its file name stays the session id, which they match on.
  * First line: {offset, ask} - how far the transcript was read, and the ids of the question calls, whose answers count.
  */
+const COPY_DAYS = 7;
+/** The copies of sessions not drawn for a week go: they hold the operator's prompts. Asked when a session gets its first copy.
+ * Only what modeLines() writes: a folder with its name form, in a real folder. Behind a link lie someone's own files. */
+function sweepCopies(all) {
+  let names = [];
+  try { if (fs.lstatSync(all).isSymbolicLink()) return; names = fs.readdirSync(all); } catch { return; } // CHECK-OK: no copy was ever written
+  for (const n of names.filter((x) => /^[0-9a-f]{16}$/.test(x))) {
+    const d = path.join(all, n);
+    try { if (Date.now() - fs.lstatSync(d).mtimeMs > COPY_DAYS * 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch {} // CHECK-OK: another line took it, or holds it: the next session's turn
+  }
+}
 function modeLines(tp) {
   try {
     const dir = path.join(os.tmpdir(), 'statusline-mode', require('crypto').createHash('sha1').update(path.resolve(tp)).digest('hex').slice(0, 16));
     const copy = path.join(dir, path.basename(tp));
     const size = fs.statSync(tp).size;
     let head = { offset: 0, ask: [] }, kept = '';
+    if (!fs.existsSync(copy)) sweepCopies(path.dirname(dir));
     try {
       const old = fs.readFileSync(copy, 'utf8'), nl = old.indexOf('\n'), h = JSON.parse(old.slice(0, nl));
       if (h.offset <= size) { head = h; kept = old.slice(nl + 1); }   // a shorter transcript is another one: start over
@@ -50,7 +62,7 @@ function modeLines(tp) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const tmp = `${copy}.${process.pid}`;   // two lines drawn at once: each writes its own, the last one stays
       fs.writeFileSync(tmp, JSON.stringify({ offset: head.offset, ask: [...ask] }) + '\n' + kept, { mode: 0o600 });
-      fs.renameSync(tmp, copy);
+      try { fs.renameSync(tmp, copy); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }   // Windows, while another line reads the copy
     }
     return fs.existsSync(copy) ? copy : null;
   } catch { return null; }

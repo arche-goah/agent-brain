@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { shellSegments, unquote, nativePath } = require('./published-text.cjs');
+const { norm, real, key, same, inside } = require('./same-path.cjs');
 
 const AREA_DEPTH = 3;          // levels below the repo root an area keeps
 const AREA_TTL_H = 8;          // a write older than this is no longer "recent"
@@ -46,11 +47,8 @@ const NOT_A_PROMPT = /^\s*(<task-notification|<system-reminder|<cross-session-me
 const PEER_TEXT = /<agent-message\b|\[Subagent hand-back\]|<cross-session-message\b/;
 
 function readJson(p, d) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return d; } }
-const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
 const home = norm(os.homedir());
-const fold = (p) => (process.platform === 'win32' ? norm(p).toLowerCase() : norm(p));   // to compare, never to show
 const tilde = (p) => (p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
-const inside = (a, b) => a === b || a.startsWith(b + '/');   // a inside (or equal to) b
 
 function stateDir(root) { return path.join(root, '.claude-state', 'session-areas'); }
 
@@ -179,7 +177,7 @@ function sessions(root, now) {
   const reg = registry();
   const byId = new Map();
   for (const r of reg) {
-    if (fold(r.cwd || '') !== fold(root) || !alive(r.pid)) continue;
+    if (!same(r.cwd || '', root) || !alive(r.pid)) continue;
     byId.set(r.sessionId, { id: r.sessionId, name: r.name || r.sessionId.slice(0, 8), pid: r.pid, status: r.status || '', sock: r.messagingSocketPath || '', areas: {}, claims: [] });
   }
   let files = [];
@@ -217,10 +215,11 @@ function recent(s, now) {
  *  with A, and B, still in the folder's file list, read as written after the claim). */
 function claimMeets(c, area, v, intoOnly) {
   if (v.root === area) return false;   // a write known only as a repo root is no evidence against a claim
-  const t = c.file && v.fileAt && v.fileAt[c.path] ? v.fileAt[c.path] : v.at;
+  const f = c.file && (v.files || []).find((x) => same(x, c.path));
+  const t = (f && v.fileAt && v.fileAt[f]) || v.at;
   const claimed = Date.parse(c.at || ''); const wrote = Date.parse(t || '');
   if (!Number.isNaN(claimed) && !Number.isNaN(wrote) && wrote < claimed) return false;
-  if (c.file) return (v.files || []).includes(c.path);
+  if (c.file) return !!f;
   // a claim INSIDE the written folder meets only when the write reaches into it (reachesInto): a file written directly
   // in a parent folder is no write into a claimed sub folder (2026-12-18, macOS instance: an edit of ~/.zshrc, record
   // ~ outside any repo, was reported as "claimed by" against two peers whose claims lay under ~)
@@ -233,9 +232,9 @@ function claimMeets(c, area, v, intoOnly) {
  *  session that wrote only `scripts/awake-time.py` - record `scripts` - was reported as "both write scripts/hooks"
  *  against a session writing `scripts/hooks/*.cjs`, on every watch re-arm; the same for `docs/maintenance`). */
 function reachesInto(outer, vo, inner) {
-  if (outer === inner) return true;
+  if (same(outer, inner)) return true;
   const files = vo.files || [];
-  return !files.length || files.some((f) => inside(norm(f), inner));
+  return !files.length || files.some((f) => inside(f, inner));
 }
 
 /** The ListAgents names (and reply addresses) this session sent a SendMessage to, read from its transcript.
@@ -292,10 +291,10 @@ function overlaps(me, peers, now, talked) {
     for (const [a, va] of mine) {
       for (const [b, vb] of theirs) {
         // nested folders meet only where the outer record's writes reach into the inner folder (reachesInto)
-        if (a !== b && (inside(b, a) ? !reachesInto(a, va, b) : inside(a, b) && !reachesInto(b, vb, a))) continue;
+        if (!same(a, b) && (inside(b, a) ? !reachesInto(a, va, b) : inside(a, b) && !reachesInto(b, vb, a))) continue;
         const aRepo = va.root === a; const bRepo = vb.root === b;
-        if (a === b ? aRepo : !((inside(a, b) && !bRepo) || (inside(b, a) && !aRepo))) continue;
-        if (byFile && (va.files || []).length && (vb.files || []).length && !va.files.some((f) => vb.files.includes(f))) continue;
+        if (same(a, b) ? aRepo : !((inside(a, b) && !bRepo) || (inside(b, a) && !aRepo))) continue;
+        if (byFile && (va.files || []).length && (vb.files || []).length && !va.files.some((f) => vb.files.some((x) => same(f, x)))) continue;
         const at = a.length >= b.length ? a : b;
         out.push({ key: `${p.id}|w|${at}`, peer: p, path: at, why: 'both write' });
       }
@@ -356,7 +355,7 @@ function allOverlapLines(all, now, root) {
   for (const s of all) {
     const others = all.filter((x) => x.id !== s.id);
     for (const o of overlaps(s, others, now, root ? talksOf(root, s, others) : undefined)) {
-      const k = [s.id, o.peer.id].sort().join('|') + o.path;
+      const k = [s.id, o.peer.id].sort().join('|') + key(o.path);
       if (!seen.has(k)) { seen.add(k); lines.push(overlapLine(s, o)); }
     }
   }
@@ -502,7 +501,7 @@ function cli(argv, now) {
       const want = norm(path.resolve(pos[0]));
       for (const s of sessions(root, now)) {
         if (s.id === id) continue;
-        const c = (s.claims || []).find((x) => x.path === want);
+        const c = (s.claims || []).find((x) => same(x.path, want));
         if (c) {
           console.error(`session-areas: ${want} is claimed by the live session ${s.name}${c.note ? ` (${c.note})` : ''} - `
             + 'not claimed. Send the need to that session (SendMessage), or it releases (`session-areas.cjs release <path>`).');
@@ -520,10 +519,10 @@ function cli(argv, now) {
       let file; try { file = fs.statSync(p).isFile(); } catch (e) { file = path.extname(p) !== ''; }
       // A re-claim of the same path keeps the first claim's time: only writes older than the claim are dropped by
       // claimMeets(), and a fresh time would hide a peer's write made into the earlier claim. Release resets it.
-      const prev = rec.claims.find((c) => c.path === p);
-      rec.claims = rec.claims.filter((c) => c.path !== p).concat({ path: p, file, note: opt('--note') || '', at: (prev && prev.at) || new Date(now).toISOString() });
+      const prev = rec.claims.find((c) => same(c.path, p));
+      rec.claims = rec.claims.filter((c) => !same(c.path, p)).concat({ path: p, file, note: opt('--note') || '', at: (prev && prev.at) || new Date(now).toISOString() });
     } else {
-      rec.claims = pos[0] ? rec.claims.filter((c) => c.path !== norm(path.resolve(pos[0]))) : [];
+      rec.claims = pos[0] ? rec.claims.filter((c) => !same(c.path, pos[0])) : [];
     }
     rec.updated = new Date(now).toISOString();
     writeRecord(root, rec);
@@ -567,11 +566,7 @@ if (require.main === module) {
  *  ran - one that worked only in docs/ of the brain, never in core/. */
 function presenceIn(top, selfId, now, projectRoot) {
   // Paths compared as the disk names them: git gives the real path, a record may hold a link form (/tmp, /var on macOS).
-  // A path that is gone (a deleted folder) keeps the real form of its nearest existing parent.
-  const real = (p) => {
-    const n = norm(p); const up = path.dirname(n);
-    try { return norm(fs.realpathSync.native(n)); } catch (e) { return up === n ? n : `${real(up)}/${path.basename(n)}`; }  // CHECK-OK: a path that does not exist yet resolves through its nearest existing parent - the fallback is the answer, not a silenced error
-  };
+  // A path that is gone (a deleted folder) keeps the real form of its nearest existing parent (same-path.cjs).
   const t = real(top);
   const reg = registry().filter((r) => alive(r.pid));
   const roots = [...new Set([projectRoot, ...reg.map((r) => r.cwd)].filter(Boolean).map(norm))];

@@ -18,7 +18,8 @@
  *
  * Measured from the peers' own transcripts (registry ~/.claude/sessions, live pid). A call `write` does not match is never
  * held; a tool with several actions is judged by its name, its reading action too. Released by ANY delivered message of the
- * peer to this session after its last write: the words are the asking session's to read, a "no" is one. The hold ends by
+ * peer to this session after its last write, also under a name it had until then (`formerNames` of its session record,
+ * 2026-12-23, seen on Windows): the words are the asking session's to read, a "no" is one. The hold ends by
  * itself with the window. No marker opens it: the ways out are those two, or the end of the other session.
  * Not seen: a person working in the tool by hand, a sub-agent's calls (their own transcript), a session on another machine.
  * A failure of this gate lets the call pass. Fixture: scripts/test-live-peer-write-gate.cjs
@@ -90,7 +91,9 @@ function openWrite(recs, server, writes, me) {
     for (const b of r.type === 'assistant' && Array.isArray(c) ? c : []) {
       if (!b || b.type !== 'tool_use') continue;
       if (b.name === 'SendMessage') {
-        if (me && !failed.has(b.id) && talkedWith(new Set([String((b.input || {}).to || '').replace(/\s*\[[^\]]*\]\s*$/, '')]), me)) write = 0;
+        const to = String((b.input || {}).to || '').replace(/\s*\[[^\]]*\]\s*$/, '');
+        // a former name counts up to its `until` only: later it can be another session's
+        if (me && !failed.has(b.id) && (talkedWith(new Set([to]), me) || (me.former || []).some((f) => f && f.name === to && at <= f.until))) write = 0;
       } else if (target(b.name, writes) === server && !(failed.has(b.id) && NEVER_RAN.test(failed.get(b.id)))) write = at;
     }
   }
@@ -102,7 +105,7 @@ function decide(tool, id, cfg, now = Date.now(), reg = registry(), read = record
   const server = cfg && target(tool, cfg.writes);
   if (!server) return null;
   const mine = reg.find((r) => r.sessionId === id);
-  const me = mine && { name: mine.name || '', pid: mine.pid, sock: mine.messagingSocketPath || '' };
+  const me = mine && { name: mine.name || '', pid: mine.pid, sock: mine.messagingSocketPath || '', former: Array.isArray(mine.formerNames) ? mine.formerNames : [] };
   for (const p of reg) {
     if (!p.sessionId || p.sessionId === id || (mine && String(p.pid) === String(mine.pid)) || !alive(p.pid)) continue;
     const at = openWrite(read(p.sessionId, now - cfg.windowMs), server, cfg.writes, me);

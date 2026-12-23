@@ -23,11 +23,11 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { sessions } = require('./session-areas.cjs');
+const { norm, inside, between } = require('./same-path.cjs');
 const { writeTargets } = require('./shell-segments.cjs');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
-const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
-const inside = (a, b) => a === b || a.startsWith(b + '/');
+// A link at one of these places counts too: what it leads to is then written by every close.
 // Written by every closing session by construction (working-rules #12; the paths session-closing.sh, the session-close
 // skill and memory-sync.cjs write): no claim makes them one session's (2026-12-14, macOS instance: a project session's
 // close was held from its session-log lines because the main session had claimed docs/maintenance).
@@ -59,16 +59,18 @@ process.stdin.on('end', () => {
     const me = input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '';
     const now = process.env.SESSION_AREAS_NOW ? Date.parse(process.env.SESSION_AREAS_NOW) : Date.now();
     const all = sessions(root, now);
-    const mine = (all.find((s) => s.id === me) || { claims: [] }).claims || [];
+    // a record with an entry that is no claim keeps its other claims (Windows review of #1269: `claims: [null, ...]` let all pass)
+    const claims = (s) => (Array.isArray(s && s.claims) ? s.claims : []).filter((c) => c && c.path);
+    const mine = claims(all.find((s) => s.id === me));
     for (const file of targets) {
     const f = norm(file);
-    if (BY_CONSTRUCTION.some((p) => inside(f, norm(path.join(root, p))))) continue;
-    const ownDepth = Math.max(-1, ...mine.filter((c) => inside(f, norm(c.path))).map((c) => norm(c.path).length));
     for (const p of all) {
       if (p.id === me) continue;
-      for (const c of p.claims || []) {
+      for (const c of claims(p)) {
         const cp = norm(c.path);
-        if (!inside(f, cp) || ownDepth > cp.length) continue;
+        if (!inside(f, cp)) continue;   // first: without a claim of a peer the disk is not asked
+        if (mine.some((o) => between(f, o.path, cp))) continue;   // deeper by place, not by length
+        if (BY_CONSTRUCTION.some((b) => inside(f, path.join(root, b)))) continue;
         log(root, { session: me, decision: 'deny', file: f, owner: p.name });
         const reason = `CLAIM: ${f} lies in ${cp}, claimed by the live session ${p.name}${c.note ? ` ("${c.note}")` : ''}. `
           + 'One topic, one owner: do not write there. Send the need to the owner (SendMessage: what, why, deadline) — '

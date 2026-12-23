@@ -35,6 +35,8 @@ ok(W.settings(CONFIG, T).key === keyFor('op-two'), 'a byte order mark in setting
 fs.writeFileSync(path.join(T, '.claude', 'settings.json'), '{}');
 ok(W.settings(CONFIG, T).errors.some((e) => /SHARED_MEMORY_SELF/.test(e)), 'no id of this instance is said');
 fs.writeFileSync(path.join(T, '.claude', 'settings.json'), JSON.stringify({ env: { SHARED_MEMORY_SELF: 'op-two' } }));
+fs.writeFileSync(CONFIG, JSON.stringify({ wake_filter: TEMPLATE, parties: [{ id: 'peer-one', github: 'peer', kind: 'peer' }] }));
+ok(W.settings(CONFIG, T).errors.some((e) => /kind self/.test(e)), 'an id without a self party that names its github account is said');
 write({ ...TEMPLATE, clone_roots: ['~\\Projects', '~/p', '~x'], extra_clones: {} });
 ok(JSON.stringify(W.settings(CONFIG, T).clones) === JSON.stringify([os.homedir() + '\\Projects', os.homedir() + '/p', '~x']), 'a home folder written with a backslash is expanded');
 write({ ...TEMPLATE, clone_roots: [path.join(T, 'clones')], extra_clones: {} });
