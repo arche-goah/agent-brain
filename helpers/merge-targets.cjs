@@ -129,13 +129,14 @@ function oddNames(cmd, ps) {
   const WRITE = /(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]]*\])?(?:\s*(?:[-+*\/%&|^]|<<|>>)?=(?![=~])|\+\+|--(?=[\s;)\]]|$))|(?:\+\+|--)([A-Za-z_]\w*)/g;
   const evaluatesIn = (text) => EVALUATES.test(text.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g, (q) => (/^"[\s\S]*(?:\$[(\[{]|`)/.test(q) || /^.\w+\[/.test(q) ? q : '""')));
   const writes = (t) => { for (const m of t.matchAll(WRITE)) put(m[1] || m[2]); };
+  const whole = evaluatesIn(cmd);
   const scan = (text, depth, outer = false) => {
     if (depth > 4) return;
-    const evaluates = outer || evaluatesIn(text);   // asked of each text: `bash -c 'y="n=5"; ((y))'` has its (( )) inside the quotes
+    const evaluates = whole || outer || (wide && evaluatesIn(text));   // asked of each text: `bash -c 'y="n=5"; ((y))'` has its (( )) inside the quotes
     let t = text;
     for (const b of substitutions(text)) { if (b.startsWith('(')) writes(b); else scan(b, depth + 1, evaluates); t = t.split(`$(${b})`).join('""').split(`\`${b}\``).join('""'); }
     // one word put together from several quotes, `bash -c 'y='n=5'; ((y))'`: read whole beside its parts
-    for (const m of t.matchAll(/(?:\beval|\s-\w*c)\s+((?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|()<>"'])+)/g)) {
+    if (wide) for (const m of t.matchAll(/(?:\beval|\s-\w*c)\s+((?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|()<>"'])+)/g)) {
       const parts = m[1].match(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^"']+/g);
       if (parts.length > 1) scan(parts.map((x) => (/^["']/.test(x) ? x.slice(1, -1) : x)).join(''), depth + 1, evaluates);
     }
@@ -148,7 +149,7 @@ function oddNames(cmd, ps) {
     for (const m of t.matchAll(/\$\[[^\]]*\]|\w\[[^\]]*\]|\$\{\w+(?:\[|:)[^}]*\}|\[\[[\s\S]*?\]\]|\btrap\b[^\n;&|]*|\bfor\s*\(\([^\n]*?\)\)/g)) writes(m[0].replace(/^\$\{\w+/, '').replace(/^\w\[/, ' '));
     for (const m of t.matchAll(/=([A-Za-z_]\w*(?:[-+*\/%]?=|\+\+|--))/g)) writes(m[1]);
     for (const m of t.matchAll(/\{(\w+)\}[<>]|\bcoproc\s+(\w+)/g)) put(m[1] || m[2]);
-    for (const m of t.matchAll(/\bwait\s[^\n;]*/g)) for (const x of m[0].matchAll(/-p\s*(\w+)/g)) put(x[1]);
+    for (const m of t.matchAll(/\bwait\s[^\n;]*/g)) for (const x of [...m[0].matchAll(/-p\s*(\w+)/g)].slice(wide ? 0 : -1)) put(x[1]);
   };
   scan(cmd, 0);
   if (cmd.includes('<<')) for (const m of cmd.matchAll(/\$\{(\w+):?=/g)) put(m[1]);   // in a heredoc's body, which the walk takes out
@@ -161,7 +162,7 @@ const unsureSh = (cmd) => cmd.split('\n').some((l) => { const i = l.search(/\btr
   || substitutions(cmd).some(function cut(b) { return (/(?:^|[\s;&|(])case\s/.test(b) && !/\besac\b/.test(b)) || substitutions(b).some(cut); });
 
 /** PowerShell with a variable whose name is put together while it runs: `Set-Variable -Name ([char]110)`, `Get-Variable *`. */
-const unsurePs = (cmd) => /\b(?:(?:get|set|new|clear|remove)-variable|[gsnr]v|clv)\s+(?:-(?!value\b)\w+\s+)*["']?[($*]/i.test(cmd) || /\bvariable:["']?[($*]|psvariable\.\w+\(\s*[^"'\s)]/i.test(cmd);
+const unsurePs = (cmd) => wide && (/\b(?:(?:get|set|new|clear|remove)-variable|[gsnr]v|clv)\s+(?:-(?!value\b)\w+\s+)*["']?[($*]/i.test(cmd) || /\bvariable:["']?[($*]|psvariable\.\w+\(\s*[^"'\s)]/i.test(cmd));
 
 const KEYWORD = /^(?:do|then|else|elif|if|while|until|!|\{|\}|time)$/;
 const SHELL = /^(?:\S*\/)?(?:ba|z|da|k)?sh(?:\.exe)?$/;
@@ -170,7 +171,8 @@ const CHANGE = /^\$?(\w+)(?:\+\+|--|[-+*\/]=|\[)/;   // n++, n+=1, n[0]=1
 const DIR = '\0dir';   // in a variable map: the directory, joined over the ways of the command like every value (null = not known)
 const ANY = '\0any';   // in a variable map: a text this reader does not see may have set any name
 const SET_PS = /^(?:\[[\w.]+\]\s*)?\$\{?((?:\w+:)?\w+)\}?\s*=(?!=)\s*(.*)$/s;
-const FUNCTION = /(?:^|[\s;&|(){}])(?:function\s+[\w-]+|[\w-]+\s*\(\s*\)\s*(?:[{(]|\[\[|(?:if|for|while|until|case|select)\s))/;
+const FUNCTION_WIDE = /(?:^|[\s;&|(){}])(?:function\s+[\w-]+|[\w-]+\s*\(\s*\)\s*(?:[{(]|\[\[|(?:if|for|while|until|case|select)\s))/;
+const FUNCTION = /(?:^|[\s;&|(){}])(?:function\s+[\w-]+|[\w-]+\s*\(\s*\)\s*[{(])/;
 const MARK = /\x01(\d+)\x01/g;
 const DECLARE = /^(?:export|declare|local|readonly|typeset)$/;
 const TEXT_ONLY = /^(?:echo|printf|write-output|write-host)$/i;   // its words are printed, not run
@@ -187,7 +189,7 @@ function touched(w, k, raw, arith, ps) {
   const names = new Set(); let all = false;
   const ids = (xs) => { for (const x of xs) for (const m of String(x).matchAll(/[A-Za-z_]\w*/g)) names.add(m[0]); };
   let i = k;
-  while (/^(?:\w+=|command$|builtin$)/.test(w[i] || '') || (i > k && /^(?:-p|--)$/.test(w[i] || '') && /^(?:command|builtin|-p)$/.test(w[i - 1]))) i++;
+  while (/^(?:\w+=|command$|builtin$)/.test(w[i] || '') || (wide && i > k && /^(?:-p|--)$/.test(w[i] || '') && /^(?:command|builtin|-p)$/.test(w[i - 1]))) i++;
   const c = w[i] || ''; const rest = w.slice(i + 1);
   const change = CHANGE.exec(c); if (change) names.add(change[1]);
   if (ps) {
@@ -203,7 +205,7 @@ function touched(w, k, raw, arith, ps) {
   if (arith) ids(w);
   // `c=read; $c n`, `printf $o n 5`: the program or its flag stands in a variable, so each name it is handed may be written.
   // Those names only, not all: `$PY x.py; gh pr merge $n` is an everyday line.
-  if (/^\$/.test(c) || (c === 'printf' && /^\$/.test(rest[0] || ''))) for (const x of rest) for (const m of x.matchAll(/(?:^|[\s;])(\w+)(?=$|[-+*\/]?=|\[)/g)) names.add(m[1]);
+  if (wide && (/^\$/.test(c) || (c === 'printf' && /^\$/.test(rest[0] || '')))) for (const x of rest) for (const m of x.matchAll(/(?:^|[\s;])(\w+)(?=$|[-+*\/]?=|\[)/g)) names.add(m[1]);
   if (/^(?:let|mapfile|readarray|getopts)$/.test(c) || (c === 'printf' && /^-v/.test(rest[0] || ''))) ids(rest.map((x) => x.replace(/^-v/, '')));
   if (c === 'read' || c === 'unset') for (const x of rest) if (/^\w+$/.test(x)) names.add(x);
   if (DECLARE.test(c)) {
@@ -279,8 +281,8 @@ const handed = (own) => `gh pr merge, in a text handed to ${own[0]}, a script th
  *  answer, in a `( )`, a loop or an `if` too, and `bash lint.sh <<E` as well: four ways to let that one go each let a merge
  *  through that something else on the line ran (#1287). feeds() only finds more. */
 function heredocs(cmd) {
-  if (!cmd.includes('<<')) return { text: cmd, run: [], also: [] };
-  const run = []; const also = []; const out = []; const lines = cmd.split('\n');
+  if (!cmd.includes('<<')) return { text: cmd, run: [] };
+  const run = []; const out = []; const lines = cmd.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const tags = []; const first = lines[i];
     const marked = first.replace(/(^|[^<])<<-?[ \t]*(?:\\(?=\w))?(['"]?)([A-Za-z_][\w-]*)\2/g, (all, before, q, tag) => { tags.push(tag); return `${before} \x04${tags.length - 1} `; });
@@ -292,14 +294,13 @@ function heredocs(cmd) {
       const body = lines.slice(i + 1, end).join('\n');
       i = end;
       if (!/\bmerge\b/.test(body)) continue;
-      const flow = pipes(marked); const mine = (w) => w.includes(`\x04${nr}`); const fed = (w) => feeds(w.filter((x) => x[0] !== '\x04'));
+      const flow = wide && pipes(marked); const mine = (w) => w.includes(`\x04${nr}`); const fed = (w) => feeds(w.filter((x) => x[0] !== '\x04'));
       const near = /(?:^|[;&|(\s/"'])(?:ba|z|da|k)?sh\b[^;&|]*$/.test(first.slice(0, first.indexOf('<<'))) || /\|\s*(?:sudo\s+)?(?:\S*\/)?(?:ba|z|da|k)?sh\b/.test(line);
-      if (near) run.push(body);
-      else if ((flow || []).some((p) => p.some(mine) && p.slice(p.findIndex(mine)).some(fed))
-        || runLater(line, () => `${line}\n${lines.slice(end + 1).join('\n')}`)) also.push(body);
+      if (near || (flow || []).some((p) => p.some(mine) && p.slice(p.findIndex(mine)).some(fed))
+        || runLater(line, () => `${line}\n${lines.slice(end + 1).join('\n')}`)) run.push(body);
     }
   }
-  return { text: out.join('\n'), run, also };
+  return { text: out.join('\n'), run };
 }
 
 /** Is the file this line writes run by the rest of the command? By its name: the folder can be written another way there.
@@ -319,19 +320,20 @@ function isRun(name, text, own = []) {
     if (depth > 3) return true;
     const segs = shellSegments(t, false);
     if (!segs) return /(?:^|[\s;&|(/])(?:(?:ba|z|da|k)?sh|source|\.)\s/.test(t) || /(?:^|[;&|(])\s*\.?\//.test(t);   // unknown: a run word in it is enough
-    if (pipes(t).some((p) => p.some((w, i) => w.some(it) && p.slice(i + 1).some((x) => feeds(x, own))))) return true;   // cat m.sh | bash
+    if (wide && pipes(t).some((p) => p.some((w, i) => w.some(it) && p.slice(i + 1).some((x) => feeds(x, own))))) return true;   // cat m.sh | bash
     return segs.some((w) => {
       let k = 0;
-      while (k < w.length && (KEYWORD.test(w[k]) || /^\w+=/.test(w[k]) || (w[k] === '-p' && w[k - 1] === 'time'))) k++;
+      while (k < w.length && (KEYWORD.test(w[k]) || /^\w+=/.test(w[k]) || (wide && w[k] === '-p' && w[k - 1] === 'time'))) k++;
       if (it(w[k] || '')) return true;
       const inner = (x) => /\s/.test(x) && x.includes(name) && runs(x, depth + 1);
       // a shell runs its first word that is no option (`bash run.sh m.sh` hands m.sh over), a prefix what stands behind it
       const sh = /^(?:source|\.)$/.test(w[k] || '') ? k : w.findIndex((x, n) => n >= k && SHELL.test(x));
-      if (sh >= 0 && w.some((x, n) => n > sh && x[0] === '<' && it(x.slice(1) || w[n + 1] || ''))) return true;
+      if (sh >= 0 && w.some((x, n) => n > sh && (wide ? x[0] === '<' && it(x.slice(1) || w[n + 1] || '') : x === '<' && it(w[n + 1] || '')))) return true;
       if (sh >= 0) { const file = w.slice(sh + 1).find((x, n, a) => !/^[-+]/.test(x) && !/^[-+][oO]$/.test(a[n - 1] || '')); return it(file || '') || w.slice(sh + 1).some(inner); }
       if (!PREFIX.test(w[k] || '')) return false;
       let at = k + 1;   // past the prefix's own words: options, `A=b`, a duration, a variable, another prefix
-      for (; at < w.length && !it(w[at]) && (PREFIX.test(w[at]) || /^(?:-|\w+=|\d+(?:\.\d+)?[smhd]?$|\$)/.test(w[at])); at++) if (VALUED.test(w[at]) && !it(w[at + 1] || '')) at++;
+      if (!wide) while (at < w.length && (PREFIX.test(w[at]) || /^(?:-|\w+=|\d+[smhd]?$)/.test(w[at]))) at += /^-[Cukns]$/.test(w[at]) ? 2 : 1;
+      else for (; at < w.length && !it(w[at]) && (PREFIX.test(w[at]) || /^(?:-|\w+=|\d+(?:\.\d+)?[smhd]?$|\$)/.test(w[at])); at++) if (VALUED.test(w[at]) && !it(w[at + 1] || '')) at++;
       return it(w[at] || '') || w.slice(k + 1).some(inner);
     }) || substitutions(t).some((b) => b.includes(name) && runs(b, depth + 1));
   };
@@ -376,37 +378,49 @@ function plainPs(cmd) {
     .replace(/"(?:[^"`]|`[\s\S])*"|'[^']*'|\$\{[^}]*\}|[{}]/g, (x) => (x === '{' || x === '}' ? `\n${x}\n` : x));
 }
 
+// Two readings of one command. The first is the reader as it was before #1287, rule for rule; the second (`wide`) knows more ways a
+// text is run and a name is written, and may only ADD: a number, a hold, a call named. Five reads of #1287 each found a finer rule
+// that took something back - a number, a directory, the one call of the line -, so nothing of the first reading passes through a
+// rule of the second any more.
+let wide = false;
 function targets(command, ps, cwd) {
+  const out = reading(command, ps, cwd);
+  if (!/\bmerge\b/i.test(String(command || ''))) return out;
+  let more;
+  try { wide = true; more = reading(command, ps, cwd); } finally { wide = false; }
+  const has = (list, t) => list.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase());
+  const known = out.map((t) => t.nr);
+  for (const t of more) if (!has(out, t)) out.push(t);
+  for (const x of more.blind) if (!out.blind.includes(x)) out.blind.push(x);
+  // a call the first reading gave its number is no open one because the second lost its repo
+  for (const x of more.unread) if (!out.unread.includes(x) && !known.some((n) => new RegExp(`(?:\\s|/pull/|#)${n}(?!\\d)`).test(x))) out.unread.push(x);
+  return out;
+}
+
+function reading(command, ps, cwd) {
   const out = []; out.unread = []; out.blind = [];
   const add = (t) => { if (!out.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase())) out.push(t); };
   const put = (list, x) => { if (!list.includes(x)) list.push(x); };
   let count = 0;
-  // what a text gives that the command writes or pipes on, and what is only named there: kept apart until the line itself is
-  // judged, so that the line's own answer is the one it gives alone (#1287: a written merge took the single call's number away)
-  const aside = []; const named = [];
-  const more = (...a) => {
-    const [c, o, u, b] = [count, [...out], out.unread, out.blind];
-    out.length = 0; out.unread = []; out.blind = []; read(...a);
-    aside.push([[...out], out.unread, out.blind]);
-    out.splice(0, out.length, ...o); out.unread = u; out.blind = b; count = c;
-  };
   const every = [];   // the loops seen, by the number in their mark
   // a here-string is an argument of its command (`read n <<< 5`), unless it is a text a shell may run
   // PowerShell runs the text of InvokeScript, given alone, in a scope of its own, which it can leave
   // (`$global:n`, `-Scope 1`, `$env:x`): read by itself, and no name in it is known outside
   const scoped = [];
-  const cmd = ps ? plainPs(String(command || '').replace(/(\.InvokeScript\(\s*)("(?:[^"`]|`[\s\S])*"|'[^']*')(?=\s*\))/gi, (all, head, x) => { scoped.push(x); return `${head}''`; }))
+  const cmd = ps && wide ? plainPs(String(command || '').replace(/(\.InvokeScript\(\s*)("(?:[^"`]|`[\s\S])*"|'[^']*')(?=\s*\))/gi, (all, head, x) => { scoped.push(x); return `${head}''`; }))
+    : ps ? plainPs(String(command || ''))
     : plainQuotes(String(command || '')).replace(/<<<\s*("(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|)]+)/g, (all, x) => (/\bmerge\b/.test(x) ? all : ' '));
   // a function runs where it is called, not where it stands: beside one, a name that is set in two places is unknown
   const twice = new Set();
-  if (!ps && FUNCTION.test(cmd)) {
+  const FN = wide ? FUNCTION_WIDE : FUNCTION;
+  if (!ps && FN.test(cmd)) {
     const once = new Set();
     for (const m of cmd.matchAll(/(?:^|[\s;&|(){}])(?:(\w+)\+?=|(?:for|unset|read|export|declare|local|let|printf\s+-v)\s+(\w+))/g)) { const n = m[1] || m[2]; if (once.has(n)) twice.add(n); once.add(n); }
   }
   const lost = ps ? unsurePs(cmd) : unsureSh(cmd);
   // ... and so is the directory, unless its one change stands in front of the function (`f() { gh pr merge 5; }; cd x; f`)
   // Any function counts: where its body ends, and what it runs (`"$@"`), is not asked of the raw text.
-  const later = ps ? cmd.search(/\b(?:function|filter|workflow)\s|=\s*\{/i) : cmd.search(FUNCTION); const moves = [...cmd.matchAll(MOVES)];
+  const later = ps ? cmd.search(/\b(?:function|filter|workflow)\s|=\s*\{/i) : cmd.search(FN); const moves = [...cmd.matchAll(MOVES)];
   const stray = scoped.some((x) => x.search(MOVES) >= 0) || (ps ? blocksPs(cmd) : later >= 0) && (moves.length > 1 || (later >= 0 && moves.some((m) => m.index > later)));
   const repos = new Map();   // one question to git per directory
   const repoOf = (d) => { if (d && !repos.has(d)) repos.set(d, cloneRepo(d)); return d ? repos.get(d) : ''; };
@@ -419,16 +433,9 @@ function targets(command, ps, cwd) {
   // the repo next to that number elsewhere in the line counts. For a single call only - next to another call it paired
   // this number with that call's repo (builder's deep review of #1065, 2026-12-17).
   if (readable && count === 1 && !out.length && out.unread.length) {
-    const line = heredocs(cmd).text;
-    // a second call the walk could not reach (a `case` in a `$( )`) stays named; a comment, a printed `gh pr merge ok` and
-    // a `--help` are no call, and the one call may itself stand in quotes (`bash -c`, a trap)
-    const code = line.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|(?<=^|\s)#[^\n]*/g, (q) => (/^"[\s\S]*(?:\$\(|`)[\s\S]*\bpr\s+merge\b/.test(q) && !/^"[^$`]*\bpr\s+merge\b/.test(q) ? q : '""'))
-      .replace(/(?<=^|[\n;&|({])\s*(?:(?:do|then|else)\s+)?(?:command\s+)?(?:echo|printf)\s(?![^\n;&|]*(?:\$\(|`)[^\n;&|]*\bpr\s+merge\b)[^\n;&|]*/g, ' ').replace(/\bhelp\s+pr\s+merge\b/g, ' ').replace(/\bpr\s+merge\b(?=[^\n;&|]*\s(?:-h|--help)\b)/g, ' ');
-    const t = lineTarget(line); const alone = (code.match(/\bpr\s+merge\b/g) || []).length <= 1;
-    if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); if (alone) out.unread.length = 0; out.blind.length = 0; }
+    const t = lineTarget(heredocs(cmd).text);
+    if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); out.unread.length = 0; out.blind.length = 0; }
   }
-  for (const [t, u, b] of aside) { t.forEach(add); for (const x of u) put(out.unread, x); for (const x of b) put(out.blind, x); }
-  for (const x of named) put(out.unread, x);
   return out;
 
   /** One text the shell runs, with the heredocs it runs. A text the parser cannot read to its end (an open quote): what
@@ -448,7 +455,6 @@ function targets(command, ps, cwd) {
       if (open) put(out.blind, CLOSED);
     }
     for (const body of doc.run) read(body, start(), null, [], depth + 1);
-    for (const body of doc.also) more(body, start(), null, [], depth + 1);
     return ok;
   }
 
@@ -548,7 +554,7 @@ function targets(command, ps, cwd) {
       const c = w[k];
       const own = new Map(env); let here = env.get(DIR);
       runs(w, k, /^[^|]*\|[^|]*$/.test(gap) ? segs[n - 1] : null);
-      written(w, k, n);
+      if (wide) written(w, k, n);
       const arith = !ps && arithmetic(gap);
       change(touched(w, k, cmd.slice(w.spans[0][0], pos), arith, ps));
       if (arith) continue;   // `(( n = 5 ))`: its names are unknown from here on, it is no assignment to read
@@ -625,27 +631,27 @@ function targets(command, ps, cwd) {
         const rest = cmd.slice(pos); const own = [];
         const run = files.some((f) => { const name = base(ps ? val(f) || f : f); return name && (ps ? isRunPs(name, rest, val) : isRun(name, rest, own)); });
         if (!run) {
-          if (!ps && /^(?:echo|printf)$/.test(words[a]) && !stage.slice(1).some((x) => feeds(x, own)) && own.length && SAYS_MERGE.test(said.join(' '))) put(named, handed(own));
+          if (!ps && /^(?:echo|printf)$/.test(words[a]) && !stage.slice(1).some((x) => feeds(x, own)) && own.length && SAYS_MERGE.test(said.join(' '))) put(out.unread, handed(own));
           return;
         }
         // PowerShell: `(Get-Content m.ps1) -replace ' 1 ', ' 5 ' | Set-Content m.ps1` in front of the run (Windows review of #1287)
         const changed = ps && rest.split(/[;\n]/).some((x) => /-[ic]?replace\b|\.Replace\(/i.test(x) && (WRITES_PS.test(x) || />|::write/i.test(x)) && files.some((f) => x.includes(base(f)) || x.includes(base(val(f) || f))));
-        if (changed) { put(named, 'gh pr merge, in a file that is changed by a replace before it runs'); return; }
+        if (changed) { put(out.unread, 'gh pr merge, in a file that is changed by a replace before it runs'); return; }
         // named, not held: among 9404 past commands the three of this kind all edited a test script by python
         const edit = opaque || ps ? null : segs.slice(j + 1).find((x) => x.some((y) => EDITOR.test(y)) && x.some((y) => files.some((f) => base(f) === base(y))));
-        if (opaque || edit) { put(named, `gh pr merge, written by ${opaque || edit.find((y) => EDITOR.test(y))} into a file this command runs`); return; }
+        if (opaque || edit) { put(out.unread, `gh pr merge, written by ${opaque || edit.find((y) => EDITOR.test(y))} into a file this command runs`); return; }
         const end = said.findIndex((x, n) => n && REDIRECT.test(words[a + n]));
         let args = (end < 0 ? said : said.slice(0, end)).slice(ps ? 0 : 1);
         if (net) args = [...whole.matchAll(/"((?:[^"`]|`[\s\S])*)"|'([^']*)'/g)].map((m) => m[1] || m[2] || '');
         if (ps) args = args.filter((x) => /\bpr\s+merge\b/.test(x)).map((x) => x.replace(/^@\s*|\s*@$/g, ''));
         while (!ps && /^-[neE]+$/.test(args[0] || '')) args.shift();
         // `\065`, `%.1s`: what printf makes of them is not worked out here
-        if (words[a] === 'printf' && (args.some((x) => /\\(?!n)/.test(x)) || /%(?![sdbiq%])/.test(args[0] || ''))) { put(named, 'gh pr merge, written by a printf format this reader does not work out'); return; }
+        if (words[a] === 'printf' && (args.some((x) => /\\(?!n)/.test(x)) || /%(?![sdbiq%])/.test(args[0] || ''))) { put(out.unread, 'gh pr merge, written by a printf format this reader does not work out'); return; }
         if (words[a] === 'printf' && args.length > 1 && /%/.test(args[0])) {   // printf fills its format once per round of values
           const [form, ...vals] = args; args = [];
           do { args.push(form.replace(/%(?:[-\d.]*[sdbiq]|%)/g, (x) => (x === '%%' ? '%' : vals.shift() || ''))); } while (vals.length && /%[-\d.]*[sdbiq]/.test(form));
         }
-        more(args.join(ps ? '\n' : words[a] === 'printf' ? '' : ' ').replace(ps ? /$^/ : /\\n/g, '\n'), start(), null, [], depth + 1);
+        read(args.join(ps ? '\n' : words[a] === 'printf' ? '' : ' ').replace(ps ? /$^/ : /\\n/g, '\n'), start(), null, [], depth + 1);
       }
       /** What stands in front of the program: `env -C <dir> A=b`, `sudo`. */
       function place(words, a, b) {
@@ -672,10 +678,10 @@ function targets(command, ps, cwd) {
         // the text of `iex`, `powershell -Command`, `cmd /c`: a number in it is read, a name of its own is not known
         const at0 = ps && /^(?:iex|invoke-expression)$/i.test(words[at] || '') ? at : go;
         // `@'...'@ | iex`, `$x | iex`: the text comes through the pipe (Windows review of #1279)
-        if (ps && at0 === at && at0 >= 0 && words.length === at + 1 && before) {
+        if (wide && ps && at0 === at && at0 >= 0 && words.length === at + 1 && before) {
           const raw0 = cmd.slice(before.spans[0][0], before.spans[before.length - 1][1]);   // `'...' -replace 5, 6 | iex`: changed on its way, so named only
-          if (/\bpr\s+merge\b/.test(raw0) && /[^\s@]/.test(raw0.replace(/"(?:[^"`]|`[\s\S])*"|'[^']*'/g, '').replace(/^\s*(?:echo|write-output)\b/i, ''))) { put(named, 'gh pr merge, in a text that is changed in front of iex'); return; }
-          more(before.map((x, i) => (i === 0 && TEXT_ONLY.test(x) ? '' : given(cmd.slice(...before.spans[i]), env, ps))).join(' ').replace(/^\s*@|@\s*$/g, ''), none(), here, loops, depth + 1); return;
+          if (/\bpr\s+merge\b/.test(raw0) && /[^\s@]/.test(raw0.replace(/"(?:[^"`]|`[\s\S])*"|'[^']*'/g, '').replace(/^\s*(?:echo|write-output)\b/i, ''))) { put(out.unread, 'gh pr merge, in a text that is changed in front of iex'); return; }
+          read(before.map((x, i) => (i === 0 && TEXT_ONLY.test(x) ? '' : given(cmd.slice(...before.spans[i]), env, ps))).join(' ').replace(/^\s*@|@\s*$/g, ''), none(), here, loops, depth + 1); return;
         }
         if (at0 >= 0 && words.length > at0 + 1) { read(words.slice(at0 + 1).map((x, i) => given(raw(at0 + 1 + i), env, ps)).join(' '), none(), here, loops, depth + 1); return; }
         if (list.length === inside.length && words[at] !== 'eval') return;

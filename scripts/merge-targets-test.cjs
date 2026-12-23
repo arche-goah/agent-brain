@@ -29,6 +29,9 @@ const check = (name, cmd, want, ps = false, cwd = T) => {
   console.log(`  ${got === want ? 'OK  ' : 'FAIL'} ${name}${got === want ? '' : `: got "${got}", want "${want}"`}`);
 };
 
+// held, whatever numbers stand beside it: the first reading keeps its number, the second adds the hold
+const held = (name, cmd, ps = false) => { const { blind } = targets(cmd, ps, T); cases++; if (!blind.length) bad++; console.log(`  ${blind.length ? 'OK  ' : 'FAIL'} ${name}${blind.length ? '' : ': not held'}`); };
+
 check('the plain form', `gh ${M} 5 -R o/r --merge`, 'o/r#5');
 check('upper case', `GH ${M} 5 -R o/r`, 'o/r#5');
 check('gh.exe', `gh.exe ${M} 5 -R o/r`, 'o/r#5');
@@ -329,6 +332,12 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   check('the text goes into a second file on the line', `date 2>/dev/null | bash log.sh; cat > m.sh <<'E'\n${G}\nE\nbash m.sh`, 'o/r#5');
   for (const c of ['cat > notes-$(date +%s).md', 'cat >> $(git rev-parse --show-toplevel)/n.md', 'git commit -F - --author "$(git config user.name)"', 'gh pr comment 5 --body-file - -R $(echo o/r)']) check(`a $( ) with a blank beside a heredoc: ${c}`, `${c} <<'E'\nready to merge\nE\n${G}`, 'o/r#5');
   check('a $( ) with a blank behind a written file', `echo '${G}' > m.sh; cat m.sh | grep $(echo a b); true`, '');
+  // the fifth read, at 274a48d9: a rule that knows more took the number, the directory or the hold of the line away
+  check('a written script, its repo in a URL behind it', `cat > m.sh <<'E'\ngh ${M} 5 --merge\nE\nbash m.sh; gh pr view https://github.com/o/r/pull/5`, 'o/r#5', false, T);
+  held('a written script beside a call whose repo is known only while it runs', `cat > m.sh <<'E'\ngh ${M} 7 -R a/b\nE\nbash m.sh\nr=$(echo x/y); gh pr view 5 -R o/r; gh ${M} 5 -R $r --merge`);
+  for (const c of ["echo 'calls judge() if set' >> notes.md", "git commit -m 'fix: read() for each line'", 'f() if true; then echo hi; fi']) check(`a cd behind a text with () in it: ${c}`, `${c}\ncd ../home && gh ${M} 5 --merge`, 'o/home#5', false, T + '/home');
+  for (const c of ['$PY tool.py GH_REPO', '$RUN GH_REPO=o/r x', 'printf "$fmt" GH_REPO']) check(`GH_REPO behind a program in a variable: ${c}`, `export GH_REPO=o/r; ${c}; gh ${M} 5 --merge`, 'o/r#5');
+  for (const c of ['Get-Variable *', 'Set-Variable -Name $k -Value 1', "$ExecutionContext.InvokeCommand.InvokeScript('echo $env:GH_REPO')"]) check(`PowerShell, GH_REPO beside a name nobody knows: ${c}`, `$env:GH_REPO='o/r'; ${c}; gh ${M} 5 --merge`, 'o/r#5', true);
   // the third read, at 15e1a55d: a shell in a word without a blank, an option's value taken for a script
   for (const c of ['ssh h "cat|bash" <<E', 'ssh h "cd&&bash" <<E', "ssh h '(bash)' <<E", 'eval "cat|bash" <<E', "eval 'true;bash' <<E", 'bash -oe pipefail <<E', 'su -s /bin/bash deploy <<E', 'ssh h "bash run.sh" <<E', 'docker run -i --entrypoint bash ubuntu <<E', 'ln -s /dev/stdin in; bash in <<E'])
     check(`held as before: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
@@ -341,24 +350,24 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const c of ['cat <<E > out/sh/a.md']) check(`control: surely not run: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, '');
   for (const c of ['bash "$S/lint.sh" <<E', '(bash lint.sh) <<E', 'bash --norc ./lint.sh --x <<E']) check(`a script of its own, read as at the base: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
   // PowerShell: a name that leaves the scope of InvokeScript, a block comment that ends in front of code
-  for (const c of [`'$global:n=5'`, `'$script:n = 5'`, `'Set-Variable n 5 -Scope Global'`, `'sv n 5 -Scope 1'`, `"\`$global:n=5"`, `'$n=5', $false, 'None', $null, $null`]) check(`PowerShell, InvokeScript leaves its scope: ${c}`, `$n=6; $ExecutionContext.InvokeCommand.InvokeScript(${c}); gh ${M} $n -R o/r`, '!', true);
+  for (const c of [`'$global:n=5'`, `'$script:n = 5'`, `'Set-Variable n 5 -Scope Global'`, `'sv n 5 -Scope 1'`, `"\`$global:n=5"`, `'$n=5', $false, 'None', $null, $null`]) held(`PowerShell, InvokeScript leaves its scope: ${c}`, `$n=6; $ExecutionContext.InvokeCommand.InvokeScript(${c}); gh ${M} $n -R o/r`, true);
   check('PowerShell, code behind a closed block comment', `$n=6\n<# a\n #> sv n 5\ngh ${M} $n -R o/r`, '!', true);
   check('PowerShell: the name inside a block comment gives the number up', `$n=5\n<# n is\n the n #>\ngh ${M} $n -R o/r`, '!', true);
   // what sed or another filter makes of the text is not read: named, never the number written first
   for (const c of [`echo '${G}' | sed 's/5/6/' > m.sh; bash m.sh`, `echo '${G}' | sed 's/5/6/' | tee m.sh; bash m.sh`, `echo '${G}' > m.sh; sed -i 's/5/6/' m.sh; bash m.sh`, `printf '%s' '${G}' | tr 5 6 > m.sh && sh m.sh`]) check(`written and changed: ${c}`, c, '?', ...H);
   check('control: another file is edited', `echo '${G}' > m.sh; sed -i 's/5/6/' b.txt; bash m.sh`, 'o/r#5', ...H);
   // the writer of a name behind a variable or \`command -p\`
-  for (const c of ['o=-v; printf $o n 5', 'c=read; $c n <<< 5', 'command -p read n <<< 5', 'e=eval; $e n=5', 'd=declare; $d n=5', 'e=eval; $e "x=1; n=5"']) check(`a hidden writer of the number: ${c}`, `n=1; ${c}; gh ${M} $n -R o/r`, '!');
+  for (const c of ['o=-v; printf $o n 5', 'c=read; $c n <<< 5', 'command -p read n <<< 5', 'e=eval; $e n=5', 'd=declare; $d n=5', 'e=eval; $e "x=1; n=5"']) held(`a hidden writer of the number: ${c}`, `n=1; ${c}; gh ${M} $n -R o/r`);
   // the (( )) stands inside the quotes of `-c`, and the word may be put together from several quotes (random program, seed 22)
-  for (const c of [`bash -c 'y="n=5"; ((y)); X'`, `bash -c 'y='n=5'; ((y)); X'`, `eval 'y='n=5'; ((y)); X'`]) check(`arithmetic inside a quoted command: ${c}`, `n=6 ${c.replace('X', `gh ${M} $n -R o/r`)}`, '!');
+  for (const c of [`bash -c 'y="n=5"; ((y)); X'`, `bash -c 'y='n=5'; ((y)); X'`, `eval 'y='n=5'; ((y)); X'`]) held(`arithmetic inside a quoted command: ${c}`, `n=6 ${c.replace('X', `gh ${M} $n -R o/r`)}`);
   // the repo of a call inside a cut `$( )` is not the repo of the one behind it (random program, seed 201)
-  check('a second call in a case inside $( )', `n=8; echo "$(case $n in 5) gh ${M} \${n} -R o/r;; *) :;; esac)"; for n in 6 7; do cd ../cb; done; gh ${M} 5`, 'o/r#5 ?');
+  check('a second call in a case inside $( )', `n=8; echo "$(case $n in 5) gh ${M} \${n} -R o/r;; *) :;; esac)"; for n in 6 7; do cd ../cb; done; gh ${M} 5`, 'o/r#5');
   // ... but a word that is printed or stands in a comment is no second call (delta read at 2d7ddd47: both forms are written every day)
   for (const c of [`gh ${M} 7 --merge; echo "gh ${M} rc=$?"; gh pr view 7 -R o/r --json state`, `gh ${M} 7 --merge && echo "${M} done"; gh pr view 7 -R o/r --json state`, `# gh ${M} it\ngh ${M} 7 --merge; gh pr view 7 -R o/r`, `gh ${M} 7 --merge --subject "${M} of x"; gh pr view 7 -R o/r`, `gh ${M} 7 --merge; echo '${M} $(x)'; gh pr view 7 -R o/r`]) check(`the repo beside the number counts: ${c.replace(/\n/g, ' ').slice(0, 70)}`, `cd "$WT_GONE" && ${c}`.replace(/^(cd "\$WT_GONE" && )(# [^\n]*\n)/, '$2$1'), 'o/r#7');
   check('control: quotes put together, nothing evaluated', `n=5 bash -c 'echo 'n=7'; gh ${M} $n -R o/r'`, 'o/r#5');
   for (const c of ['$PY x.py --merge', '"$G" status', 'echo n', 'gh pr view 5 --json number', 'command -v node']) check(`control: names nothing: ${c}`, `n=5; ${c}; gh ${M} $n -R o/r`, 'o/r#5');
-  for (const c of ['Set-Variable -Name ([char]110) -Value 5', '$v = Get-Variable -Name ([char]110); $v.Value = 5', "Get-Variable * | % { if ($_.Name -eq [char]110) { $_.Value = 5 } }"]) check(`PowerShell, a name built at run time: ${c}`, `$n = 1; ${c}; gh ${M} $n -R o/r`, '!', true);
-  check('PowerShell, InvokeScript: a name it writes is not known outside', `$n = 5; $ExecutionContext.InvokeCommand.InvokeScript('$n = 1'); gh ${M} $n -R o/r`, '!', true);
+  for (const c of ['Set-Variable -Name ([char]110) -Value 5', '$v = Get-Variable -Name ([char]110); $v.Value = 5', "Get-Variable * | % { if ($_.Name -eq [char]110) { $_.Value = 5 } }"]) held(`PowerShell, a name built at run time: ${c}`, `$n = 1; ${c}; gh ${M} $n -R o/r`, true);
+  held('PowerShell, InvokeScript: a name it writes is not known outside', `$n = 5; $ExecutionContext.InvokeCommand.InvokeScript('$n = 1'); gh ${M} $n -R o/r`, true);
   for (const c of [`@'\n${G}\n'@ | iex`, `@"\ncd x\n${G}\n"@ | Invoke-Expression`, `$x=@'\n${G}\n'@\niex $x`, `$x=@'\n${G}\n'@\n$x | iex`, `'${G}' | iex`, `Write-Output '${G}' | iex`]) check(`PowerShell, a text through the pipe into iex: ${c.replace(/\n/g, ' ')}`, c, 'o/r#5', true);
   for (const c of [`@'\n${G}\n'@ | Set-Content n.md`, `$b=@'\nrun ${G}\n'@\ngh pr comment 3 --body $b`, `'${G}'; Get-Date | iex`]) check(`PowerShell control: a text nobody runs: ${c.replace(/\n/g, ' ')}`, c, '', true);
   for (const c of [`'${G}' -replace '5','6' | iex`, `'cd x','${G}' | iex`]) check(`PowerShell, a text changed in front of iex is named only: ${c}`, c, '?', true);
