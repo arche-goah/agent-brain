@@ -41,6 +41,10 @@ except (AttributeError, ValueError):
 
 BUILTIN_PATHS = [r"/claude-\d+/"]
 SHOW = 5
+# The core's own detached run: cached-verdict.sh --background-on-miss starts a self-test without a parent on purpose, and
+# a full one takes over an hour beside other work (68 min measured 2026-12-23). Past this age it hangs, and is named.
+OWN_RUN = re.compile(r"^(?:\S*/)?(?:ba)?sh\s+\S*/cached-verdict\.sh\s.*--background-on-miss\b")
+OWN_RUN_MAX = 6 * 3600
 
 
 def etime_seconds(s):
@@ -126,7 +130,7 @@ def main():
         cmd = f[3]
         if age < a.min_age or not any(r.search(cmd) for r in where):
             continue
-        if any(r.search(cmd) for r in allow):
+        if any(r.search(cmd) for r in allow) or (age < OWN_RUN_MAX and OWN_RUN.search(cmd)):
             continue
         found.append((age, f[0], cmd))
 
