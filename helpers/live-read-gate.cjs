@@ -35,9 +35,10 @@
  *    place to the same or a shorter length is not. Invalidating every window on any
  *    change would punish the session's own small edits to the ledger with a full re-read
  *    each time, so the lenient side was chosen on purpose.
- *  - Paths are compared after `path.resolve` (case-folded on Windows). A Git Bash form
+ *  - Paths are compared by the name the disk gives (same-path.cjs): a Read through a link or an
+ *    8.3 short name counts (2026-12-23, Windows review of #1263). A Git Bash form
  *    (`cat /c/...`) does not resolve to the native path and simply does not count — the
- *    gate fails CLOSED there, and a Read satisfies it.
+ *    gate fails CLOSED there, and a Read satisfies it. So does a `cat` that gives the file another name.
  *
  * WHICH tools are live and WHICH files they require is INSTANCE DATA:
  *   <project>/.claude/rules/live-read.json
@@ -67,6 +68,7 @@ const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it
 const os = require('os');
 const path = require('path');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
+const same = require('./same-path.cjs');
 
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const LOG = path.join(ROOT, '.claude-state', 'live-read-gate.log');
@@ -82,11 +84,8 @@ function expand(p) {
   return path.isAbsolute(p) ? p : path.join(ROOT, p);
 }
 
-/** Comparable form of a path: resolved, and case-folded where the filesystem is. */
-function key(p) {
-  const r = path.resolve(expand(String(p)));
-  return process.platform === 'win32' ? r.toLowerCase() : r;
-}
+/** Comparable form of a path. */
+const key = (p) => same.key(expand(String(p)));
 
 function rx(list) {
   return (typeof list === 'string' ? [list] : Array.isArray(list) ? list : [])
@@ -109,7 +108,7 @@ function loadDomains() {
       paths: rx(d.paths),
       required: d.required
         .filter((r) => r && r.path)
-        .map((r) => ({ path: path.resolve(expand(r.path)), key: key(r.path), shown: r.path, label: r.label || '' })),
+        .map((r) => ({ path: path.resolve(expand(r.path)), shown: r.path, label: r.label || '' })),
     }));
 }
 
@@ -161,7 +160,9 @@ function readEvidence(transcriptPaths, requiredPaths) {
   const cats = new Set();
   const tried = new Set(); // a cat was called, its output did not carry the whole file
   const pending = new Map(); // tool_use id -> [keys of required files its cat named]
-  const wanted = (l) => names.some((n) => l.includes(n))
+  // the harness's record of a Read names the file as it was asked for, which can be another name of it
+  const readAs = (l) => { const m = /"filePath":("(?:[^"\\]|\\.)*")/.exec(l); return !!m && byKey.has(key(JSON.parse(m[1]))); };
+  const wanted = (l) => names.some((n) => l.includes(n)) || readAs(l)
     || (pending.size > 0 && l.includes('tool_result') && [...pending.keys()].some((id) => l.includes(id)));
   for (const transcriptPath of transcriptPaths) eachLine(transcriptPath, wanted, (line) => {
     let d;
@@ -227,11 +228,12 @@ function unreadReason(req, ev) {
   try { total = lineCount(req.path); size = fs.statSync(req.path).size; } catch (_) {
     return 'file does not exist — fix .claude/rules/live-read.json, the gate cannot be satisfied';
   }
-  if (ev.cats.has(req.key) && size <= CAT_MAX_BYTES) return '';
-  const wins = ev.windows.get(req.key) || [];
+  const k = key(req.path);
+  if (ev.cats.has(k) && size <= CAT_MAX_BYTES) return '';
+  const wins = ev.windows.get(k) || [];
   if (!wins.length) {
-    if (ev.cats.has(req.key)) return `cat does not count here: ${size} bytes exceed what Bash returns untruncated — use Read`;
-    return ev.tried && ev.tried.has(req.key)
+    if (ev.cats.has(k)) return `cat does not count here: ${size} bytes exceed what Bash returns untruncated — use Read`;
+    return ev.tried && ev.tried.has(k)
       ? `a cat ran, but its output did not carry the whole file (piped, redirected or failed) — use Read (${total} lines)`
       : `not read yet (${total} lines)`;
   }
@@ -267,14 +269,12 @@ process.stdin.on('end', () => {
   const target = written && path.resolve(String(hook.cwd || ROOT), written.replace(/\\/g, '/')).replace(/\\/g, '/');
 
   // Another name of the same file (a link, an 8.3 short name; blanks, dots and a stream suffix that Windows trims) is
-  // held too: the write through it landed in the guarded file (Windows review of #1259)
-  const real = (p) => {
-    const up = path.dirname(p);
-    try { return fs.realpathSync.native(p); } catch (e) { return up === p ? p : path.join(real(up), path.basename(p)); }  // CHECK-OK: a file not written yet resolves through its nearest existing folder
-  };
-  const names = target ? [target, real(target).replace(/\\/g, '/')].flatMap((p) => [p, p.replace(/(?::[^/]*|[ .]+)$/, '')]) : [];
+  // held too: the write through it landed in the guarded file (Windows review of #1259). Asked of the disk only when a
+  // domain has `paths` (2026-12-23): every other write is none of this gate's business
+  const domains = loadDomains();
+  const names = target && domains.some((d) => d.paths.length) ? [target, same.real(target)].flatMap((p) => [p, p.replace(/(?::[^/]*|[ .]+)$/, '')]) : [];
 
-  const hits = loadDomains().filter((d) => d.tools.some((r) => r.test(tool))
+  const hits = domains.filter((d) => d.tools.some((r) => r.test(tool))
     || (cmd && d.bash.some((r) => r.test(cmd))) || d.paths.some((r) => names.some((n) => r.test(n))));
   if (!hits.length) hookExit(0);
   if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {

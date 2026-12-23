@@ -23,11 +23,10 @@ const fs = require('fs');
 const { exit: hookExit } = require('./hook-exit.cjs');   // not process.exit: it hung at Node shutdown (2026-11-23)
 const path = require('path');
 const { sessions } = require('./session-areas.cjs');
+const { norm, same, inside } = require('./same-path.cjs');
 const { writeTargets } = require('./shell-segments.cjs');
 const { isShell } = require('./shell-tools.cjs');   // Bash AND PowerShell, one list
 
-const norm = (p) => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '');
-const inside = (a, b) => a === b || a.startsWith(b + '/');
 // Written by every closing session by construction (working-rules #12; the paths session-closing.sh, the session-close
 // skill and memory-sync.cjs write): no claim makes them one session's (2026-12-14, macOS instance: a project session's
 // close was held from its session-log lines because the main session had claimed docs/maintenance).
@@ -62,13 +61,13 @@ process.stdin.on('end', () => {
     const mine = (all.find((s) => s.id === me) || { claims: [] }).claims || [];
     for (const file of targets) {
     const f = norm(file);
-    if (BY_CONSTRUCTION.some((p) => inside(f, norm(path.join(root, p))))) continue;
-    const ownDepth = Math.max(-1, ...mine.filter((c) => inside(f, norm(c.path))).map((c) => norm(c.path).length));
     for (const p of all) {
       if (p.id === me) continue;
       for (const c of p.claims || []) {
         const cp = norm(c.path);
-        if (!inside(f, cp) || ownDepth > cp.length) continue;
+        if (!inside(f, cp)) continue;   // first: without a claim of a peer the disk is not asked
+        if (mine.some((o) => inside(f, o.path) && inside(o.path, cp) && !same(o.path, cp))) continue;   // deeper by place, not by length
+        if (BY_CONSTRUCTION.some((b) => inside(f, path.join(root, b)))) continue;
         log(root, { session: me, decision: 'deny', file: f, owner: p.name });
         const reason = `CLAIM: ${f} lies in ${cp}, claimed by the live session ${p.name}${c.note ? ` ("${c.note}")` : ''}. `
           + 'One topic, one owner: do not write there. Send the need to the owner (SendMessage: what, why, deadline) — '

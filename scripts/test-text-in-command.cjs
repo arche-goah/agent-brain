@@ -30,6 +30,8 @@ for (const c of [
   `cat > ${TMP}/a.py ${X}\ngrep -rn foo . --include=*.md; find . -name "*.py"`, `{\ncat > ${TMP}/a ${X}\n}`, `cat > ${TMP}/a ${X}\ncat > ${TMP}/b.js <<'X'\nf(\n)\n} > x\nX`,
   `cat > ${TMP}/m.md ${X}\ngrep -c hi ${TMP}/m.md | head -1`,
   `cat > ${TMP}/s/scratchpad/a ${X}`, `cat > C:/${HOMES}/u/AppData/Local/Temp/a ${X}`, `cat > "c:\\users\\U~1\\AppData\\Local\\Temp\\a" ${X}`,
+  // a name with a blank that is only read, and a file nobody opens
+  `cat > "${TMP}/a b.sh" ${X}\nwc -l "${TMP}/a b.sh"`, `cat > ${TMP}/a.txt ${X}\nopen notes.html`, `cat > "${TMP}/a b.sh" ${X}\nbash c.sh`,
 ]) is(true, H(c), 'passes: ' + one(c));
 
 for (const c of [
@@ -62,9 +64,25 @@ for (const c of [
   `F=${TMP}/a.sh; cat > $F ${X}\nbash ${OPEN}F}`, `F=${TMP}/a.sh; cat > $F ${X}\nssh h 'bash -s' < ${TMP}/a.sh`, `S=${TMP}; cat > $S/a.sh ${X}\nchmod +x $S/a.sh; $S/a.sh`,
   `bash ${X}`, `$SHELL ${X}`, `"bash" ${X}`, `sudo -s ${X}`, `ssh h bash -s ${X}`, `git commit -F - ${X}`, `cat <<'X' | bash\nls\nX`,
   `cat <<'X' | (bash)\nls\nX`, `C=$(cat ${X}\n); eval "$C"`, `while read l; do bash -c "$l"; done ${X}`, `cat > >(bash) ${X}`,
+  // the same in another letter case, with a blank in the name, and by the runners of macOS and Git Bash (2026-12-23)
+  `cat > ${TMP}/a.bat ${X}\nCMD /c ${TMP}/a.bat`, `cat > ${TMP}/a.sh ${X}\nBASH ${TMP}/a.sh`, `cat > ${TMP}/a.sh ${X}\nbash ${TMP}/A.SH`, `cat > ${TMP}/A.sh ${X}\n${TMP}/a.sh`,
+  `cat > "${TMP}/a b.bat" ${X}\ncmd /c "${TMP}/a b.bat"`, `cat > "${TMP}/a b.sh" ${X}\nbash "${TMP}/a b.sh"`, `cat > "${TMP}/a b.sh" ${X}\nbash ${TMP}/a\\ b.sh`,
+  `cat > "${TMP}/a b.sh" ${X}\nbash -c "bash '${TMP}/A b.sh' --flag"`, `D=${TMP}; cat > "$D/a b.sh" ${X}\nbash "$D/a b.sh"`, `cat > "${TMP}/a b.sh" ${X}\ncat "${TMP}/a b.sh" | bash`,
+  `cat > ${TMP}/a.command ${X}\nopen ${TMP}/a.command`, `cat > ${TMP}/a.sh ${X}\ntcsh ${TMP}/a.sh`, `cat > ${TMP}/a.bat ${X}\nwinpty ${TMP}/a.bat`,
   // not read to its end, too long, no heredoc
   `cat > ${TMP}/a <<'X'\nhi`, `cat > ${TMP}/a ${X}\n: ${'a '.repeat(30000)}`, 'ls',
 ]) is(false, H(c), 'holds: ' + one(c));
+
+// a temp folder from the environment that is the root or holds the project makes no file of the project a temp file
+const inEnv = (dir, c) => {
+  const keys = ['TMPDIR', 'TEMP', 'TMP'], was = keys.map((k) => process.env[k]);
+  for (const k of keys) process.env[k] = dir;
+  try { return needless('scratch-heredoc', c, 'auto', '/r/proj'); } finally { keys.forEach((k, i) => { if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]; }); }
+};
+const at = (p) => path.resolve(p).replace(/\\/g, '/');   // with a drive on Windows
+for (const [dir, c] of [['/', `cat > ${at('/r/proj/a')} ${X}`], ['/', `cat > ${at('/q/a')} ${X}`], ['/r/proj', `cat > ${at('/r/proj/a')} ${X}`], ['/r', `cat > ${at('/r/proj/a')} ${X}`],
+  ['/', `cat > $TMPDIR/r/proj/a ${X}`], ['/r/proj', `cat > $TMPDIR/a ${X}`], ['/r/proj', `D=$(mktemp -d); cat > $D/a ${X}`]]) is(false, inEnv(at(dir), c), `holds with the temp folder at ${dir}: ` + one(c));
+for (const c of [`cat > ${at('/r/scratch/a')} ${X}`, `cat > $TMPDIR/a ${X}`, `cat > ${TMP}/a ${X}`]) is(true, inEnv(at('/r/scratch'), c), 'passes with a temp folder beside the project: ' + one(c));
 
 const M = (c, p) => needless('text-trips-no-ask', c, 'auto', p);
 const proj = (t) => { const d = fs.mkdtempSync(path.join(T, 'p-')); fs.mkdirSync(path.join(d, '.claude')); fs.writeFileSync(path.join(d, '.claude', 'settings.json'), t); return d; };

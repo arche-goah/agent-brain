@@ -74,6 +74,32 @@ export SESSION_AREAS_ALIVE=100,200
 rec peer "{\"path\":\"$S\",\"note\":\"shopping\"}"
 reg 200 peer "$T/other" brain-b; rm "$ROOT/.claude-state/session-areas/peer.json"  # its record lives in its own root
 [ -z "$(run "$S/list.md")" ] && ok "peer in another root: pass" || bad "other root: pass"
+reg 200 peer "$ROOT" brain-b
+# 2026-12-23 (second read of #1263): the peer was seen in any letter case, its claim held in one only. The platform is set
+# by hand, so the cases run on every OS; the folders of the claim are not on the disk, which else gives the name itself
+runp() { printf '{"session_id":"me","tool_name":"Edit","tool_input":{"file_path":"%s"},"cwd":"%s"}' "$2" "$ROOT" | node -r "$T/$1.cjs" "$GATE"; }
+for p in win32 darwin linux; do printf 'Object.defineProperty(process, "platform", { value: "%s" });\n' "$p" > "$T/$p.cjs"; done
+rec peer "{\"path\":\"$ROOT/docs\",\"note\":\"docs\"}"
+for p in win32 darwin; do
+  [[ "$(runp $p "$T/Brain/docs/a.md")" == *'"deny"'* ]] && ok "$p: <Root>/docs/a.md lies in a claim on <root>/docs: deny" || bad "$p: another letter case of the root passes"
+  [[ "$(runp $p "$ROOT/DOCS/a.md")" == *'"deny"'* ]] && ok "$p: ... and in another case of the claimed folder: deny" || bad "$p: another letter case of the folder passes"
+done
+[[ "$(runp win32 "${ROOT//\//\\\\}\\\\Docs\\\\a.md")" == *'"deny"'* ]] && ok "win32: ... and with backslashes: deny" || bad "win32: backslashes pass"
+[ -z "$(runp linux "$ROOT/DOCS/a.md")" ] && ok "control: on linux another letter case is another folder: pass" || bad "linux: letter case ignored"
+[ -z "$(runp win32 "$ROOT/Docs2/a.md")" ] && ok "control: win32, a folder beside the claim: pass" || bad "win32: beside the claim held"
+rec me "{\"path\":\"$ROOT/DOCS/sub\",\"note\":\"handed to me\"}"
+[ -z "$(runp win32 "$ROOT/docs/Sub/a.md")" ] && ok "win32: the own deeper claim in another letter case: pass" || bad "win32: own deeper claim held"
+rec me ''
+[ -z "$(runp win32 "$ROOT/docs/Maintenance/Session-Log.md")" ] && ok "win32: the session log in another letter case: pass" || bad "win32: session log held"
+# one folder under two names: a link into the claim, a link whose target is not there yet, a link that leads out of it
+link() { node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$1" "$2"; }
+mkdir -p "$ROOT/docs" "$T/out"; link "$ROOT/docs" "$T/short~1"; link "$ROOT/docs/later" "$T/later"; link "$T/out" "$ROOT/docs/away"
+[[ "$(run "$T/short~1/a.md")" == *'"deny"'* ]] && ok "the claimed folder under another name: deny" || bad "another name of the claimed folder passes"
+[[ "$(run "$T/later/a.md")" == *'"deny"'* ]] && ok "a link to a folder of the claim that is not there yet: deny" || bad "a link with no target yet passes"
+[[ "$(run "$ROOT/docs/away/a.md")" == *'"deny"'* ]] && ok "control: a link in the claim that leads out of it is still held by its name" || bad "a link out of the claim passes"
+rec me "{\"path\":\"$T/short~1/sub\",\"note\":\"handed to me\"}"
+[ -z "$(run "$ROOT/docs/sub/a.md")" ] && ok "the own deeper claim under another name of the folder: pass" || bad "own deeper claim under another name held"
+rec me ''
 # the wiring: claim-write-gate runs on Bash too, root-cause-gate --pre does not (2026-12-05, PR wiring); the PreToolUse
 # gates are rows of hooks/pretool-gates.json since 2026-12-09 (one dispatcher runs them)
 HJ="$(native "$HERE/../hooks/pretool-gates.json")"
