@@ -104,14 +104,20 @@ lint_tail() {
 }
 
 # fixture_one <log> <command...>: runs ONE suite, its output in <log>, and returns its exit code - or 1 when a gate out of
-# helpers/ crashed meanwhile (crash-recorder.cjs says why and what is left out). The one way a suite is run: the CI step
-# and fixtures_run below. A suite started by hand has no recorder; a Python check that crashes is not seen.
+# helpers/ crashed meanwhile (crash-recorder.cjs says why and what is left out). The CI step and fixtures_run below run
+# every suite through it. Not through it: a suite started by hand, brain-selftest.sh, the os-trap checks of the push lint. A
+# Python check that crashes is not seen.
+# The tree under test is the one the suite's file lies in (the last word that is a file): a brain's lint runs the
+# suites of a worktree with its own copy of this runner (review of #1285: every crash there counted as outside the tree).
 FX_RECORDER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/crash-recorder.cjs"
 fixture_one() {
-  local log="$1" rc=0 crash rec; shift
+  local log="$1" rc=0 crash rec tree="" a; shift
   crash="$log.crash"; rec="$FX_RECORDER"; : > "$crash"
-  if command -v cygpath >/dev/null 2>&1; then crash="$(cygpath -m "$crash")"; rec="$(cygpath -m "$rec")"; fi   # node reads both
-  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require \"$rec\"" GATE_CRASH_LOG="$crash" "$@" > "$log" 2>&1 </dev/null || rc=$?
+  case "$crash" in /*|?:*) ;; *) crash="$PWD/$crash" ;; esac   # a suite changes its folder
+  for a in "$@"; do [ -f "$a" ] && tree="$(cd "$(dirname "$a")/.." && pwd)"; done
+  [ -d "$tree/helpers" ] || tree="$(dirname "$(dirname "$rec")")"
+  if command -v cygpath >/dev/null 2>&1; then crash="$(cygpath -m "$crash")"; rec="$(cygpath -m "$rec")"; tree="$(cygpath -m "$tree")"; fi   # node reads them
+  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require \"$rec\"" GATE_CRASH_LOG="$crash" GATE_CRASH_TREE="$tree" "$@" > "$log" 2>&1 </dev/null || rc=$?
   if [ -s "$crash" ]; then
     { echo "  FAIL a gate crashed while this suite ran; a crash gives no answer, and a suite can read that as 'allow':"; sort -u "$crash" | sed 's/^/       /'; } >> "$log"
     [ "$rc" != 0 ] || rc=1

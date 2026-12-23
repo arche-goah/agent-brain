@@ -6,6 +6,7 @@ set -u
 _D="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 . "$_D/fixture-lib.sh"
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 R="$TMP/a tree"; mkdir -p "$R/scripts" "$R/helpers/lib" "$R/other"   # a blank in the path, as a Windows profile name has
 cp "$_D/reader-fixtures.sh" "$_D/crash-recorder.cjs" "$R/scripts/"
 printf 'JSON.parse("{}");\nmissing(1);\n' > "$R/helpers/broken-gate.cjs"
@@ -45,13 +46,23 @@ if [ -n "$short" ] && [ "$short" != "$R" ]; then
   [ "$rc" = 1 ] && ok "a crash in a tree reached by its short name" || bad "short name: rc $rc: $log"
 else echo "  (no 8.3 short name here: that case runs on Windows)"; fi
 # a fixture line of its own keeps the runner's value
-own="$(grep -naE '(^|[[:space:];])NODE_OPTIONS="' "$_D"/test-*.sh | grep -avF 'NODE_OPTIONS="${NODE_OPTIONS:+')"
+own="$(grep -naE '(^|[^A-Z_$])NODE_OPTIONS=|unset [^#]*NODE_OPTIONS|env -u *NODE_OPTIONS' $(find "$_D" -maxdepth 1 -name '*test*.sh') | grep -avE ':[[:space:]]*#|NODE_OPTIONS="?\$\{?NODE_OPTIONS|test-crash-recorder\.sh:')"
 [ -z "$own" ] && ok "no suite replaces NODE_OPTIONS, the recorder stays loaded" || bad "NODE_OPTIONS replaced: $own"
 [ -z "$(find "$TMP" -name '*.log.crash')" ] && ok "no crash file is left behind" || bad "a crash file is left behind"
 # the runner the lints use
 mkdir -p "$TMP/logs"
 ( cd "$R" && . scripts/reader-fixtures.sh && printf 'scripts/test-good.sh\nscripts/test-broken.sh\n' | fixtures_run "$R" "$TMP/logs" )
 [ "$(cat "$TMP/logs/.failed")" = scripts/test-broken.sh ] && ok "fixtures_run lists the suite with the crash, and only it" || bad "fixtures_run: $(cat "$TMP/logs/.failed")"
+# the brain's copy of the runner on another tree, as the push and merge lints call it: absolute paths, another folder
+B="$TMP/brain copy"; mkdir -p "$B/scripts" "$B/helpers"; cp "$R/scripts/reader-fixtures.sh" "$R/scripts/crash-recorder.cjs" "$B/scripts/"
+( cd "$TMP" && . "$B/scripts/reader-fixtures.sh" && printf '%s\n' "$R/scripts/test-good.sh" "$R/scripts/test-abs.sh" > "$TMP/list"
+  printf 'node "%s" 2>/dev/null; exit 0\n' "$(native "$R/helpers/broken-gate.cjs")" > "$R/scripts/test-abs.sh"
+  fixtures_run "$TMP" "$TMP/logs" < "$TMP/list" )
+[ "$(cat "$TMP/logs/.failed")" = "$R/scripts/test-abs.sh" ] && ok "a runner out of another tree sees the crash too" || bad "two trees: '$(cat "$TMP/logs/.failed")' $(cat "$TMP/logs/test-abs.sh.log")"
+( cd "$R" && . scripts/reader-fixtures.sh && fixture_one "$TMP/self.log" node helpers/late-gate.cjs --selftest )
+grep -q 'FAIL a gate crashed' "$TMP/self.log" && ok "a word behind the file (--selftest) does not hide the tree" || bad "--selftest: $(cat "$TMP/self.log")"
+( cd "$R" && . scripts/reader-fixtures.sh && fixture_one rel.log bash scripts/test-broken.sh ); rc=$?
+[ "$rc" = 1 ] && [ ! -e "$R/rel.log.crash" ] && ok "a relative log path keeps the crash" || bad "relative log: rc $rc"
 W="$_D/../.github/workflows/ci.yml"
 [ ! -f "$W" ] || { grep -q 'fixture_one "\$dir/\$name.log"' "$W" && ok "the CI step runs its suites the same way" || bad "the CI step does not use fixture_one"; }
 fixture_end
