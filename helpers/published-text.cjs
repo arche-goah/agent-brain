@@ -48,10 +48,12 @@ function nativePath(p) {
 // merge, a post or a new PR in one of these forms was no call for them (review of #1136). The text is put into the one
 // order they know - quotes, a heredoc and `bash -c '...'` need no reading for that. pretool-dispatcher.cjs hands every gate
 // this text; what runs is the command as it was written.
-const GAP = '(?:\\s|\\\\\\r?\\n|`\\r?\\n)+';
-const GH_GLOBAL = `(?:-R(?:=|${GAP})?|--(?:repo|hostname)(?:=|${GAP}))(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()<>"']+)`;
+// A blank or a continued line, never a bare line end: with it the first word of the NEXT command was read as gh's verb, and
+// "gh browse -R o/r" on the line before hid a merge from every gate (second read of #1219).
+const GAP = '(?:[^\\S\\r\\n]|\\\\\\r?\\n|`\\r?\\n)+';
+const GH_GLOBAL = `(?:-R(?:=|${GAP})?|--(?:repo|hostname)(?:=|${GAP}))(?!\\\\\\r?\\n)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()<>"']+)`;
 const GH_CALL = new RegExp(`((?<![\\w.-])gh(?:\\.exe)?["']?)((?:${GAP}${GH_GLOBAL})*)(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)` +
-  `(?:(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)(${GAP}(?:"#?\\d+"|'#?\\d+'|#?\\d+)(?=[\\s;&|)"'\`]|$))?)?`, 'gi');
+  `(?:(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)(${GAP}(?:"#?\\d+"|'#?\\d+'|\\d+)(?=[\\s;&|)"'\`]|$))?)?`, 'gi');
 function ghOrder(cmd) {
   if (!/\bgh\b/i.test(cmd) || !/\s(?:-R|--repo|--hostname)/.test(cmd)) return cmd;
   return cmd.replace(GH_CALL, (all, gh, f1, sub, f2, verb = '', f3 = '', nr = '') => {
