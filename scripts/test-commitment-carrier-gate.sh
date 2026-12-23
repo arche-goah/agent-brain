@@ -45,6 +45,8 @@ expect "negative control: a sentence about a tool is no promise" pass "$(run "$t
 
 turn "$tmp/f.jsonl" "x" "$(txt 'The rule says "henceforth I never again", quoted.')"
 expect "negative control: a quoted mention is no promise" pass "$(run "$tmp/f.jsonl")"
+turn "$tmp/f2.jsonl" "x" "$(txt 'The rule says „henceforth I never again", and the note "x" stays.')"
+expect "negative control: a low opening quote closed with the typed straight one is a quote" pass "$(run "$tmp/f2.jsonl")"
 
 turn "$tmp/g.jsonl" "old turn" "$(wr "$tmp/core/helpers/no-window-gate.cjs" 'never open a window operator machine')"
 printf '{"type":"user","message":{"role":"user","content":"new turn"}}\n{"type":"assistant","message":{"role":"assistant","content":%s}}\n' "$(txt 'From now on I never open a window on the operator machine.')" >> "$tmp/g.jsonl"

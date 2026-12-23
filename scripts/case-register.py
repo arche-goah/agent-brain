@@ -242,7 +242,9 @@ def normalise_should_have(sh, known):
 
     fixed = re.sub(r"\b([WwRr])[ -]?(\d+)\b", written, sh)
     found = W_CLASS.findall(fixed)
+    passed_over = []
     if any(c in known for c in found):
+        passed_over = sorted({c for c in found if c not in known and c[0] == "R"})
         found = [c for c in found if c in known or c[0] == "W"]
     if not found:
         return None, ("--should-have names the check AND its weakness class (docs/check-weakness-classes.md), e.g. "
@@ -252,7 +254,10 @@ def normalise_should_have(sh, known):
         return None, f"--should-have names {', '.join(unknown)}, which docs/check-weakness-classes.md does not define"
     if len(fixed) < 15:
         return None, "--should-have names the CHECK that should have caught this, not only its class"
-    return fixed, (f"should-have class written as {', '.join(found)}" if fixed != sh else None)
+    notes = [f"should-have class written as {', '.join(found)}"] if fixed != sh else []
+    if passed_over:
+        notes.append(f"{', '.join(passed_over)} is no class of docs/check-weakness-classes.md and stays a word")
+    return fixed, "; ".join(notes) or None
 
 
 def check_refusal(value, run):

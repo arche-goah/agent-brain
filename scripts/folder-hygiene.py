@@ -12,7 +12,8 @@ declared = silent.
 
   folder-hygiene.py [--recent HOURS] [--fix-junk] [folder ...]     default: the roots of the instance file
 --recent = only what a file written in the last HOURS left behind (skill session-close: this session's own leftovers).
---fix-junk deletes the JUNK findings, nothing else.
+--fix-junk deletes the JUNK findings, nothing else; a ~$ lock file younger than 24 h stays and is reported, its document may
+be open.
 
 Exit 0 = nothing found, 1 = findings printed, 2 = could not check (docs/check-design.md). Fixture: folder-hygiene-test.py
 """
@@ -50,6 +51,18 @@ def junction(path):
         return True   # CHECK-OK: gone or unreadable, there is nothing to walk into
 
 
+def apart(path, bases):
+    """Does the junction lead to a folder that neither holds nor lies in one walked already? Then its target joins `bases`."""
+    try:
+        t = os.path.normcase(os.path.realpath(path))
+    except OSError:
+        return False   # CHECK-OK: gone or unreadable, there is nothing to walk into
+    if any((t + os.sep).startswith(b + os.sep) or (b + os.sep).startswith(t + os.sep) for b in bases):
+        return False
+    bases.append(t)
+    return os.path.isdir(path)
+
+
 def scan(root, skip=(), keep=(), since=0.0):
     """[(kind, path)] of one root."""
     def written(path):
@@ -62,15 +75,18 @@ def scan(root, skip=(), keep=(), since=0.0):
     readme = os.path.join(root, "README.md")
     if not since and not (os.path.isfile(readme) and os.path.getsize(readme)):
         out.append(("NO-MAP", root))
-    for d, dirs, files in os.walk(root):
+    tops, bases = [root], [os.path.normcase(os.path.realpath(root))]
+    for d, dirs, files in (row for top in tops for row in os.walk(top)):   # tops grows: a junction to elsewhere is one
         if "__pycache__" in dirs and written(os.path.join(d, "__pycache__")):
             out.append(("JUNK", os.path.join(d, "__pycache__")))
         old = os.path.join(d, "old")
         in_old = {}
         for doc, n in filter(None, map(versioned, os.listdir(old) if "old" in dirs else ())):
             in_old[doc] = max(n, in_old.get(doc, 0))
-        dirs[:] = [x for x in dirs if x not in SKIP and x not in skip and x != "__pycache__" and not x.startswith(".")
-                   and not junction(os.path.join(d, x))]
+        dirs[:] = [x for x in dirs if x not in SKIP and x not in skip and x != "__pycache__" and not x.startswith(".")]
+        links = {x: at for x in dirs for at in [os.path.join(d, x)] if junction(at)}
+        dirs[:] = [x for x in dirs if x not in links]
+        tops += [at for at in links.values() if apart(at, bases)]
         docs = {}
         for f in files:
             path = os.path.join(d, f)
@@ -131,6 +147,8 @@ def main():
                         left.append((kind, p))   # the lock of a document that may be open right now
                     else:
                         shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+                except FileNotFoundError:   # CHECK-OK: named twice by overlapping roots, or gone by itself: not there is the aim
+                    continue
                 except OSError as e:
                     left.append(("NOT-DELETED", f"{p} ({e.strerror or e})"))
             found = left

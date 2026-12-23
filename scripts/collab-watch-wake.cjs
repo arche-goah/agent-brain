@@ -34,10 +34,12 @@ function settings(config, root) {
   const id = selfId(root);
   if (!id) errors.push('no id of this instance (env SHARED_MEMORY_SELF in .claude/settings.json), own events cannot be told apart');
   const selves = (data.parties || []).filter((p) => p.kind === 'self');
+  const login = (selves.find((p) => p.id === id) || selves[0] || {}).github || '';
+  if (id && !login && !errors.length) errors.push(`no party of kind self with its github account in ${config}, own events cannot be told apart`);
   const rx = (list) => (list || []).flatMap((r) => {
     try { return [new RegExp(r)]; } catch (e) { errors.push(`pattern ${r}: ${e.message}`); return []; }
   });
-  return { key: keyFor(id), login: (selves.find((p) => p.id === id) || selves[0] || {}).github || '',
+  return { key: keyFor(id), login,
     holdMs: (Number(w.hold_s) || 0) * 1000, drop: rx(w.drop), hold: rx(w.hold), root,
     clones: (w.clone_roots || []).map((p) => p.replace(/^~(?=[\\/]|$)/, () => os.homedir())), extra: w.extra_clones || {}, errors };
 }

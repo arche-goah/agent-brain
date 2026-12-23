@@ -379,6 +379,16 @@ def stop_checks(root: str) -> list:
     return STOP_CHECKS
 
 
+def in_conversation(rec) -> bool:
+    """A record of the session's own conversation: not the summary a compaction writes and not a sub-agent's. The same answer
+    as isTranscriptRecord() in helpers/turn-kind.cjs, held in step by the parity case of gate-health-test.py."""
+    return (isinstance(rec, dict) and rec.get("isCompactSummary") is not True and rec.get("isSidechain") is not True
+            and rec.get("type") in (None, "user", "assistant"))
+
+
+INTERRUPT = "[Request interrupted"
+
+
 def stop_holds(f: Path, root: str) -> dict:
     """Stop holds per check in one transcript: {check: [n, answered with text only]}. A hold is the harness's `hook_blocking_error` attachment of a
     Stop hook; the check is each dispatcher label its text names (the dispatcher's own echo form: `LABEL — ` or
@@ -396,9 +406,16 @@ def stop_holds(f: Path, root: str) -> dict:
                     rec = json.loads(line)
                 except ValueError:  # CHECK-OK: one torn transcript line is skipped, the next one decides
                     continue
-                said = (rec.get("message") or {}).get("content") or []
-                kinds = {b.get("type") for b in said if isinstance(b, dict)}
-                if rec.get("type") == "assistant" and "tool_use" in kinds:
+                if not in_conversation(rec):
+                    continue
+                msg = rec.get("message")
+                said = msg.get("content") if isinstance(msg, dict) else msg
+                blocks = [b for b in said if isinstance(b, dict)] if isinstance(said, list) else []
+                kinds = {b.get("type") for b in blocks}
+                first = said if isinstance(said, str) else str(blocks[0].get("text") or "") if blocks else ""
+                if rec.get("type") == "user" and first.startswith(INTERRUPT):
+                    waiting.clear()   # cut off: there is no answer to count
+                elif rec.get("type") == "assistant" and "tool_use" in kinds:
                     waiting.clear()
                 elif rec.get("type") == "user" and "tool_result" not in kinds and (rec.get("origin") or not rec.get("isMeta")):
                     text_only()   # the next prompt, slash command, peer message or notification: the answer is over

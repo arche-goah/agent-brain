@@ -71,6 +71,16 @@ spec.loader.exec_module(ow)
 ok(getattr(ow, 'spelled', lambda *a: [])('d:/w/repo', 'd:/w') == ['d:/w/repo', '/d/w/repo', '/cygdrive/d/w/repo', '~/repo'],
    'a drive path is looked for in the Git Bash and the Cygwin form too (Windows review of #1246)')
 ok(getattr(ow, 'spelled', lambda *a: [])('/r/repo', '/h') == ['/r/repo'], 'a path without a drive has one form')
+if hasattr(ow, 'named'):
+    find = lambda top, home, cmd: bool(ow.named(ow.spelled(top, home)).search(ow.plain(cmd)))
+    for want, cmd in ((True, 'ls /h/my repo/x'), (True, 'ls "/h/my repo"'), (True, 'cd /h/my\\ repo && ls'), (True, 'ls ~/my\\ repo'),
+                      (True, 'cat "$HOME/my repo/a"'), (True, 'cat ${HOME}/my\\ repo'), (True, 'git -C="/h/my repo" log'),
+                      (False, 'ls "/h/my repo-two/x"'), (False, 'ls "/h/my repo.old"'), (False, 'ls "/old/h/my repo"')):
+        ok(find('/h/my repo', '/h', cmd) is want, f"{'names' if want else 'does not name'} the repo: {cmd}")
+    ok(not find('c:/w', 'c:/users/x', 'cat /src/c/work/x.py') and find('c:/w', 'c:/users/x', 'cat /c/w/x.py'),
+       'the short form of a drive path is a whole path, no piece of another')
+else:
+    ok(False, 'a match ends at a path boundary')
 r2 = run('--transcript', tr, '--session', 'no-such-session')
 ok(r2.returncode == 0 and 'NO session-areas record' in r2.stdout and 'not in its record 5' in r2.stdout, 'no record -> said so, all five unattributed')
 r3 = subprocess.run([sys.executable, os.path.join(HERE, 'own-writes.py'), tmp, '--session', sid], capture_output=True, text=True)

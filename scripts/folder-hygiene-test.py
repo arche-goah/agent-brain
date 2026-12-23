@@ -99,5 +99,35 @@ with tempfile.TemporaryDirectory() as t:
     if os.name == "nt":
         os.rmdir(f / "loop")
 
+    # a junction that leads elsewhere is walked, once, and one that leads back from there is not (review of #1266)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("folder_hygiene", SCRIPT)
+    fh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fh)
+    g, far = work / "g", work / "far"
+    touch(g, "README.md")
+    touch(far, "offer_v1.pdf", "offer_v2.pdf")
+
+    def link(target, at):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(at))
+        else:
+            os.symlink(target, at)
+    if os.name != "nt":
+        fh.junction = os.path.islink   # the stand-in: POSIX has no junction
+    for target, at in ((far, g / "project"), (far, g / "same"), (g, far / "back"), (far, far / "round")):
+        link(target, at)
+    got = [(k, Path(p).name) for k, p in fh.scan(str(g))]
+    check(got == [("SUPERSEDED", "offer_v1.pdf")], "a junction to another folder is walked once, a loop through it ends", got)
+    for at in (g / "project", g / "same", far / "back", far / "round"):
+        os.rmdir(at) if os.name == "nt" else os.unlink(at)
+
+    # overlapping roots name a file twice: deleted once is deleted
+    h = work / "h"
+    touch(h, "README.md", "sub/README.md", "sub/Thumbs.db")
+    rc, rows, said = run("--fix-junk", str(h), str(h / "sub"))
+    check((rc, rows) == (0, []) and not (h / "sub" / "Thumbs.db").exists(), "overlapping roots: no NOT-DELETED for a file just deleted", said)
+
 print(f"RESULT {passed}/{passed + failed}")
 sys.exit(1 if failed else 0)

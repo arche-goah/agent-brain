@@ -180,7 +180,7 @@ function looseCommitments(events, inst) {
   for (const e of events.filter((x) => x.kind === 'text')) {
     if (retract.some((p) => p.test(e.text))) { out = []; continue; }
     for (const sent of e.text.split(/(?<=[.!?])\s+|\n+/)) {
-      const bare = sent.replace(/„[^“”]*[“”]|"[^"]*"|`[^`]*`|'[^']{3,}'/g, ' ');
+      const bare = sent.replace(/„[^“”"]*[“”"]|"[^"]*"|`[^`]*`|'[^']{3,}'/g, ' ');
       if (!patterns.some((p) => p.test(bare)) || !first.some((p) => p.test(bare))) continue;
       if (scoped.some((p) => p.test(bare))) continue;   // bounded by this session: no future promise
       const need = words(sent, stop);

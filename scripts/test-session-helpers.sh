@@ -144,6 +144,17 @@ says 3 "ask mode"
 shows '150;255;190' INTERACTIVE "mode tile: the off-word shows in the next line"
 : > "$TRM"; says 4 "please fix the parser"
 shows '150;255;190' INTERACTIVE "mode tile: a shorter transcript is read from the start"
+# a copy nobody drew for a week goes with the next session's first line, a younger one stays
+AGED="$MB/tmp/statusline-mode/aged"; YOUNG="$MB/tmp/statusline-mode/young"; mkdir -p "$AGED" "$YOUNG"; echo x > "$AGED/a.jsonl"; echo x > "$YOUNG/b.jsonl"
+node -e 'const fs=require("fs"),d=Date.now()/1000; fs.utimesSync(process.argv[1],d-8*86400,d-8*86400); fs.utimesSync(process.argv[2],d-6*86400,d-6*86400)' "$XN/modebrain/tmp/statusline-mode/aged" "$XN/modebrain/tmp/statusline-mode/young"
+modeline >/dev/null; [ -e "$AGED" ] && ok "mode tile: a session that has its copy sweeps nothing" || bad "swept on every line"
+rm -rf "$(dirname "$COPY")"; modeline >/dev/null
+{ [ ! -e "$AGED" ] && [ -e "$YOUNG" ]; } && ok "mode tile: a copy older than a week is removed, a younger one stays" || bad "sweep of old copies: $(ls "$MB/tmp/statusline-mode")"
+# a rename that fails leaves no file behind, and the tile is right all the same
+says 5 "work the list on your own, autonomously"
+printf 'const fs=require("fs"); fs.renameSync=()=>{ throw new Error("EPERM"); };\n' > "$MB/norename.cjs"
+NODE_OPTIONS="--require=$XN/modebrain/norename.cjs" shows '199;125;255' AUTONOMOUS "mode tile: a failed rename reads the whole transcript"
+[ -z "$(find "$MB/tmp" -name '*.jsonl.[0-9]*')" ] && ok "mode tile: a failed rename leaves no file" || bad "left behind: $(find "$MB/tmp" -name '*.jsonl.[0-9]*')"
 rm -rf "$MB"
 case "$(ctxline 63)" in *"context high"*|*" of "*) bad "warning or window without a size: $(ctxline 63)";; *"Ctx 63%"*) ok "statusline without a window size shows the percentage alone, no warning";; *) bad "no Ctx at 63 %";; esac
 
