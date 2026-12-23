@@ -10,7 +10,8 @@ const { targets } = require('../helpers/merge-targets.cjs');
 const lint = require('../helpers/core-merge-lint-gate.cjs');
 
 delete process.env.GH_REPO;
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-targets-'));
+// a `~` inside the name, as in the short name RUNNER~1 of a Windows temp folder: no shell expands it there
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'merge~1-'));
 const clone = path.join(T, 'clone').replace(/\\/g, '/');
 execFileSync('git', ['init', '-q', clone]);
 execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
