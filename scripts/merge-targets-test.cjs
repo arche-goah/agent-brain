@@ -326,10 +326,14 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const c of ['o=-v; printf $o n 5', 'c=read; $c n <<< 5', 'command -p read n <<< 5', 'e=eval; $e n=5', 'd=declare; $d n=5', 'e=eval; $e "x=1; n=5"']) check(`a hidden writer of the number: ${c}`, `n=1; ${c}; gh ${M} $n -R o/r`, '!');
   // the (( )) stands inside the quotes of `-c`, and the word may be put together from several quotes (random program, seed 22)
   for (const c of [`bash -c 'y="n=5"; ((y)); X'`, `bash -c 'y='n=5'; ((y)); X'`, `eval 'y='n=5'; ((y)); X'`]) check(`arithmetic inside a quoted command: ${c}`, `n=6 ${c.replace('X', `gh ${M} $n -R o/r`)}`, '!');
+  // the repo of a call inside a cut `$( )` is not the repo of the one behind it (random program, seed 201)
+  check('a second call in a case inside $( )', `n=8; echo "$(case $n in 5) gh ${M} \${n} -R o/r;; *) :;; esac)"; for n in 6 7; do cd ../cb; done; gh ${M} 5`, '?');
   check('control: quotes put together, nothing evaluated', `n=5 bash -c 'echo 'n=7'; gh ${M} $n -R o/r'`, 'o/r#5');
   for (const c of ['$PY x.py --merge', '"$G" status', 'echo n', 'gh pr view 5 --json number', 'command -v node']) check(`control: names nothing: ${c}`, `n=5; ${c}; gh ${M} $n -R o/r`, 'o/r#5');
   for (const c of ['Set-Variable -Name ([char]110) -Value 5', '$v = Get-Variable -Name ([char]110); $v.Value = 5', "Get-Variable * | % { if ($_.Name -eq [char]110) { $_.Value = 5 } }"]) check(`PowerShell, a name built at run time: ${c}`, `$n = 1; ${c}; gh ${M} $n -R o/r`, '!', true);
   check('PowerShell, InvokeScript keeps a scope of its own', `$n = 5; $ExecutionContext.InvokeCommand.InvokeScript('$n = 1'); gh ${M} $n -R o/r`, 'o/r#5', true);
+  for (const c of [`@'\n${G}\n'@ | iex`, `@"\ncd x\n${G}\n"@ | Invoke-Expression`, `$x=@'\n${G}\n'@\niex $x`, `$x=@'\n${G}\n'@\n$x | iex`, `'${G}' | iex`, `Write-Output '${G}' | iex`]) check(`PowerShell, a text through the pipe into iex: ${c.replace(/\n/g, ' ')}`, c, 'o/r#5', true);
+  for (const c of [`@'\n${G}\n'@ | Set-Content n.md`, `$b=@'\nrun ${G}\n'@\ngh pr comment 3 --body $b`, `'${G}'; Get-Date | iex`]) check(`PowerShell control: a text nobody runs: ${c.replace(/\n/g, ' ')}`, c, '', true);
   check('PowerShell, InvokeScript runs a merge', `$ExecutionContext.InvokeCommand.InvokeScript('${G}')`, 'o/r#5', true);
   for (const c of ['Write-Output n', '# n is the PR', 'gh pr view 5 --json n -q .n', 'Set-Variable -Name k -Value (Get-Date)']) check(`PowerShell control: only names it: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, 'o/r#5', true);
   check('a function without braces leaves the directory unknown', `cd ${clone}; go() if true; then cd ${home}; fi; go; gh ${M} 5`, '?');

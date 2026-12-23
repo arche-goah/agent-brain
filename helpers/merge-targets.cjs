@@ -402,7 +402,8 @@ function targets(command, ps, cwd) {
   // the repo next to that number elsewhere in the line counts. For a single call only - next to another call it paired
   // this number with that call's repo (builder's deep review of #1065, 2026-12-17).
   if (readable && count === 1 && !out.length && out.unread.length) {
-    const t = lineTarget(heredocs(cmd).text);
+    const line = heredocs(cmd).text;   // the words of a second call count too, one the walk could not reach (a `case` in a `$( )`)
+    const t = (line.match(/\bpr\s+merge\b/g) || []).length === 1 && lineTarget(line);
     if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); out.unread.length = 0; out.blind.length = 0; }
   }
   return out;
@@ -522,7 +523,7 @@ function targets(command, ps, cwd) {
       if (k === w.length) continue;
       const c = w[k];
       const own = new Map(env); let here = env.get(DIR);
-      runs(w, k);
+      runs(w, k, /^[^|]*\|[^|]*$/.test(gap) ? segs[n - 1] : null);
       written(w, k, n);
       const arith = !ps && arithmetic(gap);
       change(touched(w, k, cmd.slice(w.spans[0][0], pos), arith, ps));
@@ -622,7 +623,7 @@ function targets(command, ps, cwd) {
       }
       /** The texts this segment runs: `$( )` with the variables and the directory of the shell around it, the text of an
        *  `eval`, a `bash -c` or a `trap` as the shell hands it over. */
-      function runs(words, a) {
+      function runs(words, a, before) {
         const text = cmd.slice(words.spans[0][0], pos);
         const list = ranTexts(text);
         const raw = (i) => cmd.slice(...words.spans[i]);
@@ -637,6 +638,10 @@ function targets(command, ps, cwd) {
         const go = win < 0 ? -1 : words.findIndex((x, i) => i > win && /^(?:-c|-command|\/[ck])$/i.test(x));
         // the text of `iex`, `powershell -Command`, `cmd /c`: a number in it is read, a name of its own is not known
         const at0 = ps && /^(?:iex|invoke-expression)$/i.test(words[at] || '') ? at : go;
+        // `@'...'@ | iex`, `$x | iex`: the text comes through the pipe (Windows review of #1279)
+        if (ps && at0 === at && at0 >= 0 && words.length === at + 1 && before) {
+          read(before.map((x, i) => (i === 0 && TEXT_ONLY.test(x) ? '' : given(cmd.slice(...before.spans[i]), env, ps))).join(' ').replace(/^\s*@|@\s*$/g, ''), none(), here, loops, depth + 1); return;
+        }
         if (at0 >= 0 && words.length > at0 + 1) { read(words.slice(at0 + 1).map((x, i) => given(raw(at0 + 1 + i), env, ps)).join(' '), none(), here, loops, depth + 1); return; }
         if (list.length === inside.length && words[at] !== 'eval') return;
         const sh = words.findIndex((x, i) => i >= a && SHELL.test(x));
