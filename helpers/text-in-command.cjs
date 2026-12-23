@@ -28,7 +28,7 @@ const RUNNERS = /^(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell|ssh|osascript|eval|sour
 const base = (w) => w.split(/[\\/]/).pop();
 
 // what may stand before the program: control words, assignments, wrappers with their options
-const LEAD = /^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)\s+|(?:time|nohup|command|builtin|noglob|exec|env|sudo|setsid)\s+(?:-\S+\s+)*|nice\s+(?:-n\s*\S+\s+|-\S+\s+)*|timeout\s+(?:(?:-[sk]|--signal|--kill-after)\s+\S+\s+|-\S+\s+)*[\d.]+\w?\s+|stdbuf\s+(?:-\S+\s+)+)/;
+const LEAD = /^\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|[A-Za-z_]\w*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)\s+|(?:time|nohup|command|builtin|noglob|exec|env|sudo|setsid)\s+(?:-\S+\s+)*|nice\s+(?:-\S+\s+(?:\d+\s+)?)*|timeout\s+(?:(?:-[sk]|--signal|--kill-after)\s+[^\s-]\S*\s+|-\S+\s+)*[\d.]+\w?\s+|stdbuf\s+(?:-\S+\s+)+)/;
 function peeled(s) {
   const out = [s.trim()];
   for (let m; (m = LEAD.exec(out[out.length - 1])) && m[0].length < out[out.length - 1].length;) {
@@ -39,7 +39,7 @@ function peeled(s) {
 }
 
 // a folder the command changes into: its first statement, or behind plain assignments only
-const FIRST_CD = /^\s*(?:(?:export\s+)?[A-Za-z_]\w*=(?:"[^"\n]*"|\$\(\s*mktemp(?:\s+-d)?\s*\)|[^\s;&|"'()]*)\s*(?:;|&&|\n)\s*)*cd\s+("[^"\n]*"|[^\s;&|]+)\s*(&&|;|\n)/;
+const FIRST_CD = /^\s*(?:(?:export\s+)?[A-Za-z_]\w*=(?:"[^"\n]*"|\$\(\s*mktemp(?:\s+-d)?\s*\)|[^\s;&|"'()]*)[ \t]*(?:;|&&|\n)\s*)*cd\s+("[^"\n]*"|[^\s;&|]+)\s*(&&|;|\n)/;
 
 /** The path a word names, with the variables and the `cd` of the command before it; null when it cannot be told. */
 function located(word, before, depth = 0) {

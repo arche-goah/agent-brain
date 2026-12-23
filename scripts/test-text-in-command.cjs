@@ -71,6 +71,8 @@ is(true, M('git -C /r commit -m "fix: a\n\nCo-Authored-By: x"', P), 'a message t
 is(true, M('git -C /r push origin main; git commit -m "a\nb"', P), 'the command itself is what the rule means: not a matter of the text');
 is(false, M('git commit -m "a\nb"', proj('{broken')), 'settings that cannot be read keep the hold');
 const t0 = Date.now(); M('git commit -m "' + ' push x'.repeat(7000) + '\n"', P); H(`cat > ${TMP}/a ${X}\n${'A=1 '.repeat(12000)}ls`); H(`cat > ${TMP}/a "${'\\"'.repeat(24000)} ${X}`);
+// option words and empty lines in a row are read one way only (2026-12-23: two ways each, the time doubled with every repeat)
+for (const [word, again] of [['timeout ', '-k -! '], ['nice ', '-n -5 '], ['A=', '\n\nA=']]) H(`${word}${again.repeat(4000)} x\ncat > a ${X}`);
 is(true, Date.now() - t0 < 8000, `the longest text it reads stays below the guard's limit (${Date.now() - t0} ms)`);
 
 console.log(`RESULT ${ok}/${ok + bad}`);
