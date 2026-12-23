@@ -48,6 +48,10 @@ rnext "the same number, its repo not written" "gh pr edit 7 --base main && $UPN"
 rnext "control: another PR moved to main" "gh pr edit 8 -R example-org/core --base main && $UPN" allow
 rnext "control: this number in another repo" "gh pr edit 7 -R example-org/other --base main && $UPN" allow
 rnext "control: another PR through the API" "gh api -X PATCH repos/example-org/core/pulls/8 -f base=main && $UPN" allow
+# the clone is gone, the repo stands beside the number; a printed "gh pr merge rc=" is no second call (delta read of the reader)
+vmain() { verdict "$1" "$(hook "$2" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block; }
+vmain "a merge in a clone nobody knows, its exit code printed" "cd \"\$WT_GONE\" && gh pr merge 7 --merge; echo \"gh pr merge rc=\$?\"; gh pr view 7 -R example-org/core --json state"
+vmain "the same with a word behind &&" "cd \"\$WT_GONE\" && gh pr merge 7 --merge && echo \"pr merge done\"; gh pr view 7 -R example-org/core --json state"
 rnext "control: a base moved to the release branch" "gh pr edit 7 -R example-org/core --base train/next && $UPN" allow
 rnext "control: several merges into the release branch" "gh pr edit 6 -R example-org/core --title 'the base: main' && gh pr merge 6 -R example-org/core --merge && $UPN" allow
 rnext "control: a comment that speaks of it" "gh pr comment 7 -R example-org/core --body 'after gh pr edit 7 --base main' && $UPN" allow

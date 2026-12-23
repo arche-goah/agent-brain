@@ -402,8 +402,10 @@ function targets(command, ps, cwd) {
   // the repo next to that number elsewhere in the line counts. For a single call only - next to another call it paired
   // this number with that call's repo (builder's deep review of #1065, 2026-12-17).
   if (readable && count === 1 && !out.length && out.unread.length) {
-    const line = heredocs(cmd).text;   // the words of a second call count too, one the walk could not reach (a `case` in a `$( )`)
-    const t = (line.match(/\bpr\s+merge\b/g) || []).length === 1 && lineTarget(line);
+    const line = heredocs(cmd).text;
+    // a second call the walk could not reach (a `case` in a `$( )`) lends no repo; a comment or a printed `rc of gh pr merge` is no call
+    const code = line.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|(?<=^|\s)#[^\n]*/g, (q) => (/^"[\s\S]*(?:\$\(|`)/.test(q) ? q : '""'));
+    const t = (code.match(/\bpr\s+merge\b/g) || []).length === 1 && lineTarget(line);
     if (t && new RegExp(`(?:\\s|/pull/|#)${t.nr}(?!\\d)`).test(out.unread[0])) { add(t); out.unread.length = 0; out.blind.length = 0; }
   }
   return out;
@@ -640,6 +642,8 @@ function targets(command, ps, cwd) {
         const at0 = ps && /^(?:iex|invoke-expression)$/i.test(words[at] || '') ? at : go;
         // `@'...'@ | iex`, `$x | iex`: the text comes through the pipe (Windows review of #1279)
         if (ps && at0 === at && at0 >= 0 && words.length === at + 1 && before) {
+          const raw0 = cmd.slice(before.spans[0][0], before.spans[before.length - 1][1]);   // `'...' -replace 5, 6 | iex`: changed on its way, so named only
+          if (/\bpr\s+merge\b/.test(raw0) && /[^\s@]/.test(raw0.replace(/"(?:[^"`]|`[\s\S])*"|'[^']*'/g, '').replace(/^\s*(?:echo|write-output)\b/i, ''))) { put(out.unread, 'gh pr merge, in a text that is changed in front of iex'); return; }
           read(before.map((x, i) => (i === 0 && TEXT_ONLY.test(x) ? '' : given(cmd.slice(...before.spans[i]), env, ps))).join(' ').replace(/^\s*@|@\s*$/g, ''), none(), here, loops, depth + 1); return;
         }
         if (at0 >= 0 && words.length > at0 + 1) { read(words.slice(at0 + 1).map((x, i) => given(raw(at0 + 1 + i), env, ps)).join(' '), none(), here, loops, depth + 1); return; }
