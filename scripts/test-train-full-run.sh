@@ -3,10 +3,10 @@
 # Fixture for scripts/train-full-run.sh: a stand-in gh answers from files and notes what it is told to start.
 set -u
 D="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 . "$D/fixture-lib.sh"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
-# answers: $T/a/<key>; a file `down` holds how many questions fail first
+# answers: $T/a/<key>; a file `down` holds how many questions fail first, `deaf` a text whose questions all fail
 cat > "$T/bin/gh" <<'SH'
 #!/usr/bin/env bash
 A="$GH_ANSWERS"
@@ -14,6 +14,7 @@ case "$1 $2" in
   "run rerun") echo "rerun $3" >> "$A/started"; exit 0;;
   "workflow run") echo "new" >> "$A/started"; exit 0;;
 esac
+if [ -s "$A/deaf" ] && printf '%s' "$*" | grep -aqF -- "$(cat "$A/deaf")"; then echo "HTTP 502" >&2; exit 1; fi
 n=$(cat "$A/down" 2>/dev/null || echo 0)
 if [ "$n" -gt 0 ]; then echo $((n-1)) > "$A/down"; echo "HTTP 502" >&2; exit 1; fi
 case "$*" in
@@ -27,6 +28,8 @@ case "$*" in
 esac
 SH
 chmod +x "$T/bin/gh"
+# never the real gh: it would start and repeat runs
+[ "$(PATH="$T/bin:$PATH" command -v gh)" = "$T/bin/gh" ] || { bad "the stand-in gh is not the one that answers"; fixture_end; exit 1; }
 reset() {
   rm -rf "$T/a"; mkdir -p "$T/a"; cd "$T/a" || exit 1
   echo aaaaaaa1 > ./head; echo success > push; : > full; : > started; echo "1 aaaaaaa1" > runhead
@@ -73,6 +76,13 @@ reset; echo "7 1 in_progress " > full; run "retry: its own run, still listed as 
 reset; printf '9 1 completed failure\n7 1 completed failure\n' > full; echo "20 failure lint" > jobs-9; run "retry: another run of the head is red for real" "" 0 retry 7
 reset; printf '9 1 completed failure\n7 1 completed failure\n' > full; run "retry control: another run missed a runner too" "rerun 7" 0 retry 7
 reset; echo "40 aaaaaaa1" > runhead; run "retry: not past attempt 40" "" 0 retry 7
+reset; : > runhead; run "retry: an empty answer for its run is an error" "" 1 retry 7
+reset; echo "7 1 completed failure" > full; echo "--commit" > deaf; run "start: the list of the head's runs not readable" "" 1 start
+reset; echo "--event workflow_dispatch" > deaf; run "retry: the list of full runs not readable" "" 1 retry 7
+reset; echo "7 1 completed failure" > full; echo "/jobs?per_page" > deaf; run "start: the jobs of a red run not readable" "" 1 start
+reset; echo "7 1 completed failure" > full; echo annotations > deaf; run "start: the reason of a red job not readable" "" 1 start
+reset; echo "9 1 completed failure" > full; echo "runs/9/jobs" > deaf; run "retry: another run of the head not readable" "" 1 retry 7
+reset; echo "runs/7/jobs" > deaf; run "retry: its own jobs not readable" "" 1 retry 7
 reset; : > ./head; run "start: an empty answer for the head is an error" "" 1 start
 reset; run "no command: usage" "" 2 nothing
 

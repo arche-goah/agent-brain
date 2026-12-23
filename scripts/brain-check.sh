@@ -87,11 +87,25 @@ fi
 mkdir -p .claude-state
 # The stamp is the time of the MEASUREMENT. A result served from before ("this is the previous result, measured 7h ago",
 # cached-verdict.sh) took the time of the serving: a red of the morning read as fresh in the evening (2026-12-23).
+# Its age not readable: no stamp, the start then says "an earlier start"; "now" would call an old red fresh (review of #1288).
 at=$(date +%s)
-old=$(printf '%s\n' "$self_out" | sed -nE 's/^ *\(reused: .*previous result, measured ([0-9]+)([smh]) ago.*/\1 \2/p' | head -1)
-case "$old" in *s) at=$((at - ${old% *}));; *m) at=$((at - ${old% *} * 60));; *h) at=$((at - ${old% *} * 3600));; esac
-{ date -r "$at" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$at" '+%Y-%m-%d %H:%M'; } > "$STAMP"
-echo "$at" > "$STAMP.epoch"
+old=$(printf '%s\n' "$self_out" | sed -nE '/^   \(reused: .*previous result, measured /{s/.*previous result, measured ([^ ]*) ago.*/=\1/;p;}' | head -1)
+n="${old#=}"; n="${n%?}"
+case "$old" in
+  '') ;;
+  =*[!0-9]*[smh]|=[smh]) at="";;
+  *s) at=$((at - n));;
+  *m) at=$((at - n * 60));;
+  *h) at=$((at - n * 3600));;
+  *) at="";;
+esac
+if [ -n "$at" ]; then
+  # GNU first: its `date -r` reads a FILE of that name; BSD refuses `-d @`
+  { date -d "@$at" '+%Y-%m-%d %H:%M' 2>/dev/null || date -r "$at" '+%Y-%m-%d %H:%M'; } > "$STAMP"
+  echo "$at" > "$STAMP.epoch"
+else
+  rm -f "$STAMP" "$STAMP.epoch"
+fi
 
 if [ "${1:-}" != "--brief" ]; then
   printf '%s\n\n%s\n' "$self_out" "$fric_out"
