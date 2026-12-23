@@ -109,7 +109,10 @@ let data = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => { data += c; });
 
-const LIMIT_MS = Number(process.env.STOP_CHECK_LIMIT_MS) || 10000;   // per check; the variable is for the fixture
+// per check; the variable is for the fixture. Anything but a whole number from 1000 to the default is the default: a stray
+// small value killed every check before its answer and the turn end passed without a word (review of #1235)
+const asked = Number(process.env.STOP_CHECK_LIMIT_MS);
+const LIMIT_MS = Number.isInteger(asked) && asked >= 1000 && asked <= 10000 ? asked : 10000;
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const CONFIG = path.join(ROOT, '.claude', 'rules', 'stop-checks.json');
 const DEFAULT_HEADER = 'STOP-CHECKS ({n})';
