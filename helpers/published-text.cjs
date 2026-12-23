@@ -308,7 +308,8 @@ function invocations(cmd, ps, prog, subs, verbs, inner = false) {
   const out = [];
   // the program by its name: a path to it and a Windows `.exe` count (Windows review of #526, 2026-11-13:
   // `gh.exe pr create` and `& "<...>\gh.exe" pr create` were no gh call for any gate reading this)
-  const named = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === prog;
+  // any case, as isGh: GH and Gh run gh on Windows and on a case-insensitive macOS volume (review of #1219)
+  const named = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase() === prog;
   for (const w of segs) {
     const i = w.findIndex(named);
     if (i < 0) continue;

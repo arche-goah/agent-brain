@@ -13,7 +13,7 @@
  */
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { shellSegments, nativePath } = require('./published-text.cjs');
+const { shellSegments, nativePath, isGh } = require('./published-text.cjs');
 
 function slug(url) {
   const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(String(url || '').trim());
@@ -64,7 +64,7 @@ function prCalls(cmd, cwd, ps, verbs) {
       continue;
     }
     // `gh`, a path to it, or gh.exe (the same review: `gh.exe pr create` was not seen as a gh call)
-    const g = w.findIndex((x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'gh');
+    const g = w.findIndex(isGh);
     if (g < 0 || w[g + 1] !== 'pr' || !verbs.includes(w[g + 2])) continue;
     let here = dir;
     for (let i = 0; i < g; i++) {
@@ -92,4 +92,4 @@ function prTargets(cmd, cwd, ps) {
   return out;
 }
 
-module.exports = { prTargets, prCalls, slug };
+module.exports = { prTargets, prCalls, slug, originOf };

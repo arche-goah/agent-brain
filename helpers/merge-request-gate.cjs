@@ -37,7 +37,7 @@
  * INPUT IS READ TO ITS END, never on a timer (see file-guard.cjs for the measured reason).
  */
 const { execFileSync } = require('child_process');
-const { invocations } = require('./published-text.cjs');
+const { invocations, expandVars } = require('./published-text.cjs');
 const { keyFor, selfId } = require('./instance-key-gate.cjs');
 
 const OS_RX = { darwin: /\bmac\s?os\b|\bmac\b/i, win32: /\bwindows\b|\bwin\b/i, linux: /\blinux\b/i };
@@ -68,21 +68,55 @@ function mergeTarget(w) {   // w: the words of one `gh pr merge` call, from `gh`
   }
   const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(sel);
   if (url) return { repo: url[1], nr: url[2] };
-  const slug = /^(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+)$/.exec(repo);   // gh's [HOST/]OWNER/REPO
+  const slug = /^(?:https?:\/\/)?(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(repo);   // gh's [HOST/]OWNER/REPO, or a URL
   return /^\d+$/.test(sel) && slug ? { repo: slug[1], nr: sel } : null;
 }
-// The first merge call's target; a command the parser cannot read keeps the old line regex (ponytail: an unreadable
-// command, rare - the gate then checks what the line names, as before).
-function target(cmd, ps) {
+// Every PR the command merges, each once: [{ repo, nr }]. The ONE answer for merge-request-gate, content-review-gate and
+// core-merge-lint-gate. Until 2026-12-23 only the first of two merges in one command was checked, a repo or number in a
+// variable was "nothing checked", and core-merge-lint-gate had a pattern of its own that saw no `env ... gh pr merge`.
+// A command the parser cannot read keeps the old line regex (rare - the gate then checks what the line names, as before).
+function targets(cmd, ps, cwd) {
   const calls = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
-  if (calls && !calls.length) return null;
-  const own = calls && mergeTarget(calls[0]);
-  if (own) return own;
+  if (!calls) return [lineTarget(cmd)].filter(Boolean);
+  const out = [];
+  const add = (t) => { if (t && !out.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase())) out.push(t); };
+  for (const [i, w] of calls.entries()) {
+    const loop = loopOf(w, cmd);
+    for (const v of loop ? loop.values : [null]) {
+      const words = w.map((x) => valueOf(loop ? x.replace(loop.rx, v) : x, cmd));
+      // the line's reading last and for a single call only: next to another call it paired this number with that call's repo
+      add(mergeTarget(words) || mergeTarget([...words, '-R', repoOf(words, i, cmd, ps, cwd)]) || (calls.length === 1 && lineOf(w, cmd)));
+    }
+  }
+  return out;
+}
+const target = (cmd, ps, cwd) => targets(cmd, ps, cwd)[0] || null;
+const valueOf = (x, cmd) => (/\$/.test(x) ? expandVars(x, cmd) || x : x);
+// `for n in 5 6; do gh pr merge $n ...`: one call per listed value
+function loopOf(w, cmd) {
+  for (const x of w.slice(3)) {
+    const name = (/^\$\{?(\w+)\}?$/.exec(x) || [])[1];
+    const list = name && new RegExp(`\\bfor\\s+${name}\\s+in\\s+([^;\\n]+)`).exec(cmd);
+    if (list) return { rx: new RegExp(`\\$(?:\\{${name}\\}|${name}\\b)`), values: list[1].trim().split(/\s+/) };
+  }
+  return null;
+}
+// The repo of a call that names none, as gh finds it: GH_REPO (set in the command or the environment), else the origin
+// of the directory the call runs in. '' when the call names a repo that stays unknown.
+function repoOf(words, i, cmd, ps, cwd) {
+  if (words.some((x) => /^(?:-R|--repo(?:=|$))/.test(x))) return '';
+  const env = expandVars('$GH_REPO', cmd);
+  if (env) return env;
+  const { prCalls, originOf } = require('./pr-repo.cjs');
+  const at = (prCalls(cmd, cwd, ps, ['merge']) || [])[i];
+  return originOf((at && at.dir) || cwd || process.cwd());
+}
+function lineOf(w, cmd) {
   const line = lineTarget(cmd);
   // a call that names its number but no readable repo (`env -C <dir> gh pr merge 67 ... "$(gh pr view 67 -R o/r ...)"`, a PR
   // URL with `#issuecomment-1` or `/files`): the line's reading counts, but only for that same number (builder's deep review
   // of #1065, 2026-12-17: 2 of 1883 real merge commands had lost their check)
-  return !calls || (line && calls[0].slice(3).some((x) => x === line.nr || new RegExp(`/pull/${line.nr}(?!\\d)`).test(x))) ? line : null;
+  return line && w.slice(3).some((x) => x === line.nr || new RegExp(`/pull/${line.nr}(?!\\d)`).test(x)) ? line : null;
 }
 function lineTarget(cmd) {
   const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(cmd);
@@ -146,6 +180,7 @@ function readDeps(t) {
 // checked three base merges back was held as "timed out after 15 s", which names neither the cause nor a way on (review
 // of #1188). Counted from the start of gate(); the rest is room for the start of node and the end of a killed gh.
 const WALK_BUDGET_MS = 13000;
+const MANY_BUDGET_MS = 7000;   // no further PR of the same call is begun after this; one check took 2-4 s
 let deadline = Infinity;
 class OutOfTime extends Error {}
 
@@ -405,8 +440,29 @@ function gate(input) {
   deadline = Date.now() + WALK_BUDGET_MS;
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
-  const t = target(cmd, input.tool_name === 'PowerShell');
-  if (!t) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
+  const all = targets(cmd, input.tool_name === 'PowerShell', input.cwd);
+  if (!all.length) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
+  // Every PR of the call is read from GitHub within the one hook timeout. A list that does not fit is held by the gate
+  // itself with the way on - a killed gate would say "malfunction" (measured in the history: up to 18 merges per call).
+  const start = Date.now();
+  for (const [i, t] of all.entries()) {
+    if (i && Date.now() - start > MANY_BUDGET_MS) return tooMany(all, i);
+    const rc = check(t, key, cmd);
+    if (rc) return rc;
+  }
+  return 0;
+}
+
+function tooMany(all, done) {
+  const names = (list) => list.map((t) => `${t.repo}#${t.nr}`).join(', ');
+  console.error(
+    `BLOCKED (merge-request-gate): this call merges ${all.length} PRs, and the time was enough to check ${done} of them.\n` +
+    `Checked, nothing found: ${names(all.slice(0, done))}. Not checked: ${names(all.slice(done))}.\n` +
+    `Merge ${done === 1 ? 'one' : `at most ${done}`} per call, so each one is checked.`);
+  return 2;
+}
+
+function check(t, key, cmd) {
   let pr;
   try { pr = readPr(t); } catch (e) { return unread(t, 'the PR', e); }  // CHECK-OK: unread() holds the merge
   const answered = /#\s*REQUEST-ANSWERED:\s*\S/.test(cmd);   // answers the request, nothing else
@@ -629,4 +685,4 @@ if (require.main === module) {
   process.stdin.resume();
 }
 
-module.exports = { gate, target, mergeTarget, WALK_BUDGET_MS, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
+module.exports = { gate, target, targets, mergeTarget, WALK_BUDGET_MS, readPr, viewerLogin, saysOk, textOk, ciNotGreen, findingOpen, asksOs, OS_RX, FINDING_FORM_RX };
