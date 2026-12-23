@@ -848,6 +848,18 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin edit by gh api --method PATCH" Bash command "gh api --method PATCH repos/o/m/contents/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin edit by gh api -X GET with a field" Bash command "gh api -X GET repos/o/m/contents/.claude-plugin/marketplace.json -f content=x" block
   # 2026-11-02: a reader after `; ` - the engine gave the space back and the read list missed the command word
+  # the control words of a shell and plain wrappers stand before the program (2026-12-23: a loop that only read was held)
+  tr_probe "mechanism-guard/core rule: pin read by inline python in a loop" Bash command "for m in \$M; do python3 -c \"import json,sys; [print(p['name']) for p in json.load(open('\$m/.claude-plugin/marketplace.json'))['plugins'] if 'x' in p['name']]\"; done" allow
+  tr_probe "mechanism-guard/core rule: pin read by cat in a loop" Bash command "for m in a b; do cat \$m/.claude-plugin/marketplace.json; done" allow
+  tr_probe "mechanism-guard/core rule: pin read in an if and its else" Bash command "if ! grep -q x m/.claude-plugin/marketplace.json; then echo; else head m/.claude-plugin/marketplace.json; fi" allow
+  tr_probe "mechanism-guard/core rule: pin read in a group" Bash command "{ cat m/.claude-plugin/marketplace.json; }" allow
+  tr_probe "mechanism-guard/core rule: pin read behind time" Bash command "time cat m/.claude-plugin/marketplace.json" allow
+  tr_probe "mechanism-guard/core rule: pin edit by sed -i in a loop" Bash command "for m in a b; do sed -i 's/v1/v2/' \$m/.claude-plugin/marketplace.json; done" block
+  tr_probe "mechanism-guard/core rule: pin edit by cp in a loop" Bash command "for m in a b; do cp x \$m/.claude-plugin/marketplace.json; done" block
+  tr_probe "mechanism-guard/core rule: pin edit by redirect in a loop" Bash command "for m in a b; do cat x > \$m/.claude-plugin/marketplace.json; done" block
+  tr_probe "mechanism-guard/core rule: pin edit by inline python in a loop" Bash command "for m in a; do python3 -c \"open('\$m/.claude-plugin/marketplace.json','w').write('x')\"; done" block
+  tr_probe "mechanism-guard/core rule: pin removal in an if" Bash command "if cat m/.claude-plugin/marketplace.json; then rm m/.claude-plugin/marketplace.json; fi" block
+  tr_probe "mechanism-guard/core rule: pin edit behind env" Bash command "env sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read after a semicolon (control)" Bash command "echo x; grep -n ref m/.claude-plugin/marketplace.json" allow
   tr_probe "mechanism-guard/core rule: pin edit after a semicolon" Bash command "echo x; sed -i 's/v1/v2/' m/.claude-plugin/marketplace.json" block
   # 2026-10-29, ported from the macOS instance: five rules that carry a core rule or harness mechanics.

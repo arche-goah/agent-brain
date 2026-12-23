@@ -960,7 +960,10 @@ if (require.main === module) {
   const flag = args.find((a) => a === '--window');
   // A guessed call (`status` as the transcript) printed the start state as if it were measured, and the session told its
   // operator so (macOS instance, 2026-11-23): a transcript that is not there is no verdict.
-  if (!tp || !fs.existsSync(tp)) {
+  // A folder is none either (review of #1255: it exists, the read failed, and the start state was printed).
+  let file = false;
+  try { file = fs.statSync(tp).isFile(); } catch (e) { /* not there */ }   // CHECK-OK: false says "not measured" below
+  if (!file) {
     console.error(`autonomous-mode: not measured - ${tp ? `no transcript at ${tp}` : 'no transcript named'}. Usage: node autonomous-mode.cjs <transcript.jsonl> [cwd] [--why|--trace|--window]`);
     process.exitCode = 2;
     return;
