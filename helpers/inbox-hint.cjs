@@ -74,15 +74,21 @@ function hint(root, session) {
   let cur = {};
   try { cur = JSON.parse(fs.readFileSync(cursorFile, 'utf8')); } catch (e) { cur = {}; }
   const mine = cur[session] || {};
-  const out = [];
-  let more = 0;
+  const seen = [];
   let others = 0;
   const own = wanted(root, session);
   for (const f of logs(root)) {
     const r = unread(f, mine[f]);
     mine[f] = r.offset;
-    for (const l of r.lines) { const duty = DUTY.test(l); if (own && !duty && !own(l)) { others++; continue; } if (out.length < MAX || (PAST_MAX.test(l) && out.length < 2 * MAX)) out.push(l.slice(0, 300)); else more++; }
+    for (const l of r.lines) { const duty = DUTY.test(l); if (own && !duty && !own(l)) { others++; continue; } seen.push({ l, i: seen.length, rank: PAST_MAX.test(l) ? 0 : duty ? 1 : 2 }); }
   }
+  // What needs an answer first, the newest first, shown in the order it came. The oldest 20 filled the bound before: a
+  // blocking finding behind 25 ordinary lines was only counted (measured 2026-12-23, review of #1209).
+  const best = [...seen].sort((a, b) => a.rank - b.rank || b.i - a.i);
+  const red = best.filter((x) => !x.rank).slice(0, 2 * MAX);
+  const kept = [...red, ...best.filter((x) => x.rank).slice(0, Math.min(MAX, 2 * MAX - red.length))];
+  const out = kept.sort((a, b) => a.i - b.i).map((x) => x.l.slice(0, 300));
+  const more = seen.length - out.length;
   cur[session] = mine;
   // One cursor set per session id, kept forever, grew without bound (macOS self-review of release 2.1.12,
   // 2026-12-10): a session stamps `_seen` at every prompt; a set not seen for KEEP_DAYS goes. A set from before the
@@ -179,8 +185,14 @@ function selftest() {
   assert.strictEqual(hint(root, 'all').split('\n').filter((l) => l.startsWith('  COMMENT')).length, MAX, 'comments that name a finding stay under the cap');
   fs.appendFileSync(log, Array.from({ length: 300 }, () => duty[0]).join('\n') + '\n');
   assert.strictEqual(hint(root, 'all').split('\n').filter((l) => l.startsWith('  CI-RED')).length, 2 * MAX, 'a storm of red CI is bounded too');
+  const old = 'COMMENT o/core https://f [a] t :: Finding: blocking';
+  fs.appendFileSync(log, [old, ...Array.from({ length: 60 }, (_, i) => `PR o/core #${i}: x`)].join('\n') + '\n');
+  const front = hint(root, 'all');
+  assert(front.includes(old) && front.includes('PR o/core #59: x') && !front.includes('PR o/core #0: x') && front.includes('and 41 more'), 'a finding and the newest lines stay, the oldest ordinary ones are counted');
+  fs.appendFileSync(log, [...Array.from({ length: 60 }, (_, i) => `PR o/core #${i}: x`), old].join('\n') + '\n');
+  assert(hint(root, 'all').includes(old), 'a finding behind 60 ordinary lines is shown');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 22 ok');
+  console.log('inbox-hint selftest: 24 ok');
 }
 
 if (require.main === module) {

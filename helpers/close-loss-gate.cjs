@@ -21,7 +21,13 @@
  *     by the reply classifier (field `hand_step` of its record of THIS reply, .claude-state/reply-classifier.jsonl);
  *     without such a record, a hand-step word (built-in "hand step", instance `hand_patterns`, negation guard);
  *   - a path inside a session scratchpad named in the reply (it ends with the session).
- * Instance data: .claude/rules/close-loss.json {"release_patterns", "hand_patterns"} - regexes;
+ *   - a release of THIS SESSION ("you can close this session") although no close ran in it: skill session-close leaves
+ *     a stamp under `.claude-state/` (scripts of step 2; read by helpers/close-stamp.cjs `closeRan`). Operator, 2026-12-22 (translated): "sessions
+ *     sometimes say 'you can close this session' although no close ran at all"; measured the same day over 8 days: 2 real
+ *     cases in 83 sessions, one with two unpushed commits. A phrase in quotes, or one that hangs on something still to
+ *     come ("after that you can close ..."), releases nothing now. A device ("you can shut down the Mac") is no session.
+ * Instance data: .claude/rules/close-loss.json {"release_patterns", "session_release_patterns", "later_words",
+ * "hand_patterns"} - regexes;
  * "repos" - more repo paths to measure (a leading ~ is the home directory).
  * Output: {"decision":"block","reason":"CLOSE-LOSS: ... Open: <items>"}. Fails open on unreadable input.
  *
@@ -37,12 +43,23 @@ const path = require('path');
 const { requestReading } = require('./reply-record.cjs');
 const { execFileSync } = require('child_process');
 const os = require('os');
+const { closeRan } = require('./close-stamp.cjs');
 const { isNotification, isAgentOrigin, isTranscriptRecord } = require('./turn-kind.cjs');
 
 const HOOK_ECHO = /^Stop hook feedback:/;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const BUILTIN_RELEASE = ['\\byou can (now )?(shut (it )?down|close (the session|everything)|end the session|turn (it|everything) off)\\b',
   '\\bsafe to (shut down|close the session|end the session)\\b'];
+const BUILTIN_SESSION = ['\\b(you (can|may) ((now|safely|simply|just|also) ){0,3}|feel free to )(close|end) ((this|the) (session|window|tab|terminal)|claude code)\\b',
+  '\\b(this|the) session (can|may) ((now|safely|simply|just|also) ){0,3}be (closed|ended)\\b', '\\bsafe to (close|end) (this|the) session\\b'];
+const BUILTIN_LATER = ['\\b(after that|afterwards|then|once(?! more\\b| again\\b)|when|until)\\b'];
+const QUOTED = /„[^“”"\n]*[“”"]|"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
+/** The sentence that releases this session now, or ''. */
+function sessionRelease(text, inst) {
+  const re = rx(BUILTIN_SESSION, inst.session_release_patterns), later = rx(BUILTIN_LATER, inst.later_words);
+  return String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(QUOTED, ' ').split(/(?<=[.!?])\s+|\n/)
+    .find((s) => { const m = re.exec(s); return m && !later.test(s.slice(0, m.index + m[0].length)); }) || '';
+}
 // "no hand step" names none (2026-10-28: a negated hand word blocked a clean close)
 const BUILTIN_HAND = ['(?<!\\bno )(?<!\\bwithout )\\bhand step\\b(?!-)'];
 // A line that starts with "! <command>" is a command for the operator's prompt by its form, in any language: it holds
@@ -179,6 +196,16 @@ function replyText(transcriptPath) {
   return last;
 }
 
+/** When the session began: the first timestamp of its transcript, or ''. */
+function sessionBegan(transcriptPath) {
+  const fd = fs.openSync(transcriptPath, 'r');
+  try {
+    const buf = Buffer.alloc(256 * 1024);
+    const m = /"timestamp":\s*"([^"]+)"/.exec(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+    return m ? m[1] : '';
+  } finally { fs.closeSync(fd); }
+}
+
 function unpushed(cwd) {
   try {
     const n = execFileSync('git', ['-C', cwd, 'rev-list', '--count', '@{u}..HEAD'],
@@ -189,12 +216,19 @@ function unpushed(cwd) {
 
 function judge(input) {
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // rules and state live at the project root; the shell may stand in a subfolder or a neighbor repo (2026-12-22)
+  const root = process.env.CLAUDE_PROJECT_DIR || cwd;
   if (!input.transcript_path) return null;
   const text = replyText(input.transcript_path);
   let inst = {};
-  try { inst = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
-  if (!rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
+  try { inst = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'rules', 'close-loss.json'), 'utf8')); } catch (e) { /* built-ins */ }
+  const ends = sessionRelease(text, inst);
+  if (!ends && !rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
+  const own = String(input.session_id || path.basename(input.transcript_path, '.jsonl'));
+  if (ends && !closeRan(root, own, sessionBegan(input.transcript_path))) {
+    open.push('no close ran in this session (skill session-close) - run it if the operator asked for the end, else drop the sentence and say what the close would still save');
+  }
   const home = os.homedir();
   const repos = [cwd, process.env.SHARED_MEMORY_REPO || path.join(home, 'Projects', 'brain-shared-memory'),
     ...(inst.repos || []).map((r) => String(r).replace(/^~(?=$|[\\/])/, home))];
@@ -207,7 +241,7 @@ function judge(input) {
     if (n) open.push(`${n} commit(s) not pushed in ${path.basename(key)}`);
   }
   const session = input.session_id || path.basename(input.transcript_path, '.jsonl');
-  const reading = classifierReading(cwd, session, text);
+  const reading = classifierReading(root, session, text);
   const hand = BANG.test(text) || (reading ? reading.hand_step
     : handNamed(text, [...BUILTIN_HAND, ...(inst.hand_patterns || [])], inst.negation_words, inst.negation_bridge_words));
   if (hand) open.push(`a hand step for the operator in the reply${reading && reading.hand_step ? ' (read by the reply classifier)' : ''}`);
@@ -219,7 +253,7 @@ function judge(input) {
     `or withhold the release and say what is awaited. Open: ${open.join('; ')}`;
 }
 
-module.exports = { judge, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
+module.exports = { judge, sessionRelease, replyText, BUILTIN_RELEASE, BUILTIN_HAND, BANG, rx, handNamed, recordOf };
 
 if (require.main === module) {
   let raw = '';

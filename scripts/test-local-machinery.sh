@@ -655,6 +655,13 @@ print(",".join(m.rule_key(r,i) for i,r in enumerate([{"id":"a"},{"pattern":"x"},
 [[ "$out" == "a,1,2" ]] && ok "rule-key-one-source" || bad "rule-key-one-source: $out"
 
 # an alpha on a DATA file (no wired item behind the key) has its date read too
+# a date in the instance or external section counts too (2026-12-22: one a week past its date was named by nobody)
+for sec in instance external; do
+  out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":\"2026-10-01\"}}}")
+  grep -q "past their date.*some-rules.json#row ($sec, until 2026-10-01)" <<< "$out" && ok "$sec-date-expired-loud" || bad "$sec-date-expired-loud: $out"
+  out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":\"2026-12-20\"},\".claude/rules/some-rules.json#undated\":{\"why\":\"w\",\"source\":\"s\"}}}")
+  grep -q 'past their date' <<< "$out" && bad "$sec-date-ahead-or-none-silent: $out" || ok "$sec-date-ahead-or-none-silent"
+done
 out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-01","why":"trial"}}}')
 grep -q 'past their date.*some-rules.json' <<< "$out" && ok "data-file-alpha-expired-loud" || bad "data-file-alpha-expired-loud: $out"
 out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-20","why":"trial"}}}')

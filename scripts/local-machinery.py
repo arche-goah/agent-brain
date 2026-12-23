@@ -1195,7 +1195,7 @@ MESSAGES = {
     "contradiction": "!! local machinery: {n} item(s) are declared in two contradicting places: {x} — decide which one is true and fix the other",
     "shadow": "!! local machinery: {n} instance item(s) shadow a core item of the same name: {x} — use the core one and remove the copy, or rename it if it is a different tool",
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired or declared: {x} — unwire the copy and its wiring now, and drop the declaration (the core carries it)",
-    "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
+    "expired": "!! local machinery: {n} declaration(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
     "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
     "deadid": "!! local machinery: {n} declaration(s) naming a rule id their rule file no longer carries: {x} — the rule went or was renamed; delete the declaration or point it at the rule that carries the deviation now",
@@ -1302,6 +1302,13 @@ def main(argv):
         until = str(d.get("until", "")) if isinstance(d, dict) else ""
         if (not until or until < a.today) and f"{ka} (" not in carried:
             found["expired"].append(f"{ka} (until {until or '?'})")
+    # A date in another section was read by nobody (macOS instance, 2026-12-22: 3 dated instance entries, one a week
+    # past its date, expired=0). There a date is optional; once written it counts.
+    for sec in ("instance", "external"):
+        for key, d in (decl.get(sec) or {}).items():
+            until = str(d.get("until") or "") if isinstance(d, dict) else ""
+            if until and until < a.today:
+                found["expired"].append(f"{key} ({sec}, until {until})")
 
     if a.list:
         for carrier, cmd in C.core_hooks:
