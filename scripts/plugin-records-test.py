@@ -55,11 +55,28 @@ with tempfile.TemporaryDirectory() as t:
     os.makedirs(this); os.makedirs(other)
     theirs, user = {"projectPath": other, "version": "1"}, {"scope": "user", "version": "2"}
     mine = {"projectPath": this, "version": "3"}
+    main = os.path.join(t, "this-brain")
+    tree = os.path.join(t, "tree")
+    os.makedirs(tree); os.makedirs(os.path.join(main, ".git", "worktrees", "tree"))
+    Path(tree, ".git").write_text(f"gitdir: {Path(main).as_posix()}/.git/worktrees/tree\n", encoding="utf-8")
+    gone = {"projectPath": this, "version": "4", "installPath": os.path.join(t, "gone")}
+    local = {"projectPath": this, "version": "5", "scope": "local"}
     cases = [[theirs, user], [theirs, user, mine], [theirs], []]
+    more = [[gone, user], [gone], [mine, local], [{"projectPath": 5, "version": "9"}, user]]
     node = out(["node", "-e", NODE, str(CORE / "helpers" / "plugin-records.cjs"), json.dumps([cases, this])]).strip()
     py = [(own_record(c, this) or {}).get("version") for c in cases]
     check(node == json.dumps(py, separators=(",", ":")) and py == ["2", "3", None, None],
           f"node and python name the same record: {node}")
+
+    def both(some, root):
+        n = json.loads(out(["node", "-e", NODE, str(CORE / "helpers" / "plugin-records.cjs"), json.dumps([some, root])]))
+        return n, [(own_record(c, root) or {}).get("version") for c in some]
+
+    n, p = both(more, this)
+    check(n == p == ["2", "4", "5", "2"], "a folder that is gone gives way to the user record, alone it is still named; "
+          f"local before project; a record of another shape is none: {n} {p}")
+    n, p = both([[theirs, mine], [theirs, user, mine], [theirs]], tree)
+    check(n == p == ["3", "3", None], f"a worktree has the records of its main checkout, no other project's: {n} {p}")
 
 # A reader that shows what it read: another project's record first, this brain's second, both installs on disk.
 with tempfile.TemporaryDirectory() as t:
@@ -95,13 +112,17 @@ with tempfile.TemporaryDirectory() as t:
 KNOWN = {
     "workflows/brain-scan.js": "names the file in a prompt, reads nothing",
 }
+ALSO = {"scripts/brain-update.sh": 2}   # recorded_sha, cached_version: every scope of this brain on purpose, a stale one must show
 for f in sorted([*CORE.glob("helpers/*"), *CORE.glob("scripts/*"), *CORE.glob("workflows/*")]):
     rel = f.relative_to(CORE).as_posix()
     if f.suffix not in (".py", ".cjs", ".js", ".sh") or "test" in f.name or f.name in ("portability-smoke.sh", "plugin_records.py"):
         continue
     text = f.read_text(encoding="utf-8", errors="replace")
-    if "installed_plugins.json" in text and rel not in KNOWN:
-        check(re.search(r"\bown_?[rR]ecord\(", text) is not None, f"{rel} picks the record through the one reader")
+    # per place, not per file: a second read in a file that uses the reader once passed unseen (review of #1230)
+    reads = len(re.findall(r"^(?!\s*(?:#|//|\*)).*installed_plugins\.json", text, re.M))
+    if reads and rel not in KNOWN:
+        calls = len(re.findall(r"\bown_?[rR]ecord\(", text))
+        check(calls >= reads - ALSO.get(rel, 0), f"{rel} picks the record through the one reader ({reads} read(s), {calls} call(s))")
 
 print(f"plugin-records-test: {'all passed' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)
