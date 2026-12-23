@@ -153,10 +153,10 @@ function oddNames(cmd, ps) {
       if (m[1] || m[2]) { put(m[1] || m[2]); continue; }
       if (named.lastIndex <= bare) continue;
       // `wait ... -p n`: the last -p of the line. By hand: as one pattern a line of many `wait` took seconds
-      const stop = t.slice(named.lastIndex).search(/[\n;]/); const to = stop < 0 ? t.length : named.lastIndex + stop;
-      let at = t.lastIndexOf('-p', to - 1); let x = null;
-      for (; at >= named.lastIndex; at = at ? t.lastIndexOf('-p', at - 1) : -1) { name.lastIndex = at; x = name.exec(t); if (x) break; }
-      if (x) { put(x[1]); named.lastIndex = at + x[0].length; } else bare = to;
+      const from = named.lastIndex; const stop = /[\n;]|$/g; stop.lastIndex = from; const to = stop.exec(t).index;
+      const part = t.slice(from, to); let x = null;
+      for (let at = part.lastIndexOf('-p'); at >= 0; at = at ? part.lastIndexOf('-p', at - 1) : -1) { name.lastIndex = from + at; x = name.exec(t); if (x) break; }
+      if (x) { put(x[1]); named.lastIndex = name.lastIndex; } else bare = to;
     }
     if (wide) for (const m of t.matchAll(/\bwait\s[^\n;]*/g)) for (const x of m[0].matchAll(/-p\s*(\w+)/g)) put(x[1]);
   };
@@ -392,14 +392,16 @@ function plainPs(cmd) {
 // that took something back - a number, a directory, the one call of the line -, so nothing of the first reading passes through a
 // rule of the second any more.
 let wide = false;
+let until = Infinity;   // the second reading's time: a gate that times out passes the call, so it stops by itself, keeps the first answer and holds
+const inTime = () => { if (Date.now() > until) throw new Error('it took too long'); };
 function targets(command, ps, cwd) {
   const out = reading(command, ps, cwd);
   if (!/\bmerge\b/i.test(String(command || ''))) return out;
   let more;
-  try { wide = true; more = reading(command, ps, cwd); } catch (e) {   // CHECK-OK: the first answer stays, and the command is held with the error's name
+  try { wide = true; until = Date.now() + 3000; more = reading(command, ps, cwd); } catch (e) {   // CHECK-OK: the first answer stays, and the command is held with the error's name
     if (/\bpr\s+merge\b/i.test(command)) out.blind.push(`gh pr merge, in a command this reader could not finish (${e.name}: ${e.message})`);
     return out;
-  } finally { wide = false; }
+  } finally { wide = false; until = Infinity; }
   const has = (list, t) => list.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase());
   const known = out.map((t) => t.nr);
   for (const t of more) if (!has(out, t)) out.push(t);
@@ -453,6 +455,7 @@ function reading(command, ps, cwd) {
   /** One text the shell runs, with the heredocs it runs. A text the parser cannot read to its end (an open quote): what
    *  the line names, as before. */
   function read(text, env, dir, loops, depth) {
+    inTime();
     if (depth > 4) return true;
     const doc = heredocs(text);
     const ok = walk(doc.text, env, dir, loops, depth);
@@ -661,6 +664,7 @@ function reading(command, ps, cwd) {
         if (words[a] === 'printf' && (args.some((x) => /\\(?!n)/.test(x)) || /%(?![sdbiq%])/.test(args[0] || ''))) { put(out.unread, 'gh pr merge, written by a printf format this reader does not work out'); return; }
         if (words[a] === 'printf' && args.length > 1 && /%/.test(args[0])) {   // printf fills its format once per round of values
           const [form, ...vals] = args; args = [];
+          if (vals.length > MAX_CALLS) { put(out.unread, CLOSED); put(out.blind, CLOSED); return; }   // each value is a round, and a written text may write again
           let left; do { left = vals.length; args.push(form.replace(/%(?:[-\d.]*[sdbiq]|%)/g, (x) => (x === '%%' ? '%' : vals.shift() || ''))); } while (vals.length && vals.length < left);   // a round that takes no value (`%%s`) is the last
         }
         read(args.join(ps ? '\n' : words[a] === 'printf' ? '' : ' ').replace(ps ? /$^/ : /\\n/g, '\n'), start(), null, [], depth + 1);
