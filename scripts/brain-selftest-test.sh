@@ -36,7 +36,7 @@ bad() { echo "  FAIL $*"; fails=$((fails + 1)); }
 mkdir -p "$TMP/brain/scripts" "$TMP/brain/.github/workflows" "$TMP/brain/docs"
 cd "$TMP/brain" || exit 1
 
-for s in called-by-ci run-by-a-script only-documented named-in-a-comment launched-by-mcp; do
+for s in called-by-ci run-by-a-script only-documented named-in-a-comment launched-by-mcp launched-by-launchd; do
   printf '#!/usr/bin/env bash\necho %s\n' "$s" > "scripts/$s.sh"
 done
 
@@ -57,6 +57,9 @@ printf 'The file scripts/only-documented.sh exists and is described here.\n' > d
 # An MCP server launcher: the client starts it from .mcp.json (measured 2026-10-09: it was
 # reported as "mentioned in documentation only").
 printf '{ "mcpServers": { "probe": { "command": "scripts/launched-by-mcp.sh" } } }\n' > .mcp.json
+# the same for a launchd job, and a suite in Node: its name is its trigger (2026-12-23: both were reported)
+mkdir -p config; printf '<plist><string>scripts/launched-by-launchd.sh</string></plist>\n' > config/job.plist
+printf 'process.exit(0);\n' > scripts/some-node-test.cjs
 
 # A hand tool wearing a fixture's name. The runner globs by name shape, so without a
 # contract it EXECUTES this; on a real instance the equivalent script queried physical
@@ -103,6 +106,12 @@ if listed launched-by-mcp; then
   bad "an MCP server launcher named in .mcp.json is reported as untriggered"
 else
   ok "a launcher in .mcp.json counts as wiring"
+fi
+
+if listed launched-by-launchd || grep -aq some-node-test <<<"$section"; then
+  bad "a launchd job's script or a suite in Node is reported as untriggered: $(grep -aE 'launchd|some-node' <<<"$section")"
+else
+  ok "a launchd job counts as wiring, and a suite in Node is no mechanism"
 fi
 
 # --- NEGATIVE: the half that a silent detector would also pass ----------------
@@ -196,4 +205,4 @@ rm -rf "$TMP/brain/scripts/hooks" "$TMP/brain"/scripts/*by-*-gate* "$TMP/brain/s
 
 echo
 if (( fails )); then echo "brain-selftest-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-selftest-test: all 12 checks passed"
+echo "brain-selftest-test: all 13 checks passed"

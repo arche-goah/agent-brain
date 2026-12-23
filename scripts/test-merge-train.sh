@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fixture for scripts/merge-train.sh: a bare origin with main and three PR branches (two clean, one that
 # conflicts with the first), a stub gh that maps PR numbers to branches. Both directions.
-# covers: merge-train
+# covers: merge-train member-verdicts train-freeze
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 S="$ROOT/scripts/merge-train.sh"

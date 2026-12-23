@@ -448,7 +448,7 @@ for d in ("core/scripts", "core/helpers", "scripts", "scripts/hooks"):
 # Three naming shapes are in use; all three are the fixture layer, not a mechanism.
 def is_fixture(name):
     return (name.startswith("test-")
-            or name.endswith(("-test.sh", "-test.py")))
+            or name.endswith(("-test.sh", "-test.py", "-test.cjs")))
 
 
 names = {os.path.basename(t): t for t in targets
@@ -515,7 +515,8 @@ found = 0
 for n, t in sorted(names.items(), key=lambda kv: kv[1]):
     # `.mcp.json` launches MCP servers: a script named there IS wired. It counted as "doc"
     # and a server launcher was reported as never invoked (measured 2026-10-09).
-    kinds = {("wired" if r.endswith(("settings.json", ".mcp.json")) or "stop-checks" in r else
+    # A launchd `.plist` starts what it names (2026-12-23: a watcher that runs from one was "never invoked").
+    kinds = {("wired" if r.endswith(("settings.json", ".mcp.json", ".plist")) or "stop-checks" in r else
               "ci" if r.endswith((".yml", ".yaml")) else
               "called" if r.endswith((".sh", ".py", ".cjs", ".js")) else "doc")
              for r in refs[n]}
