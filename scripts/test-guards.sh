@@ -854,6 +854,18 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin read in an if and its else" Bash command "if ! grep -q x m/.claude-plugin/marketplace.json; then echo; else head m/.claude-plugin/marketplace.json; fi" allow
   tr_probe "mechanism-guard/core rule: pin read in a group" Bash command "{ cat m/.claude-plugin/marketplace.json; }" allow
   tr_probe "mechanism-guard/core rule: pin read behind time" Bash command "time cat m/.claude-plugin/marketplace.json" allow
+  # a quoted text in front of a read is data (finding of a Windows instance, 2026-12-23): its separators, blanks and slashes
+  # started a command of their own, and a plain read behind it was held
+  tr_probe "mechanism-guard/core rule: pin read by gh api behind a quoted path" Bash command 'W="C:/x/scratch"; gh api "repos/o/m/contents/.claude-plugin/marketplace.json?ref=main" > "$W/base.json"; gh api "repos/o/m/contents/.claude-plugin/marketplace.json?ref=abc" > "$W/head.json"' allow
+  tr_probe "mechanism-guard/core rule: pin read by gh api behind a quoted path with a blank" Bash command 'W="C:/Program Files/x"; gh api "repos/o/m/contents/.claude-plugin/marketplace.json"' allow
+  tr_probe "mechanism-guard/core rule: pin read by cat behind a quoted separator" Bash command 'echo "one; two"; cat "m/.claude-plugin/marketplace.json"' allow
+  tr_probe "mechanism-guard/core rule: pin read by cat behind a quoted bracket" Bash command "echo 'one (two'; cat 'm/.claude-plugin/marketplace.json'" allow
+  tr_probe "mechanism-guard/core rule: pin edit by sed -i behind a quoted path" Bash command 'W="C:/x/scratch"; sed -i s/a/b/ "m/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin edit by redirect behind a quoted path" Bash command 'W="C:/x/scratch"; echo x > "m/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin edit by cp behind a quoted separator" Bash command 'echo "one; two"; cp a "m/.claude-plugin/marketplace.json"' block
+  tr_probe "mechanism-guard/core rule: pin edit by gh api behind a quoted separator" Bash command 'echo "one; two"; gh api -X PUT "repos/o/m/contents/.claude-plugin/marketplace.json" -f content=x' block
+  tr_probe "mechanism-guard/core rule: pin edit inside a quoted substitution with quotes of its own" Bash command 'echo "$(grep "x" m; sed -i s/a/b/ "m/.claude-plugin/marketplace.json")"' block
+  tr_probe "mechanism-guard/core rule: pin edit behind an escaped quote" Bash command 'echo "a\\"; sed -i s/a/b/ "m/.claude-plugin/marketplace.json"' block
   # an inline script over several lines is one word: its line breaks and semicolons are no command boundary (the hold of
   # 2026-12-23, and 5 more of the 28 since 2026-12-01)
   tr_probe "mechanism-guard/core rule: pin read by inline python over several lines" Bash command "for m in \$M; do python3 -c \"

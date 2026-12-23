@@ -27,6 +27,8 @@
  * the harness bounds it (timeout_ms).
  * `needless_when: "<reader>"` = in a permission mode that opens no dialog the rule passes a command for which that
  * reader of helpers/text-in-command.cjs finds nothing to protect.
+ * `quoted_data_unless: "<JS regex>"` = a quoted text that does not match it is data: a separator, blank or `/` in it
+ * starts no command for the pattern (quotedData below).
  * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
  * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
@@ -131,6 +133,16 @@ function literalPipes(cmd) {
   return out;
 }
 
+// `quoted_data_unless`: a quoted text that does not match it is data to the rule. A pattern cannot know that a `;`, a
+// bracket, a blank or a `/` stands inside quotes: it starts there, and from then on every quote pairs off by one, so a plain read
+// behind `W="C:/x y"` or `echo "one; two"` was held (measured 2026-12-23 on a Windows instance). Those characters become
+// `_`. Where the quotes cannot be told apart for certain - an escaped quote, a command substitution inside double
+// quotes, a text over several lines - the command stays as written, and so does the verdict.
+function quotedData(cmd, unless) {
+  if (/\\["'`]|"[^"\n]*(?:\$\(|`)/.test(cmd)) return cmd;
+  return cmd.replace(/"[^"\n]*"|'[^'\n]*'/g, (m) => (unless.test(m) ? m : m.replace(/[\s;&|(){}/]/g, '_')));
+}
+
 // A byte-order mark is read past (Windows editors write one); a rules file that exists but still does not parse is
 // recorded in `unreadable` and named by `--check` - before, it dropped every rule in it without a word (audit-audit
 // 2026-12-14 AA-6). Like a broken rule it holds nothing (Fewest holds).
@@ -162,7 +174,10 @@ function compile(list, source) {
         // `command_word` alone: the line runs that program. With a `pattern` too: it runs it AND the pattern matches
         // (a rule about HOW it is run, e.g. without --fast, keeps its pattern for that part).
         const cw = r.command_word ? toRegExp(String(r.command_word)) : null;
-        const pre = r.pattern ? quick(toRegExp(String(r.pattern))) : null;
+        const re = r.pattern ? quick(toRegExp(String(r.pattern))) : null;
+        const unless = r.quoted_data_unless ? toRegExp(String(r.quoted_data_unless)) : null;
+        // it only releases: a command the pattern passes as written is never held for its blanked text
+        const pre = re && unless ? { test: (t) => re.test(t) && re.test(quotedData(t, unless)) } : re;
         return { re: pre || cw, was: r.was, instead: r.stattdessen || r.instead,
                  test: cw ? (c) => commandWords(c).some((w) => cw.test(w.split(/[\\/]/).pop())) && (!pre || pre.test(c))
                    : undefined,
