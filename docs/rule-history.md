@@ -138,7 +138,10 @@ Wording before the context diet of 2026-10-20, verbatim. The rule file now carri
    and turns into a prompt or a denial. Issue commands one by one; work in another directory
    through the tool's own flag (`git -C <abs-path> push`), never through `cd … &&`. Multi-line
    content goes into a file that is then run or applied — no shell heredocs, which also
-   trip the harness's obfuscation heuristics.
+   trip the harness's obfuscation heuristics. (2026-12-23: measured on the macOS instance, the two holds behind this
+   sentence were the first and fourth most frequent of all, 461 and 136 of 3138 refused calls in 14 days. In auto mode
+   Claude Code opens no dialog for `cat > file <<X`, and a message opens one only when its words complete an ask rule:
+   there the holds look for that ground first, `helpers/text-in-command.cjs`.)
 9. **A PR is opened together with its CI watch** (operator decision 2026-10-09): whoever
    opens a pull request arms `core/scripts/ci-watch.sh pr <repo> <n>` in the same turn
    (background) and reads the result before calling the PR ready. **Never in the foreground** (operator 2026-10-13): a core run takes

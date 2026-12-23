@@ -25,6 +25,8 @@
  * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
  * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
  * the harness bounds it (timeout_ms).
+ * `needless_when: "<reader>"` = in a permission mode that opens no dialog the rule passes a command for which that
+ * reader of helpers/text-in-command.cjs finds nothing to protect.
  * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
  * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
@@ -173,7 +175,7 @@ function compile(list, source) {
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null,
-                 ownPr: r.own_pr === true };
+                 ownPr: r.own_pr === true, needlessWhen: r.needless_when || null };
       } catch (e) {
         broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
         return null;
@@ -589,6 +591,7 @@ process.stdin.on('end', () => {
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
       if (!targets.some((t) => r.prRepos.includes(t))) continue;
     }
+    if (r.needlessWhen && require('./text-in-command.cjs').needless(r.needlessWhen, cmd, hin.permission_mode, project)) continue;
     if (r.ownPr && !marker && ownPr(cmd, project, hinTool === 'PowerShell')) continue;
     held = true;
     let missing = [];

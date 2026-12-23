@@ -28,7 +28,7 @@
    2026-10-07): one command per call; another directory through the tool's own flag
    (`git -C <abs-path> push`), never `cd … &&`; multi-line content goes into a file — no
    shell heredoc that writes or feeds a shell; an interpreter reading its script from one
-   (`python3 - <<X`, `node - <<X`) is fine (2026-12-06).
+   (`python3 - <<X`, `node - <<X`) is fine (2026-12-06), in auto mode a temp file too (2026-12-23).
 9. **A PR is opened together with its CI watch** (2026-10-09; every push that starts a
    run — PR branch, merge, tag — likewise, 2026-10-13): arm `core/scripts/ci-watch.sh
    pr|ref` in the same turn, **never in the foreground**, and read the verdict before
