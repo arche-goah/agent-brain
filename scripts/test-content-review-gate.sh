@@ -699,6 +699,7 @@ probe "a squash in combined short flags into train/next is held" "gh pr merge 5 
 probe "a squash given as --squash=true into train/next is held" "gh pr merge 5 -R o/r --squash=true" block
 probe "a merge into train/next that names no method is held" "gh pr merge 5 -R o/r --auto" block
 probe "a squash inside bash -c into train/next is held" "bash -c 'gh pr merge 5 -R o/r --squash'" block
+probe "a squash inside a trap into train/next is held" "trap 'gh pr merge 5 -R o/r --squash' EXIT" block
 probe "control: a flag value or a later command's -r does not hold" "gh pr merge 5 -R o/r -m -t -s && git pull -r" allow
 probe "control: combined short flags with the merge method pass" "gh pr merge 5 -R o/r -dm" allow
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""

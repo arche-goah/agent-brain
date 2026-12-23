@@ -979,9 +979,10 @@ function mergeMethods(w) {
 }
 
 function checkMerge(cmd, ps, cwd) {
-  const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
-  if (hits === null ? !/\bgh(?:\.exe)?\s+pr\s+merge\b/i.test(cmd) : !hits.length) return 0;
+  if (!/\bmerge\b/i.test(cmd)) return 0;
   const all = require('./merge-targets.cjs').targets(cmd, ps, cwd);   // the one reader of a merge target (review of #1057)
+  if (!all.length && !all.unread.length) return 0;
+  const hits = invocations(cmd, ps, 'gh', ['pr'], ['merge']);   // its words, for the merge method
   if (!all.length) { console.error('content-review-gate: no repo and number in the command, nothing checked'); return 0; }
   for (const t of all) { const rc = checkMergeOf(t, hits, cmd, ps, cwd); if (rc) return rc; }
   return 0;
@@ -1002,7 +1003,7 @@ function checkMergeOf(t, hits, cmd, ps, cwd) {
     // (release 2.1.14, #994 squash-merged). The wrong merge method is refused here, before anything is written.
     // Read from the parsed words (quotes, comments, `;`/`&&` neighbours, PowerShell and `bash -c` handled by the shared
     // tokenizer); only an unparseable command (a heredoc) falls back to the raw text, quotes and comments taken out.
-    const ok = hits === null
+    const ok = !hits || !hits.length   // none: the call stands in a text these words do not reach (a trap)
       ? (() => {
         const bare = String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
         return /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(bare) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(bare);

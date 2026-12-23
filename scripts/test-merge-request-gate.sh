@@ -498,6 +498,7 @@ hpr() { node -e 'process.stdout.write(JSON.stringify({body: "feat: x", headRefOi
 F1='**Content review at head `abc1234`**\n**Finding (builder: the author side) — the guard misses x** <!-- instance-key: 0123456789 -->'
 hpr abc1234def0 "[\"$F1\"]"
 probe "another instance's finding at this head" "$M" block
+probe "  ... the merge in a trap is checked too (fourth review of #1231)" "trap '$M' EXIT" block
 probe "  ... a marker names where it closed" "$M # FINDING-CLOSED: answered in the thread, not a defect" allow
 hpr fff0000aaa0 "[\"$F1\"]"
 probe "the head moved past the finding" "$M" allow

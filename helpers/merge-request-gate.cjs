@@ -37,18 +37,10 @@
  * INPUT IS READ TO ITS END, never on a timer (see file-guard.cjs for the measured reason).
  */
 const { execFileSync } = require('child_process');
-const { invocations } = require('./published-text.cjs');
 const { keyFor, selfId } = require('./instance-key-gate.cjs');
 
 const OS_RX = { darwin: /\bmac\s?os\b|\bmac\b/i, win32: /\bwindows\b|\bwin\b/i, linux: /\blinux\b/i };
 const ASK_RX = /counter-?check|\bplease\b|\b(run|check|test|verify)\b/i;
-const MERGE_RX = /(^|[;&|(]\s*|\s)gh\s+pr\s+merge\b/;
-
-function merges(cmd, ps) {
-  const hit = invocations(cmd, ps, 'gh', ['pr'], ['merge']);
-  return hit === null ? MERGE_RX.test(cmd) : hit.length > 0;
-}
-
 // Which PRs the command merges: helpers/merge-targets.cjs, the one reader for all merge gates.
 const { targets, mergeTarget } = require('./merge-targets.cjs');
 const target = (cmd, ps, cwd) => targets(cmd, ps, cwd)[0] || null;
@@ -363,11 +355,12 @@ function tooSlow(t, pr) {
 function gate(input) {
   if (!input || !['Bash', 'PowerShell'].includes(input.tool_name)) return 0;
   const cmd = String((input.tool_input && input.tool_input.command) || '');
-  if (!merges(cmd, input.tool_name === 'PowerShell')) return 0;
+  if (!/\bmerge\b/i.test(cmd)) return 0;
+  const all = targets(cmd, input.tool_name === 'PowerShell', input.cwd);
+  if (!all.length && !all.unread.length) return 0;   // the reader's word is the gate's: a question of its own in front missed a trap (fourth review of #1231)
   deadline = Date.now() + WALK_BUDGET_MS;
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
-  const all = targets(cmd, input.tool_name === 'PowerShell', input.cwd);
   if (all.blind.length) {
     console.error(
       `BLOCKED (merge-request-gate): this call merges a PR whose number or repo is known only while it runs: ${all.blind.join(' | ')}\n` +

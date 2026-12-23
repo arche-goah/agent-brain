@@ -194,6 +194,42 @@ check('... used inside the chain', `n=1; cd ${clone} && n=5 && gh ${M} $n -R o/r
 check('... or behind ||', `true || n=1; gh ${M} $n -R o/r`, '!', ...H);
 check('a text that cannot be taken apart is said', `echo "open; gh ${M} $n`, '?', ...H);
 
+// fourth review (cd189023): a write that stands where the walk reads no assignment takes the name out of the whole command
+for (const [name, line] of Object.entries({
+  'a trap between the commands': `n=1; trap 'n=5' DEBUG; gh ${M} $n`, 'a trap on an error': `n=1; trap 'n=5' ERR; false; gh ${M} $n`,
+  '$[ ]': `n=1; : $[n=5]; gh ${M} $n`, '$[ ] with blanks': `n=1; : $[ n = 5 ]; gh ${M} $n`, 'a subscript': `n=1; a[n=5]=x; gh ${M} $n`,
+  'a subscript that is read': `n=1; : \${a[n=5]}; gh ${M} $n`, 'an offset': `n=1; x=abc; : \${x:n=5:1}; gh ${M} $n`,
+  '[[ ]] with a number test': `n=1; [[ n=5 -eq 5 ]]; gh ${M} $n`, 'a text that is counted later': `n=1; x='n=5'; ((x)); gh ${M} $n`,
+  'declare -i of another name': `n=1; declare -i x='n=5'; gh ${M} $n`, 'a name put together': `n=1; x=n; read "$x" <<< 5; gh ${M} $n`,
+  '... by printf -v': `n=1; x=n; printf -v "$x" %s 5; gh ${M} $n`, 'a file number': `n=1; exec {n}>&1; gh ${M} $n`,
+  'a counting loop of another name': `n=1; for ((i=0; n=5, i<1; i++)); do :; done; gh ${M} $n`, 'a heredoc that counts': `n=1; cat <<E\n$((n=5))\nE\ngh ${M} $n`,
+  'a heredoc that sets': `n=; cat <<E\n\${n:=5}\nE\ngh ${M} $n`,
+  'a set again behind it': `n=1; trap 'n=5' DEBUG; n=7; gh ${M} $n`,
+})) check(`only while it runs: ${name}`, `${line} -R o/r`, '!', ...H);
+check('a case branch inside $( )', `n=8; n=$(case $n in 5) n=7;; *) n=7 gh ${M} $n -R o/r;; esac; echo 8); gh ${M} $n -R o/r`, '!', ...H);
+for (const [name, line] of Object.entries({
+  'the variable object': '$n = 1; (Get-Variable n).Value = 5', '... kept': '$n = 1; $v = Get-Variable n; $v.Value = 5', '... its name in quotes': "$n = 1; (Get-Variable 'n').Value = 5",
+  '... its name in a variable': "$n = 1; $k = 'n'; (Get-Variable $k).Value = 5", 'gv': '$n = 1; (gv n).Value = 5', '-PipelineVariable': '$n = 1; 5 | % { $_ } -PipelineVariable n | Out-Null',
+  'the provider path': "$n = 1; Set-Content 'variable:n' 5", 'a parameter with a default': '$n = 1; & { param($n = 5) x }', 'set in a block too': '$n = 1; 5 | % { $n = $_ }',
+})) check(`PowerShell, only while it runs: ${name}`, `${line}; gh ${M} $n -R o/r`, '!', ...P);
+// controls: a block, a word or a flag that cannot touch the name costs nothing
+for (const [name, line] of Object.entries({
+  'Where-Object': '$n = 5; ls | Where-Object { $_.Name }', '%': '$n = 5; 1,2 | % { echo $_ }', 'Sort-Object': '$n = 5; ls | Sort-Object { $_.Length }',
+  'catch': '$n = 5; try { x } catch { y }', 'a function': '$n = 5; function log($t) { echo $t }; log a', 'the name in a text': '$n = 5; Write-Host "merge n $n"', 'the flag -n': '$n = 5; git log -n 1',
+})) check(`control: PowerShell, ${name}`, `${line}; gh ${M} $n -R o/r`, 'o/r#5', ...P);
+check('control: the name pr', `for pr in 5 6; do echo "pr $pr"; gh ${M} $pr -R o/r --body "pr=$pr"; done`, '!', ...H);
+check('control: the name pr, no write of it in a text', `for pr in 5 6; do echo "pr $pr"; gh ${M} $pr -R o/r; done`, 'o/r#5 o/r#6', ...H);
+check('control: PowerShell, the name pr', `foreach ($pr in 5,6) { gh ${M} $pr -R o/r }`, 'o/r#5 o/r#6', ...P);
+check('control: a comparison is no write', `n=5; [[ "$n" == 5 ]]; [ "$n" = 5 ]; gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('control: a trap that cleans up', `n=5; trap 'rm -f x' EXIT; gh ${M} $n -R o/r`, 'o/r#5', ...H);
+// a text handed to another shell
+check('PowerShell: iex', `iex 'gh ${M} 5 -R o/r'`, 'o/r#5', ...P);
+check('PowerShell: iex with a value', `$n = 5; Invoke-Expression "gh ${M} $n -R o/r"`, 'o/r#5', ...P);
+check('PowerShell: cmd /c', `cmd /c "gh ${M} 5 -R o/r"`, 'o/r#5', ...P);
+check('powershell -Command', `powershell -NoProfile -Command "gh ${M} 5 -R o/r"`, 'o/r#5', ...H);
+check('... in PowerShell', `pwsh -c 'gh ${M} 5 -R o/r'`, 'o/r#5', ...P);
+check('a trap that merges', `trap 'gh ${M} 5 -R o/r' EXIT`, 'o/r#5', ...H);
+
 // Random programs, run by the real shell with a stand-in gh and read by targets(): an answer without a note names what the
 // shell merges. Three reviews found wrong numbers by hand, form by form; this finds the next one. MERGE_FUZZ=<n>:<seed>.
 {
@@ -205,7 +241,9 @@ check('a text that cannot be taken apart is said', `echo "open; gh ${M} $n`, '?'
   const cond = () => pick(['true', 'false', '[ "$n" = 5 ]', '[ -n "$m" ]']);
   const set = () => pick([() => `${v()}=${num()}`, () => `${v()}=${num()}`, () => `${v()}=${num()}`, () => `${v()}=$${v()}`, () => `export ${v()}=${num()}`,
     () => `unset ${v()}`, () => `${v()}=${num()} true`, () => `: \${${v()}:=${num()}}`, () => `read ${v()} <<< ${num()}`, () => `((${v()}=${num()}))`,
-    () => `printf -v ${v()} %s ${num()}`, () => `let ${v()}=${num()}`, () => `${v()}+=1`, () => `declare ${v()}=${num()}`])();
+    () => `printf -v ${v()} %s ${num()}`, () => `let ${v()}=${num()}`, () => `${v()}+=1`, () => `declare ${v()}=${num()}`,
+    () => pick([`: $[${v()}=${num()}]`, `a[${v()}=${num()}]=x`, `: \${a[${v()}=${num()}]}`, `[[ ${v()}=${num()} -eq 1 ]]`, `y='${v()}=${num()}'; ((y))`, `trap '${v()}=${num()}' DEBUG`, `trap '${v()}=${num()}' ERR`,
+      `y=${v()}; read "$y" <<< ${num()}`, `declare -i y='${v()}=${num()}'`])])();
   const text = () => pick([() => `${set()}; gh ${M} $n -R o/r`, () => `gh ${M} $n -R o/r`, () => `gh ${M} $m -R o/r`])();
   const stmt = (d) => {
     const s = () => stmt(d - 1); const one = () => s().split('\n')[0];
