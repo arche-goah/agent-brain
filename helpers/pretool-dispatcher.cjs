@@ -33,7 +33,7 @@
  *    ({"record": {"<gate>.cjs": "<why, whose word, until when>"}}). Its hold then lets the call pass and is written to
  *    .claude-state/gate-records.jsonl; scripts/gate-health.py reads it. A gate the row does not mark (file, secret, live
  *    system, merge) cannot be switched here: the entry is ignored and named. An unreadable file switches nothing.
- *  - THE DISPATCHER'S OWN TIMEOUT in hooks.json is the SUM of the gates' timeouts (505 s), never shorter; each gate keeps
+ *  - THE DISPATCHER'S OWN TIMEOUT in hooks.json is the SUM of the gates' timeouts (515 s), never shorter; each gate keeps
  *    its own limit inside. The dispatcher itself is wired with onFailure "block": if it dies, the call is held.
  *  - TIMING PER GATE (hooks/hook-timing.cjs, #903): one start and one end line per gate in the same log, `via` set to
  *    this file; a gate the dispatcher stops at its timeout writes `ev: "timeout"` and no end - the report counts it
