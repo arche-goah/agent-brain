@@ -270,6 +270,22 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   console.log(`  ${ms > 1500 ? 'FAIL' : 'OK  '} 300 merges in one clone ask git once: ${ms} ms`);
 }
 
+// delta read of #1231 at 35a0fd76: a script written and run in one command was seen on a line of its own only
+{
+  const doc = `cat > m.sh <<'E'\ngh ${M} 5 -R o/r --merge\nE\n`;
+  for (const run of ['bash m.sh', 'chmod +x m.sh && ./m.sh', 'chmod +x m.sh && bash m.sh', 'chmod +x m.sh; bash m.sh', 'cd . && bash m.sh 2>&1 | tail -5', '[ -f m.sh ] && sh m.sh', 'true && source ./m.sh',
+    '( bash m.sh )', '/bin/bash m.sh', 'S=m.sh; bash $S', 'bash -x -o pipefail m.sh', 'timeout 60 ./m.sh', 'A=1 ./m.sh', 'if true; then ./m.sh; fi', 'x=$(bash m.sh)', 'bash -c "./m.sh"', 'nice -n 19 bash ./m.sh > log']) check(`a script written and run: ${run}`, doc + run, 'o/r#5');
+  check('... on the line that writes it', `cat > m.sh <<'E' && bash m.sh\ngh ${M} 5 -R o/r\nE`, 'o/r#5');
+  for (const no of ['cat m.sh', 'git add m.sh && git commit -m x', 'bash other.sh', 'bash gen.sh > m.sh', 'bash run.sh m.sh', 'chmod +x m.sh', 'S=m.sh; cat $S']) check(`control: written, not run: ${no}`, doc + no, '');
+  check('builtin cd', `cd ${clone}; builtin cd ${home}; gh ${M} 5`, 'o/home#5');
+  check('command cd', `cd ${clone} && command cd ${home} && gh ${M} 5`, 'o/home#5');
+  check('control: a function that neither moves nor merges', `say() { echo "$1 }"; }; cd ${clone}; gh ${M} 5`, 'o/r#5');
+  check('a function in quoted `$( )` that merges after its cd', `echo "$(f() { gh ${M} 5; }; cd ${home}; f)"`, '?', false, clone);
+  check('control: die', `die() { echo "$1" >&2; exit 1; }; cd ${clone} || die no; gh ${M} 5`, 'o/r#5');
+  check('control: a test beside an echo of the name', `n=5; [ $n -eq 5 ] && echo "n=$n"; gh ${M} $n -R o/r`, 'o/r#5');
+  check('control: ... and [[ ]]', `n=5; [[ $n == 5 ]] && echo "n=$n"; gh ${M} $n -R o/r`, 'o/r#5');
+}
+
 // Random programs, run by the real shell with a stand-in gh and read by targets(): an answer without a note names what the
 // shell merges. Three reviews found wrong numbers by hand, form by form; this finds the next one. MERGE_FUZZ=<n>:<seed>.
 {
