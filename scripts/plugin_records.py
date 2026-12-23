@@ -9,8 +9,11 @@ a second project — while its own install was 2.0.0; brain-update had the same 
 Precedence follows Claude Code's own: a record for this brain's project (local or project scope)
 over the user record. A record of another project is never this brain's.
 
-`plugin_skills` (2026-12-22) stands on it: the skills the installed and enabled plugins bring into this brain, for every
-check that asks what a session is offered.
+`plugin_roots` stands on it: the folder of every plugin enabled and installed for this brain; `plugin_skills`
+(2026-12-22), the skills they bring, for every check that asks what a session is offered; `in_plugins`, whether one of
+them ships a file of that name, for the checks that ask whether a carrier a rule names exists.
+
+  plugin_records.py missing <brain> <file name>...   prints the names no plugin of this brain ships, one per line
 """
 import os
 import sys
@@ -33,8 +36,8 @@ def own_record(records, brain):
     return user[0] if user else None
 
 
-def plugin_skills(brain):
-    """{plugin name: {skill name: path of its SKILL.md}} of every plugin that is enabled for `brain` and installed for it."""
+def plugin_roots(brain):
+    """{plugin name: its folder} of every plugin that is enabled for `brain` and installed for it."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import json_file
     import settings_layers
@@ -55,5 +58,33 @@ def plugin_skills(brain):
         path = Path(record["installPath"].replace("\\", "/"))
         name = load(path / ".claude-plugin" / "plugin.json").get("name")
         if name:
-            out.setdefault(name, {}).update({p.parent.name: p for p in path.glob("skills/*/SKILL.md")})
+            out[name] = path
     return out
+
+
+def plugin_skills(brain):
+    """{plugin name: {skill name: path of its SKILL.md}} of the same plugins."""
+    return {name: {p.parent.name: p for p in root.glob("skills/*/SKILL.md")} for name, root in plugin_roots(brain).items()}
+
+
+def in_plugins(brain, names):
+    """The `names` (file names) that a plugin of `brain` ships, in any folder. The core's own plugin does not count: a
+    core carrier is looked up in core/, and the installed copy can be of another version."""
+    left, found = set(names), set()
+    for plugin, root in plugin_roots(brain).items() if left else ():
+        if plugin == "brain-core":
+            continue
+        for _, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", ".venv")]
+            found |= left.intersection(files)
+        if found == left:
+            break
+    return found
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3 or sys.argv[1] != "missing":
+        sys.exit("usage: plugin_records.py missing <brain> <file name>...")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    have = in_plugins(sys.argv[2], sys.argv[3:])
+    print("\n".join(n for n in sys.argv[3:] if n not in have))
