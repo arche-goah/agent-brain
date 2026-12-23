@@ -40,7 +40,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
+const { transcriptLines, isNotification, isSkillExpansion, isTypedSkill, typedCommand, isAgentOrigin, isTranscriptRecord, queuedHumanPrompt, operatorWords, FRAMES, LOCAL } = require('./turn-kind.cjs');
 
 // The short mode words, the same in every language (operator 2026-11-02, question tool: "auto mode" / "ask mode").
 // "auto mode" counts only at the start of a sentence that is no question - Claude Code calls its own permission
@@ -498,7 +498,7 @@ function leavesWithOrder(w, record, text) {
 function promptModes(transcriptPath, cwd) {
   const w = words(cwd);
   let lines;
-  try { lines = fs.readFileSync(transcriptPath, 'utf8').split('\n'); } catch (e) { return []; }
+  try { lines = transcriptLines(transcriptPath); } catch (e) { return []; }
   const out = [];
   let state = w.initial;
   const askIds = new Set();
