@@ -67,6 +67,15 @@ out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"until\":\"2026-10-01\",\"why\":\
 grep -q 'past their date' <<< "$out" && ok "alpha-expired-loud" || bad "alpha-expired-loud: $out"
 out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"why\":\"no date\"}}}")
 grep -q 'past their date' <<< "$out" && ok "alpha-without-date-loud" || bad "alpha-without-date-loud: $out"
+# one reading of a date (reviews of #1266): a date ahead is never past, whatever stands around it; one nobody can read is, and says why
+for d in "2026-10-20 " " 2026-10-20" "2026-10-20T10:00" "2026-10-20 10:00"; do
+  out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"kind\":\"test\",\"record\":\"o/r#1\",\"until\":\"$d\",\"why\":\"alpha\"}}}")
+  [[ -z "$out" ]] && ok "alpha-date-ahead-silent '$d'" || bad "alpha-date-ahead-silent '$d': $out"
+done
+for d in 20271001 2026-13-40 soon; do
+  out=$(mk "$D_HOOK" '' "{\"alpha\":{\"$DEV/\":{\"kind\":\"test\",\"record\":\"o/r#1\",\"until\":\"$d\",\"why\":\"alpha\"}}}")
+  grep -q "no readable date: '$d'" <<< "$out" && ok "alpha-date-unreadable-said $d" || bad "alpha-date-unreadable-said $d: $out"
+done
 out=$(mk "$CORE_HOOK" "[{\"cmd\":\"$DEV/helpers/g.cjs\"}]" '')
 grep -q 'run from outside' <<< "$out" && grep -q 'g.cjs' <<< "$out" && ok "stop-check-outside-counted" || bad "stop-check-outside-counted: $out"
 
@@ -665,7 +674,7 @@ for sec in instance external; do
   grep -q 'past their date' <<< "$out" && bad "$sec-date-ahead-or-none-silent: $out" || ok "$sec-date-ahead-or-none-silent"
   # a JSON number sorts above every date as text, and was never past (Windows review of #1221)
   out=$(mk "$CORE_HOOK" '' "{\"$sec\":{\".claude/rules/some-rules.json#row\":{\"why\":\"w\",\"source\":\"s\",\"until\":20261001}}}")
-  grep -q "past their date.*some-rules.json#row ($sec, until 20261001)" <<< "$out" && ! grep -q 'still wired' <<< "$out" && ok "$sec-date-no-iso-loud" || bad "$sec-date-no-iso-loud: $out"
+  grep -q "past their date.*some-rules.json#row ($sec, no readable date: '20261001'" <<< "$out" && ! grep -q 'still wired' <<< "$out" && ok "$sec-date-no-iso-loud" || bad "$sec-date-no-iso-loud: $out"
 done
 out=$(mk "$CORE_HOOK" '' '{"alpha":{".claude/rules/some-rules.json":{"kind":"test","record":"o/r#1","until":"2026-10-01","why":"trial"}}}')
 grep -q 'past their date.*some-rules.json' <<< "$out" && ok "data-file-alpha-expired-loud" || bad "data-file-alpha-expired-loud: $out"

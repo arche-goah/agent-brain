@@ -323,7 +323,7 @@ else
   self="${SHARED_MEMORY_SELF:-}"
   for f in "$BRAIN/.claude/settings.local.json" "$BRAIN/.claude/settings.json"; do
     [ -n "$self" ] && break
-    [ -f "$f" ] && self=$("$PY" -c 'import json,sys; print((json.load(open(sys.argv[1], encoding="utf-8")).get("env") or {}).get("SHARED_MEMORY_SELF", ""))' "$f" 2>/dev/null | tr -d '\r')
+    [ -f "$f" ] && self=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[2]); import json_file; print((json_file.load(sys.argv[1], {}).get("env") or {}).get("SHARED_MEMORY_SELF", ""))' "$f" "$(dirname "$0")" 2>/dev/null | tr -d '\r')
   done
   if [ -n "$self" ]; then check 12 "Shared-memory self" 0 "SHARED_MEMORY_SELF=$self"
   else check 12 "Shared-memory self" 1 "unset — add \"SHARED_MEMORY_SELF\": \"<your-instance-name>\" to the env block of $BRAIN/.claude/settings.json (the name you sign shared-memory entries with)"; fi

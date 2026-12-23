@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Fixture of scripts/folder-hygiene.py: every finding in a throwaway folder, and what must not be one."""
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -98,6 +100,52 @@ with tempfile.TemporaryDirectory() as t:
     check(run(str(f))[1] == ["SUPERSEDED run_v1.csv"], "a link back into the root repeats nothing", run(str(f))[1])
     if os.name == "nt":
         os.rmdir(f / "loop")
+
+    # a junction that leads elsewhere is walked, once, and one that leads back from there is not (review of #1266)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("folder_hygiene", SCRIPT)
+    fh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fh)
+    g, far = work / "g", work / "far"
+    touch(g, "README.md")
+    touch(far, "offer_v1.pdf", "offer_v2.pdf")
+
+    def link(target, at):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(at))
+        else:
+            os.symlink(target, at)
+    if os.name != "nt":
+        fh.junction = os.path.islink   # the stand-in: POSIX has no junction
+    for target, at in ((far, g / "project"), (far, g / "same"), (g, far / "back"), (far, far / "round")):
+        link(target, at)
+    got = [(k, Path(p).name) for k, p in fh.scan(str(g))]
+    check(got == [("SUPERSEDED", "offer_v1.pdf")], "a junction to another folder is walked once, a loop through it ends", got)
+    # junk behind it lies outside the root: said, not deleted, and a target with a left-out name is not walked (second read of #1274)
+    mods = work / "elsewhere" / "node_modules"
+    touch(far, "scene.blend1")
+    touch(mods, "Thumbs.db")
+    touch(g, "desktop.ini")
+    link(mods, g / "models")
+    said, argv = io.StringIO(), sys.argv
+    os.environ["CLAUDE_PROJECT_DIR"] = str(brain)
+    sys.argv = ["folder-hygiene.py", "--fix-junk", str(g)]
+    with contextlib.redirect_stdout(said):
+        fh.main()
+    sys.argv = argv
+    check((far / "scene.blend1").exists() and "JUNK-LINKED" in said.getvalue() and "scene.blend1" in said.getvalue(),
+          "--fix-junk reports junk behind a junction and leaves it", said.getvalue())
+    check(not (g / "desktop.ini").exists(), "... and deletes the junk of the root itself", said.getvalue())
+    check((mods / "Thumbs.db").exists() and "Thumbs.db" not in said.getvalue(), "a junction to a left-out folder is not walked", said.getvalue())
+    for at in (g / "project", g / "same", g / "models", far / "back", far / "round"):
+        os.rmdir(at) if os.name == "nt" else os.unlink(at)
+
+    # overlapping roots name a file twice: deleted once is deleted
+    h = work / "h"
+    touch(h, "README.md", "sub/README.md", "sub/Thumbs.db")
+    rc, rows, said = run("--fix-junk", str(h), str(h / "sub"))
+    check((rc, rows) == (0, []) and not (h / "sub" / "Thumbs.db").exists(), "overlapping roots: no NOT-DELETED for a file just deleted", said)
 
 print(f"RESULT {passed}/{passed + failed}")
 sys.exit(1 if failed else 0)

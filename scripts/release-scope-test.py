@@ -153,6 +153,9 @@ with tempfile.TemporaryDirectory() as tmp:
     r = gate(e=nokey)
     check("the key from the brain's settings env counts", "SHARED_MEMORY_SELF unset" not in r.stdout
           and "agent-brain#7" in r.stdout, r.stdout)
+    settings = brain / ".claude" / "settings.json"
+    settings.write_bytes(b"\xef\xbb\xbf" + settings.read_bytes())
+    check("... with a byte order mark too", "SHARED_MEMORY_SELF unset" not in gate(e=nokey).stdout)
 
     scope("add", "agent-brain#7", "shared-work")
     # Leaving an item out is the operator's call (2026-11-11: 21 PRs excluded by a script with a borrowed quote).
