@@ -57,6 +57,15 @@ case "$out" in *'"deny"'*) bad "rejected candidate denied";; *additionalContext*
 # 7. fresh question, no candidate -> silent
 out="$(STUB_OUT='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}' pre s-new2 'DMX termination at the end of the chain: standard terminator or self-built?')"
 [ -z "$out" ] && ok "fresh question passes silently" || bad "fresh question touched: $out"
+# 7b. a long explanation behind the question does not hide the earlier answer (2026-12-23: 0.18 with it, 0.69 without)
+WHY='Background: yesterday evening several measurements finished, among them temperature curves, network latency, storage growth, cable lengths, connector types, firmware versions, battery endurance, enclosure clearances, display brightness, button latency, antenna placement, humidity readings, shipping dates, supplier replies, invoice numbers, calendar entries, transport boxes, rental agreements, insurance papers and parking permits.'
+SAME1='{"same":[{"n":1,"object":"tools","choice":"step drill present"}]}'
+out="$(STUB_OUT="$SAME1" pre s-long1 "Tools for the field node: which do you have? $WHY")"
+case "$out" in *'"permissionDecision":"deny"'*"Step drill"*) ok "a re-ask with a long explanation finds the earlier answer";; *) bad "the explanation hides the earlier answer: $out";; esac
+out="$(STUB_OUT="$SAME1" pre s-long2 "$WHY Tools for the field node: which do you have?")"
+[ -z "$out" ] && ok "control: the explanation in front of the question counts with it" || bad "text before the question left out: $out"
+out="$(STUB_OUT="$SAME1" pre s-long3 "Field node: which colour? $WHY")"
+[ -z "$out" ] && ok "control: a short question that shares two words asks no model" || bad "two shared words are enough: $out"
 # 8. model unreadable -> fail open (no deny)
 out="$(STUB_OUT='garbage' pre s-new3 "$NEWQ")"
 case "$out" in *'"deny"'*) bad "unreadable model denied";; *) ok "unreadable model fails open";; esac

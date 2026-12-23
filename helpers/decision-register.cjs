@@ -206,20 +206,32 @@ function words(t) {
   const all = STRIP.reduce((s, re) => s.replace(re, ' '), String(t)).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
   return [...new Set(all.filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => (w.length > 7 ? w.slice(0, 7) : w)))];
 }
-function candidates(question, entries, minScore, limit = 3) {
+// The question itself, up to its first question mark, is scored a second time on its own, and the better score counts:
+// the sentences that explain a question share the score's denominator (measured 2026-12-23, macOS instance: a matter
+// decided the day before scored 0.18 with its explanation and 0.69 without). Alone it needs more: three shared words
+// and 0.5. Replay over 1653 questions of that register, one model call per question with a candidate: 629 before, 668
+// with it (at the usual 0.22 it would be 916).
+const SENTENCE_MIN = 0.5;
+const SENTENCE_SHARED = 3;
+function candidates(question, entries, minScore, limit = 3, sentence = false) {
   const docs = entries.map((e) => new Set(words(e.question + ' ' + e.answer)));
   const n = docs.length || 1;
   const df = new Map();
   for (const d of docs) for (const w of d) df.set(w, (df.get(w) || 0) + 1);
   const idf = (w) => Math.log(1 + n / (df.get(w) || 0.5));
-  const q = words(question);
-  const total = q.reduce((s, w) => s + idf(w), 0) || 1;
+  const rate = (q) => {
+    const total = q.reduce((s, w) => s + idf(w), 0) || 1;
+    return (d) => { const shared = q.filter((w) => d.has(w)); return { shared, score: shared.reduce((s, w) => s + idf(w), 0) / total }; };
+  };
+  const whole = rate(words(question));
+  const end = sentence ? String(question).indexOf('?') : -1;
+  const alone = end < 0 ? null : rate(words(String(question).slice(0, end)));
   const scored = [];
   docs.forEach((d, i) => {
-    const shared = q.filter((w) => d.has(w));
-    if (shared.length < 2) return;
-    const score = shared.reduce((s, w) => s + idf(w), 0) / total;
-    if (score >= minScore) scored.push({ i, score, shared });
+    const hits = [whole(d)].filter((h) => h.shared.length >= 2 && h.score >= minScore);
+    const a = alone && alone(d);
+    if (a && a.shared.length >= SENTENCE_SHARED && a.score >= Math.max(SENTENCE_MIN, minScore)) hits.push(a);
+    if (hits.length) scored.push({ i, ...hits.sort((x, y) => y.score - x.score)[0] });
   });
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((s) => ({ ...entries[s.i], score: Math.round(s.score * 100) / 100, shared: s.shared }));
@@ -284,7 +296,7 @@ function judge(question, cands, cfg) {
 
 function match(question, entries, cfg, useModel = true) {
   if (recurring(question, cfg)) return { cands: [], same: [], recurring: true };
-  const cands = candidates(question, entries.filter((e) => !recurring(e.question, cfg)), cfg.minScore);
+  const cands = candidates(question, entries.filter((e) => !recurring(e.question, cfg)), cfg.minScore, 3, true);
   if (!cands.length) return { cands: [], same: [] };
   if (!useModel) return { cands, same: [] };
   const same = judge(question, cands, cfg);
