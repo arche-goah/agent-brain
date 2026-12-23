@@ -1,7 +1,7 @@
 {
  "_comment": "Read by scripts/fixture-counts.py in the CI fixture step. counts: the floor of cases per suite (an int for every OS, or {\"Linux\": n, \"macOS\": n, \"Windows\": n}); a suite counted here that prints fewer cases or no `RESULT n/total` line is red, compared with the file on main. legacy: suites that print no RESULT line yet - the list only shrinks; a new suite uses scripts/fixture-lib.sh. lowered: {suite: reason} for a deliberate drop in a PR. Raise with --write after a CI run.",
  "counts": {
-  "core-check-test.py": 142,
+  "core-check-test.py": 151,
   "folder-hygiene-test.py": 10,
   "test-absence-gate.sh": 21,
   "test-alpha-catch-up.sh": 21,

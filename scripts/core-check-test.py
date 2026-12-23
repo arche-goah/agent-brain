@@ -317,6 +317,27 @@ def ledx(i, exit_kind, text):
             "exit_text": text, "prs": [], "requests": []}
 
 
+small = dict(pr(CORE, 60), base="train/next", risk="medium")
+check("pr:" + CORE + "#60" not in {x["id"] for x in run([small])["checks"]["C1"]["rows"]},
+      "must NOT flag: a medium PR into the rolling branch waits for CI, not for a review")
+for label, extra in (("high risk", {"risk": "high"}), ("no Risk line", {"risk": ""}), ("into main", {"base": "main"})):
+    check("pr:" + CORE + "#60" in {x["id"] for x in run([dict(small, **extra)])["checks"]["C1"]["rows"]},
+          f"control: {label} without a request is still flagged")
+with tempfile.TemporaryDirectory(prefix="core-check-own-") as own_root:
+    own_rules = Path(own_root) / ".claude" / "rules"
+    own_rules.mkdir(parents=True)
+    check(cc.instance_config(own_root, CFG) == {}, "no instance file: the core's words only")
+    (own_rules / "core-check.json").write_text(json.dumps({"_comment": "x", "session_owner_patterns": ["\\ban die \\S+-Sitzung\\b"]}), encoding="utf-8")
+    t = table([ledx("s9", "other-side", "- goes an die Druck-Sitzung")])
+    check("ledger:s9" not in {x["id"] for x in cc.judge(t, CFG, NOW)["checks"]["C3"]["rows"]}, "control: without the instance's words it is not seen")
+    t["config"] = cc.instance_config(own_root, CFG)
+    check("ledger:s9" in {x["id"] for x in cc.judge(t, {**CFG, **t["config"]}, NOW)["checks"]["C3"]["rows"]}
+          and len(t["config"]["session_owner_patterns"]) == len(CFG["session_owner_patterns"]) + 1,
+          "the instance's words are added to the core's")
+names = {"agent-brain": CORE}
+check(cc.pr_refs(f"- {CORE}#41 at abc, https://github.com/{CORE}/pull/42 and agent-brain#43", "", names, {})
+      == [f"{CORE}#41", f"{CORE}#42", f"{CORE}#43"], "PR references: owner/repo#N, the URL and repo#N")
+check(cc.pr_refs("other/thing#44 and x/y/agent-brain#45", "", names, {}) == [], "must NOT read: another repo, a deeper path")
 res = run([req("core/request-n.md", [], ["beta-old"], created_h=5)])
 check(c3(res)[0] == {"request:core/request-n.md"} and res["checks"]["C3"]["verdict"] == "RED",
       "a request whose every addressee is idle > 7 d, no person: audience: RED")

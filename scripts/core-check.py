@@ -166,7 +166,7 @@ def gh_json(args, run=gh_runner, retries=3, sleep=time.sleep):
 AUTHOR = "author { login }"
 EVENT_COMMENT = f"{AUTHOR} createdAt body url"
 EVENT_REVIEW = f"{AUTHOR} state submittedAt body url"
-PR_FIELDS = f"""id number title url isDraft createdAt body mergeStateStatus repository {{ nameWithOwner name }} {AUTHOR}
+PR_FIELDS = f"""id number title url isDraft createdAt body baseRefName mergeStateStatus repository {{ nameWithOwner name }} {AUTHOR}
   commits(last: 1) {{ nodes {{ commit {{ oid committedDate statusCheckRollup {{ state }} }} }} }}
   comments(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {EVENT_COMMENT} }} }}
   reviews(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {EVENT_REVIEW} }} }}
@@ -176,6 +176,7 @@ SEARCH = ("query($q: String!, $first: Int!, $after: String) { viewer { login } s
           + PR_FIELDS + " } } } }")
 CONN_PAGE = ("query($id: ID!, $after: String) { node(id: $id) { ... on PullRequest { %s(first: 100, after: $after) "
              "{ totalCount pageInfo { hasNextPage endCursor } nodes { %s } } } } }")
+RISK_LINE = re.compile(r"^Risk:\s*(low|medium|high)\b", re.I | re.M)
 WAIT_MARK = re.compile(r"^\s*waiting-until:\s*(\d{4}-\d{2}-\d{2})\b", re.M | re.I)
 
 
@@ -235,6 +236,7 @@ def pr_row(pr, run, retries, sleep, problems):
                      "checks": (commit.get("statusCheckRollup") or {}).get("state")},
             "merge_state": pr.get("mergeStateStatus"),
             # a merge train names its members as `- #N <branch> <sha>` lines; their OS checks happen at the train head
+            "base": pr.get("baseRefName"), "risk": (RISK_LINE.findall(pr.get("body") or "") or [""])[0].lower(),
             "train_members": sorted({int(m) for m in TRAIN_MEMBER.findall(pr.get("body") or "")}),
             "review_requests": sorted({((n or {}).get("requestedReviewer") or {}).get("login", "").lower()
                                        for n in ((pr.get("reviewRequests") or {}).get("nodes") or [])} - {""}),
@@ -388,7 +390,10 @@ def collect_os_reviews(pr_nodes, oses, reader=OS_REVIEW):
 # collect — shared memory (read at origin/main after a fetch: never a cache older than the run, W7)
 # ---------------------------------------------------------------------------------------------------------
 LOG_SECTION = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · (\S+)", re.M)
-REPO_REF = re.compile(r"(?<![\w/.-])([A-Za-z][\w.-]*)\s?#(\d+)((?:\s*,?\s*#\d+)*)")
+# `<repo>#N`, `<owner>/<repo>#N` or the PR's URL (first real run, 2026-12-23: the two full forms were not read, so a
+# request that named five PRs in full counted as naming none)
+REPO_REF = re.compile(r"(?<![\w/.-])(?:[\w-]+/)?([A-Za-z][\w.-]*)\s?#(\d+)((?:\s*,?\s*#\d+)*)")
+URL_REF = re.compile(r"github\.com/[\w-]+/([\w.-]+)/pull/(\d+)")
 BARE_REF = re.compile(r"(?<![\w/&])#(\d{1,6})\b")
 
 
@@ -430,6 +435,9 @@ def pr_refs(text, topic, repos_by_name, topic_repos):
         if full:
             for n in [first] + re.findall(r"\d+", more):
                 out.add(f"{full}#{n}")
+    for name, n in URL_REF.findall(text):
+        if repos_by_name.get(name.lower()):
+            out.add(f"{repos_by_name[name.lower()]}#{n}")
     default = repos_by_name.get((topic_repos.get(topic) or "").lower())
     if default:
         head, _, body = text.partition("\n---")
@@ -693,6 +701,15 @@ def collect_readers(nodes, viewer, issue_count, now, script=HERE / "pr-ball.py")
              "found": len(found), "all_named": all_named}], src
 
 
+def instance_config(root, cfg):
+    """The instance's own words: .claude/rules/core-check.json, its lists added to the core's, other keys replacing them.
+    core-check.json promised that place from the start; until 2026-12-23 nothing read it."""
+    own = load_json(Path(root) / ".claude" / "rules" / "core-check.json", {})
+    own = own if isinstance(own, dict) else {}
+    return {k: (cfg.get(k) or []) + v if isinstance(v, list) and isinstance(cfg.get(k) or [], list) else v
+            for k, v in own.items() if not k.startswith("_")}
+
+
 def collect(args):
     root = Path(args.root)
     cfg = load_json(DATA, {})
@@ -745,7 +762,7 @@ def collect(args):
         more, src = collect_named_prs(named, retries=retries)
         pr_rows += more
         sources.append(src)
-    table = {"schema": 1, "run": {"collected_at": iso(now), "self": me, "repos": repos, "sources": sources},
+    table = {"schema": 1, "config": instance_config(root, cfg), "run": {"collected_at": iso(now), "self": me, "repos": repos, "sources": sources},
              "parties": parties, "devices": devices, "rows": pr_rows + req_rows + led_rows,
              "contributors": sm_extra.get("contributors") or [], "results": sm_extra.get("results"), "readers": readers, "carriers": carriers,
              "reconcile": collect_reconcile(root)}
@@ -899,7 +916,9 @@ def derive(table, cfg, now):
         repo_name = (r.get("repo") or "").split("/")[-1].lower()
         ok_at_head = any(e.get("verdict") == "ok" and other_instance(w, e, author)
                          and head_at and ts(e["at"]) >= head_at for e in events)
-        if repo_name in w.review_repos and not ok_at_head:
+        # low and medium go into the rolling branch on green CI, without a review before (docs/content-review.md)
+        on_green = r.get("base") == w.cfg.get("rolling_branch") and r.get("risk") in ("low", "medium")
+        if repo_name in w.review_repos and not ok_at_head and not on_green:
             reqs = request_carriers(ref)
             live = [c for c in reqs if c["live"]]
             asked = [w.party_of_login(x) for x in r.get("review_requests") or []]
