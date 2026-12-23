@@ -165,8 +165,12 @@ tw() { node -e 'const { turnWindows } = require(process.argv[1]); const w = turn
 tl=$(TRANSCRIPT_PART_BYTES=7 node -e '
 const fs = require("fs"), os = require("os"), path = require("path");
 const { transcriptLines } = require(process.argv[1]);
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-kind-")); const f = path.join(dir, "t.jsonl"); const out = [];
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-kind-")); let f; let nth = 0; const out = [];
+// One file per text. Written to ONE file, two texts of the same size inside one tick of the file time share path, size and
+// time, the key of the held read, and the lines of the text before came back: on Windows in about every second pair, so
+// this case was red in about half of its runs there (2026-12-23). A transcript only grows; the last case below covers that.
 for (const t of ["", "\n", "a", "a\n", "\u00e4\u00e4\u00e4\u00e4\nbb\n\nccccccccccccccc\nd", "123456\n7\n", "1234567\n890\n"]) {
+  f = path.join(dir, "t" + (nth++) + ".jsonl");
   fs.writeFileSync(f, t); if (JSON.stringify(transcriptLines(f)) !== JSON.stringify(t.split("\n"))) out.push("parts differ: " + JSON.stringify(t));
 }
 const one = transcriptLines(f); if (transcriptLines(f) !== one) out.push("read again although unchanged");
