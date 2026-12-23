@@ -19,7 +19,9 @@
  * name in this file: CORE_LINT_REPO=<owner/name>, else the origin of the core checkout this helper lives in (in a
  * brain: its core/ submodule). No readable repo = inert. A merge whose PR heads cannot be read
  * is held (since 2026-12-21). A merge whose PR base is the release branch (RELEASE_BRANCH, content-review-gate.cjs)
- * needs no stamp. Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE, CORE_MERGE_LINT_STAMPS,
+ * needs no stamp, nor does one whose base is the branch of another open PR (it reaches no main; that PR is judged at its
+ * own merge). Seams for the fixture: CORE_MERGE_LINT_REFS (JSON ref -> sha), CORE_MERGE_LINT_BASE,
+ * CORE_MERGE_LINT_OPEN (JSON, the open PRs as `gh pr list` gives them), CORE_MERGE_LINT_BEHIND, CORE_MERGE_LINT_STAMPS,
  * CORE_PUSH_LINT_STAMPS, CORE_PUSH_LINT_HEAD, CORE_PUSH_REMOTE_URL, CORE_LINT_CHECKOUT.
  * Fixture: scripts/test-core-merge-lint-gate.sh.
  */
@@ -178,6 +180,18 @@ function prRefs(pr, repo) {
   } catch (e) { return { ref: 'refs/heads/-none-', base: '' }; }
 }
 
+/** Is this base the branch of another open PR of the repo? A fork's branch of the same name is not it, and neither is
+ * main, whatever PR it heads. Unreadable = false (strict side). Seam: CORE_MERGE_LINT_OPEN. */
+function stackedOn(base, repo) {
+  if (!base || base === 'main') return false;
+  try {
+    const raw = process.env.CORE_MERGE_LINT_REFS ? process.env.CORE_MERGE_LINT_OPEN || '[]'
+      : execFileSync('gh', ['pr', 'list', '-R', repo, '--state', 'open', '--head', base, '--json', 'headRefName,isCrossRepository'],
+        { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return JSON.parse(raw).some((p) => p.headRefName === base && p.isCrossRepository === false);
+  } catch (e) { return false; } // CHECK-OK: unread keeps the stamp demand (strict side)
+}
+
 function lsRemote(ref, repo) {
   if (process.env.CORE_MERGE_LINT_REFS) return JSON.parse(process.env.CORE_MERGE_LINT_REFS)[ref] || null;
   const out = git(['ls-remote', `https://github.com/${repo}`, ref], 15000);
@@ -216,6 +230,9 @@ function judgeMerge(pr, repo, root) {
   // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
   // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
   if (info.base === RELEASE_BRANCH) return null;
+  // Onto another open PR's branch: nothing reaches main here, and a stamp for main would judge a state this merge does
+  // not create (2026-12-23: #1052 onto #1111, 8 lines, held).
+  if (stackedOn(info.base, repo)) return null;
   let head = null, main = null;
   try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { /* held below */ } // CHECK-OK: null heads are refused in the next line
   if (!head || !main) {

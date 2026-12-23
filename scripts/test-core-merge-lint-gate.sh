@@ -35,6 +35,13 @@ verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/co
 verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
 verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
+# Onto another open PR's branch (2026-12-23, #1052 onto #1111): no main is reached, no stamp. Anything else keeps it.
+sprobe() { verdict "$1" "$(hook "gh pr merge 7 -R example-org/core --merge" | CORE_MERGE_LINT_BASE="$2" CORE_MERGE_LINT_OPEN="$3" CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" "$4"; }
+sprobe "merge onto the branch of another open PR without a stamp" feat/below '[{"headRefName":"feat/below","isCrossRepository":false}]' allow
+sprobe "control: a base no open PR has as its branch" feat/below '[]' block
+sprobe "control: only a fork's PR has a branch of that name" feat/below '[{"headRefName":"feat/below","isCrossRepository":true}]' block
+sprobe "control: the open PRs cannot be read" feat/below 'no json' block
+sprobe "control: a merge into main while main itself heads an open PR" main '[{"headRefName":"main","isCrossRepository":false}]' block
 # the heads cannot be read (GitHub gives no answer): held; another repo stays free, a push never asks for them
 verdict "core merge while no head is readable" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_REFS='{}' CORE_MERGE_LINT_STAMPS="$TN" node "$G")" block
 verdict "core merge while main is not readable" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_REFS='{"refs/pull/7/head":"aaaa111"}' CORE_MERGE_LINT_STAMPS="$TN" node "$G")" block
