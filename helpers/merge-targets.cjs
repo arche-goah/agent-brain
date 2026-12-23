@@ -219,8 +219,8 @@ function listOf(words, raw, env, ps) {
     else out.push(...(/^["']/.test(raw[k]) ? [v] : v.split(ps ? /[\s,]+/ : /\s+/)).filter(Boolean));
   }
   // a number, a repo, a URL, a branch: anything else (a glob, a value of an outer loop) only the running command knows
-  // `~` counts inside a word only (RUNNER~1); in front the shell reads a home folder
-  return out.every((v) => /^[\w./#:@+-][\w./#:@+~-]*$/.test(v)) ? out : null;
+  // `~` counts in an absolute path only (/…/RUNNER~1/…): gh takes pull/5~1 for PR 5, and in front a `~` is a home folder
+  return out.every((v) => /^(?:[\w./#:@+-]+|(?:[A-Za-z]:)?\/[\w./#:@+~-]*)$/.test(v)) ? out : null;
 }
 
 /** Heredoc bodies out of the text. One that is run comes back as a text of its own: fed to a shell (`bash <<E`, `<<E | sh`,
