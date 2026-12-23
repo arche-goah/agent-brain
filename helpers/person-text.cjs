@@ -94,6 +94,10 @@ function sync(root, check) {
   let link = false;
   try { link = fs.lstatSync(out).isSymbolicLink(); } catch (e) { }  // CHECK-OK: not there yet, made below
   if (link) return [`${out} is a link to another folder - nothing copied. Remove the link, the next start makes a folder`];
+  // a link higher up (`.claude/rules` itself) leads just as far away: the folder the text would really land in counts
+  let at = path.dirname(out);
+  while (!fs.existsSync(at)) at = path.dirname(at);
+  if (path.relative(fs.realpathSync(root), fs.realpathSync(at)) !== path.relative(root, at)) return [`${at} leads to another folder, ${fs.realpathSync(at)} - nothing copied. Make it a folder of this brain, the next start copies`];
   const inGit = tracked(root, '.claude/rules/person').filter((f) => !f.endsWith('/.gitignore'));
   if (inGit.length) return [`git tracks ${inGit.join(', ')} in this brain, so the private text would get into its history - nothing copied. Move what is worth keeping to ${src}, then: git rm --cached ${inGit.join(' ')}`];
   fs.mkdirSync(out, { recursive: true });
