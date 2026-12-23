@@ -57,18 +57,21 @@ const OWN_SESSION = '(?:(?:this|the|your) (?:session|chat|conversation)|this (?:
 const BUILTIN_SESSION = [`\\b(?:you (?:can|may) (?:(?:now|safely|simply|just|also) ){0,3}|feel free to |go ahead and )(?:close|end) ${OWN_SESSION}`,
   '\\bthis session (?:(?:is|has)\\b[^.]{0,40}\\band )?(?:can|may) (?:(?:now|safely|simply|just|also) ){0,3}be (?:closed|ended)\\b',
   '\\bthe session can (?:now )?be closed(?: now)?\\s*[.!]?$', '\\bsafe to (?:close|end) (?:this|the|your) session\\b'];
-const BUILTIN_LATER = ['\\b(?:after that|afterwards|once(?! more\\b| again\\b)|when(?!ever\\b| you(?: are|\u2019re|\'re)? (?:ready|like|want|done)\\b)|if(?! you (?:like|want)\\b)|until|before)\\b',
+// "when you are ready" is a courtesy, no condition - in front of the phrase and behind it, one list for both (review of #1227)
+const COURTESY = "(?:ever\\b| you(?: are|\u2019re|'re)? (?:ready|like|want|done)\\b)";
+const BUILTIN_LATER = [`\\b(?:after that|afterwards|once(?! more\\b| again\\b)|(?:when|if)(?!${COURTESY})|until|before(?! (?:you|I) (?:go|leave)\\b))\\b`,
   '\\bthen,?\\s+(?:you|feel|go|this|the)\\b', "(?:\\bnot|n['\u2019]t|\\bnever|\\bcannot)(?:\\s+[\\w'\u2019-]+){0,3}\\s*$"];
 // a condition that follows the phrase: "you can close this session once CI is green"
-const CONDITION_AFTER = /^[\s,]*(?:only\s+)?(?:once|when|until|if|as soon as|after)\b(?! you (?:like|want)\b)/i;
+const CONDITION_AFTER = `^[\\s,]*(?:only\\s+)?(?:once|(?:when|if)(?!${COURTESY})|until|unless|as (?:soon|long) as|after)\\b`;
 const QUOTED = /„[^“”"\n]*[“”"]|"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
 /** The sentence that releases this session now, or ''. */
 function sessionRelease(text, inst) {
   const re = rx(BUILTIN_SESSION, inst.session_release_patterns), later = rx(BUILTIN_LATER, inst.later_words);
+  const after = rx([CONDITION_AFTER], (inst.later_words || []).map((w) => `^[\\s,]*(?:${w})`));
   return String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(QUOTED, ' ').split(/(?<=[.!?])\s+|\n/)
     .find((s) => {
       const m = re.exec(s);
-      if (!m || CONDITION_AFTER.test(s.slice(m.index + m[0].length))) return false;
+      if (!m || after.test(s.slice(m.index + m[0].length))) return false;
       // what stands before a ", so" is the reason, not a condition: "I checked it when CI was done, so you can close ..."
       const lead = s.slice(0, m.index).replace(/^.*,?\s+so\b/i, '');
       return !later.test(lead) && !later.test(lead + m[0]);
@@ -240,8 +243,11 @@ function judge(input) {
   if (!ends && !rx(BUILTIN_RELEASE, inst.release_patterns).test(text)) return null;
   const open = [];
   const own = String(input.session_id || path.basename(input.transcript_path, '.jsonl'));
-  // session-closing.sh writes to CLAUDE_PROJECT_DIR or its own folder: a close made in a worktree leaves its stamp there
-  if (ends && ![root, cwd].some((d) => closeRan(d, own, sessionBegan(input.transcript_path)))) {
+  // session-closing.sh writes to CLAUDE_PROJECT_DIR or its own folder: a close made in a worktree leaves its stamp at the
+  // worktree's root, and the shell may stand below it
+  const places = [root];
+  for (let d = path.resolve(cwd), last = ''; d !== last; last = d, d = path.dirname(d)) places.push(d);
+  if (ends && !places.some((d) => closeRan(d, own, sessionBegan(input.transcript_path)))) {
     open.push('no close ran in this session (skill session-close) - run it if the operator asked for the end, else drop the sentence and say what the close would still save');
   }
   const home = os.homedir();
