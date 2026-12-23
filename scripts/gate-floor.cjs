@@ -1,0 +1,185 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * gate-floor.cjs - does a changed gate still hold everything its version on the base held?
+ *
+ * WHY (2026-12-23, #1287 and #1291): six reads found ten commands the old gate held and the new one let pass. Every suite was
+ * green and the mutation probe too: a suite knows the cases its author thought of, the probe breaks the whole gate. What was
+ * missing is the old gate as the measure: random commands go to both versions, and a hold the new one lost is a finding.
+ *
+ * It says nothing about holes both versions have, and nothing about holds that are too many. A version that gives no answer in
+ * time is counted too: a gate that times out may pass the call.
+ *
+ * Usage: node scripts/gate-floor.cjs [<world>...] [--base REF] [--seconds N] [--seed N] [--changed] [--transcripts DIR]
+ *   world          push | merge (scripts/gate-floor-worlds.cjs); default all
+ *   --base         the version to measure against (default origin/train/next)
+ *   --changed      only worlds whose module, or a module it loads, differs from the base
+ *   --transcripts  after the random commands, every past command of the transcripts below DIR that belongs to the world
+ * Exit 0 nothing lost · 1 a hold was lost, or the new version gave no answer · 2 could not measure (that is no green).
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
+const WORLDS = require('./gate-floor-worlds.cjs');
+
+/** One version of the gate, in a thread of its own: a loop that never ends is stopped from outside. */
+class Side {
+  constructor(root, world, limit) { Object.assign(this, { root, world, limit, worker: null }); }
+  ask(job) {
+    if (!this.worker) this.worker = new Worker(__filename, { workerData: { root: this.root, world: this.world }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+    const w = this.worker;
+    return new Promise((done) => {
+      const end = (out, stop) => { clearTimeout(timer); w.off('message', said); w.off('error', broke); if (stop) { w.on('error', () => {}); w.terminate(); this.worker = null; } done(out); };
+      const said = (out) => end(out); const broke = (e) => end({ error: `${e.name}: ${e.message}` }, true);
+      const timer = setTimeout(() => end({ error: `no answer in ${this.limit / 1000} s` }, true), this.limit);
+      w.on('message', said); w.on('error', broke);
+      w.postMessage(job);
+    });
+  }
+  async close() { if (this.worker) await this.worker.terminate(); }
+}
+
+function random(seed) {
+  let s = seed | 0;
+  const rnd = (n) => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n); };
+  return { rnd, pick: (a) => a[rnd(a.length)] };
+}
+
+/** One small change no world has to think of: two words joined, one doubled, dropped or cut short, two swapped, a redirect glued on. */
+function bend(r, cmd) {
+  const w = cmd.split(/( +)/); if (w.length < 5) return cmd;
+  const i = 2 * (1 + r.rnd((w.length - 1) / 2 - 1));
+  const how = r.rnd(6);
+  if (how === 0) w[i + 1] = '';
+  else if (how === 1) w[i] = `${w[i]} ${w[i]}`;
+  else if (how === 2) w[i] = '';
+  else if (how === 3) w[i] = w[i].slice(0, Math.max(1, w[i].length - 1 - r.rnd(4)));
+  else if (how === 4 && w[i + 2] !== undefined) [w[i], w[i + 2]] = [w[i + 2], w[i]];
+  else w[i] += '>log';
+  return w.join('');
+}
+
+/** What the old version held and the new one does not. */
+function lost(old, now) {
+  if (old.error) return [];
+  if (now.error) return old.all || old.names.length ? [now.error] : [];
+  if (now.all) return [];
+  const gone = old.names.filter((n) => !now.names.includes(n));
+  return old.all ? [...gone, 'the hold of the whole command'] : gone;
+}
+
+/** The modules a gate loads from its own folder, itself included. */
+function loads(root, file, seen = new Set()) {
+  if (seen.has(file) || !fs.existsSync(path.join(root, file))) return seen;
+  seen.add(file);
+  for (const m of fs.readFileSync(path.join(root, file), 'utf8').matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+    const f = path.posix.join(path.posix.dirname(file), m[1]); loads(root, /\.\w+$/.test(f) ? f : `${f}.cjs`, seen);
+  }
+  return seen;
+}
+
+function pastCommands(dir, world) {
+  const found = new Map();
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!p.endsWith('.jsonl')) continue;
+      for (const l of fs.readFileSync(p, 'utf8').split('\n')) {
+        if (!l.includes('"tool_use"') || !world.past.test(l)) continue;
+        let j; try { j = JSON.parse(l); } catch (e2) { continue; }   // CHECK-OK: a line cut off by a crash
+        for (const x of (j.message && Array.isArray(j.message.content) ? j.message.content : [])) {
+          const cmd = x.type === 'tool_use' && x.input && x.input.command;
+          if (typeof cmd === 'string' && world.past.test(cmd)) found.set(`${x.name}\0${cmd}`, { cmd, ps: x.name === 'PowerShell', dir: j.cwd });
+        }
+      }
+    }
+  };
+  walk(dir);
+  return [...found.values()];
+}
+
+async function main() {
+  const args = process.argv.slice(2); const names = []; const opt = { base: 'origin/train/next', seconds: '30', seed: '1', limit: '8' };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--changed') opt.changed = true;
+    else if (/^--(?:base|seconds|seed|transcripts|limit)$/.test(args[i]) && args[i + 1]) opt[args[i].slice(2)] = args[++i];
+    else if (WORLDS[args[i]]) names.push(args[i]);
+    else throw new Error(`unknown argument ${args[i]} (worlds: ${Object.keys(WORLDS).join(', ')})`);
+  }
+  const root = path.dirname(__dirname);
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-floor-')));
+  const base = path.join(tmp, 'base'); let rc = 0;
+  git(root, 'worktree', 'add', '-q', '--detach', base, opt.base);
+  try {
+    for (const name of names.length ? names : Object.keys(WORLDS)) {
+      const world = WORLDS[name];
+      if (!fs.existsSync(path.join(base, world.file))) { console.log(`${name}: ${world.file} is new, there is no floor yet`); continue; }
+      if (opt.changed) {
+        const files = new Set([...loads(root, world.file), ...loads(base, world.file)]);
+        const read = (d, f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch (e) { return null; } };   // CHECK-OK: missing on one side = changed
+        if ([...files].every((f) => read(root, f) === read(base, f))) { console.log(`${name}: unchanged`); continue; }
+      }
+      rc = Math.max(rc, await measure(name, world, { root, base, tmp, opt, git }));
+    }
+  } finally {
+    git(root, 'worktree', 'remove', '--force', base);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return rc;
+}
+
+async function measure(name, world, { root, base, tmp, opt, git }) {
+  const dir = path.join(tmp, name).split(path.sep).join('/'); fs.mkdirSync(dir);
+  world.prepare(dir, (...a) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a));
+  Object.assign(process.env, world.env(dir));
+  const limit = Number(opt.limit) * 1000;
+  const [old, now] = [new Side(base, name, limit), new Side(root, name, limit)];
+  const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map();
+  const both = async (job) => {
+    const [a, b] = await Promise.all([old.ask(job), now.ask(job)]);
+    n.commands++; if (a.error) n.noOld++; else if (a.all || a.names.length) n.held++;
+    const gone = lost(a, b); if (!gone.length) return;
+    if (world.free.some(([rx]) => rx.test(job.cmd))) { n.free++; return; }
+    const kind = gone.join(', '); if (!found.has(kind)) found.set(kind, []);
+    found.get(kind).push(job.cmd.split(dir).join('<clone>'));
+  };
+  const r = random(Number(opt.seed)); const until = Date.now() + Number(opt.seconds) * 1000;
+  while (Date.now() < until) { const job = world.line(r, dir); if (r.rnd(3) === 0) job.cmd = bend(r, job.cmd); await both({ ...job, dir }); }
+  const random_ = { ...n };
+  if (opt.transcripts) for (const job of pastCommands(opt.transcripts, world)) await both({ ...job, dir: job.dir && fs.existsSync(job.dir) ? job.dir : dir });
+  await old.close(); await now.close();
+  const count = [...found.values()].reduce((a, x) => a + x.length, 0);
+  console.log(`${name}: ${random_.commands} random commands${opt.transcripts ? ` and ${n.commands - random_.commands} past ones` : ''}, ${n.held} held by the base, ${count} lost`
+    + `${n.free ? `, ${n.free} let go on purpose` : ''}${n.noOld ? `, ${n.noOld} without an answer of the base` : ''} (seed ${opt.seed})`);
+  for (const [kind, cmds] of [...found].slice(0, 6)) {
+    console.log(`  LOST ${kind} - ${cmds.length}x, the shortest:`);
+    for (const c of cmds.sort((a, b) => a.length - b.length).slice(0, 2)) console.log(`    ${JSON.stringify(c)}`);
+  }
+  if (count) return 1;
+  if (random_.held < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
+  return 0;
+}
+
+if (!isMainThread) {
+  console.error = () => {}; console.log = () => {};
+  // the clone does not change while it is measured, so each git call is asked once: 30 commands a second without this, hundreds with it
+  const cp = require('child_process'); const seen = new Map();
+  for (const fn of ['execFileSync', 'spawnSync']) {
+    const real = cp[fn];
+    cp[fn] = (...a) => {
+      const key = JSON.stringify([fn, a, process.cwd()]);
+      if (!seen.has(key)) { try { seen.set(key, { out: real(...a) }); } catch (e) { seen.set(key, { e }); } }
+      const r = seen.get(key); if (r.e) throw r.e; return r.out;
+    };
+  }
+  const world = WORLDS[workerData.world];
+  const mod = require(path.join(workerData.root, world.file));
+  parentPort.on('message', (job) => {
+    let out; try { out = world.held(mod, job); } catch (e) { out = { error: `${e.name}: ${e.message}` }; }
+    parentPort.postMessage(out);
+  });
+} else main().then((rc) => process.exit(rc), (e) => { console.error(`gate-floor: not measured: ${e.message}`); process.exit(2); });

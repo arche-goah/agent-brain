@@ -62,3 +62,8 @@ jobs:
           else
             python3 scripts/mutation-probe.py --jobs 4 --changed "$BASE" --main-ref "$BASE" --json "$RUNNER_TEMP/mutation-probe.json"
           fi
+      # A gate this PR changes still holds what the base's version held: random commands to both (scripts/gate-floor.cjs).
+      # The probe above breaks a gate as a whole; ten commands lost by finer rules passed it and every suite (#1287, #1291).
+      - name: gate floor (changed gates against the base)
+        if: github.event_name == 'pull_request' && steps.proven.outputs.same != 'true'
+        run: node scripts/gate-floor.cjs --changed --base HEAD^1 --seconds 60

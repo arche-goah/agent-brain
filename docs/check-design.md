@@ -53,7 +53,7 @@ yes/no question (0 = yes, 1 = no, 2 = unreadable) says so in its header. A hook 
 harness's own terms (exit 2 blocks), so a report at the session start runs behind `helpers/start-check.sh`, which turns
 these codes into text and ends with 0; any other end drops the text.
 
-## Three mechanical guarantees (CI)
+## Mechanical guarantees (CI)
 
 1. **Mutation probe** (`scripts/mutation-probe.py`, CI job `mutation-probe`): for every subject a fixture covers
    (`# covers:` header, else the suite's name), the subject is replaced by an always-allow stub, deleted, and run with
@@ -66,6 +66,11 @@ these codes into text and ends with 0; any other end drops the text.
    with `reason`, `until` (the day the debt is due) and `ref` (where it is tracked); an entry missing one of the
    three, or past its day, declares nothing, and CI holds an entry main does not carry (`--main-ref`): the list only
    shrinks.
+   Beside it runs the **gate floor** (`scripts/gate-floor.cjs`, same job): a changed gate and its version on the base get
+   the same random commands, and a hold the new one lost is red. The probe cannot see this - a finer rule that takes one
+   form away leaves the gate working and its suite green (ten such losses in #1287 and #1291). Run it at the start of
+   a change to a gate, not at the end. A gate joins by its entry in `scripts/gate-floor-worlds.cjs`; what may be let
+   go on purpose stands there under `free` with the reason.
 2. **Idiom lint** (`scripts/check-idiom-lint.py`, CI lint job): in check code, four idioms need `CHECK-OK: <reason>` on
    the line or the line above - `exit 0` on a missing subject, a catch/except that allows or returns empty, `|| true`,
    a block asserted by the gate's name. The sites that existed when the lint arrived are its baseline
