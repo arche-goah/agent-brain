@@ -173,9 +173,9 @@ def lacking(core, tip):
 
 
 def picked(core):
-    """The commits core/ says it carries: `git cherry-pick -x` writes the source into the message. A pick whose conflict
-    was resolved has another content than its source, so the patch-id finds nothing (2026-12-23, macOS instance: #1228 and
-    #1230 read as "1 commit(s) ahead" at every start, wired and tested)."""
+    """The commits core/ says it carries: `git cherry-pick -x` writes the source into the message. The patch-id covers the
+    lines around a change too, so a pick onto other neighbours, or one whose conflict was resolved, finds no match
+    (2026-12-23, macOS instance: #1230, same changed lines, and #1228 read as "1 commit(s) ahead" at every start)."""
     log = git(core, "log", "-1000", "--format=%B", "--grep=cherry picked from commit", "HEAD").stdout
     return set(re.findall(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", log, re.M))
 
