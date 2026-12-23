@@ -180,6 +180,15 @@ def _mail_text(line):
     text = unicodedata.normalize("NFC", line)
     if text.isascii():
         return text, text
+    # Behind an invisible character the word goes on when what follows, past further invisible characters, is a letter,
+    # a digit, the @ (the end of a name is still inside the address) or the full stop in front of the next label. Read
+    # in one pass from the end, so a long run of them is read once.
+    goes_on = [False] * (len(text) + 1)
+    if any(c in text for c in _INSIDE_A_WORD):
+        for i in range(len(text) - 1, -1, -1):
+            c = text[i]
+            goes_on[i] = goes_on[i + 1] if c in _INSIDE_A_WORD else (
+                c.isalnum() or c == "@" or (c == "." and text[i + 1:i + 2].isalnum()))
     read, in_word = [], False
     for i, c in enumerate(text):
         kind = unicodedata.category(c)
@@ -187,8 +196,7 @@ def _mail_text(line):
             in_word = in_word and kind != "Me" and not ("\ufe00" <= c <= "\ufe0f" or "\U000e0100" <= c <= "\U000e01ef")
             read.append(_AS_LETTER if in_word else c)
         elif c in _INSIDE_A_WORD:
-            after = text[i + 1:i + 2]   # the @ counts: at the end of a name it is still inside the address
-            in_word = in_word and (after.isalnum() or after == "@")
+            in_word = in_word and goes_on[i + 1]
             read.append(_AS_LETTER if in_word else c)
         else:
             read.append(c)
@@ -196,6 +204,9 @@ def _mail_text(line):
     return text, "".join(read)
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
+# Asked with the lower-cased text, never with IGNORECASE: that flag lets the dotless i, the dotted capital I and the long
+# s stand for i and s, and since a domain is read in every script a look-alike of an allowed name (a GitHub name with a
+# dotless i) passed as that name (measured 2026-12-23).
 ALLOWED_EMAILS = re.compile(
     r"^(?:\d+\+[\w.-]+@users\.noreply\.github\.com|[\w.-]+@users\.noreply\.github\.com"
     r"|(?:noreply|support|git)@github\.com|noreply@anthropic\.com"
@@ -203,7 +214,7 @@ ALLOWED_EMAILS = re.compile(
     # file names, not addresses: `Maker@Type.gdtf` (lamp files), `logo@2x.png`. Only endings that are no top-level domain
     # (IANA root zone, read 2026-12-23) - .py, .sh, .md, .zip and .mov are, they stay findings,
     # and so does an address inside a longer name (`a@mail.net.xml`).
-    r"|[^@]*@[\w-]+\.(?:gdtf|mvr|pxml|xml|png|jpe?g|gif|webp|svg))$", re.I)
+    r"|[^@]*@[\w-]+\.(?:gdtf|mvr|pxml|xml|png|jpe?g|gif|webp|svg))$")
 # Empty lists must contribute NO pattern — "|".join([]) compiles to "" and an
 # empty regex matches every line (measured while building this: full-tree false red).
 def add_instance_checks(root):
@@ -349,7 +360,8 @@ def main() -> int:
                         continue
                     # the allow list reads what the pattern read: with the marks as letters, or a file name or a
                     # reserved name with a vowel sign in it is no longer known to it
-                    if name == "email" and ("@" not in hit or ALLOWED_EMAILS.match(read[match.start():match.end()])):
+                    if name == "email" and ("@" not in hit
+                                            or ALLOWED_EMAILS.match(read[match.start():match.end()].lower())):
                         continue
                     if REDACT and name in ("person", "instance", "email"):
                         hit = f"<redacted {len(hit)} chars>"
