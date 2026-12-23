@@ -65,13 +65,9 @@ there. `remaining` in that case explicitly says "CORE STILL OPEN: KEEP WORKING
   Admission only if ALL four hold: documented as open · doable without operator/hardware ·
   no pending operator decision (there: only measure/prepare) · same order space.
 - Clarify the **approval frame**: what I may write/change, what stops the run.
-- **Settle the MODE while the operator is there.** The run needs the mode (hard gate 7), and an order that fires this
-  skill does not always switch it. The core's words are English (`docs/run-modes.md`, "Switching"); every other language
-  needs the instance's `on_patterns`. A duration without such a word switches nothing ("work through the next 2 h on
-  your own", "push it through for 2h"). With `mode_confirm: true` in `.claude/rules/autonomous-patterns.json` a mode word
-  opens the mode-confirm question instead of switching, and until that is answered the mode
-  stays interactive and the autonomous gate holds every call but reads. So ask the mode-confirm question at once, as
-  the first call; nobody there to answer it = the run has not started, and the reply says so.
+- **The run needs the autonomous mode** (hard gate 7), and an order that fires this skill does not always switch it.
+  What switches, what opens the mode-confirm question first, and that leaving with an order starts at once: only
+  `docs/run-modes.md`, "Switching". Is the mode not on after the order, ask the mode-confirm question as the first call.
 
 ### 2. Start
 ```
