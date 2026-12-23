@@ -137,9 +137,12 @@ while IFS=$'\t' read -r n job name why; do
       grep -E '^[[:space:]]*note: .*NOT checked' "$T/$n.log" | sed 's/^ */       /'
       partial=$((partial+1))
     fi
-  elif [[ $? -eq 127 ]] && miss=$(sed -n 's/.*: \([^:]*\): command not found.*/\1/p' "$T/$n.log" | head -1) && [[ -n "$miss" ]]; then
+  elif [[ $? -eq 127 ]] && miss=$(sed -n 's/.*: \([^:]*\): command not found.*/\1/p' "$T/$n.log" | head -1) && [[ -n "$miss" ]] \
+       && grep -qwF -- "$miss" "$T/$n.sh"; then
     # A tool the step needs is not installed here (the runner installs it): not checked, said so —
-    # never a finding, never a silent pass.
+    # never a finding, never a silent pass. Only a name the STEP itself calls is such a tool: a script the step runs
+    # that calls a helper the change renamed or removed ends 127 with the same words, and that is a red - CI is red
+    # there too (second read of agent-brain#1218: it read "not installed here: <the removed helper>").
     echo "  NOT CHECKED $job / $name (not installed here: $miss)"
     ran=$((ran-1)); skipped=$((skipped+1)); unchecked=$((unchecked+1))
   else

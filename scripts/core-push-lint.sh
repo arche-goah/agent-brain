@@ -260,14 +260,15 @@ printf '%s\n' "$out" | grep -aE '^ *FAIL|^ *NOT CHECKED|^      \| |ci-lint-local
 # CHECKED - left a .red, and the gate then held a member push with "fix it" when there was nothing to fix).
 fails="$(printf '%s\n' "$out" | grep -aE '^ *FAIL')"
 [ -n "$fails" ] && printf '%s\n' "$fails" > "$STAMPS/$head.red"
-# The same case said as what it is (2026-12-23, as in core-merge-lint.sh): a step that could not run here and no FAIL
-# line is NOT CHECKED, exit 2 (could not run) - before, it read RED with the line naming the tool left out.
-# Exit 2 of the lint is the same class (review of #1218): it could not read its own step list, so nothing was checked.
-if { [ "$rc" -eq 3 ] || [ "$rc" -eq 2 ]; } && [ -z "$fails" ]; then
-  why="a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed"
-  [ "$rc" -eq 2 ] && why="the lint could not read its own steps (its line above names the file); nothing was checked"
+# The same case said as what it is (2026-12-23): a step that could not run here and no FAIL line is NOT CHECKED, exit 2
+# (could not run) - before, it read RED with the line naming the tool left out. What counts is read in ONE place,
+# lint_not_checked() in reader-fixtures.sh, for this script and core-merge-lint.sh.
+if why="$(lint_not_checked "$rc" "$out")"; then
+  [ "$rc" -eq 2 ] && lint_tail "$out"
   echo "core-push-lint: NOT CHECKED ${head:0:7} - no stamp: $why"
   exit 2
 fi
+# a red without a FAIL line: the lint script itself broke - show its last lines, or the red has no visible cause
+[ -n "$fails" ] || lint_tail "$out"
 echo "core-push-lint: RED ${head:0:7}"
 exit 1

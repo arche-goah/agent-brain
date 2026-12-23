@@ -78,6 +78,30 @@ fixture_jobs() {
   printf '%s' "$n"
 }
 
+# lint_not_checked <exit code of ci-lint-local.sh> <its output>: prints WHY the run is "not checked" and returns 0 - or
+# returns 1: a red. ONE reading for both callers (second read of agent-brain#1218: the two scripts had read the same
+# result in two ways - the merge lint took the branch with a FAIL line right above it - and both explained every exit 2
+# as an unread step list, although bash ends with 2 on a syntax error in the lint script itself).
+#   3 = every step that could run passed, one could not run on this machine;
+#   2 = not checked ONLY with the lint's own line "could not read the steps of": any other 2 is a broken lint, a red.
+# A FAIL line anywhere in the output is a red, whatever the exit code says: the lint that ran is the merged tree's own,
+# so its exit code is code the change under test controls.
+lint_not_checked() {
+  printf '%s\n' "$2" | grep -aqE '^ *FAIL' && return 1
+  case "$1" in
+    3) echo "a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed" ;;
+    2) printf '%s\n' "$2" | grep -aq 'ci-lint-local: could not read the steps of' || return 1
+       echo "the lint could not read its own steps (the lines above say why); nothing was checked" ;;
+    *) return 1 ;;
+  esac
+}
+
+# lint_tail <output of ci-lint-local.sh>: the last lines the callers' filter does not show - the parser's reason for an
+# unread step list, or the error of a lint script that broke. Without them such a run has no visible cause.
+lint_tail() {
+  printf '%s\n' "$1" | grep -av '^ *$' | grep -avE '^ *(FAIL|NOT CHECKED|OK|SKIP) |ci-lint-local:' | tail -n 5 | sed 's/^/      | /'
+}
+
 # fixtures_run <cwd> <logdir>: runs every fixture path read from stdin (one per line) in <cwd>, fixture_jobs() at a
 # time; each output goes to <logdir>/<base name>.log (fixture-counts.py reads them), each failed path is appended to
 # <logdir>/.failed. xargs -P, not `wait -n`: macOS ships bash 3.2. A fixture reads no stdin (the serial loop handed it

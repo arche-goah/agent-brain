@@ -53,6 +53,14 @@ noredcase "a lint that could not read its steps (exit 2) is NOT CHECKED, not RED
   'echo "ci-lint-local: could not read the steps of .github/workflows/ci.yml"; exit 2' "NOT CHECKED"
 case "$LAST_OUT" in *"could not read the steps of"*"could not read its own steps"*) echo "  OK  ... and the lint's own line and the reason are printed";;
   *) echo "  FAIL the reason is not printed (got: ${LAST_OUT:0:200})"; fail=1;; esac
+# second read of #1218: a real red must not read as "not checked" - a FAIL line beats exit 3, and bash's own exit 2 on a
+# syntax error in the lint script is a broken lint, shown with its error
+run "exit 3 with a FAIL line is RED" "arche-goah" RED 'echo "  FAIL lint / a real failure"; echo "ci-lint-local: 1 of 2 step(s) FAILED"; exit 3'
+[ -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  ... and it leaves .red" || { echo "  FAIL exit 3 with a FAIL line left no .red"; fail=1; }
+noredcase "a syntax error in the lint script (bash exit 2) is RED" 'echo "  OK   lint / a step"
+if then fi'
+case "$LAST_OUT" in *"syntax error"*) echo "  OK  ... and its error is shown";; *) echo "  FAIL the syntax error is not shown (got: ${LAST_OUT:0:200})"; fail=1;; esac
+case "$LAST_OUT" in *"core-push-lint: NOT CHECKED"*) echo "  FAIL a broken lint script reads as NOT CHECKED"; fail=1;; *) echo "  OK  ... and nothing says NOT CHECKED";; esac
 noredcase "a red without FAIL lines" 'echo "ci-lint-local: aborted"; exit 1'
 run "a red with a FAIL line" "arche-goah" RED 'echo "  FAIL lint / something"; echo "ci-lint-local: 1 of 1 step(s) FAILED"; exit 1'
 [ -f "$T/stamps/$(git -C "$T/repo" rev-parse HEAD).red" ] && echo "  OK  a red with a FAIL line leaves .red" \

@@ -57,6 +57,11 @@ jobs:
         run: env python3 -c "open('marker-py-env', 'w').write('ok')"
       - name: needs a missing tool
         run: no-such-tool-xyz --severity=error
+  broken:
+    runs-on: ubuntu-latest
+    steps:
+      - name: runs a script whose helper is gone
+        run: bash check-helper.sh
   partial:
     runs-on: ubuntu-latest
     steps:
@@ -84,6 +89,8 @@ mkdir -p "$T/winbin"
 printf '#!/usr/bin/env bash\necho "Python was not found; run without arguments to install from the Microsoft Store" >&2\nexit 9009\n' >"$T/winbin/python3"
 printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REALPY" >"$T/winbin/python"
 chmod +x "$T/winbin/python3" "$T/winbin/python"
+
+printf '%s\n' 'set -e' 'helper_gone_in_this_change "x"' > "$T/repo/check-helper.sh"   # ends 127, "command not found"
 
 run() { CI_LINT_ROOT="$T/repo" bash "$HERE/ci-lint-local.sh" "$@" >"$T/out" 2>&1; }
 # A git checkout with an origin/main ref, so the local stand-ins for BASE/HEAD resolve.
@@ -134,6 +141,12 @@ grep -q "NOT CHECKED py / needs a missing tool (not installed here: no-such-tool
 [ "$rc" = 3 ] && ok "a missing tool keeps the run from green (rc 3, not checked)" || bad "a missing tool keeps the run from green (rc $rc, want 3)"
 grep -q "NOT checked here" "$T/out" && ! grep -q "all .* step(s) passed" "$T/out" \
   && ok "the summary says NOT checked, never all passed" || bad "the summary says NOT checked, never all passed"
+# second read of agent-brain#1218: "command not found" is a missing TOOL only when the step itself calls that name. A
+# script the step runs that calls a helper the change removed ends 127 with the same words - a red, as in CI.
+run broken; rc=$?
+[ "$rc" = 1 ] && grep -q "FAIL broken / runs a script whose helper is gone" "$T/out" && ! grep -q "NOT CHECKED broken" "$T/out" \
+  && ok "a missing name the step does not call itself is FAIL (rc 1), not NOT CHECKED" \
+  || bad "a missing name inside a script the step runs: rc $rc, $(grep -m1 'broken /' "$T/out")"
 
 # A step that passes but says it did NOT check something (2026-10-28: an unstaged new file with
 # German words passed here and went red in CI) is shown and keeps the run from reading green.
