@@ -246,7 +246,7 @@ check('a trap that merges', `trap 'gh ${M} 5 -R o/r' EXIT`, 'o/r#5', ...H);
   check('control: cd && more, then the call', `cd ${A} && true; gh ${M} 5`, 'o/r#5');
   check('control: cd || exit', `cd ${A} || exit 1; gh ${M} 5`, 'o/r#5');
   check('control: a loop over clones', `for d in ${A} ${B}; do cd $d; gh ${M} 5; done`, 'o/r#5 o/home#5');
-  check('control: a loop of subshells', `cd ${T}; for d in clone home; do (cd $d && gh ${M} 5); done`, 'o/r#5 o/home#5');
+  check('control: a loop of subshells', `cd ${clone}/..; for d in clone home; do (cd $d && gh ${M} 5); done`, 'o/r#5 o/home#5');
   check('control: pushd and popd', `cd ${A}; pushd ${B}; gh ${M} 5; popd; gh ${M} 6`, 'o/home#5 o/r#6');
 }
 // ... and a text the reader could not take apart gave its first merge and said nothing of the second
