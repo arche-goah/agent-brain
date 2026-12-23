@@ -30,7 +30,7 @@ printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'G="$(dirname "$0")/..
 printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'G="$(dirname "$0")/../helpers/demo-gate.cjs"' \
   '[ -f "$G" ] || { echo "  --  demo-gate not in this layout"; exit 0; }  # CHECK-OK: the deliberately weak suite of the negative control' \
   'out=$(echo good | node "$G"); [ -z "$out" ] && echo "OK good allows" || exit 1' > "$R/scripts/test-weak-demo.sh"
-printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'echo "broken setup"; exit 1' > "$R/scripts/test-broken-demo.sh"
+printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'echo "  FAIL the red case: why"; echo one; echo two; echo; echo "broken: FAILURES"; exit 1' > "$R/scripts/test-broken-demo.sh"
 printf '%s\n' 'import sys' 'print("FOUND 1" if "x" in sys.argv[1:] else "FOUND 0")' > "$R/scripts/demo-check.py"
 printf '%s\n' 'import subprocess, sys, os' 'here = os.path.dirname(os.path.abspath(__file__))' \
   'out = subprocess.run([sys.executable, os.path.join(here, "demo-check.py"), "x"], capture_output=True, text=True).stdout' \
@@ -47,6 +47,7 @@ absent "$out" "<- scripts/test-demo-gate.sh (rc=0" "the strong suite kills both 
 absent "$out" "<- scripts/demo-check-test.py (rc=0" "a python subject is stubbed in python and its suite kills it" "the python suite was reported - the .py stub is not language-aware"
 case "$out" in *"NOT MEASURED  scripts/test-broken-demo.sh"*) ok "a suite red without a mutant is reported as not measured";;
   *) bad "the broken suite is not reported: $out";; esac
+case "$out" in *"test-broken-demo.sh: red without a mutant (rc=1) - FAIL the red case: why"*) ok "... and its red case is named, not its last lines";; *) bad "the red case is not named: $out";; esac
 case "$out" in *"4 pair(s)"*) ok "four pairs discovered (three by covers:, one by name)";; *) bad "pair count: $out";; esac
 
 out=$(run --gate demo-check); rc=$?
