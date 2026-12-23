@@ -309,6 +309,19 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   for (const no of ['cat m.sh | bash lint.sh', 'bash lint.sh < m.sh', 'timeout $T cat m.sh', 'timeout --signal KILL 60 cat m.sh']) check(`control: written, not run: ${no}`, doc + no, '');
   for (const c of [`cat > notes/bash.md <<'E'\n${G}\nE`, `cat <<'E' | bash lint.sh\n${G}\nE`, `bash lint.sh <<'E'\n${G}\nE`]) check(`control: a document is no script: ${c.split('\n')[0]}`, c, '');
   for (const c of [`bash <<'E'\n${G}\nE`, `sudo bash -s x <<'E'\n${G}\nE`, `ssh h "bash -s" <<'E'\n${G}\nE`, `cat <<'E' | sudo /bin/sh\n${G}\nE`, `bash -o pipefail - <<'E'\n${G}\nE`, `bash <<'E' | tail -3\n${G}\nE`]) check(`a heredoc fed to a shell: ${c.split('\n')[0]}`, c, 'o/r#5');
+  // unknown = read (review at ea9e2eff): a text falls out only when the call surely does not run it. Each of these merges in bash.
+  for (const c of ['(bash) <<E', '(cd . && bash) <<E', '(cd .; bash -s) <<E', 'cat <<E | while read -r l; do echo "$l"; done | bash', 'cat <<E | { cat; } | bash', 'cat <<E | (cat) | bash', 'cat <<E | if true; then cat; fi | bash',
+    'cat <<E | for i in 1; do cat; done | bash', 'bash --rcfile x <<E', 'bash --init-file x -s <<E', 'bash --norc <<E', 'bash /dev/fd/0 <<E', 'bash /dev/stdin <<E', 'bash -c bash <<E', 'sh -c sh <<E', "bash -c 'source /dev/stdin' <<E", "bash -c '. /dev/stdin' <<E",
+    `bash -c '$(cat)' <<E`, `bash -c 'eval "$(cat)"' <<E`, 'bash -c -x bash <<E', "bash -c 'cd . && exec bash' <<E", 'bash with.sh bash <<E']) check(`a heredoc some shell runs: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  for (const c of ['bash -c bash < m.sh', 'bash --rcfile x < m.sh', 'cat m.sh | bash /dev/fd/0', 'cat m.sh | bash -c bash', "bash -c 'cat > y; bash y' < m.sh", 'xargs -0 bash -c < m.sh']) check(`a script written and run: ${c}`, doc + c, 'o/r#5');
+  for (const c of ['bash "$S/lint.sh" <<E', "bash -c 'wc -l' <<E", "cat <<E | bash -c 'grep merge'", '(bash lint.sh) <<E', 'bash --norc ./lint.sh --x <<E', 'cat <<E > out/sh/a.md']) check(`control: surely not run: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, '');
+  // PowerShell: a name that leaves the scope of InvokeScript, a block comment that ends in front of code
+  for (const c of [`'$global:n=5'`, `'$script:n = 5'`, `'Set-Variable n 5 -Scope Global'`, `'sv n 5 -Scope 1'`, `"\`$global:n=5"`, `'$n=5', $false, 'None', $null, $null`]) check(`PowerShell, InvokeScript leaves its scope: ${c}`, `$n=6; $ExecutionContext.InvokeCommand.InvokeScript(${c}); gh ${M} $n -R o/r`, '!', true);
+  check('PowerShell, code behind a closed block comment', `$n=6\n<# a\n #> sv n 5\ngh ${M} $n -R o/r`, '!', true);
+  check('PowerShell control: the name inside a block comment', `$n=5\n<# n is\n the n #>\ngh ${M} $n -R o/r`, 'o/r#5', true);
+  // what sed or another filter makes of the text is not read: named, never the number written first
+  for (const c of [`echo '${G}' | sed 's/5/6/' > m.sh; bash m.sh`, `echo '${G}' | sed 's/5/6/' | tee m.sh; bash m.sh`, `echo '${G}' > m.sh; sed -i 's/5/6/' m.sh; bash m.sh`, `printf '%s' '${G}' | tr 5 6 > m.sh && sh m.sh`]) check(`written and changed: ${c}`, c, '?', ...H);
+  check('control: another file is edited', `echo '${G}' > m.sh; sed -i 's/5/6/' b.txt; bash m.sh`, 'o/r#5', ...H);
   // the writer of a name behind a variable or \`command -p\`
   for (const c of ['o=-v; printf $o n 5', 'c=read; $c n <<< 5', 'command -p read n <<< 5', 'e=eval; $e n=5', 'd=declare; $d n=5', 'e=eval; $e "x=1; n=5"']) check(`a hidden writer of the number: ${c}`, `n=1; ${c}; gh ${M} $n -R o/r`, '!');
   // the (( )) stands inside the quotes of `-c`, and the word may be put together from several quotes (random program, seed 22)

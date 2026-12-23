@@ -39,6 +39,15 @@ UPN="gh pr merge 7 -R example-org/core --merge"
 rnext "a base moved to main in front of the merge" "gh pr edit 7 -R example-org/core --base main && $UPN" block
 rnext "the same with -B and through bash -c" "bash -c 'gh pr edit 7 -B main'; $UPN" block
 rnext "the same through the API" "gh api -X PATCH repos/example-org/core/pulls/7 -f base=main && $UPN" block
+rnext "the repo in front of the verb" "gh pr -R example-org/core edit 7 --base main && $UPN" block
+rnext "the number behind the flags" "gh pr edit --base main 7 -R example-org/core && $UPN" block
+rnext "the PR by its URL" "gh pr edit https://github.com/example-org/core/pull/7 --base main && $UPN" block
+rnext "a number in a variable may be this one" "N=7; gh pr edit \$N -R example-org/core --base main && $UPN" block
+rnext "the PR of the branch may be this one, a flag's number is none" "gh pr edit --milestone 8 --base main && $UPN" block
+rnext "the same number, its repo not written" "gh pr edit 7 --base main && $UPN" block
+rnext "control: another PR moved to main" "gh pr edit 8 -R example-org/core --base main && $UPN" allow
+rnext "control: this number in another repo" "gh pr edit 7 -R example-org/other --base main && $UPN" allow
+rnext "control: another PR through the API" "gh api -X PATCH repos/example-org/core/pulls/8 -f base=main && $UPN" allow
 rnext "control: a base moved to the release branch" "gh pr edit 7 -R example-org/core --base train/next && $UPN" allow
 rnext "control: several merges into the release branch" "gh pr edit 6 -R example-org/core --title 'the base: main' && gh pr merge 6 -R example-org/core --merge && $UPN" allow
 rnext "control: a comment that speaks of it" "gh pr comment 7 -R example-org/core --body 'after gh pr edit 7 --base main' && $UPN" allow

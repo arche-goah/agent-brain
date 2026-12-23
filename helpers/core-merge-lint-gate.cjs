@@ -203,16 +203,34 @@ function onlyCall(cmd, ps) {
     && (!after || (after[0] === 'echo' && !after.some((w) => /[$`]/.test(w.replace(/\$(?:\?|LASTEXITCODE\b)/g, '')))));
 }
 
-/** Does the command itself point a PR at another base than the release branch? Then the base read here is not the one it
- * merges into: `gh pr edit 7 --base main && gh pr merge 7`. A command that cannot be taken apart counts as one that does
- * when the words are in it. */
-function movesBase(cmd, ps) {
+/** Does the command itself point THIS PR at another base than the release branch? Then the base read here is not the one it
+ * merges into: `gh pr edit 7 --base main && gh pr merge 7`. A change of another PR or another repo, both written out, is
+ * none; one whose number or repo is not (a variable, a branch name, no -R) may be this one. A command that cannot be taken
+ * apart counts as one that does when the words are in it. */
+function movesBase(cmd, ps, pr, repo) {
   const { invocations } = require('./published-text.cjs');
-  const edits = invocations(cmd, ps, 'gh', ['pr'], ['edit']); const api = invocations(cmd, ps, 'gh', ['api'], null);
-  if (!edits || !api) return /\bpr\s+edit\b[\s\S]*(?:--base|\s-B)|\bapi\b[\s\S]*\bbase(?:RefName)?\s*[=:]/.test(cmd);
-  const to = edits.flatMap((w) => w.flatMap((x, i) => { const m = /^(?:--base=|-B=?)(.+)$/.exec(x); return m ? [m[1]] : /^(?:--base|-B)$/.test(x) ? [w[i + 1] || ''] : []; }));
-  for (const w of api) for (const x of w) { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x); if (m) to.push(m[1]); }
-  return to.some((b) => b !== RELEASE_BRANCH);
+  const edits = invocations(cmd, ps, 'gh', ['pr'], null); const api = invocations(cmd, ps, 'gh', ['api'], null);
+  if (!edits || !api) return /\bpr\s+(?:(?:-R|--repo)[=\s]*\S+\s+)?edit\b[\s\S]*(?:--base|\s-B)|\bapi\b[\s\S]*\bbase(?:RefName)?\s*[=:]/.test(cmd);
+  const away = (b) => b !== RELEASE_BRANCH;
+  const other = (nr, of) => Boolean((nr && nr !== String(pr)) || (of && of.toLowerCase() !== repo.toLowerCase()));
+  for (const w of edits) {
+    const at = w.findIndex((x, i) => i > 1 && !/^-/.test(x) && !/^(?:-R|--repo)$/.test(w[i - 1]));   // `gh pr -R o/r edit 7`
+    if (w[at] !== 'edit') continue;
+    const value = (long, short) => w.flatMap((x, i) => (x === long || x === short ? [w[i + 1] || ''] : x.startsWith(`${long}=`) ? [x.slice(long.length + 1)]
+      : x.startsWith(short) && x.length > 2 ? [x.slice(2).replace(/^=/, '')] : []));
+    if (!value('--base', '-B').some(away)) continue;
+    // its PR: the one number or URL that is no value of a flag, and only while no word is a variable
+    const said = w.slice(at + 1).filter((x, i) => !/^-/.test(w[at + i])).map((x) => /^(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/|#)?(\d+)$/.exec(x)).filter(Boolean);
+    const one = said.length === 1 && !w.some((x) => /[$`]/.test(x)) ? said[0] : null;
+    const of = one && (one[1] || (/^(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+)$/.exec(value('--repo', '-R').pop() || '') || [])[1]);
+    if (!other(one && one[2], of)) return true;
+  }
+  for (const w of api) {
+    const path = w.slice(2).map((x) => /^\/?repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)$/.exec(x)).find(Boolean);
+    const to = w.flatMap((x) => { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x); return m ? [m[1]] : []; });
+    if (to.some(away) && !(path && other(path[2], path[1]))) return true;
+  }
+  return false;
 }
 
 function lsRemote(ref, repo) {
@@ -243,9 +261,8 @@ function judge(input) {
   if (push) return push;
   const prs = targets(cmd, repo, input.tool_name === 'PowerShell', input.cwd);
   const alone = prs.length === 1 && onlyCall(cmd, input.tool_name === 'PowerShell');
-  const moves = prs.length > 0 && movesBase(cmd, input.tool_name === 'PowerShell');
   for (const pr of prs) {
-    const held = judgeMerge(pr, repo, root, alone, moves);
+    const held = judgeMerge(pr, repo, root, alone, () => movesBase(cmd, input.tool_name === 'PowerShell', pr, repo));
     if (held) return held;
   }
   return null;
@@ -256,7 +273,7 @@ function judgeMerge(pr, repo, root, alone, moves) {
   // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
   // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
   if (info.base === RELEASE_BRANCH) {
-    return moves ? `CORE-MERGE-LINT: core PR #${pr} goes into ${RELEASE_BRANCH}, but this command points a PR at another base first. ` +
+    return moves() ? `CORE-MERGE-LINT: core PR #${pr} goes into ${RELEASE_BRANCH}, but this command points it, or a PR it does not write out, at another base. ` +
       'Run the change of the base and the merge as two commands, so the merge is judged by the base it has then.' : null;
   }
   // Onto another open PR's branch: nothing reaches main here, and a stamp for main would judge a state this merge does
