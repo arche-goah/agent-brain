@@ -157,7 +157,11 @@ CHECKS = [
 ALLOWED_EMAILS = re.compile(
     r"^(?:\d+\+[\w.-]+@users\.noreply\.github\.com|[\w.-]+@users\.noreply\.github\.com"
     r"|(?:noreply|support|git)@github\.com|noreply@anthropic\.com"
-    r"|.*@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|invalid|test|localhost))$", re.I)
+    r"|.*@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|invalid|test|localhost)"
+    # file names, not addresses: `Maker@Type.gdtf` (lamp files), `logo@2x.png`. Only endings that are no top-level domain
+    # (IANA root zone, read 2026-12-23) - .py, .sh, .md, .zip and .mov are, they stay findings,
+    # and so does an address inside a longer name (`a@mail.net.xml`).
+    r"|[^@]*@[\w-]+\.(?:gdtf|mvr|pxml|xml|png|jpe?g|gif|webp|svg))$", re.I)
 # Empty lists must contribute NO pattern — "|".join([]) compiles to "" and an
 # empty regex matches every line (measured while building this: full-tree false red).
 def add_instance_checks(root):

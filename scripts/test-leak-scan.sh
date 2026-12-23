@@ -43,6 +43,16 @@ OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
   || fail "private address in file missed: $OUT"
 rm "$R/leak.md"
 
+# a file name with an @ is no address, as long as its ending is no top-level domain
+printf '%s\n' 'Maker@Wash.gdtf long@wash.pxml logo@2x.png rig@stage.mvr' > "$R/names.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $rc -eq 0 ]] && pass "file names with an @ are clean" || fail "file names flagged: $OUT"
+printf '%s\n' "$PRIV.xml" "a@box.""py" "a@box.""zip" > "$R/names.md"
+OUT=$(run "$PY" "$SCAN" --root "$R" 2>&1); rc=$?
+[[ $(grep -ac '\[email\] names.md' <<<"$OUT") -eq 3 ]] && pass "an address inside a file name, and endings that are domains, stay findings" \
+  || fail "address in a file name missed: $OUT"
+rm "$R/names.md"
+
 # a very long run of address characters with no @ (an embedded blob on one line) ends in seconds, and an address behind it
 # is still found
 "$PY" -c 'import sys; open(sys.argv[1], "w").write("A" * 1000000 + "\n" + "B" * 1000000 + " " + sys.argv[2] + "\n")' "$R/blob.html" "$PRIV"
