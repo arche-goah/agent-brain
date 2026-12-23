@@ -51,6 +51,22 @@ case "$(cat "$T/gh-calls")" in *"--title loop-watchdog: BLOCKED: run-d"*"needs t
 wd disarm --blocked "still no uplink" >/dev/null
 case "$(cat "$T/gh-calls")" in *"BLOCKED: not armed"*"still no uplink"*) ok "disarm --blocked sends the reason with nothing armed too";; *) bad "unarmed blocked gh: '$(cat "$T/gh-calls")'";; esac
 
+# The issue ends with its alarm (2026-12-23: three open issues of cleared or false alarms, nobody closed them).
+rm -f "$P"/.claude-state/loop-watchdog*.state*
+printf '%s\n' '#!/usr/bin/env bash' "printf '%s\n' \"\$*\" >> \"$T/gh-calls\"" '[ "$2" != create ] || echo "https://github.com/owner/private-brain/issues/7"' > "$T/gh"
+: > "$T/gh-calls"; stale run-f; wd check >/dev/null
+grep -q 'issue close' "$T/gh-calls" && bad "closed while the alarm stands" || ok "a standing alarm keeps its issue open (control)"
+wd disarm >/dev/null
+[ "$(grep -c 'issue close https://github.com/owner/private-brain/issues/7 ' "$T/gh-calls")" = 1 ] && ok "clearing the alarm closes the issue it opened" || bad "gh: $(cat "$T/gh-calls")"
+: > "$T/gh-calls"; stale run-g; wd check >/dev/null; wd arm run-g 30 >/dev/null
+{ [ "$(grep -c 'issue close' "$T/gh-calls")" = 1 ] && [ ! -f "$P/.claude-state/loop-watchdog.state.stale" ]; } && ok "a session that arms again closes the false alarm" || bad "arm again: $(cat "$T/gh-calls")"
+: > "$T/gh-calls"; wd disarm >/dev/null; wd arm run-h 30 >/dev/null; wd disarm >/dev/null
+[ ! -s "$T/gh-calls" ] && ok "arm and disarm without an alarm call no gh (control)" || bad "gh called: $(cat "$T/gh-calls")"
+printf '%s\n' '#!/usr/bin/env bash' '[ "$2" = create ] && { echo https://github.com/owner/private-brain/issues/8; exit 0; }; exit 1' > "$T/gh"
+stale run-i; wd check >/dev/null; wd disarm >/dev/null; rc=$?
+{ [ "$rc" -eq 0 ] && grep -q 'issue NOT closed: https://github.com/owner/private-brain/issues/8' "$P/.claude-state/loop-watchdog.log"; } && ok "a close that fails is logged and ends nothing" || bad "failed close: rc=$rc"
+printf '%s\n' '#!/usr/bin/env bash' "printf '%s\n' \"\$*\" >> \"$T/gh-calls\"" > "$T/gh"
+
 # One state per session (coherence register 2026-12-17): a command of one session leaves the other's guard alone, the
 # scheduler's check alarms for each of them, and the start line names the command that clears exactly that one.
 ST="$P/.claude-state"; S1=aaaa-1; S2=bbbb-2
