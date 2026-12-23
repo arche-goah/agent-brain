@@ -71,6 +71,12 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
   `NOTE:`/`ERROR:` always pass, `events.log` keeps every line, so a holder with one topic does not
   starve a follower with another. Unlike `COLLAB_WATCH_SCOPE` it drops nothing for good (2026-11-12:
   the 3D session held the watch and was woken by ~14 grandMA and core events).
+- **`wake_filter` in the instance file decides what wakes the session**, for holder and follower alike: the
+  instance's own comments, PRs and pushes are left out, `drop` lines too, `hold` lines (merges, pushes, new PRs)
+  wait up to `hold_s` seconds and arrive together, the rest wakes at once. `events.log` keeps every line, so read
+  it when a merge has to be seen this minute; `COLLAB_WATCH_WAKE=off` in front of the command arms unfiltered. No block =
+  every line wakes. `node core/scripts/collab-watch-wake.cjs <collab-watch.json> <brain root> --replay <events.log>`
+  counts what a pattern would do.
 - **Leaving an item to another session is a hand-over, delivered to THAT session.** When
   several sessions on one machine split the work by topic, an item one of them declines goes
   to the session that owns the topic (session message, or a shared-memory note in its topic
