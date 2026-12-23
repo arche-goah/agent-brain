@@ -202,4 +202,20 @@ out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... b
 declf ""; git -C "$T/q/core" merge -q --no-edit "$f2" >/dev/null 2>&1
 out=$(ACUQ); [[ $out == *"ok feat/f"* && $out != *"as far as"* ]] && ok "  ... core/ contains the tip itself: nothing unseen (control)" || bad "ff, merged: $out"
 
+# 2026-12-23 (macOS instance): a pick whose conflict was resolved has another patch than its source and read as missing
+# at every start. `cherry-pick -x` names the source; without that name nothing is assumed.
+git -C "$D" checkout -q -b feat/c main; put own.txt theirs c1; c1=$(git -C "$D" rev-parse HEAD); git -C "$D" push -q origin feat/c
+git -C "$T/q/core" fetch -q origin feat/c
+printf '{"alpha":{"x#1":{"kind":"unreleased","until":"2099-01-01","core_pr":"o/r#5","core_branch":"feat/c"}}}' > "$T/q/.claude/rules/local-machinery.json"
+resolve() { # $@ = flags of cherry-pick
+  git -C "$T/q/core" cherry-pick "$@" "$c1" >/dev/null 2>&1; printf 'both\n' > "$T/q/core/own.txt"; git -C "$T/q/core" add own.txt
+  git -C "$T/q/core" -c core.editor=true cherry-pick --continue >/dev/null 2>&1
+}
+before=$(git -C "$T/q/core" rev-parse HEAD); resolve
+out=$(ACUQ); [[ $out == *"feat/c"*"1 commit(s) ahead"* ]] && ok "a resolved conflict, source not named: still counted as missing" || bad "resolved, unnamed: $out"
+git -C "$T/q/core" reset -q --hard "$before"; resolve -x
+out=$(ACUQ); [[ $out == *"ok feat/c"* ]] && ok "a resolved conflict, picked with -x: carried" || bad "resolved, -x: $out"
+put own.txt again c2; git -C "$D" push -q origin feat/c
+out=$(ACUQ); [[ $out == *"feat/c"*"1 commit(s) ahead"* ]] && ok "  ... the branch's next commit is missing again" || bad "resolved, grown: $out"
+
 fixture_end

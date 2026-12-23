@@ -44,6 +44,7 @@ Fixture: scripts/test-alpha-catch-up.sh.
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -171,6 +172,14 @@ def lacking(core, tip):
     return None if r.returncode else set(r.stdout.split()) - theirs, start
 
 
+def picked(core):
+    """The commits core/ says it carries: `git cherry-pick -x` writes the source into the message. The patch-id covers the
+    lines around a change too, so a pick onto other neighbours, or one whose conflict was resolved, finds no match
+    (2026-12-23, macOS instance: #1230, same changed lines, and #1228 read as "1 commit(s) ahead" at every start)."""
+    log = git(core, "log", "-1000", "--format=%B", "--grep=cherry picked from commit", "HEAD").stdout
+    return set(re.findall(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", log, re.M))
+
+
 def missing(core, tip, named=()):
     """How many of the branch's OWN commits core/ does not carry, by content (patch-id), never by ancestry.
 
@@ -191,7 +200,7 @@ def missing(core, tip, named=()):
     lack = [own, *(lacking(core, c)[0] for c in named if start and of_branch(core, c, start))]
     if None in lack:   # not measurable is never "nothing missing"
         return int(git(core, "rev-list", "--count", f"HEAD..{tip}").stdout.strip() or 1)
-    return len(set().union(*lack))
+    return len(set().union(*lack) - picked(core))
 
 
 def core_commits(decl, keys):
