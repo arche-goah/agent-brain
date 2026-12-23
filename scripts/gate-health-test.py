@@ -332,6 +332,20 @@ with tempfile.TemporaryDirectory() as d:
            f"{flag}: a Stop check below the per-session threshold is listed with its total, sessions and most in one", out)
         ok("Stop check suite-guard | 21 turn ends held in 2 session(s), at most 11 in one" in out,
            f"{flag}: the total counts the sessions below the threshold too", out)
+    # what a hold led to: a tool call before the next hold or prompt, or only another wording
+    act = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {}}]}}) + "\n"
+    say = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "a \"tool_use\" in words"}]}}) + "\n"
+    fed = json.dumps({"type": "user", "isMeta": True, "message": {"role": "user", "content": "Stop hook feedback: x"}}) + "\n"
+    nxt = json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "go on"}}) + "\n"
+    H = hold(DISP, "IDLE — missing") + fed
+    two = d / "u"
+    two.mkdir()
+    (two / "s-a.jsonl").write_text(H + say + act + H + say + nxt + act + H + H + act + H + say, encoding="utf-8")
+    out = subprocess.run([sys.executable, str(HERE / "gate-health.py"), "--dir", str(two), "--no-cache", "--root", str(sroot), "--all"],
+                         capture_output=True, text=True, encoding="utf-8", env=env).stdout
+    ok("Stop check IDLE | 5 turn ends held in 1 session(s), at most 5 in one, 3 answered with text only" in out,
+       "holds are split by what followed: two led to a tool call; a prompt, another hold and the end of the file came before "
+       "one in the other three", out)
 
 # --- audit-audit 2026-12-14 (AA-9): a marker pass was looked for in the next 8 calls only; a marker re-issue that ANOTHER
 # gate held again and again fell out of that window (measured 2026-12-13: PR-OVERLAP 27 of 27 passed by its marker,
