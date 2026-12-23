@@ -274,14 +274,16 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
 {
   const doc = `cat > m.sh <<'E'\ngh ${M} 5 -R o/r --merge\nE\n`;
   for (const run of ['bash m.sh', 'chmod +x m.sh && ./m.sh', 'chmod +x m.sh && bash m.sh', 'chmod +x m.sh; bash m.sh', 'cd . && bash m.sh 2>&1 | tail -5', '[ -f m.sh ] && sh m.sh', 'true && source ./m.sh',
-    '( bash m.sh )', '/bin/bash m.sh', 'S=m.sh; bash $S', 'bash -x -o pipefail m.sh', 'timeout 60 ./m.sh', 'A=1 ./m.sh', 'if true; then ./m.sh; fi', 'x=$(bash m.sh)', 'bash -c "./m.sh"', 'nice -n 19 bash ./m.sh > log']) check(`a script written and run: ${run}`, doc + run, 'o/r#5');
+    '( bash m.sh )', '/bin/bash m.sh', 'S=m.sh; bash $S', 'bash -x -o pipefail m.sh', 'timeout 60 ./m.sh', 'A=1 ./m.sh', 'if true; then ./m.sh; fi', 'x=$(bash m.sh)', 'bash -c "./m.sh"', 'nice -n 19 bash ./m.sh > log', 'bash < m.sh', 'bash -s < m.sh', 'cat m.sh | bash', 'for s in m.sh; do bash $s; done', 'env -C . ./m.sh', 'sudo -u x ./m.sh', 'timeout 30s env A=1 ./m.sh']) check(`a script written and run: ${run}`, doc + run, 'o/r#5');
   check('... on the line that writes it', `cat > m.sh <<'E' && bash m.sh\ngh ${M} 5 -R o/r\nE`, 'o/r#5');
-  for (const no of ['cat m.sh', 'git add m.sh && git commit -m x', 'bash other.sh', 'bash gen.sh > m.sh', 'bash run.sh m.sh', 'chmod +x m.sh', 'S=m.sh; cat $S']) check(`control: written, not run: ${no}`, doc + no, '');
+  for (const no of ['cat m.sh', 'git add m.sh && git commit -m x', 'bash other.sh', 'bash gen.sh > m.sh', 'bash run.sh m.sh', 'chmod +x m.sh', 'S=m.sh; cat $S', 'env -C .. git commit -F ../m.sh', 'timeout 30 cat m.sh', 'command cat m.sh', 'sudo cp m.sh /x', 'env GH_DEBUG= gh pr comment 5 --body-file m.sh', 'gh pr comment 5 --body-file=m.sh; bash "$X"']) check(`control: written, not run: ${no}`, doc + no, '');
   check('builtin cd', `cd ${clone}; builtin cd ${home}; gh ${M} 5`, 'o/home#5');
-  check('command cd', `cd ${clone} && command cd ${home} && gh ${M} 5`, 'o/home#5');
-  check('control: a function that neither moves nor merges', `say() { echo "$1 }"; }; cd ${clone}; gh ${M} 5`, 'o/r#5');
+  check('command cd: bash moves, zsh does not', `cd ${clone} && command cd ${home} && gh ${M} 5`, '?');
+  check('a script written to a name in a variable', `F=$(mktemp); cat > "$F" <<'E'\ngh ${M} 5 -R o/r\nE\nbash \${F}`, 'o/r#5');
+  check('a test over two lines evaluates', `n=5; y='n=6'; [[ a == a &&\n y -eq 6 ]]; gh ${M} $n -R o/r`, '!');
+  for (const go of [`go() { case "$1" in a) cd ${clone};; b) cd ${home};; esac; }`, `# don't stop\ngo() { cd ${home}; }; echo 'x'`, `go() {\n# a } here\ncd ${home}\n}`, `go() { x="$(echo '}')"; cd ${home}; }`, `go() { x=\${1%\\}}; cd ${home}; }`,
+    'go() { echo "+ $*"; "$@"; }', 'go() { eval "$1"; }', 'function go { :; }']) check(`a function in front of the cd leaves the directory unknown: ${go.slice(0, 34).replace(/\n/g, ' ')}`, `${go}; cd ${clone}; go b cd ${home}; gh ${M} 5`, '?');
   check('a function in quoted `$( )` that merges after its cd', `echo "$(f() { gh ${M} 5; }; cd ${home}; f)"`, '?', false, clone);
-  check('control: die', `die() { echo "$1" >&2; exit 1; }; cd ${clone} || die no; gh ${M} 5`, 'o/r#5');
   check('control: a test beside an echo of the name', `n=5; [ $n -eq 5 ] && echo "n=$n"; gh ${M} $n -R o/r`, 'o/r#5');
   check('control: ... and [[ ]]', `n=5; [[ $n == 5 ]] && echo "n=$n"; gh ${M} $n -R o/r`, 'o/r#5');
 }

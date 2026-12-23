@@ -23,7 +23,8 @@
  * A text that cannot be taken apart gives its one call from the line; with a second call or a number in a variable it
  * gives none and is `blind`.
  * Not seen at all: a call by another name (`alias`, `$G pr merge`, `gh @a`, `Start-Process gh`), what `xargs` appends, and
- * a script file this command does not write itself, and a directory such a file changes (`. ./env.sh`).
+ * a script file this command does not write itself by a heredoc, one it renames or runs through `xargs`, `find` or a glob,
+ * and a directory such a file changes (`. ./env.sh`).
  * Fixture: scripts/merge-targets-test.cjs, which also runs random programs through the real shell and compares.
  */
 const path = require('path');
@@ -99,7 +100,7 @@ function blocksPs(cmd) {
 }
 
 /** A command in which a text can become code or arithmetic: without one of these, `echo "n=$n"` or an awk text writes nothing. */
-const EVALUATES = /(?:^|[\s;&|({!])(?:eval|source|\.|let|declare|typeset|local|integer|trap)\s|\(\(|\$\[|\w\[|\[\[[^\n]*\s-(?:eq|ne|lt|le|gt|ge)\s|\(\[|\$\{\w+:[^-=+?]/;
+const EVALUATES = /(?:^|[\s;&|({!])(?:eval|source|\.|let|declare|typeset|local|integer|trap)\s|\(\(|\$\[|\w\[|\[\[[^\]]{0,500}\s-(?:eq|ne|lt|le|gt|ge)\s|\(\[|\$\{\w+:[^-=+?]/;
 /** The names of a command this reader never takes a value of, however plain the assignment in front of the call is.
  *  A list of the ways a value can change has no end (four reviews of #1231, each found new ones), so it is asked the other
  *  way round: a name is known only while every write of it stands where the walk reads it. Any other place that could
@@ -248,12 +249,12 @@ function heredocs(cmd) {
  *  Asked of the words, not of the raw text: a pattern missed `chmod +x m.sh && bash m.sh` (delta read of #1231). */
 const PREFIX = /^(?:sudo|time|nohup|exec|command|builtin|env|nice|timeout|gtimeout|caffeinate|arch|eval)$/;
 function runLater(line, rest) {
-  const base = (x) => path.posix.basename(String(x).replace(/\\/g, '/'));
+  const base = (x) => path.posix.basename(String(x).replace(/\\/g, '/')).replace(/^\$\{(\w+)\}$/, '$$$1');
   const to = /(?:>>?\|?|\btee\s+(?:-a\s+)?)\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/.exec(line);
   const name = to && base(to[1] || to[2] || to[3]);
   if (!name) return false;
   const text = rest();
-  const named = text.split('\n').some((l) => { const at = l.indexOf(name); return at > 0 && /=["']?[^\s;=]*$/.test(l.slice(0, at)); });   // S=m.sh; bash $S
+  const named = text.split('\n').some((l) => { const at = l.indexOf(name); return at > 0 && /(?:(?:^|[\s;&|({])\w+=["']?[^\s;=]*|\bfor\s+\w+\s+in\s[^;]*)$/.test(l.slice(0, at)); });   // S=m.sh; bash $S
   const it = (x) => base(x) === name || (named && /^\$\{?\w+\}?$/.test(base(x)));
   const runs = (t, depth) => {
     if (depth > 3) return true;
@@ -266,24 +267,16 @@ function runLater(line, rest) {
       const inner = (x) => /\s/.test(x) && x.includes(name) && runs(x, depth + 1);
       // a shell runs its first word that is no option (`bash run.sh m.sh` hands m.sh over), a prefix what stands behind it
       const sh = /^(?:source|\.)$/.test(w[k] || '') ? k : w.findIndex((x, n) => n >= k && SHELL.test(x));
+      if (sh >= 0 && w.some((x, n) => n > sh && x === '<' && it(w[n + 1] || ''))) return true;
       if (sh >= 0) { const file = w.slice(sh + 1).find((x, n, a) => !/^[-+]/.test(x) && !/^[-+][oO]$/.test(a[n - 1] || '')); return it(file || '') || w.slice(sh + 1).some(inner); }
-      return PREFIX.test(w[k] || '') && w.slice(k + 1).some((x, n, a) => (it(x) && !/>$/.test(a[n - 1] || '')) || inner(x));
+      if (!PREFIX.test(w[k] || '')) return false;
+      let at = k + 1;   // past the prefix's own words: options, `A=b`, a duration, another prefix
+      while (at < w.length && (PREFIX.test(w[at]) || /^(?:-|\w+=|\d+[smhd]?$)/.test(w[at]))) at += /^-[Cukns]$/.test(w[at]) ? 2 : 1;
+      return it(w[at] || '') || w.slice(k + 1).some(inner);
     }) || substitutions(t).some((b) => b.includes(name) && runs(b, depth + 1));
   };
-  return text.split('\n').some((l) => (l.includes(name) || (named && l.includes('$'))) && runs(l, 0));
-}
-
-/** Where the first function starts whose body moves or merges; -1 = none, and the directory stays readable beside it. */
-function movingFunction(cmd) {
-  const bare = cmd.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g, (q) => (/^"[\s\S]*(?:\$\(|`)/.test(q) ? q : q.replace(/[{}()]/g, '_')));   // a brace in quotes ends no body, but `"$( )"` can hold one
-  for (const m of bare.matchAll(new RegExp(FUNCTION, 'g'))) {
-    const open = /[{(]$/.test(m[0]) ? m.index + m[0].length - 1 : m.index + m[0].length + (/^\s*(?:\(\s*\))?\s*/.exec(bare.slice(m.index + m[0].length))[0].length);
-    let depth = 0; let i = open;
-    for (; i < bare.length; i++) if (/[{(]/.test(bare[i])) depth++; else if (/[})]/.test(bare[i]) && --depth <= 0) break;
-    const body = cmd.slice(open, i);
-    if (body.search(MOVES) >= 0 || /\bmerge\b/.test(body)) return m.index;
-  }
-  return -1;
+  if (new RegExp(`${name.replace(/[^\w]/g, '\\$&')}["']?\\s*\\|\\s*(?:sudo\\s+)?(?:\\S*/)?(?:ba|z|da|k)?sh\\b`).test(text)) return true;   // cat m.sh | bash
+  return text.split('\n').some((l) => (l.includes(name) || ((named || name[0] === '$') && l.includes('$'))) && runs(l, 0));
 }
 
 /** `$'it\'s'` as '..': the shell's escapes read, a quote inside it dropped. */
@@ -316,7 +309,8 @@ function targets(command, ps, cwd) {
   }
   const lost = !ps && unsureSh(cmd);
   // ... and so is the directory, unless its one change stands in front of the function (`f() { gh pr merge 5; }; cd x; f`)
-  const later = ps ? cmd.search(/\b(?:function|filter|workflow)\s|=\s*\{/i) : movingFunction(cmd); const moves = [...cmd.matchAll(MOVES)];
+  // Any function counts: where its body ends, and what it runs (`"$@"`), is not asked of the raw text.
+  const later = ps ? cmd.search(/\b(?:function|filter|workflow)\s|=\s*\{/i) : cmd.search(FUNCTION); const moves = [...cmd.matchAll(MOVES)];
   const stray = (ps ? blocksPs(cmd) : later >= 0) && (moves.length > 1 || (later >= 0 && moves.some((m) => m.index > later)));
   const repos = new Map();   // one question to git per directory
   const repoOf = (d) => { if (d && !repos.has(d)) repos.set(d, cloneRepo(d)); return d ? repos.get(d) : ''; };
@@ -488,8 +482,9 @@ function targets(command, ps, cwd) {
         continue;
       }
       while (assign(w[k], (name, v) => own.set(key(name, ps), lost || twice.has(key(name, ps)) ? null : v))) k++;
-      while (/^(?:command|builtin)$/.test(w[k]) && k + 1 < w.length) k++;
-      const go = (to) => env.set(DIR, stray || piped || (either && chain && env.get(DIR) !== to) ? null : to);
+      let outside = false;   // `command cd`: bash moves, zsh asks a program that moves nobody
+      while (/^(?:command|builtin)$/.test(w[k]) && k + 1 < w.length) outside = w[k++] === 'command' || outside;
+      const go = (to) => env.set(DIR, stray || outside || piped || (either && chain && env.get(DIR) !== to) ? null : to);
       if (BACK.test(w[k])) { go(dirs.length ? dirs.pop() : null); continue; }
       if ((ps ? CD_PS : CD).test(w[k])) {
         const to = w.slice(k + 1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
