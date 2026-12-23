@@ -32,6 +32,8 @@
  *     level field would not pass change-level.cjs check.
  *   node scripts/pr-form.cjs commit --out <msg.txt> --subject "<line>" [--para "<line>"]... [--trailer "<line>"]...
  *     Then: git commit -F <msg.txt>
+ *   Every command: [--texts-file <json>] gives option values from a file, {"entry": "...", "para": ["...", "..."]} -
+ *     for a text that quotes commands (docs/os-traps.md OS-27). An option given there and on the command line is refused.
  * Exit 0 written (path on stdout), 1 refused (reason on stderr), 2 usage.
  */
 'use strict';
@@ -49,6 +51,22 @@ function args(argv) {
     const v = argv[++i];
     if (v === undefined) throw new Error(`--${m[1]} needs a value`);
     (o[m[1]] = o[m[1]] || []).push(v.replace(/\r/g, ''));   // a CR from a Windows shell is never written (review of #1075)
+  }
+  return texts(o);
+}
+// --texts-file <json>: {"<option>": "<text>" | ["<text>", ...]} - option values read from a file, so a text that quotes
+// commands need not stand on this command line, where Windows' antivirus reads it as one (docs/os-traps.md OS-27).
+function texts(o) {
+  const f = one(o, 'texts-file');
+  if (!f) return o;
+  let t;
+  try { t = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { throw new Error(`--texts-file ${f} is unreadable (${e.message})`); }
+  if (!t || typeof t !== 'object' || Array.isArray(t)) throw new Error(`--texts-file ${f} holds no JSON object of option names and texts`);
+  for (const [k, v] of Object.entries(t)) {
+    const vals = Array.isArray(v) ? v : [v];
+    if (!/^[\w-]+$/.test(k) || !vals.length || vals.some((x) => typeof x !== 'string')) throw new Error(`--texts-file: "${k}" is not an option name with a text or a list of texts`);
+    if (o[k]) throw new Error(`--${k} is given on the command line and in --texts-file - give it once`);
+    o[k] = vals.map((x) => x.replace(/\r/g, ''));
   }
   return o;
 }

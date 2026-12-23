@@ -119,4 +119,23 @@ node "$W" commit --out "$T/msg.txt" --subject "fix: subject" --para "Why it chan
   && ok "commit: subject, paragraph, trailer in their places" || bad "commit: message form wrong"
 node "$W" commit --subject x >/dev/null 2>"$T/err"
 [ $? = 2 ] && grep -q "^usage: pr-form" "$T/err" && ok "commit: no --out is a usage error" || bad "commit: missing --out not refused"
+
+# --texts-file: option values from a file, so a text that quotes commands stands on no command line (docs/os-traps.md
+# OS-27: Windows refused to start a writer over such a text). The file as Windows PowerShell 5.1 writes it: BOM, CRLF.
+printf '\357\273\277{"subject": "fix: subject", "para": ["Why it changed.", "What it leaves open."], "trailer": "Refs: none"}\r\n' > "$T/texts.json"
+node "$W" commit --out "$T/by-file.txt" --texts-file "$T/texts.json" >/dev/null 2>&1
+node "$W" commit --out "$T/by-opts.txt" --subject "fix: subject" --para "Why it changed." --para "What it leaves open." --trailer "Refs: none" >/dev/null 2>&1
+[ -s "$T/by-file.txt" ] && cmp -s "$T/by-file.txt" "$T/by-opts.txt" && ok "texts file: a commit message from the file is the one the options write" || bad "texts file: the message differs from the options' one"
+rm -f "$T/repo/changelog.d/"*.md
+printf '{"entry": "**A thing** because", "test": "T1 - x", "higher": "design - one writer is enough", "debt": "none"}\n' > "$T/frag.json"
+node "$W" fragment --texts-file "$T/frag.json" --level writer --repo "$T/repo" >/dev/null 2>&1
+node "$ROOT/helpers/change-level.cjs" check --root "$T/repo" >/dev/null 2>&1 && grep -q '^- \*\*A thing\*\* because (test: T1 - x) (level: writer; higher: design - one writer is enough; debt: none)$' "$T/repo/changelog.d/feat-some-thing.md" \
+  && ok "texts file: a fragment takes its texts from the file and passes change-level check" || bad "texts file: fragment from the file wrong or missing"
+node "$W" commit --out "$T/twice.txt" --subject "another subject" --texts-file "$T/texts.json" >/dev/null 2>"$T/err"
+[ $? = 2 ] && [ ! -e "$T/twice.txt" ] && grep -q "subject is given on the command line and in --texts-file" "$T/err" && ok "texts file: an option given in both places is refused, nothing written" || bad "texts file: an option in both places written"
+printf '{"subject": 5}\n' > "$T/texts-num.json"
+node "$W" commit --out "$T/num.txt" --texts-file "$T/texts-num.json" >/dev/null 2>"$T/err"
+[ $? = 2 ] && [ ! -e "$T/num.txt" ] && grep -q "not an option name with a text" "$T/err" && ok "texts file: a value that is no text is refused" || bad "texts file: a number written as a text"
+node "$W" commit --out "$T/gone.txt" --texts-file "$T/nowhere.json" >/dev/null 2>"$T/err"
+[ $? = 2 ] && [ ! -e "$T/gone.txt" ] && grep -q "is unreadable" "$T/err" && ok "texts file: a file that is not there is said, nothing written" || bad "texts file: a missing file passed"
 fixture_end
