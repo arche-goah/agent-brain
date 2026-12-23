@@ -192,7 +192,7 @@ check('a trap runs later', `n=1; trap 'gh ${M} $n -R o/r' EXIT; n=5`, '!', ...H)
 check('a value set only behind a test', `grep -q x f && n=1; gh ${M} $n -R o/r`, '!', ...H);
 check('... used inside the chain', `n=1; cd ${clone} && n=5 && gh ${M} $n -R o/r`, 'o/r#5', ...H);
 check('... or behind ||', `true || n=1; gh ${M} $n -R o/r`, '!', ...H);
-check('a text that cannot be taken apart is said', `echo "open; gh ${M} $n`, '?', ...H);
+check('a text that cannot be taken apart is said', `echo "open; gh ${M} $n`, '!', ...H);
 
 // fourth review (cd189023): a write that stands where the walk reads no assignment takes the name out of the whole command
 for (const [name, line] of Object.entries({
@@ -217,7 +217,7 @@ for (const [name, line] of Object.entries({
   'Where-Object': '$n = 5; ls | Where-Object { $_.Name }', '%': '$n = 5; 1,2 | % { echo $_ }', 'Sort-Object': '$n = 5; ls | Sort-Object { $_.Length }',
   'catch': '$n = 5; try { x } catch { y }', 'a function': '$n = 5; function log($t) { echo $t }; log a', 'the name in a text': '$n = 5; Write-Host "merge n $n"', 'the flag -n': '$n = 5; git log -n 1',
 })) check(`control: PowerShell, ${name}`, `${line}; gh ${M} $n -R o/r`, 'o/r#5', ...P);
-check('control: the name pr', `for pr in 5 6; do echo "pr $pr"; gh ${M} $pr -R o/r --body "pr=$pr"; done`, '!', ...H);
+check('control: the name pr', `for pr in 5 6; do echo "pr $pr"; gh ${M} $pr -R o/r --body "pr=$pr"; done`, 'o/r#5 o/r#6', ...H);
 check('control: the name pr, no write of it in a text', `for pr in 5 6; do echo "pr $pr"; gh ${M} $pr -R o/r; done`, 'o/r#5 o/r#6', ...H);
 check('control: PowerShell, the name pr', `foreach ($pr in 5,6) { gh ${M} $pr -R o/r }`, 'o/r#5 o/r#6', ...P);
 check('control: a comparison is no write', `n=5; [[ "$n" == 5 ]]; [ "$n" = 5 ]; gh ${M} $n -R o/r`, 'o/r#5', ...H);
@@ -230,6 +230,46 @@ check('powershell -Command', `powershell -NoProfile -Command "gh ${M} 5 -R o/r"`
 check('... in PowerShell', `pwsh -c 'gh ${M} 5 -R o/r'`, 'o/r#5', ...P);
 check('a trap that merges', `trap 'gh ${M} 5 -R o/r' EXIT`, 'o/r#5', ...H);
 
+// second read of #1231 at 76fe21c7: the directory was the last `cd` of the text, whatever way the command took
+{
+  const A = clone; const B = home;
+  for (const [name, cmd] of [['cd || cd', `cd ${A} 2>/dev/null || cd ${B}; gh ${M} 5`], ['&& || cd', `cd ${A} && true || cd ${B}; gh ${M} 5`],
+    ['if else', `if [ -d ${A} ]; then cd ${A}; else cd ${B}; fi; gh ${M} 5`], ['a test in front', `cd ${A}; [ -d nope ] && cd ${B}; gh ${M} 5`],
+    ['case', `case x in x) cd ${A};; *) cd ${B};; esac; gh ${M} 5`], ['a function', `cd ${A}; go() { cd ${B}; }; gh ${M} 5`],
+    ['a function called later', `go() { cd ${B}; }; cd ${A}; go; gh ${M} 5`], ['a pipe', `cd ${A}; cd ${B} | cat; gh ${M} 5`], ['the background', `cd ${A}; cd ${B} && sleep 0 & gh ${M} 5`],
+    ['cd || cd && the call', `cd ${A} || cd ${B} && gh ${M} 5`], ['an eval', `cd ${A}; eval "cd ${B}"; gh ${M} 5`], ['a loop that moves on', `cd ${A}; for i in 1 2; do gh ${M} 5; cd ${B}; done`]]) check(`the directory differs by the way: ${name}`, cmd, '?');
+  check('a function that merges, called after the cd', `cd ${A} && f() { gh ${M} 5; }; cd ${B}; f`, '?');
+  check('... with its one cd behind it', `f() { gh ${M} 5; }; cd ${B}; f`, '?', false, A);
+  check('control: the one cd in front of the function', `cd ${B}; f() { gh ${M} 5; }; f`, 'o/home#5', false, A);
+  check('a `case` in a subshell does not end it', `cd ${B}; (cd ${A}; case x in x) :;; esac; gh ${M} 5)`, 'o/r#5');
+  check('... nor does `(x)`', `cd ${B}; (cd ${A}; case x in (x) :;; (*) :;; esac; gh ${M} 5); gh ${M} 6`, 'o/r#5 o/home#6');
+  check('control: cd && more, then the call', `cd ${A} && true; gh ${M} 5`, 'o/r#5');
+  check('control: cd || exit', `cd ${A} || exit 1; gh ${M} 5`, 'o/r#5');
+  check('control: a loop over clones', `for d in ${A} ${B}; do cd $d; gh ${M} 5; done`, 'o/r#5 o/home#5');
+  check('control: a loop of subshells', `cd ${T}; for d in clone home; do (cd $d && gh ${M} 5); done`, 'o/r#5 o/home#5');
+  check('control: pushd and popd', `cd ${A}; pushd ${B}; gh ${M} 5; popd; gh ${M} 6`, 'o/home#5 o/r#6');
+}
+// ... and a text the reader could not take apart gave its first merge and said nothing of the second
+check("two merges beside $'it\\'s'", `gh ${M} 1 -R o/r --body $'it\\'s'; gh ${M} 5 -R o/r`, 'o/r#1 o/r#5');
+check('two merges beside a <<\\E heredoc', `cat > b.md <<\\E\ndon't\nE\ngh ${M} 1 -R o/r -F b.md\ngh ${M} 5 -R o/r -F b.md`, 'o/r#1 o/r#5');
+check('two merges behind a parenthesis in quotes', `x="$(grep -c '(' f)"; gh ${M} 1 -R o/r; gh ${M} 5 -R o/r`, 'o/r#1 o/r#5');
+check('two merges behind a shift', `echo $((1<<2)); gh ${M} 1 -R o/r; gh ${M} 5 -R o/r`, 'o/r#1 o/r#5');
+check("a variable, and a URL in $'..'", `n=5; gh ${M} $n -R o/r --body $'it\\'s after https://github.com/o/r/pull/1'`, 'o/r#5');
+check('an open quote: one call from its line', `gh ${M} 5 -R o/r --body "open`, 'o/r#5');
+check('... said when the number is not in its words', `gh ${M} --squash -R o/r --body "after https://github.com/o/r/pull/1`, 'o/r#1 ?');
+check('an open quote and two calls: held', `gh ${M} 1 -R o/r; gh ${M} 5 -R o/r --body "open`, '!');
+check('an open quote and a variable: held, no URL taken for it', `n=5; gh ${M} $n -R o/r --body "after https://github.com/o/r/pull/1`, '!');
+// ... and plain commands were held because a text names the variable
+for (const [name, cmd] of [['echo', 'n=5; echo "n=$n";'], ['a trap on the line', `T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; n=5;`], ['awk', `n=5; awk '{n=$1}' f;`],
+  ['node', 'n=5; node -e "const n=7";'], ['a URL', 'n=5; curl "https://x.y/?n=5";'], ['jq', `n=5; gh pr list --jq '.[] | "n=" + .n';`]]) check(`a text that names the variable: ${name}`, `${cmd} gh ${M} $n -R o/r`, 'o/r#5');
+check('control: a text that is evaluated', `n=5; y='n=6'; eval "$y"; gh ${M} $n -R o/r`, '!');
+check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $n -R o/r`, '!');
+{
+  const t0 = Date.now(); targets(`cd ${clone}; for n in {1..300}; do gh ${M} $n; done`, false, T); const ms = Date.now() - t0;
+  cases++; if (ms > 1500) bad++;
+  console.log(`  ${ms > 1500 ? 'FAIL' : 'OK  '} 300 merges in one clone ask git once: ${ms} ms`);
+}
+
 // Random programs, run by the real shell with a stand-in gh and read by targets(): an answer without a note names what the
 // shell merges. Three reviews found wrong numbers by hand, form by form; this finds the next one. MERGE_FUZZ=<n>:<seed>.
 {
@@ -237,13 +277,15 @@ check('a trap that merges', `trap 'gh ${M} 5 -R o/r' EXIT`, 'o/r#5', ...H);
   let seed = first || 7;
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % n; };
   const pick = (a) => a[rnd(a.length)]; const num = () => pick(['5', '6', '7', '8']); const v = () => pick(['n', 'n', 'n', 'm']);
-  const call = () => pick([`gh ${M} $n -R o/r`, `gh ${M} "$n" -R o/r`, `gh ${M} \${n} -R o/r`, `gh ${M} $m -R o/r`]);
+  const at = (c) => path.join(T, 'fuzz', c).replace(/\\/g, '/');
+  const call = () => pick([`gh ${M} $n -R o/r`, `gh ${M} "$n" -R o/r`, `gh ${M} \${n} -R o/r`, `gh ${M} $m -R o/r`, `gh ${M} $n`, `gh ${M} 5`]);
+  const move = () => pick([`cd ${at('ca')}`, `cd ${at('cb')}`, 'cd ../cb', 'cd ../ca', 'cd nope', `pushd ${at('cb')}`, 'popd', `cd ${at('ca')} && true`]);
   const cond = () => pick(['true', 'false', '[ "$n" = 5 ]', '[ -n "$m" ]']);
   const set = () => pick([() => `${v()}=${num()}`, () => `${v()}=${num()}`, () => `${v()}=${num()}`, () => `${v()}=$${v()}`, () => `export ${v()}=${num()}`,
     () => `unset ${v()}`, () => `${v()}=${num()} true`, () => `: \${${v()}:=${num()}}`, () => `read ${v()} <<< ${num()}`, () => `((${v()}=${num()}))`,
     () => `printf -v ${v()} %s ${num()}`, () => `let ${v()}=${num()}`, () => `${v()}+=1`, () => `declare ${v()}=${num()}`,
     () => pick([`: $[${v()}=${num()}]`, `a[${v()}=${num()}]=x`, `: \${a[${v()}=${num()}]}`, `[[ ${v()}=${num()} -eq 1 ]]`, `y='${v()}=${num()}'; ((y))`, `trap '${v()}=${num()}' DEBUG`, `trap '${v()}=${num()}' ERR`,
-      `y=${v()}; read "$y" <<< ${num()}`, `declare -i y='${v()}=${num()}'`])])();
+      `y=${v()}; read "$y" <<< ${num()}`, `declare -i y='${v()}=${num()}'`, `echo "${v()}=${num()}"`, `y='${v()}=${num()}'`]), move, move, move])();
   const text = () => pick([() => `${set()}; gh ${M} $n -R o/r`, () => `gh ${M} $n -R o/r`, () => `gh ${M} $m -R o/r`])();
   const stmt = (d) => {
     const s = () => stmt(d - 1); const one = () => s().split('\n')[0];
@@ -258,19 +300,20 @@ check('a trap that merges', `trap 'gh ${M} 5 -R o/r' EXIT`, 'o/r#5', ...H);
       () => `trap '${text()}' EXIT`])();
   };
   const dir = path.join(T, 'fuzz'); fs.mkdirSync(dir);
+  for (const c of ['ca', 'cb', 'ch']) { execFileSync('git', ['init', '-q', at(c)]); execFileSync('git', ['-C', at(c), 'remote', 'add', 'origin', `https://github.com/o/${c}.git`]); }
   const programs = Array.from({ length: N }, () => `n=${num()}; m=${num()}; ${stmt(2)}; ${stmt(1)}; ${call()}`);
   programs.forEach((p, i) => fs.writeFileSync(path.join(dir, `p${i}`), `${p}\n`));
-  fs.writeFileSync(path.join(dir, 'run.sh'), `unset n m x\ngh() { if [ "$4" = -R ]; then echo "$3"; else echo NONE; fi >> "$OUT_FILE"; }\nexport -f gh\n`
-    + `for ((I_=0; I_<${N}; I_++)); do export OUT_FILE="$PWD/o$I_"; : > "$OUT_FILE"; ( . "./p$I_" ) > /dev/null 2>&1 < /dev/null; done\n`);
+  fs.writeFileSync(path.join(dir, 'run.sh'), `unset n m x\ngh() { if [ "$4" = -R ]; then echo "$5#$3"; else echo "o/$(basename "$PWD")#$3"; fi >> "$OUT_FILE"; }\nexport -f gh\n`
+    + `for ((I_=0; I_<${N}; I_++)); do export OUT_FILE="$PWD/o$I_"; : > "$OUT_FILE"; ( P_="$PWD/p$I_"; cd ch; . "$P_" ) > /dev/null 2>&1 < /dev/null; done\n`);
   for (const k of ['n', 'm', 'x']) delete process.env[k];
   execFileSync('bash', ['run.sh'], { cwd: dir, stdio: 'ignore', timeout: 240000 });
   let plain = 0; const wrong = [];
   programs.forEach((p, i) => {
     const real = [...new Set(fs.readFileSync(path.join(dir, `o${i}`), 'utf8').split('\n').filter(Boolean))];
-    const got = targets(p, false, T);
+    const got = targets(p, false, at('ch'));
     if (got.unread.length) return;
     plain++;
-    if (real.some((x) => !got.some((t) => t.nr === x))) wrong.push(`${p}   (merged ${real}, read ${got.map((t) => t.nr)})`);
+    if (real.some((x) => /^o\/(?:r|c[abh])#\d/.test(x) && !got.some((t) => `${t.repo}#${t.nr}` === x))) wrong.push(`${p}   (merged ${real}, read ${got.map((t) => `${t.repo}#${t.nr}`)})`);
   });
   cases++; const good = !wrong.length && plain > N / 10; if (!good) bad++;   // a reader that notes everything proves nothing
   console.log(`  ${good ? 'OK  ' : 'FAIL'} ${N} random programs against the real shell: ${plain} read without a note, ${wrong.length} of them wrong`);

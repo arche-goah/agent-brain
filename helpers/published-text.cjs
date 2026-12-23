@@ -63,6 +63,23 @@ function ghOrder(cmd) {
   });
 }
 
+/** The `)` that closes the `(` at `from`; a parenthesis in quotes closes nothing (`"$(grep -c '(' f)"`, second read of
+ *  #1231). Where the quotes do not add up (an apostrophe in a comment) every parenthesis counts, as before. */
+function closing(cmd, from, ps) {
+  let depth = 0; let q = '';
+  for (let j = from; j < cmd.length; j++) {
+    const c = cmd[j];
+    if (q === "'") { if (c === "'") q = ''; continue; }
+    if (c === '\\' && !ps) { j++; continue; }
+    if (c === '"' || c === "'") { q = q === c ? '' : (q || c); continue; }
+    if (!q && c === '(') depth++;
+    else if (!q && c === ')' && --depth === 0) return j;
+  }
+  depth = 0;
+  for (let j = from; j < cmd.length; j++) if (cmd[j] === '(') depth++; else if (cmd[j] === ')' && --depth === 0) return j;
+  return cmd.length;
+}
+
 function shellSegments(cmd, ps) {
   const segs = [Object.assign([], { spans: [] })];
   let word = null; // null = between words
@@ -93,13 +110,8 @@ function shellSegments(cmd, ps) {
       continue;
     }
     if (c === '$' && cmd[i + 1] === '(') {
-      let depth = 0;
-      let j = i;
-      for (; j < cmd.length; j++) {
-        if (cmd[j] === '(') depth++;
-        else if (cmd[j] === ')' && --depth === 0) break;
-      }
-      if (j >= cmd.length || /<</.test(cmd.slice(i, j))) return null;
+      const j = closing(cmd, i + 1, ps);
+      if (j >= cmd.length || /<</.test(cmd.slice(i, j + 1).replace(/\(\([^()]*\)\)/g, ''))) return null;   // `$((1<<2))` is a shift
       begin(i);
       word += cmd.slice(i, j + 1);
       i = j;

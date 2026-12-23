@@ -19,6 +19,9 @@
  * A text that is run (`eval`, `bash -c`, `trap`) is read as the shell hands it over: what double quotes fill in is filled
  * in first, `bash -c` knows exported names only, a `trap` none. A name that could be written anywhere this walk reads no
  * assignment has no value in the whole command (oddNames()); a name nobody can follow takes all with it (unsureSh()).
+ * The directory is one of these values (DIR): `cd a || cd b` leaves it unknown, and the call stands in `unread`.
+ * A text that cannot be taken apart gives its one call from the line; with a second call or a number in a variable it
+ * gives none and is `blind`.
  * Not seen at all: a call by another name (`alias`, `$G pr merge`, `gh @a`, `Start-Process gh`), what `xargs` appends, and
  * a script file this command does not write itself.
  * Fixture: scripts/merge-targets-test.cjs, which also runs random programs through the real shell and compares.
@@ -95,6 +98,8 @@ function blocksPs(cmd) {
   return false;
 }
 
+/** A command in which a text can become code or arithmetic: without one of these, `echo "n=$n"` or an awk text writes nothing. */
+const EVALUATES = /(?:^|[\s;&|({!])(?:eval|source|\.|let|declare|typeset|local|integer|trap)\s|\(\(|\$\[|\w\[|\[\[|\(\[|\$\{\w+:[^-=+?]|\s-(?:eq|ne|lt|le|gt|ge)\s/;
 /** The names of a command this reader never takes a value of, however plain the assignment in front of the call is.
  *  A list of the ways a value can change has no end (four reviews of #1231, each found new ones), so it is asked the other
  *  way round: a name is known only while every write of it stands where the walk reads it. Any other place that could
@@ -121,6 +126,7 @@ function oddNames(cmd, ps) {
     return odd;
   }
   const WRITE = /(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]]*\])?(?:\s*(?:[-+*\/%&|^]|<<|>>)?=(?![=~])|\+\+|--(?=[\s;)\]]|$))|(?:\+\+|--)([A-Za-z_]\w*)/g;
+  const evaluates = EVALUATES.test(cmd.replace(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g, (q) => (/^"[\s\S]*(?:\$[(\[{]|`)/.test(q) || /^.\w+\[/.test(q) ? q : '""')));
   const writes = (t) => { for (const m of t.matchAll(WRITE)) put(m[1] || m[2]); };
   const scan = (text, depth) => {
     if (depth > 4) return;
@@ -128,11 +134,11 @@ function oddNames(cmd, ps) {
     for (const b of substitutions(text)) { if (b.startsWith('(')) writes(b); else scan(b, depth + 1); t = t.split(`$(${b})`).join('""').split(`\`${b}\``).join('""'); }
     // a quoted text is read as code only where the walk reads it: behind `eval`, `bash -c`
     t = t.replace(/"((?:[^"\\]|\\[\s\S])*)"|'([^']*)'/g, (q, d, p, at) => {
-      if (/(?:\beval|\s-\w*c)\s*$/.test(t.slice(0, at))) scan(d === undefined ? p : d, depth + 1); else writes(q);
+      if (/(?:\beval|\s-\w*c)\s*$/.test(t.slice(0, at))) scan(d === undefined ? p : d, depth + 1); else if (evaluates) writes(q);
       return '""';
     });
     // arithmetic beside `(( ))`, a value of a `declare -i`, a trap: a write there is no assignment the walk reads
-    for (const m of t.matchAll(/\$\[[^\]]*\]|\w\[[^\]]*\]|\$\{\w+(?:\[|:)[^}]*\}|\[\[[\s\S]*?\]\]|\btrap\b[^\n]*|\bfor\s*\(\([^\n]*?\)\)/g)) writes(m[0].replace(/^\$\{\w+/, '').replace(/^\w\[/, ' '));
+    for (const m of t.matchAll(/\$\[[^\]]*\]|\w\[[^\]]*\]|\$\{\w+(?:\[|:)[^}]*\}|\[\[[\s\S]*?\]\]|\btrap\b[^\n;&|]*|\bfor\s*\(\([^\n]*?\)\)/g)) writes(m[0].replace(/^\$\{\w+/, '').replace(/^\w\[/, ' '));
     for (const m of t.matchAll(/=([A-Za-z_]\w*(?:[-+*\/%]?=|\+\+|--))/g)) writes(m[1]);
     for (const m of t.matchAll(/\{(\w+)\}[<>]|\bwait\s[^\n;]*-p\s*(\w+)|\bcoproc\s+(\w+)/g)) put(m[1] || m[2] || m[3]);
   };
@@ -150,6 +156,7 @@ const KEYWORD = /^(?:do|then|else|elif|if|while|until|!|\{|\}|time)$/;
 const SHELL = /^(?:\S*\/)?(?:ba|z|da|k)?sh(?:\.exe)?$/;
 const SHELL_WIN = /^(?:\S*[\\/])?(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
 const CHANGE = /^\$?(\w+)(?:\+\+|--|[-+*\/]=|\[)/;   // n++, n+=1, n[0]=1
+const DIR = '\0dir';   // in a variable map: the directory, joined over the ways of the command like every value (null = not known)
 const ANY = '\0any';   // in a variable map: a text this reader does not see may have set any name
 const SET_PS = /^(?:\[[\w.]+\]\s*)?\$\{?((?:\w+:)?\w+)\}?\s*=(?!=)\s*(.*)$/s;
 const FUNCTION = /(?:^|[\s;&|(){}])(?:function\s+[\w-]+|[\w-]+\s*\(\s*\)\s*[{(])/;
@@ -158,7 +165,9 @@ const DECLARE = /^(?:export|declare|local|readonly|typeset)$/;
 const TEXT_ONLY = /^(?:echo|printf|write-output|write-host)$/i;   // its words are printed, not run
 const CD = /^(?:cd|pushd)$/;
 const BACK = /^(?:popd|pop-location)$/i;
+const MOVES = /(?:^|[\s;&|({"'])(?:cd|chdir|pushd|popd|sl|(?:set|push|pop)-location)(?=[\s;)}"']|$)/gi;
 const CD_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
+const CLOSED = 'gh pr merge, in a text the reader cannot take apart (an open quote, a heredoc inside a substitution)';
 const MAX_CALLS = 400;   // values of nested loops multiply
 
 /** What one segment does to variables beyond a plain assignment: { all, names }, `all` = any name. `raw` is its text,
@@ -177,7 +186,8 @@ function touched(w, k, raw, arith, ps) {
     for (const m of (head ? head[2] : line).matchAll(/\$\{?((?:\w+:)?\w+)\}?\s*(?:(?:[-+*\/%]|\?\?)?=(?!=)|\+\+|--)|(?:\+\+|--)\$(\w+)/g)) names.add(m[1] || m[2]);
     if (/^(?:(?:set|new|clear|remove)-variable|[snr]v|clv)$/i.test(c)) ids(rest);
     for (const m of raw.matchAll(/\s-(?:\w+variable|[oepwi]v)\s+["']?\+?(\w+)/gi)) names.add(m[1]);   // -OutVariable n
-    return { all: /^(?:\.|iex|invoke-expression)$/i.test(c), names };
+    const all = /^(?:\.|iex|invoke-expression)$/i.test(c);
+    return { all, names, dir: all && raw.search(MOVES) >= 0 };
   }
   if (arith) ids(w);
   if (/^(?:let|mapfile|readarray|getopts)$/.test(c) || (c === 'printf' && /^-v/.test(rest[0] || ''))) ids(rest.map((x) => x.replace(/^-v/, '')));
@@ -189,7 +199,7 @@ function touched(w, k, raw, arith, ps) {
   }
   for (const m of raw.matchAll(/\$\{(\w+):?=/g)) names.add(m[1]);
   for (const m of raw.matchAll(/\$\(\(([\s\S]*?)\)\)/g)) if (/\+\+|--|(?:^|[^=!<>])=(?!=)/.test(m[1])) ids([m[1]]);
-  return { all: all || /^(?:eval|source|\.)$/.test(c), names };
+  return { all: all || /^(?:eval|source|\.)$/.test(c), names, dir: c === 'eval' && raw.search(MOVES) >= 0 };
 }
 const arithmetic = (gap) => /\(\(\s*$/.test(gap);
 
@@ -218,7 +228,7 @@ function heredocs(cmd) {
   const run = []; const out = []; const lines = cmd.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const tags = []; const first = lines[i];
-    const line = first.replace(/(^|[^<])<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\2/g, (all, before, q, tag) => { tags.push(tag); return `${before} `; });
+    const line = first.replace(/(^|[^<])<<-?[ \t]*(?:\\(?=\w))?(['"]?)([A-Za-z_][\w-]*)\2/g, (all, before, q, tag) => { tags.push(tag); return `${before} `; });
     out.push(line);
     for (const tag of tags) {
       const end = lines.findIndex((l, k) => k > i && l.trim() === tag);
@@ -243,6 +253,13 @@ function runLater(line, rest) {
   return Boolean(name) && [...rest().matchAll(RUN_WORD)].some((m) => base(m[1]) === name);
 }
 
+/** `$'it\'s'` as '..': the shell's escapes read, a quote inside it dropped. */
+function plainQuotes(cmd) {
+  if (!cmd.includes("$'")) return cmd;
+  return cmd.replace(/"(?:[^"\\]|\\[\s\S])*"|(?<!\$)'[^']*'|\$'((?:[^'\\]|\\[\s\S])*)'|\\[\s\S]|(?<=^|\s)#[^\n]*/g, (all, x) => (x === undefined ? all
+    : `'${x.replace(/\\([\s\S])/g, (m, c) => ({ n: '\n', t: '\t', r: '\r', '\\': '\\', '"': '"' }[c] || (/['?]/.test(c) ? '' : m)))}'`));
+}
+
 /** PowerShell in the form the walk reads: `@(5,6)` as `5,6`, each brace a line of its own (outside quotes and `${name}`). */
 function plainPs(cmd) {
   return cmd.replace(/@\(\s*([\w"'$,.\s/#:-]*?)\s*\)/g, (all, list) => list.replace(/\s*[,\n]\s*/g, ','))
@@ -257,7 +274,7 @@ function targets(command, ps, cwd) {
   const every = [];   // the loops seen, by the number in their mark
   // a here-string is an argument of its command (`read n <<< 5`), unless it is a text a shell may run
   const cmd = ps ? plainPs(String(command || ''))
-    : String(command || '').replace(/<<<\s*("(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|)]+)/g, (all, x) => (/\bmerge\b/.test(x) ? all : ' '));
+    : plainQuotes(String(command || '')).replace(/<<<\s*("(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|)]+)/g, (all, x) => (/\bmerge\b/.test(x) ? all : ' '));
   // a function runs where it is called, not where it stands: beside one, a name that is set in two places is unknown
   const twice = new Set();
   if (!ps && FUNCTION.test(cmd)) {
@@ -265,6 +282,11 @@ function targets(command, ps, cwd) {
     for (const m of cmd.matchAll(/(?:^|[\s;&|(){}])(?:(\w+)\+?=|(?:for|unset|read|export|declare|local|let|printf\s+-v)\s+(\w+))/g)) { const n = m[1] || m[2]; if (once.has(n)) twice.add(n); once.add(n); }
   }
   const lost = !ps && unsureSh(cmd);
+  // ... and so is the directory, unless its one change stands in front of the function (`f() { gh pr merge 5; }; cd x; f`)
+  const later = cmd.search(ps ? /\b(?:function|filter|workflow)\s|=\s*\{/i : FUNCTION); const moves = [...cmd.matchAll(MOVES)];
+  const stray = (ps ? blocksPs(cmd) : later >= 0) && (moves.length > 1 || (later >= 0 && moves.some((m) => m.index > later)));
+  const repos = new Map();   // one question to git per directory
+  const repoOf = (d) => { if (d && !repos.has(d)) repos.set(d, cloneRepo(d)); return d ? repos.get(d) : ''; };
   for (const n of oddNames(cmd, ps)) twice.add(n);
   const start = () => new Map([...twice, ...(lost ? [ANY] : [])].map((n) => [n, null]));   // what the caller's environment holds under such a name does not count either
   const readable = read(cmd, start(), cwd || process.cwd(), [], 0);
@@ -283,22 +305,33 @@ function targets(command, ps, cwd) {
     if (depth > 4) return true;
     const doc = heredocs(text);
     const ok = walk(doc.text, env, dir, loops, depth);
-    if (!ok) { const t = lineTarget(doc.text); if (t) add(t); else if (/\bgh(?:\.exe)?\s+pr\s+merge\b/i.test(doc.text)) put(out.unread, 'gh pr merge, in a text the reader cannot take apart'); }
+    if (!ok) {   // one call with its number is taken from its line; a second call, or a number in a variable, is known to nobody
+      const calls = [...doc.text.matchAll(/(?:^|[\n;&|({]|\b(?:do|then|else)\s)\s*gh(?:\.exe)?\s+pr\s+merge\b\s*([^\n;&|]*)/gi)];
+      const open = calls.length > 1 || calls.some((m) => /^[^\s]*\$/.test(m[1]));
+      const t = open ? null : lineTarget(doc.text);
+      if (t) add(t);
+      const said = doc.text.match(/\bgh(?:\.exe)?\s+pr\s+merge\b/gi) || [];
+      const named = said.length === 1 && /\bgh(?:\.exe)?\s+pr\s+merge\s+(?:(?:-R|--repo)[=\s]+\S+\s+)?["']?(?:\d+\b|https:)/i.test(doc.text);
+      if (open || (said.length && !(t && named))) put(out.unread, CLOSED);
+      if (open) put(out.blind, CLOSED);
+    }
     for (const body of doc.run) read(body, start(), null, [], depth + 1);
     return ok;
   }
 
-  // dir: the directory a call without a repo runs in; null = not known
-  function walk(cmd, env, dir, outer, depth) {
+  // from: the directory the text starts in, which a call without a repo runs in; null = not known
+  function walk(cmd, env, from, outer, depth) {
     const segs = shellSegments(cmd, ps);
     if (!segs) return false;
+    env = new Map(env); env.set(DIR, stray ? null : from);
     const val = (x) => expand(x, env, ps);
     const set = (name, v) => env.set(key(name, ps), lost || twice.has(key(name, ps)) ? null : v);
     const loops = [...outer]; const ends = [];   // ends: what `done`, `fi`, `esac` and `}` close
-    const shells = []; const dirs = []; const seen = new Set();
+    const shells = []; let dirs = []; const seen = new Set();
     let pos = 0; let body = null; let apart = false;   // apart: behind && or ||, or a stage of a pipe
     let chain = null;   // the variables in front of the first && or ||: what the rest sets holds inside the chain only
     let either = false;   // ... and an || was in it
+    const detached = /(?:^|[^&>])&(?![&>])/.test(cmd); let list = null;   // the variables in front of a list that may go to the background as a whole
     const over = () => { if (chain) env = join([chain, env]); chain = null; either = false; };
     // the variables after a part that ran in one of several ways, or not at all: only what all of them agree on
     const join = (ways) => {
@@ -319,25 +352,33 @@ function targets(command, ps, cwd) {
       loops.splice(loops.indexOf(l), 1);
     };
     const change = (t) => {
-      if (t.all) { for (const n of env.keys()) if (!/^(?:env:)?gh_repo$/i.test(n)) env.set(n, null); env.set(ANY, null); }
+      if (t.all) { for (const n of env.keys()) if (n !== DIR && !/^(?:env:)?gh_repo$/i.test(n)) env.set(n, null); env.set(ANY, null); }
+      if (t.dir) env.set(DIR, null);
       for (const n of t.names) set(n, null);
     };
     const close = (kind) => { const i = ends.map((e) => e.kind).lastIndexOf(kind); return i < 0 ? null : ends.splice(i)[0]; };
     for (const [n, w] of segs.entries()) {
       const gap = cmd.slice(pos, w.spans[0][0]).replace(/#[^\n]*/g, '');
       if (!ps) {
+        const branch = ends[ends.map((e) => e.kind).lastIndexOf('case')];
         for (const [i, c] of [...gap].entries()) {   // `(( ))` is no shell of its own
-          if (c === '(') {
+          if (c === ';' && /[;&]/.test(gap[i + 1] || '') && branch) branch.pattern = true;
+          const inPattern = branch && branch.pattern && branch.shells === shells.length;   // `x)` and `(x)` of a `case` branch neither
+          if (inPattern && c === ')') branch.pattern = false;
+          else if (inPattern && c === '(') continue;
+          else if (c === '(') {
             const own = gap[i + 1] !== '(' && gap[i - 1] !== '(';
             if (own && !/&&|\|\|/.test(gap.slice(0, i))) over();
-            shells.push(own ? { env: new Map(env), dir, chain } : null);
+            shells.push(own ? { env: new Map(env), dirs: [...dirs], chain } : null);
             if (own) chain = null;
-          } else if (c === ')' && shells.length) { const s = shells.pop(); if (s) ({ env, dir, chain } = s); }
+          } else if (c === ')' && shells.length) { const s = shells.pop(); if (s) ({ env, dirs, chain } = s); }
         }
       }
       pos = w.spans[w.length - 1][1];
       const piped = /(?:^|[^|])\|&?\s*$/.test(gap) || /^\s*(?:\|(?!\|)|&(?![&>]))/.test(cmd.slice(pos));   // or in the background
       apart = piped || /&&|\|\|/.test(gap);
+      if (detached && list && /(?:^|[^&])&(?!&)/.test(gap)) { over(); env = join([list, env]); }   // `cd x && make &`: all of it ran in a shell of its own
+      if (detached && !/&&|\|/.test(gap)) list = new Map(env);
       if (!/&&|\|\|/.test(gap) || KEYWORD.test(w[0]) || /^(?:for|select|case|esac|done|fi)$/.test(w[0])) over();
       else if (!chain) chain = new Map(env);
       if (/\|\|/.test(gap) && chain) { over(); chain = new Map(env); either = true; }   // from here on a value may be the one of either side
@@ -372,7 +413,7 @@ function targets(command, ps, cwd) {
       }
       if (k === w.length) continue;
       const c = w[k];
-      const own = new Map(env); let here = dir;
+      const own = new Map(env); let here = env.get(DIR);
       runs(w, k);
       const arith = !ps && arithmetic(gap);
       change(touched(w, k, cmd.slice(w.spans[0][0], pos), arith, ps));
@@ -394,7 +435,7 @@ function targets(command, ps, cwd) {
         if (e) { end(e.loop); if (!e.loop.name || e.apart || piped) env = join([e.before, env]); }   // a `while` may not have run at all
         continue;
       }
-      if (!ps && c === 'case') ends.push({ kind: 'case', before: new Map(env), ways: [] });   // always joined
+      if (!ps && c === 'case') ends.push({ kind: 'case', before: new Map(env), ways: [], pattern: true, shells: shells.length });   // always joined
       if (!ps && c === 'esac') { const e = close('case'); if (e) env = join([e.before, ...e.ways, env]); continue; }
       if (!ps && c === 'fi') { const e = close('if'); if (e) env = join([...e.ways, env, ...(e.open || e.apart || piped ? [e.before] : [])]); continue; }
       const keep = (name, v) => {
@@ -414,11 +455,12 @@ function targets(command, ps, cwd) {
         continue;
       }
       while (assign(w[k], (name, v) => own.set(key(name, ps), lost || twice.has(key(name, ps)) ? null : v))) k++;
-      if (BACK.test(w[k])) { dir = dirs.length ? dirs.pop() : null; continue; }
+      const go = (to) => env.set(DIR, stray || piped || (either && chain && env.get(DIR) !== to) ? null : to);
+      if (BACK.test(w[k])) { go(dirs.length ? dirs.pop() : null); continue; }
       if ((ps ? CD_PS : CD).test(w[k])) {
         const to = w.slice(k + 1).find((x) => !/^-(?:-|P|L|Path|LiteralPath)$/i.test(x));
-        if (/^push/i.test(w[k])) dirs.push(dir);
-        dir = to && to !== '-' ? into(dir, val(to)) : null;
+        if (/^push/i.test(w[k])) dirs.push(chain || ends.length ? null : env.get(DIR));   // it may not run
+        go(to && to !== '-' ? into(env.get(DIR), val(to)) : null);
         continue;
       }
       const g = w.findIndex((x, i) => i >= k && isGh(x));
@@ -442,7 +484,7 @@ function targets(command, ps, cwd) {
         const raw = (i) => cmd.slice(...words.spans[i]);
         const inside = substitutions(text);
         for (const x of list) seen.add(x);
-        for (const x of inside) read(x, new Map(env), dir, loops, depth + 1);
+        for (const x of inside) read(x, new Map(env), env.get(DIR), loops, depth + 1);
         let at = a;
         while (/^(?:\w+=|command$|builtin$)/.test(words[at] || '')) at++;
         const none = () => new Map([...env.keys(), ANY].map((name) => [name, null]));
@@ -457,7 +499,7 @@ function targets(command, ps, cwd) {
         const flag = sh < 0 ? -1 : words.findIndex((x, i) => i > sh && /^-\w*c\w*$/.test(x));
         if (!ps && words[at] === 'eval') {
           place(words, a, at);
-          read(words.slice(at + 1).map((x, i) => given(raw(at + 1 + i), env, ps)).join(' '), new Map(own), dir, loops, depth + 1);
+          read(words.slice(at + 1).map((x, i) => given(raw(at + 1 + i), env, ps)).join(' '), new Map(own), env.get(DIR), loops, depth + 1);
         } else if (flag > 0 && words[flag + 1] !== undefined) {
           place(words, a, sh);
           const known = none();
@@ -467,7 +509,7 @@ function targets(command, ps, cwd) {
           }
           read(given(raw(flag + 1), env, ps), known, here, loops, depth + 1);
         } else for (const x of list.slice(inside.length)) read(x, none(), here, loops, depth + 1);
-        here = dir;
+        here = env.get(DIR);
       }
     }
     // a text run across the segments (a backtick pair around a `;`): its place is not known, so nothing from here counts
@@ -491,7 +533,7 @@ function targets(command, ps, cwd) {
       const fill = (x) => r.reduce((s, [mark, v]) => s.split(mark).join(v), x);
       const mine = words.map(fill);
       const t = mergeTarget(mine) || (named ? null
-        : mergeTarget([...mine, '-R', repo ? fill(repo) : repo === null || !dir ? '' : cloneRepo(fill(dir).split('\x02').reduce(into))]));
+        : mergeTarget([...mine, '-R', repo ? fill(repo) : repo === null || !dir ? '' : repoOf(fill(dir).split('\x02').reduce(into))]));
       if (t) add(t); else all = false;
     }
     if (all) return;
@@ -501,28 +543,30 @@ function targets(command, ps, cwd) {
   }
 }
 
-/** What the body of the loop at segment `at` changes, up to its `done` or its brace: { all, names }. */
+/** What the body of the loop at segment `at` changes, up to its `done` or its brace: { all, names, dir }. */
 function changedIn(segs, at, ps, cmd) {
-  const names = new Set(); let all = false;
-  let depth = 0; let from = 0;
+  const names = new Set(); let all = false; let dir = false;
+  let depth = 0; let from = 0; let inner = 0;   // inner: in a `( )` of the body, which keeps its directory
   for (const [i, w] of segs.slice(at).entries()) {
     let k = 0;
     const gap = i ? cmd.slice(from, w.spans[0][0]) : ''; from = w.spans[w.length - 1][1];
+    for (const [j, c] of [...gap].entries()) if (c === '(' && gap[j + 1] !== '(' && gap[j - 1] !== '(') inner++; else if (c === ')' && inner) inner--;
     if (ps && w[0] === '{') { depth++; continue; }
     if (ps && w[0] === '}') { if (--depth <= 0) break; continue; }
     const t = touched(w, 0, cmd.slice(w.spans[0][0], from), !ps && arithmetic(gap), ps);
-    all = all || t.all; for (const n of t.names) names.add(n);
+    all = all || t.all; dir = dir || t.dir; for (const n of t.names) names.add(n);
+    if (!inner && w.some((x, j) => (ps ? CD_PS : CD).test(x) || BACK.test(x) ? w.slice(0, j).every((y) => KEYWORD.test(y) || /^\w+=/.test(y)) : false)) dir = true;
     if (ps) { const a = SET_PS.exec(w.join(' ')); if (a) names.add(a[1]); continue; }
     for (; k < w.length && KEYWORD.test(w[k]); k++) if (w[k] === 'while' || w[k] === 'until') depth++;
     if (w[k] === 'for' || w[k] === 'select') { depth++; if (i) names.add(w[k + 1] || ''); }
     if (w[k] === 'done' && --depth <= 0) break;
-    if (k) { const u = touched(w, k, '', false, ps); all = all || u.all; for (const n of u.names) names.add(n); }
+    if (k) { const u = touched(w, k, '', false, ps); all = all || u.all; dir = dir || u.dir; for (const n of u.names) names.add(n); }
     if (DECLARE.test(w[k])) k++;
     let a;
     for (; (a = /^(\w+)=/.exec(w[k] || '')); k++) names.add(a[1]);
   }
   names.delete('');
-  return { all, names };
+  return { all, names, dir };
 }
 
 /** The words that say which PR: the number and the repo, not a body or a commit in a variable. */
@@ -559,7 +603,7 @@ function cloneRepo(dir) {
 
 function into(base, d) {
   if (d === null) return null;
-  if (/[\x01\x02]/.test(d + base)) return base && `${base}\x02${d}`;   // a loop value: resolved per value, in call()
+  if (/[\x01\x02]/.test(d + base)) return `${base || ''}\x02${d}`;   // a loop value: resolved per value, in call()
   const to = nativePath(String(d).replace(/^~(?=$|\/)/, process.env.HOME || process.env.USERPROFILE || '~'));
   return path.isAbsolute(to) ? path.resolve(to) : base && path.resolve(base, to);
 }
