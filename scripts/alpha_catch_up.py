@@ -306,6 +306,7 @@ def rebuild(core, decl, base):
         print("FAIL alpha stack: no worktree to build it in")
         return 1
     left_out = []   # tips left out over a conflict
+    settled = []    # tips whose content the release holds already although no patch-id says so (squash merge)
     try:
         for b, (tip, gone) in tips.items():
             if not tip or git(tree, "merge-base", "--is-ancestor", tip, "HEAD").returncode == 0:
@@ -323,6 +324,7 @@ def rebuild(core, decl, base):
                       + ("gone on origin: if the release carries it, drop its declaration" if gone else "bring the branch up to date"))
             elif git(tree, "diff", "--quiet", "HEAD~1", "HEAD").returncode == 0:
                 git(tree, "reset", "-q", "--hard", "HEAD~1")   # its content stands already (squashed into the release)
+                settled.append(tip)
             else:
                 print(f"stacked {b} {tip[:8]}")
         new = git(tree, "rev-parse", "HEAD").stdout.strip()
@@ -332,15 +334,22 @@ def rebuild(core, decl, base):
     # what the running stack had and the new one has not: commits by patch-id, and edits made inside a merge commit
     subjects = lambda rev: set(out("log", "--no-merges", "--format=%s", rev).splitlines())  # noqa: E731
     have = subjects(new).union(*(subjects(t) for t in left_out))
-    waits = set(out("rev-list", *left_out, f"^{sha}").splitlines()) if left_out else set()
+    named = left_out + settled   # their commits are accounted for: waiting, or in the release as one squash
+    waits = set(out("rev-list", *named, f"^{sha}").splitlines()) if named else set()
     for ln in out("cherry", "-v", new, old).splitlines():
         sign, c, subject = ln.split(" ", 2)
         if sign == "+" and c not in waits:
             print(f"another version of it stands or waits: {c[:8]} {subject}" if subject in have
                   else f"!! not in the new stack, no declared branch carries it: {c[:8]} {subject}")
-    for c in out("rev-list", "--merges", f"{new}..{old}").splitlines():
+    for ln in out("rev-list", "--merges", "--parents", f"{new}..{old}").splitlines():
+        c, *parents = ln.split()
+        if c in waits:
+            continue
+        if len(parents) > 2:   # git answers these with a warning text, not with file names
+            print(f"!! merge {c[:8]} of the stack before: its own edits were not checked (a merge of {len(parents)} parents, git compares only two)")
+            continue
         r = git(core, "show", "--remerge-diff", "--format=", "--name-only", c)   # git 2.35+
-        if c not in waits and (r.returncode or r.stdout.strip()):
+        if r.returncode or r.stdout.strip():
             print(f"!! merge {c[:8]} of the stack before: " + ("its own edits were not checked (git too old for --remerge-diff)" if r.returncode
                   else f"edits made in the merge itself are not carried over ({', '.join(r.stdout.split())})"))
     keep = "alpha-stack-before-" + base.replace("tags/", "").replace("/", "-")
@@ -350,7 +359,8 @@ def rebuild(core, decl, base):
     git(core, "branch", "-f", keep, old)
     print(f"the stack before this one: branch {keep} ({old[:8]})")
     if new == sha:
-        print(f"nothing left to stack: the alpha ends on {base}")
+        print(f"nothing stacked: core/ is on {base}, {len(left_out)} branch(es) left out above still wait" if left_out
+              else f"nothing left to stack: the alpha ends on {base}")
     print(f"STACK {new}")
     return 0
 
