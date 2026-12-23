@@ -558,10 +558,10 @@ printf '%s' '{"tool":"fixture-off","rules":[{"pattern":"\\bfixture-disabled-inte
 printf '{"version":2,"plugins":{"on@fx":[{"installPath":"%s"}],"off@fx":[{"installPath":"%s"}]}}' \
   "$(native "$TR/fakeuser/plug-on")" "$(native "$TR/fakeuser/plug-off")" > "$TR/fakeuser/.claude/plugins/installed_plugins.json"
 printf '%s' '{"enabledPlugins":{"on@fx":true,"off@fx":false}}' > "$TR/fakeuser/.claude/settings.json"
-tr_probe() { # $1 name, $2 tool_name (<Tool>-bg = that tool with run_in_background), $3 field (command|file_path), $4 value, $5 block|allow
+tr_probe() { # $1 name, $2 tool_name (<Tool>-bg = that tool with run_in_background), $3 field (command|file_path), $4 value, $5 block|allow, $6 permission mode (none given = not in the input)
   local out helper
   helper=$(resolve helpers/mechanism-guard.cjs) || { skip "$1" helpers/mechanism-guard.cjs; return 0; }
-  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'const bg=/^(.*)-bg$/.exec(a[1]);process.stdout.write(JSON.stringify({tool_name:bg?bg[1]:a[1],tool_input:Object.assign({[a[2]]:unesc(a[3])},bg?{run_in_background:true}:{})}))' "$2" "$3" "$4" \
+  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'const bg=/^(.*)-bg$/.exec(a[1]);process.stdout.write(JSON.stringify({tool_name:bg?bg[1]:a[1],tool_input:Object.assign({[a[2]]:unesc(a[3])},bg?{run_in_background:true}:{}),permission_mode:a[4]||undefined}))' "$2" "$3" "$4" "${6:-}" \
         | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$helper" 2>&1)
   if printf '%s' "$out" | grep -aq '"permissionDecision": *"deny"'; then
     [ "$5" = block ] && ok "$1 blocks" || bad "$1 blocked what it should allow"
@@ -735,6 +735,9 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: repo-activity-watch disarm" Bash command "bash core/scripts/repo-activity-watch.sh disarm" allow
   # collab-watch.sh has no status subcommand - the call arms the watch (measured 2026-10-26)
   tr_probe "mechanism-guard/core rule: collab-watch 'status' arms the watch" Bash command "bash core/scripts/collab-watch.sh status" block
+  # --dry-run prints the plan and arms nothing; it was held as a wait (macOS instance 2026-12-23)
+  tr_probe "mechanism-guard/core rule: collab-watch --dry-run ends at once" Bash command "bash core/scripts/collab-watch.sh --dry-run | head -4" allow
+  tr_probe "mechanism-guard/core rule: a dry run before the real watch still blocks" Bash command "bash core/scripts/collab-watch.sh --dry-run; bash core/scripts/collab-watch.sh" block
   tr_probe "mechanism-guard/core rule: a watch script's own fixture" Bash command "bash scripts/test-shared-memory-watch.sh" allow
   # 2026-10-28: the name as an ARGUMENT of a reader is no call (grep/sed/awk on the script were
   # refused three times in one session, and a grep for "ci-watch.sh pr" once more)
@@ -884,6 +887,37 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: gh run list --help (control)" Bash command "gh run list --help" allow
   tr_probe "mechanism-guard/core rule: help call followed by the real call still holds" Bash command "gh run list --help; gh run list -R o/r" block
   tr_probe "mechanism-guard/core rule: cat heredoc after a ; still holds" Bash command "ls; cat <<'X' > notes.md\nhi\nX" block
+  # 2026-12-23: 468 holds in 14 days on the macOS instance. In a mode that opens no dialog a heredoc into a temp file, or
+  # into a program, protects nothing; the same call in another mode, into another place or into a shell still holds.
+  HD="mechanism-guard/core rule, heredoc in auto mode:"
+  tr_probe "$HD a file in a temp folder" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX\npython3 /tmp/x/a.py" allow auto
+  tr_probe "$HD the same call in default mode" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX" block default
+  tr_probe "$HD the same call, mode not named" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX" block
+  tr_probe "$HD a temp folder behind two variables" Bash command 'S=/private/tmp/c/scratchpad; W=$S/wt; mkdir -p $W; cat > "$W/a.txt" <<E\nhi\nE' allow auto
+  tr_probe "$HD a session scratchpad on Windows" Bash command 'tee "D:/w/AppData/Local/Temp/claude/scratchpad/a.txt" <<E\nhi\nE' allow auto
+  tr_probe "$HD the variable's last value counts" Bash command 'S=/tmp/x; S=/r/docs; cat > $S/a.txt <<E\nhi\nE' block auto
+  tr_probe "$HD a variable set nowhere" Bash command 'cat > $S/a.txt <<E\nhi\nE' block auto
+  tr_probe "$HD a file of the project" Bash command "cat > notes.md <<'X'\nhi\nX" block auto
+  tr_probe "$HD out of the temp folder by .." Bash command "cat > /tmp/../r/notes.md <<'X'\nhi\nX" block auto
+  tr_probe "$HD a second heredoc into the project" Bash command "cat > /tmp/a <<'X'\nhi\nX\ncat >> notes.md <<'X'\nhi\nX" block auto
+  tr_probe "$HD tee behind a pipe into the project" Bash command "cat <<'X' | tee notes.md\nhi\nX" block auto
+  tr_probe "$HD fed to a shell" Bash command "cat <<'X' | bash\nls\nX" block auto
+  tr_probe "$HD fed to ssh" Bash command "ssh h 'bash -s' <<'X'\nls\nX" block auto
+  tr_probe "$HD a commit message" Bash command "git commit -q -F - <<'X'\nhi\nX" block auto
+  tr_probe "$HD an interpreter with its errors thrown away" Bash command "nice -n 19 python3 - \"\$F\" <<'X' 2>/dev/null | cut -c1-80\nprint(1)\nX" allow auto
+  tr_probe "$HD a held command in the script it runs" Bash command "cat > /tmp/x/a.sh <<'X'\ncd /r && git push\nX\nbash /tmp/x/a.sh" block auto
+  tr_probe "$HD ... run by its own path" Bash command "S=/tmp/x; cat > \$S/a.sh <<'X'\nls\nX\nchmod +x \$S/a.sh; \$S/a.sh" block auto
+  # the text rule holds in auto mode only when a word of the text completes an ask rule of the settings
+  HD="mechanism-guard/core rule, multi-line message in auto mode:"
+  mkdir -p "$TR/proj/.claude"; cp "$TR/proj/.claude/settings.json" "$TR/settings.keep" 2>/dev/null
+  node -e 'const fs=require("fs"),f=process.argv[1];let s={};try{s=JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){}s.permissions={ask:["Bash(git -C * push * main*)","Edit(x)"]};fs.writeFileSync(f,JSON.stringify(s))' "$(native "$TR/proj")/.claude/settings.json"
+  tr_probe "$HD subject and trailer" Bash command 'git commit -q -m \"fix: a\n\nCo-Authored-By: x\"' allow auto
+  tr_probe "$HD the same call in default mode" Bash command 'git commit -q -m \"fix: a\n\nCo-Authored-By: x\"' block default
+  tr_probe "$HD its words complete an ask rule" Bash command 'git -C /r commit -m \"fix: a\n\nthen push to main\"' block auto
+  tr_probe "$HD the command itself is what the ask rule means" Bash command 'git -C /r push origin main; git commit -m \"a\nb\"' allow auto
+  printf '{broken' > "$TR/proj/.claude/settings.json"
+  tr_probe "$HD settings that cannot be read" Bash command 'git commit -q -m \"fix: a\n\nb\"' block auto
+  if [ -f "$TR/settings.keep" ]; then cp "$TR/settings.keep" "$TR/proj/.claude/settings.json"; else rm "$TR/proj/.claude/settings.json"; fi
   tr_probe "mechanism-guard/core rule: here-string is no heredoc (control)" Bash command 'cat <<< "x"' allow
   tr_probe "mechanism-guard/core rule: commit message naming a heredoc (control)" Bash command 'git commit -m "no <<EOF here"' allow
   tr_probe "mechanism-guard/core rule: push through a cd chain" Bash command "cd /r && git push" block
