@@ -266,6 +266,9 @@ then an explicit release follows.
      only** (measured 2026-11-28 on one instance: a lab repo's work of three days stood
      only in the working copy after a close that named "files of other sessions" as its
      reason; the same repo held a second such deferral from 17 days earlier).
+     - **Whose change is it?** `python3 core/scripts/own-writes.py <repo>` splits the open changes into what this
+       session wrote and what is not in its record, and lists its shell commands there: what a script wrote stands in no
+       record, so read those commands before calling a change another session's.
      - **Another session's work** is a reason only when that session may be alive. It counts
        as gone only on one of two records: the peer's own close in the session log, or no
        other session on the machine at all - `bash core/scripts/parallel-sessions.sh` run on
