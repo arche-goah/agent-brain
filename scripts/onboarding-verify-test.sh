@@ -132,6 +132,28 @@ printf '\357\273\277{"env":{"SHARED_MEMORY_SELF":"me-bom"}}\n' > "$B7/.claude/se
 grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: a byte order mark hides nothing" \
   || bad "self: settings with a byte order mark not read"
 
+# Git Bash with its path conversion off (Windows review of #1274); elsewhere the variable means nothing
+( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF MSYS_NO_PATHCONV=1 \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: read with Git Bash's path conversion off" \
+  || bad "self: not read with Git Bash's path conversion off"
+# ... and, on every system, a stand-in cygpath notes what it is asked for
+mkdir -p "$T/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$2" >> "%s/asked"\nprintf "%%s" "$2"\n' "$T" > "$T/bin/cygpath"; chmod +x "$T/bin/cygpath"
+( cd "$B7" && PATH="$T/bin:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -qxF "$B7/.claude/settings.json" "$T/asked" && grep -qxF "$HERE" "$T/asked" && ok "self: script folder and settings file are handed over in the system's form" \
+  || bad "self: a path went to Python as written: $(cat "$T/asked" 2>/dev/null)"
+
+# a cygpath that fails after it wrote something, one that says nothing, one that ends its line with CR LF (second read of #1279)
+for kind in 'printf /no/such/place; exit 1' 'exit 0' 'printf "%s\r\n" "$2"'; do
+  printf '#!/bin/sh\n%s\n' "$kind" > "$T/bin/cygpath"
+  ( cd "$B7" && PATH="$T/bin:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+      SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+  grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: read beside a cygpath that does: $kind" \
+    || bad "self: not read beside a cygpath that does: $kind"
+done
+
 # --- 7b check 13: the person's own text - skip when not set up or declined, green with current copies, red without the clone
 v13() { ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR SHARED_MEMORY_REPO="$T/no-such-repo" bash "$V" "$B7" >/dev/null 2>&1 ); grep ' 13 Person repo' "$B7/docs/maintenance/$NAME"; }
 case "$(v13)" in "SKIP 13"*) ok "person repo: not set up, SKIP";; *) bad "person repo: not set up did not SKIP";; esac
