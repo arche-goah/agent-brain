@@ -702,6 +702,25 @@ probe "a squash inside bash -c into train/next is held" "bash -c 'gh pr merge 5 
 probe "a squash inside a trap into train/next is held" "trap 'gh pr merge 5 -R o/r --squash' EXIT" block
 probe "control: a flag value or a later command's -r does not hold" "gh pr merge 5 -R o/r -m -t -s && git pull -r" allow
 probe "control: combined short flags with the merge method pass" "gh pr merge 5 -R o/r -dm" allow
+# Two PRs in one command, each with its own method (review of #1231): the hold names the PR whose method is wrong.
+# PR 9 lives in another repo and goes into main; without a review it is held for that, by its own name.
+cp "$T/pr.json" "$T/pr-5.json"; cp "$T/pr.json" "$T/pr-6.json"
+rel "Risk: high - gate <!-- instance-key: $A -->" main feat/y "$a2" ""; mv "$T/pr.json" "$T/pr-9.json"; cp "$T/pr-5.json" "$T/pr.json"
+names() { case "$LAST_OUT" in *"$2"*) ok "$1 names $2";; *) bad "$1 does not name $2: ${LAST_OUT:0:200}";; esac; }
+probe "a merge next to an unreviewed squash in another repo" "gh pr merge 5 -R o/r --merge && gh pr merge 9 -R x/y --squash" block
+names "  the hold" "x/y#9 "
+probe "two PRs into train/next, the second squashed" "gh pr merge 5 -R o/r --merge && gh pr merge 6 -R o/r --squash" block
+names "  the hold" "o/r#6 - a PR into"
+probe "control: the first of the two squashed" "gh pr merge 5 -R o/r --squash && gh pr merge 6 -R o/r --merge" block
+names "  the hold" "o/r#5 - a PR into"
+probe "control: both merged with --merge" "gh pr merge 5 -R o/r --merge && gh pr merge 6 -R o/r --merge" allow
+probe "control: a squash whose number only the running command knows still holds" "gh pr merge 5 -R o/r --merge; gh pr merge \$PRNR -R o/r --squash" block
+probe "a squash whose number is a set variable, beside a merge of another PR" "N=6; gh pr merge 5 -R o/r --merge; gh pr merge \$N -R o/r --squash" block
+names "  the hold" "names its PR by a variable"
+probe "control: the variable alone" "N=6; gh pr merge \$N -R o/r --squash" block
+names "  the hold" "o/r#6 - a PR into"
+case "$LAST_OUT" in *"by a variable"*) bad "  the hold of a lone call speaks of another PR";; *) ok "  the hold of a lone call speaks of no other PR";; esac
+rm -f "$T"/pr-[0-9]*.json
 rel "Risk: high - gate <!-- instance-key: $A -->" main feat/x "$a2" ""
 probe "control: the same PR into main without a review is held" "$M" block
 rel "Risk: high - gate <!-- instance-key: $A -->" train/next-old feat/x "$a2" ""

@@ -10,7 +10,8 @@ const { targets } = require('../helpers/merge-targets.cjs');
 const lint = require('../helpers/core-merge-lint-gate.cjs');
 
 delete process.env.GH_REPO;
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-targets-'));
+// a `~` inside the name, as in the short name RUNNER~1 of a Windows temp folder: no shell expands it there
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'merge~1-'));
 const clone = path.join(T, 'clone').replace(/\\/g, '/');
 execFileSync('git', ['init', '-q', clone]);
 execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
@@ -110,6 +111,7 @@ check('a merge in bash -c of the loop', `for n in 5 6; do bash -c "gh ${M} $n -R
 check('a loop value under another name', `for n in 5 6; do N=$n; gh ${M} $N -R o/r; done`, 'o/r#5 o/r#6', ...H);
 check('the loop variable after the loop', `for n in 5 6; do gh pr view $n; done; gh ${M} $n -R o/r`, 'o/r#6', ...H);
 check('a clone per value', `for d in ${clone}; do cd $d && gh ${M} 5; done`, 'o/r#5', ...H);
+check('a `~` in a URL or a repo of the list stays unknown', `for u in https://github.com/o/r/pull/5~1; do gh ${M} $u; done; for r in o/r~1; do gh ${M} 6 -R $r; done`, '! !', ...H);
 check('a counted loop: only while it runs', `for ((n=5; n<8; n++)); do gh ${M} $n -R o/r; done`, '!', ...H);
 check('a while loop that counts', `n=5; while [ $n -lt 8 ]; do gh ${M} $n -R o/r; n=$((n+1)); done`, '!', ...H);
 check('... with ((n++))', `n=5; while [ $n -lt 8 ]; do gh ${M} $n -R o/r; ((n++)); done`, '!', ...H);
