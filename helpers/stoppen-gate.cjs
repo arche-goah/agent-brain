@@ -204,6 +204,10 @@ function loadPatterns(cwd, key = 'patterns', builtins = BUILTIN_PATTERNS) {
 
 const WAITER_END = /<tool-use-id>(toolu_[A-Za-z0-9]+)<\/tool-use-id>[\s\S]{0,800}?<status>(completed|failed|killed|cancelled|stopped|expired|timeout)/g;
 
+// An expired Monitor is reported by its task id only, without a tool-use id or a status (all 40 of 14 days on a Windows
+// instance, review of #1200): it read as a watcher that still runs.
+const MONITOR_END = /<task-id>([\w-]+)<\/task-id>(?:(?!<\/task-notification>)[\s\S]){0,900}?\[Monitor expired after\b/g;
+
 function isWaiter(b) {
   if (b.type !== 'tool_use') return false;
   // A Workflow always runs in the background; an Agent only when started so.
@@ -312,6 +316,16 @@ function analyze(transcriptPath) {
         if (b.type === 'tool_use' && b.input && typeof b.input.command === 'string') events.push({ cmd: b.input.command });
       }
     }
+  }
+
+  // only the harness's own records report one: a reply or a file that quotes the notice ends nothing
+  for (const line of lines) {
+    if (!line.includes('[Monitor expired after')) continue;
+    let d;
+    try { d = JSON.parse(line); } catch (e) { continue; }
+    const m = d.message;
+    const text = typeof d.content === 'string' ? d.content : d.attachment ? String(d.attachment.prompt || '') : m && m.role === 'user' && typeof m.content === 'string' ? m.content : '';
+    for (const e of text.matchAll(MONITOR_END)) for (const [id, txt] of said) if (txt.split(/[^\w-]+/).includes(e[1])) ended.add(id);
   }
 
   let last = events.length;

@@ -3,7 +3,8 @@
 
 WHY (operator 2026-12-07, translated): a release rhythm with "at the latest once a week" was refused - "that needs
 another yardstick". The yardstick is content: due = the default branch carries, since the newest tag, at least one commit
-of type feat, fix or data that touches a path a user of the plugin runs (RUNS). docs, chore, test and ci never count.
+of type feat, fix, data, perf or revert that touches a path a user of the plugin runs (RUNS, no test file). docs, chore,
+test and ci never count. The newest tag is the newest STABLE one: a beta tag carries nothing to its users.
 Ran for two weeks as one instance's own script at every session start.
 
 It says that a release has something to carry, not that it is ready: whether each change was checked on every OS the suite
@@ -32,7 +33,8 @@ try:
 except (AttributeError, ValueError):  # CHECK-OK: a replaced stream (a test) keeps its own encoding
     pass
 
-TYPES = re.compile(r"^(feat|fix|data)(\(|!|:)")
+TYPES = re.compile(r"^(feat|fix|data|perf|revert)\s*(\(|!|:)", re.I)
+TEST_FILE = re.compile(r"(?:^|/)test-[^/]*$|-test\.\w+$")   # nothing a user runs, wherever it lies
 RUNS = ("skills/", "mcp/", "hooks/", "helpers/", "commands/", "agents/", "rules/", "templates/", "scripts/", "tools/",
         "references/", ".claude-plugin/", ".mcp.json")
 
@@ -53,7 +55,7 @@ def user_facing(repo, rng):
     for block in git(repo, "log", rng, "--no-merges", "--format=%x00%H %s", "--name-only").split("\0")[1:]:
         head, *files = [ln for ln in block.splitlines() if ln.strip()]
         sha, _, subject = head.partition(" ")
-        if TYPES.match(subject) and any(f.startswith(RUNS) for f in files):
+        if TYPES.match(subject) and any(f.startswith(RUNS) and not TEST_FILE.search(f) for f in files):
             hits.append(f"{sha[:9]} {subject}")
     return hits
 
@@ -73,7 +75,8 @@ def main(argv=None):
             main_ref = git(a.repo, "rev-parse", "--abbrev-ref", "origin/HEAD")
         except subprocess.CalledProcessError:  # CHECK-OK: a clone without origin/HEAD; a wrong name fails below, said
             main_ref = "origin/main"
-        tag = git(a.repo, "describe", "--tags", "--abbrev=0", main_ref)
+        tag = git(a.repo, "describe", "--tags", "--abbrev=0", "--match=v[0-9]*", "--match=[0-9]*",
+                  "--exclude=*-*", main_ref)
         head = git(a.repo, "rev-parse", main_ref)
         if a.defer:
             kept[name] = {"head": head, "tag": tag, "why": a.defer}
@@ -88,7 +91,7 @@ def main(argv=None):
             print(f"suite-release-due: {name} deferred - {len(hits)} change(s) since {tag}, none after the operator's "
                   f"\"{held.get('why')}\"")
             return 1
-    except (subprocess.CalledProcessError, json_file.Unreadable, OSError) as e:
+    except (subprocess.CalledProcessError, json_file.Unreadable, OSError, AttributeError, KeyError, TypeError) as e:
         print(f"suite-release-due: {name} NOT measured - {(getattr(e, 'stderr', '') or str(e)).strip()[:160]}")
         return 2
     if not hits:
