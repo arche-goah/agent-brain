@@ -200,6 +200,13 @@ then an explicit release follows.
    session ended without this skill, or as a failed session start
    (`scripts/session-audit.py`, relayed in the first reply), is cleared — that is the
    one place a finding leaves the list besides `session-audit.py --ack` by hand.
+   - **With `.claude/rules/folder-hygiene.json` in the brain:**
+     ```bash
+     python3 core/scripts/folder-hygiene.py --recent 24 --fix-junk
+     ```
+     names the older versions that lie beside a file written in the last day (junk of that day it deletes). What this
+     session wrote it clears itself: the older version into `old/` beside it (`git mv` where it is tracked). Another session's
+     files stay as they are.
    A `device-status: WARN … push failed` line from above is handled in step 4 like a
    `FAIL shared-memory` line — the commit is local, not arrived.
    `session-closing.sh` also writes `.claude/HANDOFF.md` (git state, last commits,
