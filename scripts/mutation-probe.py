@@ -48,16 +48,20 @@ Runs on Linux, macOS, and on Windows when the bash it starts is Git Bash (WSL ba
 """
 import argparse
 import datetime
+import glob
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+STALE_COPY_S = 6 * 3600
 
 SUITE_GLOBS = (r"test-.*\.sh", r".*-test\.sh", r".*-test\.py", r"test-.*\.py", r"test-.*\.cjs", r".*-test\.cjs")
 DEFAULT_DIRS = "helpers,scripts"
@@ -374,6 +378,12 @@ def main(argv=None):
     inproc = {(s, t) for s, t in pairs if in_process(texts[t], s)}
     jobs = [("base", None, t) for t in suites] + [(m, s, t) for s, t in pairs for m in MUTANTS
                                                    if not (m == "invert" and (s, t) in inproc)]
+    # A killed run left its copies behind (measured 2026-12-22: 718 MB of a brain, on a disk with 17 GB free). SIGTERM now
+    # ends through the `finally` below; what a harder kill leaves goes at the next run, once it is older than any run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for d in glob.glob(glob.escape(tempfile.gettempdir()) + "/mutation-probe-*"):
+        if time.time() - os.path.getmtime(d) > STALE_COPY_S:
+            shutil.rmtree(d, ignore_errors=True)
     work = tempfile.mkdtemp(prefix="mutation-probe-")
     copies = []
     try:

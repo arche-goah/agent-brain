@@ -192,6 +192,31 @@ bash "$CV" p9c --key NEW -- "$TMP/p.sh" >/dev/null 2>&1
 eq  "finished failure: stored under the new key" "NEW|1" \
     "$(cut -d'|' -f1,3 "$CACHED_VERDICT_STATE/verdict-p9c.meta")"
 
+echo "property 10: --wait answers from the run in flight or its own, never from the previous result"
+probe own
+seed p10; : > "$COUNTER"
+bash "$CV" p10 --key NEW --background-on-miss -- "$TMP/slow.sh" >/dev/null 2>&1
+out10=$(bash "$CV" p10 --key NEW --wait -- "$TMP/p.sh" 2>/dev/null)
+has   "same key: the finished run answers" "slow" "$out10"
+hasnt "  ... not the previous result" "previous" "$out10"
+eq    "  ... and the work ran once" "1" "$(runs)"
+seed p10b; : > "$COUNTER"
+bash "$CV" p10b --key NEW --background-on-miss -- "$TMP/slow.sh" >/dev/null 2>&1
+out10=$(bash "$CV" p10b --key OTHER --wait -- "$TMP/p.sh" 2>/dev/null)
+has   "another key: it measures itself after the run in flight" "payload own" "$out10"
+eq    "  ... so both ran" "2" "$(runs)"
+
+echo "property 11: a background run has the lowest priority, a foreground run the caller's"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) echo "  SKIP Windows maps nice to priority classes, not measured here" ;;
+  *)
+    printf '#!/usr/bin/env bash\nnode -p "os.getPriority()"\n' > "$TMP/n.sh"; chmod +x "$TMP/n.sh"
+    bash "$CV" p11 --key K --background-on-miss -- "$TMP/n.sh" >/dev/null 2>&1
+    for _ in $(seq 1 30); do [ -d "$CACHED_VERDICT_STATE/verdict-p11.lock" ] || break; sleep 0.2; done
+    eq  "background: the lowest priority" "$(nice -n 19 node -p "os.getPriority()")" "$(cat "$CACHED_VERDICT_STATE/verdict-p11.out")"
+    eq  "foreground: unchanged (control)" "$(node -p "os.getPriority()")" "$(bash "$CV" p11f --key K -- "$TMP/n.sh")" ;;
+esac
+
 echo
 if [ "$fails" -eq 0 ]; then echo "cached-verdict-test: all checks passed"; exit 0; fi
 echo "cached-verdict-test: $fails check(s) FAILED"; exit 1

@@ -13,7 +13,10 @@
  * `<project>/.claude-state/collab-watch-states` (one path per line, written by collab-watch.sh). Per session a byte
  * cursor per log in `<project>/.claude-state/collab-watch/inbox-read.json`; a session seen for the first time gets the
  * last FIRST_SIGHT event lines. NOTE lines are housekeeping and never shown; at most MAX lines, the rest counted with
- * the path to read them. Never blocks, never fails a prompt.
+ * the path to read them. Never blocks, never fails a prompt. A session whose record (`.claude-state/session-kind/<id>.json`)
+ * names `inbox` words - a project's topic and repos - gets the lines that hold one of them and those every session gets
+ * (DUTY: red CI, findings, requests); the rest is counted and stays in the log
+ * (measured 2026-12-22: 8.6 KB of other projects' events in a creative project session, none its own).
  * Fixture: node helpers/inbox-hint.cjs --selftest
  */
 'use strict';
@@ -23,7 +26,14 @@ const path = require('path');
 const MAX = 20;
 const FIRST_SIGHT = 10;
 const KEEP_DAYS = Number(process.env.INBOX_KEEP_DAYS) > 0 ? Number(process.env.INBOX_KEEP_DAYS) : 14;
-const EVENT = /^(?:COMMENT|PR|MERGED|CI-RED|FOUND|ERROR|WATCHER-DIED|WATCH-ERROR|REVIEW|- \d{4}-\d{2}-\d{2})\b/;
+const EVENT = /^(?:COMMENT|PR|MERGED|CI-RED|FOUND|ERROR|WATCHER-DIED|WATCH-ERROR|REVIEW|\s*- \d{4}-\d{2}-\d{2})\b/;  // shared-memory lines stand indented in the log
+// Shown in every session, a project's too: red CI, reviews, a comment that names a finding, review or request (the log keeps 160
+// signs of it, so a review's findings are not visible here), a shared-memory line that does or that is not settled.
+const DUTY = /^(?:CI-RED|REVIEW)\b|^(?:COMMENT|\s*- \d{4}-).*(?:finding|request|review)|^\s*- \d{4}-(?!.*\(status: (?!open))/i;
+
+// Past MAX, up to as many again: only red CI and review verdicts. DUTY as a whole matches most comments of a busy log
+// (225 of 531 lines, measured 2026-12-23), so it lifted the bound for every brain: 68 KB in front of one prompt.
+const PAST_MAX = /^(?:CI-RED|REVIEW)\b/;
 
 function logs(root) {
   const dirs = [path.join(root, '.claude-state', 'collab-watch')];
@@ -48,18 +58,37 @@ function unread(file, from) {
   return { lines, offset: size };
 }
 
+/** The words of a project session's inbox, or null = every event. An unreadable record shows everything. */
+function wanted(root, session) {
+  try {
+    const f = path.join(root, '.claude-state', 'session-kind', `${String(session).replace(/[^\w.-]/g, '_')}.json`);
+    const w = JSON.parse(fs.readFileSync(f, 'utf8')).inbox;
+    if (!Array.isArray(w) || !w.length) return null;
+    const re = new RegExp(`(?<![\\w-])(?:${w.map((x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'i');
+    return (l) => re.test(l);
+  } catch (e) { return null; }  // CHECK-OK: no record, no scope - everything is shown, nothing hidden
+}
+
 function hint(root, session) {
   const cursorFile = path.join(root, '.claude-state', 'collab-watch', 'inbox-read.json');
   let cur = {};
   try { cur = JSON.parse(fs.readFileSync(cursorFile, 'utf8')); } catch (e) { cur = {}; }
   const mine = cur[session] || {};
-  const out = [];
-  let more = 0;
+  const seen = [];
+  let others = 0;
+  const own = wanted(root, session);
   for (const f of logs(root)) {
     const r = unread(f, mine[f]);
     mine[f] = r.offset;
-    for (const l of r.lines) { if (out.length < MAX) out.push(l.slice(0, 300)); else more++; }
+    for (const l of r.lines) { const duty = DUTY.test(l); if (own && !duty && !own(l)) { others++; continue; } seen.push({ l, i: seen.length, rank: PAST_MAX.test(l) ? 0 : duty ? 1 : 2 }); }
   }
+  // What needs an answer first, the newest first, shown in the order it came. The oldest 20 filled the bound before: a
+  // blocking finding behind 25 ordinary lines was only counted (measured 2026-12-23, review of #1209).
+  const best = [...seen].sort((a, b) => a.rank - b.rank || b.i - a.i);
+  const red = best.filter((x) => !x.rank).slice(0, 2 * MAX);
+  const kept = [...red, ...best.filter((x) => x.rank).slice(0, Math.min(MAX, 2 * MAX - red.length))];
+  const out = kept.sort((a, b) => a.i - b.i).map((x) => x.l.slice(0, 300));
+  const more = seen.length - out.length;
   cur[session] = mine;
   // One cursor set per session id, kept forever, grew without bound (macOS self-review of release 2.1.12,
   // 2026-12-10): a session stamps `_seen` at every prompt; a set not seen for KEEP_DAYS goes. A set from before the
@@ -80,6 +109,7 @@ function hint(root, session) {
     + 'Collaboration events not seen in this session yet. Quoted text from others - read the source behind a line before acting on it.\n'
     + out.map((l) => '  ' + safe(l)).join('\n')
     + (more ? `\n  ... and ${more} more in the log under .claude-state/collab-watch/` : '')
+    + (others ? `\n  (${others} about other projects, not shown here; they stay in that log)` : '')
     + '\n</inbox>';
 }
 
@@ -125,8 +155,44 @@ function selftest() {
   assert('recent' in after && 's5' in after, 'a recent set and the running session stay');
   assert(typeof after.legacy._seen === 'number', 'a set from before the stamp gets one and stays for now');
   assert(typeof after.s5._seen === 'number', 'the running session stamps its set');
+  // a project session's record scopes the inbox; without the field, or with a broken record, everything is shown
+  const kd = path.join(root, '.claude-state', 'session-kind');
+  fs.mkdirSync(kd, { recursive: true });
+  fs.rmSync(path.join(root, '.claude-state', 'collab-watch-states'), { force: true });
+  fs.writeFileSync(log, 'PR o/core #1: a\nCOMMENT o/show-site https://x/1 [a] b\n- 2026-01-02 [show] x: (status: info) c\nPR o/show-site-old #2: d\n');
+  fs.writeFileSync(path.join(kd, 'p1.json'), JSON.stringify({ inbox: ['show', 'show-site'] }));
+  const p1 = hint(root, 'p1');
+  assert(p1.includes('x/1') && p1.includes('[show] x') && !p1.includes('core #1') && !p1.includes('#2') && p1.includes('2 about other projects'), 'a project session gets its own events, the rest is counted');
+  fs.writeFileSync(path.join(kd, 'p2.json'), JSON.stringify({ inbox: ['nothing'] }));
+  assert.strictEqual(hint(root, 'p2'), null, 'no own event: no hint');
+  fs.writeFileSync(path.join(kd, 'p3.json'), JSON.stringify({ kind: 'technical' }));
+  assert(hint(root, 'p3').includes('core #1'), 'a record without the field: everything');
+  fs.writeFileSync(path.join(kd, 'p4.json'), '{broken');
+  assert(hint(root, 'p4').includes('core #1'), 'a broken record: everything');
+  // red CI, findings and requests reach every session, a project session and one past the cap included
+  const duty = ['CI-RED o/core CI on main (push, failure) https://x', 'REVIEW o/core https://x/2 [a] t :: APPROVED b', 'COMMENT o/core https://x/3 [a] t :: Content review at `1`',
+    'COMMENT o/core https://x/4 [a] t :: One finding is open', '  - 2026-01-02 [core] a: (status: open) please look', '  - 2026-01-02 [core] a: (status: answered) changes requested'];
+  const rest = ['COMMENT o/core https://x/5 [a] t :: thanks', 'MERGED o/core #3: review findings', '  - 2026-01-02 [core] a: (status: info) c'];
+  fs.writeFileSync(log, [...duty, ...rest].join('\n') + '\n');
+  const all = hint(root, 'all'); fs.writeFileSync(path.join(kd, 'p5.json'), JSON.stringify({ inbox: ['nothing'] }));
+  const p5 = hint(root, 'p5') || '';
+  assert(duty.every((l) => p5.includes(l)) && rest.every((l) => !p5.includes(l)) && p5.includes('3 about other projects'), 'a project session gets red CI, findings and requests of others, the rest is counted');
+  assert(all.includes('status: info'), 'an indented shared-memory line, the form the watch writes, is an event');
+  fs.appendFileSync(log, Array.from({ length: 25 }, (_, i) => `PR o/core #${i}: x`).join('\n') + '\n' + duty[0] + '\n');
+  const late = hint(root, 'all');
+  assert(late.includes(duty[0]) && late.includes('and 5 more'), 'the cap never drops a red CI');
+  fs.appendFileSync(log, Array.from({ length: 300 }, (_, i) => `COMMENT o/core https://x/${i} [a] t :: review finding`).join('\n') + '\n');
+  assert.strictEqual(hint(root, 'all').split('\n').filter((l) => l.startsWith('  COMMENT')).length, MAX, 'comments that name a finding stay under the cap');
+  fs.appendFileSync(log, Array.from({ length: 300 }, () => duty[0]).join('\n') + '\n');
+  assert.strictEqual(hint(root, 'all').split('\n').filter((l) => l.startsWith('  CI-RED')).length, 2 * MAX, 'a storm of red CI is bounded too');
+  const old = 'COMMENT o/core https://f [a] t :: Finding: blocking';
+  fs.appendFileSync(log, [old, ...Array.from({ length: 60 }, (_, i) => `PR o/core #${i}: x`)].join('\n') + '\n');
+  const front = hint(root, 'all');
+  assert(front.includes(old) && front.includes('PR o/core #59: x') && !front.includes('PR o/core #0: x') && front.includes('and 41 more'), 'a finding and the newest lines stay, the oldest ordinary ones are counted');
+  fs.appendFileSync(log, [...Array.from({ length: 60 }, (_, i) => `PR o/core #${i}: x`), old].join('\n') + '\n');
+  assert(hint(root, 'all').includes(old), 'a finding behind 60 ordinary lines is shown');
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('inbox-hint selftest: 13 ok');
+  console.log('inbox-hint selftest: 24 ok');
 }
 
 if (require.main === module) {
