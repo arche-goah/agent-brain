@@ -61,6 +61,12 @@ hand — six newly passed what main had held. The fixtures had been added in one
 - Feed it the inputs its fixtures do not hold: the other direction (a rule that now lets reads pass — do the
   writes still block?), edge cases (empty, zero, a still file, a path with a space, the other OS's form), and
   the bypasses a reader of the pattern would try.
+- List first every place where the change makes the checked thing answer LESS strictly than the base — each
+  release path, read from the diff, not from the PR text — and feed each one on its own. In a delta review the
+  list is that of the whole PR, not of the delta: a fix of one release leaves the others as they were. (Measured
+  2026-12-23 on #1283 and #1287: two approvals of the Windows instance were overturned by the builder's second
+  read within the hour — control words, an inline-script boundary, a `-c` text. Each lay on a release path the
+  review's rows had not aimed at: they had followed the seam the builder named.)
 - Run the same probes against `main`: what the change newly lets through is a regression, what passed before
   too is an old gap — say both apart.
 - A claim in the body marked "not verified" is the first thing to verify where your machine can.
