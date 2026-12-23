@@ -203,6 +203,18 @@ function onlyCall(cmd, ps) {
     && (!after || (after[0] === 'echo' && !after.some((w) => /[$`]/.test(w.replace(/\$(?:\?|LASTEXITCODE\b)/g, '')))));
 }
 
+/** Does the command itself point a PR at another base than the release branch? Then the base read here is not the one it
+ * merges into: `gh pr edit 7 --base main && gh pr merge 7`. A command that cannot be taken apart counts as one that does
+ * when the words are in it. */
+function movesBase(cmd, ps) {
+  const { invocations } = require('./published-text.cjs');
+  const edits = invocations(cmd, ps, 'gh', ['pr'], ['edit']); const api = invocations(cmd, ps, 'gh', ['api'], null);
+  if (!edits || !api) return /\bpr\s+edit\b[\s\S]*(?:--base|\s-B)|\bapi\b[\s\S]*\bbase(?:RefName)?\s*[=:]/.test(cmd);
+  const to = edits.flatMap((w) => w.flatMap((x, i) => { const m = /^(?:--base=|-B=?)(.+)$/.exec(x); return m ? [m[1]] : /^(?:--base|-B)$/.test(x) ? [w[i + 1] || ''] : []; }));
+  for (const w of api) for (const x of w) { const m = /^(?:-[fF]=?|--(?:raw-)?field=)?base=(.*)$/.exec(x) || /\bbaseRefName\s*[=:]\s*["']?([\w.\/-]*)/.exec(x); if (m) to.push(m[1]); }
+  return to.some((b) => b !== RELEASE_BRANCH);
+}
+
 function lsRemote(ref, repo) {
   if (process.env.CORE_MERGE_LINT_REFS) return JSON.parse(process.env.CORE_MERGE_LINT_REFS)[ref] || null;
   const out = git(['ls-remote', `https://github.com/${repo}`, ref], 15000);
@@ -231,24 +243,28 @@ function judge(input) {
   if (push) return push;
   const prs = targets(cmd, repo, input.tool_name === 'PowerShell', input.cwd);
   const alone = prs.length === 1 && onlyCall(cmd, input.tool_name === 'PowerShell');
+  const moves = prs.length > 0 && movesBase(cmd, input.tool_name === 'PowerShell');
   for (const pr of prs) {
-    const held = judgeMerge(pr, repo, root, alone);
+    const held = judgeMerge(pr, repo, root, alone, moves);
     if (held) return held;
   }
   return null;
 }
 
-function judgeMerge(pr, repo, root, alone) {
+function judgeMerge(pr, repo, root, alone, moves) {
   const info = prRefs(pr, repo);
   // ONE REVIEW ROUND (operator 2026-12-10): a PR into the release branch merges on its PR CI - the merged tree is the
   // head that CI judged; the release branch's push run and the full 3-OS run at the cut follow. Merges into main keep it.
-  if (info.base === RELEASE_BRANCH) return null;
+  if (info.base === RELEASE_BRANCH) {
+    return moves ? `CORE-MERGE-LINT: core PR #${pr} goes into ${RELEASE_BRANCH}, but this command points a PR at another base first. ` +
+      'Run the change of the base and the merge as two commands, so the merge is judged by the base it has then.' : null;
+  }
   // Onto another open PR's branch: nothing reaches main here, and a stamp for main would judge a state this merge does
   // not create (2026-12-23: #1052 onto #1111, 8 lines, held).
   if (stackedOn(info.base, repo)) {
     if (alone) return null;
     return `CORE-MERGE-LINT: core PR #${pr} goes onto the branch ${info.base} of another open PR and needs no lint stamp, but only as a command ` +
-      'of its own: run `gh pr merge ' + pr + ' ...` alone, without --auto or a variable.';
+      'of its own: run `gh pr merge ' + pr + ' ...` alone, without --auto and without a \`$\` or a backtick anywhere in it, a text included.';
   }
   let head = null, main = null;
   try { head = lsRemote(info.ref, repo) || lsRemote(`refs/pull/${pr}/head`, repo); main = lsRemote('refs/heads/main', repo); } catch (e) { /* held below */ } // CHECK-OK: null heads are refused in the next line

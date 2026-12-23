@@ -33,6 +33,15 @@ probe "same stamp, main moved" "gh pr merge 7 -R example-org/core --squash" bloc
 verdict "no stamp, main is in the head" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BEHIND=0 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
 # One review round (operator 2026-12-10): a PR into train/next merges on its PR CI, no stamp; a merge into main keeps it
 verdict "merge into train/next without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" allow
+# The command itself moves the base away from the release branch before it merges (measured beside #1279)
+rnext() { verdict "$1" "$(hook "$2" | CORE_MERGE_LINT_BASE=train/next CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" "$3"; }
+UPN="gh pr merge 7 -R example-org/core --merge"
+rnext "a base moved to main in front of the merge" "gh pr edit 7 -R example-org/core --base main && $UPN" block
+rnext "the same with -B and through bash -c" "bash -c 'gh pr edit 7 -B main'; $UPN" block
+rnext "the same through the API" "gh api -X PATCH repos/example-org/core/pulls/7 -f base=main && $UPN" block
+rnext "control: a base moved to the release branch" "gh pr edit 7 -R example-org/core --base train/next && $UPN" allow
+rnext "control: several merges into the release branch" "gh pr edit 6 -R example-org/core --title 'the base: main' && gh pr merge 6 -R example-org/core --merge && $UPN" allow
+rnext "control: a comment that speaks of it" "gh pr comment 7 -R example-org/core --body 'after gh pr edit 7 --base main' && $UPN" allow
 verdict "control: merge into main without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=main CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 verdict "control: merge into a train/next look-alike without a stamp" "$(hook "gh pr merge 7 -R example-org/core --squash" | CORE_MERGE_LINT_BASE=train/next-2 CORE_MERGE_LINT_REFS="$REFS" CORE_MERGE_LINT_STAMPS="$TN/none" node "$G")" block
 # Onto another open PR's branch (2026-12-23, #1052 onto #1111): no main is reached, no stamp. Anything else keeps it.

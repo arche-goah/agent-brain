@@ -1014,7 +1014,11 @@ function checkMergeOf(t, hits, cmd, ps, cwd) {
     const byMerge = (w) => { const m = mergeMethods(w); return m.size === 1 && m.has('merge'); };
     const ok = !own.length   // none: the call stands in a text these words do not reach (a trap)
       ? (() => {
-        const bare = String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
+        // beside other calls the raw line would answer with THEIR method: only the calls that may be this PR's are asked,
+        // read with the quotes taken off (`trap 'gh pr merge 6 --squash' EXIT; gh pr merge 5 --merge`, review of #1279)
+        const calls = !(hits || []).length ? [] : [...String(cmd).replace(/["']/g, '').matchAll(/\bgh(?:\.exe)?\s+pr\s+merge\b([^\n;&|]*)/gi)].map((m) => ` ${m[1]} `)
+          .filter((x) => { const n = /\s#?(\d+)\s|\/pull\/(\d+)/.exec(x); return !n || (n[1] || n[2]) === String(t.nr); });
+        const bare = calls.length ? calls.join(' ') : String(cmd).replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/gm, '$1');
         return /(^|\s)(--merge|-[a-z]*m[a-z]*)(?=\s|$)/.test(bare) && !/(^|\s)(--squash|--rebase|-[a-z]*[sr][a-z]*)(?=\s|=|$)/.test(bare);
       })()
       : own.every(byMerge);
