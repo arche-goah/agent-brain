@@ -253,6 +253,13 @@ function jqProgram(w, i, cmd) {
   return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
 }
 
+/** A held word for the hold text: both ends of a long one (the patterns match at the end), and a note when the command
+ *  spells it another way (quotes, a backslash or a PowerShell backtick inside), so nobody searches for it in vain. */
+function shown(word, cmd) {
+  const cut = word.length > 80 ? word.slice(0, 30) + ' ... ' + word.slice(-45) : word;
+  return `"${cut}"` + (String(cmd).includes(word) ? '' : ' (as the shell reads it)');
+}
+
 // No such exception for grep's pattern (measured 2026-12-23): it would release 16 of 243,047 past commands, and the text
 // comes out again as file names (`grep .key list | xargs nl`). The hold names the word, so the reader sees what it took.
 
@@ -376,7 +383,7 @@ function checkBashCommand(cmd, safetyLevel, instance, ps) {
   if (dump && LEVELS[dump.level] <= threshold && nested(text, 0).some((n) => dump.regex.test(n.trim()))) return { blocked: true, pattern: dump };
   const hit = protectedInCommand(cmd, threshold, instance, ps);
   if (hit) {
-    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it in the word "' + hit.word.slice(0, 80) + '", and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
+    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it in the word ' + shown(hit.word, cmd) + ', and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
   }
   return { blocked: false, pattern: null };
 }

@@ -109,6 +109,11 @@ names_() { total=$((total + 1)); case "$(said "$1")" in *"in the word \\\"$2\\\"
 names_ 'ls scripts | grep -ai "instance.key"' instance.key
 names_ 'docker run --env-file=.env img' .env
 names_ 'echo "$(base64 server.key)"' server.key
+LONG="$(printf 'd%.0s' $(seq 1 100))"   # the review of #1276: a long word showed its start, the patterns match at its end
+case "$(said "base64 $LONG/server.key")" in *'... '*'/server.key\",'*) pass=$((pass + 1)); echo "  OK   a long word shows its end";; *) fail=1; echo "  FAIL a long word hides its end: $(said "base64 $LONG/server.key" | cut -c1-300)";; esac
+total=$((total + 1))
+case "$(said 'base64 ser"ver".key')" in *'server.key\" (as the shell reads it),'*) pass=$((pass + 1)); echo "  OK   a word spelled another way says so";; *) fail=1; echo "  FAIL a word spelled another way: $(said 'base64 ser"ver".key' | cut -c1-300)";; esac
+total=$((total + 1))
 
 echo "secret-guard: a nested command is a command of its own (2026-12-21)"
 sh_ "a key file in a nested command" 'echo "$(base64 server.key)"' block
