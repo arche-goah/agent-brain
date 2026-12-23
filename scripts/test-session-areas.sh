@@ -74,7 +74,10 @@ lacks "the refused claim is not written" "$(node "$G" show --session s-a)" '"min
 # The slash in the program stays one: Git Bash wrote its install folder there (Windows review of #1279).
 TOP=$(MSYS2_ARG_CONV_EXCL='*' node -p 'require("path").parse(process.cwd()).root.replace(/\\/g, "/")')   # `/`, on Windows `C:/`
 node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$TOP" "$(native "$T/to-top")"
-for top in "$TOP" "$(native "$T/to-top")" "C:"; do
+# the disk of the temp folder too: on a machine with two disks one of the two links leads to the other disk (#1279)
+TOP2=$(MSYS2_ARG_CONV_EXCL='*' node -p 'require("path").parse(process.argv[1]).root.replace(/\\/g, "/")' "$(native "$T")")
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$TOP2" "$(native "$T/to-top2")"
+for top in "$TOP" "$TOP2" "$(native "$T/to-top")" "$(native "$T/to-top2")" "C:"; do
   out=$(node "$G" claim "$top" --note "all of it" --session s-a 2>&1); rc=$?
   [ "$rc" = 2 ] && has "a claim on the root of a disk is refused with the reason ($top)" "$out" "is the root of a disk" || bad "root claim $top rc=$rc: $out"
 done

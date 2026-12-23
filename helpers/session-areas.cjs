@@ -501,7 +501,10 @@ function cli(argv, now) {
       const want = norm(pos[0]);
       // The root of a disk is a slip (a lone `/`, an empty variable in front of one): such a claim holds every write of
       // every other session (Windows review of #1277). `C:` alone would be that drive's working folder.
-      if (same(want, path.parse(want).root) || /^[a-z]:$/i.test(pos[0])) {
+      // Asked of the place a link leads to: its own spelling names the disk it stands on, not another one (review of #1279).
+      // A volume mounted into the one tree of macOS and Linux is a folder like any other: a work tree can be one.
+      const place = real(want);
+      if (same(place, path.parse(place).root) || /^[a-z]:$/i.test(pos[0])) {
         console.error(`session-areas: ${pos[0]} is the root of a disk - not claimed, it would hold every write of every other session. `
           + 'Name the folder or the file you work on.');
         return 2;
