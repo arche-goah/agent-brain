@@ -181,12 +181,11 @@
       "label": "HAND STEP",
       "marker": "HAND-STEP-GATE",
       "cmd": "core/helpers/hand-step-gate.cjs",
-      "mode": "block",
-      "_note": "Inert without .claude/rules/hand-steps.json (template next to this file).",
+      "mode": "record",
+      "_note": "Inert without .claude/rules/hand-steps.json (template next to this file). A recorder since 2026-12-23: it judges by words, and the case-by-case reading of one brain (2026-12-14) found 17 target cases and none held; blocking is the operator's decision per brain.",
       "extract": "not theirs to take:\\s*([\\s\\S]+)",
       "template": "A hand step for the operator that is not theirs to take: {1}",
-      "maxLength": 240,
-      "required": true
+      "maxLength": 240
     },
     {
       "label": "IDLE",
@@ -237,12 +236,11 @@
       "label": "STALE PEER",
       "marker": "PEER-SESSION-GATE",
       "cmd": "core/helpers/peer-session-gate.cjs",
-      "mode": "block",
+      "mode": "record",
       "extract": "measures only this one: ([^\\n]+)",
       "template": "No other session runs here any more: \"{1}\" - measure it fresh or drop the sentence",
       "maxLength": 120,
-      "required": true,
-      "_note": "Carrier of 'a peer's state counts once it is measured' (rules/thinking-protocol.md rule 0, freshness): the closing reply names a peer session as running or holding a claim while parallel-sessions.sh measures only this one. Words in the operator's language: .claude/rules/peer-session.json."
+      "_note": "A recorder since 2026-12-23: it judges by words, and one brain's reading (2026-12-14) found two holds, one of them a mixed-up name, and no real miss; blocking is the operator's decision per brain. Carrier of 'a peer's state counts once it is measured' (rules/thinking-protocol.md rule 0, freshness): the closing reply names a peer session as running or holding a claim while parallel-sessions.sh measures only this one. Words in the operator's language: .claude/rules/peer-session.json."
     },
     {
       "label": "PEER TALK",
