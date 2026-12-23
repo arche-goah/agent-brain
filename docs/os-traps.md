@@ -1396,7 +1396,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=19  # every hit is the array C, filled once before its first use; read 2026-12-22
+known:     scripts/test-review-post.sh=29  # every hit is the array C or N, each filled once before its first use; read 2026-12-23
 instances: 3
 repeat:    no
 status:    closed
@@ -1535,3 +1535,31 @@ lock returning 0, 25 us apart, and the runner's `mkdir --version` said "uutils c
 sites: helpers/session-bootup.sh (the automatic core update), scripts/cached-verdict.sh (claim_lock),
 scripts/core-push-lint.sh (one run per machine). All three now take the lock with `os.mkdir`; the
 fixture of the first holds with a `mkdir` on the PATH that always succeeds.
+
+## OS-27 — a writer takes a review's prose as flags, and Windows' antivirus reads the command line of every process start
+
+shape: A
+
+invariant: A core writer that puts prose into a posted text (a review's labels and findings, a changelog line, a commit
+paragraph) takes that prose from a FILE as well, and a text that quotes commands goes that way. On Windows the
+antivirus reads the command line of every process start. Prose that quotes command forms - a review of a gate that
+reads commands does exactly that - is prose in a file and a command on a command line: the start is refused
+(`CreateProcess`, "Access is denied") and the protection log gets a malware entry. On macOS and Linux the same call
+starts, so nothing of this shows where the writer is built.
+mechanizable: tool — scripts/test-review-post.sh and scripts/test-pr-form.sh hold the file form of the two writers
+(a body from the file equals the one from the options). A NEW writer with a prose option is not caught by them:
+which option carries prose long enough to quote a command is a judgement no grep makes
+instances: 2
+repeat:    no
+status:    closed
+note:      Measured 2026-12-23 on the Windows instance (Windows 11, Defender, Python 3.11.9): the review writer was
+started with two findings that quoted the PowerShell forms the merge gates had been probed with. The start failed
+twice with "Access is denied"; the protection log holds two entries of those seconds whose resource is the command
+line (kind `CmdLine`), naming the script and the PR. With the two findings said in words the same call started; with
+the original text read from a file the writer starts and writes the same lines (same machine, same day; the refused
+form was not started a third time). Which part of the text the scanner matched is not known - the log does not say.
+Two sites: scripts/review-post.py (the measured one: labels, findings, member lines) and scripts/pr-form.cjs
+(derived, never measured as refused: entry, test and commit paragraphs were options only). Both take
+`--texts-file <json>` now. Shape: A is the nearest - a text crosses a boundary, the process start, and the platform
+reads it by its own convention; nothing is reshaped, the start is refused. Not a site: an id, a path or a title on a
+command line; scripts/shared-memory-post.py has `--body-file`.
