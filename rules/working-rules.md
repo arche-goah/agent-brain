@@ -129,6 +129,9 @@ in its changelog fragment (`core/helpers/change-level.cjs`).
 **Files the operator opens are versioned, never overwritten under the same name**
 (2026-10-04). **An operated artifact is saved as a dated copy before AND after every
 rebuild** (2026-08-03/09-18) — no approval needed; a bare overwrite is the operator's call.
+**A folder the operator opens is laid out for the operator** (2026-11-29): the current version on
+top, superseded ones in `old/`, working material in one work folder, a map (`README.md`) at the
+root — `core/docs/human-navigable-folders.md`, check `core/scripts/folder-hygiene.py`.
 
 History: core/docs/rule-history.md, "File Rules".
 
