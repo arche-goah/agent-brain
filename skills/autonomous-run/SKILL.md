@@ -66,7 +66,8 @@ there. `remaining` in that case explicitly says "CORE STILL OPEN: KEEP WORKING
   no pending operator decision (there: only measure/prepare) · same order space.
 - Clarify the **approval frame**: what I may write/change, what stops the run.
 - **The run needs the autonomous mode** (hard gate 7), and an order that fires this skill does not always switch it.
-  What switches, what opens the mode-confirm question first, and that leaving with an order starts at once: only
+  A duration alone switches nothing ("work through the next 2 h on your own", "push it through for 2h"). The rest -
+  words of another language (`on_patterns`), the question first (`mode_confirm`), leaving with an order - stands only in
   `docs/run-modes.md`, "Switching". Is the mode not on after the order, ask the mode-confirm question as the first call.
 
 ### 2. Start
