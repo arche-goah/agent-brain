@@ -47,14 +47,15 @@
  * `paths` (2026-12-23): a change for a live system can reach it through the operator's hand - a command block written as
  * a file and pasted by them. Measured on the macOS instance: a router rule was written 34 s after the request, with the
  * network overview only searched and no print of the chain; every check looked at commands, none at the file. The path
- * is matched with forward slashes on every OS. A block given only in chat is not seen.
+ * is resolved, then matched with forward slashes on every OS. A block given only in chat is not seen. A required file
+ * must not match its own domain's `paths` while it does not exist yet: the write that would create it is held.
  * Template: templates/rules-instance/live-read.json (ships with no domains).
  * No file → silent no-op. Broken file → no-op, logged to .claude-state/live-read-gate.log
  * (fail-open: a read-only hook must never take the session hostage over its own config).
  * INERT-WITHOUT: .claude/rules/live-read.json domains
  *   (read by scripts/hook-coverage.py: wired with no file or no domains = reported, unless the
  *   file says why in `"inert_ok": "<reason>"` — e.g. a brain with no live systems)
- * The settings matcher must cover every tool a domain names; the template wires
+ * The settings matcher must cover every tool a domain names; hooks/pretool-gates.json wires
  * `Bash|PowerShell|mcp__.*|Write|Edit|MultiEdit|NotebookEdit`, an instance gating other tools widens it.
  *
  * No bypass marker on purpose. Reading the file is ONE tool call; an emergency that
@@ -88,8 +89,8 @@ function key(p) {
 }
 
 function rx(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((s) => { try { return new RegExp(s, 'i'); } catch (_) { return null; } })
+  return (typeof list === 'string' ? [list] : Array.isArray(list) ? list : [])
+    .map((s) => { try { return new RegExp(s, 'i'); } catch (e) { log(`BAD-REGEX ${s}: ${e.message}`); return null; } })
     .filter(Boolean);
 }
 
@@ -261,8 +262,9 @@ process.stdin.on('end', () => {
   const cmd = (tool === 'Bash' || tool === 'PowerShell') ? String((hook.tool_input || {}).command || '') : '';
 
   const ti = hook.tool_input || {};
-  const target = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)
-    ? String(ti.file_path || ti.notebook_path || '').replace(/\\/g, '/') : '';
+  // resolved first: `x/../blocks/y` and a path relative to the call's folder are the same file
+  const written = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) ? String(ti.file_path || ti.notebook_path || '') : '';
+  const target = written && path.resolve(String(hook.cwd || ROOT), written.replace(/\\/g, '/')).replace(/\\/g, '/');
 
   const hits = loadDomains().filter((d) => d.tools.some((r) => r.test(tool))
     || (cmd && d.bash.some((r) => r.test(cmd))) || (target && d.paths.some((r) => r.test(target))));

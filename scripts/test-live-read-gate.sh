@@ -210,6 +210,21 @@ check "19d the reading whole" allow "$T/t19w.jsonl" Write "$W19"
 check "19e another file" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/notes.md\",\"content\":\"docs/net/blocks/x.rsc\"}"
 check "19f a command that only names the file" allow "$T/t1.jsonl" Bash "{\"command\":\"cat docs/net/blocks/x.rsc\"}"
 check "19g a Windows path" deny "$T/t1.jsonl" Write '{"file_path":"C:\\b\\docs\\net\\blocks\\x.rsc","content":"x"}'
+check "19h a path that goes round a folder" deny "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/other/../blocks/x.rsc\",\"content\":\"x\"}"
+check "19i a path relative to the call's folder" deny "$T/t1.jsonl" Write '{"file_path":"docs/net/blocks/x.rsc","content":"x"}'
+check "19j a path that only passes through the folder" allow "$T/t1.jsonl" Write "{\"file_path\":\"$NT/docs/net/blocks/../x.rsc\",\"content\":\"x\"}"
+#     ... and the dispatcher really asks this gate for every file tool (the cases above call it directly)
+if [ -f "$ROOT/hooks/pretool-gates.json" ] && [ -f "$ROOT/helpers/pretool-dispatcher.cjs" ]; then
+  miss=$(cd "$ROOT" && node -e '
+    const D=require("./helpers/pretool-dispatcher.cjs"),g=JSON.parse(require("fs").readFileSync("hooks/pretool-gates.json","utf8"));
+    const has=(t)=>D.dueGates(g,t,{CLAUDE_PROJECT_DIR:"/b"}).some((x)=>x.name==="live-read-gate.cjs");
+    process.stdout.write(["Bash","mcp__x__y","Write","Edit","MultiEdit","NotebookEdit"].filter((t)=>!has(t)).concat(has("Read")?["Read is asked"]:[]).join(" "))' 2>&1)
+  if [ -z "$miss" ]; then ok "19k the dispatcher asks the gate for commands and for every file tool, not for Read"; else bad "19k not asked for: $miss"; fi
+fi
+#     ... a pattern that is no regex is written to the log, not dropped in silence
+printf '{"domains":[{"name":"handed","paths":["(broken"],"required":[{"path":"docs/net/long.md"}]}]}\n' > "$T/.claude/rules/live-read.json"
+check "19l a pattern that is no regex holds nothing" allow "$T/t1.jsonl" Write "$W19"
+if grep -q "BAD-REGEX (broken" "$T/.claude-state/live-read-gate.log"; then ok "19m ... and the log names it"; else bad "19m the log does not name the broken pattern"; fi
 
 # 10. broken instance file → fail-open, logged
 printf '{"domains": [' > "$T/.claude/rules/live-read.json"
