@@ -145,11 +145,18 @@ shows '150;255;190' INTERACTIVE "mode tile: the off-word shows in the next line"
 : > "$TRM"; says 4 "please fix the parser"
 shows '150;255;190' INTERACTIVE "mode tile: a shorter transcript is read from the start"
 # a copy nobody drew for a week goes with the next session's first line, a younger one stays
-AGED="$MB/tmp/statusline-mode/aged"; YOUNG="$MB/tmp/statusline-mode/young"; mkdir -p "$AGED" "$YOUNG"; echo x > "$AGED/a.jsonl"; echo x > "$YOUNG/b.jsonl"
-node -e 'const fs=require("fs"),d=Date.now()/1000; fs.utimesSync(process.argv[1],d-8*86400,d-8*86400); fs.utimesSync(process.argv[2],d-6*86400,d-6*86400)' "$XN/modebrain/tmp/statusline-mode/aged" "$XN/modebrain/tmp/statusline-mode/young"
+SM="$MB/tmp/statusline-mode"; AGED="$SM/00000000000000aa"; YOUNG="$SM/00000000000000bb"; mkdir -p "$AGED" "$YOUNG" "$SM/not-ours"; echo x > "$AGED/a.jsonl"; echo x > "$YOUNG/b.jsonl"; echo x > "$SM/not-ours/c"
+days() { node -e 'const fs=require("fs"),[n,...p]=process.argv.slice(1),d=Date.now()/1000-n*86400; for (const f of p) fs.utimesSync(f,d,d)' "$@"; }
+SN="$XN/modebrain/tmp/statusline-mode"; days 8 "$SN/00000000000000aa" "$SN/not-ours"; days 6 "$SN/00000000000000bb"
 modeline >/dev/null; [ -e "$AGED" ] && ok "mode tile: a session that has its copy sweeps nothing" || bad "swept on every line"
 rm -rf "$(dirname "$COPY")"; modeline >/dev/null
-{ [ ! -e "$AGED" ] && [ -e "$YOUNG" ]; } && ok "mode tile: a copy older than a week is removed, a younger one stays" || bad "sweep of old copies: $(ls "$MB/tmp/statusline-mode")"
+{ [ ! -e "$AGED" ] && [ -e "$YOUNG" ]; } && ok "mode tile: a copy older than a week is removed, a younger one stays" || bad "sweep of old copies: $(ls "$SM")"
+[ -e "$SM/not-ours/c" ] && ok "mode tile: a name the line does not write is not swept" || bad "a foreign folder was swept"
+# the folder is a link to someone's own files: nothing behind it goes (second read of #1274)
+rm -rf "$SM"; mkdir -p "$MB/own/00000000000000cc"; echo x > "$MB/own/00000000000000cc/keep"; days 40 "$XN/modebrain/own/00000000000000cc"
+node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$XN/modebrain/own" "$SN"
+modeline >/dev/null; [ -e "$MB/own/00000000000000cc/keep" ] && ok "mode tile: nothing behind a linked folder is swept" || bad "swept behind a link"
+node -e 'require("fs").unlinkSync(process.argv[1])' "$SN"
 # a rename that fails leaves no file behind, and the tile is right all the same
 says 5 "work the list on your own, autonomously"
 printf 'const fs=require("fs"); fs.renameSync=()=>{ throw new Error("EPERM"); };\n' > "$MB/norename.cjs"

@@ -14,13 +14,14 @@ const path = require('path');
  * First line: {offset, ask} - how far the transcript was read, and the ids of the question calls, whose answers count.
  */
 const COPY_DAYS = 7;
-/** The copies of sessions not drawn for a week go: they hold the operator's prompts. Asked when a session gets its first copy. */
+/** The copies of sessions not drawn for a week go: they hold the operator's prompts. Asked when a session gets its first copy.
+ * Only what modeLines() writes: a folder with its name form, in a real folder. Behind a link lie someone's own files. */
 function sweepCopies(all) {
   let names = [];
-  try { names = fs.readdirSync(all); } catch { return; } // CHECK-OK: no copy was ever written
-  for (const n of names) {
+  try { if (fs.lstatSync(all).isSymbolicLink()) return; names = fs.readdirSync(all); } catch { return; } // CHECK-OK: no copy was ever written
+  for (const n of names.filter((x) => /^[0-9a-f]{16}$/.test(x))) {
     const d = path.join(all, n);
-    try { if (Date.now() - fs.statSync(d).mtimeMs > COPY_DAYS * 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch {} // CHECK-OK: another line took it, or holds it: the next session's turn
+    try { if (Date.now() - fs.lstatSync(d).mtimeMs > COPY_DAYS * 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch {} // CHECK-OK: another line took it, or holds it: the next session's turn
   }
 }
 function modeLines(tp) {

@@ -380,8 +380,9 @@ def stop_checks(root: str) -> list:
 
 
 def in_conversation(rec) -> bool:
-    """A record of the session's own conversation: not the summary a compaction writes and not a sub-agent's. The same answer
-    as isTranscriptRecord() in helpers/turn-kind.cjs, held in step by the parity case of gate-health-test.py."""
+    """A record of the session's own conversation: not the summary a compaction writes and not a sub-agent's. The first and
+    the type are isTranscriptRecord()'s answer in helpers/turn-kind.cjs, held in step by the parity case of gate-health-test.py;
+    the sub-agent's record is left out here only."""
     return (isinstance(rec, dict) and rec.get("isCompactSummary") is not True and rec.get("isSidechain") is not True
             and rec.get("type") in (None, "user", "assistant"))
 

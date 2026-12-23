@@ -381,6 +381,7 @@ with tempfile.TemporaryDirectory() as d:
                          str(HERE.parent / "helpers" / "turn-kind.cjs")], input=json.dumps(recs), capture_output=True, text=True, encoding="utf-8")
     ok(js.stdout and json.loads(js.stdout) == [gh.in_conversation(x) for x in recs],
        "parity: turn-kind.cjs calls the same records conversation", js.stdout + js.stderr)
+    ok(not gh.in_conversation(json.loads(side)), "a sub-agent's record is left out here, turn-kind.cjs does not look at it")
 
 # --- audit-audit 2026-12-14 (AA-9): a marker pass was looked for in the next 8 calls only; a marker re-issue that ANOTHER
 # gate held again and again fell out of that window (measured 2026-12-13: PR-OVERLAP 27 of 27 passed by its marker,

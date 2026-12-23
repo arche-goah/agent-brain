@@ -112,6 +112,11 @@ printf '{"env":{"SHARED_MEMORY_SELF":"me-test"}}\n' > "$B7/.claude/settings.json
     SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
 grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-test" "$B7/docs/maintenance/$NAME" && ok "self: set in settings env, OK" \
   || bad "self: set in settings env not seen"
+printf '\357\273\277{"env":{"SHARED_MEMORY_SELF":"me-bom"}}\n' > "$B7/.claude/settings.json"
+( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: a byte order mark hides nothing" \
+  || bad "self: settings with a byte order mark not read"
 
 # --- 7b check 13: the person's own text - skip when not set up or declined, green with current copies, red without the clone
 v13() { ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR SHARED_MEMORY_REPO="$T/no-such-repo" bash "$V" "$B7" >/dev/null 2>&1 ); grep ' 13 Person repo' "$B7/docs/maintenance/$NAME"; }

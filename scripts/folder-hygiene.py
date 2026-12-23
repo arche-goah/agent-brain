@@ -8,6 +8,7 @@ declared = silent.
   SUPERSEDED    <name>_v3_... beside <name>_v4_...: the older one belongs in old/ (also -v3, _V3)
   NEWER-IN-OLD  <name>_v1 on top while old/ holds <name>_v2: the operator opens the older one
   JUNK          .DS_Store, Thumbs.db, desktop.ini, __pycache__, *.pyc, .blend1 autosaves, ~$ lock files
+  JUNK-LINKED   the same behind a Windows junction, outside the root: reported, never deleted
   NO-MAP        a root without a README.md, or with an empty one
 
   folder-hygiene.py [--recent HOURS] [--fix-junk] [folder ...]     default: the roots of the instance file
@@ -75,34 +76,36 @@ def scan(root, skip=(), keep=(), since=0.0):
     readme = os.path.join(root, "README.md")
     if not since and not (os.path.isfile(readme) and os.path.getsize(readme)):
         out.append(("NO-MAP", root))
+    left_out = lambda x: x in SKIP or x in skip or x == "__pycache__" or x.startswith(".")
     tops, bases = [root], [os.path.normcase(os.path.realpath(root))]
-    for d, dirs, files in (row for top in tops for row in os.walk(top)):   # tops grows: a junction to elsewhere is one
+    for top, (d, dirs, files) in ((t, row) for t in tops for row in os.walk(t)):   # tops grows: a junction to elsewhere is one
+        junk = "JUNK" if top is root else "JUNK-LINKED"
         if "__pycache__" in dirs and written(os.path.join(d, "__pycache__")):
-            out.append(("JUNK", os.path.join(d, "__pycache__")))
+            out.append((junk, os.path.join(d, "__pycache__")))
         old = os.path.join(d, "old")
         in_old = {}
         for doc, n in filter(None, map(versioned, os.listdir(old) if "old" in dirs else ())):
             in_old[doc] = max(n, in_old.get(doc, 0))
-        dirs[:] = [x for x in dirs if x not in SKIP and x not in skip and x != "__pycache__" and not x.startswith(".")]
+        dirs[:] = [x for x in dirs if not left_out(x)]
         links = {x: at for x in dirs for at in [os.path.join(d, x)] if junction(at)}
         dirs[:] = [x for x in dirs if x not in links]
-        tops += [at for at in links.values() if apart(at, bases)]
+        tops += [at for at in links.values() if not left_out(os.path.basename(os.path.realpath(at))) and apart(at, bases)]
         docs = {}
         for f in files:
             path = os.path.join(d, f)
             if JUNK.search(f):
                 if written(path):
-                    out.append(("JUNK", path))
+                    out.append((junk, path))
             elif versioned(f) and not any(fnmatch.fnmatch(path.replace("\\", "/"), k) for k in keep):
                 doc, n = versioned(f)
                 docs.setdefault(doc, []).append((n, path))
         for doc, all_of in docs.items():
-            top = max(n for n, _ in all_of)
-            newest = [p for n, p in all_of if n == top]
+            last = max(n for n, _ in all_of)
+            newest = [p for n, p in all_of if n == last]
             if not any(map(written, newest)):
                 continue
-            out += [("SUPERSEDED", p) for n, p in sorted(all_of) if n < top]
-            if in_old.get(doc, 0) > top:
+            out += [("SUPERSEDED", p) for n, p in sorted(all_of) if n < last]
+            if in_old.get(doc, 0) > last:
                 out.append(("NEWER-IN-OLD", newest[0]))
     return out
 

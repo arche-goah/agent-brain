@@ -77,8 +77,8 @@ def spelled(top, home):
 
 def named(forms):
     """A finder for the folder in one of its spellings, as a whole path: `/w/repo` is not `/w/repo-two`, and `/c/w` not a part
-    of `/src/c/work` (reviews of #1266)."""
-    return re.compile(r'(?<![\w.~/-])(?:' + '|'.join(re.escape(f) for f in forms) + r')(?![\w.~-])')
+    of `/src/c/work` (reviews of #1266). `${D:-/w/repo}` and `make -C/w/repo` put it right behind a word (#1274)."""
+    return re.compile(r'(?:(?<![\w.~/-])|(?<=:-)|(?<=\s-[Cc]))(?:' + '|'.join(re.escape(f) for f in forms) + r')(?![\w.~-])')
 
 
 def plain(cmd):

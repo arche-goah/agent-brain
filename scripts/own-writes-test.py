@@ -75,6 +75,7 @@ if hasattr(ow, 'named'):
     find = lambda top, home, cmd: bool(ow.named(ow.spelled(top, home)).search(ow.plain(cmd)))
     for want, cmd in ((True, 'ls /h/my repo/x'), (True, 'ls "/h/my repo"'), (True, 'cd /h/my\\ repo && ls'), (True, 'ls ~/my\\ repo'),
                       (True, 'cat "$HOME/my repo/a"'), (True, 'cat ${HOME}/my\\ repo'), (True, 'git -C="/h/my repo" log'),
+                      (True, 'cd ${D:-/h/my repo}'), (True, 'make -C/h/my\\ repo all'), (False, 'ls /x-C/h/my\\ repo'),
                       (False, 'ls "/h/my repo-two/x"'), (False, 'ls "/h/my repo.old"'), (False, 'ls "/old/h/my repo"')):
         ok(find('/h/my repo', '/h', cmd) is want, f"{'names' if want else 'does not name'} the repo: {cmd}")
     ok(not find('c:/w', 'c:/users/x', 'cat /src/c/work/x.py') and find('c:/w', 'c:/users/x', 'cat /c/w/x.py'),
