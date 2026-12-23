@@ -586,6 +586,9 @@ def main():
         reasons = lw.get("no_check") if isinstance(lw.get("no_check"), dict) else {}
         for d in domains:
             name = d.get("name") if isinstance(d, dict) else None
+            # a domain of `paths` alone holds files written for the operator's hand: no tool call to measure after
+            if name and d.get("paths") and not d.get("tools") and not d.get("bash"):
+                continue
             if name and name not in checked and not str(reasons.get(name) or "").strip():
                 inert.append("live system \"%s\" (live-read.json) has no check in .claude/rules/live-watchdog.json - "
                              "writes to it run unmeasured; register its suite's check script, or say why in "

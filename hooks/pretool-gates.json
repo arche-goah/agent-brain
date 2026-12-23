@@ -180,7 +180,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell|mcp__.*",
+        "matcher": "Bash|PowerShell|mcp__.*|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
