@@ -57,7 +57,8 @@ for to in origin/main +main refs/heads/main; do
   [[ $rc == 0 && $(ran) == $((n0 + 1)) ]] && ok "--to $to is main: linted" || bad "--to $to: rc=$rc $out"
 done
 # another run stamps the commit between the first look and the lock: a stand-in python3 does it where the lock is taken
-mkdir -p "$T/bin"; real="$(command -v python3 || command -v python)"
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # OS-17
+mkdir -p "$T/bin"; real="$(command -v "$PY")"
 printf '#!/usr/bin/env bash\ncase "$*" in *os.mkdir*) bash "%s/window.sh";; esac\nexec "%s" "$@"\n' "$T" "$real" > "$T/bin/python3"; chmod +x "$T/bin/python3"
 git -C "$W" commit -q --allow-empty -m window; sha="$(git -C "$W" rev-parse HEAD)"; n0=$(ran)
 echo ": > '$T/stamps/$sha.fast.ok'" > "$T/window.sh"

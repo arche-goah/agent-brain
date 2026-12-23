@@ -210,6 +210,29 @@ rg config push.default upstream; rg config --unset remote.pushDefault; rg remote
 mprobe "the core under another remote name, set as the branch's remote" "$P" block
 rg config --unset push.default; rg remote rename core origin; rg remote set-url --add --push origin https://github.com/example-org/other.git; rg remote set-url --add --push origin https://github.com/example-org/core.git
 mprobe "the core as the second push URL of the remote" "$P origin HEAD:main" block
+rg config --unset-all remote.origin.pushurl; rg checkout -q fix/m
+for o in -ofoo -fofoo -oauto "--push-opt x" "--recurse-submodules check"; do mprobe "an option in front of the remote: $o" "$P $o origin HEAD:main" block; done
+mprobe "a second push behind a heredoc" "cat > n.md <<'E'
+it's
+E
+$P origin HEAD:fix/m
+$P origin HEAD:main" block
+rg config remote.origin.push fix/m:train/next
+mprobe "a branch the clone's configuration sends elsewhere" "$P origin fix/m" block
+rg config --unset remote.origin.push; rg config push.default upstream; rg config branch.fix/m.remote origin; rg config branch.fix/m.merge refs/heads/train/next
+mprobe "control: HEAD keeps its own name under push.default=upstream" "$P -u origin HEAD" allow
+mprobe "control: ... and tags go to no upstream" "$P --tags origin" allow
+mprobe "a branch named there goes to its upstream" "$P origin fix/m" block
+rg config --unset push.default; rg branch -f main fix/frommain
+mprobe "control: a wildcard that reaches neither" "$P origin 'refs/heads/fix/m*:refs/heads/fix/m*'" allow
+mprobe "a wildcard that lands on main under another name" "$P origin 'refs/heads/fix/from*:refs/heads/*'" block
+rg checkout -q main
+mprobe "control: a wildcard for tags, standing on main" "$P origin 'refs/tags/*:refs/tags/*'" allow
+mprobe "a redirect is no remote" "$P 2>&1 | tail -3" block
+mprobe "... and no refspec" "$P origin 2>/dev/null" block
+mprobe "... nor its file" "$P > log origin" block
+mprobe "@ is HEAD" "$P origin @" block
+rg checkout -q fix/m; o=$(hook "$P origin main" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G"); case "$o" in *"is not: run it in a worktree"*) ok "the advice says when the commit is not checked out";; *) bad "advice: $o";; esac
 mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail

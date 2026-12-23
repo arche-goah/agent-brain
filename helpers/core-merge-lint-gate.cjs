@@ -65,17 +65,22 @@ function targets(cmd, repo, ps, cwd) {
     .filter((t) => t.repo.toLowerCase() === repo.toLowerCase()).map((t) => t.nr);
 }
 
-/** The words of a push: { words, repo, all } - its remote and refspecs without the options and what they take as a value.
- *  `-o ci.skip origin x` was read as a push to the remote `ci.skip`, so no core push at all (Windows review of #1286). */
+/** The words of a push: its remote and refspecs without redirects, options and what these take as a value; `all`, `force` and
+ *  `bare` (tags or a deletion: no branch goes to its upstream) as flags. `-o ci.skip origin x` was read as a push to the remote
+ *  `ci.skip`, so no core push at all (Windows review of #1286); `-ofoo` has its value joined (read of #1291). */
+const TAKES_VALUE = /^(?:-[^-o]*o|--(?:pu[a-z-]*|rece[a-z-]*|recu[a-z-]*|e[a-z]*))$/;   // a long option may be cut short
 function pushWords(args) {
   const list = Array.isArray(args) ? args.map(String) : String(args || '').trim().split(/\s+/).filter(Boolean);
-  const out = { words: [], repo: '', all: false };
+  const out = { words: [], repo: '', all: false, force: false, bare: false };
   for (let i = 0; i < list.length; i++) {
     const w = list[i];
-    if (w === '--repo') out.repo = list[++i] || '';
-    else if (w.startsWith('--repo=')) out.repo = w.slice(7);
-    else if (/^(?:-[A-Za-z]*o|--push-option|--receive-pack|--exec)$/.test(w)) i++;
-    else if (/^--(?:all|branches|mirror)$/.test(w)) out.all = true;
+    if (/^(?:\d*|&)[<>]/.test(w)) { if (/[<>&|]$/.test(w)) i++; }   // `2>&1`, `> log`
+    else if (/^--rep(?:o)?$/.test(w)) out.repo = list[++i] || '';
+    else if (/^--rep(?:o)?=/.test(w)) out.repo = w.replace(/^[^=]*=/, '');
+    else if (TAKES_VALUE.test(w)) i++;
+    else if (/^--(?:al\w*|b\w*|m\w*)$/.test(w)) { out.all = true; if (/^--m/.test(w)) out.force = true; }
+    else if (/^(?:--force.*|-[^-o]*f[^o]*)$/.test(w)) out.force = true;
+    else if (/^(?:--t\w*|--d(?:e\w*)|-[^-o]*d[^o]*)$/.test(w)) out.bare = true;
     else if (w && !w.startsWith('-')) out.words.push(w);
   }
   return out;
@@ -102,7 +107,7 @@ function pushUrls(dir, args) {
 }
 
 // Fallback reader for a command the shell-word reader cannot read (a heredoc): an absolute `git -C <dir> push` only.
-const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/;
+const PUSH_RX = /(?:^|[\n;&|(]\s*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b([^\n;&|]*)/g;
 
 /** Every core push of a command: [{ dir, args, mode }], or { unresolved } for a worktree the same command creates.
  *  Where the push runs comes from the one shared reader (git-target.cjs): `cd`/`pushd`, PowerShell Set-Location and
@@ -116,10 +121,7 @@ function pushTargets(cmd, repo, root, ps) {
   const calls = gitCalls(cmd, root || process.cwd(), ps);
   const core = (dir, args) => pushUrls(dir, args).some((u) => slug(u) === repo);
   if (!calls) {
-    const m = PUSH_RX.exec(cmd);
-    if (!m) return [];
-    const dir = m[1].replace(/^["']|["']$/g, '');
-    return core(dir, m[2]) ? [{ dir, args: m[2] }] : [];
+    return [...cmd.matchAll(PUSH_RX)].map((m) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args: m[2] })).filter((t) => core(t.dir, t.args));
   }
   const out = [];
   for (let i = 0; i < calls.length; i++) {
@@ -141,33 +143,47 @@ function pushTargets(cmd, repo, root, ps) {
  *  The reader before took the second word for the one refspec: a second one, and a branch of another name with the release
  *  branch as its upstream, reached train/next without a stamp (Windows review of #1286). */
 function pushPairs(dir, args, mode) {
-  const { words, all } = pushWords(args);
+  const { words, all, force, bare } = pushWords(args);
   const here = branchOf(dir);
   const how = String(mode || config(dir, 'push.default').pop() || '').toLowerCase();
-  const pairs = []; let every = all;
-  const add = (src, dst) => { const d = dst.replace(/^(?:refs\/)?heads\//, ''); if (!pairs.some((p) => p.src === src && p.dst === d)) pairs.push({ src, dst: d }); };
-  const upstream = (b) => { if (/^(?:upstream|tracking)$/.test(how)) for (const m of config(dir, `branch.${b.replace(/^(?:refs\/)?heads\//, '')}.merge`)) add(b === here ? 'HEAD' : b, m); };
+  const pairs = [];
+  const branch = (x) => x.replace(/^(?:refs\/)?heads\//, '');
+  const add = (src, dst) => { const d = branch(dst); if (!pairs.some((p) => p.src === src && p.dst === d)) pairs.push({ src, dst: d }); };
+  // git sends a branch named without a target, or no refspec at all, to the upstream; `HEAD` keeps its own name
+  const upstream = (b) => { if (!bare && /^(?:upstream|tracking)$/.test(how)) for (const m of config(dir, `branch.${branch(b)}.merge`)) add(b === here ? 'HEAD' : b, m); };
+  // many branches at once: those that land on main or the release branch, where this clone has something for them
+  const many = (from, to, forced) => {
+    let refs = []; try { refs = git(['-C', dir, 'for-each-ref', '--format=%(refname)', 'refs/heads']).split('\n').filter(Boolean); } catch (e) { return; }   // CHECK-OK: no branches = nothing is pushed
+    const [a, z] = from.split('*');
+    for (const ref of refs) {
+      if (!ref.startsWith(a) || !ref.endsWith(z || '') || ref.length < a.length + (z || '').length) continue;
+      const dst = to.replace('*', () => ref.slice(a.length, ref.length - (z || '').length)); const b = branch(dst);
+      if (b !== 'main' && b !== RELEASE_BRANCH) continue;
+      try { git(['-C', dir, 'merge-base', '--is-ancestor', ref, `refs/remotes/origin/${b}`]); if (!forced) continue; git(['-C', dir, 'merge-base', '--is-ancestor', `refs/remotes/origin/${b}`, ref]); } catch (e) { add(ref, b); }   // CHECK-OK: something new, or never seen there = it is pushed
+    }
+  };
+  const EVERY = 'refs/heads/*';
+  const mapped = remotesOf(dir, args).flatMap((remote) => config(dir, `remote.${remote}.push`));
   const specs = words.slice(1);
   if (!specs.length) {
-    add('HEAD', here); upstream(here);
-    if (how === 'matching') every = true;
-    for (const remote of remotesOf(dir, args)) specs.push(...config(dir, `remote.${remote}.push`));
+    add('HEAD', here); if (!all) upstream(here);
+    if (how === 'matching' && !bare) many(EVERY, EVERY, force);
+    specs.push(...mapped);
   }
+  if (all) many(EVERY, EVERY, force);
   for (let i = 0; i < specs.length; i++) {
-    const spec = specs[i].replace(/^\+/, '');
+    const plus = specs[i].startsWith('+'); const spec = specs[i].replace(/^\+/, '');
     if (spec === 'tag' && specs[i + 1]) { i++; add(`refs/tags/${specs[i]}`, `refs/tags/${specs[i]}`); continue; }
-    if (spec === ':' || spec.includes('*')) { every = true; add('HEAD', here); continue; }
-    const src = spec.split(':')[0]; const dst = spec.split(':').pop();
-    add(src || 'HEAD', !dst || dst === 'HEAD' ? here : dst);
-    if (!spec.includes(':')) upstream(src === 'HEAD' ? here : src);
+    if (spec === ':') { add('HEAD', here); many(EVERY, EVERY, force || plus); continue; }
+    const [from, to] = [spec.split(':')[0], spec.split(':').pop()];
+    if (spec.includes('*')) { many(from, to, force || plus); continue; }
+    const src = !from || from === '@' ? 'HEAD' : from;
+    add(src, !to || to === 'HEAD' || to === '@' ? here : to);
+    if (spec.includes(':') || src === 'HEAD') continue;
+    upstream(src);
+    for (const m of mapped) { const [f, t] = m.replace(/^\+/, '').split(':'); if (t && branch(f) === branch(src)) add(src, t); }
   }
-  // every branch at once: the two that keep the stamp, where this clone is ahead of what it last saw there
-  if (every) for (const b of ['main', RELEASE_BRANCH]) {
-    try { git(['-C', dir, 'rev-parse', '--verify', '-q', `refs/heads/${b}`]); } catch (e) { continue; }   // CHECK-OK: no such branch here = nothing of it is pushed
-    try { git(['-C', dir, 'merge-base', '--is-ancestor', `refs/heads/${b}`, `refs/remotes/origin/${b}`]); } catch (e) { add(`refs/heads/${b}`, b); }   // CHECK-OK: ahead, or never seen there = it is pushed
-  }
-  if (!pairs.length) add('HEAD', here);
-  return pairs;
+  return pairs;   // none: what is named reaches neither main nor the release branch
 }
 
 /** The commit a push sends for one source. */
@@ -233,9 +249,11 @@ function judgePair(t, pair, root) {
   // (release 2.2.0, 2026-12-23: the release commit on train/release-2.2.0), so the target is named to it
   const { dst } = pair;
   const to = dst === 'main' || dst === RELEASE_BRANCH ? `--to ${dst} ` : '';
+  let elsewhere = '';
+  try { if (headOf(dir, 'HEAD') !== head) elsewhere = ` The lint stamps what is checked out, and ${head.slice(0, 7)} (${pair.src}) is not: run it in a worktree that stands on it.`; } catch (e) { /* no HEAD to compare with */ }   // CHECK-OK: only the advice is shorter
   return `CORE-PUSH-LINT: the core branch in ${dir} has no green ci-lint-local stamp for ${head.slice(0, 7)}. ` +
     `Run \`bash ${scriptsRel(root)}/core-push-lint.sh --fast ${to}${dir}\` detached (seconds; the full run belongs to a merge ` +
-    'train head only), read its GREEN line, then push. Pushed on fixtures alone, the CI lint went red minutes later ' +
+    'train head only), read its GREEN line, then push.' + elsewhere + ' Pushed on fixtures alone, the CI lint went red minutes later ' +
     '(2026-10-21, 2026-10-26 three times, 2026-10-30).';
 }
 
