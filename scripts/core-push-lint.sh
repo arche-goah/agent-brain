@@ -25,7 +25,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/project-dir.sh"
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub (OS-17)
 FAST=0; MEMBER=0; TO=""
-while :; do case "${1:-}" in --fast) FAST=1; shift ;; --member) MEMBER=1; shift ;; --to) TO="${2:?--to needs a branch}"; shift 2 ;; *) break ;; esac; done
+while :; do case "${1:-}" in --fast) FAST=1; shift ;; --member) MEMBER=1; shift ;; --to) TO="${2:?--to needs a branch}"; TO="${TO#+}"; TO="${TO#refs/remotes/}"; TO="${TO#origin/}"; shift 2 ;; *) break ;; esac; done
 DIR="${1:-}"
 [ -n "$DIR" ] && [ -f "$DIR/scripts/ci-lint-local.sh" ] || { echo "usage: core-push-lint.sh [--fast] [--member] [--to <branch>] <core-worktree>" >&2; exit 2; }
 ROOT="$(resolve_project_dir "$HERE")"
@@ -113,13 +113,13 @@ echo $$ > "$LOCK/pid"
 # The tree is busy while the lint reads it: the guard holds a branch switch or reset there meanwhile (2026-11-23).
 . "$HERE/busy-tree.sh"
 trap 'rm -f "$ticket"; rm -rf "$LOCK"; busy_tree_clear' EXIT
-# Asked again with the lock in hand: another run may have stamped this commit between the first look and here
-if [ -f "$want" ]; then echo "core-push-lint: GREEN ${head:0:7} — stamped by the run ahead"; exit 0; fi
 busy_tree_mark "$DIR" "core-push-lint ${head:0:7}"
 # The stamp names the commit read at the start, the lint reads the files at run time (2026-11-03, measured: a run queued
 # 20 min while two commits landed in its worktree — it would have stamped the old sha for the new files).
 moved() { [ "$(git -C "$DIR" rev-parse HEAD)" != "$head" ] || [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; }
 if moved; then echo "core-push-lint: HEAD of $DIR moved while queued (was ${head:0:7}) — run again for the new commit"; exit 2; fi
+# Asked again with the lock in hand: another run may have stamped this commit between the first look and here
+if [ -f "$want" ]; then echo "core-push-lint: GREEN ${head:0:7} — stamped by the run ahead"; exit 0; fi
 # The fixtures a fast run owes: every changed fixture, and every fixture that names a changed file - its readers.
 # Measured 2026-11-26 on the macOS instance: a change to hooks/hooks.json ran no fixture (none of the 8 suites that read
 # it was in the diff); the stamp said GREEN and CI python-floor went red in check-catalog-test. The rule lives in ONE

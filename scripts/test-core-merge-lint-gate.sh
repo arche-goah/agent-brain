@@ -179,5 +179,37 @@ mprobe "a member whose head the lint found red is held" "git -C $RN push https:/
 mprobe "a member with a green stamp after the red run pushes" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" allow
 rm -f "$PS/$MH.red" "$PS/$MH.fast.ok"
 mprobe "control: a member with no lint result at all still pushes (operator 2026-12-10)" "git -C $RN push https://github.com/example-org/core.git fix/m:fix/m" allow
+# Every target of a push, not the second word of it (Windows review of #1286, 2026-12-23): each of these reached the release
+# branch or main without a stamp.
+rg checkout -q fix/m; rg remote add origin https://github.com/example-org/core.git
+P="git -C $RN push"
+mprobe "two refspecs, the second goes to train/next" "$P origin HEAD:fix/m HEAD:train/next" block
+mprobe "a value option in front of the remote" "$P -o ci.skip origin HEAD:train/next" block
+mprobe "... joined to other short options" "$P -uo ci.skip origin HEAD:train/next" block
+mprobe "a receive-pack with a value" "$P --receive-pack x origin HEAD:main" block
+mprobe "the short form heads/main" "$P origin HEAD:heads/main" block
+mprobe "a second push in the same command" "$P origin HEAD:fix/m && $P origin HEAD:train/next" block
+mprobe "the remote named by --repo" "$P --repo=origin" allow
+rg branch -f main fix/frommain
+mprobe "--all takes a main along that is ahead of its remote" "$P --all origin" block
+mprobe "a wildcard does too" "$P origin 'refs/heads/*:refs/heads/*'" block
+rg branch -f main origin/main; rg branch -f train/next origin/train/next
+mprobe "control: --all with nothing new on main and train/next" "$P --all origin" allow
+rg checkout -q -b train/release-9 fix/m; rg config branch.train/release-9.remote origin; rg config branch.train/release-9.merge refs/heads/train/next
+mprobe "control: an upstream of another name, git's default setting" "$P" allow
+mprobe "push.default=upstream on the command line" "git -C $RN -c push.default=upstream push" block
+rg config push.default upstream
+mprobe "push.default=upstream, no refspec" "$P" block
+mprobe "... and the branch named without a target" "$P origin train/release-9" block
+mprobe "control: ... with a target written out" "$P origin train/release-9:fix/y" allow
+rg config --unset push.default; rg config remote.origin.push HEAD:refs/heads/main
+mprobe "remote.origin.push of the clone" "$P" block
+rg config --unset remote.origin.push; rg config remote.pushDefault mirror; rg remote add mirror https://github.com/example-org/other.git
+mprobe "control: a push without a remote still counts as one to origin" "$P" allow
+rg config push.default upstream; rg config --unset remote.pushDefault; rg remote rename origin core
+mprobe "the core under another remote name, set as the branch's remote" "$P" block
+rg config --unset push.default; rg remote rename core origin; rg remote set-url --add --push origin https://github.com/example-org/other.git; rg remote set-url --add --push origin https://github.com/example-org/core.git
+mprobe "the core as the second push URL of the remote" "$P origin HEAD:main" block
+mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"
 exit $fail

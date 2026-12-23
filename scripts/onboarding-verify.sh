@@ -18,11 +18,12 @@ fail=0
 # An answer counts only from a cygpath that ends well, without the CR a Windows build may add; else the path as written.
 nat() {
   local p
+  [ -n "$1" ] || return 0   # `cd ""` stays where it is: no path became the working folder
   p="$(cygpath -m "$1" 2>/dev/null | tr -d '\r'; exit "${PIPESTATUS[0]}")" && [ -n "$p" ] || p=""
   # no answer from cygpath: Git Bash prints a folder natively by itself, everywhere else `pwd -W` is an error and the path
   # stays (Windows review of #1279: with the path conversion off, python opened no /tmp/... form)
-  [ -n "$p" ] || p="$(cd "$1" 2>/dev/null && pwd -W 2>/dev/null)" \
-    || p="$(cd "$(dirname "$1")" 2>/dev/null && pwd -W 2>/dev/null && printf '/%s' "$(basename "$1")")" || p="$1"
+  [ -n "$p" ] || p="$(cd "$1" >/dev/null 2>&1 && pwd -W 2>/dev/null)" \
+    || p="$(cd "$(dirname "$1")" >/dev/null 2>&1 && pwd -W 2>/dev/null && printf '/%s' "$(basename "$1")")" || p="$1"
   printf '%s' "$p" | tr -d '\n'
 }
 HERE="$(nat "$(dirname "$0")")"
