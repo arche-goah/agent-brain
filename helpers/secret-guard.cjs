@@ -253,10 +253,12 @@ function jqProgram(w, i, cmd) {
   return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
 }
 
-/** A held word for the hold text: both ends of a long one (the patterns match at the end), and a note when the command
+/** A held word for the hold text: of a long one its start and its last part (the patterns match at the end; a token typed
+ *  in front of that part stays out of the text, second read of #1279), and a note when the command
  *  spells it another way (quotes, a backslash or a PowerShell backtick inside), so nobody searches for it in vain. */
 function shown(word, cmd) {
-  const cut = word.length > 80 ? word.slice(0, 30) + ' ... ' + word.slice(-45) : word;
+  const last = word.split(/[\\/=:@?&,;\s]/).pop();
+  const cut = word.length > 80 ? word.slice(0, 30) + ' ... ' + (last.length > 45 ? (/\.[^.]{1,20}$/.exec(last) || [''])[0] : last) : word;
   return `"${cut}"` + (String(cmd).includes(word) ? '' : ' (as the shell reads it)');
 }
 

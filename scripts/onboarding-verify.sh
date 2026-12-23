@@ -15,7 +15,8 @@ set -uo pipefail
 fail=0
 # Python and Node get every path in the system's own form: with Git Bash's path conversion off (MSYS_NO_PATHCONV=1) a
 # /c/... path reaches them as written and opens nothing - check 12 then said "unset" (Windows review of #1274).
-nat() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
+# An answer counts only from a cygpath that ends well, without the CR a Windows build may add; else the path as written.
+nat() { local p; p="$(cygpath -m "$1" 2>/dev/null | tr -d '\r'; exit "${PIPESTATUS[0]}")" && [ -n "$p" ] || p="$1"; printf '%s' "$p"; }
 HERE="$(nat "$(dirname "$0")")"
 
 # Resolve the brain FIRST — the report lands inside it.
