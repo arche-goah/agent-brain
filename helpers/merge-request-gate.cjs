@@ -368,6 +368,13 @@ function gate(input) {
   const key = keyFor(selfId(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()));
   if (!key) { console.error('merge-request-gate: no instance key, nothing checked'); return 0; }
   const all = targets(cmd, input.tool_name === 'PowerShell', input.cwd);
+  if (all.blind.length) {
+    console.error(
+      `BLOCKED (merge-request-gate): this call merges a PR whose number or repo is known only while it runs: ${all.blind.join(' | ')}\n` +
+      'No gate can read that PR before the merge. Write the numbers (and `-R <owner/repo>`) into the call: ' +
+      '`gh pr merge 5 -R <owner/repo> ...`, or `for n in 5 6; do gh pr merge $n -R <owner/repo> ...; done`.');
+    return 2;
+  }
   if (all.unread.length) console.error(`merge-request-gate: ${all.unread.length} merge call(s) of this command name no PR that can be read here, not checked: ${all.unread.join(' | ')}`);
   if (!all.length) { console.error('merge-request-gate: no repo and number in the command, nothing checked'); return 0; }
   // Every PR of the call is read from GitHub within the one hook timeout. A list that does not fit is held by the gate

@@ -10,13 +10,16 @@
  * `for` and `done`, a `cd` until the next one or the end of its `( )`.
  *
  * targets(cmd, ps, cwd) -> [{ repo, nr }], each PR once, in the order of the calls. The list carries `unread`: the calls
- * it saw and could not resolve (a number only the running command knows, the PR of the branch, a function's `$1`), so a
- * gate can name them instead of passing them in silence.
+ * it saw and could not resolve (the PR of the branch, a clone that is gone), so a gate can name them instead of passing
+ * them in silence, and `blind`: those of them whose number or repo is a variable or a loop value only the running command
+ * knows. Such a call can be written with its numbers; merge-request-gate holds it (2 of 2050 merge commands).
  * Not seen at all: a call by another name (`alias`, `$G pr merge`), and what `xargs` appends.
  * Fixture: scripts/merge-targets-test.cjs
  */
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { shellSegments, ranTexts, isGh, nativePath } = require('./published-text.cjs');
+const { slug } = require('./pr-repo.cjs');
 
 const VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
   '--author-email', '--match-head-commit']);
@@ -45,7 +48,7 @@ function expand(x, env) {
   let unknown = false;
   const out = String(x).replace(/\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+)|[^\s\w])/g, (all, a, b) => {
     const name = a || b;
-    const v = name && env.has(name) ? env.get(name) : name && process.env[name];
+    const v = name && env.has(name) ? env.get(name) : name && name !== '_' ? process.env[name] : undefined;   // $_ is PowerShell's pipe value, and each shell's own
     if (v === undefined || v === null) unknown = true;
     return String(v);
   });
@@ -95,7 +98,7 @@ function heredocs(cmd) {
 }
 
 function targets(command, ps, cwd) {
-  const out = []; out.unread = [];
+  const out = []; out.unread = []; out.blind = [];
   const add = (t) => { if (!out.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase())) out.push(t); };
   let count = 0;
   const doc = heredocs(String(command || ''));
@@ -191,12 +194,46 @@ function targets(command, ps, cwd) {
       let t = mergeTarget(words);
       if (!t && !words.some((x) => /^(?:-R|--repo(?:=|$))/.test(x))) {
         const repo = e.has('GH_REPO') ? e.get('GH_REPO') : process.env.GH_REPO;
-        t = mergeTarget([...words, '-R', repo || (repo === null || !dir ? '' : require('./pr-repo.cjs').originOf(dir))]);
+        t = mergeTarget([...words, '-R', repo || (repo === null || !dir ? '' : cloneRepo(dir))]);
       }
       if (t) add(t); else all = false;
     }
-    if (!all) out.unread.push(w.join(' ').replace(/\s+/g, ' ').slice(0, 120));
+    if (all) return;
+    const said = w.join(' ').replace(/\s+/g, ' ').slice(0, 120);
+    out.unread.push(said);
+    if (!rows.length || rows.some((e) => selector(w).some((x) => expand(x, e) === null))) out.blind.push(said);
   }
+}
+
+/** The words that say which PR: the number and the repo, not a body or a commit in a variable. */
+function selector(w) {
+  const out = [];
+  for (let i = 3; i < w.length; i++) {
+    const x = String(w[i]);
+    if (x === '-R' || x === '--repo') out.push(w[++i] || '');
+    else if (/^(?:--repo=|-R)/.test(x)) out.push(x);
+    else if (VALUE_FLAGS.has(x) || /^-[dmrs]+[AbFt]$/.test(x)) i++;
+    else if (!x.startsWith('-') && !out.nr) { out.push(x); out.nr = true; }
+  }
+  return out;
+}
+
+/** The repo gh takes in a clone: the remote `gh repo set-default` marked, else upstream before github before origin
+ *  (gh 2.92.0 without a terminal, measured by the Windows instance in the review of #1231), else the first remote. */
+function cloneRepo(dir) {
+  let text = '';
+  try {
+    text = execFileSync('git', ['-C', dir, 'config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+  } catch (e) { return ''; } // CHECK-OK: no clone or no remote - the call then stands in `unread`
+  const url = {}; let marked = '';
+  for (const l of text.split('\n')) {
+    const m = /^remote\.(.+)\.(url|gh-resolved) (.+)$/.exec(l.trim());
+    if (m && m[2] === 'url') url[m[1]] = url[m[1]] || slug(m[3]);
+    else if (m) marked = m[3] === 'base' ? m[1] : `=${m[3]}`;
+  }
+  if (marked.startsWith('=')) return marked.slice(1);
+  return url[marked] || url.upstream || url.github || url.origin || Object.values(url)[0] || '';
 }
 
 function into(base, d) {

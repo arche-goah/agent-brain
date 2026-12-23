@@ -22,8 +22,8 @@ let bad = 0, cases = 0;
 const M = 'pr merge';   // kept apart from the program name: a gate that reads this file as text sees no call
 const check = (name, cmd, want, ps = false, cwd = T) => {
   const list = targets(cmd, ps, cwd);
-  // "?" = a call that was seen and could not be resolved, so the gate can say it
-  const got = [...list.map((t) => `${t.repo}#${t.nr}`), ...list.unread.map(() => '?')].join(' ');
+  // "?" = a call that was seen and could not be resolved, so the gate can say it; "!" = known only while it runs, held
+  const got = [...list.map((t) => `${t.repo}#${t.nr}`), ...list.unread.map((u) => (list.blind.includes(u) ? '!' : '?'))].join(' ');
   cases++; if (got !== want) bad++;
   console.log(`  ${got === want ? 'OK  ' : 'FAIL'} ${name}${got === want ? '' : `: got "${got}", want "${want}"`}`);
 };
@@ -45,7 +45,7 @@ check('two merges in one command', `gh ${M} 5 -R o/r && gh ${M} 6 -R o/s`, 'o/r#
 check('a loop over numbers', `for n in 5 6; do gh ${M} $n -R o/r --merge; done`, 'o/r#5 o/r#6');
 check('PowerShell', `& gh ${M} 5 -R o/r`, 'o/r#5', true);
 // controls: nothing to check, and nothing guessed
-check('control: an unknown variable as the repo', `gh ${M} 5 -R $NO_SUCH_VARIABLE_HERE`, '?');
+check('control: an unknown variable as the repo', `gh ${M} 5 -R $NO_SUCH_VARIABLE_HERE`, '!');
 check('control: no number (the PR of the branch)', `gh ${M} --squash -R o/r`, '?');
 check('control: the words as an argument', `grep -n "gh ${M} 7 -R o/r" notes.md`, '');
 check('control: a comment names another PR', `gh ${M} 8 -R o/r # https://github.com/x/y/pull/7`, 'o/r#8');
@@ -73,8 +73,17 @@ check('a heredoc a shell runs', `bash <<'E'\ngh ${M} 5 -R o/r\nE`, 'o/r#5');
 check('control: a document written by a heredoc', `cat > n.md <<'E'\nrun gh ${M} 5 -R o/r\nE`, '');
 check('control: printed words', `echo next: gh ${M} 5 -R o/r`, '');
 check('control: --help', `gh ${M} 5 --help`, '');
-check('a function parameter: said, not guessed', `f() { gh ${M} "$1" -R o/r; }; f 5`, '?');
-check('an array: said, not guessed', `for n in "\${P[@]}"; do gh ${M} $n -R o/r; done`, '?');
+check('a function parameter: said, not guessed', `f() { gh ${M} "$1" -R o/r; }; f 5`, '!');
+check('an array: said, not guessed', `for n in "\${P[@]}"; do gh ${M} $n -R o/r; done`, '!');
+check('a list only the running command knows', `for n in $(seq 5 6); do gh ${M} $n -R o/r; done`, '!');
+check('values in quotes', `for n in "5" "6"; do gh ${M} $n -R o/r; done`, 'o/r#5 o/r#6');
+check('one call named, one known only while it runs', `gh ${M} 4 -R o/r && gh ${M} $NO_SUCH_VARIABLE_HERE -R o/r`, 'o/r#4 !');
+check('a body in a variable is no reason to hold', `gh ${M} 5 -R o/r --body "$NO_SUCH_VARIABLE_HERE"`, 'o/r#5');
+execFileSync('git', ['-C', home, 'remote', 'add', 'upstream', 'https://github.com/o/up.git']);
+check('a fork clone: upstream before origin, as gh does', `gh ${M} 5`, 'o/up#5', false, home);
+execFileSync('git', ['-C', home, 'config', 'remote.origin.gh-resolved', 'base']);
+check('... and the marked default before both', `gh ${M} 5`, 'o/home#5', false, home);
+check('PowerShell: a pipe', `5,6 | % { gh ${M} $_ -R o/r }`, '!', true);
 check('PowerShell: a variable', `$n=5; gh ${M} $n -R o/r`, 'o/r#5', true);
 check('PowerShell: foreach', `foreach ($n in 5,6) { gh ${M} $n -R o/r }`, 'o/r#5 o/r#6', true);
 check('PowerShell: $env:GH_REPO', `$env:GH_REPO="o/x"; gh ${M} 5`, 'o/x#5', true, home);

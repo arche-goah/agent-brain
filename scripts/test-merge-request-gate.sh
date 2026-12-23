@@ -73,6 +73,7 @@ grep -q "require('./merge-targets.cjs').targets(cmd, ps, cwd)" "$ROOT/helpers/co
 
 pr $'## Tests\nWindows green.\n**Please counter-check on macOS** at the head.' '[]'
 probe "unanswered macOS request" "$M" block
+probe "a number only the running command knows is held" 'for n in $(seq 67 68); do gh pr merge $n -R o/r --merge; done' block
 probe "same request, this machine is Windows" "$M" allow win32
 probe "URL form" "gh pr merge https://github.com/o/r/pull/67 --squash" block
 probe "marker names where it was answered" "$M # REQUEST-ANSWERED: shared-memory reply 2026-10-24" allow
