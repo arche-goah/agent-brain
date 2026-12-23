@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
+# covers: train-full-run
 # Fixture for scripts/train-full-run.sh: a stand-in gh answers from files and notes what it is told to start.
 set -u
 D="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  OK  $1"; }
-bad() { echo "  FAIL $1"; fail=1; }
+. "$D/fixture-lib.sh"
 mkdir -p "$T/bin"
 # answers: $T/a/<key>; a file `down` holds how many questions fail first
 cat > "$T/bin/gh" <<'SH'
@@ -61,5 +60,4 @@ W="$D/../.github/workflows/train-full-run.yml"
 if [ -f "$W" ]; then
   grep -q 'train-full-run.sh start' "$W" && grep -q 'train-full-run.sh retry "\$RUN"' "$W" && ok "the workflow runs this script" || bad "the workflow does not run this script"
 fi
-[ "$fail" = 0 ] && echo "test-train-full-run: all checks passed" || echo "test-train-full-run: FAILED"
-exit "$fail"
+fixture_end
