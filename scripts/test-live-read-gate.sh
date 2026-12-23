@@ -269,6 +269,9 @@ printf '{"domains":[{"name":"nettool","tools":["^mcp__nettool__"],"required":[{"
 printf '%s\n' '{"type":"user","toolUseResult":{"file":{"filePath":"C:\\Users\{"type":"user"}' > "$T/torn1.jsonl"
 printf '%s\n' '{"type":"user","toolUseResult":{"file":{"filePath":"C:\Users\q\a.md","startLine":1}}}' > "$T/torn2.jsonl"
 check "19x a transcript line cut off inside an escape" deny "$T/torn1.jsonl" mcp__nettool__health '{}'
+printf '%s\n' '{"message":{"role":"assistant","content":[null,{"type":"text","text":"long.md"}]}}' > "$T/torn3.jsonl"
+check "19z a record of an unknown shape that names the file" deny "$T/torn3.jsonl" mcp__nettool__health '{}'
+if [[ "$(raw "$GATE" "$T" mcp__nettool__health '{}')" == *'"permissionDecision":"ask"'* ]]; then ok "19za a transcript that cannot be read at all: ask"; else bad "19za an unreadable transcript passes in silence"; fi
 check "19y ... and one with single backslashes" deny "$T/torn2.jsonl" mcp__nettool__health '{}'
 
 # 10. broken instance file → fail-open, logged

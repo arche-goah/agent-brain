@@ -168,9 +168,14 @@ function readEvidence(transcriptPaths, requiredPaths) {
   };
   const wanted = (l) => names.some((n) => l.includes(n)) || readAs(l)
     || (pending.size > 0 && l.includes('tool_result') && [...pending.keys()].some((id) => l.includes(id)));
+  // One record of an unknown shape counts as no read and is skipped alone: an error that left this loop let every live
+  // tool pass for the rest of the session (Windows review of #1269: an assistant record whose content is [null, ...]).
   for (const transcriptPath of transcriptPaths) eachLine(transcriptPath, wanted, (line) => {
-    let d;
-    try { d = JSON.parse(line); } catch (_) { return; }
+    try { take(JSON.parse(line)); } catch (_) { /* no read */ }   // CHECK-OK: the hold stays, the strict side
+  });
+  return { windows, cats, tried };
+
+  function take(d) {
     const um = d.message;
     if (um && um.role === 'user' && Array.isArray(um.content)) {
       for (const b of um.content) {
@@ -195,7 +200,7 @@ function readEvidence(transcriptPaths, requiredPaths) {
     const msg = d.message;
     if (!msg || msg.role !== 'assistant' || !Array.isArray(msg.content)) return;
     for (const b of msg.content) {
-      if (b.type !== 'tool_use' || !isShell(b.name) || !b.input || typeof b.input.command !== 'string') continue;
+      if (!b || b.type !== 'tool_use' || !isShell(b.name) || !b.input || typeof b.input.command !== 'string') continue;
       const m = b.input.command.match(/(?:^|[;&|]\s*)cat\s+(?:-[A-Za-z]+\s+)*("[^"]+"|'[^']+'|\S+)/g);
       const keys = [];
       for (const hit of m || []) {
@@ -204,8 +209,7 @@ function readEvidence(transcriptPaths, requiredPaths) {
       }
       if (keys.length && b.id) pending.set(b.id, keys);
     }
-  });
-  return { windows, cats, tried };
+  }
 }
 
 /** Line count the way the harness counts it (a trailing newline does not open a new line). */
@@ -281,14 +285,14 @@ process.stdin.on('end', () => {
   const hits = domains.filter((d) => d.tools.some((r) => r.test(tool))
     || (cmd && d.bash.some((r) => r.test(cmd))) || d.paths.some((r) => names.some((n) => r.test(n))));
   if (!hits.length) hookExit(0);
-  if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) {
-    // Without a transcript the reads cannot be proven; a live tool goes to the human instead of through silently
-    // (weak-checks run 2026-11-29, G5: rc 0 and a log line nobody sees in the turn - the header promises no bypass).
-    log(`NO-TRANSCRIPT tool=${tool}`);
+  // Without a transcript that can be read the reads cannot be proven; a live tool goes to the human instead of through
+  // silently (weak-checks run 2026-11-29, G5: rc 0 and a log line nobody sees in the turn - the header promises no bypass).
+  const ask = (why) => {
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask',
-      permissionDecisionReason: `live-read-gate: no readable transcript, so the required reading for ${hits.map((d) => d.name).join(', ')} cannot be checked - confirm only if those files were read in this session` } }));
+      permissionDecisionReason: `live-read-gate: no readable transcript (${why}), so the required reading for ${hits.map((d) => d.name).join(', ')} cannot be checked - confirm only if those files were read in this session` } }));
     hookExit(0);
-  }
+  };
+  if (!hook.transcript_path || !fs.existsSync(hook.transcript_path)) { log(`NO-TRANSCRIPT tool=${tool}`); ask('there is none'); }
 
   // A sub-agent's own Reads land in ITS transcript (<session>/subagents/agent-<id>.jsonl), while the
   // hook input names the session's transcript: the agent read the file and was refused anyway
@@ -302,7 +306,7 @@ process.stdin.on('end', () => {
   let ev;
   try {
     ev = readEvidence(sources, hits.flatMap((d) => d.required.map((r) => r.path)));
-  } catch (e) { log(`ERR ${e.message}`); hookExit(0); }
+  } catch (e) { log(`ERR ${e.message}`); ask('the transcript could not be read to its end'); }
 
   const missing = [];
   for (const d of hits) {

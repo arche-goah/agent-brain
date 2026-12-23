@@ -59,12 +59,14 @@ process.stdin.on('end', () => {
     const me = input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '';
     const now = process.env.SESSION_AREAS_NOW ? Date.parse(process.env.SESSION_AREAS_NOW) : Date.now();
     const all = sessions(root, now);
-    const mine = (all.find((s) => s.id === me) || { claims: [] }).claims || [];
+    // a record with an entry that is no claim keeps its other claims (Windows review of #1269: `claims: [null, ...]` let all pass)
+    const claims = (s) => (Array.isArray(s && s.claims) ? s.claims : []).filter((c) => c && c.path);
+    const mine = claims(all.find((s) => s.id === me));
     for (const file of targets) {
     const f = norm(file);
     for (const p of all) {
       if (p.id === me) continue;
-      for (const c of p.claims || []) {
+      for (const c of claims(p)) {
         const cp = norm(c.path);
         if (!inside(f, cp)) continue;   // first: without a claim of a peer the disk is not asked
         if (mine.some((o) => between(f, o.path, cp))) continue;   // deeper by place, not by length
