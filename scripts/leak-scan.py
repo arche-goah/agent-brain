@@ -157,8 +157,9 @@ CHECKS = [
     # part before the @ and was no finding either (second read of #1262).
     ("email", re.compile(r"[\w.%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
 ]
-# zero width non-joiner and joiner (inside words of Persian and Indic scripts), soft hyphen (copies from web pages)
-_INSIDE_A_WORD = "\u200c\u200d\u00ad"
+# zero width non-joiner and joiner (inside words of Persian and Indic scripts); soft hyphen, zero width space and word
+# joiner (copies from web pages)
+_INSIDE_A_WORD = "\u200c\u200d\u00ad\u200b\u2060"
 # What a mark is read as: a letter for the pattern and for the classes of the allow list, and one that no reserved name
 # is spelled with. Read as a plain a, a domain written like a reserved name with a mark where its a stands was read as
 # that name and passed (second read of this change, 2026-12-23). U+00AA has no other case, so ignoring case changes nothing.
@@ -171,23 +172,27 @@ def _mail_text(line):
 
     A letter written with a combining mark (macOS file names, some copies) is the same letter: the line is composed
     first, or the match ends at the mark and the address is no finding. A mark that has no composed form (the vowel
-    signs of Indic scripts) is read as a letter where it follows a letter, a joiner or a soft hyphen where it stands
-    between two letters; anywhere else they stay what they are - the selector behind an emoji in front of an address
-    is no part of its name, a soft hyphen behind an address none of its domain.
+    signs of Indic scripts) is read as a letter where it follows a letter or a digit, an invisible character of
+    _INSIDE_A_WORD where it stands between two of them. Anywhere else they stay what they are, and so do the marks that
+    belong to no word at all, a variation selector and an enclosing mark: the selector behind an emoji in front of an
+    address is no part of its name, a keycap no name, a soft hyphen behind an address none of its domain.
     """
     text = unicodedata.normalize("NFC", line)
     if text.isascii():
         return text, text
     read, in_word = [], False
     for i, c in enumerate(text):
-        if unicodedata.category(c)[0] == "M":
+        kind = unicodedata.category(c)
+        if kind[0] == "M":
+            in_word = in_word and kind != "Me" and not ("\ufe00" <= c <= "\ufe0f" or "\U000e0100" <= c <= "\U000e01ef")
             read.append(_AS_LETTER if in_word else c)
         elif c in _INSIDE_A_WORD:
-            in_word = in_word and text[i + 1:i + 2].isalpha()
+            after = text[i + 1:i + 2]   # the @ counts: at the end of a name it is still inside the address
+            in_word = in_word and (after.isalnum() or after == "@")
             read.append(_AS_LETTER if in_word else c)
         else:
             read.append(c)
-            in_word = c.isalpha()
+            in_word = c.isalnum()
     return text, "".join(read)
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
