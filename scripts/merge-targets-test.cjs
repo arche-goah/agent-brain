@@ -147,7 +147,7 @@ for (const [name, line] of Object.entries({
 })) check(`only while it runs: ${name}`, `${line} -R o/r`.replace(/(; done|)( -R o\/r)$/, (all, d, r) => (d ? all.replace(/^; done/, '; done #') : r)), '!', ...H);
 for (const [name, line] of Object.entries({
   '$n += 1': '$n = 4; $n += 1', '$n ++': '$n = 4; $n ++', '$n++': '$n = 4; $n++', 'Set-Variable': '$n = 1; Set-Variable -Name n -Value 5', 'sv': '$n = 1; sv n 5',
-  'a cast': '$n = 1; [int]$n = 5', 'two at once': '$n = 1; $a, $n = 3, 5', '-OutVariable': '$n = 1; echo 5 -OutVariable n', 'iex': "$n = 1; iex '$n = 5'",
+  'two at once': '$n = 1; $a, $n = 3, 5', '-OutVariable': '$n = 1; echo 5 -OutVariable n', 'iex': "$n = 1; iex '$n = 5'",
   'dot-sourced': '$n = 1; . ./v.ps1', '&&': '$n = 5; x && $n = 1', '$script:': '$n = 1; if ($a) { $script:n = 5 }',
 })) check(`PowerShell, only while it runs: ${name}`, `${line}; gh ${M} $n -R o/r`, '!', ...P);
 check('PowerShell: a counter in a block', `$n = 5; while ($n -lt 7) { gh ${M} $n -R o/r; $n += 1 }`, '!', ...P);
@@ -167,6 +167,77 @@ check('control: a here-string a shell runs', `bash <<< "gh ${M} 5 -R o/r"`, 'o/r
 check('control: PowerShell, another name changes', `$n = 5; $i = 1; $i += 1; gh ${M} $n -R o/r`, 'o/r#5', ...P);
 for (const f of ['-sR o/r', '-dR o/r', '-sdR o/r', '-dRo/r']) check(`the repo flag in a bundle: ${f}`, `gh ${M} 5 ${f}`, 'o/r#5', ...H);
 check('a loop name that is no name', `for [ in 5; do gh ${M} $n -R o/r; done`, '!', ...H);
+// Windows review of feeeb33b: PowerShell runs these blocks elsewhere, or reaches the name by another way (the gate read 1)
+for (const [name, line] of Object.entries({
+  'a function': `$n = 1; function f { gh ${M} $n -R o/r }; $n = 5; f`, 'a function with a parameter': `$n = 1; function f($n) { gh ${M} $n -R o/r }; f 5`,
+  'a block with a parameter': `$n = 1; & { param($n) gh ${M} $n -R o/r } 5`, 'a block in a variable': `$n = 1; $s = { gh ${M} $n -R o/r }; $n = 5; & $s`,
+  'two writes in one': `$n = 1; $x = $n = 5; gh ${M} $n -R o/r`, 'the variable drive': `$n = 1; Set-Item variable:n 5; gh ${M} $n -R o/r`,
+  'a reference': `$n = 1; $r = [ref]$n; $r.Value = 5; gh ${M} $n -R o/r`,
+  'a value by branch': `$n = if ($x) {1} else {5}; gh ${M} $n -R o/r`, 'an entry of a list': `$a = 5,6; gh ${M} $a[1] -R o/r`, 'an entry by name': `$p = @{n=5}; gh ${M} $p.n -R o/r`,
+})) check(`PowerShell, only while it runs: ${name}`, line, '!', ...P);
+check('PowerShell: a cast is an assignment', `$n = 1; [int]$n = 5; gh ${M} $n -R o/r`, 'o/r#5', ...P);
+check('PowerShell: a write in the words of a call', `$n = 1; Write-Host ($n = 5); gh ${M} $n -R o/r`, 'o/r#5', ...P);
+check('PowerShell: $env:n is another variable than $n', `$n = 5; $env:n = 1; gh ${M} $n -R o/r`, 'o/r#5', ...P);
+check('PowerShell: ... and read as such', `$n = 1; $env:n = 5; gh ${M} $env:n -R o/r`, 'o/r#5', ...P);
+check('PowerShell: GH_REPO', `$env:GH_REPO = 'o/x'; gh ${M} 5`, 'o/x#5', ...P);
+check('PowerShell: a number behind a block', `$s = { x }; foreach ($n in 5,6) { y }; gh ${M} 7 -R o/r`, 'o/r#7', ...P);
+// a text that is run: what the double quotes fill in is filled in first, a child shell knows exported names only
+check('eval behind a value of its own', `n=1; n=5 eval 'gh ${M} $n -R o/r'`, 'o/r#5', ...H);
+check('... in double quotes', `n=1; n=5 eval "gh ${M} $n -R o/r"`, 'o/r#1', ...H);
+check('bash -c in double quotes behind a value of its own', `n=7; n=5 bash -c "gh ${M} $n -R o/r"`, 'o/r#7', ...H);
+check('bash -c in single quotes: the name is not exported', `n=5; bash -c 'gh ${M} $n -R o/r'`, '!', ...H);
+check('... exported', `export n=5; bash -c 'gh ${M} $n -R o/r'`, 'o/r#5', ...H);
+check('... with the value between the quotes', `n=5; bash -c 'gh ${M} '"$n"' -R o/r'`, 'o/r#5', ...H);
+check('a trap runs later', `n=1; trap 'gh ${M} $n -R o/r' EXIT; n=5`, '!', ...H);
+check('a value set only behind a test', `grep -q x f && n=1; gh ${M} $n -R o/r`, '!', ...H);
+check('... used inside the chain', `n=1; cd ${clone} && n=5 && gh ${M} $n -R o/r`, 'o/r#5', ...H);
+check('... or behind ||', `true || n=1; gh ${M} $n -R o/r`, '!', ...H);
+check('a text that cannot be taken apart is said', `echo "open; gh ${M} $n`, '?', ...H);
+
+// Random programs, run by the real shell with a stand-in gh and read by targets(): an answer without a note names what the
+// shell merges. Three reviews found wrong numbers by hand, form by form; this finds the next one. MERGE_FUZZ=<n>:<seed>.
+{
+  const [N, first] = (process.env.MERGE_FUZZ || '400:7').split(':').map(Number);
+  let seed = first || 7;
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  const pick = (a) => a[rnd(a.length)]; const num = () => pick(['5', '6', '7', '8']); const v = () => pick(['n', 'n', 'n', 'm']);
+  const call = () => pick([`gh ${M} $n -R o/r`, `gh ${M} "$n" -R o/r`, `gh ${M} \${n} -R o/r`, `gh ${M} $m -R o/r`]);
+  const cond = () => pick(['true', 'false', '[ "$n" = 5 ]', '[ -n "$m" ]']);
+  const set = () => pick([() => `${v()}=${num()}`, () => `${v()}=${num()}`, () => `${v()}=${num()}`, () => `${v()}=$${v()}`, () => `export ${v()}=${num()}`,
+    () => `unset ${v()}`, () => `${v()}=${num()} true`, () => `: \${${v()}:=${num()}}`, () => `read ${v()} <<< ${num()}`, () => `((${v()}=${num()}))`,
+    () => `printf -v ${v()} %s ${num()}`, () => `let ${v()}=${num()}`, () => `${v()}+=1`, () => `declare ${v()}=${num()}`])();
+  const text = () => pick([() => `${set()}; gh ${M} $n -R o/r`, () => `gh ${M} $n -R o/r`, () => `gh ${M} $m -R o/r`])();
+  const stmt = (d) => {
+    const s = () => stmt(d - 1); const one = () => s().split('\n')[0];
+    const leaf = [set, set, set, call, call, () => `${v()}=${num()} ${call()}`];
+    return pick(d <= 0 ? leaf : [...leaf, () => `${s()}; ${s()}`, () => `${cond()} && ${one()}`, () => `${cond()} || ${one()}`, () => `${set()} && ${set()} && ${call()}`,
+      () => `${cond()} && ${set()} || ${set()}`, () => `if ${cond()}; then ${s()}; fi`, () => `if ${cond()}; then ${s()}; else ${s()}; fi`,
+      () => `for ${v()} in ${num()} ${num()}; do ${s()}; done`, () => `for x in 1 2; do ${s()}; done`, () => `while ${cond()}; do ${s()}; break; done`,
+      () => `( ${s()} )`, () => `( ${s()} ) && ${s()}`, () => `{ ${s()}; }`, () => `${s()} | cat`, () => `echo "$(${s()})"`, () => `${v()}=$(${s()}; echo ${num()})`,
+      () => `f() { ${s()}; }; ${s()}; f`, () => `f() { local ${v()}=${num()}; ${s()}; }; f; ${s()}`, () => `case $n in 5) ${s()};; *) ${s()};; esac`,
+      () => `eval '${text()}'`, () => `eval "${text()}"`, () => `${v()}=${num()} eval '${text()}'`, () => `${v()}=${num()} eval "${text()}"`,
+      () => `bash -c '${text()}'`, () => `bash -c "${text()}"`, () => `${v()}=${num()} bash -c '${text()}'`, () => `${v()}=${num()} bash -c "${text()}"`,
+      () => `trap '${text()}' EXIT`])();
+  };
+  const dir = path.join(T, 'fuzz'); fs.mkdirSync(dir);
+  const programs = Array.from({ length: N }, () => `n=${num()}; m=${num()}; ${stmt(2)}; ${stmt(1)}; ${call()}`);
+  programs.forEach((p, i) => fs.writeFileSync(path.join(dir, `p${i}`), `${p}\n`));
+  fs.writeFileSync(path.join(dir, 'run.sh'), `unset n m x\ngh() { if [ "$4" = -R ]; then echo "$3"; else echo NONE; fi >> "$OUT_FILE"; }\nexport -f gh\n`
+    + `for ((I_=0; I_<${N}; I_++)); do export OUT_FILE="$PWD/o$I_"; : > "$OUT_FILE"; ( . "./p$I_" ) > /dev/null 2>&1 < /dev/null; done\n`);
+  for (const k of ['n', 'm', 'x']) delete process.env[k];
+  execFileSync('bash', ['run.sh'], { cwd: dir, stdio: 'ignore', timeout: 240000 });
+  let plain = 0; const wrong = [];
+  programs.forEach((p, i) => {
+    const real = [...new Set(fs.readFileSync(path.join(dir, `o${i}`), 'utf8').split('\n').filter(Boolean))];
+    const got = targets(p, false, T);
+    if (got.unread.length) return;
+    plain++;
+    if (real.some((x) => !got.some((t) => t.nr === x))) wrong.push(`${p}   (merged ${real}, read ${got.map((t) => t.nr)})`);
+  });
+  cases++; const good = !wrong.length && plain > N / 10; if (!good) bad++;   // a reader that notes everything proves nothing
+  console.log(`  ${good ? 'OK  ' : 'FAIL'} ${N} random programs against the real shell: ${plain} read without a note, ${wrong.length} of them wrong`);
+  for (const w of wrong.sort((a, b) => a.length - b.length).slice(0, 5)) console.log(`       ${w}`);
+}
 {
   const t0 = Date.now(); targets(`echo "${'a $b '.repeat(35000)}"; gh ${M} 5 -R o/r`, false, T); const ms = Date.now() - t0;
   cases++; if (ms > 2000) bad++;

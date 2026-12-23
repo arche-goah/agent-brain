@@ -16,13 +16,16 @@
  * it saw and could not resolve (the PR of the branch, a clone that is gone), so a gate can name them instead of passing
  * them in silence, and `blind`: those of them whose number or repo is a variable or a loop value only the running command
  * knows. Such a call can be written with its numbers; merge-request-gate holds it (2 of 2050 merge commands).
- * Not seen at all: a call by another name (`alias`, `$G pr merge`), what `xargs` appends, and a script file this command
- * does not write itself.
- * Fixture: scripts/merge-targets-test.cjs
+ * A text that is run (`eval`, `bash -c`, `trap`) is read as the shell hands it over: what double quotes fill in is filled
+ * in first, `bash -c` knows exported names only, a `trap` none. In PowerShell a text with a function, a script block, a
+ * `param`, `[ref]` or the variable drive has no known names (unsurePs()): its blocks run elsewhere, with other values.
+ * Not seen at all: a call by another name (`alias`, `$G pr merge`), what `xargs` appends, a text for `pwsh -c`, and a
+ * script file this command does not write itself.
+ * Fixture: scripts/merge-targets-test.cjs, which also runs random programs through the real shell and compares.
  */
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { shellSegments, ranTexts, isGh, nativePath } = require('./published-text.cjs');
+const { shellSegments, ranTexts, substitutions, isGh, nativePath } = require('./published-text.cjs');
 const { slug } = require('./pr-repo.cjs');
 
 const VALUE_FLAGS = new Set(['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A',
@@ -52,9 +55,9 @@ function mergeTarget(w) {
 /** Variables of `x` from `env`, then from the environment; null while one stays unknown or a `$( )` is in it. The value of
  *  a running loop is a mark (\x01<loop>\x01) that call() fills in, once per value. PowerShell names have no case. */
 function expand(x, env, ps) {
-  if (/\$\(|`/.test(x)) return null;
+  if (/\$\(|`/.test(x) || (ps && /\$\w+(?:\[|\.\w)/.test(x))) return null;   // $a[1], $p.n
   let unknown = false;
-  const out = String(x).replace(/\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+)|[^\s\w])/g, (all, a, b) => {
+  const out = String(x).replace(ps ? NAME_PS : NAME, (all, a, b) => {
     const name = a || b;
     const v = name && lookup(name, env, ps);
     if (v === undefined || v === null) unknown = true;
@@ -62,18 +65,41 @@ function expand(x, env, ps) {
   });
   return unknown ? null : out;
 }
-const key = (name, ps) => (ps ? name.toLowerCase() : name);
+const NAME = /\$(?:\{(\w+)\}|(\w+)|[^\s\w])/g;
+const NAME_PS = /\$(?:\{((?:\w+:)?\w+)\}|((?:\w+:)?\w+)|[^\s\w])/g;
+const key = (name, ps) => (ps ? name.toLowerCase().replace(/^(?:script|global|local|private|using):/, '') : name);
 function lookup(name, env, ps) {
-  if (env.has(key(name, ps))) return env.get(key(name, ps));
-  if (env.has(ANY) && !/^(?:GH_REPO|HOME|USERPROFILE)$/i.test(name)) return null;
-  return name === '_' ? undefined : process.env[name];   // $_ is PowerShell's pipe value, and each shell's own
+  const id = key(name, ps);
+  if (env.has(id)) return env.get(id);
+  if (env.has(ANY) && !/^(?:env:)?(?:GH_REPO|HOME|USERPROFILE)$/i.test(name)) return null;
+  if (ps && !id.startsWith('env:')) return id === 'home' ? process.env.HOME || process.env.USERPROFILE : undefined;
+  return name === '_' ? undefined : process.env[ps ? name.slice(4) : name];   // $_ is each shell's own
+}
+const OUT = '\0out:';   // in a variable map: this name is exported, so a `bash -c` knows it
+const UNKNOWN = '$\x03';   // in a text: a value nobody knows, no name of any shell
+/** The word a shell hands on, from its raw text: '..' as it stands, the rest with its variables filled in. */
+function given(raw, env, ps) {
+  const fill = (t) => substitutions(t).reduce((x, b) => x.split(`$(${b})`).join(UNKNOWN).split(`\`${b}\``).join(UNKNOWN), t)
+    .replace(ps ? /`([\s\S])|\$(?:\{((?:\w+:)?\w+)\}|((?:\w+:)?\w+)|\{[^}]*\})/g : /\\([$"`\\\n])|\$(?:\{(\w+)\}|(\w+)|\{[^}]*\})/g, (all, esc, a, b) => {
+      if (esc !== undefined) return esc;
+      const v = a || b ? lookup(a || b, env, ps) : null;
+      return v === null || v === undefined ? UNKNOWN : v;
+    });
+  return raw.replace(/'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|([^'"]+)/g, (all, plain, quoted, bare) => (plain !== undefined ? plain : fill(quoted !== undefined ? quoted : bare)));
+}
+/** PowerShell that runs a block elsewhere, or reaches a variable by another way than its name. */
+function unsurePs(cmd) {
+  if (/(?:^|[\s;{}|&(])(?:function|filter|workflow)\s+[\w:-]+|\bparam\s*\(|\[ref\]|\bvariable:|psvariable|sessionstate/i.test(cmd)) return true;
+  const bare = cmd.replace(/"(?:[^"`]|`[\s\S])*"|'[^']*'|\$\{[^}]*\}/g, '""');
+  for (const m of bare.matchAll(/\{/g)) if (!/(?:\)|@|(?:^|[\s;{}])(?:else|try|finally|do))$/i.test(bare.slice(0, m.index).trimEnd())) return true;
+  return false;
 }
 
 const KEYWORD = /^(?:do|then|else|elif|if|while|until|!|\{|\}|time)$/;
 const SHELL = /^(?:\S*\/)?(?:ba|z|da|k)?sh(?:\.exe)?$/;
 const CHANGE = /^\$?(\w+)(?:\+\+|--|[-+*\/]=|\[)/;   // n++, n+=1, n[0]=1
 const ANY = '\0any';   // in a variable map: a text this reader does not see may have set any name
-const SET_PS = /^\$(?:(?:env|script|global|local|private):)?(\w+)\s*=(?!=)\s*(.*)$/s;
+const SET_PS = /^(?:\[[\w.]+\]\s*)?\$\{?((?:\w+:)?\w+)\}?\s*=(?!=)\s*(.*)$/s;
 const FUNCTION = /(?:^|[\s;&|(){}])(?:function\s+[\w-]+|[\w-]+\s*\(\s*\)\s*[{(])/;
 const MARK = /\x01(\d+)\x01/g;
 const DECLARE = /^(?:export|declare|local|readonly|typeset)$/;
@@ -94,14 +120,16 @@ function touched(w, k, raw, arith, ps) {
   const change = CHANGE.exec(c); if (change) names.add(change[1]);
   if (ps) {
     const line = w.slice(k).join(' ');
-    if (/^[$[]/.test(line) && /=|\+\+|--/.test(line) && !SET_PS.test(line)) for (const m of line.matchAll(/\$\{?(?:\w+:)?(\w+)/g)) names.add(m[1]);
+    if (/^[$[]/.test(line) && /=|\+\+|--/.test(line) && !SET_PS.test(line)) for (const m of line.matchAll(/\$\{?((?:\w+:)?\w+)/g)) names.add(m[1]);
+    const head = SET_PS.exec(line);   // a second write inside the expression: $x = $n = 5
+    for (const m of (head ? head[2] : line).matchAll(/\$\{?((?:\w+:)?\w+)\}?\s*(?:(?:[-+*\/%]|\?\?)?=(?!=)|\+\+|--)|(?:\+\+|--)\$(\w+)/g)) names.add(m[1] || m[2]);
     if (/^(?:(?:set|new|clear|remove)-variable|[snr]v|clv)$/i.test(c)) ids(rest);
     for (const m of raw.matchAll(/\s-(?:\w+variable|[oepwi]v)\s+["']?\+?(\w+)/gi)) names.add(m[1]);   // -OutVariable n
     return { all: /^(?:\.|iex|invoke-expression)$/i.test(c), names };
   }
   if (arith) ids(w);
   if (/^(?:let|mapfile|readarray|getopts)$/.test(c) || (c === 'printf' && /^-v/.test(rest[0] || ''))) ids(rest.map((x) => x.replace(/^-v/, '')));
-  if (c === 'read') for (const x of rest) if (/^\w+$/.test(x)) names.add(x);
+  if (c === 'read' || c === 'unset') for (const x of rest) if (/^\w+$/.test(x)) names.add(x);
   if (DECLARE.test(c)) {
     const flags = rest.filter((x) => /^-/.test(x)).join('');
     if (flags.includes('n')) all = true;   // a second name for another variable
@@ -177,13 +205,14 @@ function targets(command, ps, cwd) {
   const every = [];   // the loops seen, by the number in their mark
   // a here-string is an argument of its command (`read n <<< 5`), unless it is a text a shell may run
   const cmd = ps ? plainPs(String(command || ''))
-    : String(command || '').replace(/<<<\s*("(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|]+)/g, (all, x) => (/\bmerge\b/.test(x) ? all : ' '));
+    : String(command || '').replace(/<<<\s*("(?:[^"\\]|\\[\s\S])*"|'[^']*'|[^\s;&|)]+)/g, (all, x) => (/\bmerge\b/.test(x) ? all : ' '));
   // a function runs where it is called, not where it stands: beside one, a name that is set in two places is unknown
   const twice = new Set();
   if (!ps && FUNCTION.test(cmd)) {
     const once = new Set();
-    for (const m of cmd.matchAll(/(?:^|[\s;&|(){}])(?:(\w+)\+?=|for\s+(\w+)\s)/g)) { const n = m[1] || m[2]; if (once.has(n)) twice.add(n); once.add(n); }
+    for (const m of cmd.matchAll(/(?:^|[\s;&|(){}])(?:(\w+)\+?=|(?:for|unset|read|export|declare|local|let|printf\s+-v)\s+(\w+))/g)) { const n = m[1] || m[2]; if (once.has(n)) twice.add(n); once.add(n); }
   }
+  const lost = ps && unsurePs(cmd);
   const readable = read(cmd, new Map(), cwd || process.cwd(), [], 0);
   // one call that names its number and whose clone is gone (`env -C <dir> gh pr merge 67 ... "$(gh pr view 67 -R o/r ...)"`):
   // the repo next to that number elsewhere in the line counts. For a single call only - next to another call it paired
@@ -200,7 +229,7 @@ function targets(command, ps, cwd) {
     if (depth > 4) return true;
     const doc = heredocs(text);
     const ok = walk(doc.text, env, dir, loops, depth);
-    if (!ok) { const t = lineTarget(doc.text); if (t) add(t); }
+    if (!ok) { const t = lineTarget(doc.text); if (t) add(t); else if (/\bgh(?:\.exe)?\s+pr\s+merge\b/i.test(doc.text)) put(out.unread, 'gh pr merge, in a text the reader cannot take apart'); }
     for (const body of doc.run) read(body, new Map(), null, [], depth + 1);
     return ok;
   }
@@ -210,10 +239,13 @@ function targets(command, ps, cwd) {
     const segs = shellSegments(cmd, ps);
     if (!segs) return false;
     const val = (x) => expand(x, env, ps);
-    const set = (name, v) => env.set(key(name, ps), twice.has(name) ? null : v);
+    const set = (name, v) => env.set(key(name, ps), lost || twice.has(name) ? null : v);
     const loops = [...outer]; const ends = [];   // ends: what `done`, `fi`, `esac` and `}` close
     const shells = []; const dirs = []; const seen = new Set();
     let pos = 0; let body = null; let apart = false;   // apart: behind && or ||, or a stage of a pipe
+    let chain = null;   // the variables in front of the first && or ||: what the rest sets holds inside the chain only
+    let either = false;   // ... and an || was in it
+    const over = () => { if (chain) env = join([chain, env]); chain = null; either = false; };
     // the variables after a part that ran in one of several ways, or not at all: only what all of them agree on
     const join = (ways) => {
       const all = new Map(ways[0]);
@@ -233,7 +265,7 @@ function targets(command, ps, cwd) {
       loops.splice(loops.indexOf(l), 1);
     };
     const change = (t) => {
-      if (t.all) { for (const n of env.keys()) if (!/^gh_repo$/i.test(n)) env.set(n, null); env.set(ANY, null); }
+      if (t.all) { for (const n of env.keys()) if (!/^(?:env:)?gh_repo$/i.test(n)) env.set(n, null); env.set(ANY, null); }
       for (const n of t.names) set(n, null);
     };
     const close = (kind) => { const i = ends.map((e) => e.kind).lastIndexOf(kind); return i < 0 ? null : ends.splice(i)[0]; };
@@ -241,13 +273,20 @@ function targets(command, ps, cwd) {
       const gap = cmd.slice(pos, w.spans[0][0]).replace(/#[^\n]*/g, '');
       if (!ps) {
         for (const [i, c] of [...gap].entries()) {   // `(( ))` is no shell of its own
-          if (c === '(') shells.push(gap[i + 1] === '(' || gap[i - 1] === '(' ? null : { env: new Map(env), dir });
-          else if (c === ')' && shells.length) { const s = shells.pop(); if (s) ({ env, dir } = s); }
+          if (c === '(') {
+            const own = gap[i + 1] !== '(' && gap[i - 1] !== '(';
+            if (own && !/&&|\|\|/.test(gap.slice(0, i))) over();
+            shells.push(own ? { env: new Map(env), dir, chain } : null);
+            if (own) chain = null;
+          } else if (c === ')' && shells.length) { const s = shells.pop(); if (s) ({ env, dir, chain } = s); }
         }
       }
       pos = w.spans[w.length - 1][1];
       const piped = /(?:^|[^|])\|&?\s*$/.test(gap) || /^\s*(?:\|(?!\|)|&(?![&>]))/.test(cmd.slice(pos));   // or in the background
       apart = piped || /&&|\|\|/.test(gap);
+      if (!/&&|\|\|/.test(gap) || KEYWORD.test(w[0]) || /^(?:for|select|case|esac|done|fi)$/.test(w[0])) over();
+      else if (!chain) chain = new Map(env);
+      if (/\|\|/.test(gap) && chain) { over(); chain = new Map(env); either = true; }   // from here on a value may be the one of either side
       if (ps && w[0] === '{') {
         if (body && body.values) set(body.name, `\x01${body.id}\x01`); else if (body) set(body.name, null);
         ends.push({ kind: '{', before: new Map(env), loop: body });
@@ -260,6 +299,10 @@ function targets(command, ps, cwd) {
         const e = close('{');
         if (e) { if (e.loop) end(e.loop); env = join([e.before, env]); if (e.loop) set(e.loop.name, null); }
         continue;
+      }
+      if (!ps && /;[;&]/.test(gap)) {   // the next branch of a `case` starts where the first did
+        const e = ends[ends.map((x) => x.kind).lastIndexOf('case')];
+        if (e) { e.ways.push(env); env = new Map(e.before); }
       }
       let k = 0;
       for (; k < w.length && KEYWORD.test(w[k]); k++) {
@@ -277,7 +320,9 @@ function targets(command, ps, cwd) {
       const c = w[k];
       const own = new Map(env); let here = dir;
       runs(w, k);
-      change(touched(w, k, cmd.slice(w.spans[0][0], pos), !ps && arithmetic(gap), ps));
+      const arith = !ps && arithmetic(gap);
+      change(touched(w, k, cmd.slice(w.spans[0][0], pos), arith, ps));
+      if (arith) continue;   // `(( n = 5 ))`: its names are unknown from here on, it is no assignment to read
       if (!ps && (c === 'for' || c === 'select')) {
         const inner = /^\s*\(\(\s*(\w+)/.exec(cmd.slice(pos));   // for ((n=5; ...))
         if (w[k + 2] === 'in' && c === 'for') begin(w[k + 1], listOf(w.slice(k + 3), w.spans.slice(k + 3).map(([a, b]) => cmd.slice(a, b)), env, ps), n);
@@ -295,22 +340,23 @@ function targets(command, ps, cwd) {
         if (e) { end(e.loop); if (!e.loop.name || e.apart || piped) env = join([e.before, env]); }   // a `while` may not have run at all
         continue;
       }
-      if (!ps && c === 'case') ends.push({ kind: 'case', before: new Map(env) });   // always joined
-      if (!ps && c === 'esac') { const e = close('case'); if (e) env = join([e.before, env]); continue; }
+      if (!ps && c === 'case') ends.push({ kind: 'case', before: new Map(env), ways: [] });   // always joined
+      if (!ps && c === 'esac') { const e = close('case'); if (e) env = join([e.before, ...e.ways, env]); continue; }
       if (!ps && c === 'fi') { const e = close('if'); if (e) env = join([...e.ways, env, ...(e.open || e.apart || piped ? [e.before] : [])]); continue; }
       const keep = (name, v) => {
-        const had = lookup(name, env, ps);
-        set(name, piped || (apart && had !== undefined && had !== v) ? null : v);
+        set(name, piped || (either && chain && lookup(name, env, ps) !== v) ? null : v);
       };
       if (ps) {
         const a = SET_PS.exec(w.slice(k).join(' '));
-        if (a) { keep(a[1], val(a[2])); continue; }
+        // a value that starts with a word is a command (`$n = if ...`): only the running command knows it
+        if (a) { const at = w.findIndex((x, i) => i >= k && /=$/.test(x)); keep(a[1], at >= 0 && /^[A-Za-z(@[]/.test(cmd.slice(...(w.spans[at + 1] || [0, 0]))) ? null : val(a[2])); continue; }
       }
       if (c === 'unset') { for (const x of w.slice(k + 1)) if (/^\w+$/.test(x)) keep(x, ''); continue; }
       const assign = (x, to) => { const a = /^(\w+)=([\s\S]*)$/.exec(x); if (a) to(a[1], val(a[2])); return Boolean(a); };
       const from = DECLARE.test(c) ? k + 1 : k;
       if (w.slice(from).every((x) => /^(?:\w+=|-)/.test(x) || from > k)) {   // nothing but assignments: they stay
-        for (const x of w.slice(from)) assign(x, keep);
+        const out = c === 'export' || (from > k && w.slice(from).some((x) => /^-\w*x/.test(x)));
+        for (const x of w.slice(from)) { assign(x, keep); if (out && /^\w/.test(x)) env.set(OUT + x.split('=')[0], true); }
         continue;
       }
       while (assign(w[k], (name, v) => own.set(key(name, ps), v))) k++;
@@ -331,21 +377,37 @@ function targets(command, ps, cwd) {
       function place(words, a, b) {
         for (let i = a; i < b; i++) {
           if (words[i] === '-C') here = into(here, val(words[i + 1] || ''));
-          else { const x = /^(\w+)=([\s\S]*)$/.exec(words[i]); if (x) own.set(key(x[1], ps), val(x[2])); }
+          else { const x = /^(\w+)=([\s\S]*)$/.exec(words[i]); if (x) { own.set(key(x[1], ps), val(x[2])); own.set(OUT + x[1], true); } }
         }
       }
-      /** The texts this segment runs: `$( )` with the variables and the directory of the shell around it, the text of a
-       *  `bash -c` with those of the call. */
+      /** The texts this segment runs: `$( )` with the variables and the directory of the shell around it, the text of an
+       *  `eval`, a `bash -c` or a `trap` as the shell hands it over. */
       function runs(words, a) {
         const text = cmd.slice(words.spans[0][0], pos);
         const list = ranTexts(text);
-        if (!list.length) return;
+        const raw = (i) => cmd.slice(...words.spans[i]);
+        const inside = substitutions(text);
+        for (const x of list) seen.add(x);
+        for (const x of inside) read(x, new Map(env), dir, loops, depth + 1);
+        let at = a;
+        while (/^(?:\w+=|command$|builtin$)/.test(words[at] || '')) at++;
+        const none = () => new Map([...env.keys(), ANY].map((name) => [name, null]));
+        if (!ps && words[at] === 'trap' && words.length > at + 2) { read(given(raw(at + 1), env, ps), none(), null, loops, depth + 1); return; }
+        if (list.length === inside.length && words[at] !== 'eval') return;
         const sh = words.findIndex((x, i) => i >= a && SHELL.test(x));
-        for (const x of list) {
-          seen.add(x);
-          if (sh >= 0) place(words, a, sh);
-          read(x, new Map(sh >= 0 ? own : env), sh >= 0 ? here : dir, loops, depth + 1);
-        }
+        const flag = sh < 0 ? -1 : words.findIndex((x, i) => i > sh && /^-\w*c\w*$/.test(x));
+        if (!ps && words[at] === 'eval') {
+          place(words, a, at);
+          read(words.slice(at + 1).map((x, i) => given(raw(at + 1 + i), env, ps)).join(' '), new Map(own), dir, loops, depth + 1);
+        } else if (flag > 0 && words[flag + 1] !== undefined) {
+          place(words, a, sh);
+          const known = none();
+          if (!ps) {
+            known.delete(ANY); if (own.has(ANY)) known.set(ANY, null);
+            for (const [n, v] of own) known.set(n, own.get(OUT + n) || process.env[n] !== undefined || v === null ? v : null);
+          }
+          read(given(raw(flag + 1), env, ps), known, here, loops, depth + 1);
+        } else for (const x of list.slice(inside.length)) read(x, none(), here, loops, depth + 1);
         here = dir;
       }
     }
@@ -358,7 +420,7 @@ function targets(command, ps, cwd) {
   function call(w, own, dir, env) {
     const words = w.map((x) => { const v = expand(x, env, ps); return v === null ? x : v; });
     const named = words.some((x) => /^(?:-[dmrs]*R|--repo(?:=|$))/.test(x));
-    const repo = lookup('GH_REPO', own, ps);
+    const repo = lookup(ps ? 'env:GH_REPO' : 'GH_REPO', own, ps);
     let rows = [[]];   // one row per value of the loops this call uses: [mark, value] pairs
     const used = [...new Set([...[...words, repo || '', dir || ''].join(' ').matchAll(MARK)].map((m) => Number(m[1])))].sort((a, b) => a - b);
     for (const id of used) {
@@ -374,7 +436,7 @@ function targets(command, ps, cwd) {
       if (t) add(t); else all = false;
     }
     if (all) return;
-    const said = w.join(' ').replace(/\s+/g, ' ').slice(0, 120);
+    const said = w.join(' ').replace(/[\x01-\x08]/g, '?').replace(/\s+/g, ' ').slice(0, 120);
     put(out.unread, said);
     if (!rows.length || selector(w).some((x) => expand(x, env, ps) === null)) put(out.blind, said);
   }
