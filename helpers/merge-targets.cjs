@@ -121,11 +121,12 @@ function heredocs(cmd) {
 }
 
 /** Is the file this line writes run by the rest of the command? By its name: the folder can be written another way there. */
+const RUN_WORD = /(?:(?:^|[\s;&|(])(?:(?:(?:ba|z|da|k)?sh|source|\.|exec|nohup|time|sudo|command)\s+(?:-\w+\s+)*)+|(?:^|[;&|(\n])\s*)["']?([^\s"';&|()<>]+)/g;
 function runLater(line, rest) {
+  const base = (x) => path.posix.basename(x.replace(/\\/g, '/'));
   const to = /(?:>>?\|?|\btee\s+(?:-a\s+)?)\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/.exec(line);
-  const name = to && path.posix.basename((to[1] || to[2] || to[3]).replace(/\\/g, '/')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return Boolean(name) && new RegExp(`(?:(?:^|[\\s;&|(])(?:(?:ba|z|da|k)?sh|source|\\.|exec|nohup|time|sudo|command)\\s+(?:-\\w+\\s+)*|(?:^|[;&|(\\n])\\s*)`
-    + `["']?(?:[^\\s"';&|()<>]*/)?${name}(?=["']?(?:[\\s;&|)]|$))`).test(rest());
+  const name = to && base(to[1] || to[2] || to[3]);
+  return Boolean(name) && [...rest().matchAll(RUN_WORD)].some((m) => base(m[1]) === name);
 }
 
 /** PowerShell in the form the walk reads: `@(5,6)` as `5,6`, each brace a line of its own (outside quotes and `${name}`). */

@@ -96,6 +96,7 @@ check('a redirect in front of the repo', `gh ${M} 5 --merge 2>&1 -R o/r`, 'o/r#5
 check('... and of the number', `gh ${M} > out.txt 5 &>all.txt -R o/r`, 'o/r#5', ...H);
 check('a script written and run in the same command', `cat > m.sh <<'E'\ngh ${M} 5 -R o/r --merge\nE\nbash m.sh`, 'o/r#5', ...H);
 check('... by its path', `cat <<'E' > /tmp/x/m.sh\ngh ${M} 5 -R o/r\nE\nchmod +x /tmp/x/m.sh && /tmp/x/m.sh`, 'o/r#5', ...H);
+check('... behind sudo and a flag', `cat > m.sh <<'E'\ngh ${M} 5 -R o/r\nE\nsudo bash -x ./m.sh`, 'o/r#5', ...H);
 check('control: a script written, another one run', `cat > m.sh <<'E'\ngh ${M} 5 -R o/r\nE\nbash other.sh`, '', ...H);
 check('a run heredoc with a heredoc inside', `bash <<'E'\ngh ${M} 5 -R o/r --body "$(cat <<'X'\nhi\nX\n)"\nE`, 'o/r#5', ...H);
 check('a heredoc piped into a shell', `cat <<'E' | bash\ngh ${M} 5 -R o/r\nE`, 'o/r#5', ...H);
