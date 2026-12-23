@@ -153,10 +153,60 @@ CHECKS = [
     # behind another one is still read. A domain label takes the letters and digits of every script, not ASCII alone
     # (2026-12-23): under a domain with an umlaut the match ended before the umlaut and the rest carried no @, so such
     # an address was no finding at all. The underscore stays out as before (`A@B_inv.dot` in code is no address).
-    ("email", re.compile(r"[A-Za-z0-9._%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
+    # The part before the @ takes them too: a name that ends in an accented letter, or is written in Cyrillic, left no
+    # part before the @ and was no finding either (second read of #1262).
+    ("email", re.compile(r"[\w.%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
 ]
+# zero width non-joiner and joiner (inside words of Persian and Indic scripts); soft hyphen, zero width space and word
+# joiner (copies from web pages)
+_INSIDE_A_WORD = "\u200c\u200d\u00ad\u200b\u2060"
+# What a mark is read as: a letter for the pattern and for the classes of the allow list, and one that no reserved name
+# is spelled with. Read as a plain a, a domain written like a reserved name with a mark where its a stands was read as
+# that name and passed (second read of this change, 2026-12-23). U+00AA has no other case, so ignoring case changes nothing.
+_AS_LETTER = "\u00aa"
+
+
+def _mail_text(line):
+    """A line as the mail check reads it: (the composed text, the same text with every mark that belongs to a letter
+    read as a letter). Both have the same length, so the span of a match on the second cuts the first.
+
+    A letter written with a combining mark (macOS file names, some copies) is the same letter: the line is composed
+    first, or the match ends at the mark and the address is no finding. A mark that has no composed form (the vowel
+    signs of Indic scripts) is read as a letter where it follows a letter or a digit, an invisible character of
+    _INSIDE_A_WORD where it stands between two of them. Anywhere else they stay what they are, and so do the marks that
+    belong to no word at all, a variation selector and an enclosing mark: the selector behind an emoji in front of an
+    address is no part of its name, a keycap no name, a soft hyphen behind an address none of its domain.
+    """
+    text = unicodedata.normalize("NFC", line)
+    if text.isascii():
+        return text, text
+    # Behind an invisible character the word goes on when what follows, past further invisible characters, is a letter,
+    # a digit, the @ (the end of a name is still inside the address) or the full stop in front of the next label. Read
+    # in one pass from the end, so a long run of them is read once.
+    goes_on = [False] * (len(text) + 1)
+    if any(c in text for c in _INSIDE_A_WORD):
+        for i in range(len(text) - 1, -1, -1):
+            c = text[i]
+            goes_on[i] = goes_on[i + 1] if c in _INSIDE_A_WORD else (
+                c.isalnum() or c == "@" or (c == "." and text[i + 1:i + 2].isalnum()))
+    read, in_word = [], False
+    for i, c in enumerate(text):
+        kind = unicodedata.category(c)
+        if kind[0] == "M":
+            in_word = in_word and kind != "Me" and not ("\ufe00" <= c <= "\ufe0f" or "\U000e0100" <= c <= "\U000e01ef")
+            read.append(_AS_LETTER if in_word else c)
+        elif c in _INSIDE_A_WORD:
+            in_word = in_word and goes_on[i + 1]
+            read.append(_AS_LETTER if in_word else c)
+        else:
+            read.append(c)
+            in_word = c.isalnum()
+    return text, "".join(read)
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
+# Asked with the lower-cased text, never with IGNORECASE: that flag lets the dotless i, the dotted capital I and the long
+# s stand for i and s, and since a domain is read in every script a look-alike of an allowed name (a GitHub name with a
+# dotless i) passed as that name (measured 2026-12-23).
 ALLOWED_EMAILS = re.compile(
     r"^(?:\d+\+[\w.-]+@users\.noreply\.github\.com|[\w.-]+@users\.noreply\.github\.com"
     r"|(?:noreply|support|git)@github\.com|noreply@anthropic\.com"
@@ -164,7 +214,7 @@ ALLOWED_EMAILS = re.compile(
     # file names, not addresses: `Maker@Type.gdtf` (lamp files), `logo@2x.png`. Only endings that are no top-level domain
     # (IANA root zone, read 2026-12-23) - .py, .sh, .md, .zip and .mov are, they stay findings,
     # and so does an address inside a longer name (`a@mail.net.xml`).
-    r"|[^@]*@[\w-]+\.(?:gdtf|mvr|pxml|xml|png|jpe?g|gif|webp|svg))$", re.I)
+    r"|[^@]*@[\w-]+\.(?:gdtf|mvr|pxml|xml|png|jpe?g|gif|webp|svg))$")
 # Empty lists must contribute NO pattern — "|".join([]) compiles to "" and an
 # empty regex matches every line (measured while building this: full-tree false red).
 def add_instance_checks(root):
@@ -299,13 +349,7 @@ def main() -> int:
                 text = _mask_accounts(line) if name in ("person", "instance") else line
                 read = text
                 if name == "email":
-                    # A letter written with a combining mark (macOS file names, some copies) is the same letter: it is
-                    # composed first, or the match ends at the mark and the address is no finding. A mark that has no
-                    # composed form (the vowel signs of Indic scripts) is read as a letter, one for one, so a match's
-                    # span still cuts the real text.
-                    text = unicodedata.normalize("NFC", text)
-                    read = text if text.isascii() else "".join(
-                        "a" if unicodedata.category(c)[0] == "M" else c for c in text)
+                    text, read = _mail_text(text)
                 for match in pattern.finditer(read):
                     hit = text[match.start():match.end()]
                     if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
@@ -314,7 +358,10 @@ def main() -> int:
                         continue
                     if name == "mac" and ALLOWED_MACS.match(hit):
                         continue
-                    if name == "email" and ("@" not in hit or ALLOWED_EMAILS.match(hit)):
+                    # the allow list reads what the pattern read: with the marks as letters, or a file name or a
+                    # reserved name with a vowel sign in it is no longer known to it
+                    if name == "email" and ("@" not in hit
+                                            or ALLOWED_EMAILS.match(read[match.start():match.end()].lower())):
                         continue
                     if REDACT and name in ("person", "instance", "email"):
                         hit = f"<redacted {len(hit)} chars>"
