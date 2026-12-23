@@ -32,6 +32,7 @@ function flagValue(w, i, names) {
   for (const f of names) {
     if (t === f) return w[i + 1] || '';
     if (f.startsWith('--') && t.startsWith(f + '=')) return t.slice(f.length + 1);
+    if (!f.startsWith('--') && t.startsWith(f)) return t.slice(2).replace(/^=/, '');   // `-Ro/r`
   }
   return null;
 }
