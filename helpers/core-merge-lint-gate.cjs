@@ -186,7 +186,7 @@ function stackedOn(base, repo) {
   if (!base || base === 'main') return false;
   try {
     const raw = process.env.CORE_MERGE_LINT_REFS ? process.env.CORE_MERGE_LINT_OPEN || '[]'
-      : execFileSync('gh', ['pr', 'list', '-R', repo, '--state', 'open', '--head', base, '--json', 'headRefName,isCrossRepository'],
+      : execFileSync('gh', ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--head', base, '--json', 'headRefName,isCrossRepository'],
         { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
     return JSON.parse(raw).some((p) => p.headRefName === base && p.isCrossRepository === false);
   } catch (e) { return false; } // CHECK-OK: unread keeps the stamp demand (strict side)
