@@ -122,6 +122,29 @@ case "$small" in *"(model"*|*600k*) bad "window above the model's own named: $sm
 printf '%s\n' '{"autoCompactWindow":"auto"}' > "$CW/.claude/settings.json"
 case "$(usage m-2)" in *"Ctx 42% of 1M"*) ok "statusline: \"auto\" names no window";; *) bad "auto read as a window: $(usage m-2)";; esac
 rm -rf "$CW"
+# the mode tile reads what was appended, not the transcript again (2026-12-23), and shows a change in the next line
+MB="$X/modebrain"; mkdir -p "$MB/helpers" "$MB/tmp"; cp "$ROOT"/helpers/*.cjs "$MB/helpers/"
+TRM="$MB/6d6f6465-0000.jsonl"
+modeline() { printf '{"model":{"display_name":"test"},"workspace":{"project_dir":"%s"},"transcript_path":"%s"}' "$XN/modebrain" "$XN/modebrain/6d6f6465-0000.jsonl" \
+  | HOME="$XN/nohome" USERPROFILE="$XN/nohome" TMPDIR="$XN/modebrain/tmp" TEMP="$XN/modebrain/tmp" TMP="$XN/modebrain/tmp" node "$(resolve helpers/statusline.cjs)" 2>/dev/null; }
+says() { printf '{"type":"user","timestamp":"2026-12-23T10:0%s:00.000Z","message":{"role":"user","content":"%s"},"origin":{"kind":"human"}}\n' "$1" "$2" >> "$TRM"; }
+shows() { case "$(modeline)" in *"[1;38;2;$1m$2"*) ok "$3";; *) bad "$3 - shown: $(modeline | tr -d '\033')";; esac; }
+says 1 "please fix the parser"
+shows '150;255;190' INTERACTIVE "mode tile: interactive without a mode word"
+says 2 "work the list on your own, autonomously"
+shows '199;125;255' AUTONOMOUS "mode tile: the appended order shows in the next line"
+printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"UNREAD-OUTPUT ask mode"}]}}\n' >> "$TRM"
+shows '199;125;255' AUTONOMOUS "mode tile: tool output switches nothing"
+COPY="$(find "$MB/tmp" -name '6d6f6465-0000.jsonl')"
+{ [ -n "$COPY" ] && ! grep -q UNREAD-OUTPUT "$COPY" && grep -q autonomously "$COPY"; } && ok "mode tile: the short copy leaves tool output out" || bad "no short copy, or tool output in it: '$COPY'"
+# proof that the old part is not read again: it is overwritten in place, same length, and the mode stays
+node -e 'const fs=require("fs"),p=process.argv[1]; fs.writeFileSync(p, fs.readFileSync(p,"utf8").replace("autonomously","xxxxxxxxxxxx").replace("on your own","xxxxxxxxxxx"))' "$XN/modebrain/6d6f6465-0000.jsonl"
+shows '199;125;255' AUTONOMOUS "mode tile: only the appended part is read"
+says 3 "ask mode"
+shows '150;255;190' INTERACTIVE "mode tile: the off-word shows in the next line"
+: > "$TRM"; says 4 "please fix the parser"
+shows '150;255;190' INTERACTIVE "mode tile: a shorter transcript is read from the start"
+rm -rf "$MB"
 case "$(ctxline 63)" in *"context high"*|*" of "*) bad "warning or window without a size: $(ctxline 63)";; *"Ctx 63%"*) ok "statusline without a window size shows the percentage alone, no warning";; *) bad "no Ctx at 63 %";; esac
 
 # --- statusline run mode (2026-10-29): the latch of autonomous-mode.cjs at the right end ---------
