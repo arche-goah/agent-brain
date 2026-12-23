@@ -90,7 +90,21 @@ mkdir -p "$SP/plugins/cache/mkt/brain-core/1.0.0/skills/a" "$SP/plugins/cache/mk
 touch "$SP/plugins/cache/mkt/brain-core/1.0.0/skills/a/SKILL.md" "$SP/plugins/cache/mkt/suite-x/1.0.0/skills/b/SKILL.md"
 printf '{}
 ' > "$SP/plugins/cache/mkt/suite-x/1.0.0/.mcp.json"
-( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 )
+# checks 3 and 4 read the core plugin installed for THIS brain, not the first folder of that name in the cache
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+CORE6="$SP/plugins/cache/mkt/brain-core/1.0.0"; OTHER6="$SP/plugins/cache/aaa/brain-core/0.1.0"
+mkdir -p "$CORE6/.claude-plugin" "$CORE6/output-styles" "$OTHER6/.claude-plugin" "$OTHER6/output-styles" "$OTHER6/skills/z"
+printf '{"name": "brain-core"}\n' | tee "$CORE6/.claude-plugin/plugin.json" > "$OTHER6/.claude-plugin/plugin.json"
+touch "$OTHER6/output-styles/caveman.md" "$OTHER6/skills/z/SKILL.md"
+printf '{"enabledPlugins": {"brain-core@mkt": true}}\n' > "$B6/.claude/settings.json"
+rec6() { printf '{"plugins": {"brain-core@mkt": [{"scope": "project", "projectPath": "%s", "installPath": "%s"}%s]}}\n' "$(native "$T/elsewhere")" "$(native "$OTHER6")" "$1" > "$SP/plugins/installed_plugins.json"; }
+run6() { ( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 ); }
+rec6 ""; run6
+grep -q "3 Plugin skills — core=MISSING" "$B6/docs/maintenance/$NAME" && ok "a core plugin installed for another project only is missing here" || bad "another project's plugin counted: $(grep -a ' 3 Plugin skills' "$B6/docs/maintenance/$NAME")"
+rec6 ", {\"scope\": \"user\", \"installPath\": \"$(native "$CORE6")\"}"; run6
+grep -qa "FAIL *4 Output style" "$B6/docs/maintenance/$NAME" && ok "the other project's output style does not count" || bad "check 4: $(grep -a ' 4 Output style' "$B6/docs/maintenance/$NAME")"
+touch "$CORE6/output-styles/caveman.md"; run6
+grep -qa "OK *4 Output style" "$B6/docs/maintenance/$NAME" && ok "the output style of this brain's core plugin is found" || bad "check 4: $(grep -a ' 4 Output style' "$B6/docs/maintenance/$NAME")"
 grep -q "3 Plugin skills — core=present, suites=present (suite-x )" "$B6/docs/maintenance/$NAME" 2>/dev/null   && ok "space in path: suite found by its name"   || bad "space in path: $(grep ' 3 Plugin skills' "$B6/docs/maintenance/$NAME" 2>/dev/null)"
 
 # --- 7 check 12: shared-memory self — skip without a checkout, red unset, green set ----
