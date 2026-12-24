@@ -80,8 +80,9 @@ function closing(cmd, from, ps) {
   return cmd.length;
 }
 
-/** `here`: a heredoc or here-string operator is read as the redirect it is (for the words of ONE line); without it such a
- *  command is not readable (null), because its body is no command. */
+/** `here`: only the first command is read, and a heredoc or here-string operator is the redirect it is. The reader finds the
+ *  end of that command itself, so nothing behind it - a heredoc's body, the next command - has a say. Without it a command
+ *  with a heredoc is not readable (null), because its body is no command. */
 function shellSegments(cmd, ps, here) {
   const segs = [Object.assign([], { spans: [], redirects: [] })];
   let word = null; // null = between words
@@ -89,7 +90,7 @@ function shellSegments(cmd, ps, here) {
   let q = '';
   const cur = () => segs[segs.length - 1];
   // a redirect in the word, seen while the quotes are still known: `keep` is the word in front of it (null = none, `2>`),
-  // `fd` a word only some shells take for a file number (`{a}>` in bash 4, `12>` in bash and not in zsh), `opEnd` the length
+  // `fd` a word only some shells take for a file number (`{a}>`: not bash 3 nor PowerShell; `12>`: not zsh; `*>`: PowerShell alone), `opEnd` the length
   // of the word behind its last operator (nothing after it = the next word is the file)
   let redirect = null;
   const begin = (i) => { if (word === null) { word = ''; start = i; } };
@@ -100,6 +101,7 @@ function shellSegments(cmd, ps, here) {
     }
     word = null; redirect = null;
   };
+  const done = () => here && cur().length > 0;
   const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
@@ -130,20 +132,25 @@ function shellSegments(cmd, ps, here) {
     if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
     if (c === '<' && cmd[i + 1] === '<' && !here) return null; // heredoc / here-string
     if (c === '#' && word === null) {
+      if (done()) return [cur()];
       while (i < cmd.length && cmd[i] !== '\n') i++;
       next();
       continue;
     }
+    // PowerShell: everything behind `--%` goes to the program as it stands
+    if (ps && /[<>&]/.test(c) && cur().includes('--%')) { begin(i); word += c; continue; }
     // `2>&1`, `>&2` and `&>file` are redirects: the command goes on behind them
     if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>') push(i); begin(i); word += c; if (redirect) redirect.opEnd = word.length; continue; }
-    if (c === '\n' || /[;&|()]/.test(c)) { push(i); next(); continue; }
+    if (c === '\n' || /[;&|()]/.test(c)) { push(i); if (done()) return [cur()]; next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
-    if (redirect && c === '-' && /<<$/.test(word) && redirect.opEnd === word.length) redirect.opEnd++;   // `<<- E`
-    // PowerShell: a backtick makes the sign a letter, and so does everything behind `--%`
-    if (/[<>]/.test(c) && !(ps && (cmd[i - 1] === '`' || cur().includes('--%')))) {
+    if (redirect && c === '-' && /<<$/.test(word) && word.length === redirect.opAt + 2 && redirect.opEnd === word.length) redirect.opEnd++;   // `<<- E`
+    // PowerShell: a backtick makes the sign a letter
+    if (/[<>]/.test(c) && !(ps && cmd[i - 1] === '`')) {
       const bare = word === cmd.slice(start, i).replace(ps ? /`\r?\n/g : /\\\r?\n/g, '') && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
-      redirect = redirect || { keep: bare ? null : word, fd: bare && /^(?:\d\d+|\{\w+\})$/.test(word) ? word : null };
+      redirect = redirect || { keep: bare ? null : word, fd: bare && (/^(?:\d\d+|\{\w+\})$/.test(word) || (word === '*' && !ps)) ? word : null };
+      if (redirect.last !== i - 1) redirect.opAt = word.length;   // where this operator begins
+      redirect.last = i;
       redirect.opEnd = word.length + 1;
     }
     word += c;
@@ -155,16 +162,23 @@ function shellSegments(cmd, ps, here) {
 
 /** The words of a segment from `from` on as the program gets them: without redirects and their files. `'x>'` is a word, `x >` is
  *  not, and only the segment still knows which (Windows review of #1291: cut from the unquoted words, a push option that
- *  ends in `>` took the remote with it). `keepFd`: as a shell reads it that takes `{a}>` or `12>` for a word and a redirect. */
-function withoutRedirects(seg, from = 0, keepFd = false) {
+ *  ends in `>` took the remote with it). `keepFd`: which of the words in front of a sign this shell does not take for a file number. */
+function withoutRedirects(seg, from = 0, keepFd = null) {
   const out = [];
   for (let i = from; i < seg.length; i++) {
     const r = seg.redirects[i];
     if (!r) { out.push(seg[i]); continue; }
-    if (r.keep !== null) out.push(r.keep); else if (keepFd && r.fd) out.push(r.fd);
+    if (r.keep !== null) out.push(r.keep); else if (keepFd && r.fd && keepFd.test(r.fd)) out.push(r.fd);
     while (seg.redirects[i] && seg.redirects[i].open) i++;   // `> a> b`: the file's word may open the next redirect
   }
   return out;
+}
+
+/** Every way a shell reads those words: bash 4 first, then those to whom `{a}>`, `12>` or `*>` is a word and a redirect, where
+ *  the segment has such a form. */
+function redirectReadings(seg, from = 0) {
+  const odd = [/^\{/, /^\d/, /^\*/].filter((rx) => seg.redirects.some((r) => r && r.fd && rx.test(r.fd)));
+  return [withoutRedirects(seg, from), ...odd.map((rx) => withoutRedirects(seg, from, rx))];
 }
 
 const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);
@@ -464,4 +478,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, withoutRedirects, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

@@ -266,6 +266,32 @@ pprobe "a redirect of all streams" "*>log origin HEAD:main" block
 pprobe "a sign behind a backtick is a letter" "-ox\`> origin HEAD:main" block
 pprobe "... and so is every one behind --%" "--% -ox> origin HEAD:main" block
 pprobe "control: a member with a redirect" "origin HEAD:fix/m 2>&1" allow
+pprobe "... and an & with them" "--% -o x&>y origin HEAD:main" block
+# the reader finds the end of the push, not the pattern (second own read of #1291): each of these passed at 1c60fa77
+for w in "-o \"a\\\"b\" origin HEAD:fix/m && $P -o \"c\" origin HEAD:main" "-o it\\'s origin HEAD:fix/m; $P -o it\\'s origin HEAD:main" "origin HEAD:fix/m -o x\\>\\| $P origin HEAD:main" \
+  "--push-option=x\\> origin HEAD:main -o \"a\\\";b\"" "-o x\\> origin HEAD:main -o \"a\\\";b\"" "-o {a}>log origin HEAD:main" "-o 12>log origin HEAD:main" "origin 2\\
+>log HEAD:main" ">log origin HEAD:main"; do
+  mprobe "with a heredoc behind it: $w" "$P $w <<E
+it's a body
+E" block
+done
+mprobe "a here-string of a dash" "$P <<<- origin HEAD:main" block
+mprobe "... behind the remote" "$P origin <<<- HEAD:main" block
+mprobe "an empty here-string with a heredoc glued to it" "$P <<<\"\"<<- E origin HEAD:main" block
+mprobe "a heredoc in a substitution, then the refspec" "$P -o \"\$(cat <<E
+x
+E
+)\" origin HEAD:fix/m; $P origin HEAD:main 2>/dev/null" block
+mprobe "both kinds of file number in one push" "$P -o {a}>log 12>log origin HEAD:main" block
+mprobe "a star is no file number in a shell" "$P -o *>log origin HEAD:main" block
+mprobe "control: a member's bare push, main in the next line" "cat <<E
+x
+E
+$P
+echo origin main" allow
+mprobe "control: a member's push, main in the body" "$P origin HEAD:fix/m <<E && echo origin main
+it's origin HEAD:main
+E" allow
 rg checkout -q fix/m; o=$(hook "$P origin main" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G"); case "$o" in *"is not: run it in a worktree"*) ok "the advice says when the commit is not checked out";; *) bad "advice: $o";; esac
 mprobe "control: two refspecs of members" "$P origin HEAD:fix/m HEAD:fix/z" allow
 [ $fail -eq 0 ] && echo "core-merge-lint-gate: all passed" || echo "core-merge-lint-gate: FAILED"

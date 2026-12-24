@@ -19,13 +19,13 @@
  *         `unresolved: true` (its dir is then a guess)
  *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call,
  *         plain = args as git gets them, without redirects and their files,
- *         other = the same as a shell reads it that takes `{a}>` or `12>` for a word (only where that differs)
+ *         readings = the same in every way a shell reads it (`{a}>` and `12>` are a word to some), plain first
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
  */
 const path = require('path');
 const os = require('os');
-const { shellSegments, withoutRedirects, nativePath } = require('./published-text.cjs');
+const { shellSegments, redirectReadings, nativePath } = require('./published-text.cjs');
 
 const DIR_SH = /^(?:cd|pushd)$/;
 const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
@@ -173,9 +173,9 @@ function gitCalls(cmd, cwd, ps) {
       j += 1;
     }
     if (j >= words.length) continue;
-    const call = { dir: here, sub: words[j], args: words.slice(j + 1), plain: withoutRedirects(w, i + j + 1), words };
+    const call = { dir: here, sub: words[j], args: words.slice(j + 1), readings: redirectReadings(w, i + j + 1), words };
+    call.plain = call.readings[0];
     if (unres) call.unresolved = true;
-    if (w.redirects.some((r) => r && r.fd)) call.other = withoutRedirects(w, i + j + 1, true);
     out.push(call);
   }
   return out;
