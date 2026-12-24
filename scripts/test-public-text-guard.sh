@@ -110,6 +110,12 @@ expect "-c user.email=<private address> blocks"             block "$T/pubclone" 
 expect "--author=<named> in a private clone passes (control)" allow "$T/privclone" 'git commit --author="Zorbalina Example <z@example.org>" -m "clean"'
 pse=$(json=$(CMD='$env:GIT_AUTHOR_NAME = "Zorbalina Example"; git commit -m clean' CWD="$NT/pubclone" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))'); printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; echo $?)
 [ "$pse" = 2 ] && ok "PowerShell \$env:GIT_AUTHOR_NAME = <named> blocks" || bad "PowerShell \$env:GIT_AUTHOR_NAME = <named> blocks (rc=$pse)"
+# PowerShell's --% takes the text as it stands, but not past a && (own read of #1291: a comment behind one went out unread)
+for c in 'git fetch --% origin && gh pr comment 1 -R o/pub --body "thanks zorbalina"' "git status '--%' & gh pr comment 1 -R o/pub --body \"thanks zorbalina\""; do
+  json=$(CMD="$c" CWD="$NT" node -e 'process.stdout.write(JSON.stringify({tool_name: "PowerShell", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))')
+  printf '%s' "$json" | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" >/dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "PowerShell, a comment behind --%: ${c%% gh*}" || bad "PowerShell, a comment behind --% passed (rc=$rc): ${c%% gh*}"
+done
 # The mask rule lives in ONE place, scripts/leak-scan.py mask_accounts(); the guard's JS copy is held equal to it here.
 for s in "thanks @Zorbalina-lights" "zorbalina-lights and zorbalina" "x-Zorbalina-lights" "Zorbalina-lightsx" "ZORBALINA-LIGHTS!"; do
   js=$(node -e 'process.stdout.write(require(process.argv[1]).maskAccounts(process.argv[2], ["Zorbalina-lights", "zorbalina"], ["zorbalina"]))' "$(native "$GATE")" "$s")

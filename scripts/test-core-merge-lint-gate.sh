@@ -267,9 +267,14 @@ pprobe "a sign behind a backtick is a letter" "-ox\`> origin HEAD:main" block
 pprobe "... and so is every one behind --%" "--% -ox> origin HEAD:main" block
 pprobe "control: a member with a redirect" "origin HEAD:fix/m 2>&1" allow
 pprobe "... and an & with them" "--% -o x&>y origin HEAD:main" block
+pverdict() { verdict "PowerShell: $1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:"PowerShell",tool_input:{command:process.argv[1]}}))' "$2" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+# && ends what --% takes as it stands, and a --% in quotes takes nothing (third own read of #1291)
+pverdict "a push behind && after --%" "git fetch --% origin && $P origin HEAD:main" block
+pverdict "... after a --% in quotes" "git fetch '--%' && $P origin HEAD:main" block
+pprobe "a redirect after a --% in quotes" "'--%' 2>log origin HEAD:main" block
 # the reader finds the end of the push, not the pattern (second own read of #1291): each of these passed at 1c60fa77
 for w in "-o \"a\\\"b\" origin HEAD:fix/m && $P -o \"c\" origin HEAD:main" "-o it\\'s origin HEAD:fix/m; $P -o it\\'s origin HEAD:main" "origin HEAD:fix/m -o x\\>\\| $P origin HEAD:main" \
-  "--push-option=x\\> origin HEAD:main -o \"a\\\";b\"" "-o x\\> origin HEAD:main -o \"a\\\";b\"" "-o {a}>log origin HEAD:main" "-o 12>log origin HEAD:main" "origin 2\\
+  "--push-option=x\\> origin HEAD:main -o \"a\\\";b\"" "-o x\\> origin HEAD:main -o \"a\\\";b\"" "-o {a}>log origin HEAD:main" "-o 12>log origin HEAD:main" "2> >(cat) origin HEAD:main" "origin 2> >(cat) HEAD:main" "-o <(cat) origin HEAD:main" "-o {a}>log origin -o *>log HEAD:main" "origin 2\\
 >log HEAD:main" ">log origin HEAD:main"; do
   mprobe "with a heredoc behind it: $w" "$P $w <<E
 it's a body

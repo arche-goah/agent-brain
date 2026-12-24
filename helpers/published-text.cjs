@@ -101,6 +101,8 @@ function shellSegments(cmd, ps, here) {
     }
     word = null; redirect = null;
   };
+  // PowerShell: behind a `--%` that stands without quotes a sign is a letter, up to the line's end, a `|` or a `&&`
+  const verbatim = () => ps && cur().some((w, k) => w === '--%' && cmd.slice(...cur().spans[k]) === '--%');
   const done = () => here && cur().length > 0;
   const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));
   for (let i = 0; i < cmd.length; i++) {
@@ -109,7 +111,9 @@ function shellSegments(cmd, ps, here) {
     // a backslash before a newline is a line continuation: the shell removes both (review of agent-brain #680,
     // 2026-11-26, Windows: `gh \` + `pr comment 5 --body x` on the next line read as the word "\npr", no gh post)
     if (c === '\\' && !ps && (cmd[i + 1] === '\n' || (cmd[i + 1] === '\r' && cmd[i + 2] === '\n'))) {
-      i += cmd[i + 1] === '\r' ? 2 : 1;
+      const end = i + (cmd[i + 1] === '\r' ? 2 : 1);
+      if (redirect && redirect.last === i - 1) redirect.last = end;   // an operator goes on over the line's end
+      i = end;
       continue;
     }
     // PowerShell's continuation is a backtick before the newline (second read of #1231: the `-R` on the next line was lost)
@@ -137,16 +141,21 @@ function shellSegments(cmd, ps, here) {
       next();
       continue;
     }
-    // PowerShell: everything behind `--%` goes to the program as it stands
-    if (ps && /[<>&]/.test(c) && cur().includes('--%')) { begin(i); word += c; continue; }
     // `2>&1`, `>&2` and `&>file` are redirects: the command goes on behind them
-    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>') push(i); begin(i); word += c; if (redirect) redirect.opEnd = word.length; continue; }
+    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>' && !verbatim()) push(i); begin(i); word += c; if (redirect) redirect.opEnd = word.length; continue; }
+    // `<(cmd)` and `>(cmd)` are one word, the file they stand for
+    if (here && c === '(' && /^[<>]$/.test(word || '') && /[<>]/.test(cmd[i - 1])) {
+      const j = closing(cmd, i, ps);
+      if (j >= cmd.length) return null;
+      word += cmd.slice(i, j + 1); redirect = null; i = j;
+      continue;
+    }
     if (c === '\n' || /[;&|()]/.test(c)) { push(i); if (done()) return [cur()]; next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
     if (redirect && c === '-' && /<<$/.test(word) && word.length === redirect.opAt + 2 && redirect.opEnd === word.length) redirect.opEnd++;   // `<<- E`
-    // PowerShell: a backtick makes the sign a letter
-    if (/[<>]/.test(c) && !(ps && cmd[i - 1] === '`')) {
+    // PowerShell: a backtick makes the sign a letter too
+    if (/[<>]/.test(c) && !(ps && (cmd[i - 1] === '`' || verbatim()))) {
       const bare = word === cmd.slice(start, i).replace(ps ? /`\r?\n/g : /\\\r?\n/g, '') && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
       redirect = redirect || { keep: bare ? null : word, fd: bare && (/^(?:\d\d+|\{\w+\})$/.test(word) || (word === '*' && !ps)) ? word : null };
       if (redirect.last !== i - 1) redirect.opAt = word.length;   // where this operator begins
@@ -177,8 +186,9 @@ function withoutRedirects(seg, from = 0, keepFd = null) {
 /** Every way a shell reads those words: bash 4 first, then those to whom `{a}>`, `12>` or `*>` is a word and a redirect, where
  *  the segment has such a form. */
 function redirectReadings(seg, from = 0) {
-  const odd = [/^\{/, /^\d/, /^\*/].filter((rx) => seg.redirects.some((r) => r && r.fd && rx.test(r.fd)));
-  return [withoutRedirects(seg, from), ...odd.map((rx) => withoutRedirects(seg, from, rx))];
+  const odd = ['{', '\\d', '*'].filter((c) => seg.redirects.some((r) => r && r.fd && (c === '\\d' ? /^\d/.test(r.fd) : r.fd[0] === c)));
+  const sets = odd.reduce((all, c) => all.concat(all.map((x) => x + c)), ['']).slice(1);   // alone and together
+  return [withoutRedirects(seg, from), ...sets.map((x) => withoutRedirects(seg, from, new RegExp(`^[${x}]`)))];
 }
 
 const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);
