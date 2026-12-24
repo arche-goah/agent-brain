@@ -88,6 +88,7 @@ function shellSegments(cmd, ps, here) {
   let word = null; // null = between words
   let start = -1;
   let q = '';
+  let i = 0;
   const cur = () => segs[segs.length - 1];
   // a redirect in the word, seen while the quotes are still known: `keep` is the word in front of it (null = none, `2>`),
   // `fd` a word only some shells take for a file number (`{a}>`: not bash 3 nor PowerShell; `12>`: not zsh; `*>`: PowerShell alone), `opEnd` the length
@@ -97,15 +98,25 @@ function shellSegments(cmd, ps, here) {
   const push = (end) => {
     if (word !== null) {
       cur().push(word); cur().spans.push([start, end]);
-      cur().redirects.push(redirect && { keep: redirect.keep, fd: redirect.fd, open: redirect.opEnd === word.length });
+      cur().redirects.push(redirect && { keep: redirect.keep, fd: redirect.fd, open: redirect.opEnd === word.length, lit: redirect.lit });
     }
     word = null; redirect = null;
   };
   // PowerShell: behind a `--%` that stands without quotes a sign is a letter, up to the line's end, a `|` or a `&&`
   const verbatim = () => ps && cur().some((w, k) => w === '--%' && cmd.slice(...cur().spans[k]) === '--%');
+  // PowerShell: a sign opens a redirect at the start of a word, behind a stream number, `*` or `2>&1`, and behind a quoted
+  // text; inside a bare word it is a letter (`-ox>`, `x<<`), and the next word stays a word (measured on Windows PowerShell
+  // 5.1, review of #1291). 1 = a letter as measured, 2 = a quote or a bracket closes in front of it (`-o'x'>`, not measured).
+  // The reading as a redirect counts beside it, so no push goes free on this.
+  const letter = () => ps && (cmd[i - 1] === '`' || verbatim());
+  const lit = () => {
+    if (!ps || word === null || (redirect && redirect.last === i - 1) || /[<>]&\d$/.test(word)) return 0;
+    if (word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word)) return 0;
+    return !/['")}]/.test(cmd[i - 1]) ? 1 : /['"]/.test(cmd[start]) ? 0 : 2;
+  };
   const done = () => here && cur().length > 0;
   const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));
-  for (let i = 0; i < cmd.length; i++) {
+  for (; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") { if (c === "'") q = ''; else word += c; continue; }
     // a backslash before a newline is a line continuation: the shell removes both (review of agent-brain #680,
@@ -134,7 +145,7 @@ function shellSegments(cmd, ps, here) {
     }
     if (q === '"') { if (c === '"') q = ''; else word += c; continue; }
     if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
-    if (c === '<' && cmd[i + 1] === '<' && !here) return null; // heredoc / here-string
+    if (c === '<' && cmd[i + 1] === '<' && !here && !letter() && !lit()) return null; // heredoc / here-string
     if (c === '#' && word === null) {
       if (done()) return [cur()];
       while (i < cmd.length && cmd[i] !== '\n') i++;
@@ -154,11 +165,12 @@ function shellSegments(cmd, ps, here) {
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
     if (redirect && c === '-' && /<<$/.test(word) && word.length === redirect.opAt + 2 && redirect.opEnd === word.length) redirect.opEnd++;   // `<<- E`
-    // PowerShell: a backtick makes the sign a letter too
-    if (/[<>]/.test(c) && !(ps && (cmd[i - 1] === '`' || verbatim()))) {
+    if (/[<>]/.test(c) && !letter()) {
+      const sure = lit();
       const bare = word === cmd.slice(start, i).replace(ps ? /`\r?\n/g : /\\\r?\n/g, '') && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
       redirect = redirect || { keep: bare ? null : word, fd: bare && (/^(?:\d\d+|\{\w+\})$/.test(word) || (word === '*' && !ps)) ? word : null };
       if (redirect.last !== i - 1) redirect.opAt = word.length;   // where this operator begins
+      if (sure) redirect.lit = sure;
       redirect.last = i;
       redirect.opEnd = word.length + 1;
     }
@@ -171,12 +183,14 @@ function shellSegments(cmd, ps, here) {
 
 /** The words of a segment from `from` on as the program gets them: without redirects and their files. `'x>'` is a word, `x >` is
  *  not, and only the segment still knows which (Windows review of #1291: cut from the unquoted words, a push option that
- *  ends in `>` took the remote with it). `keepFd`: which of the words in front of a sign this shell does not take for a file number. */
-function withoutRedirects(seg, from = 0, keepFd = null) {
+ *  ends in `>` took the remote with it). `keepFd`: which of the words in front of a sign this shell does not take for a file number.
+ *  `lit`: PowerShell signs up to this grade are letters (see `lit` in the reader). */
+function withoutRedirects(seg, from = 0, keepFd = null, lit = 0) {
   const out = [];
   for (let i = from; i < seg.length; i++) {
     const r = seg.redirects[i];
     if (!r) { out.push(seg[i]); continue; }
+    if (r.lit && r.lit <= lit) { if (r.keep !== null) out.push(seg[i]); continue; }
     if (r.keep !== null) out.push(r.keep); else if (keepFd && r.fd && keepFd.test(r.fd)) out.push(r.fd);
     while (seg.redirects[i] && seg.redirects[i].open) i++;   // `> a> b`: the file's word may open the next redirect
   }
@@ -188,7 +202,8 @@ function withoutRedirects(seg, from = 0, keepFd = null) {
 function redirectReadings(seg, from = 0) {
   const odd = ['{', '\\d', '*'].filter((c) => seg.redirects.some((r) => r && r.fd && (c === '\\d' ? /^\d/.test(r.fd) : r.fd[0] === c)));
   const sets = odd.reduce((all, c) => all.concat(all.map((x) => x + c)), ['']).slice(1);   // alone and together
-  return [withoutRedirects(seg, from), ...sets.map((x) => withoutRedirects(seg, from, new RegExp(`^[${x}]`)))];
+  const fds = [null, ...sets.map((x) => new RegExp(`^[${x}]`))];
+  return (seg.redirects.some((r) => r && r.lit) ? [0, 1, 2] : [0]).flatMap((lit) => fds.map((fd) => withoutRedirects(seg, from, fd, lit)));
 }
 
 const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);

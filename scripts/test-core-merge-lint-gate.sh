@@ -265,6 +265,13 @@ pprobe() { verdict "PowerShell: $1" "$(node -e 'process.stdout.write(JSON.string
 pprobe "a redirect of all streams" "*>log origin HEAD:main" block
 pprobe "a sign behind a backtick is a letter" "-ox\`> origin HEAD:main" block
 pprobe "... and so is every one behind --%" "--% -ox> origin HEAD:main" block
+# a sign inside a bare word is a letter too, and the word behind it stays the remote (Windows PowerShell 5.1, review of #1291)
+for w in "-ox> origin" "-o> origin" "-ox< origin" "--push-option=x> origin" "-4ox> origin" "origin -ox>" "-ox>> origin" "-ox<< origin" "--force-with-lease=x> origin" \
+  "-ox> -oy> origin" "-o x> origin" "-ox>log origin" "-o'x'> origin" "-o \"a\"b> origin" ">log> origin" "> log origin" "2> log origin" "2>&1>log origin" "'-ox'>log origin"; do
+  pprobe "$w" "$w HEAD:main" block
+done
+pprobe "a quoted refspec with a redirect glued on" "origin 'HEAD:main'>log" block
+pprobe "control: a member with a sign in a word" "-ox> origin HEAD:fix/m" allow
 pprobe "control: a member with a redirect" "origin HEAD:fix/m 2>&1" allow
 pprobe "... and an & with them" "--% -o x&>y origin HEAD:main" block
 pverdict() { verdict "PowerShell: $1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:"PowerShell",tool_input:{command:process.argv[1]}}))' "$2" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
