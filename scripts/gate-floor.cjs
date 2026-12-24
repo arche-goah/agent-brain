@@ -137,19 +137,23 @@ async function main() {
 }
 
 async function measure(name, world, { root, base, tmp, opt, git }) {
+  for (const [rx, why] of world.free) {
+    if (!(rx instanceof RegExp) || rx.test('')) throw new Error(`free entry ${rx} of ${name} fits every command: name the form`);
+    if (!/\S\s+\S/.test(why || '')) throw new Error(`free entry ${rx} of ${name} has no reason`);
+  }
   const dir = path.join(tmp, name).split(path.sep).join('/'); fs.mkdirSync(dir);
   world.prepare(dir, (...a) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a));
   Object.assign(process.env, world.env(dir));
   const limit = Number(opt.limit) * 1000;
   const [old, now] = [new Side(base, name, limit), new Side(root, name, limit)];
-  const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map(); const used = new Set();
+  const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map(); const used = new Map();
   const both = async (job) => {
     const [a, b] = await Promise.all([old.ask(job), now.ask(job)]);
     n.commands++; if (a.error) n.noOld++; else if (a.all || a.names.length) n.held++;
     const gone = lost(a, b); if (!gone.length) return;
     const oneCall = !/[\n;|&]/.test(job.cmd.trim().replace(/^cd \S+ && /, '').replace(/\d?>&\d/g, ''));
     const free = !b.error && oneCall && world.free.find(([rx]) => rx.test(job.cmd));
-    if (free) { n.free++; used.add(free); return; }
+    if (free) { n.free++; if (!used.has(free)) used.set(free, []); used.get(free).push(job.cmd.split(dir).join('<clone>')); return; }
     const kind = gone.join(', '); if (!found.has(kind)) found.set(kind, []);
     found.get(kind).push(job.cmd.split(dir).join('<clone>'));
   };
@@ -165,7 +169,12 @@ async function measure(name, world, { root, base, tmp, opt, git }) {
     console.log(`  LOST ${kind} - ${cmds.length}x, the shortest:`);
     for (const c of cmds.sort((a, b) => a.length - b.length).slice(0, 2)) console.log(`    ${JSON.stringify(c)}`);
   }
-  for (const f of world.free) if (!used.has(f)) console.log(`  free entry ${f[0]} let nothing go: when the base has the change, take it out`);
+  for (const f of world.free) {
+    if (!used.has(f)) { console.log(`  free entry ${f[0]} let nothing go: when the base has the change, take it out`); continue; }
+    const cmds = used.get(f).sort((a, b) => a.length - b.length);
+    console.log(`  FREE ${f[0]} (${f[1]}) - ${cmds.length}x, the shortest and the longest:`);
+    for (const c of new Set([cmds[0], cmds[cmds.length - 1]])) console.log(`    ${JSON.stringify(c)}`);
+  }
   if (count) return 1;
   if (random_.held < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
   return 0;

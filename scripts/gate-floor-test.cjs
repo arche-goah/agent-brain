@@ -8,11 +8,13 @@ const { execFileSync, spawnSync } = require('child_process');
 // inside a git hook or `git rebase --exec` git hands over GIT_DIR: every `git -C <temp>` would write into the real repository
 for (const k of Object.keys(process.env)) if (/^GIT_/.test(k)) delete process.env[k];
 const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-floor-test-')));
+process.on('exit', () => fs.rmSync(T, { recursive: true, force: true }));   // after a crash too
 const git = (...a) => execFileSync('git', ['-C', T, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a], { stdio: 'ignore' });
 const gate = (body) => fs.writeFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), `const word = require('./word.cjs');\nexports.judge = (i) => { const c = i.tool_input.command; ${body} };\n`);
 fs.mkdirSync(path.join(T, 'helpers')); fs.mkdirSync(path.join(T, 'tmp')); fs.mkdirSync(path.join(T, 'scripts'));
 for (const f of ['gate-floor.cjs', 'gate-floor-worlds.cjs']) fs.copyFileSync(path.join(__dirname, f), path.join(T, 'scripts', f));
 fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n');
+fs.writeFileSync(path.join(T, '.gitattributes'), '* text=auto eol=lf\n');   // as in the core: Git for Windows checks the base out with CR LF otherwise
 gate('return word.test(c);'); git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'base');
 let env = {};
 const run = (...a) => { const r = spawnSync(process.execPath, [path.join(T, 'scripts/gate-floor.cjs'), '--base', 'HEAD', '--commands', '2000', ...a], { encoding: 'utf8', timeout: 300000, env: { ...process.env, TMPDIR: `${T}/tmp`, TEMP: `${T}/tmp`, TMP: `${T}/tmp`, ...env } }); return { rc: r.status, out: r.stdout + r.stderr }; };
@@ -50,13 +52,17 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
 {
   const W = path.join(T, 'scripts/gate-floor-worlds.cjs'); const text = fs.readFileSync(W, 'utf8');
   fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n'); gate('return word.test(c);'); git('commit', '-qam', 'a floor again');
-  fs.writeFileSync(W, text.replace('free: [],', "free: [[/--thin/, 'test'], [/no-such-form/, 'test']],"));
+  fs.writeFileSync(W, text.replace('free: [],', "free: [[/--thin/, 'a test form'], [/no-such-form/, 'a test form']],"));
   gate('return word.test(c) && !(/--thin/.test(c) && !/[;|&\\n]/.test(c.trim().replace(/^cd \\S+ && /, "")));');
-  check('what is free by name is let go, an entry without use is named', run('push'), 0, /[1-9]\d* let go on purpose/, 'free entry /no-such-form/ let nothing go');
+  check('what is free by name is let go, an entry without use is named', run('push'), 0, /[1-9]\d* let go on purpose/, /FREE \/--thin\/ \(a test form\)[^\n]*\n[^\n]*--thin/, 'free entry /no-such-form/ let nothing go');
   gate('return word.test(c) && !/--thin/.test(c);');
   check('a free word frees no second push of the line', run('push'), 1, 'LOST the hold of the whole command');
   gate('if (/--thin/.test(c)) throw new Error("x"); return word.test(c);');
   check('... and no version without an answer', run('push'), 1, 'LOST Error: x');
+  for (const [entry, says] of [["/(?:)/, 'a test form'", 'fits every command'], ['/--thin/', 'has no reason'], ["/--thin/, ''", 'has no reason'], ["/--thin/, 'x'", 'has no reason']]) {
+    fs.writeFileSync(W, text.replace('free: [],', `free: [[${entry}]],`));
+    check(`a free entry [${entry}] is refused`, run('push'), 2, says);
+  }
   gate('return word.test(c);'); fs.writeFileSync(W, `${text}// more\n`);
   check('--changed tries new data of a world', run('push', '--changed'), 0, ' 0 lost');
   fs.writeFileSync(W, text);
@@ -68,6 +74,5 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   fs.writeFileSync(path.join(tx, 'a.jsonl'), `${line('git -C /gone push my-own-form main')}{"cut off\n${line('ls main')}`);
   check('a past command shows what no random one has', run('push', '--transcripts', path.join(T, 'tx')), 1, 'and 1 past ones', 'and 1 held', 'my-own-form');
 }
-fs.rmSync(T, { recursive: true, force: true });
 console.log(`RESULT ${n - bad}/${n}`);
 process.exitCode = bad ? 1 : 0;
