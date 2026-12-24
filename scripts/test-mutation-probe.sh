@@ -27,7 +27,8 @@ printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'G="$(dirname "$0")/..
   '[ -f "$G" ] || { echo "FAIL gate missing"; exit 1; }' \
   'out=$(echo bad | node "$G"); case "$out" in *'"'"'"decision":"block"'"'"'*) ;; *) echo "FAIL bad not blocked"; exit 1;; esac' \
   'out=$(echo good | node "$G"); [ -z "$out" ] || { echo "FAIL good blocked"; exit 1; }' 'echo "RESULT 2/2"' > "$R/scripts/test-demo-gate.sh"
-printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'G="$(dirname "$0")/../helpers/demo-gate.cjs"' \
+# its entry names the folder too; the second entry names a file of that name in a folder where it does not stand
+printf '%s\n' '#!/usr/bin/env bash' '# covers: helpers/demo-gate.cjs, helpers/demo-check.py' 'G="$(dirname "$0")/../helpers/demo-gate.cjs"' \
   '[ -f "$G" ] || { echo "  --  demo-gate not in this layout"; exit 0; }  # CHECK-OK: the deliberately weak suite of the negative control' \
   'out=$(echo good | node "$G"); [ -z "$out" ] && echo "OK good allows" || exit 1' > "$R/scripts/test-weak-demo.sh"
 printf '%s\n' '#!/usr/bin/env bash' '# covers: demo-gate' 'echo "  FAIL the red case: why"; echo one; echo two; echo; echo "broken: FAILURES"; exit 1' > "$R/scripts/test-broken-demo.sh"
@@ -48,7 +49,7 @@ absent "$out" "<- scripts/demo-check-test.py (rc=0" "a python subject is stubbed
 case "$out" in *"NOT MEASURED  scripts/test-broken-demo.sh"*) ok "a suite red without a mutant is reported as not measured";;
   *) bad "the broken suite is not reported: $out";; esac
 case "$out" in *"test-broken-demo.sh: red without a mutant (rc=1) - FAIL the red case: why"*) ok "... and its red case is named, not its last lines";; *) bad "the red case is not named: $out";; esac
-case "$out" in *"4 pair(s)"*) ok "four pairs discovered (three by covers:, one by name)";; *) bad "pair count: $out";; esac
+case "$out" in *"4 pair(s)"*) ok "four pairs discovered (three by covers:, one of them with its folder, one by name)";; *) bad "pair count: $out";; esac
 
 out=$(run --gate demo-check); rc=$?
 case "$rc:$out" in "0:"*"1 pair(s), 3 mutant(s): 3 killed"*) ok "--gate: fast mode probes one subject only, three mutants (stub, delete, invert)";; *) bad "--gate rc=$rc: $out";; esac

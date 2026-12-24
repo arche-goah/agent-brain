@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: question-gate close-stamp question-shape
+# covers: question-gate close-stamp question-shape reply-language-gate
 # Fixture test for helpers/question-gate.cjs — both directions, plus the CLI.
 # The must-block case is the incident (2026-10-09): a proposal ended as a question, the
 # operator's next prompt was about something else, and the question scrolled away.

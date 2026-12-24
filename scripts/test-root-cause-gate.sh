@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: root-cause-gate
+# covers: root-cause-gate refusal-register
 # Fixture test for helpers/root-cause-gate.cjs — both directions, the review, the control.
 # Must block: the operator's message that opened the turn reads as a correction or a mishap
 # and no assistant text of the turn names a cause (the 2026-10-26 class: fixed on the spot,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: instance-key-gate instance_key
+# covers: instance-key-gate instance_key pr-repo
 # test-instance-key-gate.sh — a GitHub text an AI posts carries its instance key, or it is
 # not sent; the reading side (instance_key.py) computes the SAME key. Both directions, no
 # network: the gate only reads the command and the files it hands over.

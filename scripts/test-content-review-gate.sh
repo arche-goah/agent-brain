@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: content-review-gate pr-risk
+# covers: content-review-gate pr-risk pr-origin
 # test-content-review-gate.sh — a PR is built and reviewed at the model its risk needs, and approved and merged
 # only on a content review (Fit / Design / Cost / Model). Both directions, no network: a fake gh answers.
 #

@@ -113,6 +113,8 @@ function body(o) {
   if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`
     + (one(o, 'base') ? '' : `, read against ${ref}; a PR into another branch: --base <branch>`));
   const head = [];
+  const odd = (o.origin || []).filter((w) => !require('../helpers/pr-origin.cjs').ORIGINS.includes(w));
+  if (odd.length) return refuse(`--origin ${odd.join(' ')}: the gate knows ${require('../helpers/pr-origin.cjs').ORIGINS.join(', ')}`);
   if (o.origin) head.push(`Origin: ${o.origin.join(' ')}`);
   if (one(o, 'model')) head.push(`Model: ${one(o, 'model')}`);
   head.push(`Risk: ${crg.RISKS[Math.max(asked, fl.risk)]} - ${why}`);
