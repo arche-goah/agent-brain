@@ -220,6 +220,25 @@ plugin_brain "$T/brain9b" "$T/cfg9b" no
 line=$(hooks5 "$T/brain9b" "$T/cfg9b")
 case "$line" in "FAIL  5 Brain+hooks"*"runs no core/helpers/session-bootup.sh"*) ok "plugin cache without hooks/, no settings line: FAIL";; *) bad "no hook anywhere: '$line'";; esac
 
+# --- check 2: a core plugin that is listed but DISABLED is no enabled core (weak-checks run 2026-11-29: the text
+# listing names it with `Status: disabled`, and presence alone went green) ---------------------------------------
+plugins2() { # plugins2 <enabled true|false> -> the report's check-2 line
+  local b="$T/brain-pl"; rm -rf "$b" "$T/bin-pl"; make_brain "$b"; stubs "$T/bin-pl" 0 "$SSH_OK"
+  printf '#!/bin/sh\nif [ "$3" = "--json" ]; then echo '"'"'[{"id":"brain-core@fx","scope":"user","enabled":%s}]'"'"'; else echo "brain-core@fx Status: x"; fi\n' "$1" > "$T/bin-pl/claude"
+  ( cd "$b" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$b" >/dev/null 2>&1 )
+  grep -a ' 2 Plugins' "$b/docs/maintenance/$NAME"
+}
+line=$(plugins2 false)
+case "$line" in "FAIL  2 Plugins"*"enabled in no scope"*) ok "core plugin listed but disabled: FAIL";; *) bad "disabled core plugin: '$line'";; esac
+line=$(plugins2 true)
+case "$line" in "OK    2 Plugins"*) ok "control: core plugin enabled: OK";; *) bad "enabled core plugin: '$line'";; esac
+# A project install is enabled only for a caller inside the project; the documented call stands somewhere else.
+b="$T/brain-pl"; b_real="$(cd "$b" && pwd -P)"
+printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && e=true || e=false\nif [ "$3" = "--json" ]; then echo "[{\\"id\\":\\"brain-core@fx\\",\\"scope\\":\\"project\\",\\"enabled\\":$e}]"; else echo "brain-core@fx"; fi\n' "$b_real" > "$T/bin-pl/claude"
+( cd "$T/elsewhere" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$b" >/dev/null 2>&1 )
+line=$(grep -a ' 2 Plugins' "$b/docs/maintenance/$NAME")
+case "$line" in "OK    2 Plugins"*) ok "a project install, verified from another folder: OK";; *) bad "project install from elsewhere: '$line'";; esac
+
 echo
 if (( fails )); then echo "onboarding-verify-test: $fails FAILURE(S)"; exit 1; fi
 echo "onboarding-verify-test: all checks passed"
