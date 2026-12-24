@@ -39,7 +39,7 @@
  * such as `claude plugin list` filtered out as in scripts/parallel-sessions.sh), AND the
  * target checkout is not private to this session. Private: a path under the harness's
  * scratchpad tree (`…/claude-<uid>/<project>/<session>/…`, on Windows `…\claude\<project>\<session>\…`, e.g. a `git worktree` a
- * session made for one PR). Repo-exact detection (lsof: another session's cwd IS this
+ * session made for one PR; and the newer `…/claude-<uid>/s/<number>/scratchpad/…`, on Windows again without the uid). Repo-exact detection (lsof: another session's cwd IS this
  * checkout) marks shared for sure; without lsof the count alone decides — a checkout
  * both sessions reach via `git -C <path>` (the shared-memory repo) is shared although it
  * is nobody's cwd, and that is exactly incident (2) and (3).
@@ -78,8 +78,10 @@ const OWNER_FILE = 'claude-op-owner';
 // `claude-<uid>` on macOS/Linux, plain `claude` on Windows (`%TEMP%\claude\<project>\<session>\`):
 // there is no numeric uid there (measured on a Windows workstation 2026-10-13, OS-trap form A).
 // 2026-12-10: the harness also uses `claude-<uid>/s/<number>/scratchpad/` (measured on the macOS instance; two sessions
-// were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private
-const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude-\d+[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
+// were held on git calls in their own scratchpad worktrees, one per session) - both shapes are private.
+// 2026-12-24: that shape has no uid on Windows either (`%TEMP%\claude\s\<number>\scratchpad\`, measured on the Windows
+// instance: a commit in the session's own scratchpad worktree was held as soon as a second session ran).
+const SCRATCHPAD_RE = /[\\/]claude(?:-\d+)?[\\/][^\\/]+[\\/][0-9a-f-]{36}[\\/]|[\\/]claude(?:-\d+)?[\\/]s[\\/]\d+[\\/]scratchpad[\\/]/;
 
 function isCliCall(args) {
   const first = (args || '').trim().split(/\s+/)[1] || '';
