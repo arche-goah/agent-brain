@@ -200,7 +200,10 @@ printf '#!/usr/bin/env bash\nsleep 2\nexec "%s" "$@"\n' "$REAL_TAIL" > "$T/slowb
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 PATH="$T/slowbin:$PATH" bash "$CW" > "$T/out6" 2>&1 & RUN=$!
-wait_for "$T/out6" "following its events" 50 || true
+# the line has to land AFTER the follower measured the log. This wait gave up after 10 s without a word: on a loaded runner the
+# line then stood in the log before the follower did, which reads as "lost" (train/next 60c3666, 2026-12-25: follower from byte
+# 835, the line at 757 to 834). Up to 60 s, and a follower that never came is said as what it is.
+wait_for "$T/out6" "following its events" 300 || bad "the follower did not start in 60 s, so nothing is measured: $(cat "$T/out6")"
 size6=$(wc -c < "$T/state/events.log" | tr -d ' ')
 echo "COMMENT acme/core https://example.invalid/pull/8 :: logged before tail is up" >> "$T/state/events.log"
 if wait_for "$T/out6" "logged before tail is up" 50; then ok "a line logged before tail is up still reaches the follower"
