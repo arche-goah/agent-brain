@@ -317,6 +317,30 @@ it's cout<<x
 it's ok
 '@ | Set-Content m.md" block
 pverdict "control: a member's push there" "echo a<<b; \$o = \$($P origin HEAD:fix/m)" allow
+# a push whose output goes into a variable or a text runs like any other (Windows review of #1291: passed in every version)
+for w in "\$o = $P origin HEAD:main" "\$null = $P origin HEAD:main 2>&1" "\$o=$P origin HEAD:main" "\$o = \$($P origin HEAD:main)" "Write-Host \"x \$($P origin HEAD:main) y\"" "cd $RN; \$o = \$(git push origin HEAD:main)" "\$d = '$RN'; \$o = \$(git -C \$d push origin HEAD:main)"; do
+  pverdict "the output is taken: $w" "$w" block
+done
+pverdict "... in a text with quotes over more lines" "\$t = @\"
+it's \"a\" \$($P origin HEAD:main)
+\"@" block
+pverdict "control: a member's push into a variable" "\$o = $P origin HEAD:fix/m" allow
+pverdict "control: PowerShell's text in single quotes runs nothing" "Write-Host 'x \$($P origin HEAD:main) y'" allow
+pverdict "control: ... nor behind a backtick" "Write-Host \"x \`\$($P origin HEAD:main) y\"" allow
+pverdict "control: ... nor between @' and '@" "\$t = @'
+\$($P origin HEAD:main)
+'@" allow
+for w in "o=\$($P origin HEAD:main 2>&1); echo \"\$o\"" "o=\`$P origin HEAD:main\`" "echo \"x \$($P origin HEAD:main) y\"" "cd $RN && o=\$(git push origin HEAD:main)" "d=$RN; o=\$(git -C \$d push origin HEAD:main)" "if o=\$($P origin HEAD:main); then echo ok; fi" "echo \$(echo \$($P origin HEAD:main))"; do
+  mprobe "the output is taken: $w" "$w" block
+done
+mprobe "control: a member's push into a variable" "o=\$($P origin HEAD:fix/m)" allow
+mprobe "control: a text in single quotes runs nothing" "git commit -m 'docs: \$($P origin HEAD:main)'" allow
+mprobe "control: ... nor behind a backslash" "echo \"x \\\`$P origin HEAD:main\\\` y\"" allow
+# measured on Windows PowerShell 5.1 (review of #1291): the streams are 1 to 6 and *, in front of > alone; every other one is a word
+rg checkout -q fix/m
+for w in "-o *<" "-o 7>" "-o 2<" "-o 12>"; do pprobe "no stream: $w" "$w origin HEAD:main" block; done
+pprobe "control: a member's push with one" "-o 7> origin HEAD:fix/m" allow
+pverdict "both readings of a text nobody can follow" "echo a<<b; $P -o it\`'s origin HEAD:main -o it\`'s -o \"C:\\tmp\\\"" block
 # && ends what --% takes as it stands, and a --% in quotes takes nothing (third own read of #1291)
 pverdict "a push behind && after --%" "git fetch --% origin && $P origin HEAD:main" block
 pverdict "... after a --% in quotes" "git fetch '--%' && $P origin HEAD:main" block

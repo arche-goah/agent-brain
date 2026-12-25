@@ -54,10 +54,12 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   const FREE = /free: \[(?:\n[^]*?\n  )?\],/;   // the first world's entries, whatever stands there today
   fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n'); gate('return word.test(c);'); git('commit', '-qam', 'a floor again');
   fs.writeFileSync(W, text.replace(FREE, "free: [[/--thin/, 'a test form'], [/no-such-form/, 'a test form']],"));
-  gate('return word.test(c) && !(/--thin/.test(c) && !/[;|&\\n]/.test(c.trim().replace(/^cd \\S+ && /, "")));');
+  gate('return word.test(c) && !(/--thin/.test(c) && !/[;|&\\n$`]/.test(c.trim().replace(/^cd \\S+ && /, "")));');
   check('what is free by name is let go, an entry without use is named', run('push'), 0, /[1-9]\d* let go on purpose/, /FREE \/--thin\/ \(a test form\)[^\n]*\n[^\n]*--thin/, 'free entry /no-such-form/ let nothing go');
-  gate('return c.split(/[;|&\\n]+/).some((x) => word.test(x) && !/--thin/.test(x));');
+  gate('if (/[$`]|clone|worktree/.test(c)) return word.test(c); return c.split(/[;|&\\n]+/).some((x) => word.test(x) && !/--thin/.test(x));');
   check('... in a line with more calls too, when the base holds none of them', run('push', '--commands', '6000'), 0, /[1-9]\d* let go on purpose/, /FREE \/--thin\/[^\n]*\n[^\n]*\n[^\n]*(?:tail|\\n|;|&&[^\n]*&&)/);
+  gate('return word.test(c) && !(/--thin/.test(c) && /clone/.test(c));');
+  check('... but never a line whose calls hang together', run('push', '--commands', '20000'), 1, 'LOST the hold of the whole command', 'clone https');
   gate('return word.test(c) && !/--thin/.test(c);');
   check('a free word frees no second push of the line', run('push'), 1, 'LOST the hold of the whole command');
   gate('if (/--thin/.test(c)) throw new Error("x"); return word.test(c);');

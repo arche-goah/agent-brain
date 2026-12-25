@@ -117,9 +117,10 @@ function textReadings(text, ps) {
   const { shellSegments, redirectReadings } = require('./published-text.cjs');
   const segs = shellSegments('push' + text, false, true);   // with its verb, or a bare push would take the next line for its words
   const own = ps && shellSegments('push' + text, true, true);
-  if (segs || own) return [segs, own].filter(Boolean).flatMap((s) => redirectReadings(s[0]).map((words) => words.slice(1)));
+  const read = [segs, own].filter(Boolean).flatMap((s) => redirectReadings(s[0]).map((words) => words.slice(1)));
+  if (segs) return read;
   const line = /^[^\n;&|]*/.exec(text)[0];
-  return [line, line.replace(/(?:(?<!\S)\d+)?[<>]+[&|-]?\s*\S*/g, ' ')];
+  return [...read, line, line.replace(/(?:(?<!\S)\d+)?[<>]+[&|-]?\s*\S*/g, ' ')];
 }
 
 /** Every core push of a command: [{ dir, args, mode }], or { unresolved } for a worktree the same command creates.
@@ -130,7 +131,7 @@ function textReadings(text, ps) {
  *  only when an earlier call of the same command creates it (clone, worktree add); any other unreadable path passes as
  *  before, so a spelling the reader does not know is no hold on pushes to every repo (Windows train review
  *  2026-11-29: `cd /tmp/...` in Git Bash and PowerShell Set-Location were held). */
-function pushTargets(cmd, repo, root, ps) {
+function pushTargets(cmd, repo, root, ps, depth = 0) {
   let calls = gitCalls(cmd, root || process.cwd(), ps);
   const core = (dir, args) => pushUrls(dir, args).some((u) => slug(u) === repo);
   const out = [];
@@ -151,7 +152,24 @@ function pushTargets(cmd, repo, root, ps) {
     const set = words.map((w, k) => (words[k - 1] === '-c' ? /^push\.default=(\w+)$/i.exec(w) : null)).filter(Boolean).pop();
     for (const a of readings) if (core(dir, a)) out.push({ dir, args: a, mode: set && set[1] });
   }
+  if (depth < 4) for (const text of nestedTexts(cmd, ps)) out.push(...pushTargets(text, repo, root, ps, depth + 1));
   return out;
+}
+
+/** The texts the shell runs inside the command, `$(…)` and in Bash the backticks: a push whose output goes into a variable or a
+ *  message is a push (review of #1291: `o=$(git push …)` passed in every version). Each comes behind the lines in front of it that
+ *  set a folder or a variable; one with a push or a substitution of its own is left out, it is judged at its own place. A heredoc
+ *  whose end word is quoted is text. */
+function nestedTexts(cmd, ps) {
+  if (!/\$\(|`/.test(cmd)) return [];
+  const { shellSegments, substitutionSpans } = require('./published-text.cjs');
+  const text = ps ? cmd : cmd.replace(/(<<-?[ \t]*(['"])(\w+)\2[^\n]*\n)[^]*?(\n[ \t]*\3[ \t]*(?=\n|$))/g, '$1$4');
+  const segs = shellSegments(text, ps) || [];
+  return substitutionSpans(text, ps).filter(([a, b]) => /\bpush\b/i.test(text.slice(a, b))).map(([a, b]) => {
+    const at = segs.findIndex((s) => s.spans.some(([x, y]) => x <= a && a < y));
+    const before = segs.slice(0, Math.max(at, 0)).map((s) => text.slice(s.spans[0][0], s.spans[s.spans.length - 1][1]));
+    return [...before.filter((x) => !/\bpush\b|\$\(|`/i.test(x)), text.slice(a, b)].join('\n');
+  });
 }
 
 /** What a push writes: [{ src, dst }], every refspec of it. Without one: the branch the checkout is on, and beside it what
