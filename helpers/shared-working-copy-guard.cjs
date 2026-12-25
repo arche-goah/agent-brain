@@ -416,7 +416,9 @@ process.stdin.on('end', () => {
       // a script the hook never sees as a git call (merge-train.sh merging in its own scratch clone). Measured 2026-12-07 on
       // the macOS instance: 6 of 7 holds "in progress that THIS session did not start" were in the session's own scratch
       // clone, passed by marker. A recorded foreign owner still holds there; the old scratchpad shape names its session, so
-      // a checkout in ANOTHER session's scratchpad keeps holding.
+      // a checkout in ANOTHER session's scratchpad of that shape keeps holding. The `s/<number>` shape names no session
+      // (the number is not the session id): there an owner-less operation counts as the caller's in every session's
+      // folder, and `isPrivate` itself compares no session for any shape (deep read of #1300, 2026-12-25, measured).
       const pathSession = (/[\\/]([0-9a-f-]{36})[\\/]/.exec(top + path.sep) || [])[1] || '';
       const ownPrivate = isPrivate && !owner && (!pathSession || !sid || pathSession === sid);
       if (!owner && sid && !ownPrivate && startedBy(project, top, path.join(gd, op)) === sid) {
