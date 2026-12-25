@@ -118,11 +118,15 @@ def _mask_accounts(line: str) -> str:
 
 # /Users/Shared is a real macOS system path used for IPC with the console, not a
 # person's home directory.
-ALLOWED_PATHS = re.compile(r"^/Users/Shared\b")
+# The Windows spelling is scanned too since 2026-12-08; the core's docs name its traps with placeholders behind a
+# backslash or a drive (`C:\Users\First Last`, an 8.3 `ABCDEF~1`, `x`, `...`, `someone`), and Windows has two folders of its own there.
+# Those whole names, never a prefix of a longer one, are no person; a full stop behind one ends the sentence.
+ALLOWED_PATHS = re.compile(r"^(?:[A-Za-z]:)?(?:[\\/]{1,2}[Uu]sers[\\/]{1,2}Shared"
+                           r"|(?:(?<=:)[\\/]{1,2}|\\{1,2})[Uu]sers[\\/]{1,2}(?:[A-Za-z]|\.{3}|First|ABCDEF|someone|username|Public|Default))\.*$")
 
 # RFC 7042 reserves 00:00:5E:00:53:xx for documentation. An example MAC has to be
 # written down somewhere, and this is the range that exists for it.
-ALLOWED_MACS = re.compile(r"^00:00:5[eE]:00:53:", re.I)
+ALLOWED_MACS = re.compile(r"^(?:[0-9A-F]{2}[:-])?00([:-])00(?:\1)5E\1(?:00\1)53\1", re.I)
 
 # Two RFC1918 addresses stay allowed here because they are technical CONSTANTS, not
 # somebody's network: 172.17.0.1 is Docker's default bridge gateway, and 192.168.88.1 is
@@ -146,8 +150,25 @@ CHECKS = [
         r"|192\.168(?:\.\d{1,3}){2}"
         r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
         r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2})\b")),
-    ("mac", re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")),
-    ("home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")),
+    # Windows spellings too (weak-checks run 2026-11-29: `C:\Users\<name>`, the MAC `3C-22-FB-11-22-33` and an IPv6 ULA
+    # `fd12:3456:789a::1` all gave 0 findings; the core has a Windows instance).
+    # Windows review of #869 (2026-12-08) on the first form: a time-like `fcNN:NN:NN` read as a ULA and a six-byte dash
+    # hex dump as a MAC. So: six bytes, and a longer run (a fingerprint, a dump) is no MAC. Seven still are one: `12:<mac>`
+    # is what grep prints. Only a WHOLE byte behind the same sign makes a run longer - `mac:<mac>`, `node-<mac>`,
+    # `<mac>-eth0` and `<mac>:8080` stay finds (own read of #1297: one hex letter next to the sign hid the address).
+    # The dash form only in upper case, the way Windows prints a MAC (ipconfig, getmac, Get-NetAdapter), and with a
+    # letter in it, or `24-12-26-10-11-12` in a file name is one - an upper-case six-byte dash dump still reads as one,
+    # and an all-digit dash MAC does not (named limits). A ULA only in fd00::/8 (fc00::/8 is unassigned), only in a whole
+    # IPv6 shape (a `::`, or eight groups) and with a digit, or `fdab::add` is one. The home path also in lower case behind
+    # backslashes or a drive (a lower-case `/users/<name>` is a URL path, not a home) and JSON-escaped; the name in
+    # every script, or one with an umlaut ends at it.
+    ("mac", re.compile(r"(?<!\b[0-9A-Fa-f]{2}:)\b(?:[0-9A-Fa-f]{2}:){5,6}[0-9A-Fa-f]{2}\b(?!:[0-9A-Fa-f]{2}\b)"
+                       r"|(?<!\b[0-9A-F]{2}-)\b(?=[0-9-]{0,20}[A-F])(?:[0-9A-F]{2}-){5,6}[0-9A-F]{2}\b(?!-[0-9A-F]{2}\b)")),
+    ("ipv6_ula", re.compile(r"\b(?=[0-9a-fA-F:]{0,39}\d)[fF][dD][0-9a-fA-F]{2}(?:(?::[0-9a-fA-F]{1,4}){7}"
+                            r"|(?::[0-9a-fA-F]{1,4}){0,6}::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5})?)"
+                            r"(?!\w|:[0-9a-fA-F:])")),
+    ("home_path", re.compile(r"(?i:(?:\b[A-Z]:|/mnt/[a-z])[\\/]{1,2}users[\\/]{1,2})[\w.-]+"
+                             r"|[\\/]{1,2}(?:Users|home)[\\/]{1,2}[\w.-]+|\\{1,2}users\\{1,2}[\w.-]+")),
     # the part from the @ on is optional, a match without one is a bare run and dropped in scan(): a long run with no @
     # (an embedded mesh or data blob on one line) is read once, not again from every character, and an address glued
     # behind another one is still read. A domain label takes the letters and digits of every script, not ASCII alone
@@ -355,6 +376,8 @@ def main() -> int:
                     if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
                         continue
                     if name == "home_path" and ALLOWED_PATHS.match(hit):
+                        continue
+                    if name == "ipv6_ula" and hit.lower() == "fd00::":  # the range itself (fd00::/8), nobody's net
                         continue
                     if name == "mac" and ALLOWED_MACS.match(hit):
                         continue

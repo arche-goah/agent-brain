@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: reply-classifier
+# covers: reply-classifier replay-budget
 # Fixture for helpers/reply-classifier.cjs. No model call: a node stub answers (REPLY_CLASSIFIER_BIN). Cases: the record
 # carries every field, one case per field; the envelope's cost is recorded; a dependent field without its base is false;
 # the digest carries the operator prompt, a refused call, a register write, the question asked and its answer and the

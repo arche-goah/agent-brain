@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# covers: verification-gate done-claim
 # Fixture for helpers/verification-gate.cjs — both directions. The gate fires only when THREE
 # things meet in the turn: code was edited, the last reply declares the work finished, and skill
 # verification-before-completion was never loaded in the session. Each leg alone is a control.

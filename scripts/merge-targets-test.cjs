@@ -29,6 +29,9 @@ const check = (name, cmd, want, ps = false, cwd = T) => {
   console.log(`  ${got === want ? 'OK  ' : 'FAIL'} ${name}${got === want ? '' : `: got "${got}", want "${want}"`}`);
 };
 
+// held, whatever numbers stand beside it: the first reading keeps its number, the second adds the hold
+const held = (name, cmd, ps = false) => { const { blind } = targets(cmd, ps, T); cases++; if (!blind.length) bad++; console.log(`  ${blind.length ? 'OK  ' : 'FAIL'} ${name}${blind.length ? '' : ': not held'}`); };
+
 check('the plain form', `gh ${M} 5 -R o/r --merge`, 'o/r#5');
 check('upper case', `GH ${M} 5 -R o/r`, 'o/r#5');
 check('gh.exe', `gh.exe ${M} 5 -R o/r`, 'o/r#5');
@@ -288,6 +291,106 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   check('a function in quoted `$( )` that merges after its cd', `echo "$(f() { gh ${M} 5; }; cd ${home}; f)"`, '?', false, clone);
   check('control: a test beside an echo of the name', `n=5; [ $n -eq 5 ] && echo "n=$n"; gh ${M} $n -R o/r`, 'o/r#5');
   check('control: ... and [[ ]]', `n=5; [[ $n == 5 ]] && echo "n=$n"; gh ${M} $n -R o/r`, 'o/r#5');
+}
+
+// leftovers of the reviews of #1231: what the last three reads named and did not block on
+{
+  const G = `gh ${M} 5 -R o/r --merge`;
+  // a script written by something else than a heredoc, and run in the same command
+  for (const [c, want] of [[`printf '%s\\n' '${G}' > m.sh; bash m.sh`, 'o/r#5'], [`echo '${G}' > m.sh && bash m.sh`, 'o/r#5'], [`echo "${G}" >m.sh; . ./m.sh`, 'o/r#5'], [`echo '${G}' | tee m.sh; bash m.sh`, 'o/r#5'],
+    [`echo '${G}' | sudo tee -a m.sh >/dev/null; chmod +x m.sh; ./m.sh`, 'o/r#5'], [`echo -e '#!/bin/bash\\n${G}' > m.sh; bash m.sh`, 'o/r#5'], [`printf '#!/bin/sh\\ngh ${M} %s -R %s\\n' 5 o/r > m.sh && sh m.sh`, 'o/r#5'],
+    [`n=5; echo "gh ${M} $n -R o/r" > m.sh; bash m.sh`, 'o/r#5'], [`n=5; echo 'gh ${M} $n -R o/r' > m.sh; bash m.sh`, '!'], [`T='${G}'; echo "$T" > m.sh; bash m.sh`, 'o/r#5'], [`{ echo '#!/bin/sh'; echo '${G}'; } > m.sh; sh m.sh`, 'o/r#5'],
+    [`python3 -c "open('m.sh','w').write('${G}')"; bash m.sh`, '?'], [`node -e "require('fs').writeFileSync('m.sh','${G}')" && bash m.sh`, '?']]) check(`written and run: ${c}`, c, want, ...H);
+  for (const c of [`echo '${G}' > m.sh; cat m.sh`, `echo '${G}' >> notes.md; bash other.sh`, `echo '${G}'; bash m.sh`, `printf '%s' '${G}' | tee log.txt; cat log.txt`, `echo '${G}' | grep merge > out.txt; bash other.sh`]) check(`control: written, not run: ${c}`, c, '', ...H);
+  for (const [c, want] of [[`Set-Content m.ps1 '${G}'; & .\\m.ps1`, 'o/r#5'], [`'${G}' | Out-File m.ps1; . .\\m.ps1`, 'o/r#5'], [`Add-Content -Path m.ps1 -Value '${G}'; powershell -File m.ps1`, 'o/r#5'], [`@'\n${G}\n'@ | Set-Content m.ps1\npwsh -File m.ps1`, 'o/r#5'],
+    [`Set-Content m.bat '${G}'; & .\\m.bat`, 'o/r#5'], [`Set-Content m.cmd '${G}'; cmd /c m.cmd`, 'o/r#5'], [`'${G}' > m.ps1; .\\m.ps1`, 'o/r#5'], [`$f='m.ps1'; Set-Content $f '${G}'; & $f`, 'o/r#5'], [`Set-Content m.ps1 '${G}'; Get-Content m.ps1 -Raw | iex`, 'o/r#5'],
+    [`[IO.File]::WriteAllText('m.ps1','${G}'); & .\\m.ps1`, 'o/r#5']]) check(`PowerShell, written and run: ${c.replace(/\n/g, ' ')}`, c, want, ...P);
+  for (const c of [`Set-Content m.ps1 '${G}'; Get-Content m.ps1`, `Set-Content m.md '${G}'; & .\\other.ps1`]) check(`PowerShell control: written, not run: ${c}`, c, '', ...P);
+  // rare starts of a written script; a shell with a script of its own, a file named after one
+  const doc = `cat > m.sh <<'E'\n${G}\nE\n`;
+  for (const run of ['timeout $T ./m.sh', 'timeout 1.5m ./m.sh', 'timeout --signal KILL 60 ./m.sh', 'timeout -k 5 60 ./m.sh', 'bash <m.sh', 'cat m.sh 2>/dev/null | bash', 'cat m.sh | sed s/a/b/ | bash -s', 'exec -a x ./m.sh', 'time -p ./m.sh', 'caffeinate -s ./m.sh']) check(`a script written and run: ${run}`, doc + run, 'o/r#5');
+  for (const no of ['timeout $T cat m.sh', 'timeout --signal KILL 60 cat m.sh']) check(`control: written, not run: ${no}`, doc + no, '');
+  check('held as at the base: a document named after a shell', `cat > notes/bash.md <<'E'\n${G}\nE`, 'o/r#5');
+  // a script of its own may run what it is handed; only the file says so. A heredoc or a file is read as at the base; what the base
+  // did not see (`echo ... | bash run.sh`) is named (reviews of #1287)
+  for (const c of [`cat <<'E' | bash lint.sh\n${G}\nE`, `bash lint.sh <<'E'\n${G}\nE`, `sh -x ./run.sh a <<'E'\n${G}\nE`, `${doc}cat m.sh | bash run.sh`, `${doc}bash run.sh < m.sh`,
+    `echo '${G}' | bash run.sh`, `printf '%s\\n' '${G}' | cat | bash run.sh`, `echo '${G}' > m.sh; bash run.sh < m.sh`]) check(`handed to a script of its own: ${c.replace(/\n/g, ' ')}`, c, /^(?:echo|printf).*\| bash/.test(c) ? '?' : 'o/r#5', ...H);
+  for (const c of [`bash lint.sh <<'E'\nwe merge later\nE`, `gh ${M} 5 -R o/r | bash lint.sh`, `echo done | bash run.sh`, `bash lint.sh; cat > a.md <<'E'\n${G}\nE`]) check(`control: nothing handed over: ${c.replace(/\n/g, ' ')}`, c, c.startsWith('gh') ? 'o/r#5' : '', ...H);
+  for (const [c, want] of [[`(Get-Content m.ps1) -replace ' 5 ', ' 6 ' | Set-Content m.ps1`, '?'], [`(gc b.ps1) -replace 'a', 'b' | Set-Content b.ps1`, 'o/r#5'], [`Add-Content m.ps1 'echo done'`, 'o/r#5']])
+    check(`PowerShell, written, then: ${c}`, `Set-Content m.ps1 '${G}'; ${c}; & .\\m.ps1`, want, ...P);
+  for (const c of [`bash <<'E'\n${G}\nE`, `sudo bash -s x <<'E'\n${G}\nE`, `ssh h "bash -s" <<'E'\n${G}\nE`, `cat <<'E' | sudo /bin/sh\n${G}\nE`, `bash -o pipefail - <<'E'\n${G}\nE`, `bash <<'E' | tail -3\n${G}\nE`]) check(`a heredoc fed to a shell: ${c.split('\n')[0]}`, c, 'o/r#5');
+  // unknown = read (review at ea9e2eff): a text falls out only when the call surely does not run it. Each of these merges in bash.
+  for (const c of ['(bash) <<E', '(cd . && bash) <<E', '(cd .; bash -s) <<E', 'cat <<E | while read -r l; do echo "$l"; done | bash', 'cat <<E | { cat; } | bash', 'cat <<E | (cat) | bash', 'cat <<E | if true; then cat; fi | bash',
+    'cat <<E | for i in 1; do cat; done | bash', 'bash --rcfile x <<E', 'bash --init-file x -s <<E', 'zsh --emulate sh <<E', 'bash --norc <<E', 'bash /dev/fd/0 <<E', 'bash /dev/stdin <<E', 'bash -c bash <<E', 'sh -c sh <<E', "bash -c 'source /dev/stdin' <<E", "bash -c '. /dev/stdin' <<E",
+    `bash -c '$(cat)' <<E`, `bash -c 'eval "$(cat)"' <<E`, 'bash -c -x bash <<E', "bash -c 'cd . && exec bash' <<E", 'bash with.sh bash <<E']) check(`a heredoc some shell runs: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  for (const c of ['bash -c bash < m.sh', 'bash --rcfile x < m.sh', 'cat m.sh | bash /dev/fd/0', 'cat m.sh | bash -c bash', "bash -c 'cat > y; bash y' < m.sh", 'xargs -0 bash -c < m.sh']) check(`a script written and run: ${c}`, doc + c, 'o/r#5');
+  // held at the base and lost by a list of what runs its input, by a split into lines, by counting printed words (review at 8841b6a7)
+  for (const c of ["xargs -I% sh -c '%' <<E", 'xargs -I% bash -c % <<E', 'xargs -I CMD sh -c CMD <<E', "bash -c 'wc -l' <<E", "cat <<E | bash -c 'grep merge'"]) check(`a -c text is not judged: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  // the fourth read, at 45ce32fd: `bash log.sh` elsewhere on the line took the hold away; a `$( )` with a blank had no end
+  for (const c of ["ssh host <<'E' | bash log.sh", ". /dev/stdin <<'E' | bash log.sh", "$SHELL <<'E' | bash log.sh", "while read -r l; do eval \"$l\"; done <<'E' | bash log.sh", "BASH_ENV=/dev/stdin bash run.sh <<'E'"]) check(`another call on the line runs it: ${c}`, `${c}\n${G}\nE`, 'o/r#5');
+  for (const c of ['stdbuf -oL ./m.sh | bash log.sh', 'setsid ./m.sh | bash log.sh', '$BASH m.sh | bash log.sh', 'bash log.sh < m.sh; stdbuf -oL ./m.sh']) check(`another call runs the file: ${c}`, doc + c, 'o/r#5');
+  check('the text goes into a second file on the line', `date 2>/dev/null | bash log.sh; cat > m.sh <<'E'\n${G}\nE\nbash m.sh`, 'o/r#5');
+  for (const c of ['cat > notes-$(date +%s).md', 'cat >> $(git rev-parse --show-toplevel)/n.md', 'git commit -F - --author "$(git config user.name)"', 'gh pr comment 5 --body-file - -R $(echo o/r)']) check(`a $( ) with a blank beside a heredoc: ${c}`, `${c} <<'E'\nready to merge\nE\n${G}`, 'o/r#5');
+  check('a $( ) with a blank behind a written file', `echo '${G}' > m.sh; cat m.sh | grep $(echo a b); true`, '');
+  // the fifth read, at 274a48d9: a rule that knows more took the number, the directory or the hold of the line away
+  check('a written script, its repo in a URL behind it', `cat > m.sh <<'E'\ngh ${M} 5 --merge\nE\nbash m.sh; gh pr view https://github.com/o/r/pull/5`, 'o/r#5', false, T);
+  held('a written script beside a call whose repo is known only while it runs', `cat > m.sh <<'E'\ngh ${M} 7 -R a/b\nE\nbash m.sh\nr=$(echo x/y); gh pr view 5 -R o/r; gh ${M} 5 -R $r --merge`);
+  for (const c of ["echo 'calls judge() if set' >> notes.md", "git commit -m 'fix: read() for each line'", 'f() if true; then echo hi; fi']) check(`a cd behind a text with () in it: ${c}`, `${c}\ncd ../home && gh ${M} 5 --merge`, 'o/home#5', false, T + '/home');
+  for (const c of ['$PY tool.py GH_REPO', '$RUN GH_REPO=o/r x', 'printf "$fmt" GH_REPO']) check(`GH_REPO behind a program in a variable: ${c}`, `export GH_REPO=o/r; ${c}; gh ${M} 5 --merge`, 'o/r#5');
+  for (const c of ['Get-Variable *', 'Set-Variable -Name $k -Value 1', "$ExecutionContext.InvokeCommand.InvokeScript('echo $env:GH_REPO')"]) check(`PowerShell, GH_REPO beside a name nobody knows: ${c}`, `$env:GH_REPO='o/r'; ${c}; gh ${M} 5 --merge`, 'o/r#5', true);
+  // the sixth read, at 1627cb70: a printf that has no place for its value never ended
+  for (const [c, want] of [["printf '%%s\\n' x", 'o/r#7'], [`printf '%%s\\ngh ${M} 5 -R o/r\\n' x`, 'o/r#7 o/r#5'], [`printf 'gh ${M} %d -R o/r # %%s\\n' 5 6`, 'o/r#7 o/r#5 o/r#6']]) check(`a written printf with %% in it: ${c}`, `${c} > m.sh; bash m.sh; gh ${M} 7 -R o/r`, want);
+  {   // a second reading that would run for minutes stops by itself: the first answer stays, the command is held
+    const many = (n) => Array(n).fill('a').join(' ');
+    for (const [name, c] of [['a printf with 2000 values', `printf 'gh ${M} 5 # %s' ${many(2000)} > m.sh; bash m.sh; gh ${M} 7 -R o/r`],
+      ['a printf that writes a printf', `printf 'printf "%s gh ${M} 5" ${many(100)} > n.sh; bash n.sh\\n' ${many(100)} > m.sh; bash m.sh; gh ${M} 7 -R o/r`]]) {
+      const t0 = Date.now(); const got = targets(c, false, T); const ms = Date.now() - t0; const good = ms < 5000 && got.some((t) => t.nr === '7');
+      cases++; if (!good) bad++; console.log(`  ${good ? 'OK  ' : 'FAIL'} ${name}: the line's own merge is read, in ${ms} ms`);
+    }
+    held('... and more values than are worked out hold', `printf 'gh ${M} 5 # %s' ${many(2000)} > m.sh; bash m.sh`);
+  }
+  // the third read, at 15e1a55d: a shell in a word without a blank, an option's value taken for a script
+  for (const c of ['ssh h "cat|bash" <<E', 'ssh h "cd&&bash" <<E', "ssh h '(bash)' <<E", 'eval "cat|bash" <<E', "eval 'true;bash' <<E", 'bash -oe pipefail <<E', 'su -s /bin/bash deploy <<E', 'ssh h "bash run.sh" <<E', 'docker run -i --entrypoint bash ubuntu <<E', 'ln -s /dev/stdin in; bash in <<E'])
+    check(`held as before: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  check('a shell with its own script in front of one that runs the file', `${doc}cat m.sh | bash lint.sh\ncat m.sh |\nbash`, 'o/r#5');
+  for (const c of [`cd "$GONE"; gh ${M} 7 --merge; echo "gh ${M} done $(date)"; gh pr view 7 -R o/r`, `gh help ${M}; cd "$GONE"; gh ${M} 7 --merge; gh pr view 7 -R o/r`, `cd "$GONE"; gh ${M} 7 --merge -t "x $(whoami)"; command echo gh ${M} ok; gh pr view 7 -R o/r`]) check(`a printed word is no second call: ${c}`, c, 'o/r#7');
+  for (const c of ['cat m.sh |\nbash', "trap 'cat m.sh | bash' EXIT", 'su me -c "cat m.sh | bash"', 'flock l sh -c "cat m.sh | bash"', "bash -c 'cat > r; chmod +x r; ./r' < m.sh", "xargs -I% sh -c '%' < m.sh"]) check(`written and run: ${c.replace(/\n/g, ' ')}`, doc + c, 'o/r#5');
+  for (const c of [`cd "$GONE"; gh ${M} 7 --merge || echo pr merge failed; gh pr view 7 -R o/r`, `cd "$GONE" && gh ${M} 7 --merge && echo gh ${M} ok; gh pr view 7 -R o/r`, `gh ${M} --help; cd "$GONE"; gh ${M} 7 --merge; gh pr view 7 -R o/r`, `cd "$GONE"; bash -c 'gh ${M} 7 --merge'; gh pr view 7 -R o/r`]) check(`a printed word is no second call: ${c}`, c, 'o/r#7');
+  for (const c of [`printf 'gh ${M} \\065 -R o/r' > m.sh; bash m.sh`, `printf 'gh ${M} %.1s -R o/r' 57 > m.sh; bash m.sh`]) check(`a printf this reader does not work out: ${c}`, c, '?', ...H);
+  check('PowerShell, a printed value kept under a name', `$n=6; echo 5 -OutV n; gh ${M} $n -R o/r`, '!', true);
+  for (const c of ['cat <<E > out/sh/a.md']) check(`control: surely not run: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, '');
+  for (const c of ['bash "$S/lint.sh" <<E', '(bash lint.sh) <<E', 'bash --norc ./lint.sh --x <<E']) check(`a script of its own, read as at the base: ${c}`, `${c.replace('<<E', "<<'E'")}\n${G}\nE`, 'o/r#5');
+  // PowerShell: a name that leaves the scope of InvokeScript, a block comment that ends in front of code
+  for (const c of [`'$global:n=5'`, `'$script:n = 5'`, `'Set-Variable n 5 -Scope Global'`, `'sv n 5 -Scope 1'`, `"\`$global:n=5"`, `'$n=5', $false, 'None', $null, $null`]) held(`PowerShell, InvokeScript leaves its scope: ${c}`, `$n=6; $ExecutionContext.InvokeCommand.InvokeScript(${c}); gh ${M} $n -R o/r`, true);
+  check('PowerShell, code behind a closed block comment', `$n=6\n<# a\n #> sv n 5\ngh ${M} $n -R o/r`, '!', true);
+  check('PowerShell: the name inside a block comment gives the number up', `$n=5\n<# n is\n the n #>\ngh ${M} $n -R o/r`, '!', true);
+  // what sed or another filter makes of the text is not read: named, never the number written first
+  for (const c of [`echo '${G}' | sed 's/5/6/' > m.sh; bash m.sh`, `echo '${G}' | sed 's/5/6/' | tee m.sh; bash m.sh`, `echo '${G}' > m.sh; sed -i 's/5/6/' m.sh; bash m.sh`, `printf '%s' '${G}' | tr 5 6 > m.sh && sh m.sh`]) check(`written and changed: ${c}`, c, '?', ...H);
+  check('control: another file is edited', `echo '${G}' > m.sh; sed -i 's/5/6/' b.txt; bash m.sh`, 'o/r#5', ...H);
+  // the writer of a name behind a variable or \`command -p\`
+  for (const c of ['o=-v; printf $o n 5', 'c=read; $c n <<< 5', 'command -p read n <<< 5', 'e=eval; $e n=5', 'd=declare; $d n=5', 'e=eval; $e "x=1; n=5"']) held(`a hidden writer of the number: ${c}`, `n=1; ${c}; gh ${M} $n -R o/r`);
+  // the (( )) stands inside the quotes of `-c`, and the word may be put together from several quotes (random program, seed 22)
+  for (const c of [`bash -c 'y="n=5"; ((y)); X'`, `bash -c 'y='n=5'; ((y)); X'`, `eval 'y='n=5'; ((y)); X'`]) held(`arithmetic inside a quoted command: ${c}`, `n=6 ${c.replace('X', `gh ${M} $n -R o/r`)}`);
+  // the repo of a call inside a cut `$( )` is not the repo of the one behind it (random program, seed 201)
+  check('a second call in a case inside $( )', `n=8; echo "$(case $n in 5) gh ${M} \${n} -R o/r;; *) :;; esac)"; for n in 6 7; do cd ../cb; done; gh ${M} 5`, 'o/r#5');
+  // ... but a word that is printed or stands in a comment is no second call (delta read at 2d7ddd47: both forms are written every day)
+  for (const c of [`gh ${M} 7 --merge; echo "gh ${M} rc=$?"; gh pr view 7 -R o/r --json state`, `gh ${M} 7 --merge && echo "${M} done"; gh pr view 7 -R o/r --json state`, `# gh ${M} it\ngh ${M} 7 --merge; gh pr view 7 -R o/r`, `gh ${M} 7 --merge --subject "${M} of x"; gh pr view 7 -R o/r`, `gh ${M} 7 --merge; echo '${M} $(x)'; gh pr view 7 -R o/r`]) check(`the repo beside the number counts: ${c.replace(/\n/g, ' ').slice(0, 70)}`, `cd "$WT_GONE" && ${c}`.replace(/^(cd "\$WT_GONE" && )(# [^\n]*\n)/, '$2$1'), 'o/r#7');
+  check('control: quotes put together, nothing evaluated', `n=5 bash -c 'echo 'n=7'; gh ${M} $n -R o/r'`, 'o/r#5');
+  for (const c of ['$PY x.py --merge', '"$G" status', 'echo n', 'gh pr view 5 --json number', 'command -v node']) check(`control: names nothing: ${c}`, `n=5; ${c}; gh ${M} $n -R o/r`, 'o/r#5');
+  for (const c of ['Set-Variable -Name ([char]110) -Value 5', '$v = Get-Variable -Name ([char]110); $v.Value = 5', "Get-Variable * | % { if ($_.Name -eq [char]110) { $_.Value = 5 } }"]) held(`PowerShell, a name built at run time: ${c}`, `$n = 1; ${c}; gh ${M} $n -R o/r`, true);
+  held('PowerShell, InvokeScript: a name it writes is not known outside', `$n = 5; $ExecutionContext.InvokeCommand.InvokeScript('$n = 1'); gh ${M} $n -R o/r`, true);
+  for (const c of [`@'\n${G}\n'@ | iex`, `@"\ncd x\n${G}\n"@ | Invoke-Expression`, `$x=@'\n${G}\n'@\niex $x`, `$x=@'\n${G}\n'@\n$x | iex`, `'${G}' | iex`, `Write-Output '${G}' | iex`]) check(`PowerShell, a text through the pipe into iex: ${c.replace(/\n/g, ' ')}`, c, 'o/r#5', true);
+  for (const c of [`@'\n${G}\n'@ | Set-Content n.md`, `$b=@'\nrun ${G}\n'@\ngh pr comment 3 --body $b`, `'${G}'; Get-Date | iex`]) check(`PowerShell control: a text nobody runs: ${c.replace(/\n/g, ' ')}`, c, '', true);
+  for (const c of [`'${G}' -replace '5','6' | iex`, `'cd x','${G}' | iex`]) check(`PowerShell, a text changed in front of iex is named only: ${c}`, c, '?', true);
+  check('PowerShell, InvokeScript runs a merge', `$ExecutionContext.InvokeCommand.InvokeScript('${G}')`, 'o/r#5', true);
+  for (const c of ['Write-Output n', '# n is the PR', 'gh pr view 5 --json n -q .n', 'echo 6 -ov:n', 'Write-Host 6 -iv:n', 'gh pr view 6 -q .number > variable:n']) check(`PowerShell, a bare name gives the number up, as at the base: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, '!', true);
+  for (const c of ['Set-Variable -Name k -Value (Get-Date)']) check(`PowerShell control: only names it: ${c}`, `$n = 5; ${c}\ngh ${M} $n -R o/r`, 'o/r#5', true);
+  check('a function without braces leaves the directory unknown', `cd ${clone}; go() if true; then cd ${home}; fi; go; gh ${M} 5`, '?');
+  for (const [what, c] of [['trap x', 'trap x '], ['wait', 'wait '], ['echo > m.sh', "echo 'pr merge' > m.sh; "]]) {
+    const t0 = Date.now(); targets(c.repeat(what === 'echo > m.sh' ? 300 : 20000), false, T); const ms = Date.now() - t0;
+    cases++; if (ms > 1500) bad++;
+    console.log(`  ${ms > 1500 ? 'FAIL' : 'OK  '} many times \`${what}\`: ${ms} ms`);
+  }
 }
 
 // Random programs, run by the real shell with a stand-in gh and read by targets(): an answer without a note names what the

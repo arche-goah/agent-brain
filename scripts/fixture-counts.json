@@ -19,11 +19,7 @@
   "test-live-peer-write-gate.cjs": 27,
   "test-live-read-gate.sh": 31,
   "test-live-watchdog.sh": 35,
-  "test-mutation-probe.sh": {
-   "Linux": 37,
-   "Windows": 0,
-   "macOS": 37
-  },
+  "test-mutation-probe.sh": 37,
   "test-order-list-reader.sh": 4,
   "test-pr-overlap-gate.sh": 36,
   "test-premise-gate.sh": 19,

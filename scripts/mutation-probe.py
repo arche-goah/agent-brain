@@ -195,8 +195,11 @@ def discover(root, dirs):
         if not names:
             names = [re.sub(r"^test-|-test$", "", os.path.splitext(f)[0])]
         for n in names:
-            for subj in subjects.get(n, []):
-                pairs.append((subj, rel))
+            # an entry may name its folder (`helpers/x.cjs`); looked up as a bare stem it paired with nothing, and five suites
+            # were never asked whether they notice their subject broken (Windows review of #1293)
+            for subj in subjects.get(n.rsplit("/", 1)[-1], []):
+                if "/" not in n or os.path.splitext(subj)[0].endswith(n.lstrip("./")):
+                    pairs.append((subj, rel))
     return sorted(set(pairs))
 
 
