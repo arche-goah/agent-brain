@@ -8,11 +8,15 @@
 set -u
 . "$(dirname "$0")/fixture-lib.sh"   # ok/bad, need_subject, RESULT line (fixture-lib.sh)
 need_subject MP scripts/mutation-probe.py
-# The probe refuses Windows (docs/os-traps.md OS-14); its cases would pass there on the refusal line alone
-# (Windows review of #722, 2026-12-02: 9 of 29 passed vacuously). fixture-counts.json holds Windows at 0.
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
-  echo "  --  the probe does not run on Windows (docs/os-traps.md OS-14)"; echo "RESULT 0/0 skipped: probe refuses Windows"; exit 0;; esac
 PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python
+# The probe runs on Windows when the bash Python starts is Git Bash and refuses where it is WSL's or none
+# (docs/os-traps.md OS-14). Where it refuses, its cases would pass on the refusal line alone (Windows review of #722,
+# 2026-12-02: 9 of 29 passed vacuously), so the suite ends there - and it asks the probe, not the system's name: until
+# 2026-12-24 it skipped on every Windows, and a new case (the entry with its folder, #1296) ran on no Windows machine
+# while the probe itself ran there. Measured on Windows 11 with Git Bash: 42 of 42.
+refusal=$("$PY" "$MP" --list 2>&1 >/dev/null)
+case "$refusal" in *"the probe refuses"*)
+  echo "  --  the probe refuses here: the bash Python starts is not Git Bash (docs/os-traps.md OS-14)"; echo "RESULT 0/0 skipped: probe refuses here"; exit 0;; esac
 # absent out needle ok-text bad-text : an absence counts only in output where the probe really ran
 absent() {
   case "$1" in *"$2"*) bad "$4: $1";; *"mutation-probe: "*" pair(s)"*) ok "$3";;
