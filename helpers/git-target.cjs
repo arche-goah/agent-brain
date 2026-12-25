@@ -84,8 +84,8 @@ const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 
 const isGit = (w) => String(w).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'git';
 
-function gitCalls(cmd, cwd, ps) {
-  const segs = shellSegments(String(cmd || ''), ps);
+function gitCalls(cmd, cwd, ps, glued) {
+  const segs = shellSegments(String(cmd || ''), ps, false, glued);
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
   let dirUnresolved = false;

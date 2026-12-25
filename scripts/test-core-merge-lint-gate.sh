@@ -272,9 +272,22 @@ for w in "-ox> origin" "-o> origin" "-ox< origin" "--push-option=x> origin" "-4o
 done
 pprobe "a quoted refspec with a redirect glued on" "origin 'HEAD:main'>log" block
 pprobe "control: a member with a sign in a word" "-ox> origin HEAD:fix/m" allow
+# two signs in such a word stay a text no reader takes apart: read as one, the pushes in `$(...)` and behind an open quote were
+# no longer asked for, and three signs took the remote along (builder's deep read of #1291)
+for w in "-ox<<< origin" "-ox><< origin" "-o>><< origin" "origin --push-option=x<< \"-o\" *<"; do pprobe "$w" "$w HEAD:main" block; done
+pprobe "control: a member with two signs in a word" "-ox<< origin HEAD:fix/m" allow
 pprobe "control: a member with a redirect" "origin HEAD:fix/m 2>&1" allow
 pprobe "... and an & with them" "--% -o x&>y origin HEAD:main" block
 pverdict() { verdict "PowerShell: $1" "$(node -e 'process.stdout.write(JSON.stringify({tool_name:"PowerShell",tool_input:{command:process.argv[1]}}))' "$2" | CORE_PUSH_LINT_STAMPS="$PSN" node "$G")" "$3"; }
+pverdict "a push in a substitution behind a word with two signs" "echo a<<b; \$o = \$($P origin HEAD:main 2>&1)" block
+pverdict "... without a redirect of its own" "echo a<<b; \$o = \$($P origin HEAD:main)" block
+pverdict "a push behind cd, two signs in a word" "cd $RN; git push -ox<< origin HEAD:main" block
+pverdict "a push between two here-strings with an apostrophe" "@'
+it's cout<<x
+'@ | Set-Content n.md; $P origin HEAD:main; @'
+it's ok
+'@ | Set-Content m.md" block
+pverdict "control: a member's push there" "echo a<<b; \$o = \$($P origin HEAD:fix/m)" allow
 # && ends what --% takes as it stands, and a --% in quotes takes nothing (third own read of #1291)
 pverdict "a push behind && after --%" "git fetch --% origin && $P origin HEAD:main" block
 pverdict "... after a --% in quotes" "git fetch '--%' && $P origin HEAD:main" block

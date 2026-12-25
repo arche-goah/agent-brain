@@ -82,8 +82,9 @@ function closing(cmd, from, ps) {
 
 /** `here`: only the first command is read, and a heredoc or here-string operator is the redirect it is. The reader finds the
  *  end of that command itself, so nothing behind it - a heredoc's body, the next command - has a say. Without it a command
- *  with a heredoc is not readable (null), because its body is no command. */
-function shellSegments(cmd, ps, here) {
+ *  with a heredoc is not readable (null), because its body is no command. `glued`: PowerShell's `<<` inside a word is the letters
+ *  it is there. Asked for by the push gate alone, beside its other reading: for every other guard null means the whole command. */
+function shellSegments(cmd, ps, here, glued) {
   const segs = [Object.assign([], { spans: [], redirects: [] })];
   let word = null; // null = between words
   let start = -1;
@@ -145,7 +146,7 @@ function shellSegments(cmd, ps, here) {
     }
     if (q === '"') { if (c === '"') q = ''; else word += c; continue; }
     if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
-    if (c === '<' && cmd[i + 1] === '<' && !here && !letter() && !lit()) return null; // heredoc / here-string
+    if (c === '<' && cmd[i + 1] === '<' && !here && !(glued && (letter() || lit()))) return null; // heredoc / here-string
     if (c === '#' && word === null) {
       if (done()) return [cur()];
       while (i < cmd.length && cmd[i] !== '\n') i++;

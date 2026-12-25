@@ -112,11 +112,12 @@ const PUSH_RX = /(?:^|[\n;&|(][^\S\n]*)git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+push\b
 /** The words of the push whose text begins here, in every reading a shell has. The pattern above finds only the START: where it
  *  also decided the end, a quote or a sign it misread cut the push short or took the next one along (own reads of #1291).
  *  Text the shell reader cannot follow (an open quote, a heredoc in `$(...)`) is read to the first sign, as it stands and
- *  without redirects. */
-function textReadings(text) {
+ *  without redirects. PowerShell's reading, where a sign inside a word is a letter (`-ox<<`), counts beside the first. */
+function textReadings(text, ps) {
   const { shellSegments, redirectReadings } = require('./published-text.cjs');
   const segs = shellSegments('push' + text, false, true);   // with its verb, or a bare push would take the next line for its words
-  if (segs) return redirectReadings(segs[0]).map((words) => words.slice(1));
+  const own = ps && shellSegments('push' + text, true, true);
+  if (segs || own) return [segs, own].filter(Boolean).flatMap((s) => redirectReadings(s[0]).map((words) => words.slice(1)));
   const line = /^[^\n;&|]*/.exec(text)[0];
   return [line, line.replace(/(?:(?<!\S)\d+)?[<>]+[&|-]?\s*\S*/g, ' ')];
 }
@@ -130,13 +131,15 @@ function textReadings(text) {
  *  before, so a spelling the reader does not know is no hold on pushes to every repo (Windows train review
  *  2026-11-29: `cd /tmp/...` in Git Bash and PowerShell Set-Location were held). */
 function pushTargets(cmd, repo, root, ps) {
-  const calls = gitCalls(cmd, root || process.cwd(), ps);
+  let calls = gitCalls(cmd, root || process.cwd(), ps);
   const core = (dir, args) => pushUrls(dir, args).some((u) => slug(u) === repo);
-  if (!calls) {
-    return [...cmd.matchAll(PUSH_RX)].flatMap((m) => textReadings(cmd.slice(m.index + m[0].length)).map((args) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args })))
-      .filter((t) => core(t.dir, t.args));
-  }
   const out = [];
+  if (!calls) {
+    out.push(...[...cmd.matchAll(PUSH_RX)].flatMap((m) => textReadings(cmd.slice(m.index + m[0].length), ps).map((args) => ({ dir: m[1].replace(/^["']|["']$/g, ''), args })))
+      .filter((t) => core(t.dir, t.args)));
+    // beside it, never instead: the pattern sees a push in `$(...)`, this one a push behind `cd` (deep read of #1291)
+    calls = (ps && gitCalls(cmd, root || process.cwd(), ps, true)) || [];
+  }
   for (let i = 0; i < calls.length; i++) {
     if (calls[i].sub !== 'push') continue;
     const { dir, plain: args, readings, words } = calls[i];
