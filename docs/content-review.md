@@ -67,6 +67,13 @@ hand — six newly passed what main had held. The fixtures had been added in one
   2026-12-23 on #1283 and #1287: two approvals of the Windows instance were overturned by the builder's second
   read within the hour — control words, an inline-script boundary, a `-c` text. Each lay on a release path the
   review's rows had not aimed at: they had followed the seam the builder named.)
+- A reader that now CAN read what it could not read before is a release path of its own: "cannot read" usually
+  sends the text to a wider second path (the whole command scanned, a pattern over the raw line, a plain hold),
+  and that path is gone for every text the reader now takes. Name what the cannot-read answer triggered, and feed
+  the inputs only that path catches — not the ones the reader holds by itself. (Measured 2026-12-25 on #1291: the
+  Windows instance approved a head where two signs inside a word no longer ended the reading; its rows for that
+  place were all forms the word reader held, and the builder's deep read found four pushes inside a substitution
+  that only the pattern for an unreadable text had seen.)
 - Run the same probes against `main`: what the change newly lets through is a regression, what passed before
   too is an old gap — say both apart.
 - A claim in the body marked "not verified" is the first thing to verify where your machine can.
