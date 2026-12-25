@@ -72,8 +72,9 @@ hand — six newly passed what main had held. The fixtures had been added in one
   and that path is gone for every text the reader now takes. Name what the cannot-read answer triggered, and feed
   the inputs only that path catches — not the ones the reader holds by itself. (Measured 2026-12-25 on #1291: the
   Windows instance approved a head where two signs inside a word no longer ended the reading; its rows for that
-  place were all forms the word reader held, and the builder's deep read found four pushes inside a substitution
-  that only the pattern for an unreadable text had seen.)
+  place were all forms the word reader held, and the builder's deep read found four pushes that only the pattern
+  for an unreadable text had seen: two inside a substitution, one between two here-strings, one behind a star
+  with a sign.)
 - Run the same probes against `main`: what the change newly lets through is a regression, what passed before
   too is an old gap — say both apart.
 - A claim in the body marked "not verified" is the first thing to verify where your machine can.
