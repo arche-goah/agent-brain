@@ -38,6 +38,10 @@ wait_for() {  # $1 file, $2 fixed string, $3 tries of 0.2 s
   for ((i = 0; i < ${3:-50}; i++)); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.2; done
   return 1
 }
+# What a case builds on has to stand before it goes on: a silent give-up after 10 s let a line reach the log before the
+# follower did on a loaded runner, and the case called it lost (train/next 60c3666, 2026-12-25; the other places: Windows
+# review of #1301). Up to 300 tries, a minute or more, and what never came is said as that.
+started() { wait_for "$1" "$2" 300 || bad "never started, so the next case measures nothing: no '$2' in $(cat "$1")"; }
 
 echo "1. a live holder: the second session follows its events"
 sleep 300 & FAKE=$!
@@ -88,7 +92,7 @@ grep -q '^BATCH' <<<"$out" && bad "a filtered burst of 2 shown lines got a BATCH
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out5" 2>&1 & RUN=$!
-wait_for "$T/out5" "following its events" 50 || true
+started "$T/out5" "following its events"
 echo "COMMENT acme/agent-brain https://x/pull/9 :: a core comment" >> "$T/state/events.log"
 echo "PR acme/3d-print-suite #5: a 3d PR" >> "$T/state/events.log"
 wait_for "$T/out5" "a 3d PR" 50 && ok "the follower tells its topic" || bad "topic event not relayed: $(cat "$T/out5")"
@@ -98,7 +102,7 @@ grep -q "a core comment" "$T/state/events.log" && ok "the log still holds the fo
 # every event twice and tail + awk leaked. The holder ends, the follower takes over: ONE arm note, and after the run
 # is killed no filter process with this topic survives.
 kill "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null; FAKE=""
-wait_for "$T/out5" "NOTE: collaboration watch armed" 50 || true
+started "$T/out5" "NOTE: collaboration watch armed"
 sleep 2
 n_arm=$(grep -ac "NOTE: collaboration watch armed" "$T/out5")
 [ "$n_arm" -eq 1 ] && ok "after the takeover the arm note comes once" || bad "arm note $n_arm times after the takeover: $(cat "$T/out5")"
@@ -200,10 +204,7 @@ printf '#!/usr/bin/env bash\nsleep 2\nexec "%s" "$@"\n' "$REAL_TAIL" > "$T/slowb
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 PATH="$T/slowbin:$PATH" bash "$CW" > "$T/out6" 2>&1 & RUN=$!
-# the line has to land AFTER the follower measured the log. This wait gave up after 10 s without a word: on a loaded runner the
-# line then stood in the log before the follower did, which reads as "lost" (train/next 60c3666, 2026-12-25: follower from byte
-# 835, the line at 757 to 834). Up to 60 s, and a follower that never came is said as what it is.
-wait_for "$T/out6" "following its events" 300 || bad "the follower did not start in 60 s, so nothing is measured: $(cat "$T/out6")"
+started "$T/out6" "following its events"
 size6=$(wc -c < "$T/state/events.log" | tr -d ' ')
 echo "COMMENT acme/core https://example.invalid/pull/8 :: logged before tail is up" >> "$T/state/events.log"
 if wait_for "$T/out6" "logged before tail is up" 50; then ok "a line logged before tail is up still reaches the follower"
@@ -221,7 +222,7 @@ echo "   tail -F on deleted fixture logs ran on for hours)"
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_SHOW='3d-print' bash "$CW" > "$T/out7" 2>&1 & RUN=$!
-wait_for "$T/out7" "following its events" 50 || true  # CHECK-OK: a sync point only; the tail count below is the check
+started "$T/out7" "following its events"
 kill "$RUN" 2>/dev/null; wait "$RUN" 2>/dev/null; RUN=""
 mv "$T/state/events.log" "$T/state/events.gone"
 for _ in $(seq 1 10); do
@@ -239,7 +240,7 @@ printf '%s\n' '{"parallel_sessions": {"interval": 3600}, "parties": [], "wake_fi
 sleep 300 & FAKE=$!
 echo "$FAKE" > "$T/state/collab-watch.pid"
 COLLAB_WATCH_CONFIG="$T/wake.json" bash "$CW" > "$T/out7b" 2>&1 & RUN=$!
-wait_for "$T/out7b" "following its events" 50 || true  # CHECK-OK: a sync point only
+started "$T/out7b" "following its events"
 printf 'QUIET one\nCI-RED acme/core main\n' >> "$T/state/events.log"
 wait_for "$T/out7b" "CI-RED acme/core main" 50 && ok "the follower tells the line that wakes" || bad "not told: $(cat "$T/out7b")"
 grep -q "QUIET one" "$T/out7b" && bad "the follower told a dropped line" || ok "the follower leaves the dropped line out"
