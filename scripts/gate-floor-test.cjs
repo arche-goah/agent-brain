@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+'use strict';
+// covers: gate-floor, gate-floor-worlds
+// A small repository with a push gate of three lines: the base version holds every push that names main, the changed versions
+// lose some of it, hang, or stay the same. A count of commands, never seconds: a busy machine tries fewer in the same time. Run: node scripts/gate-floor-test.cjs
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+// inside a git hook or `git rebase --exec` git hands over GIT_DIR: every `git -C <temp>` would write into the real repository
+for (const k of Object.keys(process.env)) if (/^GIT_/.test(k)) delete process.env[k];
+const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-floor-test-')));
+process.on('exit', () => fs.rmSync(T, { recursive: true, force: true }));   // after a crash too
+const git = (...a) => execFileSync('git', ['-C', T, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a], { stdio: 'ignore' });
+const gate = (body) => fs.writeFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), `const word = require('./word.cjs');\nexports.judge = (i) => { const c = i.tool_input.command; ${body} };\n`);
+fs.mkdirSync(path.join(T, 'helpers')); fs.mkdirSync(path.join(T, 'tmp')); fs.mkdirSync(path.join(T, 'scripts'));
+for (const f of ['gate-floor.cjs', 'gate-floor-worlds.cjs']) fs.copyFileSync(path.join(__dirname, f), path.join(T, 'scripts', f));
+fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n');
+fs.writeFileSync(path.join(T, '.gitattributes'), '* text=auto eol=lf\n');   // as in the core: Git for Windows checks the base out with CR LF otherwise
+gate('return word.test(c);'); git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'base');
+let env = {};
+const run = (...a) => { const r = spawnSync(process.execPath, [path.join(T, 'scripts/gate-floor.cjs'), '--base', 'HEAD', '--commands', '2000', ...a], { encoding: 'utf8', timeout: 300000, env: { ...process.env, TMPDIR: `${T}/tmp`, TEMP: `${T}/tmp`, TMP: `${T}/tmp`, ...env } }); return { rc: r.status, out: r.stdout + r.stderr }; };
+let bad = 0; let n = 0;
+const check = (name, r, rc, ...words) => {
+  const good = r.rc === rc && words.every((w) => (w instanceof RegExp ? w.test(r.out) : r.out.includes(w)));
+  n++; if (!good) bad++; console.log(`  ${good ? 'OK  ' : 'FAIL'} ${name}${good ? '' : `: rc ${r.rc}\n${r.out}`}`);
+};
+
+check('the same gate loses nothing', run('push'), 0, ' 0 lost');
+check('--changed skips a gate that did not change', run('push', '--changed'), 0, 'push: unchanged');
+gate('return word.test(c) || /fix/.test(c);');
+check('a gate that holds more loses nothing', run('push'), 0, ' 0 lost');
+gate('return word.test(c) && !/--thin/.test(c);');
+check('a gate that lets one form go is found, with the command', run('push'), 1, /[1-9]\d* lost/, 'LOST the hold of the whole command', '--thin');
+check('... and nothing is left of the clone', { rc: fs.readdirSync(path.join(T, 'tmp')).length, out: execFileSync('git', ['-C', T, 'worktree', 'list'], { encoding: 'utf8' }) }, 0, /^[^\n]*\n$/);
+gate('return word.test(c) && !/(?:^|\\s)-oauto/.test(c);');
+check('two words joined are tried without a rule for it', run('push', '--commands', '40000'), 1, '-oauto');
+gate('if (/--thin/.test(c)) for (;;); return word.test(c);');
+check('a gate that never ends is a loss, not a hang', run('push', '--limit', '1', '--commands', '60'), 1, 'LOST no answer in 1 s');
+gate('if (/--thin/.test(c)) throw new Error("x"); return word.test(c);');
+check('a gate that throws is a loss', run('push'), 1, 'LOST Error: x');
+gate('return word.test(c);'); fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main$/;\n');
+check('--changed sees a module the gate loads', run('push', '--changed'), 1, 'LOST');
+fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /never/;\n'); git('commit', '-qam', 'blind');
+check('a base that holds nothing is no floor', run('push'), 2, 'not measured');
+check('an unknown base is not measured', run('push', '--base', 'nosuch'), 2, 'not measured');
+check('... and leaves nothing behind', { rc: fs.readdirSync(path.join(T, 'tmp')).length, out: '' }, 0);
+{
+  const refs = () => execFileSync('git', ['-C', T, 'for-each-ref'], { encoding: 'utf8' }) + fs.readFileSync(path.join(T, '.git/HEAD'), 'utf8');
+  const before = refs(); env = { GIT_DIR: path.join(T, '.git') }; run('push'); env = {};
+  check('GIT_DIR of a hook moves nothing in the real repository', { rc: refs() === before ? 0 : 1, out: refs() }, 0);
+}
+check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nosuch');
+{
+  const W = path.join(T, 'scripts/gate-floor-worlds.cjs'); const text = fs.readFileSync(W, 'utf8');
+  fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n'); gate('return word.test(c);'); git('commit', '-qam', 'a floor again');
+  fs.writeFileSync(W, text.replace('free: [],', "free: [[/--thin/, 'a test form'], [/no-such-form/, 'a test form']],"));
+  gate('return word.test(c) && !(/--thin/.test(c) && !/[;|&\\n]/.test(c.trim().replace(/^cd \\S+ && /, "")));');
+  check('what is free by name is let go, an entry without use is named', run('push'), 0, /[1-9]\d* let go on purpose/, /FREE \/--thin\/ \(a test form\)[^\n]*\n[^\n]*--thin/, 'free entry /no-such-form/ let nothing go');
+  gate('return word.test(c) && !/--thin/.test(c);');
+  check('a free word frees no second push of the line', run('push'), 1, 'LOST the hold of the whole command');
+  gate('if (/--thin/.test(c)) throw new Error("x"); return word.test(c);');
+  check('... and no version without an answer', run('push'), 1, 'LOST Error: x');
+  for (const [entry, says] of [["/(?:)/, 'a test form'", 'fits every command'], ['/--thin/', 'has no reason'], ["/--thin/, ''", 'has no reason'], ["/--thin/, 'x'", 'has no reason']]) {
+    fs.writeFileSync(W, text.replace('free: [],', `free: [[${entry}]],`));
+    check(`a free entry [${entry}] is refused`, run('push'), 2, says);
+  }
+  gate('return word.test(c);'); fs.writeFileSync(W, `${text}// more\n`);
+  check('--changed tries new data of a world', run('push', '--changed'), 0, ' 0 lost');
+  fs.writeFileSync(W, text);
+}
+{
+  const tx = path.join(T, 'tx/deep'); fs.mkdirSync(tx, { recursive: true });
+  gate('return word.test(c) && !/my-own-form/.test(c);');
+  const line = (command) => `${JSON.stringify({ cwd: T, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command } }] } })}\n`;
+  fs.writeFileSync(path.join(tx, 'a.jsonl'), `${line('git -C /gone push my-own-form main')}{"cut off\n${line('ls main')}`);
+  check('a past command shows what no random one has', run('push', '--transcripts', path.join(T, 'tx')), 1, 'and 1 past ones', 'and 1 held', 'my-own-form');
+}
+console.log(`RESULT ${n - bad}/${n}`);
+process.exitCode = bad ? 1 : 0;
