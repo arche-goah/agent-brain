@@ -17,13 +17,15 @@
  *         `$VAR`/`${VAR}` set by an assignment earlier in the same command (PowerShell `$VAR = <dir>`) is expanded,
  *         else (not PowerShell) a variable of the environment; one neither sets leaves the call marked
  *         `unresolved: true` (its dir is then a guess)
- *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call
+ *   sub   the subcommand (first word after git's own options), args = the words after it, words = the whole call,
+ *         plain = args as git gets them, without redirects and their files,
+ *         readings = the same in every way a shell reads it (`{a}>` and `12>` are a word to some), plain first
  * gitTarget(cmd, cwd, ps, subs) -> dir of the first call whose `sub` is in `subs` (any call when omitted), else null.
  * Fixture: scripts/test-git-target.sh
  */
 const path = require('path');
 const os = require('os');
-const { shellSegments, nativePath } = require('./published-text.cjs');
+const { shellSegments, redirectReadings, nativePath } = require('./published-text.cjs');
 
 const DIR_SH = /^(?:cd|pushd)$/;
 const DIR_PS = /^(?:cd|chdir|sl|set-location|push-location|pushd)$/i;
@@ -82,8 +84,8 @@ const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 
 const isGit = (w) => String(w).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === 'git';
 
-function gitCalls(cmd, cwd, ps) {
-  const segs = shellSegments(String(cmd || ''), ps);
+function gitCalls(cmd, cwd, ps, glued) {
+  const segs = shellSegments(String(cmd || ''), ps, false, glued);
   if (!segs) return null;
   let dir = path.resolve(cwd || process.cwd());
   let dirUnresolved = false;
@@ -171,7 +173,8 @@ function gitCalls(cmd, cwd, ps) {
       j += 1;
     }
     if (j >= words.length) continue;
-    const call = { dir: here, sub: words[j], args: words.slice(j + 1), words };
+    const call = { dir: here, sub: words[j], args: words.slice(j + 1), readings: redirectReadings(w, i + j + 1), words };
+    call.plain = call.readings[0];
     if (unres) call.unresolved = true;
     out.push(call);
   }

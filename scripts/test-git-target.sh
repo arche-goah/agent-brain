@@ -73,6 +73,17 @@ case "${OSTYPE:-}" in
   *) grep -q 'nativePath(s)' "$_D/../helpers/git-target.cjs" && ok "every path goes through nativePath (the drive form is checked on Windows)" || bad "path not translated" ;;
 esac
 node -e 'const {gitCalls}=require(process.argv[1]);process.exit(gitCalls("git commit -m \"open quote","/c")===null?0:1)' "$GT" && ok "an unreadable command gives null (the caller decides)" || bad "unreadable command not null"
+# `plain`: the words git gets, a redirect and its file gone, a sign in quotes kept. The right column is what bash 3.2 handed to
+# a stand-in git (2026-12-23, 2134 random lines of these pieces: the same words in every one)
+plain() { # $1 the words behind `git push`, $2 what git gets, joined by |
+  out=$(printf '%s' "git push $1" | node -e 'let c="";process.stdin.on("data",(d)=>{c+=d;}).on("end",()=>{const {gitCalls}=require(process.argv[1]);process.stdout.write(gitCalls(c,"/cwd",false)[0].plain.join("|"));})' "$GT")
+  [ "$out" = "$2" ] && ok "plain: $1" || bad "plain: $1 - got '$out', want '$2'"
+}
+plain "2>&1 origin main>log" "origin|main"
+plain "origin > log main" "origin|main"
+plain "2> log2> log > a> b origin" "origin"
+plain "-o'x>' '>core' \"2>x\" a\\> 'm>'in" "-ox>|>core|2>x|a>|m>in"
+plain "'2'>log '>'log x'>'>log 12>log" "2|>log|x>"
 # Control: the old regex reader (watch-gate, content-review-gate, public-text-guard before 2026-11-23)
 old=$(node -e 'const m=/\bgit\s+-C\s+("[^"]+"|'"'"'[^'"'"']+'"'"'|\S+)/.exec(process.argv[1]);process.stdout.write(m?m[1]:"")' 'git commit -m "ledger: git -C reader in train" -- docs/x.md')
 [ "$old" = "reader" ] && ok "control: the old regex reader took 'reader' inside the message for the repo" || bad "control: old reader gave '$old'"

@@ -52,4 +52,21 @@ out=$(run --fast --to train/next); rc=$?
 g=$(gate train/next); [[ $g != *CORE-PUSH-LINT* ]] && ok "... and the push goes out" || bad "gate after the stamp: $g"
 n0=$(ran); git -C "$W" commit -q --allow-empty -m again; out=$(run --fast --to fix/other); rc=$?
 [[ $rc == 3 && $(ran) == "$n0" ]] && ok "control: a member pushed to a feature branch owes none" || bad "--to feature: rc=$rc $out"
+for to in origin/main +main refs/heads/main; do
+  git -C "$W" commit -q --allow-empty -m "to $to"; n0=$(ran); out=$(run --fast --to "$to"); rc=$?
+  [[ $rc == 0 && $(ran) == $((n0 + 1)) ]] && ok "--to $to is main: linted" || bad "--to $to: rc=$rc $out"
+done
+# another run stamps the commit between the first look and the lock: a stand-in python3 does it where the lock is taken
+PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # OS-17
+mkdir -p "$T/bin"; BIN=$(cd "$T/bin" && pwd)   # not $T: PATH splits at the colon of C:/ (Windows review of #1291)
+real="$(command -v "$PY")"
+printf '#!/usr/bin/env bash\ncase "$*" in *os.mkdir*) bash "%s/window.sh";; esac\nexec "%s" "$@"\n' "$T" "$real" > "$T/bin/python3"; chmod +x "$T/bin/python3"
+git -C "$W" commit -q --allow-empty -m window; sha="$(git -C "$W" rev-parse HEAD)"; n0=$(ran)
+echo ": > '$T/stamps/$sha.fast.ok'" > "$T/window.sh"
+out=$(PATH="$BIN:$PATH" run --fast --member); rc=$?
+[[ $rc == 0 && $out == *"stamped by the run ahead"* && $(ran) == "$n0" ]] && ok "a stamp set before the lock is seen under it" || bad "window: rc=$rc ran=$(ran)/$n0 $out"
+git -C "$W" commit -q --allow-empty -m window2; sha="$(git -C "$W" rev-parse HEAD)"
+echo ": > '$T/stamps/$sha.fast.ok'; git -C '$W' commit -q --allow-empty -m later" > "$T/window.sh"
+out=$(PATH="$BIN:$PATH" run --fast --member); rc=$?
+[[ $rc == 2 && $out == *"moved while queued"* ]] && ok "... but not for a HEAD that moved meanwhile" || bad "moved: rc=$rc $out"
 fixture_end
