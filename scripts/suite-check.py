@@ -505,6 +505,96 @@ def server_version_findings(repo: Path, files, plugin_version) -> list:
     return out
 
 
+# The context index (contract 1.7.0, CONVENTIONS §2): one file per suite that names every mandatory reading with
+# its trigger, and two registers - ways that work, ways that are missing - with one cell per OS. Measured 2026-12-21
+# on the macOS instance: a session handed the operator hand steps that had a headless way, because no page said which
+# list to search first. WARN while the suites catch up.
+CONTEXT_INDEX = "references/context-index.md"
+REGISTERS = ("Ways that work", "Ways that are missing")
+OS_COLUMNS = ("macOS", "Windows", "Linux")
+OS_STATE = re.compile(r"\b(measured|derived|not tried)\b", re.I)
+UNFILLED = re.compile(r"^\s*(-|—|\?|tbd|todo|n/a)?\s*$|<[^>]*>", re.I)
+TICK_PATH = re.compile(r"`([^`\s<>*$~:{}]+\.(?:md|json|py|sh|cjs|mjs|js|ts|txt|ya?ml|toml|lua|xml))`")
+MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def md_tables(text: str):
+    """(heading, header cells, rows) for every pipe table; heading = the last `##` line above it."""
+    heading, table = "", []
+    for line in text.splitlines() + [""]:
+        if line.lstrip().startswith("|"):
+            table.append([c.strip() for c in line.strip().strip("|").split("|")])
+            continue
+        if len(table) >= 2:
+            yield heading, table[0], table[2:]
+        table = []
+        if line.startswith("## "):
+            heading = line[3:].strip()
+
+
+def context_index_findings(repo: Path, rel: str = CONTEXT_INDEX) -> list:
+    if (repo / "templates" / "suite").is_dir():
+        return []  # the core carries the template, it is no suite
+    doc = repo / rel
+    if not doc.is_file():
+        return [("WARN", f"{rel}: missing - the suite's one context file (mandatory readings with their trigger, "
+                         "ways that work and ways that are missing, one cell per OS; CONVENTIONS §2, skeleton "
+                         "templates/suite/" + CONTEXT_INDEX + ")")]
+    text = doc.read_text(encoding="utf-8", errors="replace")
+    out = []
+    tables = list(md_tables(text))
+    reading = [t for t in tables if t[0].lower().startswith("mandatory reading")]
+    if not reading:
+        out.append(("WARN", f"{rel}: no `## Mandatory reading` table"))
+    for _, head, rows in reading:
+        col = next((i for i, h in enumerate(head) if h.lower().startswith("when")), None)
+        if col is None:
+            out.append(("WARN", f"{rel}: the Mandatory reading table has no When column"))
+            continue
+        bad = [i + 1 for i, r in enumerate(rows) if col >= len(r) or UNFILLED.search(r[col])]
+        if not rows or bad:
+            out.append(("WARN", f"{rel}: mandatory reading without a when (row {', '.join(map(str, bad)) or 'none'})"))
+    # Two registers, one cell per OS (operator 2026-12-21): an empty cell = not tried; a row with no cell filled
+    # stands on assumption.
+    for name in REGISTERS:
+        regs = [t for t in tables if t[0].lower().startswith(name.lower())]
+        if not regs:
+            out.append(("WARN", f"{rel}: no `## {name}` register"))
+        for _, head, rows in regs:
+            low = [h.lower() for h in head]
+            cols = [low.index(o.lower()) for o in OS_COLUMNS if o.lower() in low]
+            if len(cols) < len(OS_COLUMNS):
+                out.append(("WARN", f"{rel}: `{name}` lacks a column per OS ({', '.join(OS_COLUMNS)})"))
+                continue
+            if name == REGISTERS[0] and not rows:
+                out.append(("WARN", f"{rel}: `{name}` has no row"))
+            cells = lambda r: [r[c] if c < len(r) else "" for c in cols]
+            empty = [i + 1 for i, r in enumerate(rows) if not any(c.strip() for c in cells(r))]
+            bad = [i + 1 for i, r in enumerate(rows) if i + 1 not in empty
+                   and any(c.strip() and (UNFILLED.search(c) or not OS_STATE.search(c)) for c in cells(r))]
+            if empty:
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, empty))} has no OS cell - nothing tried"))
+            if bad:
+                out.append(("WARN", f"{rel}: `{name}` row {', '.join(map(str, bad))}: an OS cell names no state "
+                                    "(date · version · measured / measured once / derived / not tried)"))
+    dead = []
+    for m in TICK_PATH.finditer(text):
+        if not ((repo / m.group(1)).exists() or (doc.parent / m.group(1)).exists()):
+            dead.append(m.group(1))
+    for m in MD_LINK.finditer(text):
+        target = m.group(1).split("#", 1)[0]
+        if target and not re.match(r"[a-z]+:", target) and "<" not in target and not (doc.parent / target).exists():
+            dead.append(target)
+    if dead:
+        out.append(("WARN", f"{rel}: does not resolve: {', '.join(sorted(set(dead))[:5])}"))
+    if text.count("GENERATED:BEGIN") != text.count("GENERATED:END"):
+        out.append(("WARN", f"{rel}: GENERATED:BEGIN and GENERATED:END do not pair"))
+    readers = list(repo.glob("skills/*/SKILL.md")) + [repo / n for n in ("AGENTS.md", "CLAUDE.md", "README.md")]
+    if not any(p.is_file() and rel in p.read_text(encoding="utf-8", errors="replace") for p in readers):
+        out.append(("WARN", f"{rel}: no skill, AGENTS.md, CLAUDE.md or README.md points at it - nothing leads a session there"))
+    return out
+
+
 def check(repo: Path, contract: dict):
     """Return a list of (level, message)."""
     out = []
@@ -530,6 +620,7 @@ def check(repo: Path, contract: dict):
             add("ERROR", f".claude-plugin/plugin.json does not parse: {e}")
     out.extend(marketplace_findings(repo))
     out.extend(hook_template_findings(repo))
+    out.extend(context_index_findings(repo))
 
     # dependency manifest + the core declaration
     dj = repo / "dependencies.json"

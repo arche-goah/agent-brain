@@ -220,6 +220,95 @@ with tempfile.TemporaryDirectory() as td:
     ok(any("server.py:1" in m and "no plugin.json version to compare" in m for _, m in sc.check(nv, contract)),
        "a literal with no plugin.json version: WARN, says there is nothing to compare")
 
+    # Context index (contract 1.7.0, 2026-12-21): one file per suite names every mandatory reading WITH its trigger
+    # and every task route WITH its evidence. A session handed the operator hand steps that had a headless way,
+    # because nothing said which list to search first. WARN only - existing suites lack the file.
+    GOOD = """# Example suite - context index
+
+## Mandatory reading
+
+| When | Read |
+|---|---|
+| Every session, before the first tool call | `skills/main/SKILL.md` |
+| Before a release | [the release notes](../docs/release.md) |
+
+## Ways that work
+
+| Task | Way | macOS | Windows | Linux |
+|---|---|---|---|---|
+| Read the device state | tool `ex_state` | 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |
+
+## Ways that are missing
+
+| Task | Missing access | macOS | Windows | Linux |
+|---|---|---|---|---|
+| Import a vendor file | the API answers false; hand only | 2026-12-21 · 2.5 · measured | derived | |
+"""
+
+    def ci_repo(name, doc=GOOD, pointer=True):
+        r = make_repo(base, name)
+        (r / "skills" / "main").mkdir(parents=True)
+        (r / "docs").mkdir()
+        (r / "docs" / "release.md").write_text("x\n", encoding="utf-8")
+        (r / "skills" / "main" / "SKILL.md").write_text(
+            "Read `references/context-index.md` first.\n" if pointer else "no pointer\n", encoding="utf-8")
+        if doc is not None:
+            (r / "references").mkdir()
+            (r / "references" / "context-index.md").write_text(doc, encoding="utf-8")
+        return r
+
+    def cx(r):
+        return sc.context_index_findings(r)
+
+    ok(cx(ci_repo("cx-good")) == [], "context index with when per reading, both registers with OS cells, live links, a pointer: no finding")
+    f = cx(ci_repo("cx-none", doc=None))
+    ok([l for l, _ in f] == ["WARN"] and "missing" in f[0][1], "no context index: WARN (not ERROR - existing suites lack it)")
+    f = cx(ci_repo("cx-nowhen", doc=GOOD.replace("| Before a release |", "|  |")))
+    ok([l for l, _ in f] == ["WARN"] and "when" in f[0][1].lower(), "a mandatory reading without a when: WARN")
+    f = cx(ci_repo("cx-placeholder", doc=GOOD.replace("Before a release", "<when>")))
+    ok([l for l, _ in f] == ["WARN"] and "when" in f[0][1].lower(), "a when left as a <placeholder>: WARN")
+    f = cx(ci_repo("cx-nowhencol", doc=GOOD.replace("| When | Read |", "| Read | Note |")))
+    ok([l for l, _ in f] == ["WARN"] and "When" in f[0][1], "a mandatory-reading table without a When column: WARN")
+    f = cx(ci_repo("cx-nosection", doc=GOOD.replace("## Mandatory reading", "## Reading")))
+    ok([l for l, _ in f] == ["WARN"] and "Mandatory reading" in f[0][1], "no Mandatory reading section: WARN")
+    f = cx(ci_repo("cx-deadtick", doc=GOOD.replace("skills/main/SKILL.md", "skills/gone/SKILL.md")))
+    ok([l for l, _ in f] == ["WARN"] and "skills/gone/SKILL.md" in f[0][1], "a backticked path that does not resolve: WARN")
+    f = cx(ci_repo("cx-deadlink", doc=GOOD.replace("../docs/release.md", "../docs/gone.md")))
+    ok([l for l, _ in f] == ["WARN"] and "docs/gone.md" in f[0][1], "a markdown link that does not resolve: WARN")
+    ok(cx(ci_repo("cx-ext", doc=GOOD + "\nSee [the vendor](https://example.com/x.md) and `<suite>/config.json`.\n")) == [],
+       "a web link and a <placeholder> path are not checked as files (control)")
+    f = cx(ci_repo("cx-noos", doc=GOOD.replace("| 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |", "| | | |")))
+    ok([l for l, _ in f] == ["WARN"] and "no OS cell" in f[0][1], "a way that works with no OS cell filled (nothing tried): WARN")
+    f = cx(ci_repo("cx-noosmiss", doc=GOOD.replace("| 2026-12-21 · 2.5 · measured | derived | |", "| | | |")))
+    ok([l for l, _ in f] == ["WARN"] and "no OS cell" in f[0][1], "a missing way with no OS cell filled: WARN")
+    f = cx(ci_repo("cx-nostate", doc=GOOD.replace("2026-12-20 · 2.5 · measured once", "works fine")))
+    ok([l for l, _ in f] == ["WARN"] and "state" in f[0][1], "an OS cell that names no state (measured / derived / not tried): WARN")
+    f = cx(ci_repo("cx-oscol", doc=GOOD.replace("| macOS | Windows | Linux |\n|---|---|---|---|---|\n| Read", "| macOS | Windows | Evidence |\n|---|---|---|---|---|\n| Read")))
+    ok([l for l, _ in f] == ["WARN"] and "column per OS" in f[0][1], "a register without a column per OS: WARN")
+    f = cx(ci_repo("cx-nowork", doc=GOOD.replace("## Ways that work", "## Routes")))
+    ok([l for l, _ in f] == ["WARN"] and "Ways that work" in f[0][1], "no Ways that work register: WARN")
+    f = cx(ci_repo("cx-nomiss", doc=GOOD.split("## Ways that are missing")[0]))
+    ok([l for l, _ in f] == ["WARN"] and "Ways that are missing" in f[0][1], "no Ways that are missing register: WARN")
+    ok(cx(ci_repo("cx-missempty", doc=GOOD.split("| Import")[0])) == [],
+       "an empty Ways that are missing register (nothing found missing): no finding (control)")
+    f = cx(ci_repo("cx-workempty", doc=GOOD.replace("| Read the device state | tool `ex_state` | 2026-12-21 · 2.5 · measured | 2026-12-20 · 2.5 · measured once | |\n", "")))
+    ok([l for l, _ in f] == ["WARN"] and "no row" in f[0][1], "an empty Ways that work register: WARN")
+    f = cx(ci_repo("cx-nopointer", pointer=False))
+    ok([l for l, _ in f] == ["WARN"] and "points" in f[0][1], "no skill, AGENTS.md, CLAUDE.md or README.md points at it: WARN")
+    f = cx(ci_repo("cx-gen", doc=GOOD + "\n<!-- GENERATED:BEGIN -->\n| a | b |\n"))
+    ok([l for l, _ in f] == ["WARN"] and "GENERATED" in f[0][1], "a generated block opened and never closed: WARN")
+    ok(cx(ci_repo("cx-genok", doc=GOOD + "\n## Lookup (generated)\n\n<!-- GENERATED:BEGIN -->\n| a | b |\n|---|---|\n| x | y |\n<!-- GENERATED:END -->\n")) == [],
+       "a closed generated lookup under its own heading is no register (control)")
+    skel = HERE.parent / "templates" / "suite" / "references" / "context-index.md"
+    ok(skel.is_file(), "the suite template carries the context-index skeleton")
+    if skel.is_file():
+        f = cx(ci_repo("cx-skeleton", doc=skel.read_text(encoding="utf-8")))
+        ok(bool(f) and all(l == "WARN" for l, _ in f) and any("when" in m.lower() for _, m in f),
+           "the skeleton copied unfilled: WARN on its placeholders, never silent")
+    ok(any(l == "WARN" and "context-index.md" in m for l, m in sc.check(ci_repo("cx-wired", doc=None), contract)),
+       "check() carries the context-index finding (wired, not only defined)")
+    ok(cx(HERE.parent) == [], "the core itself (it carries templates/suite): not judged as a suite")
+
 core_levels = [lvl for lvl, _ in sc.marketplace_findings(HERE.parent)]
 ok((HERE.parent / ".claude-plugin" / "marketplace.json").exists() and "ERROR" not in core_levels,
    "the core's own marketplace.json: no ERROR")
