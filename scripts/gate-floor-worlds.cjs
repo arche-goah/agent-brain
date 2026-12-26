@@ -18,12 +18,7 @@ const some = (r, max, list) => Array.from({ length: 1 + r.rnd(max) }, () => r.pi
 const push = {
   file: 'helpers/core-merge-lint-gate.cjs',
   past: /\bgit\b[^\n]*\bpush\b/,
-  free: [
-    // both go once main has #1291
-    // checked 2026-12-25 with `git push --dry-run` against bare remotes: of 87 such commands none writes main or train/next
-    [/\s(?:-o|--(?:push-o|rece|exec|repo|recu)[\w-]*)\s+(?!ci\.skip\b|auto\b|git-receive-pack\b|check\b)\S/, 'a value option takes the next word, the base read that word as the remote or the refspec (#1291)'],
-    [/\d>&\d[^\s;&|]/, 'a redirect glued to the remote leaves no remote, bash refuses the command (#1291)'],
-  ],
+  free: [],
   env: (dir) => ({ CORE_LINT_REPO: 'example-org/core', CORE_PUSH_LINT_STAMPS: `${dir}/stamps`, CLAUDE_PROJECT_DIR: dir }),
   stand: (cmd, dir) => cmd.replace(/(\s-C\s+|\bcd\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/g, (_, w) => w + dir)
     .replace(/github\.com([:/])[\w.-]+\/[\w-]+(?=\.git\b|\s|$)/g, 'github.com$1example-org/core'),
