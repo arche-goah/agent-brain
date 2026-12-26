@@ -40,6 +40,16 @@ CAP=32768   # 32 KiB cap for the data section
 # second report. A hand run (terminal) has no payload; -t keeps a silent pipe from hanging.
 HOOK_INPUT=""
 [[ -t 0 ]] || IFS= read -r -t 2 HOOK_INPUT 2>/dev/null || true
+# Local test alpha (2026-12-06): an instance that opts in (.claude/rules/bootup-background.json {"enabled": true}) gets this
+# report built in the background at a session START, so the first input is not held - session-bootup-bg.sh starts this
+# script again as its child (BOOTUP_BG_CHILD) and a UserPromptSubmit hook the instance wires delivers it. A compaction,
+# a resume and a hand run take the old way.
+if [[ -z "${BOOTUP_BG_CHILD:-}" && -n "$HOOK_INPUT" && -f "${CLAUDE_PROJECT_DIR:-$PWD}/.claude/rules/bootup-background.json" ]] \
+   && grep -qE '"enabled"[[:space:]]*:[[:space:]]*true' "${CLAUDE_PROJECT_DIR:-$PWD}/.claude/rules/bootup-background.json" \
+   && ! [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"(compact|resume)\" ]]; then
+  printf '%s\n' "$HOOK_INPUT" | bash "$(dirname "${BASH_SOURCE[0]:-$0}")/session-bootup-bg.sh" start
+  exit 0
+fi
 # Own directory for the parallel-session check — MUST stay top-level: inside a
 # function, $0 in zsh returns the function name instead of the script path.
 PSC_SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"

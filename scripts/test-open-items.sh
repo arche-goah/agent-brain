@@ -103,6 +103,10 @@ except SystemExit:
 print("reads of nobody:", n[0])' "$(native "$T/core/scripts/open-items.py")" --owner me --repo "$(native "$T/repo")" --root "$(native "$T/root")" \
   --hook-input "{\"session_id\":\"e1\",\"transcript_path\":\"$(native "$T/tx/e1.jsonl")\"}" 2>&1 | tail -1)
 [ "$reads" = "reads of nobody: 1" ] && ok "an unconfirmed session's transcript is read once per run" || bad "transcript reads: $reads"
+# A start report delivered by session-bootup-bg.sh is not in the SessionStart record; its marker counts (2026-12-20)
+mkdir -p "$T/root/.claude-state/bootup-bg"; : > "$T/root/.claude-state/bootup-bg/nobody.delivered"
+out=$(run e1)
+has "!! reported in 6 sessions" "$out" && ok "a start delivered in the background counts as reported" || bad "background start not counted: $out"
 
 # Capped list: the inbox says 3, prints 2 — must read as NOT checked.
 sed -i.bak 's/instance: 2/instance: 3/' "$T/inbox.txt"
