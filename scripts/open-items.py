@@ -1258,7 +1258,10 @@ def main():
         # One read per session and run, a "no" included: asked per item, 67 unconfirmed transcripts were read again for
         # every item, 50 of the 56 s of this run (2026-12-20, macOS instance).
         if s not in known:
-            known[s] = tdir is not None and reached_a_human(tdir / f"{s}.jsonl")
+            # a report built in the background is not in the SessionStart record: session-bootup-bg.sh marks its delivery,
+            # which comes with or after the first prompt (2026-12-20: 59 of 67 uncounted sessions carried the marker)
+            known[s] = ((root / ".claude-state" / "bootup-bg" / f"{s}.delivered").is_file()
+                        or tdir is not None and reached_a_human(tdir / f"{s}.jsonl"))
             if known[s]:
                 confirmed.add(s)
         return known[s]

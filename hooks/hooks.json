@@ -197,6 +197,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/core/helpers/session-bootup-bg.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/core/helpers/session-bootup-bg.sh\" deliver",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/basics-hint.cjs\"",
             "timeout": 5
           },

@@ -23,6 +23,9 @@ of it** (operator order 2026-10-12); the paragraphs below define each slot:
    start HELD (it runs by itself otherwise — operator decision 2026-11-25, `CONVENTIONS.md` sync beat):
    each a direct question with its price, through the question tool ("Presenting to the Operator").
 
+**The report is built in the background and often arrives after the first answer** (operator decision
+2026-12-26): slot 2 is answered at once, the report fetched by the AI as its start line says; slots 1 and
+3-5 stand in the next reply after its completion notice. The operator is never asked for a message to carry it.
 Whatever came back clean stays silent; empty slots are left out. A later reply repeats none of slots
 3-5 unless the state changed or an unanswered question blocks the next step (then asked again,
 verbatim).

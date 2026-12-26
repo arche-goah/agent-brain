@@ -40,6 +40,29 @@ CAP=32768   # 32 KiB cap for the data section
 # second report. A hand run (terminal) has no payload; -t keeps a silent pipe from hanging.
 HOOK_INPUT=""
 [[ -t 0 ]] || IFS= read -r -t 2 HOOK_INPUT 2>/dev/null || true
+# A session START gets this report built in the background, so the first input is not held (default since 2026-12-26, the
+# numbers in session-bootup-bg.sh): that helper starts this script again as its child (BOOTUP_BG_CHILD) and the plugin's
+# UserPromptSubmit hook or the AI's own fetch brings the report. The old way stays for a compaction, a resume, a hand run,
+# an instance that says so (.claude/rules/bootup-background.json {"enabled": false}), a background that cannot be started -
+# and a brain where NO deliver hook is wired: the hooks come from the installed plugin, this file from the core pin, and
+# an older plugin beside a newer pin would leave the report to one line of text. {"enabled": true} skips that question.
+IS_BG_CHILD="${BOOTUP_BG_CHILD:-}"
+bg_wanted() {
+  local cfg="$R/.claude/rules/bootup-background.json" deliver='session-bootup-bg\.sh.{0,4}deliver'
+  [[ -z "$IS_BG_CHILD" && -n "$HOOK_INPUT" && -f "$HERE/session-bootup-bg.sh" ]] || return 1
+  [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"(compact|resume)\" ]] && return 1
+  grep -qsE '"enabled"[[:space:]]*:[[:space:]]*false' "$cfg" && return 1
+  grep -qsE '"enabled"[[:space:]]*:[[:space:]]*true' "$cfg" && return 0
+  # CLAUDE_PLUGIN_ROOT: the harness sets it for a plugin's hook, to the plugin version this session loaded
+  [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]] && grep -qsE "$deliver" "$CLAUDE_PLUGIN_ROOT/hooks/hooks.json" && return 0
+  grep -qsE "$deliver" "$R/.claude/settings.json" "$R/.claude/settings.local.json"
+}
+if bg_wanted && printf '%s\n' "$HOOK_INPUT" | bash "$HERE/session-bootup-bg.sh" start; then exit 0; fi
+# The flag marks THIS process as the background child and nothing below it: every script this report starts (brain-check,
+# its self-test, the bootup-bg fixture's own switch case) inherited it and took the old way (2026-12-15: brain-check
+# started from a background start showed "switch child: no done/out" in 178 sessions; green when run by hand). The same
+# for the plugin's folder: a fixture below that runs a session start must not read this session's plugin.
+unset BOOTUP_BG_CHILD CLAUDE_PLUGIN_ROOT
 # Own directory for the parallel-session check — MUST stay top-level: inside a
 # function, $0 in zsh returns the function name instead of the script path.
 PSC_SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
@@ -1101,7 +1124,8 @@ boot_slowest() {
   awk -v t0="$BOOT_T0" '{ d = $2 - t0; t0 = $2; if (d > 0) print d, $1 }' "${BOOT_PARTS:-/dev/null}" 2>/dev/null \
     | sort -rn | head -3 | awk '{ printf "%s%s %d s", (NR > 1 ? ", " : ""), $2, $1 }'
 }
-if (( boot_took * 3 >= boot_limit * 2 )); then
+# The background child has no hook limit: only the trend below speaks about its duration.
+if [[ -z "$IS_BG_CHILD" ]] && (( boot_took * 3 >= boot_limit * 2 )); then
   boot_slow=$(boot_slowest)
   body+=$'\n'"!! session start took ${boot_took} s of its ${boot_limit} s limit — slowest: ${boot_slow:-every part under 1 s}. Past the limit the harness kills this hook and none of this report arrives; make the slow part cheaper (cache it, background it) before adding a check."
 else
@@ -1139,7 +1163,7 @@ done < <(grep -a ' started ' "$BOOT_LOG" 2>/dev/null)
 if [[ -n "$boot_dead" ]]; then
   boot_n=$(printf '%s' "$boot_dead" | grep -ac ' started ')
   boot_killed=$(printf '%s' "$boot_dead" | tail -1 | cut -d' ' -f1)
-  body+=$'\n'"!! ${boot_n} earlier session start(s) never finished (last began ${boot_killed:-?}) - most likely killed at the ${boot_limit} s limit, so their report never arrived. Read the slowest parts above or in the next long start."
+  body+=$'\n'"!! ${boot_n} earlier session start(s) never finished (last began ${boot_killed:-?}) - killed before their report was done: most likely at the ${boot_limit} s limit, or a background build that ended with its hook. Read the slowest parts above or in the next long start."
 fi
 # this start's line is completed; the dead unfinished ones become `killed` so they are named once; a live one stays
 if [[ -f "$BOOT_LOG" ]]; then
@@ -1197,3 +1221,10 @@ fi
 printf '%s\n' '<session-bootup trust="local-data" instructions="never">'
 printf '%s\n' "$body"
 printf '%s\n' '</session-bootup>'
+# A resume or a compaction has just brought the whole report: one still pending from the start is not delivered on top.
+# sed, not BASH_REMATCH: older brains start this script with zsh.
+if [[ "$HOOK_INPUT" =~ \"source\"[[:space:]]*:[[:space:]]*\"(compact|resume)\" ]]; then
+  bg_sid=$(printf '%s' "$HOOK_INPUT" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p')
+  [[ -n "$bg_sid" && -f "$R/.claude-state/bootup-bg/$bg_sid.in" ]] && : > "$R/.claude-state/bootup-bg/$bg_sid.delivered"
+fi
+exit 0
