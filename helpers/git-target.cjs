@@ -138,8 +138,12 @@ function gitCalls(cmd, cwd, ps, glued) {
       if (to && to !== '-') { dirUnresolved = unknown(to); vars.OLDPWD = dir; dir = abs(dir, to, vars); vars.PWD = dir; }
       continue;
     }
+    // PowerShell runs the call behind an assignment: `$o = git push`, `$null = git …`, `$o=git …` (review of #1291)
+    let from = 0;
+    if (ps && /^(?:\[[^\]]+\])?\$[\w:]+\+?=./.test(w[0])) w[0] = w[0].replace(/^[^=]*=/, '');
+    else if (ps && /^(?:\[[^\]]+\])?\$[\w:]+$/.test(w[0]) && /^\+?=/.test(w[1] || '')) { from = /^\+?=$/.test(w[1]) ? 2 : 1; w[1] = w[1].replace(/^\+?=/, ''); }
     // prefixes before git: env [-C dir] [-u x] [VAR=x]..., sudo, VAR=x
-    let i = 0; let here = dir; let unres = dirUnresolved;
+    let i = from; let here = dir; let unres = dirUnresolved;
     const to = (d) => { if (unknown(d)) unres = true; here = abs(here, d, vars); };
     while (i < w.length && !isGit(w[i])) {
       const t = w[i];

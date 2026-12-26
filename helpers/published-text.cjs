@@ -99,7 +99,7 @@ function shellSegments(cmd, ps, here, glued) {
   const push = (end) => {
     if (word !== null) {
       cur().push(word); cur().spans.push([start, end]);
-      cur().redirects.push(redirect && { keep: redirect.keep, fd: redirect.fd, open: redirect.opEnd === word.length, lit: redirect.lit });
+      cur().redirects.push(redirect && { keep: redirect.keep, fd: redirect.fd, open: redirect.opEnd === word.length, lit: redirect.lit, whole: redirect.whole });
     }
     word = null; redirect = null;
   };
@@ -107,12 +107,12 @@ function shellSegments(cmd, ps, here, glued) {
   const verbatim = () => ps && cur().some((w, k) => w === '--%' && cmd.slice(...cur().spans[k]) === '--%');
   // PowerShell: a sign opens a redirect at the start of a word, behind a stream number, `*` or `2>&1`, and behind a quoted
   // text; inside a bare word it is a letter (`-ox>`, `x<<`), and the next word stays a word (measured on Windows PowerShell
-  // 5.1, review of #1291). 1 = a letter as measured, 2 = a quote or a bracket closes in front of it (`-o'x'>`, not measured).
+  // 5.1, review of #1291). 1 = a letter as measured, 2 = a quote or a bracket closes in front of it (`-o'x'>`, not measured), 3 = no word in front and still a letter (`*<`, `7>`).
   // The reading as a redirect counts beside it, so no push goes free on this.
   const letter = () => ps && (cmd[i - 1] === '`' || verbatim());
   const lit = () => {
     if (!ps || word === null || (redirect && redirect.last === i - 1) || /[<>]&\d$/.test(word)) return 0;
-    if (word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word)) return 0;
+    if (word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word)) return /^(?:\d+|\*)$/.test(word) && (cmd[i] === '<' || !/^[1-6*]$/.test(word)) ? 3 : 0;   // streams are 1 to 6 and `*`, in front of `>`
     return !/['")}]/.test(cmd[i - 1]) ? 1 : /['"]/.test(cmd[start]) ? 0 : 2;
   };
   const done = () => here && cur().length > 0;
@@ -171,7 +171,7 @@ function shellSegments(cmd, ps, here, glued) {
       const bare = word === cmd.slice(start, i).replace(ps ? /`\r?\n/g : /\\\r?\n/g, '') && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
       redirect = redirect || { keep: bare ? null : word, fd: bare && (/^(?:\d\d+|\{\w+\})$/.test(word) || (word === '*' && !ps)) ? word : null };
       if (redirect.last !== i - 1) redirect.opAt = word.length;   // where this operator begins
-      if (sure) redirect.lit = sure;
+      if (sure) { redirect.lit = sure; if (bare && redirect.last === undefined) redirect.whole = true; }   // no word in front, and still a word itself: `*<`, `7>`
       redirect.last = i;
       redirect.opEnd = word.length + 1;
     }
@@ -191,7 +191,7 @@ function withoutRedirects(seg, from = 0, keepFd = null, lit = 0) {
   for (let i = from; i < seg.length; i++) {
     const r = seg.redirects[i];
     if (!r) { out.push(seg[i]); continue; }
-    if (r.lit && r.lit <= lit) { if (r.keep !== null) out.push(seg[i]); continue; }
+    if (r.lit && r.lit <= lit) { if (r.keep !== null || r.whole) out.push(seg[i]); continue; }
     if (r.keep !== null) out.push(r.keep); else if (keepFd && r.fd && keepFd.test(r.fd)) out.push(r.fd);
     while (seg.redirects[i] && seg.redirects[i].open) i++;   // `> a> b`: the file's word may open the next redirect
   }
@@ -204,7 +204,7 @@ function redirectReadings(seg, from = 0) {
   const odd = ['{', '\\d', '*'].filter((c) => seg.redirects.some((r) => r && r.fd && (c === '\\d' ? /^\d/.test(r.fd) : r.fd[0] === c)));
   const sets = odd.reduce((all, c) => all.concat(all.map((x) => x + c)), ['']).slice(1);   // alone and together
   const fds = [null, ...sets.map((x) => new RegExp(`^[${x}]`))];
-  return (seg.redirects.some((r) => r && r.lit) ? [0, 1, 2] : [0]).flatMap((lit) => fds.map((fd) => withoutRedirects(seg, from, fd, lit)));
+  return (seg.redirects.some((r) => r && r.lit) ? [0, 1, 2, 3] : [0]).flatMap((lit) => fds.map((fd) => withoutRedirects(seg, from, fd, lit)));
 }
 
 const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);
@@ -252,13 +252,24 @@ const RUNS_RX = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-[a-z]*c[a-z]*\b|\beval\b|\$\(|`
 const RUNNER = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-[a-z]*c[a-z]*\b|\beval\b/; // `-c`, also combined (`-lc`, `-ec`)
 // The shell's own reading, char by char: nothing runs inside single quotes, a backslash makes the next char text
 // (outside single quotes), `$(` and a backtick run their body outside quotes and inside double quotes.
-function substitutions(cmd) {
+function substitutions(cmd, ps) { return substitutionSpans(cmd, ps).map(([a, b]) => cmd.slice(a, b)); }
+/** Where those bodies stand: [[from, to]]. PowerShell (`ps`): the backtick is the escape and runs nothing, a backslash is a
+ *  letter, `@'…'@` is text and `@"…"@` runs its `$(…)` whatever quotes stand in it. */
+function substitutionSpans(cmd, ps) {
   const out = [];
+  const escape = ps ? '`' : '\\';
   let q = '';
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") { if (c === "'") q = ''; continue; }
-    if (c === '\\') { i++; continue; }
+    if (c === escape) { i++; continue; }
+    const doc = ps && !q && c === '@' && /^@(['"])\r?\n/.exec(cmd.slice(i, i + 4));
+    if (doc) {
+      const end = cmd.indexOf(`\n${doc[1]}@`, i + 2); const to = end < 0 ? cmd.length : end;
+      if (doc[1] === '"') out.push(...substitutionSpans(cmd.slice(i + 2, to).replace(/['"]/g, ' '), ps).map(([a, b]) => [a + i + 2, b + i + 2]));
+      i = to + 2;
+      continue;
+    }
     if (c === '"') { q = q === '"' ? '' : '"'; continue; }
     if (c === "'" && !q) { q = "'"; continue; }
     if (c === '$' && cmd[i + 1] === '(') {
@@ -266,18 +277,18 @@ function substitutions(cmd) {
       for (; j < cmd.length; j++) {
         const d = cmd[j];
         if (iq === "'") { if (d === "'") iq = ''; continue; }
-        if (d === '\\') { j++; continue; }
+        if (d === escape) { j++; continue; }
         if (d === '"' || d === "'") { iq = iq === d ? '' : (iq || d); continue; }
         if (iq) continue;
         if (d === '(') depth++;
         else if (d === ')' && --depth === 0) break;
       }
-      out.push(cmd.slice(i + 2, j));
+      out.push([i + 2, j]);
       i = j;
     } else if (c === '`') {
       const j = cmd.indexOf('`', i + 1);
       if (j === -1) break;
-      out.push(cmd.slice(i + 1, j));
+      out.push([i + 1, j]);
       i = j;
     }
   }
@@ -504,4 +515,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, substitutionSpans, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

@@ -148,11 +148,13 @@ async function measure(name, world, { root, base, tmp, opt, git }) {
   const [old, now] = [new Side(base, name, limit), new Side(root, name, limit)];
   const n = { commands: 0, held: 0, free: 0, noOld: 0 }; const found = new Map(); const used = new Map();
   // Let go on purpose? Each call of the line is asked alone: the ones lost alone must all have a free form, and the base must hold
-  // none of the others - else the line had a hold of its own that is gone. A call cut out of its line in a way that changes what
-  // it does is lost alone or not at all, and either leaves the line reported (2026-12-25, #1291: over a third of the lines the base held
-  // for nothing had a `| tail -3` or a second call).
+  // none of the others - else the line had a hold of its own that is gone. A line whose calls hang together is never let go: a
+  // clone and the push in it, a variable, a line continuation, a sign in quotes. Cut apart, the piece that was lost is held by
+  // neither version (deep read of #1291).
   const allowed = async (job) => {
     let form = null;
+    const line = job.cmd.replace(/^cd \S+ && /, '');
+    if (/\bclone\b|\bworktree\s+add\b|[$`\\]/.test(line) || (line.match(/'[^']*'|"[^"]*"/g) || []).some((x) => /[;|&\n]/.test(x))) return null;
     for (const cmd of world.free.length ? job.cmd.split(/\n|;|\|+|(?<![<>])&+/).filter((x) => x.trim()) : []) {
       const [a, b] = await Promise.all([old.ask({ ...job, cmd }), now.ask({ ...job, cmd })]);
       if (a.error || b.error) return null;
