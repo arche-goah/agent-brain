@@ -151,8 +151,8 @@ def judge(path):
                         # through (measured 2026-10-14: 77 classify lines filled the cap) — a cut
                         # without the abort note is a long report, not a failed start.
                         done = END_MARK in text or (TRUNC in text and ABORT not in text)
-                        # The background alpha (session-bootup-bg.sh) hands the start off and delivers the report
-                        # with the first prompt (2026-12-07: every such start was read as "aborted partway").
+                        # A background start (session-bootup-bg.sh) hands the start off and delivers the report
+                        # with a prompt or a fetch (2026-12-07: every such start was read as "aborted partway").
                         handed = BG_HANDOFF in text
                         start = {"state": "ok" if done else ("handed" if handed else "incomplete"),
                                  "ms": a.get("durationMs") or 0, "source": src}
@@ -179,7 +179,9 @@ def judge(path):
     else:
         end = "closed" if closed else ("empty" if prompts == 0 else "unclosed")
     if start and start["state"] == "handed":  # handed off, never delivered: with a prompt that is a lost report
-        start["state"] = "ok" if prompts == 0 else "incomplete"
+        # a one-shot run is not asked to fetch it (session-bootup-bg.sh): nothing was lost there
+        start["state"] = "ok" if prompts == 0 or end == "headless" else "incomplete"
+        start["handed"] = True
     return {"end": end, "prompts": prompts, "first": first_ts, "last": last_ts, "start": start, "entry": entry}
 
 
@@ -270,6 +272,8 @@ def findings(verdicts):
             # (operator 2026-10-15: "I don't know that either — it has to be cleared up").
             what = (f"its session start was cancelled by the hook timeout after {round((s['ms'] or 0) / 1000)} s — the start report never arrived"
                     if s["state"] == "cancelled" else
+                    "its start report was built in the background and never reached the session - .claude-state/bootup-bg/ holds what was built"
+                    if s.get("handed") else
                     "its session-bootup script aborted partway — checks after the break did not run")
             what += ("; the session itself ended with session-close, so its work was saved" if v["end"] == "closed"
                      else "; the session itself ended without session-close — see its own line")

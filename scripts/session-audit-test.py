@@ -105,8 +105,8 @@ def main():
         capped = tmp / "boot-capped.txt"
         capped.write_text("x\n   --classify 'a=ai|h\n[... truncated at 32 KiB]", encoding="utf-8")
         write(tdir, "aaaa0011-capped", [boot(text=preview.format(capped)), user("w"), close_skill()])
-        # the background alpha hands the start off and delivers it with the first prompt (2026-12-07)
-        handoff = "-> Claude: the session start report is being built in the background (local alpha bootup-bg)"
+        # a background start is handed off and delivered with a prompt (2026-12-07)
+        handoff = "-> Claude: the session start report is being built in the background."
         deliver = rec(type="attachment", timestamp="2026-10-05T08:01:00Z", entrypoint="cli", attachment={
             "type": "hook_success", "hookEvent": "UserPromptSubmit",
             "command": 'bash "$CLAUDE_PROJECT_DIR/core/helpers/session-bootup-bg.sh" deliver',
@@ -114,6 +114,7 @@ def main():
         write(tdir, "aaaa0012-bg-delivered", [boot(text=handoff), user("w"), deliver, close_skill()])
         lost_dir = tmp / "bg-lost"; lost_dir.mkdir()   # judged alone: the run's finding counts stay as they are
         write(lost_dir, "aaaa0013-bg-lost", [boot(text=handoff), user("w"), close_skill()])
+        write(lost_dir, "aaaa0015-bg-one-shot", [boot(text=handoff).replace('"cli"', '"sdk-cli"'), user("w").replace('"cli"', '"sdk-cli"')])
         # ... or the AI fetched it: only the helper's delivery marker says so (2026-12-20)
         write(tdir, "aaaa0014-bg-fetched", [boot(text=handoff), user("w"), close_skill()])
         marks = root / ".claude-state" / "bootup-bg"; marks.mkdir(parents=True)
@@ -135,7 +136,11 @@ def main():
         sa = importlib.util.module_from_spec(spec); spec.loader.exec_module(sa)
         lost = sa.judge(str(lost_dir / "aaaa0013-bg-lost.jsonl"))["start"]["state"]
         ok(lost == "incomplete", f"a background start never delivered though a prompt came is incomplete (got {lost})")
-        unmarked = sa.scan(lost_dir, {}, "", None, delivered=marks)[0][0][1]["start"]["state"]
+        said = sa.findings([("aaaa0013", sa.judge(str(lost_dir / "aaaa0013-bg-lost.jsonl")))])[0]["text"]
+        ok("never reached the session" in said and "aborted partway" not in said, f"  ... and is said as what it is, not as a script that aborted ({said})")
+        shot = sa.judge(str(lost_dir / "aaaa0015-bg-one-shot.jsonl"))["start"]["state"]
+        ok(shot == "ok", f"a one-shot run that never read its background report lost nothing (got {shot})")
+        unmarked = dict(sa.scan(lost_dir, {}, "", None, delivered=marks)[0])["aaaa0013-bg-lost"]["start"]["state"]
         ok(unmarked == "incomplete", f"without its delivery marker it stays incomplete in the scan (control, got {unmarked})")
         ok(not any("aaaa0001" in f for f in found), "a closed session stays silent (negative control)")
         ok(not any("aaaa0003" in f for f in found), "a session without a prompt stays silent")

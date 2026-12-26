@@ -34,6 +34,8 @@
  *     to be fetched by hand. Measured on one macOS brain: 38 of these cancellations, the
  *     last on 2026-09-23; a Windows brain reported the same.
  *   - bootup present but without the block (older core, or the block crashed): block.
+ *   - report still being built in the background (session-bootup-bg.sh): nothing to judge yet; the turn it arrives with -
+ *     by a prompt's hook or the AI's own fetch - counts as the first.
  *   - compaction (SessionStart:compact): never fires — that is the same session.
  * Only the FIRST turn after the bootup is checked: one real operator prompt since then.
  * Re-issued answers (stop_hook_active) pass, as with every gate.
@@ -62,7 +64,7 @@ const { PRE_COMMIT, closeOpenEnds } = require('./close-stamp.cjs');
 
 const MAX_BYTES = 16 * 1024 * 1024; // the first turn sits at the top; a huge file is past it
 const BOOTUP = /session-bootup\.sh/;
-// The start report built in the background (alpha bootup-bg, helpers/session-bootup-bg.sh): the SessionStart hook prints
+// The start report built in the background (helpers/session-bootup-bg.sh): the SessionStart hook prints
 // one line that the report is on its way, and a UserPromptSubmit hook (`session-bootup-bg.sh deliver`) prints the report
 // with the operator's first message - or, not ready yet, one more such line, and the report comes with a later message.
 // Measured 2026-12-08 on the macOS instance: stoppen-gate held the start report's own closing question in 6 first
@@ -144,6 +146,18 @@ function persistedText(text) {
   try { return fs.readFileSync(m[1], 'utf8'); } catch (e) { return text; }
 }
 
+/**
+ * A background start report the AI fetched itself: {at, text} or null. A fetch leaves no hook record, and the AI often
+ * reads its output through a filter, so the transcript cannot say that it came; the helper's own files can: `.delivered`
+ * is written the moment the report is handed over, `.out` is the whole report. Measured 2026-12-26 on the macOS instance:
+ * all 67 fetched starts stayed "pending" to this reader until the session's end - the turn with the report owned no
+ * opening question, and two reports nobody had read passed without a word.
+ */
+function fetchedReport(tp, cwd) {
+  const base = path.join(process.env.CLAUDE_PROJECT_DIR || cwd || process.cwd(), '.claude-state', 'bootup-bg', path.basename(tp, '.jsonl'));
+  try { return { at: fs.statSync(`${base}.delivered`).mtimeMs, text: fs.readFileSync(`${base}.out`, 'utf8') }; } catch (e) { return null; }  // CHECK-OK: not delivered = still pending
+}
+
 /** One pass over the transcript: the last bootup record, prompts and reply after it. */
 function readTurn(tp) {
   if (!tp || fs.statSync(tp).size > MAX_BYTES) return null;
@@ -163,11 +177,22 @@ function readTurn(tp) {
   let lastAt = ''; // when the operator wrote lastPrompt (the classifier record is matched by it)
   let since = ''; // when the running turn began (the close stamp must be no older)
   let ended = false; // the first turn has ended (turn-kind isTurnEnd)
+  let fetched;       // fetchedReport, read once
+  const arrived = (text) => {
+    boot = { kind: 'ok', source: boot.source, text };
+    if (ended || prompts > 1) { prompts = 1; ended = false; reply = []; first = lastPrompt; }
+  };
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     let d;
     try { d = JSON.parse(line); } catch (e) { continue; }
     const att = d.attachment;
+    // The first thing that reaches the AI after the fetch handed the report over (its completion notice, a tool result, a
+    // prompt): the report is the start's text from here on, as with a delivery by the hook below.
+    if (boot && boot.pending && d.type !== 'assistant') {
+      if (fetched === undefined) fetched = fetchedReport(tp, d.cwd);
+      if (fetched && Date.parse(d.timestamp || '') >= fetched.at) arrived(fetched.text);
+    }
     if (att && att.hookEvent === 'SessionStart' && BOOTUP.test(att.command || '')) {
       const source = String(att.hookName || '').split(':')[1] || '';
       if (att.type === 'hook_cancelled') boot = { kind: 'cancelled', source, ms: att.durationMs };
@@ -185,8 +210,7 @@ function readTurn(tp) {
       && boot && boot.pending) {
       const text = persistedText(String(att.content || att.stdout || ''));
       if (!text.trim() || BOOT_PENDING.test(text)) continue;
-      boot = { kind: 'ok', source: boot.source, text };
-      if (ended || prompts > 1) { prompts = 1; ended = false; reply = []; first = lastPrompt; }
+      arrived(text);
       continue;
     }
     // The first turn is over once the harness wrote its end (every Stop hook let it through). Later
@@ -543,7 +567,7 @@ function judge(input) {
   if (t.boot.kind === 'cancelled') {
     return `The session-start hook was cancelled after ${Math.round((t.boot.ms || 0) / 1000)} s — the open points never arrived. Run \`python3 core/scripts/open-items.py --owner <org>\` (or \`python\`) and report them. Clear why in THIS session too: time \`bash core/helpers/session-bootup.sh\`, name the slow part, fix or report it, then \`session-audit.py --ack start:<this session id>\`. Missing: bootup (cancelled)`;
   }
-  // A start whose report is still being built (alpha bootup-bg): its items are not known yet, so there is nothing to
+  // A start whose report is still being built (session-bootup-bg.sh): its items are not known yet, so there is nothing to
   // name; the turn the report arrives with counts as the first and is judged then (readTurn). Measured 2026-12-12 on the
   // macOS instance: 31 of 57 records of 14 days said "no open-for-us block"; in all 31 the start was pending when the
   // reply ended and the report with its block arrived later in the same session; the 7 after this reader learnt the
