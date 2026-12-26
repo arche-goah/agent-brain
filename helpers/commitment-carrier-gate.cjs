@@ -61,9 +61,23 @@ function isMech(file, inst) {
 // The files a shell command WRITES: a redirection (`>`, `>>`), `tee`, `sed -i`, the target of `cp`/`mv`/`install`
 // (Windows instance 2026-12-03: a mechanism written by a shell script counted as no write, three stops in a row).
 // A read (`cat x`, `grep`) names no write; a path inside quotes after `-m`/`--body` is text, not a target.
+// The body of a heredoc that `cat`/`tee` writes to a file is that file's text, not a command: a probe script whose text
+// held `echo … >> <memory path>` counted as a write into memory (2026-12-26, macOS instance: one closing message held
+// six times, no reply could clear it). A body stays in when anything else takes it, or when the command runs that file in a shell.
+function withoutTextBodies(cmd) {
+  return cmd.replace(/(^|\n)([^\n]*?)(<<-?\s*(['"]?)(\w+)\4([^\n]*))\n[\s\S]*?\n[ \t]*\5(?=\n|$)/g, (all, lead, before, _op, _q, _tag, after, at) => {
+    if (!/(?:^|[|;&(])\s*(?:cat|tee)(?:\s+[^<|;&]*)?$/.test(before) || after.includes('|')) return all;
+    const file = (/(?:>>?|\btee(?:\s+-a)?)\s*["']?([^\s"'<>;|&]+)["']?\s*$/.exec(before) || /^\s*>>?\s*["']?([^\s"'<>;|&]+)/.exec(after) || [])[1];
+    const rest = after + cmd.slice(at + all.length);
+    const name = file && path.posix.basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!name || new RegExp(`(?:\\b(?:ba|z|da|k)?sh\\b|\\bsource\\b|(?:^|[\\s;&|])\\.\\s|\\bchmod\\b)[^\\n;&|]*${name}`).test(rest)) return all;
+    return `${lead}${before}${after}`;
+  });
+}
+
 function shellWrites(cmd) {
   const out = [];
-  const c = String(cmd || '');
+  const c = withoutTextBodies(String(cmd || ''));
   const unq = c.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ');   // a ">" inside a quoted message is text
   for (const m of unq.matchAll(/(?:^|[^<>&0-9])>>?\s*([^\s"';|&<>()]+)/g)) out.push(m[1]);
   for (const m of c.matchAll(/\btee\s+(?:-a\s+)?"?([^\s"';|&<>()]+)/g)) out.push(m[1]);
@@ -221,7 +235,7 @@ function carrierNamed(text, root, inst) {
 
 /** The content of a file a shell command wrote (`~` and Git Bash `/c/` paths resolved), or null if unreadable. */
 function shellFile(raw, root) {
-  const f = raw.replace(/\\/g, '/').replace(/^~(?=\/)/, require('os').homedir());
+  const f = raw.replace(/\\/g, '/').replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/,require('os').homedir());
   const native = process.platform === 'win32' ? f.replace(/^\/([a-zA-Z])\//, '$1:/') : f;
   try { return fs.readFileSync(path.resolve(root, native), 'utf8'); } catch (e) { return null; }   // CHECK-OK: unreadable = the caller keeps the hit (strict side)
 }
