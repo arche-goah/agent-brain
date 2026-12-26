@@ -332,6 +332,12 @@ for x in test-own-gate.sh own-gate.sh; do printf '%s\n' '#!/bin/bash' 'gh pr com
 hint() { CWD="$(native "$T")" CMD="bash $NT/scripts/$1" node -e 'process.stdout.write(JSON.stringify({tool_name: "Bash", cwd: process.env.CWD, tool_input: {command: process.env.CMD}}))' | CLAUDE_PROJECT_DIR="$NT/brain" node "$GATE" 2>&1 >/dev/null; }
 case "$(hint test-own-gate.sh)" in *BLOCKED*"# covers:"*) ok "a held test is told of the covers: line" ;; *) bad "no hint: $(hint test-own-gate.sh)" ;; esac
 case "$(hint own-gate.sh)" in *"# covers:"*) bad "the hint stands for a script that is no test" ;; *BLOCKED*) ok "control: another held script is not" ;; *) bad "own-gate.sh was not held" ;; esac
+# ... in every refusal a test can meet, not only the unreadable text: a watched name, a leak pattern
+printf '%s\n' '#!/bin/bash' 'gh pr comment 1 -R o/pub --body "thanks zorbalina"' > "$SC/test-own-name.sh"
+printf '%s\n' '#!/bin/bash' "gh pr comment 1 -R o/pub --body \"see /Users/""someperson/x\"" > "$SC/test-own-leak.sh"
+case "$(hint test-own-name.sh)" in *"watch list: "*"# covers:"*) ok "a test held for a name is told of it too" ;; *) bad "no hint: $(hint test-own-name.sh)" ;; esac
+case "$(hint test-own-leak.sh)" in *"leak-scan refuses"*"# covers:"*) ok "a test held for a leak pattern is told of it too" ;; *) bad "no hint: $(hint test-own-leak.sh)" ;; esac
+case "$(hint named.sh)" in *"# covers:"*) bad "the hint stands for a named script that is no test" ;; *BLOCKED*) ok "control: a named script that is no test is not" ;; *) bad "named.sh was not held" ;; esac
 # A named post the shell RUNS is read with its text (review of #615, the Windows instance: all of these passed before)
 expect "a named post through bash -c blocks"                 block "$T" "bash -c 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"
 expect "a named post through bash -lc blocks"                block "$T" "bash -lc 'gh pr comment 1 -R o/pub --body \"thanks zorbalina\"'"
