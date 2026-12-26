@@ -395,10 +395,11 @@ let wide = false;
 let until = Infinity;   // the second reading's time: a gate that times out passes the call, so it stops by itself, keeps the first answer and holds
 const inTime = () => { if (Date.now() > until) throw new Error('it took too long'); };
 function targets(command, ps, cwd) {
-  const out = reading(command, ps, cwd);
+  const asked = new Map();   // directory -> its repo, for both readings: a slow git asked twice held an ordinary merge
+  const out = reading(command, ps, cwd, asked);
   if (!/\bmerge\b/i.test(String(command || ''))) return out;
   let more;
-  try { wide = true; until = Date.now() + 3000; more = reading(command, ps, cwd); } catch (e) {   // CHECK-OK: the first answer stays, and the command is held with the error's name
+  try { wide = true; until = Date.now() + 3000; more = reading(command, ps, cwd, asked); } catch (e) {   // CHECK-OK: the first answer stays, and the command is held with the error's name
     if (/\bpr\s+merge\b/i.test(command)) out.blind.push(`gh pr merge, in a command this reader could not finish (${e.name}: ${e.message})`);
     return out;
   } finally { wide = false; until = Infinity; }
@@ -411,7 +412,7 @@ function targets(command, ps, cwd) {
   return out;
 }
 
-function reading(command, ps, cwd) {
+function reading(command, ps, cwd, asked) {
   const out = []; out.unread = []; out.blind = [];
   const add = (t) => { if (!out.some((o) => o.nr === t.nr && o.repo.toLowerCase() === t.repo.toLowerCase())) out.push(t); };
   const put = (list, x) => { if (!list.includes(x)) list.push(x); };
@@ -437,7 +438,14 @@ function reading(command, ps, cwd) {
   const later = ps ? cmd.search(/\b(?:function|filter|workflow)\s|=\s*\{/i) : cmd.search(FN); const moves = [...cmd.matchAll(MOVES)];
   const stray = scoped.some((x) => x.search(MOVES) >= 0) || (ps ? blocksPs(cmd) : later >= 0) && (moves.length > 1 || (later >= 0 && moves.some((m) => m.index > later)));
   const repos = new Map();   // one question to git per directory
-  const repoOf = (d) => { if (d && !repos.has(d)) repos.set(d, cloneRepo(d)); return d ? repos.get(d) : ''; };
+  const repoOf = (d) => {
+    if (!d || repos.has(d)) return d ? repos.get(d) : '';
+    // no answer to the first reading may be a git that hung: asked once more, and that wait is not the second reading's
+    const again = asked.get(d) === ''; const t0 = Date.now();
+    repos.set(d, asked.get(d) || cloneRepo(d)); asked.set(d, repos.get(d));
+    if (again) until += Date.now() - t0;
+    return repos.get(d);
+  };
   for (const n of oddNames(cmd, ps)) twice.add(n);
   for (const x of scoped) for (const m of x.matchAll(/(?:env:)?\w+/gi)) twice.add(key(m[0], ps));
   const start = () => new Map([...twice, ...(lost ? [ANY] : [])].map((n) => [n, null]));   // what the caller's environment holds under such a name does not count either
@@ -512,6 +520,7 @@ function reading(command, ps, cwd) {
     };
     const close = (kind) => { const i = ends.map((e) => e.kind).lastIndexOf(kind); return i < 0 ? null : ends.splice(i)[0]; };
     for (const [n, w] of segs.entries()) {
+      inTime();   // a text can be one long line: asked only per text, the gate ran out of its own time first
       const gap = cmd.slice(pos, w.spans[0][0]).replace(/#[^\n]*/g, '');
       if (!ps) {
         const branch = ends[ends.map((e) => e.kind).lastIndexOf('case')];
