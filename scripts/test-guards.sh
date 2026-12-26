@@ -956,6 +956,24 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, one line of it" Bash command "bash core/scripts/parallel-sessions.sh | head -1" block
   tr_probe "mechanism-guard/core rule: parallel-sessions in brackets before a step" Bash command "(bash core/scripts/parallel-sessions.sh | head -20) && git status" block
   tr_probe "mechanism-guard/core rule: parallel-sessions, the exit code read behind the pipe" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\$?" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, PIPESTATUS behind the pipe" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo \${PIPESTATUS[0]}" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, the exit code in braces" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\${?}" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, zsh's status" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\$status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, a status of its own (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; status=1; echo \$status" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, a longer variable name (control)" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo \$statusline" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, PowerShell's exit code" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20; if (\$LASTEXITCODE -eq 0) { git status }" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, PowerShell's exit code, small and global" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20; \$global:lastexitcode" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, the pipe goes on in the next line" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20
+  | Select-String claude" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, the pipe goes on behind a comment line" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20
+# only ours
+| Select-String claude" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, another command in the next line (control)" PowerShell command "bash core/scripts/parallel-sessions.sh | head -20
+git status | cat" allow
+  tr_probe "mechanism-guard/core rule: run list, the pipe goes on in the next line" PowerShell command "gh run list -R o/r --json name,conclusion
+  | ConvertFrom-Json | Select-Object -First 1" block
+  tr_probe "mechanism-guard/core rule: run list, another command in the next line (control)" PowerShell command "gh run list -R o/r --json name,conclusion
+git status | cat" allow
   tr_probe "mechanism-guard/core rule: parallel-sessions with no words left" Bash command "bash core/scripts/parallel-sessions.sh > /dev/null | head -20" block
   tr_probe "mechanism-guard/core rule: a gate beside parallel-sessions" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-190; python core/scripts/leak-scan.py | tail -3" block
   tr_probe "mechanism-guard/core rule: run list named in a commit message (control)" Bash command 'git -C /r commit -m \"guard: gh run list without a workflow filter\"' allow
