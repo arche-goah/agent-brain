@@ -637,6 +637,17 @@ def scan_guard_rules(C):
     return out
 
 
+def ignored_dirs(root):
+    """The folders git ignores as a whole. Not a repo, or git silent = none: then every folder is read, as before."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                            "--directory"], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    names = r.stdout.decode("utf-8", "surrogateescape").split("\0") if r.returncode == 0 else []
+    return {root / n.rstrip("/") for n in names if n.endswith("/")}
+
+
 def scan_scripts(C):
     """Every script in the brain outside the core and the other carriers. Fixtures (test-*,
     *-test.*, test_*.py, *_test.py) belong to the script they test."""
@@ -646,6 +657,9 @@ def scan_scripts(C):
     # A research script that a hook or a scheduled job runs is still found: those carriers name it.
     prune = {C.root / "core", C.root / ".claude" / "skills", C.root / ".claude" / "workflows",
              C.root / "docs" / "research"}
+    # A folder the brain's .gitignore names is working material (renders, captures), not machinery: on 2026-12-26 a start
+    # reported 31 throwaway scripts of one day's render folders as undeclared. Same limit as above: one that is wired is named.
+    prune |= ignored_dirs(C.root)
     for dirpath, dirnames, filenames in os.walk(C.root):
         dp = pathlib.Path(dirpath)
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and dp / d not in prune
