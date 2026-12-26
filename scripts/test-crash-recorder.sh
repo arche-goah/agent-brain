@@ -61,8 +61,29 @@ B="$TMP/brain copy"; mkdir -p "$B/scripts" "$B/helpers"; cp "$R/scripts/reader-f
 [ "$(cat "$TMP/logs/.failed")" = "$R/scripts/test-abs.sh" ] && ok "a runner out of another tree sees the crash too" || bad "two trees: '$(cat "$TMP/logs/.failed")' $(cat "$TMP/logs/test-abs.sh.log")"
 ( cd "$R" && . scripts/reader-fixtures.sh && fixture_one "$TMP/self.log" node helpers/late-gate.cjs --selftest )
 grep -q 'FAIL a gate crashed' "$TMP/self.log" && ok "a word behind the file (--selftest) does not hide the tree" || bad "--selftest: $(cat "$TMP/self.log")"
-( cd "$R" && . scripts/reader-fixtures.sh && fixture_one rel.log bash scripts/test-broken.sh ); rc=$?
+# the suite changes its folder before the gate runs: a crash path left relative would point into that folder
+printf 'cd "%s" && node "%s" 2>/dev/null; exit 0\n' "$TMP/logs" "$(native "$R/helpers/broken-gate.cjs")" > "$R/scripts/test-moves.sh"
+( cd "$R" && . scripts/reader-fixtures.sh && fixture_one rel.log bash scripts/test-moves.sh ); rc=$?
 [ "$rc" = 1 ] && [ ! -e "$R/rel.log.crash" ] && ok "a relative log path keeps the crash" || bad "relative log: rc $rc"
+if command -v cygpath >/dev/null 2>&1; then echo "  (a colon in a file name: that case does not run on Windows)"; else
+  ( cd "$R" && . scripts/reader-fixtures.sh && fixture_one a:b.log bash scripts/test-moves.sh ); rc=$?
+  [ "$rc" = 1 ] && ok "a relative log path with a colon is no drive path" || bad "colon log: rc $rc"
+fi
+( cd "$R" && . scripts/reader-fixtures.sh && fixture_one "$TMP/arg.log" bash scripts/test-broken.sh "$B/scripts/crash-recorder.cjs" ); rc=$?
+[ "$rc" = 1 ] && ok "a file of another tree behind the suite does not move the tree" || bad "trailing file: rc $rc"
+( cd "$R" && export CDPATH="$R" && . scripts/reader-fixtures.sh && fixture_one "$TMP/cdpath.log" bash scripts/test-broken.sh ); rc=$?
+[ "$rc" = 1 ] && grep -q 'helpers/broken-gate.cjs: missing' "$TMP/cdpath.log" && ! grep -q 'note: no helpers/' "$TMP/cdpath.log" \
+  && ok "a caller's CDPATH does not hide the tree" || bad "CDPATH: rc $rc: $(cat "$TMP/cdpath.log")"
+mkdir -p "$TMP/linked/scripts" "$TMP/bare/scripts"; ln -s "$R/helpers" "$TMP/linked/helpers"   # Git Bash copies instead: a plain folder there
+cp "$R/scripts/test-broken.sh" "$TMP/linked/scripts/"; cp "$R/scripts/test-good.sh" "$TMP/bare/scripts/"
+( cd "$TMP/linked" && . "$R/scripts/reader-fixtures.sh" && fixture_one "$TMP/linked.log" bash scripts/test-broken.sh ); rc=$?
+[ "$rc" = 1 ] && ok "helpers/ as a link is read as the folder it names" || bad "linked helpers: rc $rc"
+( cd "$R" && . scripts/reader-fixtures.sh && fixture_one "$TMP/bare.log" bash "$TMP/bare/scripts/test-good.sh" ); rc=$?
+[ "$rc" = 0 ] && grep -q 'note: no helpers/ in the tree' "$TMP/bare.log" && ok "a tree without helpers/ is said in the log, and stays green" || bad "bare tree: rc $rc: $(cat "$TMP/bare.log")"
+grep -q 'note: no helpers/' "$TMP/good.log" && bad "the note stands in a normal run" || ok "control: no such note in a normal run"
+mkdir "$TMP/shut.log.crash"   # a folder in its place: not writable for root and on Windows either
+( cd "$R" && . scripts/reader-fixtures.sh && fixture_one "$TMP/shut.log" bash scripts/test-good.sh ) 2>/dev/null; rc=$?
+[ "$rc" = 1 ] && grep -q 'FAIL the crash file .* cannot be written' "$TMP/shut.log" && ok "a crash file that cannot be written turns the run red" || bad "unwritable crash file: rc $rc"
 W="$_D/../.github/workflows/ci.yml"
 [ ! -f "$W" ] || { grep -q 'fixture_one "\$dir/\$name.log"' "$W" && ok "the CI step runs its suites the same way" || bad "the CI step does not use fixture_one"; }
 fixture_end
