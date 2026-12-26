@@ -30,10 +30,17 @@ on:
 permissions:
   actions: write
   contents: read
+# Both jobs look for a full run under way and then start one: they share one group, one after the other, so that both do not
+# find nothing at the same time and the second start cancels the first. On the jobs, not on the workflow: every CI run that ends
+# starts this workflow. `queue: max` keeps every waiting job; by default a newer one throws the waiting one out.
 jobs:
   full-run:
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: train-full-run
+      queue: max
     env:
       GH_TOKEN: ${{ github.token }}
       R: ${{ github.repository }}
@@ -50,6 +57,10 @@ jobs:
       github.event.workflow_run.head_branch == 'train/next' &&
       github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: train-full-run
+      queue: max
     env:
       GH_TOKEN: ${{ github.token }}
       R: ${{ github.repository }}
