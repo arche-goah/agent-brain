@@ -14,7 +14,9 @@ LIB="$HERE/fixture-lib.sh"
 pass=0; total=0
 ok()  { echo "  OK  $1"; pass=$((pass + 1)); total=$((total + 1)); }
 bad() { echo "  FAIL $1"; total=$((total + 1)); }
-T="$(mktemp -d)"
+# As the shell names the folder: with TMPDIR in drive form (C:/x) mktemp answers in that form, the children print the other one,
+# and the controls below would hand the drive form to the library (Windows review of #1290: 24 of 28)
+T="$(mktemp -d)" && T="$(cd "$T" && pwd)" || { echo "  FAIL no temp folder"; echo "RESULT 0/1"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
 dec() { # $1 name, $2 output, $3 rc, $4 expected decision

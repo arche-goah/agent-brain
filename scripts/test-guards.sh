@@ -1021,6 +1021,30 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: pin written by inline python argv" Bash command "python3 -c \"import sys,shutil;shutil.copy('x',sys.argv[1])\" .claude-plugin/marketplace.json" block
   tr_probe "mechanism-guard/core rule: pin read and written in one inline script" Bash command "python3 -c \"import json;d=json.load(open('.claude-plugin/marketplace.json'));open('.claude-plugin/marketplace.json','W'.lower()).write('x')\"" block
   tr_probe "mechanism-guard/core rule: pin read by inline python, single-quoted script (control)" Bash command "python3 -c 'import json;print(json.load(open(\".claude-plugin/marketplace.json\")))'" allow
+  # 2026-12-26 (reviews of #1283/#1284): a script over several lines ends the quote pairs of the pattern at its first line;
+  # the file handed to it as an argument was not seen. Held when the script writes, a script that reads passes.
+  tr_probe "mechanism-guard/core rule: pin written by a python script over lines, pin as argument" Bash command "python3 -c \"import sys\nopen(sys.argv[1],'w').write('x')\n\" m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin written by a python script over lines, single quotes" Bash command "python3 -c 'import sys,json\njson.dump({},open(sys.argv[1],\"w\"))' m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin written by a node script over lines, pin as argument" Bash command "node -e \"const fs=require('fs')\nfs.writeFileSync(process.argv[1],'x')\" m/.claude-plugin/marketplace.json" block
+  tr_probe "mechanism-guard/core rule: pin written by powershell -Command over lines, pin as argument" Bash command 'powershell -NoProfile -Command \"$x = 1\nGet-Content a | Set-Content\" m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin written by pwsh -c over lines behind a flag with a value" PowerShell command 'pwsh -ExecutionPolicy Bypass -c \"$x = 1\nGet-Content a | Out-File\" m/.claude-plugin/marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin read by a python script over lines (control)" Bash command "python3 -c \"import sys\nprint(open(sys.argv[1]).read())\n\" m/.claude-plugin/marketplace.json" allow
+  tr_probe "mechanism-guard/core rule: pin read by a python script that writes to stdout (control)" Bash command "python3 -c \"import sys\nsys.stdout.write(open(sys.argv[1]).read())\n\" m/.claude-plugin/marketplace.json" allow
+  tr_probe "mechanism-guard/core rule: pin read by powershell -Command over lines (control)" Bash command 'powershell -Command \"$x = 1\nGet-Content\" m/.claude-plugin/marketplace.json' allow
+  tr_probe "mechanism-guard/core rule: writing script over lines, then a read of the pin (control)" Bash command "python3 -c \"import sys\nopen('/tmp/x','w').write('x')\n\"; cat m/.claude-plugin/marketplace.json" allow
+  # The path written with backslashes: only what writes is named, a read in any form passes.
+  tr_probe "mechanism-guard/core rule: pin edit by Set-Content, backslashes" PowerShell command 'Set-Content -Path m\.claude-plugin\marketplace.json x' block
+  tr_probe "mechanism-guard/core rule: pin edit by a pipe into Set-Content, quoted path with a space, backslashes" PowerShell command '$j | ConvertTo-Json | Set-Content \"C:\My Repo\.claude-plugin\marketplace.json\"' block
+  tr_probe "mechanism-guard/core rule: pin edit by Copy-Item over the file, backslashes" PowerShell command 'Copy-Item a.json m\.claude-plugin\marketplace.json -Force' block
+  tr_probe "mechanism-guard/core rule: pin edit by Copy-Item -Destination in a block, backslashes" PowerShell command 'if ($ok) { Copy-Item -Destination m\.claude-plugin\marketplace.json -Path a.json }' block
+  tr_probe "mechanism-guard/core rule: pin edit by redirect, backslashes" PowerShell command '$t > m\.claude-plugin\marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin edit by WriteAllText, backslashes" PowerShell command "[IO.File]::WriteAllText('C:\r\.claude-plugin\marketplace.json', \$t)" block
+  tr_probe "mechanism-guard/core rule: pin edit by a script file, backslashes" PowerShell command 'python bump.py m\.claude-plugin\marketplace.json' block
+  tr_probe "mechanism-guard/core rule: pin read into a variable, backslashes (control)" PowerShell command '$m = Get-Content -Raw m\.claude-plugin\marketplace.json | ConvertFrom-Json' allow
+  tr_probe "mechanism-guard/core rule: pin copy OUT, backslashes (control)" PowerShell command 'Copy-Item m\.claude-plugin\marketplace.json C:/x/b.json' allow
+  tr_probe "mechanism-guard/core rule: pin read into another file, backslashes (control)" PowerShell command 'Set-Content a.txt (Get-Content m\.claude-plugin\marketplace.json)' allow
+  tr_probe "mechanism-guard/core rule: pin compared, backslashes (control)" PowerShell command 'Compare-Object (gc a.json) (gc m\.claude-plugin\marketplace.json)' allow
+  tr_probe "mechanism-guard/core rule: commit text naming the path with backslashes (control)" Bash command 'git commit -m \"Set-Content on m\.claude-plugin\marketplace.json\"' allow
   tr_probe "mechanism-guard/core rule: style copied in by cp -t" Bash command "cp -t .claude/output-styles/ caveman.md" block
   tr_probe "mechanism-guard/core rule: style copied in by cp -rt (bundled flags)" Bash command "cp -rt .claude/output-styles x.md" block
   tr_probe "mechanism-guard/core rule: style copied in by cp --target-directory" Bash command "cp --target-directory=.claude/output-styles caveman.md" block

@@ -14,7 +14,19 @@ ok()  { echo "  OK  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 
-cat > "$T/self.txt" <<'EOF'
+# The line of a served result comes from cached-verdict.sh itself: typed here, a changed writer stayed unnoticed while the real
+# stamp fell back to now (review of #1290).
+served() { # $1 age in seconds, $2 key asked for (another than the stored one: "previous result"), $3 "locked": another session measures
+  local V="$T/verdict" n=0; rm -rf "$V"; mkdir "$V"
+  [ "${3:-}" != locked ] || { mkdir "$V/verdict-x.lock"; echo $$ > "$V/verdict-x.lock/pid"; echo other > "$V/verdict-x.lock/token"; }
+  echo "9975d4ba34f4|$(( $(date +%s) - $1 ))|1" > "$V/verdict-x.meta"
+  CACHED_VERDICT_STATE="$V" bash "$(dirname "$S")/cached-verdict.sh" x --key "$2" --background-on-miss -- true
+  while [ "${3:-}" != locked ] && [ -d "$V/verdict-x.lock" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done   # its run in the background ends first
+}
+PREV="$(served 1140 new)"
+case "$PREV" in *$'\n'*|'') bad "cached-verdict.sh served no single line: '$PREV'";; *) ok "cached-verdict.sh serves its line";; esac
+
+cat > "$T/self.txt" <<EOF
 brain self-test — /x/brain
 
 fixtures (effect proof):
@@ -27,7 +39,7 @@ fixtures (effect proof):
               main()
               ~~~~^^
           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   (reused: out of date, re-measuring in the background; this is the previous result, measured 19m ago, key 9975d4ba34f4)
+$PREV
 SELF-TEST: FAILURE — something with a proof failed it
 EOF
 out=$(CLAUDE_PROJECT_DIR="$(native "$T/brain")" BRAIN_CHECK_STUB_SELF="$(native "$T/self.txt")" BRAIN_CHECK_STUB_RC=1 bash "$S" --brief 2>&1)
@@ -37,7 +49,7 @@ case "$out" in *'brain-selftest-test FAILED'*) ok "the failing check is named";;
 case "$out" in *'FAIL the hand tool was skipped'*) ok "the FAIL detail line survives";; *) bad "detail line lost: '$out'";; esac
 case "$out" in *'^^^'*) bad "caret line leaked: '$out'";; *) ok "caret lines are dropped";; esac
 case "$out" in *'File "'*|*'Traceback'*) bad "traceback frame leaked: '$out'";; *) ok "traceback frames are dropped";; esac
-case "$out" in *'(reused: out of date'*) ok "the reused-verdict note survives";; *) bad "reused note lost: '$out'";; esac
+case "$out" in *'(reused: '*) ok "the reused-verdict note survives";; *) bad "reused note lost: '$out'";; esac
 case "$out" in *'key 9975'*) bad "cache key leaked: '$out'";; *) ok "the cache key is dropped";; esac
 
 # negative control: the unfiltered shape (the old grep alone) DOES leak the caret line
@@ -64,7 +76,7 @@ n=0; while ! [ "$C/.claude-state/brain-check.brief" -nt "$C/marker" ] && [ "$n" 
 ls "$C/.claude-state/brain-check.brief."* >/dev/null 2>&1 && bad "a temporary result file was left behind" || ok "--cached: no temporary file left behind"
 [ -s "$C/.claude-state/brain-check.stamp.epoch" ] && ok "--cached: the run stores its time as a number" || bad "no epoch stamp"
 
-# the stored text says "previous result, measured 19m ago": the stamp is that time, not now (2026-12-23)
+# the stored text is a result measured 19 minutes ago: the stamp is that time, not now (2026-12-23)
 age=$(( $(date +%s) - $(cat "$C/.claude-state/brain-check.stamp.epoch") ))
 [ "$age" -ge 1140 ] && [ "$age" -lt 1300 ] && ok "a served previous result keeps the time it was measured" || bad "stamp is ${age}s old, want about 1140"
 # every unit cached-verdict.sh writes (human_age), and an age nobody can read: that one is no "now" (review of #1288)
@@ -76,13 +88,12 @@ aged() { # $1 name, $2 the reused line, $3 want: seconds, or "none"
   if [ "$3" = none ]; then [ "$got" = none ] && [ ! -e "$A/.claude-state/brain-check.stamp" ]
   else [ "$got" != none ] && [ "$got" -ge "$3" ] && [ "$got" -lt $(($3 + 60)) ]; fi && ok "age: $1" || bad "age: $1: got $got, want $3"
 }
-W="   (reused: out of date, re-measuring in the background; this is the previous result, measured"
-human_age=$(sed -n '/^human_age() {/,/^}/p' "$(dirname "$S")/cached-verdict.sh"); [ -n "$human_age" ] && eval "$human_age" || bad "cached-verdict.sh writes its age another way"
-for s in 45 1140 25200 259200; do aged "$s seconds, as cached-verdict.sh writes it ($(human_age "$s"))" "$W $(human_age "$s") ago, key 9975d4ba34f4)" "$s"; done
-for odd in -30s abc 2d h ""; do aged "'$odd' is not readable: no stamp" "$W $odd ago, key 9975d4ba34f4)" none; done
-aged "the same words in a suite's own output count for nothing" "        $W 7h ago, key 9975d4ba34f4)" 0
+for s in 45 1140 25200 259200; do aged "$s seconds, as cached-verdict.sh writes it" "$(served "$s" new)" "$s"; done
+aged "19 minutes, while another session measures" "$(served 1140 new locked)" 1140
+for odd in -30s abc 2d h ""; do aged "'$odd' is not readable: no stamp" "$(printf '%s\n' "$PREV" | sed "s/ 19m / $odd /")" none; done
+aged "the same words in a suite's own output count for nothing" "        $PREV" 0
 U="$T/unchanged"; mkdir -p "$U"
-sed 's/(reused: .*/(reused: unchanged, measured 19m ago, key 9975d4ba34f4)/' "$T/self.txt" > "$T/same.txt"
+{ grep -v '(reused:' "$T/self.txt"; served 1140 9975d4ba34f4; } > "$T/same.txt"
 CLAUDE_PROJECT_DIR="$(native "$U")" BRAIN_CHECK_STUB_SELF="$(native "$T/same.txt")" bash "$S" --brief >/dev/null 2>&1
 age=$(( $(date +%s) - $(cat "$U/.claude-state/brain-check.stamp.epoch") ))
 [ "$age" -lt 60 ] && ok "control: an unchanged verdict holds as of now" || bad "unchanged: stamp is ${age}s old"
