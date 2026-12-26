@@ -124,7 +124,7 @@ function turnEvents(transcriptPath, input = {}) {
       if (b.type !== 'tool_use' || !b.input) continue;
       if ((b.name === 'Bash' || b.name === 'PowerShell') && b.input.command) {
         for (const f of shellWrites(b.input.command)) {
-          events.push({ kind: 'write', file: '/' + String(f).replace(/\\/g, '/').replace(/^\/+/, ''), text: b.input.command, added: b.input.command });
+          events.push({ kind: 'write', file: '/' + String(f).replace(/\\/g, '/').replace(/^\/+/, ''), text: b.input.command, added: b.input.command, shell: String(f) });
         }
         continue;
       }
@@ -219,6 +219,25 @@ function carrierNamed(text, root, inst) {
   return false;
 }
 
+/** The content of a file a shell command wrote (`~` and Git Bash `/c/` paths resolved), or null if unreadable. */
+function shellFile(raw, root) {
+  const f = raw.replace(/\\/g, '/').replace(/^~(?=\/)/, require('os').homedir());
+  const native = process.platform === 'win32' ? f.replace(/^\/([a-zA-Z])\//, '$1:/') : f;
+  try { return fs.readFileSync(path.resolve(root, native), 'utf8'); } catch (e) { return null; }   // CHECK-OK: unreadable = the caller keeps the hit (strict side)
+}
+
+/** Does `line` hold a rule word that `command` wrote there: the word with 12 characters after it, or before it (a
+ *  replacement may start or end right at the word). A side shorter than that is no evidence, unless it is the line. */
+function broughtBy(line, p, command) {
+  const l = line.trim();
+  for (const m of l.matchAll(new RegExp(p.source, 'giu'))) {
+    const end = m.index + m[0].length;
+    const sides = [l.length - end >= 12 && l.slice(m.index, end + 12), m.index >= 12 && l.slice(m.index - 12, end)].filter(Boolean);
+    if ((sides.length ? sides : [l]).some((x) => command.includes(x))) return true;
+  }
+  return false;
+}
+
 /** Prose writes of the turn that carry a rule and no mechanism: ["<file>: <line>"]. Exported for the fixture. */
 function proseRules(events, inst, root) {
   const rx = (l) => (l || []).map((p) => new RegExp(p, 'iu'));
@@ -234,6 +253,17 @@ function proseRules(events, inst, root) {
     const added = w.added === undefined ? w.text : w.added;
     const word = ruleWords.find((p) => p.test(added));
     if (!word || carrierNamed(added, root, inst)) continue;
+    // A shell command is no file content: its search pattern, its commit trailer and the text it removes stand in it
+    // too (measured 2026-12-26 on a Windows instance: a `sed -i` that REMOVED a rule from memory was held three times,
+    // no reply could clear it). The rule counts when a line of the written file carries it and the command brought it.
+    if (w.shell) {
+      const body = shellFile(w.shell, root);
+      if (body !== null) {
+        const hit = body.split('\n').find((l) => ruleWords.some((p) => broughtBy(l, p, w.text)));
+        if (hit) out.push(path.basename(w.file) + ': ' + hit.trim().slice(0, 120));
+        continue;
+      }
+    }
     const line = added.split('\n').find((l) => word.test(l)) || '';
     // A line the turn wrote and then reworded is no rule any more: it counts only while the file still holds it (the
     // second read stop-verifier does; measured 2026-11-06 on the macOS instance in the instance's prose-carrier alpha,
