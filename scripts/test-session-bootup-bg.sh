@@ -138,6 +138,18 @@ out=$(printf '%s\n' '{"session_id":"s-x","prompt":"hi"}' | bash -c "$CMD" 2>&1);
 mkdir -p "$T/brain/core/helpers"; cp "$H" "$T/brain/core/helpers/"; start s-cmd >/dev/null; await s-cmd
 out=$(printf '%s\n' '{"session_id":"s-cmd","prompt":"hi"}' | bash -c "$CMD" 2>&1)
 has "END BOOTUP" "$out" && ok "  ... and with the helper the same command delivers" || bad "hook command: '$out'"
+# the fetch the line orders is one the settings template allows, and it works in the AI's shell (no CLAUDE_PROJECT_DIR)
+line=$(printf '%s\n' '{"session_id":"s-perm","source":"startup"}' | bash "$T/brain/core/helpers/session-bootup-bg.sh" start)
+order=$(printf '%s\n' "$line" | grep -aoE 'bash [^:]*session-bootup-bg\.sh"? fetch s-perm')
+"$PY" -c '
+import fnmatch, json, sys
+allow = json.load(open(sys.argv[1], encoding="utf-8"))["permissions"]["allow"]
+sys.exit(0 if any(fnmatch.fnmatchcase("Bash(" + sys.argv[2] + ")", a) for a in allow) else 1)' "$(native "$_D/../templates/settings.json")" "$order" \
+  && ok "the ordered fetch needs no permission dialog under the settings template" || bad "not allowed by the template: '$order'"
+out=$(cd "$T/brain" && unset CLAUDE_PROJECT_DIR && bash -c "$order" 2>&1 </dev/null)
+has "END BOOTUP" "$out" && ok "  ... and brings the report from the AI's own shell" || bad "ordered fetch: '$out'"
+start s-cwd >/dev/null; out=$(cd "$T" && unset CLAUDE_PROJECT_DIR && bash "$T/brain/core/helpers/session-bootup-bg.sh" fetch s-cwd 2>&1 </dev/null)
+has "END BOOTUP" "$out" && ok "  ... also from another folder, by its full path" || bad "fetch from elsewhere: '$out'"
 # what the child starts sees neither its flag nor this session's plugin (review of #1052: the unset had no case)
 { sed '/^unset BOOTUP_BG_CHILD/q' "$BOOT"; printf '%s\n' "bash -c 'echo \"seen:\${BOOTUP_BG_CHILD:-none}:\${CLAUDE_PLUGIN_ROOT:-none}\"'"; } > "$T/head.sh"
 out=$(printf '%s\n' '{"session_id":"s-env","source":"startup"}' | BOOTUP_BG_CHILD=1 CLAUDE_PLUGIN_ROOT=/x bash "$T/head.sh")

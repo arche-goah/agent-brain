@@ -30,7 +30,13 @@
 set -u
 R="${CLAUDE_PROJECT_DIR:-$PWD}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+# The AI's shell has no CLAUDE_PROJECT_DIR; started from another folder, a fetch still finds its brain above core/helpers.
+[[ -n "${CLAUDE_PROJECT_DIR:-}" || -d "$R/.claude-state/bootup-bg" || ! -d "$HERE/../../.claude-state/bootup-bg" ]] || R="$(cd "$HERE/../.." && pwd)"
 SCRIPT="${BOOTUP_BG_SCRIPT:-$HERE/session-bootup.sh}"
+# The form the settings template allows (`Bash(bash core/helpers/*)`): with an absolute path every start would open a
+# permission dialog in a brain that asks.
+FETCH="bash \"$HERE/session-bootup-bg.sh\" fetch"
+[[ "$HERE" -ef "$R/core/helpers" ]] && FETCH="bash core/helpers/session-bootup-bg.sh fetch"
 DIR="$R/.claude-state/bootup-bg"
 REC="$R/.claude-state/bootup-bg.jsonl"
 mode="${1:-}"
@@ -91,7 +97,7 @@ case "$mode" in
     if one_shot; then
       printf '%s\n' "-> Claude: one-shot run - the session start report is being built in the background and nothing waits for it. Read $F.out only if the task needs it."
     else
-      printf '%s\n' "-> Claude: the session start report is being built in the background. Answer the operator's own message now, and in the same step fetch the report yourself (Bash, run_in_background): bash \"$HERE/session-bootup-bg.sh\" fetch $sid - as soon as it is there, bring the reporting duties of the first reply from it. Never ask the operator for a message to carry it."
+      printf '%s\n' "-> Claude: the session start report is being built in the background. Answer the operator's own message now, and in the same step fetch the report yourself (Bash, run_in_background): $FETCH $sid - as soon as it is there, bring the reporting duties of the first reply from it. Never ask the operator for a message to carry it."
     fi
     ;;
   deliver)
@@ -104,7 +110,7 @@ case "$mode" in
       rec_ready
     elif ! one_shot && gone "$F.fetch"; then
       rec deliver ",\"ready\":false,\"waited\":$waited"
-      printf '%s\n' "-> Claude: the session start report is still being built in the background. Fetch it yourself now (Bash, run_in_background): bash \"$HERE/session-bootup-bg.sh\" fetch $sid - and answer the operator meanwhile. Never ask the operator for a message to carry it."
+      printf '%s\n' "-> Claude: the session start report is still being built in the background. Fetch it yourself now (Bash, run_in_background): $FETCH $sid - and answer the operator meanwhile. Never ask the operator for a message to carry it."
     fi
     ;;
   fetch)
