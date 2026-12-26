@@ -71,6 +71,12 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
   `NOTE:`/`ERROR:` always pass, `events.log` keeps every line, so a holder with one topic does not
   starve a follower with another. Unlike `COLLAB_WATCH_SCOPE` it drops nothing for good (2026-11-12:
   the 3D session held the watch and was woken by ~14 grandMA and core events).
+- **`wake_filter` in the instance file decides what wakes the session**, for holder and follower alike: the
+  instance's own comments, PRs and pushes are left out, `drop` lines too, `hold` lines (merges, pushes, new PRs)
+  wait up to `hold_s` seconds and arrive together, the rest wakes at once. `events.log` keeps every line, so read
+  it when a merge has to be seen this minute; `COLLAB_WATCH_WAKE=off` in front of the command arms unfiltered. No block =
+  every line wakes. `node core/scripts/collab-watch-wake.cjs <collab-watch.json> <brain root> --replay <events.log>`
+  counts what a pattern would do.
 - **Leaving an item to another session is a hand-over, delivered to THAT session.** When
   several sessions on one machine split the work by topic, an item one of them declines goes
   to the session that owns the topic (session message, or a shared-memory note in its topic
@@ -101,13 +107,13 @@ Monitor({ command: "bash core/scripts/collab-watch.sh",
 Arming IS the order. Observation mode ("only report", "do not merge") is the explicit
 opt-out and holds for that session only.
 
-0. **A PR into `train/next` is not reviewed on its own** (operator 2026-12-08/12-10, one review round per
-   release): once the author's fast lint is done and its PR CI is green (`ci-watch.sh`, exit 0), the watch merges
-   it into `train/next` — no content review, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`, `merge-request-gate.cjs`
-   pass it). The one content review round happens at the `train/next` head before the cut, on the release PR
-   `train/next -> main`, with a verdict line per member (`docs/content-review.md`, "Merge trains"); its findings
-   come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to every other PR
-   and to that release review. **While a release scope is open, these PRs wait; after the tag they go in one by one
+0. **A PR into `train/next` goes in by its risk** (`docs/content-review.md`, "Merge trains", the one place for the
+   rule): low and medium once its PR CI is green (`ci-watch.sh`, exit 0) — no local lint, no
+   content review before it, no merge lint, no hand OS check (`content-review-gate.cjs`, `core-merge-lint-gate.cjs`,
+   `merge-request-gate.cjs` pass it); `Risk: high` only after the two reviews named there. The gates pass a high one
+   too, so the watch reads the `Risk:` line before it merges. Members are reviewed rolling or at the train head;
+   findings come back as PRs into `train/next` and are re-checked in their delta only. Step 1 below applies to
+   every other PR and to those reviews. **While a release scope is open, these PRs wait; after the tag they go in one by one
    in their order** (operator 2026-12-11): `scripts/release-scope.py queue --core-clone <clone>` lists them by their
    `priority:<n>` label (then oldest), says which are ready, and whether the PR's `core-merge-lint.sh` stamp is at
    today's `train/next` head - a base that moved since is re-linted before the merge (GitHub does not re-run a PR's
@@ -148,16 +154,20 @@ opt-out and holds for that session only.
    workflow makes CI look alive — the guard refuses that form). A second branch as a control comes BEFORE any outage diagnosis.
 4. **Merge when both sides said yes — whoever comes first** (operator decision 2026-10-11:
    a ready PR that waits for one particular person "hangs for nothing"). Shared work is
-   merged by whichever party gets to it first, once ALL of these hold: the author reported
-   it done (or verified it live), the other side reviewed it OK, CI is green, the repo's
-   conventions are met, and the reviewed commit IS the head. Leave a one-line comment in
+   merged by whichever party gets to it first, once ALL of these hold: it is no draft, the
+   other side reviewed it OK, CI is green, the repo's conventions are met, and the reviewed
+   commit IS the head. **A PR that is no draft is reported done** (operator decision
+   2026-12-22: holding an approved PR for one more "done" makes no sense): no separate word
+   of the author is asked for. What holds it is the draft state or the author's word in the
+   thread ("wait", "one more commit"); a commit that comes after the merge is a new PR. Leave a one-line comment in
    the PR saying who merged and on which two OKs. Exceptions are the instance's merge rules
    (a jointly owned core: its maintainers merge after the counter-check); releases (tag,
    pin) stay with the repo's owner. Never with own open findings, never over a request in
    the PR body addressed to this machine ("please counter-check on macOS") that no comment
    of this instance answered — `helpers/merge-request-gate.cjs` holds the merge. Merge
    with `--match-head-commit <reviewed sha>` in the repo's style (merge vs. squash).
-   "CI green" speaks about code, never about whether the author is done.
+   "CI green" speaks about code only: it replaces neither the review nor a look at the
+   draft state and the thread.
    **A refused merge is a decision, not an obstacle:** when the permission layer refuses
    `gh pr merge`, do NOT re-issue it as `gh api -X PUT …/pulls/<nr>/merge` or any other
    form — that launders the refusal. Report it and get the operator's word (an earlier

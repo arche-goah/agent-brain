@@ -80,8 +80,24 @@ const CODE_WRITES = /open\s*\([^)]*,\s*["'][wax]b?\+?["']|\.write_text\s*\(|\.wr
 const CODE_LITERALS = /["']([^"'\n]{2,300})["']/g;
 // interpreter names: python, python3, python3.12, the Windows launcher py, node, perl, ruby (an .exe suffix too)
 const INTERP = /^(?:py|python[\d.]*|node|perl|ruby)(?:\.exe)?$/i;
-// an interpreter reading its script from a heredoc: m[3] is the body
-const INTERP_HEREDOC = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s[^\n]*?<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
+// The interpreters reading their script from a heredoc: [{ node, body }]. Line by line, an end line looked up by its first
+// word: the one pattern this was took 247 s on 20 kB of a text that repeats `node <<` (review of #1174, 2026-12-22).
+function interpHeredocs(cmd) {
+  const lines = String(cmd).split('\n'), ends = new Map(), out = [];
+  lines.forEach((l, i) => { const w = (/^[ \t]*(\w+)/.exec(l) || [])[1]; if (w) ends.has(w) ? ends.get(w).push(i) : ends.set(w, [i]); });
+  for (let i = 0; i < lines.length; i++) {
+    const at = /(?:^|[\s;&|(\/])(?:py|python[\d.]*|node)(?:\.exe)?\s/.exec(lines[i]);
+    if (!at) continue;
+    const rest = lines[i].slice(at.index);
+    for (const m of rest.matchAll(/<<-?\s*(['"]?)(\w+)\1/g)) {
+      const end = m.index < at[0].length ? undefined : (ends.get(m[2]) || []).find((k) => k > i + 1);
+      if (end === undefined) continue;
+      out.push({ node: /(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(rest.slice(0, m.index)), body: lines.slice(i + 1, end).join('\n') });
+      i = end - 1; break;   // the end line may open the next one
+    }
+  }
+  return out;
+}
 
 /**
  * The files a command line WRITES (2026-12-05, machinery reduction plan: gates read a path or pattern anywhere in the
@@ -151,17 +167,29 @@ function constantWrites(code) {
   // the shell fills something in, a line goes on, or a quote has no partner
   if (/[$`\\]/.test(text) || /["']/.test(text.replace(/'@?[\w-]*'/g, ''))) return null;
   const bound = new Map([...text.matchAll(/(?:^|[;\n])[ \t]*(\w+)[ \t]*=(?!=)([^;\n]*)/g)].map((m) => [m[1], m[2]]));
+  // `for ... n ... in` inside one stretch without : ; or a line end. Each word is looked for once, behind the one before: as
+  // one pattern, 8 kB of `for p for p` took 7.7 s and the gate that asked ran into its limit (review of #1073)
+  const looped = (n) => text.split(/[:;\n]/).some((part) => {
+    let at = 0;
+    return ['for', n, 'in'].every((w) => {
+      const re = new RegExp(`\\b${w}\\b`, 'g'); re.lastIndex = at;
+      const m = re.exec(part);
+      if (m) at = re.lastIndex;
+      return !!m;
+    });
+  });
   // bound by this one assignment and nowhere else: no second one, no tuple, loop, parameter, import or `as`
   const once = (n) => (text.match(new RegExp(`\\b${n}[ \\t]*[)\\]]*[ \\t]*(?:[-+*/%&|^@<>]{1,2}|:[^=\\n;]*)?=(?!=)|:=`, 'g')) || []).length === 1
-    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)|\\bfor\\b[^:;\\n]*\\b${n}\\b[^:;\\n]*\\bin\\b`
-      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text);
+    && !new RegExp(`(?:^|[;:\\n])[ \\t(\\[]*[\\w \\t,*]*\\b${n}[ \\t]*,[\\w \\t,*()\\[\\]]*=(?!=)`
+      + `|\\b(?:as|import|global|nonlocal|case|del)\\b[^\\n;]*\\b${n}\\b|\\blambda\\b[^:]*\\b${n}\\b|\\bdef\\s+\\w+\\s*\\((?:[^:]|:(?!\\s*\\n))*\\b${n}\\b`).test(text) && !looped(n);
   const value = (expr, depth = 0) => {
     let out = '';
     for (const t of expr.split('+').map((x) => x.trim())) {
       const lit = /^(["'])(@?)([\w-]*)\1$/.exec(t);
       const v = lit ? (lit[2] ? strings[Number(lit[3])] : lit[3])
         : /^[A-Za-z_]\w*$/.test(t) && bound.has(t) && depth < 5 && once(t) ? value(bound.get(t), depth + 1) : null;
-      if (v === null || !/^[^\\$`{}*?~\n]*$/.test(v)) return null;
+      // `~` only leads a home path; inside a word it is a name (Windows 8.3: RUNNER~1/...)
+      if (v === null || !/^(?!~)[^\\$`{}*?\n]*$/.test(v)) return null;
       out += v;
     }
     return out;
@@ -186,7 +214,7 @@ function codeTargets(code, add, python) {
   // a path put together from constants names its file: the other literals are read, or are text (2026-12-17: a script that
   // read a claimed file and wrote `S + 'copy.js'` in a scratch folder was held, every literal in it counted as a target)
   const proven = python && constantWrites(code);
-  if (proven) { proven.forEach(add); return; }
+  if (proven) { proven.forEach((p) => add(p, true)); return; }
   // a literal written directly (open("x", "w"), writeFileSync("x")) names the target; only when the code writes
   // through a variable are all its path-like literals taken (the replay incident: p="..."; open(p, "w"))
   const direct = [...code.matchAll(/(?:open|writeFileSync|appendFileSync)\s*\(\s*[rbuf]?["\x27]([^"\x27\n]+)["\x27]\s*,\s*["\x27]?[wax]?/g)]
@@ -201,9 +229,12 @@ function writeTargets(cmd, cwd) {
   // with a cwd, targets come back absolute; a `cd <dir>` segment moves the base for the segments after it
   const path = require('path');
   let base = cwd || '';
-  const add = (w) => {
+  // `proven`: a path read whole from the code may hold a space; PATHLIKE refuses one, and a proven path has no fallback
+  // behind it (deep read of #1143: `d+'my list~1.md'` lost its folder and passed)
+  // (`forEach(add)` hands its index in here, so only `true` counts)
+  const add = (w, proven) => {
     w = String(w || '').replace(/\)+$/, '');
-    if (!w || SKIP_TARGET.test(w) || !PATHLIKE.test(w)) return;
+    if (!w || SKIP_TARGET.test(w) || (proven !== true && !PATHLIKE.test(w))) return;
     w = fromShellPath(w);
     if (base && !w.startsWith('~')) w = path.resolve(base, w);
     out.add(w);
@@ -242,9 +273,9 @@ function writeTargets(cmd, cwd) {
   }
   // an interpreter reading its script from a heredoc (`python3 - <<X`, allowed since 2026-12-06) writes what that script
   // writes; the body lines above were split into segments of their own and read as nothing (2026-12-15)
-  for (const m of String(cmd).matchAll(INTERP_HEREDOC)) {
+  for (const d of interpHeredocs(cmd)) {
     base = cwd || '';
-    codeTargets(m[3], add, !/(?:^|[\s;&|(\/])node(?:\.exe)?\s/.test(m[0].slice(0, m[0].indexOf('<<'))));
+    codeTargets(d.body, add, !d.node);
   }
   return [...out];
 }

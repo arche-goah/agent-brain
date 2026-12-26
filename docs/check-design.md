@@ -15,6 +15,9 @@ gates, 35 stayed green; nine suites were green with their gate deleted.
 **Which input or state makes it green although what it protects is wrong?** If such an example is cheap, the check is
 weak. A check ships only together with the case that shows it red.
 
+The second question: **which input makes it red although nothing is wrong?** (false red, R1-R8 in
+`docs/check-weakness-classes.md`). It ships with the nearest harmless input as a must-pass case too.
+
 ## Design rules (W1-W10)
 
 The same ten classes as questions to an EXISTING check, and the form a finding takes: `docs/check-weakness-classes.md`.
@@ -32,7 +35,25 @@ The same ten classes as questions to an EXISTING check, and the form a finding t
 | W9 the run instead of the result | the verdict reads the RESULT of what ran (its decision, its count, its closing line), never only its exit code or that it started | `grep PASS log`, the exit code of a process that loads the subject |
 | W10 a sample instead of the whole | every element that counts is checked; a window or a `head` is said as such | the first match, the first 20000 characters |
 
-## Three mechanical guarantees (CI)
+## What a report's exit code says
+
+A script whose output is a report (a check at the session start, a lint, an audit) says its state with three codes, so
+that a caller never has to guess whether a 1 is a finding or a crash (measured 2026-12-14: two start checks ended with
+1 in 81 of 111 starts, and nothing said which of the two it was):
+
+| Code | Meaning | What the caller shows |
+|---|---|---|
+| 0 | checked, nothing to report | nothing |
+| 1 | checked, findings are printed | the findings; the code itself is no news |
+| 2 or more | could not check (missing input, no network, a timeout, a crash) | "could not check", with the reason |
+
+An uncaught Python exception ends with 1, the code of a finding: a report catches it at its entry point and ends with 2,
+and a caller that sees a traceback under a 1 reads it as "could not check". This is about reports. A script that answers a
+yes/no question (0 = yes, 1 = no, 2 = unreadable) says so in its header. A hook answers in the
+harness's own terms (exit 2 blocks), so a report at the session start runs behind `helpers/start-check.sh`, which turns
+these codes into text and ends with 0; any other end drops the text.
+
+## Mechanical guarantees (CI)
 
 1. **Mutation probe** (`scripts/mutation-probe.py`, CI job `mutation-probe`): for every subject a fixture covers
    (`# covers:` header, else the suite's name), the subject is replaced by an always-allow stub, deleted, and run with
@@ -45,11 +66,17 @@ The same ten classes as questions to an EXISTING check, and the form a finding t
    with `reason`, `until` (the day the debt is due) and `ref` (where it is tracked); an entry missing one of the
    three, or past its day, declares nothing, and CI holds an entry main does not carry (`--main-ref`): the list only
    shrinks.
+   Beside it runs the **gate floor** (`scripts/gate-floor.cjs`, same job): a changed gate and its version on the base get
+   the same random commands, and a hold the new one lost is red. The probe cannot see this - a finer rule that takes one
+   form away leaves the gate working and its suite green (ten such losses in #1287 and #1291). Run it at the start of
+   a change to a gate, not at the end. A gate joins by its entry in `scripts/gate-floor-worlds.cjs`; what may be let
+   go on purpose stands there under `free` with the reason; a pattern that fits every command or an entry without a reason is refused, a line is let go only when each lost call fits and the base holds none of the others, and what was let go is printed.
 2. **Idiom lint** (`scripts/check-idiom-lint.py`, CI lint job): in check code, four idioms need `CHECK-OK: <reason>` on
    the line or the line above - `exit 0` on a missing subject, a catch/except that allows or returns empty, `|| true`,
    a block asserted by the gate's name. The sites that existed when the lint arrived are its baseline
    (`scripts/check-idiom-baseline.json`), which only shrinks. On a PR CI judges only the files the PR changes
-   (`--changed <base>`), so a file the branch does not touch is never red for a baseline another branch rewrote.
+   (`--changed <base>`), so a file the branch does not touch is never red for a baseline another branch rewrote; the full run on
+   `train/next` and a tag judge all files.
 3. **Counts against main** (`scripts/fixture-counts.py`, the fixture step of CI): every suite prints
    `RESULT <pass>/<total>`; a suite main counts that prints no line, or fewer cases than main counts, is red, and a new
    suite without the line is red. A deliberate drop is said under `lowered` with its reason. The same step finds every

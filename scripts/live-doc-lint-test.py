@@ -143,7 +143,17 @@ def t_escaped_pipe_stays_in_cell(d):
     return rc == 0 and r["files"][0]["with_field"] == 2, r
 
 
+def t_report_names_the_grades(d):
+    assumed = "| x | y | z | 2026-08-17 · forum thread · assumed |\n"
+    repo(d, DEPS, {"references/g.md": HEADER + OK_ROW + NEW_ONCE + assumed * 3 + OLD_ROW})
+    p = subprocess.run([sys.executable, LINT, "--repo", d], capture_output=True, text=True, encoding="utf-8")
+    want = "6 rows, 5 with measurement state (1 measured a/b/a, 1 measured once, 3 assumed), 1 without"
+    rc, r = run(d)
+    return want in p.stdout and sum(r["files"][0]["grades"].values()) == r["files"][0]["with_field"] == 5, p.stdout
+
+
 CASES = [
+    ("the report says how many rows carry which method", t_report_names_the_grades),
     ("row with the field stays silent", t_row_with_field_is_silent),
     ("new row without the field is named, exit 1", t_new_row_without_field_is_named),
     ("old row without the field is counted, not red", t_old_row_without_field_is_counted_only),

@@ -212,6 +212,10 @@ printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixtur
 mg_probe "mechanism-guard/leading (?s) translated: dot crosses the line" 'fixture-a\nfixture-b' block
 mg_probe "mechanism-guard/leading (?i) translated: case ignored" "FIXTURE-UP now" block
 mg_probe "mechanism-guard/leading flags translated: unrelated command" "git status --short" allow
+# (?u): an optional character outside the Basic Multilingual Plane is one atom, not a word the text needs (review of #1140)
+printf '%s' '[{"id":"py-uni","pattern":"(?u)fixture-ship\uD83D\uDE80?","was":"fixture","stattdessen":"the documented path"}]' \
+  > "$MG/.claude/rules/mechanism-rules.json"
+mg_probe "mechanism-guard/leading (?u) translated: an optional astral character may be missing" "fixture-ship now" block
 printf '%s' '[{"id":"py-flag","pattern":"(?s)fixture-a.*fixture-b","was":"fixture","stattdessen":"x"},{"id":"broken-one","pattern":"(?x) fixture  -up","was":"fixture","stattdessen":"x"}]' \
   > "$MG/.claude/rules/mechanism-rules.json"
 mg_probe "mechanism-guard/broken rule holds nothing: ls" "ls" allow
@@ -554,10 +558,10 @@ printf '%s' '{"tool":"fixture-off","rules":[{"pattern":"\\bfixture-disabled-inte
 printf '{"version":2,"plugins":{"on@fx":[{"installPath":"%s"}],"off@fx":[{"installPath":"%s"}]}}' \
   "$(native "$TR/fakeuser/plug-on")" "$(native "$TR/fakeuser/plug-off")" > "$TR/fakeuser/.claude/plugins/installed_plugins.json"
 printf '%s' '{"enabledPlugins":{"on@fx":true,"off@fx":false}}' > "$TR/fakeuser/.claude/settings.json"
-tr_probe() { # $1 name, $2 tool_name (<Tool>-bg = that tool with run_in_background), $3 field (command|file_path), $4 value, $5 block|allow
+tr_probe() { # $1 name, $2 tool_name (<Tool>-bg = that tool with run_in_background), $3 field (command|file_path), $4 value, $5 block|allow, $6 permission mode (none given = not in the input)
   local out helper
   helper=$(resolve helpers/mechanism-guard.cjs) || { skip "$1" helpers/mechanism-guard.cjs; return 0; }
-  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'const bg=/^(.*)-bg$/.exec(a[1]);process.stdout.write(JSON.stringify({tool_name:bg?bg[1]:a[1],tool_input:Object.assign({[a[2]]:unesc(a[3])},bg?{run_in_background:true}:{})}))' "$2" "$3" "$4" \
+  out=$(MSYS2_ARG_CONV_EXCL='*' node -e "$UNESC"'const bg=/^(.*)-bg$/.exec(a[1]);process.stdout.write(JSON.stringify({tool_name:bg?bg[1]:a[1],tool_input:Object.assign({[a[2]]:unesc(a[3])},bg?{run_in_background:true}:{}),permission_mode:a[4]||undefined}))' "$2" "$3" "$4" "${6:-}" \
         | CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node "$helper" 2>&1)
   if printf '%s' "$out" | grep -aq '"permissionDecision": *"deny"'; then
     [ "$5" = block ] && ok "$1 blocks" || bad "$1 blocked what it should allow"
@@ -731,6 +735,9 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: repo-activity-watch disarm" Bash command "bash core/scripts/repo-activity-watch.sh disarm" allow
   # collab-watch.sh has no status subcommand - the call arms the watch (measured 2026-10-26)
   tr_probe "mechanism-guard/core rule: collab-watch 'status' arms the watch" Bash command "bash core/scripts/collab-watch.sh status" block
+  # --dry-run prints the plan and arms nothing; it was held as a wait (macOS instance 2026-12-23)
+  tr_probe "mechanism-guard/core rule: collab-watch --dry-run ends at once" Bash command "bash core/scripts/collab-watch.sh --dry-run | head -4" allow
+  tr_probe "mechanism-guard/core rule: a dry run before the real watch still blocks" Bash command "bash core/scripts/collab-watch.sh --dry-run; bash core/scripts/collab-watch.sh" block
   tr_probe "mechanism-guard/core rule: a watch script's own fixture" Bash command "bash scripts/test-shared-memory-watch.sh" allow
   # 2026-10-28: the name as an ARGUMENT of a reader is no call (grep/sed/awk on the script were
   # refused three times in one session, and a grep for "ci-watch.sh pr" once more)
@@ -880,6 +887,37 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: gh run list --help (control)" Bash command "gh run list --help" allow
   tr_probe "mechanism-guard/core rule: help call followed by the real call still holds" Bash command "gh run list --help; gh run list -R o/r" block
   tr_probe "mechanism-guard/core rule: cat heredoc after a ; still holds" Bash command "ls; cat <<'X' > notes.md\nhi\nX" block
+  # 2026-12-23: 468 holds in 14 days on the macOS instance. In a mode that opens no dialog a heredoc into a temp file, or
+  # into a program, protects nothing; the same call in another mode, into another place or into a shell still holds.
+  HD="mechanism-guard/core rule, heredoc in auto mode:"
+  tr_probe "$HD a file in a temp folder" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX\npython3 /tmp/x/a.py" allow auto
+  tr_probe "$HD the same call in default mode" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX" block default
+  tr_probe "$HD the same call, mode not named" Bash command "cat > /tmp/x/a.py <<'X'\nprint(1)\nX" block
+  tr_probe "$HD a temp folder behind two variables" Bash command 'S=/private/tmp/c/scratchpad; W=$S/wt; mkdir -p $W; cat > "$W/a.txt" <<E\nhi\nE' allow auto
+  tr_probe "$HD a session scratchpad on Windows" Bash command "tee \"C:/Us""ers/w/AppData/Local/Temp/claude/scratchpad/a.txt\" <<E\nhi\nE" allow auto
+  tr_probe "$HD the variable's last value counts" Bash command 'S=/tmp/x; S=/r/docs; cat > $S/a.txt <<E\nhi\nE' block auto
+  tr_probe "$HD a variable set nowhere" Bash command 'cat > $S/a.txt <<E\nhi\nE' block auto
+  tr_probe "$HD a file of the project" Bash command "cat > notes.md <<'X'\nhi\nX" block auto
+  tr_probe "$HD out of the temp folder by .." Bash command "cat > /tmp/../r/notes.md <<'X'\nhi\nX" block auto
+  tr_probe "$HD a second heredoc into the project" Bash command "cat > /tmp/a <<'X'\nhi\nX\ncat >> notes.md <<'X'\nhi\nX" block auto
+  tr_probe "$HD tee behind a pipe into the project" Bash command "cat <<'X' | tee notes.md\nhi\nX" block auto
+  tr_probe "$HD fed to a shell" Bash command "cat <<'X' | bash\nls\nX" block auto
+  tr_probe "$HD fed to ssh" Bash command "ssh h 'bash -s' <<'X'\nls\nX" block auto
+  tr_probe "$HD a commit message" Bash command "git commit -q -F - <<'X'\nhi\nX" block auto
+  tr_probe "$HD an interpreter with its errors thrown away" Bash command "nice -n 19 python3 - \"\$F\" <<'X' 2>/dev/null | cut -c1-80\nprint(1)\nX" allow auto
+  tr_probe "$HD a held command in the script it runs" Bash command "cat > /tmp/x/a.sh <<'X'\ncd /r && git push\nX\nbash /tmp/x/a.sh" block auto
+  tr_probe "$HD ... run by its own path" Bash command "S=/tmp/x; cat > \$S/a.sh <<'X'\nls\nX\nchmod +x \$S/a.sh; \$S/a.sh" block auto
+  # the text rule holds in auto mode only when a word of the text completes an ask rule of the settings
+  HD="mechanism-guard/core rule, multi-line message in auto mode:"
+  mkdir -p "$TR/proj/.claude"; cp "$TR/proj/.claude/settings.json" "$TR/settings.keep" 2>/dev/null
+  node -e 'const fs=require("fs"),f=process.argv[1];let s={};try{s=JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){}s.permissions={ask:["Bash(git -C * push * main*)","Edit(x)"]};fs.writeFileSync(f,JSON.stringify(s))' "$(native "$TR/proj")/.claude/settings.json"
+  tr_probe "$HD subject and trailer" Bash command 'git commit -q -m \"fix: a\n\nCo-Authored-By: x\"' allow auto
+  tr_probe "$HD the same call in default mode" Bash command 'git commit -q -m \"fix: a\n\nCo-Authored-By: x\"' block default
+  tr_probe "$HD its words complete an ask rule" Bash command 'git -C /r commit -m \"fix: a\n\nthen push to main\"' block auto
+  tr_probe "$HD the command itself is what the ask rule means" Bash command 'git -C /r push origin main; git commit -m \"a\nb\"' allow auto
+  printf '{broken' > "$TR/proj/.claude/settings.json"
+  tr_probe "$HD settings that cannot be read" Bash command 'git commit -q -m \"fix: a\n\nb\"' block auto
+  if [ -f "$TR/settings.keep" ]; then cp "$TR/settings.keep" "$TR/proj/.claude/settings.json"; else rm "$TR/proj/.claude/settings.json"; fi
   tr_probe "mechanism-guard/core rule: here-string is no heredoc (control)" Bash command 'cat <<< "x"' allow
   tr_probe "mechanism-guard/core rule: commit message naming a heredoc (control)" Bash command 'git commit -m "no <<EOF here"' allow
   tr_probe "mechanism-guard/core rule: push through a cd chain" Bash command "cd /r && git push" block
@@ -892,6 +930,34 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
   tr_probe "mechanism-guard/core rule: run list --workflow (control)" Bash command "gh run list -R o/r --workflow CI --branch main --limit 4" allow
   tr_probe "mechanism-guard/core rule: run list -w (control)" Bash command "gh run list -w CI --branch feat/x" allow
   tr_probe "mechanism-guard/core rule: run list --workflow= (control)" Bash command "gh run list --workflow=ci.yml --branch main" allow
+  tr_probe "mechanism-guard/core rule: run list that names every workflow" Bash command "gh run list -R o/r --branch main --limit 8 --json databaseId,workflowName,conclusion" allow
+  tr_probe "mechanism-guard/core rule: run list with the short name field" Bash command "gh run list -R o/r --json name,status" allow
+  tr_probe "mechanism-guard/core rule: run list whose filter shows the name" Bash command "gh run list -R o/r --json workflowName,status -q '.[]|.workflowName+.status'" allow
+  tr_probe "mechanism-guard/core rule: run list whose filter drops the name" Bash command "gh run list -R o/r --json name,conclusion --jq '.[0].conclusion'" block
+  tr_probe "mechanism-guard/core rule: run list whose name jq drops" Bash command "gh run list -R o/r --json name,conclusion | jq '.[0].conclusion'" block
+  tr_probe "mechanism-guard/core rule: a named run list does not free the next" Bash command "gh run list -R o/r --json name,status; gh run list -R o/r --json headSha,conclusion" block
+  tr_probe "mechanism-guard/core rule: nor does a name in a comment" Bash command "gh run list -R o/r --limit 3 # --json name" block
+  tr_probe "mechanism-guard/core rule: nor a call around it" Bash command "echo \$(gh run list --limit 3) --json name" block
+  tr_probe "mechanism-guard/core rule: run list, the filter in front of the fields" Bash command "gh run list -R o/r --jq '.[0].conclusion' --json name,conclusion" block
+  tr_probe "mechanism-guard/core rule: run list, a short filter flag" Bash command "gh run list -R o/r --json name,conclusion -q '.[0].conclusion'" block
+  tr_probe "mechanism-guard/core rule: run list, a template" Bash command "gh run list -R o/r --json name,conclusion -t '{{.}}'" block
+  tr_probe "mechanism-guard/core rule: run list, the name in the next command" Bash command "gh run list -R o/r --json name,conclusion --jq '.[0].conclusion'; gh pr view 1 --json author --jq .author.name" block
+  tr_probe "mechanism-guard/core rule: run list into a counter" Bash command "gh run list -R o/r --json name,conclusion | wc -l" block
+  tr_probe "mechanism-guard/core rule: run list into a file" Bash command "gh run list -R o/r --json name,conclusion > f; cat f" block
+  tr_probe "mechanism-guard/core rule: run list, a filter in the next line" Bash command "gh run list -R o/r --json name,conclusion \\
+--jq .[0].conclusion" block
+  tr_probe "mechanism-guard/core rule: a look at parallel-sessions" Bash command "bash core/scripts/parallel-sessions.sh 2>/dev/null | cut -c1-220 | head -20" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions, two streams" Bash command "bash core/scripts/parallel-sessions.sh 2>&1 | tail -20" allow
+  tr_probe "mechanism-guard/core rule: parallel-sessions filtered by a word" Bash command "bash core/scripts/parallel-sessions.sh | grep claude-session" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions filtered behind the cut" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-200 | grep claude-session" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions written away behind the cut" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-200 | tee f" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, its exit code lost before a step" Bash command "bash core/scripts/parallel-sessions.sh | head -20 && git status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions cut below its words" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-20" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, one line of it" Bash command "bash core/scripts/parallel-sessions.sh | head -1" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions in brackets before a step" Bash command "(bash core/scripts/parallel-sessions.sh | head -20) && git status" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions, the exit code read behind the pipe" Bash command "bash core/scripts/parallel-sessions.sh | head -20; echo rc=\$?" block
+  tr_probe "mechanism-guard/core rule: parallel-sessions with no words left" Bash command "bash core/scripts/parallel-sessions.sh > /dev/null | head -20" block
+  tr_probe "mechanism-guard/core rule: a gate beside parallel-sessions" Bash command "bash core/scripts/parallel-sessions.sh | cut -c1-190; python core/scripts/leak-scan.py | tail -3" block
   tr_probe "mechanism-guard/core rule: run list named in a commit message (control)" Bash command 'git -C /r commit -m \"guard: gh run list without a workflow filter\"' allow
   tr_probe "mechanism-guard/core rule: gh run view (control)" Bash command "gh run view 123 -R o/r --log-failed" allow
   # A second output-style source (ported from the Windows instance, 2026-11-02): the core ships the style.
@@ -1110,6 +1176,14 @@ bash core/scripts/handover-gate.sh | grep FAIL" block
       const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:process.argv[2]}})});
       process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$line" \
       && ok "mechanism-guard/help: a verdict in time on ${line:0:14}..." || bad "mechanism-guard/help: no verdict within 8 s on ${line:0:14}..."
+  done
+  # a rule's pattern runs only on text with its words: 4000 parentheses that name no pin took over 15 s (2026-12-19)
+  for unit in '(' '$(' 'a/' '/'; do
+    MSYS2_ARG_CONV_EXCL='*' CLAUDE_PROJECT_DIR="$(native "$TR/proj")" HOME="$TR/fakeuser" USERPROFILE="$(native "$TR/fakeuser")" node -e '
+      const c="node - <<\x27X\x27\n"+process.argv[2].repeat(4000)+"\n1\nX";
+      const r=require("child_process").spawnSync(process.execPath,[process.argv[1]],{timeout:8000,input:JSON.stringify({tool_name:"Bash",tool_input:{command:c}})});
+      process.exit(r.status===0?0:1)' "$(native "$(resolve helpers/mechanism-guard.cjs)")" "$unit" \
+      && ok "mechanism-guard/core rule: a verdict in time on 4000 x $unit" || bad "mechanism-guard/core rule: no verdict within 8 s on 4000 x $unit"
   done
   tr_probe "mechanism-guard/help: a redirect where the repo value belongs" Bash command "gh run watch 5 -R 2>/dev/null --help" block
   tr_probe "mechanism-guard/help: output merged and filtered (control)" Bash command "git stash --help 2>&1 | grep -aE 'a\\|b' | head -5" allow

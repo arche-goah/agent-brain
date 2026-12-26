@@ -153,6 +153,9 @@ with tempfile.TemporaryDirectory() as tmp:
     r = gate(e=nokey)
     check("the key from the brain's settings env counts", "SHARED_MEMORY_SELF unset" not in r.stdout
           and "agent-brain#7" in r.stdout, r.stdout)
+    settings = brain / ".claude" / "settings.json"
+    settings.write_bytes(b"\xef\xbb\xbf" + settings.read_bytes())
+    check("... with a byte order mark too", "SHARED_MEMORY_SELF unset" not in gate(e=nokey).stdout)
 
     scope("add", "agent-brain#7", "shared-work")
     # Leaving an item out is the operator's call (2026-11-11: 21 PRs excluded by a script with a borrowed quote).
@@ -216,10 +219,10 @@ with tempfile.TemporaryDirectory() as tmp:
     green = [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"}]
     red = [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}]
 
-    def pr(n, labels=(), draft=False, state="CLEAN", ci=green):
+    def pr(n, labels=(), draft=False, state="CLEAN", ci=green, body="Risk: low - fixture reason", files=("docs/x.md",)):
         return {"number": n, "title": f"pr {n}", "headRefName": f"feat/{n}", "headRefOid": f"{n:02d}" * 20,
                 "isDraft": draft, "labels": [{"name": x} for x in labels], "mergeStateStatus": state,
-                "statusCheckRollup": ci}
+                "statusCheckRollup": ci, "body": body, "files": [{"path": f} for f in files], "changedFiles": len(files)}
     qfile = t / "queue.json"
     qfile.write_text(json.dumps([pr(20), pr(21, ["priority:2"]), pr(22, ["bug", "priority:1", "priority:4"]),
                                  pr(23, ["priority:1"], draft=True), pr(24, ["priority:3"], ci=red),
@@ -266,6 +269,24 @@ with tempfile.TemporaryDirectory() as tmp:
           "core-merge-lint.sh 22" in r.stdout and "gh pr merge" not in r.stdout, r.stdout)
     r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(t / "missing.json")})
     check("an unreadable PR list is red, not an empty queue", r.returncode == 1 and "cannot be read" in r.stdout, r.stdout)
+    hfile = t / "queue-high.json"
+    hfile.write_text(json.dumps([pr(30, body="Risk: high - fixture reason"), pr(31, files=["helpers/secret-guard.cjs"]),
+                                 pr(32, body="Risk: medium - fixture reason")]), encoding="utf-8")
+    (stamps / f"{'32' * 20}-{tn}.ok").write_text("green\n", encoding="utf-8")
+    r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(hfile)})
+    check("high risk by its line or by its files waits for its two reads and does not block the medium one after it",
+          "WAIT #30" in r.stdout and "WAIT #31" in r.stdout and r.stdout.count("first the other side's review") == 2
+          and "gh pr merge 32 " in r.stdout and r.stdout.count("gh pr merge") == 1, r.stdout)
+    # review of #1194 (2026-12-22): these three got a merge command, the docs-only files alone decided
+    for label, body in (("a high line without a reason", "Risk: high"), ("no Risk line", "Just text"), ("no body", None)):
+        hfile.write_text(json.dumps([pr(32, body=body)]), encoding="utf-8")
+        r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(hfile)})
+        check(f"{label}: the risk is not read, so the PR waits", "WAIT #32" in r.stdout and "risk not read" in r.stdout
+              and "gh pr merge" not in r.stdout, r.stdout)
+    hfile.write_text(json.dumps([pr(32, body="> Risk: low - a quoted example line\n\nRisk: high - the real line")]), encoding="utf-8")
+    r = q({**qenv, "RELEASE_SCOPE_QUEUE_FIXTURE": str(hfile)})
+    check("a quoted low line above the real high one: high counts", "first the other side's review" in r.stdout
+          and "gh pr merge" not in r.stdout, r.stdout)
     r = q({**qenv, "RELEASE_SCOPE_CI_READER": str(t / "no-reader.cjs")})
     check("the CI reader fails: CI is not read, so no PR is ready", "READY" not in r.stdout
           and "CI not read" in r.stdout, r.stdout)

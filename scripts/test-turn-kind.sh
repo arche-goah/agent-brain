@@ -53,6 +53,22 @@ PEER_MSG=$'<system-reminder id="51bdc4546a34c2b3">\nAnother Claude session sent 
 [ "$(probe '<command-name>/mcp</command-name> and please also check the PR')" = false ] && ok "command frames + operator words = operator" || bad "operator words after a command ignored"
 [ "$(probe 'Base directory for this skill: x. Do the review.')" = false ] && ok "a skill text record stays a prompt" || bad "skill text read as notification"
 
+# A skill the operator typed: its text is the author's, the operator's words are the command (measured 2026-12-21: the text
+# of `/doctor prompt-audit` read as a mode switch).
+tk() { node -e 'const k=require(process.argv[1]);process.stdout.write(String(k[process.argv[2]](JSON.parse(process.argv[3]))))' "$(native "$D/turn-kind.cjs")" "$1" "$2"; }
+# whole records in variables: bash 3.2 expands the braces of an inline one
+SK_TEXT='{"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: x. Work autonomously."}]}}'
+SK_FIELD='{"isMeta":true,"invokedSkill":{"name":"x"},"message":{"role":"user","content":[{"type":"text","text":"Work autonomously."}]}}'
+SK_NONE='{"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Work autonomously."}]}}'
+SK_TOOL='{"isMeta":true,"sourceToolUseID":"t","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: x"}]}}'
+[ "$(tk isTypedSkill "$SK_TEXT")" = true ] && ok "a typed skill's text is known by its opening line" || bad "typed skill by text"
+[ "$(tk isTypedSkill "$SK_FIELD")" = true ] && ok "... and by the harness's field" || bad "typed skill by field"
+[ "$(tk isTypedSkill "$SK_NONE")" = false ] && ok "a message typed mid-turn (isMeta alone) is none (control)" || bad "isMeta alone read as a skill"
+[ "$(tk isTypedSkill "$SK_TOOL")" = false ] && ok "a skill loaded by the Skill tool is isSkillExpansion's (control)" || bad "tool-loaded skill read as typed"
+[ "$(tk typedCommand '"<command-message>doctor</command-message>\n<command-name>/doctor</command-name>\n<command-args>prompt-audit</command-args>"')" = "/doctor prompt-audit" ] && ok "the typed command with its arguments" || bad "typedCommand"
+[ "$(tk typedCommand '"run /doctor"')" = null ] && ok "a sentence naming a command is none (control)" || bad "typedCommand on a sentence"
+[ -z "$(node -e 'process.stdout.write(require(process.argv[1]).operatorWords(process.argv[2]))' "$(native "$D/turn-kind.cjs")" 'Base directory for this skill: x. Work autonomously.')" ] && ok "a skill's text holds no operator words" || bad "skill text kept as words"
+
 # Pasted text is not the operator's words (measured 2026-10-28: `<pasted_content id="81eb">…</pasted_content
 # id="81eb">`; a pasted plan's "then" became the operator's condition). words() prints the operator's words
 # with whitespace squashed; raw() prints them as JSON, to see the line break that keeps sentences apart.
@@ -144,5 +160,25 @@ tw() { node -e 'const { turnWindows } = require(process.argv[1]); const w = turn
 [ "$(tw '[{"boundary":true},{"w":1},{"turnEnd":true},{"t":1}]')" = "2,2" ] && ok "turnWindows: a turn end starts a new turn for both" || bad "turnWindows turn end: $(tw '[{"boundary":true},{"w":1},{"turnEnd":true},{"t":1}]')"
 [ "$(tw '[{"w":1},{"boundary":true,"byAnswer":true}]')" = "1,-1" ] && ok "turnWindows: only an answer in sight - no turn start (the gate keeps its default)" || bad "turnWindows only answer: $(tw '[{"w":1},{"boundary":true,"byAnswer":true}]')"
 [ "$(tw '[{"w":1}]')" = "-1,-1" ] && ok "turnWindows: no boundary at all" || bad "turnWindows none: $(tw '[{"w":1}]')"
+
+# --- transcriptLines(): one read per process for all questions of a check, in parts, the same lines as a split (2026-12-23)
+tl=$(TRANSCRIPT_PART_BYTES=7 node -e '
+const fs = require("fs"), os = require("os"), path = require("path");
+const { transcriptLines } = require(process.argv[1]);
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "turn-kind-")); let f; let nth = 0; const out = [];
+// One file per text. Written to ONE file, two texts of the same size inside one tick of the file time share path, size and
+// time, the key of the held read, and the lines of the text before came back: on Windows in about every second pair, so
+// this case was red in about half of its runs there (2026-12-23). A transcript only grows; the last case below covers that.
+for (const t of ["", "\n", "a", "a\n", "\u00e4\u00e4\u00e4\u00e4\nbb\n\nccccccccccccccc\nd", "123456\n7\n", "1234567\n890\n"]) {
+  f = path.join(dir, "t" + (nth++) + ".jsonl");
+  fs.writeFileSync(f, t); if (JSON.stringify(transcriptLines(f)) !== JSON.stringify(t.split("\n"))) out.push("parts differ: " + JSON.stringify(t));
+}
+const one = transcriptLines(f); if (transcriptLines(f) !== one) out.push("read again although unchanged");
+fs.appendFileSync(f, "more\n"); if (!transcriptLines(f).includes("more")) out.push("a grown file is not read again");
+fs.rmSync(dir, { recursive: true }); let threw = false; try { transcriptLines(f); } catch (e) { threw = true; }
+if (!threw) out.push("a missing file does not throw");
+console.log(out.join("; ") || "same");' "$D/turn-kind.cjs" 2>&1)
+[ "$tl" = same ] && ok "transcriptLines: read in parts, once, again when the file grew" || bad "transcriptLines: $tl"
+n=$(grep -c "readFileSync(tp" "$D/autonomous-idle-gate.cjs"); [ "$n" = 0 ] && ok "autonomous-idle-gate reads the transcript through it" || bad "autonomous-idle-gate reads the whole transcript itself, $n time(s)"
 
 [ "$fail" = 0 ] && echo "turn-kind: all cases pass" || { echo "turn-kind: FAILURES"; exit 1; }

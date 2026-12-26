@@ -19,11 +19,13 @@
  *                per answered question to the register. The producer writes; no agent step.
  *   PreToolUse   (AskUserQuestion) — each new question is matched against earlier answers: a cheap
  *                word prefilter (shared rare words, weighted by how rare they are in the register)
- *                picks up to three candidates, a small model judges whether the new question asks
+ *                picks up to three candidates, a model (opus, see config()) judges whether the new question asks
  *                the operator to decide a matter an earlier answer already decided. Same matter:
  *                deny ONCE with the earlier answer, its date and session ("act on it, or say what
  *                changed"); the same question re-issued passes. Candidates the model rejects, or
  *                no verdict: allow, candidates added as context. Fails open on every error.
+ *                The operator's note on an earlier answer (`notes`) travels with it to the judge and
+ *                into every text that shows the answer - a note can narrow an answer or take it back.
  *   CLI          `--backfill [dir]` fills the register from transcripts; `--replay [dir] [--last N]
  *                [--no-model]` runs the matcher over history (each question against answers of
  *                OTHER sessions before it); `--check "<question>"` matches one question;
@@ -206,20 +208,32 @@ function words(t) {
   const all = STRIP.reduce((s, re) => s.replace(re, ' '), String(t)).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
   return [...new Set(all.filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => (w.length > 7 ? w.slice(0, 7) : w)))];
 }
-function candidates(question, entries, minScore, limit = 3) {
+// The question itself, up to its first question mark, is scored a second time on its own, and the better score counts:
+// the sentences that explain a question share the score's denominator (measured 2026-12-23, macOS instance: a matter
+// decided the day before scored 0.18 with its explanation and 0.69 without). Alone it needs more: three shared words
+// and 0.5. Replay over 1653 questions of that register, one model call per question with a candidate: 629 before, 668
+// with it (at the usual 0.22 it would be 916).
+const SENTENCE_MIN = 0.5;
+const SENTENCE_SHARED = 3;
+function candidates(question, entries, minScore, limit = 3, sentence = false) {
   const docs = entries.map((e) => new Set(words(e.question + ' ' + e.answer)));
   const n = docs.length || 1;
   const df = new Map();
   for (const d of docs) for (const w of d) df.set(w, (df.get(w) || 0) + 1);
   const idf = (w) => Math.log(1 + n / (df.get(w) || 0.5));
-  const q = words(question);
-  const total = q.reduce((s, w) => s + idf(w), 0) || 1;
+  const rate = (q) => {
+    const total = q.reduce((s, w) => s + idf(w), 0) || 1;
+    return (d) => { const shared = q.filter((w) => d.has(w)); return { shared, score: shared.reduce((s, w) => s + idf(w), 0) / total }; };
+  };
+  const whole = rate(words(question));
+  const end = sentence ? String(question).indexOf('?') : -1;
+  const alone = end < 0 ? null : rate(words(String(question).slice(0, end)));
   const scored = [];
   docs.forEach((d, i) => {
-    const shared = q.filter((w) => d.has(w));
-    if (shared.length < 2) return;
-    const score = shared.reduce((s, w) => s + idf(w), 0) / total;
-    if (score >= minScore) scored.push({ i, score, shared });
+    const hits = [whole(d)].filter((h) => h.shared.length >= 2 && h.score >= minScore);
+    const a = alone && alone(d);
+    if (a && a.shared.length >= SENTENCE_SHARED && a.score >= Math.max(SENTENCE_MIN, minScore)) hits.push(a);
+    if (hits.length) scored.push({ i, ...hits.sort((x, y) => y.score - x.score)[0] });
   });
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((s) => ({ ...entries[s.i], score: Math.round(s.score * 100) / 100, shared: s.shared }));
@@ -246,6 +260,7 @@ Answer with ONE line of JSON and nothing else: {"same": [{"n": <number>, "object
 `;
 const BUDGET_MS = Number(process.env.DECISION_REGISTER_BUDGET_MS) || 40000;
 function ask(body, cfg, model = cfg.model) {
+  if (require.main !== module || process.argv.includes('--replay')) require('./replay-budget.cjs').spend(ROOT, 'decision-register');
   // a .cjs/.js bin runs under this node (fixtures on every OS; a shell script would not start on Windows)
   const js = /\.c?js$/.test(cfg.bin);
   const r = spawnSync(js ? process.execPath : cfg.bin, [...(js ? [cfg.bin] : []), '-p', '--model', model, '--settings', '{"disableAllHooks": true}'], {
@@ -257,9 +272,19 @@ function ask(body, cfg, model = cfg.model) {
 }
 
 const optText = (o) => (o && o.length ? `\nOPTIONS: ${o.join(' | ')}` : '');
+// The operator's note on an answer (the question tool's annotation; PostToolUse has written it as `notes` from the
+// start) narrows the answer or takes it back - "only for the small node", "wrong window, forget it". No reader showed
+// it: the judge and the next asker read the bare answer (incident 2026-12-23: a yes the operator took back a minute
+// later stayed in the register as their decision; measured on that register, 892 answers, 1 with a note). It is shown
+// wherever the earlier answer is shown; an entry without a note reads exactly as before.
+// One line, always: a note of several lines would write lines of its own into the judge's text, and its second
+// line could read there as another ANSWER or EARLIER (macOS review of #1292).
+const noteOf = (e) => String((e && e.notes) || '').replace(/\s+/g, ' ').trim();
+const noteLine = (e) => (noteOf(e) ? `\n    note: "${noteOf(e).slice(0, 200)}"` : '');
 function judge(question, cands, cfg) {
   const body = `${INSTRUCTION}\nNEW: ${question.slice(0, 1200)}\n\n` +
-    cands.map((c, k) => `EARLIER ${k + 1} (${c.date}): ${String(c.question).slice(0, 700)}${optText(c.options)}\nANSWER ${k + 1}: ${String(c.answer).slice(0, 400)}`).join('\n\n');
+    cands.map((c, k) => `EARLIER ${k + 1} (${c.date}): ${String(c.question).slice(0, 700)}${optText(c.options)}\nANSWER ${k + 1}: ${String(c.answer).slice(0, 400)}`
+      + (noteOf(c) ? `\nNOTE ${k + 1} (the operator's own note on ANSWER ${k + 1} - it narrows that answer or takes it back, and it counts before the answer): ${noteOf(c).slice(0, 400)}` : '')).join('\n\n');
   const stdout = ask(body, cfg);
   if (stdout === null) return null;
   const m = /\{[\s\S]*\}/.exec(stdout);
@@ -283,7 +308,7 @@ function judge(question, cands, cfg) {
 
 function match(question, entries, cfg, useModel = true) {
   if (recurring(question, cfg)) return { cands: [], same: [], recurring: true };
-  const cands = candidates(question, entries.filter((e) => !recurring(e.question, cfg)), cfg.minScore);
+  const cands = candidates(question, entries.filter((e) => !recurring(e.question, cfg)), cfg.minScore, 3, true);
   if (!cands.length) return { cands: [], same: [] };
   if (!useModel) return { cands, same: [] };
   const same = judge(question, cands, cfg);
@@ -327,7 +352,7 @@ function pre(input, cfg) {
   if (held.length) {
     for (const h of held) for (const e of h.hits) seen[ekey(e)] = new Date().toISOString();
     try { fs.mkdirSync(path.dirname(cfg.state), { recursive: true }); fs.writeFileSync(cfg.state, JSON.stringify(seen)); } catch (e) { /* state never blocks */ }
-    const why = held.map((h) => `"${h.q.slice(0, 140)}"\n${h.hits.map((e) => `  - asked earlier in this session: "${String(e.question).slice(0, 160)}"\n    answer: "${String(e.answer).slice(0, 200)}"\n    shared: ${e.shared.join(', ')}`).join('\n')}`).join('\n');
+    const why = held.map((h) => `"${h.q.slice(0, 140)}"\n${h.hits.map((e) => `  - asked earlier in this session: "${String(e.question).slice(0, 160)}"\n    answer: "${String(e.answer).slice(0, 200)}"${noteLine(e)}\n    shared: ${e.shared.join(', ')}`).join('\n')}`).join('\n');
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
       permissionDecisionReason: `${MARKER}: the operator deferred this matter in this session:\n${why}\nDo not ask it again in other words; it comes back when the operator picks it up or a measurement changed the situation (then say what changed - the same question re-issued passes).` } };
   }
@@ -341,13 +366,15 @@ function pre(input, cfg) {
     if (r.same.length && !r.same.some((h) => seen[ekey(h)])) hard.push({ q, hits: r.same });
     else if (r.cands.length) soft.push({ q, hits: r.cands });
   }
-  const line = (h) => `  - earlier (${h.date}, session ${String(h.session).slice(0, 8)}): "${String(h.question).slice(0, 160)}"\n    answer: "${String(h.answer).slice(0, 200)}"`;
+  const line = (h) => `  - earlier (${h.date}, session ${String(h.session).slice(0, 8)}): "${String(h.question).slice(0, 160)}"\n    answer: "${String(h.answer).slice(0, 200)}"${noteLine(h)}`;
   if (hard.length) {
     for (const h of hard) for (const e of h.hits) seen[ekey(e)] = new Date().toISOString();
     try { fs.mkdirSync(path.dirname(cfg.state), { recursive: true }); fs.writeFileSync(cfg.state, JSON.stringify(seen)); } catch (e) { /* state never blocks */ }
     const why = hard.map((h) => `"${h.q.slice(0, 140)}"\n${h.hits.map(line).join('\n')}`).join('\n');
+    // an answer its note takes back must not be followed as a bare yes: the closing sentence names the note too
+    const noted = hard.some((h) => h.hits.some((e) => noteOf(e)));
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
-      permissionDecisionReason: `${MARKER}: the operator already decided this:\n${why}\nAct on the earlier answer, or ask again saying what changed since (the same question re-issued passes).` } };
+      permissionDecisionReason: `${MARKER}: the operator already decided this:\n${why}\nAct on the earlier answer${noted ? ' and its note (the note can narrow the answer or take it back)' : ''}, or ask again saying what changed since (the same question re-issued passes).` } };
   }
   if (soft.length) {
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext:

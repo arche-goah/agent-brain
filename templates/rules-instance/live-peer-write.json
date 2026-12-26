@@ -1,0 +1,11 @@
+{
+  "_comment": "Instance data for core/helpers/live-peer-write-gate.cjs (PreToolUse): a write into a live tool is held while another live session of this machine wrote to the same server within window_min minutes. write = regex on the tool name that matches only calls which change something, group 1 = the server. Optional: no file or an empty list = nothing is held.",
+  "window_min": 30,
+  "tools": [],
+  "_example_tools": [
+    {
+      "name": "<live tool>",
+      "write": "^mcp__(<server>)__(create_node|delete_node|run_script)$"
+    }
+  ]
+}

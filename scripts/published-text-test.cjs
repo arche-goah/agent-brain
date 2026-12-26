@@ -47,6 +47,30 @@ ok('a quoted PR command is no invocation',
 ok('a real one after ; is found',
   p.invocations(`true; ${G} pr create -t x`, false, G, ['pr'], ['create']).length === 1);
 
+// a call in a heredoc is never "no call": the answer is null, and the caller searches the raw text (reviews of #1174)
+for (const c of [`cat > n.md <<'X'\n${G} pr create -t x\nX\nB='A[\`sh n.md\`]'\nA=1\necho $A[B]`, `python3 - <<'X'\nimport os\nos._execvpe("sh", ["sh", "-c", "${G} pr create -t x"], None)\nX`,
+  `cat > n.md <<'X'\n${G} pr create -t x\nX\nA=--filter=md:sh\ngrep $A x n.md`, `cat > m.sh <<'X'\n${G} pr create -t x\nX\ntimeout 60 bash m.sh`]) {
+  ok(`a heredoc gives no answer: ${JSON.stringify(c).slice(0, 60)}`, p.invocations(c, false, G, ['pr'], ['create']) === null);
+}
+
+// ghOrder: the repo flag in front of the subcommand, the verb or the number - gh runs all of these (measured 2026-12-23)
+const want = `${G} pr merge 5 -R o/r --squash`;
+for (const [f, w = want] of [['-R o/r pr merge 5 --squash'], ['pr -R o/r merge 5 --squash'], ['pr merge -R o/r 5 --squash'], ['-Ro/r pr merge 5 --squash'], ['-R=o/r pr merge 5 --squash'],
+  ['--repo o/r pr merge 5', `${G} pr merge 5 --repo o/r`], ['--repo=o/r pr merge "5"', `${G} pr merge "5" --repo=o/r`], ['-R "o/r" pr merge "#5"', `${G} pr merge "#5" -R "o/r"`], ['-R o/r pr create #5 note', `${G} pr create -R o/r #5 note`],
+  ['--hostname h -R o/r pr merge 5', `${G} pr merge 5 --hostname h -R o/r`], ['-R o/r \\\n  pr merge 5', `${G} \\\n  pr merge 5 -R o/r`], ['-R o/r pr create -t x', `${G} pr create -R o/r -t x`]]) {
+  const got = p.ghOrder(`true && ${G} ${f}; ls`);
+  ok(`${G} ${JSON.stringify(f)} is put in order`, got === `true && ${w}; ls`, got);
+}
+for (const [c, w] of [[`bash -c '${G} -R o/r pr merge 5'`, `bash -c '${G} pr merge 5 -R o/r'`], [`& "C:\\x\\${G}.exe" -R o/r pr merge 5`, `& "C:\\x\\${G}.exe" pr merge 5 -R o/r`],
+  [`sh <<'X'\n${G} -R o/r pr merge 5\nX`, `sh <<'X'\n${G} pr merge 5 -R o/r\nX`]]) ok(`also in ${JSON.stringify(c).slice(0, 40)}`, p.ghOrder(c) === w, p.ghOrder(c));
+// a line end is no blank: the next command is its own (second read of #1219, each passed every merge gate)
+for (const [c, w = c] of [[`${G} browse -R o/r\n${want}`], [`${G} -R o/r browse\n${want}`, `${G} browse -R o/r\n${want}`], [`${G} pr -R o/r\n${want}`], [`${G} browse -R o/r\r\ngit push origin x`],
+  [`${G} status\n${G} -R o/r pr merge 5`, `${G} status\n${G} pr merge 5 -R o/r`], [`# merge with ${G} now\n${G} -R o/r pr merge 5`, `# merge with ${G} now\n${G} pr merge 5 -R o/r`], [`cd ~/code/${G}\n${G} -R o/r pr merge 5`, `cd ~/code/${G}\n${G} pr merge 5 -R o/r`]])
+  ok(`two lines: ${JSON.stringify(c).slice(0, 60)}`, p.ghOrder(c) === w, p.ghOrder(c));
+{ const t = Date.now(); p.ghOrder(`${G} ${'-R \\\n'.repeat(200)}x`); ok('a long run of -R and continued lines is read in linear time', Date.now() - t < 500, `${Date.now() - t} ms`); }
+for (const c of [want, `${G} api -X POST repos/o/r/issues -f a=b`, `${G} api --hostname h repos/o/r`, `${G} pr -R`, `${G} pr list -R o/r --json number`, `grep -R x . | ${G} pr list`, `high -R o/r pr merge 5`, 'ls -R /tmp', `${G} pr comment 5 -R o/r --body "a -R b"`])
+  ok(`control: ${JSON.stringify(c).slice(0, 50)} stays byte for byte`, p.ghOrder(c) === c, p.ghOrder(c));
+
 // withoutPublished
 ok('a message value is blanked, the rest stays byte for byte',
   p.withoutPublished(`git commit -m "rm -rf x" && ls -la`, false) === 'git commit -m MESSAGE-STRIPPED && ls -la');

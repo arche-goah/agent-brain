@@ -17,6 +17,9 @@
  *   node scripts/pr-form.cjs body --text <content.md> --out <body.md> --risk-why "<what breaks if wrong>"
  *        [--risk low|medium|high] [--origin <word> ...] [--model "<family version>"] [--base <branch>]
  *        [--repo <checkout>] [--trailer "<last line>"] [--high-because "<the outward or irreversible harm>"]
+ *        [--delivers <ledger id>]... [--part-of <ledger id>]...
+ *     --delivers = the WHOLE ledger entry is delivered with this PR: `Delivers: <id>`, read by ledger-reconcile.py once
+ *     merged. --part-of = a part of it: `Part-of: <id>`, closes nothing. (A commit: --trailer "Delivers: <id>".)
  *     <content.md> holds the sections (## Cause ...); the writer puts Origin/Model/Risk on top and the
  *     instance key + trailer at the end. Risk = the higher of --risk and the files' floor. `--risk high` above that
  *     floor needs --high-because: the author may know more than the file list, and the body then says what (operator
@@ -29,6 +32,8 @@
  *     level field would not pass change-level.cjs check.
  *   node scripts/pr-form.cjs commit --out <msg.txt> --subject "<line>" [--para "<line>"]... [--trailer "<line>"]...
  *     Then: git commit -F <msg.txt>
+ *   Every command: [--texts-file <json>] gives option values from a file, {"entry": "...", "para": ["...", "..."]} -
+ *     for a text that quotes commands (docs/os-traps.md OS-27). An option given there and on the command line is refused.
  * Exit 0 written (path on stdout), 1 refused (reason on stderr), 2 usage.
  */
 'use strict';
@@ -47,17 +52,43 @@ function args(argv) {
     if (v === undefined) throw new Error(`--${m[1]} needs a value`);
     (o[m[1]] = o[m[1]] || []).push(v.replace(/\r/g, ''));   // a CR from a Windows shell is never written (review of #1075)
   }
+  return texts(o);
+}
+// --texts-file <json>: {"<option>": "<text>" | ["<text>", ...]} - option values read from a file, so a text that quotes
+// commands need not stand on this command line, where Windows' antivirus reads it as one (docs/os-traps.md OS-27).
+function texts(o) {
+  const f = one(o, 'texts-file');
+  if (!f) return o;
+  let t;
+  try { t = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { throw new Error(`--texts-file ${f} is unreadable (${e.message})`); }
+  if (!t || typeof t !== 'object' || Array.isArray(t)) throw new Error(`--texts-file ${f} holds no JSON object of option names and texts`);
+  for (const [k, v] of Object.entries(t)) {
+    const vals = Array.isArray(v) ? v : [v];
+    if (!/^[\w-]+$/.test(k) || !vals.length || vals.some((x) => typeof x !== 'string')) throw new Error(`--texts-file: "${k}" is not an option name with a text or a list of texts`);
+    if (o[k]) throw new Error(`--${k} is given on the command line and in --texts-file - give it once`);
+    o[k] = vals.map((x) => x.replace(/\r/g, ''));
+  }
   return o;
 }
 const one = (o, k) => (o[k] ? o[k][o[k].length - 1] : undefined);
 const git = (dir, a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
-function branchFiles(repo, base) {
-  let ref = base ? `origin/${base}` : '';
-  if (!ref) try { ref = git(repo, ['rev-parse', '--abbrev-ref', 'origin/HEAD']); } catch (e) { ref = 'origin/main'; }
+function baseRef(repo, base) {
+  if (base) return `origin/${base}`;
+  try { return git(repo, ['rev-parse', '--abbrev-ref', 'origin/HEAD']); } catch (e) { return 'origin/main'; }
+}
+
+function branchFiles(repo, ref) {
+  // a checkout standing on the base itself is not the PR's: its files would set a floor for some other change
+  // (2026-12-21: run from the brain checkout on main, the floor read low and refused the high that ci.yml asked for)
+  if (`origin/${git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])}` === ref) throw new Error(`stands on ${ref.slice(7)}, the base`);
   const names = new Set(git(repo, ['diff', '--name-only', '--no-renames', `${ref}...HEAD`]).split('\n'));
   for (const l of git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n')) if (l.length > 3) names.add(l.slice(3).trim());
-  return [...names].filter(Boolean);
+  names.delete('');
+  // the same without the base's name: a detached checkout (a pinned submodule), another branch name (review of #1150). The
+  // name test above stays - on the base's own branch uncommitted files are some other work, not a PR's
+  if (!names.size) throw new Error(`changes no file against ${ref.slice(7)}, the base`);
+  return [...names];
 }
 
 function body(o) {
@@ -69,19 +100,31 @@ function body(o) {
   if (why.trim().length < 10) return refuse('--risk-why needs a reason of 10 characters or more (content-review-gate reads it)');
   const crg = require(path.join(CORE, 'helpers', 'content-review-gate.cjs'));
   const repo = one(o, 'repo') || process.cwd();
+  const ref = baseRef(repo, one(o, 'base'));
   let fl = { risk: 0, why: '' };
-  try { fl = crg.floor(branchFiles(repo, one(o, 'base'))); } catch (e) { console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
+  try { fl = crg.floor(branchFiles(repo, ref)); } catch (e) {
+    if (/the base$/.test(e.message)) return refuse(`${repo} ${e.message} - not the PR's checkout: give --repo <the PR's checkout>`);
+    console.error(`pr-form: branch files of ${repo} unreadable - risk floor not applied`); }
   const asked = one(o, 'risk') ? crg.RISKS.indexOf(one(o, 'risk')) : 0;
   if (asked < 0) return usage();
   const above = crg.RISKS[asked] === 'high' && asked > fl.risk, harm = (one(o, 'high-because') || '').trim();
   if (above && harm.length < 20) return refuse('high is above what the changed files ask for: name the harm with --high-because "<what goes wrong '
     + 'outward or cannot be undone>" (20 characters or more; criteria: docs/content-review.md, Risk). No such harm = --risk medium.');
-  if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`);
+  if (asked < fl.risk) console.error(`pr-form: risk raised to ${crg.RISKS[fl.risk]} - ${fl.why} sets the floor (pr-risk.json)`
+    + (one(o, 'base') ? '' : `, read against ${ref}; a PR into another branch: --base <branch>`));
   const head = [];
+  const odd = (o.origin || []).filter((w) => !require('../helpers/pr-origin.cjs').ORIGINS.includes(w));
+  if (odd.length) return refuse(`--origin ${odd.join(' ')}: the gate knows ${require('../helpers/pr-origin.cjs').ORIGINS.join(', ')}`);
   if (o.origin) head.push(`Origin: ${o.origin.join(' ')}`);
   if (one(o, 'model')) head.push(`Model: ${one(o, 'model')}`);
   head.push(`Risk: ${crg.RISKS[Math.max(asked, fl.risk)]} - ${why}`);
   if (above) head.push(`High because: ${harm}`);
+  const both = (o.delivers || []).find((i) => (o['part-of'] || []).includes(i));
+  if (both) return refuse(`${both} is given as --delivers and as --part-of - the whole entry or a part of it?`);
+  for (const [k, name] of [['delivers', 'Delivers'], ['part-of', 'Part-of']]) for (const id of o[k] || []) {
+    if (!/^[\w.-]+$/.test(id)) return refuse(`--${k} takes one ledger id, got "${id}" - repeat the option for more`);
+    head.push(`${name}: ${id}`);
+  }
   const ik = require(path.join(CORE, 'helpers', 'instance-key-gate.cjs'));
   const key = ik.keyFor(ik.selfId(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
   if (!key) console.error('pr-form: SHARED_MEMORY_SELF unset - no instance key written');
@@ -127,7 +170,7 @@ function commit(o) {
 
 function refuse(msg) { console.error('pr-form: ' + msg); return 1; }
 function usage() {
-  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."]\n' +
+  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."] [--delivers ID] [--part-of ID]\n' +
     '       pr-form.cjs fragment --entry "..." --test "..." --level L --higher "..." --debt "..." [--slug S] [--repo D]\n' +
     '       pr-form.cjs commit --out F --subject "..." [--para "..."]... [--trailer "..."]...');
   return 2;

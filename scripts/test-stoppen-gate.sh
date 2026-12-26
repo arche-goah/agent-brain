@@ -162,10 +162,48 @@ LONG_TAIL="$(printf 'Item two waits for the Windows check of the other machine, 
 run_case en-announce-early "\"1. The lock for watch-pr is due, I will build it next. 2. $LONG_TAIL\"" block "$CWD"
 # NEGATIVE: a running waiter is what the announcement waits for.
 run_case_turn waiter-bash-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$BG"
+# an expired Monitor is reported by its task id alone (review of #1200)
+MONRES='{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_m1","content":"Monitor started (task bm1, expires in 30m unless the source ends first)."}]}}'
+EXPIRED='{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>TASK</task-id>\n<summary>Monitor event: x</summary>\n<event>[Monitor expired after 30m with 8 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>"}'
+run_case_turn waiter-monitor-expired '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$MON
+$MONRES
+${EXPIRED/TASK/bm1}"
+run_case_turn waiter-monitor-quotes-the-notice '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$MON
+$MONRES
+$(printf '%s' "${EXPIRED/TASK/bm1}" | sed 's/<event>/<event>COMMENT: /')"
+run_case_turn waiter-monitor-long-description '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$MON
+$MONRES
+$(printf '%s' "${EXPIRED/TASK/bm1}" | sed "s/event: x/event: $(printf 'x%.0s' $(seq 1200))/")"
+run_case_turn waiter-other-monitor-expired '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$MON
+$MONRES
+${EXPIRED/TASK/bm2}"
 # PowerShell is a shell too (2026-11-24): its background run is a waiter like Bash's.
 run_case_turn waiter-powershell-live '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$PSBG"
 run_case_turn waiter-monitor-live '"Watcher scharf. Once it reports, I will read the answer."' allow "$CWD" "$MON"
 run_case_turn waiter-wakeup '"Wakeup gesetzt. Arbeite weiter, sobald er feuert."' allow "$DE" "$WAKE"
+# A foreground command the harness moved to the background itself carries no flag; its result record says so.
+FGMOVED="$FG
+"'{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_f1","content":"Command did not complete within its 30s timeout and was moved to the background (ID: b1)."}]},"toolUseResult":{"stdout":"","backgroundTaskId":"b1"}}'
+FGQUOTED="$FG
+"'{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_f1","content":"log: was moved to the background (ID: b1), backgroundTaskId b1"}]},"toolUseResult":{"stdout":"backgroundTaskId"}}'
+run_case_turn waiter-moved-by-harness '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$FGMOVED"
+run_case_turn moved-only-quoted '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGQUOTED"
+run_case_turn moved-and-ended '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+${END/toolu_bg1/toolu_f1}"
+# The harness writes most ends as an attachment or a queue-operation record, and a TaskStop may bring none (deep review of #1200).
+NOTE='<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_f1</tool-use-id>\n<status>completed</status>\n</task-notification>'
+stopped() { printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_s1","name":"TaskStop","input":{"task_id":"'"$1"'"}}]}}' \
+  '{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1","is_error":'"$2"',"content":"TaskStop b1"}]}}'; }
+run_case_turn moved-ended-attachment '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"$NOTE\"}}"
+run_case_turn moved-ended-queue '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"$NOTE\"}"
+run_case_turn moved-ended-taskstop '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' block "$DE" "$FGMOVED
+$(stopped b1 false)"
+run_case_turn moved-other-task-stopped '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$FGMOVED
+$(stopped b2 false)"
+run_case_turn moved-stop-refused '"CI laeuft. Mache das jetzt, sobald sie gruen ist."' allow "$DE" "$FGMOVED
+$(stopped b1 true)"
 # A Workflow always runs in the background; an Agent counts only when started in the
 # background (review finding from the Windows instance).
 WF='{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_wf1","name":"Workflow","input":{"name":"x"}}]}}'

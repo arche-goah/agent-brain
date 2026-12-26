@@ -45,6 +45,16 @@ function onlyModeQuestion(toolInput, root) {
   return qs.every((q) => isConfirm(q) || asksMode(on, String((q && q.question) || '')));
 }
 
+/** The mode question beside other questions in one call. Its answer closes the window, and the dialogs the other answers set
+ *  off come after it (2026-12-22, macOS instance: three decisions and "continue autonomously?" in one call, the edit the
+ *  agent had announced was then held; the operator: every interactive thing has to be through before the final mode question). */
+function bundledModeQuestion(toolInput, root) {
+  const qs = (toolInput && toolInput.questions) || [];
+  const on = words(root).on;
+  const n = qs.filter((q) => isConfirm(q) || asksMode(on, String((q && q.question) || ''))).length;
+  return n > 0 && n < qs.length;
+}
+
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // Hook and permission data: the auto-mode classifier holds an edit of these for the operator even
 // where no ask rule names it (macOS instance, 2026-10-26: two edits of stop-checks.json waited 2728 s
@@ -57,8 +67,11 @@ const CLASSIFIER_HELD = ['Edit(.claude/settings.json)', 'Edit(.claude/settings.l
 // instance, after this gate refused a question the AI widened the instance's ask patterns until
 // the refused question passed (taken back the same turn) - a refusal undone through the gate's own
 // data. Ordered by the operator the same day: inside the run these files are locked; they change
-// in the conversation with the operator.
-const OWN_WORDS = ['Edit(.claude/rules/autonomous-patterns.json)', 'Edit(.claude/rules/open-items.json)'];
+// in the conversation with the operator. gate-modes.json is the same class: it switches a gate of the dispatcher to
+// record, so a run that a gate holds could let its own next call pass (review of #1156). session-kinds.json names what a
+// session starts without (review of #1209).
+const OWN_WORDS = ['Edit(.claude/rules/autonomous-patterns.json)', 'Edit(.claude/rules/open-items.json)', 'Edit(.claude/rules/gate-modes.json)',
+  'Edit(.claude/rules/session-kinds.json)'];
 
 // The way out stays open (measured 2026-11-01 on the macOS instance): the operator wrote "continue
 // interactively" (translated) twice, no off-pattern matched that word order, the run stayed autonomous,
@@ -233,19 +246,38 @@ function dialogNowPass(transcriptPath, root, rule) {
 
 // HELD DIALOGS (operator 2026-12-05, translated: "not a few questions and then you ask the closing question again, and after
 // that you still wanted to do something. All interactive things must come in one block, then the closing question"). Every
-// dialog call this gate holds is recorded by its rule, per session; a call under the same rule that passes inside the
-// asking window marks it done. While one is open, the closing mode question of that window is held: the dialogs first.
+// dialog call this gate holds is recorded by its rule, per session; a call under the same rule that passes, inside the
+// asking window or in an interactive stretch, marks it done (2026-12-22: two edits made while interactive stayed open here). While one is open, the closing mode question of that window is held: the dialogs first.
 function heldFile(root) { return path.join(root, '.claude-state', 'held-dialogs.json'); }
 function heldMark(root, sid, rule, done) {
   if (!rule) return;
   let st = {};
   try { st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {}; } catch (e) { st = {}; }
   const s = st[sid] || (st[sid] = {});
-  if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done) s[rule] = { at: new Date().toISOString() };
+  if (done && (!s[rule] || s[rule].done)) return;
+  if (done) { if (s[rule]) s[rule].done = new Date().toISOString(); } else if (!s[rule] || s[rule].done || s[rule].named) s[rule] = { at: new Date().toISOString() };
   try { fs.mkdirSync(path.dirname(heldFile(root)), { recursive: true }); fs.writeFileSync(heldFile(root), JSON.stringify(st)); } catch (e) { /* record only */ }  // CHECK-OK: the held-dialogs record only decides whether the closing mode question waits; unwritable, it asks as before this record existed, no dialog is blocked or passed by it
 }
 function heldOpen(root, sid) {
   try { const s = (JSON.parse(fs.readFileSync(heldFile(root), 'utf8')) || {})[sid] || {}; return Object.keys(s).filter((k) => !s[k].done); } catch (e) { return []; }  // CHECK-OK: an unreadable record names no held dialog, so the closing mode question is asked as before; holding it needs a readable record
+}
+
+/** The open held dialogs, named ONCE before the closing mode question; asked again, they are dropped as no longer wanted: an
+ *  answer can make a held call obsolete, and no form of the question passed then (review of #1195, 2026-12-22). Named counts
+ *  only when this turn's transcript shows the hold: beside another gate's refusal the dispatcher drops this text, and a naming
+ *  in an earlier window is not one in this (deep read of #1195). */
+function heldToName(root, sid, transcriptPath) {
+  const open = heldOpen(root, sid);
+  if (!open.length) return [];
+  try {
+    const st = JSON.parse(fs.readFileSync(heldFile(root), 'utf8'));
+    const shown = promptModes(transcriptPath, root).heldNamed;
+    const fresh = open.filter((k) => !shown || !st[sid][k].named);
+    const now = new Date().toISOString();
+    for (const k of open) st[sid][k][fresh.length ? 'named' : 'done'] = now;
+    fs.writeFileSync(heldFile(root), JSON.stringify(st));
+    return fresh.length ? open : [];
+  } catch (e) { return []; }  // CHECK-OK: a record that cannot be kept would hold the question for good; it is asked then, as without a record
 }
 
 function judge(input) {
@@ -264,12 +296,18 @@ function judge(input) {
   const sid = String(input.session_id || 'no-session').replace(/[^\w-]/g, '');
   if (isQuestion && onlyModeQuestion(input.tool_input, root)) {
     // the closing mode question waits while dialogs held earlier in this session are still open and the operator is here
-    const open = heldOpen(root, sid);
-    if (open.length && askWindow(input.transcript_path || '', root) === 'turn') {
+    const open = heldOpen(root, sid).length && askWindow(input.transcript_path || '', root) === 'turn' ? heldToName(root, sid, input.transcript_path || '') : [];
+    if (open.length) {
       return `AUTONOMOUS-GATE: the closing mode question comes after every dialog - ${open.length} held earlier in this session ` +
-        `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it.`;
+        `still open: ${open.slice(0, 6).join(', ')}. Make those calls now (the operator is here, they pass), then ask it. ` +
+        'If the answers made one obsolete, ask the mode question again unchanged - it passes and the open ones are dropped.';
     }
     return null;
+  }
+  if (isQuestion && bundledModeQuestion(input.tool_input, root) && askWindow(input.transcript_path || '', root) === 'turn') {
+    return 'AUTONOMOUS-GATE: the mode question stands beside other questions, and its answer closes the window for the dialogs those ' +
+      'answers set off. Not issued. Ask the other questions now without it, carry out what the answers set off and every collected ' +
+      'dialog (the pending-edits file too), then ask the mode question in a call of its own.';
   }
   const rule = isQuestion ? null : hitRule(askRules(root), tool, input.tool_input || {}, root);
   // The held data is the project's own live hook and permission data. A file outside the project root (a scratch worktree
@@ -284,7 +322,7 @@ function judge(input) {
   const held = isQuestion || rule || outside ? null : hitRule(CLASSIFIER_HELD, tool, ti0, root);
   const own = isQuestion ? null : hitRule(OWN_WORDS, tool, input.tool_input || {}, root);
   if (!isQuestion && !rule && !held && !own) return null;
-  if (!autonomousMode(input.transcript_path || '', root)) return null;
+  if (!autonomousMode(input.transcript_path || '', root)) { if (!isQuestion) heldMark(root, sid, rule || held, true); return null; }
   // The operator's newest prompt asked what is open and its turn still runs: the operator is here for exactly this
   // turn, so the question tool and the dialogs pass - with no count of what is filed as open (until 2026-11-23 the run
   // ended on that prompt only when a derived count was above 0; replay on the macOS instance: 14 asking prompts had
@@ -309,7 +347,7 @@ function judge(input) {
   }
   if (!own && (rule || held) && dialogNowPass(input.transcript_path || '', root, rule || held)) return null;
   if (own) {
-    return `AUTONOMOUS-GATE: \`${own}\` holds the words this gate decides by, and the run is autonomous - a run does not change ` +
+    return `AUTONOMOUS-GATE: \`${own}\` holds data the gates decide by, and the run is autonomous - a run does not change ` +
       'the data of the gate that holds it (a refusal undone through the gate\'s data is a refusal re-issued). Not issued. ' +
       `Write the change into a pending-edits file in the instance's maintenance docs (never under .claude-state/, which the settings template denies to Edit) and name that path in the question: ${LEDGER_HOW} It is made in the conversation.`;
   }

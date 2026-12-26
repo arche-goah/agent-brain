@@ -74,6 +74,10 @@ probe "the mode question next to another question stays held (control)" AskUserQ
 # The gate's own words are locked inside the run (2026-10-28: a refused question was made to pass by widening them).
 probe "edit of the ask patterns in an autonomous run" Edit '{"file_path":".claude/rules/open-items.json"}' "$AUTO" block
 probe "write of the on/off words in an autonomous run" Write '{"file_path":".claude/rules/autonomous-patterns.json"}' "$AUTO" block
+probe "edit of the record-mode switch in an autonomous run" Edit '{"file_path":".claude/rules/gate-modes.json"}' "$AUTO" block
+probe "edit of the record-mode switch in the conversation" Edit '{"file_path":".claude/rules/gate-modes.json"}' "$INTER" allow
+probe "edit of the areas a session switches off, in an autonomous run" Edit '{"file_path":".claude/rules/session-kinds.json"}' "$AUTO" block
+probe "edit of the areas a session switches off, in the conversation" Edit '{"file_path":".claude/rules/session-kinds.json"}' "$INTER" allow
 probe "edit of the ask patterns in the conversation" Edit '{"file_path":".claude/rules/open-items.json"}' "$INTER" allow
 probe "edit of another rules file in an autonomous run" Edit '{"file_path":".claude/rules/ledgers.json"}' "$AUTO" allow
 probe "a status question mid-run keeps the mode: no question tool" AskUserQuestion '{"questions":[]}' "$STAT" block
@@ -191,6 +195,31 @@ p2 "a dialog edit mid-run is held (and recorded)" Edit '{"file_path":".claude/se
 p2 "operator here: the closing mode question waits while that dialog is open" AskUserQuestion "$MQ" "$PRES" block
 p2 "operator here: the held dialog passes" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
 p2 "after the dialog: the closing mode question passes" AskUserQuestion "$MQ" "$PRES" allow
+# 2026-12-22 (operator: all interactive things through before the final mode question): bundled with decisions, its answer
+# closed the window before the dialog the agent had announced
+BQ='{"questions":[{"question":"Release now?"},{"header":"mode","question":"Continue autonomously?","options":[{"label":"continue autonomously"},{"label":"stay interactive"}]}]}'
+p2 "operator here: the mode question beside a decision is held" AskUserQuestion "$BQ" "$PRES" block
+p2 "operator here: the decision alone passes (control)" AskUserQuestion "$QQ" "$PRES" allow
+# the same day: a held edit that was made in an interactive stretch stayed open here and held the closing question for good
+DONE2="$T/done2.jsonl"; { user "work through the open points autonomously"; user "stop autonomous, interactive again"; } > "$DONE2"
+p2 "a dialog edit is held mid-run again" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "made in an interactive stretch it passes" Edit '{"file_path":".claude/settings.json"}' "$DONE2" allow
+p2 "and the closing mode question no longer waits for it" AskUserQuestion "$MQ" "$PRES" allow
+# review of #1195: the operator's answers made a held dialog obsolete, no call under its rule will come. Named once, then the
+# question passes; a dialog held after that is named anew
+p2 "a dialog edit is held mid-run, a third time" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "the closing mode question names the open dialog" AskUserQuestion "$MQ" "$PRES" block
+# deep read of #1195: another gate refused the same call and the dispatcher passed on only that text
+p2 "the text never reached the transcript: the dialog is named again" AskUserQuestion "$MQ" "$PRES" block
+shown() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","is_error":true,"tool_use_id":"m1","content":%s}]}}\n' \
+  "$(js 'PreToolUse:AskUserQuestion hook error: AUTONOMOUS-GATE: the closing mode question comes after every dialog - 1 held earlier in this session still open')"; }
+PRESN="$T/presn.jsonl"; { cat "$PRES"; shown; } > "$PRESN"
+LATER="$T/later.jsonl"; { cat "$PRESN"; user "go on with the list"; asst "Going on."; user "what is open for me?"; } > "$LATER"
+p2 "named in an earlier window only: a later window names it again" AskUserQuestion "$MQ" "$LATER" block
+p2 "named in this window and asked again, the dialog is no longer wanted: it passes" AskUserQuestion "$MQ" "$PRESN" allow
+p2 "a dialog held after that" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
+p2 "is named again before the closing question" AskUserQuestion "$MQ" "$PRES" block
+p2 "made now, it passes (cleanup)" Edit '{"file_path":".claude/settings.json"}' "$PRES" allow
 p2 "mid-run, the operator asked nothing: the question tool stays refused (control)" AskUserQuestion "$QQ" "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog edit stays refused (control)" Edit '{"file_path":".claude/settings.json"}' "$RUN2" block
 p2 "mid-run, the operator asked nothing: the dialog command stays refused (control)" Bash '{"command":"gh pr close 7"}' "$RUN2" block

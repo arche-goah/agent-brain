@@ -16,7 +16,8 @@ on:
     branches: [main, train/next]
     tags: ["v*"]
   # The full matrix on macOS and Windows runs ONCE per release, on the head to cut: `gh workflow run CI --ref
-  # train/next` (release.sh wagon names the command and checks this run; job `proven` refuses any other ref).
+  # train/next` (release.sh wagon names the command and checks this run; job `proven` refuses any other ref). Start
+  # `gh workflow run mutation-probe --ref train/next` with it, or the release PR runs the probe in full.
   workflow_dispatch:
   pull_request:
   # The merge queue builds main + the queued PRs and needs the required checks on that
@@ -220,7 +221,8 @@ jobs:
       # baseline file may not GAIN German (a push on main has no base; the file rules hold).
       - name: english-only ratchet
         env:
-          ENGLISH_ONLY_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || '' }}
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
+          ENGLISH_ONLY_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || '' }}
         run: python3 scripts/english-only.py
       # Every change declares its level (rules/working-rules.md, "Identity is written, state is
       # read"): each changelog fragment carries (level: …; higher: …; debt: …). The same check runs
@@ -320,7 +322,8 @@ jobs:
       # missing subject, a catch that allows, `|| true`, a block read from the gate name (weak-checks run 2026-11-29,
       # docs/check-design.md). Compared with the base branch baseline, which only shrinks. Only the files the event
       # changes are judged (--changed): an untouched file is the base's state, and a baseline written after a rewrite
-      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref: all files.
+      # made every file of that rewrite red on every other branch (finding on PR 722, 2026-11-29). A new ref and the full
+      # run before the cut: all files.
       - name: check idioms (no new green-without-checking site)
         env:
           # the full run on train/next judges what the release PR to main will judge: the files changed since main
@@ -330,6 +333,12 @@ jobs:
             python3 scripts/check-idiom-lint.py --main-ref origin/main
           else
             python3 scripts/check-idiom-lint.py --main-ref "$BASE" --changed "$BASE"
+            # a tag push has no base and checks every file: the full run before the cut asks the same (v2.1.18 went red on
+            # its tag). Against main a raised baseline shows, against HEAD a site the release's own shrunk baseline misses
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              python3 scripts/check-idiom-lint.py --main-ref origin/main
+              python3 scripts/check-idiom-lint.py --main-ref HEAD
+            fi
           fi
 
   # The floor, not the ceiling: every other job pins 3.12, but stock macOS python3 is
@@ -466,19 +475,23 @@ jobs:
         # a suite that ends before its cases, or runs fewer than main counts, is red although it exits 0
         # (scripts/fixture-counts.py, weak-checks run 2026-11-29). Every `--selftest` entry point runs too (shard 1).
         env:
-          COUNTS_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/main' }}
+          # On a PR: the base this run's merge commit was made of (its first parent), not the branch tip. The tip moves on
+          # between the event and the fetch: a suite merged in that minute was "counted, but no log" (#1221, 2026-12-23).
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
+          COUNTS_BASE: ${{ github.base_ref && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}
           FIXTURE_OS: ${{ runner.os }}
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
           PY=python3; "$PY" -c 'import sys' >/dev/null 2>&1 || PY=python   # Windows: python3 can be the Store stub
           SHARD="${SHARD:-1/1}"
           TMPR="${RUNNER_TEMP:-$(mktemp -d)}"; LOG="$TMPR/fixture-logs"; SELF="$TMPR/selftest-logs"; mkdir -p "$LOG" "$SELF"
+          . scripts/reader-fixtures.sh   # fixture_one: a gate that crashes while a suite runs turns the suite red
           n=0; red=""
           one() { # $1 log dir, $2 name, then the command
             local dir="$1" name="$2" rc; shift 2
             # `&& rc=0 || rc=$?`: the step's bash runs with -e, so a bare failing command ended the whole step here
             # with its log unprinted (train #832 on windows-latest, 2026-12-06: one red suite, no output, no later suite)
-            echo "::group::$name"; "$@" > "$dir/$name.log" 2>&1 && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
+            echo "::group::$name"; fixture_one "$dir/$name.log" "$@" && rc=0 || rc=$?; cat "$dir/$name.log"; echo "::endgroup::"
             n=$((n+1)); [ "$rc" = 0 ] || { red="$red $name"; echo "::error::$name exited $rc"; }
           }
           # tr -d '\r': Python on Windows ends its lines with CRLF, and a name with a trailing CR matched no case below

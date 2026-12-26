@@ -5,12 +5,14 @@
     "basics.json": "basics-hint.cjs: triggers in the instance's language and basics of its own; missing file = the core's English list in basics.json",
     "brain-scan-prep.json": "brain-scan-prep.py: decided/dropped words in the instance's language; missing file = English built-ins",
     "carrier-paths.json": "root-cause-gate.cjs: a PROJECT repo (not the brain) lists globs of its own carriers (generators, project skills); missing file = only the core's folder list counts",
+    "person-text.json": "person-text.cjs: where the operator's own text lives, or their dated no; missing file = one offer, one time (docs/person-repo.md)",
     "class-gate.json": "class-gate.cjs: level_patterns in the instance's language; missing file = English built-ins",
     "core-update.json": "core-update-hold.sh: a brain's hold on core updates (auto false, hold_until a show day); missing file = no hold, the update runs",
     "derived-patterns.json": "derived-carry-gate.cjs: derived_markers in the instance's language; missing file = English built-ins",
     "dead-carriers.json": "dead-carriers.py: absence_patterns in the instance's language; missing file = English built-ins",
     "freshness-gate.json": "freshness-gate.cjs: per-brain thresholds; missing file = built-in defaults (14 days)",
     "friction-accepted.json": "brain-friction.py: accepted frictions with reasons; missing file = nothing accepted, every friction reported",
+    "handover-context.json": "compact-handover.cjs: threshold_tokens, step_tokens, hard_tokens; missing file = the feature is off (docs/handover-compaction.md)",
     "leak-names.json": "leak-scan.py, public-text-guard.cjs and others: the template lives at templates/leak-names.json, copied by bootstrap-brain.sh",
     "loop-watchdog.json": "loop-watchdog.sh: the repo an alarm outside a session opens its issue in; missing file = no issue opened, the alarm still reaches the next start report",
     "manual-tools.json": "brain-friction.py, brain-selftest.sh, local-machinery.py: hand tools a brain runs on purpose; missing file = none declared",
@@ -27,7 +29,8 @@
     "skill-placement.json": "skill-lint.py: opt-in placement ratchet; missing file = placement check off, provenance only for drafts (by design)",
     "start-findings.json": "start-findings.py: operator_patterns in the instance's language and loud_after_days; missing file = English built-ins, loud after 3 days",
     "stop-patterns.json": "stoppen-gate.cjs: stop patterns in the instance's language; missing file = English built-ins",
-    "watch-gate.json": "watch-gate.cjs, done-claim.cjs, verification-gate.cjs: hand-step/done-claim/reload-ask words in the instance's language; missing file = English built-ins"
+    "watch-gate.json": "watch-gate.cjs, done-claim.cjs, verification-gate.cjs: hand-step/done-claim/reload-ask words in the instance's language; missing file = English built-ins",
+    "gate-modes.json": "optional: which recordable PreToolUse gates this instance runs as record ({\"record\": {\"<gate>.cjs\": \"<why, whose word, until when>\"}}); missing = every gate holds as shipped"
   },
   "unclassified": []
 }

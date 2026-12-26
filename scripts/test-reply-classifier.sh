@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: reply-classifier
+# covers: reply-classifier replay-budget
 # Fixture for helpers/reply-classifier.cjs. No model call: a node stub answers (REPLY_CLASSIFIER_BIN). Cases: the record
 # carries every field, one case per field; the envelope's cost is recorded; a dependent field without its base is false;
 # the digest carries the operator prompt, a refused call, a register write, the question asked and its answer and the
@@ -102,5 +102,50 @@ printf '{"session_id":"s3","transcript_path":"/nowhere/x.jsonl"}' | REPLY_CLASSI
 [ "$rc" = 0 ] && [ "$(lines)" = "$n" ] && ok "no closing message at all: nothing recorded, exit 0" || bad "empty rc=$rc lines=$(lines)"
 input "$TPN" | INTENT_CLASSIFIER_CHILD=1 REPLY_CLASSIFIER_BIN="$S" node "$H"; rc=$?
 [ "$rc" = 0 ] && [ "$(lines)" = "$n" ] && ok "inside the nested call (child guard) the hook does nothing" || bad "child guard rc=$rc lines=$(lines)"
+
+# 5. --on-demand: the model runs only for a reply a reader needs (audit-audit 2026-12-21 AA-10)
+RR="$(native "$ROOT/helpers/reply-record.cjs")"
+od() { printf '{"session_id":"%s","transcript_path":"/nowhere/x.jsonl","last_assistant_message":"%s"}' "$1" "$2" | REPLY_CLASSIFIER_DEMAND_MS="$3" REPLY_CLASSIFIER_BIN="$S" node "$H" --on-demand; }
+ask() { node -e 'const [h,l,s,t]=process.argv.slice(1);require(h).requestReading(l,s,t)' "$RR" "$LOG" "$1" "$2"; }
+stub '{announces_undone:true}'
+n=$(lines); od d1 "The report is written." 300; rc=$?
+[ "$rc" = 0 ] && [ "$(lines)" = "$n" ] && ok "on demand: a reply nobody asks about runs no model" || bad "unasked rc=$rc lines=$(lines) want $n"
+ask d1 "The report is written."; od d1 "The report is written." 300
+[ "$(lines)" = $((n + 1)) ] && ok "on demand: a reader's request runs it" || bad "asked: lines=$(lines) want $((n + 1))"
+od d1 "The report is written." 300
+[ "$(lines)" = $((n + 1)) ] && ok "on demand: a request is taken once" || bad "taken once: lines=$(lines)"
+ask d1 "Another reply."; od d1 "The report is written." 300
+[ "$(lines)" = $((n + 1)) ] && ok "on demand: a request for another reply does not run it" || bad "other reply: lines=$(lines)"
+( sleep 1; ask d2 "The late one." ) & od d2 "The late one." 6000; wait
+[ "$(lines)" = $((n + 2)) ] && ok "on demand: a request that comes while it waits runs it" || bad "late request: lines=$(lines)"
+od d3 "Shall the page be called that?" 300
+[ "$(lines)" = $((n + 3)) ] && ok "on demand: a question mark runs it, question-gate reads it later without asking" || bad "question: lines=$(lines)"
+# the whole path: a reader with a hit gets its reading from an on-demand run
+( printf '{"session_id":"d4","transcript_path":"/nowhere/x.jsonl","last_assistant_message":"Next I read the draft."}' | REPLY_CLASSIFIER_BIN="$S" node "$H" --on-demand ) &
+got=$(node -e 'const r=require(process.argv[1]).replyReading(process.argv[2],"d4","Next I read the draft.","announces_undone");process.stdout.write(String(r&&r.announces_undone))' "$RR" "$B"); wait
+[ "$got" = true ] && ok "on demand: replyReading asks and gets the reading of this reply" || bad "end to end: $got"
+# a log older than a week still gets its request, or an on-demand brain would never read again
+touch -t 202601010000 "$LOG"
+node -e 'require(process.argv[1]).replyReading(process.argv[2],"d5","Next I read the draft.","announces_undone")' "$RR" "$B"
+od d5 "Next I read the draft." 300
+case "$(last)" in *'"session":"d5"'*) ok "on demand: a stale log does not stop the request";; *) bad "stale log: $(last)";; esac
+
+# without the flag the readers still ask, and nothing took the requests away (deep read of #1172, 2026-12-22)
+RD=$(node -e 'process.stdout.write(require(process.argv[1]).requestDir(process.argv[2]))' "$RR" "$LOG")
+rm -f "$RD"/*; ask d6 "An old one."; touch -t 202601010000 "$RD"/*; ask d6 "A fresh one."
+printf '{"session_id":"d7","transcript_path":"/nowhere/x.jsonl","last_assistant_message":"Done."}' | REPLY_CLASSIFIER_BIN="$S" node "$H"
+[ "$(find "$RD" -type f | wc -l | tr -d ' ')" = 1 ] && ok "without the flag: an old request is removed, a fresh one stays" || bad "leftovers: $(find "$RD" -type f | wc -l)"
+rm -f "$RD"/*
+
+# 6. replay budget: calls outside the hook are recorded with their script; past the limit a stated number is needed
+RP="$B/.claude-state/classifier-replays.jsonl"; rm -f "$RP"
+call() { REPLY_CLASSIFIER_BIN="$S" node -e 'try{require(process.argv[1]).modelVerdict("x","");process.stdout.write("ran")}catch(e){process.stdout.write(e.message)}' "$H"; }
+[ "$(call)" = ran ] && grep -q '"classifier":"reply"' "$RP" && ok "replay budget: a call from a script is recorded" || bad "budget record: $(cat "$RP" 2>&1)"
+node -e 'const l=JSON.stringify({at:new Date().toISOString(),classifier:"reply",script:"x.cjs"})+"\n";require("fs").writeFileSync(process.argv[1],l.repeat(300))' "$RP"
+case "$(call)" in *CLASSIFIER_REPLAY_MAX*) ok "replay budget: call 301 of the day stops and names the number it needs";; *) bad "budget limit did not stop";; esac
+[ "$(CLASSIFIER_REPLAY_MAX=301 call)" = ran ] && ok "replay budget: a stated number lets it go on" || bad "stated number refused"
+case "$(CLASSIFIER_REPLAY_MAX=301 call)" in *"stated maximum"*) ok "replay budget: the stated number is a limit too";; *) bad "stated maximum passed";; esac
+n=$(lines); ask d6 "The report is done."; od d6 "The report is done." 300
+[ "$(lines)" = $((n + 1)) ] && [ "$(grep -c . "$RP")" = 301 ] && ok "replay budget: the live hook is neither counted nor stopped" || bad "live hook: lines=$(lines) budget=$(grep -c . "$RP")"
 
 fixture_end

@@ -43,27 +43,93 @@ function nativePath(p) {
   } catch (e) { return s; }
 }
 
-function shellSegments(cmd, ps) {
-  const segs = [Object.assign([], { spans: [] })];
+// `gh -R o/r pr merge 5`, `gh pr -R o/r merge 5` and `gh pr merge -R o/r 5` run like `gh pr merge 5 -R o/r` (measured
+// 2026-12-23), but every gate looks for the subcommand right behind `gh`, and one for the number right behind the verb: a
+// merge, a post or a new PR in one of these forms was no call for them (review of #1136). The text is put into the one
+// order they know - quotes, a heredoc and `bash -c '...'` need no reading for that. pretool-dispatcher.cjs hands every gate
+// this text; what runs is the command as it was written.
+// A blank or a continued line, never a bare line end: with it the first word of the NEXT command was read as gh's verb, and
+// "gh browse -R o/r" on the line before hid a merge from every gate (second read of #1219).
+const GAP = '(?:[^\\S\\r\\n]|\\\\\\r?\\n|`\\r?\\n)+';
+const GH_GLOBAL = `(?:-R(?:=|${GAP})?|--(?:repo|hostname)(?:=|${GAP}))(?!\\\\\\r?\\n)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s;&|()<>"']+)`;
+const GH_CALL = new RegExp(`((?<![\\w.-])gh(?:\\.exe)?["']?)((?:${GAP}${GH_GLOBAL})*)(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)` +
+  `(?:(${GAP}[a-z][a-z-]*)(?=[\\s;&|)"'\`\\\\]|$)((?:${GAP}${GH_GLOBAL})*)(${GAP}(?:"#?\\d+"|'#?\\d+'|\\d+)(?=[\\s;&|)"'\`]|$))?)?`, 'gi');
+function ghOrder(cmd) {
+  if (!/\bgh\b/i.test(cmd) || !/\s(?:-R|--repo|--hostname)/.test(cmd)) return cmd;
+  return cmd.replace(GH_CALL, (all, gh, f1, sub, f2, verb = '', f3 = '', nr = '') => {
+    if (!f1 && !(f2 && verb) && !(f3 && nr)) return all;
+    const flags = (f1 + f2 + f3).replace(new RegExp(`(${GAP}-R)(?:=|${GAP})?`, 'g'), '$1 ');
+    return gh + sub + verb + nr + flags;
+  });
+}
+
+/** The `)` that closes the `(` at `from`; a parenthesis in quotes closes nothing (`"$(grep -c '(' f)"`, second read of
+ *  #1231). Where the quotes do not add up (an apostrophe in a comment) every parenthesis counts, as before. */
+function closing(cmd, from, ps) {
+  let depth = 0; let q = '';
+  for (let j = from; j < cmd.length; j++) {
+    const c = cmd[j];
+    if (q === "'") { if (c === "'") q = ''; continue; }
+    if (c === '\\' && !ps) { j++; continue; }
+    if (c === '"' || c === "'") { q = q === c ? '' : (q || c); continue; }
+    if (!q && c === '(') depth++;
+    else if (!q && c === ')' && --depth === 0) return j;
+  }
+  depth = 0;
+  for (let j = from; j < cmd.length; j++) if (cmd[j] === '(') depth++; else if (cmd[j] === ')' && --depth === 0) return j;
+  return cmd.length;
+}
+
+/** `here`: only the first command is read, and a heredoc or here-string operator is the redirect it is. The reader finds the
+ *  end of that command itself, so nothing behind it - a heredoc's body, the next command - has a say. Without it a command
+ *  with a heredoc is not readable (null), because its body is no command. `glued`: PowerShell's `<<` inside a word is the letters
+ *  it is there. Asked for by the push gate alone, beside its other reading: for every other guard null means the whole command. */
+function shellSegments(cmd, ps, here, glued) {
+  const segs = [Object.assign([], { spans: [], redirects: [] })];
   let word = null; // null = between words
   let start = -1;
   let q = '';
+  let i = 0;
   const cur = () => segs[segs.length - 1];
+  // a redirect in the word, seen while the quotes are still known: `keep` is the word in front of it (null = none, `2>`),
+  // `fd` a word only some shells take for a file number (`{a}>`: not bash 3 nor PowerShell; `12>`: not zsh; `*>`: PowerShell alone), `opEnd` the length
+  // of the word behind its last operator (nothing after it = the next word is the file)
+  let redirect = null;
   const begin = (i) => { if (word === null) { word = ''; start = i; } };
   const push = (end) => {
-    if (word !== null) { cur().push(word); cur().spans.push([start, end]); }
-    word = null;
+    if (word !== null) {
+      cur().push(word); cur().spans.push([start, end]);
+      cur().redirects.push(redirect && { keep: redirect.keep, fd: redirect.fd, open: redirect.opEnd === word.length, lit: redirect.lit });
+    }
+    word = null; redirect = null;
   };
-  const next = () => segs.push(Object.assign([], { spans: [] }));
-  for (let i = 0; i < cmd.length; i++) {
+  // PowerShell: behind a `--%` that stands without quotes a sign is a letter, up to the line's end, a `|` or a `&&`
+  const verbatim = () => ps && cur().some((w, k) => w === '--%' && cmd.slice(...cur().spans[k]) === '--%');
+  // PowerShell: a sign opens a redirect at the start of a word, behind a stream number, `*` or `2>&1`, and behind a quoted
+  // text; inside a bare word it is a letter (`-ox>`, `x<<`), and the next word stays a word (measured on Windows PowerShell
+  // 5.1, review of #1291). 1 = a letter as measured, 2 = a quote or a bracket closes in front of it (`-o'x'>`, not measured).
+  // The reading as a redirect counts beside it, so no push goes free on this.
+  const letter = () => ps && (cmd[i - 1] === '`' || verbatim());
+  const lit = () => {
+    if (!ps || word === null || (redirect && redirect.last === i - 1) || /[<>]&\d$/.test(word)) return 0;
+    if (word === cmd.slice(start, i) && /^(?:\d*|[&*]|\{\w+\})$/.test(word)) return 0;
+    return !/['")}]/.test(cmd[i - 1]) ? 1 : /['"]/.test(cmd[start]) ? 0 : 2;
+  };
+  const done = () => here && cur().length > 0;
+  const next = () => segs.push(Object.assign([], { spans: [], redirects: [] }));
+  for (; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") { if (c === "'") q = ''; else word += c; continue; }
     // a backslash before a newline is a line continuation: the shell removes both (review of agent-brain #680,
     // 2026-11-26, Windows: `gh \` + `pr comment 5 --body x` on the next line read as the word "\npr", no gh post)
     if (c === '\\' && !ps && (cmd[i + 1] === '\n' || (cmd[i + 1] === '\r' && cmd[i + 2] === '\n'))) {
-      i += cmd[i + 1] === '\r' ? 2 : 1;
+      const end = i + (cmd[i + 1] === '\r' ? 2 : 1);
+      if (redirect && redirect.last === i - 1) redirect.last = end;   // an operator goes on over the line's end
+      i = end;
       continue;
     }
+    // PowerShell's continuation is a backtick before the newline (second read of #1231: the `-R` on the next line was lost)
+    if (c === '`' && ps && !q && /^\r?\n/.test(cmd.slice(i + 1, i + 3))) { i += cmd[i + 1] === '\r' ? 2 : 1; continue; }
     if (c === '\\' && !ps && (!q || /[$`"\\\n]/.test(cmd[i + 1] || ''))) {
       begin(i);
       word += cmd[i + 1] || '';
@@ -71,34 +137,74 @@ function shellSegments(cmd, ps) {
       continue;
     }
     if (c === '$' && cmd[i + 1] === '(') {
-      let depth = 0;
-      let j = i;
-      for (; j < cmd.length; j++) {
-        if (cmd[j] === '(') depth++;
-        else if (cmd[j] === ')' && --depth === 0) break;
-      }
-      if (j >= cmd.length || /<</.test(cmd.slice(i, j))) return null;
+      const j = closing(cmd, i + 1, ps);
+      if (j >= cmd.length || /<</.test(cmd.slice(i, j + 1).replace(/\(\([^()]*\)\)/g, ''))) return null;   // `$((1<<2))` is a shift
       begin(i);
       word += cmd.slice(i, j + 1);
       i = j;
       continue;
     }
     if (q === '"') { if (c === '"') q = ''; else word += c; continue; }
-    if (c === "'" || c === '"') { begin(i); q = c; continue; }
-    if (c === '<' && cmd[i + 1] === '<') return null; // heredoc / here-string
+    if (c === "'" || c === '"') { begin(i); q = c; if (redirect) redirect.opEnd = -1; continue; }   // `<<<""`: an empty file word is one
+    if (c === '<' && cmd[i + 1] === '<' && !here && !(glued && (letter() || lit()))) return null; // heredoc / here-string
     if (c === '#' && word === null) {
+      if (done()) return [cur()];
       while (i < cmd.length && cmd[i] !== '\n') i++;
       next();
       continue;
     }
-    if (c === '\n' || /[;&|()]/.test(c)) { push(i); next(); continue; }
+    // `2>&1`, `>&2` and `&>file` are redirects: the command goes on behind them
+    if (c === '&' && (/[<>]/.test(cmd[i - 1] || '') || cmd[i + 1] === '>')) { if (cmd[i + 1] === '>' && !verbatim()) push(i); begin(i); word += c; if (redirect) redirect.opEnd = word.length; continue; }
+    // `<(cmd)` and `>(cmd)` are one word, the file they stand for
+    if (here && c === '(' && /^[<>]$/.test(word || '') && /[<>]/.test(cmd[i - 1])) {
+      const j = closing(cmd, i, ps);
+      if (j >= cmd.length) return null;
+      word += cmd.slice(i, j + 1); redirect = null; i = j;
+      continue;
+    }
+    if (c === '\n' || /[;&|()]/.test(c)) { push(i); if (done()) return [cur()]; next(); continue; }
     if (/\s/.test(c)) { push(i); continue; }
     begin(i);
+    if (redirect && c === '-' && /<<$/.test(word) && word.length === redirect.opAt + 2 && redirect.opEnd === word.length) redirect.opEnd++;   // `<<- E`
+    if (/[<>]/.test(c) && !letter()) {
+      const sure = lit();
+      const bare = word === cmd.slice(start, i).replace(ps ? /`\r?\n/g : /\\\r?\n/g, '') && /^(?:\d*|[&*]|\{\w+\})$/.test(word);
+      redirect = redirect || { keep: bare ? null : word, fd: bare && (/^(?:\d\d+|\{\w+\})$/.test(word) || (word === '*' && !ps)) ? word : null };
+      if (redirect.last !== i - 1) redirect.opAt = word.length;   // where this operator begins
+      if (sure) redirect.lit = sure;
+      redirect.last = i;
+      redirect.opEnd = word.length + 1;
+    }
     word += c;
   }
   if (q) return null;
   push(cmd.length);
   return segs.filter((s) => s.length);
+}
+
+/** The words of a segment from `from` on as the program gets them: without redirects and their files. `'x>'` is a word, `x >` is
+ *  not, and only the segment still knows which (Windows review of #1291: cut from the unquoted words, a push option that
+ *  ends in `>` took the remote with it). `keepFd`: which of the words in front of a sign this shell does not take for a file number.
+ *  `lit`: PowerShell signs up to this grade are letters (see `lit` in the reader). */
+function withoutRedirects(seg, from = 0, keepFd = null, lit = 0) {
+  const out = [];
+  for (let i = from; i < seg.length; i++) {
+    const r = seg.redirects[i];
+    if (!r) { out.push(seg[i]); continue; }
+    if (r.lit && r.lit <= lit) { if (r.keep !== null) out.push(seg[i]); continue; }
+    if (r.keep !== null) out.push(r.keep); else if (keepFd && r.fd && keepFd.test(r.fd)) out.push(r.fd);
+    while (seg.redirects[i] && seg.redirects[i].open) i++;   // `> a> b`: the file's word may open the next redirect
+  }
+  return out;
+}
+
+/** Every way a shell reads those words: bash 4 first, then those to whom `{a}>`, `12>` or `*>` is a word and a redirect, where
+ *  the segment has such a form. */
+function redirectReadings(seg, from = 0) {
+  const odd = ['{', '\\d', '*'].filter((c) => seg.redirects.some((r) => r && r.fd && (c === '\\d' ? /^\d/.test(r.fd) : r.fd[0] === c)));
+  const sets = odd.reduce((all, c) => all.concat(all.map((x) => x + c)), ['']).slice(1);   // alone and together
+  const fds = [null, ...sets.map((x) => new RegExp(`^[${x}]`))];
+  return (seg.redirects.some((r) => r && r.lit) ? [0, 1, 2] : [0]).flatMap((lit) => fds.map((fd) => withoutRedirects(seg, from, fd, lit)));
 }
 
 const GH_TEXT = new Set(['--title', '-t', '--body', '-b', '--notes', '-n', '--subject', '--message', '-m', '--description', '--desc']);
@@ -288,7 +394,8 @@ function invocations(cmd, ps, prog, subs, verbs, inner = false) {
   const out = [];
   // the program by its name: a path to it and a Windows `.exe` count (Windows review of #526, 2026-11-13:
   // `gh.exe pr create` and `& "<...>\gh.exe" pr create` were no gh call for any gate reading this)
-  const named = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '') === prog;
+  // any case, as isGh: GH and Gh run gh on Windows and on a case-insensitive macOS volume (review of #1219)
+  const named = (x) => String(x).replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase() === prog;
   for (const w of segs) {
     const i = w.findIndex(named);
     if (i < 0) continue;
@@ -397,4 +504,4 @@ function answerHalves(text) {
   return [...String(text || '').matchAll(ANSWER_PAIR)].map((m) => m[1]).join('\n');
 }
 
-module.exports = { isGh, shellSegments, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };
+module.exports = { ghOrder, isGh, shellSegments, redirectReadings, publishedText, ranTexts, substitutions, invocations, withoutPublished, unquote, expandVars, nativePath, answerHalves, scriptBodies, GH_WRITES, ghWrites };

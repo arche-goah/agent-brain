@@ -12,8 +12,15 @@ The carrier: an entry names how "done" is measured. A ledger entry (a `- [ ]` / 
 line plus its indented field lines) may carry
     check: <shell command>          exit 0 = the thing is done (read-only, fast)
     check: none — <why not>         not machine-checkable, said so on purpose
+    check: delivered [owner/name]   a merged PR of the pinned core (or of that repo), or a commit of this brain, holds the
+                                    line `Delivers: <this entry's id>` (scripts/delivery_lines.py) - for own work whose
+                                    PR has no number yet. An entry with a real run keeps the run: it proves more
 The script runs every `check:` of the registered ledgers and reports:
   DONE-OPEN   the entry is open, its check passes      -> tick it, and name why it was missed
+  DELIVERED   the entry is open, merged work says it delivers it -> look at the effect, then tick it
+  UNSAID      the entry is ticked behind `check: delivered`, no line says so and its exit names no merged PR of the core.
+              Nothing went back: say it (a trailer in the next commit), or name the PR in the exit
+  UNREADABLE  the delivery lines of a repo could not be read (offline): its entries are judged neither open nor done
   REGRESSED   the entry is ticked, its check fails     -> reopen it, or the check is wrong. Not for an entry
               whose current exit is `drop` or `parked`: it was closed without the work, nothing went back
   NO-CHECK    an open entry dated on/after `ratchet_since` names no check at all
@@ -91,6 +98,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ledger_fields import first_value  # noqa: E402  the one id grammar (ledger-fields.json)
+from delivery_lines import Deliveries  # noqa: E402  the one reader of `Delivers: <id>`
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -136,6 +144,7 @@ FIELD = re.compile(r"^\s{2,}(?:[-*]\s+)?`?([a-z_-]+):\s?(.*)$")
 INLINE_FIELD = re.compile(r"(?:^|\s)(id|check):\s*(`[^`]*`|.+?)\s*(?=\s[|·;]\s[^\s|·;]+:|$)")
 DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
 NONE = re.compile(r"^none\b", re.I)
+DELIVERED = re.compile(r"delivered(?:\s+([\w.-]+/[\w.-]+))?(?:\s+#.*)?")   # the whole check; `delivered soon` is a command
 # A current exit line: a field line `exit:` (also as a list item or in backticks); `was-exit:` is history, not counted.
 # A prose line that merely starts with the field name in a code span ("  `exit: ask-operator` went through ...") is no field:
 # in the field's code-span form the span runs to the line end (measured 2026-11-08, macOS instance: counted as a second exit).
@@ -288,7 +297,7 @@ def permitted(cmd, allowed):
 # Since 2026-12-15 (audit-audit 2026-12-14 AA-2) the list is POSITIVE: a check counts as a run only when one of its
 # parts starts a program from a file (RUNNERS with a script argument, not `-c`/`-e` inline text), or asks git or gh
 # for state other than a word, a path or the PR's own text. Every other head - rg, echo, true, sed, find, jq, sleep,
-# curl, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
+# curl without the status code, an inline `python3 -c` count - reads a form: the negative list let 7 of 8 such forms pass as a run.
 RUNNERS = {"sh", "zsh", "python3", "python", "py", "node", "npm", "npx", "pytest", "make", "swift", "pwsh",
            "powershell", "cargo", "go", "uv", "ruby", "deno", "bash"}
 SELF_RUN = {"pytest", "make"}                 # bare, they run the repo's files (tests, a Makefile)
@@ -363,7 +372,13 @@ def inline(head, opts):
         if fam == "ruby" and not o.startswith("--") and "e" in o[1:]:
             return True
     return False
-FORM_GIT = {"grep", "ls-files", "cat-file"}   # the same probes, asked of git: a word, a path, an object
+FORM_GIT = {"grep", "ls-files", "cat-file",    # the same probes, asked of git: a word, a path, an object
+            "status"}                          # exits 0 whatever the tree holds: `grep -q x f && git status` passed as a run
+# A search in the text a PR's author wrote finds a MENTION, not a delivery (audit-audit 2026-12-21 AA-6, macOS instance:
+# 97 ledger entries asked `gh pr list --search '"<id>" in:body'`; six package checks were red with 19 of 24 merges
+# shipped, and seven open entries would have read green over a PR that only names them).
+PR_TEXT = re.compile(r"\bin:(?:title|body|comments)\b")
+FORM_MODULES = {"json.tool"}                   # `python3 -m json.tool f` parses a file, it runs none of the repo's
 DONE_KINDS = {"done-already", "done"}          # exits that tick the box "with the evidence" (skill backlog-catch-up)
 
 
@@ -451,9 +466,17 @@ def form_only(cmd):
                 return False
         elif head == "gh":
             # `gh pr view N --json title|body|comments` reads text the PR's author wrote, never a merge or a check
+            if PR_TEXT.search(part):
+                continue
             fields = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--json"), "")
             if words[1:3] != ["pr", "view"] or not fields or not set(fields.split(",")) <= {"title", "body", "comments"}:
                 return False
+        elif head == "curl":
+            # the status code comes from the running service; a word in the page it returns is still a word
+            if "%{http_code}" in part or "%{response_code}" in part:
+                return False
+        elif head in RUNNERS and any(a == "-m" and b in FORM_MODULES for a, b in zip(words[1:], words[2:])):
+            continue
         elif head in RUNNERS and len(words) > 1 and not inline(head, words[1:]):
             if any(not w.startswith("-") for w in words[1:]):
                 return False
@@ -477,7 +500,7 @@ def form_proof(e, chk):
         claims = not kinds or kinds[-1] in OWN_WORK | DONE_KINDS
     else:
         claims = bool(kinds) and kinds[-1] in OWN_WORK
-    if not claims or NONE.match(chk) or not form_only(chk):
+    if not claims or NONE.match(chk) or DELIVERED.fullmatch(chk) or not form_only(chk):
         return False
     return not form_ok(e)
 
@@ -675,6 +698,11 @@ class CoreMain:
             self._git("fetch", "-q", "origin", self.ref.split("/", 1)[-1], timeout=max(self.timeout, 20))
             if self._git("rev-parse", "--verify", "-q", self.ref + "^{commit}").returncode != 0:
                 return None
+            # Main holds nothing the checkout lacks: green there is an older state, not merged work. Measured 2026-12-22 on
+            # the macOS instance, core/ standing on the train: `! grep <sentence>` was red on core/ and green on main,
+            # because the sentence had come with the train - the entry was reported "done in the core, tick it".
+            if self._git("merge-base", "--is-ancestor", self.ref, "HEAD").returncode == 0:
+                return None
             (pathlib.Path(self.root) / ".claude-state").mkdir(exist_ok=True)
             dest = str(pathlib.Path(self.root) / rel)
             if self._git("worktree", "add", "-q", "--detach", dest, self.ref,
@@ -784,7 +812,7 @@ def reconcile(root, ledgers, since, timeout, shell, allowed=ALLOWED, budget=10.0
     `pin`: the pinned core checkout; open `check: none` entries waiting for its PRs are measured."""
     out = {"done_open": [], "regressed": [], "no_check": [], "broken": [], "missing": [],
            "refused": [], "not_run": [], "unproven": [], "pin_met": [], "parked": [], "multi_exit": [],
-           "own_unchecked": [], "merged_main": [], "form_only": []}
+           "own_unchecked": [], "merged_main": [], "form_only": [], "delivered": [], "unsaid": [], "unreadable": []}
     main = CoreMain(root, pin, timeout)
     try:
         return _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran)
@@ -833,7 +861,7 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
 
     deadline = time.monotonic() + budget
     _DEADLINE[:] = [deadline]
-    local, network, pins = [], [], []
+    local, network, pins, lines = [], [], [], []
     for rel in ledgers:
         path = pathlib.Path(root) / rel
         try:
@@ -862,6 +890,10 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
                 if not e["done"] and kinds and kinds[-1] in OWN_WORK:
                     out["own_unchecked"].append(label(e, rel))
                 pins.append((e, rel, text))
+                continue
+            d = DELIVERED.fullmatch(chk)
+            if d:
+                lines.append((e, rel, d.group(1) or ""))
                 continue
             if not permitted(chk, allowed):
                 out["refused"].append(label(e, rel))
@@ -956,6 +988,9 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
     def net_one(j):
         return run_check(j[2], root, timeout, shell) if deadline - time.monotonic() >= timeout else None
     pool = ThreadPoolExecutor(NET_JOBS)
+    # The delivery lines: one question per repo for all entries, asked first, inside the budget (2026-12-22).
+    said = Deliveries(root, pin)
+    asked = pool.submit(said.read, sorted({repo for _, _, repo in lines}), min(max(timeout * 3, 15), budget)) if lines else None
     futures = [pool.submit(net_one, j) for j in network]
 
     for e, rel, chk in local:
@@ -972,6 +1007,20 @@ def _reconcile(out, main, root, ledgers, since, timeout, shell, allowed, budget,
             not_reached(e, rel, chk)
             continue
         stamp(e, rel, chk, judge(e, rel, chk, res))
+    if asked:
+        asked.result()
+    for e, rel, repo in lines:
+        res = said.verdict(label(e, rel), repo, e["text"] if e["done"] else "")
+        if res == "error":
+            where = repo or "the pinned core"
+            if where not in out["unreadable"]:
+                out["unreadable"].append(where)
+        elif res == "pass" and not e["done"] and not PARKED_EXIT.search(e["text"]):
+            out["delivered"].append(label(e, rel))
+            out.setdefault("done_open_at", []).append({"ledger": rel, "line": e["line"], "id": label(e, rel),
+                                                       "where": "delivered, effect not measured"})
+        elif res == "fail" and e["done"] and (EXIT_KIND.findall(e["text"]) or [""])[-1] not in UNDELIVERED:
+            out["unsaid"].append(label(e, rel))
     for e, rel, text in pins:
         if deadline - time.monotonic() >= timeout and pin_met(e, pin, timeout, pin_since, text):
             out["pin_met"].append(label(e, rel))
@@ -1028,6 +1077,13 @@ def main():
         # so a done item is reported instead of asked. Only the named ids; unknown ids are left out.
         want = {x for x in a.ids.split(",") if x}
         res = {}
+        pin = pathlib.Path(a.root) / cfg.get("pin_repo", "core")
+        said = Deliveries(a.root, str(pin) if (pin / ".git").exists() else None)
+
+        def delivered(e, ident, repo):
+            if repo not in said.prs:
+                said.read([repo], timeout)
+            return said.verdict(ident, repo, e["text"] if e["done"] else "")
         for rel in ledgers:
             try:
                 text = (pathlib.Path(a.root) / rel).read_text(encoding="utf-8")
@@ -1049,7 +1105,9 @@ def main():
                 if e["done"] and (not chk or NONE.match(chk)):
                     res[ident] = "ticked"
                     continue
+                d = DELIVERED.fullmatch(chk)
                 res[ident] = ("none" if not chk or NONE.match(chk) else
+                              delivered(e, label(e, rel), d.group(1) or "") if d else
                               "refused" if not permitted(chk, allowed) else
                               "form-only" if not e["done"] and form_proof(e, chk) else
                               run_check(chk, a.root, timeout, shell))
@@ -1070,6 +1128,7 @@ def main():
         ran = json_file.load(ran_path, missing={}, notes=[]) or {}
     pin = pathlib.Path(a.root) / cfg.get("pin_repo", "core")
     pin = str(pin) if (pin / ".git").exists() else None
+    began = time.time()   # the ledgers are read now: a file edited while the checks run is newer than this result
     r = reconcile(a.root, ledgers, since, timeout, shell, allowed, budget, seen, pin, ran)
     if seen is not None:
         seen_path.parent.mkdir(exist_ok=True)
@@ -1086,7 +1145,7 @@ def main():
         res_path = seen_path.with_name("ledger-reconcile.json")
         tmp = res_path.with_name(f"{res_path.name}.{os.getpid()}")
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"at": time.time(), "done_open": r.get("done_open_at", []),
+            json.dump({"at": began, "done_open": r.get("done_open_at", []),
                        "unproven": r.get("unproven_at", []), "regressed": list(r.get("regressed", []))},
                       f, ensure_ascii=False, sort_keys=True)
         os.replace(tmp, res_path)
@@ -1103,6 +1162,13 @@ def main():
     say("done_open", "entr(y/ies) done but still open (its check passes)",
         "tick it with the evidence, and name why the ledger missed it (copied from a report? fixed in passing?)"
         " - or, with work left, the check measures only a part: make it measure the exit")
+    say("delivered", "open entr(y/ies) that merged work says it delivers (`Delivers: <id>`)",
+        "the line says delivered, not that it works: look at the effect, then tick it with the evidence")
+    say("unsaid", "ticked entr(y/ies) that no `Delivers:` line and no merged PR in the exit line vouches for",
+        "nothing went back: put the trailer `Delivers: <id>[, <id>]` on this brain's next ledger commit, or name the merged"
+        " PR (`exit: done <date> - <core repo>#N`); not delivered after all = reopen it")
+    say("unreadable", "repo(s) whose delivery lines could not be read",
+        "not measurable this run - their `check: delivered` entries are neither open nor done by it")
     say("merged_main", "open entr(y/ies) merged in core main, not pinned (check red on the pin, green on main)",
         "done in the core: tick it with the evidence - the pin is a release question, nothing waits on it")
     say("unproven", "open entr(y/ies) whose check was green from its first run - negative control missing",
@@ -1116,12 +1182,13 @@ def main():
     say("own_unchecked", "open entr(y/ies) whose exit is the AI's own work or a PR, with `check: none`",
         "its delivery is code or a merge - name what fails without it: a run (a fixture or probe the instance lists"
         " in `allowed`), `git -C core merge-base --is-ancestor <sha> HEAD` or `gh pr view <n> --json state | grep -q"
-        " MERGED`; a word probe (`grep -q`, `test -f`) is no proof of delivery. Else the entry stays reported open"
+        " MERGED`; no PR yet: `check: delivered`, and its PR or commit says `Delivers: <id>`; a word probe (`grep -q`, `test -f`) is no proof of delivery. Else the entry stays reported open"
         " after it shipped")
     say("form_only", "open entr(y/ies) whose exit is the AI's own work or a PR and whose check is only a word or file"
         " probe - not run, no proof of delivery",
         "the word stays when the delivery breaks: name a run that fails without it (a fixture or probe in `allowed`),"
-        " `git -C core merge-base --is-ancestor <sha> HEAD` or `gh pr view <n> --json state | grep -q MERGED`; where"
+        " `git -C core merge-base --is-ancestor <sha> HEAD` or `gh pr view <n> --json state | grep -q MERGED`, or, with no PR yet,"
+        " `check: delivered` (its PR or commit then says `Delivers: <id>`); where"
         " the text IS the delivery (a rule line, a document) say so on the entry: `form-ok: <why>`")
     say("regressed", "ticked entr(y/ies) whose check fails",
         "reopen it, or the check no longer measures the thing")
@@ -1151,7 +1218,7 @@ def main():
             f.write(time.strftime("%Y-%m-%d %H:%M") + "\n")
     else:
         sys.stdout.write(text)
-    if a.strict and (r["done_open"] or r["merged_main"] or r["regressed"]):
+    if a.strict and (r["done_open"] or r["delivered"] or r["merged_main"] or r["regressed"] or r["unsaid"]):
         return 1
     return 0
 

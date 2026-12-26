@@ -24,6 +24,9 @@ import pathlib
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plugin_records import in_plugins  # noqa: E402 - the one reader of the installed plugins
+
 PATH_RX = re.compile(r"`((?:core|scripts|docs|config|src|\.claude)/[^`\s]+|~/[^`\s]+)`")
 SKILL_RX = re.compile(r"\bbrain-core:([a-z0-9][a-z0-9-]*)")
 # A bare script name in backticks (`memory-usage.py --precision`) names a carrier too (audit-audit 2026-11-02,
@@ -78,8 +81,8 @@ def exists(repo, kind, x, roots):
     if kind == "script":
         if any((r / d / x).exists() for r in [repo, *roots] for d in BARE_DIRS) or any((r / x).exists() for r in roots):
             return True
-        # A skill's own script (`mt.py` of a suite skill linked under .claude/skills/).
-        return any(True for _ in (repo / ".claude" / "skills").glob(f"*/**/{x}"))
+        # A skill's own script, linked under .claude/skills/ or shipped by an installed plugin (a suite's `mt.py`).
+        return any(True for _ in (repo / ".claude" / "skills").glob(f"*/**/{x}")) or bool(in_plugins(str(repo), [x]))
     if x.startswith("~/"):
         return pathlib.Path(os.path.expanduser(x)).exists()
     return any((r / x).exists() for r in [repo, *roots])
@@ -92,7 +95,7 @@ def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
     repo = pathlib.Path(a.repo)
-    files = [repo / "CLAUDE.md"] + sorted((repo / ".claude" / "rules").glob("*.md"))
+    files = [repo / "CLAUDE.md"] + sorted((repo / ".claude" / "rules").rglob("*.md"))
     named = missing = 0
     seen = set()
     gone = gone_rx(repo)

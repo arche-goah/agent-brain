@@ -23,7 +23,7 @@
  *
  * Fires when, in the running turn (since the operator's last prompt; harness
  * notifications are not a boundary, turn-kind.cjs):
- *   (a) a `git push` touched the shared-memory repo (or a further shared-memory channel the
+ *   (a) a `git push`, or `shared-memory-post.py … --push`, touched the shared-memory repo (or a further shared-memory channel the
  *       instance lists, smChannels below, then judged by that channel's own watcher) AND a fact file committed since the
  *       turn began is from this instance (`von` = SHARED_MEMORY_SELF, if set), names an
  *       `audience` other than this instance, and is not closed (`status:` answered|done|
@@ -127,7 +127,7 @@ const RELOAD_WATCH = /\bwait-mcp-reconnect\.sh\b/;
 // (a), (d) a push: `push` as git's SUBCOMMAND (git-push.cjs) — "git … push" anywhere in the line
 // also read a `git commit -m "… push …"` as a push and demanded a watcher for a run that did not
 // exist (measured 2026-10-25, macOS: a local commit in a worktree of a repo with workflows).
-const { isGitPush } = require('./git-push.cjs');
+const { isGitPush, isSharedMemoryPush } = require('./git-push.cjs');
 // (d) the CI watch of a push: `ci-watch.sh pr|ref <owner/repo> …`, and the repo a gh call names.
 // The script path may be quoted (`bash "C:/…/ci-watch.sh" pr …`): the closing quote sits between `.sh`
 // and the blank. Without `["']?` there, a live watch read as none — measured 2026-10-16 on the Windows
@@ -438,13 +438,27 @@ function smChannels(root) {
  * A Monitor expires after 30 minutes; its locks then read as dead and the next turn end blocks again,
  * so re-arming is mechanical, not memory. A brain without the file, or with template placeholders
  * left in it, is not judged here — `core/scripts/watch-readiness.py` names that state at session start.
+ * A brain that runs several sessions side by side names the one that watches: `"standing_watch_session": "<regex of the
+ * session's name>"` - the others owe no standing watch (2026-12-22, macOS instance: 276 of 797 recorded hits asked topic
+ * sessions for it), as long as that session lives and was started in this very folder. A session whose name cannot be read still owes it.
  * Declared off: `"standing_watch": "off: <why>"` (an off without a reason blocks).
  */
 function standingConfig(root) {
   let raw;
   try { raw = fs.readFileSync(path.join(root, '.claude', 'rules', 'collab-watch.json'), 'utf8'); } catch (e) { return null; }
   if (/<[a-z][\w-]*>/i.test(raw.replace(/"_comment"\s*:\s*\[[\s\S]*?\]\s*,?/, ''))) return null;
-  try { const v = JSON.parse(raw).standing_watch; return { setting: typeof v === 'string' ? v.trim() : '' }; } catch (e) { return null; }
+  try { const d = JSON.parse(raw); const v = d.standing_watch; const s = d.standing_watch_session; return { setting: typeof v === 'string' ? v.trim() : '', session: typeof s === 'string' ? s : '' }; } catch (e) { return null; }
+}
+
+/** True when the brain names its watching session, a session of that name lives, and this one is known by another. */
+function watchesElsewhere(root, standing, id) {
+  if (!standing.session || !id) return false;
+  try {
+    const all = require('./session-areas.cjs').sessions(root, Date.now()), rx = new RegExp(standing.session, 'iu');
+    const me = all.find((s) => s.id === id);
+    // released only while a session of that name lives, started in this folder (sessions() reads no other): a closed or renamed one left the watch to nobody (review of #1164)
+    return Boolean(me && me.name && me.name !== id.slice(0, 8) && !rx.test(me.name) && all.some((s) => rx.test(s.name)));
+  } catch (e) { return false; }   // CHECK-OK: an unreadable pattern or registry keeps the duty, nothing is released
 }
 
 function standingWatched(root, calls) {
@@ -781,7 +795,10 @@ function main(input) {
 
   if (want('shared-memory')) for (const { label, repo } of smChannels(root)) {
     const repoName = path.basename(repo);
-    const smPush = shell.some((c) => isGitPush(c.cmd) && c.cmd.includes(repoName));
+    // A post with --push seldom names its repo (a default, a variable), so it counts for every channel; awaiting()
+    // below keeps to a channel that holds an own entry committed in this turn.
+    const smPush = shell.some((c) => (isGitPush(c.cmd) && c.cmd.includes(repoName))
+      || isSharedMemoryPush(c.cmd, c.name === 'PowerShell'));
     if (!smPush || !fs.existsSync(repo)) continue;
     const files = awaiting(repo, since);
     // A reply to a shared-memory request may come on GitHub (a PR comment, a review, a merge): a plain shared-memory
@@ -863,7 +880,7 @@ function main(input) {
     if (off && !standing.setting.replace(/^off\s*:?\s*/i, '')) {
       missing.push({ text: '.claude/rules/collab-watch.json says "standing_watch": "off" without a reason — write '
         + '"off: <why>" (a machine without collaborators, for example), or remove the key', covered: null });
-    } else if (!off && !standingWatched(root, calls)) {
+    } else if (!off && !watchesElsewhere(root, standing, input.session_id) && !standingWatched(root, calls)) {
       missing.push({ text: 'no standing watch lives (never armed, or its Monitor expired) — arm '
         + 'Monitor({command: "bash core/scripts/collab-watch.sh", timeout_ms: 1800000}) and re-arm at every expiry '
         + 'notice; a brain that must not watch declares "standing_watch": "off: <why>" in .claude/rules/collab-watch.json',

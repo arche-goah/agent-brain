@@ -14,6 +14,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 # node reads every path below: the mixed form C:/... works for Git Bash and node alike (OS-3)
 if command -v cygpath >/dev/null 2>&1; then T="$(cygpath -m "$T")"; ROOT="$(cygpath -m "$ROOT")"; fi
+PY=python3; "$PY" -c "import sys" >/dev/null 2>&1 || PY=python
 fail=0
 export SHARED_MEMORY_SELF=fixture-instance
 unset CLAUDE_PROJECT_DIR
@@ -29,6 +30,8 @@ node "$W" body --text "$T/content.md" --out "$T/body.md" --risk low --risk-why "
   --origin ai-autonomous --model "Opus 5.5" --repo "$T/repo" --trailer "last line" >/dev/null 2>&1
 rc=$?
 [ "$rc" = 0 ] && [ -s "$T/body.md" ] && ok "body: written" || bad "body: rc $rc, no file"
+node "$W" body --text "$T/content.md" --out "$T/odd.md" --risk low --risk-why "a gate that misreads holds the wrong call" --origin operator --repo "$T/repo" > "$T/odd.txt" 2>&1; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/odd.md" ] && grep -q 'operator-ordered' "$T/odd.txt" && ok "body: an origin the gate does not know is refused, the known ones named" || bad "odd origin: rc $rc: $(cat "$T/odd.txt")"
 got=$(node -e '
 const fs=require("fs"),b=fs.readFileSync(process.argv[1],"utf8");
 const crg=require(process.argv[2]+"/helpers/content-review-gate.cjs"),ik=require(process.argv[2]+"/helpers/instance-key-gate.cjs");
@@ -44,6 +47,34 @@ node "$W" body --text "$T/own.md" --out "$T/own-body.md" --risk-why "a reason lo
 [ $? = 1 ] && grep -q "own .Risk:. line" "$T/err" && [ ! -e "$T/own-body.md" ] && ok "body: refuses content with its own Risk: line" || bad "body: own Risk: line accepted"
 node "$W" body --text "$T/content.md" --out "$T/short.md" --risk-why "short" --repo "$T/repo" 2>"$T/err"
 [ $? = 1 ] && grep -q "10 characters" "$T/err" && ok "body: refuses a risk reason content-review-gate would not count" || bad "body: short risk reason accepted"
+
+# a checkout standing on the base is not the PR's: its floor is refused, never applied (2026-12-21)
+G checkout -q -B main origin/main
+node "$W" body --text "$T/content.md" --out "$T/onbase.md" --risk-why "a reason long enough" --repo "$T/repo" 2>"$T/err"
+[ $? = 1 ] && grep -q "give --repo" "$T/err" && [ ! -e "$T/onbase.md" ] && ok "body: a checkout on the base is refused, naming --repo" || bad "body: floor read from a checkout on the base"
+# review of #1150: the same checkout without the base's name - detached (a pinned submodule), an older commit, another branch name
+nofile() { # $1 label; the checkout stands on the state under test
+  node "$W" body --text "$T/content.md" --out "$T/nofile.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>"$T/err"
+  [ $? = 1 ] && grep -q "give --repo" "$T/err" && [ ! -e "$T/nofile.md" ] && ok "body: $1 is refused, naming --repo" || bad "body: floor of zero files written from $1"
+  rm -f "$T/nofile.md"
+}
+G checkout -q --detach origin/main; nofile "a detached checkout at the base"
+G checkout -q -b main-copy origin/main; nofile "a branch of another name at the base"
+printf 'open\n' > "$T/repo/helpers-note.txt"
+node "$W" body --text "$T/content.md" --out "$T/dirty.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+[ $? = 0 ] && ok "body: control - a branch with only uncommitted work still writes" || bad "body: uncommitted work refused"
+G checkout -q main
+node "$W" body --text "$T/content.md" --out "$T/dirtybase.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>"$T/err"
+[ $? = 1 ] && grep -q "give --repo" "$T/err" && ok "body: control - the base branch with uncommitted work stays refused" || bad "body: a dirty checkout on the base written"
+rm -f "$T/repo/helpers-note.txt"
+G checkout -q feat/some-thing
+# review of #1150: without --base the floor is read against the default branch - a raise says so
+node "$W" body --text "$T/content.md" --out "$T/hint.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>"$T/err"
+grep -q "risk raised.*origin/main.*--base" "$T/err" && ok "body: a raise without --base names the base it read and --base" || bad "body: a raise without --base names no base: $(cat "$T/err")"
+node "$W" body --text "$T/content.md" --out "$T/hint.md" --risk-why "a reason long enough" --repo "$T/repo" --base main >/dev/null 2>"$T/err"
+grep -q "risk raised" "$T/err" && ! grep -q -- "--base" "$T/err" && ok "body: control - with --base the raise carries no hint" || bad "body: hint although --base was given"
+node "$W" body --text "$T/content.md" --out "$T/onbranch.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
+[ $? = 0 ] && ok "body: control - the branch checkout still writes" || bad "body: branch checkout refused"
 
 # high above the files' floor names its harm; at or below the floor nothing more is asked (operator 2026-12-20)
 G checkout -qb feat/plain origin/main; mkdir -p "$T/repo/scripts"; printf 'z\n' > "$T/repo/scripts/plain.py"; G add -A; G commit -qm plain
@@ -77,9 +108,36 @@ printf '## Cause\r\nx\r\n' > "$T/crlf.md"
 node "$W" body --text "$T/crlf.md" --out "$T/crlf-body.md" --risk-why "a reason long enough" --repo "$T/repo" >/dev/null 2>&1
 ! grep -q $'\r' "$T/crlf-body.md" && ok "body: one line ending (no CR from the content)" || bad "body: CR from the content written"
 
+# the ledger lines: the writer's line is the one ledger-reconcile.py reads (delivery_lines.py)
+B() { node "$W" body --text "$T/content.md" --out "$T/dl.md" --risk-why "a reason long enough" --repo "$T/repo" "$@" >/dev/null 2>"$T/err"; }
+B --delivers one-1 --delivers two-2 --part-of three-3; rc=$?
+got=$(cd "$ROOT/scripts" && "$PY" -c 'import sys, delivery_lines as d; print(" ".join(sorted(d.ids_in(open(sys.argv[1], encoding="utf-8").read()))))' "$T/dl.md" | tr -d '\r')
+[ "$rc" = 0 ] && [ "$got" = "one-1 two-2" ] && grep -q '^Part-of: three-3$' "$T/dl.md" && ok "body: --delivers is read as delivered, --part-of is not" || bad "body: delivery lines (rc $rc, read: $got)"
+B --delivers "one-1 and more"; [ $? = 1 ] && grep -q "one ledger id" "$T/err" && ok "body: --delivers refuses what is no id" || bad "body: prose written as an id"
+B --delivers one-1 --part-of one-1; [ $? = 1 ] && grep -q "or a part" "$T/err" && ok "body: the whole and a part of the same entry is refused" || bad "body: Delivers and Part-of for one id"
+
 node "$W" commit --out "$T/msg.txt" --subject "fix: subject" --para "Why it changed." --trailer "Co-Authored-By: X <x@x>" >/dev/null 2>&1
 [ "$(head -1 "$T/msg.txt")" = "fix: subject" ] && [ "$(sed -n 3p "$T/msg.txt")" = "Why it changed." ] && [ "$(tail -1 "$T/msg.txt")" = "Co-Authored-By: X <x@x>" ] \
   && ok "commit: subject, paragraph, trailer in their places" || bad "commit: message form wrong"
 node "$W" commit --subject x >/dev/null 2>"$T/err"
 [ $? = 2 ] && grep -q "^usage: pr-form" "$T/err" && ok "commit: no --out is a usage error" || bad "commit: missing --out not refused"
+
+# --texts-file: option values from a file, so a text that quotes commands stands on no command line (docs/os-traps.md
+# OS-27: Windows refused to start a writer over such a text). The file as Windows PowerShell 5.1 writes it: BOM, CRLF.
+printf '\357\273\277{"subject": "fix: subject", "para": ["Why it changed.", "What it leaves open."], "trailer": "Refs: none"}\r\n' > "$T/texts.json"
+node "$W" commit --out "$T/by-file.txt" --texts-file "$T/texts.json" >/dev/null 2>&1
+node "$W" commit --out "$T/by-opts.txt" --subject "fix: subject" --para "Why it changed." --para "What it leaves open." --trailer "Refs: none" >/dev/null 2>&1
+[ -s "$T/by-file.txt" ] && cmp -s "$T/by-file.txt" "$T/by-opts.txt" && ok "texts file: a commit message from the file is the one the options write" || bad "texts file: the message differs from the options' one"
+rm -f "$T/repo/changelog.d/"*.md
+printf '{"entry": "**A thing** because", "test": "T1 - x", "higher": "design - one writer is enough", "debt": "none"}\n' > "$T/frag.json"
+node "$W" fragment --texts-file "$T/frag.json" --level writer --repo "$T/repo" >/dev/null 2>&1
+node "$ROOT/helpers/change-level.cjs" check --root "$T/repo" >/dev/null 2>&1 && grep -q '^- \*\*A thing\*\* because (test: T1 - x) (level: writer; higher: design - one writer is enough; debt: none)$' "$T/repo/changelog.d/feat-some-thing.md" \
+  && ok "texts file: a fragment takes its texts from the file and passes change-level check" || bad "texts file: fragment from the file wrong or missing"
+node "$W" commit --out "$T/twice.txt" --subject "another subject" --texts-file "$T/texts.json" >/dev/null 2>"$T/err"
+[ $? = 2 ] && [ ! -e "$T/twice.txt" ] && grep -q "subject is given on the command line and in --texts-file" "$T/err" && ok "texts file: an option given in both places is refused, nothing written" || bad "texts file: an option in both places written"
+printf '{"subject": 5}\n' > "$T/texts-num.json"
+node "$W" commit --out "$T/num.txt" --texts-file "$T/texts-num.json" >/dev/null 2>"$T/err"
+[ $? = 2 ] && [ ! -e "$T/num.txt" ] && grep -q "not an option name with a text" "$T/err" && ok "texts file: a value that is no text is refused" || bad "texts file: a number written as a text"
+node "$W" commit --out "$T/gone.txt" --texts-file "$T/nowhere.json" >/dev/null 2>"$T/err"
+[ $? = 2 ] && [ ! -e "$T/gone.txt" ] && grep -q "is unreadable" "$T/err" && ok "texts file: a file that is not there is said, nothing written" || bad "texts file: a missing file passed"
 fixture_end

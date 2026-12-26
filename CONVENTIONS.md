@@ -54,6 +54,7 @@ Every suite is a Claude Code plugin. Verified layout (2026-08-03, CLI 2.1.220):
   hooks/hooks.json             # optional; a suite with an npm MCP server copies hooks.json,
   hooks/ensure-deps.cjs        #   ensure-deps.cjs and ensure-link.cjs from the core's
   hooks/ensure-link.cjs        #   templates/suite/hooks/ unchanged
+  .gitignore                   #   ... with `node_modules`, no slash: ensure-link.cjs makes a symlink
   .mcp.json                    # optional: the suite's MCP server; an npm server starts as
                                #   node --require ${CLAUDE_PLUGIN_ROOT}/hooks/ensure-link.cjs <server>
                                #   (a .ts <server> needs a node that runs .ts directly; else the built .js)
@@ -214,7 +215,7 @@ zero: a field it cannot read is said as "not countable", never as 0. Measured on
 instance 2026-11-02 (audit-audit): three recorders reported 0 blocks over 31 real ones and two
 unreadable logs, seven fixtures were run by no loop, and a missing stop-check file was skipped
 without a word — each passed every existing fixture, because no fixture provoked the case.
-The contract every check meets — the design rules W1-W10 and the three mechanical guarantees CI holds (mutation
+The contract every check meets — the design rules W1-W10 and the mechanical guarantees CI holds (mutation
 probe, idiom lint, `RESULT` counts against main) — stands in `docs/check-design.md`; a new gate, lint or fixture is
 built against it, a shell fixture on `scripts/fixture-lib.sh`.
 
@@ -288,6 +289,14 @@ entry — not with a shell error deep inside a workflow.
   exactly that version. A CI pinned above what the code needs stays green while a machine
   on the older version fails (measured 2026-11-06: an MCP server did not import on 3.11).
   `suite-check` warns on a missing floor, a malformed one, or a floor no workflow runs.
+
+- **The leak scan is the core's, a suite carries no copy** (2026-12-21, contract 1.6.0): the suite's CI checks out the
+  core at a pinned release tag, moves it out of the tree and runs `leak-scan.py --root .` from it, with
+  `LEAK_NAMES_JSON` from the repo secret and `LEAK_NAMES_REQUIRED` = 1 (0 only for dependabot, whose runs get no
+  secrets). A copy carried the watched names in clear text and missed the core's fixes. `suite-check` holds a suite
+  without a copy to that step - alone on its line, in the workspace, with no switch that narrows it (`--only`, `--staged`,
+  `--no-tree`) - and warns on a copy that is still there; the pre-commit hook scans the staged files of
+  such a suite with the core it runs from, and holds the commit when that scan is missing.
 
 ## 10. The one rule an agent must follow without being told
 
@@ -375,8 +384,8 @@ falls through the table above. Rules, in the order they bite:
     The repo has no TODO file; every overview in it is the folder itself or generated.
 11. **`AGENTS.md` in the root** says all of this to any agent, in English; changes go
     branch → PR → CI green → merge, read against by the other party on the first PR and
-    on structure changes. Who merges: once the author reported it done and the other side
-    said OK, CI is green and the reviewed commit is the head, whichever party gets to it
+    on structure changes. Who merges: once it is no draft (that is the author's "done", operator
+    decision 2026-12-22; a "wait" in the thread holds it) and the other side said OK, CI is green and the reviewed commit is the head, whichever party gets to it
     first (operator decision 2026-10-11 — a ready PR must not wait for one particular
     person); releases (tag, pin) stay with the repo's owner. In a suite with a beta channel the
     second OK is the check at the head on every `required_os` (a machine of the operator
@@ -387,6 +396,9 @@ falls through the table above. Rules, in the order they bite:
     required system. A PR whose every file matches one of the suite's `data_paths` globs in
     `dependencies.json` (e.g. `"releases/*.md"`; `*` inside one path segment, `**` across) is a
     data change and needs no OS check (operator decision 2026-11-15; `helpers/merge-request-gate.cjs`).
+    A PR of `.md` files only that another instance approved at its head (review block) needs none
+    either: no system runs text, the review is its check. Where the text holds a command a session runs or claims
+    what a tool does on one system, the reviewer asks for that system's check instead of approving.
 
 ## 12. Staying compatible — and how anyone can check it
 

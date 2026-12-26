@@ -204,6 +204,10 @@ function loadPatterns(cwd, key = 'patterns', builtins = BUILTIN_PATTERNS) {
 
 const WAITER_END = /<tool-use-id>(toolu_[A-Za-z0-9]+)<\/tool-use-id>[\s\S]{0,800}?<status>(completed|failed|killed|cancelled|stopped|expired|timeout)/g;
 
+// An expired Monitor is reported by its task id only, without a tool-use id or a status (all 40 of 14 days on a Windows
+// instance, review of #1200): it read as a watcher that still runs. The notice opens the event; inside one it is quoted text.
+const MONITOR_END = /<task-id>([\w-]+)<\/task-id>(?:(?!<\/task-notification>)[\s\S])*?<event>\s*\[Monitor expired after\b/g;
+
 function isWaiter(b) {
   if (b.type !== 'tool_use') return false;
   // A Workflow always runs in the background; an Agent only when started so.
@@ -264,6 +268,11 @@ function analyze(transcriptPath) {
   const events = [];
   const armed = new Set();
   const ended = new Set();
+  // The harness reports an end mostly in an `attachment` or `queue-operation` record, and a TaskStop may bring no report at
+  // all (deep review of #1200: 82 of 571 reported ends stood in a user record). So the raw lines are read for it, and what
+  // each start's result said is kept to match the task id a TaskStop names - as autonomous-idle-gate does.
+  for (const line of lines) for (const m of line.matchAll(WAITER_END)) ended.add(m[1]);
+  const said = new Map(); const stops = new Map();
   for (const line of lines) {
     if (!line.trim()) continue;
     let d;
@@ -271,12 +280,22 @@ function analyze(transcriptPath) {
     const msg = d.message;
     if (!msg || !isTranscriptRecord(d)) continue;
     if (msg.role === 'user') {
-      for (const m of textOf(msg.content).matchAll(WAITER_END)) ended.add(m[1]);
       for (const id of asyncLaunches(msg.content)) armed.add(id);
+      // a foreground command the harness moved itself (its time limit, auto-background): only its own result field says so
+      if (d.toolUseResult && d.toolUseResult.backgroundTaskId && Array.isArray(msg.content)) {
+        for (const b of msg.content) if (b && b.type === 'tool_result') armed.add(b.tool_use_id);
+      }
+      for (const b of Array.isArray(msg.content) ? msg.content : []) {
+        if (!b || b.type !== 'tool_result') continue;
+        if (armed.has(b.tool_use_id)) { if (b.is_error) ended.add(b.tool_use_id); else said.set(b.tool_use_id, textOf([b])); }
+        const task = !b.is_error && stops.get(b.tool_use_id);
+        if (task) for (const [id, txt] of said) if (txt.split(/[^\w-]+/).includes(task)) ended.add(id);
+      }
     }
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const b of msg.content) {
         if (isWaiter(b)) armed.add(b.id);
+        if (b.type === 'tool_use' && b.name === 'TaskStop') stops.set(b.id, String((b.input && (b.input.task_id || b.input.shell_id)) || ''));
         // A wakeup never reports an end; it counts only inside the turn that set it.
         if (b.type === 'tool_use' && b.name === 'ScheduleWakeup') events.push({ wake: true });
         if (b.type === 'tool_use' && b.name === QUESTION_TOOL) events.push({ ask: true });
@@ -297,6 +316,16 @@ function analyze(transcriptPath) {
         if (b.type === 'tool_use' && b.input && typeof b.input.command === 'string') events.push({ cmd: b.input.command });
       }
     }
+  }
+
+  // only the harness's own records report one: a reply or a file that quotes the notice ends nothing
+  for (const line of lines) {
+    if (!line.includes('[Monitor expired after')) continue;
+    let d;
+    try { d = JSON.parse(line); } catch (e) { continue; }
+    const m = d.message;
+    const text = typeof d.content === 'string' ? d.content : d.attachment ? String(d.attachment.prompt || '') : m && m.role === 'user' && typeof m.content === 'string' ? m.content : '';
+    for (const e of text.matchAll(MONITOR_END)) for (const [id, txt] of said) if (txt.split(/[^\w-]+/).includes(e[1])) ended.add(id);
   }
 
   let last = events.length;

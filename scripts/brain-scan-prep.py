@@ -64,6 +64,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -226,7 +227,7 @@ def deep_checks(repo, rc, orders, mem_dir, prices=None):
     regs = sorted([p for d in ("coherence-scan", "kohaerenz-scan")
                    for p in (repo / "docs/research" / d).glob("register-*.md")], key=report_date)
     last_reg = report_date(regs[-1]) if regs else None
-    rule_files = [repo / "CLAUDE.md"] + sorted((repo / ".claude/rules").glob("*.md"))
+    rule_files = [repo / "CLAUDE.md"] + sorted((repo / ".claude/rules").rglob("*.md"))
     n = dated_lines_after([p for p in rule_files if p.is_file()], last_reg)
     if n >= NEW_RULES_MIN:
         since = f"since the last coherence register ({last_reg})" if last_reg else "and no coherence register yet"
@@ -264,6 +265,21 @@ def deep_checks(repo, rc, orders, mem_dir, prices=None):
 
 
 # ── machine checks ─────────────────────────────────────────────────────────
+# Sections an instance checklist may number its own way: their executor finds them by title or runs them by name
+# (the shared-memory agent; invariant-check in machine()).
+COVERED_BY_TITLE = re.compile(r"shared[ -]memory|invarian", re.I)
+
+
+def extra_sections(checklist, workflow):
+    """Numbered sections of the instance's checklist that no executor of the workflow names ("7c", "12").
+    Measured 2026-12-22: an instance had added 7c and 7d; the scan skipped both without a word, because the fixture
+    compares only the core template with the executor line."""
+    line = re.search(r"^// SECTION_EXECUTORS:(.*)$", workflow, re.M)
+    known = set(re.findall(r"(\w+)=", line.group(1))) if line else set()
+    return [f"{n}. {t.strip()}" for n, t in re.findall(r"^## (\d+[a-z]?)\.[ \t]+(.+)$", checklist, re.M)
+            if n not in known and not COVERED_BY_TITLE.search(t)]
+
+
 def run(cmd, cwd, timeout, env=None):
     try:
         p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
@@ -381,10 +397,16 @@ def map_root_cause(rc, out, *_):
     return []
 
 
+LEFTOVER_DAYS = 7
+
+
 def unread_logs(repo, core):
     """A log in .claude-state/ that no file but its writer names has no reader (audit-audit 2026-11-02, macOS instance:
     claim-gate, mdm-hint and three guard logs were written for weeks and read by nothing). A reader is any second file
-    under the brain's or the core's scripts/helpers/skills, or a stop-checks row whose recorder recorder-report reads."""
+    under the brain's or the core's scripts/helpers/skills, or a stop-checks row whose recorder recorder-report reads.
+    `<marker>.runs.jsonl` has one: local-machinery.py builds its name from the marker, no file spells it out. A log
+    nobody has written for LEFTOVER_DAYS days is no open question but what a removed check left behind: counted in one
+    INFO line. Measured 2026-12-23 on the macOS instance: 48 lines, 22 of them run traces, 13 leftovers."""
     state = repo / ".claude-state"
     if not state.is_dir():
         return []
@@ -408,14 +430,20 @@ def unread_logs(repo, core):
     for c in (cfg.get("checks") or []) if isinstance(cfg, dict) else []:
         if isinstance(c, dict) and c.get("mode") == "record" and c.get("marker"):
             read_by_report.add(c["marker"].lower() + ".jsonl")
+    left = []
     for log in sorted(state.glob("*.jsonl")) + sorted(state.glob("*.log")):
-        if log.stat().st_size == 0 or re.search(r"\.\d+\.jsonl$", log.name) or log.name in read_by_report:
+        if log.stat().st_size == 0 or re.search(r"\.(?:\d+|runs)\.jsonl$", log.name) or log.name in read_by_report:
             continue
         stem = log.name.rsplit(".", 1)[0]
         named = sum(1 for t in texts if log.name in t or f"'{stem}'" in t or f'"{stem}"' in t)
-        if named < 2:
+        if named < 2 and time.time() - log.stat().st_mtime > LEFTOVER_DAYS * 86400:
+            left.append(log)
+        elif named < 2:
             out.append(F("P2", f"log without a reader: .claude-state/{log.name} ({log.stat().st_size // 1024} KB) — "
                                "named by at most its writer; give it a reader (a scan job, recorder-report) or stop writing it"))
+    if left:
+        out.append(F("INFO", f"{len(left)} log(s) nobody has written for {LEFTOVER_DAYS} days and nothing reads "
+                             f"({sum(p.stat().st_size for p in left) // 1024} KB): {', '.join(p.name for p in left)} - left by removed checks"))
     return out
 
 
@@ -592,8 +620,8 @@ def render(rc, deep, orders_open, supp=None):
         for r in rc["earlier"]:
             L.append(f"- {r['state']}: `{r['key']}` ({r['severity']}, exit was {r['exit']}, seen {r['seen']}x) — {r['title']}")
         if rc["decision_due"]:
-            L += ["", "Seen twice without a fix — if this run finds them again they are operator decisions, "
-                      "not findings: " + ", ".join(f"`{k}`" for k in rc["decision_due"])]
+            L += ["", "Seen twice without a fix — if this run finds them again each is settled (source closed, "
+                      "accepted, or the operator's decision where they decide it better), not repeated: " + ", ".join(f"`{k}`" for k in rc["decision_due"])]
     L += ["", "## Ordered items (not executed by the scan — fixing happens in the session)", ""]
     L += [f"- {title_of(e)}" for e in orders_open] or ["None open."]
     L += ["", "## Deep check", ""]
@@ -667,6 +695,8 @@ def main(argv=None):
         "earlier": len(rc["earlier"]), "states": states,
         "decision_due": rc["decision_due"],
         "deep_check": deep,
+        "extra_sections": extra_sections(read(repo / "docs/maintenance/brain-scan-checklist.md"),
+                                         read(core / "workflows/brain-scan.js")),
         "ordered_open": len(oo),
         "machine_findings": len(findings),
         "machine_ok": sum(1 for f in findings if f["severity"] == "OK"),

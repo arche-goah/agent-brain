@@ -168,7 +168,12 @@ since_of() {
 # measured 2026-12-10 on the macOS instance, one GitHub degradation printed 20 WATCH-ERROR and 19 "readable again"
 # lines within minutes, one per repo and channel. Such a channel's .down file says `github`; outage_round (end of
 # each round) says ONE line for the outage and ONE when every such channel reads again (outage_round).
-OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|unexpected EOF'
+# A refused rate limit is such an outage (2026-12-22, macOS instance: over 40 lines in ten minutes, each waking the session).
+# It also slows this watch (`limited`): GitHub refused with "rate limit already exceeded" while its own counter still
+# showed over 3000 of 5000 calls free, so the budget guard below, which reads that counter, never slowed anything.
+RATE_RE='rate limit|abuse detection|HTTP 429|too many requests'   # the words ci-watch.sh reads (RL_RE)
+limited=0
+OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|unexpected EOF|'"$RATE_RE"
 OUT_FIRST=""
 call() {
   local full="$1" kind="$2" since="$3" down rc msg; shift 3
@@ -181,8 +186,9 @@ call() {
     fi
     return 0
   fi
+  msg=$(head -c 400 "$ERRF" | tr '\r\n\t' '   ' | cut -c1-160)
+  grep -qiE "$RATE_RE" <<<"$msg" && limited=1   # every round, not only the first: the refusal goes on
   if [[ ! -f "$down" ]]; then
-    msg=$(head -c 400 "$ERRF" | tr '\r\n\t' '   ' | cut -c1-160)
     [[ -n "${msg// /}" ]] || msg="gh exited $rc"
     if grep -qiE "$OUTAGE_RE" <<<"$msg"; then
       echo github > "$down"
@@ -350,7 +356,7 @@ gh_down=0
 if [[ -f "$OUT_ME" ]] && ! grep -qlx github "$KDIR"/*.down 2>/dev/null; then rm -f "$OUT_ME"; rmdir "$OUT_DIR" 2>/dev/null; fi
 while true; do
   SINCE=$(tr -d '\r\n' < "$CURSOR")
-  NEWEST="$SINCE"
+  NEWEST="$SINCE"; limited=0
   # Reachability first: a watcher whose every call fails (auth expired, network gone) prints
   # nothing and looks exactly like a quiet one. Said once per outage, not every round.
   if ! RL=$(gh api rate_limit 2>/dev/null); then
@@ -394,7 +400,7 @@ while true; do
   fi
   [[ "$INTERVAL" -eq 0 ]] && exit 0
   wait_s=$INTERVAL
-  [[ $slow -eq 1 ]] && wait_s=$((INTERVAL * STRETCH))
+  [[ $slow -eq 1 || $limited -eq 1 ]] && wait_s=$((INTERVAL * STRETCH))
   # A watcher outlives its session unless it checks: when the process that started it is
   # gone, exit (the EXIT trap frees the lock for the next arm).
   for (( slept = 0; slept < wait_s; slept += 5 )); do

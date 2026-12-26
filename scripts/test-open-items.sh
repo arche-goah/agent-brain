@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# covers: open-items
 # Fixture test for scripts/open-items.py — both directions, no network.
 # A fake shared-memory-inbox.py next to a copy of the script stands in for the real inbox;
 # --owner "" skips the PR search. Proves: the repeat counter (same session once, a new

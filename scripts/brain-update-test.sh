@@ -149,10 +149,9 @@ for v in 1.0.0 2.0.0; do
     mkdir -p "$SB/src/templates/rules-instance"; echo '{}' > "$SB/src/templates/rules-instance/demo-data.json"
     git -C "$SB/src" add templates
     # ... and the ledger reconcile (step 4e: a fresh run after the pin move)
-    # (with what it imports: the one JSON reader, the field grammar ledger_fields.py and the core's ledger-fields.json)
-    mkdir -p "$SB/src/scripts"; cp "$(dirname "$UPD")/ledger-reconcile.py" "$(dirname "$UPD")/ledger_fields.py" "$(dirname "$UPD")/json_file.py" "$SB/src/scripts/"
-    cp "$(dirname "$UPD")/../ledger-fields.json" "$SB/src/"
-    git -C "$SB/src" add scripts ledger-fields.json
+    # (its imports and JSON files follow by themselves, fixture_copy.py - the hand list here missed each new import)
+    (. "$HERE/fixture-lib.sh"; rm -f "$FIXTURE_COUNT_FILE"; fixture_copy_py "$SB/src" ledger-reconcile.py) || exit 1
+    git -C "$SB/src" add .
   fi
   git -C "$SB/src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$v"
   git -C "$SB/src" tag "v$v"
@@ -482,6 +481,25 @@ git -C "$SB/done13/core" checkout -q --detach v1.0.0; git -C "$SB/done13/core" -
 out=$(run_brain done13)
 case "$out" in *"alpha stack: !! feat/two"*"left out"*) ok "declared branches: all conflicting - the update names them" ;;
   *) bad "all conflicting: not named: $(printf %s "$out" | grep -a 'core\|alpha' | tr "\n" "|" | cut -c1-600)" ;; esac
+case "$out" in *"nothing left to stack"*) bad "all conflicting: the closing line says nothing is left" ;;
+  *"nothing stacked: "*"1 branch(es) left out"*) ok "  ... and the closing line says a branch still waits" ;;
+  *) bad "all conflicting: no closing line: $(printf %s "$out" | grep -a 'alpha stack' | tr "\n" "|")" ;; esac
+# a branch the release holds as ONE squash commit: its two commits in the old stack are not "lost" (no patch-id matches);
+# an octopus merge of the old stack is said as unchecked, git's warning is never read as file names
+g13 checkout -q -b feat/squash v1.0.0; echo s1 > "$W13/s1.txt"; g13 add s1.txt; g13 commit -q -m "squash part 1"
+echo s2 > "$W13/s2.txt"; g13 add s2.txt; g13 commit -q -m "squash part 2"; g13 push -q origin feat/squash
+for x in oa ob; do g13 checkout -q -b "$x" v1.0.0; echo "$x" > "$W13/$x.txt"; g13 add "$x.txt"; g13 commit -q -m "$x"; g13 push -q origin "$x"; done
+g13 checkout -q --detach v2.0.0; g13 merge -q --squash feat/squash >/dev/null; g13 commit -q -m "squashed (#1)"; g13 push -q origin HEAD:refs/heads/rel-squash
+printf '%s\n' '{"alpha":{"s":{"kind":"unreleased","core_branch":"feat/squash"}}}' > "$SB/alpha13/.claude/rules/local-machinery.json"
+c13 fetch -q origin; c13 checkout -q --detach origin/feat/squash; c13 commit -q --allow-empty -m "carried by nobody"
+c13 merge -q --no-ff -m octopus origin/oa origin/ob >/dev/null
+out=$("$PY" "$HERE/alpha_catch_up.py" --repo "$SB/alpha13" --rebuild origin/rel-squash 2>&1 | tr -d '\r')
+case "$out" in *"carries it: "*"squash part"*) bad "squashed branch: its commits are called lost: $(printf %s "$out" | tr "\n" "|")" ;;
+  *"carries it: "*" oa"*"nothing left to stack"*) ok "declared branches: commits the release holds as one squash are not called lost, others still are" ;;
+  *) bad "squashed branch: $(printf %s "$out" | tr "\n" "|")" ;; esac
+case "$out" in *"(diff:"*|*"warning:"*) bad "octopus merge: git's warning read as file names: $(printf %s "$out" | tr "\n" "|")" ;;
+  *"were not checked (a merge of 3 parents"*) ok "declared branches: an octopus merge is said as unchecked" ;;
+  *) bad "octopus merge: not named: $(printf %s "$out" | tr "\n" "|")" ;; esac
 [ "$(c13 worktree list | wc -l | tr -d " ")" = 1 ] && ok "declared branches: the build worktree is gone" || bad "worktree left: $(c13 worktree list)"
 
 rm -rf "$SB"

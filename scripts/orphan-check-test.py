@@ -89,6 +89,21 @@ check("more than five: five shown, the rest counted", "(+2 more)" in out and out
 rc, out = run(RECORDER, BARE, extra=("--min-age", str(17 * 3600)))
 check("--min-age moves the threshold", out == "", out)
 
+VERDICT = f"bash {REPO}/core/scripts/cached-verdict.sh fixtures --key ab --background-on-miss -- bash {REPO}/core/scripts/brain-selftest.sh"
+rc, out = run(f"  8001     1    01:08:12 {VERDICT}\n", REPO)
+check("the core's own background self-test, 68 min old, stays silent", out == "", out)
+rc, out = run(f"  8002     1    07:00:00 {VERDICT}\n", REPO)
+check("... after seven hours it hangs and is reported", "pid 8002" in out, out)
+rc, out = run(f"  8003     1    01:08:12 python {REPO}/x.py /cached-verdict.sh a --background-on-miss\n", REPO)
+check("another script that only names it is reported", "pid 8003" in out, out)
+hook = VERDICT.replace("core/scripts/cached", "core/helpers/../scripts/cached", 1)
+rc, out = run(f"  8004     1    01:08:12 {hook}\n", REPO)
+check("... and the same run as the session start spells its path stays silent", out == "", out)
+rc, out = run(f"  8005     1    01:08:12 bash /tmp/claude-1000/x/cached-verdict.sh a --background-on-miss -- sleep 9999\n", REPO)
+check("a copy left in a session's temp folder is reported (review of #1260)", "pid 8005" in out, out)
+rc, out = run(f"  8006     1    01:08:12 bash {REPO}/core/scripts/cached-verdict.sh a -- bash {REPO}/y.sh --background-on-miss\n", REPO)
+check("the flag behind the double dash belongs to the measured command: reported", "pid 8006" in out, out)
+
 r = subprocess.run([sys.executable, S, "--repo", BARE], capture_output=True, text=True,
                    encoding="utf-8", env={**os.environ, "PATH": T})
 check("no ps on the system says NOT checked, never silence", "NOT checked" in r.stdout, r.stdout)

@@ -141,15 +141,6 @@
       ]
     },
     {
-      "label": "RECALL",
-      "marker": "RECALL-GATE",
-      "cmd": "core/helpers/recall-gate.cjs",
-      "mode": "record",
-      "args": [
-        "--record"
-      ]
-    },
-    {
       "label": "ABSENCE",
       "marker": "ABSENCE-GATE",
       "subagent": true,
@@ -190,12 +181,11 @@
       "label": "HAND STEP",
       "marker": "HAND-STEP-GATE",
       "cmd": "core/helpers/hand-step-gate.cjs",
-      "mode": "block",
-      "_note": "Inert without .claude/rules/hand-steps.json (template next to this file).",
+      "mode": "record",
+      "_note": "Inert without .claude/rules/hand-steps.json (template next to this file). A recorder since 2026-12-23: it judges by words, and the case-by-case reading of one brain (2026-12-14) found 17 target cases and none held; blocking is the operator's decision per brain.",
       "extract": "not theirs to take:\\s*([\\s\\S]+)",
       "template": "A hand step for the operator that is not theirs to take: {1}",
-      "maxLength": 240,
-      "required": true
+      "maxLength": 240
     },
     {
       "label": "IDLE",
@@ -246,12 +236,11 @@
       "label": "STALE PEER",
       "marker": "PEER-SESSION-GATE",
       "cmd": "core/helpers/peer-session-gate.cjs",
-      "mode": "block",
+      "mode": "record",
       "extract": "measures only this one: ([^\\n]+)",
       "template": "No other session runs here any more: \"{1}\" - measure it fresh or drop the sentence",
       "maxLength": 120,
-      "required": true,
-      "_note": "Carrier of 'a peer's state counts once it is measured' (rules/thinking-protocol.md rule 0, freshness): the closing reply names a peer session as running or holding a claim while parallel-sessions.sh measures only this one. Words in the operator's language: .claude/rules/peer-session.json."
+      "_note": "A recorder since 2026-12-23: it judges by words, and one brain's reading (2026-12-14) found two holds, one of them a mixed-up name, and no real miss; blocking is the operator's decision per brain. Carrier of 'a peer's state counts once it is measured' (rules/thinking-protocol.md rule 0, freshness): the closing reply names a peer session as running or holding a claim while parallel-sessions.sh measures only this one. Words in the operator's language: .claude/rules/peer-session.json."
     },
     {
       "label": "PEER TALK",
@@ -271,7 +260,7 @@
       "args": ["stop"],
       "mode": "block",
       "onReissue": "run",
-      "template": "The mode question is owed: ask the remaining questions at once, then the mode question last",
+      "template": "The mode question is owed: ask the rest at once, make the dialogs, then the mode question alone",
       "maxLength": 120,
       "_note": "Carrier of 'the mode question comes last' (2026-11-23: an operator asked what was open in an autonomous run; three question rounds and about 40 work calls, no mode question): a turn end with the mode question owed after an answered round in a dialog the operator opened is held once per round. Its work-call half runs inside autonomous-gate.cjs."
     },
@@ -316,6 +305,17 @@
       "extract": "finished \\(\"([^\"]+)\"\\) after code changed this turn \\(([^)]+)\\)",
       "template": "\"{1}\" after changes to {2} - load verification-before-completion and check first",
       "maxLength": 160
+    },
+    {
+      "label": "HANDOVER",
+      "marker": "HANDOVER-CONTEXT",
+      "cmd": "core/helpers/compact-handover.cjs",
+      "args": ["stop"],
+      "mode": "block",
+      "extract": "context (\\d+k) tokens",
+      "template": "Context {1} - write and mark the handover, then the session compacts and goes on",
+      "maxLength": 100,
+      "_note": "Asks for the handover the auto-compaction waits for. Does nothing without .claude/rules/handover-context.json (docs/handover-compaction.md)."
     }
   ]
 }

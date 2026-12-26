@@ -949,6 +949,32 @@ def main() -> int:
         check("--push: the pushed pages are the ones the generator writes",
               not g(a_dir, "status", "--short", "--untracked-files=no").stdout, g(a_dir, "diff").stdout)
 
+        # the ref moves while the push is received: git names that race with another reason than "fetch first"
+        g(b_dir, "pull", "-q")
+        (b_dir / "core" / "side.md").write_text("side\n", encoding="utf-8")
+        g(b_dir, "add", "-A"); g(b_dir, "commit", "-qm", "side"); g(b_dir, "push", "-q", "origin", "HEAD:refs/heads/side")
+        receive = origin / "hooks" / "pre-receive"
+        receive.parent.mkdir(exist_ok=True)
+        receive.write_bytes(("#!/bin/sh\n[ -e moved ] && exit 0\n: > moved\nunset GIT_QUARANTINE_PATH\n"
+                             "git update-ref refs/heads/main refs/heads/side\n").encode("utf-8"))
+        receive.chmod(0o755)
+        r = req(a_dir, "Push lock", "--push")
+        check("--push: a ref that moves during the push is a race, tried again",
+              r.returncode == 0 and "after 1 rebase(s)" in r.stdout and remote("core/side.md").returncode == 0, r.stdout + r.stderr)
+        receive.unlink()
+
+        # another session commits in the SAME checkout between the post's commit and its push, and the push is raced
+        race(1, 'n=9; ' + other + f'\ncd "{a_dir.as_posix()}" && echo theirs > core/foreign.md && git add core/foreign.md '
+                '&& git commit -qm foreign -- core/foreign.md')
+        r = req(a_dir, "Push foreign", "--push")
+        check("--push: another session's commit in this checkout stops it, exit 3",
+              r.returncode == 3 and "another session committed" in r.stdout, r.stdout + r.stderr)
+        check("--push: that commit is neither pushed nor changed", remote("core/foreign.md").returncode != 0
+              and g(a_dir, "show", "--name-only", "--format=%s", "HEAD").stdout.split() == ["foreign", "core/foreign.md"],
+              g(a_dir, "log", "--stat", "-3").stdout)
+        g(a_dir, "reset", "-q", "--hard", "@{u}")
+        g(a_dir, "pull", "-q")
+
         # a conflict outside the generated pages is never resolved here: both sides write the same entry file
         race(1, f'cd "{b_dir.as_posix()}" && git pull -q && echo theirs > core/request-push-three-{STATE}.md && git add -A '
                 '&& git commit -qm theirs && git push -q')
@@ -968,13 +994,53 @@ def main() -> int:
         check("--push: refused over another session's changed file, nothing written",
               r.returncode == 2 and "changed files" in r.stdout and files(b_dir) == before, r.stdout + r.stderr)
         g(b_dir, "checkout", "-q", "--", "core/LOG.md")
-        # no race: the remote refuses. One try, no rebase
+        # no race: the remote refuses, in the words of one. One try, no rebase (review of #1141: six)
         hook = origin / "hooks" / "pre-receive"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_bytes(("#!/bin/sh\necho no right to push >&2\nexit 1\n").encode("utf-8"))
+        hook.write_bytes(("#!/bin/sh\necho try >> tries\necho 'no right to push: fetch first, failed to update ref' >&2\n"
+                         "exit 1\n").encode("utf-8"))
         hook.chmod(0o755)
         r = req(b_dir, "Push six", "--push", me="alex-mac")
         check("--push: a refusal by the remote is named, exit 3", r.returncode == 3 and "NOT pushed" in r.stdout, r.stdout + r.stderr)
+        tries = (origin / "tries").read_text(encoding="utf-8").count("try")
+        check("--push: a refusal that only sounds like a race is tried once", tries == 1, f"{tries} tries")
+    # no --push, two sessions in one checkout (2026-12-22, measured on the Windows instance: the commit list named three
+    # files of another session's unsaved entry): the list names what THIS run wrote, and says what was changed before it
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                  ["config", "core.autocrlf", "false"]):
+            subprocess.run(["git", "-C", str(repo), *c], capture_output=True)
+        for area in ("core", "web"):
+            (repo / area).mkdir()
+            (repo / area / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        (repo / "parties.json").write_text(json.dumps({"people": {
+            "kim": {"github": "k", "devices": {"kim-pc": {"os": "windows"}}},
+            "alex": {"github": "a", "devices": {"alex-mac": {"os": "macos"}}}}}), encoding="utf-8")
+        subprocess.run([sys.executable, str(HERE / "shared-memory-index.py"), "--repo", str(repo), "--write"], capture_output=True)
+        for c in (["add", "-A"], ["commit", "-qm", "seed"]):
+            subprocess.run(["git", "-C", str(repo), *c], capture_output=True)
+        alone = post(repo, "request", "--area", "web", "--to", "kim-pc", "--title", "Theirs unsaved", "--body", "x", me="alex-mac")
+        (repo / "web" / "draft.txt").write_text("their draft\n", encoding="utf-8")
+        r = post(repo, "note", "--area", "core", "--to", "alex-mac", "--title", "Mine", "--body", "y")
+        mine, theirs = f"core/note-mine-{STATE}.md", f"web/request-theirs-unsaved-{STATE}.md"
+        lines = r.stdout.splitlines()
+        listed = {l.strip() for l in lines if l.startswith("  ")}
+        nxt = next((l for l in lines if l.startswith("next: git -C ")), "")
+        check("two sessions, no --push: the list names this run's entry, its LOG and the index pages it wrote",
+              alone.returncode == 0 and r.returncode == 0 and {mine, "core/LOG.md", "core/INDEX.md", "INDEX.md"} <= listed,
+              alone.stdout + alone.stderr + r.stdout + r.stderr)
+        check("  ... and not another session's unsaved files, in the list or in the next line",
+              not {theirs, "web/LOG.md", "web/draft.txt"} & listed and mine in nxt and "web/" not in nxt, r.stdout)
+        check("  ... which it names as left out", any(l.startswith("not written by this run, left out: ") and theirs in l
+                                                       and "web/draft.txt" in l for l in lines), r.stdout)
+        check("  ... and the root index both wrote stays in the list, named as carrying both",
+              "INDEX.md" in listed and any(l.startswith("changed here before this run too: ")
+                                           and "INDEX.md" in l.split(": ", 1)[1].split(" - ")[0].split(", ") for l in lines),
+              r.stdout)
+        check("control: alone in a clean checkout neither line is printed",
+              "left out" not in alone.stdout and "before this run too" not in alone.stdout and f"  {theirs}" in alone.stdout,
+              alone.stdout)
     print("shared-memory-post: all cases pass" if not fails else f"shared-memory-post: {fails} FAILURES")
     return 1 if fails else 0
 

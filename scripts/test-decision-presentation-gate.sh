@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: decision-presentation-gate
+# covers: decision-presentation-gate check-scope
 # Fixture for helpers/decision-presentation-gate.cjs - both directions.
 # The must-block case is the incident (2026-10-26, Windows instance): asked "is anything open for
 # me?", the reply listed four operator decisions in prose without a question mark.
@@ -195,4 +195,38 @@ check "the deferred order's own turn owes no decisions" "$T/dfr1.jsonl" "$B" all
 check "a timer turn inside the deferred window owes no decisions" "$T/dfr2.jsonl" "$B" allow
 { user "work through the open points autonomously"; user "what is open for me? and once you are ready for the train build, put the train-build question to me"; asst "Two decisions are open: the worktrees and the release."; } > "$T/dfr3.jsonl"
 check "a prompt that asks what is open AND defers still owes the question tool" "$T/dfr3.jsonl" "$B" block
+# A topic session counts only the ledgers inside the paths it claimed (2026-12-21, macOS instance: asked "did you need
+# anything else in TD?" in a light-installation session, the check demanded three website decisions from another topic's
+# ledger; the operator: "is that your topic?"). A session without claims still sees every ledger.
+TS="$T/topic"; mkdir -p "$TS/.claude/rules" "$TS/docs/web" "$TS/docs/light" "$TS/.claude-state/session-areas"
+printf '%s\n' '{"ledgers":["docs/web/open.md","docs/light/open.md"]}' > "$TS/.claude/rules/ledgers.json"
+printf '%s\n' '- [ ] Phone layout of the start page' '  - class: decision' '  - circle: B' > "$TS/docs/web/open.md"
+printf '%s\n' '- [ ] Tune the fade' '  - class: todo' > "$TS/docs/light/open.md"
+claim() { printf '{"id":"%s","areas":{},"claims":[{"path":"%s","note":"topic"}],"told":[]}' "$1" "$(native "$2")" > "$TS/.claude-state/session-areas/$1.json"; }
+claim s-light "$TS/docs/light"; claim s-web "$TS/docs/web"
+checks() { # $1 label, $2 transcript, $3 session id, $4 block|allow
+  local out
+  out=$(printf '{"transcript_path":"%s","cwd":"%s","session_id":"%s"}' "$(native "$2")" "$(native "$TS")" "$3" | CLAUDE_PROJECT_DIR="$(native "$TS")" node "$(native "$G")" 2>&1)
+  case "$out" in
+    *'"decision":"block"'*) [ "$4" = block ] && ok "$1 blocks" || bad "$1 blocked: ${out:0:160}";;
+    *) [ "$4" = allow ] && ok "$1 allows" || bad "$1 did NOT block: '${out:0:160}'";;
+  esac
+}
+f="$T/topic.jsonl"; { user "fade done"; asst "done"; user "anything open for me?"; asst "Nothing for the light."; } > "$f"
+checks "a topic session: another topic's decision does not count" "$f" s-light allow
+checks "the topic session that claimed that ledger still owes it (control)" "$f" s-web block
+checks "a session without claims still sees every ledger (control)" "$f" s-none block
+# Review of #1147: claims that cover no registered ledger name no topic of this brain - a project repo outside it, or a
+# few files inside it (measured 2026-12-22: a live session claimed three hook files) - and counted no ledger at all.
+mkdir -p "$T/project"; claim s-outside "$T/project"; claim s-files "$TS/scripts/x-gate.cjs"; claim s-below "$TS/docs/web/drafts"
+checks "claims that all lie outside the brain leave every ledger counted" "$f" s-outside block
+checks "a claim on files inside the brain without a ledger leaves every ledger counted" "$f" s-files block
+checks "a claim on a folder below the ledger leaves every ledger counted" "$f" s-below block
+# ... and on win32 the comparison ignores the case (a lower-case drive letter); the platform is forced, the folders are real
+count() { node -e 'Object.defineProperty(process, "platform", { value: process.argv[4] });
+  process.stdout.write(String(require(process.argv[1]).ledgerDecisions(process.argv[2], process.argv[3]).length))' "$(native "$G")" "$(native "$TS")" "$1" "$2"; }
+claim s-LIGHT "$TS/DOCS/LIGHT"
+[ "$(count s-LIGHT win32)" = 0 ] && ok "win32: a claim in another case still names its topic" || bad "win32: a claim in another case read as no topic ($(count s-LIGHT win32))"
+claim s-WEB "$TS/DOCS/WEB"
+[ "$(count s-WEB win32)" = 1 ] && ok "win32: the topic's own decision counts under a claim in another case" || bad "win32: the topic's own decision is lost ($(count s-WEB win32))"
 [ "$fail" = 0 ] && echo "decision-presentation-gate: all cases pass" || { echo "decision-presentation-gate: FAILURES"; exit 1; }

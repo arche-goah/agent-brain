@@ -53,7 +53,8 @@ jobs:
       - name: mutation probe (changed pairs on a PR, every pair on a train, the schedule and by hand)
         if: steps.proven.outputs.same != 'true'
         env:
-          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+          # HEAD^1 is the base only on the merge commit actions/checkout takes by itself: a job with its own `ref:` needs another one
+          BASE: ${{ github.base_ref && 'HEAD^1' || '' }}
           FULL: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'train/') }}
         run: |
           if [ "$FULL" = "true" ] || [ -z "$BASE" ]; then
@@ -61,3 +62,8 @@ jobs:
           else
             python3 scripts/mutation-probe.py --jobs 4 --changed "$BASE" --main-ref "$BASE" --json "$RUNNER_TEMP/mutation-probe.json"
           fi
+      # A gate this PR changes still holds what the base's version held: random commands to both (scripts/gate-floor.cjs).
+      # The probe above breaks a gate as a whole; ten commands lost by finer rules passed it and every suite (#1287, #1291).
+      - name: gate floor (changed gates against the base)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proven.outputs.same != 'true' }}
+        run: node scripts/gate-floor.cjs --changed --base HEAD^1 --seconds 60 --seed "$GITHUB_RUN_NUMBER"

@@ -51,20 +51,23 @@ STAMP=".claude-state/brain-check.stamp"
 if [ "${1:-}" = "--cached" ]; then
   mkdir -p .claude-state
   OUT=".claude-state/brain-check.brief"
+  next="the next run is measuring in the background"
+  [ -n "${BRAIN_CHECK_NO_RUN:-}" ] && next="no new run started, this is no session start"
   if [ -s "$OUT" ]; then
     cat "$OUT"
-    echo "   (brain-check: result of $(cat "$STAMP" 2>/dev/null || echo 'an earlier start'); the next run is measuring in the background)"
+    echo "   (brain-check: result of $(cat "$STAMP" 2>/dev/null || echo 'an earlier start'); $next)"
     # A reused result can be overtaken by a commit made after it (measured 2026-10-28 on the
     # macOS instance: a self-test red at 12:44, fixed at 13:00, still read FAILURE at the 13:48
     # start). Count the commits since the run; the reader then knows a finding may be fixed.
     since=$(cat "$STAMP.epoch" 2>/dev/null)
     if [ -n "$since" ]; then
       newer=$(git log -n 200 --format=%ct 2>/dev/null | awk -v s="$since" '$1 > s' | wc -l | tr -d ' ')
-      [ "${newer:-0}" -gt 0 ] && echo "   ($newer commit(s) since that result — a finding above may be fixed already; the background run re-measures)"
+      [ "${newer:-0}" -gt 0 ] && echo "   ($newer commit(s) since that result — a finding above may be fixed already; the next run re-measures)"
     fi
-  else
+  elif [ -z "${BRAIN_CHECK_NO_RUN:-}" ]; then
     echo "brain-check: first run measuring in the background — its result comes at the next session start"
   fi
+  [ -n "${BRAIN_CHECK_NO_RUN:-}" ] && exit 0
   # $$ in the temporary name: two sessions starting together must not write into one file.
   ( BRAIN_SELFTEST_BG=1 bash "$HERE/brain-check.sh" --brief > "$OUT.$$" 2>/dev/null
     mv -f "$OUT.$$" "$OUT" ) >/dev/null 2>&1 &
@@ -82,8 +85,27 @@ else
   fric_out=$("$PY" "$HERE/brain-friction.py" "$ROOT" 2>&1) || rc=1
 fi
 mkdir -p .claude-state
-date '+%Y-%m-%d %H:%M' > "$STAMP"
-date +%s > "$STAMP.epoch"
+# The stamp is the time of the MEASUREMENT. A result served from before ("this is the previous result, measured 7h ago",
+# cached-verdict.sh) took the time of the serving: a red of the morning read as fresh in the evening (2026-12-23).
+# Its age not readable: no stamp, the start then says "an earlier start"; "now" would call an old red fresh (review of #1288).
+at=$(date +%s)
+old=$(printf '%s\n' "$self_out" | sed -nE '/^   \(reused: .*previous result, measured /{s/.*previous result, measured ([^ ]*) ago.*/=\1/;p;}' | head -1)
+n="${old#=}"; n="${n%?}"
+case "$old" in
+  '') ;;
+  =*[!0-9]*[smh]|=[smh]) at="";;
+  *s) at=$((at - n));;
+  *m) at=$((at - n * 60));;
+  *h) at=$((at - n * 3600));;
+  *) at="";;
+esac
+if [ -n "$at" ]; then
+  # GNU first: its `date -r` reads a FILE of that name; BSD refuses `-d @`
+  { date -d "@$at" '+%Y-%m-%d %H:%M' 2>/dev/null || date -r "$at" '+%Y-%m-%d %H:%M'; } > "$STAMP"
+  echo "$at" > "$STAMP.epoch"
+else
+  rm -f "$STAMP" "$STAMP.epoch"
+fi
 
 if [ "${1:-}" != "--brief" ]; then
   printf '%s\n\n%s\n' "$self_out" "$fric_out"

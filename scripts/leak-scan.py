@@ -30,7 +30,9 @@ CI logs of a public repo are public. LEAK_NAMES_REQUIRED=1 makes a missing list 
 names check had no list there.
 
 Deliberately allowed: loopback, 0.0.0.0, the RFC 5737 documentation ranges (192.0.2.x,
-198.51.100.x, 203.0.113.x) and RFC 3849 (2001:db8::) — those exist to be written down.
+198.51.100.x, 203.0.113.x) and RFC 3849 (2001:db8::) — those exist to be written down. Also the base
+addresses of the three RFC1918 ranges, bare or with the range's own prefix (10.0.0.0/8, 172.16.0.0/12,
+192.168.0.0/16): they name the range, nobody's network. A narrower prefix is a finding.
 
 Usage: scripts/leak-scan.py [--json] [--root DIR] [--only PATH ...] [--commits RANGE] [--text FILE ...]
 Exit 0 = clean, 1 = findings, 2 = bad --root, or no watch list while LEAK_NAMES_REQUIRED=1.
@@ -43,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,17 +118,24 @@ def _mask_accounts(line: str) -> str:
 
 # /Users/Shared is a real macOS system path used for IPC with the console, not a
 # person's home directory.
-ALLOWED_PATHS = re.compile(r"^/Users/Shared\b")
+# The Windows spelling is scanned too since 2026-12-08; the core's docs name its traps with placeholders behind a
+# backslash or a drive (`C:\Users\First Last`, an 8.3 `ABCDEF~1`, `x`, `...`, `someone`), and Windows has two folders of its own there.
+# Those whole names, never a prefix of a longer one, are no person; a full stop behind one ends the sentence.
+ALLOWED_PATHS = re.compile(r"^(?:[A-Za-z]:)?(?:[\\/]{1,2}[Uu]sers[\\/]{1,2}Shared"
+                           r"|(?:(?<=:)[\\/]{1,2}|\\{1,2})[Uu]sers[\\/]{1,2}(?:[A-Za-z]|\.{3}|First|ABCDEF|someone|username|Public|Default))\.*$")
 
 # RFC 7042 reserves 00:00:5E:00:53:xx for documentation. An example MAC has to be
 # written down somewhere, and this is the range that exists for it.
-ALLOWED_MACS = re.compile(r"^00:00:5[eE]:00:53:", re.I)
+ALLOWED_MACS = re.compile(r"^(?:[0-9A-F]{2}[:-])?00([:-])00(?:\1)5E\1(?:00\1)53\1", re.I)
 
 # Two RFC1918 addresses stay allowed here because they are technical CONSTANTS, not
 # somebody's network: 172.17.0.1 is Docker's default bridge gateway, and 192.168.88.1 is
 # MikroTik's factory default address — the address a fresh board answers on, which is
 # the entire point of the bootstrap example. Rewriting them to a documentation range
 # would make the documentation wrong.
+# The base addresses of the three RFC1918 ranges name the ranges themselves (a firewall rule, a doc sentence), nobody's
+# network; exactly these three, bare or with the range's own prefix or dotted mask - a narrower one (/24) names a subnet.
+RANGE_BASES = re.compile(r"(?:10\.0\.0\.0(?:/8|/255\.0\.0\.0)?|172\.16\.0\.0(?:/12|/255\.240\.0\.0)?|192\.168\.0\.0(?:/16|/255\.255\.0\.0)?)(?!\.?\d|/\d)")
 ALLOWED_IPS = re.compile(
     r"^(127\.|0\.0\.0\.0|255\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|"
     r"224\.|239\.|2\.4\.|1\.0\.0\.0|1\.1\.1\.1|172\.17\.0\.1$|192\.168\.88\.1$)"
@@ -140,16 +150,92 @@ CHECKS = [
         r"|192\.168(?:\.\d{1,3}){2}"
         r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
         r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2})\b")),
-    ("mac", re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")),
-    ("home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")),
-    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")),
+    # Windows spellings too (weak-checks run 2026-11-29: `C:\Users\<name>`, the MAC `3C-22-FB-11-22-33` and an IPv6 ULA
+    # `fd12:3456:789a::1` all gave 0 findings; the core has a Windows instance).
+    # Windows review of #869 (2026-12-08) on the first form: a time-like `fcNN:NN:NN` read as a ULA and a six-byte dash
+    # hex dump as a MAC. So: six bytes, and a longer run (a fingerprint, a dump) is no MAC. Seven still are one: `12:<mac>`
+    # is what grep prints. Only a WHOLE byte behind the same sign makes a run longer - `mac:<mac>`, `node-<mac>`,
+    # `<mac>-eth0` and `<mac>:8080` stay finds (own read of #1297: one hex letter next to the sign hid the address).
+    # The dash form only in upper case, the way Windows prints a MAC (ipconfig, getmac, Get-NetAdapter), and with a
+    # letter in it, or `24-12-26-10-11-12` in a file name is one - an upper-case six-byte dash dump still reads as one,
+    # and an all-digit dash MAC does not (named limits). A ULA only in fd00::/8 (fc00::/8 is unassigned), only in a whole
+    # IPv6 shape (a `::`, or eight groups) and with a digit, or `fdab::add` is one. The home path also in lower case behind
+    # backslashes or a drive (a lower-case `/users/<name>` is a URL path, not a home) and JSON-escaped; the name in
+    # every script, or one with an umlaut ends at it.
+    ("mac", re.compile(r"(?<!\b[0-9A-Fa-f]{2}:)\b(?:[0-9A-Fa-f]{2}:){5,6}[0-9A-Fa-f]{2}\b(?!:[0-9A-Fa-f]{2}\b)"
+                       r"|(?<!\b[0-9A-F]{2}-)\b(?=[0-9-]{0,20}[A-F])(?:[0-9A-F]{2}-){5,6}[0-9A-F]{2}\b(?!-[0-9A-F]{2}\b)")),
+    ("ipv6_ula", re.compile(r"\b(?=[0-9a-fA-F:]{0,39}\d)[fF][dD][0-9a-fA-F]{2}(?:(?::[0-9a-fA-F]{1,4}){7}"
+                            r"|(?::[0-9a-fA-F]{1,4}){0,6}::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5})?)"
+                            r"(?!\w|:[0-9a-fA-F:])")),
+    ("home_path", re.compile(r"(?i:(?:\b[A-Z]:|/mnt/[a-z])[\\/]{1,2}users[\\/]{1,2})[\w.-]+"
+                             r"|[\\/]{1,2}(?:Users|home)[\\/]{1,2}[\w.-]+|\\{1,2}users\\{1,2}[\w.-]+")),
+    # the part from the @ on is optional, a match without one is a bare run and dropped in scan(): a long run with no @
+    # (an embedded mesh or data blob on one line) is read once, not again from every character, and an address glued
+    # behind another one is still read. A domain label takes the letters and digits of every script, not ASCII alone
+    # (2026-12-23): under a domain with an umlaut the match ended before the umlaut and the rest carried no @, so such
+    # an address was no finding at all. The underscore stays out as before (`A@B_inv.dot` in code is no address).
+    # The part before the @ takes them too: a name that ends in an accented letter, or is written in Cyrillic, left no
+    # part before the @ and was no finding either (second read of #1262).
+    ("email", re.compile(r"[\w.%+-]+(?:@(?:(?!_)[\w-])+(?:\.(?:(?!_)[\w-])+)*\.[^\W\d_]{2,})?")),
 ]
+# zero width non-joiner and joiner (inside words of Persian and Indic scripts); soft hyphen, zero width space and word
+# joiner (copies from web pages)
+_INSIDE_A_WORD = "\u200c\u200d\u00ad\u200b\u2060"
+# What a mark is read as: a letter for the pattern and for the classes of the allow list, and one that no reserved name
+# is spelled with. Read as a plain a, a domain written like a reserved name with a mark where its a stands was read as
+# that name and passed (second read of this change, 2026-12-23). U+00AA has no other case, so ignoring case changes nothing.
+_AS_LETTER = "\u00aa"
+
+
+def _mail_text(line):
+    """A line as the mail check reads it: (the composed text, the same text with every mark that belongs to a letter
+    read as a letter). Both have the same length, so the span of a match on the second cuts the first.
+
+    A letter written with a combining mark (macOS file names, some copies) is the same letter: the line is composed
+    first, or the match ends at the mark and the address is no finding. A mark that has no composed form (the vowel
+    signs of Indic scripts) is read as a letter where it follows a letter or a digit, an invisible character of
+    _INSIDE_A_WORD where it stands between two of them. Anywhere else they stay what they are, and so do the marks that
+    belong to no word at all, a variation selector and an enclosing mark: the selector behind an emoji in front of an
+    address is no part of its name, a keycap no name, a soft hyphen behind an address none of its domain.
+    """
+    text = unicodedata.normalize("NFC", line)
+    if text.isascii():
+        return text, text
+    # Behind an invisible character the word goes on when what follows, past further invisible characters, is a letter,
+    # a digit, the @ (the end of a name is still inside the address) or the full stop in front of the next label. Read
+    # in one pass from the end, so a long run of them is read once.
+    goes_on = [False] * (len(text) + 1)
+    if any(c in text for c in _INSIDE_A_WORD):
+        for i in range(len(text) - 1, -1, -1):
+            c = text[i]
+            goes_on[i] = goes_on[i + 1] if c in _INSIDE_A_WORD else (
+                c.isalnum() or c == "@" or (c == "." and text[i + 1:i + 2].isalnum()))
+    read, in_word = [], False
+    for i, c in enumerate(text):
+        kind = unicodedata.category(c)
+        if kind[0] == "M":
+            in_word = in_word and kind != "Me" and not ("\ufe00" <= c <= "\ufe0f" or "\U000e0100" <= c <= "\U000e01ef")
+            read.append(_AS_LETTER if in_word else c)
+        elif c in _INSIDE_A_WORD:
+            in_word = in_word and goes_on[i + 1]
+            read.append(_AS_LETTER if in_word else c)
+        else:
+            read.append(c)
+            in_word = c.isalnum()
+    return text, "".join(read)
 # Addresses that identify nobody: GitHub's noreply forms (the account id is public anyway),
 # the git SSH user, bots, and the RFC 2606 / RFC 6761 reserved names.
+# Asked with the lower-cased text, never with IGNORECASE: that flag lets the dotless i, the dotted capital I and the long
+# s stand for i and s, and since a domain is read in every script a look-alike of an allowed name (a GitHub name with a
+# dotless i) passed as that name (measured 2026-12-23).
 ALLOWED_EMAILS = re.compile(
     r"^(?:\d+\+[\w.-]+@users\.noreply\.github\.com|[\w.-]+@users\.noreply\.github\.com"
     r"|(?:noreply|support|git)@github\.com|noreply@anthropic\.com"
-    r"|.*@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|invalid|test|localhost))$", re.I)
+    r"|.*@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|invalid|test|localhost)"
+    # file names, not addresses: `Maker@Type.gdtf` (lamp files), `logo@2x.png`. Only endings that are no top-level domain
+    # (IANA root zone, read 2026-12-23) - .py, .sh, .md, .zip and .mov are, they stay findings,
+    # and so does an address inside a longer name (`a@mail.net.xml`).
+    r"|[^@]*@[\w-]+\.(?:gdtf|mvr|pxml|xml|png|jpe?g|gif|webp|svg))$")
 # Empty lists must contribute NO pattern — "|".join([]) compiles to "" and an
 # empty regex matches every line (measured while building this: full-tree false red).
 def add_instance_checks(root):
@@ -243,6 +329,13 @@ def main() -> int:
                          "untracked file is no part of the commit, a blob cleaned only in the tree still is)")
     args = ap.parse_args()
 
+    # A finding is printed whatever the console can show. A Windows pipe is in the ANSI code page: a match in another
+    # script (a domain in Cyrillic, a watched name) ended the report with a traceback after the findings before it
+    # (measured 2026-12-23). What the stream cannot carry goes out as \uXXXX.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     global ROOT
     if args.root:
         ROOT = Path(args.root).resolve()
@@ -272,16 +365,26 @@ def main() -> int:
     def scan(lines, where):
         for lineno, line in enumerate(lines, 1):
             for name, pattern in CHECKS:
+                if name == "email" and "@" not in line:
+                    continue
                 text = _mask_accounts(line) if name in ("person", "instance") else line
-                for match in pattern.finditer(text):
-                    hit = match.group(0)
-                    if name == "private_ip" and ALLOWED_IPS.match(hit):
+                read = text
+                if name == "email":
+                    text, read = _mail_text(text)
+                for match in pattern.finditer(read):
+                    hit = text[match.start():match.end()]
+                    if name == "private_ip" and (ALLOWED_IPS.match(hit) or RANGE_BASES.match(line, match.start())):
                         continue
                     if name == "home_path" and ALLOWED_PATHS.match(hit):
                         continue
+                    if name == "ipv6_ula" and hit.lower() == "fd00::":  # the range itself (fd00::/8), nobody's net
+                        continue
                     if name == "mac" and ALLOWED_MACS.match(hit):
                         continue
-                    if name == "email" and ALLOWED_EMAILS.match(hit):
+                    # the allow list reads what the pattern read: with the marks as letters, or a file name or a
+                    # reserved name with a vowel sign in it is no longer known to it
+                    if name == "email" and ("@" not in hit
+                                            or ALLOWED_EMAILS.match(read[match.start():match.end()].lower())):
                         continue
                     if REDACT and name in ("person", "instance", "email"):
                         hit = f"<redacted {len(hit)} chars>"

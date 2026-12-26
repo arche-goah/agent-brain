@@ -9,6 +9,13 @@ carrier that is replaced gets a new entry that names the old one under `related`
 Copy this file to the path the instance names as `carrier_register` in
 `.claude/rules/root-cause-patterns.json` (default `docs/maintenance/carrier-register.md`).
 
+A case written through `scripts/case-register.py new` carries more fields: `class`, `way`
+(root-now | agent | todo | limit | operator, with its reason), `thinking`, `check` (a reading command
+that exits 0 once the symptom is gone), `should-have` (the check that should have caught it, with
+its weakness class from `docs/check-weakness-classes.md`), and a measured `status` with its `recheck`
+date — `case-register.py check` runs the due checks, so a case marked effective whose symptom returns
+falls back to open. The fields below stay the same.
+
 ## YYYY-MM-DD — <the incident in one line>
 id: <stable slug>
 incident: <what happened, where (session, PR, file:line)>

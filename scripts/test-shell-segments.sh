@@ -19,6 +19,8 @@ eq "a subshell splits (control)" 'echo $(git log) (cd x)' '["echo","git log)","c
 wt() { node -e 'const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets(process.argv[2]).sort()))' "$S" "$1"; }
 te() { local got; got="$(wt "$2")"; [ "$got" = "$3" ] && ok "$1" || bad "$1: got $got, wanted $3"; }
 te "a redirection is a target" 'make > build/out.log 2>&1' '["build/out.log"]'
+# deep read of #1143: from the second file on, forEach's index counted as proven and the unresolved word became a target
+te "an unresolved word is no target behind another file either" 'mkdir -p out/a "$OUT/b"; rm -f out/c "$TMPDIR/d"; ls | tee out/e "$LOG"' '["out/a","out/c","out/e"]'
 te "an append and tee are targets" 'ls >> a.txt; ls | tee -a b/c.txt' '["a.txt","b/c.txt"]'
 te "the destination of cp is the target, not the source" 'cp docs/a.md out/b.md' '["out/b.md"]'
 te "sed -i edits its files, not its script" "sed -i '' 's/a/b/' f.sh g.sh" '["f.sh","g.sh"]'
@@ -45,11 +47,25 @@ te "python3.12 -c that writes names its target" "python3.12 -c \"open('out/q.jso
 got=$(node -e 'const child=`const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27d=\\""+"a".repeat(20000)+"\\"; open(\\"docs/x.md\\",\\"w\\").write(d)\x27")))`;
   process.stdout.write(require("child_process").spawnSync(process.execPath,["-e",child,process.argv[1]],{timeout:8000,encoding:"utf8"}).stdout||"no answer in 8 s")' "$S")
 [ "$got" = '["docs/x.md"]' ] && ok "inline code with a 20000-character word: its target, in time" || bad "a long word in inline code: got $got"
+# a loop variable is no constant, and a line that repeats `for p` gets its answer in time (8 kB took 7.7 s as one pattern)
+te "python: a name bound by a loop keeps every literal" "python3 -c \"p='out/a.js'; [open(p,'wb') for p in ['in/a.js']]\"" '["in/a.js","out/a.js"]'
+te "python: a loop over another name leaves the constant (control)" "python3 -c \"p='out/a.js'; [open(p,'w') for q in ['in/a.js']]\"" '["out/a.js"]'
+got=$(node -e 'const child=`const {writeTargets}=require(process.argv[1]);process.stdout.write(JSON.stringify(writeTargets("python3 -c \x27p=\\"docs/x.md\\"; "+"for p ".repeat(4000)+"; open(p,\\"w\\")\x27")))`;
+  process.stdout.write(require("child_process").spawnSync(process.execPath,["-e",child,process.argv[1]],{timeout:8000,encoding:"utf8"}).stdout||"no answer in 8 s")' "$S")
+[ "$got" = '["docs/x.md"]' ] && ok "inline code with 4000 x 'for p': its target, in time" || bad "a repeated for: got $got"
 # third review of #1073: the separators on request, and a Windows path in double quotes keeps its backslashes
 got=$(node -e 'const p=[];require(process.argv[1]).segments(process.argv[2],p);process.stdout.write(p.join(" "))' "$S" 'a | b |& c; d $(e) && (f "|")')
 [ "$got" = '| | ; $( && (' ] && ok "segments hands back its separators" || bad "separators: got $got"
 te "a double-quoted backslash path keeps its backslashes" 'echo 1 > "out\new\c.json"' '["out\\new\\c.json"]'
 te "an escaped quote in double quotes is still a quote" 'echo "a \" > b.txt" > c.txt' '["c.txt"]'
+# review of #1174: the one pattern that read interpreter heredocs took 4 s on 5 kB of a text that repeats `node <<`
+te "an interpreter heredoc in a bracket" "$(printf '(python3 - <<X\nopen("a/b.txt", "w")\nX\n)')" '["a/b.txt"]'
+te "two interpreter heredocs, the second with tabs" "$(printf "python3 - <<'X'\nopen('a/b.txt', 'w')\nX\npython3 - <<-Y\n\topen('a/c.txt', 'w')\n\tY")" '["a/b.txt","a/c.txt"]'
+te "a body line that only starts like the end word" "$(printf "python3 - <<'X'\nprint(1)\nXY = 1\nopen('a/b.txt', 'w')\nX")" '["a/b.txt"]'
+te "text behind the end word is no code" "$(printf "python3 - <<'X'\nprint(1)\nX\nopen('a/b.txt', 'w')")" '[]'
+for i in "python3|[\"a/b.txt\"]" "node|[\"a/b.txt\",\"a/c.txt\"]"; do te "a path from constants counts in python code only: ${i%%|*}" "$(printf "${i%%|*} - <<'X'\np='a/b.txt'\nq=open('a/c.txt').read()\nopen(p, 'w')\nX")" "${i#*|}"; done
+got=$(node -e 'const s=require(process.argv[1]);const t=Date.now();s.writeTargets("cat <<Z\n"+Array.from({length:500},(_,i)=>"node <<A"+i).join(" ")+"\nZ");process.stdout.write(Date.now()-t<1000?"fast":"slow")' "$S")
+[ "$got" = fast ] && ok "5 kB that repeat node <<" || bad "5 kB that repeat node <<: $got"
 # Git Bash words on win32 (Windows review of #832): a drive path and /tmp map to their Windows place; elsewhere untouched
 SS="$(dirname "$0")/../helpers/shell-segments.cjs"
 got=$(node -e 'const s=require(require("path").resolve(process.argv[1]));const t=require("os").tmpdir().replace(/\\/g,"/");process.stdout.write([s.fromShellPath("/d/w/l.md","win32"),s.fromShellPath("/tmp/x","win32")===t+"/x",s.fromShellPath("/d/w/l.md","darwin")].join(" "))' "$SS")

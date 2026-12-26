@@ -21,8 +21,11 @@
  * language: ordered texts measured 1.11 and 1.36 English per declared word, real slips 1.03 to 1.98 (2026-12-18/19, two
  * instances; review of #1126).
  *
- * Modes: Stop hook (stdin = hook input) · `--record` (writes the verdict to .claude-state/reply-language.jsonl, never
- * blocks) · `--replay <transcript dir>` (judges every main-thread reply, prints count and the flagged ones, so a
+ * Second reader: question-gate.cjs judges the question tool's input with `config` + `judge` from here (2026-12-21) - the
+ * closing reply is not where a question to the operator stands. One config, one word list, one stripping for both.
+ *
+ * Modes: Stop hook (stdin = hook input; to record instead of block: `"mode": "record"` in stop-checks.json)
+ * · `--replay <transcript dir>` (judges every main-thread reply, prints count and the flagged ones, so a
  * brain measures its false alarms before it switches the check on) · `--selftest`.
  */
 'use strict';
@@ -173,14 +176,6 @@ if (require.main === module) {
     try { input = JSON.parse(raw || '{}'); } catch (e) { exit(0); }
     if (!input.transcript_path || !fs.existsSync(input.transcript_path)) exit(0);
     const r = judge(replyText(fs.readFileSync(input.transcript_path, 'utf8').split('\n').filter(Boolean)), cfg);
-    if (args.includes('--record')) {
-      try {
-        const dir = path.join(root, '.claude-state');
-        fs.mkdirSync(dir, { recursive: true });
-        fs.appendFileSync(path.join(dir, 'reply-language.jsonl'), JSON.stringify({ at: new Date().toISOString(), lang: cfg.lang, ...r }) + '\n');
-      } catch (e) { /* a recorder never fails the turn */ }
-      exit(0);
-    }
     if (r.english) {
       console.log(JSON.stringify({ decision: 'block', reason: `REPLY-LANGUAGE-GATE: the reply is English (${r.en} English, ` +
         `${r.declared} ${cfg.lang} function words); this instance declares "${cfg.lang}" (.claude/rules/reply-language.json). ` +

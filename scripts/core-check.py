@@ -31,8 +31,13 @@ Usage:
   core-check.py judge   [--root <brain>] [--table <file>] [--now <ISO>] [--json <result file>]
   core-check.py result  <path> [--root <brain>] [--table <file>] [--now <ISO>]
                         writes the run's result file (design section 4) to <path>, nowhere else
-  core-check.py due     <shared-memory clone> [--now <ISO>]
-                        the session-start line (design section 5); never silent, exit 0
+  core-check.py run     [--root <brain>]
+                        the whole run: collect, judge, and the result file in the shared-memory clone; names the one
+                        path to commit. Reads only, everywhere else.
+  core-check.py due     <shared-memory clone> [--now <ISO>] [--start]
+                        the session-start line (design section 5); never silent, exit 0. With --start (the session
+                        start): prints nothing while a run is not due or this party runs no core check, else the
+                        line with the command
   core-check.py --fixture <table.json>      judge a given table offline (no network, no brain)
 Stdlib only (node runs the one OS-review reader and the stop dispatcher's list at collect time).
 """
@@ -161,7 +166,7 @@ def gh_json(args, run=gh_runner, retries=3, sleep=time.sleep):
 AUTHOR = "author { login }"
 EVENT_COMMENT = f"{AUTHOR} createdAt body url"
 EVENT_REVIEW = f"{AUTHOR} state submittedAt body url"
-PR_FIELDS = f"""id number title url isDraft createdAt body mergeStateStatus repository {{ nameWithOwner name }} {AUTHOR}
+PR_FIELDS = f"""id number title url isDraft createdAt body baseRefName mergeStateStatus repository {{ nameWithOwner name }} {AUTHOR}
   commits(last: 1) {{ nodes {{ commit {{ oid committedDate statusCheckRollup {{ state }} }} }} }}
   comments(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {EVENT_COMMENT} }} }}
   reviews(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {EVENT_REVIEW} }} }}
@@ -171,6 +176,7 @@ SEARCH = ("query($q: String!, $first: Int!, $after: String) { viewer { login } s
           + PR_FIELDS + " } } } }")
 CONN_PAGE = ("query($id: ID!, $after: String) { node(id: $id) { ... on PullRequest { %s(first: 100, after: $after) "
              "{ totalCount pageInfo { hasNextPage endCursor } nodes { %s } } } } }")
+RISK_LINE = re.compile(r"^Risk:\s*(low|medium|high)\b", re.I | re.M)
 WAIT_MARK = re.compile(r"^\s*waiting-until:\s*(\d{4}-\d{2}-\d{2})\b", re.M | re.I)
 
 
@@ -230,6 +236,7 @@ def pr_row(pr, run, retries, sleep, problems):
                      "checks": (commit.get("statusCheckRollup") or {}).get("state")},
             "merge_state": pr.get("mergeStateStatus"),
             # a merge train names its members as `- #N <branch> <sha>` lines; their OS checks happen at the train head
+            "base": pr.get("baseRefName"), "risk": (RISK_LINE.findall(pr.get("body") or "") or [""])[0].lower(),
             "train_members": sorted({int(m) for m in TRAIN_MEMBER.findall(pr.get("body") or "")}),
             "review_requests": sorted({((n or {}).get("requestedReviewer") or {}).get("login", "").lower()
                                        for n in ((pr.get("reviewRequests") or {}).get("nodes") or [])} - {""}),
@@ -383,7 +390,10 @@ def collect_os_reviews(pr_nodes, oses, reader=OS_REVIEW):
 # collect — shared memory (read at origin/main after a fetch: never a cache older than the run, W7)
 # ---------------------------------------------------------------------------------------------------------
 LOG_SECTION = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · (\S+)", re.M)
-REPO_REF = re.compile(r"(?<![\w/.-])([A-Za-z][\w.-]*)\s?#(\d+)((?:\s*,?\s*#\d+)*)")
+# `<repo>#N`, `<owner>/<repo>#N` or the PR's URL (first real run, 2026-12-23: the two full forms were not read, so a
+# request that named five PRs in full counted as naming none)
+REPO_REF = re.compile(r"(?<![\w/.-])(?:[\w-]+/)?([A-Za-z][\w.-]*)\s?#(\d+)((?:\s*,?\s*#\d+)*)")
+URL_REF = re.compile(r"github\.com/[\w-]+/([\w.-]+)/pull/(\d+)")
 BARE_REF = re.compile(r"(?<![\w/&])#(\d{1,6})\b")
 
 
@@ -425,6 +435,9 @@ def pr_refs(text, topic, repos_by_name, topic_repos):
         if full:
             for n in [first] + re.findall(r"\d+", more):
                 out.add(f"{full}#{n}")
+    for name, n in URL_REF.findall(text):
+        if repos_by_name.get(name.lower()):
+            out.add(f"{repos_by_name[name.lower()]}#{n}")
     default = repos_by_name.get((topic_repos.get(topic) or "").lower())
     if default:
         head, _, body = text.partition("\n---")
@@ -433,6 +446,13 @@ def pr_refs(text, topic, repos_by_name, topic_repos):
         for n in BARE_REF.findall(desc + "\n" + table):
             out.add(f"{default}#{n}")
     return sorted(out)
+
+
+def contributors(parties_json):
+    """The parties that run the core check: the `person:` members of the group `core-contributors` in parties.json
+    (operator 2026-12-03: "at the core contributors"). No such group = [] = every party, as before the group existed."""
+    group = ((parties_json or {}).get("groups") or {}).get("core-contributors") or []
+    return sorted(m.split(":", 1)[1] for m in group if isinstance(m, str) and m.startswith("person:"))
 
 
 def collect_shared(repo, fetch, repos_by_name, topic_repos, run_git=git, extra=None, result_folder="core/core-check"):
@@ -467,6 +487,7 @@ def collect_shared(repo, fetch, repos_by_name, topic_repos, run_git=git, extra=N
             src["read"] -= 1   # a file that does not parse was not read (counted, so C0 says it)
             return {}
     parties = parsed("parties.json").get("people") or {}
+    extra["contributors"] = contributors(parsed("parties.json"))
     added = {}
     rc, out, _ = run_git(repo, "log", "--format=@%cI", "--name-only", "--diff-filter=A", "origin/main", "--", "*.md")
     stamp = None
@@ -680,6 +701,15 @@ def collect_readers(nodes, viewer, issue_count, now, script=HERE / "pr-ball.py")
              "found": len(found), "all_named": all_named}], src
 
 
+def instance_config(root, cfg):
+    """The instance's own words: .claude/rules/core-check.json, its lists added to the core's, other keys replacing them.
+    core-check.json promised that place from the start; until 2026-12-23 nothing read it."""
+    own = load_json(Path(root) / ".claude" / "rules" / "core-check.json", {})
+    own = own if isinstance(own, dict) else {}
+    return {k: (cfg.get(k) or []) + v if isinstance(v, list) and isinstance(cfg.get(k) or [], list) else v
+            for k, v in own.items() if not k.startswith("_")}
+
+
 def collect(args):
     root = Path(args.root)
     cfg = load_json(DATA, {})
@@ -732,9 +762,9 @@ def collect(args):
         more, src = collect_named_prs(named, retries=retries)
         pr_rows += more
         sources.append(src)
-    table = {"schema": 1, "run": {"collected_at": iso(now), "self": me, "repos": repos, "sources": sources},
+    table = {"schema": 1, "config": instance_config(root, cfg), "run": {"collected_at": iso(now), "self": me, "repos": repos, "sources": sources},
              "parties": parties, "devices": devices, "rows": pr_rows + req_rows + led_rows,
-             "results": sm_extra.get("results"), "readers": readers, "carriers": carriers,
+             "contributors": sm_extra.get("contributors") or [], "results": sm_extra.get("results"), "readers": readers, "carriers": carriers,
              "reconcile": collect_reconcile(root)}
     out = Path(args.out or root / ".claude-state" / "core-check" / "obligations.json")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -886,7 +916,9 @@ def derive(table, cfg, now):
         repo_name = (r.get("repo") or "").split("/")[-1].lower()
         ok_at_head = any(e.get("verdict") == "ok" and other_instance(w, e, author)
                          and head_at and ts(e["at"]) >= head_at for e in events)
-        if repo_name in w.review_repos and not ok_at_head:
+        # low and medium go into the rolling branch on green CI, without a review before (docs/content-review.md)
+        on_green = r.get("base") == w.cfg.get("rolling_branch") and r.get("risk") in ("low", "medium")
+        if repo_name in w.review_repos and not ok_at_head and not on_green:
             reqs = request_carriers(ref)
             live = [c for c in reqs if c["live"]]
             asked = [w.party_of_login(x) for x in r.get("review_requests") or []]
@@ -1264,7 +1296,8 @@ def check_c8(table, derived, world, cfg, now, c0):
     if not isinstance(results, list):
         return [], ["result files not read in this run"]
     max_age = timedelta(days=float(cfg.get("result_max_age_days") or 8))
-    parties = sorted({v.get("person") for v in world.devices.values() if v.get("person")})
+    # Only who runs it owes a run (first real run, 2026-12-23: a party that uses the core without building it was red).
+    parties = table.get("contributors") or sorted({v.get("person") for v in world.devices.values() if v.get("person")})
     red = []
     newest = {}
     for res in results:
@@ -1559,6 +1592,40 @@ def do_judge(table_path, now_arg, json_out):
     return {"GREEN": 0, "AMBER": 1, "RED": 1, "INCOMPLETE": 2}[res["verdict"]]
 
 
+def start_line(shared, now, me, cfg):
+    """What the session start prints: '' while nothing is to do, else the due line with the command."""
+    line = due_line(shared, now, me, cfg)
+    if line.startswith("core check not due"):
+        return ""
+    pj = load_json(Path(shared) / "parties.json")
+    pj = pj if isinstance(pj, dict) else {}
+    party = next((p for p, v in (pj.get("people") or {}).items() if me in ((v or {}).get("devices") or {})), None)
+    if party is None or (contributors(pj) and party not in contributors(pj)):
+        return ""   # a brain outside the shared memory, or a party that runs no core check: nothing to run
+    return (f"!! {line} - a read-only run of about 15 s, agreed by both sides: "
+            f"python3 core/scripts/core-check.py run (or `python`)")
+
+
+def do_run(root):
+    """collect + judge + the result file under the shared memory's result folder; the committing stays the caller's."""
+    rc = collect(argparse.Namespace(root=root, out=None, core_repo=None, no_fetch=False))
+    if rc:
+        return rc
+    table = Path(root) / ".claude-state" / "core-check" / "obligations.json"
+    watch = load_json(Path(root) / ".claude" / "rules" / "collab-watch.json", {}) or {}
+    repo = os.path.expanduser((watch.get("shared_memory") or {}).get("repo") or "")
+    rc = do_judge(table, None, None)
+    if not repo or not (Path(repo) / ".git").exists() or not self_id():
+        print("core-check run: no result file written - no shared-memory clone or no instance id")
+        return 2
+    folder = (load_json(DATA, {}) or {}).get("result_folder") or "core/core-check"
+    day = ((load_json(table) or {}).get("run") or {}).get("collected_at", "")[:10]
+    rel = f"{folder}/core-check-{day}-{self_id()}.md"
+    do_result(Path(repo) / rel, table, None)
+    print(f"commit this path in {repo}: {rel}")
+    return rc
+
+
 def main(argv=None):
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")   # OS-23: never the console code page
@@ -1584,6 +1651,8 @@ def main(argv=None):
     d = sub.add_parser("due")
     d.add_argument("shared")
     d.add_argument("--now")
+    d.add_argument("--start", action="store_true")
+    sub.add_parser("run").add_argument("--root", default=default_root)
     a = ap.parse_args(argv)
     if a.fixture:
         return do_judge(a.fixture, None, None)
@@ -1594,9 +1663,13 @@ def main(argv=None):
         return do_judge(a.table or table_default(), a.now, a.json)
     if a.cmd == "result":
         return do_result(a.path, a.table or table_default(), a.now)
+    if a.cmd == "run":
+        return do_run(a.root)
     if a.cmd == "due":
         now = ts(a.now) if a.now else datetime.now(timezone.utc)
-        print(due_line(os.path.expanduser(a.shared), now, self_id(), load_json(DATA, {}) or {}))
+        line = (start_line if a.start else due_line)(os.path.expanduser(a.shared), now, self_id(), load_json(DATA, {}) or {})
+        if line:
+            print(line)
         return 0
     ap.print_help()
     return 3

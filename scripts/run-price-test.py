@@ -3,6 +3,7 @@
 and a workflow without a record is quoted as a fallback - each with a neighbour that must not count."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -125,6 +126,23 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run("--repo", str(Path(tmp) / "repo2"), "--project-dir", miss)
     check("no agent spawns recorded" in out, "no record: said, nothing invented")
 
+    # AA-11 (audit-audit 2026-12-21): the model classifiers' own calls are a price too
+    st = Path(tmp) / "repo-classifiers" / ".claude-state"
+    st.mkdir(parents=True)
+    old = "2020-01-01T00:00:00Z"
+    (st / "reply-classifier.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"at": now_iso, "mode": "hook", "usage": {"in": 5000, "out": 400}},
+        {"at": now_iso, "mode": "hook", "usage": {"in": 7000, "out": 400}},
+        {"at": now_iso, "mode": "replay", "usage": {"in": 9000000, "out": 0}},
+        {"at": old, "mode": "hook", "usage": {"in": 9000000, "out": 0}}]) + "\nbroken\n", encoding="utf-8")
+    (st / "classifier-replays.jsonl").write_text(
+        json.dumps({"at": now_iso, "classifier": "reply", "script": "judge.cjs"}) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(st.parent), "--project-dir", miss)
+    check("reply-classifier: 2 model calls in 7 days, median 6400 tokens each" in out,
+          "AA-11: hook calls of 7 days with their tokens; replays, old and damaged lines stay out")
+    check("classifier replays: 1 model calls in 7 days outside the live hooks: judge.cjs 1" in out, "AA-12: replays by script")
+    check("intent-classifier" not in out, "a classifier without a log gets no line")
+
     # review of #1087: the fit is judged on the class that RAN (`ran`), not on the class the Model line states;
     # a full model id counts by its family; rows with `flaw` are counted (the field's named reader)
     repo3 = Path(tmp) / "repo3"
@@ -137,7 +155,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # neighbour that must stay ok: stated and ran agree
         {"model": "haiku", "called": "haiku", "ran": "haiku", "why": "reading the listing only"},
         # an older row without `ran`: the stated class still counts (fallback)
-        {"model": "sonnet", "called": "sonnet", "why": "judging the diff"},
+        {"model": "sonnet", "called": "sonnet", "why": "judging a low-risk diff"},
         # no Model line, a full model id as the call: its family bucket, not its own (was "claude-opus-5-5")
         {"model": None, "called": "claude-opus-5-5", "why": "", "flaw": "no model line"},
     ]
@@ -162,6 +180,74 @@ with tempfile.TemporaryDirectory() as tmp:
     check(got == "gpt-x", f"ran: null falls back to the call's word, not the stated class (got {got})")
     check(rp.run_class({"model": "sonnet", "called": "haiku"}, cls) == "sonnet",
           "control: a row without `ran` still reads the stated class")
+
+    # audit-audit 2026-12-21, AA-29 + AA-30: the model that ran comes from the agent's transcript, judging on sonnet is
+    # under, and a checking agent's `findings: <n>` line is counted
+    repo4, pd = Path(tmp) / "repo4", Path(tmp) / "pd4"
+    (repo4 / ".claude-state").mkdir(parents=True)
+    sub = pd / "s4" / "subagents"
+    sub.mkdir(parents=True)
+
+    def agent(i, call, model, prompt, last, *more):
+        (sub / f"agent-{i}.meta.json").write_text(json.dumps({"agentType": "general-purpose", "toolUseId": call}),
+                                                  encoding="utf-8")
+        recs = [{"type": "user", "message": {"content": prompt}},
+                {"type": "assistant", "message": {"id": f"m{i}", "model": model, "content": [{"type": "text", "text": last}],
+                                                  "usage": {"input_tokens": 50000, "output_tokens": 0}}},
+                *({"type": "assistant", "message": {"id": f"t{i}", "model": model, "content": [b]}} for b in more),
+                {"type": "assistant", "message": {"id": f"x{i}", "model": "<synthetic>", "content": []}}]
+        (sub / f"agent-{i}.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+
+    agent(1, "c1", "claude-opus-5-5", "Model: inherit - judging the diff\nGo.", "Read it.\n\n**findings: 3**")
+    agent(2, "c2", "claude-sonnet-5-5", "Model: inherit - reading every file name\nGo.", "done")
+    agent(3, "c3", "claude-sonnet-5-5", "Model: inherit - verify the claims here\nGo.", "my findings: 2 of them are old")
+    agent(4, "c4", "claude-opus-5-5", "Model: inherit - verify the same text\nGo.", "ok")
+    agent(5, "c5", "claude-haiku-5-5", "Model: inherit - verify the same text\nGo.", "ok")
+    base = {"at": now_iso, "session": "s4", "type": "general-purpose", "model": "inherit", "called": "inherit",
+            "ran": "inherit"}
+    rows4 = [{**base, "call": "c1", "why": "judging the diff"},          # by call id: opus, ok
+             {**base, "why": "reading every file name"},                 # older row, by its reason: sonnet, ok
+             {**base, "call": "c3", "why": "verify the claims here"},    # sonnet judging: under
+             {**base, "why": "verify the same text"},                    # two agents, two classes: stays inherit
+             {**base, "call": "gone", "why": "judging the diff"}]        # a refused call: no agent, stays inherit
+    (repo4 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows4) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd), "--json", "audit-audit")
+    f4 = json.loads(out)["_model_fit"]["general-purpose"]
+    check(f4["classes"] == {"opus": 1, "sonnet": 2, "inherit": 2},
+          f"AA-29: the class that ran is read from the transcript, an ambiguous or missing agent stays inherit (got {f4['classes']})")
+    check(f4["under"] == 1 and f4["over"] == 0, f"AA-29: judging on sonnet is under, reading on sonnet is not over (got {f4})")
+    check((f4["checking"], f4["counted"], f4["findings"], f4["tokens"]) == (4, 1, 3, 50000),
+          f"AA-30: the findings line is counted, prose that mentions findings is not (got {f4})")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd))
+    check("findings: 3 from 1 checking agent(s), 6.0 per 100k tokens; 3 checking agent(s) ended without" in out,
+          "AA-30: findings, price and the agents without the line are printed")
+    check("2 inherit: the model that ran is not known" in out, "AA-29: what stays unresolved is said")
+    check(rp.fit("sonnet", "judging the diff") == "under" and rp.fit("sonnet", "review of a low-risk diff") == "ok",
+          "AA-29: judging on sonnet fits only a low-risk task")
+
+    # review of #1165: a report handed back as the input of the final tool call; a line in an EARLIER call is no report
+    def tool(name, **inp):
+        return {"type": "tool_use", "id": "t", "name": name, "input": inp}
+
+    agent(6, "c6", "claude-opus-5-5", "Go.", "Handing back.", tool("HandBack", report={"parts": ["Read it.\n\nfindings: 4"]}))
+    agent(7, "c7", "claude-opus-5-5", "Go.", "x", tool("Write", content="findings: 9"), {"type": "text", "text": "done"})
+    agent(8, "c8", "claude-opus-5-5", "Go.", "x", tool("HandBack", report="my findings: 2 of them are old"))
+    rows5 = [{**base, "call": "c6", "why": "review of the diff", "called": "haiku", "ran": "haiku"},  # asked haiku, ran opus
+             {**base, "call": "c7", "why": "review of the diff", "called": "opus", "ran": "opus"},
+             {**base, "call": "c8", "why": "review of the diff"}]
+    (repo4 / ".claude-state" / "agent-spawns.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows5) + "\n", encoding="utf-8")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd), "--json", "audit-audit")
+    f5 = json.loads(out)["_model_fit"]["general-purpose"]
+    check((f5["checking"], f5["counted"], f5["findings"]) == (3, 1, 4),
+          f"#1165: the findings line in the final tool call is counted, one in an earlier call or in prose is not (got {f5})")
+    check(f5.get("differs") == 1, f"#1165: asked haiku, ran opus is counted; inherit and the same class are not (got {f5})")
+    rc, out = run("--repo", str(repo4), "--project-dir", str(pd))
+    check("1 spawn(s) ran on another class than the call asked for" in out, "#1165: the difference is printed")
+    gate_js = (SCRIPT.parent.parent / "helpers" / "agent-model-gate.cjs").read_text(encoding="utf-8")
+    words = re.search(r"const CHECKING = /(.+)/i;", gate_js)
+    check(bool(words) and words.group(1) == rp.CHECKING.pattern, "#1165: gate and reader hold the same CHECKING words")
 
 print(f"\nrun-price:{'FAIL' if fails else 'all passed'} ({fails} failure(s))")
 sys.exit(1 if fails else 0)

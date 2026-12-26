@@ -90,7 +90,21 @@ mkdir -p "$SP/plugins/cache/mkt/brain-core/1.0.0/skills/a" "$SP/plugins/cache/mk
 touch "$SP/plugins/cache/mkt/brain-core/1.0.0/skills/a/SKILL.md" "$SP/plugins/cache/mkt/suite-x/1.0.0/skills/b/SKILL.md"
 printf '{}
 ' > "$SP/plugins/cache/mkt/suite-x/1.0.0/.mcp.json"
-( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 )
+# checks 3 and 4 read the core plugin installed for THIS brain, not the first folder of that name in the cache
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+CORE6="$SP/plugins/cache/mkt/brain-core/1.0.0"; OTHER6="$SP/plugins/cache/aaa/brain-core/0.1.0"
+mkdir -p "$CORE6/.claude-plugin" "$CORE6/output-styles" "$OTHER6/.claude-plugin" "$OTHER6/output-styles" "$OTHER6/skills/z"
+printf '{"name": "brain-core"}\n' | tee "$CORE6/.claude-plugin/plugin.json" > "$OTHER6/.claude-plugin/plugin.json"
+touch "$OTHER6/output-styles/caveman.md" "$OTHER6/skills/z/SKILL.md"
+printf '{"enabledPlugins": {"brain-core@mkt": true}}\n' > "$B6/.claude/settings.json"
+rec6() { printf '{"plugins": {"brain-core@mkt": [{"scope": "project", "projectPath": "%s", "installPath": "%s"}%s]}}\n' "$(native "$T/elsewhere")" "$(native "$OTHER6")" "$1" > "$SP/plugins/installed_plugins.json"; }
+run6() { ( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 ); }
+rec6 ""; run6
+grep -q "3 Plugin skills — core=MISSING" "$B6/docs/maintenance/$NAME" && ok "a core plugin installed for another project only is missing here" || bad "another project's plugin counted: $(grep -a ' 3 Plugin skills' "$B6/docs/maintenance/$NAME")"
+rec6 ", {\"scope\": \"user\", \"installPath\": \"$(native "$CORE6")\"}"; run6
+grep -qa "FAIL *4 Output style" "$B6/docs/maintenance/$NAME" && ok "the other project's output style does not count" || bad "check 4: $(grep -a ' 4 Output style' "$B6/docs/maintenance/$NAME")"
+touch "$CORE6/output-styles/caveman.md"; run6
+grep -qa "OK *4 Output style" "$B6/docs/maintenance/$NAME" && ok "the output style of this brain's core plugin is found" || bad "check 4: $(grep -a ' 4 Output style' "$B6/docs/maintenance/$NAME")"
 grep -q "3 Plugin skills — core=present, suites=present (suite-x )" "$B6/docs/maintenance/$NAME" 2>/dev/null   && ok "space in path: suite found by its name"   || bad "space in path: $(grep ' 3 Plugin skills' "$B6/docs/maintenance/$NAME" 2>/dev/null)"
 
 # --- 7 check 12: shared-memory self — skip without a checkout, red unset, green set ----
@@ -112,6 +126,51 @@ printf '{"env":{"SHARED_MEMORY_SELF":"me-test"}}\n' > "$B7/.claude/settings.json
     SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
 grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-test" "$B7/docs/maintenance/$NAME" && ok "self: set in settings env, OK" \
   || bad "self: set in settings env not seen"
+printf '\357\273\277{"env":{"SHARED_MEMORY_SELF":"me-bom"}}\n' > "$B7/.claude/settings.json"
+( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: a byte order mark hides nothing" \
+  || bad "self: settings with a byte order mark not read"
+
+# Git Bash with its path conversion off (Windows review of #1274); elsewhere the variable means nothing
+( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF MSYS_NO_PATHCONV=1 \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: read with Git Bash's path conversion off" \
+  || bad "self: not read with Git Bash's path conversion off"
+# ... and, on every system, a stand-in cygpath notes what it is asked for
+mkdir -p "$T/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$2" >> "%s/asked"\nprintf "%%s" "$2"\n' "$T" > "$T/bin/cygpath"; chmod +x "$T/bin/cygpath"
+( cd "$B7" && PATH="$T/bin:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+    SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+grep -qxF "$B7/.claude/settings.json" "$T/asked" && grep -qxF "$HERE" "$T/asked" && ok "self: script folder and settings file are handed over in the system's form" \
+  || bad "self: a path went to Python as written: $(cat "$T/asked" 2>/dev/null)"
+
+# no answer from cygpath, but a shell that prints a folder natively (Git Bash's `pwd -W`): a folder, a file in one, neither
+natfn="$(sed -n '/^nat() {/,/^}/p' "$HERE/onboarding-verify.sh")"
+natw() { ( eval "$natfn"; cygpath() { return 1; }; pwd() { if [ "${1:-}" = -W ]; then echo "W:$(builtin pwd)"; else builtin pwd; fi; }; nat "$1" ); }
+mkdir -p "$T/nat dir"; : > "$T/nat dir/f.json"; nd="$(cd "$T/nat dir" && pwd)"
+[ "$(natw "$T/nat dir")|$(natw "$T/nat dir/f.json")|$(natw "$T/none/x")" = "W:$nd|W:$nd/f.json|$T/none/x" ] && ok "nat: without cygpath the shell's own native form counts" \
+  || bad "nat: $(natw "$T/nat dir")|$(natw "$T/nat dir/f.json")|$(natw "$T/none/x")"
+[ -z "$(natw "")" ] && ok "nat: no path stays no path" || bad "nat of nothing: $(natw "")"
+[ "$(cd "$T" && CDPATH="$T" natw "nat dir")" = "W:$nd" ] && ok "nat: a CDPATH writes nothing into the path" || bad "nat with CDPATH: $(cd "$T" && CDPATH="$T" natw "nat dir")"
+# a cygpath that fails after it wrote something, one that says nothing, one that ends its line with CR LF (second read of #1279)
+for kind in 'printf /no/such/place; exit 1' 'exit 0' 'printf "%s\r\n" "$2"'; do
+  printf '#!/bin/sh\n%s\n' "$kind" > "$T/bin/cygpath"
+  ( cd "$B7" && PATH="$T/bin:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
+      SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
+  grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: read beside a cygpath that does: $kind" \
+    || bad "self: not read beside a cygpath that does: $kind"
+done
+
+# --- 7b check 13: the person's own text - skip when not set up or declined, green with current copies, red without the clone
+v13() { ( cd "$B7" && HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR SHARED_MEMORY_REPO="$T/no-such-repo" bash "$V" "$B7" >/dev/null 2>&1 ); grep ' 13 Person repo' "$B7/docs/maintenance/$NAME"; }
+case "$(v13)" in "SKIP 13"*) ok "person repo: not set up, SKIP";; *) bad "person repo: not set up did not SKIP";; esac
+mkdir -p "$B7/.claude/rules"; printf '{"declined": "2026-12-23"}\n' > "$B7/.claude/rules/person-text.json"
+case "$(v13)" in "SKIP 13"*2026-12-23*) ok "person repo: declined, SKIP with the date";; *) bad "person repo: declined did not SKIP";; esac
+printf '{"source": "person-src"}\n' > "$B7/.claude/rules/person-text.json"
+case "$(v13)" in "FAIL 13"*) ok "person repo: set up without its clone, FAIL";; *) bad "person repo: missing clone not red";; esac
+mkdir -p "$B7/person-src"; printf 'who\n' > "$B7/person-src/profile.md"
+case "$(v13)" in "OK   13"*) ok "person repo: copies current, OK";; *) bad "person repo: current copies not green";; esac
 
 # Stubs for gh, ssh and claude: checks 1 and 5 below must not depend on the runner's own logins.
 stubs() { # stubs <dir> <gh exit code> <what ssh says>
@@ -162,6 +221,25 @@ case "$line" in "OK    5 Brain+hooks"*"plugin brain-core@fx"*"appears"*) ok "plu
 plugin_brain "$T/brain9b" "$T/cfg9b" no
 line=$(hooks5 "$T/brain9b" "$T/cfg9b")
 case "$line" in "FAIL  5 Brain+hooks"*"runs no core/helpers/session-bootup.sh"*) ok "plugin cache without hooks/, no settings line: FAIL";; *) bad "no hook anywhere: '$line'";; esac
+
+# --- check 2: a core plugin that is listed but DISABLED is no enabled core (weak-checks run 2026-11-29: the text
+# listing names it with `Status: disabled`, and presence alone went green) ---------------------------------------
+plugins2() { # plugins2 <enabled true|false> -> the report's check-2 line
+  local b="$T/brain-pl"; rm -rf "$b" "$T/bin-pl"; make_brain "$b"; stubs "$T/bin-pl" 0 "$SSH_OK"
+  printf '#!/bin/sh\nif [ "$3" = "--json" ]; then echo '"'"'[{"id":"brain-core@fx","scope":"user","enabled":%s}]'"'"'; else echo "brain-core@fx Status: x"; fi\n' "$1" > "$T/bin-pl/claude"
+  ( cd "$b" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$b" >/dev/null 2>&1 )
+  grep -a ' 2 Plugins' "$b/docs/maintenance/$NAME"
+}
+line=$(plugins2 false)
+case "$line" in "FAIL  2 Plugins"*"enabled in no scope"*) ok "core plugin listed but disabled: FAIL";; *) bad "disabled core plugin: '$line'";; esac
+line=$(plugins2 true)
+case "$line" in "OK    2 Plugins"*) ok "control: core plugin enabled: OK";; *) bad "enabled core plugin: '$line'";; esac
+# A project install is enabled only for a caller inside the project; the documented call stands somewhere else.
+b="$T/brain-pl"; b_real="$(cd "$b" && pwd -P)"
+printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && e=true || e=false\nif [ "$3" = "--json" ]; then echo "[{\\"id\\":\\"brain-core@fx\\",\\"scope\\":\\"project\\",\\"enabled\\":$e}]"; else echo "brain-core@fx"; fi\n' "$b_real" > "$T/bin-pl/claude"
+( cd "$T/elsewhere" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$b" >/dev/null 2>&1 )
+line=$(grep -a ' 2 Plugins' "$b/docs/maintenance/$NAME")
+case "$line" in "OK    2 Plugins"*) ok "a project install, verified from another folder: OK";; *) bad "project install from elsewhere: '$line'";; esac
 
 echo
 if (( fails )); then echo "onboarding-verify-test: $fails FAILURE(S)"; exit 1; fi

@@ -45,55 +45,56 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => { data += c; });
 
 process.stdin.on('end', () => {
-  try {
-    const input = JSON.parse(data);
-    const fp = (input.tool_input && input.tool_input.file_path) || '';
-    const base = require('path').basename(fp).toLowerCase();
-    const dir = fp.replace(/\\/g, '/').toLowerCase();
+  let input = null;
+  try { input = JSON.parse(data); } catch (e) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+  if (!input) process.exit(0);
+  // a crash below is not caught: it leaves with exit 1, and pretool-dispatcher.cjs holds the call and names it
+  const fp = (input.tool_input && input.tool_input.file_path) || '';
+  const base = require('path').basename(fp).toLowerCase();
+  const dir = fp.replace(/\\/g, '/').toLowerCase();
 
-    const blocked = [
-      '.env', '.env.local', '.env.production', '.env.development',
-      'cookies.txt', 'credentials.json', '.npmrc',
-      'id_rsa', 'id_ed25519', '.pem', '.key', '.secret'
-    ];
+  const blocked = [
+    '.env', '.env.local', '.env.production', '.env.development',
+    'cookies.txt', 'credentials.json', '.npmrc',
+    'id_rsa', 'id_ed25519', '.pem', '.key', '.secret'
+  ];
 
-    let isBlocked = false;
-    for (const pattern of blocked) {
-      if (base === pattern || base.endsWith(pattern) ||
-          dir.includes('/secrets/') || dir.includes('/.ssh/')) {
-        isBlocked = true;
-        break;
-      }
+  let isBlocked = false;
+  for (const pattern of blocked) {
+    if (base === pattern || base.endsWith(pattern) ||
+        dir.includes('/secrets/') || dir.includes('/.ssh/')) {
+      isBlocked = true;
+      break;
     }
+  }
 
-    if (isBlocked) {
-      console.error('BLOCKED: Editing ' + base + ' is forbidden. Ask the project owner to edit manually.');
+  if (isBlocked) {
+    console.error('BLOCKED: Editing ' + base + ' is forbidden. Ask the project owner to edit manually.');
+    process.exit(2);
+  }
+
+  // Branch gate for brain-core checkouts (decision 2026-08-10, full-audit E1).
+  // "Never edit core directly" means the CONSUMED state — the detached-HEAD pin
+  // an instance runs on, or main. Core work itself is legal right here, on a
+  // feature branch riding into a PR (CONVENTIONS 13.3). This is the mechanical
+  // half the 2026-08-03 decision log demanded ("file-guard to be synced along —
+  // not standalone") and never got.
+  const root = brainCoreRoot(fp);
+  if (root) {
+    let branch = null;
+    try {
+      branch = execSync('git branch --show-current', {
+        cwd: root, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
+      }).toString().trim();
+    } catch (e) { /* no git verdict -> no block; the prose rule still applies */ }
+    if (branch !== null && (branch === '' || branch === 'main' || branch === 'master')) {
+      const state = branch === '' ? 'a detached HEAD (the consumed pin)' : "branch '" + branch + "'";
+      console.error('BLOCKED: ' + fp + ' lies in a brain-core checkout sitting on ' + state + '.\n' +
+        'Core changes ride a feature branch into a PR (CONVENTIONS 13.3), never the consumed state:\n' +
+        '  git -C "' + root + '" checkout -b <type>/<topic> origin/main');
       process.exit(2);
     }
-
-    // Branch gate for brain-core checkouts (decision 2026-08-10, full-audit E1).
-    // "Never edit core directly" means the CONSUMED state — the detached-HEAD pin
-    // an instance runs on, or main. Core work itself is legal right here, on a
-    // feature branch riding into a PR (CONVENTIONS 13.3). This is the mechanical
-    // half the 2026-08-03 decision log demanded ("file-guard to be synced along —
-    // not standalone") and never got.
-    const root = brainCoreRoot(fp);
-    if (root) {
-      let branch = null;
-      try {
-        branch = execSync('git branch --show-current', {
-          cwd: root, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
-        }).toString().trim();
-      } catch (e) { /* no git verdict -> no block; the prose rule still applies */ }
-      if (branch !== null && (branch === '' || branch === 'main' || branch === 'master')) {
-        const state = branch === '' ? 'a detached HEAD (the consumed pin)' : "branch '" + branch + "'";
-        console.error('BLOCKED: ' + fp + ' lies in a brain-core checkout sitting on ' + state + '.\n' +
-          'Core changes ride a feature branch into a PR (CONVENTIONS 13.3), never the consumed state:\n' +
-          '  git -C "' + root + '" checkout -b <type>/<topic> origin/main');
-        process.exit(2);
-      }
-    }
-  } catch (e) { /* allow on parse error */ }
+  }
   process.exit(0);
 });
 

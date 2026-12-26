@@ -45,6 +45,8 @@ expect "negative control: a sentence about a tool is no promise" pass "$(run "$t
 
 turn "$tmp/f.jsonl" "x" "$(txt 'The rule says "henceforth I never again", quoted.')"
 expect "negative control: a quoted mention is no promise" pass "$(run "$tmp/f.jsonl")"
+turn "$tmp/f2.jsonl" "x" "$(txt 'The rule says „henceforth I never again", and the note "x" stays.')"
+expect "negative control: a low opening quote closed with the typed straight one is a quote" pass "$(run "$tmp/f2.jsonl")"
 
 turn "$tmp/g.jsonl" "old turn" "$(wr "$tmp/core/helpers/no-window-gate.cjs" 'never open a window operator machine')"
 printf '{"type":"user","message":{"role":"user","content":"new turn"}}\n{"type":"assistant","message":{"role":"assistant","content":%s}}\n' "$(txt 'From now on I never open a window on the operator machine.')" >> "$tmp/g.jsonl"
@@ -193,6 +195,38 @@ turn "$tmp/h4.jsonl" "why did you stop?" "$promise"; other >> "$tmp/h4.jsonl"; a
 expect "another check's hold answered by a fragment: the promise still blocks" block "$(run "$tmp/h4.jsonl")"
 turn "$tmp/h5.jsonl" "why did you stop?" "$(txt 'Draft one.')" ; other >> "$tmp/h5.jsonl"; asst "$promise" >> "$tmp/h5.jsonl"; other >> "$tmp/h5.jsonl"; asst "$(txt 'Fixed.')" >> "$tmp/h5.jsonl"
 expect "a promise in a middle draft between two unrelated holds still blocks" block "$(run "$tmp/h5.jsonl")"
+
+# 2026-12-26 (Windows instance, three holds in a row): a `sed -i` that REMOVES a rule from memory names the rule word in
+# its search pattern; the command text was read as the added line, and a `~` path could not be opened to check.
+wmem=$(native "$mem")   # node on Windows cannot open /tmp/...
+printf 'One list for all types, a separate entry is gone.\nneeds its exact profile, never a generic symbol.\n' > "$mem/sh.md"
+turn "$tmp/t1.jsonl" "x" "$(txt 'Done.')" "$(sh_ "sed -i 's/one list, never a separate entry/one list/' $wmem/sh.md")"
+expect "a sed that removes a rule line passes, an older rule line in the file is no new one" pass "$(run "$tmp/t1.jsonl")"
+printf 'The watcher runs, never stop it by hand.\n' > "$mem/sh2.md"
+turn "$tmp/t2.jsonl" "x" "$(txt 'Done.')" "$(sh_ "echo 'The watcher runs, never stop it by hand.' >> $wmem/sh2.md")"
+expect "a rule written into memory by a shell redirection blocks (control)" block "$(run "$tmp/t2.jsonl")"
+turn "$tmp/t3.jsonl" "x" "$(txt 'Done.')" "$(sh_ "sed -i 's/runs\\./runs, never stop it by hand./' $wmem/sh2.md")"
+expect "a rule written into memory by a sed replacement blocks (control)" block "$(run "$tmp/t3.jsonl")"
+turn "$tmp/t4.jsonl" "x" "$(txt 'Done.')" "$(sh_ "echo 'never stop it by hand' >> $wmem/not-there.md")"
+expect "an unreadable target keeps the hit (control)" block "$(run "$tmp/t4.jsonl")"
+mkdir -p "$tmp/hm/.claude/projects/p/memory"; cp "$mem/sh.md" "$tmp/hm/.claude/projects/p/memory/sh.md"
+turn "$tmp/t5.jsonl" "x" "$(txt 'Done.')" "$(sh_ "sed -i 's/one list, never a separate entry/one list/' ~/.claude/projects/p/memory/sh.md")"
+expect "the same removal through a ~ path passes" pass "$(HOME="$(native "$tmp/hm")" USERPROFILE="$(native "$tmp/hm")" run "$tmp/t5.jsonl")"
+turn "$tmp/t6.jsonl" "x" "$(txt 'Done.')" "$(sh_ "sed -i 's/one list, never a separate entry/one list/' \$HOME/.claude/projects/p/memory/sh.md")"
+expect "the same removal through a \$HOME path passes" pass "$(HOME="$(native "$tmp/hm")" USERPROFILE="$(native "$tmp/hm")" run "$tmp/t6.jsonl")"
+
+# 2026-12-26 (macOS instance, one closing message held six times): the text of a probe script is no write into memory
+nl=$'\n'; body="echo 'never stop it by hand' >> $wmem/not-there.md"
+turn "$tmp/u1.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat > /tmp/p.cjs <<'E'$nl$body${nl}E${nl}node /tmp/p.cjs")"
+expect "a memory path in the text of a script written by a heredoc passes" pass "$(run "$tmp/u1.jsonl")"
+turn "$tmp/u2.jsonl" "x" "$(txt 'Done.')" "$(sh_ "bash <<'E'$nl$body${nl}E")"
+expect "a heredoc fed to a shell still blocks (control)" block "$(run "$tmp/u2.jsonl")"
+turn "$tmp/u3.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat > /tmp/p.sh <<'E'$nl$body${nl}E${nl}bash /tmp/p.sh")"
+expect "a script written by a heredoc and run in the same command still blocks (control)" block "$(run "$tmp/u3.jsonl")"
+turn "$tmp/u4.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat >> $wmem/not-there.md <<'E'${nl}never stop it by hand${nl}E")"
+expect "a rule written into memory by a heredoc still blocks (control)" block "$(run "$tmp/u4.jsonl")"
+turn "$tmp/u5.jsonl" "x" "$(txt 'Done.')" "$(sh_ "cat <<'E' | bash$nl$body${nl}E")"
+expect "a heredoc piped into a shell still blocks (control)" block "$(run "$tmp/u5.jsonl")"
 
 [ $fail -eq 0 ] && echo "test-commitment-carrier-gate: all passed" || echo "test-commitment-carrier-gate: FAILED"
 exit $fail

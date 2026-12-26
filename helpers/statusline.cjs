@@ -3,6 +3,71 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+/**
+ * The transcript without the lines the mode never reads (tool output, the agent's own text), kept beside the temp files
+ * and grown by what was appended since the last line. Returns the path of that short copy, or null (read the whole).
+ *
+ * WHY (measured 2026-12-20 and 2026-12-23, macOS): the verdict was cached for an unchanged transcript, but the
+ * transcript grows with every message, so every line read all of it again: 0.5 s at 176 MB idle, up to 1 s under load.
+ * The copy holds LINES, not a verdict: classifier record, close stamp and word lists arrive after the prompt they
+ * belong to, and autonomousMode() reads them fresh each time. Its file name stays the session id, which they match on.
+ * First line: {offset, ask} - how far the transcript was read, and the ids of the question calls, whose answers count.
+ */
+const COPY_DAYS = 7;
+/** The copies of sessions not drawn for a week go: they hold the operator's prompts. Asked when a session gets its first copy.
+ * Only what modeLines() writes: a folder with its name form, in a real folder. Behind a link lie someone's own files. */
+function sweepCopies(all) {
+  let names = [];
+  try { if (fs.lstatSync(all).isSymbolicLink()) return; names = fs.readdirSync(all); } catch { return; } // CHECK-OK: no copy was ever written
+  for (const n of names.filter((x) => /^[0-9a-f]{16}$/.test(x))) {
+    const d = path.join(all, n);
+    try { if (Date.now() - fs.lstatSync(d).mtimeMs > COPY_DAYS * 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch {} // CHECK-OK: another line took it, or holds it: the next session's turn
+  }
+}
+function modeLines(tp) {
+  try {
+    const dir = path.join(os.tmpdir(), 'statusline-mode', require('crypto').createHash('sha1').update(path.resolve(tp)).digest('hex').slice(0, 16));
+    const copy = path.join(dir, path.basename(tp));
+    const size = fs.statSync(tp).size;
+    let head = { offset: 0, ask: [] }, kept = '';
+    if (!fs.existsSync(copy)) sweepCopies(path.dirname(dir));
+    try {
+      const old = fs.readFileSync(copy, 'utf8'), nl = old.indexOf('\n'), h = JSON.parse(old.slice(0, nl));
+      if (h.offset <= size) { head = h; kept = old.slice(nl + 1); }   // a shorter transcript is another one: start over
+    } catch {} // CHECK-OK: no copy yet, or an unreadable one: it is built from the start
+    const ask = new Set(head.ask);
+    const fd = fs.openSync(tp, 'r');
+    let grown = false;
+    try {
+      const PART = 32 * 1024 * 1024;
+      for (let at = head.offset; at < size;) {
+        let buf = Buffer.alloc(Math.min(PART, size - at)), n = fs.readSync(fd, buf, 0, buf.length, at), end = buf.lastIndexOf(10, n - 1) + 1;
+        if (!end && at + n < size) { buf = Buffer.alloc(size - at); n = fs.readSync(fd, buf, 0, buf.length, at); end = buf.lastIndexOf(10, n - 1) + 1; }   // one line longer than a part
+        if (!end) break;   // the last line is still being written: next time
+        for (const l of buf.toString('utf8', 0, end).split('\n')) {
+          if (!l.includes('"AskUserQuestion"') && !l.includes('"user"') && !l.includes('queued_command')) continue;
+          let r;
+          try { r = JSON.parse(l); } catch { continue; }
+          const c = r.message && Array.isArray(r.message.content) ? r.message.content : [];
+          const asks = c.filter((b) => b && b.type === 'tool_use' && b.name === 'AskUserQuestion');
+          for (const b of asks) ask.add(b.id);
+          const output = c.length > 0 && c.every((b) => b && b.type === 'tool_result' && !ask.has(b.tool_use_id));
+          if (asks.length || (r.attachment && r.attachment.type === 'queued_command') || (r.type === 'user' && !output)) kept += l + '\n';
+        }
+        head.offset = at += end;
+        grown = true;
+      }
+    } finally { fs.closeSync(fd); }
+    if (grown) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const tmp = `${copy}.${process.pid}`;   // two lines drawn at once: each writes its own, the last one stays
+      fs.writeFileSync(tmp, JSON.stringify({ offset: head.offset, ask: [...ask] }) + '\n' + kept, { mode: 0o600 });
+      try { fs.renameSync(tmp, copy); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }   // Windows, while another line reads the copy
+    }
+    return fs.existsSync(copy) ? copy : null;
+  } catch { return null; }
+}
+
 // Run mode at the right end (operator 2026-10-29: "status-line ... interaktiv / autonom mit klarer signalfarbe"):
 // the latch every gate reads, helpers/autonomous-mode.cjs of the session's brain (<project>/core/helpers/ in an
 // instance, <project>/helpers/ in the core repo itself). A project without it shows nothing. Labels are instance
@@ -18,20 +83,9 @@ function runMode(d) {
     if (!helper) return null;
     let labels = {};
     try { labels = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'rules', 'autonomous-patterns.json'), 'utf8')).statusline_labels || {}; } catch {}
-    // the transcript grows with every message: cache the verdict per size, the full read costs ~0.15 s on 30 MB
-    // per session: every session hands its OWN transcript, the cache is keyed by it — five parallel sessions show
-    // five modes. A fresh session has no transcript file yet: no on word was said, so it is interactive.
-    let size = -1, mtime = 0;
-    try { const st = fs.statSync(tp); size = st.size; mtime = st.mtimeMs; } catch {}
-    // keyed by the FULL path (two transcripts can share a file name) and checked against size + mtime
-    const key = require('crypto').createHash('sha1').update(path.resolve(tp)).digest('hex').slice(0, 16);
-    const cache = path.join(os.tmpdir(), 'statusline-mode-' + key + '.json');
-    let auto = size < 0 ? false : undefined;
-    if (auto === undefined) try { const c = JSON.parse(fs.readFileSync(cache, 'utf8')); if (c.size === size && c.mtime === mtime) auto = c.auto; } catch {}
-    if (auto === undefined) {
-      auto = require(helper).autonomousMode(tp, dir);
-      try { fs.writeFileSync(cache, JSON.stringify({ size, mtime, auto })); } catch {}
-    }
+    // per session: every session hands its OWN transcript - five parallel sessions show five modes. A fresh session has
+    // no transcript file yet: no on word was said, so it is interactive.
+    const auto = fs.existsSync(tp) && require(helper).autonomousMode(modeLines(tp) || tp, dir);
     // Both modes side by side, the active one bold in a 24-bit signal colour (the theme's 16-colour "bright magenta"
     // rendered as a soft red, operator 2026-10-29), the other dim. A click cannot switch: a status-line link only
     // opens a URL, and the mode comes from the operator's words in the transcript, nothing else.
@@ -89,9 +143,33 @@ process.stdin.on('end', () => {
   win('5h', d.rate_limits?.five_hour);
   win('7d', d.rate_limits?.seven_day);
 
-  const ctx = d.context_window?.used_percentage;
-  // over 50 % a red warning right beside the number (operator 2026-12-12)
-  if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%` + (ctx > 50 ? ' \x1b[1;31m⚠ context high\x1b[0m' : ''));
+  let ctx = d.context_window?.used_percentage;
+  // the window the percentage counts against, beside it (operator 2026-12-18, translated: show the current maximum
+  // context instead of the warning, so it is clear what the percentage refers to). Measured 2026-12-18: with an
+  // autoCompactWindow in modelSettings the percentage is of THAT window while context_window_size still names the
+  // model's (409,615 tokens = 77 %, size 1000000, window 533000) - so the setting is read, the model's size follows
+  // in parentheses when it differs. The fixed 50 % warning (2026-12-12) read 266k as high once the window was 533k.
+  const modelWin = d.context_window?.context_window_size;
+  let compactWin = 0, plainWin = 0;   // a model's own entry before the plain setting for every model
+  for (const f of [path.join(os.homedir(), '.claude', 'settings.json'), ...(d.workspace?.project_dir ? ['settings.json', 'settings.local.json']
+    .map((n) => path.join(d.workspace.project_dir, '.claude', n)) : [])]) {
+    try {
+      const c = JSON.parse(fs.readFileSync(f, 'utf8')), w = c.modelSettings?.[d.model?.id]?.autoCompactWindow;
+      if (w > 0) compactWin = w;
+      if (c.autoCompactWindow > 0) plainWin = c.autoCompactWindow;
+    } catch {} // CHECK-OK: a missing or unreadable settings file names no window, the percentage still shows
+  }
+  compactWin = compactWin || plainWin;
+  // the percentage is computed against the window named beside it, never taken over: a model without its own
+  // autoCompactWindow entry gets a harness default no field names (measured 2026-12-21, Opus 5.6: 427k tokens read
+  // used_percentage 100 with context_window_size 1000000, so the line said "100% of 1M" where 42% was true)
+  const u = d.context_window?.current_usage;
+  const tokens = u ? (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) : 0;
+  const win0 = compactWin > 0 ? (modelWin > 0 ? Math.min(compactWin, modelWin) : compactWin) : modelWin;
+  if (tokens > 0 && win0 > 0) ctx = Math.min(100, tokens / win0 * 100);
+  const fmtTok = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`;
+  const of = win0 > 0 ? ` of ${fmtTok(win0)}` + (modelWin > 0 && modelWin !== win0 ? ` (model ${fmtTok(modelWin)})` : '') : '';
+  if (ctx != null) parts.push(`Ctx ${Math.floor(ctx)}%${of}`);
 
   // the mode tile stands apart: two spaces before it, not the field separator
   const mode = runMode(d);

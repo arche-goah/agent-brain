@@ -22,6 +22,10 @@
 # 3. Every case counts into a file, so a case inside a subshell or a pipe still counts; fixture_end refuses a suite
 #    with zero cases and prints the line CI compares with main (scripts/fixture-counts.json).
 
+# A temp folder in drive form (C:/...) splits a PATH entry at its colon: the stand-in in front of PATH was skipped and the
+# real `gh` answered (Windows review of #1288). Source this file BEFORE the suite's mktemp.
+case "${TMPDIR:-}" in [A-Za-z]:*) command -v cygpath >/dev/null 2>&1 && TMPDIR="$(cygpath -u "$TMPDIR")" && export TMPDIR;; esac
+
 FIXTURE_ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[1]:-$0}")/.." && pwd)}"
 FIXTURE_COUNT_FILE="$(mktemp "${TMPDIR:-/tmp}/fixture-count-XXXXXX")"
 fail=0

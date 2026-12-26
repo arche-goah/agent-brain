@@ -20,7 +20,14 @@
    cause sat in the hook and was fixed in minutes once read). The check is the dispatcher label the hold names, asked
    of `stop-dispatcher.cjs --list`, else the hook's script name. --rates and --all list EVERY Stop check with its total,
    sessions and most in one session, no threshold (audit-audit 2026-12-14: a check holding 180 turn ends in 14 days, at
-   most 12 in one session, was nearly invisible).
+   most 12 in one session, was nearly invisible), and how many of its holds were answered with TEXT ONLY: no tool call
+   between the hold and the next hold or prompt. A hold that made the session act caught something; one that only
+   changed the wording is a candidate for false red (docs/check-weakness-classes.md), not a proof of it - for a check
+   of the wording itself the new text IS the effect.
+
+4. CUT OFF - a hook the harness stopped at its time limit (`hook_cancelled`, timedOut). A gate wired without onFailure
+   block then lets the call pass, and no refusal text says so: reading 1 cannot see it (audit-audit 2026-12-21, AA-2).
+   One line names every such hook of two or more sessions; --all lists each.
 
 The session start runs it; per transcript the counts are cached (.claude-state/gate-health-cache.json, keyed by path,
 size and mtime, voided when either data file changes), so only new or growing transcripts are read.
@@ -33,6 +40,7 @@ Usage: gate-health.py [--root <brain>] [--days 14] [--min-sessions 2] [--min-ref
 """
 from __future__ import annotations
 
+import calendar
 import glob
 import hashlib
 import json
@@ -47,11 +55,11 @@ import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is
 
 HERE = Path(__file__).resolve().parent
 LABEL = re.compile(r'^(?:PreToolUse|PostToolUse):\S+ hook error:\s*(?:'
-                   r'''\[(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
+                   r'''\[(?:(?:[^\]\n]|\](?!:)){0,400}?[;&|]\s*)??(?:node|python3?|py|bash|sh|cmd)\b(?:[^\]\n]|\](?!:))*?[\s"'/\\]([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b(?!["']?\s+(?:"[^"\n]*|'[^'\n]*|[^\s"'\]]*)\.(?:cjs|mjs|js|py|sh)\b)(?:[^\]\n]|\](?!:))*\]'''
                    r':\s*)?'
                    r'(?:BLOCKED \(([\w-]+)[,)]|(?!BLOCKED\b)([A-Z][A-Z0-9 _-]{2,40}?)\s*(?::| \())?')
 MARKER_USE = re.compile(r"#\s*([A-Z][A-Z]+(?:-[A-Z]+)+)\b")
-CACHE_V = "11"   # 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
+CACHE_V = "14"   # 14: a slash command ends the answer to a hold; 13: a hold answered with text only; 12: hooks cut off at their limit (AA-2); 11: a gate behind the dispatcher keeps its own label (AA-15); 10: a pass is searched to the transcript's end, no 8-call window (AA-9)
 # A refusal of the PERMISSION layer is a hold too (operator 2026-12-10: "a register of all blocked actions"): the auto-mode
 # classifier and the settings rules. Measured the same day over the 80 newest transcripts of the macOS instance: 78
 # classifier refusals (54 "Undermining Oversight", 18 "Destructive or Unwanted Actions", 6 "Unauthorized Access") and
@@ -272,6 +280,29 @@ def holds_a_record(f: Path) -> bool:
     return False
 
 
+SCRIPT = re.compile(r"([\w.-]+)\.(?:cjs|mjs|js|py|sh)\b")
+
+
+def cut_off(f: Path) -> dict:
+    """{"<script> (<event>)": n} of the hooks this transcript shows stopped at their time limit."""
+    out = {}
+    with f.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if '"hook_cancelled"' not in line:
+                continue
+            try:
+                a = json.loads(line).get("attachment") or {}
+            except (ValueError, AttributeError):  # CHECK-OK: a torn transcript line carries no hook record; a report, no hold
+                continue
+            if a.get("type") != "hook_cancelled" or not a.get("timedOut"):
+                continue
+            # the last script of the command is the hook; one before it is a preload (`node -r x.cjs gate.cjs`)
+            names = SCRIPT.findall(str(a.get("command") or ""))
+            nm = f"{names[-1] if names else 'a command hook'} ({a.get('hookEvent') or '?'})"
+            out[nm] = out.get(nm, 0) + 1
+    return out
+
+
 def scan_file(f: Path, rx, gmap, way=None):
     """One transcript: {"malf": {gate: [n, what]}, "rates": {gate: [refusals, passed by own marker]}, "carry": {marker: n}}."""
     refusal, malf, gate = rx
@@ -348,13 +379,48 @@ def stop_checks(root: str) -> list:
     return STOP_CHECKS
 
 
+def in_conversation(rec) -> bool:
+    """A record of the session's own conversation: not the summary a compaction writes and not a sub-agent's. The first and
+    the type are isTranscriptRecord()'s answer in helpers/turn-kind.cjs, held in step by the parity case of gate-health-test.py;
+    the sub-agent's record is left out here only."""
+    return (isinstance(rec, dict) and rec.get("isCompactSummary") is not True and rec.get("isSidechain") is not True
+            and rec.get("type") in (None, "user", "assistant"))
+
+
+INTERRUPT = "[Request interrupted"
+
+
 def stop_holds(f: Path, root: str) -> dict:
-    """Stop holds per check in one transcript: {check: n}. A hold is the harness's `hook_blocking_error` attachment of a
+    """Stop holds per check in one transcript: {check: [n, answered with text only]}. A hold is the harness's `hook_blocking_error` attachment of a
     Stop hook; the check is each dispatcher label its text names (the dispatcher's own echo form: `LABEL — ` or
     `· LABEL `, or `[MARKER]`), else the hook's script name (a suite's own Stop hook)."""
-    out = {}
+    out, waiting = {}, []   # waiting: the checks of the last hold, until the answer to it shows a tool call or ends
+
+    def text_only():
+        for nm in waiting:
+            out[nm][1] += 1
+        waiting.clear()
     with f.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
+            if waiting and ('"tool_use"' in line or '"user"' in line):
+                try:
+                    rec = json.loads(line)
+                except ValueError:  # CHECK-OK: one torn transcript line is skipped, the next one decides
+                    continue
+                if not in_conversation(rec):
+                    continue
+                msg = rec.get("message")
+                said = msg.get("content") if isinstance(msg, dict) else msg
+                blocks = [b for b in said if isinstance(b, dict)] if isinstance(said, list) else []
+                kinds = {b.get("type") for b in blocks}
+                first = said if isinstance(said, str) else str(blocks[0].get("text") or "") if blocks else ""
+                if rec.get("type") == "user" and first.startswith(INTERRUPT):
+                    waiting.clear()   # cut off: there is no answer to count
+                elif rec.get("type") == "assistant" and "tool_use" in kinds:
+                    waiting.clear()
+                elif rec.get("type") == "user" and "tool_result" not in kinds and (rec.get("origin") or not rec.get("isMeta")):
+                    text_only()   # the next prompt, slash command, peer message or notification: the answer is over
+                continue
             if '"hook_blocking_error"' not in line or '"Stop"' not in line:
                 continue
             try:
@@ -376,8 +442,11 @@ def stop_holds(f: Path, root: str) -> dict:
             else:
                 m = re.findall(r"([\w.-]+)\.(?:c?js|mjs|py|sh)\b", cmd)
                 names = [m[-1] if m else (cmd.strip()[:40] or "a Stop hook")]
+            text_only()   # held again before any tool call
             for nm in names:
-                out[nm] = out.get(nm, 0) + 1
+                out.setdefault(nm, [0, 0])[0] += 1
+            waiting.extend(names)
+    text_only()
     return out
 
 
@@ -431,11 +500,44 @@ def unread_records(root, template, now=None, days=7):
     return out
 
 
+def recorded_holds(root, now=None, days=14):
+    """4. RECORDED HOLDS - a PreToolUse gate this brain runs as record (.claude/rules/gate-modes.json): how often it would
+    have held in the last `days`, so the numbers decide between holding again and removing it. This is the reader of
+    .claude-state/gate-records.jsonl (writer: helpers/pretool-dispatcher.cjs). One line per gate, 0 included."""
+    now = now or time.time()
+    f = Path(root) / ".claude" / "rules" / "gate-modes.json"
+    if not f.is_file():
+        return []
+    try:
+        named = json.loads(f.read_text(encoding="utf-8-sig")).get("record") or {}
+        named.items()   # a list or a string switches nothing in the dispatcher either
+    except (OSError, ValueError, AttributeError) as e:
+        return [f"gate-health: gate-modes.json unreadable ({e}) - every gate holds as shipped"]
+    # the dispatcher's own rule: only a row marked recordable can be switched
+    rows = json_file.load(str(HERE.parent / "hooks" / "pretool-gates.json"), {}).get("hooks", {}).get("PreToolUse", [])
+    can = {m for g in rows for h in g["hooks"] if h.get("recordable") is True for m in re.findall(r"([\w-]+\.cjs)\"", h["command"])[-1:]}
+    modes = {g: why for g, why in named.items() if g in can}
+    n = dict.fromkeys(modes, 0)
+    log = Path(root) / ".claude-state" / "gate-records.jsonl"
+    if log.is_file():
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                r = json.loads(line)
+                t = calendar.timegm(time.strptime(r["at"][:19], "%Y-%m-%dT%H:%M:%S"))
+            except (ValueError, KeyError, TypeError):  # CHECK-OK: one torn record line is skipped, the others are counted
+                continue
+            if r.get("gate") in n and now - t <= days * 86400:
+                n[r["gate"]] += 1
+    return [f"gate-health: {g} runs as record here ({str(why)[:120]}): it would have held {n[g]} calls in {days} days - "
+            f"read a sample, then hold again or remove it" for g, why in modes.items()] + [
+            f"gate-health: gate-modes.json names {g}, which cannot be set to record - it holds as shipped" for g in named if g not in can]
+
+
 def main(argv):
     root = opt(argv, "--root", os.environ.get("CLAUDE_PROJECT_DIR", "."))
     if "--dir" not in argv or "--root" in argv:
         tpl = HERE.parent / "templates" / "rules-instance" / "stop-checks.json"
-        for line in unread_records(root, opt(argv, "--template", str(tpl))):
+        for line in unread_records(root, opt(argv, "--template", str(tpl))) + recorded_holds(root):
             print(line)
     days = float(opt(argv, "--days", "14"))
     least = int(opt(argv, "--min-sessions", "2"))
@@ -470,7 +572,7 @@ def main(argv):
         except (OSError, ValueError):
             cache = {}
     since = time.time() - days * 86400
-    malf, rates, carry, fresh, held, stops = {}, {}, {}, {}, {}, {}
+    malf, rates, carry, fresh, held, stops, cut = {}, {}, {}, {}, {}, {}, {}
     # A folder without a transcript READ in the window gave "all quiet" (rc 0, no line) - the same silence as a healthy
     # run (audit-audit 2026-11-30, F12; review of #729: count what was read, not what is named *.jsonl). Said once.
     read_n = 0
@@ -490,6 +592,7 @@ def main(argv):
                 got = scan_file(f, rx, gmap, way)
                 got["stop"] = stop_holds(f, root)
                 got["read"] = holds_a_record(f)
+                got["cut"] = cut_off(f)
             except OSError:
                 continue
         fresh[k] = {"v": version, "size": st.st_size, "mtime": st.st_mtime, "data": got}
@@ -504,9 +607,12 @@ def main(argv):
                 r[idx] += v
         for mk, n in got["carry"].items():
             carry[mk] = carry.get(mk, 0) + n
-        for nm, n in (got.get("stop") or {}).items():
-            s = stops.setdefault(nm, [0, 0, 0])   # [holds, sessions, most in one] - every check, no threshold
-            s[0], s[1], s[2] = s[0] + n, s[1] + 1, max(s[2], n)
+        for nm, n in got["cut"].items():
+            c = cut.setdefault(nm, [0, 0])
+            c[0], c[1] = c[0] + n, c[1] + 1
+        for nm, (n, bare) in (got.get("stop") or {}).items():
+            s = stops.setdefault(nm, [0, 0, 0, 0])   # [holds, sessions, most in one, text only] - every check, no threshold
+            s[0], s[1], s[2], s[3] = s[0] + n, s[1] + 1, max(s[2], n), s[3] + bare
             if n > most_holds:
                 held.setdefault(nm, []).append((n, f.stem))
     if "--no-cache" not in argv:
@@ -523,6 +629,11 @@ def main(argv):
         if "--all" in argv or len(e["sessions"]) >= least:
             print(f"gate-health: {nm} {e['what']} {e['n']}x in {len(e['sessions'])} session(s) (last {days:g} days) - "
                   "a malfunction is no decision: measure why (its run time, what it read), fix it at the gate")
+    named = [f"{nm} {n}x in {ss} session(s)" for nm, (n, ss) in sorted(cut.items(), key=lambda kv: -kv[1][0])
+             if "--all" in argv or ss >= least]
+    if named:
+        print(f"gate-health: cut off at the time limit (last {days:g} days): {', '.join(named)} - a gate without onFailure "
+              "block let those calls pass unchecked: measure its run time, give it a deadline of its own that holds")
     # A Stop check that holds turn end after turn end of one session is a finding that day, not an obstacle to answer
     # with text (measured 2026-12-05 on the macOS instance: a suite's Stop hook held 82 turn ends of one session over
     # about 12 hours; each was answered with a paragraph, the cause was read in the hook only when the operator asked).
@@ -534,7 +645,7 @@ def main(argv):
               "the check, then fix it or name its owner with a check")
     # every Stop check with its total, no threshold (audit-audit 2026-12-14, AA-9: PFAD held 180 turn ends in 14 days,
     # never more than 12 in one session, and stood nowhere) - in the table, or under --all alone; the start stays quiet
-    stop_rows = [f"Stop check {nm} | {s[0]} turn ends held in {s[1]} session(s), at most {s[2]} in one | - | - | - | - | - | -"
+    stop_rows = [f"Stop check {nm} | {s[0]} turn ends held in {s[1]} session(s), at most {s[2]} in one, {s[3]} answered with text only | - | - | - | - | - | -"
                  for nm, s in sorted(stops.items(), key=lambda kv: -kv[1][0])]
     if "--all" in argv and "--rates" not in argv and "--register" not in argv:
         for row in stop_rows:

@@ -36,7 +36,7 @@ bad() { echo "  FAIL $*"; fails=$((fails + 1)); }
 mkdir -p "$TMP/brain/scripts" "$TMP/brain/.github/workflows" "$TMP/brain/docs"
 cd "$TMP/brain" || exit 1
 
-for s in called-by-ci run-by-a-script only-documented named-in-a-comment launched-by-mcp; do
+for s in called-by-ci run-by-a-script only-documented named-in-a-comment launched-by-mcp launched-by-launchd; do
   printf '#!/usr/bin/env bash\necho %s\n' "$s" > "scripts/$s.sh"
 done
 
@@ -57,6 +57,9 @@ printf 'The file scripts/only-documented.sh exists and is described here.\n' > d
 # An MCP server launcher: the client starts it from .mcp.json (measured 2026-10-09: it was
 # reported as "mentioned in documentation only").
 printf '{ "mcpServers": { "probe": { "command": "scripts/launched-by-mcp.sh" } } }\n' > .mcp.json
+# the same for a launchd job, and a suite in Node: its name is its trigger (2026-12-23: both were reported)
+mkdir -p config; printf '<plist><string>scripts/launched-by-launchd.sh</string></plist>\n' > config/job.plist
+printf 'process.exit(0);\n' > scripts/some-node-test.cjs
 
 # A hand tool wearing a fixture's name. The runner globs by name shape, so without a
 # contract it EXECUTES this; on a real instance the equivalent script queried physical
@@ -67,10 +70,13 @@ printf '{ "manual": ["danger-test.sh"] }\n' > "$TMP/brain/.claude/rules/manual-t
 printf '#!/usr/bin/env bash\ntouch "%s/EXECUTED"\nexit 0\n' "$TMP" \
   > "$TMP/brain/scripts/danger-test.sh"
 
+# a fixture that is red when it inherits the brain of the session that runs the self-test
+printf '#!/usr/bin/env bash\n[ -z "${CLAUDE_PROJECT_DIR:-}" ] || { echo "FAIL inherited"; exit 1; }\n' > "$TMP/brain/scripts/test-own-env.sh"
+
 report="$TMP/out.txt"
 # A foreground run by construction: this fixture asserts what a hand run prints, so the
 # caller's hook mode (BRAIN_SELFTEST_BG, see the probe at the end) must not decide it.
-BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" > "$report" 2>&1
+BRAIN_SELFTEST_BG= CLAUDE_PROJECT_DIR="$TMP/brain" bash "$HERE/brain-selftest.sh" "$TMP/brain" > "$report" 2>&1
 
 section=$(sed -n '/executables nothing calls/,/without a trigger;/p' "$report")
 if [[ -z "$section" ]]; then
@@ -79,6 +85,7 @@ if [[ -z "$section" ]]; then
   exit 1
 fi
 ok "detector ran and printed its section"
+grep -q "ok  test-own-env" "$report" && ok "a fixture does not inherit the session's brain" || bad "a fixture inherits CLAUDE_PROJECT_DIR"
 
 listed() { grep -q "scripts/$1.sh" <<<"$section"; }
 
@@ -99,6 +106,12 @@ if listed launched-by-mcp; then
   bad "an MCP server launcher named in .mcp.json is reported as untriggered"
 else
   ok "a launcher in .mcp.json counts as wiring"
+fi
+
+if listed launched-by-launchd || grep -aq some-node-test <<<"$section"; then
+  bad "a launchd job's script or a suite in Node is reported as untriggered: $(grep -aE 'launchd|some-node' <<<"$section")"
+else
+  ok "a launchd job counts as wiring, and a suite in Node is no mechanism"
 fi
 
 # --- NEGATIVE: the half that a silent detector would also pass ----------------
@@ -159,7 +172,27 @@ printf 'root: ../..\n\n## Z-1 — probe\ninvariant: probe\npattern: NEVER_THERE\
 ic_out=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
 grep -q 'ok  invariant-check ran (' <<<"$ic_out" && ok "control: a register whose search runs is 'ok ... ran'" \
   || bad "control register not ok: $(grep -a 'invariant-check' <<<"$ic_out" | head -2)"
+# a file of the baseline that is gone is drift of the register, no failed run (2026-12-21: named as an error with a wrong line)
+printf 'root: ../..\n\n## Z-1 — probe\ninvariant: probe\npattern: NEVER_THERE\npaths: docs\nknown: docs/gone.md=1 docs/maintenance/invariants.md=1\ninstances: 1\nrepeat: no\nstatus: closed\n' \
+  > "$TMP/brain/docs/maintenance/invariants.md"
+ic_out=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
+grep -q 'ok  invariant-check ran (0 new sites.*1 baseline line' <<<"$ic_out" && ok "a vanished baseline file is drift, no failed run" \
+  || bad "vanished baseline read as a failed run: $(grep -a 'invariant-check' <<<"$ic_out" | head -2)"
 rm -rf "$TMP/brain/core" "$TMP/brain/docs/maintenance"
+
+# --- mechanisms without a fixture: every kind of suite counts, a mention does not (2026-12-23: 47 named, 26 had a suite) ---
+mkdir -p "$TMP/brain/scripts/hooks"
+for g in by-shell by-node by-header by-suffix none only-mentioned; do printf 'process.exit(0);\n' > "$TMP/brain/scripts/hooks/$g-gate.cjs"; done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/brain/scripts/test-by-shell-gate.sh"
+printf 'if (process.argv[2] === "--selftest") process.exit(0);\n' > "$TMP/brain/scripts/hooks/none-gate.cjs"
+printf '// only-mentioned-gate is named here and not covered\nprocess.exit(0);\n' > "$TMP/brain/scripts/test-by-node-gate.cjs"
+printf '#!/usr/bin/env python3\n# covers: by-header-gate\n' > "$TMP/brain/scripts/test-other-name.py"
+printf '#!/usr/bin/env python3\n' > "$TMP/brain/scripts/by-suffix-gate-test.py"
+nf=$(BRAIN_SELFTEST_BG= bash "$HERE/brain-selftest.sh" "$TMP/brain" 2>&1)
+got=$(sed -n '/^mechanisms without a fixture/,/^$/p' <<<"$nf" | sed -n 's/^  ??  //p' | sort | tr '\n' ' ')
+[ "$got" = "none-gate (has a --selftest of its own) only-mentioned-gate " ] && ok "only mechanisms no suite covers are named, whatever the suite's language or name" || bad "without a fixture: '$got'"
+grep -q '^2 mechanism(s) without an effect proof' <<<"$nf" && ok "... and the tally says the same" || bad "tally: $(grep -a 'effect proof' <<<"$nf" | tail -1)"
+rm -rf "$TMP/brain/scripts/hooks" "$TMP/brain"/scripts/*by-*-gate* "$TMP/brain/scripts/test-other-name.py"
 
 # NOT asserted here, deliberately: "no comment in brain-selftest.sh names a script that
 # it would thereby clear". I wrote that check and it fired on `brain-check.sh` (named in
@@ -172,4 +205,4 @@ rm -rf "$TMP/brain/core" "$TMP/brain/docs/maintenance"
 
 echo
 if (( fails )); then echo "brain-selftest-test: $fails FAILURE(S)"; exit 1; fi
-echo "brain-selftest-test: all 10 checks passed"
+echo "brain-selftest-test: all 13 checks passed"

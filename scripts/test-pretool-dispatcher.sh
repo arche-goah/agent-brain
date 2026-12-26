@@ -72,6 +72,20 @@ cfg 'mcp__.*;deny-a.cjs;10;block'; call mcp__td__write; assert_block "a regex ma
 call Read; assert_silent "a regex matcher that does not fit" "$out" "$rc"
 cfg '.*;deny-a.cjs;10;block'; call Glob; assert_block "the matcher .* fires on every tool" "$out" "$rc"
 
+# 2b. record mode per instance: only a row marked recordable, only while the instance names it, always written first
+recordable() { node -e 'const f=process.env.GF,d=JSON.parse(require("fs").readFileSync(f,"utf8"));d.hooks.PreToolUse[0].hooks[0].recordable=true;require("fs").writeFileSync(f,JSON.stringify(d));'; }
+GM="$T/.claude/rules/gate-modes.json"; GR="$T/.claude-state/gate-records.jsonl"
+cfg 'Bash;deny-a.cjs;10;block'; recordable; call Bash; assert_block "a recordable gate holds while no instance file names it" "$out" "$rc"
+printf '{"record":{"deny-a.cjs":"test"}}\n' > "$GM"; call Bash; assert_silent "a recordable gate the instance set to record" "$out" "$rc"
+grep -q '"gate":"deny-a.cjs".*"reason":"A says no"' "$GR" && ok "  ... its hold is in the record with its reason" || bad "record: $(cat "$GR" 2>&1)"
+cfg 'Bash;deny-a.cjs;10;block' 'Bash;deny-b.cjs;10;block'; recordable; call Bash
+[[ "$out" == *'B says no'* ]] && ok "  ... the next gate's deny still holds" || bad "second gate: $out"
+cfg 'Bash;deny-a.cjs;10;block'; call Bash; assert_block "a gate not marked recordable holds although the file names it" "$out" "$rc"
+cfg 'Bash;deny-a.cjs;10;block'; recordable; rm -f "$GR"; mkdir "$GR"; call Bash; assert_block "a hold that cannot be recorded stays a hold" "$out" "$rc"; rmdir "$GR"
+printf '{broken' > "$GM"; call Bash; assert_block "an unreadable gate-modes.json switches nothing" "$out" "$rc"; rm -f "$GM"
+m="$(node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(g.hooks.PreToolUse.flatMap(x=>x.hooks).filter(h=>h.recordable).map(h=>h.command.match(/([\w-]+)\.cjs"( --\w+)?$/)[0]).join("|"))' "$(native "$GATES")")"
+[ "$m" = 'root-cause-gate.cjs" --pre|conditional-order-gate.cjs"' ] && ok "shipped: exactly the two form gates are recordable, no safety gate" || bad "recordable rows: $m"
+
 # 3. exit 2: the gate's stderr is the reason, the dispatcher exits 2 with it
 cfg 'Bash;quiet.cjs;10;block' 'Bash;exit2.cjs;10;block' 'Bash;deny-a.cjs;10;block'; call Bash
 assert_block "a gate that exits 2" "$out" "$rc"
@@ -100,6 +114,16 @@ callc 'gh pr merge 5 --squash'; assert_block "the same gate on a call in its sub
 cfg 'Bash;slow.cjs;1;block'; subj '\bgit\b'; callc 'ls -la'
 assert_allow "a block gate past its timeout, call outside its subject" "$out" "$rc"
 cfg 'Bash;crash.cjs;10;block'; subj '(['; call Bash; assert_block "an unreadable subject regex holds, as before the field" "$out" "$rc"
+# record mode records verdicts only (review of #1156): a crash or a timeout of a recorded gate stays a malfunction
+printf '{"record":{"crash.cjs":"test","slow.cjs":"test"}}\n' > "$GM"; rm -f "$GR"
+cfg 'Bash;crash.cjs;10;block'; recordable; subj '\bgit\b'; callc 'ls -la'
+assert_allow "a crash in record mode, call outside the gate's subject" "$out" "$rc"
+[[ "$out" == *'MALFUNCTION, not a verdict'*'crash.cjs'* ]] && ok "  ... the malfunction is still named" || bad "malfunction note in record mode: '$out'"
+callc 'git push'; assert_block "a crash in record mode, call in the gate's subject, stays closed" "$out" "$rc"
+cfg 'Bash;slow.cjs;1;block'; recordable; subj '\bgit\b'; callc 'git push'
+assert_block "a timeout in record mode, call in the gate's subject, stays closed" "$out" "$rc"
+[ ! -e "$GR" ] && ok "  ... and none of them is counted as a hold" || bad "malfunction recorded: $(cat "$GR")"
+rm -f "$GM"
 # review of #1072: the SHIPPED subjects, read on the raw command (not its JSON text), cover what each gate's own reader
 # reads - multi-line (LF, CRLF), gh.exe and the PowerShell call form, git commit -m, a quoted -C path, the external set,
 # a script run; and a call outside stays outside. A crashing block gate gets the real row's failClosedOn.
@@ -135,6 +159,12 @@ held Bash conditional-order-gate 'claude -p "summarise"' "claude -p"
 held Bash conditional-order-gate "echo a${CRLF}git push" "multi-line git push (CRLF)"
 held Bash shared-working-copy-guard "echo a${LF}git push" "multi-line git write (LF)"
 held Bash release-freeze-gate "echo a${LF}git push origin main" "multi-line git push"
+held Bash merge-request-gate "printf 'set -e\ngh pr merge 5\n' > m.sh; bash m.sh" "gh behind a written \\n (printf)"
+held Bash content-review-gate "bash -c \$'set -e\tgh pr merge 5'" "gh behind a written \\t (\$'...')"
+held PowerShell merge-request-gate '"a`ngh pr merge 5" | iex' "gh behind a PowerShell line break"
+held Bash release-freeze-gate "printf 'x\ngit push origin main' | sh" "git behind a written \\n"
+passed Bash merge-request-gate "printf 'length\nright\n' > notes.md" "words that only hold the letters gh"
+passed Bash merge-request-gate 'ls C:\\neigh\\tough' "a Windows path whose folders start with n and t"
 passed Bash conditional-order-gate 'ls -la' "ls (outside)"
 passed Bash merge-request-gate "ls${LF}cat notes.md" "a multi-line read without gh"
 passed Bash public-text-guard 'ls -la' "ls (outside)"
@@ -184,6 +214,16 @@ grep -aq '"hook":"pretool-dispatcher.cjs","ev":"end"' "$LOG" && ok "the dispatch
 cfg 'Bash;slow.cjs;1;block'; call Bash
 rep="$(node "$(native "$T/core/hooks/hook-timing.cjs")" --report "$(native "$LOG")")"
 printf '%s' "$rep" | grep -aq '^slow.cjs: runs 1, unfinished 1' && ok "a gate stopped at its timeout counts as unfinished" || bad "report: $rep"
+
+# 10b. a gh call reaches every gate in one order, whatever stands in front of the subcommand (2026-12-23); any other command
+# byte for byte, and without the reader the text as it was written
+printf '%s\n' "let d='';process.stdin.on('data',(c)=>{d+=c;});process.stdin.on('end',()=>{process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',additionalContext:'SAW '+JSON.parse(d).tool_input.command}})+'\\n');});" > "$P/saw.cjs"
+saw() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | CLAUDE_PROJECT_DIR="$(native "$T")" node "$(native "$T/core/helpers/pretool-dispatcher.cjs")" 2>/dev/null; }
+cfg 'Bash;saw.cjs;10;block'
+case "$(saw 'gh -R o/r pr merge 5')" in *"SAW gh -R o/r pr merge 5"*) ok "no reader beside the dispatcher: the gate still runs, on the text as written" ;; *) bad "no reader: $(saw 'gh -R o/r pr merge 5')" ;; esac
+cp "$ROOT/helpers/published-text.cjs" "$P/"
+case "$(saw 'gh -R o/r pr merge 5 --squash')" in *"SAW gh pr merge 5 -R o/r --squash"*) ok "gh -R o/r pr merge 5: the gate sees gh pr merge 5" ;; *) bad "gh order: $(saw 'gh -R o/r pr merge 5 --squash')" ;; esac
+case "$(saw 'grep -R x .  &&  gh pr list')" in *"SAW grep -R x .  &&  gh pr list"*) ok "another command reaches it unchanged (control)" ;; *) bad "unchanged: $(saw 'grep -R x .  &&  gh pr list')" ;; esac
 
 # 11. no readable gate list: every call is held
 printf '{ broken' > "$T/core/hooks/pretool-gates.json"; call Read

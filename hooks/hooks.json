@@ -8,13 +8,23 @@
           {
             "type": "command",
             "command": "node -r \"${CLAUDE_PLUGIN_ROOT}/hooks/pin-guard.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/pretool-dispatcher.cjs\"",
-            "timeout": 505,
+            "timeout": 515,
             "onFailure": "block"
           }
         ]
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/core/helpers/compact-handover-nudge.sh\"",
+            "timeout": 10
+          }
+        ]
+      },
       {
         "matcher": "Bash|PowerShell",
         "hooks": [
@@ -84,6 +94,26 @@
     ],
     "SessionStart": [
       {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/compact-handover.cjs\" post",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/session-kind.cjs\" again",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",
@@ -94,6 +124,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/core/helpers/session-bootup.sh\"",
             "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/person-text.cjs\"",
+            "timeout": 10
           },
           {
             "type": "command",
@@ -144,6 +179,11 @@
     "PreCompact": [
       {
         "hooks": [
+          {
+            "type": "command",
+            "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/compact-handover.cjs\" pre",
+            "timeout": 10
+          },
           {
             "type": "command",
             "command": "node -r \"$CLAUDE_PROJECT_DIR/core/hooks/operator-lead.cjs\" \"$CLAUDE_PROJECT_DIR/core/helpers/memory-sync.cjs\" export",

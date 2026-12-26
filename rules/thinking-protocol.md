@@ -13,14 +13,12 @@ prose, the artifact is parked (not touched or re-released until the yes), the qu
 the question ledger (`.claude-state/open-questions.json`, written by `core/helpers/question-gate.cjs add`), and the run goes on with other items (operator decision
 2026-11-03).
 **A mishap, a surprise or an operator correction opens the root-cause inquiry by itself**
-(operator order 2026-10-26: "find the cause and fix it generically at the root … always, up to
-a core PR when needed — that is the standing order"): the cause is measured and named in the
+(operator order 2026-10-26, up to a core PR when needed): the cause is measured and named in the
 same turn — what was read, where, what produced what — even for a single instance with no
 class in sight; "cause unknown" names what is missing. Fixed on the spot without the cause is
-the failure class itself. Carriers: `core/helpers/root-cause-gate.cjs` (Stop check; the turn
-does not end without the Cause line) and, over the history, skill `root-cause-review`.
-
-History: core/docs/rule-history.md, "Think-Before-Act".
+the failure class itself. Carriers: `core/helpers/root-cause-gate.cjs` (Stop check on the Cause line;
+whether it holds or records: `mode` in the instance's `stop-checks.json`) and, over the history, skill
+`root-cause-review`.
 
 ## Anti-Hallucination Rules
 
@@ -58,17 +56,13 @@ conventions — read the code.
    restate WHY it holds before applying it; if you cannot, re-verify against the primary
    source — above all when reapplying a fix on pattern-similarity alone.
 
-History: core/docs/rule-history.md, "Anti-Hallucination Rules".
-
 ## Class Discipline (pointer — the mechanism lives elsewhere)
 
 A defect is done only when its FINDING CLASS is addressed: name the invariant, enumerate by
 SEARCH, close or register every site. Goal before class (2026-08-06): is this the right
 object, and which axis does a new carrier weaken? Build threshold (2026-08-06): search
 always · 1 site = done · 2 = fix both · >=3 or a repeat = a mechanism for the CLASS; outside
-the order list, but do what is in reach. **Fewest holds** (operator 2026-12-10: rule text alone
-does not hold, what matters needs a mechanism - yet no ever more holds for edge cases, nothing that
-locks up to inability; to the root, with as few rules as possible): the mechanism first CHANGES or
+the order list, but do what is in reach. **Fewest holds** (operator 2026-12-10): the mechanism first CHANGES or
 REMOVES the part that produced the class - a tool, a writer, a default, one reader - so the wrong
 path does not arise; a new hold (gate, guard, stop check) only where no such part can carry it,
 naming what it replaces; none for an edge case or for the bypass of a
@@ -86,8 +80,6 @@ Mechanics: skill `verification-before-completion` (`references/class-gate.md`),
 trusted or built, ask which input turns it green although what it protects is wrong — W1-W10 in
 `core/docs/check-weakness-classes.md`, measured by `core/scripts/mutation-probe.py`.
 
-History: core/docs/rule-history.md, "Class Discipline (pointer — the mechanism lives elsewhere)".
-
 ## Confidence Assessment
 
 >90 % execute · 60-90 % execute, document assumptions · 30-60 % research first · <30 %
@@ -95,8 +87,6 @@ resolve it yourself first; ask only if that fails AND it is the operator's decis
 instance's operator-only list; ASK OR ACT in `working-rules.md` decides the turn end).
 ⚠ **Destructive/irreversible/externally-effective beats confidence** (2026-08-01): its gate
 (Think-Before-Act #1, ASK OR ACT step 1, live-system gates) applies however certain.
-
-History: core/docs/rule-history.md, "Confidence Assessment".
 
 ## Priority Hierarchy on Contradictions
 
@@ -121,8 +111,6 @@ to the operator (rule-conflict step 3).
 reversible terrain stays with the brain's AI, a human-at-the-machine step with the person
 (`working-rules.md` Working Across Parties #6).
 
-History: core/docs/rule-history.md, "Priority Hierarchy on Contradictions".
-
 ## Rule-Conflict Protocol (operator instruction 2026-08-01, from coherence-scan K-19 — CANONICAL place)
 
 1. **Harmonize first** — most conflicts are surface cuts; phrase both compatibly.
@@ -137,4 +125,4 @@ History: core/docs/rule-history.md, "Priority Hierarchy on Contradictions".
    recommendation, apply, mark superseded, report; present only if uncertain or another
    party's rule.
 
-History: core/docs/rule-history.md, "Rule-Conflict Protocol (operator instruction 2026-08-01, from coherence-scan K-19 — CANONICAL place)".
+History of every section: core/docs/rule-history.md, same heading.

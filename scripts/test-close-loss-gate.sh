@@ -16,7 +16,7 @@ turn() { # turn <file> <reply text>
   { printf '{"type":"user","message":{"role":"user","content":"close the session"}}\n'
     printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(js "$2")"; } > "$1"
 }
-run() { printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$1")" "$(native "$2")" | SHARED_MEMORY_REPO="${SM:-$T/none}" HOME="$T/home" USERPROFILE="$T/home" node "$(native "$gate")"; }
+run() { printf '{"transcript_path":"%s","cwd":"%s"}' "$(native "$1")" "$(native "$2")" | CLAUDE_PROJECT_DIR="${PD:+$(native "$PD")}" SHARED_MEMORY_REPO="${SM:-$T/none}" HOME="$T/home" USERPROFILE="$T/home" node "$(native "$gate")"; }
 expect() { # expect <label> block|allow <output>
   case "$3" in
     *'"decision":"block"'*) [ "$2" = block ] && echo "  OK  $1" || { echo "  FAIL $1 (blocked: ${3:0:160})"; fail=1; } ;;
@@ -107,9 +107,10 @@ expect "the hand step in the LAST reply still blocks (control)" block "$(run "$T
 # The reply classifier's record of THIS reply decides the hand step (wortmuster plan item 8, 2026-12-14); without one the
 # words decide (every case above ran without a log). A record is matched by session (transcript name) and reply tail.
 RC="$T/rc.jsonl"
+sha() { node -e 'process.stdout.write(require("crypto").createHash("sha1").update(process.argv[1].replace(/\s+/g, " ").trim()).digest("hex"))' "$1"; }
 rec() { # rec <session> <reply text> <hand_step true|false|null-model>
   if [ "$3" = null ]; then m=null; else m="{\"hand_step\":$3}"; fi
-  printf '{"at":"x","mode":"hook","session":"%s","model":%s,"text":%s}\n' "$1" "$m" "$(js "$2")" >> "$RC"
+  printf '{"at":"%s","mode":"hook","session":"%s","model":%s,"text":%s,"sha1":"%s"}\n' "${AT:-$(node -p 'new Date(Date.now()+900).toISOString()')}" "$1" "$m" "$(js "$2")" "$(sha "$2")" >> "$RC"
 }
 runc() { REPLY_CLASSIFIER_LOG="$(native "$RC")" CLOSE_LOSS_WAIT_MS="${W:-300}" run "$@"; }
 t="Gespeichert, du kannst runterfahren. Steck bitte den Router wieder ein."
@@ -130,6 +131,10 @@ expect "a ! command line holds whatever the classifier says" block "$(runc "$T/c
 t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router."
 turn "$T/c5.jsonl" "$t"; rec c5 "Gespeichert, du kannst runterfahren." false
 expect "a record of another (older) reply does not decide - the words hold" block "$(runc "$T/c5.jsonl" "$C")"
+t="Gespeichert, kein Handgriff noetig, du kannst runterfahren."
+turn "$T/c51.jsonl" "$t"; AT=2026-01-01T00:00:00Z rec c51 "$t" false
+expect "an old record with the same tail does not decide - the words hold" block "$(runc "$T/c51.jsonl" "$C")"
+t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router."
 rec c6 "$t" null-model; turn "$T/c6.jsonl" "$t"
 expect "a failed classifier call leaves the words in charge" block "$(runc "$T/c6.jsonl" "$C")"
 rec c7 "$t" false; turn "$T/c7.jsonl" "$t"; touch -t 202001010000 "$RC"
@@ -144,6 +149,84 @@ wait
 t="Gespeichert, du kannst runterfahren. Offen: ein Handgriff am Router, bitte merken."
 turn "$T/c9.jsonl" "$t"; rec other "$t" false
 expect "a record of another session does not decide" block "$(runc "$T/c9.jsonl" "$C")"
+
+# This session released without a close (operator 2026-12-22): the stamp of skill session-close is the proof.
+S="$T/sess"; mkdir -p "$S/.claude/rules" "$S/.claude-state"
+printf '%s\n' '{"session_release_patterns":["\\bthis tab is all yours\\b"],"later_words":["\\bfollowing that\\b"]}' > "$S/.claude/rules/close-loss.json"
+sr() { turn "$T/sr$1.jsonl" "$2"; printf '%s' "$(run "$T/sr$1.jsonl" "$S")"; }
+expect "you can close this session, no close ran" block "$(sr 1 "All done. You can close this session.")"
+expect "the instance's own words, no close ran" block "$(sr 2 "Done. This tab is all yours.")"
+expect "a condition still to come releases nothing (control)" allow "$(sr 3 "Following that: this tab is all yours.")"
+expect "the phrase in quotes is talked about (control)" allow "$(sr 4 "The other one wrote \"you can close this session\" too early.")"
+expect "a device is no session (control)" allow "$(sr 5 "You can turn off the projector.")"
+: > "$S/.claude-state/session-close.sr6.stamp"
+expect "the same sentence after a close passes (control)" allow "$(sr 6 "All done. You can close this session.")"
+expect "the stamp of another session does not count" block "$(sr 7 "All done. You can close this session.")"
+# a close that ran without a session id leaves only the shared stamp (2026-12-22, Windows instance)
+sh="$S/.claude-state/session-close.stamp"
+began() { { printf '{"type":"mode","timestamp":"%s"}\n' "$1"; cat "$T/sr8.jsonl"; } > "$T/b8.jsonl"; run "$T/b8.jsonl" "$S"; }
+turn "$T/sr8.jsonl" "You can close this session."
+printf 'b8\n- line\n' > "$sh"
+expect "the shared stamp naming this session is its close" allow "$(began 2020-01-01T00:00:00Z)"
+printf 'other\n- line\n' > "$sh"
+expect "the shared stamp naming another session does not count" block "$(began 2020-01-01T00:00:00Z)"
+printf '\n- line\n' > "$sh"
+expect "a shared stamp without an id, written in this session, is its close" allow "$(began 2020-01-01T00:00:00Z)"
+expect "a shared stamp without an id from before this session does not count" block "$(began 2099-01-01T00:00:00Z)"
+expect "without a begin time a stamp without an id proves nothing" block "$(sr 9 "You can close this session.")"
+rm -f "$sh"; mkdir -p "$S/sub"; : > "$S/.claude-state/session-close.sr10.stamp"
+turn "$T/sr10.jsonl" "You can close this session."; turn "$T/sr9.jsonl" "You can close this session."
+expect "the shell in a subfolder: the stamp is read at the project root" allow "$(PD="$S" run "$T/sr10.jsonl" "$S/sub")"
+expect "  ... and without a close it still holds there" block "$(PD="$S" run "$T/sr9.jsonl" "$S/sub")"
+for t in "You can now safely close this session." "Feel free to close this session." "You can close Claude Code now." "Once more: you can close this session." \
+  "I pushed it, then checked the CI, so you can close this session." "When you are ready, you can close this session." \
+  "You can close your session now." "Go ahead and close this session." "This session is done and can be closed." \
+  "The session can be closed now." "You can close this chat." "You can close this tab." \
+  "You can close this session when you're ready." "You can close this session when you are done here." \
+  "You can close this session whenever you like." "Before you go: you can close this session." \
+  "You can close this session if there's nothing else." "You can close this session if you have no further questions." \
+  "You can close this session unless you need something else." "You can close this session when it suits you." \
+  "You can close this session once you've read this." "You can close this session after reading this." \
+  "If there is nothing else, you can close this session." "If that's all, you can close this session." \
+  "The session can safely be closed." "The session may be closed." "The session can be closed now, everything is pushed." \
+  "The session can now be closed: everything is pushed." "The tests do not fail and you can close this session." \
+  "All is pushed before the deadline and you can close this session." "You can go ahead and close this session." \
+  "Everything I touched before is pushed; you can close this session."; do
+  expect "held without a close: $t" block "$(sr 11 "$t")"
+done
+expect "once it is merged you can close: still to come (control)" allow "$(sr 12 "Once it is merged you can close this session.")"
+
+# no release: another window, the server's session, a condition behind the phrase, a negation (second read of #1211)
+for t in "The login worked, you can close the window." "You can close the tab any time." \
+  "The session can be closed by the server after 30 minutes idle." "Not yet. You can close this session once CI is green." \
+  "Not yet: before you can close this session, the push has to go through." "If the push went through, you can close this session." \
+  "I would not say you can close this session yet." "First the merge, then you can close this session." \
+  "You can close this session, unless you want the PR merged first." "You can close this session as long as nobody pushes." \
+  "Before the push went through you can close this session." "This tab is all yours, following that merge." \
+  "Once you have done so, you can close this session." "When you have done so you can close this session." \
+  "When CI says so, you can close this session." "Once the push is through or so, you can close this session." \
+  "Shall I go ahead and close this session?" "I will go ahead and close this session with the skill now." \
+  "You can close the chat with the X button in the corner." "You can close the conversation panel with Esc." \
+  "First I merge, then I push, and you can close this session." "As soon as CI is green, you can close this session." \
+  "After the merge you can close this session." "Unless something fails, you can close this session." \
+  "You can close this session, but only once CI is green." "You can close this session (once CI is green)." \
+  "You can close this session now if CI is green." "You can close this session when you're ready, once CI is green."; do
+  expect "releases nothing (control): $t" allow "$(sr 13 "$t")"
+done
+# a close made in a worktree writes its stamp under the shell's folder, not under the project root
+mkdir -p "$T/tree/.claude-state"; : > "$T/tree/.claude-state/session-close.sr14.stamp"
+turn "$T/sr14.jsonl" "You can close this session."; turn "$T/sr15.jsonl" "You can close this session."
+expect "the stamp of a close in the worktree counts" allow "$(PD="$S" run "$T/sr14.jsonl" "$T/tree")"
+mkdir -p "$T/tree/a/b"
+expect "  ... also with the shell in a subfolder of the worktree" allow "$(PD="$S" run "$T/sr14.jsonl" "$T/tree/a/b")"
+expect "  ... another session there still holds" block "$(PD="$S" run "$T/sr15.jsonl" "$T/tree")"
+
+# a shared stamp without an id proves a close at the project root and at the worktree's root, not in a folder further up
+mkdir -p "$T/up/.claude-state" "$T/up/tree/a"; : > "$T/up/tree/.git"; printf '\n- line\n' > "$T/up/.claude-state/session-close.stamp"
+{ printf '{"type":"mode","timestamp":"2020-01-01T00:00:00Z"}\n'; cat "$T/sr15.jsonl"; } > "$T/sr16.jsonl"
+expect "a shared stamp without an id above the worktree does not count" block "$(PD="$S" run "$T/sr16.jsonl" "$T/up/tree/a")"
+mkdir -p "$T/up/tree/.claude-state"; cp "$T/up/.claude-state/session-close.stamp" "$T/up/tree/.claude-state/"
+expect "  ... at the worktree's root it does" allow "$(PD="$S" run "$T/sr16.jsonl" "$T/up/tree/a")"
 
 # Neighbor repos (class search after #149): the shared-memory repo and the instance's `repos` list.
 git init -q --bare "$T/sm-origin.git"

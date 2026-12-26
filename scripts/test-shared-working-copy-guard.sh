@@ -127,8 +127,11 @@ probe "private worktree, commit"     "$TWO" "git -C $PRIV_N commit -m x"        
 probe "private worktree, rebase"     "$TWO" "git -C $PRIV_N rebase origin/main"                     allow
 probe "private worktree, windows shape" "$TWO" "git -C $PRIVW_N commit -m x"                        allow
 probe "private worktree, claude-<uid>/s/<n> shape" "$TWO" "git -C $PRIVS_N cherry-pick abc"           allow
+# the same shape on Windows has no uid: `%TEMP%\claude\s\<number>\scratchpad\…` (measured 2026-12-24)
+PRIVSW="$TMP/claude/s/525704674118/scratchpad/wt"; mkdir -p "$(dirname "$PRIVSW")"; git -C "$REPO" worktree add -q "$PRIVSW" -b fixture-private-s-win; PRIVSW_N=$(native "$PRIVSW")
+probe "private worktree, claude/s/<n>/scratchpad shape without uid" "$TWO" "git -C $PRIVSW_N commit -m x"  allow
 NEARS="$TMP/claude/s/1/repo"; mkdir -p "$(dirname "$NEARS")"; git -C "$REPO" worktree add -q "$NEARS" -b fixture-near-s; NEARS_N=$(native "$NEARS")
-probe "claude/s/<n> without uid and scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
+probe "claude/s/<n> without the scratchpad segment is no scratchpad" "$TWO" "git -C $NEARS_N cherry-pick abc" block
 probe "look-alike dir is no scratchpad" "$TWO" "git -C $LOOK_N commit -m x"                         block
 probe "two sessions, not this repo"  "$TMP_N/x;$TMP_N/y" "git -C $REPO_N commit -m x"                   block
 probe "count without cwd (windows)"  "-;-"  "git -C $REPO_N commit -m x"                            block
@@ -184,6 +187,88 @@ rm -f "$PGD/claude-op-owner" "$PGD/MERGE_HEAD"
 git -C "$REPO" rev-parse HEAD > "$GD/MERGE_HEAD"
 probe "shared checkout, merge open, no owner"           "$TWO" "git -C $REPO_N add a.txt"           block sess-B
 rm -f "$GD/MERGE_HEAD"
+# 2026-12-22 (Windows instance, a review agent): `worktree add X && git -C X merge Y` in one command - X does not exist when
+# the hook runs, no owner could be written, and the next call held the session's own merge as foreign.
+NEW="$TMP/throwaway/wt"; NEW_N="$(native "$TMP")/throwaway/wt"; mkdir -p "$TMP/throwaway" "$TMP/.claude-state"
+# two branches the worktree can really merge: MERGE_HEAD is written with their tips, as git does
+for b in other foreign; do
+  git -C "$REPO" branch "swcg-$b" "$(git -C "$REPO" -c user.name=fixture -c user.email=f@x commit-tree -m "$b" -p HEAD 'HEAD^{tree}')"
+done
+tip() { git -C "$REPO" rev-parse "$1"; }
+probe "worktree add and merge in one command"            "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N merge --no-commit -m \"a note\" swcg-other" allow sess-A
+git -C "$REPO" worktree add -q --detach "$NEW"; NGD="$(git -C "$NEW" rev-parse --absolute-git-dir)"
+# review of #1200: the start was logged but refused by a later hook, or the folder was made again - somebody else's merge
+tip swcg-foreign > "$NGD/MERGE_HEAD"
+probe "  ... a merge of ANOTHER branch opened there holds" "$TWO" "git -C $NEW_N add a.txt"           block sess-A
+{ tip swcg-other; tip swcg-foreign; } > "$NGD/MERGE_HEAD"
+probe "  ... also when it takes in one more branch"        "$TWO" "git -C $NEW_N add a.txt"           block sess-A
+rm -f "$NGD/MERGE_HEAD"; tip swcg-other > "$NGD/CHERRY_PICK_HEAD"
+probe "  ... and a cherry-pick of the same commit"         "$TWO" "git -C $NEW_N add a.txt"           block sess-A
+rm -f "$NGD/CHERRY_PICK_HEAD"; tip swcg-other > "$NGD/MERGE_HEAD"
+probe "  ... another session's write there still holds"    "$TWO" "git -C $NEW_N add a.txt"           block sess-B
+probe "  ... the session's own next call passes"           "$TWO" "git -C $NEW_N add a.txt"           allow sess-A
+[ "$(cat "$NGD/claude-op-owner" 2>/dev/null)" = "sess-A" ] && ok "  ... and the owner is written down" || bad "owner not written after the first own call"
+probe "  ... and the other session is still held"          "$TWO" "git -C $NEW_N add a.txt"           block sess-B
+rm -f "$NGD/claude-op-owner"; touch -t 203001010000 "$NGD/MERGE_HEAD"
+probe "a later merge there with no owner is held (control)" "$TWO" "git -C $NEW_N add a.txt"          block sess-A
+rm -f "$NGD/MERGE_HEAD"; tip swcg-other > "$NGD/MERGE_HEAD"
+printf '%s STARTS sess-B {"repo":"%s","sub":"merge","words":["swcg-other"]}\n' "$(node -p 'new Date().toISOString()')" "$NEW_N" >> "$TMP/.claude-state/shared-working-copy-guard.log"
+probe "a peer's later start in the same place wins (control)" "$TWO" "git -C $NEW_N add a.txt"        block sess-A
+# the value of an option names no commit (deep review of #1200): only swcg-other is taken in by these calls
+rm -f "$NGD/claude-op-owner"
+named() { # $1 what is really open there, $2 block|allow, $3... the git words
+  local open="$1" want="$2"; shift 2; rm -f "$TMP/.claude-state/shared-working-copy-guard.log" "$NGD/claude-op-owner" "$NGD/MERGE_HEAD"
+  git -C "$REPO" worktree remove --force "$NEW"
+  probe "start: $*" "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N $*" allow sess-A
+  git -C "$REPO" worktree add -q --detach "$NEW"; NGD="$(git -C "$NEW" rev-parse --absolute-git-dir)"
+  if [ "${*#rebase}" != "$*" ]; then mkdir -p "$NGD/rebase-merge"; tip "$open" > "$NGD/rebase-merge/onto"; else tip "$open" > "$NGD/MERGE_HEAD"; fi
+  probe "  ... with $open taken in" "$TWO" "git -C $NEW_N add a.txt" "$want" sess-A
+}
+for v in "-m swcg-foreign" "-qm swcg-foreign" "--into-name swcg-foreign" "-s ort -m swcg-foreign"; do
+  named swcg-foreign block merge $v swcg-other
+  named swcg-other allow merge $v swcg-other
+done
+named swcg-foreign block rebase swcg-other swcg-foreign
+named swcg-other allow rebase swcg-other swcg-foreign
+named swcg-other allow rebase --onto=swcg-other HEAD~1
+named swcg-foreign block rebase --onto swcg-other swcg-foreign
+git -C "$REPO" worktree remove --force "$NEW"
+# the other operations, each really run by git into a conflict after the same one-command start
+GF() { git -C "$NEW" -c user.name=fixture -c user.email=f@x "$@" >/dev/null 2>&1; }
+git clone -q "$REPO" "$TMP/up"; git -C "$REPO" remote add swcgup "$(native "$TMP/up")"
+git -C "$TMP/up" switch -q -c swcg-side; printf 'theirs\n' > "$TMP/up/a.txt"
+git -C "$TMP/up" -c user.name=fixture -c user.email=f@x commit -qam side; git -C "$REPO" fetch -q swcgup
+starts() { # $1 label, $2... the git words after -C <new checkout>
+  local label="$1"; shift; rm -f "$TMP/.claude-state/shared-working-copy-guard.log"
+  probe "$label in the command that creates the checkout" "$TWO" "git -C $REPO_N worktree add --detach $NEW_N && git -C $NEW_N $*" allow sess-A
+  git -C "$REPO" worktree add -q --detach "$NEW"; printf 'ours\n' > "$NEW/a.txt"; GF commit -am ours
+  GF "$@"; git -C "$NEW" status | grep -aqiE 'rebas|unmerged|cherry-pick|revert' || bad "$label: the fixture opened no operation"
+  probe "  ... another session's write there holds"  "$TWO" "git -C $NEW_N add a.txt" block sess-B
+  probe "  ... the session's own next call passes"   "$TWO" "git -C $NEW_N add a.txt" allow sess-A
+  git -C "$REPO" worktree remove --force "$NEW"
+}
+starts "merge"       merge swcgup/swcg-side
+starts "rebase"      rebase swcgup/swcg-side
+starts "pull"        pull --no-rebase swcgup swcg-side
+starts "pull rebase" pull --rebase swcgup swcg-side
+starts "cherry-pick" cherry-pick swcgup/swcg-side
+git -C "$REPO" remote remove swcgup
+# PowerShell: an unquoted backslash is part of the path, not an escape. Elsewhere than on Windows a folder may carry one
+# in its name, so the case runs on every platform.
+psprobe() { # $1 name, $2 command, $3 block|allow, $4 session
+  local out
+  out=$(node -e 'const a=process.argv;process.stdout.write(JSON.stringify({tool_name:"PowerShell",session_id:a[1],cwd:a[2],tool_input:{command:a[3]}}))' "$4" "$TMP_N" "$2" \
+        | SHARED_COPY_FIXTURE_SESSIONS="$TWO" CLAUDE_PROJECT_DIR="$TMP_N" CLAUDE_CONFIG_DIR="$TMP_N/nocfg" node "$HELPER" 2>&1)
+  case "$out" in *'"deny"'*) [ "$3" = block ] && ok "$1 blocks" || bad "$1 blocked: $out" ;; *) [ "$3" = allow ] && ok "$1 allows" || bad "$1 did NOT block: $out" ;; esac
+}
+if command -v cygpath >/dev/null 2>&1; then BSL="$TMP/bsl/repo"; BSL_N="$(cygpath -w "$TMP")\\bsl\\repo"; else BSL="$TMP/bsl\\repo"; BSL_N="$BSL"; fi
+mkdir -p "$TMP/bsl"; git clone -q "$REPO" "$BSL"
+psprobe "PowerShell, backslash path: commit -a" "git -C $BSL_N commit -a -m x" block sess-A
+psprobe "PowerShell, backslash path: commit by path (control)" "git -C $BSL_N commit a.txt -m x" allow sess-A
+rm -f "$TMP/.claude-state/shared-working-copy-guard.log"
+psprobe "PowerShell, backslash path: worktree add and merge" "git -C $BSL_N worktree add ${BSL_N}2; git -C ${BSL_N}2 merge other" allow sess-A
+node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8");const c=JSON.parse(/STARTS \S+ (.+)/.exec(l)[1]);process.exit(c.repo===process.argv[2]?0:1)' "$TMP_N/.claude-state/shared-working-copy-guard.log" "${BSL_N}2" 2>/dev/null \
+  && ok "  ... and the logged path is whole" || bad "logged path mangled: $(cat "$TMP/.claude-state/shared-working-copy-guard.log" 2>&1)"
 
 echo "one session, uncommitted work in the checkout (2026-11-03):"
 # measured: `git switch -c` ran in the operator's project checkout over their uncommitted settings — the guard held only
@@ -202,7 +287,7 @@ git -C "$REPO" checkout -q -- a.txt; rm -f "$REPO/untracked.txt" "$PRIV/scratch.
 echo "busy tree (a run marked the checkout it reads, scripts/busy-tree.sh):"
 # The incident (2026-11-23): a branch switch in a clone while a detached push lint read it. One session, own
 # scratchpad worktree - no other rule of the guard holds there, so only the mark can.
-BUSY_SH=$(resolve scripts/busy-tree.sh) || BUSY_SH=""
+BUSY_SH=$(fixture_find scripts/busy-tree.sh) || BUSY_SH=""
 if [ -n "$BUSY_SH" ]; then
   (
     # the caller's own trap clears the mark, as in core-push-lint.sh (`trap '…; busy_tree_clear' EXIT`)
@@ -253,7 +338,7 @@ if [ -n "$BUSY_SH" ]; then
   [ -f "$TMP/caller-trap-ran" ] && ok "the caller's EXIT trap ran (busy-tree sets no trap of its own)" || bad "the caller's EXIT trap did not run"
   # both lint scripts put busy_tree_clear into their EXIT trap
   for s in core-push-lint.sh core-merge-lint.sh; do
-    f=$(resolve "scripts/$s") && grep -q "trap .*busy_tree_clear.* EXIT" "$f" && ok "$s clears its mark on exit" || bad "$s: no busy_tree_clear in its EXIT trap"
+    f=$(fixture_find "scripts/$s") && grep -q "trap .*busy_tree_clear.* EXIT" "$f" && ok "$s clears its mark on exit" || bad "$s: no busy_tree_clear in its EXIT trap"
   done
 else
   echo "  --  scripts/busy-tree.sh not in this layout"

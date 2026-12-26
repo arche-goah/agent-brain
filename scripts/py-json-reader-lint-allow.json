@@ -13,7 +13,6 @@
   "decision-review.py": 3,
   "dep-install.py": 1,
   "dep-lint.py": 1,
-  "device-status.py": 1,
   "eco_owner.py": 1,
   "ecosystem-sync.py": 5,
   "fork-drift.py": 1,
@@ -36,7 +35,7 @@
   "product-sources.py": 1,
   "real-data-replay.py": 1,
   "regen-skill-registry.py": 1,
-  "release-scope.py": 3,
+  "release-scope.py": 2,
   "repo-activity-filter.py": 1,
   "run-price.py": 1,
   "session-audit.py": 1,
@@ -44,12 +43,11 @@
   "shared-reach-check.py": 2,
   "shared_answers.py": 1,
   "shared_channels.py": 1,
-  "skill-lint.py": 2,
+  "skill-lint.py": 1,
   "staged-names.py": 1,
   "start-findings.py": 1,
   "state-prose-lint.py": 1,
   "suite-check.py": 6,
-  "suppressed-findings.py": 1,
-  "watch-readiness.py": 1
+  "suppressed-findings.py": 1
  }
 }

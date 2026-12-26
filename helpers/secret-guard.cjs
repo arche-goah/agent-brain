@@ -204,7 +204,7 @@ function matchPath(candidate, threshold, instance, withDirs) {
   if (allow.some(p => p.test(fp))) return null;
   const patterns = SENSITIVE_FILES.concat(instance ? instance.files : [], withDirs ? SENSITIVE_DIRS : []);
   for (const p of patterns) {
-    if (LEVELS[p.level] <= threshold && p.regex.test(fp)) return p;
+    if (LEVELS[p.level] <= threshold && p.regex.test(fp)) return { ...p, word: String(candidate) };
   }
   return null;
 }
@@ -253,6 +253,45 @@ function jqProgram(w, i, cmd) {
   return k < w.length && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*"|[\w.,:|[\]-]+)$/.test(cmd.slice(...w.spans[k])) ? k : -1;
 }
 
+/** A held word for the hold text: of a long one its start and its last part (the patterns match at the end; a token typed
+ *  in front of that part stays out of the text, second read of #1279), and a note when the command
+ *  spells it another way (quotes, a backslash or a PowerShell backtick inside), so nobody searches for it in vain. */
+function shown(word, cmd) {
+  const last = word.slice(-200).replace(/[\\/]+$/, '').split(/[\\/=:@?&,;\s]/).pop();   // a folder ends with its slash
+  const cut = word.length > 80 ? word.slice(0, 30) + ' ... ' + (last.length > 45 ? (/\.[^.]{1,20}$/.exec(last) || [''])[0] : last) : word;
+  return `"${cut}"` + (String(cmd).includes(word) ? '' : ' (as the shell reads it)');
+}
+
+// No such exception for grep's pattern (measured 2026-12-23): it would release 16 of 243,047 past commands, and the text
+// comes out again as file names (`grep .key list | xargs nl`). The hold names the word, so the reader sees what it took.
+
+// The commands nested in a command as written: `$(...)`, `<(...)`, `>(...)` and backticks, where the shell runs them - not
+// inside single quotes, a comment or behind a backslash (code that only holds such text runs nothing). The segment reader
+// hands them over as words (2026-12-21). In PowerShell the backtick is the escape character.
+function nestedCommands(raw, ps) {
+  const s = String(raw), out = [];
+  let dq = false, word = false;   // word: inside a word, where a `#` opens no comment
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i], inWord = word;
+    word = !/[\s;&|)]/.test(c);   // not behind `(`: zsh has `${(#)x}`
+    if (c === (ps ? '`' : '\\')) { i++; word = true; continue; }
+    if (c === '"') { dq = !dq; continue; }
+    if (c === '#' && !dq && !inWord) { i = s.indexOf('\n', i); if (i < 0) break; word = false; continue; }
+    if (c === "'" && !dq) { i = s.indexOf("'", i + 1); if (i < 0) break; continue; }
+    if (c === '`') {
+      let k = i + 1;
+      while (k < s.length && s[k] !== '`') k += s[k] === '\\' ? 2 : 1;
+      out.push(s.slice(i + 1, k)); i = k; continue;
+    }
+    if (s[i + 1] === '(' && s[i + 2] !== '(' && (c === '$' || (!dq && (c === '<' || c === '>')))) {
+      let open = 1, k = i + 2;
+      while (k < s.length && open) { if (s[k] === '(') open++; else if (s[k] === ')') open--; k++; }
+      out.push(s.slice(i + 2, open ? k : k - 1)); i = k - 1; word = true;
+    }
+  }
+  return out;
+}
+
 let PT = null;
 function pt() {
   if (PT === null) { try { PT = require('./published-text.cjs'); } catch (e) { PT = false; } }
@@ -279,11 +318,13 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
     }
     return null;
   }
+  // A command nested anywhere - in an assignment, in an argument of a name-only command - runs as a command of its own.
+  if (depth < 3) for (const n of nestedCommands(blanked, ps)) { const p = protectedInCommand(n, threshold, instance, ps, depth + 1); if (p) return p; }
   for (const w of segs) {
     let i = 0;
     while (i < w.length && (/^[A-Za-z_]\w*=/.test(w[i]) || PREFIX.has(w[i]) || (i > 0 && PREFIX.has(w[i - 1]) && /^-/.test(w[i])))) i++;
     const verb = String(w[i] || '').replace(/\\/g, '/').replace(/^.*\//, '').replace(/\.exe$/i, '').toLowerCase();
-    if (NAME_ONLY.has(verb)) continue;
+    if (NAME_ONLY.has(verb) && !(ps && verb === 'type')) continue;   // in PowerShell `type` is Get-Content
     if (verb === 'git') {
       let j = i + 1;
       while (j < w.length && /^-/.test(w[j])) j += (w[j] === '-C' || w[j] === '-c') ? 2 : 1;
@@ -301,7 +342,8 @@ function protectedInCommand(cmd, threshold, instance, ps, depth = 0) {
     const program = verb === 'jq' ? jqProgram(w, i, blanked) : -1;
     for (let k = i; k < w.length; k++) {
       if (k === program || (k > i && isIdentityArg(verb, w[k - 1], w[k]))) continue;
-      for (const c of wordCandidates(w[k])) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
+      // PowerShell drops its escape character: `` `.env `` opens .env
+      for (const c of wordCandidates(ps ? w[k].replace(/`/g, '') : w[k])) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
       if (interp || /[\s(]/.test(w[k])) {
         for (const m of String(w[k]).matchAll(QUOTED)) {
           for (const c of wordCandidates(m[0].slice(1, -1))) { const p = matchPath(c, threshold, instance, true); if (p) return p; }
@@ -334,9 +376,16 @@ function checkBashCommand(cmd, safetyLevel, instance, ps) {
   for (const p of patterns) {
     if (LEVELS[p.level] <= threshold && p.regex.test(text)) return { blocked: true, pattern: p };
   }
+  // A nested command starts where the outer one does not: its own beginning is a beginning (audit-audit 2026-12-21, AA-4).
+  // Only the pattern anchored there needs it; the others search the whole text and saw nested commands already. Not in a
+  // command the reader cannot read: a heredoc body or a commit message that only mentions `env` in backticks runs nothing.
+  const lib = pt();
+  const dump = patterns.find((p) => p.id === 'env-dump');
+  const nested = (raw, depth) => (depth > 3 || !lib || !lib.shellSegments(raw, ps) ? [] : nestedCommands(raw, ps).flatMap((n) => [n, ...nested(n, depth + 1)]));
+  if (dump && LEVELS[dump.level] <= threshold && nested(text, 0).some((n) => dump.regex.test(n.trim()))) return { blocked: true, pattern: dump };
   const hit = protectedInCommand(cmd, threshold, instance, ps);
   if (hit) {
-    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it, and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
+    return { blocked: true, pattern: { level: hit.level, id: 'names-' + hit.id, reason: hit.reason + ' - the command names it in the word ' + shown(hit.word, cmd) + ', and only a name-only command (ls, test, stat, ssh, git check-ignore …) may' } };
   }
   return { blocked: false, pattern: null };
 }
@@ -368,8 +417,10 @@ async function main() {
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
 
+  let data = null;
+  try { data = JSON.parse(input); } catch (e) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+  if (!data) return console.log('{}');
   try {
-    const data = JSON.parse(input);
     const { tool_name, tool_input, session_id, cwd, permission_mode } = data;
 
     if (!PATH_TOOLS.concat(['Bash', 'PowerShell', 'Monitor']).includes(tool_name)) {
@@ -399,7 +450,7 @@ async function main() {
     console.log('{}');
   } catch (e) {
     log({ decision: 'error', error: e.message });
-    console.log('{}');
+    throw e;   // a crash is no verdict: exit 1, and pretool-dispatcher.cjs holds the call and names it
   }
 }
 

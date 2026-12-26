@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: autonomous-idle-gate
+# covers: autonomous-idle-gate ledger-exit
 # Fixture for helpers/autonomous-idle-gate.cjs - both directions.
 # The must-block case is the incident (2026-10-28, macOS instance): in an autonomous run a turn woken by
 # a CI notification ended on a status report while own items stayed open, a watcher still running.
@@ -136,6 +136,18 @@ f="$T/run12.jsonl"; { user "work through the open points autonomously"; bash_cmd
 check "a RUNNING line over the real array-shaped async result ends the turn (P6)" "$f" allow
 f="$T/run6.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; bash_cmd "bash scripts/x.sh"; asst "$RUN"; } > "$f"
 check "a RUNNING line over a foreground command only is held (control)" "$f" block
+# 2026-12-22: a foreground command the harness moved to the background itself (its time limit) carries no flag in the call
+moved() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_mv1","content":"was moved to the background (ID: b1)"}]},"toolUseResult":{"stdout":""%s}}\n' "$1"; }
+fgcall() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_mv1","name":"Bash","input":{"command":"bash scripts/x.sh"}}]}}\n'; }
+f="$T/mv1.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ',"backgroundTaskId":"b1"'; asst "$RUN"; } > "$f"
+check "a RUNNING line over a command the harness moved to the background ends the turn" "$f" allow
+f="$T/mv2.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ''; asst "$RUN"; } > "$f"
+check "a RUNNING line over a result that only says so in its text is held (control)" "$f" block
+f="$T/mv3.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ',"backgroundTaskId":"b1"'; asst "$RUN"; user "<task-notification><tool-use-id>toolu_mv1</tool-use-id><status>completed</status></task-notification>"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a moved command that reported its end carries no RUNNING line (control)" "$f" block
+# joined with the run record of #1199: the end may name the task id alone
+f="$T/mv4.jsonl"; { user "work through the open points autonomously"; bash_cmd "$MEAS"; fgcall; moved ',"backgroundTaskId":"b1"'; user "<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a moved command whose end names only its task id carries no RUNNING line (control)" "$f" block
 # 2026-12-10 (macOS instance): three holds in a row while a push lint and two agents ran in the background - the turn
 # after the first hold had no start of its own. A run an EARLIER turn started carries the line while it is alive.
 bgrun() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg1","name":"Bash","input":{"command":"x","run_in_background":true}}]}}\n'; }
@@ -538,6 +550,90 @@ wdcase "a turn that cleared another session's leftover and works on" "$f" block 
 rm -rf "$W/.claude-state"
 f="$T/wd6.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; tool Bash; asst "RUNNING: item-c — the suite runs in the background, its notification reports the end"; } > "$f"
 wdcase "a RUNNING line, the run goes on" "$f" allow armed
+# 2026-12-22 (macOS instance): a RUNNING line over a watcher alone armed the guard; the session waited for others, stayed
+# quiet, and was reported as dead. Watchers arm nothing and end a guard this gate armed; work beside them arms on.
+start() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"%s","input":{"command":%s%s}}]}}\n' "$1" "$2" "$(js "$3")" "$4"; }
+res() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":%s%s}]}}\n' "$1" "$(js "$2")" "${3:-}"; }
+BG=',"run_in_background":true'
+RW="RUNNING: item-c — the watch on the peers, its events report"
+f="$T/wd7.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w1 Monitor "COLLAB_WATCH_SHOW=x bash scripts/collab-watch.sh" ""; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over the collaboration watch ends the armed guard (the incident)" "$f" allow none
+wdcase "the same with nothing armed" "$f" allow none
+f="$T/wd8.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "bash core/scripts/ci-watch.sh pr o/r 7" "$BG"; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a CI watch in the background" "$f" allow none
+f="$T/wd9.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w3 Monitor "tail -f log" ',"persistent":true'; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a persistent Monitor" "$f" allow none
+f="$T/wd10.jsonl"; { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "Go."; user "go on"; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; } > "$f"
+wdcase "a watch beside a suite an earlier turn started" "$f" allow armed
+rm -rf "$W/.claude-state"
+stopped() { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; start toolu_s1 TaskStop "" ",\"task_id\":\"$1\""; res toolu_s1 "Stopped" "${2:-}"; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; }
+f="$T/wd11.jsonl"; stopped bxy12z > "$f"
+wdcase "a watch after the suite was stopped (it sends no notification)" "$f" allow none
+f="$T/wd12.jsonl"; stopped bother > "$f"
+wdcase "a watch after ANOTHER run was stopped" "$f" allow armed
+rm -rf "$W/.claude-state"
+f="$T/wd13.jsonl"; stopped bxy12z ',"is_error":true' > "$f"
+wdcase "a watch after the stop failed" "$f" allow armed
+rm -rf "$W/.claude-state"
+f="$T/wd14.jsonl"; { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "refused by a hook" ',"is_error":true'; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; } > "$f"
+wdcase "a watch after a background start that was refused" "$f" allow none
+f="$T/wd15.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_m1 SendMessage "" ',"to":"peer"'; res toolu_m1 '{"success":true,"message":"sent → uds:/tmp/x.sock; in that session'"'"'s inbox"}'; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; } > "$f"
+wdcase "a watch after a message to another session" "$f" allow none
+f="$T/wd16.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_m1 SendMessage "" ',"to":"agent-1"'; res toolu_m1 '{"success":true,"message":"Resuming agent a1","resumedAgentId":"a1"}'; asst "$RW"; } > "$f"
+wdcase "an agent this turn resumed" "$f" allow armed
+rm -rf "$W/.claude-state"
+# 2026-12-22, review of #1187: the start itself carried the RUNNING line, also when it was refused or stopped in the same
+# turn - accepted over nothing, and the guard was not armed either. Held now, and a held turn end arms the guard.
+f="$T/wd17.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "refused by a hook" ',"is_error":true'; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a start refused in this turn" "$f" block armed
+rm -rf "$W/.claude-state"
+f="$T/wd18.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; start toolu_s1 TaskStop "" ',"task_id":"bxy12z"'; res toolu_s1 "Stopped"; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a start stopped in this turn" "$f" block armed
+rm -rf "$W/.claude-state"
+note() { user "<task-notification><task-id>$1</task-id>${2:+<tool-use-id>$2</tool-use-id>}<status>completed</status></task-notification>"; }
+queued() { printf '{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":%s}}\n' "$(js "<task-notification><task-id>$1</task-id><tool-use-id>$2</tool-use-id><status>completed</status></task-notification>")"; }
+f="$T/wd19.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; queued bxy12z toolu_b1; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a start that reported its end before the line" "$f" block armed
+rm -rf "$W/.claude-state"
+f="$T/wd20.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "$RW"; note bxy12z toolu_b1; } > "$f"
+check "  ... that reports its end after the line, before the Stop check (control)" "$f" allow "$W"
+f="$T/wd21.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "refused by a hook" ',"is_error":true'; start toolu_b2 Bash "bash suite.sh" "$BG"; res toolu_b2 "Command running in background with ID: bxy34z."; asst "$RW"; } > "$f"
+wdcase "a refused start and its repeat that runs (control)" "$f" allow armed
+rm -rf "$W/.claude-state"
+f="$T/wd22.jsonl"; { user "$AUTO"; bash_cmd "$MEAS"; start toolu_m1 SendMessage "" ',"to":"peer"'; res toolu_m1 '{"success":true,"message":"sent → uds:/tmp/x.sock"}'; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a message to another session only" "$f" block armed
+rm -rf "$W/.claude-state"
+# an agent resumed in an EARLIER turn works on until its notification, which may name it by its task id alone
+resumed() { user "$AUTO"; start toolu_m1 SendMessage "" ',"to":"agent-1"'; res toolu_m1 '{"success":true,"message":"Resuming agent a1","resumedAgentId":"a1b2c3"}'; asst "Go."; "$@"; user "go on"; bash_cmd "$MEAS"; start toolu_w1 Monitor "bash scripts/collab-watch.sh" ""; asst "$RW"; }
+f="$T/wd23.jsonl"; resumed true > "$f"
+wdcase "a watch beside an agent an earlier turn resumed" "$f" allow armed
+f="$T/wd24.jsonl"; resumed note a1b2c3 > "$f"
+wdcase "  ... that has reported its end by its task id (control)" "$f" allow none
+# a workflow always runs in the background; a RUNNING line over it stood only on whatever else the session had started
+# (replay of 700 real RUNNING lines for this fix: six over a live workflow and a message to another session)
+f="$T/wd28.jsonl"; { user "$AUTO"; start toolu_f1 Workflow "" ',"scriptPath":"/x/scan.js"'; res toolu_f1 "Workflow launched in background. Task ID: wtf1"; asst "Go."; user "go on"; bash_cmd "$MEAS"; asst "$RW"; } > "$f"
+wdcase "a RUNNING line over a workflow" "$f" allow armed
+rm -rf "$W/.claude-state"
+# work chained with a watcher is work; what only frames the watcher is not; a backslash path names the watcher too
+chain() { user "$AUTO"; bash_cmd "$MEAS"; start toolu_w2 Bash "$1" "$BG"; asst "$RW"; }
+f="$T/wd25.jsonl"; chain "bash build.sh && bash core/scripts/ci-watch.sh pr o/r 7" > "$f"
+wdcase "a build chained before the CI watch" "$f" allow armed
+# review of #1199: a list of runners missed every other program
+L="$(printf "time%s" out)"   # split: the lint for a real call of it reads this file
+for c in "./build-all" "pytest -q" "dotnet test" "go test ./..." "$L 600 cmake --build out"; do
+  f="$T/wd25b.jsonl"; chain "$c && bash core/scripts/ci-watch.sh pr o/r 7" > "$f"
+  wdcase "'$c' chained before the CI watch" "$f" allow armed
+done
+f="$T/wd25c.jsonl"; chain "cd /x && git push -q; until ! pgrep -f build; do sleep 5; done; nice -n 19 bash core/scripts/ci-watch.sh pr o/r 7 | node -e 1" > "$f"
+wdcase "a push, a wait loop, a lowered priority and a filter around the CI watch are no work (control)" "$f" allow none
+f="$T/wd26.jsonl"; chain 'cd /x && CI_WATCH_SHA=abc bash "core/scripts/ci-watch.sh" pr o/r 7 > /x/ci.txt 2>&1; echo rc=$? >> /x/ci.txt; tail -1 /x/ci.txt | node -e "1"' > "$f"
+wdcase "  ... a CI watch with its frame only (control)" "$f" allow none
+f="$T/wd27.jsonl"; chain 'bash core\scripts\ci-watch.sh pr o/r 7' > "$f"
+wdcase "a CI watch named by a backslash path" "$f" allow none
+rm -rf "$W/.claude-state"
+f="$T/run13.jsonl"; { user "$AUTO"; start toolu_b1 Bash "bash suite.sh" "$BG"; res toolu_b1 "Command running in background with ID: bxy12z."; asst "Go."; user "go on"; start toolu_s1 TaskStop "" ',"task_id":"bxy12z"'; res toolu_s1 "Stopped"; bash_cmd "$MEAS"; asst "$RUN"; } > "$f"
+check "a RUNNING line over an earlier run that was stopped is held" "$f" block "$W"
+rm -rf "$W/.claude-state"
 mkdir -p "$W/.claude-state"; rm -f "$W"/.claude-state/loop-watchdog*; printf '%s\n' "night-run" 30 0 0 0 0 > "$W/.claude-state/loop-watchdog.s-one.state"
 check "BLOCKED end of a hand-armed run" "$T/wd4.jsonl" allow "$W" >/dev/null
 [ "$(wdst)" = "night-run" ] && ok "a guard armed by hand is not ended by the gate at a BLOCKED end (control)" || bad "hand-armed: '$(wdst)'"

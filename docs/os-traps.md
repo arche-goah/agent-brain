@@ -90,6 +90,9 @@ known:     helpers/session-bootup.sh=4
 known:     scripts/alpha_catch_up.py=6
 known:     scripts/open-end-check.py=3
 known:     scripts/feedback-change-check.py=1
+known:     scripts/own-writes.py=3
+known:     scripts/own-writes-test.py=18
+known:     scripts/folder-hygiene.py=6
 known:     scripts/always-loaded.py=4
 known:     scripts/autonomy-diagnose.py=24
 known:     scripts/backprop-report.py=5
@@ -119,7 +122,8 @@ known:     scripts/local-machinery.py=4
 known:     scripts/memory-lint-test.py=6
 known:     scripts/orphan-check-test.py=7
 known:     scripts/orphan-check.py=1
-known:     scripts/plugin-records-test.py=1
+known:     scripts/plugin-records-test.py=6
+known:     scripts/plugin_records.py=2  # both compared through realpath, none leaves the program; read 2026-12-23
 known:     scripts/product-sources.py=1
 known:     scripts/recorder-report.py=2
 known:     scripts/shared-memory-lint.py=1
@@ -133,6 +137,14 @@ known:     scripts/check-idiom-lint.py=10
 known:     scripts/fixture-counts.py=5
 known:     scripts/mutation-probe.py=12
 known:     scripts/test-mutation-probe.sh=1
+note-2026-12-21: scripts/case-register.py +12 - read: paths are joined only to open files; the register path and the
+           carrier path it prints or compares are made forward-slashed (relpath/replace("\\", "/"))
+note-2026-12-23: scripts/own-writes.py +3, scripts/own-writes-test.py +17 (fixture) - read: paths are joined to be opened;
+          what is compared goes through real(), one forward-slashed form
+note-2026-12-23: scripts/folder-hygiene.py +5 - read: paths are joined to be opened and printed for this machine; the
+          one comparison (keep) runs on the forward-slashed form
+note-2026-12-22: scripts/case-register.py +2 - read: the audit report and the record files are joined only to be opened
+known:     scripts/case-register.py=14
 instances: 5
 repeat:    yes
 status:    closed
@@ -258,6 +270,7 @@ known:     scripts/ci-lint-local-parse.py=1
 known:     scripts/core-check.py=3
 known:     scripts/decision-review.py=1
 known:     scripts/review-post.py=1  # the body file is written with newline="\n"; 2026-12-11
+known:     scripts/suite-release-due.py=1  # untracked state in .claude-state/, written with newline="\n"; 2026-12-22
 known:     scripts/device-status.py=1
 known:     scripts/eco_owner.py=1
 known:     scripts/ecosystem-sync.py=1
@@ -283,6 +296,8 @@ known:     scripts/template-drift.py=1
 known:     scripts/check-idiom-lint.py=1
 known:     scripts/fixture-counts.py=1
 known:     scripts/mutation-probe.py=3
+note-2026-12-21: scripts/case-register.py +1 - read: the one writer write() pins newline="\n"
+known:     scripts/case-register.py=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -334,6 +349,10 @@ not resolve for a native process — the process reads nothing, and a gate that 
 BLOCK stays silent, which the fixture cannot distinguish from a gate working correctly.
 pattern:   mktemp -d
 paths:     --include=test-*.sh scripts
+known:     scripts/test-start-check.sh=1
+known:     scripts/test-crash-recorder.sh=1
+known:     scripts/test-train-full-run.sh=1
+known:     scripts/test-person-text.sh=1
 known:     scripts/test-alpha-catch-up.sh=1
 known:     scripts/test-pr-form.sh=1
 known:     scripts/test-open-end-check.sh=1
@@ -348,12 +367,16 @@ known:     scripts/test-autonomy-diagnose-run.sh=1
 known:     scripts/test-mode-confirm.sh=1
 known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
+known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1
 known:     scripts/test-bootup-git-login.sh=1
 known:     scripts/test-bootup-time-budget.sh=1
+note-2026-12-22: scripts/test-core-push-lint-member.sh - read: node gets the worktree as an argument (MSYS converts it); the env paths are read by bash only, GIT_CONFIG_GLOBAL goes through nat()
+known:     scripts/test-bootup-suite-alpha.sh=1
+note-2026-12-21: scripts/test-bootup-suite-alpha.sh +1 - read: the temp paths reach bash and its stub scripts only, no native process
 note-2026-12-15: scripts/test-hook-runtime-trend.sh +1 - read: every path given to the script goes through native() (cygpath -m)
 known:     scripts/test-hook-runtime-trend.sh=1
 known:     scripts/test-bootup-manifest-import.sh=1
@@ -389,6 +412,7 @@ known:     scripts/test-fixture-own-home.sh=1
 known:     scripts/test-effect-check-e5.sh=1
 known:     scripts/test-foreign-entry-gate.sh=1
 known:     scripts/test-full-audit-synthesis-files.sh=1
+known:     scripts/test-gate-crash.sh=1
 known:     scripts/test-git-hooks.sh=1
 known:     scripts/test-git-sandbox.sh=1
 known:     scripts/test-guards.sh=7
@@ -436,6 +460,7 @@ known:     scripts/test-pre-commit-os-traps.sh=1
 known:     scripts/test-pre-commit-backprop.sh=1
 known:     scripts/test-pre-commit-covers.sh=1
 known:     scripts/test-pre-commit-hardcode.sh=1
+known:     scripts/test-pre-commit-large-file.sh=1  # no python of its own; the shell only creates files for git; 2026-12-22
 known:     scripts/test-pre-commit-names.sh=1  # python gets the root from git rev-parse in the hook (native); the shell only copies; 2026-12-06
 known:     scripts/test-pre-push.sh=2
 known:     scripts/test-premise-gate.sh=1
@@ -483,7 +508,7 @@ known:     scripts/test-shell-tools.sh=1
 known:     scripts/test-skill-gate.sh=1
 known:     scripts/test-start-report-gate.sh=1
 known:     scripts/test-stop-checks.sh=1
-known:     scripts/test-stop-dispatcher.sh=5
+known:     scripts/test-stop-dispatcher.sh=6  # 5 -> 6 (2026-12-23): the timing cases, every path through native()
 known:     scripts/test-stoppen-gate.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=3
 known:     scripts/test-suite-alpha.sh=1  # every path a native python opens goes through native() (cygpath -m); 2026-12-06
@@ -509,6 +534,8 @@ note-2026-12-06: scripts/test-pr-overlap-gate.sh +1 - a temp repo and a stand-in
 known:     scripts/test-train-members.sh=1
 note-2026-12-11: scripts/test-core-merge-lint.sh +1 - a temp bare repo, clone and stamp folder read by the bash script under test (`[ -f ]`, `git -C` arguments); no temp path reaches a native process as data.
 known:     scripts/test-core-merge-lint.sh=1
+note-2026-12-21: scripts/test-case-register.sh +1 - read: the temp brain goes to python only through nat() (cygpath -m)
+known:     scripts/test-case-register.sh=1
 instances: 3
 repeat:    yes
 status:    closed
@@ -743,6 +770,9 @@ known:     scripts/test-shared-working-copy-guard.sh=1
 known:     scripts/test-stop-dispatcher.sh=1
 known:     scripts/test-suite-plugin-linkage.sh=1
 known:     scripts/test-text-leaks-notice.sh=12
+note-2026-12-21: scripts/test-case-register.sh +2 - read: both are `grep -q` deciding a case, no report line is rendered
+note-2026-12-22: scripts/test-case-register.sh +5 - read: the same, `grep -q` / `grep -o | wc` deciding a case
+known:     scripts/test-case-register.sh=7
 instances: 3
 repeat:    yes
 status:    closed
@@ -909,6 +939,7 @@ stops at the first invalid byte instead of failing, and a trailing CR turns an e
 number into a string. Both end as a WRONG VALUE, not as an error.
 pattern:   print\(.*[^\x00-\x7F]
 paths:     --include=*.py scripts helpers
+known:     scripts/own-writes.py=3
 known:     scripts/backprop-report.py=4
 known:     scripts/brain-friction.py=3
 known:     scripts/carrier-audit.py=1
@@ -938,6 +969,9 @@ known:     scripts/shared-memory-lint.py=1
 known:     scripts/shared-reach-check.py=6
 known:     scripts/start-findings.py=4
 known:     scripts/transcript-recall.py=1
+note-2026-12-21: scripts/case-register.py +1 - read: stdout is pinned in __main__ (reconfigure utf-8, newline \n)
+note-2026-12-22: scripts/case-register.py +1 - read: the same pinned stdout
+known:     scripts/case-register.py=2
 check:     the stderr half — scripts/text-encoding-test.py (AST scan of every git-tracked .py file): a script
 that calls `sys.stdout.reconfigure` must also call `sys.stderr.reconfigure`; negative control inside.
 instances: 1
@@ -1288,6 +1322,7 @@ known:     helpers/content-review-gate.cjs=2
 known:     helpers/git-target.cjs=1
 known:     helpers/instance-key-gate.cjs=2
 known:     helpers/public-text-guard.cjs=3
+known:     helpers/merge-targets.cjs=1  # makes the path native before node opens it; read 2026-12-23
 known:     helpers/pr-repo.cjs=1
 known:     helpers/published-text.cjs=5
 known:     helpers/review-claim-gate.cjs=2
@@ -1364,7 +1399,7 @@ known:     scripts/repo-activity-watch.sh=1
 known:     scripts/shared-memory-watch-lock-test.sh=3
 known:     scripts/test-eco-owner.sh=1
 known:     scripts/test-python-probe.sh=1
-known:     scripts/test-review-post.sh=15
+known:     scripts/test-review-post.sh=29  # every hit is the array C or N, each filled once before its first use; read 2026-12-23
 instances: 3
 repeat:    no
 status:    closed
@@ -1503,3 +1538,31 @@ lock returning 0, 25 us apart, and the runner's `mkdir --version` said "uutils c
 sites: helpers/session-bootup.sh (the automatic core update), scripts/cached-verdict.sh (claim_lock),
 scripts/core-push-lint.sh (one run per machine). All three now take the lock with `os.mkdir`; the
 fixture of the first holds with a `mkdir` on the PATH that always succeeds.
+
+## OS-27 — a writer takes a review's prose as flags, and Windows' antivirus reads the command line of every process start
+
+shape: A
+
+invariant: A core writer that puts prose into a posted text (a review's labels and findings, a changelog line, a commit
+paragraph) takes that prose from a FILE as well, and a text that quotes commands goes that way. On Windows the
+antivirus reads the command line of every process start. Prose that quotes command forms - a review of a gate that
+reads commands does exactly that - is prose in a file and a command on a command line: the start is refused
+(`CreateProcess`, "Access is denied") and the protection log gets a malware entry. On macOS and Linux the same call
+starts, so nothing of this shows where the writer is built.
+mechanizable: tool — scripts/test-review-post.sh and scripts/test-pr-form.sh hold the file form of the two writers
+(a body from the file equals the one from the options). A NEW writer with a prose option is not caught by them:
+which option carries prose long enough to quote a command is a judgement no grep makes
+instances: 2
+repeat:    no
+status:    closed
+note:      Measured 2026-12-23 on the Windows instance (Windows 11, Defender, Python 3.11.9): the review writer was
+started with two findings that quoted the PowerShell forms the merge gates had been probed with. The start failed
+twice with "Access is denied"; the protection log holds two entries of those seconds whose resource is the command
+line (kind `CmdLine`), naming the script and the PR. With the two findings said in words the same call started; with
+the original text read from a file the writer starts and writes the same lines (same machine, same day; the refused
+form was not started a third time). Which part of the text the scanner matched is not known - the log does not say.
+Two sites: scripts/review-post.py (the measured one: labels, findings, member lines) and scripts/pr-form.cjs
+(derived, never measured as refused: entry, test and commit paragraphs were options only). Both take
+`--texts-file <json>` now. Shape: A is the nearest - a text crosses a boundary, the process start, and the platform
+reads it by its own convention; nothing is reshaped, the start is refused. Not a site: an id, a path or a title on a
+command line; scripts/shared-memory-post.py has `--body-file`.

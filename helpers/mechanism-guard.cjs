@@ -25,6 +25,10 @@
  * `background_only: true` = the rule fires only for a command started with run_in_background (Bash or
  * PowerShell): a job whose end is its only report and which has no bound of its own. Monitor is left out,
  * the harness bounds it (timeout_ms).
+ * `needless_when: "<reader>"` = in a permission mode that opens no dialog the rule passes a command for which that
+ * reader of helpers/text-in-command.cjs finds nothing to protect.
+ * A command rule reads its text with every run of more than eight equal blanks (space, tab, newline) cut to eight, so
+ * a pattern that asks for nine or more in a row never matches; `"target": "raw"` reads the command as written, gaps kept.
  * If the file is missing or broken, the guard blocks nothing (fail-open, read-only hook).
  * A newly discovered shortcut gets a rule there only when no existing part - a tool, a default, one reader - can keep
  * it from arising (rules/thinking-protocol.md, Fewest holds).
@@ -144,6 +148,11 @@ function readJson(p, rulesFile) {
 // COMMAND WORDS: the program word of every segment - one reader, helpers/shell-segments.cjs commandWords.
 const { commandWords } = require('./shell-segments.cjs');
 
+// A rule's pattern runs only on text that contains the words it needs (helpers/pattern-literals.cjs): the verdict is the
+// same, a long command that names none of them costs nothing.
+const { possible } = require('./pattern-literals.cjs');
+const quick = (re) => { const may = possible(re.source, re.flags); return { test: (t) => may(t) && re.test(t) }; };
+
 function compile(list, source) {
   if (!Array.isArray(list)) return [];
   return list
@@ -153,7 +162,7 @@ function compile(list, source) {
         // `command_word` alone: the line runs that program. With a `pattern` too: it runs it AND the pattern matches
         // (a rule about HOW it is run, e.g. without --fast, keeps its pattern for that part).
         const cw = r.command_word ? toRegExp(String(r.command_word)) : null;
-        const pre = r.pattern ? toRegExp(String(r.pattern)) : null;
+        const pre = r.pattern ? quick(toRegExp(String(r.pattern))) : null;
         return { re: pre || cw, was: r.was, instead: r.stattdessen || r.instead,
                  test: cw ? (c) => commandWords(c).some((w) => cw.test(w.split(/[\\/]/).pop())) && (!pre || pre.test(c))
                    : undefined,
@@ -166,7 +175,7 @@ function compile(list, source) {
                  // `pr_repos`: the rule holds only a `gh pr create` whose RESOLVED target repo is listed (helpers/pr-repo.cjs:
                  // --repo, else env -C / cd / cwd through the origin URL) - the repo's name in the text is not needed.
                  prRepos: Array.isArray(r.pr_repos) ? r.pr_repos.map((s) => String(s).toLowerCase()) : null,
-                 ownPr: r.own_pr === true };
+                 ownPr: r.own_pr === true, needlessWhen: r.needless_when || null };
       } catch (e) {
         broken.push({ id: r.id || String(r.pattern).slice(0, 40), source, error: String(e && e.message || e).slice(0, 160) });
         return null;
@@ -224,11 +233,10 @@ function toolRuleFiles(project) {
     ((readJson(path.join(project, '.claude', 'settings.local.json')) || {}).enabledPlugins) || {});
   const installed = (readJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json')) || {}).plugins || {};
   for (const [name, entries] of Object.entries(installed)) {
-    if (enabled[name] !== true || !Array.isArray(entries)) continue;
-    for (const e of entries) {
-      const f = e && e.installPath && path.join(e.installPath, 'mechanism-rules.json');
-      if (f && fs.existsSync(f)) found.add(f);
-    }
+    if (enabled[name] !== true) continue;
+    const e = require('./plugin-records.cjs').ownRecord(entries, project);   // not another project's, maybe older, rules
+    const f = e && e.installPath && path.join(e.installPath, 'mechanism-rules.json');
+    if (f && fs.existsSync(f)) found.add(f);
   }
   // 3. the core submodule itself, when no enabled plugin ships the same tool's rules — a brain
   // without the plugin had the core's own rules inert (measured 2026-10-21, raw-API merge passed).
@@ -536,8 +544,11 @@ process.stdin.on('end', () => {
   let transcript = '';
   let hinCwd = '';
   let monitor = false;
-  try {
-    const hin = JSON.parse(input);
+  let hin = null;
+  try { hin = JSON.parse(input); } catch (_) { /* unparsable input: nothing to check */ }  // CHECK-OK: only the parse is caught, the harness sends JSON; a crash in the gate is not
+  if (!hin) hookExit(0);
+  // a crash below is not caught: it leaves with exit 1, and pretool-dispatcher.cjs holds the call and names it
+  {
     hinTool = hin.tool_name || '';
     transcript = hin.transcript_path || '';
     hinCwd = hin.cwd || '';
@@ -549,8 +560,6 @@ process.stdin.on('end', () => {
     monitor = hin.tool_name === 'Monitor';
     background = monitor || ti.run_in_background === true;
     filePath = (ti.file_path || ti.notebook_path || '').replace(/\\/g, '/');
-  } catch (_) {
-    hookExit(0);
   }
   // A marker is a deliberate, justified deviation. It opens every rule as before — except a
   // rule that needs the operator's word, which reads the justification before it opens.
@@ -564,7 +573,9 @@ process.stdin.on('end', () => {
   // The published text of gh/git (messages, titles, bodies, fields) is data, not a command: the
   // shared extraction blanks exactly those values and leaves every other byte for the rules
   // (published-text.cjs). A line it cannot read to the end keeps the two older cuts.
-  const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)));
+  // A run of one blank character is cut to eight: `\s*` after a separator is tried from every place in the run.
+  const stripped = literalPipes((cmd && withoutPublished(cmd, false)) || stripMessages(stripHeredocs(cmd)))
+    .replace(/([ \t\n])\1{8,}/g, (m, c) => c.repeat(8));
   let held = false;
   const onlyHelp = !!cmd && helpOnly(cmd);
   for (const r of rules) {
@@ -579,6 +590,7 @@ process.stdin.on('end', () => {
       try { targets = require('./pr-repo.cjs').prTargets(cmd, hinCwd || project, hinTool === 'PowerShell'); } catch (_) {}
       if (!targets.some((t) => r.prRepos.includes(t))) continue;
     }
+    if (r.needlessWhen && require('./text-in-command.cjs').needless(r.needlessWhen, cmd, hin.permission_mode, project)) continue;
     if (r.ownPr && !marker && ownPr(cmd, project, hinTool === 'PowerShell')) continue;
     held = true;
     let missing = [];

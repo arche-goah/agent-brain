@@ -74,7 +74,27 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plugin_records  # noqa: E402 - which install record of a plugin is this brain's
 import json_file  # noqa: E402 - the one JSON reader (BOM-safe; a broken file is named, not read as absent)
+
+
+def read_date(value):
+    """The one reading of a date in the declarations: YYYY-MM-DD, blanks around it and a time behind it allowed. "" = none
+    that can be read (20261001 sorts above every "2026-.." and was never past)."""
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(?:[T ].*)?", str(value or "").strip())
+    try:
+        return datetime.date.fromisoformat(m.group(1)).isoformat() if m else ""
+    except ValueError:
+        return ""   # CHECK-OK: no date is a finding to the caller, said as "no readable date"
+
+
+def past(until, today):
+    """No date, a date gone by, or none that can be read."""
+    return (read_date(until) or "") < today
+
+
+def until_said(until):
+    return f"until {until}" if read_date(until) else f"no readable date: {until!r}, write YYYY-MM-DD" if until else "until ?"
 
 # The session start reads this output through a pipe; unpinned, Windows Python emits the
 # em dashes in the cp1252 codepage and ends lines CRLF (core register docs/os-traps.md OS-9).
@@ -128,7 +148,7 @@ def review_due(decl, today, review_all=False, since_core=None, touched=None):
                 due.append((rev, sec, key, days))
     for key, d in (decl.get("alpha") or {}).items():
         until = str(d.get("until", "")) if isinstance(d, dict) else ""
-        if until and until > (day + datetime.timedelta(days=td.REVIEW_DAYS)).isoformat():
+        if read_date(until) > (day + datetime.timedelta(days=td.REVIEW_DAYS)).isoformat():
             due.append(("", "alpha", key, 0))  # a date more than 90 days ahead is an unlimited deviation in disguise
     due.sort()
     return len(due), [f"{key} ({sec}, until more than {td.REVIEW_DAYS} days ahead)" if sec == "alpha"
@@ -450,8 +470,7 @@ def scan_plugins(C):
     for pid, on in sorted(enabled.items()):
         if on is not True or pid in known or pid.startswith(CORE_PLUGIN_PREFIXES):
             continue
-        inst = installed.get(pid) or []
-        path = inst[0].get("installPath") if inst and isinstance(inst[0], dict) else None
+        path = (plugin_records.own_record(installed.get(pid), C.root) or {}).get("installPath")
         content = read_tree(path) if path and os.path.isdir(path) else pid
         out.append(item("plugin", f"plugin:{pid}", content, name=pid.split("@")[0]))
     return out
@@ -776,7 +795,7 @@ def declared_live(decl, cmd, C, today):
     ka = match(alpha, it)
     if ka is not None:
         d = alpha[ka]
-        return bool(reason(d)) and isinstance(d, dict) and str(d.get("until") or "") >= today
+        return bool(reason(d)) and isinstance(d, dict) and not past(d.get("until"), today)
     ki = match(inst, it)
     return ki is not None and bool(reason(inst[ki]))
 
@@ -872,9 +891,9 @@ def judge(items, decl, C, today):
                 found["caughtup"].append(f"{ka} ({caught})")
                 continue
             until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
-            if not until or until < today:
+            if past(until, today):
                 it["class"] = "expired"
-                found["expired"].append(f"{ka} (until {until or '?'})")
+                found["expired"].append(f"{ka} ({until_said(until)})")
             continue
         ke = match(ext, it)
         if ke and not ki:
@@ -1195,7 +1214,7 @@ MESSAGES = {
     "contradiction": "!! local machinery: {n} item(s) are declared in two contradicting places: {x} — decide which one is true and fix the other",
     "shadow": "!! local machinery: {n} instance item(s) shadow a core item of the same name: {x} — use the core one and remove the copy, or rename it if it is a different tool",
     "caughtup": "!! local machinery: {n} alpha(s) the running core has caught up with, still wired or declared: {x} — unwire the copy and its wiring now, and drop the declaration (the core carries it)",
-    "expired": "!! local machinery: {n} alpha(s) past their date, still wired: {x} — merge, extend with a reason, or unwire",
+    "expired": "!! local machinery: {n} declaration(s) past their date, or with none that can be read: {x} — merge, extend with a reason, or unwire",
     "alphakind": "!! local machinery: {n} alpha declaration(s) without a valid kind: {x} — name \"kind\": \"test\" (a real test phase; the core port waits for its result) or \"unreleased\" (a clear core feature wired before its release) with \"core_pr\": the core PR (URL or owner/repo#n), opened now",
     "alphabehind": "!! local machinery: {n} alpha core branch(es) ahead of the running core/ checkout or not fetched: {x} — stack them: python3 core/scripts/alpha_catch_up.py (or `python`; a conflict aborts and leaves core/ as it was)",
     "deadid": "!! local machinery: {n} declaration(s) naming a rule id their rule file no longer carries: {x} — the rule went or was renamed; delete the declaration or point it at the rule that carries the deviation now",
@@ -1255,7 +1274,9 @@ def main(argv):
         found["caughtup"] += [f"{', '.join(k)} (branch {b}, the pin carries it)" for b, k, *_ in rows if b in released]
         found["alphabehind"] = [f"{b} ({', '.join(k)}): " + (f"{n} commit(s) ahead" if n else "") + (", " if n and note else "")
                                 + (f"{note} (counted from the last fetched ref)" if note and n is not None else note)
-                                for b, k, n, _tip, note in rows if b not in released and (n is None or n > 0 or note)]
+                                for b, k, n, _tip, note in rows if b not in released
+                                # gone on origin and carried by core/: merged, waits for the release - nothing to stack
+                                and (n is None or n > 0 or (note and not note.endswith("gone on origin")))]
     except ImportError:  # a copy run outside scripts/ (fixture negative controls)
         found["alphabehind"] = []
     try:
@@ -1283,23 +1304,30 @@ def main(argv):
             found["clone"].append(f"{os.path.basename(top)} (plugin {'/'.join(plugins)})")
             continue
         until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
-        if not until or until < a.today:
-            found["expired"].append(f"{ka} (until {until or '?'})")
+        if past(until, a.today):
+            found["expired"].append(f"{ka} ({until_said(until)})")
     for top, br in tool_sources_off_main(C, tops):
         ka = next((k for k in alpha if same_tree(k, top)), None)
         if not ka:
             found["offmain"].append(f"{os.path.basename(top)}@{br}")
             continue
         until = str((alpha[ka] or {}).get("until", "")) if isinstance(alpha[ka], dict) else ""
-        if not until or until < a.today:
-            found["expired"].append(f"{ka} (until {until or '?'})")
+        if past(until, a.today):
+            found["expired"].append(f"{ka} ({until_said(until)})")
     # A declared alpha that is no wired item (a data file such as a rules json: 71 of 172 keys on one brain)
     # had its date read by nobody; a trial past its date showed expired=0. Every key's date is read here.
     carried = " ".join(found["caughtup"] + found["expired"])
     for ka, d in alpha.items():
         until = str(d.get("until", "")) if isinstance(d, dict) else ""
-        if (not until or until < a.today) and f"{ka} (" not in carried:
-            found["expired"].append(f"{ka} (until {until or '?'})")
+        if past(until, a.today) and f"{ka} (" not in carried:
+            found["expired"].append(f"{ka} ({until_said(until)})")
+    # A date in another section was read by nobody (macOS instance, 2026-12-22: 3 dated instance entries, one a week
+    # past its date, expired=0). There a date is optional; once written it counts.
+    for sec in ("instance", "external"):
+        for key, d in (decl.get(sec) or {}).items():
+            until = str(d.get("until") or "") if isinstance(d, dict) else ""
+            if until and past(until, a.today):
+                found["expired"].append(f"{key} ({sec}, {until_said(until)})")
 
     if a.list:
         for carrier, cmd in C.core_hooks:

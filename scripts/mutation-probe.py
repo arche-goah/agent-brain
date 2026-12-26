@@ -48,16 +48,20 @@ Runs on Linux, macOS, and on Windows when the bash it starts is Git Bash (WSL ba
 """
 import argparse
 import datetime
+import glob
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+STALE_COPY_S = 6 * 3600
 
 SUITE_GLOBS = (r"test-.*\.sh", r".*-test\.sh", r".*-test\.py", r"test-.*\.py", r"test-.*\.cjs", r".*-test\.cjs")
 DEFAULT_DIRS = "helpers,scripts"
@@ -191,8 +195,11 @@ def discover(root, dirs):
         if not names:
             names = [re.sub(r"^test-|-test$", "", os.path.splitext(f)[0])]
         for n in names:
-            for subj in subjects.get(n, []):
-                pairs.append((subj, rel))
+            # an entry may name its folder (`helpers/x.cjs`); looked up as a bare stem it paired with nothing, and five suites
+            # were never asked whether they notice their subject broken (Windows review of #1293)
+            for subj in subjects.get(n.rsplit("/", 1)[-1], []):
+                if "/" not in n or os.path.splitext(subj)[0].endswith(n.lstrip("./")):
+                    pairs.append((subj, rel))
     return sorted(set(pairs))
 
 
@@ -230,6 +237,13 @@ def run_suite(cwd, suite, timeout):
         rc, out = "timeout", str(e.stdout or "")
     res = RESULT_RX.findall(out)
     return rc, out, (res[-1] if res else None), round(time.time() - t0, 1)
+
+
+def red_lines(out):
+    """What a red suite says about itself: its FAIL lines, else its last lines. The last lines alone named no case
+    (2026-12-23: a suite red only on the CI runner, "FAILURES" and nothing to look for)."""
+    lines = [l.strip() for l in out.strip().splitlines() if l.strip()]
+    return [l for l in lines if l.startswith("FAIL ")][:3] or lines[-3:]
 
 
 def entry_key(e):
@@ -374,6 +388,12 @@ def main(argv=None):
     inproc = {(s, t) for s, t in pairs if in_process(texts[t], s)}
     jobs = [("base", None, t) for t in suites] + [(m, s, t) for s, t in pairs for m in MUTANTS
                                                    if not (m == "invert" and (s, t) in inproc)]
+    # A killed run left its copies behind (measured 2026-12-22: 718 MB of a brain, on a disk with 17 GB free). SIGTERM now
+    # ends through the `finally` below; what a harder kill leaves goes at the next run, once it is older than any run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for d in glob.glob(glob.escape(tempfile.gettempdir()) + "/mutation-probe-*"):
+        if time.time() - os.path.getmtime(d) > STALE_COPY_S:
+            shutil.rmtree(d, ignore_errors=True)
     work = tempfile.mkdtemp(prefix="mutation-probe-")
     copies = []
     try:
@@ -431,7 +451,7 @@ def main(argv=None):
                                 if os.path.exists(moved + k):
                                     os.remove(moved + k)
                 return {"mutant": mutant, "subject": subj, "suite": suite, "rc": rc, "result": res, "secs": secs,
-                        "inproc_only": inproc_only, "tail": out.strip().splitlines()[-3:] if out.strip() else []}
+                        "inproc_only": inproc_only, "tail": red_lines(out)}
             finally:
                 give(c)
 
@@ -465,7 +485,7 @@ def main(argv=None):
                 by_exit.append(r)
     for b in base:
         if b["suite"] in base_red:
-            print(f"  NOT MEASURED  {b['suite']}: red without a mutant (rc={b['rc']}) - {' | '.join(b['tail'])[:200]}")
+            print(f"  NOT MEASURED  {b['suite']}: red without a mutant (rc={b['rc']}) - {' | '.join(t[:300] for t in b['tail'])}")
     for r in survivors:
         res = f", RESULT {r['result'][0]}/{r['result'][1]}" if r["result"] else ""
         print(f"  SURVIVED  {r['mutant']:6} {r['subject']} <- {r['suite']} (rc=0{res})")

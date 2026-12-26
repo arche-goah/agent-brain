@@ -11,8 +11,13 @@
     "Every bump gets a line in the history below with WHY. A bump without a reason cannot",
     "be judged by the other person."
   ],
-  "contract_version": "1.4.0",
+  "contract_version": "1.6.0",
   "history": [
+    {
+      "version": "1.6.0",
+      "date": "2026-12-21",
+      "why": "1.5.0 is taken by the open suite-context PR. scripts/leak-scan.py is no longer a required file: a suite runs the core's scan from a pinned tag, with the name list from a repo secret. Reason: the copies carried the watched names in clear text and drifted from the core's scan. The CI step stays required; without an own copy suite-check also asks that it is the core's scan, over the suite's tree, with LEAK_NAMES_REQUIRED=1. A suite that still has its copy stays green (WARN). Minor by the rule above: an obligation goes away, the new error reaches only a suite that dropped its copy."
+    },
     {
       "version": "1.4.0",
       "date": "2026-11-06",
@@ -47,7 +52,6 @@
     "NOTICE",
     "dependencies.json",
     ".claude-plugin/plugin.json",
-    "scripts/leak-scan.py",
     ".github/workflows/ci.yml"
   ],
   "required_ci_steps": [

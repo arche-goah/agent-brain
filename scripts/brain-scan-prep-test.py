@@ -235,11 +235,17 @@ with tempfile.TemporaryDirectory() as d:
     write(b / ".claude-state/read-gate.jsonl", '{"at": "x"}\n')
     write(b / "scripts/read-gate-writer.cjs", "// writes read-gate.jsonl\n")
     write(b / "scripts/read-gate-reader.py", "# reads read-gate.jsonl\n")
+    write(b / ".claude-state/some-gate.runs.jsonl", '{"at": "x"}\n')   # a run trace: read by a built name
+    write(b / ".claude-state/gone-gate.jsonl", '{"at": "x"}\n')
+    os.utime(b / ".claude-state/gone-gate.jsonl", (time.time() - 8 * 86400,) * 2)
     _, summ, _, mach, _ = run(b, core=stub)
     T = {f["title"]: f["severity"] for f in mach["findings"]}
     check(any(t.startswith("log without a reader: .claude-state/orphan-gate.jsonl") for t in T),
           "a log nobody but its writer names is a finding")
     check(not any("read-gate.jsonl" in t for t in T), "a log with a second file naming it is read")
+    check(not any("some-gate.runs.jsonl" in t for t in T), "a run trace has its reader")
+    check(any("nobody has written for 7 days" in t and "gone-gate.jsonl" in t for t, v in T.items() if v == "INFO")
+          and not any("log without a reader: .claude-state/gone-gate" in t for t in T), "a leftover is counted, not asked about")
     has = lambda sev, part: any(s == sev and part in t for t, s in T.items())
     check(has("P1", "local-machinery: !! shadow"), "a loud local-machinery line is a P1 finding")
     check(has("P2", "commitments: loose commitment"), "a loose commitment is a P2 finding")
@@ -402,6 +408,15 @@ with tempfile.TemporaryDirectory() as d:
     got = bsp.model_fit(mf)
     check(len(got) == 1 and got[0]["severity"] == "INFO", "control: fitting spawns only give a note")
     check(bsp.model_fit(Path(d) / "nothing-here") == [], "no record: no line")
+
+    # 2026-12-22: sections an instance added (7c, 7d) were skipped without a word
+    wf = "// SECTION_EXECUTORS: 0=machine 7=sota 8=shared-memory\n"
+    cl = ("## 0. State\n## 5b. Shared memory (repo)\n## 7. SOTA\n## 7b. Invariant register\n"
+          "## 7c. Case register\n## 12. Own section\n## Deep check\n")
+    check(bsp.extra_sections(cl, wf) == ["7c. Case register", "12. Own section"],
+          "sections without an executor are named; numbered, titled and unnumbered ones that have one are not")
+    check(bsp.extra_sections("## 7. SOTA\n", wf) == [], "control: a checklist with the core's sections names none")
+    check(len(bsp.extra_sections("## 7. SOTA\n", "no executor line")) == 1, "an unreadable executor list covers nothing")
 
 print(f"brain-scan-prep-test: {'all checks passed' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

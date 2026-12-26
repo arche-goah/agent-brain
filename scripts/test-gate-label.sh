@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# covers: gate-label
+# covers: gate-label operator-lines
 # Fixture for helpers/gate-label.cjs - one reader for the gate behind a hook refusal (2026-11-23: four parsers
 # disagreed; a label with spaces was cut to its first word, an unlabelled refusal became "a hook").
 # Usage: bash scripts/test-gate-label.sh   (exit 0 = pass)

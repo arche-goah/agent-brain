@@ -22,6 +22,11 @@
 #     1 -> 34, hook-exit.cjs 2 -> 57 - a library many helpers require now runs the fixtures of those helpers.
 # Limits, named: a reader that builds the file name at run time, and a reader two hops away (a fixture of a caller of a
 # caller) are not found; a base name several files share (hooks.json, settings.json) over-selects.
+
+# Every suite the runner starts puts its stand-ins in front of PATH; a temp folder in drive form (C:/...) splits that entry
+# at its colon and the real tool answers (Windows review of #1288). Same line as in fixture-lib.sh, for the suites without it.
+case "${TMPDIR:-}" in [A-Za-z]:*) command -v cygpath >/dev/null 2>&1 && TMPDIR="$(cygpath -u "$TMPDIR")" && export TMPDIR;; esac
+
 reader_fixtures() {
   local dir="$1"; shift
   local fx='^scripts/(test-[^/]*\.(sh|py|cjs)|[^/]*-test\.(sh|py|cjs))$' a b f base stem covers
@@ -78,6 +83,54 @@ fixture_jobs() {
   printf '%s' "$n"
 }
 
+# lint_not_checked <exit code of ci-lint-local.sh> <its output>: prints WHY the run is "not checked" and returns 0 - or
+# returns 1: a red. ONE reading for both callers (second read of agent-brain#1218: the two scripts had read the same
+# result in two ways - the merge lint took the branch with a FAIL line right above it - and both explained every exit 2
+# as an unread step list, although bash ends with 2 on a syntax error in the lint script itself).
+#   3 = every step that could run passed, one could not run on this machine;
+#   2 = not checked ONLY with the lint's own line "could not read the steps of": any other 2 is a broken lint, a red.
+# A FAIL line anywhere in the output is a red, whatever the exit code says: the lint that ran is the merged tree's own,
+# so its exit code is code the change under test controls.
+lint_not_checked() {
+  printf '%s\n' "$2" | grep -aqE '^[[:space:]]*FAIL' && return 1
+  case "$1" in
+    3) printf '%s\n' "$2" | grep -aqE '^[[:space:]]*NOT CHECKED' || return 1   # a 3 that names no step is a broken lint
+       echo "a step could not run on this machine (the NOT CHECKED line names the tool to install); nothing failed" ;;
+    2) printf '%s\n' "$2" | grep -aq 'ci-lint-local: could not read the steps of' || return 1
+       echo "the lint could not read its own steps (the lines above say why); nothing was checked" ;;
+    *) return 1 ;;
+  esac
+}
+
+# lint_tail <output of ci-lint-local.sh>: the last lines the callers' filter does not show - the parser's reason for an
+# unread step list, or the error of a lint script that broke. Without them such a run has no visible cause.
+lint_tail() {
+  printf '%s\n' "$1" | grep -av '^ *$' | grep -avE '^ *(FAIL|NOT CHECKED|OK|SKIP) |ci-lint-local:' | tail -n 5 | sed 's/^/      | /'
+}
+
+# fixture_one <log> <command...>: runs ONE suite, its output in <log>, and returns its exit code - or 1 when a gate out of
+# helpers/ crashed meanwhile (crash-recorder.cjs says why and what is left out). The CI step and fixtures_run below run
+# every suite through it. Not through it: a suite started by hand, brain-selftest.sh, the os-trap checks of the push lint. A
+# Python check that crashes is not seen.
+# The tree under test is the one the suite's file lies in (the last word that is a file): a brain's lint runs the
+# suites of a worktree with its own copy of this runner (review of #1285: every crash there counted as outside the tree).
+FX_RECORDER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/crash-recorder.cjs"
+fixture_one() {
+  local log="$1" rc=0 crash rec tree="" a; shift
+  crash="$log.crash"; rec="$FX_RECORDER"; : > "$crash"
+  case "$crash" in /*|?:*) ;; *) crash="$PWD/$crash" ;; esac   # a suite changes its folder
+  for a in "$@"; do [ -f "$a" ] && tree="$(cd "$(dirname "$a")/.." && pwd)"; done
+  [ -d "$tree/helpers" ] || tree="$(dirname "$(dirname "$rec")")"
+  if command -v cygpath >/dev/null 2>&1; then crash="$(cygpath -m "$crash")"; rec="$(cygpath -m "$rec")"; tree="$(cygpath -m "$tree")"; fi   # node reads them
+  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require \"$rec\"" GATE_CRASH_LOG="$crash" GATE_CRASH_TREE="$tree" "$@" > "$log" 2>&1 </dev/null || rc=$?
+  if [ -s "$crash" ]; then
+    { echo "  FAIL a gate crashed while this suite ran; a crash gives no answer, and a suite can read that as 'allow':"; sort -u "$crash" | sed 's/^/       /'; } >> "$log"
+    [ "$rc" != 0 ] || rc=1
+  fi
+  rm -f "$crash"
+  return "$rc"
+}
+
 # fixtures_run <cwd> <logdir>: runs every fixture path read from stdin (one per line) in <cwd>, fixture_jobs() at a
 # time; each output goes to <logdir>/<base name>.log (fixture-counts.py reads them), each failed path is appended to
 # <logdir>/.failed. xargs -P, not `wait -n`: macOS ships bash 3.2. A fixture reads no stdin (the serial loop handed it
@@ -86,10 +139,12 @@ fixtures_run() {
   : > "$2/.failed"
   local py="${PY:-python3}"
   "$py" -c 'import sys' >/dev/null 2>&1 || py=python   # OS-17: python3 can be the Windows Store stub
+  export FX_RECORDER; export -f fixture_one
   grep -av '^$' | tr '\n' '\0' | FX_CWD="$1" FX_LOGS="$2" FX_PY="$py" xargs -0 -P "$(fixture_jobs)" -n 1 bash -c '
     f="$1"; [ -n "$f" ] || exit 0
     cd "$FX_CWD" || { echo "$f" >> "$FX_LOGS/.failed"; exit 0; }
-    case "$f" in *.py) "$FX_PY" "$f" ;; *.cjs) node "$f" ;; *) bash "$f" ;; esac > "$FX_LOGS/$(basename "$f").log" 2>&1 </dev/null \
+    case "$f" in *.py) set -- "$FX_PY" "$f" ;; *.cjs) set -- node "$f" ;; *) set -- bash "$f" ;; esac
+    fixture_one "$FX_LOGS/$(basename "$f").log" "$@" \
       || echo "$f" >> "$FX_LOGS/.failed"
     exit 0' _
 }
