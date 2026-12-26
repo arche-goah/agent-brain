@@ -17,6 +17,9 @@
 # The commit scan below still runs for it. --member lints it anyway, --to <branch> says where the push goes when that is not
 # the branch of the checkout: a push to main or the release branch owes the stamp whatever the local branch is called. Until 2026-12-22 only the push itself said so:
 # six member branches of three sessions stood in this queue for a stamp nobody asks, one run for over 23 minutes.
+# A stamp counts for its commit, whatever target it was linted for: --to decides only whether a member owes one, the lint
+# itself reads the same files against the same base with or without it. It has no age limit either: the commit does not
+# change. Both are written into the stamp and said when it is reused (Windows review of #1286), so the reader can judge.
 # A red with FAIL lines (or a watch-listed identity) leaves <sha>.red, which the push gate reads for a train member;
 # a run that could not check (a missing tool, NOT CHECKED) leaves none - there is nothing to fix in the branch; its
 # verdict line says NOT CHECKED and it exits 2, with the line that names the tool (until 2026-12-23: RED, exit 1).
@@ -35,9 +38,17 @@ head="$(git -C "$DIR" rev-parse HEAD)" || exit 2
 [ -z "$(git -C "$DIR" status --porcelain --untracked-files=no)" ] || { echo "core-push-lint: uncommitted changes in $DIR — commit first, the stamp names a commit"; exit 2; }
 # One run per machine at a time (2026-11-02, measured: load 57, eleven parallel runs from three sessions, 5-15 min each
 # instead of ~15 s — every run slowed every other). A commit already stamped is not linted again.
+linted_for="linted for ${TO:-the target of a plain push (no --to)}, $(date -u +%Y-%m-%dT%H:%MZ)"
+# What a stamp says, and how old its file is; one from before 2026-12-26 names no target.
+stamp_said() {
+  local said age
+  said="$(cat "$1")"; case "$said" in *"linted for "*) ;; *) said="${said:+$said; }target not recorded" ;; esac
+  age="$("$PY" -c 'import os, sys, time; h = int((time.time() - os.path.getmtime(sys.argv[1])) // 3600); print("%d h" % h if h < 48 else "%d days" % (h // 24))' "$1" 2>/dev/null | tr -d '\r')"
+  printf '%s; stamp is %s old' "$said" "${age:-an unknown time}"
+}
 want="$STAMPS/$head.ok"; [ "$FAST" -eq 1 ] && want="$STAMPS/$head.fast.ok"
 if [ -f "$STAMPS/$head.ok" ] || [ -f "$want" ]; then
-  echo "core-push-lint: GREEN ${head:0:7} — already stamped ($(cat "$STAMPS/$head.ok" 2>/dev/null || cat "$want"))"
+  echo "core-push-lint: GREEN ${head:0:7} — already stamped ($(if [ -f "$STAMPS/$head.ok" ]; then stamp_said "$STAMPS/$head.ok"; else stamp_said "$want"; fi))"
   exit 0
 fi
 # The commits themselves, with the brain's watch list (2026-11-04, measured: two PRs from a fresh clone went red in the
@@ -69,7 +80,7 @@ fi
 tree="$(git -C "$DIR" rev-parse 'HEAD^{tree}')" || exit 2
 if [ "$FAST" -eq 0 ] && [ -f "$STAMPS/tree-$tree.ok" ]; then
   printf 'inherited by tree %s from %s\n' "${tree:0:7}" "$(cat "$STAMPS/tree-$tree.ok")" > "$STAMPS/$head.ok"
-  echo "core-push-lint: GREEN ${head:0:7} — same tree as a full run already green ($(cat "$STAMPS/tree-$tree.ok"))"
+  echo "core-push-lint: GREEN ${head:0:7} — same tree as a full run already green ($(stamp_said "$STAMPS/tree-$tree.ok"))"
   exit 0
 fi
 LOCK="${CORE_PUSH_LINT_LOCK:-$STAMPS/.lock}"
@@ -251,8 +262,8 @@ else
 fi
 if moved; then echo "core-push-lint: HEAD of $DIR moved during the run (was ${head:0:7}) — no stamp, run again"; exit 2; fi
 if [ "$rc" -eq 0 ]; then
-  printf '%s\n' "$summary" > "$stamp"
-  [ "$FAST" -eq 1 ] || printf '%s %s\n' "${head:0:7}" "$summary" > "$STAMPS/tree-$tree.ok"
+  printf '%s; %s\n' "$summary" "$linted_for" > "$stamp"
+  [ "$FAST" -eq 1 ] || printf '%s %s; %s\n' "${head:0:7}" "$summary" "$linted_for" > "$STAMPS/tree-$tree.ok"
   echo "core-push-lint: GREEN ${head:0:7} — $summary"
   exit 0
 fi

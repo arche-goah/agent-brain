@@ -19,7 +19,7 @@
  *                per answered question to the register. The producer writes; no agent step.
  *   PreToolUse   (AskUserQuestion) — each new question is matched against earlier answers: a cheap
  *                word prefilter (shared rare words, weighted by how rare they are in the register)
- *                picks up to three candidates, a model (opus, see config()) judges whether the new question asks
+ *                picks up to three candidates (and up to three more by the question sentence alone), a model (opus, see config()) judges whether the new question asks
  *                the operator to decide a matter an earlier answer already decided. Same matter:
  *                deny ONCE with the earlier answer, its date and session ("act on it, or say what
  *                changed"); the same question re-issued passes. Candidates the model rejects, or
@@ -208,11 +208,15 @@ function words(t) {
   const all = STRIP.reduce((s, re) => s.replace(re, ' '), String(t)).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
   return [...new Set(all.filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => (w.length > 7 ? w.slice(0, 7) : w)))];
 }
-// The question itself, up to its first question mark, is scored a second time on its own, and the better score counts:
+// The question itself, up to its first question mark, is scored a second time on its own:
 // the sentences that explain a question share the score's denominator (measured 2026-12-23, macOS instance: a matter
 // decided the day before scored 0.18 with its explanation and 0.69 without). Alone it needs more: three shared words
 // and 0.5. Replay over 1653 questions of that register, one model call per question with a candidate: 629 before, 668
 // with it (at the usual 0.22 it would be 916).
+// Its hits get places of their own behind those of the whole text, as many again: the two scores are not on one scale
+// (alone the divisor is smaller, the score higher), and in one ranking a hit of the question alone took the place of
+// a whole-text hit (Windows replay of #1282: 20 of 885 questions). With as many places as before nothing either
+// score brought to the judge until now is lost.
 const SENTENCE_MIN = 0.5;
 const SENTENCE_SHARED = 3;
 function candidates(question, entries, minScore, limit = 3, sentence = false) {
@@ -228,15 +232,11 @@ function candidates(question, entries, minScore, limit = 3, sentence = false) {
   const whole = rate(words(question));
   const end = sentence ? String(question).indexOf('?') : -1;
   const alone = end < 0 ? null : rate(words(String(question).slice(0, end)));
-  const scored = [];
-  docs.forEach((d, i) => {
-    const hits = [whole(d)].filter((h) => h.shared.length >= 2 && h.score >= minScore);
-    const a = alone && alone(d);
-    if (a && a.shared.length >= SENTENCE_SHARED && a.score >= Math.max(SENTENCE_MIN, minScore)) hits.push(a);
-    if (hits.length) scored.push({ i, ...hits.sort((x, y) => y.score - x.score)[0] });
-  });
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit).map((s) => ({ ...entries[s.i], score: Math.round(s.score * 100) / 100, shared: s.shared }));
+  const best = (score, minShared, min) => docs.map((d, i) => ({ i, ...score(d) }))
+    .filter((h) => h.shared.length >= minShared && h.score >= min).sort((a, b) => b.score - a.score).slice(0, limit);
+  const seats = best(whole, 2, minScore);
+  const own = alone ? best(alone, SENTENCE_SHARED, Math.max(SENTENCE_MIN, minScore)) : [];
+  return [...seats, ...own.filter((h) => !seats.some((s) => s.i === h.i))].map((s) => ({ ...entries[s.i], score: Math.round(s.score * 100) / 100, shared: s.shared }));
 }
 
 const INSTRUCTION = `An AI assistant is about to ask its operator a NEW question. Below are EARLIER questions the operator already

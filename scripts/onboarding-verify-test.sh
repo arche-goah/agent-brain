@@ -98,7 +98,7 @@ printf '{"name": "brain-core"}\n' | tee "$CORE6/.claude-plugin/plugin.json" > "$
 touch "$OTHER6/output-styles/caveman.md" "$OTHER6/skills/z/SKILL.md"
 printf '{"enabledPlugins": {"brain-core@mkt": true}}\n' > "$B6/.claude/settings.json"
 rec6() { printf '{"plugins": {"brain-core@mkt": [{"scope": "project", "projectPath": "%s", "installPath": "%s"}%s]}}\n' "$(native "$T/elsewhere")" "$(native "$OTHER6")" "$1" > "$SP/plugins/installed_plugins.json"; }
-run6() { ( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$SP" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 ); }
+run6() { ( cd "$B6" && HOME="$T/home" CLAUDE_CONFIG_DIR="$(native "$SP")" env -u BRAIN_DIR bash "$V" "$B6" >/dev/null 2>&1 ); }
 rec6 ""; run6
 grep -q "3 Plugin skills — core=MISSING" "$B6/docs/maintenance/$NAME" && ok "a core plugin installed for another project only is missing here" || bad "another project's plugin counted: $(grep -a ' 3 Plugin skills' "$B6/docs/maintenance/$NAME")"
 rec6 ", {\"scope\": \"user\", \"installPath\": \"$(native "$CORE6")\"}"; run6
@@ -154,8 +154,11 @@ mkdir -p "$T/nat dir"; : > "$T/nat dir/f.json"; nd="$(cd "$T/nat dir" && pwd)"
 [ -z "$(natw "")" ] && ok "nat: no path stays no path" || bad "nat of nothing: $(natw "")"
 [ "$(cd "$T" && CDPATH="$T" natw "nat dir")" = "W:$nd" ] && ok "nat: a CDPATH writes nothing into the path" || bad "nat with CDPATH: $(cd "$T" && CDPATH="$T" natw "nat dir")"
 # a cygpath that fails after it wrote something, one that says nothing, one that ends its line with CR LF (second read of #1279)
-for kind in 'printf /no/such/place; exit 1' 'exit 0' 'printf "%s\r\n" "$2"'; do
-  printf '#!/bin/sh\n%s\n' "$kind" > "$T/bin/cygpath"
+# The last one answers with the real cygpath's path where there is one: the POSIX path echoed back opens nothing in Python
+# once Git Bash's path conversion is off (Windows review of #1286).
+realcyg="$(command -v cygpath 2>/dev/null)"
+for kind in 'printf /no/such/place; exit 1' 'exit 0' 'printf "%s\r\n" "$(own "$2")"'; do
+  printf '#!/bin/sh\nown() { if [ -n "%s" ]; then "%s" -m "$1"; else printf "%%s" "$1"; fi; }\n%s\n' "$realcyg" "$realcyg" "$kind" > "$T/bin/cygpath"
   ( cd "$B7" && PATH="$T/bin:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR -u SHARED_MEMORY_SELF \
       SHARED_MEMORY_REPO="$T/smr" bash "$V" "$B7" >/dev/null 2>&1 )
   grep -q "^OK   12 Shared-memory self — SHARED_MEMORY_SELF=me-bom" "$B7/docs/maintenance/$NAME" && ok "self: read beside a cygpath that does: $kind" \
@@ -234,6 +237,11 @@ line=$(plugins2 false)
 case "$line" in "FAIL  2 Plugins"*"enabled in no scope"*) ok "core plugin listed but disabled: FAIL";; *) bad "disabled core plugin: '$line'";; esac
 line=$(plugins2 true)
 case "$line" in "OK    2 Plugins"*) ok "control: core plugin enabled: OK";; *) bad "enabled core plugin: '$line'";; esac
+# The scope checker that never ran (no working Python: the Store stub ends with 49) leaves the scope unknown, not green.
+printf '#!/bin/sh\nexit 49\n' | tee "$T/bin-pl/python3" > "$T/bin-pl/python"; chmod +x "$T/bin-pl/python3" "$T/bin-pl/python"
+( cd "$T/brain-pl" && PATH="$T/bin-pl:$PATH" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" env -u BRAIN_DIR bash "$V" "$T/brain-pl" >/dev/null 2>&1 )
+line=$(grep -a ' 2 Plugins' "$T/brain-pl/docs/maintenance/$NAME"); rm -f "$T/bin-pl/python3" "$T/bin-pl/python"
+case "$line" in "FAIL  2 Plugins"*"core channel=present scope UNCHECKED"*"exit 49"*) ok "the scope checker did not run: FAIL, said as unchecked";; *) bad "scope checker without Python: '$line'";; esac
 # A project install is enabled only for a caller inside the project; the documented call stands somewhere else.
 b="$T/brain-pl"; b_real="$(cd "$b" && pwd -P)"
 printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && e=true || e=false\nif [ "$3" = "--json" ]; then echo "[{\\"id\\":\\"brain-core@fx\\",\\"scope\\":\\"project\\",\\"enabled\\":$e}]"; else echo "brain-core@fx"; fi\n' "$b_real" > "$T/bin-pl/claude"
