@@ -16,7 +16,9 @@
  *   --base         the version to measure against (default origin/train/next)
  *   --changed      only worlds whose module, or a module it loads, differs from the base
  *   --transcripts  after the random commands, every past command of the transcripts below DIR that belongs to the world
- * Exit 0 nothing lost · 1 a hold was lost, or the new version gave no answer · 2 could not measure (that is no green).
+ * Exit 0 nothing lost · 1 a hold was lost, or the new version gave no answer · 2 could not measure (that is no green): also when a
+ * gate the base's own list measures is gone or renamed here, when a gate answers with something that is no answer (an object, a
+ * promise), when a `free` entry stands on the base already, and when the base gave no answer to more than one command in 100.
  */
 const fs = require('fs');
 const os = require('os');
@@ -33,9 +35,9 @@ class Side {
   ask(job) {
     if (!this.worker) this.worker = new Worker(__filename, { workerData: { root: this.root, world: this.world }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
     const w = this.worker;
-    return new Promise((done) => {
+    return new Promise((done, fail) => {
       const end = (out, stop) => { clearTimeout(timer); w.off('message', said); w.off('error', broke); if (stop) { w.on('error', () => {}); w.terminate(); this.worker = null; } done(out); };
-      const said = (out) => end(out); const broke = (e) => end({ error: `${e.name}: ${e.message}` }, true);
+      const said = (out) => { if (out.wrong) fail(new Error(`${this.root === path.dirname(__dirname) ? 'the changed gate' : 'the gate of the base'} ${out.wrong}: ${JSON.stringify(job.cmd)}`)); end(out); }; const broke = (e) => end({ error: `${e.name}: ${e.message}` }, true);
       const timer = setTimeout(() => end({ error: `no answer in ${this.limit / 1000} s` }, true), this.limit);
       w.on('message', said); w.on('error', broke);
       w.postMessage(job);
@@ -120,15 +122,20 @@ async function main() {
   for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(sig, () => { clear(); process.exit(code); });
   try {
     git(root, 'worktree', 'add', '-q', '--detach', base, opt.base);
-    for (const name of names.length ? names : Object.keys(WORLDS)) {
+    // the base's own list says what must be measured: this one may have lost an entry or point it at another file
+    const listed = path.join(base, 'scripts/gate-floor-worlds.cjs'); const was = fs.existsSync(listed) ? require(listed) : {};
+    const all = names.length ? names : [...new Set([...Object.keys(was), ...Object.keys(WORLDS)])];
+    if (!all.length) throw new Error('scripts/gate-floor-worlds.cjs names no gate');
+    for (const name of all) {
       const world = WORLDS[name];
+      if (was[name] && (!world || world.file !== was[name].file)) { console.log(`${name}: not measured: the base measures ${was[name].file}, here ${world ? `the entry names ${world.file}` : 'the entry is gone'}`); rc = 2; continue; }
       if (!fs.existsSync(path.join(base, world.file))) { console.log(`${name}: ${world.file} is new, there is no floor yet`); continue; }
       if (opt.changed) {
         const files = new Set(['scripts/gate-floor-worlds.cjs', ...loads(root, world.file), ...loads(base, world.file)]);
         const read = (d, f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch (e) { return null; } };   // CHECK-OK: missing on one side = changed
         if ([...files].every((f) => read(root, f) === read(base, f))) { console.log(`${name}: unchanged`); continue; }
       }
-      rc = Math.max(rc, await measure(name, world, { root, base, tmp, opt, git }));
+      rc = Math.max(rc, await measure(name, world, { root, base, tmp, opt, git, was: was[name] }));
     }
   } finally {
     clear();
@@ -136,10 +143,11 @@ async function main() {
   return rc;
 }
 
-async function measure(name, world, { root, base, tmp, opt, git }) {
+async function measure(name, world, { root, base, tmp, opt, git, was }) {
   for (const [rx, why] of world.free) {
     if (!(rx instanceof RegExp) || rx.test('')) throw new Error(`free entry ${rx} of ${name} fits every command: name the form`);
     if (!/\S\s+\S/.test(why || '')) throw new Error(`free entry ${rx} of ${name} has no reason`);
+    if (was && was.free.some(([x]) => String(x) === String(rx))) throw new Error(`free entry ${rx} of ${name} is on the base already, it would let go what no diff shows: take it out`);
   }
   const dir = path.join(tmp, name).split(path.sep).join('/'); fs.mkdirSync(dir);
   world.prepare(dir, (...a) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a));
@@ -191,6 +199,10 @@ async function measure(name, world, { root, base, tmp, opt, git }) {
   }
   if (count) return 1;
   if (random_.held < 20) { console.log(`  not measured: the base held ${random_.held} of the random commands, that is no floor`); return 2; }
+  // the random and the past commands each for themselves, or many of the one hide the other
+  for (const [part, noOld, of] of [['random', random_.noOld, random_.commands], ['past', n.noOld - random_.noOld, n.commands - random_.commands]]) {
+    if (noOld * 100 > of) { console.log(`  not measured: the base gave no answer to ${noOld} of ${of} ${part} commands, more than one in 100`); return 2; }
+  }
   return 0;
 }
 
