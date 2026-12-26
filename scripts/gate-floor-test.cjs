@@ -13,9 +13,6 @@ const git = (...a) => execFileSync('git', ['-C', T, '-c', 'user.name=t', '-c', '
 const gate = (body) => fs.writeFileSync(path.join(T, 'helpers/core-merge-lint-gate.cjs'), `const word = require('./word.cjs');\nexports.judge = (i) => { const c = i.tool_input.command; const said = (() => { ${body} })(); return said === true ? 'held' : said === false ? null : said; };\n`);   // a text or null, as the gate itself answers
 fs.mkdirSync(path.join(T, 'helpers')); fs.mkdirSync(path.join(T, 'tmp')); fs.mkdirSync(path.join(T, 'scripts'));
 for (const f of ['gate-floor.cjs', 'gate-floor-worlds.cjs']) fs.copyFileSync(path.join(__dirname, f), path.join(T, 'scripts', f));
-{ // the entries that stand there today are not this test's: on the base of the small repository each would be refused
-  const f = path.join(T, 'scripts/gate-floor-worlds.cjs'); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/free: \[\n[^]*?\n  \],/g, 'free: [],'));
-}
 fs.writeFileSync(path.join(T, 'helpers/word.cjs'), 'module.exports = /main/;\n');
 fs.writeFileSync(path.join(T, '.gitattributes'), '* text=auto eol=lf\n');   // as in the core: Git for Windows checks the base out with CR LF otherwise
 gate('return word.test(c);'); git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'base');
@@ -99,11 +96,11 @@ check('an unknown gate is not measured', run('nosuch'), 2, 'unknown argument nos
   check('control: a base from before the list is measured', run('push'), 0, ' 0 lost');
   list('module.exports = {};'); check('... but not with an empty list', run(), 2, 'names no gate');
   // an entry that came with an earlier change: what it lets go now is in no diff of the list
-  fs.writeFileSync(W, text.replace(/free: \[\],/, "free: [[/--thin/, 'a test form']],")); git('add', '-A', 'scripts'); git('commit', '-qm', 'an entry on the base');
+  fs.writeFileSync(W, text.replace(/free: \[(?:\n[^]*?\n  )?\],/, "free: [[/--thin/, 'a test form']],")); git('add', '-A', 'scripts'); git('commit', '-qm', 'an entry on the base');
   gate('return word.test(c) && !(/--thin/.test(c) && !/[;|&\\n$`]/.test(c.trim().replace(/^cd \\S+ && /, "")));');
-  check('a free entry the base has already is refused', run('push'), 2, 'free entry /--thin/ of push is on the base already');
+  check('a free entry the base has already lets nothing go', run('push'), 1, 'push: free entry /--thin/ is on the base already, lets nothing go here', 'LOST the hold of the whole command', '--thin');
+  check('control: against a base further back it does', run('push', '--base', 'HEAD~1'), 0, /[1-9]\d* let go on purpose/, 'FREE /--thin/ (a test form)');
   fs.writeFileSync(W, text);
-  check('... and without it the loss is seen', run('push'), 1, 'LOST the hold of the whole command', '--thin');
   // the base throws for the very form the change loses: every loss of it is a command without an answer of the base
   gate("if (/--thin/.test(c)) throw new Error('x'); return word.test(c);"); git('commit', '-qam', 'a base that breaks');
   gate('return word.test(c) && !/--thin/.test(c);');

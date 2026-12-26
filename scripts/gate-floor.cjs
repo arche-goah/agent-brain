@@ -18,7 +18,7 @@
  *   --transcripts  after the random commands, every past command of the transcripts below DIR that belongs to the world
  * Exit 0 nothing lost · 1 a hold was lost, or the new version gave no answer · 2 could not measure (that is no green): also when a
  * gate the base's own list measures is gone or renamed here, when a gate answers with something that is no answer (an object, a
- * promise), when a `free` entry stands on the base already, and when the base gave no answer to more than one command in 100.
+ * promise), and when the base gave no answer to more than one command in 100.
  */
 const fs = require('fs');
 const os = require('os');
@@ -147,8 +147,12 @@ async function measure(name, world, { root, base, tmp, opt, git, was }) {
   for (const [rx, why] of world.free) {
     if (!(rx instanceof RegExp) || rx.test('')) throw new Error(`free entry ${rx} of ${name} fits every command: name the form`);
     if (!/\S\s+\S/.test(why || '')) throw new Error(`free entry ${rx} of ${name} has no reason`);
-    if (was && was.free.some(([x]) => String(x) === String(rx))) throw new Error(`free entry ${rx} of ${name} is on the base already, it would let go what no diff shows: take it out`);
   }
+  // an entry the base's list has too would let go a new loss that no diff of the list shows. It is no error: a base further back
+  // (main, while the change waits on train/next) still needs it.
+  const known = (rx) => Boolean(was) && was.free.some(([x]) => String(x) === String(rx));
+  for (const [rx] of world.free) if (known(rx)) console.log(`${name}: free entry ${rx} is on the base already, lets nothing go here`);
+  world = { ...world, free: world.free.filter(([rx]) => !known(rx)) };
   const dir = path.join(tmp, name).split(path.sep).join('/'); fs.mkdirSync(dir);
   world.prepare(dir, (...a) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'core.hooksPath=/dev/null', ...a));
   Object.assign(process.env, world.env(dir));

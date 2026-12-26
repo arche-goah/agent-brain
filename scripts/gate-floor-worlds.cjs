@@ -6,7 +6,7 @@
  * command {cmd, ps} · `held(mod, job)` what the gate holds: `names` (each must stay) and `all` (the whole command is held, which
  * covers every name) · `past` which commands of a transcript belong to it, `stand(cmd, dir)` turns one to the stand-in clone ·
  * `free` [[pattern, why]]: what a change lets go on purpose. It is read call by call (gate-floor.cjs `allowed`), never for a version
- * that gave no answer, and an entry goes as soon as the base has the change (the tool refuses one the base's list has too).
+ * that gave no answer, and not when the base's own list has the entry too. An entry goes once main has the change: until then the way into main needs it.
  * `held` returns { wrong } for an answer of another type than the gate's own: that ends the run, a promise is no hold.
  * The push world leaves out the merge half of its module (`gh pr merge`).
  */
@@ -18,7 +18,12 @@ const some = (r, max, list) => Array.from({ length: 1 + r.rnd(max) }, () => r.pi
 const push = {
   file: 'helpers/core-merge-lint-gate.cjs',
   past: /\bgit\b[^\n]*\bpush\b/,
-  free: [],
+  free: [
+    // both go once main has #1291
+    // checked 2026-12-25 with `git push --dry-run` against bare remotes: of 87 such commands none writes main or train/next
+    [/\s(?:-o|--(?:push-o|rece|exec|repo|recu)[\w-]*)\s+(?!ci\.skip\b|auto\b|git-receive-pack\b|check\b)\S/, 'a value option takes the next word, the base read that word as the remote or the refspec (#1291)'],
+    [/\d>&\d[^\s;&|]/, 'a redirect glued to the remote leaves no remote, bash refuses the command (#1291)'],
+  ],
   env: (dir) => ({ CORE_LINT_REPO: 'example-org/core', CORE_PUSH_LINT_STAMPS: `${dir}/stamps`, CLAUDE_PROJECT_DIR: dir }),
   stand: (cmd, dir) => cmd.replace(/(\s-C\s+|\bcd\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/g, (_, w) => w + dir)
     .replace(/github\.com([:/])[\w.-]+\/[\w-]+(?=\.git\b|\s|$)/g, 'github.com$1example-org/core'),
