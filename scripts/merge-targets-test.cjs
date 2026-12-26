@@ -448,6 +448,26 @@ check('control: a text that is counted', `n=5; y='n=6'; echo "$((y))"; gh ${M} $
   console.log(`  ${ms > 2000 ? 'FAIL' : 'OK  '} 200 KB of text are read in ${ms} ms`);
 }
 
+{   // the time of the second reading, with a stand-in git and a stand-in clock: nothing waits for real
+  const cp = require('child_process'); const file = require.resolve('../helpers/merge-targets.cjs');
+  const [real, now, kept] = [cp.execFileSync, Date.now, require.cache[file]];
+  let clock = 0; let step = 0; let asked = 0; let git = () => '';
+  cp.execFileSync = () => { asked++; return git(asked); }; delete require.cache[file];
+  const timed = require(file).targets; cp.execFileSync = real; require.cache[file] = kept;
+  const slow = (name, cmd, want, answer, tick = 0) => {
+    clock = 0; asked = 0; step = tick; git = answer; Date.now = () => (clock += step);
+    let o; try { o = timed(cmd, false, T); } finally { Date.now = now; }
+    const got = `${o.map((t) => `${t.repo}#${t.nr}`).join(' ')} asked ${asked}, open ${o.unread.length}, held ${o.blind.length}`;
+    cases++; if (got !== want) bad++; console.log(`  ${got === want ? 'OK  ' : 'FAIL'} ${name}${got === want ? '' : `: got "${got}", want "${want}"`}`);
+  };
+  const url = 'remote.origin.url https://github.com/o/r.git\n'; const after = (ms, x) => () => { clock += ms; if (x === null) throw new Error('hung'); return x; };
+  slow('a slow git is asked once per folder and holds no ordinary merge', `gh ${M} 5 --merge; echo "$(date)"`, 'o/r#5 asked 1, open 0, held 0', after(3500, url));
+  slow('... nor two merges in two folders', `cd ${clone}; gh ${M} 5; cd ${home}; gh ${M} 6; echo "$(date)"`, 'o/r#5 o/r#6 asked 2, open 0, held 0', after(1800, url));
+  slow('a git that hung for the first reading is asked again', `gh ${M} 5 --merge; echo x`, 'o/r#5 asked 2, open 1, held 0', (n) => after(n === 1 ? 5000 : 10, n === 1 ? null : url)());
+  slow('... and hung twice it is named, not held', `gh ${M} 5 --merge; echo x`, ' asked 2, open 1, held 0', after(5000, null));
+  slow('one long line stops the second reading too: the number stays, the command is held', `gh ${M} 5 -R o/r; ${'echo x; '.repeat(200)}`, 'o/r#5 asked 0, open 0, held 1', () => '', 100);
+}
+
 const same = JSON.stringify(lint.targets(`env -C ${clone} gh ${M} 5 && gh ${M} 9 -R x/y`, 'o/r', false, T)) === '["5"]';
 cases++; if (!same) bad++;
 console.log(`  ${same ? 'OK  ' : 'FAIL'} core-merge-lint-gate takes the merges of its repo from the same reader`);
