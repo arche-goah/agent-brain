@@ -6,7 +6,8 @@
  * command {cmd, ps} · `held(mod, job)` what the gate holds: `names` (each must stay) and `all` (the whole command is held, which
  * covers every name) · `past` which commands of a transcript belong to it, `stand(cmd, dir)` turns one to the stand-in clone ·
  * `free` [[pattern, why]]: what a change lets go on purpose. It is read call by call (gate-floor.cjs `allowed`), never for a version
- * that gave no answer, and an entry goes as soon as the base has the change (the tool names one that lets nothing go).
+ * that gave no answer, and not when the base's own list has the entry too. An entry goes once main has the change: until then the way into main needs it.
+ * `held` returns { wrong } for an answer of another type than the gate's own: that ends the run, a promise is no hold.
  * The push world leaves out the merge half of its module (`gh pr merge`).
  */
 const fs = require('fs');
@@ -17,11 +18,7 @@ const some = (r, max, list) => Array.from({ length: 1 + r.rnd(max) }, () => r.pi
 const push = {
   file: 'helpers/core-merge-lint-gate.cjs',
   past: /\bgit\b[^\n]*\bpush\b/,
-  free: [
-    // checked 2026-12-25 with `git push --dry-run` against bare remotes: of 87 such commands none writes main or train/next
-    [/\s(?:-o|--(?:push-o|rece|exec|repo|recu)[\w-]*)\s+(?!ci\.skip\b|auto\b|git-receive-pack\b|check\b)\S/, 'a value option takes the next word, the base read that word as the remote or the refspec (#1291)'],
-    [/\d>&\d[^\s;&|]/, 'a redirect glued to the remote leaves no remote, bash refuses the command (#1291)'],
-  ],
+  free: [],
   env: (dir) => ({ CORE_LINT_REPO: 'example-org/core', CORE_PUSH_LINT_STAMPS: `${dir}/stamps`, CLAUDE_PROJECT_DIR: dir }),
   stand: (cmd, dir) => cmd.replace(/(\s-C\s+|\bcd\s+)(?:"[^"]*"|'[^']*'|[^\s;&|]+)/g, (_, w) => w + dir)
     .replace(/github\.com([:/])[\w.-]+\/[\w-]+(?=\.git\b|\s|$)/g, 'github.com$1example-org/core'),
@@ -47,7 +44,10 @@ const push = {
     const fresh = () => `${r.pick(['git clone https://github.com/example-org/core.git new', `git -C ${dir} worktree add new`])} && git -C new push origin ${ref()}`;
     return { cmd: joined(r, some(r, 2, [one, one, one, one, fresh]), ['; ', '\n', ' && ', ' | tail -3; ']), ps: r.rnd(5) === 0 };
   },
-  held: (mod, job) => ({ names: [], all: Boolean(mod.judge({ tool_name: job.ps ? 'PowerShell' : 'Bash', tool_input: { command: job.cmd }, cwd: job.dir })) }),
+  held(mod, job) {
+    const said = mod.judge({ tool_name: job.ps ? 'PowerShell' : 'Bash', tool_input: { command: job.cmd }, cwd: job.dir });
+    return said === null || typeof said === 'string' ? { names: [], all: Boolean(said) } : { wrong: `answered with ${typeof said}, not with a text or null` };
+  },
 };
 
 const merge = {
@@ -77,6 +77,7 @@ const merge = {
   },
   held(mod, job) {
     const t = mod.targets(job.cmd, job.ps, job.dir);
+    if (!Array.isArray(t) || !Array.isArray(t.blind || [])) return { wrong: 'answered with something that is no list of targets' };
     return { names: t.map((x) => `${String(x.repo).toLowerCase()}#${x.nr}`), all: (t.blind || []).length > 0 };
   },
 };
