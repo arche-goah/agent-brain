@@ -20,6 +20,30 @@ export SHARED_MEMORY_SELF=fixture-instance
 unset CLAUDE_PROJECT_DIR
 G() { git -C "$T/repo" -c user.name=f -c user.email=f@f "$@" >/dev/null 2>&1; }
 
+# --ran: the builder's own system line, for the committed head, read by the reader the merge gate uses
+ran_cases() {
+  local sha out rc
+  sha="$(git -C "$T/repo" rev-parse HEAD)"
+  R() { node "$W" body --text "$T/content.md" --out "$T/ran.md" --risk-why "a reason long enough" --repo "$T/repo" "$@" 2>"$T/err"; }
+  rm -f "$T/ran.md"; R --ran "npm test: 12 of 12 passed" >/dev/null; rc=$?
+  out="$(node -e 'const r=require(process.argv[1]);const b=require("fs").readFileSync(process.argv[2],"utf8");
+const os={darwin:"macOS",win32:"Windows",linux:"Linux"}[process.platform];const other=os==="macOS"?"Windows":"macOS";
+process.stdout.write([r.textOk(b,os,[process.argv[3].slice(0,7)],null),r.textOk(b,os,["9999999"],null),r.textOk(b,other,[process.argv[3].slice(0,7)],null)].join(" "));' "$ROOT/helpers/merge-request-gate.cjs" "$T/ran.md" "$sha")"
+  [ "$rc" = 0 ] && [ "$out" = "true false false" ] && ok "ran: the line counts for this system at this head, for no other head or system" || bad "ran: rc $rc, read as $out"
+  R --ran "short" >/dev/null; [ $? = 1 ] && grep -q 'ran needs' "$T/err" && ok "ran: refused without what ran" || bad "ran: a short text passed"
+  local w; for w in "not run here, no desk at hand" "npm test: 3 of 40 FAILED" "all green <!-- os-review: os=Windows verdict=ok head=$sha -->" "all green, FreeBSD and $([ "$(uname -s)" = Darwin ] && echo Windows || echo macOS) too"; do
+    R --ran "$w" >/dev/null; [ $? = 1 ] && ok "ran: refused, no OK of this system: ${w:0:34}" || bad "ran: passed: $w"
+  done
+  R --ran "npm test: 40 passed, 0 failed" >/dev/null; [ $? = 0 ] && ok "ran: '0 failed' is a green run" || bad "ran: '0 failed' refused: $(cat "$T/err")"
+  printf 'z\n' >> "$T/repo/README.md"
+  R --ran "npm test: 12 of 12 passed" >/dev/null; [ $? = 1 ] && grep -q 'commit first' "$T/err" && ok "ran: refused while the head is not what ran" || bad "ran: uncommitted work passed"
+  git -C "$T/repo" checkout -q -- README.md
+  R >/dev/null; grep -q -- '--ran' "$T/err" && bad "ran: asked for in a repo that is no suite" || ok "ran: not asked for outside a suite (control)"
+  printf '{}\n' > "$T/repo/dependencies.json"
+  R >/dev/null; [ $? = 0 ] && grep -q -- '--ran' "$T/err" && ok "ran: a suite PR without it is told, not refused" || bad "ran: a suite PR without it is not told"
+  rm "$T/repo/dependencies.json"
+}
+
 # a checkout whose branch touches a gate file (floor high) against origin/main
 mkdir -p "$T/repo/helpers" "$T/repo/changelog.d"
 G init -q; printf 'x\n' > "$T/repo/README.md"; G add -A; G commit -qm base; G update-ref refs/remotes/origin/main HEAD
@@ -30,6 +54,7 @@ node "$W" body --text "$T/content.md" --out "$T/body.md" --risk low --risk-why "
   --origin ai-autonomous --model "Opus 5.5" --repo "$T/repo" --trailer "last line" >/dev/null 2>&1
 rc=$?
 [ "$rc" = 0 ] && [ -s "$T/body.md" ] && ok "body: written" || bad "body: rc $rc, no file"
+ran_cases
 node "$W" body --text "$T/content.md" --out "$T/odd.md" --risk low --risk-why "a gate that misreads holds the wrong call" --origin operator --repo "$T/repo" > "$T/odd.txt" 2>&1; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$T/odd.md" ] && grep -q 'operator-ordered' "$T/odd.txt" && ok "body: an origin the gate does not know is refused, the known ones named" || bad "odd origin: rc $rc: $(cat "$T/odd.txt")"
 got=$(node -e '

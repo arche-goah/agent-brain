@@ -17,7 +17,11 @@
  *   node scripts/pr-form.cjs body --text <content.md> --out <body.md> --risk-why "<what breaks if wrong>"
  *        [--risk low|medium|high] [--origin <word> ...] [--model "<family version>"] [--base <branch>]
  *        [--repo <checkout>] [--trailer "<last line>"] [--high-because "<the outward or irreversible harm>"]
- *        [--delivers <ledger id>]... [--part-of <ledger id>]...
+ *        [--delivers <ledger id>]... [--part-of <ledger id>]... [--ran "<what ran here, and its result>"]
+ *     --ran = the builder's own system check, written as the line the merge gate counts (`<OS> OK at head <sha>`), for the
+ *     committed head of --repo on THIS machine. Why (operator 2026-12-27, translated: "no unnecessary extra rounds"): in a
+ *     suite the merge waits for an OK per system, nobody wrote the builder's, and the other side asked for it after its
+ *     review (three PRs of one suite in one day). After a new head: scripts/review-post.py --kind os.
  *     --delivers = the WHOLE ledger entry is delivered with this PR: `Delivers: <id>`, read by ledger-reconcile.py once
  *     merged. --part-of = a part of it: `Part-of: <id>`, closes nothing. (A commit: --trailer "Delivers: <id>".)
  *     <content.md> holds the sections (## Cause ...); the writer puts Origin/Model/Risk on top and the
@@ -125,11 +129,34 @@ function body(o) {
     if (!/^[\w.-]+$/.test(id)) return refuse(`--${k} takes one ledger id, got "${id}" - repeat the option for more`);
     head.push(`${name}: ${id}`);
   }
+  const suite = fs.existsSync(path.join(repo, 'dependencies.json')) && ref !== `origin/${crg.RELEASE_BRANCH}`;
+  const ran = (one(o, 'ran') || '').trim();
+  let proof = '';
+  if (o.ran) {
+    if (ran.length < 10 || /\n/.test(ran)) return refuse('--ran needs one line of 10 characters or more: what ran on this machine and its result');
+    const others = { macOS: /\bmac\s?os\b/i, Windows: /\bwindows\b/i, Linux: /\blinux\b/i };
+    const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform];
+    if (!os) return refuse(`--ran: no system name for ${process.platform}`);
+    // the line is written as an OK, so its text must not say otherwise, nor speak for another system
+    if (/<!--/.test(ran) || /\bnot\s+(?:run|tested|checked|measured)\b|\b(?:fail(?:s|ed|ure|ures)?|red)\b/i.test(ran.replace(/\b(?:0|no|none)\s+(?:fail(?:ed|ures?)?|red)\b/gi, ''))) {
+      return refuse('--ran writes an OK line: its text says a failure or a check that did not run. Put that into ## Tests, and leave --ran out until it is green');
+    }
+    const foreign = Object.keys(others).find((k) => k !== os && others[k].test(ran));
+    if (foreign) return refuse(`--ran speaks for this machine (${os}) only; what is known of ${foreign} belongs into ## Tests`);
+    let sha, open;
+    try { sha = git(repo, ['rev-parse', 'HEAD']); open = git(repo, ['status', '--porcelain', '--untracked-files=no']); }
+    catch (e) { return refuse(`--ran: the head of ${repo} is unreadable`); }
+    if (open) return refuse(`--ran: ${repo} has uncommitted changes, so the head is not what ran - commit first`);
+    proof = `**${os} OK at head \`${sha.slice(0, 7)}\`** (the building side): ${ran}\n<!-- os-review: os=${os} verdict=ok head=${sha} -->`;
+  } else if (suite) {
+    console.error('pr-form: a suite PR waits at the merge for an OK per system. Give what ran here as --ran "<command: result>", '
+      + 'else the other side has to ask for it after its review');
+  }
   const ik = require(path.join(CORE, 'helpers', 'instance-key-gate.cjs'));
   const key = ik.keyFor(ik.selfId(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
   if (!key) console.error('pr-form: SHARED_MEMORY_SELF unset - no instance key written');
   const tail = [key && `<!-- instance-key: ${key} -->`, one(o, 'trailer')].filter(Boolean);
-  fs.writeFileSync(out, [head.join('\n'), content, tail.join('\n')].filter(Boolean).join('\n\n') + '\n');
+  fs.writeFileSync(out, [head.join('\n'), content, proof, tail.join('\n')].filter(Boolean).join('\n\n') + '\n');
   console.log(out);
   return 0;
 }
@@ -170,7 +197,7 @@ function commit(o) {
 
 function refuse(msg) { console.error('pr-form: ' + msg); return 1; }
 function usage() {
-  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."] [--delivers ID] [--part-of ID]\n' +
+  console.error('usage: pr-form.cjs body --text F --out F --risk-why "..." [--risk L] [--origin W] [--model M] [--base B] [--repo D] [--trailer T] [--high-because "..."] [--delivers ID] [--part-of ID] [--ran "..."]\n' +
     '       pr-form.cjs fragment --entry "..." --test "..." --level L --higher "..." --debt "..." [--slug S] [--repo D]\n' +
     '       pr-form.cjs commit --out F --subject "..." [--para "..."]... [--trailer "..."]...');
   return 2;
