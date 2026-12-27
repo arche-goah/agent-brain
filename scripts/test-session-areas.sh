@@ -294,7 +294,7 @@ ed4 v-1 "$B4/settle/x.md" >/dev/null
 out=$(V4 node "$G" show --session v-2); has "the claimant's line names release then claim" "$out" "release "
 sleep 1
 V4 node "$G" claim "$B4/settle" --note "settled" --session v-2 >/dev/null
-out=$(V4 node "$G" show --session v-2); has "control: a re-claim alone keeps the old time - still told" "$out" "written by brain-v1 $(echo "$B4" | sed 's#^'"$HOME"'#~#')/settle"
+out=$(V4 node "$G" show --session v-2); has "control: a re-claim alone keeps the old time - still told" "$out" "written by brain-v1 $(echo "$B4" | sed 's#^'"$(native "$HOME")"'#~#')/settle"
 V4 node "$G" release "$B4/settle" --session v-2 >/dev/null
 V4 node "$G" claim "$B4/settle" --note "settled" --session v-2 >/dev/null
 out=$(V4 node "$G" show --session v-2); lacks "release then claim settles the earlier write" "$out" "/settle. Coordinate"

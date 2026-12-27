@@ -1,0 +1,1 @@
+- **test-session-areas.sh passes on Windows.** One control case shortened the expected path by the shell form of the home folder while the path itself was in drive form. (test: scripts/test-session-areas.sh) (level: reader; higher: writer - the tool prints the path rightly, only the case read it wrongly; debt: none)
