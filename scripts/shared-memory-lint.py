@@ -519,7 +519,7 @@ def field_findings(f: dict, rel: str, meta: dict, repo: Path, areas: set[str],
                 "by hand: `os: <macos|windows|linux>`, `core: <core version or unknown>`")
 
 
-REL_FIELDS = ("answers", "claims", "closes")
+REL_FIELDS = ("answers", "claims", "closes", "declines")
 LOG_ARCHIVE = re.compile(r"^LOG-\d{4}-\d{2}\.md$")
 
 

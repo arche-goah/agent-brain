@@ -124,7 +124,7 @@ AGE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:s|sec|secs|seconds?|m|min|mins|minutes?|
 # What a reused result says about its own run (ledger-reconcile.py, brain-check.sh --cached): when it was measured and how
 # many commits came since. It grows with every commit and is no content: a finding handled in between came back "changed"
 # at the next start (2026-12-27).
-RUN_NOTE = re.compile(r"\s*\((?:\d+ commit\(s\) since that result|[\w -]+: result of )")
+RUN_NOTE = re.compile(r"\s*\((?:\d+ commit\(s\) since that result|(?:ledger reconcile|brain-check): result of )")
 
 
 def fingerprint(line, sub):

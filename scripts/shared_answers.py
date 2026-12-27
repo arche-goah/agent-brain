@@ -27,6 +27,10 @@ def default_repo():
     return os.environ.get("SHARED_MEMORY_REPO", str(Path.home() / "Projects" / "brain-shared-memory"))
 
 
+DECLINES = re.compile(r"^\s+declines:", re.M)      # "not on this machine" names a head nobody looked at
+DECLINE_FILE = re.compile(r"/decline-[\w.-]+\.md\b")
+
+
 def own_shared_shas(repo=None):
     # The setting is a comma list, "<device>,<alias>,…": the device is the first token (the one
     # `von:` and LOG headings carry; device-status.py and the inbox read it the same way).
@@ -44,13 +48,10 @@ def own_shared_shas(repo=None):
         except OSError:
             continue
         if f.name == "LOG.md":
-            mine = False
-            for line in text.splitlines():
-                if line.startswith("## "):
-                    mine = bool(head.match(line))
-                if mine:
-                    found.update(SHA.findall(line))
-        elif text.startswith("---") and von.search(text.split("\n---", 2)[0]):
+            for part in re.split(r"(?m)^(?=## )", text):
+                if head.match(part) and not DECLINE_FILE.search(part):
+                    found.update(SHA.findall(part))
+        elif text.startswith("---") and von.search(text.split("\n---", 2)[0]) and not DECLINES.search(text.split("\n---", 2)[0]):
             found.update(SHA.findall(text))
     return found
 
@@ -64,10 +65,13 @@ def answers(stem, path, text, me):
     if path.name == "LOG.md":
         for sec in re.split(r"(?m)^(?=## )", text):
             m = re.match(r"## \S+ · (\S+)", sec)
-            if m and m.group(1) != me and stem in sec:
+            if m and m.group(1) != me and stem in sec and not DECLINE_FILE.search(sec):
                 return True
         return False
-    von = re.search(r"^\s*von:\s*(\S+)", text.split("\n---", 2)[0] if text.startswith("---") else "", re.M)
+    front = text.split("\n---", 2)[0] if text.startswith("---") else ""
+    if any(stem in row for row in re.findall(r"^\s+declines:(.*)$", front, re.M)):
+        return False   # "not here" is no answer: the request still waits on the others
+    von = re.search(r"^\s*von:\s*(\S+)", front, re.M)
     return bool(von) and von.group(1) != me
 
 
@@ -102,6 +106,13 @@ def own_open_requests(repo=None):
         # (measured 2026-11-03: ~180 own requests on `open`, most answered or merged long ago).
         # Wrong only in the safe direction: a mention that is no answer hands the PR back to us.
         if any(answers(f.stem, g, t, me) for g, t in texts.items() if g != f and g.name != "INDEX.md"):
+            continue
+        # Everyone who was to move said "not here": the request is the asker's move again.
+        asked = {x.strip() for x in field("next").strip("[]").split(",") if x.strip()}
+        said_no = {m.group(1) for g, t in texts.items() if t.startswith("---") for fr in [t.split("\n---", 2)[0]]
+                   if any(f.stem in row for row in re.findall(r"^\s+declines:(.*)$", fr, re.M))
+                   for m in [re.search(r"^\s*von:\s*(\S+)", fr, re.M)] if m}
+        if asked and asked <= said_no:
             continue
         for name, first, more in REQ_PR.findall(field("description")):
             for n in [first] + re.findall(r"\d+", more):

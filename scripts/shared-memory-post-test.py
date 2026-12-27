@@ -13,6 +13,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -159,6 +160,58 @@ def main() -> int:
             f"  audience: kim-pc\n  topic: core\n  date: {STATE}\n  claims: {req2}\n---\n\nx\n", encoding="utf-8")
         check("two crossed claims show on the claimer's list", "ALSO claimed by alex-mac" in inbox(repo, "alex-win"))
         (repo / "core" / "claim-crossed.md").unlink()
+        # A decline: off the list of the one who cannot, open for the others and for the asker.
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac,alex-win", "--title", "Open the print file")
+        req3 = f"request-open-the-print-file-{STATE}"
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "no access from here",
+                 "--answers", req3, me="alex-win")
+        check("a decline is written", r.returncode == 0, r.stdout + r.stderr)
+        check("the decliner no longer sees it", req3 not in inbox(repo, "alex-win"))
+        check("it stays open for the other addressee", req3 in inbox(repo, "alex-mac"))
+        said = next((repo / "core").glob("decline-*.md")).read_text(encoding="utf-8")
+        answers = import_module("shared_answers").answers
+        check("a decline is no answer for the asker, a reply is",
+              not answers(req3, Path("d.md"), said, "kim-pc")
+              and answers(req3, Path("d.md"), said.replace("declines:", "answers:"), "kim-pc"))
+        # Claimed first, as the tool asks, then declined: the claim is gone for everyone (review of #1321).
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac,alex-win", "--title", "Open the second file")
+        req4 = f"request-open-the-second-file-{STATE}"
+        post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "taking the second file", "--answers", req4, me="alex-win")
+        check("control: claimed, the other addressee does not see it", req4 not in inbox(repo, "alex-mac"))
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "second file: no access at " + "ab12cd34" * 5,
+                 "--answers", req4, me="alex-win")
+        check("claim, then decline: written", r.returncode == 0, r.stdout + r.stderr)
+        check("claim, then decline: the decliner is rid of it", req4 not in inbox(repo, "alex-win"))
+        check("claim, then decline: the other addressee sees it again", req4 in inbox(repo, "alex-mac"))
+        os.environ["SHARED_MEMORY_SELF"] = "alex-win"
+        check("a decline is no look at the head it names", "ab12cd34" * 5 not in import_module("shared_answers").own_shared_shas(repo))
+        os.environ.pop("SHARED_MEMORY_SELF")
+        r = post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "then I take it", "--answers", req4, me="alex-mac")
+        check("claim, then decline: the next one can take it", r.returncode == 0, r.stdout + r.stderr)
+        r = post(repo, "claim", "--area", "core", "--to", "kim-pc", "--title", "access came after all", "--answers", req3, me="alex-win")
+        check("a claim beside the own decline is refused and names it", r.returncode == 2 and "decline-" in r.stdout, r.stdout + r.stderr)
+        # A LOG request: the field settles it for the decliner only, and an id in the decline's title settles nothing.
+        with (repo / "core" / "LOG.md").open("a", encoding="utf-8") as fh:
+            fh.write(f"\n## {STATE} \u00b7 kim-pc \u2014 AN alex-mac, alex-win: can one of you open the slicer?\nPlease look.\n")
+        lids = [i for i in re.findall(rf"core/LOG@{STATE}#\d+", inbox(repo, "alex-mac")) if i in inbox(repo, "alex-win")]
+        check("control: the LOG question is open for both", len(lids) == 1, str(lids))
+        r = post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", f"cannot do {lids[0]}", "--answers", lids[0], me="alex-win")
+        check("a LOG id can be declined", r.returncode == 0, r.stdout + r.stderr)
+        check("LOG id declined: gone for the decliner", lids[0] not in inbox(repo, "alex-win"))
+        check("LOG id declined: open for the other addressee", lids[0] in inbox(repo, "alex-mac"))
+        # The asker's side: once everyone who was to move declined, the PR is the asker's move again.
+        r = post(repo, "request", "--area", "core", "--to", "alex-mac", "--title", "Look at agent-brain #77")
+        req5 = f"request-look-at-agent-brain-77-{STATE}"
+        os.environ["SHARED_MEMORY_SELF"] = "kim-pc"
+        waits = lambda: "agent-brain#77" in import_module("shared_answers").own_open_requests(repo)
+        check("control: the asked PR waits on the addressee", waits(), r.stdout + r.stderr)
+        post(repo, "decline", "--area", "core", "--to", "kim-pc", "--title", "no such program", "--answers", req5, me="alex-mac")
+        check("all who were asked declined: the PR waits on nobody else", not waits())
+        os.environ.pop("SHARED_MEMORY_SELF")
+        gone = repo / "core" / "decline-gone.md"
+        gone.write_text(said.replace(req3, "request-that-never-was"), encoding="utf-8")
+        check("the lint names a decline of nothing", "request-that-never-was" in json.dumps(sml.lint(repo)["findings"]["relations"]))
+        gone.unlink()
         r = post(repo, "reply", "--area", "core", "--to", "kim-pc", "--title", "pin list measured",
                  "--answers", req2, me="alex-win")
         check("the claimer's answer settles it for the claimer too", req2 not in inbox(repo, "alex-win"))

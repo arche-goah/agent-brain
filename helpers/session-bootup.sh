@@ -63,6 +63,8 @@ if bg_wanted && printf '%s\n' "$HOOK_INPUT" | bash "$HERE/session-bootup-bg.sh" 
 # started from a background start showed "switch child: no done/out" in 178 sessions; green when run by hand). The same
 # for the plugin's folder: a fixture below that runs a session start must not read this session's plugin.
 unset BOOTUP_BG_CHILD CLAUDE_PLUGIN_ROOT
+# read here, behind the start of the background build (it inherits the wish), given to its one reader below: the background self-test inherited it and reported a green suite red (2026-12-27)
+FULL_FINDINGS="${BOOTUP_FULL_FINDINGS:-}"; unset BOOTUP_FULL_FINDINGS
 # Own directory for the parallel-session check — MUST stay top-level: inside a
 # function, $0 in zsh returns the function name instead of the script path.
 PSC_SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
@@ -1012,7 +1014,7 @@ for e in entries:
         continue
     # `check: none - <why>` is the ledgers' own word for "not machine-checkable": no command, so nothing was refused
     # (2026-12-27: such an entry was reported as a check that may already be done).
-    if lr.NONE.match(e["check"]):
+    if lr.NONE.match(e["check"].strip(" " + chr(96))):   # backticks off, as the ledgers read the field (chr: a backtick here breaks bash 3.2)
         continue
     # A refused check is said, never skipped silently: measured 2026-11-20 (macOS instance), a `python3 -c` check
     # was refused without a word and a part done three days earlier stayed reported as due.
@@ -1197,7 +1199,7 @@ fi
 # them all. A failed run (or an
 # empty answer) leaves the body as it was — the lines are never lost to a crash.
 if [[ -f "$HERE/../scripts/start-findings.py" ]]; then
-  sf_body=$(printf '%s' "$body" | "$PY" "$HERE/../scripts/start-findings.py" record --root "$R" --hook-input "$HOOK_INPUT" 2>/dev/null) \
+  sf_body=$(printf '%s' "$body" | BOOTUP_FULL_FINDINGS="$FULL_FINDINGS" "$PY" "$HERE/../scripts/start-findings.py" record --root "$R" --hook-input "$HOOK_INPUT" 2>/dev/null) \
     && [[ -n "$sf_body" ]] && body="$sf_body"
 fi
 

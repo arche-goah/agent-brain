@@ -370,6 +370,8 @@ known:     scripts/test-autonomy-diagnose.sh=1
 known:     scripts/test-basics-hint.sh=1
 known:     scripts/test-core-push-lint-member.sh=1
 known:     scripts/test-bootstrap-brain.sh=1
+known:     scripts/test-bootup-compact.sh=1
+note-2026-12-27: scripts/test-bootup-compact.sh +1 - read: the temp folder reaches bash and its stub script only, no native process
 known:     scripts/test-bootup-deadlines.sh=1
 known:     scripts/test-bootup-auto-update.sh=1
 known:     scripts/test-bootup-declared-alpha.sh=1

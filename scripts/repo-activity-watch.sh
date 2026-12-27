@@ -174,7 +174,7 @@ since_of() {
 RATE_RE='rate limit|abuse detection|HTTP 429|too many requests'   # the words ci-watch.sh reads (RL_RE)
 limited=0
 # "error connecting to" is what gh itself says without a connection (2026-12-27, macOS instance: 31 such lines, one per channel).
-OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|unexpected EOF|error connecting to|dial tcp|operation timed out|'"$RATE_RE"
+OUTAGE_RE='HTTP 5[0-9][0-9]|couldn.t respond to your request in time|Service Unavailable|Gateway Time-?out|Bad Gateway|i/o timeout|TLS handshake timeout|connection reset|forcibly closed|unexpected EOF|error connecting to|dial tcp|operation timed out|'"$RATE_RE"
 OUT_FIRST=""
 call() {
   local full="$1" kind="$2" since="$3" down rc err msg; shift 3

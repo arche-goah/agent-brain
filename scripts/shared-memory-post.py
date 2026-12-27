@@ -18,6 +18,9 @@ words. The answerer KNOWS what it answers; this tool makes it write that down.
             written BEFORE the work and after a pull: the request leaves everyone else's list
             and stays on yours until you answer or close it. Refused when someone else
             already claimed it.
+  decline   a file `<area>/decline-<slug>-<date>.md` with `declines: <id>` (passed as --answers): this
+            machine cannot do it, the body says why. The request leaves your list only and stays open
+            for everyone else it reaches. A `reply` that says "not done here" would close it for all.
 
 Every message carries `os:` and `core:` — the writing device's system and core version
 (`core: unknown` when no core checkout is found, never left out).
@@ -38,7 +41,7 @@ writes the `done:` field; open-items.py and shared-memory-index.py measure it
 (scripts/request_done.py) and show the request as settled with its evidence once every
 condition reads met - no reply needed. A form request_done.py cannot read is refused here.
 
-Usage: shared-memory-post.py request|reply|note|claim --area AREA --to A[,B] --title TEXT
+Usage: shared-memory-post.py request|reply|note|claim|decline --area AREA --to A[,B] --title TEXT
          [--body TEXT | --body-file PATH] [--answers ID[,ID]] [--status S] [--repo DIR]
          [--date YYYY-MM-DD] [--check-on OS[,OS]] [--done COND[,COND]] [--push [--trailer LINE]...]
 Exit 0 = written (with --push: and pushed), 2 = refused (nothing written), 3 = written, but not pushed.
@@ -63,13 +66,14 @@ _parties = import_module("shared-memory-parties")
 _lint = import_module("shared-memory-lint")
 _device = import_module("device-status")
 
-STATUS = {"request": "open", "reply": "answered", "note": "info", "claim": "info"}
+STATUS = {"request": "open", "reply": "answered", "note": "info", "claim": "info", "decline": "info"}
+RELATION = {"reply": "answers", "claim": "claims", "decline": "declines"}   # the field each kind writes
 HANDOVER_AREAS = ("core", "ops")   # core and AI mechanics, what touches several brains
 
 
 def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
-    """Who else already claimed `target` (a file stem or a LOG id) in the working tree."""
-    out = []
+    """Who else already claimed `target` (a file stem or a LOG id) in the working tree and has not declined it since."""
+    out, declined = [], set()
     for p in repo.rglob("*.md"):
         if ".git" in p.parts:
             continue
@@ -78,10 +82,23 @@ def foreign_claims(repo: Path, target: str, me: set[str]) -> list[str]:
             continue
         head = text.split("\n---", 1)[0]
         von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
-        row = re.search(r"^\s+claims:(.*)$", head, re.M)
-        if row and target in row.group(1) and von.lower() not in me:
-            out.append(f"{von} ({p.relative_to(repo).as_posix()})")
-    return out
+        rows = {f: v for f, v in re.findall(r"^\s+(claims|declines):(.*)$", head, re.M) if target in v}
+        if "declines" in rows:
+            declined.add(von.lower())
+        elif rows and von.lower() not in me:
+            out.append((von, p.relative_to(repo).as_posix()))
+    return [f"{von} ({rel})" for von, rel in out if von.lower() not in declined]
+
+
+def own_decline(repo: Path, target: str, me: set[str]) -> str:
+    """This machine's own decline of `target`: a claim beside it would read as withdrawn (deep read of #1321)."""
+    for p in repo.glob("*/decline-*.md"):
+        head = p.read_text(encoding="utf-8", errors="replace").split("\n---", 1)[0]
+        von = (re.search(r"^\s+von:\s*(\S+)", head, re.M) or [None, "?"])[1]
+        row = re.search(r"^\s+declines:(.*)$", head, re.M)
+        if row and target in row.group(1) and von.lower() in me:
+            return p.relative_to(repo).as_posix()
+    return ""
 
 
 def refuse(msg: str) -> int:
@@ -653,8 +670,8 @@ def main() -> int:
         if unknown:
             return refuse(f"addressee(s) not in parties.json: {', '.join(unknown)}")
     answers = [x.strip() for x in a.answers.split(",") if x.strip()]
-    if a.kind in ("reply", "claim") and not answers:
-        return refuse(f"a {a.kind} names what it {'answers' if a.kind == 'reply' else 'takes'}: "
+    if a.kind in RELATION and not answers:
+        return refuse(f"a {a.kind} names what it {RELATION[a.kind]}: "
                       "--answers <file stem or LOG id>")
     targets = _lint.known_targets(a.repo) if answers else set()
     for x in answers:
@@ -666,6 +683,9 @@ def main() -> int:
         taken = foreign_claims(a.repo, key, {t.lower() for t in me}) if a.kind == "claim" else []
         if taken:
             return refuse(f"'{x}' is already claimed by {'; '.join(taken)} - the work is theirs")
+        own = own_decline(a.repo, key, {t.lower() for t in me}) if a.kind == "claim" else ""
+        if own:
+            return refuse(f"this machine declined '{x}' in {own}, and the decline stands: do the work and reply, or remove that entry first")
     status = (a.status or STATUS[a.kind]).lower()
     if status not in _lint.VALID_STATUS:
         return refuse(f"status '{status}' is not in {sorted(_lint.VALID_STATUS)}")
@@ -792,7 +812,7 @@ def main() -> int:
                if d != von.lower() and d not in handed]
         meta.append(f"  next: {', '.join(nxt)}")
     if answers:
-        meta.append(f"  {'claims' if a.kind == 'claim' else 'answers'}: {', '.join(answers)}")
+        meta.append(f"  {RELATION.get(a.kind, 'answers')}: {', '.join(answers)}")
     if dropped:
         meta.append(f"  except: {', '.join(dropped)}")
     if a.one_machine:

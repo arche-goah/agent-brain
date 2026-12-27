@@ -392,7 +392,7 @@ function plainPs(cmd) {
 // that took something back - a number, a directory, the one call of the line -, so nothing of the first reading passes through a
 // rule of the second any more.
 let wide = false;
-let until = Infinity;   // the second reading's time: a gate that times out passes the call, so it stops by itself, keeps the first answer and holds
+let until = Infinity;   // the second reading's time: a gate that times out answers nothing (its row then holds or passes the call), so it stops by itself, keeps the first answer and holds
 const inTime = () => { if (Date.now() > until) throw new Error('it took too long'); };
 function targets(command, ps, cwd) {
   const asked = new Map();   // directory -> its repo, for both readings: a slow git asked twice held an ordinary merge
