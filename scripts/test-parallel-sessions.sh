@@ -32,6 +32,15 @@ run "$EXE" "rg --ant-search-server"
 [ "$rc" = 0 ] && case "$out" in *'1 claude session'*) true;; *) false;; esac \
   && ok "a session's own search helper is not a second session" || bad "search helper: rc=$rc '$out'"
 
+# helpers/shared-working-copy-guard.cjs filters the same command lines; both must call the same ones no session
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+G="$(native "$(dirname "$S")/../helpers/shared-working-copy-guard.cjs")"
+for l in "$EXE" "$EXE --resume" "$EXE plugin list" "$EXE -p --ant-search-server" "$EXE --ant-search-server" "rg --ant-search-server" "claude mcp list" 'claude "--ant-search-server x"' '"C:\x --ant-search-server y\claude.exe" --resume'; do
+  js=$(node -e 'process.stdout.write(require(process.argv[1]).isCliCall(process.argv[2]) ? "call" : "session")' "$G" "$l" < /dev/null)
+  run "$EXE" "$l"; case "$rc" in 0) sh=call ;; *) sh=session ;; esac
+  [ -n "$js" ] && [ "$js" = "$sh" ] && ok "both readers say $sh: $l" || bad "guard says '$js', script says $sh: $l"
+done
+
 run "/usr/local/bin/claude" "claude mcp list"
 [ "$rc" = 0 ] && ok "unquoted paths: mcp call is not a session" || bad "unquoted: rc=$rc '$out'"
 
